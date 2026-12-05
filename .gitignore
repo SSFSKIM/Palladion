@@ -1,0 +1,21 @@
+# Build artifacts
+build/
+target/
+cmake-build-*/
+*.o
+*.a
+*.so
+*.dylib
+*.pcm
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Local caches & SDE ledgers
+.palladion-cache/
+.doperpowers/sde-ledger*
+.DS_Store
