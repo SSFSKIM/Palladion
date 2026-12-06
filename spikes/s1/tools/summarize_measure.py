@@ -18,10 +18,11 @@ for w in ['W-math', 'W-illus', 'W-math-synthetic']:
             if not q: continue
             p = rows(f'{D}/pipe_{w}_s{s}_{m}{T}.jsonl'); e = glob.glob(f'{D}/e2e_{w}_s{s}_{m}*hevc*.jsonl'); e = rows(e[0]) if e else []
             gk = 'gpu_ms_min'
-            print(f"| {w} | {'1080p' if s == 1 else '4K'} | {m} | {f(med(q, 'strip_ms'))} | {f(med(q, gk))} / {f(max(r[gk] for r in q))} | "
+            print(f"| {w} | {'1080p' if s == 1 else '4K'} | {m} | {f(med(q, 'strip_ms'))} | {f(med(q, gk), 2)} / {f(max(r[gk] for r in q), 2)} | "
                   f"{f(max(r.get('gpu_peak_mb', 0) for r in q), 0)} | {f(p[-1]['render_fps'] if p else None)} | {f(e[-1]['e2e_fps'] if e else None)} |")
 print()
 print('| encode-only | res | encoder | fps |'); print('|---|---|---|---|')
 for p in sorted(glob.glob(f'{D}/enconly_*.jsonl')):
     for r in rows(p):
-        print(f"| {r.get('workload', os.path.basename(p))} | {'1080p' if r.get('scale', 1) == 1 else '4K'} | {r.get('encoder', '')} | {f(r.get('fps', r.get('encode_fps')))} |")
+        b = os.path.basename(p); s4 = r.get('scale', 2 if '_s2_' in b else 1) == 2 or r.get('width') == 3840
+        print(f"| {r.get('workload', b.split('_')[1])} | {'4K' if s4 else '1080p'} | {r.get('encoder', '')} | {f(r.get('fps', r.get('encode_fps')))} |")

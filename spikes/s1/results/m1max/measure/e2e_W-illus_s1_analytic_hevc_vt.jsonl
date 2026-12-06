@@ -1,0 +1,1 @@
+{"pipeline":true,"frames":240,"scale":1,"mode":"analytic","samples":64,"kf":6,"render_fps":48.95,"render_ms_per_frame":20.429,"e2e_fps":48.78,"strip_ms_mean":19.528,"gpu_ms_mean_last_pass":11.306,"gpu_peak_mb":564.4,"encode":true}
