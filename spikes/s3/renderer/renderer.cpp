@@ -339,6 +339,13 @@ void Renderer::createPipelines() {
                           {blended(Format::RG32Float, maxb()), blended(HDR, under()), blended(HDR, under()), blended(HDR, over()), blended(HDR, over())}, {});
     }
     if (t == Technique::ABufSample || t == Technique::ABufPixel) {
+        // S3_EXP_ABUF_COLOR=1 (experiment): give the build pass a colour attachment it never writes, to see whether
+        // the absence of one is what makes Apple GPUs run the pixel-rate build shader once per sample.
+        if (getenv("S3_EXP_ABUF_COLOR")) {
+            ColorTargetState dummy{Format::R8Unorm};
+            dummy.writeMask = 0;
+            pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {dummy}, {});
+        } else
         pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
         pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, 4);
     }
@@ -659,9 +666,15 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
         const uint32_t y0 = uint32_t(uint64_t(opt_.height) * b / bands), y1 = uint32_t(uint64_t(opt_.height) * (b + 1) / bands);
         e->clearBuffer(abufCounter_, 0, 16);
         {
+            ColorAttachment dummy[1];
+            dummy[0].texture = count_;
+            dummy[0].load = LoadOp::Load;
             RenderPassDesc rp;
-            rp.depth.texture = opDepth_;
-            rp.depth.readOnly = true;
+            if (getenv("S3_EXP_ABUF_COLOR")) rp.color = dummy;
+            else {
+                rp.depth.texture = opDepth_;
+                rp.depth.readOnly = true;
+            }
             rp.label = "abuf build";
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pABuild_);
