@@ -113,7 +113,7 @@ std::string fmt(const char* f, ...) {
     return b;
 }
 
-struct Rendered { bool ok = false; FrameOutput out; FrameStats stats; };
+struct Rendered { bool ok = false; FrameOutput out; FrameStats stats; double gpuBest = 0, gpuMean = 0, peelMs = 0; };
 Rendered render(rhi::Device* dev, app::ShaderLib* lib, const w3d::DisplayList& L, Technique t) {
     RenderOptions opt;
     opt.width = W; opt.height = H;
@@ -122,10 +122,23 @@ Rendered render(rhi::Device* dev, app::ShaderLib* lib, const w3d::DisplayList& L
     opt.background[0] = opt.background[1] = opt.background[2] = 0.0f;
     opt.keepFloat = true;
     opt.abufNodeBytes = 128ull << 20;   // the core-WebGPU binding limit, so every backend runs the same banding
+    // Timing runs: S3_FIX_ABUF_MIB / S3_FIX_BANDS set the A-buffer node budget and the initial band count (so no
+    // retry is timed), S3_FIX_REPEAT renders the frame several times and keeps the fastest GPU time.
+    if (const char* v = getenv("S3_FIX_ABUF_MIB")) opt.abufNodeBytes = uint64_t(atof(v) * 1048576.0);
+    if (const char* v = getenv("S3_FIX_BANDS")) opt.abufBands = uint32_t(atoi(v));
+    const int repeat = getenv("S3_FIX_REPEAT") ? atoi(getenv("S3_FIX_REPEAT")) : 1;
     Rendered r;
     Renderer ren(dev, lib, &L, opt);
     if (!ren.ok()) return r;
-    r.ok = ren.renderFrame(0, r.out, r.stats) && ren.ok();
+    double best = 1e300, sum = 0;
+    for (int k = 0; k < repeat; ++k) {
+        r.ok = ren.renderFrame(0, r.out, r.stats) && ren.ok();
+        if (!r.ok) return r;
+        if (k > 0 || repeat == 1) { best = std::min(best, r.stats.gpuMsTotal); sum += r.stats.gpuMsTotal; }
+    }
+    r.gpuBest = best;
+    r.gpuMean = sum / std::max(1, repeat - 1);
+    r.peelMs = r.stats.gpuMs.count("peel") ? r.stats.gpuMs["peel"] : 0.0;
     return r;
 }
 
@@ -213,9 +226,9 @@ FixtureResult runF12(rhi::Device* dev, app::ShaderLib* lib, Technique t, const s
     const bool entityChecked = t != Technique::Dual;   // dual depth peeling keeps no frontmost key
     res.pass = bad8 == 0 && badFloat == 0 && (!entityChecked || badEntity == 0) && r.stats.edgePixels == 0 && r.stats.maxDepthComplexity == maxLayers;
     res.report = fmt("pixels off by >1 code: %llu (max %d) | float values off by >1%%: %llu (max %.5f) | entity mismatches: %llu%s | depth complexity GPU %u, reference %u | "
-                     "layers/passes %u | unresolved pixels %u | bands %u nodes %llu retries %u | gpu %.1f ms",
+                     "layers/passes %u | unresolved pixels %u | bands %u nodes %llu retries %u | gpu best %.2f mean %.2f ms (transparency phase, last run: %.2f)",
                      (unsigned long long)bad8, max8, (unsigned long long)badFloat, maxFloat, (unsigned long long)badEntity, entityChecked ? "" : " (not tracked)",
-                     r.stats.maxDepthComplexity, maxLayers, r.stats.layersRendered, r.stats.edgePixels, r.stats.abufBands, (unsigned long long)r.stats.abufNodes, r.stats.abufRetries, r.stats.gpuMsTotal);
+                     r.stats.maxDepthComplexity, maxLayers, r.stats.layersRendered, r.stats.edgePixels, r.stats.abufBands, (unsigned long long)r.stats.abufNodes, r.stats.abufRetries, r.gpuBest, r.gpuMean, r.peelMs);
     return res;
 }
 

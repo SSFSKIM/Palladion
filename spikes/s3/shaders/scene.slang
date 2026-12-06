@@ -102,7 +102,12 @@ DepthPlane depthPlane(float4 clip) {
     return p;
 }
 float depthAt(DepthPlane p, float2 pos) { return p.at.z + p.slope.x * (pos.x - p.at.x) + p.slope.y * (pos.y - p.at.y); }
-float sampleDepth(DepthPlane p, int2 pixel, int s) { return saturate(depthAt(p, float2(pixel) + kSamplePos[s])); }
+// One canonical form, used by every technique: the plane re-based to the pixel centre, then evaluated at the
+// sample. The per-pixel A-buffer stores (centre depth, slope) and evaluates the same second step in its resolve.
+float planeSample(float centreDepth, float2 slope, int s) {
+    return saturate(centreDepth + slope.x * (kSamplePos[s].x - 0.5) + slope.y * (kSamplePos[s].y - 0.5));
+}
+float sampleDepth(DepthPlane p, int2 pixel, int s) { return planeSample(depthAt(p, float2(pixel) + 0.5), p.slope, s); }
 
 // Fullscreen triangle.
 struct FSQOut { float4 pos : SV_Position; };

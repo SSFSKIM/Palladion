@@ -44,7 +44,7 @@ bool readNode(uint n, uint s, bool perPixel, out Frag f, out uint next) {
     if (perPixel) {
         uint b = n * 8;
         next = gARes.nodes[b];
-        f.z = saturate(asfloat(gARes.nodes[b + 1]) + asfloat(gARes.nodes[b + 2]) * (kSamplePos[s].x - 0.5) + asfloat(gARes.nodes[b + 3]) * (kSamplePos[s].y - 0.5));
+        f.z = planeSample(asfloat(gARes.nodes[b + 1]), float2(asfloat(gARes.nodes[b + 2]), asfloat(gARes.nodes[b + 3])), int(s));
         f.id = gARes.nodes[b + 4];
         f.rg = gARes.nodes[b + 5];
         f.ba = gARes.nodes[b + 6];

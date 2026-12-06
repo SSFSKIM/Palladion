@@ -62,7 +62,8 @@ ColorTargetState blended(Format f, BlendComponent c) { return {f, true, c, c, 0x
 
 Renderer::Renderer(Device* dev, app::ShaderLib* shaders, const w3d::DisplayList* list, const RenderOptions& opt) : dev_(dev), lib_(shaders), list_(list), opt_(opt) {
     opt_.steps = std::max(1u, std::min(opt_.steps, list->header.stepsPerFrame));
-    if (opt_.technique == Technique::Dual && !(dev->caps().float32Blend && dev->caps().rg32FloatMsaa)) {
+    // S3_FORCE_DUAL=1 skips the capability check so the device's own rejection can be recorded.
+    if (opt_.technique == Technique::Dual && !(dev->caps().float32Blend && dev->caps().rg32FloatMsaa) && !getenv("S3_FORCE_DUAL")) {
         fprintf(stderr, "[renderer] dual depth peeling needs RG32Float MAX blending at 4x, which this device does not offer\n");
         ok_ = false;
         return;

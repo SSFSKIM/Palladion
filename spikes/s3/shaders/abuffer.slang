@@ -55,7 +55,7 @@ void fsABuildPixel(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Cove
     float2 dz = dp.slope;
     uint m = 0;
     for (int s = 0; s < 4; ++s) {
-        float zs = saturate(zc + dz.x * (kSamplePos[s].x - 0.5) + dz.y * (kSamplePos[s].y - 0.5));
+        float zs = planeSample(zc, dz, s);
         if (((coverage >> uint(s)) & 1u) != 0 && zs >= loadMS(gABuf.opaqueDepth, p, s)) m |= 1u << uint(s);
     }
     if (m == 0) return;
