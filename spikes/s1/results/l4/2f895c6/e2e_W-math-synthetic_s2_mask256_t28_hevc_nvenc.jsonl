@@ -1,0 +1,1 @@
+{"pipeline":true,"frames":240,"scale":2,"mode":"mask","samples":256,"kf":4,"render_fps":49.14,"render_ms_per_frame":20.349,"e2e_fps":43.91,"strip_ms_mean":11.801,"gpu_ms_mean_last_pass":1.104,"gpu_peak_mb":568.4,"encode":true,"threads":28,"encoder":"hevc_nvenc","device_alloc_mb":534.8,"wide_w":8}
