@@ -15,6 +15,10 @@ single-fragment kernel (`-DMW=2 -DSIMPLE=1 -DWT=8`) over the wide tiles where no
 items (exact there), and the fragment kernel (`-DMW=2 -DKF=6 -DWT=8`) over the rest. Findings:
 `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md`.
 
+Wide-tile width is a build-time define (`-DWT`, any of 8/16/32/64, recorded in the capture header). S1 found
+it is a per-backend tuning value: 8 suits a GPU-bound Apple GPU; 64 suits the L4, where the CPU strip build
+and the PCIe upload, not the GPU, set the throughput. These captures use 8.
+
 Change in this refresh: `resolve.slang` now point-samples an analytic clip edge (`CLIP_ALPHA`) at the 4 MSAA
 positions for `b4` (it used to scale `b4` by the clip's pixel coverage). Only hybrid/analytic buffers contain
 `CLIP_ALPHA`; the `*-mask64` outputs are unchanged bit for bit.
