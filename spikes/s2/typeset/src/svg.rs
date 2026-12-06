@@ -733,19 +733,21 @@ pub fn import_data(name: &str, data: &[u8], keep_tree: bool) -> Report {
                 ids.rendered_drawable += 1;
                 ids.rendered_drawable_survived += on_tree as u32;
                 if !on_tree {
-                    let reason = if matches!(tag, "tspan" | "textPath" | "tref") {
+                    let reason = if si.in_switch {
+                        "switch-branch"
+                    } else if matches!(tag, "tspan" | "textPath" | "tref") {
                         "text-subelement"
                     } else if tag == "text" {
                         "text-not-imported"
                     } else if si.in_text {
                         "inside-text"
-                    } else if si.in_switch {
-                        "switch-branch"
                     } else if matches!(tag, "foreignObject") {
                         "unsupported"
                     } else if w.sub_ids.contains(id.as_str()) {
                         "only-in-resource-subtree"
                     } else {
+                        // degenerate geometry (moveto-only path, zero/invalid rect size),
+                        // invalid clip/mask/filter reference, or CSS display:none.
                         "dropped-by-usvg"
                     };
                     *ids.rendered_drawable_lost.entry(format!("{tag}:{reason}")).or_default() += 1;
