@@ -11,6 +11,8 @@ struct FU {
   float dx, dy, pad2, pad3;          // shadow offset (full-res px)
   float4 shadow;                     // premultiplied shadow colour
 };
+#include "half.slang"
+
 [[vk::binding(0, 0)]] ConstantBuffer<FU> F;
 [[vk::binding(1, 0)]] StructuredBuffer<uint> src;
 [[vk::binding(2, 0)]] StructuredBuffer<float> weights;
@@ -23,7 +25,7 @@ uint pack8(float4 c) {
   uint4 q = uint4(round(saturate(c) * 255.0));
   return q.x | (q.y << 8) | (q.z << 16) | (q.w << 24);
 }
-float4 unpackh(uint a, uint b) { return float4(f16tof32(a & 0xFFFFu), f16tof32(a >> 16), f16tof32(b & 0xFFFFu), f16tof32(b >> 16)); }
+float4 unpackh(uint a, uint b) { return float4(h2f(a & 0xFFFFu), h2f(a >> 16), h2f(b & 0xFFFFu), h2f(b >> 16)); }
 
 // temp image encodings: rgba -> half4 (2 words), alpha -> f32 (1 word)
 float4 tload(uint off, uint p) {
@@ -32,8 +34,8 @@ float4 tload(uint off, uint p) {
 }
 void tstore(uint off, uint p, float4 v) {
   if (F.mode == 0u) {
-    dst[off + 2u * p] = f32tof16(v.x) | (f32tof16(v.y) << 16);
-    dst[off + 2u * p + 1u] = f32tof16(v.z) | (f32tof16(v.w) << 16);
+    dst[off + 2u * p] = f2h(v.x) | (f2h(v.y) << 16);
+    dst[off + 2u * p + 1u] = f2h(v.z) | (f2h(v.w) << 16);
   } else {
     dst[off + p] = asuint(v.w);
   }

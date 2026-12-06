@@ -44,6 +44,8 @@ struct Paint {
   float4 color, g0, g1, g2, g3;
 };
 
+#include "half.slang"
+
 [[vk::binding(0, 0)]] ConstantBuffer<Uniforms> U;
 [[vk::binding(1, 0)]] StructuredBuffer<uint> cmds;
 [[vk::binding(2, 0)]] StructuredBuffer<uint> sdata;
@@ -376,8 +378,8 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     outbuf[U.out_offset + 2u * lp] = pack8(acc);
     outbuf[U.out_offset + 2u * lp + 1u] = pack8(ob4);
   } else {
-    outbuf[U.out_offset + 3u * lp] = f32tof16(acc.x) | (f32tof16(acc.y) << 16);
-    outbuf[U.out_offset + 3u * lp + 1u] = f32tof16(acc.z) | (f32tof16(acc.w) << 16);
+    outbuf[U.out_offset + 3u * lp] = f2h(acc.x) | (f2h(acc.y) << 16);
+    outbuf[U.out_offset + 3u * lp + 1u] = f2h(acc.z) | (f2h(acc.w) << 16);
     outbuf[U.out_offset + 3u * lp + 2u] = pack8(ob4);
   }
 }

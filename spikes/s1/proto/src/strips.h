@@ -19,7 +19,7 @@ enum class Mode { Mask, Hybrid, Analytic };
 struct Config {
   Mode mode = Mode::Mask;
   int samples = 64;      // 64 or 256 (Mask / Hybrid)
-  float tolerance = 0.25f;  // flattening tolerance, device pixels
+  float tolerance = 0.1f;   // flattening tolerance, device pixels (C2: rendered flattening error <= 0.1 px)
   int threads = 0;       // 0 = hardware concurrency
 };
 const char* mode_name(Mode m);
@@ -55,7 +55,7 @@ struct FrameBuffers {
   std::vector<int> order;              // resolve order (children before parents), root last
   uint32_t pool_words[3] = {0, 0, 0};  // output pool size per depth (u32 words); [0] = root output
   // statistics
-  uint64_t n_segments = 0, n_cmds = 0, n_mask_px = 0, n_alpha_px = 0, n_fill_px = 0, n_complex_tiles = 0, n_tiles = 0;
+  uint64_t n_segments = 0, n_cmds = 0, n_mask_px = 0, n_alpha_px = 0, n_fill_px = 0, n_complex_tiles = 0, n_tiles = 0, n_gap_violations = 0;
   double t_flatten_ms = 0, t_rows_ms = 0, t_assemble_ms = 0, t_total_ms = 0;
 };
 

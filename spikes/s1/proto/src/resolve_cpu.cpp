@@ -185,7 +185,7 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
       uint32_t start = fb.cmds[tb], count = fb.cmds[tb + 1], dbase = fb.cmds[tb + 2];
       for (int ly = 0; ly < 4; ly++) for (int lx = 0; lx < 64; lx++) {
         int px = T.x0 + tx * 64 + lx, py = T.y0 + ty * 4 + ly;
-        for (int f = 0; f < s.kf; f++) for (int k = 0; k < mw; k++) s.fm[f][k] = 0;
+        for (int f = 0; f < s.kf; f++) { for (int k = 0; k < mw; k++) s.fm[f][k] = 0; memset(s.fc[f], 0, 16); }  // empty fragments' colours enter acc as 0 * fc
         for (int k = 0; k < mw; k++) { s.fm[0][k] = ~0u; s.clip[k] = ~0u; }
         memcpy(s.fc[0], init, 16);
         s.clip_alpha = 1; bool clip_on = false;

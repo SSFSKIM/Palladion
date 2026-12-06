@@ -168,8 +168,11 @@ static Pattern pattern_for(int n) {
   if (n == 256) return {256, S1_SX_256, S1_SY_256};
   return {4, kSX4, kSY4};
 }
-static inline int lower_bound_f(const float* a, int n, float v) {  // first k with a[k] >= v
-  return int(std::lower_bound(a, a + n, v) - a);
+// First sample index k with sy[k] >= v (sy sorted, sy[k] in [k/n, (k+1)/n)): k = floor(v n) or the next.
+static inline int first_at_or_above(const Pattern& p, float v) {
+  int k = std::min(p.n, std::max(0, int(v * float(p.n))));
+  if (k < p.n && p.sy[k] < v) k++;
+  return k;
 }
 
 // bits[w] |= (t[k] < j) << (k % 64), k in [64w, 64w+64), for nwords words.
@@ -269,9 +272,9 @@ struct RowOut {
   std::vector<uint32_t> cmds, data;
   struct Entry { int target, wt; uint32_t start, count; uint8_t complex; };
   std::vector<Entry> entries;
-  uint64_t n_mask_px = 0, n_alpha_px = 0, n_fill_px = 0;
+  uint64_t n_mask_px = 0, n_alpha_px = 0, n_fill_px = 0, n_gap_violations = 0;
   uint32_t cmd_base = 0, data_base = 0;
-  void clear() { cmds.clear(); data.clear(); entries.clear(); n_mask_px = n_alpha_px = n_fill_px = 0; }
+  void clear() { cmds.clear(); data.clear(); entries.clear(); n_mask_px = n_alpha_px = n_fill_px = n_gap_violations = 0; }
 };
 
 struct Span { int x0, x1; uint32_t op; uint32_t off; };  // op: OP_FILL / OP_MASK / OP_ALPHA; off: row data offset
@@ -571,7 +574,6 @@ struct StripBuilder::Impl {
       it.bucket_off.assign(nr + 1, 0);
       for (const Seg& s : it.segs) {
         float ya = std::min(s.y0, s.y1), yb = std::max(s.y0, s.y1);
-        if (ya == yb) continue;
         int a = std::max(int(std::floor(ya)) >> 2, r0), b = std::min(int(std::floor(yb)) >> 2, r1);
         if (ya < 0) a = r0;
         for (int r = a; r <= b; r++) it.bucket_off[r - r0 + 1]++;
@@ -582,7 +584,6 @@ struct StripBuilder::Impl {
       for (uint32_t si = 0; si < it.segs.size(); si++) {
         const Seg& s = it.segs[si];
         float ya = std::min(s.y0, s.y1), yb = std::max(s.y0, s.y1);
-        if (ya == yb) continue;
         int a = std::max(int(std::floor(ya)) >> 2, r0), b = std::min(int(std::floor(yb)) >> 2, r1);
         if (ya < 0) a = r0;
         for (int r = a; r <= b; r++) it.bucket[fill[r - r0]++] = si;
@@ -605,11 +606,23 @@ struct StripBuilder::Impl {
     const uint32_t* e = it.bucket.data() + it.bucket_off[R - it.row0 + 1];
     for (; b < e; b++) {
       const Seg& g = it.segs[*b];
+      if (g.y0 == g.y1) {
+        // A horizontal segment adds no winding, but the tiles it crosses must still be swept:
+        // the rows above and below it differ, so the gap fill test would be wrong there.
+        int r = int(std::floor(g.y0)) - 4 * R;
+        if (r < 0 || r > 3) continue;
+        Piece p{};
+        p.r = int16_t(r); p.dir = 0;
+        p.j0 = int(std::floor(std::min(g.x0, g.x1))); p.j1 = int(std::floor(std::max(g.x0, g.x1)));
+        s.pieces.push_back(p);
+        continue;
+      }
       bool down = g.y1 > g.y0;
       float xt = down ? g.x0 : g.x1, yt = down ? g.y0 : g.y1;
       float xb = down ? g.x1 : g.x0, yb = down ? g.y1 : g.y0;
       float slope = (xb - xt) / (yb - yt);
-      for (int r = 0; r < 4; r++) {
+      int rb = std::max(0, int(std::floor(yt)) - 4 * R), re = std::min(3, int(std::ceil(yb)) - 1 - 4 * R);
+      for (int r = rb; r <= re; r++) {
         float py = float(4 * R + r);
         float ya = std::max(yt, py), yb2 = std::min(yb, py + 1);
         if (!(ya < yb2)) continue;
@@ -620,8 +633,8 @@ struct StripBuilder::Impl {
         p.xa = xt + (ya - yt) * slope; p.xb = xt + (yb2 - yt) * slope;
         float mn = std::min(p.xa, p.xb), mx = std::max(p.xa, p.xb);
         p.j0 = int(std::floor(mn - 1e-2f)); p.j1 = int(std::floor(mx + 1e-2f));
-        p.k0 = lower_bound_f(pat.sy, pat.n, p.la); p.k1 = lower_bound_f(pat.sy, pat.n, p.lb);
-        p.k40 = lower_bound_f(pat4.sy, 4, p.la); p.k41 = lower_bound_f(pat4.sy, 4, p.lb);
+        p.k0 = first_at_or_above(pat, p.la); p.k1 = first_at_or_above(pat, p.lb);
+        p.k40 = first_at_or_above(pat4, p.la); p.k41 = first_at_or_above(pat4, p.lb);
         s.pieces.push_back(p);
       }
     }
@@ -650,7 +663,7 @@ struct StripBuilder::Impl {
     for (int i = pb; i < pe; i++) {
       const Piece& p = s.pieces[i];
       if (p.j0 >= T.x1) continue;  // entirely right of the window: no effect inside
-      s.deltas.push_back({p.j1 + 1, p.r, p.dir, p.k0, p.k1, p.k40, p.k41, p.lb - p.la});
+      if (p.dir) s.deltas.push_back({p.j1 + 1, p.r, p.dir, p.k0, p.k1, p.k40, p.k41, p.lb - p.la});
       int a = std::max(p.j0 >> 2, tlo), b = std::min(p.j1 >> 2, thi);
       for (int t = a; t <= b; t++) s.pt.push_back({t, i});
     }
@@ -670,7 +683,15 @@ struct StripBuilder::Impl {
       }
     };
     auto gap_filled = [&]() -> bool {
-      if (any_mask) { uint64_t c[NW]; Wm[0].cover(rule, c); return c[0] & 1; }
+      if (any_mask) {
+        uint64_t c[NW]; Wm[0].cover(rule, c);
+        bool v = c[0] & 1;
+        for (int r = 0; r < 4; r++) {  // the gap must be uniform; count violations (a bug if ever nonzero)
+          uint64_t d[NW]; Wm[r].cover(rule, d);
+          for (int w = 0; w < NW; w++) if (d[w] != (v ? ~0ull : 0ull)) { ro.n_gap_violations++; r = 4; break; }
+        }
+        return v;
+      }
       float a = Wa[0];
       if (rule) { long k = std::lround(a); return (k & 1) != 0; }
       return std::fabs(a) >= 0.5f;
@@ -941,10 +962,10 @@ struct StripBuilder::Impl {
     double t2 = now_ms();
     // assemble
     uint32_t cb = tb, dbase = 0;
-    o.n_mask_px = o.n_alpha_px = o.n_fill_px = 0;
+    o.n_mask_px = o.n_alpha_px = o.n_fill_px = o.n_gap_violations = 0;
     for (auto& r : rows) {
       r.cmd_base = cb; r.data_base = dbase; cb += uint32_t(r.cmds.size()); dbase += uint32_t(r.data.size());
-      o.n_mask_px += r.n_mask_px; o.n_alpha_px += r.n_alpha_px; o.n_fill_px += r.n_fill_px;
+      o.n_mask_px += r.n_mask_px; o.n_alpha_px += r.n_alpha_px; o.n_fill_px += r.n_fill_px; o.n_gap_violations += r.n_gap_violations;
     }
     o.cmds.resize(cb);
     o.data.resize(std::max<uint32_t>(dbase, 4));

@@ -53,11 +53,11 @@ int main(int argc, char** argv) {
     }
     printf("{\"frame\":%d,\"scale\":%g,\"mode\":\"%s\",\"samples\":%d,\"threads\":%d,\"strip_ms_min\":%.3f,\"strip_ms_mean\":%.3f,"
            "\"flatten_ms\":%.3f,\"rows_ms\":%.3f,\"assemble_ms\":%.3f,\"segments\":%llu,\"cmd_words\":%llu,\"data_words\":%zu,"
-           "\"mask_px\":%llu,\"alpha_px\":%llu,\"fill_px\":%llu,\"targets\":%zu,\"paints\":%zu",
+           "\"mask_px\":%llu,\"alpha_px\":%llu,\"fill_px\":%llu,\"targets\":%zu,\"paints\":%zu,\"gap_violations\":%llu",
            f, scale, mode_name(cfg.mode), cfg.samples, sb.pool().size(), best, sum / repeat, fb.t_flatten_ms, fb.t_rows_ms,
            fb.t_assemble_ms, (unsigned long long)fb.n_segments, (unsigned long long)fb.n_cmds, fb.data.size(),
            (unsigned long long)fb.n_mask_px, (unsigned long long)fb.n_alpha_px, (unsigned long long)fb.n_fill_px,
-           fb.targets.size(), fb.paints.size());
+           fb.targets.size(), fb.paints.size(), (unsigned long long)fb.n_gap_violations);
     if (!capture.empty() && f == f0) write_capture(capture, fb);
     if (resolve) {
       std::vector<float> rgba, b4; uint64_t ovf = 0;
