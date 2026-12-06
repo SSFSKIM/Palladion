@@ -172,6 +172,7 @@ pub struct EqResult {
     pub items: Option<Vec<Item>>,
     pub n_items: usize,
     pub n_unprov: usize,
+    pub terms: Option<Vec<(u32, u32, String)>>,
 }
 
 pub struct Options {
@@ -181,9 +182,15 @@ pub struct Options {
 
 /// Wrap converted math into the equation document. Returns (text, offset of the math).
 pub fn equation_doc(typst_math: &str) -> (String, usize) {
-    let head = format!("{PAGE_SETUP}#import \"/prelude.typ\": *\n$ ");
+    let (pre, post) = match std::env::var("S2_WRAP").as_deref() {
+        Ok("box") => ("#box[$ ", " $]"),
+        Ok("block") => ("#block[$ ", " $]"),
+        Ok("bare") => ("$ ", " $"),
+        _ => ("#box[$ ", " $]"),
+    };
+    let head = format!("{PAGE_SETUP}#import \"/prelude.typ\": *\n{pre}");
     let off = head.len();
-    (format!("{head}{typst_math} $\n"), off)
+    (format!("{head}{typst_math}{post}\n"), off)
 }
 
 pub fn typeset(sh: &Shared, tex: &str, opt: &Options) -> EqResult {
@@ -246,6 +253,7 @@ pub fn typeset(sh: &Shared, tex: &str, opt: &Options) -> EqResult {
     r.n_unprov = out.iter().filter(|i| i.l0.is_none()).count();
     if opt.items {
         r.items = Some(out);
+        r.terms = Some(emitter::top_level_terms(tex));
     }
     r
 }

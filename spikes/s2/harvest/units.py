@@ -23,8 +23,11 @@ HERE = Path(__file__).resolve().parent
 SKIP_DIRS = {".git", "node_modules", "site-packages", ".venv", "venv", "__pycache__", "media", "build", "dist"}
 
 
-def read_repos(path=HERE / "repos.txt"):
-    return [l.split()[0] for l in Path(path).read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+def read_repos(path=HERE / "repos.txt", with_tags=False):
+    """repos.txt: `owner/name [tag ...]`; tag `ai` marks agent/LLM-authored Manim output."""
+    rows = [l.split("#")[0].split() for l in Path(path).read_text().splitlines()]
+    rows = [r for r in rows if r]
+    return [(r[0], set(r[1:])) for r in rows] if with_tags else [r[0] for r in rows]
 
 
 def repo_dir(repo):
@@ -34,14 +37,6 @@ def repo_dir(repo):
 def repo_sha(repo):
     return subprocess.run(["git", "-C", str(repo_dir(repo)), "rev-parse", "HEAD"],
                           capture_output=True, text=True).stdout.strip()
-
-
-def _is_library_dir(d: Path) -> bool:
-    """A vendored Manim/manimlib package (has mobject/ and animation/ subpackages)."""
-    return (d / "mobject").is_dir() and (d / "animation").is_dir()
-
-
-_DIRECTIVE = re.compile(r"^(\s*)\.\. (manim|code-block|code|testcode|sourcecode)::\s*(\w*)[^\n]*\n", re.M)
 
 
 def doc_blocks(text: str):
@@ -106,36 +101,37 @@ def public_units(repos=None, stats: Counter | None = None):
             continue
         is_ce_core = repo == "ManimCommunity/manim"
         pending = []   # (rel, line0, src, docsnippet)
-        for dp, dns, fns in os.walk(root):
-            d = Path(dp)
-            dns[:] = sorted(x for x in dns if x not in SKIP_DIRS)
-            lib = _is_library_dir(d)
-            if lib:
-                # library code is not usage; only CE docstring examples are harvested from it
-                if not is_ce_core:
-                    dns[:] = []
-                    continue
-            in_lib = is_ce_core and (root / "manim") in [d, *d.parents]
-            for fn in sorted(fns):
-                f = d / fn
-                rel = str(f.relative_to(root))
-                try:
-                    if fn.endswith(".py"):
-                        src = f.read_text(errors="replace")
-                        if in_lib:
-                            for ln, code in doc_blocks(src):
-                                pending.append((rel, ln, code, True))
-                        else:
-                            pending.append((rel, 0, src, False))
-                    elif fn.endswith(".ipynb"):
-                        if f.stat().st_size < 20_000_000:
-                            pending.append((rel, 0, nb_code(f.read_text(errors="replace")), False))
-                    elif is_ce_core and fn.endswith((".rst", ".md")):
-                        text = f.read_text(errors="replace")
-                        for ln, code in (doc_blocks(text) if fn.endswith(".rst") else md_blocks(text)):
+        ls = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "*.py", "*.ipynb", "*.rst", "*.md"],
+                            capture_output=True, text=True).stdout.split("\0")
+        rels = sorted(r for r in ls if r and not (set(Path(r).parts[:-1]) & SKIP_DIRS))
+        dirs = {str(Path(r).parent) for r in rels}
+        # vendored Manim/manimlib packages (have mobject/ and animation/ subpackages): library
+        # code is not usage; only ManimCommunity/manim's docstring examples are harvested from it
+        libs = [Path(d) for d in dirs if f"{d}/mobject" in dirs and f"{d}/animation" in dirs]
+        for rel in rels:
+            pr = Path(rel)
+            in_lib = any(l == pr.parent or l in pr.parents for l in libs)
+            if in_lib and not is_ce_core:
+                continue
+            f = root / rel
+            fn = pr.name
+            try:
+                if fn.endswith(".py"):
+                    src = f.read_text(errors="replace")
+                    if in_lib:
+                        for ln, code in doc_blocks(src):
                             pending.append((rel, ln, code, True))
-                except OSError:
-                    stats["unreadable"] += 1
+                    else:
+                        pending.append((rel, 0, src, False))
+                elif fn.endswith(".ipynb"):
+                    if f.stat().st_size < 20_000_000:
+                        pending.append((rel, 0, nb_code(f.read_text(errors="replace")), False))
+                elif is_ce_core:
+                    text = f.read_text(errors="replace")
+                    for ln, code in (doc_blocks(text) if fn.endswith(".rst") else md_blocks(text)):
+                        pending.append((rel, ln, code, True))
+            except OSError:
+                stats["unreadable"] += 1
         flav = Counter()
         classified = []
         for rel, ln, src, doc in pending:

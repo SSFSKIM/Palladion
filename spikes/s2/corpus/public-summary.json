@@ -1,39 +1,41 @@
 {
  "by_kind": {
   "public-ce": {
-   "distinct": 68,
-   "occurrences": 109
+   "distinct": 5773,
+   "occurrences": 9488
   },
   "public-gl": {
-   "distinct": 4393,
-   "occurrences": 8013
+   "distinct": 6655,
+   "occurrences": 12319
   }
  },
- "distinct_total": 4443,
- "distinct_ce_only_or_both": 68,
+ "distinct_total": 12094,
+ "distinct_ce_only_or_both": 5773,
  "unit_stats": {
-  "units_ce": 716,
-  "syntax_error_ce": 5,
-  "dup_content": 24,
-  "units_gl": 413,
-  "inherited_flavor": 4,
-  "syntax_error_gl": 3
+  "units_ce": 3359,
+  "syntax_error_ce": 8,
+  "dup_content": 863,
+  "units_gl": 847,
+  "inherited_flavor": 94,
+  "syntax_error_gl": 3,
+  "missing_repo": 1
  },
  "skipped_args": {
   "ce": {
-   "starred": 2,
-   "non-literal": 8,
-   "%-format": 1,
-   "f-string": 2,
+   "starred": 177,
+   "non-literal": 1075,
+   "%-format": 6,
+   "f-string": 248,
    "arg_separator:non-literal": 6,
-   "non-str-constant": 6
+   "non-str-constant": 40,
+   ".format": 57
   },
   "gl": {
-   "non-literal": 1294,
-   "%-format": 334,
-   "starred": 83,
-   ".format": 46,
-   "f-string": 319
+   "non-literal": 1605,
+   "%-format": 339,
+   "starred": 95,
+   ".format": 130,
+   "f-string": 391
   }
  },
  "text_ce": 0,
@@ -61,6 +63,432 @@
    "units_gl": 10,
    "strings": 27,
    "distinct": 26
+  },
+  {
+   "repo": "xiaoxiae/videos",
+   "sha": "f65794b0dfc81b225364ea776feac8326599cdaa",
+   "units_ce": 39,
+   "units_gl": 0,
+   "strings": 510,
+   "distinct": 283
+  },
+  {
+   "repo": "helblazer811/ManimML",
+   "sha": "5e8f7cb69f23919f9ec7e880fb22c1ca2f841c08",
+   "units_ce": 111,
+   "units_gl": 0,
+   "strings": 2,
+   "distinct": 2
+  },
+  {
+   "repo": "Matheart/manim-physics",
+   "sha": "d37580e07ac67d06c8dfbb78804b8a0256d1502b",
+   "units_ce": 14,
+   "units_gl": 0,
+   "strings": 0,
+   "distinct": 0
+  },
+  {
+   "repo": "jeertmans/manim-slides",
+   "sha": "c887676b9a4e6021f43e854bfc07e2a202e8031a",
+   "units_ce": 7,
+   "units_gl": 6,
+   "strings": 2,
+   "distinct": 2
+  },
+  {
+   "repo": "jeertmans/manim-tutorial",
+   "sha": "1ef4022f88d8f227b79ca38f3d2dab73bac48cad",
+   "units_ce": 5,
+   "units_gl": 3,
+   "strings": 42,
+   "distinct": 28
+  },
+  {
+   "repo": "behackl/manim-with-ease",
+   "sha": "fb1d66dd770d3035c37b7c3eca2caea0a76304d4",
+   "units_ce": 8,
+   "units_gl": 0,
+   "strings": 3,
+   "distinct": 3
+  },
+  {
+   "repo": "leekunhwee/manimce",
+   "sha": "8ca02e17450bd032196f352b6cbaba55de276f4d",
+   "units_ce": 2,
+   "units_gl": 0,
+   "strings": 20,
+   "distinct": 10
+  },
+  {
+   "repo": "manforowicz/Manim-Videos",
+   "sha": "9966fcea13dc4dd081715929a25a0fd53ba10907",
+   "units_ce": 1,
+   "units_gl": 0,
+   "strings": 46,
+   "distinct": 45
+  },
+  {
+   "repo": "ec175/spectrometry_public",
+   "sha": "4044372cd4c0e685b7e2c5b49af4f0c217a9648f",
+   "units_ce": 3,
+   "units_gl": 0,
+   "strings": 0,
+   "distinct": 0
+  },
+  {
+   "repo": "vivek3141/videos",
+   "sha": "e05b97a560c678e0936d8ad934f658006ce54520",
+   "units_ce": 1,
+   "units_gl": 38,
+   "strings": 839,
+   "distinct": 644
+  },
+  {
+   "repo": "vivek3141/dl-visualization",
+   "sha": "ab7f5dca5e8dfffd5cc1ab443dbed93a2af73901",
+   "units_ce": 0,
+   "units_gl": 18,
+   "strings": 89,
+   "distinct": 61
+  },
+  {
+   "repo": "TIGER-AI-Lab/TheoremExplainAgent",
+   "sha": "e9ece5db7756b6ded8a812eceeb936cfd02aae21",
+   "units_ce": 1,
+   "units_gl": 0,
+   "strings": 0,
+   "distinct": 0
+  },
+  {
+   "repo": "AmitSubhash/3brown1blue",
+   "sha": "fd9bf9c69ac33519acc00dc7faa21bd14b241e54",
+   "units_ce": 26,
+   "units_gl": 0,
+   "strings": 30,
+   "distinct": 22
+  },
+  {
+   "repo": "nipunramk/Reducible",
+   "sha": "88f4f8f7da11443b4e995bf0c71683c55e2cf17b",
+   "units_ce": 18,
+   "units_gl": 18,
+   "strings": 1874,
+   "distinct": 943
+  },
+  {
+   "repo": "brianamedee/Manim-Tutorials-2021",
+   "sha": "a6ee54703416b1bb6cedc1fa7249a65c1f4f268e",
+   "units_ce": 9,
+   "units_gl": 0,
+   "strings": 67,
+   "distinct": 54
+  },
+  {
+   "repo": "uwezi/manim-stuff",
+   "sha": "",
+   "strings": 0
+  },
+  {
+   "repo": "abhijithmuthyala/manim-projects",
+   "sha": "366eb3cbd945c446e3d5e3176a663832e2aab2d2",
+   "units_ce": 8,
+   "units_gl": 12,
+   "strings": 21,
+   "distinct": 16
+  },
+  {
+   "repo": "TannerGilbert/Manim-Examples",
+   "sha": "5539b0adbdfd39e8ecb92049ec773e50a6765491",
+   "units_ce": 7,
+   "units_gl": 0,
+   "strings": 3,
+   "distinct": 3
+  },
+  {
+   "repo": "cobanov/manim_examples",
+   "sha": "785ed2ffeab10625afcd53811403dde084eadff0",
+   "units_ce": 0,
+   "units_gl": 5,
+   "strings": 2,
+   "distinct": 2
+  },
+  {
+   "repo": "igreat/animations",
+   "sha": "c1776be5d2a184d56c2569064f8b7c95ab90a80a",
+   "units_ce": 24,
+   "units_gl": 0,
+   "strings": 43,
+   "distinct": 41
+  },
+  {
+   "repo": "wchen777/visualizing-polya-vector-fields",
+   "sha": "51e9226b4f6b557569d8fd6c7e8dce60b16d0a1e",
+   "units_ce": 26,
+   "units_gl": 0,
+   "strings": 108,
+   "distinct": 71
+  },
+  {
+   "repo": "mvermeeren/SoME2-Wakes",
+   "sha": "ee15a055a57e1e5442dceecde06820b4347b8158",
+   "units_ce": 3,
+   "units_gl": 0,
+   "strings": 45,
+   "distinct": 38
+  },
+  {
+   "repo": "kadsendino/some4",
+   "sha": "858e4020b3bf63da944f0fb81aad14573ae591cf",
+   "units_ce": 11,
+   "units_gl": 0,
+   "strings": 92,
+   "distinct": 76
+  },
+  {
+   "repo": "gavinkao98/Calculus_handout",
+   "sha": "021b78cade59fcace9d63f15a1e346a37a713cb8",
+   "units_ce": 74,
+   "units_gl": 0,
+   "strings": 37,
+   "distinct": 30
+  },
+  {
+   "repo": "sjchem/youtube-manim",
+   "sha": "5a8e0b0b3f8ac3c12aa83c2b1f0fdddbafba1c27",
+   "units_ce": 532,
+   "units_gl": 1,
+   "strings": 147,
+   "distinct": 134
+  },
+  {
+   "repo": "roigecode/manim-videos",
+   "sha": "b2a7f91fd931020bddb346e1fa6f1d328dc1d5ef",
+   "units_ce": 19,
+   "units_gl": 2,
+   "strings": 227,
+   "distinct": 195
+  },
+  {
+   "repo": "AAAFTEEE/ManimProjectByAFTE",
+   "sha": "cec3a7e2d418c611742c658c04d83712e553a9f1",
+   "units_ce": 15,
+   "units_gl": 0,
+   "strings": 46,
+   "distinct": 32
+  },
+  {
+   "repo": "VectorZhouu/manimce-Community-Edition-",
+   "sha": "674603efaba863c790dd78d412797704ae09a7cb",
+   "units_ce": 6,
+   "units_gl": 0,
+   "strings": 55,
+   "distinct": 55
+  },
+  {
+   "repo": "rainbowyuyu/Wisdom_Computing_Perspective",
+   "sha": "848ba630a6761048add19835512a7bc50872fd6c",
+   "units_ce": 28,
+   "units_gl": 0,
+   "strings": 2,
+   "distinct": 2
+  },
+  {
+   "repo": "NeutronStar233/Neutrons",
+   "sha": "48bbb4c54061ead66f77017b27dce2ebe55049c9",
+   "units_ce": 14,
+   "units_gl": 0,
+   "strings": 1443,
+   "distinct": 1114
+  },
+  {
+   "repo": "Huzaifa3049/math_explainer_videos",
+   "sha": "49883e1b837fa81c17ff5217cd155f0bcb8806f7",
+   "units_ce": 278,
+   "units_gl": 0,
+   "strings": 0,
+   "distinct": 0
+  },
+  {
+   "repo": "shlomi-perles/dastimator",
+   "sha": "05a6114f696a732b97858b4cefe4936545f9d283",
+   "units_ce": 22,
+   "units_gl": 0,
+   "strings": 227,
+   "distinct": 142
+  },
+  {
+   "repo": "abhigyanh/utsf-public",
+   "sha": "20ec2a81afb5d59c74e677f4a480f340b80dcc18",
+   "units_ce": 13,
+   "units_gl": 0,
+   "strings": 237,
+   "distinct": 179
+  },
+  {
+   "repo": "sotpotatis/numerical-analysis-videos",
+   "sha": "f5e692428a5a1b2e82b5fe34622f3e232b6c8615",
+   "units_ce": 19,
+   "units_gl": 0,
+   "strings": 14,
+   "distinct": 12
+  },
+  {
+   "repo": "QuiMatematica/videos",
+   "sha": "8a044ab1db4c5293a28f6a7b0e9e58782a345ba4",
+   "units_ce": 88,
+   "units_gl": 0,
+   "strings": 624,
+   "distinct": 427
+  },
+  {
+   "repo": "tiagovercosa/yt_videos",
+   "sha": "512f072b45805623c78d7b3021c5c1736a9ca4d0",
+   "units_ce": 1,
+   "units_gl": 0,
+   "strings": 14,
+   "distinct": 13
+  },
+  {
+   "repo": "rajatvd/floating-point",
+   "sha": "9236a86bfed62028451d41312da458abd53de96c",
+   "units_ce": 5,
+   "units_gl": 0,
+   "strings": 4,
+   "distinct": 2
+  },
+  {
+   "repo": "Remyuu/manim_video_FFT",
+   "sha": "77e9467b8bef22db7574a74d2e87a35ce560ee26",
+   "units_ce": 10,
+   "units_gl": 4,
+   "strings": 105,
+   "distinct": 72
+  },
+  {
+   "repo": "xiong-ZH-zq/Complex-Analysis-Visualization",
+   "sha": "d6ebabbda89b6605c1fcc17280b1a8a1c3ce13ff",
+   "units_ce": 9,
+   "units_gl": 0,
+   "strings": 40,
+   "distinct": 35
+  },
+  {
+   "repo": "thomasnield/3mds-lib",
+   "sha": "cf8b9211e08e16bab7fb15f0c7699bb752ad9d42",
+   "units_ce": 28,
+   "units_gl": 0,
+   "strings": 174,
+   "distinct": 116
+  },
+  {
+   "repo": "sutanuchaudhuri/physics-through-anim",
+   "sha": "b7188bbe18701ed26e7108757817bc91a0aa5072",
+   "units_ce": 150,
+   "units_gl": 0,
+   "strings": 198,
+   "distinct": 178
+  },
+  {
+   "repo": "Elonisme/LSTM_Manim",
+   "sha": "259ba7a944be4c6691c15064f47ebf6ae80cf510",
+   "units_ce": 17,
+   "units_gl": 0,
+   "strings": 84,
+   "distinct": 50
+  },
+  {
+   "repo": "animathica/calcanim",
+   "sha": "5a6709b6794c2875ca20f0bc0277f1080ef8fe86",
+   "units_ce": 0,
+   "units_gl": 67,
+   "strings": 1660,
+   "distinct": 1006
+  },
+  {
+   "repo": "rpw199912j/matsci_animation",
+   "sha": "cd613853a40cdee73f9cdff7bdf23a02451bb1ef",
+   "units_ce": 5,
+   "units_gl": 0,
+   "strings": 202,
+   "distinct": 87
+  },
+  {
+   "repo": "maksyche/useful-theory",
+   "sha": "d5d355fb33e8914529ac88763a1114cd3d134585",
+   "units_ce": 31,
+   "units_gl": 0,
+   "strings": 96,
+   "distinct": 71
+  },
+  {
+   "repo": "pavelzw/7circles",
+   "sha": "444cce8405da9677e27af3208e7a0df1fb4281d8",
+   "units_ce": 11,
+   "units_gl": 0,
+   "strings": 137,
+   "distinct": 79
+  },
+  {
+   "repo": "princend/manim",
+   "sha": "6850a77d9826b8f131b8e010016e5bdb8cd74d3e",
+   "units_ce": 62,
+   "units_gl": 0,
+   "strings": 78,
+   "distinct": 66
+  },
+  {
+   "repo": "macromogic/myanim",
+   "sha": "3f60230a690331ba2249e036dac6232ca73c0399",
+   "units_ce": 18,
+   "units_gl": 0,
+   "strings": 4,
+   "distinct": 4
+  },
+  {
+   "repo": "markitwecode/3Claude1Cam",
+   "sha": "ee4312364bc9484a6e4cc49c30ff2ea1462af05c",
+   "units_ce": 687,
+   "units_gl": 0,
+   "strings": 2816,
+   "distinct": 1625
+  },
+  {
+   "repo": "Poietra/studio-lab",
+   "sha": "a9fbefa397d920ee100f1217b1ca283265d17746",
+   "units_ce": 33,
+   "units_gl": 0,
+   "strings": 14,
+   "distinct": 8
+  },
+  {
+   "repo": "xiaoku0o0/manim_GD",
+   "sha": "6dbcd6a80ee340287b930457d72465dad25e6e69",
+   "units_ce": 5,
+   "units_gl": 0,
+   "strings": 146,
+   "distinct": 49
+  },
+  {
+   "repo": "mCodingLLC/VideosSampleCode",
+   "sha": "4cd26933ededb6716f9cdf954365dd1a6f169344",
+   "strings": 0
+  },
+  {
+   "repo": "Dicklesworthstone/jeffs_math_explainer_videos",
+   "sha": "d334c11b25910e67b26825ec61836c374c07a3b0",
+   "units_ce": 0,
+   "units_gl": 260,
+   "strings": 184,
+   "distinct": 96
+  },
+  {
+   "repo": "HarleyCoops/Math-to-Manim",
+   "sha": "19b58e91ed76433d18b169d71ba1dbb2573bc6e5",
+   "units_ce": 139,
+   "units_gl": 0,
+   "strings": 832,
+   "distinct": 564
   }
  ]
 }

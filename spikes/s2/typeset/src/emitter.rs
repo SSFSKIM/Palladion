@@ -519,6 +519,14 @@ impl Converter {
             .ok_or_else(|| format!("unknown command: \\{}", name))?;
         // typst alias name
         let typst_name = cmd_shape.alias.as_deref().unwrap_or(name);
+        // S2: Typst's predefined operators are detached content; emit them as `op(...)`
+        // calls so their glyphs carry a span in the equation file.
+        if self.native && matches!(self.mode, LaTeXMode::Math) {
+            if let Some((text, limits)) = typst_op(typst_name) {
+                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                return Ok(());
+            }
+        }
         // write to output
         write!(f, "{}", typst_name)?;
         Ok(())
@@ -859,6 +867,13 @@ impl Converter {
             .get_cmd(name)
             .ok_or_else(|| format!("unknown command: \\{}", name))?;
         let arg_shape = &cmd_shape.args;
+        if self.native && matches!(self.mode, LaTeXMode::Math) {
+            let alias = cmd_shape.alias.as_deref().unwrap_or(name);
+            if let (Some((text, limits)), ArgShape::Right { pattern: ArgPattern::None }) = (typst_op(alias), arg_shape) {
+                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                return Ok(());
+            }
+        }
 
         // typst alias name
         let mut typst_name = cmd_shape.alias.as_deref().unwrap_or(name);
@@ -1312,6 +1327,24 @@ impl Converter {
     }
 }
 
+/// Typst's predefined math operators (typst-library math/op.rs): name -> (text, limits).
+fn typst_op(name: &str) -> Option<(&'static str, bool)> {
+    const OPS: &[(&str, &str, bool)] = &[
+        ("arccos", "arccos", false), ("arcsin", "arcsin", false), ("arctan", "arctan", false),
+        ("arg", "arg", false), ("cos", "cos", false), ("cosh", "cosh", false), ("cot", "cot", false),
+        ("coth", "coth", false), ("csc", "csc", false), ("csch", "csch", false), ("ctg", "ctg", false),
+        ("deg", "deg", false), ("det", "det", true), ("dim", "dim", false), ("exp", "exp", false),
+        ("gcd", "gcd", true), ("lcm", "lcm", true), ("hom", "hom", false), ("id", "id", false),
+        ("im", "im", false), ("inf", "inf", true), ("ker", "ker", false), ("lg", "lg", false),
+        ("lim", "lim", true), ("liminf", "lim inf", true), ("limsup", "lim sup", true),
+        ("ln", "ln", false), ("log", "log", false), ("max", "max", true), ("min", "min", true),
+        ("mod", "mod", false), ("Pr", "Pr", true), ("sec", "sec", false), ("sech", "sech", false),
+        ("sin", "sin", false), ("sinc", "sinc", false), ("sinh", "sinh", false), ("sup", "sup", true),
+        ("tan", "tan", false), ("tanh", "tanh", false), ("tg", "tg", false), ("tr", "tr", false),
+    ];
+    OPS.iter().find(|o| o.0 == name).map(|o| (o.1, o.2))
+}
+
 pub struct Converted {
     pub typst: String,
     pub map: Vec<SpanRec>,
@@ -1361,6 +1394,41 @@ pub fn top_level_terms(input: &str) -> Vec<(u32, u32, String)> {
             continue;
         }
         let r = c.text_range();
+        if c.kind() == ItemAttachComponent {
+            // mitex attaches a whole preceding text run as the base (`= c^2`); TeX attaches
+            // scripts to the last atom only, so split the run's leading characters off.
+            let base_text = c
+                .as_node()
+                .unwrap()
+                .first_child()
+                .filter(|a| a.kind() == ClauseArgument)
+                .and_then(|a| a.first_child())
+                .filter(|t| t.kind() == ItemText);
+            if let Some(t) = base_text {
+                let mut chars: Vec<(u32, u32)> = Vec::new();
+                for tok in t.children_with_tokens() {
+                    if matches!(tok.kind(), TokenWhiteSpace | TokenLineBreak) {
+                        continue;
+                    }
+                    let s0: u32 = tok.text_range().start().into();
+                    if tok.kind() == TokenWord {
+                        for (o, ch) in tok.as_token().unwrap().text().char_indices() {
+                            chars.push((s0 + o as u32, s0 + (o + ch.len_utf8()) as u32));
+                        }
+                    } else {
+                        chars.push((s0, tok.text_range().end().into()));
+                    }
+                }
+                if chars.len() > 1 {
+                    let last = chars.pop().unwrap();
+                    for (a, b) in chars {
+                        v.push((a, b, "Char".to_string()));
+                    }
+                    v.push((last.0, r.end().into(), "ItemAttachComponent".to_string()));
+                    continue;
+                }
+            }
+        }
         v.push((r.start().into(), r.end().into(), format!("{:?}", c.kind())));
     }
     v

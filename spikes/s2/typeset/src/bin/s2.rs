@@ -52,6 +52,16 @@ fn main() {
             let r = typeset(&sh, &args[2], &Options { native, items: true });
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
         }
+        Some("dump") => {
+            let sh = Shared::new();
+            let c = emitter::convert_math_mapped(&args[2], true).unwrap();
+            let (doc, _) = equation_doc(&c.typst);
+            let w = sh.world(doc);
+            let d = typst::compile::<typst_layout::PagedDocument>(&w).output.unwrap();
+            let f = &d.pages()[0].frame;
+            println!("page size {:?}", f.size());
+            dump(f, 0);
+        }
         Some("parse") => println!("{}", emitter::parse_debug(&args[2])),
         Some("terms") => println!("{:?}", emitter::top_level_terms(&args[2])),
         Some("worker") | None => {
@@ -90,5 +100,21 @@ fn main() {
             }
         }
         _ => eprintln!("usage: s2 [worker|one TEX [--native]|parse TEX|terms TEX]"),
+    }
+}
+
+#[allow(dead_code)]
+pub fn dump(frame: &typst::layout::Frame, depth: usize) {
+    for (p, it) in frame.items() {
+        let pad = " ".repeat(depth * 2);
+        match it {
+            typst::layout::FrameItem::Group(g) => {
+                println!("{pad}group at {:?} size {:?} baseline {:?}", p, g.frame.size(), g.frame.baseline());
+                dump(&g.frame, depth + 1);
+            }
+            typst::layout::FrameItem::Text(t) => println!("{pad}text at {:?} {:?}", p, t.text),
+            typst::layout::FrameItem::Shape(_, _) => println!("{pad}shape at {:?}", p),
+            _ => println!("{pad}other"),
+        }
     }
 }

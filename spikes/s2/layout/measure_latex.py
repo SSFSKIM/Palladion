@@ -48,9 +48,9 @@ def run_one(req):
     if is_multiline(req["tex"]):
         body = r"\begin{aligned}[t]" + body + r"\end{aligned}"
     d = tempfile.mkdtemp(dir=WORK)
-    outp = os.path.join(d, "m.json")
+    outp = os.path.join(d, "m.json"); outrel = "m.json"
     doc = PREAMBLE + "\\setbox0=\\hbox{$\\displaystyle " + body + "$}\n" \
-        + "\\directlua{s2_measure(0, \"%s\")}\n\\end{document}\n" % outp
+        + "\\directlua{s2_measure(0, \"%s\")}\n\\end{document}\n" % outrel
     with open(os.path.join(d, "m.tex"), "w") as f:
         f.write(doc)
     try:
