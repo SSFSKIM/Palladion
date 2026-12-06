@@ -129,7 +129,7 @@ Dated rulings by the owner.
 | Remaining spec-v4 items | all adopted: reference strategy without a CPU Tier-1 oracle, frame and render keys, no-visible-seam across hosts, versioned wire format, phase edges, tiers and approval records, cap outside the agent's reach and ledger outside the repository, timing idiom, priorities, invariants as properties | 2026-12-06 |
 | Second Mac | an M2 Pro with 16 GB is available over SSH | 2026-12-06 |
 | Manim parity | the rendered look and the motion of mathematics scenes match a pinned Manim CE release (not ManimGL); not pixel identity | 2026-12-06 |
-| Manim parity source data | the owner's existing Manim CE videos, supplied outside the repository (229 videos, indexed in `~/.local/share/palladion-manim-ref/INDEX.md`); they fix the pinned parity release at Manim CE 0.20.1 | 2026-12-06 |
+| Manim parity source data | the owner's existing Manim CE videos, supplied outside the repository (337 videos, indexed in `~/.local/share/palladion-manim-ref/INDEX.md`); they fix the pinned parity release at Manim CE 0.20.1 | 2026-12-06 |
 | Blending of 2D layers | among themselves in sRGB-encoded values, as Manim does; 3D and the overlay-over-scene composite stay linear | 2026-12-06 |
 | Blob remote | Cloudflare R2 (S3 API, no egress fees, presigned HTTPS URLs that providers can fetch for reference-video conditioning) | 2026-12-06 |
 | Draft and final | drafts are lower-resolution renders of the same request (Wan 3.0 480p) for composition and timing; finals are 720p/1080p; Prime is not a tier by default; approval binds to the delivered asset's hash | 2026-12-06 |
