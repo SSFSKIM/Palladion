@@ -178,7 +178,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I5`.
 - **Design inheritance:** Root `I5` (typesetting library, provenance); `A3` (layout tolerance), `A5`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `in-flight` (dispatched 2026-12-06).
+- **Status:** `done` (2026-12-06). Coverage 97.4% of 32,046 strings; layout fails the registered 90% bar with the plain emitter (73.0%) and reaches 87.5% on the registered sample and 91.0% on the pre-registered holdout with a TeX spacing model and classic TeX font parameters, so the verdict is to extend the emitter, not to promote external TeX; provenance, latency (0.18 ms median unseen on the L4), robustness on real input (zero events) and SVG import pass. Its parent-impact items are folded into `C1` and `C2` as advisory inheritance.
 
 #### S3: GPU Substrate — RHI Shape on Vulkan & Metal 4, Core-WebGPU Validity, Slang Targets, Transparency — `spike (findings, never a merge)`
 
@@ -244,7 +244,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Sizing:** the plan runs three tracks in parallel (IR and evaluation; RHI and backends; daemon and typesetting), joined by `G4`. If the plan trips the split signals at dispatch, `C1` becomes a composite of those tracks with `G4`–`G7` as its recomposition.
 - **Edges:** `blocked-by: S1, S2, S3, S5`; `blocks: C2, C3, C4, C5, C7, C8, C9, C10, C11`.
 - **Contracts:** first implementation of what becomes `X1`, `X3`, `X4`, `X6`.
-- **Design inheritance:** root `I1`–`I6`; `P1-D1`–`P1-D8`; the verdicts of `S1`, `S2`, `S3`, `S5`; `A3`, `A4`.
+- **Design inheritance:** root `I1`–`I6`; `P1-D1`–`P1-D8`; the verdicts of `S1`, `S2`, `S3`, `S5`; `A3`, `A4`. From `S2` (advisory): the emitter carries a TeX spacing model and the bundled math font uses classic TeX script parameters, without which layout misses `A3`'s tolerance and Manim parity; provenance needs an offset map to the source, native emission for every construct that draws marks, and scripts re-attached to their atom; the in-daemon typesetter runs with a macro-expansion budget, a depth check and a large stack, with `A5`'s watchdog as the backstop. From `S5`: the render preset fixes which expression evaluator a render uses.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by S1, S2, S3, S5)`.
 
@@ -265,7 +265,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - Every compositor shader passes the conformance lane; illustrated scenes join `examples/`; throughput on `W-illus` is reported at each milestone.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I2`, `I3`, `I4`, `I6`.
-- **Design inheritance:** root `I4` Tier 0 and content-kernel mechanisms; `S1`, `S2` verdicts; `A3`.
+- **Design inheritance:** root `I4` Tier 0 and content-kernel mechanisms; `S1`, `S2` verdicts; `A3`. From `S2` (advisory): the SVG importer keeps the source XML beside `usvg`'s tree so `tspan` ids, ids inside `symbol`s and class names survive, and external images go through the blob store, not `usvg`'s file loader.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
@@ -474,7 +474,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | Child | Grain | Artifact | Status | Closing Evidence |
 |---|---|---|---|---|
 | `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `in-flight` (branch `spike/s1`) | — |
-| `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `in-flight` (branch `spike/s2`) | — |
+| `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `done` | findings `c709ff2` on `spike/s2` (corpus counts and usage rankings under `spikes/s2/` there); parent impact folded into `C1`, `C2` |
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `in-flight` (branch `spike/s3`) | — |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `in-flight` (narration pending) | interim findings `033d521` on `spike/s4` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
