@@ -1,301 +1,393 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 54185ca2b2dbd5fd581a056c6cac891cece8d036 (sha256:a3f6d07f65c97038ffae528deec6294053742ca85b864dc21a26fd8c34c66f05)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 402427dcd52e620188f634c2b04a83632db6b486 (sha256:9095fdb7a44fc035bc54738d56776668ed4d6fcbcf9ec4c122875c2050f6eccb)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
-Build Palladion's first complete, production-usable AI-studio engine. When Phase 1 closes, an automated AI-studio pipeline can author a single declarative Python script combining narrated `GenSpeech` cues, Manim-vocabulary math visualizations, Kurzgesagt-styled 2D illustrations (vectors, imported SVGs, animated data charts, and 2D puppet rigs), Tier-1 Forward PBR 3D scenes with orthogonal 2D-in-3D math/labels, and Procedural→Generative conditioned Seedance/image-gen cuts—iterate in ~1-second warm lint-and-contact-sheet loops, materialize external media under transactional budget and lockfile isolation, and output fast hardware-encoded or archival-master 4K60 narrated MP4s on both macOS Apple Silicon (Metal 4) and Linux GPU servers (Vulkan 1.3/1.4).
+Build the engine for the daily workload: mathematics, 2D illustration and some 3D, narrated, with occasional generative cuts. When Phase 1 closes, an automated studio pipeline authors a video as a program of sections in declarative Python, iterates on a section in about one second, materializes speech and generative media under spend control, and renders narrated 4K60 masters on macOS Apple Silicon and Linux GPU, re-rendering only the sections an edit touched.
 
-At Phase 1 Recomposition, the validated cross-phase contracts (`X1`–`X6` in the Root Spec) freeze for `P2`–`P5` based on real production-scene experience rather than a single early fixture.
+Phase 1 is done when three real videos have shipped through it and the owner has looked at them, when agents that have never seen the API can author sections with it, and when pinned workloads render at the registered speeds. At Recomposition the cross-phase contracts `X1`–`X6` of the root spec freeze on that evidence.
+
+Terms (`Section`, `Program`, `frame key`, `render epoch`, `blob store`, the three trust roles) are defined in the root spec.
 
 ## Parent-Level Acceptance
 
-Closing Phase 1 as a whole requires passing all five end-to-end checks on **both** macOS Apple Silicon (Metal 4) and Linux GPU (Vulkan 1.3/1.4):
+All six hold on macOS Apple Silicon and on the Linux reference machine (`P1-D5`).
 
-1. **A1 — End-to-End Narrated Multi-Domain Showcase Render:**
-   - Run `palladion-materializer materialize examples/p1_showcase.py --budget-usd 0 --provider mock`, `palladion lint examples/p1_showcase.py --strict`, and `palladion render examples/p1_showcase.py --preset master-4k60 --out out/p1_showcase.mp4`.
-   - The showcase script exercises: `GenSpeech` narration driving STN cues, `Sequential`/`beat()` chaining, `MathTex` structural AST tree-diff `MorphEquation` (including rendered `C3`+`C2` contour morphs and `Create`/`Write` curve trim), FP64 deep-zoom `NumberPlane` (1,000× zoom), `C3`+`C4` PBR `ParametricSurface`, imported SVG + Kurzgesagt `TactileStyle` (clipped rim highlight, grain, soft shadow), animated `BarChart` + Sugiyama `FlowChart`, 2D puppet rig with stateless 2-bone IK + baked 240 Hz FABRIK & follow-through spring, Tier-1 Forward OpenPBR 3D glTF model + 12-layer overlapping translucent surface stack (exact unbounded alpha-OIT Depth Peeling with `(depth, draw_id)` coplanar ordering) + Tier-1 thin-glass material + `PlanarInWorld` Slug equation + `Curve3D` ribbon + correlated uncovered-HDR sub-frame 2D/3D motion blur, and a Procedural→Generative conditioned `GenVideo` clip with cadence/color conform and micro-crossfade.
-   - Expected result: `lint --strict` (running Layer-2 CPU sweep plus Layer-3 `640×360` AOV checks at all settled key-pose midpoints, 3-frame clip/transition boundary brackets `[t-1, t, t+1]`, Layer-2-flagged intervals, and uniform `0.5 s` stride, logging sampled timestamps in JSON) exits 0 with zero errors on `p1_showcase.py` AND achieves **0 error-level false positives** across a clean ≥10-scene multi-style studio corpus (math/morphs, Kurzgesagt layered tactile SVGs with intentional decorative overlap, charts, 2D rigs, Tier-1 3D + `PlanarInWorld`, fades, and conditioned `GenVideo`); 4K60 MP4 decodes cleanly via `ffprobe` with exact frame count, EBU R128 normalized stereo audio aligned within ±1 frame of visual cues (priming-compensated), and zero visual corruption.
-2. **A2 — `<= 1.0 s` Warm Agent Edit-Lint-Preview Loop:**
-   - With warm `palladiond` and `palladion-typeset-helper` running, edit an equation parameter and a layout gap in `examples/p1_showcase.py`, re-run plain `python3` via `palladion lint --json` + `palladion contact-sheet --grid 4x3 --overlay-ids --out /tmp/sheet.png` (~640×360 per cell).
-   - Expected result: median warm turnaround (full Python run → whole IR send → STN/layout/lint + 12-cell contact sheet PNG) is **`<= 1.0 s`** on Apple M1 Max and Linux GPU, and every lint diagnostic includes stable semantic node ID and Python `file:line`.
-3. **A3 — Conditioning Staleness Fidelity, Cached-vs-Uncached Parity & Raw-Frame Shard Parity:**
-   - **Coarse-hash + pixel-compare conditioning:** Editing an unrelated off-time clip, changing a disjoint key on the same track, or bumping the engine build does **not** mark a locked conditioning asset stale (after a coarse-hash miss, local re-render matches the frozen conditioning image within `max_abs_diff <= 1/255` and `PSNR >= 50 dB`). Editing a prompt/seed OR making a change that visibly alters the conditioning frame (such as moving a contributing neighbor keyframe or flipping `1e-8`→`2e-8` / `-0.0`→`+0.0` on a visible branch) emits `STALE_CONDITIONING` without silently re-spending.
-   - **Cached-vs-uncached parity (`--no-cache` gate):** Rendering `p1_showcase.py` with static-interval caches enabled (default) vs. `--no-cache` on the same host produces **bit-identical** raw frames on static 2D strip/layer and static shadow/IBL caches, and `max_abs_diff <= 1e-4` linear (`PSNR >= 60 dB`, zero tile-boundary seam) on selective uniform-tile static-3D caches.
-   - **Raw-frame random-access & shard parity (leaked-state check on one pinned Linux host):** Rendering `p1_showcase.py` via CLI in arbitrary non-aligned shards (`--frame-range 0:137`, `137:419`, `419:600`, spanning a moving baked FABRIK/spring rig) AND rendering a shuffled random-access frame list on cold caches produces **bit-identical raw uncompressed frames** compared to a monolithic `0:600` render on the same pinned host/GPU/driver before feeding the single final delivery encode + audio mux.
-4. **A4 — Visual Correctness Against Stratified 256-Sample CPU Oracle:**
-   - Run `ctest --preset release -L oracle` on both Metal 4 and Vulkan 1.3/1.4 against the **256-sample 2D `(0,8,2)`-net Sobol / 16×16 CMJ CPU reference oracle** (resolving 257 coverage levels on axis-aligned edges; bounded in Tier 1 to the Tier-1 analytical shading/peeling/2D-in-3D/OCIO/AOV specification—shadow-map bias/PCF and prefiltered-IBL approximation errors are excluded from the 42 dB bar and verified via Metal-vs-Vulkan parity and shadow/energy sanity tests) covering: abutting flat SVG shapes (`PSNR >= 48 dB`, zero conflation bleed, single-pixel `max abs linear error` within `S2`'s mask-width-calibrated floor: `<= 0.005` for 256-bit/hybrid or `<= 0.016` for 64-bit), `Screen` and `PlanarInWorld` `DisplayReferred` exact hex preservation (zero view-transform shift), `SceneReferred` OpenPBR (with 4× MSAA + exact 12-layer alpha-OIT Depth Peeling including coplanar `(depth, draw_id)` equal-depth surfaces, tested separately from Tier-1 thin-glass Fresnel/alpha approximation) + bundled AgX & built-in ACES 2.1, HDR moving-highlight no-overlay fixture (`TM(mean_i(L_i))`), both two-sample partial-occlusion counterexamples under selective static-3D caching (`(White,Black)→0.50` and `(Black,White)→1.00`) + coincident 2D/3D edge sample correlation + `PSNR >= 42 dB` on motion-blurred occluded overlays, smooth two-layer HDR gather bokeh on large CoC (`r_CoC > 2 px`, no ghosting), PQ/HDR10 203-nit graphics-white output, per-entity visibility counters (including two overlapping focal 3D spheres) and per-entity contrast (opaque label over a varying checkerboard plus overlapping/in-world labels behind translucency), and `DISPLAY_BEHIND_TRANSMISSIVE` lint detection.
-5. **A5 — Closed `ScenePackage`, Three-Role Trust & Transactional Spend Isolation:**
-   - Export a post-materialization `ScenePackage` (`.pldn`)—originally built from a scene containing mock speech cues, a build-time sampled SciPy curve, and a baked `StatefulDomain` spring—and render it in an environment with **no Python interpreter installed** and **network disabled**: raw frames match the local render bit-for-bit.
-   - Automated security/contract tests verify: (a) untrusted IR referencing paths outside declared project roots is rejected by `palladiond`; (b) agent Python cannot access `palladion-materializer` provider secrets; (c) calling `float()`/`bool()` on `Time`, `RuntimeInput`, unresolved container `placed_bounds`, unmaterialized `GenSpeech` duration, or cold-cache `MathTex(engine="tex").intrinsic_width` (`UNMATERIALIZED_EXTERNAL_TEX`) raises a structured fix diagnostic, while `float(eq.intrinsic_width)` on a `Constant` in-daemon `MathTex` succeeds; (d) `Time * RuntimeInput` entering a baked sink fails with `RUNTIME_INPUT_IN_BAKED_SINK`; (e) Pass-2 speech drift fails with `SPEECH_REQUEST_DRIFT`; (f) on a fresh clone with `palladion.budget.db` deleted/empty, materializing one new asset merges monotonically into committed `palladion.lock.json` while preserving all existing paid bindings with zero re-spend; concurrent `--refresh` races respect the budget ledger, two distinct concurrent paid completions survive a simulated crash between SQLite `completed_not_in_lock` commit and lockfile merge via startup replay, and a dropped provider reply enters `UNKNOWN_PENDING_RECONCILE` without resubmitting; (g) C++23 IR/curve/daemon/security tests pass under **ASan + UBSan** and bounded **libFuzzer** corpus regression passes with zero crashes across IPC framing, FlatBuffers `Verify*`, `ExprIR`, SVG, glTF, and `.pldn` parsers.
+1. **A1 — Three real videos.** Agents author, from briefs and holding only the shipped guide, stubs and CLI:
+   - (a) a narrated mathematics video of at least 8 minutes with real synthesized speech;
+   - (b) a Kurzgesagt-style illustrated explainer of at least 3 minutes;
+   - (c) a mixed video of at least 2 minutes with Tier-1 3D mathematics and at least one real conditioned generative video cut.
+   Each builds to closed `ScenePackage`s, passes `lint --strict` with zero errors, and renders a 4K60 master with loudness-normalized narration and a caption file. Every visual cue fires within ±1 frame of its cue timestamp in the lockfile. **The owner reviews each video and signs it off**; their notes become corrective work before closure.
+2. **A2 — Agent authoring.** On 24 held-out section briefs, run three times each (72 runs) by cold-context mid-tier agents with a limit of 6 build attempts and 10 minutes per run, where success means the section builds, `lint --strict` reports zero errors, and every hidden assertion over the layout dump and IR passes: at least 85% of runs succeed; at least 60% build on the first attempt; median attempts are 2 or fewer; every brief succeeds at least once; every failure caused by a non-existent API produced a diagnostic naming the fix. On the mathematics stratum the owner prefers the Palladion result over a Manim baseline in at least 8 of 12 blind pairs. *(These thresholds are priors. `S1` measures the baseline and proposes final numbers before `C3` starts; after that they are fixed.)*
+3. **A3 — Speed.** Measured wall-clock on the reference machines with the pinned workloads of `P1-D5`, including encode:
+   - **Edit loop:** after a local edit in a section of up to 60 seconds, plain `python3` → IR → solve, layout and lint → 12-cell contact sheet completes in a median of 1.0 s or less with warm daemon and helper. The same bound holds when the edit changes an `ExprIR` expression.
+   - **Master throughput at 4K60:** `W-math` at 60 fps or more without motion blur and 15 fps or more with it; `W-illus` at 15 fps or more; `W-3d` at 15 fps or more.
+   - **Preview throughput at 1080p:** `W-math` and `W-3d` at 60 fps or more; `W-illus` at 30 fps or more.
+   - **Incremental render:** after editing one section of video (a), the master rebuild re-renders that section only, reuses every other section's encoded chunks, and takes no longer than that section's render plus assembly.
+   *(Bars are pre-registered here. `S2` and `S4` may propose a revision with evidence before `C1` starts; after that they are fixed, and a miss reopens the mechanism, not the bar.)*
+4. **A4 — Visual correctness.** The reference suite of root `I4` passes on the Phase 1 backend route and in the core-WebGPU conformance lane:
+   - abutting flat shapes show zero conflation bleed and at least 48 dB PSNR against the 2D coverage reference;
+   - an opaque display-referred sRGB colour is byte-identical on sRGB output and within ΔE2000 of 1 on Display P3 and PQ output, on `Screen` and `PlanarInWorld`;
+   - GPU colour matches OpenColorIO's CPU processor for AgX and ACES 2.1 within one code value at 8 bits;
+   - a 12-layer translucent stack equals sorted back-to-front compositing, including coplanar layers from distinct draws; a preview that caps layers reports it;
+   - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair read as two shutter steps (`0.50` and `1.00`); a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
+   - analytic 3D fixtures (white furnace, Lambert sphere, grey card at known EV) pass; Khronos glTF sample models and the in-scope resvg tests pass at their stated loose tolerances; equation layout stays within tolerance of real LaTeX on the comparison set; plots of `tan x`, `1/x` and `floor x` do not connect across discontinuities (tolerances for the external suites are registered in `C7`'s plan before its first run; the LaTeX tolerance is the one `S3` set);
+   - per-entity coverage returns 0 for a fully hidden focal object, `t` behind an occluder of transmittance `t`, and correct fractions for two overlapping focal spheres.
+5. **A5 — Reproducibility and portability.**
+   - A program's `.pldn` packages plus their hydrated blobs render on a second machine with no Python interpreter, no network, an initially empty asset cache and the origin machine unreachable.
+   - On one host, raw frames are bit-identical between cached and `--no-cache` renders, between monolithic and shuffled random-access renders on cold caches, and across non-aligned shards (`0:137`, `137:419`, `419:600`) of a section with a moving baked rig.
+   - Encoded chunks concatenated by stream copy decode to exactly the frames of a single-pass encode's source.
+6. **A6 — Trust and spend.**
+   - **Brokered profile:** with the materializer running under another principal, a section script cannot read provider credentials, cannot write the ledger, lockfile or blob store, and cannot cause a paid request except through a declared generation node.
+   - **Local profile:** the documentation states that it provides accident containment only.
+   - **Spend:** two concurrent refreshes racing for one remaining attempt make at most one provider call; a dropped provider reply enters `UNKNOWN_PENDING_RECONCILE` and is not resubmitted; a crash on either side of the durable acknowledgement loses no paid completion; a second build that would change a speech request fails with `SPEECH_REQUEST_DRIFT`; a final-tier request without approval is refused.
+   - **Fresh clone:** with an empty ledger and asset cache and access to the blob remote, materializing one new asset keeps every existing binding and re-spends nothing.
+   - **Conditioning:** an unrelated edit and a render-epoch change with identical pixels both reuse the asset; a render-epoch change with visibly different pixels, a moved contributing keyframe, and a prompt edit each raise `STALE_CONDITIONING`; none spends.
+   - **Authoring guards:** `float()`/`bool()` on each of the five forbidden cases of root `I1` raises its diagnostic and succeeds on a `Constant`; a `Time × RuntimeInput` value entering a baked sink fails with `RUNTIME_INPUT_IN_BAKED_SINK`.
+   - **Hardening:** an IR referencing a path outside declared roots is rejected; a helper panic, hang and runaway allocation each leave the daemon serving the next job on both operating systems; sanitizer builds and fuzz corpora for the third-party-format parsers run clean.
 
 ## Design
 
-Phase 1 inherits the six binding invariants `I1`–`I6` from `docs/doperpowers/specs/2026-12-05-palladion-design.md`. Internal layouts, wire formats, and build wiring below are **advisory** during Phase 1 (coordinated via `docs/doperpowers/plans/phase1-interface-ledger.md`) and freeze into `X1`–`X6` only at Phase 1 Recomposition.
+Phase 1 inherits `I1`–`I6` from the root. The rules below are local to Phase 1.
 
-### P1-D1. Repository & Build Layout (Advisory — owned and refined by `C1` + Interface Ledger)
+### P1-D1. Repository Layout (advisory — owned by `C1`)
 
-- `cpp/ir/` — IR schemas (FlatBuffers `.fbs`/`.bfbs` serialized with `ForceDefaults(true)` and explicit IEEE-754 bit fields for `ExprIR` float literals), **schema-generated canonical BLAKE3 hasher** (build-time `.bfbs` codegen iterating all fields in canonical ID order with exact IEEE-754 bit hashing, explicit `(hash_ignore)` skips only), transitive `{has_runtime_input, has_time}` validator, `ExprIR` + IR-level forward-mode AD.
-- `cpp/eval/` — Flicks clock, convex STN cue solver, Property Track Stack, `EvaluatedScene`, shutter-interval `FrameSnapshot`, key-pose/continuous layout orchestrator, `StatefulDomain` bakery (240 Hz cubic/Hermite).
-- `cpp/curve/` — CPU curve kernel (arc-length trim, dash, `ClipperOffset` parallel inset/offset, adaptive flattening + **Clipper2** booleans, topology-aware morphing, SVG parser/importer).
-- `cpp/render/` — `RenderDelegate` (per-entity visibility counters, `EntityID`, pre-overlay `BackdropRadiance`, scissored per-entity backdrop queries), Render Graph, C++23 SIMD Sparse Strips (analytic + per-sample bitmask), Slang 2D Layer Compositor, Clean Tier-1 Forward OpenPBR + 4× core MSAA + exact unbounded/preview alpha-OIT Depth Peeling with `(depth, draw_id)` coplanar tie-breaking + selective static-3D caching + motion/small-CoC adaptive `N` correlated uncovered-HDR resolver + two-layer HDR gather bokeh DoF post-pass, Public-Domain Slug `InWorldCard`, OpenColorIO 2.6 (built-in ACES 2.1 + bundled AgX config), and core 256-sample stratified `(0,8,2)`-net Sobol / 16×16 CMJ CPU Reference Oracle + fixtures.
-- `cpp/rhi/` — Thin native Vulkan 1.3/1.4 and Metal 4 RHI + Slang compiler with per-target reflection, WGSL CI compile check (`slangc -target wgsl` + `tint`/`naga`), and `SPIRV-Cross`/`Naga` backup toolchain if Slang experimental MSL/WGSL hits bugs.
-- `cpp/media/` — Standard `libavcodec`/`libavformat` wrapper driving hardware encoders (`hevc_nvenc` / `hevc_videotoolbox`), software masters (`libx265`, `libsvtav1`, ProRes 4444 alpha, `FFV1`), and single-pass final narration muxer (offset/gain/fades/EBU R128/priming).
-- `cpp/daemon/` — Crash-only local Unix-socket `palladiond` with serialized FIFO queue, project-root path jail, `palladion-typeset-helper` supervisor (`setrlimit` + `SIGKILL` watchdog), Layer-2 & Layer-3 linter, contact-sheet & slice CLI, and stateless `--worker --frame-range` mode.
-- `rust/palladion_typeset_helper/` — Standalone recyclable Rust helper binary embedding `taffy` + `typst` + `mitex_parser` (rowan AST emitter) + `ttf_parser` + bundled exact-version Latin/Math/Mono/CJK fonts (direct Rust→Rust `taffy`↔`typst` measurement inside the helper).
-- `shaders/` — Single-source Slang modules (standard WGSL core limits for Tier 0/1).
-- `python/palladion/` — Approach D Python SDK (`ir`, `expr`, `math`, `gfx2d`, `charts`, `rig2d`, `scene3d`, `themes`, `genai`, `audio`, `cli`) + strictly separate `python/palladion_materializer/` package/binary (provider adapters, forced-aligner fallback, machine-local SQLite WAL `palladion.budget.db` spend/crash-journal ledger, Pass-2 speech drift check, exclusive-locked monotonic `palladion.lock.json` merger).
-- `spikes/` & `tests/` — Labeled Wave-0 spike prototypes and unit/security/oracle/showcase test suites.
+- `python/palladion/` — the authoring SDK; `python/palladion_materializer/` — the materializer, a separate package and executable.
+- `cpp/ir/` (schema, generated canonical hash, binding-time validator, `ExprIR` evaluators), `cpp/eval/` (time, timing solve, tracks, `EvaluatedScene`, `FrameSnapshot`, bakes), `cpp/curve/` (2D content kernel), `cpp/render/` (`RenderDelegate`, Tier 0, compositor, Tier 1, colour, diagnostics), `cpp/rhi/` (RHI interface and the backend route `F1` selects), `cpp/media/` (encode, mux, assembly), `cpp/daemon/` (`palladiond`, helper supervision, lint, CLI modes).
+- `rust/palladion_typeset_helper/` — layout, typesetting, SVG parsing.
+- `shaders/` — single-source Slang. `corpus/` — the `S1` corpus sections, run in CI. `tests/` — unit, reference, parity, hardening. `spikes/` — Wave-0 prototypes, never merged into production paths.
 
-### P1-D2. Sequencing Rule — Spikes → Vertical Slice → Parallel Breadth → Contract Freeze
+### P1-D2. Sequencing (binding — breadth is never built on unmeasured unknowns)
 
-- **`[binding — prevents building Wave-2 breadth atop unverified empirical unknowns]`**
-  1. **Wave 0 (`S1`–`S5`):** All five spikes run in parallel first. `S1`–`S4` gate `C1`; `S5` is a non-blocking early Phase-2 gate. Findings land in `docs/doperpowers/ledgers/2026-12-05-p1-<id>-findings.md` with pre-registered pass/fail bars.
-  2. **Wave 1 (`C1`):** Vertical Slice establishes working end-to-end seams, ships the core 256-sample stratified `(0,8,2)`-net Sobol / 16×16 CMJ CPU Reference Oracle, schema-generated hasher, and ASan/UBSan CI baseline, exercising mock speech, build-time opaque curve sampling, baked 1D spring, per-entity diagnostic queries, and both Metal 4 + Vulkan rendering before Wave 2 fans out.
-  3. **Wave 2 (`C2`–`C6`):** Five strictly parallel subsystem children evolve shared interfaces flexibly through `docs/doperpowers/plans/phase1-interface-ledger.md` (no premature permanent freeze).
-  4. **Recomposition:** Verify `A1`–`A5`, run Scale Review, and formally freeze `X1`–`X6` for `P2`–`P5`.
+1. **Wave 0 (`S1`–`S5`)** runs in parallel. `S1`–`S4` gate `C1`; `S5` gates `C5`. Each spike writes findings to `docs/doperpowers/ledgers/2026-12-05-p1-<id>-findings.md` against the bars registered in its section.
+2. **Wave 1 (`C1`)** is a walking skeleton: one real corpus section from Python to MP4, with the build, CI, trunk and core contracts.
+3. **Wave 2 (`C2`–`C7`)** runs in parallel on trunk.
+4. **Wave 3 (`C8`)** produces the three videos and the acceptance measurements.
+5. **Recomposition** verifies `A1`–`A6`, runs the Scale Review, and freezes `X1`–`X6`.
+
+### P1-D3. The Corpus Is the Workload (binding — keeps every child aimed at real videos)
+
+`S1` produces 15–20 target section scripts for real videos in the daily mix, approved as a list by the owner. That corpus is the workload for the other spikes, the feature census that orders Wave-2 work, the fixture set for lint, the source of the pinned workloads, and the CI suite from `C1` onward. A feature no corpus section uses is deferred to `P2` unless the owner overrules; the standing candidates are the large-bokeh gather pass and PQ HDR10 output. Held-out briefs for `A2` are written by `S1` and kept outside this repository.
+
+### P1-D4. Trunk and Schema (binding — replaces long-lived branches coordinated by a document)
+
+Children merge to trunk in milestones, behind the corpus CI. One schema owner, the session holding this composite, lands shared IR additions on trunk; children rebase onto them. Parallel branches never reserve field-id ranges: FlatBuffers explicit ids must be contiguous from zero, so reserved gaps do not compile. The interface ledger (`docs/doperpowers/plans/phase1-interface-ledger.md`) records every shared record, diagnostic code and diagnostic buffer with its owner and consumers; it coordinates, and the schema on trunk is the contract.
+
+### P1-D5. Reference Machines, Workloads and Prerequisites (binding — the bars mean nothing without them)
+
+- **Machines:** the Apple M1 Max development machine (macOS 27); one Linux reference machine with an NVIDIA GPU, pinned by model and driver, with a capability manifest (the Vulkan features Tier 1 requires, such as sample-rate shading, and HEVC hardware encoding). Vulkan 1.3 devices need explicit feature checks; a version number does not qualify a device.
+- **Workloads**, taken from the corpus and fixed by `S1`: `W-math` (a typical 2D mathematics section), `W-illus` (a heavy illustrated section, on the order of 10⁴ paths and 50 filtered layers), `W-3d` (a Tier-1 section with translucent parametric surfaces and in-world labels).
+- **Prerequisites and their owners:**
+
+| Prerequisite | Needed by | Owner |
+|---|---|---|
+| Ruling on `F1` (backend rule) and `F2` (2D art source) | gate | the owner |
+| Linux reference machine | `S2`, `S4` Linux measurements; all Linux acceptance | the owner decides how it is provided; this composite's session provisions it |
+| Approved corpus list | `S1` | the owner, on `S1`'s proposal |
+| Spend cap and provider keys for real calls | `S5`, `C5`, `C8` | the owner |
+| Provider-side quota or prepaid balance (the hard cap) | before any real-budget materialization | the owner |
+| Look reviews | `C1` exit, `C8` | the owner |
+
+### P1-D6. Acceptance Style (binding)
+
+Child acceptance is written as properties and fixtures. A mechanism named in an acceptance bullet is advisory. A child that replaces a mechanism reports it to this composite's writer in its ledger; a child that cannot meet a property raises it as parent impact.
 
 ---
 
 ## Children
 
-### Wave 0 — De-Risking Spikes (Deliverable = Findings, Never a Merge)
+### Wave 0 — Spikes (deliverable = findings, never a merge)
 
-#### S1: Lean `ExprIR` Tracing, Selective Float-Escape & IR Forward-Mode AD — `spike (findings, never a merge)`
+#### S1: Authoring Corpus and Cold-Agent Baseline — `spike`
 
-- **Purpose:** Retire Unknown `U1`: validate Approach D Python expression tracing (`__array_ufunc__` + explicit `__array_function__` allowlist), selective float-escape rules (allowing `Constant` and in-daemon intrinsic queries while rejecting `Time`/`RuntimeInput`/placed-bounds/cold-TeX/unmaterialized cues), and IR-level forward-mode AD accuracy. *(No IR-diff sessions or forked Python worker pool needed under `A2 <= 1.0 s`.)*
-- **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md`) verifying:
-  - Trace matrix covering arithmetic, `__array_ufunc__`, and explicit `__array_function__` allowlist (`where`, `dot`, `sum`, `clip`, `linalg.norm`), plus transitive `{has_runtime_input, has_time}` dependency propagation (including `Time * RuntimeInput`).
-  - IR forward-mode AD derivatives matching high-precision finite differences within `< 1e-6` on representative 2D/3D parametric curves and surfaces.
-  - Selective float-escape tests proving `Constant` intrinsic float queries emit closed literals, while `Time`, `RuntimeInput`, `placed_bounds`, unmaterialized speech cues, and cold-cache `engine="tex"` raise actionable diagnostics.
+- **Purpose:** Retire `U1`. Establish what the daily workload contains and whether agents can write the API, before the IR is built around it.
+- **Acceptance:** a findings report with:
+  - **Corpus:** 15–20 section briefs and target scripts covering mathematics, illustrated explainer, charts and data, 3D mathematics, and a generative cut, written against type stubs, a pure-Python IR builder and validator (binding times, float-escape rule, section model; no renderer), and a draft agent guide. The brief list is approved by the owner before scripts are written.
+  - **Census:** a table of the primitives, effects and timing patterns each script uses; the three pinned workloads; the list of features nothing uses.
+  - **Cold-agent baseline:** mid-tier agents with cold context, holding only guide, stubs and validator, author at least 12 held-out briefs. Reported: success rate, first-attempt build rate, attempts to valid, and failures by class (non-existent API, float escape, timing model, section boundary).
+  - **Verdicts**, each by a registered rule: `play`-shaped sugar versus a did-you-mean error (take the variant with the higher first-attempt build rate if the gap is 10 points or more, otherwise the smaller API); default timing idiom (tree of sequential/parallel groups anchored to cues versus general relative constraints, same rule); final thresholds for `A2`; builder time per IR node as input to the edit-loop budget.
+  - If baseline success on the better variant is below 60%, the report proposes an API revision and re-measures once before `C1`.
 - **Edges:** `blocked-by: —`; `blocks: C1`.
-- **Contracts:** Feeds `I1, I2`.
-- **Design inheritance:** Root `I1, I2`.
-- **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Contracts:** feeds root `I1`, `I2`; fixes the workloads of `P1-D5`.
+- **Design inheritance:** root `I1`, `I2`, `I3`; `P1-D3`.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (dispatchable after the gate)`.
 
-#### S2: Sparse Strips, Selective Static-3D Caching, Exact Depth Peeling & Slang Metal/WGSL Raster — `spike (findings, never a merge)`
+#### S2: Tier-0 Rasterizer Cost, Baselines and Frame Budget — `spike`
 
-- **Purpose:** Retire Unknown `U2`: benchmark C++23 SIMD Sparse Strips at 4K on $10^4$ animated paths + 50 filtered layers against pre-registered resource/quality bounds, verify correlated uncovered-HDR resolve and selective uniform-tile static-3D caching, benchmark 12-layer exact master depth peeling + adaptive `N(frame)`, and **explicitly validate Slang's experimental Metal 4 raster/compute and WGSL codegen** (testing direct Slang vs. `SPIR-V → SPIRV-Cross / Naga` backup).
-- **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md`) evaluated against pre-registered bars (failure reopens architecture rather than relaxing bars):
-  - **Resource envelope bar:** 4K 10⁴-path + 50-filtered-layer frame achieves `< 40 ms` CPU strip generation across available cores and `< 1.5 GB` peak aliased GPU VRAM on M1 Max and Linux GPU.
-  - **Conflation-free quality & bitmask-width bar:** Against the 256-sample stratified `(0,8,2)`-net Sobol / 16×16 CMJ CPU oracle (257 levels on axis-aligned edges), per-sample bitmask Sparse Strips achieves `PSNR >= 48 dB` with zero conflation bleed on abutting flat SVG edges, explicitly benchmarking bitmask width (`uint64_t` 64-sample N-rooks/Sobol, theoretical single-pixel floor `~1/64 = 0.0156`, vs. 256-bit or analytic-hybrid achieving `<= 0.005`) to calibrate the exact single-pixel `max abs linear error` floor for `C2`/`A4`.
-  - **HDR & correlated overlay bar:** Independent of performance calibration, passes: (a) an **HDR moving-highlight no-overlay fixture** verifying `TM(mean_i(L_i))`; (b) **both** two-sample partial-occlusion counterexamples under selective static-3D caching (`(White,Black)→0.50` and `(Black,White)→1.00`, proving resolved caching never collapses swapped backgrounds); and (c) `PSNR >= 42 dB` on a partially occluded motion-blurred overlay.
-  - **Selective caching, 4× MSAA, motion/DoF & exact alpha-OIT peeling bar:** Tests a **12-layer overlapping translucent surface stack** (exact alpha-OIT compositing including coplanar equal-depth layers ordered deterministically by `(depth, draw_id)` via an `R32_UINT` `prev_id` texture, tested separately from Tier-1 thin-glass approximation) with **4× core MSAA** (`texture_depth_multisampled_2d` + `SV_SampleIndex` on translucent peel passes, verifying zero WebGPU optional extensions) and opaque-once + translucent-only scissored peeling (preview cap detects overflow via occlusion query and warns `PEEL_CAP_EXCEEDED`; master exact OIT iterates via occlusion query to 0 remaining fragments with a hard pathological safety ceiling error). Verifies matched 2D/3D sample positions on coincident fractional `Screen` 2D + varying 3D edges (`PlanarInWorld`/Slug and `Curve3D` natively inside the 4× MSAA pass). Compares sparse tile-masked re-render (`4× MSAA × N_aa` spatial × `K` temporal overlay steps, verifying zero boundary seam and `--no-cache` parity) vs. sparse per-tile sample retention within `< 1.5 GB` VRAM; verifies nested Sobol/Halton zero-pop static→moving transition ($O(v)$ motion scaling) plus small-CoC lens jitter (`r_CoC <= 2 px`) vs. two-layer HDR gather bokeh post-pass on large CoC (`r_CoC = 16 px`, zero ghosting); triggers Dual Depth Peeling if dynamic translucent peeling dominates worst-case time.
-  - **Slang Metal/WGSL compiler bar:** Compiles and executes Tier 0/1 ordinary raster + compute prototype shaders on M1 Max Metal 4 and validates WGSL via `tint`/`naga`, giving an explicit verdict: direct Slang MSL/WGSL vs. `Slang → SPIR-V → SPIRV-Cross / Naga`.
+- **Purpose:** Retire `U2`. Measure what conflation-free 2D costs at 4K and whether the `A3` bars hold, against rasterizers that already exist.
+- **Acceptance:** a findings report with:
+  - **Prototype:** per-sample-mask sparse strips with GPU resolve and a minimal compositor, run on `W-math` and `W-illus` at 4K and 1080p. Reported: CPU strip time, GPU time, peak GPU memory, and end-to-end wall-clock per frame including readback and hardware encode.
+  - **Baselines:** `vello_cpu` and Blend2D on the same workloads, with each one's behaviour on the abutting-edge fixture.
+  - **Mask width:** cost and maximum coverage error for 64-sample, 256-sample and hybrid masks, measured against exact analytic area on axis-aligned fixtures and the 256-sample reference elsewhere.
+  - **Bars:** zero conflation bleed and at least 48 dB on the abutting-edge fixture; `W-math` and `W-illus` meet their `A3` master and preview bars on the M1 Max, and on the Linux reference machine when it exists.
+  - **Verdict:** keep the mechanism; or keep it with a revised bar and the evidence for the revision; or reopen it (a hybrid that pays for per-sample coverage only where edges meet, or an adopted rasterizer with supersampling), with the measurement that forces the change.
+- **Edges:** `blocked-by: —` (uses `S1`'s workloads as they become available; starts on synthetic stand-ins of the stated size); `blocks: C1`.
+- **Contracts:** feeds root `I3`, `I4`.
+- **Design inheritance:** root `I4` Tier 0 and reference strategy; `P1-D5`.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (dispatchable after the gate)`.
+
+#### S3: Typesetting Coverage, Equation Provenance, Helper Containment and SVG Import — `spike`
+
+- **Purpose:** Retire `U3`. Find out how much real LaTeX the Typst path handles, and prove the helper's process boundary on both operating systems.
+- **Acceptance:** a findings report with:
+  - **Coverage:** `mitex_parser` → Typst on at least 2,000 LaTeX math strings harvested from public Manim sources: compile rate and failure classes; on a 200-string sample, layout deviation (bounding boxes and baselines) against real LaTeX. Bar: at least 95% compile and at least 90% of the sample within tolerance. Below the bar, the report sizes the tail and recommends extending the emitter or promoting external TeX to a cached first-class path.
+  - **Provenance:** on 20 representative `amsmath` equations, every glyph and every synthesized bar, radical and delimiter carries the id of its syntax node; repeated terms, reordered sums, and many-to-one and one-to-many correspondences (`x + x → 2x`, `a(b + c) → ab + ac`) resolve deterministically.
+  - **Latency:** median under 5 ms per equation not seen before, in a warm helper. Cache hits are excluded.
+  - **Containment**, on macOS and on Linux: a panic, a non-terminating job and a runaway allocation each end with the helper replaced and the daemon serving the next job. The report records which memory bound was actually installed on each OS and how it was verified.
+  - **SVG:** `usvg` in the helper imports a real illustration set into the node tree with ids and groups preserved, and reports what it flattens or drops.
 - **Edges:** `blocked-by: —`; `blocks: C1`.
-- **Contracts:** Feeds `I3, I4, I6`.
-- **Design inheritance:** Root `I3, I4, I6`.
-- **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Contracts:** feeds root `I5`.
+- **Design inheritance:** root `I5` helper, provenance and containment mechanisms.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (dispatchable after the gate)`.
 
-#### S3: Recyclable `palladion-typeset-helper` (`taffy` + `typst` + `mitex_parser` AST) & Slug — `spike (findings, never a merge)`
+#### S4: GPU Substrate — Backend Route, Core-WebGPU Validity, Slang Targets, Shader Latency — `spike`
 
-- **Purpose:** Retire Unknown `U3`: prove the standalone recyclable `palladion-typeset-helper` process (`taffy` calling `typst` directly in Rust + custom `mitex_parser` rowan AST → Typst emitter with `RangeMapper` spans and parent-span operator attribution for fraction bars/radicals + OS `setrlimit` / `SIGKILL` watchdog containment) AND prove public-domain Slug compiles and executes cleanly via Slang (or `SPIRV-Cross`/`Naga` backup) on Metal 4, Vulkan 1.3/1.4, and WGSL.
-- **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md`) with pre-registered bars:
-  - **AST provenance & correspondence bar:** Custom `mitex_parser` rowan AST → Typst emitter compiles 20 representative `amsmath` equations (fractions, nested roots, matrices, aligned blocks, CJK+inline math) in `< 5 ms` warm over helper IPC with exact AST subtree IDs attached to every glyph AND every synthesized fraction bar/radical/delimiter (via enclosing operator span), and proves deterministic repeated-term tie-breaking plus keyed many-to-one/one-to-many correspondence (`x + x → 2x`, `a(b + c) → ab + ac`, reordered sums).
-  - **In-helper `taffy` + containment bar:** `taffy` Flexbox + CSS Grid named areas measures `typst` text directly inside the helper process; three distinct adversarial jobs—(1) Rust panic, (2) non-panicking nested-loop/exponential hang killed by 250 ms daemon `SIGKILL` watchdog, (3) gigabyte array allocation killed by OS `setrlimit`—each leave `palladiond` unharmed and are immediately followed by a healthy job after automatic helper respawn.
-  - **Slug Slang/WGSL bar:** Public-domain Slug renders a perspective-tilted 3D equation card on M1 Max Metal 4 and Linux Vulkan AND validates cleanly as WGSL via `tint`/`naga` (recording direct Slang vs. `SPIRV-Cross`/`Naga` verdict).
+- **Purpose:** Retire `U4`. Decide `F1` by measurement and find every place Tier 0/1 would leave core WebGPU, before a renderer exists to rewrite.
+- **Acceptance:** a findings report with:
+  - **Prototypes** of the two heaviest pipelines: (1) the 4K per-sample 2D resolve and composite; (2) 4× multisampled forward shading with depth peeling, a per-sample tie-break key, the `(O3, W3, S3)` resolve, an entity-id buffer and the coverage reduction; plus a public-domain Slug text card in perspective.
+  - **Core-WebGPU validity:** both pipelines and the card are created and drawn on a Dawn device with no optional features and default limits. The report lists every format, usage and limit constraint met and the layout that satisfies it.
+  - **Backend overhead (`F1`):** on the M1 Max, frame time on Dawn-over-Metal, on Vulkan over KosmicKrisp, and on a throwaway direct-Metal harness; on the Linux reference machine, Dawn-over-Vulkan against direct Vulkan. Dawn runs with command validation and shader robustness transforms disabled. The 10% margin is registered in root `F1`.
+  - **Slang targets:** direct WGSL and Metal output against the SPIR-V fallback on these shaders, with a verdict per target.
+  - **Shader latency:** time from a changed `ExprIR` expression to a drawable pipeline through Slang, through direct emission, and through an interpreter shader over an expression tape. Bar: some path at 250 ms or less.
+  - **Transparency cost:** the 12-layer stack at 4K and 4× multisampling against the `W-3d` bar; whether dual depth peeling is needed.
 - **Edges:** `blocked-by: —`; `blocks: C1`.
-- **Contracts:** Feeds `I4, I5, I6`.
-- **Design inheritance:** Root `I4, I5, I6`.
-- **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Contracts:** feeds root `I4`, `I6`; resolves `F1` under the owner's rule.
+- **Design inheritance:** root `I4` Tier 1 mechanisms, `I6`; `P1-D5`.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (dispatchable after the gate)`.
 
-#### S4: Integer-Flicks Convex STN, Coarse-Hash/Pixel-Compare Conditioning & Baked Shard Parity — `spike (findings, never a merge)`
+#### S5: Provider and Narration Reality — `spike`
 
-- **Purpose:** Retire Unknown `U4`: validate the integer-Flicks convex L2 STN cue solver + structural `from_current()`, prove coarse-hash + local re-render pixel-compare conditioning staleness (without any transitive IR slicer or `engine_version` key), and verify 240 Hz cubic/Hermite baked `StatefulDomain` raw frame-300 shard parity on one pinned host.
-- **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md`) with pre-registered bars:
-  - **STN & timeline semantics bar:** `< 1 ms` solve on 1,000 cues (Bellman-Ford integer feasibility check + exact integer-feasible convex L2 solve over the TU STN polytope with ascending `node_id` tie-break, zero constraint violation after integer solve), exact negative-cycle conflict blame, half-open `[t_start, t_end)` adjacent-clip boundary handling, and `from_current()` predecessor resolution emitting `AMBIGUOUS_PREDECESSOR` on tied unordered joins.
-  - **Serialization (`-0.0`) & coarse-hash + pixel-compare bar:** Demonstrates: (a) full **Python (`-0.0` literal) → FlatBuffers (`ForceDefaults(true)`) → C++ → `.pldn` → reload** round-trip preserves exact `-0.0` sign bits in canonical BLAKE3 hashes and `atan2(-0.0, -1.0)` evaluation; (b) unrelated off-time edit, disjoint same-track key edit, and simulated engine upgrade all reuse the locked conditioning asset via pixel-compare (`max_abs_diff <= 1/255`, `PSNR >= 50 dB`) in `< 30 ms`; (c) contributing neighbor keyframe edit, `1e-8`→`2e-8` visible branch flip, and `-0.0`→`+0.0` `atan2` visible flip all exceed the threshold and emit `STALE_CONDITIONING`.
-  - **Random-access & raw shard parity bar:** 240 Hz baked spring/FABRIK track sampled at 25 fps, 23.976 fps, and 60 fps shutter intervals produces bit-identical raw outputs across **shuffled random-access frame order on cold caches** and **arbitrary non-aligned shards (`[0:137]`, `[137:419]`, `[419:600]`)** vs. monolithic `[0:600]` on one pinned host.
-- **Edges:** `blocked-by: —`; `blocks: C1`.
-- **Contracts:** Feeds `I2, I3, I5`.
-- **Design inheritance:** Root `I2, I3, I5`.
-- **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
-
-#### S5: On-Device Metal 4 & Linux Vulkan Slang Inline `RayQuery` Correctness & Benchmark (Early Phase-2 Gate) — `spike (findings, never a merge)`
-
-- **Purpose:** Retire Unknown `U5` early (non-blocking for Phase 1): prove exact intersection correctness and benchmark Slang inline `RayQuery` against `MTL4AccelerationStructure` on this Apple M1 Max and `VK_KHR_ray_query` on Linux Vulkan, determining whether pure Slang `RayQuery` holds for `P2` or invokes `I6`'s narrow pre-authorized native MSL ray-intersection leaf exception.
-- **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md`) containing:
-  - **Correctness bar:** Deterministic hit/miss scene (3 triangles + 1 sphere proxy at known coordinates) verifying exact hit/miss booleans, triangle/instance IDs, and hit distances within `1e-5` on BOTH Apple M1 Max Metal 4 and Linux Vulkan.
-  - **Fixed timing workload:** 1080p 50k-triangle Cornell/glass scene at 1 SPP and 4 SPP on M1 Max and Linux Vulkan, with Slang version pinned.
-  - **Governance verdict:** Promote pure Slang `RayQuery` OR invoke `I6`'s narrow pre-authorized native MSL ray-intersection leaf (strictly BVH traversal returning `HitInfo`, zero shading logic).
-- **Edges:** `blocked-by: —`; `blocks: P2` (explicitly does **not** block `C1` or Phase 1 closure).
-- **Contracts:** Feeds `I6` (`P2` gate).
-- **Design inheritance:** Root `I4, I6`.
-- **Required:** conditional — non-blocking for Phase 1 closure.
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Purpose:** Retire `U5`. The conditioning design, conform policy and cue-sync bar all assume provider behaviour nobody has measured.
+- **Acceptance:** a findings report from real calls under the owner's spend cap:
+  - **Per provider:** accepted conditioning inputs and which combine (first frame, last frame, reference images, reference video); durations; output frame rate, codec, bit depth and colour tags; result URL lifetime; whether a seed reproduces output; cost per second by tier; whether the provider offers a per-key quota and a usage API.
+  - **Conditioning fidelity:** how closely a returned clip's first and last frames match the frames supplied, which sets the tolerance the cut and conform policy must absorb.
+  - **Cadence:** sample clips of provider-rate video conformed to 60 fps by nearest frame, by blending and by learned interpolation, for the owner to judge.
+  - **Narration:** word-timestamp error of provider timestamps and of forced alignment against hand labels, on at least 5 minutes of spoken mathematics; the cue-sync tolerance that is achievable in practice.
+  - **Verdicts:** the adapter contract; the draft and final tier mapping; the default conform policy; whether interpolation enters Phase 1; guidance on master frame rate for videos with generative cuts.
+- **Edges:** `blocked-by: —`; `blocks: C5`.
+- **Contracts:** feeds root `I5`.
+- **Design inheritance:** root `I2` materialization order, `I5`.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (dispatchable after the gate and the owner's spend cap)`.
 
 ---
 
-### Wave 1 — End-to-End Vertical Slice
+### Wave 1 — Walking Skeleton
 
-#### C1: End-to-End Vertical Slice — Core IR, Crash-Only `palladiond`, Helper, Thin RHI & Core Stratified Oracle — `plan`
+#### C1: Walking Skeleton — One Real Section from Python to MP4 — `plan`
 
-- **Purpose:** Establish the build system (including ASan/UBSan CI and schema-generated BLAKE3 hasher), ship the **core 256-sample stratified `(0,8,2)`-net Sobol / 16×16 CMJ CPU Reference Oracle + baseline fixtures** (so Wave-2 render children `C2` and `C4` verify independently in parallel), and prove every core seam live end-to-end on both macOS Metal 4 and Linux Vulkan 1.3/1.4 before Wave-2 breadth fans out (keeping internal wire/module details flexible via the Interface Ledger until Phase 1 close).
+- **Purpose:** Prove every seam end to end on one corpus section and establish what all other children build on: build system, CI, trunk, schema, evaluation core, section model, frame keys. Breadth is not this child's job.
 - **Acceptance:**
-  - `G1 (Build, IR, Schema-Generated Hasher, Transitive Binding Times & STN)`: C++23 core + Rust `palladion-typeset-helper` + Python `palladion` build cleanly on macOS arm64 and Linux x86-64 under Release and **ASan + UBSan**. IR (FlatBuffers serialized with `ForceDefaults(true)` + explicit IEEE-754 bit literals for `ExprIR`, verified by a full Python → C++ → `.pldn` → reload `-0.0` `atan2` round-trip test) + **`.bfbs` build-time generated canonical BLAKE3 hasher** (verifying via schema-audit test that every non-`(hash_ignore)` field affects the hash, `-0.0` hashes distinct from `+0.0`, and explicit `+0.0` defaults match absent defaults) + `ExprIR` (CPU SIMD + IR forward-mode AD + Slang emitter) + exact integer-feasible Flicks convex STN + half-open `[start, end)` Property Track Stack (`PROPERTY_CONFLICT`, `AMBIGUOUS_PREDECESSOR`, baked `from_current()`) + `EvaluatedScene` / shutter-interval `FrameSnapshot` + `RenderDelegate` (per-entity visibility counters, `EntityID`, pre-overlay `BackdropRadiance`, scissored per-entity backdrop queries) pass unit tests and initial libFuzzer targets (IPC framing, FlatBuffers `Verify*`, `ExprIR`, `.pldn`)—including **mixed `Time * RuntimeInput` → forbidden-bake rejection (`RUNTIME_INPUT_IN_BAKED_SINK`)** AND a closed `.pldn` test proving a `RuntimeInput` slider live-updates an `ExprIR` curve without Python.
-  - `G2 (Live Vertical Slice + Core Oracle + WGSL CI Gate)`: End-to-end fixture combining: (a) stub `palladion-materializer` + mock speech cue manifest, (b) one `MathTex` equation + `taffy` Flexbox/Grid layout via `palladion-typeset-helper` + one `Constant` intrinsic width query (`float(eq.intrinsic_width)`), (c) one `ExprIR` animated curve + one build-time sampled SciPy curve, (d) one baked 240 Hz `StatefulDomain` 1D spring, (e) one Tier-1 PBR 3D cube + `PlanarInWorld` Slug card + opaque `Screen` `DisplayReferred` label over a checkerboard backdrop + a 50%-occluded focal sphere executes through plain `python3` → queued crash-only `palladiond` (path-jailed) → Sparse Strips minimal 2D + minimal Forward PBR + Dual-Domain OCIO (bundled AgX + built-in ACES 2.1) → per-entity diagnostic queries (`visible_cov`/`projected_cov`, `EntityID`, `BackdropRadiance`) → basic Layer-2/3 `scene.lint()` → `libavcodec` MP4 on **both** Metal 4 and Vulkan 1.3/1.4, passing `slangc -target wgsl` + `tint`/`naga` (or `Naga` from SPIR-V per `S2`/`S3`) and matching `C1`'s **core 256-sample stratified CPU Reference Oracle** within `S2`'s bounds.
-  - `G3 (Closed ScenePackage Replay & Warm Turnaround Checkpoint)`: Exporting `G2`'s fixture to `.pldn` and rendering via `palladion render --worker` in a zero-Python environment produces bit-identical raw frames on the same host; warm plain-Python edit→lint→preview turnaround fits comfortably inside `A2`'s `<= 1.0 s` envelope.
-- **Edges:** `blocked-by: S1, S2, S3, S4`; `blocks: C2, C3, C4, C5, C6`.
-- **Contracts:** Establishes initial working interfaces tracked in `docs/doperpowers/plans/phase1-interface-ledger.md` (frozen as `X1`–`X6` at Phase 1 Recomposition).
-- **Design inheritance:** Root `I1`–`I6`; `P1-D1`, `P1-D2`; incorporates `S1`–`S4` verdicts.
+  - **G1 — Build and CI:** the C++ core, the Rust helper and the Python packages build on macOS arm64 and Linux x86-64, in release and under address and undefined-behaviour sanitizers. CI builds the corpus and runs every section that the current trunk can render.
+  - **G2 — IR and evaluation core:** schema with generated canonical hash; a round-trip test (Python → wire → C++ → `.pldn` → reload) that preserves every bit including `-0.0`, and a test that every field not marked non-semantic changes the hash. Binding-time validation including `RUNTIME_INPUT_IN_BAKED_SINK`, and one closed-package test in which a `RuntimeInput` slider moves an `ExprIR` curve. `ExprIR` value, derivative (within 1e-6 of finite differences) and interval evaluators. Timing solve fixtures: a conflicting cycle is named; the odd-sum case returns integers; two runs agree. Track fixtures: half-open boundaries, `from_current()`, `AMBIGUOUS_PREDECESSOR`, `PROPERTY_CONFLICT`. Section model: local time on the frame grid, exported duration and exit poses, a two-section program with carry.
+  - **G3 — One section end to end:** a 2D mathematics corpus section (equation, layout, plotted function, narration cues, a baked spring) runs from plain `python3` through the daemon and helper to a Tier-0 render on the backend route `S4` selected, encodes to MP4, and replays from its `.pldn` with no Python to bit-identical raw frames on the same host. The path jail rejects an out-of-root reference. Basic lint, a contact sheet and a layout dump work on it. The warm edit loop is measured against `A3`.
+  - **G4 — Frame keys:** canonical `FrameSnapshot` hashing; a section-level render cache; cached and `--no-cache` renders bit-identical.
+  - **G5 — Look gate:** the owner reviews three short clips rendered from corpus sections.
+- **Edges:** `blocked-by: S1, S2, S3, S4`; `blocks: C2, C3, C4, C5, C6, C7`.
+- **Contracts:** opens the interface ledger; first implementation of what becomes `X1`, `X3`, `X4`.
+- **Design inheritance:** root `I1`–`I6`; `P1-D1`–`P1-D6`; the verdicts of `S1`–`S4`.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by S1, S2, S3, S4)`.
 
 ---
 
-### Wave 2 — Parallel Phase-1 Studio Breadth
+### Wave 2 — Parallel Breadth on Trunk
 
-#### C2: 2D Curve Kernel, SVG Import, Kurzgesagt Tactile Compositor & 2D Puppet Rigging — `plan`
+#### C2: 2D Illustration — Content Kernel, Compositor, SVG, Image Layers, Rigs — `plan`
 
-- **Purpose:** Deliver Kurzgesagt-class programmatic 2D illustration and animation over `C1`'s Sparse-Strips pipeline and core stratified 256-sample CPU Reference Oracle: full CPU curve kernel (with adaptive flattening + Clipper2 booleans/offsetting), SVG import, Slang 2D Layer & Effects Compositor Graph, `TactileStyle`/`DesignToken` themes, and native 2D puppet rigging.
+- **Purpose:** Kurzgesagt-class programmatic 2D over the Tier-0 path.
 - **Acceptance:**
-  - CPU curve kernel passes exact tests—including direct evaluation and rendering of `TrimPath` (`Create`/`Write`) and `MorphPath` IR fixtures against `phase1-interface-ledger.md`—for arc-length trim, dashing, parallel inset/offset (`ClipperOffset`), planar booleans via **adaptive flattening + Clipper2** (`Union`, `Subtract`, `Intersect`, `XOR`, `Fillet`; view-space `<= 0.1 px` sagitta tolerance for rendering, tight bbox-relative tolerance for intrinsic/morph queries), and minimum-transport topology-aware morphing.
-  - SVG importer parses multi-layer Kurzgesagt-style SVGs into animatable 2D node trees preserving element IDs, sRGB gradients, and spec-accurate isolated sRGB group blending, guarded by an ASan/UBSan libFuzzer target on untrusted SVG inputs.
-  - Slang 2D Layer Compositor renders multi-stop gradients, clipped internal shading & rim-highlight bands, procedural grain/halftone, blend modes, alpha/luma track mattes, separable/Kawase blur, glow, drop/inner shadow, displacement, cross-frame static-interval caching of unchanged 2D strips/layers (verified bit-identical against `--no-cache`), WGSL compile-gate validation of all 2D compositor shaders, and per-sample coverage bitmask Sparse Strips verified against `C1`'s stratified 256-sample CPU Reference Oracle (`PSNR >= 48 dB` and `S2`'s calibrated single-pixel linear error floor on abutting SVG edges).
-  - `palladion.rig2d` delivers hierarchical bones, stateless 2-bone analytic IK, baked 240 Hz `StatefulDomain` FABRIK IK & follow-through springs (cubic/Hermite interpolated), tapered/bendy Bezier limb strokes, and cage/mesh warp—passing same-host raw frame-300 shard parity.
-- **Edges:** `blocked-by: C1`; `blocks: —` (feeds Phase-1 Recomposition).
-- **Contracts:** Coordinates additive schema updates via `phase1-interface-ledger.md`; honors `I2, I3, I4, I6`.
-- **Design inheritance:** Root `I2, I3, I4, I6`; `P1-D1`.
+  - **Curves:** arc-length trim, dashing, offsetting, booleans (union, subtract, intersect, exclusive-or) and fillets match analytic fixtures; rendered flattening error stays within 0.1 px; morphs between shapes of different topology run without self-intersection pops on the fixture set.
+  - **SVG:** the illustration set imports with ids, groups, gradients, clips and masks intact and animatable; unsupported features produce diagnostics; at least 95% of the resvg tests in the categories the plan declares in scope pass at the stated tolerance.
+  - **Compositor:** multi-stop gradients, clipped shading and rim bands, grain and halftone, blend modes, alpha and luma mattes, blur, glow, drop and inner shadow, displacement. Abutting edges meet the `A4` conflation bar. Unchanged layers are reused bit-identically.
+  - **Image layers:** raster images place, transform, mask and mesh-warp, colour-managed from their tags. *(Scope follows `F2`.)*
+  - **Themes:** design tokens and tactile styles restyle a section without touching its structure.
+  - **Rigs:** bones, analytic two-bone IK, baked iterative IK and follow-through springs, bendy limb strokes, cage warp on vectors and images; a moving rig passes same-host shard parity.
+  - Every compositor shader runs in the core-WebGPU lane; the illustrated corpus sections render and `W-illus` meets its `A3` bars.
+- **Edges:** `blocked-by: C1`; `blocks: C8`.
+- **Contracts:** root `I2`, `I3`, `I4`, `I6`.
+- **Design inheritance:** root `I4` Tier 0 and content-kernel mechanisms; `S2`, `S3` verdicts.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
-#### C3: Approach D Authoring Ergonomics, Manim Math Dialect & Data Charts/Diagrams — `plan`
+#### C3: Authoring Surface, Mathematics and Charts — `plan`
 
-- **Purpose:** Deliver the complete AI-agent Python authoring surface for 3Blue1Brown-class math and animated educational charts/diagrams over `C1`'s IR, `ExprIR`, `palladion-typeset-helper`, and STN cue solver.
+- **Purpose:** The complete agent-facing API for mathematics, layout, charts and programs, with the guide and the eval that keep it writable.
 - **Acceptance:**
-  - `Sequential` / `beat()` chains STN-constrained clips, marks canonical layout key poses, and emits did-you-mean diagnostics for accidental Manim CE calls (`self.play`, `.points`, `get_value()`).
-  - `palladion.math` delivers `MathTex` (automatic `mitex_parser` AST tree-diff `MorphEquation` with parent-span fraction-bar/radical attribution, deterministic repeated-term tie-breaking, reordering, and keyed many-to-one/one-to-many correspondence such as `x + x → 2x` and `a(b + c) → ab + ac`, term highlight, `Brace`, optional explicit tags, explicit `engine="tex"` opt-in plugin), `Axes`, `NumberPlane` (FP64 view-space tiling verified at 1,000× zoom), `ParametricCurve` (adaptive `ExprIR` sampling + build-time Python sampling fallback for opaque SciPy functions), `ParametricSurface`, `RiemannRectangles`, `VectorField`, `MatrixTransform`, and `Graph`.
-  - **Parallel branch-test scope (`C3` vs. `C2`/`C4`):** Because `C3` runs in parallel with `C2` (`cpp/curve/`) and `C4` (production Tier-1 PBR 3D), `C3`'s branch tests verify Python authoring ergonomics, canonical IR emission against `phase1-interface-ledger.md` (including `TrimPath`, `MorphPath`, and `ParametricSurface` nodes), `mitex_parser` AST tree-diff correspondence matching (exact subtree match/move/insert/delete/morph-pair output), FP64 tiling math, layout/routing, and rendered static + affine-transform previews over `C1`'s minimal renderer. Rendered `C3`+`C2` contour-morph/curve-trim interpolation (`MorphEquation` shape pairs, `Create`/`Write`) and `C3`+`C4` full PBR `ParametricSurface` rendering close at Phase-1 Recomposition (`A1`), while `C2` and `C4` independently verify `TrimPath`/`MorphPath`/`ParametricSurface` IR fixtures on their own branches.
-  - Cold-cache `float(MathTex(..., engine="tex").intrinsic_width)` raises `UNMATERIALIZED_EXTERNAL_TEX` (returning concrete width once cached), while an `engine="tex"` equation inside a `taffy` Flexbox row measures cleanly during Step 4 (Early Intrinsic Measurement) before Step 5 layout.
-  - Key-pose discrete `avoid` (swept-interval validity) + continuous per-frame `anchor_to`, plus Sugiyama layered Flowchart/Graph layout & orthogonal/spline edge routing alongside `taffy` Flexbox/Grid.
-  - `palladion.charts` renders animated `BarChart`, `LineChart`, `ScatterPlot`, `PieChart`, `FlowChart`, and `NodeGraph` with automatic ticks, collision-free labels, and smooth transitions.
-- **Edges:** `blocked-by: C1`; `blocks: —` (feeds Phase-1 Recomposition).
-- **Contracts:** Coordinates via `phase1-interface-ledger.md`; honors `I1, I2, I3, I5`.
-- **Design inheritance:** Root `I1, I2, I3, I5`; `P1-D1`.
+  - **Surface:** the API in the shape `S1` selected, with type stubs and an agent guide; a diagnostic naming the fix for every failure class `S1` recorded and for accidental Manim CE idioms.
+  - **Programs:** a program file assembles sections with carry, transitions and audio tails; a boundary pop is linted.
+  - **Mathematics:** `MathTex` with structural morphing (repeated terms, reordering, many-to-one and one-to-many), term highlight, braces, and the `engine="tex"` opt-in, whose cold-cache width read raises `UNMATERIALIZED_EXTERNAL_TEX` and whose measured width feeds layout; `Axes`; `NumberPlane` stable at 1,000× zoom; `ParametricCurve` with traced and build-time-sampled functions, and plots that break at discontinuities; `ParametricSurface` with derivative normals; `RiemannRectangles`, `VectorField`, `MatrixTransform`, `Graph`.
+  - **Layout:** flex and grid containers; key-pose avoidance valid over the swept interval; continuous anchoring; layered flowchart and graph layout with routed edges.
+  - **Charts:** animated bar, line, scatter and pie charts, flowcharts and node graphs with automatic ticks and collision-free labels.
+  - **Eval in CI:** every API change runs the 24 briefs against trunk and fails when a previously passing brief fails twice.
+  - The mathematics corpus sections build and render through whatever trunk provides; rendered cases that need `C2` or `C4` are corpus sections in CI and close in `C8`.
+- **Edges:** `blocked-by: C1`; `blocks: C8`.
+- **Contracts:** root `I1`, `I2`, `I3`, `I5`.
+- **Design inheritance:** root `I1`; `S1`, `S3` verdicts.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
-#### C4: Production Tier-1 Forward PBR 3D, Exact Depth Peeling, glTF & Orthogonal 2D-in-3D — `plan`
+#### C4: Tier-1 3D, 2D-in-3D and Colour — `plan`
 
-- **Purpose:** Deliver production Blender-EEVEE-class Phase-1 3D rendering and mathematically exact 2D-in-3D integration across macOS Metal 4 and Linux Vulkan 1.3/1.4, aligned in OpenPBR materials and physical units for Phase-2 path tracing and WGSL-clean for Phase-5 Web.
+- **Purpose:** Production Tier-1 rendering with exact 2D-in-3D integration and the colour pipeline, aligned with Tier 2 in materials and units.
 - **Acceptance:**
-  - Forward OpenPBR Surface v1.1.2 shading with physical lights (Lumen/Candela/Nit + prefiltered HDRI IBL), physical camera exposure (EV100, focal length, aperture/DoF), **4× core MSAA** (`texture_depth_multisampled_2d` + `SV_SampleIndex`), Reversed-Z depth, shadow maps, and Multi-Pass Depth Peeling with deterministic **`(depth, draw_id)` equal-depth tie-breaking** (`R32_UINT` `prev_id` texture so coplanar translucent surfaces never drop; preview cap detects overflow via occlusion query and warns `PEEL_CAP_EXCEEDED`; master exact alpha-OIT loops via occlusion query to 0 remaining fragments with a hard safety ceiling error, verified on a 12-layer overlapping translucent surface stack separately from Tier-1 thin-glass Fresnel/alpha approximation; Dual Depth Peeling native fast path if triggered by `S2`).
-  - Selective static-interval caching (static shadow maps/IBL once per beat, bit-identical vs. `--no-cache`; resolved 3D HDR+Depth+AOV buffers reused strictly on uniform-coverage Sparse-Strip tiles with `0` 3D passes while non-uniform edge/depth-piercing tiles run `S2`'s winning sparse tile-masked `4× MSAA × N_aa × K` or sparse-tile sample path with zero boundary seam and `<= 1e-4` linear / `PSNR >= 60 dB` parity vs. `--no-cache`), IR-driven adaptive shutter `N(frame)` for 1D motion blur ($O(v)$) and small-CoC DoF (`r_CoC <= 2 px`) plus a two-layer scene-referred HDR gather bokeh DoF post-pass (pre-tone-mapping, pre-`Screen` overlays) for large bokeh radii (no ghosting), WGSL compile-gate validation of all Tier-1 shaders, and correlated uncovered-HDR resolve `mean_i(O_i) + W_bg * TM(L_uncovered)` passing the HDR moving-highlight no-overlay fixture, both swapped-background counterexamples (`0.50` and `1.00`), coincident fractional `Screen` 2D + varying 3D edge sample-position correlation (`PlanarInWorld`/Slug and `Curve3D` natively inside the 4× MSAA pass), and `PSNR >= 42 dB` against `C1`'s stratified 256-sample CPU Reference Oracle (bounded to the Tier-1 analytical shading/peeling/OCIO/AOV specification; shadow-map/IBL verified via Metal-vs-Vulkan parity and shadow/energy sanity tests) on both Metal 4 and Vulkan.
-  - glTF 2.0 importer converts Y-up to right-handed Z-up cleanly (guarded by an ASan/UBSan libFuzzer target on malformed glTF inputs); `ParametricSurface` renders with exact `ExprIR` forward-mode AD normals.
-  - Complete orthogonal 2D-in-3D (`Screen`, `PlanarInWorld` public-domain Slug + footprint-matched Tier-0 texture including boolean-flattened cards, coplanar host-material decals, `Curve3D` ribbons & lit tubes) × (`DisplayReferred`, `SceneReferred`) through OpenColorIO 2.6 (bundled AgX + built-in ACES 2.1 + Rec.709/Display P3/PQ HDR10 203-nit graphics-white), emitting per-entity visibility counters (`visible_cov[id]`, depth-off `projected_cov[id]`), `EntityID`, pre-overlay `BackdropRadiance`, and scissored per-entity backdrop queries.
-- **Edges:** `blocked-by: C1`; `blocks: —` (feeds Phase-1 Recomposition).
-- **Contracts:** Coordinates via `phase1-interface-ledger.md`; honors `I3, I4, I6`.
-- **Design inheritance:** Root `I3, I4, I6`; `P1-D1`.
+  - **Shading:** forward OpenPBR with physical lights, image-based lighting and a physical camera; the analytic 3D fixtures of `A4` pass.
+  - **Transparency:** the guarantee of root `I4` holds on its fixtures: twelve layers, coplanar layers from distinct draws, preview overflow reported, master completes or errors.
+  - **2D-in-3D:** every embedding in both radiometric domains; `DISPLAY_BEHIND_TRANSMISSIVE` raised where specified.
+  - **Resolve:** the four resolve fixtures of `A4`; motion blur whose cost scales with screen velocity; static-view reuse bit-identical to `--no-cache`.
+  - **Colour:** the byte-identity, ΔE and OpenColorIO-CPU comparisons of `A4`; sRGB, Rec.709 and Display P3 output. *(PQ HDR10 output and the large-bokeh pass follow the census, `P1-D3`.)*
+  - **Assets:** glTF import with axis conversion; the Khronos sample subset within tolerance; the importer fuzzed.
+  - **Diagnostics:** entity ids, backdrop radiance and per-entity coverage with the semantics of root `I4`, passing the `A4` coverage fixtures.
+  - Every Tier-1 pipeline runs in the core-WebGPU lane; any further backend `S4`'s verdict requires is built here; `W-3d` meets its `A3` bars.
+- **Edges:** `blocked-by: C1`; `blocks: C8`.
+- **Contracts:** root `I3`, `I4`, `I6`.
+- **Design inheritance:** root `I4`, `I6`; `S4` verdict.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
-#### C5: Isolated `palladion-materializer`, Transactional Spend Control, GenAI, Minimal Narration Mux & Hardware Video I/O — `plan`
+#### C5: Materializer, Generative Media, Narration, Encode and Assembly — `plan`
 
-- **Purpose:** Deliver the complete studio media, GenAI, minimal Phase-1 narration, fast `libavcodec` hardware video I/O, and CLI shard pipeline under hard secret and transactional spend isolation.
+- **Purpose:** Everything between a declared generation or speech node and a finished master: the broker, spend control, asset durability, provider adapters, conform, encode, and program assembly.
 - **Acceptance:**
-  - Separate `palladion-materializer` binary enforces isolated provider credentials, `--proxy` placeholder plates, **git-committed `palladion.lock.json` as the source of truth for approved asset bindings** (updated strictly by locked monotonic read-modify-write merge via temp-write + `fsync` + `rename`, never overwritten from an empty DB), and **machine-local SQLite WAL `palladion.budget.db` (`BEGIN IMMEDIATE`) as the source of truth for spend reservations (`idempotency_key`, `UNKNOWN_PENDING_RECONCILE` no-resubmit state) and a crash-recovery journal (`completed_not_in_lock`)** replayed/merged into `palladion.lock.json` on startup.
-  - **Coarse-hash + pixel-compare conditioning:** Lockfile omits `engine_version`; coarse-hash misses re-render the single conditioning frame locally and compare against the frozen conditioning blob (`max_abs_diff <= 1/255`, `PSNR >= 50 dB`), reusing unchanged frames and emitting `STALE_CONDITIONING` only on real visible or prompt/seed/model changes.
-  - **Fresh-clone, spend, concurrency & speech safety gates:** (a) deleting `palladion.budget.db` (fresh clone) and materializing one new asset merges monotonically into `palladion.lock.json` preserving all prior paid bindings with zero re-spend; (b) two concurrent `--refresh` calls racing for a 1-call budget execute at most one provider call; (c) two distinct concurrent paid completions survive a simulated crash between SQLite `completed_not_in_lock` commit and lockfile merge with both approved blobs merged on restart; (d) a dropped provider reply enters `UNKNOWN_PENDING_RECONCILE` and refuses automatic resubmission; (e) a mock narration script mutating its `GenSpeech` request in Pass 2 is rejected with `SPEECH_REQUEST_DRIFT`.
-  - Pluggable adapters ship for Seedance video, image gen, `GenSpeech` TTS (with optional forced-aligner fallback writing word cues into `palladion.lock.json`), and a deterministic mock provider for CI; `MediaNode` conform policies (`cadence`: nearest/frame_blend/speed_conform, `color_match`, `transition`: hard_cut/micro_crossfade/whip_blur) absorb duration/cadence residuals.
-  - Standard `libavcodec`/`libavformat` media pipeline drives fast hardware encoders (`hevc_nvenc` on Linux, `hevc_videotoolbox` on macOS) for studio previews/exports plus software archival masters (`libx265`, `libsvtav1`, ProRes 4444 alpha, `FFV1`). Bounded Phase-1 narration mux runs **once** at final concat (stem offset, gain, fades, one EBU R128 loudness pass, priming compensation); CLI `--frame-range` shards match monolithic renders bit-for-bit on raw uncompressed frames at shard boundaries.
-- **Edges:** `blocked-by: C1`; `blocks: —` (feeds Phase-1 Recomposition).
-- **Contracts:** Coordinates via `phase1-interface-ledger.md`; honors `I2, I3, I5`.
-- **Design inheritance:** Root `I2, I3, I5`; `P1-D1`.
+  - **Broker and spend:** the `A6` brokered-profile, spend and fresh-clone tests pass, against a deterministic mock provider in CI.
+  - **Assets:** provider results are fetched and stored in the blob store before acknowledgement; push to and hydrate from the blob remote; the `A5` second-machine render.
+  - **Adapters:** video, image and speech adapters to the contract `S5` set, with draft and final tiers and an attempt cap; placeholder plates before anything is materialized; forced alignment as a fallback for word timestamps.
+  - **Conditioning:** the conditioning modes `S5` found available; the `A6` staleness cases.
+  - **Conform:** cadence, colour match and transition policies absorb duration and cadence residuals; interpolation if `S5` ruled it in.
+  - **Encode and assembly:** hardware and software encoders; closed-GOP chunks that satisfy the `A5` concatenation check; a program assembler that renders transition overlaps, checks audio tails for collisions, runs the narration mux once, and writes captions; stateless `--frame-range` workers.
+- **Edges:** `blocked-by: C1, S5`; `blocks: C8`.
+- **Contracts:** root `I2`, `I3`, `I5`.
+- **Design inheritance:** root `I5`; `S5` verdicts.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (blocked-by C1, S5)`.
+
+#### C6: Lint, Diagnostics Consumers and Review Artifacts — `plan`
+
+- **Purpose:** The agent's self-correction loop: findings an agent can act on, and artifacts that show layout and motion without a human watching.
+- **Acceptance:**
+  - **CPU layer:** swept-interval collisions aware of semantic roles and relations, safe frames per aspect, legibility, reading time, boundary pops, never-visible elements, timing slack and infeasibility, and the diagnostic codes of the root spec, each with entity id and `file:line`.
+  - **Rendered layer:** contrast, focal occlusion and flicker on the deterministic schedule of root `I5`, each finding with measured value against threshold and affected time range, plus an evidence crop on request.
+  - **Accuracy:** every defect in the seeded defect suite is caught; zero error-level findings on the clean corpus sections, including illustrated sections with intentional decorative overlap.
+  - **Artifacts:** contact sheet; per-timestamp layout dump (bounds, visibility, order, style); filmstrips or onion skins for a time range; a timeline table of clips against narration words.
+  - **Loop:** lint results are reused per section and per frame key; the `A3` edit-loop bar holds on corpus sections.
+- **Edges:** `blocked-by: C1`; `blocks: C8`.
+- **Contracts:** root `I3`, `I4`, `I5`.
+- **Design inheritance:** root `I5` lint and review mechanisms.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
-#### C6: Production Two-Tier Agent Linter, Contact-Sheet/Slice CLI, Crash-Only Daemon Hardening & Oracle CI Harness — `plan`
+#### C7: Reference Suite, Conformance Lane, Parity Gates and Hardening — `plan`
 
-- **Purpose:** Deliver the complete AI-agent self-correction loop (with deterministic Layer-3 sampling and false-positive control), crash-only daemon & helper hardening (with ASan/UBSan + libFuzzer CI gates), and cross-backend visual correctness CI suite over `C1`'s core stratified 256-sample CPU Reference Oracle (with integrated multi-renderer showcase and real ≥10-scene corpus checks closing at Phase-1 Recomposition).
+- **Purpose:** The evidence machinery for `A4`–`A6`, independent of the children it checks.
 - **Acceptance:**
-  - Layer-2 CPU swept-interval linter uses IR `SemanticRole` (`focal`, `label`, `decoration`, `backdrop`) and relations (`contains`, `labels`, `attached_to`) to catch swept-interval collisions (without false-positive spam on Kurzgesagt art), per-aspect safe frames (16:9 / 9:16), cap-height legibility, reading-time sufficiency, clip-boundary pops, never-visible elements, `PROPERTY_CONFLICT`, `AMBIGUOUS_PREDECESSOR`, `DISPLAY_BEHIND_TRANSMISSIVE`, `STALE_CONDITIONING`, `SPEECH_REQUEST_DRIFT`, `RUNTIME_INPUT_IN_BAKED_SINK`, `PEEL_CAP_EXCEEDED`, STN slack/infeasibility, and zoom-exceeds-opaque-sample-density warnings—each carrying stable node ID + Python `file:line`.
-  - Layer-3 Per-Entity Visual Linter consumes `EntityID`, per-entity visibility counters (`visible_cov[id]` / depth-off `projected_cov[id]`), pre-overlay `BackdropRadiance`, and scissored per-entity backdrop queries (triggered when Layer-2 flags overlapping labels or `PlanarInWorld` labels behind translucency) at `640×360` using a **deterministic IR-driven sampling schedule**: settled key-pose midpoints (skipping low-alpha mid-fade frames), 3-frame clip/transition boundary brackets `[t-1, t, t+1]`, and Layer-2-flagged intervals (plus uniform `0.5 s` stride under `--strict`, logging exact sampled timestamps in JSON). Every Layer-3 finding returns `entity_id`, Python `file:line`, **measured numeric value vs. threshold, aggregated affected time range `[t_start, t_end]`, and optional evidence crop PNG** (when `--evidence-dir` is set). Verifies 100% capture on a defect suite (WCAG contrast on opaque label over varying checkerboard, overlapping/in-world label contrast, 50%-occluded focal sphere including two overlapping focal spheres, 1-frame boundary flicker, etc.) AND **0 error-level false positives** on a clean synthetic IR/AOV fixture corpus covering intentional decorative overlap, fades, and valid layouts (expanded to the real ≥10-scene multi-style studio corpus at Phase-1 Recomposition in `A1`).
-  - `palladion contact-sheet` (labeled 4×3 ~640×360/cell grid with timestamp, cue name, and optional ID/bbox overlay) and `palladion render-slice` hit `<= 1.0 s` warm plain-Python turnaround via queued `palladiond`.
-  - Daemon & helper hardening verified under adversarial tests: project-root path jail rejects escape paths; serialized queue handles back-to-back jobs cleanly; killing or hanging `palladion-typeset-helper` or simulating a GPU fault in crash-only `palladiond` exits cleanly and auto-restarts on the next CLI invocation with on-disk BLAKE3/Slang caches intact.
-  - Automated CI harness runs: (a) `C1`'s stratified 256-sample CPU oracle + Metal 4 vs. Linux Vulkan regression fixtures (ready to ingest `C2`–`C5` production scenes at Recomposition); (b) **ASan + UBSan** across the C++23 unit/IR/curve/daemon/security suite; and (c) bounded **libFuzzer** corpus regression across all untrusted C++ input boundaries (IPC framing, FlatBuffers `Verify*`, `ExprIR`, SVG, glTF, `.pldn`).
-- **Edges:** `blocked-by: C1`; `blocks: —` (feeds Phase-1 Recomposition).
-- **Contracts:** Coordinates via `phase1-interface-ledger.md`; honors `I3, I4, I5`.
-- **Design inheritance:** Root `I3, I4, I5`; `P1-D1`.
+  - **Reference suite:** the six parts of root `I4`'s reference strategy run in CI with registered tolerances, and accept fixtures from `C2`–`C5` as they land.
+  - **Conformance lane:** every Tier 0/1 pipeline on trunk is created and drawn on a core WebGPU device with no optional features; a pipeline that cannot be is a CI failure.
+  - **Cross-checks:** backend-against-backend comparison where more than one exists, and the shaders on a CPU Vulkan driver as an extra executor.
+  - **Parity gates:** the three same-host checks of `A5`.
+  - **Hardening:** sanitizer builds; fuzz corpora for the third-party-format parsers; crash-only daemon restart with caches intact; the helper containment cases; the capability manifest check on the Linux reference machine; the harness for the brokered-profile tests.
+- **Edges:** `blocked-by: C1`; `blocks: C8`.
+- **Contracts:** root `I3`, `I4`, `I5`, `I6`.
+- **Design inheritance:** root `I4` reference strategy, `I5` hardening, `I6`.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
 ---
 
-## Cross-Child Coordination (Interface Ledger → Frozen `X1`–`X6` at Recomposition)
+### Wave 3 — Real Videos
 
-Rather than prematurely freezing 10 permanent wire contracts at `C1` before Wave-2 subsystems touch real scenes, Phase 1 uses a single living **Interface Ledger** (`docs/doperpowers/plans/phase1-interface-ledger.md`) opened at `C1` close and kept current across `C2`–`C6` (every shared IR record, diagnostic code, AOV channel, and helper schema with its owner and consumers), governed throughout by Root invariants `I1`–`I6`. At **Phase 1 Recomposition**, after `A1`–`A5` pass, the proven contracts are promoted into permanent Root Canon `X1`–`X6` for `P2`–`P5`.
+#### C8: Three Videos and the Acceptance Measurements — `plan`
+
+- **Purpose:** Integration is work, not a status flip. This child authors, materializes and renders the `A1` videos through the finished engine, fixes the seams that only real videos expose, and takes the `A2` and `A3` measurements.
+- **Acceptance:**
+  - The three `A1` videos exist as programs in the repository with their lockfiles, masters and captions, and each has the owner's sign-off.
+  - The `A2` run of 72 is recorded with its per-brief results, together with the 12 blind pairs (the same mathematics briefs authored in Manim CE by the same agent tier) and the owner's choices.
+  - The `A3` measurements are recorded on both reference machines.
+  - Every defect found is fixed on trunk through the child that owns the code, or logged with the owner's agreement to ship with it.
+- **Edges:** `blocked-by: C2, C3, C4, C5, C6, C7`; `blocks: —`. Video (a) may begin as soon as `C3`, `C5` and `C6` have merged the milestones it needs.
+- **Contracts:** exercises `X1`–`X6` before they freeze.
+- **Design inheritance:** `A1`–`A3`; `P1-D3`.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (blocked-by C2–C7)`.
+
+---
 
 ## Ordering & Dependency Map
 
 ```
-Wave 0 (all parallel):   [S1]   [S2]   [S3]   [S4]        [S5 (non-blocking -> P2)]
-                           \     |      |     /
-                            ▼    ▼      ▼    ▼
-Wave 1 (vertical slice): [C1: End-to-End Vertical Slice + Core Stratified 256-Sample Oracle + Schema Hasher + WGSL/ASan CI]
-                         /    /    |     \     \
-                        ▼    ▼     ▼      ▼     ▼
-Wave 2 (all parallel): [C2] [C3]  [C4]   [C5]  [C6]   (coordinated via phase1-interface-ledger.md)
-                         \    \    |     /     /
-                          ▼    ▼   ▼    ▼     ▼
-Recomposition:        [Phase 1 Scale Review, A1–A5 Showcase & Freeze X1–X6 for P2–P5]
+Wave 0 (parallel):  [S1 authoring]  [S2 2D cost]  [S3 typesetting]  [S4 GPU substrate]      [S5 providers]
+                          \              |               |               /                        |
+                           ▼             ▼               ▼              ▼                         |
+Wave 1:             [C1: walking skeleton — one real section, Python to MP4]                      |
+                      /        /         |          \          \          \                       |
+                     ▼        ▼          ▼           ▼          ▼          ▼                      ▼
+Wave 2 (on trunk): [C2 2D]  [C3 API]  [C4 3D+colour]  [C6 lint]  [C7 reference]  [C5 materializer+media]
+                      \        \         |           /          /          /
+                       ▼        ▼        ▼          ▼          ▼          ▼
+Wave 3:             [C8: three real videos + A2/A3 measurements]
+                                         |
+Recomposition:      [A1–A6, Scale Review, freeze X1–X6]
 ```
 
 ## Verification
 
-- **Phase 1 Composite Spec:** Self-review + independent technical review via `doperpowers:adversarial-reviewer` before human gate approval.
-- **Wave-0 Spikes (`S1`–`S5`):** Verified by committed findings reports applying pre-registered pass/fail and promote/discard criteria; no branch merge into production code.
-- **Wave-1 & Wave-2 Leaf Plans (`C1`–`C6`):** Standalone execution plans under `docs/doperpowers/plans/` with independent buildability review via `doperpowers:adversarial-reviewer`.
-- **Wave-1 & Wave-2 Leaf Branches:** Whole-branch `doperpowers:review-code` at `high` rung for `C1`, `C4`, `C5` and `medium` rung for `C2`, `C3`, `C6`.
-- **Phase 1 Recomposition:** Mandatory **Scale Review** + full `A1`–`A5` execution on macOS Apple Silicon (Metal 4) and Linux GPU (Vulkan 1.3/1.4) + lineage verification + freeze of `X1`–`X6`.
+- **This composite:** self-review; one design critique and one technical review were run on the previous revision and their findings are folded in here; one bounded buildability review of this revision before the owner's gate.
+- **Spikes:** committed findings against the bars registered in each section; no merge into production paths.
+- **Plans (`C1`–`C8`):** standalone execution documents under `docs/doperpowers/plans/`, each with an independent buildability review.
+- **Branches:** whole-branch `doperpowers:review-code` at `high` for `C1`, `C4`, `C5` and `medium` for `C2`, `C3`, `C6`, `C7`. `C8` is verified by the owner's sign-offs and the recorded measurements.
+- **Recomposition:** Scale Review, `A1`–`A6` on both reference machines, lineage check of every child's parent pin, then the freeze.
 
 ## Risks & Mitigations
 
 | Risk | Mitigation |
 |---|---|
-| Slang's `experimental` Metal or WGSL backend breaks on Tier 0/1 shaders | Explicitly tested in `S2`/`S3` on M1 Max + `tint`/`naga`; clean fallback to `Slang → SPIR-V (supported) → SPIRV-Cross (MSL) / Naga (WGSL)` with zero shader rewrites. |
-| `S2` finds 4K Sparse Strips (`>40 ms` / `>1.5 GB`) or exact peeling exceeds budget | Reopen Tier-0/1 rendering architecture before Wave 2 rather than relaxing oracle bounds; trigger Dual Depth Peeling if dynamic translucent peeling dominates. |
-| `mitex_parser` lacks a command spec for an uncommon LaTeX macro | `S3` tests 20 representative `amsmath` equations; unsupported exotic macros route cleanly to explicit `engine="tex"` opt-in with actionable diagnostics. |
-| Parallel Wave-2 branches drift on shared IR/schema fields | Maintain `docs/doperpowers/plans/phase1-interface-ledger.md` as single coordination ledger; reserve non-overlapping field ID ranges in `C1`. |
-| Linux GPU runner unavailable locally during Mac development | Run Vulkan 1.3/1.4 CI and oracle gates on a Linux GPU cloud/devcloud runner (Lavapipe smoke tests never substitute for real Vulkan GPU gates in `A1`–`A4`). |
+| Cold agents fail on the API | `S1` measures before the IR hardens; one API revision is budgeted; the eval runs on every API change. |
+| Per-sample 2D misses the throughput bars | `S2` measures against baselines and names the fallback mechanism. |
+| Tier 0/1 needs something outside core WebGPU | `S4` creates the real pipelines on a core device; `C7` keeps the lane in CI. |
+| The chosen backend route is slower on Linux than on the Mac | `S4` measures both when the Linux machine exists; if only the Mac was measured at `C1` start, `C1` repeats the comparison on Linux before Wave 2. |
+| Typst covers too little LaTeX | `S3` measures on 2,000 real equations and sizes the fallback. |
+| Providers differ from their documentation | `S5` makes real calls; adapters are written to its findings. |
+| Shared schema drifts across parallel children | Trunk merges, one schema owner (`P1-D4`). |
+| Integration defects surface only at the end | Corpus sections run in CI from `C1`; `C8` is a child with its own time. |
 
 ## Deferred / Out of Scope
 
-**Deferred (owned by `P2`–`P5` or backlog):**
-- Tier-1.5/2 Hardware Path Tracing, MaterialX node graphs, OpenUSD/Alembic/OpenVDB/3DGS import, OpenSubdiv, Manifold CSG, 3D skeletal rigging, full Audio DSP/SFX/ducking/scrubbing, post-AI perception passes (matting, monocular depth, optical-flow retiming), and optional zero-copy hardware video I/O (`AVVulkanFramesContext`/`CVMetalTextureCache`) if profiled → `P2`.
-- Jolt rigid bodies, GPU cloth/fluid/smoke/hair physics, and scientific PDE/high-cardinality particle & graph solvers → `P3`.
-- Direct implicit/SDF/4D-sliced geometry, non-linear geodesic ray transport, and spectral/caustic integrators → `P4`.
-- Phase 5 third thin WebGPU RHI backend (`cpp/rhi/webgpu/`, Emscripten WASM player, AOT WGSL + compact OCIO LUT web `ScenePackage` export, WebCodecs adapter) and optional light native preview window → `P5`.
-- IR-diff sessions / sub-100 ms live reload, multi-tenant gRPC/VRAM quotas, and syntax-highlighted code-diff widgets → backlog.
+**Deferred to later phases or the backlog:**
+- Everything the root spec assigns to `P2`–`P5`.
+- The ray-query spike, which runs at `P2` dispatch.
+- Features no corpus section uses (`P1-D3`).
+- Per-frame salvage inside long sections, unless the corpus shows long sections dominate.
+- A sandboxed builder launcher; IR-diff live reload.
 
-**Explicitly Out of Scope (Standing Exclusions):**
-- DirectX 12 / Windows desktop backend (`I6`).
-- Drop-in Manim CE `.points` emulation or mutable global `Scene` runtime (`I1`).
-- Per-shard audio muxing or full DAW DSP inside Phase 1's minimal narration lane (`I5`).
-- Silent fallback to external TeX/Tectonic (`I5`).
-- Cross-architecture CPU bit-exactness / `CORE-MATH` Rust interposition (`I3`).
+**Out of scope for Phase 1:**
+- The root spec's standing exclusions.
+- Per-shard audio muxing and audio mixing beyond the single narration mux at assembly.
+- A CPU reference implementation of Tier-1 shading.
 
 ## Tracking Map
 
-> **Approved Phase-1 cut baseline commit:** pending human gate approval of the streamlined cut.
+> **Approved Phase-1 cut baseline commit:** pending the owner's gate on this revision.
 
 | Child | Grain | Artifact | Status | Closing Evidence |
 |---|---|---|---|---|
-| `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `not-dispatched (dispatchable now)` | — |
-| `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `not-dispatched (dispatchable now)` | — |
-| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `not-dispatched (dispatchable now)` | — |
-| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `not-dispatched (dispatchable now)` | — |
-| `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `not-dispatched (dispatchable now)` | — |
-| `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-vertical-slice.md` | `not-dispatched (blocked-by S1, S2, S3, S4)` | — |
-| `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-curve-kurzgesagt-rig.md` | `not-dispatched (blocked-by C1)` | — |
-| `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-math-ergonomics-charts.md` | `not-dispatched (blocked-by C1)` | — |
-| `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-tier1-pbr-2d3d.md` | `not-dispatched (blocked-by C1)` | — |
-| `C5` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c5-materializer-genai-media.md` | `not-dispatched (blocked-by C1)` | — |
-| `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-linter-daemon-oracle.md` | `not-dispatched (blocked-by C1)` | — |
+| `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `not-dispatched` | — |
+| `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `not-dispatched` | — |
+| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `not-dispatched` | — |
+| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `not-dispatched` | — |
+| `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `not-dispatched` | — |
+| `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-walking-skeleton.md` | `not-dispatched (blocked-by S1–S4)` | — |
+| `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
+| `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `not-dispatched (blocked-by C1)` | — |
+| `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-tier1-3d-colour.md` | `not-dispatched (blocked-by C1)` | — |
+| `C5` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c5-materializer-media.md` | `not-dispatched (blocked-by C1, S5)` | — |
+| `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-lint-review.md` | `not-dispatched (blocked-by C1)` | — |
+| `C7` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c7-reference-hardening.md` | `not-dispatched (blocked-by C1)` | — |
+| `C8` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c8-three-videos.md` | `not-dispatched (blocked-by C2–C7)` | — |
 
 ## Outcomes & Retrospective
 
-Pending — written when Phase 1 closes after Scale Review, Parent-Level Acceptance `A1`–`A5` verification, and formal freeze of `X1`–`X6`.
+Pending — written when Phase 1 closes after the Scale Review, `A1`–`A6`, and the freeze of `X1`–`X6`.
