@@ -5,13 +5,15 @@
 
 namespace s1 {
 
-// Wide tile = one GPU workgroup: 64 x 4 pixels, one thread per pixel.
+// Wide tile = one GPU workgroup: W x 4 pixels, one thread per pixel. W is FrameBuffers::wide_w
+// (8..64); kWideW is the frame alignment (every W divides it).
 constexpr int kWideW = 64, kWideH = 4;
 // Sparse tile (CPU binning unit): 4 x 4 pixels.
 constexpr int kTile = 4;
 
-// Command word 0: op (bits 0-3) | x0 (4-9) | x1 inclusive (10-15) | paint (16-31).
+// Command = 2 words. Word 0: op (bits 0-3) | x0 (4-9) | x1 inclusive (10-15) | paint (16-31).
 // x0..x1 are pixel columns inside the wide tile; every command covers all 4 rows.
+// Mask/alpha data of a command is column-major over its columns.
 enum Op : uint32_t {
   OP_FILL = 1,        // [w0]                 full coverage on columns x0..x1
   OP_MASK = 2,        // [w0][data_off]       per-pixel sample masks, column-major: ((c*4 + r) * MW32 + w)
@@ -25,7 +27,9 @@ enum Op : uint32_t {
 inline uint32_t cmd_word(uint32_t op, uint32_t x0, uint32_t x1, uint32_t paint) {
   return op | (x0 << 4) | (x1 << 10) | (paint << 16);
 }
-inline int op_words(uint32_t op) { return (op == OP_MASK || op == OP_ALPHA || op == OP_CLIP_MASK || op == OP_CLIP_ALPHA) ? 2 : 1; }
+// Every command is 2 words (word 1 = data offset, 0 when unused), so the GPU can stage a chunk of
+// commands and their paints in workgroup memory without parsing.
+inline int op_words(uint32_t) { return 2; }
 
 // Paint kinds (Paint.kind low 8 bits); bit 8 = opaque (every covered sample becomes exactly this colour).
 enum PaintKind : uint32_t { PK_SOLID = 0, PK_LINEAR = 1, PK_RADIAL = 2, PK_IMAGE = 3 };

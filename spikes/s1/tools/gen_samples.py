@@ -76,9 +76,18 @@ out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'common')
 res = {}
 # 'R256' is the 2D coverage reference's pattern: same construction, disjoint seeds, so the
 # reference is not the 256-sample mask candidate itself.
-for name, n, tries, start in (('64', 8, 4000, 0), ('256', 16, 400, 0), ('R256', 16, 400, 100000)):
-    d, s, p = best(n, tries, start)
+# '64' and '256' (the candidate's masks) come from common/samples_opt.json, written from
+# tools/opt_pattern.py runs (worst single-edge error 0.044 / 0.022 instead of 0.080 / 0.028 for the
+# best-min-distance patterns this script finds). 'R256' stays the min-distance construction.
+opt = json.load(open(os.path.join(out, 'samples_opt.json')))
+for name, n, tries, start in (('64', 8, 0, 0), ('256', 16, 0, 0), ('R256', 16, 400, 100000)):
     N = name
+    if name in opt:
+        p = [tuple(q) for q in opt[name]['xy']]; s = opt[name]['seed']; d = mind(p)
+        res[N] = dict(seed=s, min_dist=d, msaa4_bits=[p.index(m) for m in MSAA4], xy=p, source='opt_pattern.py', max_edge_err=opt[name]['fine_max_err'])
+        print(f"{N} from samples_opt.json: min_dist={d:.4f} max_edge_err={opt[name]['fine_max_err']:.4f}", file=sys.stderr)
+        continue
+    d, s, p = best(n, tries, start)
     idx = [p.index(m) for m in MSAA4]
     res[N] = dict(seed=s, min_dist=d, msaa4_bits=idx, xy=p)
     print(f"{N} seed={s} min_dist={d:.4f} ({d*n:.3f} cell units) msaa4 bits={idx}", file=sys.stderr)

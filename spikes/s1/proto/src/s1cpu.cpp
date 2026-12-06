@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
     else if (a == "--samples") cfg.samples = atoi(next().c_str());
     else if (a == "--kf") kf = atoi(next().c_str());
     else if (a == "--threads") cfg.threads = atoi(next().c_str());
+    else if (a == "--wide") cfg.wide_w = atoi(next().c_str());
     else if (a == "--repeat") repeat = atoi(next().c_str());
     else if (a == "--out") out = next();
     else if (a == "--capture") capture = next();

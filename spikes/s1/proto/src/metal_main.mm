@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <map>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -112,7 +113,25 @@ static void upload(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv
 }
 
 static bool g_no_filter = false;
-static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv12, id<MTLComputeCommandEncoder> enc) {
+// In profile mode every pass gets its own command buffer, so GPU time can be split by pass kind.
+struct Prof {
+  bool on = false;
+  id<MTLCommandQueue> q = nil;
+  id<MTLComputeCommandEncoder> enc = nil;
+  id<MTLCommandBuffer> cb = nil;
+  std::vector<std::pair<std::string, id<MTLCommandBuffer>>> cbs;
+  id<MTLComputeCommandEncoder> begin(const char* cat) {
+    if (!on) return enc;
+    if (enc) { [enc endEncoding]; [cb commit]; }
+    cb = [q commandBuffer]; enc = [cb computeCommandEncoder];
+    cbs.push_back({cat, cb});
+    return enc;
+  }
+  void end() { if (on && enc) { [enc endEncoding]; [cb commit]; [cb waitUntilCompleted]; enc = nil; } }
+};
+static Prof g_prof;
+static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv12, id<MTLComputeCommandEncoder> enc0) {
+  id<MTLComputeCommandEncoder> enc = enc0;
   uint32_t woff = 0;
   for (int ti : fb.order) {
     const Target& T = fb.targets[ti];
@@ -133,18 +152,29 @@ static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool w
     [enc setBuffer:img.b offset:0 atIndex:5];
     Buf& out = T.depth == 0 ? s.root : T.depth == 1 ? s.pool1 : s.pool2;
     [enc setBuffer:out.b offset:0 atIndex:6];
+    auto bind_resolve = [&]() {
+      [enc setBuffer:s.cmds.b offset:0 atIndex:1];
+      [enc setBuffer:s.data.b offset:0 atIndex:2];
+      [enc setBuffer:s.paints.b offset:0 atIndex:3];
+      [enc setBuffer:s.ramps.b offset:0 atIndex:4];
+      [enc setBuffer:img.b offset:0 atIndex:5];
+      [enc setBuffer:out.b offset:0 atIndex:6];
+    };
     auto dispatch_list = [&](id<MTLComputePipelineState> ps, uint32_t base, uint32_t n) {
       if (n == 0) return;
+      if (g_prof.on) { enc = g_prof.begin(ti == 0 ? (ps == g.simple ? "root_simple" : "root_complex") : (ps == g.simple ? "layer_simple" : "layer_complex")); bind_resolve(); }
       u.list_base = base; u.pad1 = n;
       [enc setComputePipelineState:ps];
       [enc setBytes:&u length:sizeof u atIndex:0];
-      [enc dispatchThreadgroups:MTLSizeMake(std::min<uint32_t>(n, 65535), (n + 65534) / 65535, 1) threadsPerThreadgroup:MTLSizeMake(64, 4, 1)];
+      uint32_t tpw = 64 / fb.wide_w, groups = (n + tpw - 1) / tpw;
+      [enc dispatchThreadgroups:MTLSizeMake(std::min<uint32_t>(groups, 65535), (groups + 65534) / 65535, 1) threadsPerThreadgroup:MTLSizeMake(fb.wide_w, 4, tpw)];
     };
     if (fb.mode == Mode::Analytic) {
       u.list_base = 0xFFFFFFFFu;
       [enc setComputePipelineState:g.simple];
       [enc setBytes:&u length:sizeof u atIndex:0];
-      [enc dispatchThreadgroups:MTLSizeMake(T.tiles_x, T.tiles_y, 1) threadsPerThreadgroup:MTLSizeMake(64, 4, 1)];
+      uint32_t tpw = 64 / fb.wide_w;
+      [enc dispatchThreadgroups:MTLSizeMake((T.tiles_x + tpw - 1) / tpw, T.tiles_y, 1) threadsPerThreadgroup:MTLSizeMake(fb.wide_w, 4, tpw)];
     } else {
       dispatch_list(g.simple, T.simple_base, T.n_simple);
       dispatch_list(g.complex_ps(), T.complex_base, T.n_complex);
@@ -159,6 +189,7 @@ static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool w
       MTLSize lgrid = MTLSizeMake((P.lw + 63) / 64, (P.lh + 3) / 4, 1), grid = MTLSizeMake((P.w + 63) / 64, (P.h + 3) / 4, 1);
       auto pass = [&](id<MTLComputePipelineState> ps, Buf& src, uint32_t so, Buf& dst, uint32_t dof, MTLSize gr) {
         f.src_off = so; f.dst_off = dof;
+        if (g_prof.on) enc = g_prof.begin(ps == g.down ? "filter_down" : ps == g.finish ? "filter_finish" : "filter_blur");
         [enc setComputePipelineState:ps];
         [enc setBytes:&f length:sizeof f atIndex:0];
         [enc setBuffer:src.b offset:0 atIndex:1];
@@ -174,6 +205,7 @@ static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool w
     }
   }
   if (want_nv12) {
+    if (g_prof.on) enc = g_prof.begin("nv12");
     FilterU f; memset(&f, 0, sizeof f);
     f.w = uint32_t(fb.width); f.h = uint32_t(fb.height); f.radius = s.root_words_per_px; f.lw = s.root_w;
     [enc setComputePipelineState:g.nv12];
@@ -216,6 +248,7 @@ int main(int argc, char** argv) {
       else if (a == "--samples") cfg.samples = atoi(next().c_str());
       else if (a == "--kf") kf = atoi(next().c_str());
       else if (a == "--threads") cfg.threads = atoi(next().c_str());
+      else if (a == "--wide") cfg.wide_w = atoi(next().c_str());
       else if (a == "--repeat") repeat = atoi(next().c_str());
       else if (a == "--out") out = next();
       else if (a == "--shaders") shaders = next();
@@ -225,6 +258,7 @@ int main(int argc, char** argv) {
       else if (a == "--encode") encode_path = next();
       else if (a == "--fmt") fmt = atoi(next().c_str());
       else if (a == "--no-filter") g_no_filter = true;
+      else if (a == "--profile") g_prof.on = true;
       else if (a == "--exact-filters") g_exact_filters = true;
       else if (a[0] != '-') file = a;
       else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
@@ -236,11 +270,12 @@ int main(int argc, char** argv) {
     std::string variant;
     if (!capin.empty()) {
       FrameBuffers t = read_capture(capin);
-      cfg.mode = t.mode; cfg.samples = t.samples;
+      cfg.mode = t.mode; cfg.samples = t.samples; cfg.wide_w = t.wide_w;
     }
-    variant = "resolve_s" + std::to_string(cfg.samples == 256 ? 256 : 64) + "_k" + std::to_string(kf) + ".metal";
+    std::string wsuf = "_w" + std::to_string(cfg.wide_w) + ".metal";
+    variant = "resolve_s" + std::to_string(cfg.samples == 256 ? 256 : 64) + "_k" + std::to_string(kf) + wsuf;
     g.resolve = g.load(shaders + "/" + variant, "resolve");
-    g.simple = g.load(shaders + "/resolve_simple_s" + std::to_string(cfg.samples == 256 ? 256 : 64) + ".metal", "resolve");
+    g.simple = g.load(shaders + "/resolve_simple_s" + std::to_string(cfg.samples == 256 ? 256 : 64) + wsuf, "resolve");
     g.down = g.load(shaders + "/down.metal", "down");
     g.blur_h = g.load(shaders + "/blur_h.metal", "blur_h");
     g.blur_v = g.load(shaders + "/blur_v.metal", "blur_v");
@@ -262,6 +297,7 @@ int main(int argc, char** argv) {
     if (!pipeline) {
       Set s;
       FrameBuffers fb;
+      std::map<std::string, double> prof_acc;
       for (int f = f0; f < f1; f++) {
         double strip_best = 1e30, up_best = 1e30, gpu_best = 1e30, gpu_sum = 0, wall_best = 1e30;
         std::vector<double> gpus;
@@ -273,19 +309,25 @@ int main(int argc, char** argv) {
           double t2 = now_ms();
           id<MTLCommandBuffer> cb = [g.q commandBuffer];
           id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-          encode_frame(g, s, fb, fmt, !encode_path.empty(), enc);
-          [enc endEncoding];
-          [cb commit];
+          if (g_prof.on) { [enc endEncoding]; [cb commit]; g_prof.q = g.q; g_prof.cbs.clear(); g_prof.enc = nil; }
+          encode_frame(g, s, fb, fmt, !encode_path.empty(), g_prof.on ? nil : enc);
+          if (g_prof.on) g_prof.end(); else { [enc endEncoding]; [cb commit]; }
           [cb waitUntilCompleted];
           double t3 = now_ms();
+          if (g_prof.on) {
+            prof_acc.clear();
+            for (auto& pc : g_prof.cbs) prof_acc[pc.first] += (pc.second.GPUEndTime - pc.second.GPUStartTime) * 1000.0;
+          }
           if (cb.status != MTLCommandBufferStatusCompleted) { fprintf(stderr, "GPU error: %s\n", cb.error.localizedDescription.UTF8String); return 1; }
           double gms = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0;
+          if (g_prof.on) { gms = 0; for (auto& kv : prof_acc) gms += kv.second; }
           strip_best = std::min(strip_best, capin.empty() ? fb.t_total_ms : t1 - t0);
           up_best = std::min(up_best, t2 - t1);
           gpu_best = std::min(gpu_best, gms); gpu_sum += gms; gpus.push_back(gms);
           wall_best = std::min(wall_best, t3 - t0);
         }
         std::sort(gpus.begin(), gpus.end());
+        if (g_prof.on) { printf("{\"profile_ms\":{"); bool first = true; for (auto& kv : prof_acc) { printf("%s\"%s\":%.3f", first ? "" : ",", kv.first.c_str(), kv.second); first = false; } printf("}}\n"); }
         printf("{\"frame\":%d,\"scale\":%g,\"mode\":\"%s\",\"samples\":%d,\"kf\":%d,\"strip_ms\":%.3f,\"upload_ms\":%.3f,"
                "\"gpu_ms_min\":%.3f,\"gpu_ms_med\":%.3f,\"gpu_ms_max\":%.3f,\"wall_ms\":%.3f,\"targets\":%zu,\"gpu_peak_mb\":%.1f,"
                "\"cmd_mb\":%.2f,\"data_mb\":%.2f,\"mask_px\":%llu,\"alpha_px\":%llu,\"device_alloc_mb\":%.1f,\"complex_tiles\":%llu,\"tiles\":%llu",

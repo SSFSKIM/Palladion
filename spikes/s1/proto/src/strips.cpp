@@ -298,6 +298,7 @@ struct StripBuilder::Impl {
   Config cfg;
   Pattern pat, pat4;
   int nw = 1;  // u64 words per mask
+  int ww = kWideW;  // GPU wide-tile width (pixels): 8, 16, 32 or 64
   std::vector<Target> targets;
   std::vector<std::vector<int>> row_items;
   std::vector<RowOut> rows;
@@ -313,6 +314,7 @@ struct StripBuilder::Impl {
     pat = pattern_for(cfg.samples);
     pat4 = pattern_for(4);
     nw = cfg.samples / 64;
+    ww = cfg.wide_w;
     build_ramps();
   }
 
@@ -536,13 +538,13 @@ struct StripBuilder::Impl {
         x0 = std::min(x0, b[0] - m + T.dx_px); y0 = std::min(y0, b[1] - m + T.dy_px);
         x1 = std::max(x1, b[2] + m + T.dx_px); y1 = std::max(y1, b[3] + m + T.dy_px);
       }
-      T.x0 = std::max(0, align_down(int(std::floor(x0)), kWideW));
+      T.x0 = std::max(0, align_down(int(std::floor(x0)), ww));
       T.y0 = std::max(0, align_down(int(std::floor(y0)), kWideH));
-      T.x1 = std::min(WA, align_up(int(std::ceil(x1)), kWideW));
+      T.x1 = std::min(WA, align_up(int(std::ceil(x1)), ww));
       T.y1 = std::min(HA, align_up(int(std::ceil(y1)), kWideH));
       T.has_content = T.x0 < T.x1 && T.y0 < T.y1;
     }
-    for (auto& T : targets) { T.tiles_x = std::max(0, (T.x1 - T.x0) / kWideW); T.tiles_y = std::max(0, (T.y1 - T.y0) / kWideH); }
+    for (auto& T : targets) { T.tiles_x = std::max(0, (T.x1 - T.x0) / ww); T.tiles_y = std::max(0, (T.y1 - T.y0) / kWideH); }
     // image paints now know their rects
     for (size_t i = 0; i < n_items; i++) {
       Item& it = items_cap[i];
@@ -807,9 +809,9 @@ struct StripBuilder::Impl {
       int x = std::max(sp.x0, T.x0);
       int xe = std::min(sp.x1, T.x1);
       while (x < xe) {
-        int wt = (x - T.x0) / kWideW;
-        int wx0 = T.x0 + wt * kWideW;
-        int x1 = std::min(xe, wx0 + kWideW);
+        int wt = (x - T.x0) / ww;
+        int wx0 = T.x0 + wt * ww;
+        int x1 = std::min(xe, wx0 + ww);
         uint32_t op = sp.op;
         uint32_t off = sp.off;
         if (op == OP_MASK) off += uint32_t(x - sp.x0) * wpc_mask;
@@ -818,21 +820,21 @@ struct StripBuilder::Impl {
           uint32_t cop = op == OP_FILL ? OP_CLIP_FILL : op == OP_MASK ? OP_CLIP_MASK : OP_CLIP_ALPHA;
           auto& v = s.clip_cmds[wt];
           v.push_back(cmd_word(cop, x - wx0, x1 - 1 - wx0, 0));
-          if (cop != OP_CLIP_FILL) v.push_back(off);
+          v.push_back(cop != OP_CLIP_FILL ? off : 0u);
         } else {
           auto& v = s.wt_cmds[wt];
           bool ok = true;
           if (scoped) {
             if (s.clip_cmds[wt].empty()) ok = false;
             else if (!s.pushed[wt]) {
-              v.push_back(cmd_word(OP_CLIP_PUSH, 0, kWideW - 1, 0));
+              v.push_back(cmd_word(OP_CLIP_PUSH, 0, ww - 1, 0)); v.push_back(0);
               v.insert(v.end(), s.clip_cmds[wt].begin(), s.clip_cmds[wt].end());
               s.pushed[wt] = 1;
             }
           }
           if (ok) {
             v.push_back(cmd_word(op, x - wx0, x1 - 1 - wx0, paint));
-            if (op != OP_FILL) v.push_back(off);
+            v.push_back(op != OP_FILL ? off : 0u);
           }
         }
         x = x1;
@@ -888,7 +890,7 @@ struct StripBuilder::Impl {
       auto close_scope = [&]() {
         if (scope < 0) return;
         for (int w = 0; w < ntw; w++) {
-          if (s.pushed[w]) s.wt_cmds[w].push_back(cmd_word(OP_CLIP_POP, 0, kWideW - 1, 0));
+          if (s.pushed[w]) { s.wt_cmds[w].push_back(cmd_word(OP_CLIP_POP, 0, ww - 1, 0)); s.wt_cmds[w].push_back(0); }
           s.pushed[w] = 0; s.clip_cmds[w].clear();
         }
         scope = -1;
@@ -923,7 +925,7 @@ struct StripBuilder::Impl {
         auto& v = s.wt_cmds[w];
         if (v.empty()) continue;
         uint8_t cx = 0;
-        for (int k = 16 * w; k < 16 * w + 16 && k < nt4; k++) cx |= s.counts[k] >= 2;
+        for (int k = (ww / 4) * w; k < (ww / 4) * (w + 1) && k < nt4; k++) cx |= s.counts[k] >= 2;
         ro.entries.push_back({t, w, uint32_t(ro.cmds.size()), uint32_t(v.size()), cx});
         ro.cmds.insert(ro.cmds.end(), v.begin(), v.end());
       }
@@ -938,7 +940,7 @@ struct StripBuilder::Impl {
     out = &o; frame = f; scale = sc;
     W = int(std::lround(dl.width * sc)); H = int(std::lround(dl.height * sc));
     WA = align_up(W, kWideW); HA = align_up(H, kWideH);
-    o.width = W; o.height = H; o.mode = cfg.mode; o.samples = cfg.samples;
+    o.width = W; o.height = H; o.mode = cfg.mode; o.samples = cfg.samples; o.wide_w = ww;
     o.mw32 = cfg.mode == Mode::Analytic ? 0 : cfg.samples / 32;
     const int* mb = cfg.samples == 256 ? S1_MSAA4_BITS_256 : S1_MSAA4_BITS_64;
     o.msaa_bits = uint32_t(mb[0]) | uint32_t(mb[1]) << 8 | uint32_t(mb[2]) << 16 | uint32_t(mb[3]) << 24;
@@ -1017,6 +1019,7 @@ struct StripBuilder::Impl {
       if (it.kind == IK_IMAGE) o.paints[it.paint].ramp = o.targets[it.child].out_offset;
     }
     o.ramps = ramps;
+    if (o.paints.empty()) { GpuPaint z; memset(&z, 0, sizeof z); o.paints.push_back(z); }  // the GPU stages paint 0 for clip-only commands
     if (o.ramps.empty()) o.ramps.push_back(0);
     o.n_segments = 0;
     for (size_t i = 0; i < n_items; i++) o.n_segments += items_cap[i].segs.size();

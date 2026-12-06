@@ -21,6 +21,7 @@ struct Config {
   int samples = 64;      // 64 or 256 (Mask / Hybrid)
   float tolerance = 0.1f;   // flattening tolerance, device pixels (C2: rendered flattening error <= 0.1 px)
   int threads = 0;       // 0 = hardware concurrency
+  int wide_w = 8;        // GPU wide-tile width in pixels (W x 4 tile per 32-thread slice, 64/W tiles per workgroup): 8, 16, 32, 64
 };
 const char* mode_name(Mode m);
 
@@ -43,6 +44,7 @@ struct Target {
 struct FrameBuffers {
   int width = 0, height = 0;
   int mw32 = 2;                        // u32 words per pixel mask (N/32); 0 in analytic mode
+  int wide_w = 64;                     // wide-tile width (pixels); tiles are wide_w x 4
   Mode mode = Mode::Mask;
   int samples = 64;
   uint32_t msaa_bits = 0;

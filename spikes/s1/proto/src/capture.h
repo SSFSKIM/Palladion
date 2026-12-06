@@ -32,8 +32,8 @@ inline void write_capture(const std::string& path, const FrameBuffers& fb) {
   u32(uint32_t(fb.cmds.size())); u32(uint32_t(fb.data.size())); u32(uint32_t(fb.paints.size())); u32(uint32_t(fb.ramps.size()));
   u32(fb.pool_words[0]); u32(fb.pool_words[1]); u32(fb.pool_words[2]);
   fwrite(fb.background, 4, 4, f);
-  // header so far: 8 + 16*4 + 16 = 88 bytes; pad to 96
-  u32(0); u32(0);
+  // header so far: 8 + 16*4 + 16 = 88 bytes; then wide-tile width and one zero word = 96
+  u32(uint32_t(fb.wide_w)); u32(0);
   for (const Target& t : fb.targets) {
     CapTarget c{t.x0, t.y0, t.x1, t.y1, uint32_t(t.tiles_x), uint32_t(t.tiles_y), t.tile_base, t.out_offset,
                 uint32_t(t.depth), t.filter, t.sigma_px, t.dx_px, t.dy_px, {t.shadow[0], t.shadow[1], t.shadow[2]}};
@@ -61,7 +61,8 @@ inline FrameBuffers read_capture(const std::string& path) {
   uint32_t nt = u32(), no = u32(), nc = u32(), nd = u32(), np = u32(), nr = u32();
   fb.pool_words[0] = u32(); fb.pool_words[1] = u32(); fb.pool_words[2] = u32();
   if (fread(fb.background, 4, 4, f) != 4) throw std::runtime_error("short capture");
-  u32(); u32();
+  fb.wide_w = int(u32()); if (fb.wide_w == 0) fb.wide_w = 64;
+  u32();
   fb.targets.resize(nt);
   for (auto& t : fb.targets) {
     CapTarget c; CapTarget2 c2;
