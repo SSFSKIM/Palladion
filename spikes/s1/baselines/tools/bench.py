@@ -50,6 +50,7 @@ for run in range(a.runs):
                         step = 1
                         if t == '0': step = max(step, a.step_st)
                         if int(k) >= 4: step = max(step, a.step_k4)
+                        if t == '0' and int(k) >= 4: step = max(step, a.step_st * 2)
                         cmd = lock + [BIN[lib], pdlf, '--scale', s, '--k', k, '--threads', t, '--step', str(step),
                                       '--quiet', '--json', js] + shlex.split(a.extra)
                         t0 = time.time()

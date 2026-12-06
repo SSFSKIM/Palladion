@@ -10,8 +10,10 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -121,11 +123,14 @@ Kernel make_kernel(float sigma, float shift) {
 
 // Separable convolution of C channels (C=4: all; C=1: alpha byte only) of an 8-bit image.
 // Processes vertical strips in parallel; for every output row of a strip calls
-// emit(y, x0, x1, vals) with vals = (x1-x0)*C floats (0..255 scale).
+// emit(y, x0, x1, vals) with vals = (x1-x0)*C floats (0..255 scale), or vals = nullptr when the
+// whole row segment is zero. Rows of zeros are skipped in both passes.
 template <int C, class Emit>
 void sep_conv(const uint8_t* src, int w, int h, size_t stride, const Kernel& kx, const Kernel& ky,
               Emit emit) {
-  const int sw = C == 4 ? 64 : 256;
+  const int nt = pool().threads();
+  int sw = (w + 2 * nt - 1) / (2 * nt);              // >= 2 strips per thread
+  sw = std::max(C == 4 ? 16 : 64, std::min(C == 4 ? 64 : 256, (sw + 15) & ~15));
   const int nstrips = (w + sw - 1) / sw;
   pool().parallel_for(nstrips, [&](int s) {
     const int x0 = s * sw, x1 = std::min(w, x0 + sw), n = x1 - x0;
@@ -133,13 +138,23 @@ void sep_conv(const uint8_t* src, int w, int h, size_t stride, const Kernel& kx,
     const int ix0 = x0 - kx.hi, ix1 = x1 - 1 - kx.lo;
     const int in_n = ix1 - ix0 + 1;
     std::vector<float> row(size_t(in_n) * C);
-    std::vector<float> T(size_t(h) * n * C);
+    std::unique_ptr<float[]> T(new float[size_t(h) * n * C]);
+    std::vector<int> nz(size_t(h) + 1, 0);  // prefix count of non-zero rows of T
     std::vector<float> acc(size_t(n) * C);
     const int ntap = int(kx.w.size());
+    const int cx0 = std::max(0, ix0), cx1 = std::min(w - 1, ix1);
     // horizontal pass, all rows
     for (int y = 0; y < h; y++) {
       const uint8_t* srow = src + size_t(y) * stride;
       bool any = false;
+      if (C == 4) {
+        const uint32_t* p = reinterpret_cast<const uint32_t*>(srow);
+        for (int x = cx0; x <= cx1 && !any; x++) any = p[x] != 0;
+      } else {
+        for (int x = cx0; x <= cx1 && !any; x++) any = srow[size_t(x) * 4 + 3] != 0;
+      }
+      nz[y + 1] = nz[y] + (any ? 1 : 0);
+      if (!any) continue;
       for (int i = 0; i < in_n; i++) {
         int x = ix0 + i;
         if (x < 0 || x >= w) {
@@ -147,33 +162,29 @@ void sep_conv(const uint8_t* src, int w, int h, size_t stride, const Kernel& kx,
         } else if (C == 4) {
           const uint8_t* p = srow + size_t(x) * 4;
           for (int c = 0; c < 4; c++) row[size_t(i) * 4 + c] = float(p[c]);
-          any |= (p[0] | p[1] | p[2] | p[3]) != 0;
         } else {
-          uint8_t a = srow[size_t(x) * 4 + 3];
-          row[i] = float(a);
-          any |= a != 0;
+          row[i] = float(srow[size_t(x) * 4 + 3]);
         }
       }
-      float* t = &T[size_t(y) * n * C];
-      if (!any) { std::memset(t, 0, sizeof(float) * n * C); continue; }
-      std::fill(acc.begin(), acc.end(), 0.f);
+      float* a = &T[size_t(y) * n * C];
+      std::fill(a, a + n * C, 0.f);
       // out(x) = sum_m h[m] in(x - m): in index (x - m) - ix0
       for (int j = 0; j < ntap; j++) {
         const int m = kx.lo + j;
         const float wj = kx.w[j];
         const float* in = &row[size_t(x0 - m - ix0) * C];
-        float* a = acc.data();
         for (int i = 0; i < n * C; i++) a[i] += wj * in[i];
       }
-      std::memcpy(t, acc.data(), sizeof(float) * n * C);
     }
-    // vertical pass
+    // vertical pass: out(y) = sum_m h[m] T(y - m), rows y - hi .. y - lo
     const int ntapy = int(ky.w.size());
     for (int y = 0; y < h; y++) {
+      const int r0 = std::max(0, y - ky.hi), r1 = std::min(h - 1, y - ky.lo);
+      if (r0 > r1 || nz[r1 + 1] - nz[r0] == 0) { emit(y, x0, x1, nullptr); continue; }
       std::fill(acc.begin(), acc.end(), 0.f);
       for (int j = 0; j < ntapy; j++) {
         const int sy = y - (ky.lo + j);
-        if (sy < 0 || sy >= h) continue;
+        if (sy < 0 || sy >= h || nz[sy + 1] == nz[sy]) continue;
         const float wj = ky.w[j];
         const float* in = &T[size_t(sy) * n * C];
         float* a = acc.data();
@@ -182,6 +193,20 @@ void sep_conv(const uint8_t* src, int w, int h, size_t stride, const Kernel& kx,
       emit(y, x0, x1, acc.data());
     }
   });
+}
+
+// Copy rows back into the image in parallel.
+void copy_back(uint8_t* px, const uint8_t* out, int w, int h, size_t stride) {
+  const int chunk = 64;
+  pool().parallel_for((h + chunk - 1) / chunk, [&](int c) {
+    for (int y = c * chunk; y < std::min(h, (c + 1) * chunk); y++)
+      std::memcpy(px + size_t(y) * stride, out + size_t(y) * stride, size_t(w) * 4);
+  });
+}
+
+bool filter_log() {
+  static const bool on = getenv("S1_FILTER_LOG") != nullptr;
+  return on;
 }
 
 inline uint8_t q8(float v) {
@@ -200,11 +225,13 @@ int s1_pool_threads(void) { return pool().threads(); }
 
 void s1_blur(uint8_t* px, int w, int h, size_t stride, float sigma) {
   if (w <= 0 || h <= 0 || !(sigma > 0.f)) return;
+  const double t0 = s1_now_ms();
   Kernel k = make_kernel(sigma, 0.f);
-  std::vector<uint8_t> out(size_t(h) * stride);
+  std::unique_ptr<uint8_t[]> out(new uint8_t[size_t(h) * stride]);
   sep_conv<4>(px, w, h, stride, k, k, [&](int y, int x0, int x1, const float* v) {
-    uint8_t* d = out.data() + size_t(y) * stride + size_t(x0) * 4;
+    uint8_t* d = out.get() + size_t(y) * stride + size_t(x0) * 4;
     const int n = (x1 - x0) * 4;
+    if (!v) { std::memset(d, 0, size_t(n)); return; }
     for (int i = 0; i < n; i++) d[i] = q8(v[i]);
     // keep premultiplied invariant (rounding can push a colour 1 above alpha)
     for (int i = 0; i < x1 - x0; i++) {
@@ -212,18 +239,21 @@ void s1_blur(uint8_t* px, int w, int h, size_t stride, float sigma) {
       for (int c = 0; c < 3; c++) d[i * 4 + c] = std::min(d[i * 4 + c], a);
     }
   });
-  for (int y = 0; y < h; y++) std::memcpy(px + size_t(y) * stride, out.data() + size_t(y) * stride, size_t(w) * 4);
+  copy_back(px, out.get(), w, h, stride);
+  if (filter_log()) fprintf(stderr, "blur %dx%d sigma %.2f taps %zu: %.2f ms\n", w, h, sigma, k.w.size(), s1_now_ms() - t0);
 }
 
 void s1_drop_shadow(uint8_t* px, int w, int h, size_t stride, float sigma, float dx, float dy,
                     const float color[4]) {
   if (w <= 0 || h <= 0) return;
+  const double t0 = s1_now_ms();
   Kernel kx = make_kernel(sigma, dx), ky = make_kernel(sigma, dy);
-  std::vector<uint8_t> out(size_t(h) * stride);
+  std::unique_ptr<uint8_t[]> out(new uint8_t[size_t(h) * stride]);
   const float sc[4] = {color[0] / 255.f, color[1] / 255.f, color[2] / 255.f, color[3] / 255.f};
   sep_conv<1>(px, w, h, stride, kx, ky, [&](int y, int x0, int x1, const float* v) {
     const uint8_t* s = px + size_t(y) * stride;
-    uint8_t* d = out.data() + size_t(y) * stride;
+    uint8_t* d = out.get() + size_t(y) * stride;
+    if (!v) { std::memcpy(d + size_t(x0) * 4, s + size_t(x0) * 4, size_t(x1 - x0) * 4); return; }
     for (int x = x0; x < x1; x++) {
       const float sa = v[x - x0];  // blurred alpha, 0..255
       const uint8_t* p = s + size_t(x) * 4;
@@ -233,7 +263,8 @@ void s1_drop_shadow(uint8_t* px, int w, int h, size_t stride, float sigma, float
       for (int c = 0; c < 3; c++) q[c] = std::min(q[c], q[3]);
     }
   });
-  for (int y = 0; y < h; y++) std::memcpy(px + size_t(y) * stride, out.data() + size_t(y) * stride, size_t(w) * 4);
+  copy_back(px, out.get(), w, h, stride);
+  if (filter_log()) fprintf(stderr, "shadow %dx%d sigma %.2f taps %zu: %.2f ms\n", w, h, sigma, kx.w.size(), s1_now_ms() - t0);
 }
 
 void s1_downsample(const uint8_t* src, int sw, int sh, size_t sstride, int k, int bgra, float* dst) {

@@ -9,6 +9,7 @@ fn main() {
         .std("c++20")
         .opt_level(3)
         .define("NDEBUG", None)
+        .flag_if_supported(if cfg!(target_arch = "aarch64") { "-mcpu=native" } else { "-march=native" })
         .file(format!("{common}/s1util.cpp"))
         .compile("s1util");
     println!("cargo:rustc-link-lib=z");

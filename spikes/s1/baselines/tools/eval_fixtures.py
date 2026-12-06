@@ -37,17 +37,19 @@ results = open(os.path.join(a.out, 'results.jsonl'), 'a')
 
 def ref_for(fx, f, s, kind):
     base = os.path.join(a.ref, f'{fx}_f{f}_s{s}')
-    cands = {'frame': [base + '.f32'], 'exact': [base + '.exact.f32', base + '_exact.f32'],
-             'layer': [base + '_layer0.f32', base + '.layer0.f32'], 'b4': [base + '_layer0.b4.f32', base + '.layer0.b4.f32']}[kind]
+    cands = {'frame': [base + '.ref.f32'], 'exact': [base + '.exact.f32'],
+             'layer': [base + '.ref.layer0.f32'], 'b4': [base + '.ref.layer0.b4.f32']}[kind]
     for c in cands:
         if os.path.exists(c):
             return c
     return None
 
 
-def compare(ref, cand, w, h, fx, f, s, heat, js):
-    cmd = [sys.executable, os.path.join(S1, 'reference/compare.py'), ref, cand, str(w), str(h), '--heatmap', heat, '--json', js]
-    if fx.startswith('F-abut'):
+def compare(ref, cand, w, h, fx, f, s, heat, js, mask=True):
+    cmd = [sys.executable, os.path.join(S1, 'reference/compare.py'), ref, cand, str(w), str(h), '--json', js]
+    if heat:
+        cmd += ['--heatmap', heat]
+    if fx.startswith('F-abut') and mask:
         cmd += ['--mask', os.path.join(S1, f'data/{fx}.pdl.json'), '--pdl', os.path.join(S1, f'data/{fx}.pdl'),
                 '--frame', str(f), '--scale', str(s)]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -91,6 +93,11 @@ for lib in a.libs.split(','):
                     ref = ref_for(fx, f, s, kind)
                     if fx == 'F-axis' and ref_for(fx, f, s, 'exact'):
                         ref = ref_for(fx, f, s, 'exact'); row['ref_kind'] = 'exact'
+                    ex = ref_for(fx, f, s, 'exact')
+                    if ex and fx != 'F-mask' and ex != ref:
+                        c = compare(ex, cand, w, h, fx, f, s, None, os.path.join(od, f'{pre}_{f:04d}.cmp_exact.json'), mask=False)
+                        if c:
+                            row['psnr_db_vs_exact'] = c.get('psnr_db'); row['max_abs_code_vs_exact'] = c.get('max_abs_code')
                     if ref:
                         c = compare(ref, cand, w, h, fx, f, s, os.path.join(od, f'{pre}_{f:04d}.heat.png'),
                                     os.path.join(od, f'{pre}_{f:04d}.cmp.json'))

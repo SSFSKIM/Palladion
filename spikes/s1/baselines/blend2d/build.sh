@@ -21,7 +21,11 @@ out="${OUT:-$here/build}"
 mkdir -p "$out"
 extra=""
 [ "$(uname)" = "Linux" ] && extra="-lpthread -lrt -ldl"
-"$CXX" -std=c++20 -O3 -DNDEBUG -DBL_STATIC -I"$src/blend2d" \
+# s1util (our filters/downsample) is built for the host CPU, like the libraries' own runtime
+# SIMD dispatch (Blend2D JIT, vello fearless_simd); pdl_vello gets the same via CXXFLAGS.
+arch="${S1_ARCH:--march=native}"
+[ "$(uname -m)" = "arm64" ] && arch="${S1_ARCH:--mcpu=native}"
+"$CXX" -std=c++20 -O3 $arch -DNDEBUG -DBL_STATIC -I"$src/blend2d" \
   "$here/pdl_blend2d.cpp" "$here/../common/s1util.cpp" \
   "$src/blend2d/build-rel/libblend2d.a" -lz $extra -o "$out/pdl_blend2d"
 echo "built $out/pdl_blend2d"
