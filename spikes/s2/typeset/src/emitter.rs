@@ -527,6 +527,19 @@ impl Converter {
                 return Ok(());
             }
         }
+        // S2: a lone symbol identifier passed as a function argument reaches layout as
+        // detached content (Typst casts the Symbol value without a span), so symbols are
+        // emitted as their character, which keeps a span.
+        if self.native && matches!(self.mode, LaTeXMode::Math) {
+            if let Some(c) = typst_sym_char(typst_name) {
+                if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
+                    write!(f, "\\{} ", c)?;
+                } else {
+                    write!(f, "{} ", c)?;
+                }
+                return Ok(());
+            }
+        }
         // write to output
         write!(f, "{}", typst_name)?;
         Ok(())
@@ -871,6 +884,14 @@ impl Converter {
             let alias = cmd_shape.alias.as_deref().unwrap_or(name);
             if let (Some((text, limits)), ArgShape::Right { pattern: ArgPattern::None }) = (typst_op(alias), arg_shape) {
                 write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                return Ok(());
+            }
+            if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
+                if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
+                    write!(f, "\\{} ", c)?;
+                } else {
+                    write!(f, "{} ", c)?;
+                }
                 return Ok(());
             }
         }
@@ -1327,6 +1348,16 @@ impl Converter {
     }
 }
 
+/// Resolve a Typst `sym` name such as `arrow.r` to its character (codex, Typst's table).
+fn typst_sym_char(name: &str) -> Option<&'static str> {
+    let mut parts = name.splitn(2, '.');
+    let head = parts.next()?;
+    let rest = parts.next().unwrap_or("");
+    let codex::Def::Module(sym) = codex::ROOT.get("sym")?.def else { return None };
+    let codex::Def::Symbol(s) = sym.get(head)?.def else { return None };
+    s.get(codex::ModifierSet::from_raw_dotted(rest)).map(|(c, _)| c)
+}
+
 /// Typst's predefined math operators (typst-library math/op.rs): name -> (text, limits).
 fn typst_op(name: &str) -> Option<(&'static str, bool)> {
     const OPS: &[(&str, &str, bool)] = &[
@@ -1345,6 +1376,72 @@ fn typst_op(name: &str) -> Option<(&'static str, bool)> {
     OPS.iter().find(|o| o.0 == name).map(|o| (o.1, o.2))
 }
 
+/// Map from mitex CST offsets to offsets in the original LaTeX. mitex's lexer is not
+/// offset-faithful: a `\\begin{env}` / `\\end{env}` token carries only `env` as its text, and
+/// macro expansion splices tokens from definitions. Tokens are aligned to the input in order.
+pub struct OffsetMap {
+    toks: Vec<(u32, u32, u32, u32)>, // cst_start, cst_end, orig_start, orig_end
+}
+
+impl OffsetMap {
+    pub fn new(input: &str, root: &SyntaxNode) -> Self {
+        let mut toks = Vec::new();
+        let mut cur = 0usize;
+        for e in root.descendants_with_tokens() {
+            let Some(t) = e.as_token() else { continue };
+            let text = t.text();
+            let r = t.text_range();
+            let (cs, ce): (u32, u32) = (r.start().into(), r.end().into());
+            if text.is_empty() {
+                continue;
+            }
+            let parent_kind = t.parent().map(|p| p.kind());
+            let env = matches!(parent_kind, Some(LatexSyntaxKind::ItemBegin) | Some(LatexSyntaxKind::ItemEnd))
+                && t.kind() == LatexSyntaxKind::TokenCommandSym;
+            let (os, oe) = if env {
+                let kw = if parent_kind == Some(LatexSyntaxKind::ItemBegin) { "\\begin" } else { "\\end" };
+                match input[cur..].find(kw) {
+                    Some(p) => {
+                        let st = cur + p;
+                        let close = input[st..].find('}').map(|q| st + q + 1).unwrap_or(st + kw.len());
+                        (st, close)
+                    }
+                    None => (cur, cur),
+                }
+            } else if input[cur..].starts_with(text) {
+                (cur, cur + text.len())
+            } else if let Some(p) = input[cur..].find(text) {
+                (cur + p, cur + p + text.len())
+            } else {
+                (cur, cur) // macro-generated: no source position
+            };
+            toks.push((cs, ce, os as u32, oe as u32));
+            cur = oe;
+        }
+        OffsetMap { toks }
+    }
+
+    fn find(&self, pred: impl Fn(&(u32, u32, u32, u32)) -> bool) -> Option<&(u32, u32, u32, u32)> {
+        self.toks.iter().find(|t| pred(t))
+    }
+
+    pub fn start(&self, off: u32) -> u32 {
+        match self.find(|t| t.0 <= off && off < t.1) {
+            Some(&(cs, ce, os, oe)) if ce - cs == oe - os => os + (off - cs),
+            Some(&(_, _, os, _)) => os,
+            None => self.toks.last().map(|t| t.3).unwrap_or(off),
+        }
+    }
+
+    pub fn end(&self, off: u32) -> u32 {
+        match self.find(|t| t.0 < off && off <= t.1) {
+            Some(&(cs, ce, os, oe)) if ce - cs == oe - os => os + (off - cs),
+            Some(&(_, _, _, oe)) => oe,
+            None => self.start(off),
+        }
+    }
+}
+
 pub struct Converted {
     pub typst: String,
     pub map: Vec<SpanRec>,
@@ -1355,11 +1452,17 @@ pub struct Converted {
 /// the output is the stock mitex conversion.
 pub fn convert_math_mapped(input: &str, native: bool) -> Result<Converted, String> {
     let node = mitex_parser::parse(input, DEFAULT_SPEC.clone());
+    let om = OffsetMap::new(input, &node);
     let mut out = Out::default();
     let mut ctx = Converter::new(LaTeXMode::Math);
     ctx.native = native;
     ctx.convert(&mut out, LatexSyntaxElem::Node(node), &DEFAULT_SPEC)
         .map_err(|e| e.to_string())?;
+    for r in out.map.iter_mut() {
+        let (a, b) = (om.start(r.l0), om.end(r.l1));
+        r.l0 = a;
+        r.l1 = b.max(a);
+    }
     Ok(Converted { typst: out.buf, map: out.map })
 }
 
@@ -1430,6 +1533,29 @@ pub fn top_level_terms(input: &str) -> Vec<(u32, u32, String)> {
             }
         }
         v.push((r.start().into(), r.end().into(), format!("{:?}", c.kind())));
+    }
+    let om = OffsetMap::new(input, &node);
+    v.into_iter().map(|(a, b, k)| (om.start(a), om.end(b), k)).collect()
+}
+
+/// The LaTeX syntax tree as a flat list: (l0, l1, kind, parent index, text).
+pub fn syntax_tree(input: &str) -> Vec<(u32, u32, String, Option<usize>, String)> {
+    let node = mitex_parser::parse(input, DEFAULT_SPEC.clone());
+    let om = OffsetMap::new(input, &node);
+    let mut v = Vec::new();
+    let mut stack: Vec<(LatexSyntaxElem, Option<usize>)> = vec![(LatexSyntaxElem::Node(node), None)];
+    while let Some((e, parent)) = stack.pop() {
+        let r = e.text_range();
+        let (a, b) = (om.start(r.start().into()), om.end(r.end().into()));
+        let text = input.get(a as usize..b as usize).unwrap_or("").to_string();
+        let me = v.len();
+        v.push((a, b, format!("{:?}", e.kind()), parent, text));
+        if let LatexSyntaxElem::Node(n) = &e {
+            let kids: Vec<_> = n.children_with_tokens().collect();
+            for k in kids.into_iter().rev() {
+                stack.push((k, Some(me)));
+            }
+        }
     }
     v
 }

@@ -165,17 +165,41 @@ def public_units(repos=None, stats: Counter | None = None):
             yield {"repo": repo, "path": rel, "line0": ln, "flavor": fl, "src": src}
 
 
+def owner_chapters():
+    """The owner's videos: folders listed in OWNER_ROOT/INDEX.md (the curated reference set;
+    folders still being fetched beside it are not part of it), else every non-_ folder."""
+    idx = OWNER_ROOT / "INDEX.md"
+    if idx.exists():
+        names = sorted(set(re.findall(r"^\| \[[^\]]+\]\(([^)/]+)/REF\.md\)", idx.read_text(), re.M)))
+        return [OWNER_ROOT / n for n in names if (OWNER_ROOT / n).is_dir()]
+    return sorted(p for p in OWNER_ROOT.iterdir() if p.is_dir() and not p.name.startswith("_"))
+
+
+OWNER_EXCLUDE = {"scene_checks.py"}   # copied geometric-assertion test helper, not scene code
+
+
 def owner_units(stats: Counter | None = None):
-    """Owner chapter scripts (<chapter>/source/**.py, symlinks followed), identical content once."""
+    """Owner chapter scripts: every .py under <chapter>/source (scenes.py or Sxx_*.py beats plus
+    local modules like style.py/helpers.py, including repair/, patch/, forks/), except
+    scene_checks.py. Symlinked source/ dirs are followed; a file is read once per real path and
+    identical content is yielded once."""
     stats = stats if stats is not None else Counter()
-    seen = set()
-    for ch in sorted(p for p in OWNER_ROOT.iterdir() if p.is_dir() and not p.name.startswith("_")):
+    seen, seen_real = set(), set()
+    for ch in owner_chapters():
         sd = ch / "source"
         if not sd.is_dir():
             continue
         for f in map(Path, tx.walk(sd, ".py")):
             if "media" in f.relative_to(sd).parts:
                 continue
+            if f.name in OWNER_EXCLUDE:
+                stats["excluded_scene_checks"] += 1
+                continue
+            real = os.path.realpath(f)
+            if real in seen_real:
+                stats["dup_realpath"] += 1
+                continue
+            seen_real.add(real)
             src = f.read_text(errors="replace")
             h = tx.sha1(src.encode())
             if h in seen:
@@ -187,4 +211,4 @@ def owner_units(stats: Counter | None = None):
                 continue
             stats["units"] += 1
             yield {"repo": "palladion-manim-ref", "path": str(f.relative_to(OWNER_ROOT)), "line0": 0,
-                   "flavor": tx.classify(src) or "ce", "src": src}
+                   "chapter": ch.name, "flavor": tx.classify(src) or "ce", "src": src}

@@ -232,9 +232,19 @@ pub fn typeset(sh: &Shared, tex: &str, opt: &Options) -> EqResult {
     r.ascent = eq_frame.baseline().to_pt();
     let mut items = Vec::new();
     collect(page, Point::zero(), &mut items);
+    let ix = MapIndex::new(&conv.map);
+    let mut spans = HashMap::new();
+    {
+        let src = w.source(main_id()).unwrap();
+        let mut stack = vec![typst::syntax::LinkedNode::new(src.root())];
+        while let Some(n) = stack.pop() {
+            spans.insert(n.span(), n.range());
+            stack.extend(n.children());
+        }
+    }
     let mut out = Vec::with_capacity(items.len());
     for (kind, bb, span, glyph, text) in items {
-        let (l0, l1, node, file) = resolve(&w, sh, span, off, &conv.map);
+        let (l0, l1, node, file) = resolve(&w, sh, span, off, &ix, &spans);
         out.push(Item {
             k: kind,
             x0: (bb.0 - eq_pos.x).to_pt(),
@@ -327,33 +337,82 @@ fn collect(frame: &Frame, at: Point, out: &mut Vec<(&'static str, Bb, Span, Opti
     }
 }
 
+/// Innermost-containing-record index over the emitter's source map. The records form a
+/// laminar family (nested or disjoint), so after sorting by (t0 asc, t1 desc, child last)
+/// the innermost record containing [s, e) is on the parent chain of the last record whose
+/// t0 <= s.
+pub struct MapIndex<'a> {
+    recs: Vec<&'a emitter::SpanRec>,
+    parent: Vec<Option<usize>>,
+}
+
+impl<'a> MapIndex<'a> {
+    pub fn new(map: &'a [emitter::SpanRec]) -> Self {
+        let mut idx: Vec<usize> = (0..map.len()).collect();
+        idx.sort_by(|&a, &b| {
+            (map[a].t0, std::cmp::Reverse(map[a].t1), std::cmp::Reverse(a))
+                .cmp(&(map[b].t0, std::cmp::Reverse(map[b].t1), std::cmp::Reverse(b)))
+        });
+        let recs: Vec<&emitter::SpanRec> = idx.iter().map(|&k| &map[k]).collect();
+        let mut parent = vec![None; recs.len()];
+        let mut stack: Vec<usize> = Vec::new();
+        for k in 0..recs.len() {
+            while let Some(&top) = stack.last() {
+                if recs[top].t1 >= recs[k].t1 && recs[top].t0 <= recs[k].t0 {
+                    break;
+                }
+                stack.pop();
+            }
+            parent[k] = stack.last().copied();
+            stack.push(k);
+        }
+        MapIndex { recs, parent }
+    }
+
+    pub fn innermost(&self, s: u32, e: u32) -> Option<&'a emitter::SpanRec> {
+        let n = self.recs.partition_point(|r| r.t0 <= s);
+        if n == 0 {
+            return None;
+        }
+        let mut k = Some(n - 1);
+        while let Some(i) = k {
+            let r = self.recs[i];
+            if r.t0 <= s && e <= r.t1 {
+                return Some(r);
+            }
+            k = self.parent[i];
+        }
+        None
+    }
+}
+
 fn resolve(
     w: &EqWorld,
     sh: &Shared,
     span: Span,
     off: usize,
-    map: &[emitter::SpanRec],
+    ix: &MapIndex,
+    spans: &HashMap<Span, std::ops::Range<usize>>,
 ) -> (Option<u32>, Option<u32>, Option<String>, &'static str) {
     let Some(id) = span.id() else { return (None, None, None, "detached") };
     if id != main_id() {
         let f = if id == sh.prelude_id { "prelude" } else { "spec" };
         return (None, None, None, f);
     }
-    let Some(r) = w.range(span) else { return (None, None, None, "detached") };
+    // Typst's own span lookup walks the tree per call (quadratic on long flat equations),
+    // so ranges come from a span table built once per equation.
+    let r = match spans.get(&span) {
+        Some(r) => r.clone(),
+        None => match w.range(span) {
+            Some(r) => r,
+            None => return (None, None, None, "detached"),
+        },
+    };
     if r.start < off {
         return (None, None, None, "setup");
     }
     let (s, e) = ((r.start - off) as u32, (r.end - off) as u32);
-    // innermost record containing [s, e)
-    let mut best: Option<&emitter::SpanRec> = None;
-    for rec in map {
-        if rec.t0 <= s && e <= rec.t1 {
-            if best.map(|b| rec.t1 - rec.t0 < b.t1 - b.t0 || (rec.t1 - rec.t0 == b.t1 - b.t0 && rec.l1 - rec.l0 < b.l1 - b.l0)).unwrap_or(true) {
-                best = Some(rec);
-            }
-        }
-    }
-    match best {
+    match ix.innermost(s, e) {
         Some(b) => (Some(b.l0), Some(b.l1), Some(b.kind.clone()), "eq"),
         None => (None, None, None, "eq-unmapped"),
     }

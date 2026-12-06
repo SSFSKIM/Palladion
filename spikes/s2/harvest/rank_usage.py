@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 warnings.simplefilter("ignore")
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import units
 
@@ -154,10 +155,13 @@ class Tally:
         return t
 
 
-ce, gl, own = Tally(), Tally(), Tally()
+ce, gl, own, ce_h = Tally(), Tally(), Tally(), Tally()
 pst, ost = Counter(), Counter()
+AI = {r for r, tags in units.read_repos(with_tags=True) if "ai" in tags}
 for u in units.public_units(stats=pst):
     (ce if u["flavor"] == "ce" else gl).add(u["src"])
+    if u["flavor"] == "ce" and u["repo"] not in AI:
+        ce_h.add(u["src"])
 for u in units.owner_units(ost):
     own.add(u["src"])
 both = ce.merge(own)
@@ -179,6 +183,8 @@ method = {
 corpus = Path(__file__).resolve().parents[1] / "corpus"
 public = {"method": method, "manim_version": manim.__version__,
           "public_ce": {"units": ce.units, **ce.ranking(), "default_rate_func": ce.defaults()},
+          "public_ce_human_repos": {"note": "public CE minus repos tagged `ai` in repos.txt",
+                                    "units": ce_h.units, **ce_h.ranking(), "default_rate_func": ce_h.defaults()},
           "gl_only_note": {"note": "ManimGL sources counted with the same CE names; unranked context, "
                                    "not the parity reference (GL APIs differ, e.g. ShowCreation, TexText).",
                            "units": gl.units, "counts": {c: dict(gl.count[c]) for c in CATS}}}
@@ -189,7 +195,7 @@ owner = {"method": method, "manim_version": manim.__version__,
 (corpus / "usage-ranking-owner.json").write_text(json.dumps(owner, indent=1))
 (units.S2 / "corpus").mkdir(parents=True, exist_ok=True)
 (units.S2 / "corpus" / "usage-ranking-owner.json").write_text(json.dumps(owner, indent=1))
-for label, t in (("public CE", ce), ("owner", own), ("combined CE", both)):
+for label, t in (("public CE", ce), ("public CE human", ce_h), ("owner", own), ("combined CE", both)):
     r = t.ranking()
     print(f"== {label}: {t.units} units")
     for c in CATS:

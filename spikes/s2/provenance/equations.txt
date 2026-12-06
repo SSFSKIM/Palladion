@@ -1,0 +1,20 @@
+\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+\sqrt[3]{x^3 + y^3} = \left( \frac{1}{2} \right)^{n}
+\sum_{k=1}^{n} k^2 = \frac{n(n+1)(2n+1)}{6}
+\int_{0}^{\infty} e^{-x^2} \, dx = \frac{\sqrt{\pi}}{2}
+\begin{pmatrix} a & b \\ c & d \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix}
+\det \begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix} = -2
+f(x) = \begin{cases} x^2 & x \geq 0 \\ -x & x < 0 \end{cases}
+\binom{n}{k} = \frac{n!}{k!\,(n-k)!}
+\overbrace{1 + 2 + \cdots + n}^{n \text{ terms}} = \frac{n(n+1)}{2}
+\underbrace{a + a + \cdots + a}_{k} = ka
+\left\| \vec{v} \right\| = \sqrt{v_1^2 + v_2^2 + v_3^2}
+\lim_{x \to 0} \frac{\sin x}{x} = 1
+\overline{z_1 z_2} = \overline{z_1}\,\overline{z_2}
+\dfrac{\partial^2 u}{\partial t^2} = c^2 \nabla^2 u
+\operatorname{Var}(X) = \mathbb{E}\left[ X^2 \right] - \left( \mathbb{E}[X] \right)^2
+\left\{ x \in \mathbb{R} \;\middle|\; x^2 < 2 \right\}
+\hat{\theta} = \arg\max_{\theta} \prod_{i=1}^{n} p(x_i \mid \theta)
+e^{i\theta} = \cos\theta + i \sin\theta
+\frac{1}{1 + \frac{1}{1 + \frac{1}{x}}}
+\begin{aligned} (a+b)^2 &= a^2 + 2ab + b^2 \\ &\geq 4ab \end{aligned}

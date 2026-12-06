@@ -62,6 +62,16 @@ fn main() {
             println!("page size {:?}", f.size());
             dump(f, 0);
         }
+        Some("prov") => {
+            // provenance dump for a list of equations (one per stdin line): typst, items, tree
+            let sh = Shared::new();
+            for line in std::io::stdin().lock().lines() {
+                let tex = line.unwrap();
+                let r = typeset(&sh, &tex, &Options { native: true, items: true });
+                let tree = emitter::syntax_tree(&tex);
+                println!("{}", serde_json::json!({"tex": tex, "r": r, "tree": tree}));
+            }
+        }
         Some("parse") => println!("{}", emitter::parse_debug(&args[2])),
         Some("terms") => println!("{:?}", emitter::top_level_terms(&args[2])),
         Some("worker") | None => {
