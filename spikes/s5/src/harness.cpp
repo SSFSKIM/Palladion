@@ -49,7 +49,27 @@ EditResult edit(Ctx& c, const std::string& path, const ExprDef& e, const std::ve
   EmitOptions o; o.nonce = r.nonce; o.hoist_constants = path == "hoist" || path == "slang-hoist";
   double t0 = now_ms();
   std::string code;
-  if (path == "interp") {
+  if (path == "hoist-constedit") {
+    // A constant-only edit: the graph's structure is unchanged, so the pipeline built for that structure
+    // (constants read from the aux buffer) is reused and only the constants are uploaded.
+    static std::map<uint64_t, std::unique_ptr<GpuPipeline>> cache;
+    uint64_t key = hash_graph(e.g, false);
+    if (!cache.count(key)) {
+      EmitOptions h; h.hoist_constants = true; h.nonce = r.nonce;
+      std::string code;
+      if (c.b.wants_spirv()) { auto w = emit_spirv(e.g, h); code.assign((const char*)w.data(), w.size() * 4); }
+      else code = emit_kernel(e.g, Dialect::MSL, h);
+      Timing tt; cache[key] = c.b.create(code, tt, r.err);
+      if (!cache[key]) return r;
+      t0 = now_ms();  // building the structure's pipeline is a structural edit, not this edit
+    }
+    std::vector<float> consts;
+    for (int i : live_nodes(e.g)) if (e.g.nodes[i].op == Op::Const) consts.push_back((float)e.g.nodes[i].k);
+    if (consts.empty()) consts.push_back(0.f);
+    r.aux.resize(consts.size() * 4); std::memcpy(r.aux.data(), consts.data(), r.aux.size());
+    r.t.emit = now_ms() - t0;
+    r.pipe = cache[key].get();
+  } else if (path == "interp") {
     Tape tp = compile_tape(e.g);
     r.tape_regs = tp.n_regs;
     if (tp.n_regs > 32) { r.err = "tape needs more than 32 registers"; return r; }
@@ -88,7 +108,7 @@ EditResult edit(Ctx& c, const std::string& path, const ExprDef& e, const std::ve
   r.t.dispatch = now_ms() - t2;
   r.t.total = now_ms() - t0;
   float want = path == "interp" ? -1.f : (float)r.nonce;
-  if (r.out[0] != want) { r.err = "header mismatch: stale code ran"; return r; }
+  if (path != "hoist-constedit" && r.out[0] != want) { r.err = "header mismatch: stale code ran"; return r; }
   r.ok = true;
   return r;
 }
@@ -143,9 +163,12 @@ int harness_main(Backend& b, int argc, char** argv) {
         for (auto& e : exprs) {
           if (!only.empty() && e.id != only) continue;
           auto s = make_samples(e);
-          EditResult r = edit(c, p, e, s);
+          ExprDef ed = e;
+          if (p == "hoist-constedit")  // the edit: every constant changes (e.g. a frequency 3 -> 3.003)
+            for (auto& n : ed.g.nodes) if (n.op == Op::Const) n.k *= 1.0 + 1e-3 * (rep + 1);
+          EditResult r = edit(c, p, ed, s);
           std::string chk = "null";
-          if (r.ok && mode == "correctness") { CheckResult cr = check(e, s, r.out.data()); chk = to_json(cr); bad += !cr.ok(); }
+          if (r.ok && (mode == "correctness" || p == "hoist-constedit")) { CheckResult cr = check(ed, s, r.out.data()); chk = to_json(cr); bad += !cr.ok(); }
           if (!r.ok) bad++;
           std::printf("{\"event\":\"edit\",\"backend\":\"%s\",\"mode\":\"%s\",\"path\":\"%s\",\"expr\":\"%s\",\"rep\":%d,\"ok\":%s,\"err\":\"%s\","
                       "\"code_bytes\":%zu,\"tape_regs\":%d,\"timing\":%s,\"check\":%s}\n",

@@ -19,6 +19,7 @@ struct CheckResult {
   int excl_nan_pos = 0, excl_offscreen_dir = 0, excl_degenerate_dir = 0, excl_nonfinite_deriv = 0;
   int near_samples = 0, resolved_by_branch = 0, widened_pos = 0, widened_dir = 0;
   double max_pos_err = 0, max_dir_err = 0;   // pos in units of the extent, dir in radians
+  double max_pos_err_strict = 0, max_dir_err_strict = 0;  // over samples whose tolerance was not widened
   std::string first_fail;
   bool ok() const { return fail == 0; }
 };

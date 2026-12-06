@@ -90,6 +90,8 @@ CheckResult check(const ExprDef& e, const std::vector<Sample>& s, const float* g
     if (o.excl & EX_DEGEN) R.excl_degenerate_dir++;
     if (o.excl & EX_NONFINITE_D) R.excl_nonfinite_deriv++;
     R.pos_checked += o.pos_checked; R.dir_checked += o.dir_checked; R.widened_pos += o.wpos; R.widened_dir += o.wdir;
+    if (o.pass && !o.wpos) R.max_pos_err_strict = std::max(R.max_pos_err_strict, o.pos_err);
+    if (o.pass && !o.wdir) R.max_dir_err_strict = std::max(R.max_dir_err_strict, o.dir_err);
     if (o.pass) {
       R.pass++;
       R.max_pos_err = std::max(R.max_pos_err, o.pos_err); R.max_dir_err = std::max(R.max_dir_err, o.dir_err);
@@ -113,10 +115,10 @@ std::string to_json(const CheckResult& r) {
   std::snprintf(b, sizeof b,
     "{\"ok\":%s,\"samples\":%d,\"pass\":%d,\"fail\":%d,\"pos_checked\":%d,\"dir_checked\":%d,"
     "\"excl_nan_pos\":%d,\"excl_offscreen_dir\":%d,\"excl_degenerate_dir\":%d,\"excl_nonfinite_deriv\":%d,"
-    "\"near_samples\":%d,\"resolved_by_branch\":%d,\"widened_pos\":%d,\"widened_dir\":%d,\"max_pos_err\":%.4g,\"max_dir_err\":%.4g",
+    "\"near_samples\":%d,\"resolved_by_branch\":%d,\"widened_pos\":%d,\"widened_dir\":%d,\"max_pos_err\":%.4g,\"max_dir_err\":%.4g,\"max_pos_err_strict\":%.4g,\"max_dir_err_strict\":%.4g",
     r.ok() ? "true" : "false", r.samples, r.pass, r.fail, r.pos_checked, r.dir_checked, r.excl_nan_pos,
     r.excl_offscreen_dir, r.excl_degenerate_dir, r.excl_nonfinite_deriv, r.near_samples, r.resolved_by_branch, r.widened_pos, r.widened_dir,
-    std::min(r.max_pos_err, 1e300), std::min(r.max_dir_err, 1e300));
+    std::min(r.max_pos_err, 1e300), std::min(r.max_dir_err, 1e300), r.max_pos_err_strict, r.max_dir_err_strict);
   std::string s = b;
   if (!r.first_fail.empty()) {
     std::string esc; for (char ch : r.first_fail) { if (ch == '"' || ch == '\\') esc += '\\'; esc += ch; }

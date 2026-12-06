@@ -227,6 +227,16 @@ struct VulkanBackend : Backend {
     std::vector<uint32_t> aligned;
     const uint32_t* words = (const uint32_t*)code.data();
     if ((uintptr_t)words % alignof(uint32_t)) { aligned.resize(code.size() / 4); std::memcpy(aligned.data(), code.data(), code.size()); words = aligned.data(); }
+    // slangc/libslang rename the entry point to "main" for SPIR-V; use whatever GLCompute entry the module declares.
+    std::string entry = "s5_main";
+    for (size_t k = 5, n = code.size() / 4; k < n;) {
+      uint32_t len = words[k] >> 16, opc = words[k] & 0xffff;
+      if (len == 0 || k + len > n) break;
+      if (opc == 15 /*OpEntryPoint*/ && words[k + 1] == 5 /*GLCompute*/) {
+        entry.assign((const char*)&words[k + 3], strnlen((const char*)&words[k + 3], (len - 3) * 4)); break; }
+      if (opc == 54 /*OpFunction*/) break;
+      k += len;
+    }
     auto p = std::make_unique<VkPipe>(dev);
     VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smci.codeSize = code.size(); smci.pCode = words;
@@ -236,7 +246,7 @@ struct VulkanBackend : Backend {
     if (r != VK_SUCCESS) { err = "vkCreateShaderModule: " + std::to_string((int)r); return nullptr; }
     VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; cpci.stage.module = p->mod; cpci.stage.pName = "s5_main";
+    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; cpci.stage.module = p->mod; cpci.stage.pName = entry.c_str();
     cpci.layout = layout;
     r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpci, nullptr, &p->pipe);
     t.pipe = now_ms() - t1;
