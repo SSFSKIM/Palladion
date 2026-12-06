@@ -26,6 +26,8 @@ struct EmitOptions {
 
 // Full compute kernel source for one expression. Entry point: "s5_main".
 std::string emit_kernel(const Graph& g, Dialect d, const EmitOptions& o, std::vector<float>* consts = nullptr);
+// The same kernel emitted directly as SPIR-V words (Vulkan's target language), no front end involved.
+std::vector<uint32_t> emit_spirv(const Graph& g, const EmitOptions& o, std::vector<float>* consts = nullptr);
 // The fixed interpreter kernel (Slang source; compiled once per target, ahead of time).
 std::string interpreter_slang(int max_regs);
 
