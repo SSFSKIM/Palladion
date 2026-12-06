@@ -73,7 +73,7 @@ fn main() {
             let sh = Shared::new();
             for line in std::io::stdin().lock().lines() {
                 let tex = line.unwrap();
-                let r = typeset(&sh, &tex, &Options { native: true, items: true, ext: false });
+                let r = typeset(&sh, &tex, &Options { native: true, items: true, ext: std::env::var("S2_PROV_EXT").is_ok() });
                 let tree = emitter::syntax_tree(&tex);
                 println!("{}", serde_json::json!({"tex": tex, "r": r, "tree": tree}));
             }

@@ -48,13 +48,22 @@ pub fn main_id() -> FileId {
 
 /// Page/text setup shared by every equation document. Text inside `\text{}` uses
 /// New Computer Modern so both engines set it in the same family.
-pub const PAGE_SETUP: &str = "#set page(width: auto, height: auto, margin: 0pt)\n#set text(font: \"New Computer Modern\", size: 10pt)\n#show math.equation: set text(font: \"New Computer Modern Math\")\n";
+pub const PAGE_SETUP: &str = "#set page(width: auto, height: auto, margin: 0pt)\n#set text(font: \"New Computer Modern\", size: 10pt)\n#show math.equation: set text(font: \"New Computer Modern Math\", weight: 400)\n";
 
 impl Shared {
     pub fn new() -> Self {
+        // S2_MATHFONT replaces the bundled New Computer Modern Math Regular (experiment:
+        // MATH constants patched to classic TeX values).
+        let patched: Option<&'static [u8]> = std::env::var("S2_MATHFONT").ok()
+            .map(|p| &*Box::leak(std::fs::read(p).expect("S2_MATHFONT").into_boxed_slice()));
         let fonts: Vec<Font> = typst_assets::fonts()
             .flat_map(|data| Font::iter(Bytes::new(data)))
+            .filter(|f| patched.is_none() || !(f.info().family == "New Computer Modern Math" && f.info().variant.weight.to_number() == std::env::var("S2_MATHFONT_WEIGHT").ok().and_then(|w| w.parse().ok()).unwrap_or(400)))
+            .chain(patched.into_iter().flat_map(|d| Font::iter(Bytes::new(d))))
             .collect();
+        if std::env::var("S2_FONTS_DEBUG").is_ok() {
+            for f in &fonts { eprintln!("{} {:?}", f.info().family, f.info().variant); }
+        }
         let book = FontBook::from_fonts(&fonts);
         let mut files = HashMap::new();
         for (p, text) in SPEC_FILES {

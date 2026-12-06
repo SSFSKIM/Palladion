@@ -38,7 +38,8 @@ def main():
         for r in rows:
             f.write(json.dumps({"id": r["id"], "tex": r["tex"]}) + "\n")
     out = {"n": len(rows)}
-    for mode in ["warm", "cold"]:
+    modes = a[a.index("--modes") + 1].split(",") if "--modes" in a else ["warm", "cold"]
+    for mode in modes:
         runs = []
         for k in range(rep):
             o = os.path.join(wd, f"{mode}-{k}.jsonl")

@@ -222,6 +222,8 @@ fn collect(
         match c.kind() {
             K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::ItemBlockComment => {}
             K::TokenAmpersand | K::ItemNewLine => segs.push(atoms.len()),
+            // \left / \right delimiters and environment heads are not atoms of the list
+            K::ClauseLR | K::ItemBegin | K::ItemEnd => {}
             K::ItemText => {
                 if let El::Node(n) = &c {
                     collect(n, script, atoms, segs, d, sym_char);

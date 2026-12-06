@@ -971,7 +971,10 @@ impl Converter {
         if self.tex.is_some() && matches!(self.mode, LaTeXMode::Math) && typst_name.starts_with('#') {
             // Typst turns source whitespace next to a text frame into a space; TeX ignores
             // spaces in math, so drop it on both sides.
-            let keep = f.buf.trim_end().len();
+            let mut keep = f.buf.trim_end().len();
+            if f.buf[..keep].ends_with('\\') && keep < f.buf.len() {
+                keep += 1; // keep the space that ends an escape such as Typst's `\ ` linebreak
+            }
             f.buf.truncate(keep);
             for r in f.map.iter_mut() {
                 r.t1 = r.t1.min(keep as u32);
@@ -1508,12 +1511,23 @@ impl OffsetMap {
         OffsetMap { toks }
     }
 
-    fn find(&self, pred: impl Fn(&(u32, u32, u32, u32)) -> bool) -> Option<&(u32, u32, u32, u32)> {
-        self.toks.iter().find(|t| pred(t))
+    /// Token containing `off` (tokens are disjoint and sorted by CST start).
+    fn find_start(&self, off: u32) -> Option<&(u32, u32, u32, u32)> {
+        let i = self.toks.partition_point(|t| t.0 <= off);
+        if i == 0 { return None; }
+        let t = &self.toks[i - 1];
+        (off < t.1).then_some(t)
+    }
+
+    fn find_end(&self, off: u32) -> Option<&(u32, u32, u32, u32)> {
+        let i = self.toks.partition_point(|t| t.0 < off);
+        if i == 0 { return None; }
+        let t = &self.toks[i - 1];
+        (off <= t.1).then_some(t)
     }
 
     pub fn start(&self, off: u32) -> u32 {
-        match self.find(|t| t.0 <= off && off < t.1) {
+        match self.find_start(off) {
             Some(&(cs, ce, os, oe)) if ce - cs == oe - os => os + (off - cs),
             Some(&(_, _, os, _)) => os,
             None => self.toks.last().map(|t| t.3).unwrap_or(off),
@@ -1521,7 +1535,7 @@ impl OffsetMap {
     }
 
     pub fn end(&self, off: u32) -> u32 {
-        match self.find(|t| t.0 < off && off <= t.1) {
+        match self.find_end(off) {
             Some(&(cs, ce, os, oe)) if ce - cs == oe - os => os + (off - cs),
             Some(&(_, _, _, oe)) => oe,
             None => self.start(off),
