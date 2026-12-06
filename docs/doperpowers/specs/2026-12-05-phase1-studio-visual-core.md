@@ -1,12 +1,12 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 85999cafd857a0b3cc2ca1c5146f73121ff8c74a (sha256:d9eb55cf93ad1b3503319c46088057146e5565306e76a18ec8987a9202c52d40)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 7793882f644e062a9bfddbc6dfd3f10f998c8a4e (sha256:411b7cb8b02b9c3f01c8a9b1d21b376317c0cc3e52e99191d6b01e9f3e1d61ef)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
 Build the engine for the daily workload: mathematics, 2D illustration and some 3D, narrated, with occasional generative cuts. When Phase 1 closes, an automated studio pipeline authors a video as a program of sections in declarative Python, iterates on a section in about one second, materializes speech and generative media under a lockfile, and renders narrated 4K60 masters on macOS Apple Silicon (Metal 4) and Linux GPU (Vulkan 1.3/1.4), re-rendering only the sections an edit touched.
 
-Phase 1 is done when three real videos, written by agents holding only the shipped guide, have gone through it and the owner has looked at them; when its speed has been measured on pinned workloads and pushed until further rounds stop paying; and when the correctness, portability and trust checks below pass. At Recomposition the cross-phase contracts `X1`–`X6` of the root spec freeze on that evidence.
+Phase 1 is done when three real videos, written by agents, have gone through it and the owner has looked at them; when its speed has been measured on pinned workloads and pushed until further rounds stop paying; and when the correctness, portability and trust checks below pass. At Recomposition the cross-phase contracts `X1`–`X6` of the root spec freeze on that evidence.
 
 Terms (`Section`, `Program`, `program manifest`, `frame key`, `render key`, `render epoch`, `blob store`, the three trust roles) are defined in the root spec.
 
@@ -14,7 +14,7 @@ Terms (`Section`, `Program`, `program manifest`, `frame key`, `render key`, `ren
 
 All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (Vulkan, `P1-D5`).
 
-1. **A1 — Three real videos.** Agents author, from briefs and holding only the shipped guide, stubs and CLI:
+1. **A1 — Three real videos.** Agents author, from briefs:
    - (a) a narrated mathematics video of at least 8 minutes with real synthesized speech;
    - (b) a Kurzgesagt-style illustrated explainer of at least 3 minutes;
    - (c) a mixed video of at least 2 minutes with Tier-1 3D mathematics and at least one real conditioned generative video cut.
@@ -22,7 +22,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
    Each builds to closed `ScenePackage`s and a program manifest, passes `lint --strict` with zero errors, and renders a 4K60 master with loudness-normalized narration and a caption file.
    - **Scheduling:** every visual cue fires within ±1 frame of its cue timestamp in the lockfile.
    - **Speech sync:** on at least 20 hand-labelled cues per video, including cues in a section that follows a transition or an audio tail, the visual event lands within the tolerance `S4` registered of the spoken word in the decoded master audio.
-   - **Owner review:** the owner reviews each video. A note describing something the engine did wrong becomes corrective work before closure. A note on content or authoring taste goes to the guide and the briefs and does not block.
+   - **Owner review:** the owner reviews each video. A note describing something the engine did wrong becomes corrective work before closure. A note on content or authoring taste goes to the briefs and does not block.
    - **Recorded, not gated:** agent wall-clock, build attempts and provider cost per finished minute.
 2. **A2 — Speed, measured and pushed.** No number here passes or fails (`P1-D8`).
    - **The performance record** exists for both reference machines on the pinned workloads of `P1-D5`: edit-loop time (plain `python3` → IR → solve, layout and lint → 12-cell contact sheet, warm, including an edit that changes an `ExprIR` expression); render throughput at 4K60 master and 1080p preview settings; encode throughput per encoder; end-to-end throughput; incremental rebuild time; and the speedup over Manim CE rendering the content of `W-math` at the same resolution.
@@ -121,6 +121,7 @@ Dated rulings by the owner.
 | Spend | no cap on GPU rental or on real provider calls; spend is reported | 2026-12-06 |
 | Foundation scope | engineering capacity is unlimited; `C1` stays wide | 2026-12-06 |
 | 2D art source | a mix: agents write vector art in code, image models supply raster layers; no spike | 2026-12-06 |
+| Agent guide as a shipped deliverable | not specified; main's wording of `I1` is enough, and more can be added later if needed | 2026-12-06 |
 | `Screen` overlay over 3D inside a pixel | correlated per 3D sample (root `I4`) | 2026-12-06 |
 | Second Mac | an M2 Pro with 16 GB is available over SSH | 2026-12-06 |
 | Blob remote | pending | — |
@@ -253,12 +254,11 @@ Dated rulings by the owner.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
-#### C3: Authoring Surface, Agent Guide, Mathematics, Charts and Program Manifest — `plan`
+#### C3: Authoring Surface, Mathematics, Charts and Program Manifest — `plan`
 
-- **Purpose:** The complete agent-facing API for mathematics, layout, charts and programs, and the information an agent needs to write it without having seen it.
+- **Purpose:** The complete agent-facing API for mathematics, layout, charts and programs.
 - **Acceptance:**
-  - **Surface and guide:** the API of root `I1` with type stubs and an agent guide; a diagnostic naming the fix for accidental Manim CE idioms and for each misuse the guards below catch.
-  - **Guide sufficiency:** a fresh agent holding only the guide, stubs and CLI authors each of five section briefs it has not seen (mathematics, chart, illustrated, 3D, generative cut) to a clean `lint --strict`. Where it fails, the guide or a diagnostic is fixed and a different fresh agent retries.
+  - **Surface:** the API of root `I1`; a diagnostic naming the fix for accidental Manim CE idioms and for each misuse the guards below catch.
   - **Authoring guards:** the five-case `float()`/`bool()` matrix of `A5` passes in the production SDK, with the permitted `Constant` and static-geometry reads as controls.
   - **Programs:** a program file assembles sections with ids, carry, transitions and audio tails, and emits the closed program manifest that `C7` consumes; a boundary pop is linted; changing an export marks its importers for rebuild.
   - **Mathematics:** `MathTex` with structural morphing (repeated terms, reordering, many-to-one and one-to-many), term highlight, braces, and the `engine="tex"` opt-in, whose cold-cache width read raises `UNMATERIALIZED_EXTERNAL_TEX` and whose measured width feeds layout; `Axes`; `NumberPlane` stable at 1,000× zoom; `ParametricCurve` with traced and build-time-sampled functions, and plots that break at discontinuities; `ParametricSurface` with derivative normals; `RiemannRectangles`, `VectorField`, `MatrixTransform`, `Graph`.
@@ -374,7 +374,7 @@ Dated rulings by the owner.
 - **Purpose:** Integration is work with an owner, not a status flip at the end. This child keeps real programs running on trunk from the foundation onward, fixes the seams only real videos expose, and delivers `A1`.
 - **Acceptance:**
   - **M1 — First full-length program:** as soon as `C3`'s mathematics, `C6`'s speech, `C7`'s encode and assembly and `C8`'s basic lint have merged, a multi-section narrated mathematics program of at least 8 minutes with real speech builds and renders on trunk and stays in CI. The owner looks at it.
-  - **M2 — Three videos:** the `A1` videos exist as programs in the repository with their lockfiles, masters and captions, each authored by agents holding only the shipped guide, stubs and CLI; the owner has reviewed each, and every engine defect they named is fixed.
+  - **M2 — Three videos:** the `A1` videos exist as programs in the repository with their lockfiles, masters and captions, each authored by agents; the owner has reviewed each, and every engine defect they named is fixed.
   - **M3 — Records:** the scheduling and speech-sync checks of `A1`; wall-clock, attempts and provider cost per finished minute.
   - Every defect found is fixed on trunk through the child that owns the code, or logged with the owner's agreement to ship with it.
 - **Edges:** `blocked-by: C1`; closes after `C2`–`C9`; `blocks: —`.
