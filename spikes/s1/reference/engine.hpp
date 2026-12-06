@@ -12,7 +12,6 @@
 //             composited exactly and weighted by its exact area per pixel (exact_render). On
 //             axis-aligned rectangles this is the split-into-sub-cells definition.
 #pragma once
-#define R256 256  // samples.h sizes the R256 arrays with an undefined identifier `R256`.
 #include "../common/pdl.h"
 #include "../common/samples.h"
 

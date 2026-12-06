@@ -1,0 +1,4331 @@
+{
+ "entries": {
+  "F-abut-color_f0_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0013,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.0613,
+     "time_total_s": 0.1502,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f0_s1.exact",
+    "wall_s": 0.15564227104187012
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 112809,
+    "prefix": "F-abut-color_f0_s1.cov",
+    "wall_s": 0.2462160587310791,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0012,
+     "time_load_s": 0.0008,
+     "time_render_s": 0.3124,
+     "time_total_s": 0.3928,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f0_s1.ref",
+    "wall_s": 0.3990468978881836
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s1.ref.f32",
+    "bleed_code": [
+     5,
+     5,
+     7
+    ],
+    "bleed_code_uneroded": [
+     5,
+     5,
+     7
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 7,
+    "interior_max_abs_code_uneroded": 7,
+    "interior_pixels": 1264085,
+    "interior_pixels_uneroded": 1273687,
+    "interior_px_diff_ge1": 64952,
+    "interior_px_diff_ge1_uneroded": 65210,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s1.cov.f32",
+    "max_abs_code": 7,
+    "max_abs_float": 0.02732744812965393,
+    "mse_code2": 0.02167064525462963,
+    "psnr_db": 64.77208518013573,
+    "px_diff_ge1": 67691,
+    "px_diff_ge1_frac": 0.03264419367283951,
+    "px_diff_ge3": 2078,
+    "px_diff_ge3_frac": 0.001002121913580247,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": false
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-color_f0_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0015,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.1475,
+     "time_total_s": 0.5221,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f0_s2.exact",
+    "wall_s": 0.5308160781860352
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 228857,
+    "prefix": "F-abut-color_f0_s2.cov",
+    "wall_s": 0.44551801681518555,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0015,
+     "time_load_s": 0.0002,
+     "time_render_s": 1.8819,
+     "time_total_s": 2.3921,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f0_s2.ref",
+    "wall_s": 2.402052879333496
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s2.ref.f32",
+    "bleed_code": [
+     5,
+     5,
+     7
+    ],
+    "bleed_code_uneroded": [
+     5,
+     5,
+     7
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 7,
+    "interior_max_abs_code_uneroded": 7,
+    "interior_pixels": 5079034,
+    "interior_pixels_uneroded": 5098264,
+    "interior_px_diff_ge1": 131477,
+    "interior_px_diff_ge1_uneroded": 131746,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f0_s2.cov.f32",
+    "max_abs_code": 7,
+    "max_abs_float": 0.02732744812965393,
+    "mse_code2": 0.010818021797839507,
+    "psnr_db": 67.78932508676648,
+    "px_diff_ge1": 136688,
+    "px_diff_ge1_frac": 0.0164795524691358,
+    "px_diff_ge3": 4044,
+    "px_diff_ge3_frac": 0.00048755787037037035,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": false
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-abut-color_f1_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0013,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.0665,
+     "time_total_s": 0.176,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f1_s1.exact",
+    "wall_s": 0.18175792694091797
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 112917,
+    "prefix": "F-abut-color_f1_s1.cov",
+    "wall_s": 0.2551238536834717,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0013,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.4071,
+     "time_total_s": 0.4954,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f1_s1.ref",
+    "wall_s": 0.501906156539917
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s1.ref.f32",
+    "bleed_code": [
+     6,
+     6,
+     9
+    ],
+    "bleed_code_uneroded": [
+     6,
+     6,
+     9
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 9,
+    "interior_max_abs_code_uneroded": 9,
+    "interior_pixels": 1261121,
+    "interior_pixels_uneroded": 1270711,
+    "interior_px_diff_ge1": 65193,
+    "interior_px_diff_ge1_uneroded": 65481,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s1.cov.f32",
+    "max_abs_code": 9,
+    "max_abs_float": 0.03176790475845337,
+    "mse_code2": 0.02218822337962963,
+    "psnr_db": 64.6695783138546,
+    "px_diff_ge1": 69675,
+    "px_diff_ge1_frac": 0.033600983796296294,
+    "px_diff_ge3": 2090,
+    "px_diff_ge3_frac": 0.001007908950617284,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": false
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-color_f1_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0015,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.1498,
+     "time_total_s": 0.5727,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f1_s2.exact",
+    "wall_s": 0.5809760093688965
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 228990,
+    "prefix": "F-abut-color_f1_s2.cov",
+    "wall_s": 0.34563112258911133,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0014,
+     "time_load_s": 0.0002,
+     "time_render_s": 1.9824,
+     "time_total_s": 2.6224,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f1_s2.ref",
+    "wall_s": 2.6346938610076904
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s2.ref.f32",
+    "bleed_code": [
+     5,
+     6,
+     6
+    ],
+    "bleed_code_uneroded": [
+     5,
+     6,
+     6
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 6,
+    "interior_max_abs_code_uneroded": 6,
+    "interior_pixels": 5073101,
+    "interior_pixels_uneroded": 5092319,
+    "interior_px_diff_ge1": 131864,
+    "interior_px_diff_ge1_uneroded": 132153,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f1_s2.cov.f32",
+    "max_abs_code": 6,
+    "max_abs_float": 0.02466529607772827,
+    "mse_code2": 0.01112937644675926,
+    "psnr_db": 67.66609528367684,
+    "px_diff_ge1": 143090,
+    "px_diff_ge1_frac": 0.017251398533950617,
+    "px_diff_ge3": 4094,
+    "px_diff_ge3_frac": 0.0004935860339506172,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": false
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-abut-color_f2_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0009,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.0618,
+     "time_total_s": 0.1626,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f2_s1.exact",
+    "wall_s": 0.1696932315826416
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 113033,
+    "prefix": "F-abut-color_f2_s1.cov",
+    "wall_s": 0.273242712020874,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0017,
+     "time_load_s": 0.0003,
+     "time_render_s": 0.4297,
+     "time_total_s": 0.5184,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f2_s1.ref",
+    "wall_s": 0.5263049602508545
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s1.ref.f32",
+    "bleed_code": [
+     5,
+     8,
+     6
+    ],
+    "bleed_code_uneroded": [
+     5,
+     8,
+     6
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 8,
+    "interior_max_abs_code_uneroded": 8,
+    "interior_pixels": 1245555,
+    "interior_pixels_uneroded": 1255777,
+    "interior_px_diff_ge1": 65362,
+    "interior_px_diff_ge1_uneroded": 65697,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s1.cov.f32",
+    "max_abs_code": 8,
+    "max_abs_float": 0.03157973289489746,
+    "mse_code2": 0.023563609182098766,
+    "psnr_db": 64.40838549802828,
+    "px_diff_ge1": 72498,
+    "px_diff_ge1_frac": 0.03496238425925926,
+    "px_diff_ge3": 2415,
+    "px_diff_ge3_frac": 0.0011646412037037038,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": false
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-color_f2_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0015,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.1388,
+     "time_total_s": 0.4572,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f2_s2.exact",
+    "wall_s": 0.4663877487182617
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 229273,
+    "prefix": "F-abut-color_f2_s2.cov",
+    "wall_s": 0.3760488033294678,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0013,
+     "time_load_s": 0.0002,
+     "time_render_s": 2.1124,
+     "time_total_s": 2.4745,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f2_s2.ref",
+    "wall_s": 2.4860470294952393
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s2.ref.f32",
+    "bleed_code": [
+     6,
+     5,
+     6
+    ],
+    "bleed_code_uneroded": [
+     6,
+     5,
+     6
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 6,
+    "interior_max_abs_code_uneroded": 6,
+    "interior_pixels": 5012294,
+    "interior_pixels_uneroded": 5032776,
+    "interior_px_diff_ge1": 132583,
+    "interior_px_diff_ge1_uneroded": 132916,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f2_s2.cov.f32",
+    "max_abs_code": 6,
+    "max_abs_float": 0.024569392204284668,
+    "mse_code2": 0.011824514130015432,
+    "psnr_db": 67.40297056277375,
+    "px_diff_ge1": 146608,
+    "px_diff_ge1_frac": 0.01767554012345679,
+    "px_diff_ge3": 4713,
+    "px_diff_ge3_frac": 0.0005682146990740741,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": false
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-abut-color_f3_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 29836,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0014,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.0717,
+     "time_total_s": 0.1624,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f3_s1.exact",
+    "wall_s": 0.16791820526123047
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 120948,
+    "prefix": "F-abut-color_f3_s1.cov",
+    "wall_s": 0.221405029296875,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 29836,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0014,
+     "time_load_s": 0.0008,
+     "time_render_s": 0.5005,
+     "time_total_s": 0.5934,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f3_s1.ref",
+    "wall_s": 0.6003637313842773
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s1.ref.f32",
+    "bleed_code": [
+     5,
+     8,
+     6
+    ],
+    "bleed_code_uneroded": [
+     5,
+     8,
+     6
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 9,
+    "interior_max_abs_code_uneroded": 9,
+    "interior_pixels": 1489942,
+    "interior_pixels_uneroded": 1500262,
+    "interior_px_diff_ge1": 70010,
+    "interior_px_diff_ge1_uneroded": 70299,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s1.cov.f32",
+    "max_abs_code": 9,
+    "max_abs_float": 0.03158384561538696,
+    "mse_code2": 0.023288001543209876,
+    "psnr_db": 64.45948139658063,
+    "px_diff_ge1": 73426,
+    "px_diff_ge1_frac": 0.035409915123456794,
+    "px_diff_ge3": 2200,
+    "px_diff_ge3_frac": 0.0010609567901234567,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": false
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-color_f3_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 40461,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0023,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.2262,
+     "time_total_s": 1.5847,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-color_f3_s2.exact",
+    "wall_s": 1.5952198505401611
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 244986,
+    "prefix": "F-abut-color_f3_s2.cov",
+    "wall_s": 1.0848290920257568,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-color.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-color.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 40461,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0019,
+     "time_load_s": 0.0002,
+     "time_render_s": 2.7389,
+     "time_total_s": 3.1954,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-color_f3_s2.ref",
+    "wall_s": 3.206854820251465
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s2.ref.f32",
+    "bleed_code": [
+     6,
+     5,
+     7
+    ],
+    "bleed_code_uneroded": [
+     6,
+     5,
+     7
+    ],
+    "bleed_fill": "reference",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 7,
+    "interior_max_abs_code_uneroded": 7,
+    "interior_pixels": 5986716,
+    "interior_pixels_uneroded": 6007378,
+    "interior_px_diff_ge1": 141230,
+    "interior_px_diff_ge1_uneroded": 141489,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-color_f3_s2.cov.f32",
+    "max_abs_code": 7,
+    "max_abs_float": 0.026945650577545166,
+    "mse_code2": 0.011614945023148148,
+    "psnr_db": 67.48063202366602,
+    "px_diff_ge1": 146929,
+    "px_diff_ge1_frac": 0.017714240933641975,
+    "px_diff_ge3": 4355,
+    "px_diff_ge3_frac": 0.0005250530478395062,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": false
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-abut-white_f0_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0013,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.1241,
+     "time_total_s": 0.2756,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f0_s1.exact",
+    "wall_s": 0.5155572891235352
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 112809,
+    "prefix": "F-abut-white_f0_s1.cov",
+    "wall_s": 0.6649222373962402,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0023,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.7484,
+     "time_total_s": 0.9164,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f0_s1.ref",
+    "wall_s": 1.0764119625091553
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s1.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 1264085,
+    "interior_pixels_uneroded": 1273687,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s1.cov.f32",
+    "max_abs_code": 5,
+    "max_abs_float": 0.019937649369239807,
+    "mse_code2": 0.0021708622685185186,
+    "psnr_db": 74.76448090577875,
+    "px_diff_ge1": 2278,
+    "px_diff_ge1_frac": 0.0010985725308641976,
+    "px_diff_ge3": 201,
+    "px_diff_ge3_frac": 9.693287037037037e-05,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": true
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-white_f0_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0024,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.2891,
+     "time_total_s": 0.6348,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f0_s2.exact",
+    "wall_s": 0.6572151184082031
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 228857,
+    "prefix": "F-abut-white_f0_s2.cov",
+    "wall_s": 0.8471889495849609,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0024,
+     "time_load_s": 0.0002,
+     "time_render_s": 4.3868,
+     "time_total_s": 4.8096,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f0_s2.ref",
+    "wall_s": 4.830888032913208
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s2.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 5079034,
+    "interior_pixels_uneroded": 5098264,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f0_s2.cov.f32",
+    "max_abs_code": 6,
+    "max_abs_float": 0.022384613752365112,
+    "mse_code2": 0.0010603841145833334,
+    "psnr_db": 77.87617147842762,
+    "px_diff_ge1": 4610,
+    "px_diff_ge1_frac": 0.0005557966820987654,
+    "px_diff_ge3": 377,
+    "px_diff_ge3_frac": 4.545235339506173e-05,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": true
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-abut-white_f1_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0018,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.5058,
+     "time_total_s": 0.5815,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f1_s1.exact",
+    "wall_s": 0.6058669090270996
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 112917,
+    "prefix": "F-abut-white_f1_s1.cov",
+    "wall_s": 0.9212527275085449,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0024,
+     "time_load_s": 0.0002,
+     "time_render_s": 1.1589,
+     "time_total_s": 1.4667,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f1_s1.ref",
+    "wall_s": 1.490074872970581
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s1.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 1261121,
+    "interior_pixels_uneroded": 1270711,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s1.cov.f32",
+    "max_abs_code": 6,
+    "max_abs_float": 0.02252185344696045,
+    "mse_code2": 0.004405381944444444,
+    "psnr_db": 71.69096793369853,
+    "px_diff_ge1": 8315,
+    "px_diff_ge1_frac": 0.004009934413580247,
+    "px_diff_ge3": 209,
+    "px_diff_ge3_frac": 0.00010079089506172839,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": true
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-white_f1_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0018,
+     "time_load_s": 0.0003,
+     "time_render_s": 0.2264,
+     "time_total_s": 1.5525,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f1_s2.exact",
+    "wall_s": 1.564572811126709
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 228990,
+    "prefix": "F-abut-white_f1_s2.cov",
+    "wall_s": 1.1388428211212158,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0016,
+     "time_load_s": 0.0002,
+     "time_render_s": 4.6202,
+     "time_total_s": 5.102,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f1_s2.ref",
+    "wall_s": 5.1183037757873535
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s2.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 5073101,
+    "interior_pixels_uneroded": 5092319,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f1_s2.cov.f32",
+    "max_abs_code": 6,
+    "max_abs_float": 0.020845353603363037,
+    "mse_code2": 0.001564308449074074,
+    "psnr_db": 76.18757969865877,
+    "px_diff_ge1": 9929,
+    "px_diff_ge1_frac": 0.0011970727237654321,
+    "px_diff_ge3": 395,
+    "px_diff_ge3_frac": 4.7622492283950616e-05,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": true
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-abut-white_f2_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0011,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.0816,
+     "time_total_s": 0.6106,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f2_s1.exact",
+    "wall_s": 0.61869215965271
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 113033,
+    "prefix": "F-abut-white_f2_s1.cov",
+    "wall_s": 0.7359828948974609,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 28291,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0009,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.4411,
+     "time_total_s": 0.986,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f2_s1.ref",
+    "wall_s": 0.9924159049987793
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s1.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 1245555,
+    "interior_pixels_uneroded": 1255777,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s1.cov.f32",
+    "max_abs_code": 5,
+    "max_abs_float": 0.019035011529922485,
+    "mse_code2": 0.006297381365740741,
+    "psnr_db": 70.13920366149044,
+    "px_diff_ge1": 6364,
+    "px_diff_ge1_frac": 0.003069058641975309,
+    "px_diff_ge3": 611,
+    "px_diff_ge3_frac": 0.0002946566358024691,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": true
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-white_f2_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0012,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.1889,
+     "time_total_s": 0.5305,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f2_s2.exact",
+    "wall_s": 0.5397639274597168
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 229273,
+    "prefix": "F-abut-white_f2_s2.cov",
+    "wall_s": 0.40950489044189453,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 38312,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0018,
+     "time_load_s": 0.0002,
+     "time_render_s": 2.2783,
+     "time_total_s": 2.6677,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f2_s2.ref",
+    "wall_s": 2.678260087966919
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s2.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 5012294,
+    "interior_pixels_uneroded": 5032776,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f2_s2.cov.f32",
+    "max_abs_code": 6,
+    "max_abs_float": 0.02303999662399292,
+    "mse_code2": 0.0031327763310185185,
+    "psnr_db": 73.1715097194599,
+    "px_diff_ge1": 12748,
+    "px_diff_ge1_frac": 0.0015369405864197531,
+    "px_diff_ge3": 1220,
+    "px_diff_ge3_frac": 0.0001470871913580247,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": true
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-abut-white_f3_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 29836,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0013,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.0763,
+     "time_total_s": 0.1546,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f3_s1.exact",
+    "wall_s": 0.16196203231811523
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 120948,
+    "prefix": "F-abut-white_f3_s1.cov",
+    "wall_s": 0.2699871063232422,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 29836,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0015,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.5623,
+     "time_total_s": 0.6498,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f3_s1.ref",
+    "wall_s": 0.6652920246124268
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s1.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s1.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 1489942,
+    "interior_pixels_uneroded": 1500262,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s1.cov.f32",
+    "max_abs_code": 5,
+    "max_abs_float": 0.019986093044281006,
+    "mse_code2": 0.0022030526620370372,
+    "psnr_db": 74.70055482165289,
+    "px_diff_ge1": 2700,
+    "px_diff_ge1_frac": 0.0013020833333333333,
+    "px_diff_ge3": 203,
+    "px_diff_ge3_frac": 9.789737654320988e-05,
+    "size": [
+     1920,
+     1080
+    ],
+    "zero_bleed": true
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-abut-white_f3_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 40461,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0015,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.1749,
+     "time_total_s": 0.431,
+     "tool": "exact_render"
+    },
+    "prefix": "F-abut-white_f3_s2.exact",
+    "wall_s": 0.4405708312988281
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 244986,
+    "prefix": "F-abut-white_f3_s2.cov",
+    "wall_s": 0.38977980613708496,
+    "winding_outside_0_pm1_draws": null
+   },
+   "file": "spikes/s1/data/F-abut-white.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 1087,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-abut-white.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 40461,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0016,
+     "time_load_s": 0.0001,
+     "time_render_s": 2.4556,
+     "time_total_s": 2.7037,
+     "tool": "ref_render"
+    },
+    "prefix": "F-abut-white_f3_s2.ref",
+    "wall_s": 2.7142038345336914
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s2.ref.f32",
+    "bleed_code": [
+     0,
+     0,
+     0
+    ],
+    "bleed_code_uneroded": [
+     0,
+     0,
+     0
+    ],
+    "bleed_fill": "255,255,255",
+    "erode_px": 1,
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s2.ref_vs_exact.heat.png",
+    "interior_max_abs_code": 0,
+    "interior_max_abs_code_uneroded": 0,
+    "interior_pixels": 5986716,
+    "interior_pixels_uneroded": 6007378,
+    "interior_px_diff_ge1": 0,
+    "interior_px_diff_ge1_uneroded": 0,
+    "interior_source": "/Users/new/.local/share/palladion-spikes/s1-ref/F-abut-white_f3_s2.cov.f32",
+    "max_abs_code": 6,
+    "max_abs_float": 0.020624101161956787,
+    "mse_code2": 0.0008806242766203704,
+    "psnr_db": 78.68289707161006,
+    "px_diff_ge1": 3552,
+    "px_diff_ge1_frac": 0.00042824074074074075,
+    "px_diff_ge3": 356,
+    "px_diff_ge3_frac": 4.2920524691358025e-05,
+    "size": [
+     3840,
+     2160
+    ],
+    "zero_bleed": true
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-axis_f0_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0032,
+     "time_load_s": 0.0005,
+     "time_render_s": 0.2299,
+     "time_total_s": 0.4572,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f0_s1.exact",
+    "wall_s": 0.532681941986084
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0026,
+     "time_load_s": 0.0003,
+     "time_render_s": 0.8838,
+     "time_total_s": 1.2408,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f0_s1.ref",
+    "wall_s": 1.279482126235962
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f0_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f0_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f0_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 4,
+    "max_abs_float": 0.01527077704668045,
+    "mse_code2": 0.0026593846450617283,
+    "psnr_db": 73.88299204000248,
+    "px_diff_ge1": 11400,
+    "px_diff_ge1_frac": 0.005497685185185185,
+    "px_diff_ge3": 8,
+    "px_diff_ge3_frac": 3.858024691358025e-06,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-axis_f0_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0004,
+     "time_render_s": 0.043,
+     "time_total_s": 0.5892,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f0_s2.exact",
+    "wall_s": 0.6028180122375488
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0028,
+     "time_load_s": 0.0001,
+     "time_render_s": 16.2202,
+     "time_total_s": 17.44,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f0_s2.ref",
+    "wall_s": 17.475716829299927
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f0_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f0_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f0_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 4,
+    "max_abs_float": 0.013208985328674316,
+    "mse_code2": 0.0022794596354166665,
+    "psnr_db": 74.55248454731779,
+    "px_diff_ge1": 36351,
+    "px_diff_ge1_frac": 0.004382595486111111,
+    "px_diff_ge3": 4,
+    "px_diff_ge3_frac": 4.822530864197531e-07,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-axis_f1_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0037,
+     "time_load_s": 0.0015,
+     "time_render_s": 0.3061,
+     "time_total_s": 1.0397,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f1_s1.exact",
+    "wall_s": 1.096067190170288
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0077,
+     "time_load_s": 0.0004,
+     "time_render_s": 3.7522,
+     "time_total_s": 4.2796,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f1_s1.ref",
+    "wall_s": 4.355013847351074
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f1_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f1_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f1_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 4,
+    "max_abs_float": 0.014950037002563477,
+    "mse_code2": 0.0032256703317901235,
+    "psnr_db": 73.04460381076099,
+    "px_diff_ge1": 13738,
+    "px_diff_ge1_frac": 0.006625192901234568,
+    "px_diff_ge3": 7,
+    "px_diff_ge3_frac": 3.375771604938272e-06,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-axis_f1_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0052,
+     "time_load_s": 0.0005,
+     "time_render_s": 0.5936,
+     "time_total_s": 5.1166,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f1_s2.exact",
+    "wall_s": 5.247887134552002
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0059,
+     "time_load_s": 0.0001,
+     "time_render_s": 11.655,
+     "time_total_s": 16.8515,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f1_s2.ref",
+    "wall_s": 16.932127952575684
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f1_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f1_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f1_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 4,
+    "max_abs_float": 0.01544487476348877,
+    "mse_code2": 0.0015022786458333333,
+    "psnr_db": 76.36329866865454,
+    "px_diff_ge1": 26178,
+    "px_diff_ge1_frac": 0.003156105324074074,
+    "px_diff_ge3": 7,
+    "px_diff_ge3_frac": 8.43942901234568e-07,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-axis_f2_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0171,
+     "time_load_s": 0.0076,
+     "time_render_s": 0.023,
+     "time_total_s": 0.9,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f2_s1.exact",
+    "wall_s": 0.9805419445037842
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0006,
+     "time_load_s": 0.0004,
+     "time_render_s": 2.6984,
+     "time_total_s": 4.0796,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f2_s1.ref",
+    "wall_s": 4.098863124847412
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f2_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f2_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f2_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 3,
+    "max_abs_float": 0.012480497360229492,
+    "mse_code2": 0.0033140432098765433,
+    "psnr_db": 72.92722194235223,
+    "px_diff_ge1": 14804,
+    "px_diff_ge1_frac": 0.007139274691358025,
+    "px_diff_ge3": 7,
+    "px_diff_ge3_frac": 3.375771604938272e-06,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-axis_f2_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0023,
+     "time_load_s": 0.0006,
+     "time_render_s": 0.0673,
+     "time_total_s": 1.9094,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f2_s2.exact",
+    "wall_s": 1.9378387928009033
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0003,
+     "time_render_s": 10.0715,
+     "time_total_s": 12.0577,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f2_s2.ref",
+    "wall_s": 12.083684921264648
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f2_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f2_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f2_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 3,
+    "max_abs_float": 0.01145607978105545,
+    "mse_code2": 0.0017523871527777778,
+    "psnr_db": 75.69450300279925,
+    "px_diff_ge1": 28995,
+    "px_diff_ge1_frac": 0.003495732060185185,
+    "px_diff_ge3": 3,
+    "px_diff_ge3_frac": 3.616898148148148e-07,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-axis_f3_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0131,
+     "time_load_s": 0.0009,
+     "time_render_s": 0.0345,
+     "time_total_s": 0.3257,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f3_s1.exact",
+    "wall_s": 0.3657557964324951
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.001,
+     "time_load_s": 0.0061,
+     "time_render_s": 0.5492,
+     "time_total_s": 0.7482,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f3_s1.ref",
+    "wall_s": 0.7668399810791016
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f3_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f3_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f3_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 3,
+    "max_abs_float": 0.01174948364496231,
+    "mse_code2": 0.0037310715663580246,
+    "psnr_db": 72.41246781466242,
+    "px_diff_ge1": 15087,
+    "px_diff_ge1_frac": 0.007275752314814815,
+    "px_diff_ge3": 9,
+    "px_diff_ge3_frac": 4.340277777777778e-06,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-axis_f3_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0006,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0382,
+     "time_total_s": 0.492,
+     "tool": "exact_render"
+    },
+    "prefix": "F-axis_f3_s2.exact",
+    "wall_s": 0.5118861198425293
+   },
+   "file": "spikes/s1/data/F-axis.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 285,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-axis.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 1140,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0012,
+     "time_load_s": 0.0001,
+     "time_render_s": 3.7043,
+     "time_total_s": 4.359,
+     "tool": "ref_render"
+    },
+    "prefix": "F-axis_f3_s2.ref",
+    "wall_s": 4.383717775344849
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f3_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f3_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-axis_f3_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 4,
+    "max_abs_float": 0.014623701572418213,
+    "mse_code2": 0.0017867778260030865,
+    "psnr_db": 75.61009806649628,
+    "px_diff_ge1": 28233,
+    "px_diff_ge1_frac": 0.003403862847222222,
+    "px_diff_ge3": 4,
+    "px_diff_ge3_frac": 4.822530864197531e-07,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-coverage_f0_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 30849,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0011,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.0464,
+     "time_total_s": 0.1773,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f0_s1.exact",
+    "wall_s": 0.18870091438293457
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f0_s1.cov",
+    "wall_s": 0.2811741828918457,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 30849,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.001,
+     "time_load_s": 0.0005,
+     "time_render_s": 0.2599,
+     "time_total_s": 0.376,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f0_s1.ref",
+    "wall_s": 0.3927750587463379
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f0_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f0_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f0_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 7,
+    "max_abs_float": 0.02800089120864868,
+    "mse_code2": 0.03416702835648148,
+    "psnr_db": 62.79473152759917,
+    "px_diff_ge1": 30332,
+    "px_diff_ge1_frac": 0.01462770061728395,
+    "px_diff_ge3": 3876,
+    "px_diff_ge3_frac": 0.001869212962962963,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-coverage_f0_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 42786,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0009,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.1005,
+     "time_total_s": 0.4456,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f0_s2.exact",
+    "wall_s": 0.45941686630249023
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f0_s2.cov",
+    "wall_s": 0.19456100463867188,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 42786,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.001,
+     "time_load_s": 0.0002,
+     "time_render_s": 1.2123,
+     "time_total_s": 1.6637,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f0_s2.ref",
+    "wall_s": 1.6822259426116943
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f0_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f0_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f0_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 7,
+    "max_abs_float": 0.026558205485343933,
+    "mse_code2": 0.01674587673611111,
+    "psnr_db": 65.89172470760462,
+    "px_diff_ge1": 60859,
+    "px_diff_ge1_frac": 0.0073373601466049385,
+    "px_diff_ge3": 7255,
+    "px_diff_ge3_frac": 0.0008746865354938272,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-coverage_f1_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 30849,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0011,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0513,
+     "time_total_s": 0.1222,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f1_s1.exact",
+    "wall_s": 0.1284937858581543
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f1_s1.cov",
+    "wall_s": 0.10742807388305664,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 30849,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.001,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.2609,
+     "time_total_s": 0.3273,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f1_s1.ref",
+    "wall_s": 0.33457112312316895
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f1_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f1_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f1_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 9,
+    "max_abs_float": 0.032677724957466125,
+    "mse_code2": 0.03392903645833333,
+    "psnr_db": 62.82508834460952,
+    "px_diff_ge1": 30334,
+    "px_diff_ge1_frac": 0.01462866512345679,
+    "px_diff_ge3": 3723,
+    "px_diff_ge3_frac": 0.0017954282407407407,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-coverage_f1_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 42786,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0011,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.1508,
+     "time_total_s": 0.5013,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f1_s2.exact",
+    "wall_s": 0.5144789218902588
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f1_s2.cov",
+    "wall_s": 0.2632620334625244,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 42786,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0015,
+     "time_load_s": 0.0001,
+     "time_render_s": 1.4668,
+     "time_total_s": 1.796,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f1_s2.ref",
+    "wall_s": 1.8081409931182861
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f1_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f1_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f1_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 7,
+    "max_abs_float": 0.0271376371383667,
+    "mse_code2": 0.016819661458333333,
+    "psnr_db": 65.87263110681724,
+    "px_diff_ge1": 61064,
+    "px_diff_ge1_frac": 0.0073620756172839506,
+    "px_diff_ge3": 7370,
+    "px_diff_ge3_frac": 0.0008885513117283951,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-coverage_f2_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 30849,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0011,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0266,
+     "time_total_s": 0.0989,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f2_s1.exact",
+    "wall_s": 0.10443496704101562
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f2_s1.cov",
+    "wall_s": 0.09835481643676758,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 30849,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0009,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.2132,
+     "time_total_s": 0.3116,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f2_s1.ref",
+    "wall_s": 0.31870102882385254
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f2_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f2_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f2_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 8,
+    "max_abs_float": 0.0285947322845459,
+    "mse_code2": 0.03388635706018518,
+    "psnr_db": 62.83055478182743,
+    "px_diff_ge1": 29887,
+    "px_diff_ge1_frac": 0.014413097993827161,
+    "px_diff_ge3": 3788,
+    "px_diff_ge3_frac": 0.0018267746913580246,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-coverage_f2_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 42786,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.001,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0619,
+     "time_total_s": 0.3792,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f2_s2.exact",
+    "wall_s": 0.3878200054168701
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f2_s2.cov",
+    "wall_s": 0.26541805267333984,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 42786,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.001,
+     "time_load_s": 0.0001,
+     "time_render_s": 1.3869,
+     "time_total_s": 1.6701,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f2_s2.ref",
+    "wall_s": 1.6799812316894531
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f2_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f2_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f2_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 7,
+    "max_abs_float": 0.029750168323516846,
+    "mse_code2": 0.016972294560185185,
+    "psnr_db": 65.83339800373325,
+    "px_diff_ge1": 60689,
+    "px_diff_ge1_frac": 0.007316864390432099,
+    "px_diff_ge3": 7415,
+    "px_diff_ge3_frac": 0.0008939766589506173,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-coverage_f3_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 32659,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.001,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0541,
+     "time_total_s": 0.1205,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f3_s1.exact",
+    "wall_s": 0.12614798545837402
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f3_s1.cov",
+    "wall_s": 0.1939699649810791,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 32659,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0009,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.1981,
+     "time_total_s": 0.269,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f3_s1.ref",
+    "wall_s": 0.27597999572753906
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f3_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f3_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f3_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 7,
+    "max_abs_float": 0.02728143334388733,
+    "mse_code2": 0.033548900462962966,
+    "psnr_db": 62.87402069766564,
+    "px_diff_ge1": 30217,
+    "px_diff_ge1_frac": 0.01457224151234568,
+    "px_diff_ge3": 3715,
+    "px_diff_ge3_frac": 0.0017915702160493827,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-coverage_f3_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 45327,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0012,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.1164,
+     "time_total_s": 0.4894,
+     "tool": "exact_render"
+    },
+    "prefix": "F-coverage_f3_s2.exact",
+    "wall_s": 0.4990248680114746
+   },
+   "exact_coverage": {
+    "pixels_touched_by_several_draws": 0,
+    "prefix": "F-coverage_f3_s2.cov",
+    "wall_s": 0.18469500541687012,
+    "winding_outside_0_pm1_draws": [
+     {
+      "node": 381,
+      "winding": -1
+     },
+     {
+      "node": 398,
+      "winding": -1
+     }
+    ]
+   },
+   "file": "spikes/s1/data/F-coverage.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 426,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-coverage.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 45327,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0011,
+     "time_load_s": 0.0001,
+     "time_render_s": 1.3343,
+     "time_total_s": 1.7145,
+     "tool": "ref_render"
+    },
+    "prefix": "F-coverage_f3_s2.ref",
+    "wall_s": 1.7250418663024902
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f3_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f3_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-coverage_f3_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 8,
+    "max_abs_float": 0.027825474739074707,
+    "mse_code2": 0.016901493778935184,
+    "psnr_db": 65.85155270971421,
+    "px_diff_ge1": 60926,
+    "px_diff_ge1_frac": 0.007345437885802469,
+    "px_diff_ge3": 7407,
+    "px_diff_ge3_frac": 0.0008930121527777777,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-mask_f0_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2130,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0117,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0335,
+     "time_total_s": 0.1397,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f0_s1.exact",
+    "wall_s": 0.16913604736328125
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2130,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0008,
+     "time_load_s": 0.0002,
+     "time_render_s": 0.397,
+     "time_total_s": 0.5241,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f0_s1.ref",
+    "wall_s": 0.5367228984832764
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f0_s1.ref.layer0",
+    "wall_s": 0.2693147659301758
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f0_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f0_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f0_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 6,
+    "max_abs_float": 0.022560685873031616,
+    "mse_code2": 0.002052589699074074,
+    "psnr_db": 75.00778215801549,
+    "px_diff_ge1": 4360,
+    "px_diff_ge1_frac": 0.0021026234567901236,
+    "px_diff_ge3": 242,
+    "px_diff_ge3_frac": 0.00011670524691358024,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-mask_f0_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2866,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0003,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.4906,
+     "time_total_s": 2.0598,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f0_s2.exact",
+    "wall_s": 2.1007978916168213
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2866,
+     "frame": 0,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0001,
+     "time_render_s": 3.7658,
+     "time_total_s": 6.2202,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f0_s2.ref",
+    "wall_s": 6.243436098098755
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f0_s2.ref.layer0",
+    "wall_s": 1.0681889057159424
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f0_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f0_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f0_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 5,
+    "max_abs_float": 0.019709676504135132,
+    "mse_code2": 0.0010067635995370371,
+    "psnr_db": 78.10152856023753,
+    "px_diff_ge1": 8694,
+    "px_diff_ge1_frac": 0.0010481770833333333,
+    "px_diff_ge3": 448,
+    "px_diff_ge3_frac": 5.401234567901235e-05,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-mask_f1_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2138,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0004,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0292,
+     "time_total_s": 0.1361,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f1_s1.exact",
+    "wall_s": 0.14282798767089844
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2138,
+     "frame": 1,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.5029,
+     "time_total_s": 0.731,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f1_s1.ref",
+    "wall_s": 0.7435238361358643
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f1_s1.ref.layer0",
+    "wall_s": 0.24242281913757324
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f1_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f1_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f1_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 6,
+    "max_abs_float": 0.022982120513916016,
+    "mse_code2": 0.002074049961419753,
+    "psnr_db": 74.96261147046535,
+    "px_diff_ge1": 4469,
+    "px_diff_ge1_frac": 0.0021551890432098767,
+    "px_diff_ge3": 220,
+    "px_diff_ge3_frac": 0.00010609567901234568,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-mask_f1_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2890,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0966,
+     "time_total_s": 0.8408,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f1_s2.exact",
+    "wall_s": 0.8546702861785889
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 1,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2890,
+     "frame": 1,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0001,
+     "time_render_s": 3.3642,
+     "time_total_s": 4.3765,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f1_s2.ref",
+    "wall_s": 4.3953142166137695
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f1_s2.ref.layer0",
+    "wall_s": 2.451280117034912
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f1_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f1_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f1_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 6,
+    "max_abs_float": 0.023847222328186035,
+    "mse_code2": 0.001043143566743827,
+    "psnr_db": 77.94736276838472,
+    "px_diff_ge1": 8944,
+    "px_diff_ge1_frac": 0.001078317901234568,
+    "px_diff_ge3": 454,
+    "px_diff_ge3_frac": 5.4735725308641974e-05,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-mask_f2_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2162,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0006,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.0522,
+     "time_total_s": 0.3005,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f2_s1.exact",
+    "wall_s": 0.30893421173095703
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2162,
+     "frame": 2,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.3564,
+     "time_total_s": 0.6026,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f2_s1.ref",
+    "wall_s": 0.6126914024353027
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f2_s1.ref.layer0",
+    "wall_s": 0.4952201843261719
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f2_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f2_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f2_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 5,
+    "max_abs_float": 0.01957935094833374,
+    "mse_code2": 0.0021943721064814816,
+    "psnr_db": 74.71770086722661,
+    "px_diff_ge1": 4470,
+    "px_diff_ge1_frac": 0.002155671296296296,
+    "px_diff_ge3": 252,
+    "px_diff_ge3_frac": 0.00012152777777777777,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-mask_f2_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2902,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0004,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.2958,
+     "time_total_s": 2.5529,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f2_s2.exact",
+    "wall_s": 2.5757269859313965
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 2,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2902,
+     "frame": 2,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0001,
+     "time_render_s": 5.7945,
+     "time_total_s": 7.4297,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f2_s2.ref",
+    "wall_s": 7.452584981918335
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f2_s2.ref.layer0",
+    "wall_s": 1.189749002456665
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f2_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f2_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f2_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 5,
+    "max_abs_float": 0.01971566677093506,
+    "mse_code2": 0.0011045102719907406,
+    "psnr_db": 77.69910601685217,
+    "px_diff_ge1": 9020,
+    "px_diff_ge1_frac": 0.0010874807098765432,
+    "px_diff_ge3": 512,
+    "px_diff_ge3_frac": 6.17283950617284e-05,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "F-mask_f3_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2286,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0009,
+     "time_load_s": 0.0004,
+     "time_render_s": 0.0527,
+     "time_total_s": 0.2354,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f3_s1.exact",
+    "wall_s": 0.24975109100341797
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 2286,
+     "frame": 3,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0008,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.7991,
+     "time_total_s": 1.0089,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f3_s1.ref",
+    "wall_s": 1.0238237380981445
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f3_s1.ref.layer0",
+    "wall_s": 0.3362858295440674
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f3_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f3_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f3_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 5,
+    "max_abs_float": 0.02024918794631958,
+    "mse_code2": 0.002537133487654321,
+    "psnr_db": 74.08737043261252,
+    "px_diff_ge1": 5214,
+    "px_diff_ge1_frac": 0.0025144675925925924,
+    "px_diff_ge3": 313,
+    "px_diff_ge3_frac": 0.00015094521604938272,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "F-mask_f3_s2": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 3086,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0007,
+     "time_load_s": 0.0001,
+     "time_render_s": 0.2915,
+     "time_total_s": 1.219,
+     "tool": "exact_render"
+    },
+    "prefix": "F-mask_f3_s2.exact",
+    "wall_s": 1.2450156211853027
+   },
+   "file": "spikes/s1/data/F-mask.pdl",
+   "frame": 3,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      3840,
+      2160
+     ],
+     "draws": 110,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/F-mask.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 3086,
+     "frame": 3,
+     "frame_size": [
+      3840,
+      2160
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 2,
+     "threads": 8,
+     "time_flatten_s": 0.0005,
+     "time_load_s": 0.0001,
+     "time_render_s": 5.0595,
+     "time_total_s": 6.0861,
+     "tool": "ref_render"
+    },
+    "prefix": "F-mask_f3_s2.ref",
+    "wall_s": 6.106816053390503
+   },
+   "ref_layer": {
+    "node": 0,
+    "outputs": [
+     ".f32 (layer RGBA)",
+     ".b4.f32 (alpha at the 4 MSAA positions)",
+     ".png",
+     ".json"
+    ],
+    "prefix": "F-mask_f3_s2.ref.layer0",
+    "wall_s": 2.3131940364837646
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f3_s2.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f3_s2.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/F-mask_f3_s2.ref_vs_exact.heat.png",
+    "max_abs_code": 6,
+    "max_abs_float": 0.020915329456329346,
+    "mse_code2": 0.0012353515625,
+    "psnr_db": 77.21289791995885,
+    "px_diff_ge1": 10518,
+    "px_diff_ge1_frac": 0.0012680844907407408,
+    "px_diff_ge3": 572,
+    "px_diff_ge3_frac": 6.896219135802469e-05,
+    "size": [
+     3840,
+     2160
+    ]
+   },
+   "scale": 2,
+   "size": [
+    3840,
+    2160
+   ]
+  },
+  "W-illus_f0_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 10055,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/W-illus.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 3299690,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0269,
+     "time_load_s": 0.004,
+     "time_render_s": 57.9499,
+     "time_total_s": 59.2709,
+     "tool": "exact_render"
+    },
+    "prefix": "W-illus_f0_s1.exact",
+    "wall_s": 59.40451121330261
+   },
+   "file": "spikes/s1/data/W-illus.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 10055,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/W-illus.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 3299690,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0541,
+     "time_load_s": 0.0037,
+     "time_render_s": 13.3196,
+     "time_total_s": 14.7789,
+     "tool": "ref_render"
+    },
+    "prefix": "W-illus_f0_s1.ref",
+    "wall_s": 14.9536771774292
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/W-illus_f0_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/W-illus_f0_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/W-illus_f0_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 5,
+    "max_abs_float": 0.019158244132995605,
+    "mse_code2": 0.011634958526234567,
+    "psnr_db": 67.47315521320759,
+    "px_diff_ge1": 55491,
+    "px_diff_ge1_frac": 0.02676070601851852,
+    "px_diff_ge3": 394,
+    "px_diff_ge3_frac": 0.00019000771604938272,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  },
+  "W-math_f0_s1": {
+   "exact": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1403,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/W-math.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 137090,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": "exact",
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.005,
+     "time_load_s": 0.0002,
+     "time_render_s": 1.3128,
+     "time_total_s": 1.5517,
+     "tool": "exact_render"
+    },
+    "prefix": "W-math_f0_s1.exact",
+    "wall_s": 1.5687110424041748
+   },
+   "file": "spikes/s1/data/W-math.pdl",
+   "frame": 0,
+   "ref": {
+    "json": {
+     "crop": [
+      0,
+      0,
+      1920,
+      1080
+     ],
+     "draws": 1403,
+     "file": "/Users/new/Developer/GitHub/Palladion/.claude/worktrees/s1/spikes/s1/data/W-math.pdl",
+     "flatten_tolerance_px": 0.001,
+     "flattened_segments": 137090,
+     "frame": 0,
+     "frame_size": [
+      1920,
+      1080
+     ],
+     "layer_node": -1,
+     "notes": [],
+     "samples_per_pixel": 256,
+     "scale": 1,
+     "threads": 8,
+     "time_flatten_s": 0.0021,
+     "time_load_s": 0.001,
+     "time_render_s": 0.947,
+     "time_total_s": 1.1007,
+     "tool": "ref_render"
+    },
+    "prefix": "W-math_f0_s1.ref",
+    "wall_s": 1.1177749633789062
+   },
+   "ref_vs_exact": {
+    "a": "/Users/new/.local/share/palladion-spikes/s1-ref/W-math_f0_s1.exact.f32",
+    "b": "/Users/new/.local/share/palladion-spikes/s1-ref/W-math_f0_s1.ref.f32",
+    "heatmap": "/Users/new/.local/share/palladion-spikes/s1-ref/W-math_f0_s1.ref_vs_exact.heat.png",
+    "max_abs_code": 7,
+    "max_abs_float": 0.02609950304031372,
+    "mse_code2": 0.03361713927469136,
+    "psnr_db": 62.86519607447878,
+    "px_diff_ge1": 53881,
+    "px_diff_ge1_frac": 0.025984278549382716,
+    "px_diff_ge3": 3382,
+    "px_diff_ge3_frac": 0.001630979938271605,
+    "size": [
+     1920,
+     1080
+    ]
+   },
+   "scale": 1,
+   "size": [
+    1920,
+    1080
+   ]
+  }
+ },
+ "output_dir": "/Users/new/.local/share/palladion-spikes/s1-ref",
+ "reference_commit": "aa72a07",
+ "tools": {
+  "exact_coverage": "exact per-pixel area of each draw, flatten tolerance 0.001 px",
+  "exact_render": "sampling-free exact trapezoid compositing, flatten tolerance 0.001 px",
+  "ref_render": "256 samples/pixel, S1_SX_R256/S1_SY_R256, flatten tolerance 0.001 px"
+ }
+}

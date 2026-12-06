@@ -87,21 +87,23 @@ def main():
                 d.setdefault('ref_crops', []).append({'prefix': stem + cs, 'crop': [cx, cy, cw, ch], 'wall_s': t})
             t = run([os.path.join(BIN, 'exact_render'), pdl, str(f), str(s), P('.exact')])
             d['exact'] = {'prefix': stem + '.exact', 'wall_s': t, 'json': jload(P('.exact.json'))}
-            if 'ref' in d and d['ref']['wall_s'] is not None and t is not None:
-                cmd = [sys.executable, os.path.join(HERE, 'compare.py'), P('.exact.f32'), P('.ref.f32'), str(w), str(h),
-                       '--json', P('.ref_vs_exact.json'), '--heatmap', P('.ref_vs_exact.heat.png')]
-                if name.startswith('F-abut'):
-                    cmd += ['--mask', pdl + '.json', '--pdl', pdl, '--frame', str(f), '--scale', str(s)]
-                    if name == 'F-abut-white':
-                        cmd += ['--fill', '255,255,255']
-                run(cmd)
-                d['ref_vs_exact'] = jload(P('.ref_vs_exact.json'))
             if name == 'F-coverage' or name.startswith('F-abut'):
                 t = run([os.path.join(BIN, 'exact_coverage'), pdl, str(f), str(s), P('.cov')])
                 cj = jload(P('.cov.json')) or {}
                 d['exact_coverage'] = {'prefix': stem + '.cov', 'wall_s': t,
                                        'winding_outside_0_pm1_draws': cj.get('winding_outside_0_pm1_draws'),
                                        'pixels_touched_by_several_draws': cj.get('pixels_touched_by_several_draws')}
+            if 'ref' in d and d['ref']['wall_s'] is not None and d['exact']['wall_s'] is not None:
+                cmd = [sys.executable, os.path.join(HERE, 'compare.py'), P('.exact.f32'), P('.ref.f32'), str(w), str(h),
+                       '--json', P('.ref_vs_exact.json'), '--heatmap', P('.ref_vs_exact.heat.png')]
+                if name.startswith('F-abut'):
+                    # interior = exact union coverage of the actual draws == 1 (the sidecar's union
+                    # outlines do not follow quadrant c's wavy bands closely)
+                    cmd += ['--interior-from', P('.cov.f32')]
+                    if name == 'F-abut-white':
+                        cmd += ['--fill', '255,255,255']
+                run(cmd)
+                d['ref_vs_exact'] = jload(P('.ref_vs_exact.json'))
             if name == 'F-mask':
                 node = side.get('layer', {}).get('node', 0)
                 t = run([os.path.join(BIN, 'ref_render'), pdl, str(f), str(s), P(f'.ref.layer{node}'), '--layer', str(node)])

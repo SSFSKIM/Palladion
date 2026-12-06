@@ -14,7 +14,9 @@ Metrics
                       or, by default, the reference's own 8-bit value at that pixel. "Zero conflation
                       bleed" = 0 in every channel. Also reports max |a8 - b8| over the same pixels.
 Interior pixels: exact area coverage of the union >= 1 - 1e-6, from either
-  --interior-from cov.f32  an exact_coverage output (float32 w*h), or
+  --interior-from cov.f32  an exact_coverage output (float32 w*h; on F-abut-* the sum over the
+                           abutting draws = their exact union coverage). Preferred: the sidecar's
+                           union outlines do not follow every rendered curve closely. Or
   --mask sidecar.json      the F-abut sidecar's quadrants[*].union_outline paths (path-local, group 1):
                            written as a PDL with the fixture's group table and run through
                            build/exact_coverage at --frame/--scale (needs --pdl for the groups).

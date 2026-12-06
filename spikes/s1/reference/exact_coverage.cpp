@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
     fprintf(j, "{\n  \"tool\": \"exact_coverage\",\n  \"file\": %s,\n  \"frame\": %u,\n  \"scale\": %g,\n  \"frame_size\": [%d, %d],\n",
             jstr(file).c_str(), frame, scale, W, H);
     fprintf(j, "  \"flatten_tolerance_px\": %g,\n  \"pixels_touched_by_several_draws\": %zu,\n  \"max_coverage_minus_1\": %.3e,\n", kTolPx, multi, over1);
-    fprintf(j, "  \"invalid_winding_draws\": [");
+    fprintf(j, "  \"winding_outside_0_pm1_draws\": [");
     bool first = true;
     for (size_t q = 0; q < draws.size(); ++q) if (!res[q].valid) { fprintf(j, "%s{\"node\": %d, \"winding\": %d}", first ? "" : ", ", draws[q], res[q].bad_w); first = false; }
     fprintf(j, "],\n  \"draws\": [\n");
