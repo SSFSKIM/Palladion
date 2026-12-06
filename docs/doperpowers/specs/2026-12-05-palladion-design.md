@@ -19,6 +19,11 @@ After Palladion is built, an automated studio pipeline can author a single Pytho
 - **`palladion-materializer`:** Separate privileged asset broker holding external provider secrets and the machine-local serialized SQLite WAL spend/crash-journal ledger (`palladion.budget.db`), monotonically merging approved bindings into git-committed `palladion.lock.json` (the binding truth); never executes untrusted agent Python.
 - **`ScenePackage`:** Closed, 100% Python-free, post-materialization bundle of canonical Composition IR, baked STN/layout/`StatefulDomain` tracks, locked asset blob references, and typed `RuntimeInput` slots ready for local rendering, distributed Linux CLI sharding, or Phase 5 WebGPU playback.
 
+### Assumptions About the Authoring Agents (owner, 2026-12-06)
+
+- **Code:** the agents that write Palladion scripts write code better than the best human expert. The design does not defend against their incompetence, and a mechanism whose only reason is that the author might write careless or hostile code needs another reason to exist.
+- **Eyes:** the agents see well. Rendered frames, contact sheets and filmstrips, with basic machine checks, are often enough for an agent to finish an animation. Lint and diagnostics help that loop and are not a substitute for it: a new mechanical checker is added only for a defect class that agents looking at frames have been observed to miss.
+
 ## Parent-Level Acceptance
 
 Closing the five-phase Palladion program as a whole requires demonstrating all three end-to-end checks on both macOS Apple Silicon (Metal 4) and Linux GPU servers (Vulkan 1.3/1.4):
