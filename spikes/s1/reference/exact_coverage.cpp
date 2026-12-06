@@ -1,12 +1,13 @@
 // exact_coverage <file.pdl> <frame> <scale> <out_prefix>
-// Per pixel, the exact area coverage of the draws touching it: the finely flattened path
-// (kTolPx) is integrated against each pixel square (exact signed area, winding_integral), the
-// sign normalised per path. Valid for paths whose winding stays in {0, +-1}; others are reported.
+// Per pixel, the exact area coverage of the draws touching it: the area of the finely flattened
+// path's (kTolPx) filled region (its own fill rule, any winding) inside each pixel square,
+// computed in closed form over crossing-free trapezoids (exact_fill_area). Paths whose winding
+// leaves {0, +-1} are listed for information; their coverage is still exact.
 // Outputs: <prefix>.f32   float32 W*H, sum of the coverages of all draws touching the pixel
 //                         (= union coverage when draws do not overlap)
 //          <prefix>.idx.u32  uint32 W*H: node index of the single draw touching the pixel,
 //                         0xFFFFFFFE if several draws touch it, 0xFFFFFFFF if none
-//          <prefix>.json  per-draw area, invalid-winding draws, timing
+//          <prefix>.json  per-draw area, draws whose winding leaves {0,+-1}, timing
 #include "engine.hpp"
 using namespace ref;
 
@@ -29,17 +30,14 @@ int main(int argc, char** argv) {
       const DevPath& D = F.dp[draws[q]];
       Res& r = res[q];
       if (D.empty) return;
+      uint32_t rule = dl.nodes[draws[q]].fill_rule;
       IRect all = D.pix();
       std::vector<double> tmp;
-      winding_integral(D, all, tmp);  // whole path, for its total area
-      double tot = 0; for (double v : tmp) tot += v;
-      double sg = tot < 0 ? -1 : 1;
-      r.area = tot * sg;
+      exact_fill_area(D, rule, all, tmp);  // whole path, for its total area
+      for (double v : tmp) r.area += v;
       r.r = all & FR;
-      if (!r.r.empty()) {
-        winding_integral(D, r.r, r.c);
-        for (double& v : r.c) { v *= sg; r.area_in_frame += v; }
-      }
+      if (!r.r.empty()) { exact_fill_area(D, rule, r.r, r.c); for (double v : r.c) r.area_in_frame += v; }
+      int sg = 0;  // orientation of the first non-zero winding met, for the {0, +-1} report
       // Winding validity: at every sample row of the path's rows, every crossing interval that
       // meets the path's pixel span must have winding 0 or sg.
       Xings xs;
@@ -49,7 +47,10 @@ int main(int argc, char** argv) {
           int w = 0;
           for (size_t n = 0; n + 1 < xs.size(); ++n) {
             w += xs[n].second;
-            if (w != 0 && w != int(sg) && xs[n + 1].first > xs[n].first) { r.valid = false; r.bad_w = w; break; }
+            if (w != 0 && xs[n + 1].first > xs[n].first) {
+              if (!sg) sg = w > 0 ? 1 : -1;
+              if (w != sg) { r.valid = false; r.bad_w = w; break; }
+            }
           }
         }
     });
@@ -83,7 +84,7 @@ int main(int argc, char** argv) {
     for (size_t q = 0; q < draws.size(); ++q) if (!res[q].valid) { fprintf(j, "%s{\"node\": %d, \"winding\": %d}", first ? "" : ", ", draws[q], res[q].bad_w); first = false; }
     fprintf(j, "],\n  \"draws\": [\n");
     for (size_t q = 0; q < draws.size(); ++q)
-      fprintf(j, "    {\"node\": %d, \"area_px\": %.9f, \"area_in_frame_px\": %.9f, \"valid\": %s}%s\n", draws[q], res[q].area,
+      fprintf(j, "    {\"node\": %d, \"area_px\": %.9f, \"area_in_frame_px\": %.9f, \"winding_in_0_pm1\": %s}%s\n", draws[q], res[q].area,
               res[q].area_in_frame, res[q].valid ? "true" : "false", q + 1 < draws.size() ? "," : "");
     fprintf(j, "  ],\n  \"time_total_s\": %.4f\n}\n", now_s() - t0);
     fclose(j);

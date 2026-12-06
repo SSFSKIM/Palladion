@@ -7,8 +7,10 @@
 // Two content renderers share the layer pipeline (filter -> clip -> opacity -> over parent):
 //   Sampled : 256 samples/pixel, pattern S1_SX_R256/S1_SY_R256 (N-rooks: one sample per
 //             x-stratum and per y-stratum, so a single axis-aligned edge errs < 1/256).
-//   Exact   : rectilinear paths only; each pixel is split by every edge crossing it into
-//             sub-cells, each sub-cell composited exactly, area-weighted (exact_render).
+//   Exact   : no sampling. Each pixel row is cut into crossing-free trapezoids by every edge of
+//             every draw (row_subbands); each trapezoid has a constant set of covering draws, is
+//             composited exactly and weighted by its exact area per pixel (exact_render). On
+//             axis-aligned rectangles this is the split-into-sub-cells definition.
 #pragma once
 #define R256 256  // samples.h sizes the R256 arrays with an undefined identifier `R256`.
 #include "../common/pdl.h"
@@ -334,6 +336,116 @@ inline void winding_integral(const DevPath& D, const IRect& R, std::vector<doubl
   }
 }
 
+// ---- exact band geometry (sampling-free) ---------------------------------------------------
+// A pixel row is cut into horizontal sub-bands at every edge endpoint and every edge-edge
+// crossing, so inside a sub-band the edges are non-crossing straight segments with a fixed left
+// to right order and every region between two consecutive edges is a trapezoid of constant
+// winding. Areas of trapezoids within pixel columns are closed-form (Gcol), so this is exact up
+// to double rounding for any fill rule and any winding.
+inline double xat(const Edge& e, double y) {
+  if (y == e.ya) return e.xa;
+  if (y == e.yb || e.xa == e.xb) return y == e.yb ? e.xb : e.xa;
+  return e.xa + (y - e.ya) * (e.xb - e.xa) / (e.yb - e.ya);
+}
+// \int over the band of clamp(x(y) - i, 0, 1) dy for x linear from u0 + i (top) to u1 + i (bottom).
+inline double Phi(double u) { return u <= 0 ? 0 : u < 1 ? 0.5 * u * u : u - 0.5; }
+inline double Gcol(double u0, double u1, double h) {
+  double du = u1 - u0;
+  if (std::fabs(du) < 1e-7) return h * std::clamp(0.5 * (u0 + u1), 0.0, 1.0);
+  return h * (Phi(u1) - Phi(u0)) / du;
+}
+struct BandEdge { double x0, x1; int dir; int item; };
+struct EdgeRef { const Edge* e; int item; };
+
+// Calls fn(s0, s1, edges) for every crossing-free sub-band of pixel row j, edges sorted left to right.
+template <class F> inline void row_subbands(int j, const std::vector<EdgeRef>& E, F&& fn) {
+  std::vector<double> ys{double(j), double(j + 1)};
+  for (const EdgeRef& r : E) {
+    if (r.e->ya > j && r.e->ya < j + 1) ys.push_back(r.e->ya);
+    if (r.e->yb > j && r.e->yb < j + 1) ys.push_back(r.e->yb);
+  }
+  std::sort(ys.begin(), ys.end());
+  ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+  std::vector<int> act, ord;
+  std::vector<double> x0, x1, sp;
+  std::vector<BandEdge> be;
+  for (size_t b = 0; b + 1 < ys.size(); ++b) {
+    double y0 = ys[b], y1 = ys[b + 1];
+    act.clear();
+    for (int k = 0; k < int(E.size()); ++k) if (E[k].e->ya <= y0 && E[k].e->yb >= y1) act.push_back(k);
+    if (act.empty()) continue;
+    size_t n = act.size();
+    x0.resize(n); x1.resize(n);
+    for (size_t k = 0; k < n; ++k) { x0[k] = xat(*E[act[k]].e, y0); x1[k] = xat(*E[act[k]].e, y1); }
+    ord.resize(n);
+    for (size_t k = 0; k < n; ++k) ord[k] = int(k);
+    std::sort(ord.begin(), ord.end(), [&](int a, int c) { return x0[a] < x0[c] || (x0[a] == x0[c] && x1[a] < x1[c]); });
+    sp.assign({y0, y1});
+    bool crossing = false;
+    for (size_t k = 1; k < n && !crossing; ++k) crossing = x1[ord[k]] < x1[ord[k - 1]];
+    if (crossing)
+      for (size_t a = 0; a < n; ++a)
+        for (size_t c = a + 1; c < n; ++c) {
+          double d0 = x0[a] - x0[c], d1 = x1[a] - x1[c];
+          if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
+            double y = y0 + (y1 - y0) * d0 / (d0 - d1);
+            if (y > y0 && y < y1) sp.push_back(y);
+          }
+        }
+    std::sort(sp.begin(), sp.end());
+    sp.erase(std::unique(sp.begin(), sp.end()), sp.end());
+    for (size_t s = 0; s + 1 < sp.size(); ++s) {
+      double s0 = sp[s], s1 = sp[s + 1];
+      be.clear();
+      for (size_t k = 0; k < n; ++k) {
+        const EdgeRef& r = E[act[k]];
+        be.push_back({s == 0 ? x0[k] : xat(*r.e, s0), s + 2 == sp.size() ? x1[k] : xat(*r.e, s1), r.e->dir, r.item});
+      }
+      std::sort(be.begin(), be.end(), [](const BandEdge& a, const BandEdge& c) { return a.x0 + a.x1 < c.x0 + c.x1; });
+      fn(s0, s1, be);
+    }
+  }
+}
+
+// Row accumulator of trapezoid areas per pixel column over [x0, x1): area(i) = cell[i] + sum_{i'<=i} diff[i'].
+struct RowArea {
+  int x0, x1;
+  std::vector<double> cell, diff;
+  void reset(int a, int b) { x0 = a; x1 = b; cell.assign(b - a, 0.0); diff.assign(b - a + 1, 0.0); }
+  // add sign * \int clamp(x(y) - i, 0, 1) dy for every column i (full h left of the edge)
+  void add(double sign, double u0, double u1, double h) {
+    double lo = std::min(u0, u1), hi = std::max(u0, u1);
+    int a = int(std::floor(lo)), b = int(std::floor(hi));
+    if (a > x0) { diff[0] += sign * h; diff[std::min(a, x1) - x0] -= sign * h; }
+    for (int i = std::max(a, x0); i <= std::min(b, x1 - 1); ++i) cell[i - x0] += sign * Gcol(u0 - i, u1 - i, h);
+  }
+  void finish(double* out) const {
+    double acc = 0;
+    for (int i = x0; i < x1; ++i) { acc += diff[i - x0]; out[i - x0] = cell[i - x0] + acc; }
+  }
+};
+
+// Exact area of {fill_rule(winding) != 0} within each pixel of R (row-major R.w() * R.h()).
+inline void exact_fill_area(const DevPath& D, uint32_t rule, const IRect& R, std::vector<double>& out) {
+  out.assign(size_t(R.w()) * R.h(), 0.0);
+  if (D.empty) return;
+  int ja = std::max(R.y0, D.row0), jb = std::min(R.y1, D.row1);
+  parallel_for(std::max(0, jb - ja), [&](int jj, int) {
+    int j = ja + jj;
+    std::vector<EdgeRef> E;
+    for (uint32_t q = D.rs[j - D.row0]; q < D.rs[j - D.row0 + 1]; ++q) E.push_back({&D.edges[D.ri[q]], 0});
+    RowArea A; A.reset(R.x0, R.x1);
+    row_subbands(j, E, [&](double s0, double s1, const std::vector<BandEdge>& be) {
+      int w = 0;
+      for (size_t k = 0; k + 1 < be.size(); ++k) {
+        w += be[k].dir;
+        if (fill_in(w, rule)) { A.add(+1, be[k + 1].x0, be[k + 1].x1, s1 - s0); A.add(-1, be[k].x0, be[k].x1, s1 - s0); }
+      }
+    });
+    A.finish(&out[size_t(j - R.y0) * R.w()]);
+  });
+}
+
 // ---------------------------------------------------------------- paint
 struct PaintEv {
   uint32_t kind = 0;
@@ -470,8 +582,22 @@ struct Frame {
     size_t N = dl.nodes.size();
     dp.resize(N);
     pe.resize(N);
+    // Nodes whose effective opacity is exactly 0 (or that sit inside such a layer) draw nothing:
+    // skip them before any work (W-math animates by per-frame group opacity).
+    std::vector<uint8_t> skip(N, 0);
+    {
+      std::vector<bool> st{false};
+      for (size_t n = 0; n < N; ++n) {
+        const auto& nd = dl.nodes[n];
+        bool dead = st.back();
+        if (nd.type == pdl::Draw) skip[n] = dead || nd.opacity * dl.group(f, nd.group).opacity == 0.f;
+        else if (nd.type == pdl::PushLayer) { skip[n] = dead || layer_opacity(nd) == 0.f; st.push_back(skip[n]); }
+        else { skip[n] = dead; st.pop_back(); }
+      }
+    }
     parallel_for(int(N), [&](int n, int) {
       const auto& nd = dl.nodes[n];
+      if (skip[n]) return;
       if (nd.type == pdl::Draw) {
         M dev = device(dl, f, s, nd.group, nd.local);
         dp[n] = build_path(dl, nd.path, dev, H);
@@ -498,6 +624,7 @@ struct Frame {
     content_bb[L] = c;
     if (L == 0) { out_bb[0] = frame_rect(); return; }
     const pdl::Node& nd = dl.nodes[sc.layers[L].node];
+    if (layer_opacity(nd) == 0.f) { out_bb[L] = {}; return; }
     IRect o = c;
     int r = blur_radius(nd);
     if (nd.filter == pdl::Blur) o = c.dilate(r);
@@ -573,80 +700,75 @@ inline void render_content_sampled(const Frame& F, const LayerT& L, const IRect&
   });
 }
 
-// Exact renderer for rectilinear paths: each pixel row is cut into horizontal bands at every edge
-// endpoint y, each band into cells at every crossing x and pixel boundary; each cell's colour is
-// composited exactly (its centre's winding decides inside-ness, constant over the cell), area-weighted.
+// Exact (sampling-free) renderer for any geometry: in each crossing-free sub-band of a pixel row
+// (row_subbands, over the edges of every draw of the layer), the cell between two consecutive edges
+// has a constant set of covering draws; its colour is composited exactly per pixel column (paint at
+// the pixel centre; child layers, being pixel images, cover their whole pixel) and weighted by the
+// cell's exact area in that column.
 inline void render_content_exact(const Frame& F, const LayerT& L, const IRect& C, const std::vector<const Img*>& child,
                                  const C4& init, Img& out) {
-  for (const Item& it : L.items)
-    if (it.draw >= 0 && !F.dp[it.draw].rectilinear) throw std::runtime_error("exact_render: draw node " + std::to_string(it.draw) + " is not rectilinear");
   int w = C.w();
   out.r = C;
   out.px.assign(size_t(w) * C.h() * 4, 0.f);
   parallel_for(C.h(), [&](int jj, int) {
     int j = C.y0 + jj;
-    std::vector<double> ys{double(j), double(j + 1)};
-    std::vector<int> act;
+    std::vector<EdgeRef> E;
+    std::vector<int> layers_here;  // child-layer items present in this row
     for (size_t idx = 0; idx < L.items.size(); ++idx) {
       const Item& it = L.items[idx];
       if (it.draw >= 0) {
         const DevPath& D = F.dp[it.draw];
         if (D.empty || j < D.row0 || j >= D.row1 || F.pe[it.draw].transparent()) continue;
-        act.push_back(int(idx));
-        for (uint32_t q = D.rs[j - D.row0]; q < D.rs[j - D.row0 + 1]; ++q) {
-          const Edge& e = D.edges[D.ri[q]];
-          if (e.ya > j && e.ya < j + 1) ys.push_back(e.ya);
-          if (e.yb > j && e.yb < j + 1) ys.push_back(e.yb);
-        }
-      } else if (child[idx] && j >= child[idx]->r.y0 && j < child[idx]->r.y1) act.push_back(int(idx));
+        for (uint32_t q = D.rs[j - D.row0]; q < D.rs[j - D.row0 + 1]; ++q) E.push_back({&D.edges[D.ri[q]], int(idx)});
+      } else if (child[idx] && j >= child[idx]->r.y0 && j < child[idx]->r.y1) layers_here.push_back(int(idx));
     }
-    std::sort(ys.begin(), ys.end());
-    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
-    std::vector<double> acc(size_t(w) * 4, 0.0);
-    std::vector<std::vector<std::pair<double, double>>> runs(L.items.size());
-    std::vector<size_t> ptr(L.items.size());
-    std::vector<double> xb;
-    Xings xs;
-    for (size_t b = 0; b + 1 < ys.size(); ++b) {
-      double ya = ys[b], yb = ys[b + 1], ym = 0.5 * (ya + yb), hgt = yb - ya;
-      xb.clear();
-      for (int i = C.x0; i <= C.x1; ++i) xb.push_back(i);
-      for (int idx : act) {
-        const Item& it = L.items[idx];
-        runs[idx].clear(); ptr[idx] = 0;
-        if (it.draw < 0) continue;
-        crossings(F.dp[it.draw], j, ym, xs);
-        uint32_t rule = F.dl.nodes[it.draw].fill_rule;
-        int wn = 0;
-        for (size_t n = 0; n + 1 < xs.size(); ++n) {
-          wn += xs[n].second;
-          if (fill_in(wn, rule) && xs[n + 1].first > xs[n].first) {
-            runs[idx].push_back({xs[n].first, xs[n + 1].first});
-            for (double x : {xs[n].first, xs[n + 1].first}) if (x > C.x0 && x < C.x1) xb.push_back(x);
-          }
+    auto composite = [&](const std::vector<int>& cover, int i, float* px) {  // cover: draw items, ascending
+      px[0] = init.r; px[1] = init.g; px[2] = init.b; px[3] = init.a;
+      size_t a = 0, b = 0;
+      while (a < cover.size() || b < layers_here.size()) {
+        if (b >= layers_here.size() || (a < cover.size() && cover[a] < layers_here[b])) {
+          over(px, F.pe[L.items[cover[a++]].draw].at(i + 0.5, j + 0.5));
+        } else {
+          const Img* ci = child[layers_here[b++]];
+          if (i >= ci->r.x0 && i < ci->r.x1) { C4 v; memcpy(&v, ci->at(i, j), 16); over(px, v); }
         }
       }
-      std::sort(xb.begin(), xb.end());
-      xb.erase(std::unique(xb.begin(), xb.end()), xb.end());
-      for (size_t c = 0; c + 1 < xb.size(); ++c) {
-        double xa = xb[c], xe = xb[c + 1], xm = 0.5 * (xa + xe);
-        int i = int(std::floor(xm));
-        float px[4] = {init.r, init.g, init.b, init.a};
-        for (int idx : act) {
-          const Item& it = L.items[idx];
-          if (it.draw >= 0) {
-            auto& rv = runs[idx]; size_t& p = ptr[idx];
-            while (p < rv.size() && rv[p].second <= xm) ++p;
-            if (p < rv.size() && rv[p].first <= xm) over(px, F.pe[it.draw].at(i + 0.5, j + 0.5));
-          } else {
-            const Img* ci = child[idx];
-            if (i >= ci->r.x0 && i < ci->r.x1) { C4 v; memcpy(&v, ci->at(i, j), 16); over(px, v); }
-          }
-        }
-        double area = (xe - xa) * hgt;
-        for (int q = 0; q < 4; ++q) acc[size_t(i - C.x0) * 4 + q] += px[q] * area;
-      }
+    };
+    // base: the colour of the parts of each pixel no draw covers
+    std::vector<float> base(size_t(w) * 4);
+    std::vector<double> acc(size_t(w) * 4);
+    std::vector<int> none;
+    for (int i = C.x0; i < C.x1; ++i) {
+      composite(none, i, &base[size_t(i - C.x0) * 4]);
+      for (int q = 0; q < 4; ++q) acc[size_t(i - C.x0) * 4 + q] = base[size_t(i - C.x0) * 4 + q];
     }
+    std::vector<int> wind(L.items.size(), 0), cover;
+    row_subbands(j, E, [&](double s0, double s1, const std::vector<BandEdge>& be) {
+      double h = s1 - s0;
+      cover.clear();
+      for (const BandEdge& e : be) wind[e.item] = 0;
+      for (size_t k = 0; k + 1 < be.size(); ++k) {
+        int q = be[k].item;
+        uint32_t rule = F.dl.nodes[L.items[q].draw].fill_rule;
+        bool was = fill_in(wind[q], rule);
+        wind[q] += be[k].dir;
+        bool is = fill_in(wind[q], rule);
+        if (was != is) {
+          auto pos = std::lower_bound(cover.begin(), cover.end(), q);
+          if (is) cover.insert(pos, q); else cover.erase(pos);
+        }
+        if (cover.empty()) continue;
+        const BandEdge &Le = be[k], &Re = be[k + 1];
+        int ia = std::max(C.x0, int(std::floor(std::min(Le.x0, Le.x1)))), ib = std::min(C.x1 - 1, int(std::floor(std::max(Re.x0, Re.x1))));
+        for (int i = ia; i <= ib; ++i) {
+          double area = Gcol(Re.x0 - i, Re.x1 - i, h) - Gcol(Le.x0 - i, Le.x1 - i, h);
+          if (area <= 0) continue;
+          float px[4];
+          composite(cover, i, px);
+          for (int c = 0; c < 4; ++c) acc[size_t(i - C.x0) * 4 + c] += (double(px[c]) - base[size_t(i - C.x0) * 4 + c]) * area;
+        }
+      }
+    });
     for (int i = 0; i < w; ++i) for (int q = 0; q < 4; ++q) out.at(C.x0 + i, j)[q] = float(acc[size_t(i) * 4 + q]);
   });
 }
@@ -692,7 +814,7 @@ struct Renderer {
   std::vector<std::string> notes;
 
   // Per-pixel clip coverage over R (sampled: fraction of the 256 samples inside; exact mode:
-  // exact area via winding_integral when the clip path's winding stays in {0, +-1}), plus
+  // exact area, exact_fill_area), plus
   // point inside-ness at the 4 MSAA positions.
   void clip_cov(const DevPath& D, uint32_t rule, const IRect& R, std::vector<float>& cov, std::vector<uint8_t>& pin) {
     int w = R.w();
@@ -713,15 +835,10 @@ struct Renderer {
         });
     });
     for (size_t q = 0; q < cov.size(); ++q) cov[q] = float(cnt_rows[q]) / NS;
-    if (F.mode == Mode::Exact) {
-      std::vector<double> wi;
-      winding_integral(D, R, wi);
-      double tot = 0; for (double v : wi) tot += v;
-      double sg = tot < 0 ? -1 : 1;
-      bool ok = true;
-      for (double v : wi) if (v * sg < -1e-9 || v * sg > 1 + 1e-9) ok = false;
-      if (ok) for (size_t q = 0; q < cov.size(); ++q) cov[q] = float(std::clamp(wi[q] * sg, 0.0, 1.0));
-      else notes.push_back("exact clip fell back to 256-sample coverage (winding outside {0,1})");
+    if (F.mode == Mode::Exact) {  // exact area
+      std::vector<double> ea;
+      exact_fill_area(D, rule, R, ea);
+      for (size_t q = 0; q < cov.size(); ++q) cov[q] = float(std::clamp(ea[q], 0.0, 1.0));
     }
   }
 

@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
     check(worst_v < 1.0 / 256 && worst_h < 1.0 / 256 && worst_other == 0,
           "half-plane: max |coverage error| vertical edge %.6f, horizontal edge %.6f (bound 1/256 = %.6f); off-edge pixels exact", worst_v, worst_h, 1.0 / 256);
     // informational: slanted edges vs the exact winding integral
-    double worst_s = 0;
+    double worst_s = 0, sum_s2 = 0; size_t ns = 0;
     for (int n = 0; n < 60; ++n) {
       double ang = 0.05 + n * 0.025, c = std::cos(ang), s = std::sin(ang);
       B b(40, 40);
@@ -115,9 +115,14 @@ int main(int argc, char** argv) {
       Scene sc(b.d); Frame F(b.d, sc, 0, 1, Mode::Exact);
       std::vector<double> wi; IRect R{0, 0, 40, 40};
       winding_integral(F.dp[0], R, wi);
-      for (int j = 0; j < 40; ++j) for (int i = 0; i < 40; ++i) worst_s = std::max(worst_s, std::fabs(px(o, i, j, 0) - std::fabs(wi[j * 40 + i])));
+      for (int j = 0; j < 40; ++j) for (int i = 0; i < 40; ++i) {
+        if (std::abs(i - 20) <= 3 && std::abs(j - 20) <= 3) continue;  // apex region (two edges per pixel)
+        double e = std::fabs(px(o, i, j, 0) - std::fabs(wi[j * 40 + i]));
+        worst_s = std::max(worst_s, e); sum_s2 += e * e; ns += std::fabs(wi[j * 40 + i]) > 0 && std::fabs(wi[j * 40 + i]) < 1;
+      }
     }
-    printf("INFO  slanted edges (60 angles): max |256-sample coverage - exact area| = %.5f (= %.2f/256)\n", worst_s, worst_s * 256);
+    printf("INFO  slanted single edges (60 angles 2.9..87 deg, apex excluded): max |256-sample coverage - exact area| = %.5f (= %.2f/256), rms over %zu edge pixels %.2f/256\n",
+           worst_s, worst_s * 256, ns, std::sqrt(sum_s2 / std::max<size_t>(ns, 1)) * 256);
   }
 
   // 2. Disc area: cubic circle of radius 100 px at a fractional centre.
@@ -189,6 +194,58 @@ int main(int argc, char** argv) {
             "abutting %s: cov(A)+cov(B) == cov(A u B) and A-then-B == union on every pixel (max diff %.3g); %d interior pixels (%d on the seam) read exactly 1.0 (max shortfall %.3g)",
             variant == 0 ? "rotated rectangles" : "shapes with a shared reversed cubic", maxsum, interior, seam, maxint);
     }
+  }
+
+  // 3b. The exact band-area method (exact_coverage, exact_render, exact clips) against two
+  //     independent computations: the signed winding integral (valid for winding in {0,1}) and
+  //     the 256-sample point-in-polygon totals, incl. self-intersecting and opposite-orientation paths.
+  {
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> U(0, 1);
+    double worst_wi = 0;
+    for (int n = 0; n < 40; ++n) {  // random star-shaped polygons (winding 0/1), either orientation
+      B b(80, 80);
+      std::vector<std::array<float, 2>> q;
+      int m = 3 + n % 9; bool cw = n % 2;
+      for (int k = 0; k < m; ++k) { double t = 2 * M_PI * (cw ? m - k : k) / m + U(rng) * 0.5, r = 5 + U(rng) * 30; q.push_back({float(40.3 + r * std::cos(t)), float(39.8 + r * std::sin(t))}); }
+      b.draw(b.poly(q), b.solid(255, 255, 255));
+      Scene sc(b.d); Frame F(b.d, sc, 0, 1, Mode::Exact);
+      std::vector<double> wi, ea; winding_integral(F.dp[0], F.frame_rect(), wi); exact_fill_area(F.dp[0], 0, F.frame_rect(), ea);
+      double tot = 0; for (double v : wi) tot += v;
+      for (size_t i = 0; i < wi.size(); ++i) worst_wi = std::max(worst_wi, std::fabs(ea[i] - (tot < 0 ? -wi[i] : wi[i])));
+    }
+    // pentagram nonzero/even-odd, a '!'-like path with opposite-orientation disjoint contours, overlapping same-orientation contours
+    B b(120, 120);
+    std::vector<std::array<float, 2>> star;
+    for (int k = 0; k < 5; ++k) { double t = -M_PI / 2 + 4 * M_PI * k / 5; star.push_back({float(60.2 + 50 * std::cos(t)), float(60.7 + 50 * std::sin(t))}); }
+    uint32_t ps = b.poly(star);
+    uint32_t pbang = b.path({pdl::MoveTo, pdl::LineTo, pdl::LineTo, pdl::LineTo, pdl::Close, pdl::MoveTo, pdl::LineTo, pdl::LineTo, pdl::LineTo, pdl::Close},
+                            {{10.3f, 10.1f}, {20.6f, 10.1f}, {20.6f, 70.4f}, {10.3f, 70.4f}, {10.3f, 80.2f}, {10.3f, 90.9f}, {20.6f, 90.9f}, {20.6f, 80.2f}});
+    uint32_t pov = b.path({pdl::MoveTo, pdl::LineTo, pdl::LineTo, pdl::LineTo, pdl::Close, pdl::MoveTo, pdl::LineTo, pdl::LineTo, pdl::LineTo, pdl::Close},
+                          {{30.1f, 30.2f}, {90.4f, 30.2f}, {90.4f, 90.3f}, {30.1f, 90.3f}, {50.5f, 50.6f}, {110.7f, 50.6f}, {110.7f, 110.9f}, {50.5f, 110.9f}});
+    struct T { uint32_t path, rule; double want; const char* name; };
+    // pentagram: nonzero fills the whole star; even-odd leaves the inner pentagon empty
+    double R = 50, rin = R * std::cos(2 * M_PI / 5) / std::cos(M_PI / 5);
+    double pent = 2.5 * rin * rin * std::sin(2 * M_PI / 5), star_nz = 5 * R * rin * std::sin(M_PI / 5);
+    std::vector<T> tests{{ps, 0, star_nz, "pentagram nonzero"}, {ps, 1, star_nz - pent, "pentagram even-odd"},
+                         {pbang, 0, 10.3 * 60.3 + 10.3 * 10.7, "opposite-orientation contours"},
+                         {pov, 0, 60.3 * 60.1 + 60.2 * 60.3 - 39.9 * 39.7, "overlapping contours nonzero"}, {pov, 1, 60.3 * 60.1 + 60.2 * 60.3 - 2 * 39.9 * 39.7, "overlapping contours even-odd"}};
+    double worst_a = 0, worst_s = 0;
+    std::string detail;
+    for (auto& t : tests) {
+      B bt = b; bt.draw(t.path, bt.solid(255, 255, 255), 1, t.rule);
+      Scene sc(bt.d); Frame F(bt.d, sc, 0, 1, Mode::Exact);
+      std::vector<double> ea; exact_fill_area(F.dp[0], t.rule, F.frame_rect(), ea);
+      double tot = 0; for (double v : ea) tot += v;
+      Out o = render(bt.d);
+      double ts = 0; for (int j = 0; j < o.H; ++j) for (int i = 0; i < o.W; ++i) ts += px(o, i, j, 0);
+      double rel = std::fabs(tot - t.want) / t.want, rels = std::fabs(ts - tot) / tot;
+      worst_a = std::max(worst_a, rel); worst_s = std::max(worst_s, rels);
+      char buf[200]; snprintf(buf, sizeof buf, " %s %.3f/%.3f;", t.name, tot, t.want); detail += buf;
+    }
+    check(worst_wi < 1e-9 && worst_a < 2e-6 && worst_s < 1e-4,
+          "exact band areas: vs signed winding integral on 40 random polygons max |diff| %.1e per pixel; vs closed-form areas max rel %.1e (%s); vs 256-sample totals max rel %.1e",
+          worst_wi, worst_a, detail.c_str(), worst_s);
   }
 
   // 4. 50%-opacity white over black reads 128 +- 1 (sRGB-encoded blending, no linearisation);
@@ -320,16 +377,33 @@ int main(int argc, char** argv) {
         for (int i = std::max(0, int(std::floor(D.bx0))); i < std::min(F.W, int(std::ceil(D.bx1))); ++i) ne[size_t(j) * F.W + i]++;
       }
     }
-    double worst_ratio = 0, worst = 0; int over = 0; size_t pixels = 0;
+    // Rectangle corners strictly inside a pixel: there the error is a 2D count over a corner
+    // region, which the N-rooks strata do not bound per edge; reported separately.
+    std::vector<int> nc(size_t(F.W) * F.H, 0);
+    for (size_t n = 0; n < dl.nodes.size(); ++n) {
+      if (dl.nodes[n].type != pdl::Draw) continue;
+      const DevPath& D = F.dp[n];
+      for (double x : {D.bx0, D.bx1}) for (double y : {D.by0, D.by1}) {
+        int i = int(std::floor(x)), j = int(std::floor(y));
+        if (i >= 0 && i < F.W && j >= 0 && j < F.H && x != i && y != j) nc[size_t(j) * F.W + i]++;
+      }
+    }
+    double worst_ratio = 0, worst = 0, worst_corner = 0; int over = 0; size_t pixels = 0, corners = 0, corner_over = 0;
     for (int j = 0; j < F.H; ++j) for (int i = 0; i < F.W; ++i) {
       size_t p = size_t(j) * F.W + i;
       double d = 0; for (int c = 0; c < 4; ++c) d = std::max(d, double(std::fabs(a.px[p * 4 + c] - e.px[p * 4 + c])));
       worst = std::max(worst, d);
+      if (nc[p]) { corners++; worst_corner = std::max(worst_corner, d); if (d > ne[p] / 256.0 + 1e-6) corner_over++; continue; }
       if (ne[p]) { worst_ratio = std::max(worst_ratio, d * 256 / ne[p]); pixels++; }
-      if (d > ne[p] / 256.0 + 1e-6) over++;
+      if (d > ne[p] / 256.0 + 1e-6) {
+        over++;
+        if (getenv("SELFTEST_VERBOSE")) printf("      pixel (%d,%d) n_edges %d diff %.5f (%.2f/256)\n", i, j, ne[p], d, d * 256);
+      }
     }
-    check(over == 0, "%s: exact vs 256-sample max |diff| %.5f; max diff / (n_edges/256) = %.3f over %zu edge pixels; %d pixels exceed n_edges/256",
-          label, worst, worst_ratio, pixels, over);
+    check(over == 0 && worst_corner < 4.0 / 256,
+          "%s: exact vs 256-sample max |diff| %.5f (%.2f/256). Edge pixels without a corner: max diff/(n_edges/256) = %.3f over %zu pixels, %d exceed. "
+          "Corner pixels: max diff %.2f/256 over %zu pixels, %zu above n_edges/256 (sanity bound 4/256)",
+          label, worst, worst * 256, worst_ratio, pixels, over, worst_corner * 256, corners, corner_over);
   };
   {
     std::mt19937 rng(11);
