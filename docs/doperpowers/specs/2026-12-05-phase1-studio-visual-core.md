@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: f454e72c4867420b54f244842fdff35523c8f814 (sha256:809e8b8880a249b2622d11d4cea08ca4d144588352a63a62f0b6cbac7909218a)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 537ce4ee9b2dac32e616b0b88ff9cdf01b6d9f54 (sha256:3cc40f521fd8eb1a2bb3f0125776c98b5cd1df0e5989ae514d9111d29093da9d)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -21,7 +21,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
 
    Each builds to a closed `ScenePackage`, passes `lint --strict` with zero errors, and renders a 4K60 master with loudness-normalized narration and a caption file.
    - **Scheduling:** every visual cue fires within ±1 frame of its cue timestamp in the lockfile.
-   - **Speech sync:** on at least 20 hand-labelled cues per video, the visual event lands within 100 ms of the spoken word's onset in the decoded master audio (registered here, before any measurement).
+   - **Speech sync:** on at least 20 hand-labelled cues per video, at least 90% of visual events land within 100 ms of the spoken word's onset in the decoded master audio and none beyond 200 ms (registered here, before any measurement of a video; restated from "every cue within 100 ms" after `S4` measured provider timestamps at 95% of words within 100 ms, under which a 20-cue all-pass holds only about 37% of the time).
    - **Owner review:** the owner reviews each video. A note describing something the engine did wrong becomes corrective work before closure. A note on content or authoring taste goes to the briefs and does not block.
    - **Recorded, not gated:** agent wall-clock, build attempts and provider cost per finished minute.
 2. **A2 — Speed, measured and pushed.** No number here passes or fails (owner's ruling, 2026-12-06: no speed goal; measure, and aim as high as possible).
@@ -84,7 +84,7 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 ### P1-D5. Reference Machines, Workloads and Prerequisites (binding)
 
 - **Machines:** the Apple M1 Max development machine (macOS 27, Metal 4); an Apple M2 Pro with 16 GB reached over SSH (macOS 27), which serves as the second machine of `A4` and as the low-memory Mac in the performance record; a cloud NVIDIA L4 instance rented by the hour (Vulkan, HEVC and AV1 hardware encoding), a Jarvislabs GPU VM paused between uses, pinned by image and driver version (Ubuntu 22.04, driver 580.196.07, Vulkan 1.4.312 at provisioning), with a capability manifest of the Vulkan features Tier 1 requires. A measurement taken on the Mac alone is **provisional** until repeated on the L4.
-- **Workloads:** `W-math` (a typical 2D mathematics scene), `W-illus` (a heavy illustrated scene, on the order of 10⁴ paths and 50 filtered layers), `W-3d` (a Tier-1 scene with translucent parametric surfaces and in-world labels). In Wave 0 they are replayable display lists with fixed frame ranges and render presets, built by `S1` (2D) and `S3` (3D), so prototypes and existing rasterizers run the same input. Once the engine can render them, `C11` replaces each with a real scene from `examples/` of the same composition.
+- **Workloads:** `W-math` (a typical 2D mathematics scene), `W-illus` (a heavy illustrated scene, on the order of 10⁴ paths and 50 filtered layers), `W-3d` (a Tier-1 scene with translucent parametric surfaces and in-world labels, about one million triangles as `S3` built it). In Wave 0 they are replayable display lists with fixed frame ranges and render presets, built by `S1` (2D) and `S3` (3D), so prototypes and existing rasterizers run the same input. Once the engine can render them, `C11` replaces each with a real scene from `examples/` of the same composition.
 - **Prerequisites and their owners:**
 
 | Prerequisite | Needed by | Owner |
@@ -195,7 +195,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I4, I6`.
 - **Design inheritance:** Root `I4` (resolve, static-view reuse, Tier 1), `I6`; `P1-D5`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `in-flight` (dispatched 2026-12-06).
+- **Status:** `done` (2026-12-06). One RHI interface shaped like core WebGPU runs one renderer unchanged on hand-written Metal 4 and Vulkan and on Dawn; every pipeline passes on a core WebGPU device; Slang's direct targets work; the A-buffer is the fastest exact transparency on the L4; Metal and Vulkan agree with every difference explained. Mac timings are provisional. Parent impact applied to root `I4` and `I6`; `W-3d` is about one million triangles.
 
 #### S4: Provider & Narration Reality — `spike (findings, never a merge)`
 
@@ -213,7 +213,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I2, I5`.
 - **Design inheritance:** Root `I2` (materialization order), `I5`; `A1`, `A5`.
 - **Required:** required for parent acceptance (knowledge gate for `C6`, `C7`).
-- **Status:** `in-flight`: video, image, recovery, conditioning, tiers and cadence reported (findings `033d521`); narration waits for a working ElevenLabs key. Parent impact: the webhook relay (folded into `C6`), what an approval binds to and which tiers form the draft/final ladder (with the owner), reference video needing fetchable URLs from the blob remote.
+- **Status:** `done` (2026-12-06; $8.05 on OpenRouter and 9,090 ElevenLabs credits). ElevenLabs `eleven_multilingual_v2` timestamps meet the sync criterion (95% of words within 100 ms, median 20 ms late); forced alignment does not (letter names land about 180 ms late); `eleven_v3` timestamps are unusable. Video and image verdicts, the webhook relay, approval binding and tiers are applied above and in `C6`; `A1`'s speech-sync bullet is restated as a rate.
 
 #### S5: Expression Shaders in the Edit Loop — `spike (findings, never a merge)`
 
@@ -326,7 +326,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Formats first:** the request manifest and the lockfile format are published in the interface ledger as its first milestone, and `C1`'s speech fixture is converted to the lockfile format.
   - **Spend:** the spend and fresh-clone tests of `A5` pass against a deterministic mock provider in CI; the ledger lives outside the repository, keyed by provider account and budget period, so parallel worktrees share it.
   - **Blob store:** put, get, verify, push to and hydrate from the remote, for materialized media and for imported assets; a paid completion is acknowledged only after local and remote durability; the blob-closure half of `A4`'s second-machine check.
-  - **Adapters:** video, image and speech adapters to the contract `S4` set, with draft and final tiers (resolution tiers on Wan 3.0), a per-asset attempt cap, go-ahead records and approval records bound to asset hashes; recovery by client identifier where the provider supports it, including through a durable, internet-reachable webhook relay keyed by the client identifier, which is the only recovery path OpenRouter video offers (`S4`); a provider with no recovery path (OpenRouter images) leaves a lost reply in `UNKNOWN_PENDING_RECONCILE` for a person; placeholder plates before anything is materialized; forced alignment as a fallback for word timestamps.
+  - **Adapters:** video, image and speech adapters to the contract `S4` set, with draft and final tiers (resolution tiers on Wan 3.0), a per-asset attempt cap, go-ahead records and approval records bound to asset hashes; recovery by client identifier where the provider supports it, including through a durable, internet-reachable webhook relay keyed by the client identifier, which is the only recovery path OpenRouter video offers (`S4`); a provider with no recovery path (OpenRouter images) leaves a lost reply in `UNKNOWN_PENDING_RECONCILE` for a person; placeholder plates before anything is materialized; speech audio and its word timestamps locked together as one asset, since re-synthesis with the same seed does not repeat timing (`S4`); forced alignment as a fallback for word timestamps, trusted for cue timing only with a pronunciation lexicon for spoken letter names (`S4`: without one they land about 180 ms late).
   - **Conditioning:** the conditioning modes `S4` found available; the staleness cases of `A5`, including accept-and-repin.
   - **Orchestration:** once `C1` is on trunk, the eight-step materialization order of root `I2` runs for a scene, including `SPEECH_REQUEST_DRIFT`.
 - **Edges:** `blocked-by: S4` (runs beside `C1`; its orchestration milestone lands after `C1`); `blocks: C10`.
@@ -475,8 +475,8 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 |---|---|---|---|---|
 | `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `in-flight` (branch `spike/s1`) | — |
 | `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `done` | findings `c709ff2` on `spike/s2` (corpus counts and usage rankings under `spikes/s2/` there); parent impact folded into `C1`, `C2` |
-| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `in-flight` (branch `spike/s3`) | — |
-| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `in-flight` (narration pending) | interim findings `033d521` on `spike/s4` |
+| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `done` | findings `6a5c4a1` on `spike/s3` (RHI proposal `spikes/s3/rhi/rhi.h` there); parent impact applied to root `I4`, `I6` |
+| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `done` | findings `b7bbecf` on `spike/s4`; parent impact applied to root `I5`, `A1`, `A5`, `C6` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
 | `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (blocked-by S1, S2, S3, S5)` | — |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
