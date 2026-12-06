@@ -139,6 +139,7 @@ fn main() {
     match what {
         "fixtures" => fixtures::build_all(),
         "math" => math::build(),
+        "manim" if args.len() >= 3 => manim::build(Path::new(&args[1]), &args[2]),
         "manim" => manim_build(),
         "illus" => illus::build(),
         "all" => {

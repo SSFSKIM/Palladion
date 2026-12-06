@@ -27,7 +27,7 @@ All `.pdl` files together are under 40 MB, so they are committed uncompressed.
 
 | file | what |
 |---|---|
-| `W-math.pdl` | real Manim CE scene, per-frame geometry (see its sidecar for video, scene, frame window) |
+| `W-math.pdl` | real Manim CE 0.20.1 scene (amc10-u2c08-functions-graphs, `S05_SplitAtSign`, scene frames 1945-2064): axes, Tex labels, a per-frame readout, the growing graph of abs(x-1), moving dots, a dashed drop line; geometry changes per frame, encoded as visibility groups |
 | `W-math-synthetic.pdl` | synthetic Manim-look scene, 120 frames: NumberPlane, vector field, axes, 3 plots, 8 Typst equations + title, shapes; camera zoom/pan, moving/scaling equation, dot on a curve with blurred glow, rotating square, fades |
 | `W-illus.pdl` | Kurzgesagt-style scene, 60 frames, 10 057 paths, 50 filtered layers, 2 clipped layers, per-layer parallax groups |
 | `F-abut-white.pdl`, `F-abut-color.pdl` | conflation fixture: 97 wedges, 672 mesh triangles, 18 wavy bands, 300 Voronoi cells; shared edges bit-identical; sidecar has per-quadrant union outlines |

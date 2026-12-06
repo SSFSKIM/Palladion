@@ -73,6 +73,8 @@ pub fn build(capture: &Path, out_name: &str) {
     assert!(nf <= 128, "visibility masks hold 128 frames");
     let def_cap = cap.get("stroke_cap").and_then(|v| v.as_str()).unwrap_or("round").to_string();
     let def_join = cap.get("stroke_join").and_then(|v| v.as_str()).unwrap_or("miter").to_string();
+    // Cairo's miter limit (Manim sets 10); recorded by the capture under notes.miter_limits.
+    let miter = cap.pointer("/notes/miter_limits/0").and_then(|v| v.as_f64()).unwrap_or(10.0);
 
     // Intern items by their JSON text (geometry + paint + stroke parameters).
     let mut keys: HashMap<String, usize> = HashMap::new();
@@ -145,6 +147,7 @@ pub fn build(capture: &Path, out_name: &str) {
                     let mut st = StrokeStyle::new(w);
                     st.cap = cap_of(it.get("cap").and_then(|v| v.as_str()).unwrap_or(&def_cap));
                     st.join = join_of(it.get("join").and_then(|v| v.as_str()).unwrap_or(&def_join));
+                    st.miter_limit = it.get("miter_limit").and_then(|v| v.as_f64()).unwrap_or(miter);
                     geom::stroke(&subpaths(it), &st)
                 })
                 .clone();
@@ -160,7 +163,7 @@ pub fn build(capture: &Path, out_name: &str) {
         "purpose": "W-math from a real Manim CE scene of the owner's video set: per-frame Cairo draw lists captured during rendering",
         "encoding": "identical items across frames are merged into one draw node (LCS alignment of each frame's ordered list with the merged list; verified at build time that replaying the nodes visible on frame f reproduces frame f's captured list in order). Each draw's group is the identity with opacity 1 on the frames where the item is drawn and 0 elsewhere; items drawn on every frame use group 0. Renderers skip draws whose effective opacity is 0.",
         "items": {"unique_items": items.len(), "draw_nodes": merged.len(), "fill_draws": n_fill, "stroke_draws": n_stroke, "gradient_draws": n_grad, "visibility_groups": dl.groups.len(), "items_per_frame_min": per_frame_counts.iter().min(), "items_per_frame_max": per_frame_counts.iter().max(), "items_drawn_over_all_frames": per_frame_counts.iter().sum::<usize>()},
-        "strokes": format!("Manim strokes are centred; expanded with kurbo, default cap {def_cap}, join {def_join} (per-item overrides from the capture), width = Cairo line width in canvas px at 1080p"),
+        "strokes": format!("Manim strokes are centred; expanded with kurbo, default cap {def_cap}, join {def_join}, miter limit {miter} (per-item overrides from the capture), width = Cairo line width in canvas px at 1080p"),
     });
     meta["capture"] = json!({
         "manim_version": cap.get("manim_version"),
