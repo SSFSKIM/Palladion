@@ -1,1 +1,1 @@
-{"encode_only":true,"encoder":"av1_nvenc","width":3840,"height":2160,"frames":240,"fps":62.73,"ms_per_frame":15.941,"rc":0}
+{"encode_only":true,"encoder":"av1_nvenc","width":3840,"height":2160,"frames":240,"fps":84.56,"ms_per_frame":11.827,"rc":0}

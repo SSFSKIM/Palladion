@@ -1,1 +1,1 @@
-{"pipeline":true,"frames":240,"scale":1,"mode":"analytic","samples":64,"kf":6,"render_fps":1247.07,"render_ms_per_frame":0.802,"e2e_fps":1246.51,"strip_ms_mean":0.733,"gpu_ms_mean_last_pass":0.062,"gpu_peak_mb":48.4,"encode":false,"threads":8,"encoder":"","device_alloc_mb":50.8}
+{"pipeline":true,"frames":240,"scale":1,"mode":"analytic","samples":64,"kf":6,"render_fps":1278.45,"render_ms_per_frame":0.782,"e2e_fps":1277.81,"strip_ms_mean":0.718,"gpu_ms_mean_last_pass":0.062,"gpu_peak_mb":48.4,"encode":false,"threads":8,"encoder":"","device_alloc_mb":50.8}
