@@ -2,6 +2,7 @@
 mod fixtures;
 mod geom;
 mod illus;
+mod manim;
 mod math;
 mod pdl;
 mod preview;
@@ -122,16 +123,28 @@ pub fn finish(dl: &DisplayList, name: &str, meta: Value) {
     eprintln!("{name}: {}", side["counts"]);
 }
 
+/// W-math from the real-Manim capture, when the capture is present.
+fn manim_build() {
+    let cap = Path::new(env!("CARGO_MANIFEST_DIR")).join("manim/capture.json.gz");
+    if cap.exists() {
+        manim::build(&cap, "W-math");
+    } else {
+        eprintln!("W-math: {} missing; see manim/ to recapture", cap.display());
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let what = args.first().map(String::as_str).unwrap_or("all");
     match what {
         "fixtures" => fixtures::build_all(),
         "math" => math::build(),
+        "manim" => manim_build(),
         "illus" => illus::build(),
         "all" => {
             fixtures::build_all();
             math::build();
+            manim_build();
             illus::build();
         }
         "survey" => {

@@ -1,4 +1,4 @@
-//! W-math: a typical 3Blue1Brown / Manim CE mathematics scene, 1920x1080, 120 frames at 60 fps.
+//! W-math-synthetic: a typical 3Blue1Brown / Manim CE mathematics scene, 1920x1080, 120 frames at 60 fps.
 //! Manim's frame is 14.22 x 8 units; 1 Manim unit = 135 canvas units.
 use crate::geom::{self, f, hex, StrokeStyle};
 use crate::pdl::{Affine, DisplayList, Draw, Layer, Paint, PathData};
@@ -305,8 +305,8 @@ pub fn build() {
     dl.pop();
     dl.draw(Draw::fill(geom::circle(0.0, 0.0, 0.1 * U), Paint::solid(hex(YELLOW_C))), g_dot);
 
-    crate::finish(&dl, "W-math", json!({
-        "purpose": "typical 3Blue1Brown / Manim CE mathematics scene (P1-D5 W-math)",
+    crate::finish(&dl, "W-math-synthetic", json!({
+        "purpose": "synthetic 3Blue1Brown / Manim CE-look mathematics scene with Typst-typeset equations (kept to exercise Typst glyph outlines; W-math.pdl is the real-scene capture)",
         "composition": {
             "number_plane": format!("{n_grid} grid lines: major every Manim unit (BLUE_D, 2 units wide), faded minor lines at half units (1 unit wide, opacity 0.5)"),
             "vector_field": format!("{n_arrows} arrows (stroked shaft + filled tip each), coloured by magnitude, in a group whose opacity fades 0.55 -> 0.12"),
