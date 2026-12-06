@@ -235,7 +235,7 @@ static void readback(Set& s, const FrameBuffers& fb, int fmt, std::vector<float>
 int main(int argc, char** argv) {
   @autoreleasepool {
     std::string file, capin, out, shaders, encode_path;
-    int f0 = 0, f1 = 1, kf = 6, repeat = 1, fmt = 0;
+    int f0 = 0, f1 = 1, kf = 6, repeat = 1, fmt = 0, stride = 1;
     float scale = 1;
     bool verify = false, pipeline = false;
     Config cfg;
@@ -258,6 +258,7 @@ int main(int argc, char** argv) {
       else if (a == "--encode") encode_path = next();
       else if (a == "--fmt") fmt = atoi(next().c_str());
       else if (a == "--no-filter") g_no_filter = true;
+      else if (a == "--stride") stride = atoi(next().c_str());
       else if (a == "--profile") g_prof.on = true;
       else if (a == "--exact-filters") g_exact_filters = true;
       else if (a[0] != '-') file = a;
@@ -298,7 +299,7 @@ int main(int argc, char** argv) {
       Set s;
       FrameBuffers fb;
       std::map<std::string, double> prof_acc;
-      for (int f = f0; f < f1; f++) {
+      for (int f = f0; f < f1; f += stride) {
         double strip_best = 1e30, up_best = 1e30, gpu_best = 1e30, gpu_sum = 0, wall_best = 1e30;
         std::vector<double> gpus;
         for (int r = 0; r < repeat; r++) {

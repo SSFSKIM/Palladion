@@ -2,8 +2,9 @@
 """Timed runs of the S1 prototype over workload frame ranges; one JSON summary line per config.
 usage: bench.py <binary: s1cpu|s1metal|s1vk path> <data dir> [--shaders dir] [--lock cmd] [--workloads W-illus,W-math]
                 [--scales 1,2] [--modes analytic,hybrid64,mask64,hybrid256,mask256] [--stride n] [--threads n]
-Each config runs every `stride`-th frame of the workload once (after one warm-up frame) and reports the
-median / min / max per-frame time of every timing key the binary prints."""
+Each config is one process (one lock hold) over every `stride`-th frame of the workload, each frame
+repeated (min taken inside the binary), and reports the median / min / max over frames of every timing
+key the binary prints."""
 import argparse, json, os, shlex, statistics, subprocess, sys
 MODES = {'analytic': ['--mode', 'analytic'], 'hybrid64': ['--mode', 'hybrid', '--samples', '64', '--kf', '6'],
          'mask64': ['--mode', 'mask', '--samples', '64', '--kf', '6'], 'hybrid256': ['--mode', 'hybrid', '--samples', '256', '--kf', '6'],
@@ -21,15 +22,13 @@ a = ap.parse_args()
 for wl in a.workloads.split(','):
     for s in a.scales.split(','):
         for m in a.modes.split(','):
-            rows = []
-            for f in range(0, FRAMES[wl], a.stride):
-                cmd = shlex.split(a.lock) + [a.binary, os.path.join(a.data, wl + '.pdl'), '--frames', str(f), '--scale', s] + MODES[m]
-                if 's1cpu' in a.binary: cmd += ['--no-resolve']
-                else: cmd += ['--shaders', a.shaders, '--repeat', '3']
-                if a.threads: cmd += ['--threads', str(a.threads)]
-                cmd += shlex.split(a.extra)
-                out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip().splitlines()
-                rows.append(json.loads(out[-1]))
+            cmd = shlex.split(a.lock) + [a.binary, os.path.join(a.data, wl + '.pdl'), '--frames', f'0:{FRAMES[wl]}', '--stride', str(a.stride), '--scale', s] + MODES[m]
+            if 's1cpu' in a.binary: cmd += ['--no-resolve', '--repeat', '2']
+            else: cmd += ['--shaders', a.shaders, '--repeat', '3']
+            if a.threads: cmd += ['--threads', str(a.threads)]
+            cmd += shlex.split(a.extra)
+            out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip().splitlines()
+            rows = [json.loads(l) for l in out if l.startswith('{"frame"')]
             summ = dict(workload=wl, scale=float(s), mode=m, frames=len(rows), binary=os.path.basename(a.binary), threads=a.threads or 'all', label=a.label)
             for k, v in rows[0].items():
                 if isinstance(v, (int, float)) and k not in ('frame', 'scale', 'samples', 'kf'):

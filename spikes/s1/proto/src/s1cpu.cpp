@@ -18,7 +18,7 @@ using namespace s1;
 int main(int argc, char** argv) {
   if (argc < 2) { fprintf(stderr, "usage: s1cpu file.pdl [options]\n"); return 2; }
   std::string file = argv[1], out, capture;
-  int f0 = 0, f1 = 1, kf = 6, repeat = 1;
+  int f0 = 0, f1 = 1, kf = 6, repeat = 1, stride = 1;
   float scale = 1;
   bool resolve = true, exact = false, transparent = false;
   Config cfg;
@@ -39,13 +39,14 @@ int main(int argc, char** argv) {
     else if (a == "--exact-filters") exact = true;
     else if (a == "--transparent-root") transparent = true;
     else if (a == "--tol") cfg.tolerance = float(atof(next().c_str()));
+    else if (a == "--stride") stride = atoi(next().c_str());
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
   pdl::DisplayList dl = pdl::load(file);
   if (f1 > int(dl.frame_count)) f1 = int(dl.frame_count);
   StripBuilder sb(dl, cfg);
   FrameBuffers fb;
-  for (int f = f0; f < f1; f++) {
+  for (int f = f0; f < f1; f += stride) {
     double best = 1e30, sum = 0;
     for (int r = 0; r < repeat; r++) {
       sb.build(f, scale, fb);
