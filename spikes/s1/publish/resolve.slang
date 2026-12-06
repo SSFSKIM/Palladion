@@ -1,5 +1,5 @@
 // S1 Tier-0 resolve: per-pixel composite of a strip buffer (see proto/src/format.h and
-// publish/README.md). One workgroup per 64x4 wide tile, one thread per pixel. Each thread
+// publish/README.md). One workgroup per WT x 4 wide tile (-DWT=8 default), one thread per pixel. Each thread
 // keeps up to KF fragments, each a set of samples (MW x 32-bit mask) with one premultiplied
 // colour; a command with a sample mask splits fragments, an opaque one replaces the samples
 // it covers. The pixel is the popcount-weighted mean of its fragments, which is the exact
@@ -23,6 +23,15 @@
 #ifndef SIMPLE
 #define SIMPLE 0
 #endif
+#ifndef WT
+#define WT 8
+#endif
+// A workgroup is 256 threads: TPW independent wide tiles of WT x 4 pixels, one per 32-thread slice
+// along z (one SIMD group / warp each on Apple and NVIDIA GPUs), so narrow tiles keep wide groups.
+#define TPW (64 / WT)
+// With one tile per workgroup, commands and paints are staged in workgroup memory per chunk.
+#define STAGE (TPW == 1)
+static const uint NT = WT * 4;  // threads per tile
 #if SIMPLE
 #undef KF
 #define KF 1
@@ -44,13 +53,44 @@ struct Paint {
   float4 color, g0, g1, g2, g3;
 };
 
+#include "half.slang"
+
 [[vk::binding(0, 0)]] ConstantBuffer<Uniforms> U;
 [[vk::binding(1, 0)]] StructuredBuffer<uint> cmds;
 [[vk::binding(2, 0)]] StructuredBuffer<uint> sdata;
-[[vk::binding(3, 0)]] StructuredBuffer<Paint> paints;
+[[vk::binding(3, 0)]] StructuredBuffer<uint> paint_words;  // GpuPaint records, 24 words each
 [[vk::binding(4, 0)]] StructuredBuffer<uint> ramps;
 [[vk::binding(5, 0)]] StructuredBuffer<uint> images;
 [[vk::binding(6, 0)]] RWStructuredBuffer<uint> outbuf;
+
+static const uint CH = 64u;   // commands staged per chunk
+static const uint PW = 24u;   // u32 words per paint record
+groupshared uint sh_cmd[2 * 64];
+groupshared uint sh_paint[24 * 64];
+
+Paint load_paint(uint ci) {
+  uint b = ci * PW;
+  Paint p;
+  p.kind = sh_paint[b]; p.ramp = sh_paint[b + 1u]; p.opacity = asfloat(sh_paint[b + 2u]); p.image_b4 = sh_paint[b + 3u];
+  p.color = asfloat(uint4(sh_paint[b + 4u], sh_paint[b + 5u], sh_paint[b + 6u], sh_paint[b + 7u]));
+  p.g0 = asfloat(uint4(sh_paint[b + 8u], sh_paint[b + 9u], sh_paint[b + 10u], sh_paint[b + 11u]));
+  p.g1 = asfloat(uint4(sh_paint[b + 12u], sh_paint[b + 13u], sh_paint[b + 14u], sh_paint[b + 15u]));
+  p.g2 = asfloat(uint4(sh_paint[b + 16u], sh_paint[b + 17u], sh_paint[b + 18u], sh_paint[b + 19u]));
+  p.g3 = asfloat(uint4(sh_paint[b + 20u], sh_paint[b + 21u], sh_paint[b + 22u], sh_paint[b + 23u]));
+  return p;
+}
+
+Paint load_paint_global(uint pi) {
+  uint b = pi * PW;
+  Paint p;
+  p.kind = paint_words[b]; p.ramp = paint_words[b + 1u]; p.opacity = asfloat(paint_words[b + 2u]); p.image_b4 = paint_words[b + 3u];
+  p.color = asfloat(uint4(paint_words[b + 4u], paint_words[b + 5u], paint_words[b + 6u], paint_words[b + 7u]));
+  p.g0 = asfloat(uint4(paint_words[b + 8u], paint_words[b + 9u], paint_words[b + 10u], paint_words[b + 11u]));
+  p.g1 = asfloat(uint4(paint_words[b + 12u], paint_words[b + 13u], paint_words[b + 14u], paint_words[b + 15u]));
+  p.g2 = asfloat(uint4(paint_words[b + 16u], paint_words[b + 17u], paint_words[b + 18u], paint_words[b + 19u]));
+  p.g3 = asfloat(uint4(paint_words[b + 20u], paint_words[b + 21u], paint_words[b + 22u], paint_words[b + 23u]));
+  return p;
+}
 
 float4 unpack8(uint v) {
   return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24)) / 255.0;
@@ -241,17 +281,21 @@ uint mask_bit(uint m[MW], uint k) {
 }
 
 [shader("compute")]
-[numthreads(64, 4, 1)]
+[numthreads(WT, 4, TPW)]
 void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-  uint tx = gid.x, ty = gid.y;
+  uint tx, ty;
   if (U.list_base != 0xFFFFFFFFu) {
-    uint li = gid.y * 65535u + gid.x;
+    uint li = (gid.y * 65535u + gid.x) * uint(TPW) + lid.z;
     if (li >= U.list_n) return;
     uint t = cmds[U.list_base + li];
     tx = t % U.tiles_x;
     ty = t / U.tiles_x;
+  } else {
+    tx = gid.x * uint(TPW) + lid.z;
+    ty = gid.y;
+    if (tx >= U.tiles_x) return;
   }
-  int px = int(U.px_x0 + tx * 64u + lid.x), py = int(U.px_y0 + ty * 4u + lid.y);
+  int px = int(U.px_x0 + tx * uint(WT) + lid.x), py = int(U.px_y0 + ty * 4u + lid.y);
   uint tb = U.tile_base + 3u * (ty * U.tiles_x + tx);
   uint start = cmds[tb], count = cmds[tb + 1u], dbase = cmds[tb + 2u];
   uint msb[4] = { U.msaa_bits & 255u, (U.msaa_bits >> 8) & 255u, (U.msaa_bits >> 16) & 255u, U.msaa_bits >> 24 };
@@ -268,13 +312,31 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
   s.b4 = float4(U.init_color.w);
   s.overflow = 0u;
 
-  uint i = start, end = start + count;
-  while (i < end) {
-    uint w0 = cmds[i];
-    uint op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u, paint = w0 >> 16;
-    bool two = (op == 2u || op == 3u || op == 6u || op == 7u);
-    uint off = two ? cmds[i + 1u] : 0u;
-    i += two ? 2u : 1u;
+  uint ncmd = count / 2u;
+#if STAGE
+  // Commands (2 words each) and their paints are staged in workgroup memory CH at a time, so the
+  // per-command dependent loads (command word -> paint) are paid once per chunk, not per command.
+  uint tid = lid.y * uint(WT) + lid.x;
+  for (uint c0 = 0u; c0 < ncmd; c0 += CH) {
+    uint nc = min(CH, ncmd - c0);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = tid; k < 2u * nc; k += NT) sh_cmd[k] = cmds[start + 2u * c0 + k];
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = tid; k < PW * nc; k += NT) {
+      uint ci = k / PW, wi = k - ci * PW;
+      sh_paint[k] = paint_words[(sh_cmd[2u * ci] >> 16) * PW + wi];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint ci = 0u; ci < nc; ci++) {
+    uint w0 = sh_cmd[2u * ci];
+    uint off = sh_cmd[2u * ci + 1u];
+#else
+  {
+    for (uint ci = 0u; ci < ncmd; ci++) {
+    uint w0 = cmds[start + 2u * ci];
+    uint off = cmds[start + 2u * ci + 1u];
+#endif
+    uint op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u;
     if (op == 4u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0u; s.clip_alpha = 1.0; s.clip_on = true; continue; }
     if (op == 8u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0xFFFFFFFFu; s.clip_alpha = 1.0; s.clip_on = false; continue; }
     if (lid.x < x0 || lid.x > x1) continue;
@@ -292,7 +354,11 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
       s.clip_alpha = float((aw >> (8u * lid.y)) & 255u) / 255.0;
       continue;
     }
-    Paint p = paints[paint];
+#if STAGE
+    Paint p = load_paint(ci);
+#else
+    Paint p = load_paint_global(w0 >> 16);
+#endif
     float4 ib4; bool has_ib4;
     float4 c = eval_paint(p, px, py, ib4, has_ib4);
     bool opaque = (p.kind & 256u) != 0u;
@@ -328,6 +394,7 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     float4 cc = c * cov;
     s.fc[0] = (opaque && cov >= 1.0) ? cc : over(s.fc[0], cc);
     b4_update(s, c.w * ca, bits, ib4, has_ib4 && op != 3u);
+    }
   }
 #else
     if (op == 1u) {
@@ -359,6 +426,7 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
       apply_all(s, c * a, opaque && a >= 1.0);
       b4_update(s, c.w * ca, bits, ib4, false);
     }
+    }
   }
 #endif
 
@@ -370,14 +438,14 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
   acc /= float(NS);
 #endif
   float4 ob4 = s.b4;
-  uint lw = U.tiles_x * 64u;
+  uint lw = U.tiles_x * uint(WT);
   uint lp = uint(py - int(U.px_y0)) * lw + uint(px - int(U.px_x0));
   if (U.out_format == 0u) {
     outbuf[U.out_offset + 2u * lp] = pack8(acc);
     outbuf[U.out_offset + 2u * lp + 1u] = pack8(ob4);
   } else {
-    outbuf[U.out_offset + 3u * lp] = f32tof16(acc.x) | (f32tof16(acc.y) << 16);
-    outbuf[U.out_offset + 3u * lp + 1u] = f32tof16(acc.z) | (f32tof16(acc.w) << 16);
+    outbuf[U.out_offset + 3u * lp] = f2h(acc.x) | (f2h(acc.y) << 16);
+    outbuf[U.out_offset + 3u * lp + 1u] = f2h(acc.z) | (f2h(acc.w) << 16);
     outbuf[U.out_offset + 3u * lp + 2u] = pack8(ob4);
   }
 }

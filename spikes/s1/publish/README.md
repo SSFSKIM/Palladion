@@ -6,16 +6,17 @@ captured buffer"). It tracks S1's current leading mechanism and is refreshed in 
 the commit that last touched this directory is the one to cite.
 
 **Current mechanism:** per-sample-mask sparse strips, 64 samples per pixel, GPU fragment resolve.
-Each target is resolved by two dispatches of `resolve.slang`: the single-fragment kernel
-(`-DMW=2 -DSIMPLE=1`) over the wide tiles where no 4x4 tile holds edges of two items (exact there), and
-the fragment kernel (`-DMW=2 -DKF=6`) over the rest. Status: provisional until S1's verdict (findings:
+Wide tiles are 8 x 4 pixels; a 256-thread workgroup resolves 8 independent tiles (one per 32-thread
+slice). Each target is resolved by two dispatches of `resolve.slang`: the single-fragment kernel
+(`-DMW=2 -DSIMPLE=1 -DWT=8`) over the wide tiles where no 4x4 tile holds edges of two items (exact there),
+and the fragment kernel (`-DMW=2 -DKF=6 -DWT=8`) over the rest. Status: provisional until S1's verdict (findings:
 `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md`).
 
 ## Files
 
 | File | What |
 |---|---|
-| `resolve.slang` | The resolve shader (copy of `spikes/s1/proto/shaders/resolve.slang`). Core-WebGPU clean: one bind group, 6 storage buffers + 1 uniform, no subgroups, no 64-bit, no f16 arithmetic; `slangc -target wgsl` output of every variant validates with naga. |
+| `resolve.slang`, `half.slang` | The resolve shader and its include (copies of `spikes/s1/proto/shaders/`); f16 packing is integer-only, so SPIR-V needs no Float16/Int16 capability. Core-WebGPU clean: one bind group, 6 storage buffers + 1 uniform, no subgroups, no 64-bit, no f16 arithmetic; `slangc -target wgsl` output of every variant validates with naga. |
 | `W-math-f60-1080p-mask64.s1cap` | Captured strip buffer of `W-math` frame 60 (a real Manim CE scene: axes, a plotted line, MathTex), 1920x1080, root target only (no offscreen layers), resolved **as an overlay** (transparent background). |
 | `F-mask-f2-1080p-mask64.s1cap` | Captured strip buffer of fixture `F-mask` frame 2: a rotated, scaled layer clipped by a curved path (clip applied per sample) holding abutting shapes and a gradient — the "transformed, masked layer" whose `b_s` the Screen composite needs. Root only, transparent background. |
 | `*.expected.png` | Expected resolve output, RGBA8 (premultiplied, sRGB-encoded). Metal and the CPU mirror of the resolve agree within 1 code value. |
@@ -30,8 +31,9 @@ Reader/writer: `spikes/s1/proto/src/capture.h`; struct layouts: `spikes/s1/proto
 1. Header, 96 bytes: `char[8] "S1CAP001"`, then u32: `version=2, width, height, mode (0 mask, 1 hybrid,
    2 analytic), samples, mw32 (u32 words per pixel mask = samples/32), msaa_bits (bit index of standard
    4x sample k in byte k), n_targets, n_order, cmds_words, data_words, n_paints, ramps_words,
-   pool_words[3]`, then `f32 background[4]` (premultiplied), 8 bytes zero.
-2. `n_targets` x 96 bytes: `i32 x0, y0, x1, y1` (device-pixel rect, multiples of 64 x 4), `u32 tiles_x,
+   pool_words[3]`, then `f32 background[4]` (premultiplied), `u32 wide_w` (wide-tile width in pixels; 8 here),
+   4 bytes zero.
+2. `n_targets` x 96 bytes: `i32 x0, y0, x1, y1` (device-pixel rect, multiples of wide_w x 4), `u32 tiles_x,
    tiles_y, tile_base, out_offset, depth, filter`, `f32 sigma_px, dx_px, dy_px, shadow_rgb[3],
    shadow_a`, `u32 has_content, simple_base, n_simple, complex_base, n_complex`, 8 bytes zero. Target 0
    is the root (the frame). `simple_base`/`complex_base` index u32 lists inside `cmds` of wide-tile
@@ -42,8 +44,9 @@ Reader/writer: `spikes/s1/proto/src/capture.h`; struct layouts: `spikes/s1/proto
 
 ## Running the resolve (per target: two dispatches; these captures have only the root)
 
-- Pipelines: `resolve.slang` entry `resolve`, workgroup `64 x 4 x 1`; simple kernel `-DMW=2 -DSIMPLE=1`,
-  fragment kernel `-DMW=2 -DKF=6`.
+- Pipelines: `resolve.slang` entry `resolve`, compiled with `-DWT=<wide_w>` (8): workgroup `(WT, 4, 64/WT)` =
+  256 threads holding `64/WT` tiles; simple kernel `-DMW=2 -DSIMPLE=1 -DWT=8`, fragment kernel
+  `-DMW=2 -DKF=6 -DWT=8`.
 - Bindings (group 0): `0` uniform `GpuUniforms` (64 bytes, `spikes/s1/proto/src/format.h`); `1` cmds;
   `2` data; `3` paints; `4` ramps; `5` layer images (read-only; any 16-byte buffer when there are no
   layers); `6` output (read-write).
@@ -51,10 +54,11 @@ Reader/writer: `spikes/s1/proto/src/capture.h`; struct layouts: `spikes/s1/proto
   out_format, msaa_bits (from the header), init_color = background from the header (0 here: overlay),
   frame_w, frame_h, list_base, list_n`.
 - Dispatch 1: simple kernel with `list_base = simple_base, list_n = n_simple`; dispatch 2: fragment kernel
-  with `list_base = complex_base, list_n = n_complex`; each over `(min(list_n, 65535), ceil(list_n / 65535), 1)`
-  workgroups (skip a dispatch whose list is empty). `list_base = 0xFFFFFFFF` instead walks the whole
-  `tiles_x x tiles_y` grid (used for analytic-coverage buffers).
-- Output per pixel (`lp = (y - y0) * tiles_x * 64 + (x - x0)`):
+  with `list_base = complex_base, list_n = n_complex`; each over `groups = ceil(list_n / (64/WT))` as
+  `(min(groups, 65535), ceil(groups / 65535), 1)` workgroups (skip a dispatch whose list is empty).
+  `list_base = 0xFFFFFFFF` instead walks the whole grid, `(ceil(tiles_x / (64/WT)), tiles_y, 1)` (used for
+  analytic-coverage buffers).
+- Output per pixel (`lp = (y - y0) * tiles_x * wide_w + (x - x0)`):
   - `out_format = 0`: 2 words — `rgba8` premultiplied colour, then `b4` (unorm8 x 4).
   - `out_format = 1`: 3 words — `half4` premultiplied colour (2 words, `pack2x16float` order r|g<<16,
     b|a<<16), then `b4`.
@@ -68,4 +72,4 @@ Reader/writer: `spikes/s1/proto/src/capture.h`; struct layouts: `spikes/s1/proto
 Reference runner on Metal: `spikes/s1/proto/build/s1metal --capture-in W-math-f60-1080p-mask64.s1cap
 --shaders spikes/s1/proto/build/sh-metal --verify --out /tmp/x` (build: `make -C spikes/s1/proto
 build/s1metal` and `spikes/s1/proto/build_shaders.sh metal`). GPU time on the M1 Max: W-math ~0.4 ms,
-F-mask ~0.8 ms. A Vulkan runner (`s1vk`, same CLI) is in `spikes/s1/proto/src/vk_main.cpp`.
+F-mask ~0.5 ms. A Vulkan runner (`s1vk`, same CLI) is in `spikes/s1/proto/src/vk_main.cpp`.
