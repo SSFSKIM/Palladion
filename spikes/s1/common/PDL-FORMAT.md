@@ -17,6 +17,8 @@ reader is `pdl.h` next to it.
   `y' = b x + d y + f`. The device transform of a draw at frame `f` is
   `S(s) * G[f][group] * local`, where `S(s)` scales by `s`.
 - **Draw opacity** = `node.opacity * G[f][group].opacity`; it multiplies the paint's alpha.
+  **Layer opacity** = `layer.opacity * G[f][layer.group].opacity` (so a layer can be faded by
+  animating its group).
 - **Colour.** 8-bit sRGB-encoded, straight alpha, bytes in order `r g b a`. All blending,
   antialiasing coverage and gradient interpolation happen in sRGB-encoded values
   (no linearisation), premultiplied, source-over (Phase 1 Decision Record: 2D layers blend
