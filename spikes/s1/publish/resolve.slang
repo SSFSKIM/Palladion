@@ -160,6 +160,7 @@ struct State {
   float4 fc[KF];
   uint clip[MW];
   float clip_alpha;
+  uint clip_b4;  // clip at the 4 MSAA positions when the clip is an analytic alpha (op 7), else 15
   bool clip_on;
   float4 b4;
   uint overflow;
@@ -308,6 +309,7 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
   s.fc[0] = U.init_color;
   [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0xFFFFFFFFu;
   s.clip_alpha = 1.0;
+  s.clip_b4 = 15u;
   s.clip_on = false;
   s.b4 = float4(U.init_color.w);
   s.overflow = 0u;
@@ -337,21 +339,23 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     uint off = cmds[start + 2u * ci + 1u];
 #endif
     uint op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u;
-    if (op == 4u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0u; s.clip_alpha = 1.0; s.clip_on = true; continue; }
-    if (op == 8u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0xFFFFFFFFu; s.clip_alpha = 1.0; s.clip_on = false; continue; }
+    if (op == 4u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0u; s.clip_alpha = 1.0; s.clip_b4 = 15u; s.clip_on = true; continue; }
+    if (op == 8u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0xFFFFFFFFu; s.clip_alpha = 1.0; s.clip_b4 = 15u; s.clip_on = false; continue; }
     if (lid.x < x0 || lid.x > x1) continue;
     uint col = lid.x - x0;
-    if (op == 5u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0xFFFFFFFFu; s.clip_alpha = 1.0; continue; }
+    if (op == 5u) { [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0xFFFFFFFFu; s.clip_alpha = 1.0; s.clip_b4 = 15u; continue; }
     if (op == 6u) {
       uint base = dbase + off + (col * 4u + lid.y) * uint(MW);
       [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = sdata[base + uint(w)];
       s.clip_alpha = 1.0;
+      s.clip_b4 = 15u;
       continue;
     }
     if (op == 7u) {
-      uint aw = sdata[dbase + off + col * 2u];
+      uint aw = sdata[dbase + off + col * 2u], bw = sdata[dbase + off + col * 2u + 1u];
       [ForceUnroll] for (int w = 0; w < MW; w++) s.clip[w] = 0xFFFFFFFFu;
       s.clip_alpha = float((aw >> (8u * lid.y)) & 255u) / 255.0;
+      s.clip_b4 = (bw >> (4u * lid.y)) & 15u;  // b_s is point-sampled: the clip is binary at each MSAA position
       continue;
     }
 #if STAGE
@@ -368,6 +372,7 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
       [ForceUnroll] for (int w = 0; w < MW; w++) clip_partial = clip_partial || (s.clip[w] != 0xFFFFFFFFu);
       clipbits = 0u;
       [ForceUnroll] for (int k = 0; k < 4; k++) clipbits |= mask_bit(s.clip, msb[k]) << uint(k);
+      clipbits &= s.clip_b4;
     }
     float ca = s.clip_alpha;
 #if SIMPLE
@@ -384,6 +389,7 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
       cov = float(popc(M)) / float(NS);
       bits = 0u;
       [ForceUnroll] for (int k = 0; k < 4; k++) bits |= mask_bit(M, msb[k]) << uint(k);
+      bits &= clipbits;
     } else {
       uint aw = sdata[dbase + off + col * 2u], bw = sdata[dbase + off + col * 2u + 1u];
       cov = float((aw >> (8u * lid.y)) & 255u) / 255.0;
@@ -393,7 +399,7 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     cov *= ca;
     float4 cc = c * cov;
     s.fc[0] = (opaque && cov >= 1.0) ? cc : over(s.fc[0], cc);
-    b4_update(s, c.w * ca, bits, ib4, has_ib4 && op != 3u);
+    b4_update(s, c.w, bits, ib4, has_ib4 && op != 3u);
     }
   }
 #else
@@ -401,7 +407,7 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
       if (ca < 1.0) {
         float4 cc = c * ca;
         apply_all(s, cc, false);
-        b4_update(s, cc.w, 15u, ib4, false);
+        b4_update(s, c.w, clipbits, ib4, has_ib4);
       } else if (clip_partial) {
         apply_mask(s, s.clip, c, opaque);
         b4_update(s, c.w, clipbits, ib4, has_ib4);
@@ -417,14 +423,14 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
       [ForceUnroll] for (int k = 0; k < 4; k++) bits |= mask_bit(M, msb[k]) << uint(k);
       float4 cc = c * ca;
       apply_mask(s, M, cc, opaque && ca >= 1.0);
-      b4_update(s, cc.w, bits, ib4, has_ib4);
+      b4_update(s, c.w, bits & clipbits, ib4, has_ib4);
     } else if (op == 3u) {
       uint aw = sdata[dbase + off + col * 2u], bw = sdata[dbase + off + col * 2u + 1u];
       float a = float((aw >> (8u * lid.y)) & 255u) / 255.0 * ca;
       if (clip_partial) a *= float(popc(s.clip)) / float(NS);
       uint bits = ((bw >> (4u * lid.y)) & 15u) & clipbits;
       apply_all(s, c * a, opaque && a >= 1.0);
-      b4_update(s, c.w * ca, bits, ib4, false);
+      b4_update(s, c.w, bits, ib4, false);
     }
     }
   }

@@ -188,23 +188,24 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
         for (int f = 0; f < s.kf; f++) { for (int k = 0; k < mw; k++) s.fm[f][k] = 0; memset(s.fc[f], 0, 16); }  // empty fragments' colours enter acc as 0 * fc
         for (int k = 0; k < mw; k++) { s.fm[0][k] = ~0u; s.clip[k] = ~0u; }
         memcpy(s.fc[0], init, 16);
-        s.clip_alpha = 1; bool clip_on = false;
+        s.clip_alpha = 1; bool clip_on = false; unsigned clip_b4 = 15;
         for (int k = 0; k < 4; k++) s.b4[k] = init[3];
         for (uint32_t i = start; i < start + count;) {
           uint32_t w0 = fb.cmds[i];
           uint32_t op = w0 & 15, x0 = (w0 >> 4) & 63, x1 = (w0 >> 10) & 63, paint = w0 >> 16;
           uint32_t off = op_words(op) == 2 ? fb.cmds[i + 1] : 0;
           i += op_words(op);
-          if (op == OP_CLIP_PUSH) { for (int k = 0; k < mw; k++) s.clip[k] = 0; s.clip_alpha = 1; clip_on = true; continue; }
-          if (op == OP_CLIP_POP) { for (int k = 0; k < mw; k++) s.clip[k] = ~0u; s.clip_alpha = 1; clip_on = false; continue; }
+          if (op == OP_CLIP_PUSH) { for (int k = 0; k < mw; k++) s.clip[k] = 0; s.clip_alpha = 1; clip_b4 = 15; clip_on = true; continue; }
+          if (op == OP_CLIP_POP) { for (int k = 0; k < mw; k++) s.clip[k] = ~0u; s.clip_alpha = 1; clip_b4 = 15; clip_on = false; continue; }
           if (uint32_t(lx) < x0 || uint32_t(lx) > x1) continue;
           uint32_t col = uint32_t(lx) - x0;
-          if (op == OP_CLIP_FILL) { for (int k = 0; k < mw; k++) s.clip[k] = ~0u; s.clip_alpha = 1; continue; }
-          if (op == OP_CLIP_MASK) { const uint32_t* m = &fb.data[dbase + off + (col * 4 + ly) * mw]; for (int k = 0; k < mw; k++) s.clip[k] = m[k]; s.clip_alpha = 1; continue; }
+          if (op == OP_CLIP_FILL) { for (int k = 0; k < mw; k++) s.clip[k] = ~0u; s.clip_alpha = 1; clip_b4 = 15; continue; }
+          if (op == OP_CLIP_MASK) { const uint32_t* m = &fb.data[dbase + off + (col * 4 + ly) * mw]; for (int k = 0; k < mw; k++) s.clip[k] = m[k]; s.clip_alpha = 1; clip_b4 = 15; continue; }
           if (op == OP_CLIP_ALPHA) {
-            uint32_t aw = fb.data[dbase + off + col * 2];
+            uint32_t aw = fb.data[dbase + off + col * 2], bw = fb.data[dbase + off + col * 2 + 1];
             for (int k = 0; k < mw; k++) s.clip[k] = ~0u;
             s.clip_alpha = float((aw >> (8 * ly)) & 255) / 255.f;
+            clip_b4 = (bw >> (4 * ly)) & 15;  // b_s is point-sampled: the clip is binary at each MSAA position
             continue;
           }
           const GpuPaint& p = fb.paints[paint];
@@ -217,6 +218,7 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
           if (clip_on) {
             for (int k = 0; k < mw; k++) clip_partial |= s.clip[k] != ~0u;
             clipbits = 0; for (int k = 0; k < 4; k++) clipbits |= ((s.clip[msb[k] >> 5] >> (msb[k] & 31)) & 1u) << k;
+            clipbits &= clip_b4;
           }
           float ca = s.clip_alpha;
           if (simple) {
@@ -227,6 +229,7 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
               uint32_t M[8]; bits = 0;
               for (int k = 0; k < mw; k++) M[k] = m[k] & s.clip[k];
               for (int k = 0; k < 4; k++) bits |= ((M[msb[k] >> 5] >> (msb[k] & 31)) & 1u) << k;
+              bits &= clipbits;
               cov = float(popc(M, mw)) / float(32 * mw);
             } else {
               uint32_t aw = fb.data[dbase + off + col * 2], bw = fb.data[dbase + off + col * 2 + 1];
@@ -237,14 +240,14 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
             cov *= ca;
             float cc[4]; for (int k = 0; k < 4; k++) cc[k] = c[k] * cov;
             if (opaque && cov >= 1.f) memcpy(s.fc[0], cc, 16); else blend(s.fc[0], cc);
-            b4_update(s, c[3] * ca, bits, ib4, has_ib4 && op != OP_ALPHA);
+            b4_update(s, c[3], bits, ib4, has_ib4 && op != OP_ALPHA);
             continue;
           }
           if (op == OP_FILL) {
             if (ca < 1) {
               float cc[4]; for (int k = 0; k < 4; k++) cc[k] = c[k] * ca;
               apply_all(s, cc, false);
-              b4_update(s, cc[3], 15, ib4, false);
+              b4_update(s, c[3], clipbits, ib4, has_ib4);
             } else if (clip_partial) {
               apply_mask(s, s.clip, c, opaque);
               b4_update(s, c[3], clipbits, ib4, has_ib4);
@@ -259,7 +262,7 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
             for (int k = 0; k < 4; k++) bits |= ((M[msb[k] >> 5] >> (msb[k] & 31)) & 1u) << k;
             float cc[4]; for (int k = 0; k < 4; k++) cc[k] = c[k] * ca;
             apply_mask(s, M, cc, opaque && ca >= 1);
-            b4_update(s, cc[3], bits, ib4, has_ib4);
+            b4_update(s, c[3], bits & clipbits, ib4, has_ib4);
           } else if (op == OP_ALPHA) {
             uint32_t aw = fb.data[dbase + off + col * 2], bw = fb.data[dbase + off + col * 2 + 1];
             float a = float((aw >> (8 * ly)) & 255) / 255.f * ca;
@@ -267,7 +270,7 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
             unsigned bits = ((bw >> (4 * ly)) & 15) & clipbits;
             float cc[4]; for (int k = 0; k < 4; k++) cc[k] = c[k] * a;
             apply_all(s, cc, opaque && a >= 1);
-            b4_update(s, c[3] * ca, bits, ib4, false);
+            b4_update(s, c[3], bits, ib4, false);
           }
         }
         float acc[4] = {0, 0, 0, 0};

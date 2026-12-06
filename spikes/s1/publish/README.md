@@ -5,18 +5,26 @@ Phase 1 spec `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, c
 captured buffer"). It tracks S1's current leading mechanism and is refreshed in place when that changes;
 the commit that last touched this directory is the one to cite.
 
-**Current mechanism:** per-sample-mask sparse strips, 64 samples per pixel, GPU fragment resolve.
-Wide tiles are 8 x 4 pixels; a 256-thread workgroup resolves 8 independent tiles (one per 32-thread
-slice). Each target is resolved by two dispatches of `resolve.slang`: the single-fragment kernel
-(`-DMW=2 -DSIMPLE=1 -DWT=8`) over the wide tiles where no 4x4 tile holds edges of two items (exact there),
-and the fragment kernel (`-DMW=2 -DKF=6 -DWT=8`) over the rest. Status: provisional until S1's verdict (findings:
-`docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md`).
+**Current mechanism (S1 verdict): hybrid 64-sample sparse strips**, GPU fragment resolve. Per 4x4 tile,
+per-sample masks (64 samples) are emitted only where edges of two or more draws (or a clip) meet; elsewhere an
+edge pixel carries analytic area coverage plus its 4 MSAA-position bits (`ALPHA` commands). Same resolve shader,
+same output contract (rgba + `b4`) as the 64-sample all-mask buffers, which also meet S1's correctness property
+and stay published (`*-mask64.*`) for comparison. Wide tiles are 8 x 4 pixels; a 256-thread workgroup resolves 8
+independent tiles (one per 32-thread slice). Each target is resolved by two dispatches of `resolve.slang`: the
+single-fragment kernel (`-DMW=2 -DSIMPLE=1 -DWT=8`) over the wide tiles where no 4x4 tile holds edges of two
+items (exact there), and the fragment kernel (`-DMW=2 -DKF=6 -DWT=8`) over the rest. Findings:
+`docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md`.
+
+Change in this refresh: `resolve.slang` now point-samples an analytic clip edge (`CLIP_ALPHA`) at the 4 MSAA
+positions for `b4` (it used to scale `b4` by the clip's pixel coverage). Only hybrid/analytic buffers contain
+`CLIP_ALPHA`; the `*-mask64` outputs are unchanged bit for bit.
 
 ## Files
 
 | File | What |
 |---|---|
 | `resolve.slang`, `half.slang` | The resolve shader and its include (copies of `spikes/s1/proto/shaders/`); f16 packing is integer-only, so SPIR-V needs no Float16/Int16 capability. Core-WebGPU clean: one bind group, 6 storage buffers + 1 uniform, no subgroups, no 64-bit, no f16 arithmetic; `slangc -target wgsl` output of every variant validates with naga. |
+| `W-math-f60-1080p-hybrid64.s1cap`, `F-mask-f2-1080p-hybrid64.s1cap` | **The winning mechanism's buffers** for the same two frames as below (hybrid, 64 samples). Their `b4` equals the mask64 captures' `b4` exactly; colour differs by sampling (analytic vs 64-sample coverage on single edges). |
 | `W-math-f60-1080p-mask64.s1cap` | Captured strip buffer of `W-math` frame 60 (a real Manim CE scene: axes, a plotted line, MathTex), 1920x1080, root target only (no offscreen layers), resolved **as an overlay** (transparent background). |
 | `F-mask-f2-1080p-mask64.s1cap` | Captured strip buffer of fixture `F-mask` frame 2: a rotated, scaled layer clipped by a curved path (clip applied per sample) holding abutting shapes and a gradient — the "transformed, masked layer" whose `b_s` the Screen composite needs. Root only, transparent background. |
 | `*.expected.png` | Expected resolve output, RGBA8 (premultiplied, sRGB-encoded). Metal and the CPU mirror of the resolve agree within 1 code value. |
@@ -69,7 +77,7 @@ Reader/writer: `spikes/s1/proto/src/capture.h`; struct layouts: `spikes/s1/proto
   (0.625,0.875) — these four positions are members of the 64-sample pattern, so `b_s` is exact, not
   nearest-sample.
 
-Reference runner on Metal: `spikes/s1/proto/build/s1metal --capture-in W-math-f60-1080p-mask64.s1cap
+Reference runner on Metal: `spikes/s1/proto/build/s1metal --capture-in W-math-f60-1080p-hybrid64.s1cap
 --shaders spikes/s1/proto/build/sh-metal --verify --out /tmp/x` (build: `make -C spikes/s1/proto
 build/s1metal` and `spikes/s1/proto/build_shaders.sh metal`). GPU time on the M1 Max: W-math ~0.4 ms,
 F-mask ~0.5 ms. A Vulkan runner (`s1vk`, same CLI) is in `spikes/s1/proto/src/vk_main.cpp`.
