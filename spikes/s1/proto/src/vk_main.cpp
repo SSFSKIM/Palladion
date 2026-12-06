@@ -4,7 +4,7 @@
 //
 //   s1vk <file.pdl|--capture-in file.s1cap> --shaders <dir of slangc .spv output>
 //     [--frames a:b] [--scale s] [--mode mask|hybrid|analytic] [--samples 64|256] [--kf K]
-//     [--threads n] [--repeat r] [--out prefix] [--verify] [--pipeline] [--encode out.mp4]
+//     [--threads n] [--wide 8|16|32|64] [--repeat r] [--out prefix] [--verify] [--pipeline] [--encode out.mp4]
 //     [--encoder hevc_nvenc|av1_nvenc] [--ffmpeg path] [--nv12-out file] [--fmt 0|1] [--no-filter] [--exact-filters] [--barrier-all]
 //   s1vk --encode-only file.nv12 --size WxH [--fps 30] [--repeat r] [--encoder e] [--encode out.mp4]
 //
@@ -384,14 +384,17 @@ static void record_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool w
       r.dispatch(p, &u, sizeof u, {{1, &s.cmds}, {2, &s.data}, {3, &s.paints}, {4, &s.ramps}, {5, &img}, {6, &out}},
                  {{img.b, 0, ALL, false}, {out.b, lo, hi, true, tag}}, gx, gy);
     };
+    // workgroup = (wide_w, 4, 64 / wide_w): one wide tile per 32-thread slice (local size is in the shader)
+    const uint32_t tpw = 64 / uint32_t(fb.wide_w);
     auto dispatch_list = [&](VkPipeline p, uint32_t base, uint32_t n) {  // 1D list of wide tiles
       if (n == 0) return;
       u.list_base = base; u.pad1 = n;
-      resolve(p, std::min<uint32_t>(n, 65535), (n + 65534) / 65535);
+      uint32_t groups = (n + tpw - 1) / tpw;
+      resolve(p, std::min<uint32_t>(groups, 65535), (groups + 65534) / 65535);
     };
     if (fb.mode == Mode::Analytic) {
       u.list_base = 0xFFFFFFFFu;
-      resolve(g.simple, uint32_t(T.tiles_x), uint32_t(T.tiles_y));
+      resolve(g.simple, (uint32_t(T.tiles_x) + tpw - 1) / tpw, uint32_t(T.tiles_y));
     } else {
       dispatch_list(g.simple, T.simple_base, T.n_simple);
       dispatch_list(g.resolve, T.complex_base, T.n_complex);
@@ -514,6 +517,7 @@ int main(int argc, char** argv) {
     else if (a == "--samples") cfg.samples = atoi(next().c_str());
     else if (a == "--kf") kf = atoi(next().c_str());
     else if (a == "--threads") cfg.threads = atoi(next().c_str());
+    else if (a == "--wide") cfg.wide_w = atoi(next().c_str());
     else if (a == "--repeat") repeat = atoi(next().c_str());
     else if (a == "--out") out = next();
     else if (a == "--shaders") shaders = next();
@@ -541,12 +545,13 @@ int main(int argc, char** argv) {
   std::string variant;
   if (!capin.empty()) {
     FrameBuffers t = read_capture(capin);
-    cfg.mode = t.mode; cfg.samples = t.samples;
+    cfg.mode = t.mode; cfg.samples = t.samples; cfg.wide_w = t.wide_w;
   }
   std::string ns = std::to_string(cfg.samples == 256 ? 256 : 64);
-  variant = "resolve_s" + ns + "_k" + std::to_string(kf) + ".spv";
+  std::string wsuf = "_w" + std::to_string(cfg.wide_w) + ".spv";
+  variant = "resolve_s" + ns + "_k" + std::to_string(kf) + wsuf;
   g.resolve = g.load(shaders + "/" + variant);
-  g.simple = g.load(shaders + "/resolve_simple_s" + ns + ".spv");
+  g.simple = g.load(shaders + "/resolve_simple_s" + ns + wsuf);
   g.down = g.load(shaders + "/down.spv");
   g.blur_h = g.load(shaders + "/blur_h.spv");
   g.blur_v = g.load(shaders + "/blur_v.spv");
@@ -595,11 +600,11 @@ int main(int argc, char** argv) {
       printf("{\"frame\":%d,\"scale\":%g,\"mode\":\"%s\",\"samples\":%d,\"kf\":%d,\"strip_ms\":%.3f,\"upload_ms\":%.3f,"
              "\"gpu_ms_min\":%.3f,\"gpu_ms_med\":%.3f,\"gpu_ms_max\":%.3f,\"wall_ms\":%.3f,\"targets\":%zu,\"gpu_peak_mb\":%.1f,"
              "\"cmd_mb\":%.2f,\"data_mb\":%.2f,\"mask_px\":%llu,\"alpha_px\":%llu,\"device_alloc_mb\":%.1f,"
-             "\"complex_tiles\":%llu,\"tiles\":%llu,\"threads\":%d,\"upload_kind\":\"%s\",\"readback_ms\":%.3f,\"dispatches\":%d,\"barriers\":%d",
+             "\"complex_tiles\":%llu,\"tiles\":%llu,\"wide_w\":%d,\"threads\":%d,\"upload_kind\":\"%s\",\"readback_ms\":%.3f,\"dispatches\":%d,\"barriers\":%d",
              f, scale, mode_name(cfg.mode), cfg.samples, kf, strip_best, up_best, gpu_best, gpus[gpus.size() / 2], gpus.back(),
              wall_best, fb.targets.size(), g.peak_bytes / 1048576.0, fb.cmds.size() * 4 / 1048576.0, fb.data.size() * 4 / 1048576.0,
              (unsigned long long)fb.n_mask_px, (unsigned long long)fb.n_alpha_px, budget,
-             (unsigned long long)fb.n_complex_tiles, (unsigned long long)fb.n_tiles, tp->size(), upload_kind,
+             (unsigned long long)fb.n_complex_tiles, (unsigned long long)fb.n_tiles, fb.wide_w, tp->size(), upload_kind,
              (want_rb || want_nv12) ? copy_best : 0.0, s.dispatches, s.barriers);
       if (want_rb) {
         std::vector<float> rgba, b4;
@@ -706,10 +711,10 @@ int main(int argc, char** argv) {
   g.budget_usage_mb();
   printf("{\"pipeline\":true,\"frames\":%d,\"scale\":%g,\"mode\":\"%s\",\"samples\":%d,\"kf\":%d,\"render_fps\":%.2f,"
          "\"render_ms_per_frame\":%.3f,\"e2e_fps\":%.2f,\"strip_ms_mean\":%.3f,\"gpu_ms_mean_last_pass\":%.3f,\"gpu_peak_mb\":%.1f,\"encode\":%s,"
-         "\"threads\":%d,\"encoder\":\"%s\",\"device_alloc_mb\":%.1f}\n",
+         "\"threads\":%d,\"encoder\":\"%s\",\"device_alloc_mb\":%.1f,\"wide_w\":%d}\n",
          nframes, scale, mode_name(cfg.mode), cfg.samples, kf, nframes / ((t_render - t_start) / 1000.0), (t_render - t_start) / nframes,
          nframes / ((t_end - t_start) / 1000.0), strip_sum / nframes, gpu_sum / (f1 - f0), g.peak_bytes / 1048576.0,
          !encode_path.empty() ? "true" : "false", tp->size(), !encode_path.empty() ? encoder.c_str() : (nv12_out.empty() ? "" : "nv12-file"),
-         g.budget_peak_mb);
+         g.budget_peak_mb, cfg.wide_w);
   return 0;
 }
