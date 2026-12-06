@@ -62,7 +62,7 @@ def main():
     tj = os.path.join(wd, "typst.jsonl")
     if not os.path.exists(tj):
         subprocess.run([sys.executable, os.path.join(HERE, "../harness/supervise.py"), sample, tj,
-                        "--native", "--items"], check=True)
+                        "--native", "--items"] + (["--ext"] if os.environ.get("S2_EXT") else []), check=True)
     texs = {json.loads(l)["id"]: json.loads(l)["tex"] for l in open(sample)}
     typ = {}
     for line in open(tj):

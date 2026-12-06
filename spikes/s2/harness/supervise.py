@@ -79,6 +79,8 @@ def main():
     inp, outp = a[1], a[2]
     native = "--native" in a
     items = "--items" in a
+    evict = "--evict" in a
+    ext = "--ext" in a
     timeout = float(a[a.index("--timeout") + 1]) if "--timeout" in a else 10.0
     LOGDIR = os.path.dirname(os.path.abspath(outp))
     w = Worker()
@@ -86,7 +88,7 @@ def main():
     with open(inp) as fin, open(outp, "w") as fout:
         for line in fin:
             req = json.loads(line)
-            st, resp, dt = w.ask({"id": req["id"], "tex": req["tex"], "native": native, "items": items}, timeout)
+            st, resp, dt = w.ask({"id": req["id"], "tex": req["tex"], "native": native, "items": items, "evict": evict, "ext": ext}, timeout)
             rec = {"id": req["id"], "rt_s": round(dt, 6)}
             recheck = False
             if st == "ok":

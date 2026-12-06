@@ -41,6 +41,11 @@ struct Req {
     native: bool,
     #[serde(default)]
     items: bool,
+    /// Drop every memoized result first (cold-memo latency bound).
+    #[serde(default)]
+    evict: bool,
+    #[serde(default)]
+    ext: bool,
 }
 
 fn main() {
@@ -49,7 +54,8 @@ fn main() {
         Some("one") => {
             let sh = Shared::new();
             let native = args.iter().any(|a| a == "--native");
-            let r = typeset(&sh, &args[2], &Options { native, items: true });
+            let ext = args.iter().any(|a| a == "--ext");
+            let r = typeset(&sh, &args[2], &Options { native, items: true, ext });
             println!("{}", serde_json::to_string_pretty(&r).unwrap());
         }
         Some("dump") => {
@@ -67,7 +73,7 @@ fn main() {
             let sh = Shared::new();
             for line in std::io::stdin().lock().lines() {
                 let tex = line.unwrap();
-                let r = typeset(&sh, &tex, &Options { native: true, items: true });
+                let r = typeset(&sh, &tex, &Options { native: true, items: true, ext: false });
                 let tree = emitter::syntax_tree(&tex);
                 println!("{}", serde_json::json!({"tex": tex, "r": r, "tree": tree}));
             }
@@ -99,10 +105,13 @@ fn main() {
                     Ok(r) => r,
                     Err(e) => { writeln!(out, "{}", serde_json::json!({"bad_request": e.to_string()})).unwrap(); continue; }
                 };
+                if req.evict {
+                    comemo::evict(0);
+                }
                 let base = LIVE.load(Relaxed);
                 PEAK.store(base, Relaxed);
                 let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    typeset(&sh, &req.tex, &Options { native: req.native, items: req.items })
+                    typeset(&sh, &req.tex, &Options { native: req.native, items: req.items, ext: req.ext })
                 }));
                 let v = match res {
                     Ok(r) => serde_json::json!({"id": req.id, "r": r, "peak_extra_kb": (PEAK.load(Relaxed) - base) / 1024, "live_kb": LIVE.load(Relaxed) / 1024}),

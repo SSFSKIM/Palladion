@@ -1,5 +1,6 @@
 //! S2 spike: in-library LaTeX -> Typst typesetting with provenance (never production code).
 pub mod emitter;
+pub mod texspace;
 pub mod layout;
 pub mod svg;
 
@@ -181,6 +182,7 @@ pub struct EqResult {
 pub struct Options {
     pub native: bool,
     pub items: bool,
+    pub ext: bool,
 }
 
 /// Wrap converted math into the equation document. Returns (text, offset of the math).
@@ -199,7 +201,7 @@ pub fn equation_doc(typst_math: &str) -> (String, usize) {
 pub fn typeset(sh: &Shared, tex: &str, opt: &Options) -> EqResult {
     let mut r = EqResult::default();
     let t0 = Instant::now();
-    let conv = emitter::convert_math_mapped(tex, opt.native);
+    let conv = emitter::convert_math_ext(tex, opt.native, opt.ext);
     r.t_convert_us = t0.elapsed().as_micros() as u64;
     let conv = match conv {
         Ok(c) => c,

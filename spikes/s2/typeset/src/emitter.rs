@@ -75,6 +75,10 @@ pub struct Converter {
     skip_next_space: bool,
     // S2: emit mark-synthesizing commands as native Typst calls
     native: bool,
+    // S2 extended emitter: TeX spacing decisions (None = off)
+    tex: Option<crate::texspace::Decisions>,
+    // S2: suppress source whitespace right after a text-mode command
+    after_text: bool,
 }
 
 impl Converter {
@@ -86,6 +90,8 @@ impl Converter {
             label: None,
             skip_next_space: true,
             native: false,
+            tex: None,
+            after_text: false,
         }
     }
 
@@ -185,6 +191,18 @@ impl Converter {
                 self.skip_next_space = false;
             }
         }
+        if !matches!(elem.kind(), TokenWhiteSpace | TokenLineBreak) && !matches!(elem.kind(), ClauseArgument) {
+            self.after_text = false;
+        }
+        let ext_key: u32 = elem.text_range().start().into();
+        if matches!(self.mode, LaTeXMode::Math) {
+            if let Some(w) = self.tex.as_ref().and_then(|t| t.space.get(&ext_key)).copied() {
+                if matches!(elem.kind(), ItemCmd | TokenCommandSym | TokenTilde) {
+                    write!(f, "#h({:.6}em) ", w)?;
+                    return Ok(());
+                }
+            }
+        }
         match elem.kind() {
             TokenError => Err(match elem {
                 LatexSyntaxElem::Node(node) => format!("error unexpected: {:?}", node.text()),
@@ -215,9 +233,16 @@ impl Converter {
                     let text = elem.as_token().unwrap().text().to_string();
                     let base: u32 = elem.text_range().start().into();
                     for (off, prev) in text.char_indices() {
+                        let cls = self.tex.as_ref().and_then(|t| t.class.get(&(base + off as u32))).copied();
+                        if let Some(c) = cls {
+                            write!(f, "class(\"{}\", ", c)?;
+                        }
                         let t0 = f.buf.len() as u32;
                         f.write_char(prev)?;
                         let t1 = f.buf.len() as u32;
+                        if cls.is_some() {
+                            f.write_char(')')?;
+                        }
                         let l0 = base + off as u32;
                         f.map.push(SpanRec { t0, t1, l0, l1: l0 + prev.len_utf8() as u32, kind: "Char".into() });
                         f.write_char(' ')?;
@@ -232,6 +257,9 @@ impl Converter {
             | TokenComment | ItemBlockComment => {}
             // space identical
             TokenWhiteSpace => {
+                if self.after_text && matches!(self.mode, LaTeXMode::Math) {
+                    return Ok(());
+                }
                 // indent for itemize and enumerate
                 if self.skip_next_space {
                     self.skip_next_space = false;
@@ -308,7 +336,9 @@ impl Converter {
                 _ => f.write_str("\\ ")?,
             },
             TokenCommandSym => {
+                let at = f.buf.len();
                 self.convert_command_sym(f, elem, spec)?;
+                self.wrap_class(f, at, ext_key);
             }
             ItemCmd => {
                 let cmd = CmdItem::cast(elem.as_node().unwrap().clone()).unwrap();
@@ -334,7 +364,12 @@ impl Converter {
                         self.convert_command_color(f, &cmd, spec)?;
                     }
                     _ => {
+                        let at = f.buf.len();
+                        let zero_arg = !cmd.syntax().children().any(|c| c.kind() == ClauseArgument);
                         self.convert_normal_command(f, elem, spec)?;
+                        if zero_arg {
+                            self.wrap_class(f, at, ext_key);
+                        }
                     }
                 }
             }
@@ -790,6 +825,31 @@ impl Converter {
         Ok(())
     }
 
+    /// S2 extended emitter: force a TeX class onto the atom emitted since `at`.
+    fn wrap_class(&mut self, f: &mut Out, at: usize, key: u32) {
+        if !matches!(self.mode, LaTeXMode::Math) {
+            return;
+        }
+        if let Some(c) = self.tex.as_ref().and_then(|t| t.class.get(&key)).copied() {
+            let body = f.buf[at..].trim_end().to_string();
+            if body.is_empty() {
+                return;
+            }
+            let prefix = format!("class(\"{}\", ", c);
+            f.buf.truncate(at);
+            f.buf.push_str(&prefix);
+            f.buf.push_str(&body);
+            f.buf.push_str(") ");
+            let shift = prefix.len() as u32;
+            for r in f.map.iter_mut() {
+                if r.t0 as usize >= at {
+                    r.t0 += shift;
+                    r.t1 += shift;
+                }
+            }
+        }
+    }
+
     /// S2: native emission of commands whose mitex-scope handler is a Typst closure that
     /// synthesizes marks (bars, radicals, braces). Returns Ok(true) when handled.
     fn try_native(
@@ -908,6 +968,17 @@ impl Converter {
             }
         }
 
+        if self.tex.is_some() && matches!(self.mode, LaTeXMode::Math) && typst_name.starts_with('#') {
+            // Typst turns source whitespace next to a text frame into a space; TeX ignores
+            // spaces in math, so drop it on both sides.
+            let keep = f.buf.trim_end().len();
+            f.buf.truncate(keep);
+            for r in f.map.iter_mut() {
+                r.t1 = r.t1.min(keep as u32);
+                r.t0 = r.t0.min(r.t1);
+            }
+            self.after_text = true;
+        }
         // normal command
         write!(f, "{}", typst_name)?;
 
@@ -1062,6 +1133,10 @@ impl Converter {
             f.write_str(typst_name)?;
 
             f.write_char('(')?;
+            if self.tex.is_some() && matches!(env_kind, LaTeXEnv::Matrix) {
+                // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
+                f.write_str("column-gap: #1em, ")?;
+            }
             // named args
             for (index, arg) in args.enumerate() {
                 f.write_str(format!("arg{}: ", index).as_str())?;
@@ -1348,8 +1423,20 @@ impl Converter {
     }
 }
 
-/// Resolve a Typst `sym` name such as `arrow.r` to its character (codex, Typst's table).
+/// Resolve a Typst `sym` name such as `arrow.r` to its character (codex, Typst's table),
+/// only where emitting the character is layout-neutral: one code point, not whitespace,
+/// and not a fence (Typst auto-scales matched literal fences, which identifiers avoid).
 fn typst_sym_char(name: &str) -> Option<&'static str> {
+    let c = typst_sym_char_raw(name)?;
+    let mut it = c.chars();
+    let ch = it.next()?;
+    if it.next().is_some() || ch.is_whitespace() || "()[]{}⟨⟩⟦⟧⌈⌉⌊⌋|‖⦀⟮⟯⦃⦄⟪⟫⦇⦈".contains(ch) {
+        return None;
+    }
+    Some(c)
+}
+
+fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
     let mut parts = name.splitn(2, '.');
     let head = parts.next()?;
     let rest = parts.next().unwrap_or("");
@@ -1451,11 +1538,26 @@ pub struct Converted {
 /// native emission of mark-synthesizing commands (the provenance emitter); without it
 /// the output is the stock mitex conversion.
 pub fn convert_math_mapped(input: &str, native: bool) -> Result<Converted, String> {
+    convert_math_ext(input, native, false)
+}
+
+/// `extended` adds the TeX spacing model of `texspace` (implies native emission).
+pub fn convert_math_ext(input: &str, native: bool, extended: bool) -> Result<Converted, String> {
     let node = mitex_parser::parse(input, DEFAULT_SPEC.clone());
     let om = OffsetMap::new(input, &node);
     let mut out = Out::default();
     let mut ctx = Converter::new(LaTeXMode::Math);
-    ctx.native = native;
+    ctx.native = native || extended;
+    if extended {
+        let sc = |name: &str| -> Option<char> {
+            let alias = DEFAULT_SPEC.get_cmd(name).and_then(|c| c.alias.as_deref().map(|s| s.to_string())).unwrap_or_else(|| name.to_string());
+            if let Some((_, c)) = typst::syntax::ast::MathShorthand::LIST.iter().find(|(k, _)| *k == alias) {
+                return Some(*c);
+            }
+            typst_sym_char_raw(&alias).and_then(|s| { let mut it = s.chars(); let c = it.next()?; if it.next().is_none() { Some(c) } else { None } })
+        };
+        ctx.tex = Some(crate::texspace::analyze(&node, &sc));
+    }
     ctx.convert(&mut out, LatexSyntaxElem::Node(node), &DEFAULT_SPEC)
         .map_err(|e| e.to_string())?;
     for r in out.map.iter_mut() {

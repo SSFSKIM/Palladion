@@ -2076,10 +2076,12 @@ version = "0.0.0"
 dependencies = [
  "codex",
  "comemo",
+ "log",
  "mitex",
  "mitex-parser",
  "mitex-spec-gen",
  "rowan",
+ "roxmltree",
  "serde",
  "serde_json",
  "taffy",
@@ -2087,6 +2089,7 @@ dependencies = [
  "typst",
  "typst-assets",
  "typst-layout",
+ "unicode-math-class",
  "usvg 0.50.0",
 ]
 
