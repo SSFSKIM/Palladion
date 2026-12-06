@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 175236f6f4c19c873387995f2178bee380c98c26 (sha256:6eff493eff1f25e37e356b4ac701762e7aa9fd1dfd0cc3e45bcea40a79ce2c2c)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 797df470af070c7ab0184d11eb2620036e564fd0 (sha256:a52e1d564b8e2598cd6de8d78fd860af32b0ff2bbc83509622a90d4017e729f8)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -21,20 +21,20 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
 
    Each builds to a closed `ScenePackage`, passes `lint --strict` with zero errors, and renders a 4K60 master with loudness-normalized narration and a caption file.
    - **Scheduling:** every visual cue fires within ±1 frame of its cue timestamp in the lockfile.
-   - **Speech sync:** on at least 20 hand-labelled cues per video, the visual event lands within the tolerance `S4` registers of the spoken word in the decoded master audio.
+   - **Speech sync:** on at least 20 hand-labelled cues per video, the visual event lands within 100 ms of the spoken word's onset in the decoded master audio (registered here, before any measurement).
    - **Owner review:** the owner reviews each video. A note describing something the engine did wrong becomes corrective work before closure. A note on content or authoring taste goes to the briefs and does not block.
    - **Recorded, not gated:** agent wall-clock, build attempts and provider cost per finished minute.
 2. **A2 — Speed, measured and pushed.** No number here passes or fails (owner's ruling, 2026-12-06: no speed goal; measure, and aim as high as possible).
    - **The performance record** exists for the reference machines on the pinned workloads of `P1-D5`: edit-loop time (plain `python3` → IR → solve, layout and lint → 12-cell contact sheet, warm, including an edit that changes an `ExprIR` expression); render throughput at 4K60 master and 1080p preview settings; encode throughput per encoder; end-to-end throughput; incremental rebuild time; and the speedup over Manim CE rendering the content of `W-math` at the same resolution. Every lint diagnostic carries a stable semantic node id and Python `file:line`.
    - **Tracking:** the pinned workloads run on every merge, and a slowdown beyond measurement noise is reported to the child whose merge caused it.
    - **Convergence:** optimization stops when two consecutive profile-driven rounds each gain less than 5% on every pinned workload. The record then states what limits each workload.
-   - **Incremental render** (a property, not a speed): after an edit that changes the frames of one stretch of video (a), the master rebuild renders only the frames whose render keys changed and re-encodes only the chunks that contain them; an edit that lengthens an early beat by whole frames re-renders nothing after it whose content is unchanged.
+   - **Incremental render** (a property, not a speed): after an edit that changes the frames of one stretch of video (a), the master rebuild re-encodes only the chunks that contain a frame whose render key changed, and renders only those frames where the frame cache still holds the rest of the chunk. Two fixtures: inserting and deleting one frame early in a video of independently locked utterances and beat-local animation re-renders and re-encodes nothing after the edited chunk, with timestamps continuous; an edit that makes the solve change later durations invalidates exactly the frames it changes. Peak disk and memory of the frame cache are recorded on the 8-minute video.
 3. **A3 — Visual correctness.** The reference suite of root `I4` passes on both native backends and in the core-WebGPU conformance lane (root `I6`):
    - abutting flat shapes show zero conflation bleed and at least 48 dB PSNR against the 2D coverage reference, within `S1`'s calibrated single-pixel floor;
    - an opaque display-referred sRGB colour is byte-identical on sRGB-encoded output, and within ΔE2000 of 1 under the declared output transform on Rec.709 video, Display P3 and PQ HDR10, on `Screen` and `PlanarInWorld`;
    - GPU colour matches OpenColorIO's CPU processor for AgX and ACES 2.1 within one code value at 8 bits;
    - a 12-layer translucent stack equals sorted back-to-front compositing, including coplanar layers from distinct draws; a preview that caps layers reports `PEEL_CAP_EXCEEDED`;
-   - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair gives `0.50` and `1.00` both when read as two shutter steps and when read as the two halves of one pixel; a 2D shape whose edge runs along a bright 3D outline shows no fringe against the reference; a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
+   - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair gives `0.50` and `1.00` both when read as two shutter steps and when read as the two halves of one pixel; a 2D shape whose edge runs along a bright 3D outline, and an opaque overlay exactly covering a 3D shape that fills 90% of a pixel, stay within the per-sample-count tolerance registered in `C9`'s plan against the reference, and the error falls as 3D samples are added; a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
    - a large circle of confusion renders as smooth bokeh with no ghosting;
    - analytic 3D fixtures (white furnace, Lambert sphere, grey card at known EV) pass; Khronos glTF sample models and the in-scope resvg tests pass at tolerances registered in `C9`'s plan before its first run; equation layout stays within the tolerance registered in `S2`'s section; plots of `tan x`, `1/x` and `floor x` do not connect across discontinuities;
    - `DISPLAY_BEHIND_TRANSMISSIVE` is detected;
@@ -66,7 +66,7 @@ Phase 1 inherits `I1`–`I6` from the root. The rules below are local to Phase 1
 
 1. **Wave 0 (`S1`–`S5`)** runs in parallel. `S1`, `S2`, `S3` and `S5` gate `C1`. `S4` gates `C6` and `C7`. Each spike writes findings to `docs/doperpowers/ledgers/2026-12-05-p1-<id>-findings.md`.
 2. **Wave 1 (`C1`)** is the foundation: thin in every subsystem, wide across all of them, on both backends. `C6` runs beside it.
-3. **Wave 2 (`C2`–`C9`)** runs in parallel on trunk. A child may dispatch as soon as the `C1` milestones its section names are on trunk.
+3. **Wave 2 (`C2`–`C9`)** runs in parallel on trunk. A child may dispatch as soon as the `C1` milestones its section names are on trunk. In every Edges line, `blocked-by` is what a child needs before it starts, and "closes after" is what it needs before it can close; `blocks: C10` on `C2`–`C9` means `C10` cannot close before them, not that it cannot start.
 4. **Beside Wave 2:** integration (`C10`) and performance (`C11`) start when `C1` closes and run to the end of the phase.
 5. **Recomposition** verifies `A1`–`A5`, runs the Scale Review, and freezes `X1`–`X6`.
 
@@ -145,7 +145,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Prototype:** per-sample-mask Sparse Strips with GPU resolve and a minimal compositor, at 4K and 1080p. Reported: CPU strip time, GPU time, peak GPU memory, and render, encode and end-to-end throughput separately. The resolve shader and one captured strip buffer are published early for `S3`.
   - **Baselines:** `vello_cpu` and Blend2D on the same display lists, with each one's behaviour on the abutting-edge fixture.
   - **Mask width:** cost and maximum coverage error for 64-sample, 256-sample and hybrid masks, against exact analytic area on axis-aligned fixtures and the 256-sample reference elsewhere; this calibrates the single-pixel error floor `C2` and `A3` use.
-  - **Correctness property every candidate must meet:** zero conflation bleed and `PSNR >= 48 dB` on the abutting-edge fixture.
+  - **Correctness property every candidate must meet:** zero conflation bleed and `PSNR >= 48 dB` on the abutting-edge fixture; and, for a transformed, masked layer, it can supply both the layer's full-pixel coverage and its alpha at given sub-pixel sample positions, which the `Screen` composite of root `I4` needs. `S3` consumes the output of the winning mechanism, not of a stand-in.
   - **Verdict:** the fastest mechanism that meets the property (the prototype as designed, a hybrid that pays for per-sample coverage only where edges meet, or an adopted rasterizer with supersampling), with its margin over the others and what limits it. A verdict from the Macs alone is provisional (`P1-D5`).
 - **Edges:** `blocked-by: —`; `blocks: C1`.
 - **Contracts:** Feeds `I3, I4, I6`.
@@ -155,14 +155,14 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 #### S2: Typesetting Coverage, Equation Provenance, Robustness & SVG Import — `spike (findings, never a merge)`
 
-- **Purpose:** Retire Unknown `U2`: find out how much real LaTeX the `mitex_parser` → Typst path handles, and whether Typst ever hangs or crashes on real input, which decides whether it can live inside the daemon.
+- **Purpose:** Retire Unknown `U2`: find out how much real LaTeX the `mitex_parser` → Typst path handles, and whether Typst ever hangs or crashes on real input, as evidence on the owner's ruling that it lives inside the daemon.
 - **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md`) with:
   - **Coverage:** `mitex_parser` → Typst on at least 2,000 LaTeX math strings harvested from public Manim sources: compile rate and failure classes. Bar: at least 95% compile.
   - **Layout against real LaTeX**, registered here before any result is seen: a sample of 200 compiled strings drawn with a seed recorded in the findings before the harvest; both renderings set in the same math font family and scaled to the same em; a string passes when its overall width and height are within 5% and each top-level term's centre is within 0.15 em of its LaTeX position after aligning origins. Bar: at least 90% pass. If the spike judges this tolerance wrong, it reports results under both the registered tolerance and the one it proposes.
   - Below either bar, the report sizes the tail and recommends extending the emitter or promoting external TeX to a cached first-class path.
   - **Provenance:** on 20 representative `amsmath` equations, every glyph and every synthesized bar, radical and delimiter carries the id of its syntax node; repeated terms, reordered sums, and many-to-one and one-to-many correspondences (`x + x → 2x`, `a(b + c) → ab + ac`) resolve deterministically.
   - **Latency:** per-equation typesetting time through the library for equations not seen before, reported; cache hits excluded.
-  - **Robustness:** every panic, non-terminating job and runaway allocation met on the 2,000-string corpus and on 100 deliberately malformed strings is recorded with its input. Verdict: the typesetter stays a library inside the daemon (root `I5`) unless failures occur on input an author would plausibly write, in which case the report recommends a separate process and says what it costs per equation.
+  - **Robustness:** every panic, non-terminating job and runaway allocation met on the 2,000-string corpus and on 100 deliberately malformed strings is recorded with its input. The spike's harness runs each string under an external watchdog with a per-string timeout, kills and restarts on a hang, and confirms a known-good string typesets afterwards, so one hang does not stop the run. The typesetter stays a library inside the daemon (owner's ruling); failures on input an author would plausibly write are reported to the owner with what a separate process would cost per equation.
   - **Layout:** `taffy` Flexbox and CSS Grid named areas measure `typst` text directly inside the library.
   - **SVG:** `usvg` in the library imports a real illustration set into the node tree with ids and groups preserved, and reports what it flattens or drops.
 - **Edges:** `blocked-by: —`; `blocks: C1`.
@@ -192,12 +192,13 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 - **Purpose:** Retire Unknown `U4`: the conditioning design, the conform policies, the lost-reply handling and narration-driven cue timing all assume provider behaviour nobody has measured.
 - **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md`) from real calls, with the spend reported (the owner set no cap, 2026-12-06):
+  - **Providers:** the dispatch brief names the video, image and speech endpoints, models and tiers to exercise (at least one of each).
   - **Per provider:** accepted conditioning inputs and which combine (first frame, last frame, reference images, reference video); durations; output frame rate, codec, bit depth and colour tags; result URL lifetime; whether a seed reproduces output; cost per second by tier; whether the provider offers a per-key quota and a usage API.
   - **Recovery:** whether a request that was accepted but whose reply was lost can be found again by an identifier the client chose, and its result downloaded. This decides for which providers `UNKNOWN_PENDING_RECONCILE` can be resolved without paying twice.
   - **Conditioning fidelity:** how closely a returned clip's first and last frames match the frames supplied, which sets the residual the `MediaNode` conform policies must absorb.
   - **Draft and final:** whether a cheaper tier's result predicts the final tier's result for the same request well enough to approve on.
   - **Cadence:** sample clips of provider-rate video conformed to 60 fps by nearest frame, by blending and by learned interpolation, for the owner to judge.
-  - **Narration:** word-timestamp error of provider timestamps and of forced alignment against hand labels, on at least 5 minutes of spoken mathematics, and from it the speech-sync tolerance `A1` uses.
+  - **Narration:** word-timestamp error of provider timestamps and of forced alignment against hand labels, on at least 5 minutes of spoken mathematics, judged against `A1`'s 100 ms criterion. Verdict: provider timestamps, forced alignment, or neither meets it.
   - **Verdicts:** the adapter contract; the default conform policy; whether interpolation enters Phase 1; guidance on master frame rate for videos with generative cuts.
 - **Edges:** `blocked-by: —`; `blocks: C6, C7`.
 - **Contracts:** Feeds `I2, I5`.
@@ -208,7 +209,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 #### S5: Expression Shaders in the Edit Loop — `spike (findings, never a merge)`
 
 - **Purpose:** Retire Unknown `U5`: a changed `ExprIR` expression may need a new shader inside the edit loop of `A2`, and how expressions reach the GPU is fixed in `C1`.
-- **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md`) with the time from a changed expression to a drawable pipeline, on Metal 4 and on Vulkan, for 20 expressions of the kinds real scenes use (plotted functions, parametric curves and surfaces with derivative normals), through three paths: generating Slang and compiling it; emitting the target shader language directly from `ExprIR`; and a fixed interpreter shader over an expression tape. Reported per path: latency cold and warm, steady-state frame cost, and whether it stays inside core WebGPU. Verdict: the fastest path for the edit loop and the fastest for masters, which may differ.
+- **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md`) with the time from a changed expression to a drawable pipeline, on Metal 4 and on Vulkan, for 20 expressions of the kinds real scenes use (plotted functions, parametric curves and surfaces with derivative normals), through three paths: generating Slang and compiling it; emitting the target shader language directly from `ExprIR`; and a fixed interpreter shader over an expression tape. A path is eligible only if its values and derivative normals on the 20 expressions match the CPU evaluator within a tolerance registered in the findings before the runs, including at conditionals and discontinuities. Reported per eligible path: latency cold and warm, steady-state frame cost, and whether it stays inside core WebGPU. Verdict: the fastest eligible path for the edit loop and the fastest for masters, which may differ.
 - **Edges:** `blocked-by: —`; `blocks: C1`.
 - **Contracts:** Feeds `I2, I6`.
 - **Design inheritance:** Root `I2` (`ExprIR`), `I6`; `A2`.
@@ -230,7 +231,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **G5 — Reference harness:** the 2D coverage reference, the closed-form fixture runner, and comparison against OpenColorIO's CPU processor, so render children verify independently; the fixture's frames pass it.
   - **G6 — Render keys:** canonical `FrameSnapshot` hashing into frame keys and render keys; a frame cache addressed by render key; equal frame keys detect static intervals; a beat shifted by whole frames keeps its keys; cached and `--no-cache` renders are bit-identical.
   - **G7 — Look gate:** the owner reviews three short clips rendered from `examples/`.
-  - If a spike reported a provisional verdict, `C1` repeats that measurement on the L4 before Wave 2 dispatches.
+  - If a spike reported a provisional verdict, `C1` repeats that measurement on the L4 before it closes.
   - **Sizing:** the plan runs three tracks in parallel (IR and evaluation; RHI and backends; daemon and typesetting), joined by `G4`. If the plan trips the split signals at dispatch, `C1` becomes a composite of those tracks with `G4`–`G7` as its recomposition.
 - **Edges:** `blocked-by: S1, S2, S3, S5`; `blocks: C2, C3, C4, C5, C7, C8, C9, C10, C11`.
 - **Contracts:** first implementation of what becomes `X1`, `X3`, `X4`, `X6`.
@@ -296,13 +297,13 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Acceptance:**
   - **Shading:** forward OpenPBR with physical lights, image-based lighting and a physical camera; the analytic 3D fixtures of `A3` pass.
   - **Transparency:** the guarantee of root `I4` holds on its fixtures: twelve layers, coplanar layers from distinct draws, preview overflow reported, master completes or errors.
-  - **2D-in-3D:** every embedding in both radiometric domains; `DISPLAY_BEHIND_TRANSMISSIVE` raised where specified.
+  - **2D-in-3D:** every embedding in both radiometric domains, including a `SceneReferred` `Screen` plate drawn inside the 3D pass (a translucent HDR plate fixture distinguishes it from an overlay composited after tone mapping); `DISPLAY_BEHIND_TRANSMISSIVE` raised where specified.
   - **Resolve:** the 3D pass supplies its resolved buffers and the unresolved samples of pixels whose samples differ through `C4`'s interface; once `C4`'s resolve is on trunk, the emissive-trail, in-world-card and outline-fringe fixtures of `A3` pass; static-view reuse is bit-identical to `--no-cache`.
   - **Depth of field:** small circles of confusion by lens jitter and large ones by the scene-referred gather pass; the large-bokeh fixture of `A3` passes.
   - **Assets:** glTF import with axis conversion, its files read from the blob store by hash; the Khronos sample subset within the registered tolerance; the importer fuzzed.
   - **Diagnostics:** an entity-id buffer on every Tier-1 pipeline.
   - Every Tier-1 pipeline passes the conformance lane; throughput on `W-3d` is reported at each milestone.
-- **Edges:** `blocked-by: C1`; `blocks: C10`.
+- **Edges:** `blocked-by: C1`; closes after `C4`'s resolve milestone; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
 - **Design inheritance:** root `I4`, `I6`; `S3` verdict; `A3`.
 - **Required:** required for parent acceptance.
@@ -310,7 +311,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 #### C6: Materializer — Spend, Blob Store, Provider Adapters, Speech — `plan`
 
-- **Purpose:** The privileged side: everything between a declared generation or speech request and a durable, locked asset.
+- **Purpose:** Everything between a declared generation or speech request and a durable, locked asset.
 - **Acceptance:**
   - **Formats first:** the request manifest and the lockfile format are published in the interface ledger as its first milestone, and `C1`'s speech fixture is converted to the lockfile format.
   - **Spend:** the spend and fresh-clone tests of `A5` pass against a deterministic mock provider in CI; the ledger lives outside the repository, keyed by provider account and budget period, so parallel worktrees share it.
@@ -329,7 +330,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Purpose:** From rendered frames and locked media to a finished master.
 - **Acceptance:**
   - **Media in:** locked clips and stills decode into the frame pipeline, colour-managed from their tags; conform policies for cadence, colour match and transition absorb duration and cadence residuals; interpolation if `S4` ruled it in.
-  - **Encode:** hardware and software encoders; closed-GOP chunks keyed by the render keys of their frames and the encode preset, concatenated by stream copy; the chunk bullet of `A4`.
+  - **Encode:** hardware and software encoders; closed-GOP chunks bounded at beat boundaries and keyed by the render keys of their frames and the encode preset, reused wherever their key sequence reappears and concatenated by stream copy with rebased timestamps; the bounded lossless frame cache of root `I3`; the chunk bullet of `A4`.
   - **Assembly:** final assembly with no Python concatenates the chunks, runs the narration mux once, and writes captions; the incremental-render property of `A2`; the assembly half of `A4`'s second-machine check.
   - **Workers:** stateless `--frame-range` workers; the shard-parity bullet of `A4`.
   - Encode and end-to-end throughput are reported at each milestone.
@@ -343,10 +344,10 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 - **Purpose:** The agent's self-correction loop: findings an agent can act on, and artifacts that show layout and motion without a human watching.
 - **Acceptance:**
-  - **CPU layer:** swept-interval collisions aware of semantic roles and relations, safe frames per aspect, legibility, reading time, boundary pops, never-visible elements, timing slack and infeasibility, and the diagnostic codes of the root spec, each with entity id and `file:line`.
+  - **CPU layer:** swept-interval collisions aware of semantic roles and relations, safe frames per aspect, legibility, reading time, boundary pops, elements provably never visible (outside the swept frame, zero opacity, or never on the timeline; occlusion by other content is left to the agent's eyes), timing slack and infeasibility, and the diagnostic codes of the root spec, each with entity id and `file:line`.
   - **No rendered lint layer** (owner's ruling, 2026-12-06): contrast, occlusion and flicker are judged by the agent from the artifacts below. A mechanical check is added later only for a defect class agents are observed to miss.
   - **Accuracy:** every defect in the seeded defect suite is caught; zero error-level findings on the clean scenes in `examples/`, including illustrated scenes with intentional decorative overlap.
-  - **Artifacts:** contact sheet; per-timestamp layout dump (bounds, visibility, order, style) with a published schema; filmstrips or onion skins for a time range; a timeline table of clips against narration words.
+  - **Artifacts:** contact sheet; per-timestamp layout dump (bounds, declared visibility, order, style) with a published schema; filmstrips or onion skins for a time range; a timeline table of clips against narration words.
   - **Loop:** edit-loop time on `examples/` is reported at each milestone.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I5`.
@@ -359,10 +360,10 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Purpose:** The evidence machinery for `A3`–`A5`, independent of the children it checks.
 - **Acceptance:**
   - **Reference suite:** `C1`'s harness extended to all six parts of root `I4`'s reference strategy, run in CI, accepting fixtures from the other children as they land. Tolerances for the external suites and for cross-backend agreement are registered in this child's plan before the first run.
-  - **Conformance lane:** a WebGPU backend behind the RHI interface, used in CI only, on which every Tier 0/1 pipeline on trunk is created and drawn from validated WGSL on a core device with no optional features and default limits at 1080p; a pipeline that cannot be is a CI failure.
+  - **Conformance lane:** a WebGPU backend behind the RHI interface, used in CI only, on which every Tier 0/1 pipeline on trunk is created and drawn from validated WGSL on a core device with no optional features and default limits at 1080p, its frames read back and compared against the reference fixtures of `A3` like the native backends'; a pipeline that cannot be created, or whose pixels fail, is a CI failure.
   - **Cross-checks:** Vulkan against Metal 4 on every fixture, and the shaders on a CPU Vulkan driver as an extra executor.
   - **Parity gates:** the same-host and across-host checks of `A4`.
-  - **Hardening:** sanitizer builds; fuzz corpora for the third-party-format parsers; crash-only daemon restart with caches intact, including after a typesetting hang; the capability manifest check on the L4.
+  - **Hardening:** sanitizer builds; fuzz corpora for the third-party-format parsers and for IPC framing, FlatBuffers verification, `ExprIR` and `.pldn` loading; crash-only daemon restart with caches intact, including after a typesetting hang; the capability manifest check on the L4.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I5`, `I6`.
 - **Design inheritance:** root `I4` reference strategy, `I5` hardening, `I6`; `A3`, `A4`, `A5`.
