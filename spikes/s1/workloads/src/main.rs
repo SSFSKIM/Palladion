@@ -134,6 +134,14 @@ fn main() {
             math::build();
             illus::build();
         }
+        "survey" => {
+            for f in &args[1..] {
+                let s = svgimp::load(Path::new(f));
+                let grad = s.draws.iter().filter(|d| d.paint.kind != 0).count();
+                let strokes = s.draws.iter().filter(|d| d.stroke_width.is_some()).count();
+                println!("{}\t{}\t{}\t{}\t{}x{}\t{:?}", Path::new(f).file_name().unwrap().to_string_lossy(), s.draws.len(), grad, strokes, s.width, s.height, s.drops.counts);
+            }
+        }
         "preview" => {
             // preview <file.pdl> <frame> <scale> <out.png>
             let data = std::fs::read(&args[1]).unwrap();

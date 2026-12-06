@@ -1,0 +1,1049 @@
+{
+  "animation": "every layer (and the sky) has its own group: camera parallax pan tx = -90 d t, scale 1 + 0.035 d t about (960, 700), some layers bob vertically; d grows from 0.03 (sky) to 1.3 (nearest foreground). Group opacity is 1 everywhere.",
+  "background_rgba": [
+    11,
+    16,
+    51,
+    255
+  ],
+  "builder": "spikes/s1/workloads (cargo run --release -- all)",
+  "canvas": {
+    "height": 1080.0,
+    "units": "logical units, y down",
+    "width": 1920.0
+  },
+  "composition": {
+    "aquarium": "drop-shadow layer containing a circle-clipped layer (water gradient, light rays, sea emoji, stroked bubbles) plus a stroked glass rim",
+    "emoji_instances": 154,
+    "foreground": "4 blur layers (sigma 5-11) of large foliage emoji, depth of field",
+    "globe": "atmosphere blur layer; drop-shadow layer containing a circle-clipped layer: ocean radial gradient, 2204 country fills + 2204 stroke-expanded borders from BlankMap-World (abutting countries share edges), radial shading; 222 invisible map elements (opacity 0 circles) and the map's ocean outline (2 draws: fill + border) skipped",
+    "ground_clusters": "28 drop-shadow layers of 3-5 emoji instances standing on the hills",
+    "hills": "5 procedural hills (3-stop linear gradients, stroked ridge and stripe curves, a power line with stroked wires), each a drop-shadow layer",
+    "sky": "full-canvas 5-stop linear gradient",
+    "sky_clusters": "8 layers of flying/space emoji (drop shadow or slight blur)",
+    "stars": "240 circles + 14 cubic sparkles in a glow layer",
+    "sun": "radial-gradient disc with a blurred glow layer"
+  },
+  "counts": {
+    "clipped_layers": 2,
+    "draws": 10055,
+    "filtered_layers": 50,
+    "filters": {
+      "blur": 9,
+      "drop_shadow": 41
+    },
+    "gradients": {
+      "linear_draws": 2741,
+      "linear_paints": 916,
+      "radial_draws": 2149,
+      "radial_paints": 851
+    },
+    "groups": 51,
+    "layers": 52,
+    "max_layer_depth": 2,
+    "nodes": 10159,
+    "paints": 2050,
+    "paths": 10057,
+    "points": 430635,
+    "stops": 3613,
+    "stroke_derived_draws": 2790,
+    "translucent_draws": 5961,
+    "verbs": 198961,
+    "verbs_by_kind": {
+      "close": 7774,
+      "cubic": 119724,
+      "line": 61101,
+      "move": 10362,
+      "quad": 0
+    }
+  },
+  "file_bytes": 4878292,
+  "format": "PDL v1 (spikes/s1/common/PDL-FORMAT.md)",
+  "frames": {
+    "count": 60,
+    "first": 0,
+    "fps": 60.0
+  },
+  "import": {
+    "dropped_note": "Fluent Emoji Color art uses SVG filters (Figma-exported inner shadows: flood/colormatrix/offset/blur/composite/blend) on many shapes; filters are dropped and the unfiltered content kept, which flattens some highlights. A few clip-paths inside source art are dropped (content kept unclipped). No masks, patterns, images or text were present in the used art.",
+    "dropped_total_over_instances": {
+      "clip-path inside source art (dropped, content kept unclipped)": 10,
+      "filter primitive blend (filter dropped, content kept)": 1920,
+      "filter primitive blur (filter dropped, content kept)": 1466,
+      "filter primitive colormatrix (filter dropped, content kept)": 1284,
+      "filter primitive composite (filter dropped, content kept)": 642,
+      "filter primitive flood (filter dropped, content kept)": 1278,
+      "filter primitive offset (filter dropped, content kept)": 642
+    },
+    "per_source": {
+      "airplane": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 13,
+          "filter primitive blur (filter dropped, content kept)": 9,
+          "filter primitive colormatrix (filter dropped, content kept)": 14,
+          "filter primitive composite (filter dropped, content kept)": 7,
+          "filter primitive flood (filter dropped, content kept)": 6,
+          "filter primitive offset (filter dropped, content kept)": 7
+        },
+        "instances": 1,
+        "paths_per_instance": 22
+      },
+      "bird": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 5,
+          "filter primitive blur (filter dropped, content kept)": 5,
+          "filter primitive flood (filter dropped, content kept)": 5
+        },
+        "instances": 2,
+        "paths_per_instance": 28
+      },
+      "blossom": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 12,
+          "filter primitive blur (filter dropped, content kept)": 11,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 11,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 4,
+        "paths_per_instance": 26
+      },
+      "butterfly": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 19,
+          "filter primitive blur (filter dropped, content kept)": 17,
+          "filter primitive colormatrix (filter dropped, content kept)": 4,
+          "filter primitive composite (filter dropped, content kept)": 2,
+          "filter primitive flood (filter dropped, content kept)": 17,
+          "filter primitive offset (filter dropped, content kept)": 2
+        },
+        "instances": 2,
+        "paths_per_instance": 91
+      },
+      "cactus": {
+        "dropped_per_instance": {
+          "clip-path inside source art (dropped, content kept unclipped)": 1,
+          "filter primitive blend (filter dropped, content kept)": 40,
+          "filter primitive blur (filter dropped, content kept)": 32,
+          "filter primitive colormatrix (filter dropped, content kept)": 16,
+          "filter primitive composite (filter dropped, content kept)": 8,
+          "filter primitive flood (filter dropped, content kept)": 32,
+          "filter primitive offset (filter dropped, content kept)": 8
+        },
+        "instances": 2,
+        "paths_per_instance": 76
+      },
+      "camping": {
+        "dropped_per_instance": {
+          "clip-path inside source art (dropped, content kept unclipped)": 1,
+          "filter primitive blend (filter dropped, content kept)": 15,
+          "filter primitive blur (filter dropped, content kept)": 11,
+          "filter primitive colormatrix (filter dropped, content kept)": 8,
+          "filter primitive composite (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 11,
+          "filter primitive offset (filter dropped, content kept)": 4
+        },
+        "instances": 2,
+        "paths_per_instance": 58
+      },
+      "cherry_blossom": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 15,
+          "filter primitive blur (filter dropped, content kept)": 15,
+          "filter primitive flood (filter dropped, content kept)": 15
+        },
+        "instances": 1,
+        "paths_per_instance": 38
+      },
+      "classical_building": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 4,
+          "filter primitive blur (filter dropped, content kept)": 3,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 3,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 10,
+        "paths_per_instance": 48
+      },
+      "cloud": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 2,
+          "filter primitive blur (filter dropped, content kept)": 1,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 1,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 5,
+        "paths_per_instance": 8
+      },
+      "comet": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 27,
+          "filter primitive blur (filter dropped, content kept)": 18,
+          "filter primitive colormatrix (filter dropped, content kept)": 20,
+          "filter primitive composite (filter dropped, content kept)": 10,
+          "filter primitive flood (filter dropped, content kept)": 17,
+          "filter primitive offset (filter dropped, content kept)": 10
+        },
+        "instances": 1,
+        "paths_per_instance": 17
+      },
+      "coral": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 24,
+          "filter primitive blur (filter dropped, content kept)": 24,
+          "filter primitive flood (filter dropped, content kept)": 24
+        },
+        "instances": 2,
+        "paths_per_instance": 48
+      },
+      "crab": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 9,
+          "filter primitive blur (filter dropped, content kept)": 9,
+          "filter primitive flood (filter dropped, content kept)": 9
+        },
+        "instances": 4,
+        "paths_per_instance": 44
+      },
+      "crescent_moon": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 18,
+          "filter primitive blur (filter dropped, content kept)": 13,
+          "filter primitive colormatrix (filter dropped, content kept)": 18,
+          "filter primitive composite (filter dropped, content kept)": 9,
+          "filter primitive flood (filter dropped, content kept)": 9,
+          "filter primitive offset (filter dropped, content kept)": 9
+        },
+        "instances": 1,
+        "paths_per_instance": 12
+      },
+      "deciduous_tree": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 12,
+          "filter primitive blur (filter dropped, content kept)": 11,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 11,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 7,
+        "paths_per_instance": 27
+      },
+      "deer": {
+        "dropped_per_instance": {
+          "clip-path inside source art (dropped, content kept unclipped)": 1,
+          "filter primitive blend (filter dropped, content kept)": 8,
+          "filter primitive blur (filter dropped, content kept)": 8,
+          "filter primitive flood (filter dropped, content kept)": 8
+        },
+        "instances": 4,
+        "paths_per_instance": 48
+      },
+      "dolphin": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 4,
+          "filter primitive blur (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 4
+        },
+        "instances": 1,
+        "paths_per_instance": 30
+      },
+      "dove": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 14,
+          "filter primitive blur (filter dropped, content kept)": 11,
+          "filter primitive colormatrix (filter dropped, content kept)": 8,
+          "filter primitive composite (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 10,
+          "filter primitive offset (filter dropped, content kept)": 4
+        },
+        "instances": 1,
+        "paths_per_instance": 36
+      },
+      "elephant": {
+        "dropped_per_instance": {
+          "clip-path inside source art (dropped, content kept unclipped)": 1,
+          "filter primitive blend (filter dropped, content kept)": 14,
+          "filter primitive blur (filter dropped, content kept)": 13,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 13,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 1,
+        "paths_per_instance": 62
+      },
+      "evergreen_tree": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 6,
+          "filter primitive blur (filter dropped, content kept)": 5,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 5,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 7,
+        "paths_per_instance": 32
+      },
+      "factory": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 39,
+          "filter primitive blur (filter dropped, content kept)": 26,
+          "filter primitive colormatrix (filter dropped, content kept)": 52,
+          "filter primitive composite (filter dropped, content kept)": 26,
+          "filter primitive flood (filter dropped, content kept)": 13,
+          "filter primitive offset (filter dropped, content kept)": 26
+        },
+        "instances": 4,
+        "paths_per_instance": 34
+      },
+      "fallen_leaf": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 18,
+          "filter primitive blur (filter dropped, content kept)": 13,
+          "filter primitive colormatrix (filter dropped, content kept)": 12,
+          "filter primitive composite (filter dropped, content kept)": 6,
+          "filter primitive flood (filter dropped, content kept)": 12,
+          "filter primitive offset (filter dropped, content kept)": 6
+        },
+        "instances": 1,
+        "paths_per_instance": 19
+      },
+      "fish": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 6,
+          "filter primitive blur (filter dropped, content kept)": 4,
+          "filter primitive colormatrix (filter dropped, content kept)": 6,
+          "filter primitive composite (filter dropped, content kept)": 3,
+          "filter primitive flood (filter dropped, content kept)": 3,
+          "filter primitive offset (filter dropped, content kept)": 3
+        },
+        "instances": 1,
+        "paths_per_instance": 27
+      },
+      "flying_saucer": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 2,
+          "filter primitive blur (filter dropped, content kept)": 1,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 1,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 1,
+        "paths_per_instance": 17
+      },
+      "four_leaf_clover": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 17,
+          "filter primitive blur (filter dropped, content kept)": 13,
+          "filter primitive colormatrix (filter dropped, content kept)": 8,
+          "filter primitive composite (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 13,
+          "filter primitive offset (filter dropped, content kept)": 4
+        },
+        "instances": 1,
+        "paths_per_instance": 41
+      },
+      "fox": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 15,
+          "filter primitive blur (filter dropped, content kept)": 15,
+          "filter primitive flood (filter dropped, content kept)": 15
+        },
+        "instances": 2,
+        "paths_per_instance": 56
+      },
+      "giraffe": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 9,
+          "filter primitive blur (filter dropped, content kept)": 6,
+          "filter primitive colormatrix (filter dropped, content kept)": 6,
+          "filter primitive composite (filter dropped, content kept)": 3,
+          "filter primitive flood (filter dropped, content kept)": 6,
+          "filter primitive offset (filter dropped, content kept)": 3
+        },
+        "instances": 2,
+        "paths_per_instance": 55
+      },
+      "glowing_star": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 17,
+          "filter primitive blur (filter dropped, content kept)": 11,
+          "filter primitive colormatrix (filter dropped, content kept)": 22,
+          "filter primitive composite (filter dropped, content kept)": 11,
+          "filter primitive flood (filter dropped, content kept)": 6,
+          "filter primitive offset (filter dropped, content kept)": 11
+        },
+        "instances": 2,
+        "paths_per_instance": 11
+      },
+      "helicopter": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 9,
+          "filter primitive blur (filter dropped, content kept)": 6,
+          "filter primitive colormatrix (filter dropped, content kept)": 10,
+          "filter primitive composite (filter dropped, content kept)": 5,
+          "filter primitive flood (filter dropped, content kept)": 4,
+          "filter primitive offset (filter dropped, content kept)": 5
+        },
+        "instances": 1,
+        "paths_per_instance": 24
+      },
+      "herb": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 19,
+          "filter primitive blur (filter dropped, content kept)": 14,
+          "filter primitive colormatrix (filter dropped, content kept)": 10,
+          "filter primitive composite (filter dropped, content kept)": 5,
+          "filter primitive flood (filter dropped, content kept)": 14,
+          "filter primitive offset (filter dropped, content kept)": 5
+        },
+        "instances": 4,
+        "paths_per_instance": 29
+      },
+      "honeybee": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 8,
+          "filter primitive blur (filter dropped, content kept)": 6,
+          "filter primitive colormatrix (filter dropped, content kept)": 4,
+          "filter primitive composite (filter dropped, content kept)": 2,
+          "filter primitive flood (filter dropped, content kept)": 6,
+          "filter primitive offset (filter dropped, content kept)": 2
+        },
+        "instances": 1,
+        "paths_per_instance": 55
+      },
+      "house": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 15,
+          "filter primitive blur (filter dropped, content kept)": 11,
+          "filter primitive colormatrix (filter dropped, content kept)": 12,
+          "filter primitive composite (filter dropped, content kept)": 6,
+          "filter primitive flood (filter dropped, content kept)": 9,
+          "filter primitive offset (filter dropped, content kept)": 6
+        },
+        "instances": 6,
+        "paths_per_instance": 31
+      },
+      "houses": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 27,
+          "filter primitive blur (filter dropped, content kept)": 20,
+          "filter primitive colormatrix (filter dropped, content kept)": 18,
+          "filter primitive composite (filter dropped, content kept)": 9,
+          "filter primitive flood (filter dropped, content kept)": 18,
+          "filter primitive offset (filter dropped, content kept)": 9
+        },
+        "instances": 6,
+        "paths_per_instance": 82
+      },
+      "hut": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 6,
+          "filter primitive blur (filter dropped, content kept)": 4,
+          "filter primitive colormatrix (filter dropped, content kept)": 6,
+          "filter primitive composite (filter dropped, content kept)": 3,
+          "filter primitive flood (filter dropped, content kept)": 3,
+          "filter primitive offset (filter dropped, content kept)": 3
+        },
+        "instances": 5,
+        "paths_per_instance": 8
+      },
+      "lady_beetle": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 20,
+          "filter primitive blur (filter dropped, content kept)": 14,
+          "filter primitive colormatrix (filter dropped, content kept)": 12,
+          "filter primitive composite (filter dropped, content kept)": 6,
+          "filter primitive flood (filter dropped, content kept)": 14,
+          "filter primitive offset (filter dropped, content kept)": 6
+        },
+        "instances": 1,
+        "paths_per_instance": 52
+      },
+      "leaf_fluttering_in_wind": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 26,
+          "filter primitive blur (filter dropped, content kept)": 21,
+          "filter primitive colormatrix (filter dropped, content kept)": 12,
+          "filter primitive composite (filter dropped, content kept)": 6,
+          "filter primitive flood (filter dropped, content kept)": 20,
+          "filter primitive offset (filter dropped, content kept)": 6
+        },
+        "instances": 1,
+        "paths_per_instance": 30
+      },
+      "maple_leaf": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 15,
+          "filter primitive blur (filter dropped, content kept)": 13,
+          "filter primitive colormatrix (filter dropped, content kept)": 4,
+          "filter primitive composite (filter dropped, content kept)": 2,
+          "filter primitive flood (filter dropped, content kept)": 13,
+          "filter primitive offset (filter dropped, content kept)": 2
+        },
+        "instances": 1,
+        "paths_per_instance": 16
+      },
+      "mushroom": {
+        "dropped_per_instance": {},
+        "instances": 2,
+        "paths_per_instance": 14
+      },
+      "octopus": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 7,
+          "filter primitive blur (filter dropped, content kept)": 7,
+          "filter primitive flood (filter dropped, content kept)": 7
+        },
+        "instances": 1,
+        "paths_per_instance": 46
+      },
+      "office_building": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 40,
+          "filter primitive blur (filter dropped, content kept)": 24,
+          "filter primitive colormatrix (filter dropped, content kept)": 48,
+          "filter primitive composite (filter dropped, content kept)": 24,
+          "filter primitive flood (filter dropped, content kept)": 16,
+          "filter primitive offset (filter dropped, content kept)": 24
+        },
+        "instances": 7,
+        "paths_per_instance": 31
+      },
+      "owl": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 3,
+          "filter primitive blur (filter dropped, content kept)": 3,
+          "filter primitive flood (filter dropped, content kept)": 3
+        },
+        "instances": 1,
+        "paths_per_instance": 34
+      },
+      "palm_tree": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 7,
+          "filter primitive blur (filter dropped, content kept)": 7,
+          "filter primitive flood (filter dropped, content kept)": 7
+        },
+        "instances": 5,
+        "paths_per_instance": 40
+      },
+      "parrot": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 6,
+          "filter primitive blur (filter dropped, content kept)": 5,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 5,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 1,
+        "paths_per_instance": 36
+      },
+      "rabbit": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 13,
+          "filter primitive blur (filter dropped, content kept)": 10,
+          "filter primitive colormatrix (filter dropped, content kept)": 8,
+          "filter primitive composite (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 9,
+          "filter primitive offset (filter dropped, content kept)": 4
+        },
+        "instances": 3,
+        "paths_per_instance": 47
+      },
+      "rainbow": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 5,
+          "filter primitive blur (filter dropped, content kept)": 4,
+          "filter primitive colormatrix (filter dropped, content kept)": 6,
+          "filter primitive composite (filter dropped, content kept)": 3,
+          "filter primitive flood (filter dropped, content kept)": 2,
+          "filter primitive offset (filter dropped, content kept)": 3
+        },
+        "instances": 1,
+        "paths_per_instance": 17
+      },
+      "ringed_planet": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 1,
+          "filter primitive blur (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 1
+        },
+        "instances": 1,
+        "paths_per_instance": 15
+      },
+      "rock": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 7,
+          "filter primitive blur (filter dropped, content kept)": 6,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 6,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 5,
+        "paths_per_instance": 15
+      },
+      "rocket": {
+        "dropped_per_instance": {
+          "clip-path inside source art (dropped, content kept unclipped)": 1,
+          "filter primitive blend (filter dropped, content kept)": 9,
+          "filter primitive blur (filter dropped, content kept)": 6,
+          "filter primitive colormatrix (filter dropped, content kept)": 10,
+          "filter primitive composite (filter dropped, content kept)": 5,
+          "filter primitive flood (filter dropped, content kept)": 4,
+          "filter primitive offset (filter dropped, content kept)": 5
+        },
+        "instances": 1,
+        "paths_per_instance": 27
+      },
+      "satellite": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 6,
+          "filter primitive blur (filter dropped, content kept)": 4,
+          "filter primitive colormatrix (filter dropped, content kept)": 8,
+          "filter primitive composite (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 2,
+          "filter primitive offset (filter dropped, content kept)": 4
+        },
+        "instances": 1,
+        "paths_per_instance": 30
+      },
+      "seedling": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 8,
+          "filter primitive blur (filter dropped, content kept)": 6,
+          "filter primitive colormatrix (filter dropped, content kept)": 4,
+          "filter primitive composite (filter dropped, content kept)": 2,
+          "filter primitive flood (filter dropped, content kept)": 6,
+          "filter primitive offset (filter dropped, content kept)": 2
+        },
+        "instances": 1,
+        "paths_per_instance": 18
+      },
+      "snail": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 13,
+          "filter primitive blur (filter dropped, content kept)": 11,
+          "filter primitive colormatrix (filter dropped, content kept)": 4,
+          "filter primitive composite (filter dropped, content kept)": 2,
+          "filter primitive flood (filter dropped, content kept)": 11,
+          "filter primitive offset (filter dropped, content kept)": 2
+        },
+        "instances": 4,
+        "paths_per_instance": 58
+      },
+      "star": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 4,
+          "filter primitive blur (filter dropped, content kept)": 3,
+          "filter primitive colormatrix (filter dropped, content kept)": 6,
+          "filter primitive composite (filter dropped, content kept)": 3,
+          "filter primitive flood (filter dropped, content kept)": 1,
+          "filter primitive offset (filter dropped, content kept)": 3
+        },
+        "instances": 2,
+        "paths_per_instance": 6
+      },
+      "sun_behind_cloud": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 7,
+          "filter primitive blur (filter dropped, content kept)": 4,
+          "filter primitive colormatrix (filter dropped, content kept)": 8,
+          "filter primitive composite (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 3,
+          "filter primitive offset (filter dropped, content kept)": 4
+        },
+        "instances": 1,
+        "paths_per_instance": 21
+      },
+      "sunflower": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 6,
+          "filter primitive blur (filter dropped, content kept)": 5,
+          "filter primitive colormatrix (filter dropped, content kept)": 4,
+          "filter primitive composite (filter dropped, content kept)": 2,
+          "filter primitive flood (filter dropped, content kept)": 4,
+          "filter primitive offset (filter dropped, content kept)": 2
+        },
+        "instances": 1,
+        "paths_per_instance": 24
+      },
+      "tent": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 8,
+          "filter primitive blur (filter dropped, content kept)": 5,
+          "filter primitive colormatrix (filter dropped, content kept)": 10,
+          "filter primitive composite (filter dropped, content kept)": 5,
+          "filter primitive flood (filter dropped, content kept)": 3,
+          "filter primitive offset (filter dropped, content kept)": 5
+        },
+        "instances": 6,
+        "paths_per_instance": 14
+      },
+      "tropical_fish": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 1,
+          "filter primitive blur (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 1
+        },
+        "instances": 2,
+        "paths_per_instance": 26
+      },
+      "tulip": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 4,
+          "filter primitive blur (filter dropped, content kept)": 4,
+          "filter primitive flood (filter dropped, content kept)": 4
+        },
+        "instances": 4,
+        "paths_per_instance": 29
+      },
+      "turtle": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 12,
+          "filter primitive blur (filter dropped, content kept)": 9,
+          "filter primitive colormatrix (filter dropped, content kept)": 6,
+          "filter primitive composite (filter dropped, content kept)": 3,
+          "filter primitive flood (filter dropped, content kept)": 9,
+          "filter primitive offset (filter dropped, content kept)": 3
+        },
+        "instances": 1,
+        "paths_per_instance": 38
+      },
+      "wood": {
+        "dropped_per_instance": {
+          "filter primitive blend (filter dropped, content kept)": 3,
+          "filter primitive blur (filter dropped, content kept)": 2,
+          "filter primitive colormatrix (filter dropped, content kept)": 2,
+          "filter primitive composite (filter dropped, content kept)": 1,
+          "filter primitive flood (filter dropped, content kept)": 2,
+          "filter primitive offset (filter dropped, content kept)": 1
+        },
+        "instances": 5,
+        "paths_per_instance": 27
+      }
+    },
+    "tool": "usvg 0.50.0 (CSS, use, objectBoundingBox units and gradient transforms resolved); nested groups flattened: group transforms folded into each draw's local transform, group opacity folded into draw opacity, fill/stroke opacity into draw opacity; strokes expanded with kurbo"
+  },
+  "layers": [
+    {
+      "filter": "drop shadow (glow, zero offset)",
+      "layer": "stars"
+    },
+    {
+      "filter": "blur 38",
+      "layer": "sun glow"
+    },
+    {
+      "filter": "blur 26",
+      "layer": "globe atmosphere"
+    },
+    {
+      "filter": "drop shadow",
+      "layer": "globe",
+      "nested": "clipped layer (circle) with ocean, world map, shading"
+    },
+    {
+      "art": [
+        "cloud",
+        "cloud",
+        "sun_behind_cloud"
+      ],
+      "filter": "blur 1.5",
+      "layer": "sky cluster 0"
+    },
+    {
+      "art": [
+        "ringed_planet",
+        "comet",
+        "glowing_star"
+      ],
+      "filter": "drop shadow",
+      "layer": "sky cluster 1"
+    },
+    {
+      "art": [
+        "rocket",
+        "satellite",
+        "flying_saucer"
+      ],
+      "filter": "drop shadow",
+      "layer": "sky cluster 2"
+    },
+    {
+      "art": [
+        "bird",
+        "dove",
+        "bird",
+        "parrot"
+      ],
+      "filter": "blur 1.5",
+      "layer": "sky cluster 3"
+    },
+    {
+      "art": [
+        "airplane",
+        "cloud",
+        "helicopter"
+      ],
+      "filter": "drop shadow",
+      "layer": "sky cluster 4"
+    },
+    {
+      "art": [
+        "crescent_moon",
+        "glowing_star",
+        "star",
+        "star"
+      ],
+      "filter": "drop shadow",
+      "layer": "sky cluster 5"
+    },
+    {
+      "art": [
+        "cloud",
+        "rainbow",
+        "cloud"
+      ],
+      "filter": "blur 1.5",
+      "layer": "sky cluster 6"
+    },
+    {
+      "art": [
+        "butterfly",
+        "honeybee",
+        "lady_beetle",
+        "butterfly"
+      ],
+      "filter": "drop shadow",
+      "layer": "sky cluster 7"
+    },
+    {
+      "filter": "drop shadow",
+      "layer": "hill 0"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 0 cluster 0"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 0 cluster 1"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 0 cluster 2"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 0 cluster 3"
+    },
+    {
+      "filter": "drop shadow",
+      "layer": "hill 1"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 1 cluster 0"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 1 cluster 1"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 1 cluster 2"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 1 cluster 3"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 1 cluster 4"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 1 cluster 5"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 1 cluster 6"
+    },
+    {
+      "filter": "drop shadow",
+      "layer": "aquarium bubble",
+      "nested": "clipped layer (circle) with water gradient, light rays, fish emoji, stroked bubbles"
+    },
+    {
+      "filter": "drop shadow",
+      "layer": "hill 2"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 2 cluster 0"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 2 cluster 1"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 2 cluster 2"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 2 cluster 3"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 2 cluster 4"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 2 cluster 5"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 2 cluster 6"
+    },
+    {
+      "filter": "drop shadow",
+      "layer": "hill 3"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 3 cluster 0"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 3 cluster 1"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 3 cluster 2"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 3 cluster 3"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 5,
+      "layer": "hill 3 cluster 4"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 3 cluster 5"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 3 cluster 6"
+    },
+    {
+      "filter": "drop shadow",
+      "layer": "hill 4"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 4 cluster 0"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 3,
+      "layer": "hill 4 cluster 1"
+    },
+    {
+      "filter": "drop shadow",
+      "instances": 4,
+      "layer": "hill 4 cluster 2"
+    },
+    {
+      "filter": "blur 5",
+      "layer": "foreground 0"
+    },
+    {
+      "filter": "blur 7",
+      "layer": "foreground 1"
+    },
+    {
+      "filter": "blur 9",
+      "layer": "foreground 2"
+    },
+    {
+      "filter": "blur 11",
+      "layer": "foreground 3"
+    }
+  ],
+  "name": "W-illus",
+  "purpose": "heavy Kurzgesagt-style illustrated scene (P1-D5 W-illus): ~10^4 paths, 50 filtered layers",
+  "render_presets": [
+    {
+      "height_px": 1080,
+      "name": "1080p",
+      "scale": 1,
+      "width_px": 1920
+    },
+    {
+      "height_px": 2160,
+      "name": "4K",
+      "scale": 2,
+      "width_px": 3840
+    }
+  ],
+  "sources": [
+    {
+      "commit": "1ffb34c752ecf5d402f04cfb4b392c77f57c54bc",
+      "licence": "MIT",
+      "local": "~/.local/share/palladion-spikes/s1-sources/fluentui-emoji/ (LICENSE alongside)",
+      "name": "Microsoft Fluent Emoji (Color style SVGs)",
+      "url": "https://github.com/microsoft/fluentui-emoji"
+    },
+    {
+      "licence": "Public domain",
+      "local": "~/.local/share/palladion-spikes/s1-sources/blankmap-world/ (LICENSE.txt alongside)",
+      "name": "BlankMap-World.svg (Wikimedia Commons)",
+      "revision": "2021-08-14T09:25:37Z sha1 45bf62cb455555028cf0a7593ceb7beef08a6298",
+      "url": "https://commons.wikimedia.org/wiki/File:BlankMap-World.svg"
+    },
+    {
+      "licence": "generated by this crate",
+      "name": "procedural sky, stars, sun, hills, power line, aquarium"
+    }
+  ],
+  "stroke_expansion": "kurbo 0.13.1 stroke(), tolerance 0.01 units, nonzero"
+}
