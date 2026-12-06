@@ -89,6 +89,6 @@ with open(os.path.join(out, 'samples.h'), 'w') as f:
     f.write('// Each contains the 4 standard 4x MSAA positions exactly; S1_MSAA4_BITS_<N> gives their bit indices\n')
     f.write('// in standard sample order (0:(0.375,0.125) 1:(0.875,0.375) 2:(0.125,0.625) 3:(0.625,0.875)).\n#pragma once\n')
     for N, r in res.items():
-        f.write(f'static const float S1_SX_{N}[{N}] = {{' + ','.join(f'{x:.9g}f' for x, y in r['xy']) + '};\n')
-        f.write(f'static const float S1_SY_{N}[{N}] = {{' + ','.join(f'{y:.9g}f' for x, y in r['xy']) + '};\n')
+        f.write(f'static const float S1_SX_{N}[{len(r['xy'])}] = {{' + ','.join(f'{x:.9g}f' for x, y in r['xy']) + '};\n')
+        f.write(f'static const float S1_SY_{N}[{len(r['xy'])}] = {{' + ','.join(f'{y:.9g}f' for x, y in r['xy']) + '};\n')
         f.write(f'static const int S1_MSAA4_BITS_{N}[4] = {{' + ','.join(map(str, r['msaa4_bits'])) + '};\n')
