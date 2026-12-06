@@ -1,0 +1,146 @@
+// Palladion S3 spike — the Tier-1 prototype renderer, written once against rhi.h.
+// Replays a W3D1 display list: 4x multisampled forward shading, exact transparency by one of five techniques,
+// the correlated resolve of root I4 with a compact store of unresolved samples, the per-sample Screen composite,
+// shutter accumulation, an EntityID buffer, Slug text in the world and on the screen.
+#pragma once
+#include "rhi/rhi.h"
+#include "w3d_format.h"
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace app { class ShaderLib; }
+
+namespace s3 {
+
+enum class Technique {
+    Peel,        // plain depth peeling, one geometry pass per layer, sample-rate shading
+    PeelKey,     // depth peeling with a key pre-pass (sample-rate, unshaded) and a pixel-rate shading pass
+    Dual,        // dual depth peeling (native only: needs RG32Float MAX blending at 4x and 40 bytes per sample)
+    ABufSample,  // A-buffer, per-sample linked lists, sample-rate shading
+    ABufPixel,   // A-buffer, per-pixel linked lists with coverage mask and depth plane, pixel-rate shading
+};
+const char* techniqueName(Technique t);
+bool parseTechnique(const std::string& s, Technique& out);
+
+struct RenderOptions {
+    uint32_t width = 1920, height = 1080;
+    Technique technique = Technique::Peel;
+    uint32_t steps = 1;            // shutter steps rendered per frame (<= the list's stepsPerFrame, evenly spaced)
+    uint32_t layerCap = 0;         // peeling: 0 = exact (count the layers first), N = preview cap
+    bool overlay = true;
+    float background[3] = {0.02f, 0.025f, 0.035f};
+    uint64_t abufNodeBytes = 0;    // 0 = as much as one storage binding allows (capped at 2 GiB)
+    uint32_t abufBands = 1;        // initial horizontal bands for the A-buffer build (doubles on overflow)
+    float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
+    bool keepFloat = false;        // read back the resolved (O3,W3) and S3 of the last step as float
+};
+
+struct FrameStats {
+    std::map<std::string, double> gpuMs;   // GPU time per phase, summed over the frame's steps
+    double gpuMsTotal = 0;
+    double wallMs = 0;                     // CPU wall-clock for the frame including waits and readback
+    uint32_t layersRendered = 0;           // peel layers (or dual passes) summed over steps
+    uint32_t maxDepthComplexity = 0;       // max translucent fragments on one sample, over the frame's steps
+    bool peelCapExceeded = false;          // PEEL_CAP_EXCEEDED
+    uint32_t edgePixels = 0;               // max over steps of pixels whose 3D samples differ
+    bool edgeOverflow = false;
+    uint64_t abufNodes = 0;                // max over steps of nodes used (sum over bands)
+    uint32_t abufBands = 0;                // bands the A-buffer build ended up using
+    uint32_t abufRetries = 0;
+    uint32_t submits = 0;
+};
+
+struct FrameOutput {
+    std::vector<uint8_t> rgba8;            // width*height*4, sRGB-encoded, top row first
+    std::vector<uint32_t> entity;          // width*height entity ids (from the last step rendered)
+    std::vector<float> ow, s;              // keepFloat: width*height*4 each
+};
+
+class Renderer {
+public:
+    Renderer(rhi::Device* dev, app::ShaderLib* shaders, const w3d::DisplayList* list, const RenderOptions& opt);
+    ~Renderer();   // releases its textures, buffers and bind groups (pipelines and layouts stay with the device)
+    Renderer(const Renderer&) = delete;
+    bool ok() const { return ok_; }
+    // Renders one frame of the list. Returns false on a backend error.
+    bool renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats);
+    const RenderOptions& options() const { return opt_; }
+
+private:
+    struct StepSlot {
+        rhi::Buffer* ubo = nullptr;
+        rhi::Buffer* draws = nullptr;
+        rhi::Buffer* overlayItems = nullptr;
+        rhi::BindGroup* scene = nullptr;
+        rhi::BindGroup* overlay = nullptr;
+    };
+    struct Phase { std::string name; uint32_t begin, end; };
+
+    rhi::Texture* newTexture(const rhi::TextureDesc&);
+    rhi::Buffer* newBuffer(const rhi::BufferDesc&);
+    rhi::BindGroup* newBindGroup(const rhi::BindGroupDesc&);
+    std::vector<rhi::Texture*> ownedTextures_;
+    std::vector<rhi::Buffer*> ownedBuffers_;
+    std::vector<rhi::BindGroup*> ownedGroups_;
+    void createStatic();
+    void createTargets();
+    void createPipelines();
+    void writeStep(uint32_t frame, uint32_t slot, uint32_t listStep);
+    void drawList(rhi::RenderPass* p, bool translucent);
+    void mark(rhi::CommandEncoder* e, const char* phase);
+    void collectTimes(FrameStats& stats);
+    void encodeOpaqueAndCount(rhi::CommandEncoder* e, StepSlot& s);
+    void encodePeel(rhi::CommandEncoder* e, StepSlot& s, uint32_t layers, bool keyPrepass);
+    void encodeDual(rhi::CommandEncoder* e, StepSlot& s, uint32_t passes);
+    void encodeABuffer(rhi::CommandEncoder* e, StepSlot& s, uint32_t bands, bool perPixel);
+    void encodeResolveAndComposite(rhi::CommandEncoder* e, StepSlot& s);
+    uint32_t readU32(rhi::Buffer* readback, uint32_t index);
+
+    rhi::Device* dev_;
+    app::ShaderLib* lib_;
+    const w3d::DisplayList* list_;
+    RenderOptions opt_;
+    bool ok_ = true;
+
+    // static
+    rhi::Buffer *vbuf_ = nullptr, *ibuf_ = nullptr, *glyphs_ = nullptr;
+    rhi::Texture *slugCurves_ = nullptr, *slugBands_ = nullptr;
+    std::vector<StepSlot> slots_;
+    // multisampled targets
+    rhi::Texture *opL_ = nullptr, *opEntity_ = nullptr, *opDepth_ = nullptr, *accL_ = nullptr, *accD_ = nullptr;
+    rhi::Texture *layerL_ = nullptr, *layerD_ = nullptr, *peelDepth_[2] = {}, *key_[3] = {}, *count_ = nullptr, *ovSamples_ = nullptr;
+    rhi::Texture *dualDepth_[2] = {}, *backL_ = nullptr, *backD_ = nullptr;
+    // single-sample targets
+    rhi::Texture *resOW_ = nullptr, *resS_ = nullptr, *resEdge_ = nullptr, *resEntity_ = nullptr, *resDepth_ = nullptr, *ovColor_ = nullptr, *final_ = nullptr;
+    // buffers
+    rhi::Buffer *edgeCounter_ = nullptr, *edgeSamples_ = nullptr, *accumOW_ = nullptr, *accumS_ = nullptr;
+    rhi::Buffer *countResult_ = nullptr, *smallRead_ = nullptr, *finalRead_ = nullptr, *entityRead_ = nullptr, *floatRead_[2] = {};
+    rhi::Buffer *abufHeads_ = nullptr, *abufCounter_ = nullptr, *abufNodes_ = nullptr;
+    uint32_t edgeCapacity_ = 0, abufCapacity_ = 0, finalRowBytes_ = 0, entityRowBytes_ = 0, floatRowBytes_ = 0;
+    // layouts, groups, pipelines
+    rhi::BindGroupLayout *lScene_ = nullptr, *lPeel_ = nullptr, *lLayer_ = nullptr, *lCount_ = nullptr, *lRes_ = nullptr, *lScreen_ = nullptr, *lFinal_ = nullptr,
+        *lOverlay_ = nullptr, *lABuf_ = nullptr, *lARes_ = nullptr, *lDual_ = nullptr;
+    rhi::BindGroup *gPeelPrev_[3] = {}, *gPeelCur_[3] = {}, *gLayer_ = nullptr, *gCount_ = nullptr, *gRes_ = nullptr, *gScreen_ = nullptr, *gFinal_ = nullptr,
+        *gABuf_ = nullptr, *gARes_ = nullptr, *gDual_[2] = {}, *gDualBack_ = nullptr;
+    rhi::RenderPipeline *pOpaque_ = nullptr, *pCount_ = nullptr, *pPeelFull_ = nullptr, *pPeelKey_ = nullptr, *pPeelShade_ = nullptr, *pUnder_ = nullptr,
+        *pResolve_ = nullptr, *pFinal_ = nullptr, *pOvColor_ = nullptr, *pOvSample_ = nullptr, *pABuild_ = nullptr, *pAResolve_ = nullptr,
+        *pDualInit_ = nullptr, *pDualPeel_ = nullptr;
+    rhi::ComputePipeline *pMaxCount_ = nullptr, *pScreen_ = nullptr;
+
+    std::vector<Phase> phases_;
+    uint32_t tsNext_ = 0;
+    std::string openPhase_;
+    uint32_t openIndex_ = 0;
+};
+
+// Fixtures: small display lists with closed-form expected results (renderer/fixtures.cpp).
+struct FixtureResult { bool pass = true; std::string report; };
+std::vector<std::string> fixtureNames();
+// Builds, renders and checks one fixture with the given technique. `dump` receives (name, width, height, rgba8).
+FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderLib* shaders, Technique technique,
+                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump);
+
+} // namespace s3

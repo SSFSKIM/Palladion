@@ -1,0 +1,279 @@
+// Palladion S3 spike — the Tier-1 prototype's command line.
+//   s3 render   --backend B --shader-dir D [--shaders V] --list w3d.bin [--technique T] [--size WxH] [--steps N]
+//               [--layer-cap N] [--frames first:count:stride] [--repeat R] [--out DIR] [--dump-raw] [--keep-float]
+//               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL]
+//   s3 fixtures --backend B --shader-dir D [--shaders V] [--technique T[,T...]|all] [--only NAME] [--out DIR]
+//   s3 diff     --a PREFIX --b PREFIX --size WxH [--png FILE]
+// Techniques: peel, peelkey, dual, abuf, abufpix.
+#include "common.h"
+#include "renderer/renderer.h"
+
+#include <algorithm>
+#include <cinttypes>
+#include <sys/stat.h>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+using namespace s3;
+
+namespace {
+
+bool parseSize(const char* s, uint32_t& w, uint32_t& h) { return sscanf(s, "%ux%u", &w, &h) == 2 && w && h; }
+
+void writeBin(const std::string& path, const void* data, size_t bytes) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) { fprintf(stderr, "cannot write %s\n", path.c_str()); exit(2); }
+    fwrite(data, 1, bytes, f);
+    fclose(f);
+}
+
+void writeEntityPng(const std::string& path, uint32_t w, uint32_t h, const std::vector<uint32_t>& e) {
+    std::vector<uint8_t> px(size_t(w) * h * 3);
+    for (size_t i = 0; i < e.size(); ++i) {
+        uint32_t x = e[i] * 2654435761u;
+        px[i * 3 + 0] = e[i] ? uint8_t(64 + (x & 0xBF)) : 0;
+        px[i * 3 + 1] = e[i] ? uint8_t(64 + ((x >> 8) & 0xBF)) : 0;
+        px[i * 3 + 2] = e[i] ? uint8_t(64 + ((x >> 16) & 0xBF)) : 0;
+    }
+    stbi_write_png(path.c_str(), int(w), int(h), 3, px.data(), int(w) * 3);
+}
+
+uint64_t fnv(const void* data, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+struct Spread { double mn = 1e300, mx = 0, sum = 0; uint32_t n = 0; void add(double v) { mn = std::min(mn, v); mx = std::max(mx, v); sum += v; n++; } double mean() const { return n ? sum / n : 0; } };
+
+int cmdRender(int argc, char** argv) {
+    std::string backend = app::argValue(argc, argv, "--backend", "vulkan");
+    std::string shaderDir = app::argValue(argc, argv, "--shader-dir", "out");
+    std::string variant = app::argValue(argc, argv, "--shaders", app::defaultVariant(backend).c_str());
+    std::string listPath = app::argValue(argc, argv, "--list", "w3d.bin");
+    std::string outDir = app::argValue(argc, argv, "--out", "");
+    std::string statsPath = app::argValue(argc, argv, "--stats", "");
+    std::string tag = app::argValue(argc, argv, "--tag", "");
+    RenderOptions opt;
+    if (!parseTechnique(app::argValue(argc, argv, "--technique", "peel"), opt.technique)) { fprintf(stderr, "unknown technique\n"); return 2; }
+    if (!parseSize(app::argValue(argc, argv, "--size", "1920x1080"), opt.width, opt.height)) { fprintf(stderr, "bad --size\n"); return 2; }
+    opt.steps = uint32_t(atoi(app::argValue(argc, argv, "--steps", "1")));
+    opt.layerCap = uint32_t(atoi(app::argValue(argc, argv, "--layer-cap", "0")));
+    opt.overlay = !app::argFlag(argc, argv, "--no-overlay");
+    opt.keepFloat = app::argFlag(argc, argv, "--keep-float");
+    opt.abufNodeBytes = uint64_t(atof(app::argValue(argc, argv, "--abuf-mib", "0")) * 1048576.0);
+    opt.abufBands = uint32_t(atoi(app::argValue(argc, argv, "--bands", "1")));
+    opt.edgeFraction = float(atof(app::argValue(argc, argv, "--edge-fraction", "1.0")));
+    uint32_t first = 0, count = 1, stride = 1;
+    sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
+    uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "1")));
+    bool dumpRaw = app::argFlag(argc, argv, "--dump-raw");
+
+    w3d::DisplayList list;
+    std::string err;
+    if (!w3d::load(list, listPath, &err)) { fprintf(stderr, "cannot load %s: %s\n", listPath.c_str(), err.c_str()); return 2; }
+    rhi::DeviceOptions dopt;
+    dopt.validation = !app::argFlag(argc, argv, "--no-validation");
+    auto dev = app::createDevice(backend, dopt);
+    app::ShaderLib lib(dev.get(), shaderDir, variant);
+    Renderer r(dev.get(), &lib, &list, opt);
+    if (!r.ok() || dev->errorCount()) { fprintf(stderr, "renderer setup failed (errors=%u)\n", dev->errorCount()); return 1; }
+    const RenderOptions& o = r.options();
+    printf("backend=%s adapter=\"%s\" shaders=%s technique=%s size=%ux%u steps=%u layerCap=%u\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(),
+           variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap);
+    if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
+
+    FILE* sf = statsPath.empty() ? nullptr : fopen(statsPath.c_str(), "a");
+    std::map<std::string, Spread> phase;
+    Spread gpu, wall;
+    bool ok = true;
+    for (uint32_t rep = 0; rep < repeat; ++rep) {
+        for (uint32_t k = 0; k < count; ++k) {
+            uint32_t frame = first + k * stride;
+            if (frame >= list.header.frameCount) break;
+            FrameOutput out;
+            FrameStats st;
+            bool fine = r.renderFrame(frame, out, st);
+            ok = ok && fine && r.ok();
+            if (!r.ok()) break;
+            std::string phases;
+            for (auto& [name, ms] : st.gpuMs) {
+                char b[96];
+                snprintf(b, sizeof b, "%s\"%s\":%.3f", phases.empty() ? "" : ",", name.c_str(), ms);
+                phases += b;
+                if (rep > 0 || repeat == 1) phase[name].add(ms);
+            }
+            if (rep > 0 || repeat == 1) { gpu.add(st.gpuMsTotal); wall.add(st.wallMs); }   // the first repeat warms pipelines and caches
+            rhi::MemoryStats ms = dev->memoryStats();
+            char line[2048];
+            snprintf(line, sizeof line,
+                     "{\"tag\":\"%s\",\"backend\":\"%s\",\"shaders\":\"%s\",\"technique\":\"%s\",\"w\":%u,\"h\":%u,\"steps\":%u,\"layerCap\":%u,\"rep\":%u,\"frame\":%u,"
+                     "\"gpuMs\":%.3f,\"wallMs\":%.3f,\"phases\":{%s},\"layers\":%u,\"maxDepthComplexity\":%u,\"peelCapExceeded\":%d,\"edgePixels\":%u,\"edgeOverflow\":%d,"
+                     "\"abufNodes\":%" PRIu64 ",\"abufBands\":%u,\"abufRetries\":%u,\"submits\":%u,\"peakTextureBytes\":%" PRIu64 ",\"peakBufferBytes\":%" PRIu64
+                     ",\"driverBytes\":%" PRIu64 ",\"errors\":%u,\"imageHash\":\"%016" PRIx64 "\",\"entityHash\":\"%016" PRIx64 "\"}",
+                     tag.c_str(), dev->caps().backend.c_str(), variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, rep, frame, st.gpuMsTotal,
+                     st.wallMs, phases.c_str(), st.layersRendered, st.maxDepthComplexity, int(st.peelCapExceeded), st.edgePixels, int(st.edgeOverflow), st.abufNodes,
+                     st.abufBands, st.abufRetries, st.submits, ms.peakTextureBytes, ms.peakBufferBytes, ms.driverBytes, dev->errorCount(),
+                     fnv(out.rgba8.data(), out.rgba8.size()), fnv(out.entity.data(), out.entity.size() * 4));
+            puts(line);
+            if (sf) { fputs(line, sf); fputc('\n', sf); }
+            if (st.peelCapExceeded) printf("PEEL_CAP_EXCEEDED frame=%u cap=%u depthComplexity=%u\n", frame, o.layerCap, st.maxDepthComplexity);
+            if (st.edgeOverflow) { printf("EDGE_STORE_OVERFLOW frame=%u pixels=%u\n", frame, st.edgePixels); ok = false; }
+            if (!outDir.empty() && rep == 0) {
+                char name[512];
+                snprintf(name, sizeof name, "%s/%s%s_%s_f%03u", outDir.c_str(), tag.empty() ? "" : (tag + "_").c_str(), dev->caps().backend.c_str(), techniqueName(o.technique), frame);
+                std::string base = name;
+                std::vector<uint8_t> rgb(size_t(o.width) * o.height * 3);
+                for (size_t i = 0; i < size_t(o.width) * o.height; ++i) memcpy(&rgb[i * 3], &out.rgba8[i * 4], 3);
+                stbi_write_png((base + ".png").c_str(), int(o.width), int(o.height), 3, rgb.data(), int(o.width) * 3);
+                if (dumpRaw) {
+                    writeEntityPng(base + ".entity.png", o.width, o.height, out.entity);
+                    writeBin(base + ".rgba8", out.rgba8.data(), out.rgba8.size());
+                    writeBin(base + ".entity", out.entity.data(), out.entity.size() * 4);
+                    if (o.keepFloat) {
+                        writeBin(base + ".ow", out.ow.data(), out.ow.size() * 4);
+                        writeBin(base + ".s", out.s.data(), out.s.size() * 4);
+                    }
+                }
+            }
+        }
+    }
+    if (sf) fclose(sf);
+    if (gpu.n) {
+        printf("SUMMARY technique=%s %ux%u steps=%u frames=%u gpuMs mean=%.2f min=%.2f max=%.2f | wallMs mean=%.2f min=%.2f max=%.2f | fps(wall)=%.2f\n", techniqueName(o.technique),
+               o.width, o.height, o.steps, gpu.n, gpu.mean(), gpu.mn, gpu.mx, wall.mean(), wall.mn, wall.mx, 1000.0 / std::max(1e-9, wall.mean()));
+        for (auto& [name, s] : phase) printf("  phase %-10s mean=%.3f min=%.3f max=%.3f ms\n", name.c_str(), s.mean(), s.mn, s.mx);
+    }
+    rhi::MemoryStats ms = dev->memoryStats();
+    printf("MEMORY peakTextures=%.1f MiB peakBuffers=%.1f MiB driver=%.1f MiB errors=%u\n", ms.peakTextureBytes / 1048576.0, ms.peakBufferBytes / 1048576.0,
+           ms.driverBytes / 1048576.0, dev->errorCount());
+    ok = ok && dev->errorCount() == 0;
+    printf("%s\n", ok ? "RENDER OK" : "RENDER FAILED");
+    return ok ? 0 : 1;
+}
+
+int cmdFixtures(int argc, char** argv) {
+    std::string backend = app::argValue(argc, argv, "--backend", "vulkan");
+    std::string shaderDir = app::argValue(argc, argv, "--shader-dir", "out");
+    std::string variant = app::argValue(argc, argv, "--shaders", app::defaultVariant(backend).c_str());
+    std::string techs = app::argValue(argc, argv, "--technique", "all");
+    std::string only = app::argValue(argc, argv, "--only", "");
+    std::string outDir = app::argValue(argc, argv, "--out", "");
+    rhi::DeviceOptions dopt;
+    dopt.validation = !app::argFlag(argc, argv, "--no-validation");
+    auto dev = app::createDevice(backend, dopt);
+    app::ShaderLib lib(dev.get(), shaderDir, variant);
+    printf("backend=%s adapter=\"%s\" shaders=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(), variant.c_str());
+    if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
+    std::vector<Technique> list;
+    for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel}) {
+        // "all" = the exact techniques; dual depth peeling is run by name (it is not exact under the tie-break rule).
+        if (techs == "all" ? t != Technique::Dual : ("," + techs + ",").find(std::string(",") + techniqueName(t) + ",") != std::string::npos) list.push_back(t);
+    }
+    int failed = 0, run = 0;
+    for (Technique t : list) {
+        for (const std::string& name : fixtureNames()) {
+            if (!only.empty() && only != name) continue;
+            FixtureResult res = runFixture(name, dev.get(), &lib, t, [&](const std::string& n, uint32_t w, uint32_t h, const std::vector<uint8_t>& px) {
+                if (outDir.empty()) return;
+                std::vector<uint8_t> rgb(size_t(w) * h * 3);
+                for (size_t i = 0; i < size_t(w) * h; ++i) memcpy(&rgb[i * 3], &px[i * 4], 3);
+                stbi_write_png((outDir + "/" + n + "_" + dev->caps().backend + "_" + techniqueName(t) + ".png").c_str(), int(w), int(h), 3, rgb.data(), int(w) * 3);
+            });
+            run++;
+            if (!res.pass) failed++;
+            printf("FIXTURE %-14s technique=%-8s %s  %s\n", name.c_str(), techniqueName(t), res.pass ? "PASS" : "FAIL", res.report.c_str());
+        }
+    }
+    printf("errors=%u\n%s (%d of %d failed)\n", dev->errorCount(), failed == 0 && dev->errorCount() == 0 ? "FIXTURES PASS" : "FIXTURES FAIL", failed, run);
+    return failed == 0 && dev->errorCount() == 0 ? 0 : 1;
+}
+
+template <class T> std::vector<T> readAll(const std::string& path, size_t expect, bool required) {
+    std::vector<uint8_t> raw = app::readFile(path, required);
+    std::vector<T> v;
+    if (raw.size() != expect * sizeof(T)) { if (required) { fprintf(stderr, "%s: unexpected size\n", path.c_str()); exit(2); } return v; }
+    v.resize(expect);
+    memcpy(v.data(), raw.data(), raw.size());
+    return v;
+}
+
+// Compares two raw dumps and attributes every differing pixel to the entity under it and to its neighbourhood
+// (a pixel next to an entity boundary is an edge pixel).
+int cmdDiff(int argc, char** argv) {
+    std::string a = app::argValue(argc, argv, "--a", ""), b = app::argValue(argc, argv, "--b", ""), png = app::argValue(argc, argv, "--png", "");
+    uint32_t w = 0, h = 0;
+    if (!parseSize(app::argValue(argc, argv, "--size", "1920x1080"), w, h)) return 2;
+    const size_t n = size_t(w) * h;
+    auto pa = readAll<uint8_t>(a + ".rgba8", n * 4, true), pb = readAll<uint8_t>(b + ".rgba8", n * 4, true);
+    auto ea = readAll<uint32_t>(a + ".entity", n, true), eb = readAll<uint32_t>(b + ".entity", n, true);
+    struct Bucket { uint64_t pixels = 0, differ = 0, over1 = 0, edgeDiffer = 0; int maxDiff = 0; };
+    std::map<uint32_t, Bucket> byEntity;
+    uint64_t differ = 0, over1 = 0, entityDiffer = 0, hist[6] = {};
+    uint64_t interiorDiffer = 0, interiorOver1 = 0;
+    int maxDiff = 0, interiorMax = 0;
+    std::vector<uint8_t> heat(png.empty() ? 0 : n * 3, 0);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+            size_t i = size_t(y) * w + x;
+            int d = 0;
+            for (int c = 0; c < 3; ++c) d = std::max(d, abs(int(pa[i * 4 + c]) - int(pb[i * 4 + c])));
+            bool edge = false;
+            for (int dy = -1; dy <= 1 && !edge; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    int xx = int(x) + dx, yy = int(y) + dy;
+                    if (xx < 0 || yy < 0 || xx >= int(w) || yy >= int(h)) continue;
+                    if (ea[size_t(yy) * w + xx] != ea[i]) { edge = true; break; }
+                }
+            Bucket& bk = byEntity[ea[i]];
+            bk.pixels++;
+            if (ea[i] != eb[i]) entityDiffer++;
+            if (d) {
+                differ++;
+                bk.differ++;
+                bk.maxDiff = std::max(bk.maxDiff, d);
+                maxDiff = std::max(maxDiff, d);
+                hist[d == 1 ? 0 : d == 2 ? 1 : d <= 4 ? 2 : d <= 8 ? 3 : d <= 16 ? 4 : 5]++;
+                if (d > 1) { over1++; bk.over1++; }
+                if (edge) bk.edgeDiffer++;
+                else { interiorDiffer++; interiorMax = std::max(interiorMax, d); if (d > 1) interiorOver1++; }
+                if (!heat.empty()) { heat[i * 3] = uint8_t(std::min(255, 60 + d * 24)); heat[i * 3 + 1] = edge ? 0 : uint8_t(std::min(255, 60 + d * 24)); }
+            }
+        }
+    printf("DIFF %s vs %s (%ux%u)\n", a.c_str(), b.c_str(), w, h);
+    printf("  8-bit: differing=%" PRIu64 " (%.4f%%) over1=%" PRIu64 " max=%d | diff 1:%" PRIu64 " 2:%" PRIu64 " 3-4:%" PRIu64 " 5-8:%" PRIu64 " 9-16:%" PRIu64 " >16:%" PRIu64 "\n",
+           differ, 100.0 * double(differ) / double(n), over1, maxDiff, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5]);
+    printf("  away from entity boundaries: differing=%" PRIu64 " over1=%" PRIu64 " max=%d\n", interiorDiffer, interiorOver1, interiorMax);
+    printf("  entity ids differing=%" PRIu64 "\n", entityDiffer);
+    for (auto& [id, bk] : byEntity)
+        if (bk.differ) printf("  entity %-3u pixels=%-8" PRIu64 " differing=%-7" PRIu64 " over1=%-6" PRIu64 " atBoundary=%-7" PRIu64 " max=%d\n", id, bk.pixels, bk.differ, bk.over1, bk.edgeDiffer, bk.maxDiff);
+    for (const char* ext : {".ow", ".s"}) {
+        auto fa = readAll<float>(a + ext, n * 4, false), fb = readAll<float>(b + ext, n * 4, false);
+        if (fa.empty() || fb.empty()) continue;
+        double mx = 0, sum = 0;
+        uint64_t cnt = 0;
+        for (size_t i = 0; i < n * 4; ++i) {
+            double d = std::fabs(double(fa[i]) - double(fb[i]));
+            if (d > 0) cnt++;
+            mx = std::max(mx, d);
+            sum += d;
+        }
+        printf("  float %s: differing values=%" PRIu64 " max abs=%.6g mean abs=%.3g\n", ext, cnt, mx, sum / double(n * 4));
+    }
+    if (!png.empty()) stbi_write_png(png.c_str(), int(w), int(h), 3, heat.data(), int(w) * 3);
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    std::string cmd = argc > 1 ? argv[1] : "";
+    if (cmd == "render") return cmdRender(argc, argv);
+    if (cmd == "fixtures") return cmdFixtures(argc, argv);
+    if (cmd == "diff") return cmdDiff(argc, argv);
+    fprintf(stderr, "usage: s3 render|fixtures|diff ... (see app/main.cpp)\n");
+    return 2;
+}

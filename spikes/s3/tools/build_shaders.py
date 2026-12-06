@@ -76,7 +76,8 @@ def main():
             spv = os.path.join(out_dir, 'spirv', entry + '.spv')   # naga's SPIR-V front end rejects Slang's -O0 output
             if os.path.exists(spv):
                 o = os.path.join(out_dir, 'wgsl-naga', entry + '.wgsl')
-                do('wgsl-naga', naga and [naga, spv, o], o)
+                # --keep-coordinate-space: the SPIR-V is already in the interface's y-up clip space (the Vulkan backend flips the viewport)
+                do('wgsl-naga', naga and [naga, '--keep-coordinate-space', spv, o], o)
                 o = os.path.join(out_dir, 'wgsl-tint', entry + '.wgsl')
                 do('wgsl-tint', tint and [tint, '--format', 'wgsl', '-o', o, spv], o)
     json.dump(report, open(os.path.join(out_dir, 'report.json'), 'w'), indent=1)

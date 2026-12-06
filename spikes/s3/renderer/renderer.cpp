@@ -1,0 +1,887 @@
+#include "renderer.h"
+
+#include "app/common.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+
+using namespace rhi;
+
+namespace s3 {
+
+const char* techniqueName(Technique t) {
+    switch (t) {
+        case Technique::Peel: return "peel";
+        case Technique::PeelKey: return "peelkey";
+        case Technique::Dual: return "dual";
+        case Technique::ABufSample: return "abuf";
+        default: return "abufpix";
+    }
+}
+bool parseTechnique(const std::string& s, Technique& out) {
+    for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel})
+        if (s == techniqueName(t)) { out = t; return true; }
+    return false;
+}
+
+namespace {
+
+struct StepUniforms {
+    float viewProj[16];
+    float cameraPos[4];
+    float lightDir[4];     // w = exposure
+    float background[4];
+    uint32_t size[4];      // width, height, 0, steps
+    uint32_t limits[4];    // A-buffer node capacity, unresolved-sample store capacity (pixels)
+    float misc[4];         // 1/steps, overlay pixel scale
+};
+static_assert(sizeof(StepUniforms) == 160);
+
+struct DrawRec {
+    float model[16];
+    float baseColor[4];
+    float emissiveRough[4];
+    uint32_t meta[4];
+    float pad[4];
+};
+static_assert(sizeof(DrawRec) == 128);
+
+uint32_t alignUp(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
+
+constexpr uint32_t kSmallReadWords = 64;   // [0] max layer count, [2] edge pixels, [4..] A-buffer nodes per band
+constexpr uint32_t kMaxBands = 60;
+
+BlendComponent under() { return {BlendOp::Add, BlendFactor::OneMinusDstAlpha, BlendFactor::One}; }
+BlendComponent over() { return {BlendOp::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}; }
+BlendComponent add() { return {BlendOp::Add, BlendFactor::One, BlendFactor::One}; }
+BlendComponent maxb() { return {BlendOp::Max, BlendFactor::One, BlendFactor::One}; }
+ColorTargetState blended(Format f, BlendComponent c) { return {f, true, c, c, 0xF}; }
+
+} // namespace
+
+Renderer::Renderer(Device* dev, app::ShaderLib* shaders, const w3d::DisplayList* list, const RenderOptions& opt) : dev_(dev), lib_(shaders), list_(list), opt_(opt) {
+    opt_.steps = std::max(1u, std::min(opt_.steps, list->header.stepsPerFrame));
+    if (opt_.technique == Technique::Dual && !(dev->caps().float32Blend && dev->caps().rg32FloatMsaa)) {
+        fprintf(stderr, "[renderer] dual depth peeling needs RG32Float MAX blending at 4x, which this device does not offer\n");
+        ok_ = false;
+        return;
+    }
+    createStatic();
+    createTargets();
+    createPipelines();
+}
+
+Renderer::~Renderer() {
+    dev_->wait(0);
+    for (rhi::BindGroup* g : ownedGroups_) dev_->destroy(g);
+    for (rhi::Texture* t : ownedTextures_) dev_->destroy(t);
+    for (rhi::Buffer* b : ownedBuffers_) dev_->destroy(b);
+}
+rhi::Texture* Renderer::newTexture(const rhi::TextureDesc& d) { ownedTextures_.push_back(dev_->createTexture(d)); return ownedTextures_.back(); }
+rhi::Buffer* Renderer::newBuffer(const rhi::BufferDesc& d) { ownedBuffers_.push_back(dev_->createBuffer(d)); return ownedBuffers_.back(); }
+rhi::BindGroup* Renderer::newBindGroup(const rhi::BindGroupDesc& d) { ownedGroups_.push_back(dev_->createBindGroup(d)); return ownedGroups_.back(); }
+
+void Renderer::createStatic() {
+    const auto& L = *list_;
+    vbuf_ = newBuffer({L.vertices.size() * sizeof(w3d::Vertex), kBufVertex | kBufCopyDst, "vertices"});
+    ibuf_ = newBuffer({L.indices.size() * 4, kBufIndex | kBufCopyDst, "indices"});
+    dev_->writeBuffer(vbuf_, 0, L.vertices.data(), L.vertices.size() * sizeof(w3d::Vertex));
+    dev_->writeBuffer(ibuf_, 0, L.indices.data(), L.indices.size() * 4);
+
+    // Slug data. An empty list still needs valid bindings.
+    std::vector<w3d::Glyph> glyphs = L.glyphs;
+    if (glyphs.empty()) glyphs.push_back({});
+    glyphs_ = newBuffer({glyphs.size() * sizeof(w3d::Glyph), kBufStorage | kBufCopyDst, "glyphs"});
+    dev_->writeBuffer(glyphs_, 0, glyphs.data(), glyphs.size() * sizeof(w3d::Glyph));
+    uint32_t ch = std::max(1u, L.curveInfo.height), bh = std::max(1u, L.bandInfo.height);
+    std::vector<uint16_t> curve(size_t(4096) * ch * 4, 0), band(size_t(4096) * bh * 2, 0);
+    if (!L.curveTexels.empty()) memcpy(curve.data(), L.curveTexels.data(), std::min(curve.size(), L.curveTexels.size()) * 2);
+    if (!L.bandTexels.empty()) memcpy(band.data(), L.bandTexels.data(), std::min(band.size(), L.bandTexels.size()) * 2);
+    slugCurves_ = newTexture({Format::RGBA16Float, 4096, ch, 1, kTexSampled | kTexCopyDst, "slug curves"});
+    slugBands_ = newTexture({Format::RG16Uint, 4096, bh, 1, kTexSampled | kTexCopyDst, "slug bands"});
+    dev_->writeTexture(slugCurves_, curve.data(), 4096 * 8);
+    dev_->writeTexture(slugBands_, band.data(), 4096 * 4);
+
+    const BindGroupLayoutEntry sceneEntries[] = {
+        {0, kStageVertex | kStageFragment | kStageCompute, BindingType::UniformBuffer},
+        {1, kStageVertex | kStageFragment | kStageCompute, BindingType::StorageBufferReadOnly},
+        {2, kStageFragment, BindingType::StorageBufferReadOnly},
+        {3, kStageFragment, BindingType::Texture, TextureSampleType::Float, false},
+        {4, kStageFragment, BindingType::Texture, TextureSampleType::Uint, false},
+    };
+    lScene_ = dev_->createBindGroupLayout({sceneEntries, "scene"});
+    const BindGroupLayoutEntry ovEntries[] = {{0, kStageVertex | kStageFragment, BindingType::StorageBufferReadOnly}};
+    lOverlay_ = dev_->createBindGroupLayout({ovEntries, "overlay"});
+
+    slots_.resize(opt_.steps);
+    uint32_t nOv = std::max(1u, L.header.overlayCount);
+    for (auto& s : slots_) {
+        s.ubo = newBuffer({sizeof(StepUniforms), kBufUniform | kBufCopyDst, "step"});
+        s.draws = newBuffer({std::max<uint64_t>(1, L.draws.size()) * sizeof(DrawRec), kBufStorage | kBufCopyDst, "draws"});
+        s.overlayItems = newBuffer({uint64_t(nOv) * sizeof(w3d::Overlay), kBufStorage | kBufCopyDst, "overlay items"});
+        BindGroupEntry e[5];
+        e[0].binding = 0; e[0].buffer = s.ubo;
+        e[1].binding = 1; e[1].buffer = s.draws;
+        e[2].binding = 2; e[2].buffer = glyphs_;
+        e[3].binding = 3; e[3].texture = slugCurves_;
+        e[4].binding = 4; e[4].texture = slugBands_;
+        s.scene = newBindGroup({lScene_, e, "scene"});
+        BindGroupEntry o[1];
+        o[0].binding = 0; o[0].buffer = s.overlayItems;
+        s.overlay = newBindGroup({lOverlay_, o, "overlay"});
+    }
+}
+
+void Renderer::createTargets() {
+    const uint32_t W = opt_.width, H = opt_.height;
+    auto ms = [&](Format f, const char* label) { return newTexture({f, W, H, 4, kTexRenderAttachment | kTexSampled, label}); };
+    auto ss = [&](Format f, const char* label, uint32_t extra = 0) { return newTexture({f, W, H, 1, kTexRenderAttachment | kTexSampled | extra, label}); };
+    opL_ = ms(Format::RGBA16Float, "opaque radiance");
+    opEntity_ = ms(Format::RG16Uint, "opaque entity");
+    opDepth_ = ms(Format::Depth32Float, "opaque depth");
+    accL_ = ms(Format::RGBA16Float, "acc scene");
+    accD_ = ms(Format::RGBA16Float, "acc display");
+    count_ = ms(Format::R8Unorm, "layer count");
+    key_[0] = ms(Format::RG16Uint, "key 0");
+    ovSamples_ = ms(Format::R8Unorm, "overlay sample alpha");
+    Technique t = opt_.technique;
+    if (t == Technique::Peel || t == Technique::PeelKey) {
+        layerL_ = ms(Format::RGBA16Float, "layer scene");
+        layerD_ = ms(Format::RGBA16Float, "layer display");
+        peelDepth_[0] = ms(Format::Depth32Float, "peel depth 0");
+        peelDepth_[1] = ms(Format::Depth32Float, "peel depth 1");
+        key_[1] = ms(Format::RG16Uint, "key 1");
+        key_[2] = ms(Format::RG16Uint, "key 2");
+    } else if (t == Technique::Dual) {
+        dualDepth_[0] = ms(Format::RG32Float, "dual depth 0");
+        dualDepth_[1] = ms(Format::RG32Float, "dual depth 1");
+        backL_ = ms(Format::RGBA16Float, "back scene");
+        backD_ = ms(Format::RGBA16Float, "back display");
+    }
+    resOW_ = ss(Format::RGBA16Float, "resolved O,W", kTexCopySrc);
+    resS_ = ss(Format::RGBA16Float, "resolved S", kTexCopySrc);
+    resEdge_ = ss(Format::R32Uint, "edge index");
+    resEntity_ = ss(Format::R32Uint, "entity", kTexCopySrc);
+    resDepth_ = ss(Format::R32Float, "depth");
+    ovColor_ = ss(Format::RGBA16Float, "overlay colour");
+    final_ = newTexture({Format::RGBA8Unorm, W, H, 1, kTexRenderAttachment | kTexCopySrc, "final"});
+
+    const uint64_t maxBind = dev_->caps().maxStorageBufferBindingSize;
+    const uint64_t pixels = uint64_t(W) * H;
+    edgeCapacity_ = uint32_t(std::min<uint64_t>(uint64_t(double(pixels) * opt_.edgeFraction), maxBind / 64));
+    edgeCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "edge counter"});
+    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * 64, kBufStorage, "unresolved samples"});
+    accumOW_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum O,W"});
+    accumS_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum S"});
+    countResult_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "max count"});
+    smallRead_ = newBuffer({kSmallReadWords * 4, kBufReadback | kBufCopyDst, "small readback"});
+    finalRowBytes_ = alignUp(W * 4, 256);
+    entityRowBytes_ = alignUp(W * 4, 256);
+    floatRowBytes_ = alignUp(W * 8, 256);
+    finalRead_ = newBuffer({uint64_t(finalRowBytes_) * H, kBufReadback | kBufCopyDst, "final readback"});
+    entityRead_ = newBuffer({uint64_t(entityRowBytes_) * H, kBufReadback | kBufCopyDst, "entity readback"});
+    if (opt_.keepFloat) {
+        floatRead_[0] = newBuffer({uint64_t(floatRowBytes_) * H, kBufReadback | kBufCopyDst, "O,W readback"});
+        floatRead_[1] = newBuffer({uint64_t(floatRowBytes_) * H, kBufReadback | kBufCopyDst, "S readback"});
+    }
+    if (t == Technique::ABufSample || t == Technique::ABufPixel) {
+        const uint32_t nodeBytes = t == Technique::ABufSample ? 20 : 28;
+        uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : std::min<uint64_t>(maxBind, 2ull << 30);
+        budget = std::min(budget, maxBind) / nodeBytes * nodeBytes;
+        abufCapacity_ = uint32_t(budget / nodeBytes);
+        const uint64_t cells = pixels * (t == Technique::ABufSample ? 4 : 1);
+        abufHeads_ = newBuffer({cells * 4, kBufStorage | kBufCopyDst, "abuf heads"});
+        abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "abuf counter"});
+        abufNodes_ = newBuffer({budget, kBufStorage, "abuf nodes"});
+    }
+}
+
+void Renderer::createPipelines() {
+    const Technique t = opt_.technique;
+    auto tex = [](uint32_t b, uint32_t vis, TextureSampleType st, bool msaa) { return BindGroupLayoutEntry{b, vis, BindingType::Texture, st, msaa}; };
+    auto buf = [](uint32_t b, uint32_t vis, BindingType bt) { return BindGroupLayoutEntry{b, vis, bt}; };
+    const TextureSampleType UF = TextureSampleType::UnfilterableFloat, UI = TextureSampleType::Uint;
+    const uint32_t F = kStageFragment, C = kStageCompute;
+    auto group = [&](BindGroupLayout* l, std::initializer_list<BindGroupEntry> entries, const char* label) {
+        std::vector<BindGroupEntry> v(entries);
+        return newBindGroup({l, v, label});
+    };
+    auto T = [](uint32_t b, Texture* x) { BindGroupEntry e; e.binding = b; e.texture = x; return e; };
+    auto B = [](uint32_t b, Buffer* x) { BindGroupEntry e; e.binding = b; e.buffer = x; return e; };
+
+    // ---- layouts and bind groups
+    {
+        const BindGroupLayoutEntry e[] = {tex(0, C, UF, true), buf(1, C, BindingType::StorageBuffer)};
+        lCount_ = dev_->createBindGroupLayout({e, "count"});
+        gCount_ = group(lCount_, {T(0, count_), B(1, countResult_)}, "count");
+    }
+    {
+        const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), tex(1, F, UF, true), tex(2, F, UF, true), tex(3, F, UI, true), tex(4, F, UI, true), tex(5, F, UF, true),
+                                          buf(6, F, BindingType::StorageBuffer), buf(7, F, BindingType::StorageBuffer)};
+        lRes_ = dev_->createBindGroupLayout({e, "resolve3d"});
+        gRes_ = group(lRes_, {T(0, opL_), T(1, accL_), T(2, accD_), T(3, opEntity_), T(4, key_[0]), T(5, opDepth_), B(6, edgeCounter_), B(7, edgeSamples_)}, "resolve3d");
+    }
+    {
+        const BindGroupLayoutEntry e[] = {tex(0, C, TextureSampleType::Float, false), tex(1, C, TextureSampleType::Float, false), tex(2, C, UI, false),
+                                          buf(3, C, BindingType::StorageBufferReadOnly), tex(4, C, TextureSampleType::Float, false), tex(5, C, UF, true),
+                                          buf(6, C, BindingType::StorageBuffer), buf(7, C, BindingType::StorageBuffer)};
+        lScreen_ = dev_->createBindGroupLayout({e, "screen"});
+        gScreen_ = group(lScreen_, {T(0, resOW_), T(1, resS_), T(2, resEdge_), B(3, edgeSamples_), T(4, ovColor_), T(5, ovSamples_), B(6, accumOW_), B(7, accumS_)}, "screen");
+    }
+    {
+        const BindGroupLayoutEntry e[] = {buf(0, F, BindingType::StorageBufferReadOnly), buf(1, F, BindingType::StorageBufferReadOnly)};
+        lFinal_ = dev_->createBindGroupLayout({e, "final"});
+        gFinal_ = group(lFinal_, {B(0, accumOW_), B(1, accumS_)}, "final");
+    }
+    if (t == Technique::Peel || t == Technique::PeelKey) {
+        const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), tex(1, F, UF, true), tex(2, F, UI, true)};
+        lPeel_ = dev_->createBindGroupLayout({e, "peel"});
+        // previous-layer inputs: layer 0 and even layers >= 2 | layer 1 | odd layers >= 3
+        gPeelPrev_[0] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[1]), T(2, key_[1])}, "peel prev A");
+        gPeelPrev_[1] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[0])}, "peel prev B");
+        gPeelPrev_[2] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[2])}, "peel prev C");
+        // current-layer key for the shading pass (the depth slot holds the depth texture that pass does not attach)
+        gPeelCur_[0] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[1]), T(2, key_[0])}, "peel cur 0");
+        gPeelCur_[1] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[1])}, "peel cur odd");
+        gPeelCur_[2] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[1]), T(2, key_[2])}, "peel cur even");
+    }
+    if (t == Technique::Peel || t == Technique::PeelKey || t == Technique::Dual) {
+        const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), tex(1, F, UF, true)};
+        lLayer_ = dev_->createBindGroupLayout({e, "layer"});
+        if (t == Technique::Dual) gDualBack_ = group(lLayer_, {T(0, backL_), T(1, backD_)}, "dual back");
+        else gLayer_ = group(lLayer_, {T(0, layerL_), T(1, layerD_)}, "layer");
+    }
+    if (t == Technique::Dual) {
+        const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), tex(1, F, UF, true)};
+        lDual_ = dev_->createBindGroupLayout({e, "dual"});
+        gDual_[0] = group(lDual_, {T(0, opDepth_), T(1, dualDepth_[0])}, "dual 0");
+        gDual_[1] = group(lDual_, {T(0, opDepth_), T(1, dualDepth_[1])}, "dual 1");
+    }
+    if (t == Technique::ABufSample || t == Technique::ABufPixel) {
+        const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), buf(1, F, BindingType::StorageBuffer), buf(2, F, BindingType::StorageBuffer), buf(3, F, BindingType::StorageBuffer)};
+        lABuf_ = dev_->createBindGroupLayout({e, "abuf build"});
+        gABuf_ = group(lABuf_, {T(0, opDepth_), B(1, abufHeads_), B(2, abufCounter_), B(3, abufNodes_)}, "abuf build");
+        const BindGroupLayoutEntry r[] = {buf(0, F, BindingType::StorageBufferReadOnly), buf(1, F, BindingType::StorageBufferReadOnly)};
+        lARes_ = dev_->createBindGroupLayout({r, "abuf resolve"});
+        gARes_ = group(lARes_, {B(0, abufHeads_), B(1, abufNodes_)}, "abuf resolve");
+    }
+
+    // ---- pipelines
+    const VertexAttribute meshAttrs[] = {{0, VertexFormat::Float3, 0}, {1, VertexFormat::Float3, 12}, {2, VertexFormat::Float2, 24}, {3, VertexFormat::Uint, 32}};
+    const VertexBufferLayout meshLayout[] = {{sizeof(w3d::Vertex), StepMode::Vertex, meshAttrs}};
+    ShaderModule* vsMesh = lib_->get("vsMesh", kStageVertex);
+    ShaderModule* vsFsq = lib_->get("vsFsq", kStageVertex);
+    auto mesh = [&](const char* fs, std::initializer_list<BindGroupLayout*> layouts, std::initializer_list<ColorTargetState> targets, DepthState depth) -> RenderPipeline* {
+        std::vector<BindGroupLayout*> l(layouts);
+        std::vector<ColorTargetState> c(targets);
+        RenderPipelineDesc d;
+        d.vertex = vsMesh;
+        d.fragment = lib_->get(fs, kStageFragment);
+        if (!d.vertex || !d.fragment) { ok_ = false; return nullptr; }
+        d.bindGroupLayouts = l;
+        d.vertexBuffers = meshLayout;
+        d.colorTargets = c;
+        d.depth = depth;
+        d.sampleCount = 4;
+        d.label = fs;
+        RenderPipeline* p = dev_->createRenderPipeline(d);
+        if (!p) ok_ = false;
+        return p;
+    };
+    auto fsq = [&](const char* vs, const char* fs, std::initializer_list<BindGroupLayout*> layouts, std::initializer_list<ColorTargetState> targets, uint32_t samples) -> RenderPipeline* {
+        std::vector<BindGroupLayout*> l(layouts);
+        std::vector<ColorTargetState> c(targets);
+        RenderPipelineDesc d;
+        d.vertex = vs ? lib_->get(vs, kStageVertex) : vsFsq;
+        d.fragment = lib_->get(fs, kStageFragment);
+        if (!d.vertex || !d.fragment) { ok_ = false; return nullptr; }
+        d.bindGroupLayouts = l;
+        d.colorTargets = c;
+        d.sampleCount = samples;
+        d.label = fs;
+        RenderPipeline* p = dev_->createRenderPipeline(d);
+        if (!p) ok_ = false;
+        return p;
+    };
+    auto compute = [&](const char* cs, std::initializer_list<BindGroupLayout*> layouts) -> ComputePipeline* {
+        std::vector<BindGroupLayout*> l(layouts);
+        ComputePipelineDesc d;
+        d.compute = lib_->get(cs, kStageCompute);
+        if (!d.compute) { ok_ = false; return nullptr; }
+        d.bindGroupLayouts = l;
+        d.threadsPerGroup[0] = 8;
+        d.threadsPerGroup[1] = 8;
+        d.label = cs;
+        ComputePipeline* p = dev_->createComputePipeline(d);
+        if (!p) ok_ = false;
+        return p;
+    };
+    const Format HDR = Format::RGBA16Float, KEY = Format::RG16Uint, D32 = Format::Depth32Float;
+    pOpaque_ = mesh("fsOpaque", {lScene_}, {{HDR}, {KEY}}, {D32, CompareOp::Greater, true});
+    pCount_ = mesh("fsCount", {lScene_}, {blended(Format::R8Unorm, add())}, {D32, CompareOp::GreaterEqual, false});
+    pMaxCount_ = compute("csMaxCount", {lScene_, lCount_});
+    if (t == Technique::Peel) pPeelFull_ = mesh("fsPeelFull", {lScene_, lPeel_}, {{HDR}, {HDR}, {KEY}}, {D32, CompareOp::GreaterEqual, true});
+    if (t == Technique::PeelKey) {
+        pPeelKey_ = mesh("fsPeelKey", {lScene_, lPeel_}, {{KEY}}, {D32, CompareOp::GreaterEqual, true});
+        pPeelShade_ = mesh("fsPeelShade", {lScene_, lPeel_}, {{HDR}, {HDR}}, {D32, CompareOp::Equal, false});
+    }
+    if (lLayer_) pUnder_ = fsq(nullptr, "fsCompositeUnder", {lScene_, lLayer_}, {blended(HDR, under()), blended(HDR, under())}, 4);
+    if (t == Technique::Dual) {
+        pDualInit_ = mesh("fsDualInit", {lScene_, lDual_}, {blended(Format::RG32Float, maxb())}, {});
+        pDualPeel_ = mesh("fsDualPeel", {lScene_, lDual_},
+                          {blended(Format::RG32Float, maxb()), blended(HDR, under()), blended(HDR, under()), blended(HDR, over()), blended(HDR, over())}, {});
+    }
+    if (t == Technique::ABufSample || t == Technique::ABufPixel) {
+        pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::GreaterEqual, false});
+        pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, 4);
+    }
+    pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
+    pOvColor_ = fsq("vsOverlayColor", "fsOverlayColor", {lScene_, lOverlay_}, {blended(HDR, over())}, 1);
+    pOvSample_ = fsq("vsOverlaySample", "fsOverlaySample", {lScene_, lOverlay_}, {blended(Format::R8Unorm, over())}, 4);
+    pScreen_ = compute("csScreenComposite", {lScene_, lScreen_});
+    pFinal_ = fsq(nullptr, "fsFinal", {lScene_, lFinal_}, {{Format::RGBA8Unorm}}, 1);
+    if (lib_->missing()) ok_ = false;
+}
+
+void Renderer::writeStep(uint32_t frame, uint32_t slot, uint32_t listStep) {
+    const auto& L = *list_;
+    const w3d::StepHeader& sh = L.step(frame, listStep);
+    StepUniforms u{};
+    memcpy(u.viewProj, sh.viewProj, 64);
+    memcpy(u.cameraPos, sh.cameraPos, 12);
+    memcpy(u.lightDir, sh.lightDir, 12);
+    u.lightDir[3] = sh.exposure;
+    memcpy(u.background, opt_.background, 12);
+    u.size[0] = opt_.width; u.size[1] = opt_.height; u.size[3] = opt_.steps;
+    u.limits[0] = abufCapacity_; u.limits[1] = edgeCapacity_;
+    u.misc[0] = 1.0f / float(opt_.steps);
+    u.misc[1] = float(opt_.height) / 1080.0f;
+    dev_->writeBuffer(slots_[slot].ubo, 0, &u, sizeof u);
+
+    std::vector<DrawRec> recs(std::max<size_t>(1, L.draws.size()));
+    const float* models = L.models(frame, listStep);
+    for (size_t i = 0; i < L.draws.size(); ++i) {
+        const w3d::Draw& d = L.draws[i];
+        DrawRec& r = recs[i];
+        memcpy(r.model, models + i * 16, 64);
+        memcpy(r.baseColor, d.baseColor, 16);
+        memcpy(r.emissiveRough, d.emissive, 12);
+        r.emissiveRough[3] = d.roughness;
+        r.meta[0] = d.kind; r.meta[1] = d.flags; r.meta[2] = d.entityId; r.meta[3] = 0;
+    }
+    dev_->writeBuffer(slots_[slot].draws, 0, recs.data(), recs.size() * sizeof(DrawRec));
+    if (L.header.overlayCount) dev_->writeBuffer(slots_[slot].overlayItems, 0, L.overlays(frame, listStep), uint64_t(L.header.overlayCount) * sizeof(w3d::Overlay));
+}
+
+void Renderer::drawList(RenderPass* p, bool translucent) {
+    const auto& L = *list_;
+    p->setVertexBuffer(0, vbuf_);
+    p->setIndexBuffer(ibuf_, IndexType::Uint32);
+    for (uint32_t i = 0; i < L.draws.size(); ++i) {
+        const w3d::Draw& d = L.draws[i];
+        if (((d.flags & w3d::kTranslucent) != 0) != translucent) continue;
+        const w3d::Mesh& m = L.meshes[d.mesh];
+        p->drawIndexed(m.indexCount, 1, m.firstIndex, m.baseVertex, i);   // firstInstance = draw index = draw id
+    }
+}
+
+void Renderer::mark(CommandEncoder* e, const char* phase) {
+    if (!dev_->caps().timestamps) return;
+    e->writeTimestamp(tsNext_);
+    if (!openPhase_.empty()) phases_.push_back({openPhase_, openIndex_, tsNext_});
+    openPhase_ = phase ? phase : "";
+    openIndex_ = tsNext_;
+    tsNext_++;
+}
+
+void Renderer::collectTimes(FrameStats& stats) {
+    if (dev_->caps().timestamps && tsNext_ > 0) {
+        std::vector<uint64_t> ts(tsNext_);
+        if (dev_->readTimestamps(ts)) {
+            for (const Phase& ph : phases_) {
+                if (!ts[ph.begin] || !ts[ph.end] || ts[ph.end] < ts[ph.begin]) continue;
+                double ms = double(ts[ph.end] - ts[ph.begin]) * 1e-6;
+                stats.gpuMs[ph.name] += ms;
+                stats.gpuMsTotal += ms;
+            }
+        }
+    }
+    phases_.clear();
+    tsNext_ = 0;
+    openPhase_.clear();
+}
+
+uint32_t Renderer::readU32(Buffer* readback, uint32_t index) {
+    const uint32_t* p = static_cast<const uint32_t*>(dev_->mapRead(readback));
+    uint32_t v = p[index];
+    dev_->unmap(readback);
+    return v;
+}
+
+void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
+    mark(e, "opaque");
+    {
+        ColorAttachment ca[2];
+        ca[0].texture = opL_;
+        ca[0].clear[0] = opt_.background[0]; ca[0].clear[1] = opt_.background[1]; ca[0].clear[2] = opt_.background[2]; ca[0].clear[3] = 1.0;
+        ca[1].texture = opEntity_;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.depth.texture = opDepth_;
+        rp.depth.clear = 0.0f;       // reversed Z: 0 is the far plane
+        rp.label = "opaque";
+        RenderPass* p = e->beginRenderPass(rp);
+        p->setPipeline(pOpaque_);
+        p->setBindGroup(0, s.scene);
+        drawList(p, false);
+        p->end();
+    }
+    mark(e, "count");
+    {
+        ColorAttachment ca[1];
+        ca[0].texture = count_;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.depth.texture = opDepth_;
+        rp.depth.readOnly = true;
+        rp.label = "count";
+        RenderPass* p = e->beginRenderPass(rp);
+        p->setPipeline(pCount_);
+        p->setBindGroup(0, s.scene);
+        drawList(p, true);
+        p->end();
+    }
+    e->clearBuffer(countResult_, 0, 16);
+    {
+        ComputePass* c = e->beginComputePass("max count");
+        c->setPipeline(pMaxCount_);
+        c->setBindGroup(0, s.scene);
+        c->setBindGroup(1, gCount_);
+        c->dispatch((opt_.width + 7) / 8, (opt_.height + 7) / 8, 1);
+        c->end();
+    }
+    e->copyBufferToBuffer(countResult_, 0, smallRead_, 0, 4);
+}
+
+void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool keyPrepass) {
+    mark(e, "peel");
+    {   // accumulation starts empty; the frontmost-key target reads "none" if no layer is peeled
+        ColorAttachment ca[3];
+        ca[0].texture = accL_;
+        ca[1].texture = accD_;
+        ca[2].texture = key_[0];
+        ca[2].clear[0] = 65535.0;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "peel clear";
+        e->beginRenderPass(rp)->end();
+    }
+    {   // "previous layer" of layer 0: nearer than everything
+        ColorAttachment ca[1];
+        ca[0].texture = key_[1];
+        ca[0].clear[0] = 65535.0;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.depth.texture = peelDepth_[1];
+        rp.depth.clear = 1.0f;
+        rp.label = "peel prev clear";
+        e->beginRenderPass(rp)->end();
+    }
+    for (uint32_t i = 0; i < layers; ++i) {
+        Texture* outKey = i == 0 ? key_[0] : key_[1 + ((i + 1) & 1)];          // odd layers -> key 1, even layers >= 2 -> key 2
+        Texture* outDepth = peelDepth_[i & 1];
+        BindGroup* prev = i == 1 ? gPeelPrev_[1] : (i & 1) ? gPeelPrev_[2] : gPeelPrev_[0];
+        if (!keyPrepass) {
+            ColorAttachment ca[3];
+            ca[0].texture = layerL_;
+            ca[1].texture = layerD_;
+            ca[2].texture = outKey;
+            ca[2].clear[0] = 65535.0;
+            RenderPassDesc rp;
+            rp.color = ca;
+            rp.depth.texture = outDepth;
+            rp.depth.clear = 0.0f;
+            rp.label = "peel layer";
+            RenderPass* p = e->beginRenderPass(rp);
+            p->setPipeline(pPeelFull_);
+            p->setBindGroup(0, s.scene);
+            p->setBindGroup(1, prev);
+            drawList(p, true);
+            p->end();
+        } else {
+            {
+                ColorAttachment ca[1];
+                ca[0].texture = outKey;
+                ca[0].clear[0] = 65535.0;
+                RenderPassDesc rp;
+                rp.color = ca;
+                rp.depth.texture = outDepth;
+                rp.depth.clear = 0.0f;
+                rp.label = "peel key";
+                RenderPass* p = e->beginRenderPass(rp);
+                p->setPipeline(pPeelKey_);
+                p->setBindGroup(0, s.scene);
+                p->setBindGroup(1, prev);
+                drawList(p, true);
+                p->end();
+            }
+            {
+                ColorAttachment ca[2];
+                ca[0].texture = layerL_;
+                ca[1].texture = layerD_;
+                RenderPassDesc rp;
+                rp.color = ca;
+                rp.depth.texture = outDepth;
+                rp.depth.readOnly = true;
+                rp.label = "peel shade";
+                RenderPass* p = e->beginRenderPass(rp);
+                p->setPipeline(pPeelShade_);
+                p->setBindGroup(0, s.scene);
+                p->setBindGroup(1, i == 0 ? gPeelCur_[0] : (i & 1) ? gPeelCur_[1] : gPeelCur_[2]);
+                drawList(p, true);
+                p->end();
+            }
+        }
+        {
+            ColorAttachment ca[2];
+            ca[0].texture = accL_; ca[0].load = LoadOp::Load;
+            ca[1].texture = accD_; ca[1].load = LoadOp::Load;
+            RenderPassDesc rp;
+            rp.color = ca;
+            rp.label = "peel under";
+            RenderPass* p = e->beginRenderPass(rp);
+            p->setPipeline(pUnder_);
+            p->setBindGroup(0, s.scene);
+            p->setBindGroup(1, gLayer_);
+            p->draw(3);
+            p->end();
+        }
+    }
+}
+
+void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
+    mark(e, "peel");
+    const double none = -1.0e30;
+    {
+        ColorAttachment ca[5];
+        ca[0].texture = accL_;
+        ca[1].texture = accD_;
+        ca[2].texture = backL_;
+        ca[3].texture = backD_;
+        ca[4].texture = key_[0];
+        ca[4].clear[0] = 65535.0;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "dual clear";
+        e->beginRenderPass(rp)->end();
+    }
+    {
+        ColorAttachment ca[1];
+        ca[0].texture = dualDepth_[1];
+        ca[0].clear[0] = none; ca[0].clear[1] = none;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "dual clear depth";
+        e->beginRenderPass(rp)->end();
+    }
+    {
+        ColorAttachment ca[1];
+        ca[0].texture = dualDepth_[0];
+        ca[0].clear[0] = none; ca[0].clear[1] = none;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "dual init";
+        RenderPass* p = e->beginRenderPass(rp);
+        p->setPipeline(pDualInit_);
+        p->setBindGroup(0, s.scene);
+        p->setBindGroup(1, gDual_[1]);
+        drawList(p, true);
+        p->end();
+    }
+    for (uint32_t i = 0; i < passes; ++i) {
+        ColorAttachment ca[5];
+        ca[0].texture = dualDepth_[(i + 1) & 1];
+        ca[0].clear[0] = none; ca[0].clear[1] = none;
+        ca[1].texture = accL_; ca[1].load = LoadOp::Load;
+        ca[2].texture = accD_; ca[2].load = LoadOp::Load;
+        ca[3].texture = backL_; ca[3].load = LoadOp::Load;
+        ca[4].texture = backD_; ca[4].load = LoadOp::Load;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "dual peel";
+        RenderPass* p = e->beginRenderPass(rp);
+        p->setPipeline(pDualPeel_);
+        p->setBindGroup(0, s.scene);
+        p->setBindGroup(1, gDual_[i & 1]);
+        drawList(p, true);
+        p->end();
+    }
+    {   // back layers go under the front layers
+        ColorAttachment ca[2];
+        ca[0].texture = accL_; ca[0].load = LoadOp::Load;
+        ca[1].texture = accD_; ca[1].load = LoadOp::Load;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "dual back under front";
+        RenderPass* p = e->beginRenderPass(rp);
+        p->setPipeline(pUnder_);
+        p->setBindGroup(0, s.scene);
+        p->setBindGroup(1, gDualBack_);
+        p->draw(3);
+        p->end();
+    }
+}
+
+void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, bool perPixel) {
+    mark(e, "peel");
+    const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : 4);
+    e->clearBuffer(abufHeads_, 0, cells * 4);
+    for (uint32_t b = 0; b < bands; ++b) {
+        const uint32_t y0 = uint32_t(uint64_t(opt_.height) * b / bands), y1 = uint32_t(uint64_t(opt_.height) * (b + 1) / bands);
+        e->clearBuffer(abufCounter_, 0, 16);
+        {
+            RenderPassDesc rp;
+            rp.depth.texture = opDepth_;
+            rp.depth.readOnly = true;
+            rp.label = "abuf build";
+            RenderPass* p = e->beginRenderPass(rp);
+            p->setPipeline(pABuild_);
+            p->setBindGroup(0, s.scene);
+            p->setBindGroup(1, gABuf_);
+            p->setScissor(0, y0, opt_.width, y1 - y0);
+            drawList(p, true);
+            p->end();
+        }
+        e->copyBufferToBuffer(abufCounter_, 0, smallRead_, uint64_t(4 + b) * 4, 4);
+        {
+            ColorAttachment ca[3];
+            ca[0].texture = accL_;
+            ca[1].texture = accD_;
+            ca[2].texture = key_[0];
+            ca[2].clear[0] = 65535.0;
+            for (auto& a : ca) a.load = b == 0 ? LoadOp::Clear : LoadOp::Load;
+            RenderPassDesc rp;
+            rp.color = ca;
+            rp.label = "abuf resolve";
+            RenderPass* p = e->beginRenderPass(rp);
+            p->setPipeline(pAResolve_);
+            p->setBindGroup(0, s.scene);
+            p->setBindGroup(1, gARes_);
+            p->setScissor(0, y0, opt_.width, y1 - y0);
+            p->draw(3);
+            p->end();
+        }
+    }
+}
+
+void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
+    mark(e, "resolve3d");
+    e->clearBuffer(edgeCounter_, 0, 16);
+    {
+        ColorAttachment ca[5];
+        ca[0].texture = resOW_;
+        ca[1].texture = resS_;
+        ca[2].texture = resEdge_;
+        ca[3].texture = resEntity_;
+        ca[4].texture = resDepth_;
+        for (auto& a : ca) a.load = LoadOp::DontCare;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "resolve3d";
+        RenderPass* p = e->beginRenderPass(rp);
+        p->setPipeline(pResolve_);
+        p->setBindGroup(0, s.scene);
+        p->setBindGroup(1, gRes_);
+        p->draw(3);
+        p->end();
+    }
+    e->copyBufferToBuffer(edgeCounter_, 0, smallRead_, 8, 4);
+    mark(e, "overlay");
+    const uint32_t nOv = opt_.overlay ? list_->header.overlayCount : 0;
+    {
+        ColorAttachment ca[1];
+        ca[0].texture = ovColor_;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "overlay colour";
+        RenderPass* p = e->beginRenderPass(rp);
+        if (nOv) {
+            p->setPipeline(pOvColor_);
+            p->setBindGroup(0, s.scene);
+            p->setBindGroup(1, s.overlay);
+            p->draw(6, nOv);
+        }
+        p->end();
+    }
+    {
+        ColorAttachment ca[1];
+        ca[0].texture = ovSamples_;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "overlay samples";
+        RenderPass* p = e->beginRenderPass(rp);
+        if (nOv) {
+            p->setPipeline(pOvSample_);
+            p->setBindGroup(0, s.scene);
+            p->setBindGroup(1, s.overlay);
+            p->draw(6, nOv);
+        }
+        p->end();
+    }
+    mark(e, "screen");
+    {
+        ComputePass* c = e->beginComputePass("screen composite");
+        c->setPipeline(pScreen_);
+        c->setBindGroup(0, s.scene);
+        c->setBindGroup(1, gScreen_);
+        c->dispatch((opt_.width + 7) / 8, (opt_.height + 7) / 8, 1);
+        c->end();
+    }
+}
+
+bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) {
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    const Technique t = opt_.technique;
+    const bool peeling = t == Technique::Peel || t == Technique::PeelKey || t == Technique::Dual;
+    const bool abuf = t == Technique::ABufSample || t == Technique::ABufPixel;
+    const uint32_t W = opt_.width, H = opt_.height;
+    const uint32_t N = list_->header.stepsPerFrame;
+    stats = FrameStats{};
+    stats.abufBands = std::max(1u, opt_.abufBands);
+
+    dev_->wait(0);
+    for (uint32_t j = 0; j < opt_.steps; ++j) writeStep(frame, j, std::min(N - 1, (2 * j + 1) * N / (2 * opt_.steps)));
+
+    auto submitAndTime = [&](CommandEncoder* e, bool mustWait) {
+        mark(e, nullptr);
+        SubmitSerial serial = dev_->submit(e);
+        stats.submits++;
+        if (mustWait || dev_->caps().timestamps) {
+            dev_->wait(serial);
+            collectTimes(stats);
+        }
+        return serial;
+    };
+
+    for (uint32_t j = 0; j < opt_.steps; ++j) {
+        StepSlot& s = slots_[j];
+        CommandEncoder* e = dev_->beginCommands();
+        if (j == 0) {
+            e->clearBuffer(accumOW_, 0, uint64_t(W) * H * 16);
+            e->clearBuffer(accumS_, 0, uint64_t(W) * H * 16);
+        }
+        encodeOpaqueAndCount(e, s);
+        uint32_t layers = opt_.layerCap;
+        if (peeling) {
+            if (opt_.layerCap == 0) {
+                // Exact: the layer count must be known before the peel passes are recorded.
+                submitAndTime(e, true);
+                uint32_t maxCount = readU32(smallRead_, 0);
+                stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, maxCount);
+                layers = maxCount;
+                e = dev_->beginCommands();
+            }
+            if (t == Technique::Dual) {
+                uint32_t passes = (layers + 1) / 2;
+                encodeDual(e, s, passes);
+                stats.layersRendered += passes;
+            } else {
+                encodePeel(e, s, layers, t == Technique::PeelKey);
+                stats.layersRendered += layers;
+            }
+            encodeResolveAndComposite(e, s);
+            submitAndTime(e, false);
+        } else if (abuf) {
+            // The node budget is verified before the step is accumulated; on overflow the build is redone in more bands.
+            for (;;) {
+                encodeABuffer(e, s, stats.abufBands, t == Technique::ABufPixel);
+                submitAndTime(e, true);
+                const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
+                uint64_t total = 0;
+                bool overflow = false;
+                for (uint32_t b = 0; b < stats.abufBands; ++b) {
+                    total += r[4 + b];
+                    overflow |= r[4 + b] + 1 >= abufCapacity_;
+                }
+                stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
+                dev_->unmap(smallRead_);
+                if (!overflow) {
+                    stats.abufNodes = std::max(stats.abufNodes, total);
+                    break;
+                }
+                if (stats.abufBands * 2 > kMaxBands) {
+                    fprintf(stderr, "[renderer] A-buffer overflow with %u bands; raise --abuf-mib\n", stats.abufBands);
+                    ok_ = false;
+                    return false;
+                }
+                stats.abufBands *= 2;
+                stats.abufRetries++;
+                e = dev_->beginCommands();
+            }
+            e = dev_->beginCommands();
+            encodeResolveAndComposite(e, s);
+            submitAndTime(e, false);
+        }
+    }
+
+    // Final resolve across the shutter and readback.
+    CommandEncoder* e = dev_->beginCommands();
+    mark(e, "final");
+    {
+        ColorAttachment ca[1];
+        ca[0].texture = final_;
+        ca[0].load = LoadOp::DontCare;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.label = "final";
+        RenderPass* p = e->beginRenderPass(rp);
+        p->setPipeline(pFinal_);
+        p->setBindGroup(0, slots_[0].scene);
+        p->setBindGroup(1, gFinal_);
+        p->draw(3);
+        p->end();
+    }
+    mark(e, "readback");
+    e->copyTextureToBuffer(final_, finalRead_, 0, finalRowBytes_);
+    e->copyTextureToBuffer(resEntity_, entityRead_, 0, entityRowBytes_);
+    if (opt_.keepFloat) {
+        e->copyTextureToBuffer(resOW_, floatRead_[0], 0, floatRowBytes_);
+        e->copyTextureToBuffer(resS_, floatRead_[1], 0, floatRowBytes_);
+    }
+    submitAndTime(e, true);
+
+    {
+        const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
+        stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
+        stats.edgePixels = r[2];
+        dev_->unmap(smallRead_);
+        stats.edgeOverflow = stats.edgePixels > edgeCapacity_;
+        if (peeling && opt_.layerCap != 0) stats.peelCapExceeded = stats.maxDepthComplexity > opt_.layerCap;
+    }
+    out.rgba8.resize(size_t(W) * H * 4);
+    const uint8_t* fp = static_cast<const uint8_t*>(dev_->mapRead(finalRead_));
+    for (uint32_t y = 0; y < H; ++y) memcpy(&out.rgba8[size_t(y) * W * 4], fp + size_t(y) * finalRowBytes_, size_t(W) * 4);
+    dev_->unmap(finalRead_);
+    out.entity.resize(size_t(W) * H);
+    const uint8_t* ep = static_cast<const uint8_t*>(dev_->mapRead(entityRead_));
+    for (uint32_t y = 0; y < H; ++y) memcpy(&out.entity[size_t(y) * W], ep + size_t(y) * entityRowBytes_, size_t(W) * 4);
+    dev_->unmap(entityRead_);
+    if (opt_.keepFloat) {
+        for (int k = 0; k < 2; ++k) {
+            std::vector<float>& dst = k == 0 ? out.ow : out.s;
+            dst.resize(size_t(W) * H * 4);
+            const uint8_t* p = static_cast<const uint8_t*>(dev_->mapRead(floatRead_[k]));
+            for (uint32_t y = 0; y < H; ++y) {
+                const uint16_t* row = reinterpret_cast<const uint16_t*>(p + size_t(y) * floatRowBytes_);
+                for (uint32_t x = 0; x < W * 4; ++x) dst[size_t(y) * W * 4 + x] = app::halfToFloat(row[x]);
+            }
+            dev_->unmap(floatRead_[k]);
+        }
+    }
+    stats.wallMs = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+    return dev_->errorCount() == 0;
+}
+
+} // namespace s3
