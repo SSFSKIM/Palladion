@@ -155,6 +155,9 @@ pub struct Item {
     pub span_file: &'static str,
     pub glyph: Option<u16>,
     pub text: Option<String>,
+    /// Ink extent in x (glyph outline bounds; equals x0/x1 for shapes).
+    pub ix0: f64,
+    pub ix1: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -243,7 +246,7 @@ pub fn typeset(sh: &Shared, tex: &str, opt: &Options) -> EqResult {
         }
     }
     let mut out = Vec::with_capacity(items.len());
-    for (kind, bb, span, glyph, text) in items {
+    for (kind, bb, span, glyph, text, ink) in items {
         let (l0, l1, node, file) = resolve(&w, sh, span, off, &ix, &spans);
         out.push(Item {
             k: kind,
@@ -257,6 +260,8 @@ pub fn typeset(sh: &Shared, tex: &str, opt: &Options) -> EqResult {
             span_file: file,
             glyph,
             text,
+            ix0: (ink.0 - eq_pos.x).to_pt(),
+            ix1: (ink.1 - eq_pos.x).to_pt(),
         });
     }
     r.n_items = out.len();
@@ -279,7 +284,7 @@ fn find_eq_frame(page: &Frame) -> (&Frame, Point) {
 
 type Bb = (Abs, Abs, Abs, Abs); // x0, y0(top), x1, y1(bottom), y down
 
-fn collect(frame: &Frame, at: Point, out: &mut Vec<(&'static str, Bb, Span, Option<u16>, Option<String>)>) {
+fn collect(frame: &Frame, at: Point, out: &mut Vec<(&'static str, Bb, Span, Option<u16>, Option<String>, (Abs, Abs))>) {
     for (p, it) in frame.items() {
         let pos = at + *p;
         match it {
@@ -298,9 +303,9 @@ fn collect(frame: &Frame, at: Point, out: &mut Vec<(&'static str, Bb, Span, Opti
                     let adv = g.x_advance.at(t.size);
                     let gx = x + g.x_offset.at(t.size);
                     let gy = y - g.y_offset.at(t.size);
-                    let (top, bot) = match font.ttf().glyph_bounding_box(ttf_parser::GlyphId(g.id)) {
-                        Some(b) => (b.y_max as f64 * s, b.y_min as f64 * s),
-                        None => (0.0, 0.0),
+                    let (top, bot, xl, xr) = match font.ttf().glyph_bounding_box(ttf_parser::GlyphId(g.id)) {
+                        Some(b) => (b.y_max as f64 * s, b.y_min as f64 * s, b.x_min as f64 * s, b.x_max as f64 * s),
+                        None => (0.0, 0.0, 0.0, 0.0),
                     };
                     let txt = t.text.get(g.range()).map(|s| s.to_string());
                     if !(adv.to_pt() == 0.0 && top == 0.0 && bot == 0.0) {
@@ -310,6 +315,7 @@ fn collect(frame: &Frame, at: Point, out: &mut Vec<(&'static str, Bb, Span, Opti
                             g.span.0,
                             Some(g.id),
                             txt,
+                            (gx + Abs::pt(xl), gx + Abs::pt(xr)),
                         ));
                     }
                     x += adv;
@@ -330,7 +336,7 @@ fn collect(frame: &Frame, at: Point, out: &mut Vec<(&'static str, Bb, Span, Opti
                 let x1 = pos.x + a.x.max(b.x) + th;
                 let y0 = pos.y + a.y.min(b.y) - th;
                 let y1 = pos.y + a.y.max(b.y) + th;
-                out.push(("s", (x0, y0, x1, y1), *span, None, None));
+                out.push(("s", (x0, y0, x1, y1), *span, None, None, (x0, x1)));
             }
             _ => {}
         }

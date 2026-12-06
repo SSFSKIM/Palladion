@@ -72,6 +72,10 @@ fn main() {
                 println!("{}", serde_json::json!({"tex": tex, "r": r, "tree": tree}));
             }
         }
+        Some("layout") => {
+            let sh = Shared::new();
+            println!("{}", serde_json::to_string_pretty(&s2_typeset::layout::demos(&sh)).unwrap());
+        }
         Some("parse") => println!("{}", emitter::parse_debug(&args[2])),
         Some("terms") => println!("{:?}", emitter::top_level_terms(&args[2])),
         Some("worker") | None => {

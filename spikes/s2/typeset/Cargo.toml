@@ -12,7 +12,7 @@ mitex = { git = "https://github.com/mitex-rs/mitex", rev = "23ab8dffda5c94f0b693
 mitex-parser = { git = "https://github.com/mitex-rs/mitex", rev = "23ab8dffda5c94f0b69350a060020102a097dc36" }
 mitex-spec-gen = { git = "https://github.com/mitex-rs/mitex", rev = "23ab8dffda5c94f0b69350a060020102a097dc36" }
 rowan = "0.15.15"
-taffy = "0.16.1"
+taffy = { version = "0.16.1", features = ["grid", "flexbox", "taffy_tree", "std"] }
 usvg = "0.50.0"
 ttf-parser = "0.25"
 serde = { version = "1", features = ["derive"] }
