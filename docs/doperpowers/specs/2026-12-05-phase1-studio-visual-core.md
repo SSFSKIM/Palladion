@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 1d707c348fbca8a43e1e7ee08de6893b214fd820 (sha256:72d7255f4a768d5aec62fd0e31c7f3e48653c3e6cd21374eeda0332bc1542cec)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 073a1f3bfa067817ca1e36adc52a02ce95744427 (sha256:a58c65bad5448601cffafa8d1d74189a31ac92634d2e0df527c09886c13d2e4d)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
