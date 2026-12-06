@@ -94,6 +94,7 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 | Provider keys for real calls | `S4`, `C6`, `C10` | the owner |
 | Blob remote (an object-storage bucket or a shared directory) | `C6`, `A4`, `A5` | the owner decides; this composite's session provisions it |
 | Look reviews | `C1` exit, `C10` | the owner |
+| Webhook relay (an always-on HTTPS endpoint that records provider callbacks durably) | `C6`, `A5` | this composite's session provisions it |
 
 ### P1-D6. Acceptance Style (binding)
 
@@ -211,7 +212,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I2, I5`.
 - **Design inheritance:** Root `I2` (materialization order), `I5`; `A1`, `A5`.
 - **Required:** required for parent acceptance (knowledge gate for `C6`, `C7`).
-- **Status:** `in-flight` (dispatched 2026-12-06; narration waits for the ElevenLabs key).
+- **Status:** `in-flight`: video, image, recovery, conditioning, tiers and cadence reported (findings `033d521`); narration waits for a working ElevenLabs key. Parent impact: the webhook relay (folded into `C6`), what an approval binds to and which tiers form the draft/final ladder (with the owner), reference video needing fetchable URLs from the blob remote.
 
 #### S5: Expression Shaders in the Edit Loop — `spike (findings, never a merge)`
 
@@ -324,7 +325,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Formats first:** the request manifest and the lockfile format are published in the interface ledger as its first milestone, and `C1`'s speech fixture is converted to the lockfile format.
   - **Spend:** the spend and fresh-clone tests of `A5` pass against a deterministic mock provider in CI; the ledger lives outside the repository, keyed by provider account and budget period, so parallel worktrees share it.
   - **Blob store:** put, get, verify, push to and hydrate from the remote, for materialized media and for imported assets; a paid completion is acknowledged only after local and remote durability; the blob-closure half of `A4`'s second-machine check.
-  - **Adapters:** video, image and speech adapters to the contract `S4` set, with draft and final tiers, a per-asset attempt cap and approval records; recovery by client identifier where the provider supports it; placeholder plates before anything is materialized; forced alignment as a fallback for word timestamps.
+  - **Adapters:** video, image and speech adapters to the contract `S4` set, with draft and final tiers, a per-asset attempt cap and approval records; recovery by client identifier where the provider supports it, including through a durable, internet-reachable webhook relay keyed by the client identifier, which is the only recovery path OpenRouter video offers (`S4`); a provider with no recovery path (OpenRouter images) leaves a lost reply in `UNKNOWN_PENDING_RECONCILE` for a person; placeholder plates before anything is materialized; forced alignment as a fallback for word timestamps.
   - **Conditioning:** the conditioning modes `S4` found available; the staleness cases of `A5`, including accept-and-repin.
   - **Orchestration:** once `C1` is on trunk, the eight-step materialization order of root `I2` runs for a scene, including `SPEECH_REQUEST_DRIFT`.
 - **Edges:** `blocked-by: S4` (runs beside `C1`; its orchestration milestone lands after `C1`); `blocks: C10`.
@@ -474,7 +475,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `in-flight` (branch `spike/s1`) | — |
 | `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `in-flight` (branch `spike/s2`) | — |
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `in-flight` (branch `spike/s3`) | — |
-| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `in-flight` (branch `spike/s4`) | — |
+| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `in-flight` (narration pending) | interim findings `033d521` on `spike/s4` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
 | `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (blocked-by S1, S2, S3, S5)` | — |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
