@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 797df470af070c7ab0184d11eb2620036e564fd0 (sha256:a52e1d564b8e2598cd6de8d78fd860af32b0ff2bbc83509622a90d4017e729f8)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 1d707c348fbca8a43e1e7ee08de6893b214fd820 (sha256:72d7255f4a768d5aec62fd0e31c7f3e48653c3e6cd21374eeda0332bc1542cec)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -37,6 +37,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
    - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair gives `0.50` and `1.00` both when read as two shutter steps and when read as the two halves of one pixel; a 2D shape whose edge runs along a bright 3D outline, and an opaque overlay exactly covering a 3D shape that fills 90% of a pixel, stay within the per-sample-count tolerance registered in `C9`'s plan against the reference, and the error falls as 3D samples are added; a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
    - a large circle of confusion renders as smooth bokeh with no ghosting;
    - analytic 3D fixtures (white furnace, Lambert sphere, grey card at known EV) pass; Khronos glTF sample models and the in-scope resvg tests pass at tolerances registered in `C9`'s plan before its first run; equation layout stays within the tolerance registered in `S2`'s section; plots of `tan x`, `1/x` and `floor x` do not connect across discontinuities;
+   - **Manim CE parity** (root `I1`): the parity scenes registered in `C3`'s plan, rendered by the pinned Manim CE release and by Palladion, agree within one pixel at 1080p on rate-function values and on positions and sizes at the registered frames; a white shape at half opacity over black reads code value 128 ± 1 on sRGB output; the owner sees the side-by-side renders;
    - `DISPLAY_BEHIND_TRANSMISSIVE` is detected;
    - the two native backends agree with each other on every fixture within the tolerance registered in `C9`'s plan.
 4. **A4 — Reproducibility and portability.**
@@ -126,6 +127,8 @@ Dated rulings by the owner.
 | Rendered lint layer and per-entity coverage/backdrop buffers | removed from Phase 1; agents judge frames, CPU lint and the entity-id buffer stay | 2026-12-06 |
 | Remaining spec-v4 items | all adopted: reference strategy without a CPU Tier-1 oracle, frame and render keys, no-visible-seam across hosts, versioned wire format, phase edges, tiers and approval records, cap outside the agent's reach and ledger outside the repository, timing idiom, priorities, invariants as properties | 2026-12-06 |
 | Second Mac | an M2 Pro with 16 GB is available over SSH | 2026-12-06 |
+| Manim parity | the rendered look and the motion of mathematics scenes match a pinned Manim CE release (not ManimGL); not pixel identity | 2026-12-06 |
+| Blending of 2D layers | among themselves in sRGB-encoded values, as Manim does; 3D and the overlay-over-scene composite stay linear | 2026-12-06 |
 | Blob remote | pending | — |
 | Topics of the three videos | pending | — |
 
@@ -159,6 +162,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Acceptance:** Committed findings report (`docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md`) with:
   - **Coverage:** `mitex_parser` → Typst on at least 2,000 LaTeX math strings harvested from public Manim sources: compile rate and failure classes. Bar: at least 95% compile.
   - **Layout against real LaTeX**, registered here before any result is seen: a sample of 200 compiled strings drawn with a seed recorded in the findings before the harvest; both renderings set in the same math font family and scaled to the same em; a string passes when its overall width and height are within 5% and each top-level term's centre is within 0.15 em of its LaTeX position after aligning origins. Bar: at least 90% pass. If the spike judges this tolerance wrong, it reports results under both the registered tolerance and the one it proposes.
+  - **Usage ranking:** from the same harvest, how often each Manim CE mobject class, animation class and rate function appears, ranked; it sets the core animation set whose motion `C3` matches (root `I1`).
   - Below either bar, the report sizes the tail and recommends extending the emitter or promoting external TeX to a cached first-class path.
   - **Provenance:** on 20 representative `amsmath` equations, every glyph and every synthesized bar, radical and delimiter carries the id of its syntax node; repeated terms, reordered sums, and many-to-one and one-to-many correspondences (`x + x → 2x`, `a(b + c) → ab + ac`) resolve deterministically.
   - **Latency:** per-equation typesetting time through the library for equations not seen before, reported; cache hits excluded.
@@ -265,6 +269,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Purpose:** The complete agent-facing API for mathematics, layout and charts.
 - **Acceptance:**
   - **Surface:** the API of root `I1`; a diagnostic naming the fix for accidental Manim CE idioms and for each misuse the guards below catch.
+  - **Manim CE parity:** the default theme and the core animation set of root `I1`, the set taken from `S2`'s usage ranking; the parity scenes and their frames are registered in this child's plan before the first comparison, and pass `A3`'s parity bullet.
   - **Authoring guards:** the five-case `float()`/`bool()` matrix of `A5` passes in the production SDK, with the permitted `Constant` and static-geometry reads as controls.
   - **Mathematics:** `MathTex` with structural morphing (repeated terms, reordering, many-to-one and one-to-many), term highlight, braces, and the `engine="tex"` opt-in, whose cold-cache width read raises `UNMATERIALIZED_EXTERNAL_TEX` and whose measured width feeds layout; `Axes`; `NumberPlane` stable at 1,000× zoom; `ParametricCurve` with traced and build-time-sampled functions, and plots that break at discontinuities; `ParametricSurface` with derivative normals; `RiemannRectangles`, `VectorField`, `MatrixTransform`, `Graph`.
   - **Layout:** flex and grid containers; key-pose avoidance valid over the swept interval; continuous anchoring; layered flowchart and graph layout with routed edges.
@@ -280,7 +285,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 - **Purpose:** Everything between rendered layers and an output frame. Every video depends on it, including those with no 3D.
 - **Acceptance:**
-  - **Colour:** view transforms (AgX, ACES 2.1) and display-linear compositing in the output's primaries; GPU results match OpenColorIO's CPU processor per `A3`.
+  - **Colour:** view transforms (AgX, ACES 2.1); overlays composited among themselves in sRGB-encoded values and over the scene in display-linear light in the output's primaries (root `I4`); GPU results match OpenColorIO's CPU processor per `A3`.
   - **Authored colour:** the byte-identity and ΔE2000 bullets of `A3` on sRGB-encoded output, Rec.709 video, Display P3 and PQ HDR10 at 203-nit graphics white.
   - **Video output convention:** a test of tagged patterns in the players the videos are watched in (at least a browser on YouTube-style playback, QuickTime and VLC) fixes the default video transform and tags; the owner sees the comparison.
   - **Resolve:** shutter-step accumulation with the correlated formula of root `I4`; an interface through which a 3D pass supplies its resolved buffers and the unresolved samples of pixels whose samples differ; the per-sample `Screen` composite of root `I4`; the fixtures `TM(mean L)` and the swapped-backdrop pair (in both readings) pass against a synthetic scene-referred backdrop. 2D motion blur costs in proportion to screen velocity.
@@ -359,7 +364,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 - **Purpose:** The evidence machinery for `A3`–`A5`, independent of the children it checks.
 - **Acceptance:**
-  - **Reference suite:** `C1`'s harness extended to all six parts of root `I4`'s reference strategy, run in CI, accepting fixtures from the other children as they land. Tolerances for the external suites and for cross-backend agreement are registered in this child's plan before the first run.
+  - **Reference suite:** `C1`'s harness extended to all seven parts of root `I4`'s reference strategy, run in CI, accepting fixtures from the other children as they land. Tolerances for the external suites and for cross-backend agreement are registered in this child's plan before the first run.
   - **Conformance lane:** a WebGPU backend behind the RHI interface, used in CI only, on which every Tier 0/1 pipeline on trunk is created and drawn from validated WGSL on a core device with no optional features and default limits at 1080p, its frames read back and compared against the reference fixtures of `A3` like the native backends'; a pipeline that cannot be created, or whose pixels fail, is a CI failure.
   - **Cross-checks:** Vulkan against Metal 4 on every fixture, and the shaders on a CPU Vulkan driver as an extra executor.
   - **Parity gates:** the same-host and across-host checks of `A4`.
