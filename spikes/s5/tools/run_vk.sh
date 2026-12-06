@@ -13,3 +13,5 @@ done
 $LOCK $BIN --mode warm --paths slang,direct,interp,hoist,hoist-constedit --reps 5 --prime 1 2>/dev/null | grep '"edit"' >> "$OUT/warm.jsonl"
 # Steady-state frame cost: 2^20 samples, 30 timed dispatches each.
 $LOCK $BIN --mode frame --paths slang,direct,interp,hoist --reps 30 2>/dev/null | grep '"frame"' >> "$OUT/frame.jsonl"
+# Many pipelines at once (a scene's first build): 20 never-seen direct pipelines on 1/2/4/8 threads.
+$LOCK $BIN --mode batch --reps 3 2>/dev/null | grep '"batch"' >> "$OUT/batch.jsonl"

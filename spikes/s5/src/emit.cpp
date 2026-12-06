@@ -280,10 +280,13 @@ std::string interpreter_slang(int R) {
 }
 
 Tape compile_tape(const Graph& g) {
-  std::vector<int> live = live_nodes(g);
+  // Linear-scan register allocation in topological order. Constants are rematerialized next to each
+  // use rather than held in registers: hash-consing shares a constant across distant terms (the radii of
+  // symmetric epicycles), which would otherwise keep it live across the whole tape.
+  std::vector<int> live;
+  for (int i : live_nodes(g)) if (g.nodes[i].op != Op::Const) live.push_back(i);
   const int N = (int)g.nodes.size();
-  std::vector<int> pos(N, -1), last(N, -1), reg(N, -1);
-  for (int k = 0; k < (int)live.size(); ++k) pos[live[k]] = k;
+  std::vector<int> last(N, -1), reg(N, -1);
   const int END = (int)live.size();
   for (int k = 0; k < (int)live.size(); ++k) {
     const Node& n = g.nodes[live[k]];
@@ -291,21 +294,31 @@ Tape compile_tape(const Graph& g) {
   }
   for (int q = 0; q < g.n_out; ++q) last[g.out[q]] = END;
   std::vector<int> free_regs; int nregs = 0;
+  auto alloc = [&]() { int d; if (!free_regs.empty()) { d = free_regs.back(); free_regs.pop_back(); } else d = nregs++; return d; };
   Tape t; t.words = {0, 0, 0, 0};
-  auto push = [&](uint32_t x, uint32_t a, uint32_t b, uint32_t c) {
-    t.words.insert(t.words.end(), {x, a, b, c}); t.n_instr++; };
+  auto push = [&](uint32_t x, uint32_t a, uint32_t b, uint32_t c) { t.words.insert(t.words.end(), {x, a, b, c}); t.n_instr++; };
+  auto konst = [&](double k) { int d = alloc(); float f = (float)k; uint32_t bits; std::memcpy(&bits, &f, 4);
+                               push((uint32_t)Op::Const | ((uint32_t)d << 8), bits, 0, 0); return d; };
   for (int k = 0; k < (int)live.size(); ++k) {
     int i = live[k]; const Node& n = g.nodes[i];
-    uint32_t ra = n.a >= 0 ? reg[n.a] : 0, rb = n.b >= 0 ? reg[n.b] : 0, rc = n.c >= 0 ? reg[n.c] : 0;
-    for (int o : {n.a, n.b, n.c}) if (o >= 0 && last[o] == k && reg[o] >= 0) { free_regs.push_back(reg[o]); reg[o] = -2 - reg[o]; }
-    int d;
-    if (!free_regs.empty()) { d = free_regs.back(); free_regs.pop_back(); } else d = nregs++;
-    // operands freed above were read into ra/rb/rc already; the interpreter reads before it writes.
+    uint32_t ops[3] = {0, 0, 0}; std::vector<int> temps;
+    int srcs[3] = {n.a, n.b, n.c};
+    for (int j = 0; j < 3; ++j) {
+      int o = srcs[j]; if (o < 0) continue;
+      if (g.nodes[o].op == Op::Const) { int d = konst(g.nodes[o].k); temps.push_back(d); ops[j] = (uint32_t)d; }
+      else ops[j] = (uint32_t)reg[o];
+    }
+    for (int d : temps) free_regs.push_back(d);
+    for (int o : srcs) if (o >= 0 && g.nodes[o].op != Op::Const && last[o] == k && reg[o] >= 0) { free_regs.push_back(reg[o]); reg[o] = -2 - reg[o]; }
+    int d = alloc();  // operands were read into ops[]; the interpreter reads every operand before it writes
     reg[i] = d;
-    if (n.op == Op::Const) { float f = (float)n.k; uint32_t bits; std::memcpy(&bits, &f, 4); ra = bits; }
-    push((uint32_t)n.op | ((uint32_t)d << 8), ra, rb, rc);
+    push((uint32_t)n.op | ((uint32_t)d << 8), ops[0], ops[1], ops[2]);
   }
-  for (int q = 0; q < g.n_out; ++q) push(TAPE_OUT | ((uint32_t)q << 8), (uint32_t)reg[g.out[q]], 0, 0);
+  for (int q = 0; q < g.n_out; ++q) {
+    int o = g.out[q];
+    uint32_t r = g.nodes[o].op == Op::Const ? (uint32_t)konst(g.nodes[o].k) : (uint32_t)reg[o];
+    push(TAPE_OUT | ((uint32_t)q << 8), r, 0, 0);
+  }
   t.words[0] = (uint32_t)t.n_instr; t.words[1] = (uint32_t)nregs; t.n_regs = nregs;
   return t;
 }

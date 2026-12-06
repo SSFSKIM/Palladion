@@ -116,6 +116,23 @@ std::vector<ExprDef> make_exprs() {
   return v;
 }
 
+ExprDef make_epicycle_expr(int terms) {
+  ExprDef e; e.id = "S" + std::to_string(terms); e.name = "epicycles x" + std::to_string(terms);
+  e.formula = "sum_k r_k (cos(ks + p_k), sin(ks + p_k))"; e.kind = Kind::Curve; e.u0 = 0; e.u1 = 2 * PI; e.t = 1.37; e.extent = 5.0;
+  e.tags = {"loop", "size-probe"};
+  Builder b; E s = b.u(); E x = b.c(0), y = b.c(0);
+  for (int j = 0; j < terms; ++j) {
+    int k = j - terms / 2;
+    double r = 1.2 / (1.0 + k * k * 0.6), p = 0.7 * k + 0.3;
+    E a = (double)k * s + p;
+    x = x + r * cos(a); y = y + r * sin(a);
+  }
+  b.G.out[0] = x.id; b.G.out[1] = y.id; b.G.out[2] = b.c(0).id; b.G.n_out = 3;
+  e.g = b.G;
+  for (int k = 0; k < 3; ++k) { e.lo[k] = -1e30; e.hi[k] = 1e30; }
+  return e;
+}
+
 std::vector<Sample> make_samples(const ExprDef& e) {
   std::vector<Sample> s;
   // Neighbours of a special point: +-1 and +-2 ulp (probing branch decisions), except at exact zero, whose

@@ -13,6 +13,7 @@
 using namespace s5;
 
 static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static const size_t AUX_BYTES = 4u << 20;
 
 struct MtlPipeline : GpuPipeline { id<MTLComputePipelineState> pso; };
 
@@ -29,7 +30,7 @@ struct MetalBackend : Backend {
     bP = [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
     bUV = [dev newBufferWithLength:8 * 8192 options:MTLResourceStorageModeShared];
     bOut = [dev newBufferWithLength:4 * outFloats options:MTLResourceStorageModeShared];
-    bAux = [dev newBufferWithLength:65536 options:MTLResourceStorageModeShared];
+    bAux = [dev newBufferWithLength:AUX_BYTES options:MTLResourceStorageModeShared];
     opts = [MTLCompileOptions new];
     if (fastmath) { opts.mathMode = MTLMathModeFast; opts.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsFast; }
     else { opts.mathMode = MTLMathModeSafe; opts.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise; }
@@ -85,6 +86,7 @@ struct MetalBackend : Backend {
   void upload(const ParamsGPU& prm, const std::vector<Sample>* uv, const void* aux, size_t aux_bytes) {
     std::memcpy([bP contents], &prm, sizeof prm);
     if (uv) std::memcpy([bUV contents], uv->data(), uv->size() * sizeof(Sample));
+    if (aux_bytes > AUX_BYTES) { std::fprintf(stderr, "aux too large\n"); std::abort(); }
     if (aux_bytes) std::memcpy([bAux contents], aux, aux_bytes);
   }
   id<MTLCommandBuffer> encode(MtlPipeline& p, uint32_t count) {

@@ -7,6 +7,8 @@
 #include <cstring>
 #include <map>
 #include <unistd.h>
+#include <atomic>
+#include <thread>
 
 namespace s5 {
 
@@ -139,6 +141,11 @@ int harness_main(Backend& b, int argc, char** argv) {
   if (a.count("--slang-reuse-session")) slang_reuse_session(a["--slang-reuse-session"] == "1");
   c.nonce_base = (uint32_t)(getpid() * 7919u + (uint32_t)now_ms()) % 8000000u;
   auto exprs = make_exprs();
+  if (a.count("--scale")) {  // size probe instead of the 20 expressions
+    exprs.clear();
+    std::string l = a["--scale"]; size_t q = 0;
+    while (q < l.size()) { size_t z = l.find(',', q); if (z == std::string::npos) z = l.size(); exprs.push_back(make_epicycle_expr(std::stoi(l.substr(q, z - q)))); q = z + 1; }
+  }
   std::vector<std::string> paths = split(a.count("--paths") ? a["--paths"] : "slang,direct,interp,hoist");
   std::string only = a.count("--expr") ? a["--expr"] : "";
   bool need_interp = std::find(paths.begin(), paths.end(), "interp") != paths.end();
@@ -176,6 +183,32 @@ int harness_main(Backend& b, int argc, char** argv) {
             timing_json(r.t).c_str(), chk.c_str());
           std::fflush(stdout);
         }
+  } else if (mode == "batch") {
+    // A scene's first build (or an edit to a helper shared by many expressions) needs every expression's
+    // pipeline at once: wall-clock to create all 20 never-seen pipelines with T threads (direct path).
+    int reps = a.count("--reps") ? std::stoi(a["--reps"]) : 3;
+    { auto s = make_samples(exprs[0]); edit(c, "direct", exprs[0], s, false); }  // prime the compiler
+    for (int T : {1, 2, 4, 8})
+      for (int rep = 0; rep < reps; ++rep) {
+        std::vector<std::string> codes;
+        for (auto& e : exprs) {
+          EmitOptions o; o.nonce = c.next_nonce();
+          if (b.wants_spirv()) { auto w = emit_spirv(e.g, o); codes.emplace_back((const char*)w.data(), w.size() * 4); }
+          else codes.push_back(emit_kernel(e.g, Dialect::MSL, o));
+        }
+        std::vector<std::unique_ptr<GpuPipeline>> pipes(codes.size());
+        std::atomic<int> next{0}, fails{0};
+        double t0 = now_ms();
+        std::vector<std::thread> th;
+        for (int k = 0; k < T; ++k) th.emplace_back([&] {
+          for (int i; (i = next++) < (int)codes.size();) { Timing t; std::string err; pipes[i] = b.create(codes[i], t, err); if (!pipes[i]) fails++; }
+        });
+        for (auto& x : th) x.join();
+        double ms = now_ms() - t0;
+        std::printf("{\"event\":\"batch\",\"backend\":\"%s\",\"path\":\"direct\",\"threads\":%d,\"rep\":%d,\"pipelines\":%zu,\"fails\":%d,\"wall_ms\":%.3f}\n",
+          B, T, rep, codes.size(), fails.load(), ms);
+        std::fflush(stdout);
+      }
   } else if (mode == "frame") {
     int reps = a.count("--reps") ? std::stoi(a["--reps"]) : 30;
     const uint32_t N = 1u << 20;

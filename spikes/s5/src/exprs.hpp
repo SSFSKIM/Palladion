@@ -23,6 +23,8 @@ struct ExprDef {
 // `nonce` is folded in as an exactly-neutral edit (`+ nonce*0` would be folded away, so the
 // nonce instead enters as a distinct literal the kernel writes to its header): see emitters.
 std::vector<ExprDef> make_exprs();
+// Size probe: the epicycle curve of E15 with `terms` terms (a Fourier drawing scene uses hundreds).
+ExprDef make_epicycle_expr(int terms);
 
 struct Sample { float u, v; };
 std::vector<Sample> make_samples(const ExprDef& e);

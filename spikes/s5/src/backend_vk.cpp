@@ -22,7 +22,7 @@ double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::
 constexpr size_t MAX_SAMPLES = 1u << 16;                 // mode-0 samples (UV buffer, readback)
 constexpr size_t OUT_FLOATS = 4 + 8 * (size_t(1) << 20); // >= 4 + 12 * MAX_SAMPLES as well
 constexpr size_t READBACK_FLOATS = 4 + 12 * MAX_SAMPLES;
-constexpr size_t AUX_BYTES = 64 * 1024;
+constexpr size_t AUX_BYTES = 4u << 20;
 static_assert(OUT_FLOATS >= READBACK_FLOATS);
 
 VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,

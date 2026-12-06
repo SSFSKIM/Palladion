@@ -1,0 +1,11 @@
+[package]
+name = "s5_wgpu_runner"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wgpu = "31"
+pollster = "0.4"
+serde_json = "1"
+
+[workspace]
