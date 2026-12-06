@@ -1,0 +1,85 @@
+{
+  "background_rgba": [
+    0,
+    0,
+    0,
+    255
+  ],
+  "builder": "spikes/s1/workloads (cargo run --release -- all)",
+  "canvas": {
+    "height": 1080.0,
+    "units": "logical units, y down",
+    "width": 1920.0
+  },
+  "content": {
+    "circles": "18 circles, radii [0.5, 0.7, 1.0, 1.4, 2.0, 2.8, 4.0, 5.6, 8.0, 11.0, 16.0, 22.0, 32.0, 45.0, 64.0, 90.0, 128.0, 200.0], 4 cubics per circle",
+    "text": "48 glyph paths, Typst typst 0.15.1 (unknown commit) , New Computer Modern 34 pt (= 34 units), tracking 0.16 em",
+    "thin_quads": "180 rectangles 36 x 2.5 rotated at every whole degree 0..179, random sub-pixel centre offsets",
+    "thin_triangles": "180 isosceles triangles (36 long, base 8) at every degree + 0.5"
+  },
+  "counts": {
+    "clipped_layers": 0,
+    "draws": 426,
+    "filtered_layers": 0,
+    "filters": {
+      "blur": 0,
+      "drop_shadow": 0
+    },
+    "gradients": {
+      "linear_draws": 0,
+      "linear_paints": 0,
+      "radial_draws": 0,
+      "radial_paints": 0
+    },
+    "groups": 2,
+    "layers": 0,
+    "max_layer_depth": 0,
+    "nodes": 426,
+    "paints": 1,
+    "paths": 426,
+    "points": 3815,
+    "stops": 0,
+    "stroke_derived_draws": 0,
+    "translucent_draws": 0,
+    "verbs": 2829,
+    "verbs_by_kind": {
+      "close": 446,
+      "cubic": 716,
+      "line": 1221,
+      "move": 446,
+      "quad": 0
+    }
+  },
+  "file_bytes": 74608,
+  "format": "PDL v1 (spikes/s1/common/PDL-FORMAT.md)",
+  "frames": {
+    "count": 4,
+    "first": 0,
+    "fps": 60.0
+  },
+  "frames_note": "group 1 per frame: f0 identity; f1 translate(0.37, 0.61); f2 rotate 7 deg about (960, 540); f3 scale 1.13 about (960, 540)",
+  "group": "all draws use group 1",
+  "name": "F-coverage",
+  "purpose": "single-path coverage calibration: isolated opaque white shapes on black, no two within 2 units (checked on control-point bounding boxes), so every pixel's coverage belongs to one path",
+  "render_presets": [
+    {
+      "height_px": 1080,
+      "name": "1080p",
+      "scale": 1,
+      "width_px": 1920
+    },
+    {
+      "height_px": 2160,
+      "name": "4K",
+      "scale": 2,
+      "width_px": 3840
+    }
+  ],
+  "sources": [
+    {
+      "licence": "glyphs: New Computer Modern (GUST Font License / GPL3+FE for NCM10-Regular), embedded in the Typst CLI",
+      "name": "procedural + Typst glyph outlines"
+    }
+  ],
+  "stroke_expansion": "kurbo 0.13.1 stroke(), tolerance 0.01 units, nonzero"
+}
