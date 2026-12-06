@@ -1,0 +1,200 @@
+{"fixture": "F-abut-white", "frame": 0, "scale": 1, "mode": "mask64", "psnr_db": 58.643247847743616, "max_abs_code": 31, "px_ge1": 3337, "px_ge3": 2518}
+{"fixture": "F-abut-white", "frame": 1, "scale": 1, "mode": "mask64", "psnr_db": 58.41037043133756, "max_abs_code": 29, "px_ge1": 9326, "px_ge3": 2496}
+{"fixture": "F-abut-white", "frame": 2, "scale": 1, "mode": "mask64", "psnr_db": 57.46316720122895, "max_abs_code": 32, "px_ge1": 8484, "px_ge3": 5322}
+{"fixture": "F-abut-white", "frame": 3, "scale": 1, "mode": "mask64", "psnr_db": 59.84023331723311, "max_abs_code": 31, "px_ge1": 4846, "px_ge3": 1878}
+{"fixture": "F-abut-white", "frame": 0, "scale": 1, "mode": "mask256", "psnr_db": 59.30118031619731, "max_abs_code": 25, "px_ge1": 3353, "px_ge3": 2491}
+{"fixture": "F-abut-white", "frame": 1, "scale": 1, "mode": "mask256", "psnr_db": 59.16616421647923, "max_abs_code": 24, "px_ge1": 9337, "px_ge3": 2505}
+{"fixture": "F-abut-white", "frame": 2, "scale": 1, "mode": "mask256", "psnr_db": 59.21075182090299, "max_abs_code": 25, "px_ge1": 7460, "px_ge3": 2784}
+{"fixture": "F-abut-white", "frame": 3, "scale": 1, "mode": "mask256", "psnr_db": 60.631701183443084, "max_abs_code": 25, "px_ge1": 3414, "px_ge3": 1899}
+{"fixture": "F-abut-white", "frame": 0, "scale": 1, "mode": "hybrid64", "psnr_db": 59.23794873362699, "max_abs_code": 24, "px_ge1": 3373, "px_ge3": 2480}
+{"fixture": "F-abut-white", "frame": 1, "scale": 1, "mode": "hybrid64", "psnr_db": 59.206503811697, "max_abs_code": 24, "px_ge1": 4281, "px_ge3": 2497}
+{"fixture": "F-abut-white", "frame": 2, "scale": 1, "mode": "hybrid64", "psnr_db": 59.159371064539314, "max_abs_code": 24, "px_ge1": 4088, "px_ge3": 2827}
+{"fixture": "F-abut-white", "frame": 3, "scale": 1, "mode": "hybrid64", "psnr_db": 60.47279372659315, "max_abs_code": 24, "px_ge1": 3604, "px_ge3": 1903}
+{"fixture": "F-abut-white", "frame": 0, "scale": 1, "mode": "hybrid256", "psnr_db": 59.379772115252784, "max_abs_code": 24, "px_ge1": 3360, "px_ge3": 2456}
+{"fixture": "F-abut-white", "frame": 1, "scale": 1, "mode": "hybrid256", "psnr_db": 59.38119640243624, "max_abs_code": 24, "px_ge1": 4269, "px_ge3": 2489}
+{"fixture": "F-abut-white", "frame": 2, "scale": 1, "mode": "hybrid256", "psnr_db": 59.51243476714595, "max_abs_code": 24, "px_ge1": 3944, "px_ge3": 2409}
+{"fixture": "F-abut-white", "frame": 3, "scale": 1, "mode": "hybrid256", "psnr_db": 60.67313613216669, "max_abs_code": 24, "px_ge1": 3428, "px_ge3": 1892}
+{"fixture": "F-abut-white", "frame": 0, "scale": 1, "mode": "analytic", "psnr_db": 29.62824989561102, "max_abs_code": 92, "px_ge1": 110792, "px_ge3": 103303}
+{"fixture": "F-abut-white", "frame": 1, "scale": 1, "mode": "analytic", "psnr_db": 29.64588797747767, "max_abs_code": 96, "px_ge1": 110878, "px_ge3": 103408}
+{"fixture": "F-abut-white", "frame": 2, "scale": 1, "mode": "analytic", "psnr_db": 29.67924588855224, "max_abs_code": 95, "px_ge1": 110757, "px_ge3": 103057}
+{"fixture": "F-abut-white", "frame": 3, "scale": 1, "mode": "analytic", "psnr_db": 29.355680014015306, "max_abs_code": 95, "px_ge1": 118460, "px_ge3": 109812}
+{"fixture": "F-abut-white", "frame": 0, "scale": 2, "mode": "mask64", "psnr_db": 59.81045024944705, "max_abs_code": 31, "px_ge1": 6814, "px_ge3": 5662}
+{"fixture": "F-abut-white", "frame": 1, "scale": 2, "mode": "mask64", "psnr_db": 59.6473508329813, "max_abs_code": 35, "px_ge1": 12096, "px_ge3": 5642}
+{"fixture": "F-abut-white", "frame": 2, "scale": 2, "mode": "mask64", "psnr_db": 59.074004033674974, "max_abs_code": 36, "px_ge1": 17130, "px_ge3": 11300}
+{"fixture": "F-abut-white", "frame": 3, "scale": 2, "mode": "mask64", "psnr_db": 60.02272135341449, "max_abs_code": 36, "px_ge1": 8078, "px_ge3": 4351}
+{"fixture": "F-abut-white", "frame": 0, "scale": 2, "mode": "mask256", "psnr_db": 60.181948545726165, "max_abs_code": 26, "px_ge1": 6897, "px_ge3": 5674}
+{"fixture": "F-abut-white", "frame": 1, "scale": 2, "mode": "mask256", "psnr_db": 60.10428606065869, "max_abs_code": 25, "px_ge1": 12123, "px_ge3": 5591}
+{"fixture": "F-abut-white", "frame": 2, "scale": 2, "mode": "mask256", "psnr_db": 60.31211799590373, "max_abs_code": 28, "px_ge1": 15141, "px_ge3": 6148}
+{"fixture": "F-abut-white", "frame": 3, "scale": 2, "mode": "mask256", "psnr_db": 60.532035818940486, "max_abs_code": 26, "px_ge1": 5242, "px_ge3": 4328}
+{"fixture": "F-abut-white", "frame": 0, "scale": 2, "mode": "hybrid64", "psnr_db": 60.18419107030756, "max_abs_code": 24, "px_ge1": 6909, "px_ge3": 5664}
+{"fixture": "F-abut-white", "frame": 1, "scale": 2, "mode": "hybrid64", "psnr_db": 60.152037422887794, "max_abs_code": 24, "px_ge1": 7288, "px_ge3": 5612}
+{"fixture": "F-abut-white", "frame": 2, "scale": 2, "mode": "hybrid64", "psnr_db": 60.386936985945646, "max_abs_code": 25, "px_ge1": 7524, "px_ge3": 5788}
+{"fixture": "F-abut-white", "frame": 3, "scale": 2, "mode": "hybrid64", "psnr_db": 60.544710210368, "max_abs_code": 24, "px_ge1": 5422, "px_ge3": 4355}
+{"fixture": "F-abut-white", "frame": 0, "scale": 2, "mode": "hybrid256", "psnr_db": 60.23299978749279, "max_abs_code": 24, "px_ge1": 6911, "px_ge3": 5647}
+{"fixture": "F-abut-white", "frame": 1, "scale": 2, "mode": "hybrid256", "psnr_db": 60.20872645816446, "max_abs_code": 24, "px_ge1": 7274, "px_ge3": 5581}
+{"fixture": "F-abut-white", "frame": 2, "scale": 2, "mode": "hybrid256", "psnr_db": 60.50577957673298, "max_abs_code": 25, "px_ge1": 7375, "px_ge3": 5380}
+{"fixture": "F-abut-white", "frame": 3, "scale": 2, "mode": "hybrid256", "psnr_db": 60.59049868702203, "max_abs_code": 24, "px_ge1": 5237, "px_ge3": 4320}
+{"fixture": "F-abut-white", "frame": 0, "scale": 2, "mode": "analytic", "psnr_db": 32.62338536337461, "max_abs_code": 92, "px_ge1": 224616, "px_ge3": 209763}
+{"fixture": "F-abut-white", "frame": 1, "scale": 2, "mode": "analytic", "psnr_db": 32.643136272698776, "max_abs_code": 91, "px_ge1": 224541, "px_ge3": 209818}
+{"fixture": "F-abut-white", "frame": 2, "scale": 2, "mode": "analytic", "psnr_db": 32.67437137380804, "max_abs_code": 92, "px_ge1": 224669, "px_ge3": 209205}
+{"fixture": "F-abut-white", "frame": 3, "scale": 2, "mode": "analytic", "psnr_db": 32.339938238587614, "max_abs_code": 98, "px_ge1": 238174, "px_ge3": 222817}
+{"fixture": "F-abut-color", "frame": 0, "scale": 1, "mode": "mask64", "psnr_db": 54.31748318096503, "max_abs_code": 30, "px_ge1": 93448, "px_ge3": 34836}
+{"fixture": "F-abut-color", "frame": 1, "scale": 1, "mode": "mask64", "psnr_db": 54.303194882153164, "max_abs_code": 29, "px_ge1": 96703, "px_ge3": 34994}
+{"fixture": "F-abut-color", "frame": 2, "scale": 1, "mode": "mask64", "psnr_db": 54.00708013991864, "max_abs_code": 28, "px_ge1": 98839, "px_ge3": 37926}
+{"fixture": "F-abut-color", "frame": 3, "scale": 1, "mode": "mask64", "psnr_db": 54.185383684953166, "max_abs_code": 30, "px_ge1": 101141, "px_ge3": 36859}
+{"fixture": "F-abut-color", "frame": 0, "scale": 1, "mode": "mask256", "psnr_db": 56.7940341353365, "max_abs_code": 24, "px_ge1": 74807, "px_ge3": 12582}
+{"fixture": "F-abut-color", "frame": 1, "scale": 1, "mode": "mask256", "psnr_db": 56.77784177730707, "max_abs_code": 24, "px_ge1": 76527, "px_ge3": 12700}
+{"fixture": "F-abut-color", "frame": 2, "scale": 1, "mode": "mask256", "psnr_db": 56.77963667106536, "max_abs_code": 25, "px_ge1": 79628, "px_ge3": 12912}
+{"fixture": "F-abut-color", "frame": 3, "scale": 1, "mode": "mask256", "psnr_db": 56.77842081795489, "max_abs_code": 24, "px_ge1": 80421, "px_ge3": 12804}
+{"fixture": "F-abut-color", "frame": 0, "scale": 1, "mode": "hybrid64", "psnr_db": 54.38977117797969, "max_abs_code": 26, "px_ge1": 93500, "px_ge3": 34805}
+{"fixture": "F-abut-color", "frame": 1, "scale": 1, "mode": "hybrid64", "psnr_db": 54.38493499143981, "max_abs_code": 23, "px_ge1": 96336, "px_ge3": 34984}
+{"fixture": "F-abut-color", "frame": 2, "scale": 1, "mode": "hybrid64", "psnr_db": 54.242386019201305, "max_abs_code": 27, "px_ge1": 96030, "px_ge3": 35728}
+{"fixture": "F-abut-color", "frame": 3, "scale": 1, "mode": "hybrid64", "psnr_db": 54.24495112338391, "max_abs_code": 26, "px_ge1": 100007, "px_ge3": 36881}
+{"fixture": "F-abut-color", "frame": 0, "scale": 1, "mode": "hybrid256", "psnr_db": 56.809920102507206, "max_abs_code": 23, "px_ge1": 74813, "px_ge3": 12561}
+{"fixture": "F-abut-color", "frame": 1, "scale": 1, "mode": "hybrid256", "psnr_db": 56.79485400154047, "max_abs_code": 23, "px_ge1": 77609, "px_ge3": 12669}
+{"fixture": "F-abut-color", "frame": 2, "scale": 1, "mode": "hybrid256", "psnr_db": 56.83796222584124, "max_abs_code": 24, "px_ge1": 77509, "px_ge3": 12671}
+{"fixture": "F-abut-color", "frame": 3, "scale": 1, "mode": "hybrid256", "psnr_db": 56.78585165775759, "max_abs_code": 24, "px_ge1": 80139, "px_ge3": 12812}
+{"fixture": "F-abut-color", "frame": 0, "scale": 1, "mode": "analytic", "psnr_db": 33.96558185111508, "max_abs_code": 76, "px_ge1": 111005, "px_ge3": 102678}
+{"fixture": "F-abut-color", "frame": 1, "scale": 1, "mode": "analytic", "psnr_db": 33.99079769511252, "max_abs_code": 75, "px_ge1": 113871, "px_ge3": 102728}
+{"fixture": "F-abut-color", "frame": 2, "scale": 1, "mode": "analytic", "psnr_db": 34.02495795919119, "max_abs_code": 74, "px_ge1": 112840, "px_ge3": 102266}
+{"fixture": "F-abut-color", "frame": 3, "scale": 1, "mode": "analytic", "psnr_db": 33.69038740461393, "max_abs_code": 77, "px_ge1": 118623, "px_ge3": 109185}
+{"fixture": "F-abut-color", "frame": 0, "scale": 2, "mode": "mask64", "psnr_db": 56.966915471080554, "max_abs_code": 30, "px_ge1": 188859, "px_ge3": 71246}
+{"fixture": "F-abut-color", "frame": 1, "scale": 2, "mode": "mask64", "psnr_db": 56.959589364912986, "max_abs_code": 34, "px_ge1": 197140, "px_ge3": 71222}
+{"fixture": "F-abut-color", "frame": 2, "scale": 2, "mode": "mask64", "psnr_db": 56.73425265918894, "max_abs_code": 34, "px_ge1": 199710, "px_ge3": 76733}
+{"fixture": "F-abut-color", "frame": 3, "scale": 2, "mode": "mask64", "psnr_db": 56.67347916528588, "max_abs_code": 34, "px_ge1": 202954, "px_ge3": 74589}
+{"fixture": "F-abut-color", "frame": 0, "scale": 2, "mode": "mask256", "psnr_db": 59.19823279541943, "max_abs_code": 26, "px_ge1": 151272, "px_ge3": 26197}
+{"fixture": "F-abut-color", "frame": 1, "scale": 2, "mode": "mask256", "psnr_db": 59.17077539993278, "max_abs_code": 25, "px_ge1": 157144, "px_ge3": 26144}
+{"fixture": "F-abut-color", "frame": 2, "scale": 2, "mode": "mask256", "psnr_db": 59.24741289825427, "max_abs_code": 27, "px_ge1": 161048, "px_ge3": 26538}
+{"fixture": "F-abut-color", "frame": 3, "scale": 2, "mode": "mask256", "psnr_db": 58.89101375730923, "max_abs_code": 26, "px_ge1": 161804, "px_ge3": 26500}
+{"fixture": "F-abut-color", "frame": 0, "scale": 2, "mode": "hybrid64", "psnr_db": 57.034254491753416, "max_abs_code": 25, "px_ge1": 188985, "px_ge3": 71236}
+{"fixture": "F-abut-color", "frame": 1, "scale": 2, "mode": "hybrid64", "psnr_db": 57.04348465697439, "max_abs_code": 25, "px_ge1": 193311, "px_ge3": 71221}
+{"fixture": "F-abut-color", "frame": 2, "scale": 2, "mode": "hybrid64", "psnr_db": 56.976890540228396, "max_abs_code": 28, "px_ge1": 193427, "px_ge3": 71961}
+{"fixture": "F-abut-color", "frame": 3, "scale": 2, "mode": "hybrid64", "psnr_db": 56.75715728019703, "max_abs_code": 26, "px_ge1": 200302, "px_ge3": 74589}
+{"fixture": "F-abut-color", "frame": 0, "scale": 2, "mode": "hybrid256", "psnr_db": 59.211161406306445, "max_abs_code": 24, "px_ge1": 151292, "px_ge3": 26190}
+{"fixture": "F-abut-color", "frame": 1, "scale": 2, "mode": "hybrid256", "psnr_db": 59.19644228640314, "max_abs_code": 24, "px_ge1": 155380, "px_ge3": 26161}
+{"fixture": "F-abut-color", "frame": 2, "scale": 2, "mode": "hybrid256", "psnr_db": 59.298807259413586, "max_abs_code": 24, "px_ge1": 156297, "px_ge3": 26053}
+{"fixture": "F-abut-color", "frame": 3, "scale": 2, "mode": "hybrid256", "psnr_db": 58.908636491404465, "max_abs_code": 24, "px_ge1": 160309, "px_ge3": 26488}
+{"fixture": "F-abut-color", "frame": 0, "scale": 2, "mode": "analytic", "psnr_db": 36.958113764510394, "max_abs_code": 76, "px_ge1": 225019, "px_ge3": 208509}
+{"fixture": "F-abut-color", "frame": 1, "scale": 2, "mode": "analytic", "psnr_db": 36.97603126752193, "max_abs_code": 76, "px_ge1": 228955, "px_ge3": 208602}
+{"fixture": "F-abut-color", "frame": 2, "scale": 2, "mode": "analytic", "psnr_db": 37.00798235472871, "max_abs_code": 77, "px_ge1": 228708, "px_ge3": 207869}
+{"fixture": "F-abut-color", "frame": 3, "scale": 2, "mode": "analytic", "psnr_db": 36.661760666763705, "max_abs_code": 76, "px_ge1": 238628, "px_ge3": 221531}
+{"fixture": "F-axis", "frame": 0, "scale": 1, "mode": "mask64", "psnr_db": 64.22216009332436, "max_abs_code": 10, "px_ge1": 40386, "px_ge3": 1683}
+{"fixture": "F-axis", "frame": 1, "scale": 1, "mode": "mask64", "psnr_db": 65.29303462500542, "max_abs_code": 9, "px_ge1": 38111, "px_ge3": 827}
+{"fixture": "F-axis", "frame": 2, "scale": 1, "mode": "mask64", "psnr_db": 64.05019683621171, "max_abs_code": 9, "px_ge1": 39347, "px_ge3": 2633}
+{"fixture": "F-axis", "frame": 3, "scale": 1, "mode": "mask64", "psnr_db": 64.38394497823684, "max_abs_code": 9, "px_ge1": 36403, "px_ge3": 2689}
+{"fixture": "F-axis", "frame": 0, "scale": 1, "mode": "mask256", "psnr_db": 73.57997466059304, "max_abs_code": 3, "px_ge1": 11894, "px_ge3": 5}
+{"fixture": "F-axis", "frame": 1, "scale": 1, "mode": "mask256", "psnr_db": 73.08095347760033, "max_abs_code": 4, "px_ge1": 13683, "px_ge3": 4}
+{"fixture": "F-axis", "frame": 2, "scale": 1, "mode": "mask256", "psnr_db": 72.9112937720304, "max_abs_code": 4, "px_ge1": 14816, "px_ge3": 11}
+{"fixture": "F-axis", "frame": 3, "scale": 1, "mode": "mask256", "psnr_db": 72.43074978021517, "max_abs_code": 4, "px_ge1": 14939, "px_ge3": 9}
+{"fixture": "F-axis", "frame": 0, "scale": 1, "mode": "hybrid64", "psnr_db": 71.92814342046442, "max_abs_code": 10, "px_ge1": 16015, "px_ge3": 51}
+{"fixture": "F-axis", "frame": 1, "scale": 1, "mode": "hybrid64", "psnr_db": 71.80220193731758, "max_abs_code": 9, "px_ge1": 16678, "px_ge3": 297}
+{"fixture": "F-axis", "frame": 2, "scale": 1, "mode": "hybrid64", "psnr_db": 72.58977302616736, "max_abs_code": 9, "px_ge1": 15300, "px_ge3": 72}
+{"fixture": "F-axis", "frame": 3, "scale": 1, "mode": "hybrid64", "psnr_db": 71.51191206857081, "max_abs_code": 7, "px_ge1": 14340, "px_ge3": 730}
+{"fixture": "F-axis", "frame": 0, "scale": 1, "mode": "hybrid256", "psnr_db": 78.30134644657153, "max_abs_code": 3, "px_ge1": 6813, "px_ge3": 2}
+{"fixture": "F-axis", "frame": 1, "scale": 1, "mode": "hybrid256", "psnr_db": 77.08571713349767, "max_abs_code": 2, "px_ge1": 8747, "px_ge3": 0}
+{"fixture": "F-axis", "frame": 2, "scale": 1, "mode": "hybrid256", "psnr_db": 77.27371998839098, "max_abs_code": 3, "px_ge1": 8698, "px_ge3": 6}
+{"fixture": "F-axis", "frame": 3, "scale": 1, "mode": "hybrid256", "psnr_db": 77.4117137570662, "max_abs_code": 3, "px_ge1": 8215, "px_ge3": 4}
+{"fixture": "F-axis", "frame": 0, "scale": 1, "mode": "analytic", "psnr_db": 40.7139236102048, "max_abs_code": 72, "px_ge1": 20285, "px_ge3": 15786}
+{"fixture": "F-axis", "frame": 1, "scale": 1, "mode": "analytic", "psnr_db": 41.63001430970938, "max_abs_code": 70, "px_ge1": 21358, "px_ge3": 17010}
+{"fixture": "F-axis", "frame": 2, "scale": 1, "mode": "analytic", "psnr_db": 40.531559644058134, "max_abs_code": 72, "px_ge1": 22363, "px_ge3": 17485}
+{"fixture": "F-axis", "frame": 3, "scale": 1, "mode": "analytic", "psnr_db": 41.68252914571081, "max_abs_code": 69, "px_ge1": 19998, "px_ge3": 15752}
+{"fixture": "F-axis", "frame": 0, "scale": 2, "mode": "mask64", "psnr_db": 67.1006431991776, "max_abs_code": 10, "px_ge1": 81309, "px_ge3": 3257}
+{"fixture": "F-axis", "frame": 1, "scale": 2, "mode": "mask64", "psnr_db": 67.50393306757103, "max_abs_code": 9, "px_ge1": 74205, "px_ge3": 2588}
+{"fixture": "F-axis", "frame": 2, "scale": 2, "mode": "mask64", "psnr_db": 67.47925730674294, "max_abs_code": 8, "px_ge1": 85942, "px_ge3": 1694}
+{"fixture": "F-axis", "frame": 3, "scale": 2, "mode": "mask64", "psnr_db": 67.58372643904202, "max_abs_code": 10, "px_ge1": 77904, "px_ge3": 1568}
+{"fixture": "F-axis", "frame": 0, "scale": 2, "mode": "mask256", "psnr_db": 74.60848976206529, "max_abs_code": 4, "px_ge1": 36137, "px_ge3": 11}
+{"fixture": "F-axis", "frame": 1, "scale": 2, "mode": "mask256", "psnr_db": 76.3159820702877, "max_abs_code": 3, "px_ge1": 25775, "px_ge3": 9}
+{"fixture": "F-axis", "frame": 2, "scale": 2, "mode": "mask256", "psnr_db": 75.81723174537814, "max_abs_code": 5, "px_ge1": 28438, "px_ge3": 8}
+{"fixture": "F-axis", "frame": 3, "scale": 2, "mode": "mask256", "psnr_db": 75.88023352889708, "max_abs_code": 3, "px_ge1": 27261, "px_ge3": 8}
+{"fixture": "F-axis", "frame": 0, "scale": 2, "mode": "hybrid64", "psnr_db": 76.35346364406898, "max_abs_code": 10, "px_ge1": 29492, "px_ge3": 64}
+{"fixture": "F-axis", "frame": 1, "scale": 2, "mode": "hybrid64", "psnr_db": 76.1052712756061, "max_abs_code": 9, "px_ge1": 27973, "px_ge3": 74}
+{"fixture": "F-axis", "frame": 2, "scale": 2, "mode": "hybrid64", "psnr_db": 75.61867799319802, "max_abs_code": 8, "px_ge1": 33630, "px_ge3": 70}
+{"fixture": "F-axis", "frame": 3, "scale": 2, "mode": "hybrid64", "psnr_db": 75.68703961409354, "max_abs_code": 10, "px_ge1": 30288, "px_ge3": 51}
+{"fixture": "F-axis", "frame": 0, "scale": 2, "mode": "hybrid256", "psnr_db": 80.66565836886475, "max_abs_code": 4, "px_ge1": 16906, "px_ge3": 3}
+{"fixture": "F-axis", "frame": 1, "scale": 2, "mode": "hybrid256", "psnr_db": 81.21311631069277, "max_abs_code": 3, "px_ge1": 14255, "px_ge3": 4}
+{"fixture": "F-axis", "frame": 2, "scale": 2, "mode": "hybrid256", "psnr_db": 80.2238336931314, "max_abs_code": 4, "px_ge1": 17325, "px_ge3": 1}
+{"fixture": "F-axis", "frame": 3, "scale": 2, "mode": "hybrid256", "psnr_db": 80.46123597784108, "max_abs_code": 3, "px_ge1": 15604, "px_ge3": 1}
+{"fixture": "F-axis", "frame": 0, "scale": 2, "mode": "analytic", "psnr_db": 44.723297495605856, "max_abs_code": 69, "px_ge1": 41120, "px_ge3": 34282}
+{"fixture": "F-axis", "frame": 1, "scale": 2, "mode": "analytic", "psnr_db": 44.41256227339942, "max_abs_code": 71, "px_ge1": 40528, "px_ge3": 33919}
+{"fixture": "F-axis", "frame": 2, "scale": 2, "mode": "analytic", "psnr_db": 44.32928606330515, "max_abs_code": 73, "px_ge1": 45137, "px_ge3": 36686}
+{"fixture": "F-axis", "frame": 3, "scale": 2, "mode": "analytic", "psnr_db": 44.88342872909982, "max_abs_code": 72, "px_ge1": 40279, "px_ge3": 32186}
+{"fixture": "F-mask", "frame": 0, "scale": 1, "mode": "mask64", "psnr_db": 60.998091165545205, "max_abs_code": 77, "px_ge1": 20220, "px_ge3": 2863}
+{"fixture": "F-mask", "frame": 1, "scale": 1, "mode": "mask64", "psnr_db": 60.920880866993656, "max_abs_code": 65, "px_ge1": 20885, "px_ge3": 2933}
+{"fixture": "F-mask", "frame": 2, "scale": 1, "mode": "mask64", "psnr_db": 61.2567966287225, "max_abs_code": 75, "px_ge1": 21318, "px_ge3": 2930}
+{"fixture": "F-mask", "frame": 3, "scale": 1, "mode": "mask64", "psnr_db": 60.37696405712034, "max_abs_code": 68, "px_ge1": 27095, "px_ge3": 3359}
+{"fixture": "F-mask", "frame": 0, "scale": 1, "mode": "mask256", "psnr_db": 62.039803463279135, "max_abs_code": 77, "px_ge1": 19345, "px_ge3": 1415}
+{"fixture": "F-mask", "frame": 1, "scale": 1, "mode": "mask256", "psnr_db": 62.206573270501046, "max_abs_code": 63, "px_ge1": 19943, "px_ge3": 1442}
+{"fixture": "F-mask", "frame": 2, "scale": 1, "mode": "mask256", "psnr_db": 62.39598172513326, "max_abs_code": 76, "px_ge1": 20423, "px_ge3": 1465}
+{"fixture": "F-mask", "frame": 3, "scale": 1, "mode": "mask256", "psnr_db": 61.43069430370882, "max_abs_code": 68, "px_ge1": 26063, "px_ge3": 1668}
+{"fixture": "F-mask", "frame": 0, "scale": 1, "mode": "hybrid64", "psnr_db": 56.14920381455751, "max_abs_code": 79, "px_ge1": 19999, "px_ge3": 2932}
+{"fixture": "F-mask", "frame": 1, "scale": 1, "mode": "hybrid64", "psnr_db": 56.161476786788384, "max_abs_code": 77, "px_ge1": 20669, "px_ge3": 3006}
+{"fixture": "F-mask", "frame": 2, "scale": 1, "mode": "hybrid64", "psnr_db": 55.93726911561437, "max_abs_code": 75, "px_ge1": 21074, "px_ge3": 2974}
+{"fixture": "F-mask", "frame": 3, "scale": 1, "mode": "hybrid64", "psnr_db": 55.39804948762615, "max_abs_code": 85, "px_ge1": 26834, "px_ge3": 3414}
+{"fixture": "F-mask", "frame": 0, "scale": 1, "mode": "hybrid256", "psnr_db": 56.39755518796502, "max_abs_code": 79, "px_ge1": 19261, "px_ge3": 1753}
+{"fixture": "F-mask", "frame": 1, "scale": 1, "mode": "hybrid256", "psnr_db": 56.419676397941096, "max_abs_code": 77, "px_ge1": 19868, "px_ge3": 1803}
+{"fixture": "F-mask", "frame": 2, "scale": 1, "mode": "hybrid256", "psnr_db": 56.1622886765669, "max_abs_code": 75, "px_ge1": 20294, "px_ge3": 1853}
+{"fixture": "F-mask", "frame": 3, "scale": 1, "mode": "hybrid256", "psnr_db": 55.630212038610324, "max_abs_code": 85, "px_ge1": 25887, "px_ge3": 2064}
+{"fixture": "F-mask", "frame": 0, "scale": 1, "mode": "analytic", "psnr_db": 48.25061445049687, "max_abs_code": 79, "px_ge1": 20850, "px_ge3": 5602}
+{"fixture": "F-mask", "frame": 1, "scale": 1, "mode": "analytic", "psnr_db": 48.177574814353406, "max_abs_code": 81, "px_ge1": 21442, "px_ge3": 5730}
+{"fixture": "F-mask", "frame": 2, "scale": 1, "mode": "analytic", "psnr_db": 48.155525959783674, "max_abs_code": 78, "px_ge1": 21975, "px_ge3": 5765}
+{"fixture": "F-mask", "frame": 3, "scale": 1, "mode": "analytic", "psnr_db": 47.52973132544672, "max_abs_code": 85, "px_ge1": 27760, "px_ge3": 6635}
+{"fixture": "F-mask", "frame": 0, "scale": 2, "mode": "mask64", "psnr_db": 62.388020244037364, "max_abs_code": 87, "px_ge1": 70501, "px_ge3": 5765}
+{"fixture": "F-mask", "frame": 1, "scale": 2, "mode": "mask64", "psnr_db": 62.70825882619917, "max_abs_code": 82, "px_ge1": 72198, "px_ge3": 5831}
+{"fixture": "F-mask", "frame": 2, "scale": 2, "mode": "mask64", "psnr_db": 62.538539669521036, "max_abs_code": 79, "px_ge1": 74451, "px_ge3": 5917}
+{"fixture": "F-mask", "frame": 3, "scale": 2, "mode": "mask64", "psnr_db": 61.49652497304831, "max_abs_code": 67, "px_ge1": 95992, "px_ge3": 6845}
+{"fixture": "F-mask", "frame": 0, "scale": 2, "mode": "mask256", "psnr_db": 63.097977516386294, "max_abs_code": 85, "px_ge1": 68698, "px_ge3": 2935}
+{"fixture": "F-mask", "frame": 1, "scale": 2, "mode": "mask256", "psnr_db": 63.49457424518491, "max_abs_code": 81, "px_ge1": 70436, "px_ge3": 2854}
+{"fixture": "F-mask", "frame": 2, "scale": 2, "mode": "mask256", "psnr_db": 63.31130102947331, "max_abs_code": 81, "px_ge1": 72429, "px_ge3": 3007}
+{"fixture": "F-mask", "frame": 3, "scale": 2, "mode": "mask256", "psnr_db": 62.287299928106286, "max_abs_code": 70, "px_ge1": 93678, "px_ge3": 3498}
+{"fixture": "F-mask", "frame": 0, "scale": 2, "mode": "hybrid64", "psnr_db": 58.33647264732086, "max_abs_code": 84, "px_ge1": 69955, "px_ge3": 5812}
+{"fixture": "F-mask", "frame": 1, "scale": 2, "mode": "hybrid64", "psnr_db": 58.48109814287393, "max_abs_code": 83, "px_ge1": 71644, "px_ge3": 5855}
+{"fixture": "F-mask", "frame": 2, "scale": 2, "mode": "hybrid64", "psnr_db": 58.35026049227896, "max_abs_code": 81, "px_ge1": 73828, "px_ge3": 5980}
+{"fixture": "F-mask", "frame": 3, "scale": 2, "mode": "hybrid64", "psnr_db": 57.62118470520492, "max_abs_code": 83, "px_ge1": 95295, "px_ge3": 6891}
+{"fixture": "F-mask", "frame": 0, "scale": 2, "mode": "hybrid256", "psnr_db": 58.51144470161315, "max_abs_code": 84, "px_ge1": 68444, "px_ge3": 3661}
+{"fixture": "F-mask", "frame": 1, "scale": 2, "mode": "hybrid256", "psnr_db": 58.65980127393223, "max_abs_code": 83, "px_ge1": 70195, "px_ge3": 3597}
+{"fixture": "F-mask", "frame": 2, "scale": 2, "mode": "hybrid256", "psnr_db": 58.54631673321823, "max_abs_code": 81, "px_ge1": 72133, "px_ge3": 3766}
+{"fixture": "F-mask", "frame": 3, "scale": 2, "mode": "hybrid256", "psnr_db": 57.797997462013214, "max_abs_code": 83, "px_ge1": 93347, "px_ge3": 4284}
+{"fixture": "F-mask", "frame": 0, "scale": 2, "mode": "analytic", "psnr_db": 51.18129697168789, "max_abs_code": 84, "px_ge1": 71731, "px_ge3": 11298}
+{"fixture": "F-mask", "frame": 1, "scale": 2, "mode": "analytic", "psnr_db": 51.15193436615516, "max_abs_code": 83, "px_ge1": 73465, "px_ge3": 11408}
+{"fixture": "F-mask", "frame": 2, "scale": 2, "mode": "analytic", "psnr_db": 51.092681062302525, "max_abs_code": 81, "px_ge1": 75626, "px_ge3": 11643}
+{"fixture": "F-mask", "frame": 3, "scale": 2, "mode": "analytic", "psnr_db": 50.496286931218876, "max_abs_code": 83, "px_ge1": 97372, "px_ge3": 13400}
+{"fixture": "F-coverage", "frame": 0, "scale": 1, "mode": "mask64", "psnr_db": 50.098828503882764, "max_abs_code": 45, "px_ge1": 39530, "px_ge3": 23520, "cov_err_max": 0.17631563544273376, "cov_err_rms_edge": 0.02425839751958847, "cov_err_p999_edge": 0.11564715206623077, "edge_px": 45757}
+{"fixture": "F-coverage", "frame": 1, "scale": 1, "mode": "mask64", "psnr_db": 50.0906365066399, "max_abs_code": 41, "px_ge1": 39753, "px_ge3": 23501, "cov_err_max": 0.16065877676010132, "cov_err_rms_edge": 0.024288630113005638, "cov_err_p999_edge": 0.11345614492893219, "edge_px": 45779}
+{"fixture": "F-coverage", "frame": 2, "scale": 1, "mode": "mask64", "psnr_db": 50.13062154190276, "max_abs_code": 39, "px_ge1": 38876, "px_ge3": 23207, "cov_err_max": 0.1517297625541687, "cov_err_rms_edge": 0.024454500526189804, "cov_err_p999_edge": 0.11571740359067917, "edge_px": 44714}
+{"fixture": "F-coverage", "frame": 3, "scale": 1, "mode": "mask64", "psnr_db": 49.717055448389395, "max_abs_code": 39, "px_ge1": 39742, "px_ge3": 23529, "cov_err_max": 0.151195228099823, "cov_err_rms_edge": 0.025376910343766212, "cov_err_p999_edge": 0.11617652326822281, "edge_px": 45713}
+{"fixture": "F-coverage", "frame": 0, "scale": 1, "mode": "mask256", "psnr_db": 51.86803275676155, "max_abs_code": 29, "px_ge1": 32947, "px_ge3": 9859, "cov_err_max": 0.11406257748603821, "cov_err_rms_edge": 0.0197763554751873, "cov_err_p999_edge": 0.09978141635656357, "edge_px": 45757}
+{"fixture": "F-coverage", "frame": 1, "scale": 1, "mode": "mask256", "psnr_db": 51.82228025826725, "max_abs_code": 29, "px_ge1": 33172, "px_ge3": 10003, "cov_err_max": 0.11543729901313782, "cov_err_rms_edge": 0.01988447643816471, "cov_err_p999_edge": 0.0996013730764389, "edge_px": 45779}
+{"fixture": "F-coverage", "frame": 2, "scale": 1, "mode": "mask256", "psnr_db": 51.824537351384166, "max_abs_code": 29, "px_ge1": 32810, "px_ge3": 9943, "cov_err_max": 0.11463570594787598, "cov_err_rms_edge": 0.020103855058550835, "cov_err_p999_edge": 0.10085437446832657, "edge_px": 44714}
+{"fixture": "F-coverage", "frame": 3, "scale": 1, "mode": "mask256", "psnr_db": 51.18121162494813, "max_abs_code": 29, "px_ge1": 33185, "px_ge3": 10503, "cov_err_max": 0.11471483111381531, "cov_err_rms_edge": 0.02143414132297039, "cov_err_p999_edge": 0.10232188552618027, "edge_px": 45713}
+{"fixture": "F-coverage", "frame": 0, "scale": 1, "mode": "hybrid64", "psnr_db": 52.190574452322316, "max_abs_code": 28, "px_ge1": 8507, "px_ge3": 7096, "cov_err_max": 0.11108669638633728, "cov_err_rms_edge": 0.019106939435005188, "cov_err_p999_edge": 0.09521188586950302, "edge_px": 45757}
+{"fixture": "F-coverage", "frame": 1, "scale": 1, "mode": "hybrid64", "psnr_db": 52.15278008906794, "max_abs_code": 27, "px_ge1": 8544, "px_ge3": 7049, "cov_err_max": 0.10702142119407654, "cov_err_rms_edge": 0.019193323329091072, "cov_err_p999_edge": 0.0957808867096901, "edge_px": 45779}
+{"fixture": "F-coverage", "frame": 2, "scale": 1, "mode": "hybrid64", "psnr_db": 52.174981124351575, "max_abs_code": 28, "px_ge1": 8615, "px_ge3": 7070, "cov_err_max": 0.1107141375541687, "cov_err_rms_edge": 0.019356288015842438, "cov_err_p999_edge": 0.09630557149648666, "edge_px": 44714}
+{"fixture": "F-coverage", "frame": 3, "scale": 1, "mode": "hybrid64", "psnr_db": 51.47889836270395, "max_abs_code": 27, "px_ge1": 9450, "px_ge3": 7825, "cov_err_max": 0.10727307200431824, "cov_err_rms_edge": 0.020756205543875694, "cov_err_p999_edge": 0.09815771877765656, "edge_px": 45713}
+{"fixture": "F-coverage", "frame": 0, "scale": 1, "mode": "hybrid256", "psnr_db": 52.190574452322316, "max_abs_code": 28, "px_ge1": 8507, "px_ge3": 7096, "cov_err_max": 0.11108669638633728, "cov_err_rms_edge": 0.019106939435005188, "cov_err_p999_edge": 0.09521188586950302, "edge_px": 45757}
+{"fixture": "F-coverage", "frame": 1, "scale": 1, "mode": "hybrid256", "psnr_db": 52.15278008906794, "max_abs_code": 27, "px_ge1": 8544, "px_ge3": 7049, "cov_err_max": 0.10702142119407654, "cov_err_rms_edge": 0.019193323329091072, "cov_err_p999_edge": 0.0957808867096901, "edge_px": 45779}
+{"fixture": "F-coverage", "frame": 2, "scale": 1, "mode": "hybrid256", "psnr_db": 52.174981124351575, "max_abs_code": 28, "px_ge1": 8615, "px_ge3": 7070, "cov_err_max": 0.1107141375541687, "cov_err_rms_edge": 0.019356288015842438, "cov_err_p999_edge": 0.09630557149648666, "edge_px": 44714}
+{"fixture": "F-coverage", "frame": 3, "scale": 1, "mode": "hybrid256", "psnr_db": 51.47889836270395, "max_abs_code": 27, "px_ge1": 9450, "px_ge3": 7825, "cov_err_max": 0.10727307200431824, "cov_err_rms_edge": 0.020756205543875694, "cov_err_p999_edge": 0.09815771877765656, "edge_px": 45713}
+{"fixture": "F-coverage", "frame": 0, "scale": 1, "mode": "analytic", "psnr_db": 52.190574452322316, "max_abs_code": 28, "px_ge1": 8507, "px_ge3": 7096, "cov_err_max": 0.11108669638633728, "cov_err_rms_edge": 0.019106939435005188, "cov_err_p999_edge": 0.09521188586950302, "edge_px": 45757}
+{"fixture": "F-coverage", "frame": 1, "scale": 1, "mode": "analytic", "psnr_db": 52.15278008906794, "max_abs_code": 27, "px_ge1": 8544, "px_ge3": 7049, "cov_err_max": 0.10702142119407654, "cov_err_rms_edge": 0.019193323329091072, "cov_err_p999_edge": 0.0957808867096901, "edge_px": 45779}
+{"fixture": "F-coverage", "frame": 2, "scale": 1, "mode": "analytic", "psnr_db": 52.174981124351575, "max_abs_code": 28, "px_ge1": 8615, "px_ge3": 7070, "cov_err_max": 0.1107141375541687, "cov_err_rms_edge": 0.019356288015842438, "cov_err_p999_edge": 0.09630557149648666, "edge_px": 44714}
+{"fixture": "F-coverage", "frame": 3, "scale": 1, "mode": "analytic", "psnr_db": 51.47889836270395, "max_abs_code": 27, "px_ge1": 9450, "px_ge3": 7825, "cov_err_max": 0.10727307200431824, "cov_err_rms_edge": 0.020756205543875694, "cov_err_p999_edge": 0.09815771877765656, "edge_px": 45713}
+{"fixture": "F-coverage", "frame": 0, "scale": 2, "mode": "mask64", "psnr_db": 52.84135731010741, "max_abs_code": 44, "px_ge1": 80262, "px_ge3": 47300, "cov_err_max": 0.17362314462661743, "cov_err_rms_edge": 0.024834785610437393, "cov_err_p999_edge": 0.11949165165424347, "edge_px": 92898}
+{"fixture": "F-coverage", "frame": 1, "scale": 2, "mode": "mask64", "psnr_db": 52.87725958930429, "max_abs_code": 38, "px_ge1": 80306, "px_ge3": 47329, "cov_err_max": 0.15055030584335327, "cov_err_rms_edge": 0.024737805128097534, "cov_err_p999_edge": 0.11834599077701569, "edge_px": 92861}
+{"fixture": "F-coverage", "frame": 2, "scale": 2, "mode": "mask64", "psnr_db": 52.85616940652186, "max_abs_code": 39, "px_ge1": 78587, "px_ge3": 47306, "cov_err_max": 0.15173304080963135, "cov_err_rms_edge": 0.025091132149100304, "cov_err_p999_edge": 0.11987942457199097, "edge_px": 90742}
+{"fixture": "F-coverage", "frame": 3, "scale": 2, "mode": "mask64", "psnr_db": 52.53386971114299, "max_abs_code": 38, "px_ge1": 80133, "px_ge3": 47399, "cov_err_max": 0.1496325135231018, "cov_err_rms_edge": 0.025779711082577705, "cov_err_p999_edge": 0.11929337680339813, "edge_px": 92573}
+{"fixture": "F-coverage", "frame": 0, "scale": 2, "mode": "mask256", "psnr_db": 54.467851131672475, "max_abs_code": 31, "px_ge1": 66928, "px_ge3": 19966, "cov_err_max": 0.12011860311031342, "cov_err_rms_edge": 0.02057645283639431, "cov_err_p999_edge": 0.10199447721242905, "edge_px": 92898}
+{"fixture": "F-coverage", "frame": 1, "scale": 2, "mode": "mask256", "psnr_db": 54.474820955222, "max_abs_code": 30, "px_ge1": 67214, "px_ge3": 19911, "cov_err_max": 0.11724644899368286, "cov_err_rms_edge": 0.020565280690789223, "cov_err_p999_edge": 0.10222845524549484, "edge_px": 92861}
+{"fixture": "F-coverage", "frame": 2, "scale": 2, "mode": "mask256", "psnr_db": 54.460135158357986, "max_abs_code": 30, "px_ge1": 66157, "px_ge3": 20032, "cov_err_max": 0.1160619854927063, "cov_err_rms_edge": 0.020843321457505226, "cov_err_p999_edge": 0.1032097190618515, "edge_px": 90742}
+{"fixture": "F-coverage", "frame": 3, "scale": 2, "mode": "mask256", "psnr_db": 53.96868453709827, "max_abs_code": 31, "px_ge1": 67139, "px_ge3": 21235, "cov_err_max": 0.12279316782951355, "cov_err_rms_edge": 0.021843494847416878, "cov_err_p999_edge": 0.1024998128414154, "edge_px": 92573}
+{"fixture": "F-coverage", "frame": 0, "scale": 2, "mode": "hybrid64", "psnr_db": 54.76897668203999, "max_abs_code": 29, "px_ge1": 17540, "px_ge3": 14325, "cov_err_max": 0.11329147219657898, "cov_err_rms_edge": 0.019922267645597458, "cov_err_p999_edge": 0.09830030798912048, "edge_px": 92898}
+{"fixture": "F-coverage", "frame": 1, "scale": 2, "mode": "hybrid64", "psnr_db": 54.788983483850316, "max_abs_code": 29, "px_ge1": 17564, "px_ge3": 14393, "cov_err_max": 0.1122109591960907, "cov_err_rms_edge": 0.019880924373865128, "cov_err_p999_edge": 0.0968642383813858, "edge_px": 92861}
+{"fixture": "F-coverage", "frame": 2, "scale": 2, "mode": "hybrid64", "psnr_db": 54.77505264646994, "max_abs_code": 29, "px_ge1": 18040, "px_ge3": 14425, "cov_err_max": 0.11258170008659363, "cov_err_rms_edge": 0.020146533846855164, "cov_err_p999_edge": 0.09931755065917969, "edge_px": 90742}
+{"fixture": "F-coverage", "frame": 3, "scale": 2, "mode": "hybrid64", "psnr_db": 54.24246836139319, "max_abs_code": 28, "px_ge1": 19522, "px_ge3": 15771, "cov_err_max": 0.110272616147995, "cov_err_rms_edge": 0.021208593621850014, "cov_err_p999_edge": 0.09888049215078354, "edge_px": 92573}
+{"fixture": "F-coverage", "frame": 0, "scale": 2, "mode": "hybrid256", "psnr_db": 54.76897668203999, "max_abs_code": 29, "px_ge1": 17540, "px_ge3": 14325, "cov_err_max": 0.11329147219657898, "cov_err_rms_edge": 0.019922267645597458, "cov_err_p999_edge": 0.09830030798912048, "edge_px": 92898}
+{"fixture": "F-coverage", "frame": 1, "scale": 2, "mode": "hybrid256", "psnr_db": 54.788983483850316, "max_abs_code": 29, "px_ge1": 17564, "px_ge3": 14393, "cov_err_max": 0.1122109591960907, "cov_err_rms_edge": 0.019880924373865128, "cov_err_p999_edge": 0.0968642383813858, "edge_px": 92861}
+{"fixture": "F-coverage", "frame": 2, "scale": 2, "mode": "hybrid256", "psnr_db": 54.77505264646994, "max_abs_code": 29, "px_ge1": 18040, "px_ge3": 14425, "cov_err_max": 0.11258170008659363, "cov_err_rms_edge": 0.020146533846855164, "cov_err_p999_edge": 0.09931755065917969, "edge_px": 90742}
+{"fixture": "F-coverage", "frame": 3, "scale": 2, "mode": "hybrid256", "psnr_db": 54.24246836139319, "max_abs_code": 28, "px_ge1": 19522, "px_ge3": 15771, "cov_err_max": 0.110272616147995, "cov_err_rms_edge": 0.021208593621850014, "cov_err_p999_edge": 0.09888049215078354, "edge_px": 92573}
+{"fixture": "F-coverage", "frame": 0, "scale": 2, "mode": "analytic", "psnr_db": 54.76897668203999, "max_abs_code": 29, "px_ge1": 17540, "px_ge3": 14325, "cov_err_max": 0.11329147219657898, "cov_err_rms_edge": 0.019922267645597458, "cov_err_p999_edge": 0.09830030798912048, "edge_px": 92898}
+{"fixture": "F-coverage", "frame": 1, "scale": 2, "mode": "analytic", "psnr_db": 54.788983483850316, "max_abs_code": 29, "px_ge1": 17564, "px_ge3": 14393, "cov_err_max": 0.1122109591960907, "cov_err_rms_edge": 0.019880924373865128, "cov_err_p999_edge": 0.0968642383813858, "edge_px": 92861}
+{"fixture": "F-coverage", "frame": 2, "scale": 2, "mode": "analytic", "psnr_db": 54.77505264646994, "max_abs_code": 29, "px_ge1": 18040, "px_ge3": 14425, "cov_err_max": 0.11258170008659363, "cov_err_rms_edge": 0.020146533846855164, "cov_err_p999_edge": 0.09931755065917969, "edge_px": 90742}
+{"fixture": "F-coverage", "frame": 3, "scale": 2, "mode": "analytic", "psnr_db": 54.24246836139319, "max_abs_code": 28, "px_ge1": 19522, "px_ge3": 15771, "cov_err_max": 0.110272616147995, "cov_err_rms_edge": 0.021208593621850014, "cov_err_p999_edge": 0.09888049215078354, "edge_px": 92573}

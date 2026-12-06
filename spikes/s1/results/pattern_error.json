@@ -1,0 +1,26 @@
+{
+ "64": {
+  "N": 64,
+  "max_err_any_angle": 0.04405570486822302,
+  "at_theta_deg": 53.370000000000005,
+  "max_err_axis_aligned": 0.015625000000000014,
+  "max_err_code_values": 11.234204741396871,
+  "axis_code_values": 3.9843750000000036
+ },
+ "256": {
+  "N": 256,
+  "max_err_any_angle": 0.021548166906568467,
+  "at_theta_deg": 59.95,
+  "max_err_axis_aligned": 0.003906250000000014,
+  "max_err_code_values": 5.494782561174959,
+  "axis_code_values": 0.9960937500000036
+ },
+ "R256": {
+  "N": 256,
+  "max_err_any_angle": 0.03018431824841583,
+  "at_theta_deg": 131.35,
+  "max_err_axis_aligned": 0.003906250000000014,
+  "max_err_code_values": 7.6970011533460365,
+  "axis_code_values": 0.9960937500000036
+ }
+}
