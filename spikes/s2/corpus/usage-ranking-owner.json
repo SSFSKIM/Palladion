@@ -12,8 +12,9 @@
    "syntax_error_gl": 3
   },
   "owner_units": {
-   "units": 1137,
-   "dup_content": 1799,
+   "excluded_scene_checks": 327,
+   "units": 1089,
+   "dup_content": 1468,
    "syntax_error": 1
   },
   "name_counts": {
@@ -24,147 +25,142 @@
  },
  "manim_version": "0.20.1",
  "owner": {
-  "units": 1137,
+  "units": 1089,
   "mobjects": [
    {
     "name": "VGroup",
-    "count": 24371,
-    "files": 1008
+    "count": 23078,
+    "files": 962
    },
    {
     "name": "MathTex",
-    "count": 18706,
-    "files": 702
+    "count": 17185,
+    "files": 655
    },
    {
     "name": "Text",
-    "count": 6192,
-    "files": 512
-   },
-   {
-    "name": "Line",
-    "count": 5499,
-    "files": 800
+    "count": 5788,
+    "files": 474
    },
    {
     "name": "Tex",
-    "count": 5429,
-    "files": 372
+    "count": 5329,
+    "files": 351
+   },
+   {
+    "name": "Line",
+    "count": 5180,
+    "files": 765
    },
    {
     "name": "ValueTracker",
-    "count": 3362,
-    "files": 593
+    "count": 3125,
+    "files": 558
    },
    {
     "name": "Dot",
-    "count": 2889,
-    "files": 618
+    "count": 2742,
+    "files": 593
    },
    {
     "name": "Rectangle",
-    "count": 2175,
-    "files": 570
-   },
-   {
-    "name": "Arrow",
-    "count": 2016,
-    "files": 513
+    "count": 2091,
+    "files": 549
    },
    {
     "name": "Circle",
-    "count": 2008,
-    "files": 523
-   },
-   {
-    "name": "DashedLine",
-    "count": 1891,
-    "files": 491
-   },
-   {
-    "name": "SurroundingRectangle",
-    "count": 1773,
+    "count": 1942,
     "files": 501
    },
    {
-    "name": "Axes",
-    "count": 874,
+    "name": "Arrow",
+    "count": 1855,
+    "files": 484
+   },
+   {
+    "name": "DashedLine",
+    "count": 1759,
+    "files": 469
+   },
+   {
+    "name": "SurroundingRectangle",
+    "count": 1629,
+    "files": 481
+   },
+   {
+    "name": "RoundedRectangle",
+    "count": 777,
     "files": 371
    },
    {
     "name": "DecimalNumber",
-    "count": 856,
-    "files": 294
+    "count": 760,
+    "files": 262
    },
    {
-    "name": "Mobject",
-    "count": 844,
-    "files": 74
-   },
-   {
-    "name": "VMobject",
-    "count": 844,
-    "files": 401
-   },
-   {
-    "name": "RoundedRectangle",
-    "count": 816,
-    "files": 387
+    "name": "Axes",
+    "count": 744,
+    "files": 338
    },
    {
     "name": "Polygon",
-    "count": 769,
-    "files": 256
+    "count": 734,
+    "files": 245
    },
    {
-    "name": "Brace",
-    "count": 432,
-    "files": 184
+    "name": "VMobject",
+    "count": 725,
+    "files": 368
    },
    {
     "name": "DashedVMobject",
-    "count": 423,
-    "files": 235
+    "count": 403,
+    "files": 223
+   },
+   {
+    "name": "Brace",
+    "count": 391,
+    "files": 171
    },
    {
     "name": "Square",
-    "count": 382,
-    "files": 185
-   },
-   {
-    "name": "Group",
-    "count": 347,
-    "files": 147
+    "count": 365,
+    "files": 176
    },
    {
     "name": "Arc",
-    "count": 342,
-    "files": 162
+    "count": 318,
+    "files": 152
+   },
+   {
+    "name": "Group",
+    "count": 306,
+    "files": 136
    },
    {
     "name": "NumberLine",
-    "count": 295,
-    "files": 185
+    "count": 240,
+    "files": 162
    },
    {
     "name": "Triangle",
-    "count": 232,
-    "files": 166
+    "count": 230,
+    "files": 164
    },
    {
     "name": "BraceBetweenPoints",
-    "count": 228,
-    "files": 107
+    "count": 214,
+    "files": 105
    },
    {
     "name": "DoubleArrow",
-    "count": 207,
-    "files": 111
+    "count": 200,
+    "files": 106
    },
    {
     "name": "Integer",
-    "count": 207,
-    "files": 94
+    "count": 199,
+    "files": 92
    },
    {
     "name": "Ellipse",
@@ -173,23 +169,23 @@
    },
    {
     "name": "CurvedArrow",
-    "count": 151,
-    "files": 102
+    "count": 138,
+    "files": 97
    },
    {
     "name": "TracedPath",
-    "count": 147,
-    "files": 63
-   },
-   {
-    "name": "Matrix",
-    "count": 118,
-    "files": 36
+    "count": 136,
+    "files": 56
    },
    {
     "name": "ParametricFunction",
-    "count": 118,
-    "files": 63
+    "count": 114,
+    "files": 59
+   },
+   {
+    "name": "Mobject",
+    "count": 97,
+    "files": 56
    },
    {
     "name": "ArcBetweenPoints",
@@ -213,18 +209,13 @@
    },
    {
     "name": "BackgroundRectangle",
-    "count": 62,
-    "files": 31
+    "count": 60,
+    "files": 29
    },
    {
-    "name": "Surface",
-    "count": 36,
-    "files": 19
-   },
-   {
-    "name": "RightAngle",
-    "count": 34,
-    "files": 17
+    "name": "Matrix",
+    "count": 56,
+    "files": 22
    },
    {
     "name": "Sector",
@@ -232,9 +223,14 @@
     "files": 21
    },
    {
-    "name": "MarkupText",
-    "count": 31,
-    "files": 24
+    "name": "RightAngle",
+    "count": 32,
+    "files": 16
+   },
+   {
+    "name": "Surface",
+    "count": 28,
+    "files": 13
    },
    {
     "name": "Dot3D",
@@ -257,14 +253,14 @@
     "files": 13
    },
    {
-    "name": "VectorizedPoint",
-    "count": 21,
-    "files": 10
-   },
-   {
     "name": "IntegerMatrix",
     "count": 20,
     "files": 7
+   },
+   {
+    "name": "VectorizedPoint",
+    "count": 18,
+    "files": 9
    },
    {
     "name": "Cylinder",
@@ -287,9 +283,14 @@
     "files": 12
    },
    {
-    "name": "NumberPlane",
+    "name": "MarkupText",
     "count": 14,
-    "files": 13
+    "files": 10
+   },
+   {
+    "name": "NumberPlane",
+    "count": 12,
+    "files": 11
    },
    {
     "name": "CubicBezier",
@@ -307,22 +308,12 @@
     "files": 9
    },
    {
-    "name": "PMobject",
-    "count": 10,
-    "files": 6
-   },
-   {
-    "name": "ThreeDAxes",
-    "count": 9,
-    "files": 9
-   },
-   {
     "name": "Union",
     "count": 9,
     "files": 9
    },
    {
-    "name": "ArrowTip",
+    "name": "ThreeDAxes",
     "count": 7,
     "files": 7
    },
@@ -347,12 +338,12 @@
     "files": 2
    },
    {
-    "name": "Cone",
+    "name": "ArrowTip",
     "count": 4,
     "files": 4
    },
    {
-    "name": "DecimalMatrix",
+    "name": "Cone",
     "count": 4,
     "files": 4
    },
@@ -377,6 +368,11 @@
     "files": 2
    },
    {
+    "name": "PMobject",
+    "count": 2,
+    "files": 2
+   },
+   {
     "name": "Table",
     "count": 2,
     "files": 2
@@ -388,6 +384,11 @@
    },
    {
     "name": "BraceLabel",
+    "count": 1,
+    "files": 1
+   },
+   {
+    "name": "DecimalMatrix",
     "count": 1,
     "files": 1
    },
@@ -415,103 +416,103 @@
   "animations": [
    {
     "name": "FadeIn",
-    "count": 32584,
-    "files": 754
-   },
-   {
-    "name": "Write",
-    "count": 13837,
-    "files": 685
+    "count": 30716,
+    "files": 735
    },
    {
     "name": "FadeOut",
-    "count": 13804,
-    "files": 760
+    "count": 13250,
+    "files": 736
+   },
+   {
+    "name": "Write",
+    "count": 12960,
+    "files": 667
    },
    {
     "name": "Create",
-    "count": 11579,
-    "files": 715
+    "count": 10859,
+    "files": 696
    },
    {
     "name": "Indicate",
-    "count": 9593,
-    "files": 654
+    "count": 9115,
+    "files": 636
    },
    {
     "name": "LaggedStart",
-    "count": 3451,
-    "files": 541
+    "count": 3361,
+    "files": 524
    },
    {
     "name": "ReplacementTransform",
-    "count": 3215,
-    "files": 508
+    "count": 3015,
+    "files": 490
    },
    {
     "name": "GrowArrow",
-    "count": 2232,
-    "files": 401
+    "count": 2018,
+    "files": 383
    },
    {
     "name": "Circumscribe",
-    "count": 1848,
-    "files": 366
-   },
-   {
-    "name": "TransformFromCopy",
-    "count": 1436,
-    "files": 256
+    "count": 1729,
+    "files": 349
    },
    {
     "name": "Transform",
-    "count": 1414,
-    "files": 317
+    "count": 1373,
+    "files": 294
+   },
+   {
+    "name": "TransformFromCopy",
+    "count": 1308,
+    "files": 242
    },
    {
     "name": "GrowFromCenter",
-    "count": 1076,
-    "files": 337
+    "count": 1002,
+    "files": 321
    },
    {
     "name": "Flash",
-    "count": 598,
-    "files": 191
-   },
-   {
-    "name": "TransformMatchingTex",
-    "count": 530,
-    "files": 157
+    "count": 559,
+    "files": 178
    },
    {
     "name": "GrowFromEdge",
-    "count": 528,
-    "files": 182
+    "count": 517,
+    "files": 178
+   },
+   {
+    "name": "TransformMatchingTex",
+    "count": 494,
+    "files": 144
    },
    {
     "name": "TransformMatchingShapes",
-    "count": 266,
-    "files": 89
-   },
-   {
-    "name": "AnimationGroup",
     "count": 237,
-    "files": 141
+    "files": 83
    },
    {
     "name": "ShowPassingFlash",
-    "count": 236,
-    "files": 74
-   },
-   {
-    "name": "FadeTransform",
-    "count": 166,
+    "count": 233,
     "files": 71
    },
    {
+    "name": "AnimationGroup",
+    "count": 231,
+    "files": 136
+   },
+   {
+    "name": "FadeTransform",
+    "count": 151,
+    "files": 57
+   },
+   {
     "name": "Rotate",
-    "count": 139,
-    "files": 65
+    "count": 137,
+    "files": 63
    },
    {
     "name": "MoveAlongPath",
@@ -530,18 +531,13 @@
    },
    {
     "name": "Wiggle",
-    "count": 51,
-    "files": 42
-   },
-   {
-    "name": "MoveToTarget",
-    "count": 45,
-    "files": 35
+    "count": 50,
+    "files": 41
    },
    {
     "name": "Succession",
-    "count": 43,
-    "files": 29
+    "count": 41,
+    "files": 27
    },
    {
     "name": "UpdateFromAlphaFunc",
@@ -554,39 +550,19 @@
     "files": 16
    },
    {
-    "name": "ApplyFunction",
-    "count": 32,
-    "files": 16
+    "name": "MoveToTarget",
+    "count": 34,
+    "files": 24
    },
    {
-    "name": "Animation",
-    "count": 30,
-    "files": 16
+    "name": "ApplyFunction",
+    "count": 21,
+    "files": 5
    },
    {
     "name": "Wait",
-    "count": 16,
-    "files": 15
-   },
-   {
-    "name": "LaggedStartMap",
-    "count": 15,
-    "files": 2
-   },
-   {
-    "name": "ApplyMethod",
-    "count": 11,
-    "files": 11
-   },
-   {
-    "name": "ShrinkToCenter",
-    "count": 11,
-    "files": 11
-   },
-   {
-    "name": "Unwrite",
-    "count": 11,
-    "files": 11
+    "count": 14,
+    "files": 13
    },
    {
     "name": "Restore",
@@ -599,11 +575,6 @@
     "files": 4
    },
    {
-    "name": "ApplyMatrix",
-    "count": 5,
-    "files": 3
-   },
-   {
     "name": "Uncreate",
     "count": 5,
     "files": 3
@@ -611,6 +582,21 @@
    {
     "name": "AddTextLetterByLetter",
     "count": 4,
+    "files": 2
+   },
+   {
+    "name": "ApplyMatrix",
+    "count": 3,
+    "files": 1
+   },
+   {
+    "name": "LaggedStartMap",
+    "count": 3,
+    "files": 1
+   },
+   {
+    "name": "Animation",
+    "count": 2,
     "files": 2
    },
    {
@@ -637,18 +623,18 @@
   "rate_functions": [
    {
     "name": "linear",
-    "count": 2355,
-    "files": 443
+    "count": 2222,
+    "files": 428
    },
    {
     "name": "smooth",
-    "count": 1370,
-    "files": 313
+    "count": 1302,
+    "files": 297
    },
    {
     "name": "there_and_back",
-    "count": 151,
-    "files": 75
+    "count": 149,
+    "files": 73
    },
    {
     "name": "rush_into",
@@ -657,8 +643,8 @@
    },
    {
     "name": "ease_in_out_sine",
-    "count": 96,
-    "files": 30
+    "count": 94,
+    "files": 29
    },
    {
     "name": "rush_from",
@@ -667,18 +653,18 @@
    },
    {
     "name": "ease_in_quad",
-    "count": 39,
-    "files": 29
+    "count": 37,
+    "files": 28
    },
    {
     "name": "ease_out_sine",
-    "count": 34,
-    "files": 20
+    "count": 32,
+    "files": 18
    },
    {
     "name": "ease_in_sine",
-    "count": 19,
-    "files": 15
+    "count": 17,
+    "files": 13
    },
    {
     "name": "ease_out_cubic",
@@ -696,11 +682,6 @@
     "files": 2
    },
    {
-    "name": "smoothstep",
-    "count": 3,
-    "files": 2
-   },
-   {
     "name": "wiggle",
     "count": 3,
     "files": 2
@@ -712,6 +693,11 @@
    },
    {
     "name": "ease_out_bounce",
+    "count": 2,
+    "files": 1
+   },
+   {
+    "name": "smoothstep",
     "count": 2,
     "files": 1
    },
@@ -733,163 +719,163 @@
   ],
   "default_rate_func": {
    "play_sites": {
-    "default": 65176,
-    "explicit": 3931,
-    "unknown": 41
+    "default": 61561,
+    "explicit": 3722,
+    "unknown": 39
    },
    "animate_builder_in_play": {
-    "default": 7523,
-    "explicit": 3857,
+    "default": 7084,
+    "explicit": 3640,
     "unknown": 0
    },
    "transform_family_ctor_sites": {
-    "default": 6970,
-    "explicit": 66,
+    "default": 6545,
+    "explicit": 64,
     "unknown": 2
    },
    "all_animation_ctor_sites": {
-    "default": 98062,
-    "explicit": 1115,
+    "default": 92649,
+    "explicit": 1043,
     "unknown": 25
    },
    "per_animation": [
     {
      "name": "FadeIn",
      "default_rate_func": "smooth",
-     "default": 32256,
-     "explicit": 300,
+     "default": 30413,
+     "explicit": 279,
      "unknown": 6
-    },
-    {
-     "name": "Write",
-     "default_rate_func": "linear",
-     "default": 13760,
-     "explicit": 77,
-     "unknown": 0
     },
     {
      "name": "FadeOut",
      "default_rate_func": "smooth",
-     "default": 13625,
-     "explicit": 163,
+     "default": 13089,
+     "explicit": 148,
      "unknown": 4
+    },
+    {
+     "name": "Write",
+     "default_rate_func": "linear",
+     "default": 12895,
+     "explicit": 65,
+     "unknown": 0
     },
     {
      "name": "Create",
      "default_rate_func": "smooth",
-     "default": 11303,
-     "explicit": 251,
+     "default": 10595,
+     "explicit": 239,
      "unknown": 0
     },
     {
      "name": "Indicate",
      "default_rate_func": "there_and_back",
-     "default": 9567,
-     "explicit": 19,
+     "default": 9095,
+     "explicit": 15,
      "unknown": 5
     },
     {
      "name": "LaggedStart",
      "default_rate_func": "linear",
-     "default": 3418,
+     "default": 3328,
      "explicit": 33,
      "unknown": 0
     },
     {
      "name": "ReplacementTransform",
      "default_rate_func": "smooth",
-     "default": 3184,
-     "explicit": 31,
+     "default": 2986,
+     "explicit": 29,
      "unknown": 0
     },
     {
      "name": "GrowArrow",
      "default_rate_func": "smooth",
-     "default": 2200,
+     "default": 1986,
      "explicit": 26,
      "unknown": 2
     },
     {
      "name": "Circumscribe",
      "default_rate_func": "linear",
-     "default": 1837,
+     "default": 1718,
      "explicit": 11,
-     "unknown": 0
-    },
-    {
-     "name": "TransformFromCopy",
-     "default_rate_func": "smooth",
-     "default": 1434,
-     "explicit": 2,
      "unknown": 0
     },
     {
      "name": "Transform",
      "default_rate_func": "smooth",
-     "default": 1373,
+     "default": 1343,
      "explicit": 29,
+     "unknown": 0
+    },
+    {
+     "name": "TransformFromCopy",
+     "default_rate_func": "smooth",
+     "default": 1306,
+     "explicit": 2,
      "unknown": 0
     },
     {
      "name": "GrowFromCenter",
      "default_rate_func": "smooth",
-     "default": 1065,
+     "default": 997,
      "explicit": 2,
      "unknown": 0
     },
     {
      "name": "Flash",
      "default_rate_func": "linear",
-     "default": 590,
+     "default": 551,
+     "explicit": 8,
+     "unknown": 0
+    },
+    {
+     "name": "GrowFromEdge",
+     "default_rate_func": "smooth",
+     "default": 507,
      "explicit": 8,
      "unknown": 0
     },
     {
      "name": "TransformMatchingTex",
      "default_rate_func": "linear",
-     "default": 526,
+     "default": 490,
      "explicit": 2,
      "unknown": 2
     },
     {
-     "name": "GrowFromEdge",
-     "default_rate_func": "smooth",
-     "default": 518,
-     "explicit": 8,
-     "unknown": 0
-    },
-    {
      "name": "TransformMatchingShapes",
      "default_rate_func": "linear",
-     "default": 266,
+     "default": 237,
      "explicit": 0,
      "unknown": 0
     },
     {
      "name": "ShowPassingFlash",
      "default_rate_func": "smooth",
-     "default": 233,
+     "default": 230,
      "explicit": 3,
      "unknown": 0
     },
     {
      "name": "AnimationGroup",
      "default_rate_func": "linear",
-     "default": 230,
+     "default": 225,
      "explicit": 1,
      "unknown": 1
     },
     {
      "name": "FadeTransform",
      "default_rate_func": "smooth",
-     "default": 153,
+     "default": 149,
      "explicit": 2,
      "unknown": 0
     },
     {
      "name": "Rotate",
      "default_rate_func": "smooth",
-     "default": 116,
+     "default": 114,
      "explicit": 22,
      "unknown": 1
     },
@@ -917,7 +903,7 @@
     {
      "name": "Wiggle",
      "default_rate_func": "smooth",
-     "default": 51,
+     "default": 50,
      "explicit": 0,
      "unknown": 0
     },
@@ -925,7 +911,7 @@
      "name": "Succession",
      "default_rate_func": "linear",
      "default": 39,
-     "explicit": 4,
+     "explicit": 2,
      "unknown": 0
     },
     {
@@ -960,14 +946,7 @@
      "name": "Wait",
      "default_rate_func": "linear",
      "default": 12,
-     "explicit": 4,
-     "unknown": 0
-    },
-    {
-     "name": "LaggedStartMap",
-     "default_rate_func": "linear",
-     "default": 14,
-     "explicit": 1,
+     "explicit": 2,
      "unknown": 0
     },
     {
@@ -992,16 +971,23 @@
      "unknown": 0
     },
     {
-     "name": "ApplyMatrix",
-     "default_rate_func": "smooth",
-     "default": 3,
-     "explicit": 2,
-     "unknown": 0
-    },
-    {
      "name": "AddTextLetterByLetter",
      "default_rate_func": "linear",
      "default": 4,
+     "explicit": 0,
+     "unknown": 0
+    },
+    {
+     "name": "LaggedStartMap",
+     "default_rate_func": "linear",
+     "default": 2,
+     "explicit": 1,
+     "unknown": 0
+    },
+    {
+     "name": "ApplyMatrix",
+     "default_rate_func": "smooth",
+     "default": 3,
      "explicit": 0,
      "unknown": 0
     },
@@ -1037,97 +1023,92 @@
   }
  },
  "combined_ce": {
-  "units": 4417,
+  "units": 4369,
   "mobjects": [
    {
     "name": "VGroup",
-    "count": 42131,
-    "files": 2777
+    "count": 40838,
+    "files": 2731
    },
    {
     "name": "MathTex",
-    "count": 27384,
-    "files": 1884
+    "count": 25863,
+    "files": 1837
    },
    {
     "name": "Text",
-    "count": 10437,
-    "files": 1337
+    "count": 10033,
+    "files": 1299
    },
    {
     "name": "Line",
-    "count": 10268,
-    "files": 1887
+    "count": 9949,
+    "files": 1852
    },
    {
     "name": "Tex",
-    "count": 9036,
-    "files": 713
+    "count": 8936,
+    "files": 692
    },
    {
     "name": "Dot",
-    "count": 5487,
-    "files": 1498
+    "count": 5340,
+    "files": 1473
    },
    {
     "name": "ValueTracker",
-    "count": 4202,
-    "files": 904
+    "count": 3965,
+    "files": 869
    },
    {
     "name": "Circle",
-    "count": 3806,
-    "files": 1314
+    "count": 3740,
+    "files": 1292
    },
    {
     "name": "Rectangle",
-    "count": 3595,
-    "files": 1158
+    "count": 3511,
+    "files": 1137
    },
    {
     "name": "Arrow",
-    "count": 3526,
-    "files": 1153
+    "count": 3365,
+    "files": 1124
    },
    {
     "name": "SurroundingRectangle",
-    "count": 2612,
-    "files": 911
+    "count": 2468,
+    "files": 891
    },
    {
     "name": "DashedLine",
-    "count": 2515,
-    "files": 796
+    "count": 2383,
+    "files": 774
    },
    {
     "name": "VMobject",
-    "count": 2267,
-    "files": 885
+    "count": 2148,
+    "files": 852
    },
    {
     "name": "RoundedRectangle",
-    "count": 2101,
-    "files": 928
-   },
-   {
-    "name": "Mobject",
-    "count": 1603,
-    "files": 241
+    "count": 2062,
+    "files": 912
    },
    {
     "name": "Axes",
-    "count": 1545,
-    "files": 746
+    "count": 1415,
+    "files": 713
    },
    {
     "name": "Polygon",
-    "count": 1324,
-    "files": 540
+    "count": 1289,
+    "files": 529
    },
    {
     "name": "Square",
-    "count": 1145,
-    "files": 558
+    "count": 1128,
+    "files": 549
    },
    {
     "name": "Code",
@@ -1136,28 +1117,33 @@
    },
    {
     "name": "DecimalNumber",
-    "count": 1063,
-    "files": 394
+    "count": 967,
+    "files": 362
+   },
+   {
+    "name": "Mobject",
+    "count": 856,
+    "files": 223
    },
    {
     "name": "Group",
-    "count": 778,
-    "files": 289
+    "count": 737,
+    "files": 278
    },
    {
     "name": "Brace",
-    "count": 730,
-    "files": 357
+    "count": 689,
+    "files": 344
    },
    {
     "name": "Arc",
-    "count": 684,
-    "files": 364
+    "count": 660,
+    "files": 354
    },
    {
     "name": "DashedVMobject",
-    "count": 622,
-    "files": 377
+    "count": 602,
+    "files": 365
    },
    {
     "name": "ImageMobject",
@@ -1166,33 +1152,33 @@
    },
    {
     "name": "Triangle",
-    "count": 388,
-    "files": 282
+    "count": 386,
+    "files": 280
    },
    {
     "name": "ParametricFunction",
-    "count": 380,
-    "files": 180
+    "count": 376,
+    "files": 176
    },
    {
     "name": "NumberLine",
-    "count": 375,
-    "files": 241
-   },
-   {
-    "name": "CurvedArrow",
-    "count": 309,
-    "files": 211
-   },
-   {
-    "name": "DoubleArrow",
-    "count": 309,
-    "files": 176
+    "count": 320,
+    "files": 218
    },
    {
     "name": "Vector",
     "count": 307,
     "files": 45
+   },
+   {
+    "name": "DoubleArrow",
+    "count": 302,
+    "files": 171
+   },
+   {
+    "name": "CurvedArrow",
+    "count": 296,
+    "files": 206
    },
    {
     "name": "Ellipse",
@@ -1201,18 +1187,13 @@
    },
    {
     "name": "BraceBetweenPoints",
-    "count": 274,
-    "files": 127
+    "count": 260,
+    "files": 125
    },
    {
     "name": "Integer",
-    "count": 258,
-    "files": 120
-   },
-   {
-    "name": "NumberPlane",
-    "count": 232,
-    "files": 128
+    "count": 250,
+    "files": 118
    },
    {
     "name": "ArcBetweenPoints",
@@ -1220,9 +1201,9 @@
     "files": 156
    },
    {
-    "name": "Surface",
-    "count": 197,
-    "files": 98
+    "name": "NumberPlane",
+    "count": 230,
+    "files": 126
    },
    {
     "name": "Dot3D",
@@ -1230,14 +1211,14 @@
     "files": 74
    },
    {
-    "name": "Matrix",
-    "count": 193,
-    "files": 59
+    "name": "Surface",
+    "count": 189,
+    "files": 92
    },
    {
     "name": "TracedPath",
-    "count": 191,
-    "files": 92
+    "count": 180,
+    "files": 85
    },
    {
     "name": "Graph",
@@ -1251,13 +1232,18 @@
    },
    {
     "name": "ThreeDAxes",
-    "count": 163,
-    "files": 119
+    "count": 161,
+    "files": 117
    },
    {
     "name": "VectorizedPoint",
-    "count": 146,
-    "files": 62
+    "count": 143,
+    "files": 61
+   },
+   {
+    "name": "Matrix",
+    "count": 131,
+    "files": 45
    },
    {
     "name": "Cross",
@@ -1266,8 +1252,8 @@
    },
    {
     "name": "BackgroundRectangle",
-    "count": 123,
-    "files": 73
+    "count": 121,
+    "files": 71
    },
    {
     "name": "Line3D",
@@ -1295,11 +1281,6 @@
     "files": 36
    },
    {
-    "name": "MarkupText",
-    "count": 87,
-    "files": 46
-   },
-   {
     "name": "Title",
     "count": 77,
     "files": 36
@@ -1308,6 +1289,11 @@
     "name": "Angle",
     "count": 76,
     "files": 30
+   },
+   {
+    "name": "MarkupText",
+    "count": 70,
+    "files": 32
    },
    {
     "name": "Union",
@@ -1321,8 +1307,8 @@
    },
    {
     "name": "RightAngle",
-    "count": 54,
-    "files": 29
+    "count": 52,
+    "files": 28
    },
    {
     "name": "CubicBezier",
@@ -1460,11 +1446,6 @@
     "files": 9
    },
    {
-    "name": "PMobject",
-    "count": 15,
-    "files": 8
-   },
-   {
     "name": "AnnularSector",
     "count": 14,
     "files": 7
@@ -1520,11 +1501,6 @@
     "files": 9
    },
    {
-    "name": "ArrowTip",
-    "count": 9,
-    "files": 8
-   },
-   {
     "name": "Label",
     "count": 9,
     "files": 2
@@ -1560,6 +1536,11 @@
     "files": 7
    },
    {
+    "name": "PMobject",
+    "count": 7,
+    "files": 4
+   },
+   {
     "name": "TipableVMobject",
     "count": 7,
     "files": 4
@@ -1575,9 +1556,9 @@
     "files": 4
    },
    {
-    "name": "DecimalMatrix",
+    "name": "ArrowTip",
     "count": 6,
-    "files": 6
+    "files": 5
    },
    {
     "name": "Dodecahedron",
@@ -1648,6 +1629,11 @@
     "name": "ComplexValueTracker",
     "count": 3,
     "files": 2
+   },
+   {
+    "name": "DecimalMatrix",
+    "count": 3,
+    "files": 3
    },
    {
     "name": "DecimalTable",
@@ -1753,113 +1739,113 @@
   "animations": [
    {
     "name": "FadeIn",
-    "count": 46326,
-    "files": 2304
+    "count": 44458,
+    "files": 2285
    },
    {
     "name": "FadeOut",
-    "count": 21320,
-    "files": 2051
+    "count": 20766,
+    "files": 2027
    },
    {
     "name": "Write",
-    "count": 20149,
-    "files": 1355
+    "count": 19272,
+    "files": 1337
    },
    {
     "name": "Create",
-    "count": 16550,
-    "files": 2001
+    "count": 15830,
+    "files": 1982
    },
    {
     "name": "Indicate",
-    "count": 10061,
-    "files": 836
+    "count": 9583,
+    "files": 818
    },
    {
     "name": "LaggedStart",
-    "count": 4619,
-    "files": 974
-   },
-   {
-    "name": "ReplacementTransform",
-    "count": 4445,
-    "files": 920
+    "count": 4529,
+    "files": 957
    },
    {
     "name": "Transform",
-    "count": 4350,
-    "files": 938
+    "count": 4309,
+    "files": 915
+   },
+   {
+    "name": "ReplacementTransform",
+    "count": 4245,
+    "files": 902
    },
    {
     "name": "GrowArrow",
-    "count": 3225,
-    "files": 841
+    "count": 3011,
+    "files": 823
    },
    {
     "name": "GrowFromCenter",
-    "count": 2182,
-    "files": 834
+    "count": 2108,
+    "files": 818
    },
    {
     "name": "TransformFromCopy",
-    "count": 2166,
-    "files": 437
+    "count": 2038,
+    "files": 423
    },
    {
     "name": "Circumscribe",
-    "count": 2019,
-    "files": 407
+    "count": 1900,
+    "files": 390
    },
    {
     "name": "AnimationGroup",
-    "count": 1753,
-    "files": 344
+    "count": 1747,
+    "files": 339
    },
    {
     "name": "Flash",
-    "count": 783,
-    "files": 284
+    "count": 744,
+    "files": 271
    },
    {
     "name": "GrowFromEdge",
-    "count": 726,
-    "files": 286
+    "count": 715,
+    "files": 282
    },
    {
     "name": "TransformMatchingTex",
-    "count": 671,
-    "files": 205
+    "count": 635,
+    "files": 192
    },
    {
     "name": "FadeTransform",
-    "count": 439,
-    "files": 162
+    "count": 424,
+    "files": 148
    },
    {
     "name": "MoveToTarget",
-    "count": 423,
-    "files": 232
+    "count": 412,
+    "files": 221
    },
    {
     "name": "Unwrite",
-    "count": 418,
-    "files": 61
+    "count": 407,
+    "files": 50
    },
    {
     "name": "Rotate",
-    "count": 400,
-    "files": 186
-   },
-   {
-    "name": "TransformMatchingShapes",
-    "count": 332,
-    "files": 118
+    "count": 398,
+    "files": 184
    },
    {
     "name": "ShowPassingFlash",
-    "count": 315,
-    "files": 111
+    "count": 312,
+    "files": 108
+   },
+   {
+    "name": "TransformMatchingShapes",
+    "count": 303,
+    "files": 112
    },
    {
     "name": "UpdateFromAlphaFunc",
@@ -1873,8 +1859,8 @@
    },
    {
     "name": "Succession",
-    "count": 232,
-    "files": 111
+    "count": 230,
+    "files": 109
    },
    {
     "name": "Uncreate",
@@ -1883,8 +1869,8 @@
    },
    {
     "name": "Animation",
-    "count": 202,
-    "files": 106
+    "count": 174,
+    "files": 92
    },
    {
     "name": "GrowFromPoint",
@@ -1897,24 +1883,19 @@
     "files": 32
    },
    {
-    "name": "Wait",
-    "count": 112,
-    "files": 51
-   },
-   {
     "name": "DrawBorderThenFill",
     "count": 111,
     "files": 63
    },
    {
-    "name": "LaggedStartMap",
-    "count": 106,
-    "files": 25
+    "name": "Wait",
+    "count": 110,
+    "files": 49
    },
    {
-    "name": "ApplyMethod",
-    "count": 95,
-    "files": 29
+    "name": "LaggedStartMap",
+    "count": 94,
+    "files": 24
    },
    {
     "name": "Restore",
@@ -1923,13 +1904,18 @@
    },
    {
     "name": "Wiggle",
-    "count": 91,
-    "files": 68
+    "count": 90,
+    "files": 67
+   },
+   {
+    "name": "ApplyMethod",
+    "count": 84,
+    "files": 18
    },
    {
     "name": "ApplyFunction",
-    "count": 83,
-    "files": 21
+    "count": 72,
+    "files": 10
    },
    {
     "name": "ApplyWave",
@@ -1947,19 +1933,14 @@
     "files": 8
    },
    {
-    "name": "ApplyMatrix",
-    "count": 19,
-    "files": 10
-   },
-   {
-    "name": "ShrinkToCenter",
-    "count": 19,
-    "files": 18
-   },
-   {
     "name": "UpdateFromFunc",
     "count": 19,
     "files": 13
+   },
+   {
+    "name": "ApplyMatrix",
+    "count": 17,
+    "files": 8
    },
    {
     "name": "Swap",
@@ -1985,6 +1966,11 @@
     "name": "FocusOn",
     "count": 8,
     "files": 6
+   },
+   {
+    "name": "ShrinkToCenter",
+    "count": 8,
+    "files": 7
    },
    {
     "name": "SpiralIn",
@@ -2085,23 +2071,23 @@
   "rate_functions": [
    {
     "name": "linear",
-    "count": 3165,
-    "files": 822
+    "count": 3032,
+    "files": 807
    },
    {
     "name": "smooth",
-    "count": 1759,
-    "files": 517
+    "count": 1691,
+    "files": 501
    },
    {
     "name": "there_and_back",
-    "count": 386,
-    "files": 210
+    "count": 384,
+    "files": 208
    },
    {
     "name": "ease_in_out_sine",
-    "count": 180,
-    "files": 81
+    "count": 178,
+    "files": 80
    },
    {
     "name": "rush_into",
@@ -2115,13 +2101,13 @@
    },
    {
     "name": "ease_in_quad",
-    "count": 48,
-    "files": 38
+    "count": 46,
+    "files": 37
    },
    {
     "name": "ease_out_sine",
-    "count": 39,
-    "files": 25
+    "count": 37,
+    "files": 23
    },
    {
     "name": "there_and_back_with_pause",
@@ -2135,8 +2121,8 @@
    },
    {
     "name": "ease_in_sine",
-    "count": 22,
-    "files": 18
+    "count": 20,
+    "files": 16
    },
    {
     "name": "ease_in_out_cubic",
@@ -2154,14 +2140,14 @@
     "files": 6
    },
    {
-    "name": "smoothstep",
-    "count": 7,
-    "files": 4
-   },
-   {
     "name": "smoothererstep",
     "count": 6,
     "files": 2
+   },
+   {
+    "name": "smoothstep",
+    "count": 6,
+    "files": 3
    },
    {
     "name": "ease_out_back",
@@ -2316,142 +2302,142 @@
   ],
   "default_rate_func": {
    "play_sites": {
-    "default": 103658,
-    "explicit": 4599,
-    "unknown": 113
+    "default": 100043,
+    "explicit": 4390,
+    "unknown": 111
    },
    "animate_builder_in_play": {
-    "default": 13984,
-    "explicit": 4276,
+    "default": 13545,
+    "explicit": 4059,
     "unknown": 3
    },
    "transform_family_ctor_sites": {
-    "default": 12576,
-    "explicit": 168,
+    "default": 12151,
+    "explicit": 166,
     "unknown": 23
    },
    "all_animation_ctor_sites": {
-    "default": 143216,
-    "explicit": 2118,
+    "default": 137803,
+    "explicit": 2046,
     "unknown": 117
    },
    "per_animation": [
     {
      "name": "FadeIn",
      "default_rate_func": "smooth",
-     "default": 45834,
-     "explicit": 402,
+     "default": 43991,
+     "explicit": 381,
      "unknown": 15
     },
     {
      "name": "FadeOut",
      "default_rate_func": "smooth",
-     "default": 21048,
-     "explicit": 218,
+     "default": 20512,
+     "explicit": 203,
      "unknown": 10
     },
     {
      "name": "Write",
      "default_rate_func": "linear",
-     "default": 19996,
-     "explicit": 119,
+     "default": 19131,
+     "explicit": 107,
      "unknown": 7
     },
     {
      "name": "Create",
      "default_rate_func": "smooth",
-     "default": 15916,
-     "explicit": 548,
+     "default": 15208,
+     "explicit": 536,
      "unknown": 2
     },
     {
      "name": "Indicate",
      "default_rate_func": "there_and_back",
-     "default": 10009,
-     "explicit": 29,
+     "default": 9537,
+     "explicit": 25,
      "unknown": 7
     },
     {
      "name": "LaggedStart",
      "default_rate_func": "linear",
-     "default": 4575,
+     "default": 4485,
      "explicit": 43,
      "unknown": 0
     },
     {
-     "name": "ReplacementTransform",
-     "default_rate_func": "smooth",
-     "default": 4377,
-     "explicit": 64,
-     "unknown": 4
-    },
-    {
      "name": "Transform",
      "default_rate_func": "smooth",
-     "default": 4224,
+     "default": 4194,
      "explicit": 92,
      "unknown": 6
     },
     {
+     "name": "ReplacementTransform",
+     "default_rate_func": "smooth",
+     "default": 4179,
+     "explicit": 62,
+     "unknown": 4
+    },
+    {
      "name": "GrowArrow",
      "default_rate_func": "smooth",
-     "default": 3186,
+     "default": 2972,
      "explicit": 32,
      "unknown": 2
     },
     {
-     "name": "TransformFromCopy",
-     "default_rate_func": "smooth",
-     "default": 2161,
-     "explicit": 2,
-     "unknown": 0
-    },
-    {
      "name": "GrowFromCenter",
      "default_rate_func": "smooth",
-     "default": 2144,
+     "default": 2076,
      "explicit": 7,
      "unknown": 1
     },
     {
+     "name": "TransformFromCopy",
+     "default_rate_func": "smooth",
+     "default": 2033,
+     "explicit": 2,
+     "unknown": 0
+    },
+    {
      "name": "Circumscribe",
      "default_rate_func": "linear",
-     "default": 2005,
+     "default": 1886,
      "explicit": 12,
      "unknown": 1
     },
     {
      "name": "AnimationGroup",
      "default_rate_func": "linear",
-     "default": 1661,
+     "default": 1656,
      "explicit": 12,
      "unknown": 15
     },
     {
      "name": "Flash",
      "default_rate_func": "linear",
-     "default": 763,
+     "default": 724,
      "explicit": 12,
      "unknown": 4
     },
     {
      "name": "GrowFromEdge",
      "default_rate_func": "smooth",
-     "default": 704,
+     "default": 693,
      "explicit": 19,
      "unknown": 0
     },
     {
      "name": "TransformMatchingTex",
      "default_rate_func": "linear",
-     "default": 645,
+     "default": 609,
      "explicit": 7,
      "unknown": 13
     },
     {
      "name": "FadeTransform",
      "default_rate_func": "smooth",
-     "default": 422,
+     "default": 418,
      "explicit": 2,
      "unknown": 0
     },
@@ -2472,23 +2458,23 @@
     {
      "name": "Rotate",
      "default_rate_func": "smooth",
-     "default": 314,
+     "default": 312,
      "explicit": 80,
      "unknown": 2
     },
     {
-     "name": "TransformMatchingShapes",
-     "default_rate_func": "linear",
-     "default": 328,
-     "explicit": 0,
-     "unknown": 0
-    },
-    {
      "name": "ShowPassingFlash",
      "default_rate_func": "smooth",
-     "default": 305,
+     "default": 302,
      "explicit": 3,
      "unknown": 3
+    },
+    {
+     "name": "TransformMatchingShapes",
+     "default_rate_func": "linear",
+     "default": 299,
+     "explicit": 0,
+     "unknown": 0
     },
     {
      "name": "UpdateFromAlphaFunc",
@@ -2508,7 +2494,7 @@
      "name": "Succession",
      "default_rate_func": "linear",
      "default": 220,
-     "explicit": 10,
+     "explicit": 8,
      "unknown": 0
     },
     {
@@ -2536,7 +2522,7 @@
      "name": "Wait",
      "default_rate_func": "linear",
      "default": 103,
-     "explicit": 8,
+     "explicit": 6,
      "unknown": 0
     },
     {
@@ -2547,13 +2533,6 @@
      "unknown": 0
     },
     {
-     "name": "LaggedStartMap",
-     "default_rate_func": "linear",
-     "default": 103,
-     "explicit": 3,
-     "unknown": 0
-    },
-    {
      "name": "Restore",
      "default_rate_func": "smooth",
      "default": 91,
@@ -2561,9 +2540,16 @@
      "unknown": 0
     },
     {
+     "name": "LaggedStartMap",
+     "default_rate_func": "linear",
+     "default": 91,
+     "explicit": 3,
+     "unknown": 0
+    },
+    {
      "name": "Wiggle",
      "default_rate_func": "smooth",
-     "default": 89,
+     "default": 88,
      "explicit": 1,
      "unknown": 0
     },
@@ -2613,7 +2599,7 @@
      "name": "ApplyMatrix",
      "default_rate_func": "smooth",
      "default": 15,
-     "explicit": 4,
+     "explicit": 2,
      "unknown": 0
     },
     {

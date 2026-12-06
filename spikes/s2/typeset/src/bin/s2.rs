@@ -76,6 +76,11 @@ fn main() {
             let sh = Shared::new();
             println!("{}", serde_json::to_string_pretty(&s2_typeset::layout::demos(&sh)).unwrap());
         }
+        Some("convert") => {
+            let t = std::time::Instant::now();
+            let r = emitter::convert_math_mapped(&args[2], true);
+            eprintln!("convert_us {} ok {}", t.elapsed().as_micros(), r.is_ok());
+        }
         Some("parse") => println!("{}", emitter::parse_debug(&args[2])),
         Some("terms") => println!("{:?}", emitter::top_level_terms(&args[2])),
         Some("worker") | None => {
