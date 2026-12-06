@@ -1,0 +1,94 @@
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use s2_typeset::*;
+
+/// Counting allocator: tracks live and peak bytes; aborts the process when live bytes
+/// exceed S2_ALLOC_LIMIT_MB (default 4096) so a runaway allocation is caught by the
+/// external watchdog as a crash with a marker on stderr.
+struct Counting;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = System.alloc(l);
+        if !p.is_null() {
+            let now = LIVE.fetch_add(l.size(), Relaxed) + l.size();
+            PEAK.fetch_max(now, Relaxed);
+            if now > LIMIT.load(Relaxed) {
+                LIMIT.store(usize::MAX, Relaxed);
+                let _ = std::io::stderr().write_all(b"S2_ALLOC_LIMIT_EXCEEDED\n");
+                std::process::abort();
+            }
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        System.dealloc(p, l);
+        LIVE.fetch_sub(l.size(), Relaxed);
+    }
+}
+#[global_allocator]
+static A: Counting = Counting;
+
+#[derive(serde::Deserialize)]
+struct Req {
+    id: serde_json::Value,
+    tex: String,
+    #[serde(default)]
+    native: bool,
+    #[serde(default)]
+    items: bool,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(|s| s.as_str()) {
+        Some("one") => {
+            let sh = Shared::new();
+            let native = args.iter().any(|a| a == "--native");
+            let r = typeset(&sh, &args[2], &Options { native, items: true });
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        }
+        Some("parse") => println!("{}", emitter::parse_debug(&args[2])),
+        Some("terms") => println!("{:?}", emitter::top_level_terms(&args[2])),
+        Some("worker") | None => {
+            // JSONL in, JSONL out, one line per request, flushed per line.
+            let t = std::time::Instant::now();
+            let sh = Shared::new();
+            let mb: usize = std::env::var("S2_ALLOC_LIMIT_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(4096);
+            LIMIT.store(mb << 20, Relaxed);
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            writeln!(out, "{}", serde_json::json!({"ready": true, "init_us": t.elapsed().as_micros() as u64})).unwrap();
+            out.flush().unwrap();
+            for line in std::io::stdin().lock().lines() {
+                let line = line.unwrap();
+                let req: Req = match serde_json::from_str(&line) {
+                    Ok(r) => r,
+                    Err(e) => { writeln!(out, "{}", serde_json::json!({"bad_request": e.to_string()})).unwrap(); continue; }
+                };
+                let base = LIVE.load(Relaxed);
+                PEAK.store(base, Relaxed);
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    typeset(&sh, &req.tex, &Options { native: req.native, items: req.items })
+                }));
+                let v = match res {
+                    Ok(r) => serde_json::json!({"id": req.id, "r": r, "peak_extra_kb": (PEAK.load(Relaxed) - base) / 1024, "live_kb": LIVE.load(Relaxed) / 1024}),
+                    Err(p) => {
+                        let msg = p.downcast_ref::<String>().cloned()
+                            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_default();
+                        serde_json::json!({"id": req.id, "panic": msg})
+                    }
+                };
+                writeln!(out, "{}", v).unwrap();
+                out.flush().unwrap();
+                comemo::evict(10);
+            }
+        }
+        _ => eprintln!("usage: s2 [worker|one TEX [--native]|parse TEX|terms TEX]"),
+    }
+}

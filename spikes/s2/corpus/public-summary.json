@@ -1,0 +1,66 @@
+{
+ "by_kind": {
+  "public-ce": {
+   "distinct": 68,
+   "occurrences": 109
+  },
+  "public-gl": {
+   "distinct": 4393,
+   "occurrences": 8013
+  }
+ },
+ "distinct_total": 4443,
+ "distinct_ce_only_or_both": 68,
+ "unit_stats": {
+  "units_ce": 716,
+  "syntax_error_ce": 5,
+  "dup_content": 24,
+  "units_gl": 413,
+  "inherited_flavor": 4,
+  "syntax_error_gl": 3
+ },
+ "skipped_args": {
+  "ce": {
+   "starred": 2,
+   "non-literal": 8,
+   "%-format": 1,
+   "f-string": 2,
+   "arg_separator:non-literal": 6,
+   "non-str-constant": 6
+  },
+  "gl": {
+   "non-literal": 1294,
+   "%-format": 334,
+   "starred": 83,
+   ".format": 46,
+   "f-string": 319
+  }
+ },
+ "text_ce": 0,
+ "repos": [
+  {
+   "repo": "ManimCommunity/manim",
+   "sha": "637c86fd63af247eee6adde55fb9280a8e2ac422",
+   "units_ce": 716,
+   "units_gl": 0,
+   "strings": 109,
+   "distinct": 68
+  },
+  {
+   "repo": "3b1b/videos",
+   "sha": "31f8ffe785e860477a6051fde983c02c7d165bc2",
+   "units_ce": 0,
+   "units_gl": 403,
+   "strings": 7986,
+   "distinct": 4377
+  },
+  {
+   "repo": "3b1b/manim",
+   "sha": "fafa083a4fb274bba9cabde0b6e2f50ba6da0622",
+   "units_ce": 0,
+   "units_gl": 10,
+   "strings": 27,
+   "distinct": 26
+  }
+ ]
+}

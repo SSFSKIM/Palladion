@@ -1,0 +1,26 @@
+[package]
+name = "s2-typeset"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+typst = "0.15.1"
+typst-assets = { version = "0.15.1", features = ["fonts"] }
+typst-layout = "0.15.1"
+mitex = { git = "https://github.com/mitex-rs/mitex", rev = "23ab8dffda5c94f0b69350a060020102a097dc36" }
+mitex-parser = { git = "https://github.com/mitex-rs/mitex", rev = "23ab8dffda5c94f0b69350a060020102a097dc36" }
+mitex-spec-gen = { git = "https://github.com/mitex-rs/mitex", rev = "23ab8dffda5c94f0b69350a060020102a097dc36" }
+rowan = "0.15.15"
+taffy = "0.16.1"
+usvg = "0.50.0"
+ttf-parser = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+comemo = "*"
+
+[profile.release]
+debug = 1
+panic = "unwind"
+
+[workspace]
