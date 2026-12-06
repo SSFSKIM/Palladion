@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 537ce4ee9b2dac32e616b0b88ff9cdf01b6d9f54 (sha256:3cc40f521fd8eb1a2bb3f0125776c98b5cd1df0e5989ae514d9111d29093da9d)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 4a3cef76fa4ea432dd7ecf8ff0aa358d49a03ee6 (sha256:5a51ee32c8c639f180c2e742755da48f8ebc366db0424bcc4335ad2fe3df2ff6)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -29,8 +29,8 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
    - **Tracking:** the pinned workloads run on every merge, and a slowdown beyond measurement noise is reported to the child whose merge caused it.
    - **Convergence:** optimization stops when two consecutive profile-driven rounds each gain less than 5% on every pinned workload. The record then states what limits each workload.
    - **Incremental render** (a property, not a speed): after an edit that changes the frames of one stretch of video (a), the master rebuild re-encodes only the chunks that contain a frame whose render key changed, and renders only those frames where the frame cache still holds the rest of the chunk. Two fixtures: inserting and deleting one frame early in a video of independently locked utterances and beat-local animation re-renders and re-encodes nothing after the edited chunk, with timestamps continuous; an edit that makes the solve change later durations invalidates exactly the frames it changes. Peak disk and memory of the frame cache are recorded on the 8-minute video.
-3. **A3 — Visual correctness.** The reference suite of root `I4` passes on both native backends and in the core-WebGPU conformance lane (root `I6`):
-   - abutting flat shapes show zero conflation bleed and at least 48 dB PSNR against the 2D coverage reference, within `S1`'s calibrated single-pixel floor;
+3. **A3 — Visual correctness.** The reference suite of root `I4` passes on both native backends, for every pass implementation a render preset can select (root `I6`):
+   - abutting flat shapes within one isolation group show zero conflation bleed and at least 48 dB PSNR against the exact-area 2D coverage reference; at curve flattening within 0.1 px, per-pixel coverage error stays within 0.12 and its RMS over edge pixels within 0.025 (`S1`'s calibrated floor);
    - an opaque display-referred sRGB colour is byte-identical on sRGB-encoded output, and within ΔE2000 of 1 under the declared output transform on Rec.709 video, Display P3 and PQ HDR10, on `Screen` and `PlanarInWorld`;
    - GPU colour matches OpenColorIO's CPU processor for AgX and ACES 2.1 within one code value at 8 bits;
    - a 12-layer translucent stack equals sorted back-to-front compositing, including coplanar layers from distinct draws; a preview that caps layers reports `PEEL_CAP_EXCEEDED`;
@@ -59,7 +59,7 @@ Phase 1 inherits `I1`–`I6` from the root. The rules below are local to Phase 1
 ### P1-D1. Repository Layout (advisory — owned by `C1`)
 
 - `python/palladion/` — the authoring SDK; `python/palladion_materializer/` — the materializer, a separate package and executable.
-- `cpp/ir/` (schema, generated canonical hash, binding-time validator, `ExprIR` evaluators), `cpp/eval/` (time, timing solve, tracks, `EvaluatedScene`, `FrameSnapshot`, bakes), `cpp/curve/` (2D content kernel), `cpp/render/` (`RenderDelegate`, Tier 0, compositor, frame pipeline, Tier 1, entity ids), `cpp/rhi/` (the RHI interface with `vulkan/`, `metal/`, and the CI-only `webgpu/` backend), `cpp/media/` (encode, mux, assembly), `cpp/daemon/` (`palladiond`, lint, CLI modes).
+- `cpp/ir/` (schema, generated canonical hash, binding-time validator, `ExprIR` evaluators), `cpp/eval/` (time, timing solve, tracks, `EvaluatedScene`, `FrameSnapshot`, bakes), `cpp/curve/` (2D content kernel), `cpp/render/` (`RenderDelegate`, Tier 0, compositor, frame pipeline, Tier 1, entity ids), `cpp/rhi/` (the RHI interface with `vulkan/` and `metal/` backends), `cpp/media/` (encode, mux, assembly), `cpp/daemon/` (`palladiond`, lint, CLI modes).
 - `rust/palladion_typeset/` — layout, typesetting and SVG parsing, a library linked into the daemon.
 - `shaders/` — single-source Slang. `examples/` — real scenes that run in CI. `tests/` — unit, reference, parity, hardening. `perf/` — pinned workloads and the performance record. `spikes/` — Wave-0 prototypes, never merged into production paths.
 
@@ -135,6 +135,7 @@ Dated rulings by the owner.
 | Draft and final | drafts are lower-resolution renders of the same request (Wan 3.0 480p) for composition and timing; finals are 720p/1080p; Prime is not a tier by default; approval binds to the delivered asset's hash | 2026-12-06 |
 | Topics of the three videos | pending | — |
 | Phase 1 gate | the composite spec approved; merged to `main`; Wave 0 spikes start | 2026-12-06 |
+| Web constraint in Phase 1 | none: native first, speed first, engineering capacity assumed sufficient; the Tier 0/1 renderer uses every native capability that pays, and the web player is a `P5` port ("지금 페이즈에선 네이티브 최우선 성능 우선") | 2026-12-06 |
 | `S4` providers | video and image through OpenRouter: Wan 3.0 (`alibaba/wan-3.0`) for video, GPT Image 2.6 (`openai/gpt-image-2.6-flare` and `-sunburst`) for images; speech through ElevenLabs | 2026-12-06 |
 
 ---
@@ -159,7 +160,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I3, I4, I6`.
 - **Design inheritance:** Root `I4` (Tier 0, reference strategy); `P1-D5`; `A2`, `A3`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `in-flight` (dispatched 2026-12-06).
+- **Status:** `done` (2026-12-06). Verdict: hybrid 64-sample sparse strips with a GPU resolve (64-sample masks only in 4×4 tiles where edges of two or more draws or a clip meet). Zero bleed at 59.3 dB on the abutting-edge fixture; `b_s` exact at the 4 MSAA positions; on the L4 at 4K, `W-illus` renders at 35.2 fps, 2.2× the 256-sample masks and 18% below the conflating preview. `vello_cpu` and Blend2D fail the property at every supersampling up to 16×. The L4 is bound by CPU strip build and upload, the Macs by the GPU; end to end at 4K is bound by the hardware encoder. Mac margins are provisional (shared machine). Parent impact applied to root `I4`, `A3`, `C2`, `C11`.
 
 #### S2: Typesetting Coverage, Equation Provenance, Robustness & SVG Import — `spike (findings, never a merge)`
 
@@ -195,7 +196,13 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I4, I6`.
 - **Design inheritance:** Root `I4` (resolve, static-view reuse, Tier 1), `I6`; `P1-D5`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `done` (2026-12-06). One RHI interface shaped like core WebGPU runs one renderer unchanged on hand-written Metal 4 and Vulkan and on Dawn; every pipeline passes on a core WebGPU device; Slang's direct targets work; the A-buffer is the fastest exact transparency on the L4; Metal and Vulkan agree with every difference explained. Mac timings are provisional. Parent impact applied to root `I4` and `I6`; `W-3d` is about one million triangles.
+- **Status:** `in-flight` (follow-up after the owner's native-first ruling, below). First round done 2026-12-06: one RHI interface shaped like core WebGPU runs one renderer unchanged on hand-written Metal 4 and Vulkan and on Dawn; every pipeline passes on a core WebGPU device; Slang's direct targets work; the A-buffer is the fastest exact transparency on the L4; Metal and Vulkan agree with every difference explained. Mac timings are provisional. Parent impact applied to root `I4` and `I6`; `W-3d` is about one million triangles.
+- **Follow-up (owner's ruling, 2026-12-06: native first, speed first; no WebGPU constraint in Phase 1):** findings appended to the same report.
+  - **Winner's output:** the 2D resolve and the per-sample `Screen` composite re-run on `S1`'s winning hybrid-64 captures (publication `3c10a8f` on `spike/s1`), on both native backends.
+  - **Native RHI:** the interface revised native first: which native capabilities enter it and in what form (precise barriers derived from declared pass resources, more than one queue, bindless resources and push constants, subgroups, half-precision arithmetic, 64-bit atomics, early fragment tests, 8× multisampling where present), and where a pass is implemented per backend instead (tile memory on Apple, interlock on Vulkan).
+  - **Transparency, native:** the fastest exact technique per backend, on `W-3d` and the 12-layer fixture, among at least: the A-buffer with early fragment tests and subgroup sorting; on Apple, imageblocks with raster order groups (tile-resident fragment lists with an exact overflow path); on Vulkan, fragment-interlock variants; plain peeling as the reference.
+  - **Resolve on tile memory:** on Apple, the correlated resolve and the per-sample composite done in tile memory with memoryless multisampled targets, against the current store-then-resolve, with time and memory.
+  - **Zero-copy encode:** the final target handed to the hardware encoder without a CPU copy (an `IOSurface`-backed texture into VideoToolbox; Vulkan external memory into NVENC or Vulkan Video encode on the L4), with throughput against the readback path.
 
 #### S4: Provider & Narration Reality — `spike (findings, never a merge)`
 
@@ -235,8 +242,8 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Acceptance:**
   - **G1 — Build and CI:** the C++ core, the Rust typesetting library and the Python packages build on macOS arm64 and Linux x86-64, in release and under address and undefined-behaviour sanitizers; CI builds and renders the supported list in `examples/`.
   - **G2 — IR and evaluation core:** schema with generated canonical hash; a round-trip test (Python → wire → C++ → `.pldn` → reload) that preserves every bit including `-0.0`, and a test that every field not marked non-semantic changes the hash. Binding-time validation including `RUNTIME_INPUT_IN_BAKED_SINK`, and one closed-package test in which a `RuntimeInput` slider moves an `ExprIR` curve. `ExprIR` value, derivative (within 1e-6 of finite differences) and interval evaluators. Timing solve fixtures: a conflicting cycle is named; a hard half-frame offset raises `GRID_INFEASIBLE`; the odd-sum case returns whole frames; two runs agree. Track fixtures: half-open boundaries, `from_current()`, `AMBIGUOUS_PREDECESSOR`, `PROPERTY_CONFLICT`. Frame rate is part of the package hash.
-  - **G3 — RHI and backends:** the RHI interface `S3` proposed, with hand-written Vulkan and Metal 4 backends and the Slang toolchain `S3` selected. Every pipeline in this child runs on both, and their frames agree within a registered tolerance.
-  - **G4 — One fixture through every seam, on both backends:** a 2D mathematics scene (equation, flex and grid layout, a plotted `ExprIR` function, a build-time-sampled function, narration cues, a baked spring) with one Tier-1 PBR object, an in-world text card, a display-referred screen label over a varying backdrop. It runs from plain `python3` through the daemon and its typesetting library to Tier 0, minimal Tier 1, a view transform and the display-linear composite; emits entity ids; passes basic lint; produces a contact sheet and a layout dump; and encodes to MP4. It replays from its `.pldn` with no Python to bit-identical raw frames on the same host. Its speech cues come from a fixture of word timestamps, which moves to `C6`'s lockfile format when that lands. Expressions reach the GPU by the path `S5` selected. Edit-loop time is measured and reported.
+  - **G3 — RHI and backends:** the native-first RHI interface of `S3`'s follow-up, with hand-written Vulkan and Metal 4 backends and the Slang toolchain `S3` selected; barriers derived from the resources each pass declares, never a full barrier per pass; a mechanism by which a pass has per-capability implementations, chosen per backend and fixed by the render preset. Every pipeline in this child runs on both, and their frames agree within a registered tolerance.
+  - **G4 — One fixture through every seam, on both backends:** a 2D mathematics scene (equation, flex and grid layout, a plotted `ExprIR` function, a build-time-sampled function, narration cues, a baked spring) with one Tier-1 PBR object, an in-world text card, a display-referred screen label over a varying backdrop. It runs from plain `python3` through the daemon and its typesetting library to Tier 0, minimal Tier 1, a view transform and the display-linear composite; emits entity ids; passes basic lint; produces a contact sheet and a layout dump; and encodes to MP4 through the zero-copy hand-off from the final target to the hardware encoder on both platforms, with the readback path kept for software encoders. It replays from its `.pldn` with no Python to bit-identical raw frames on the same host. Its speech cues come from a fixture of word timestamps, which moves to `C6`'s lockfile format when that lands. Expressions reach the GPU by the path `S5` selected. Edit-loop time is measured and reported.
   - **G5 — Reference harness:** the 2D coverage reference, the closed-form fixture runner, and comparison against OpenColorIO's CPU processor, so render children verify independently; the fixture's frames pass it.
   - **G6 — Render keys:** canonical `FrameSnapshot` hashing into frame keys and render keys; a frame cache addressed by render key; equal frame keys detect static intervals; a beat shifted by whole frames keeps its keys; cached and `--no-cache` renders are bit-identical.
   - **G7 — Look gate:** the owner reviews three short clips rendered from `examples/`.
@@ -262,10 +269,10 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Image layers:** raster images place, transform, mask and mesh-warp, colour-managed from their tags, and are read from the blob store by hash.
   - **Themes:** design tokens and tactile styles restyle a scene without touching its structure.
   - **Rigs:** bones, analytic two-bone IK, baked iterative IK and follow-through springs, bendy limb strokes, cage warp on vectors and images; a moving rig passes same-host shard parity.
-  - Every compositor shader passes the conformance lane; illustrated scenes join `examples/`; throughput on `W-illus` is reported at each milestone.
+  - Illustrated scenes join `examples/`; throughput on `W-illus` is reported at each milestone.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I2`, `I3`, `I4`, `I6`.
-- **Design inheritance:** root `I4` Tier 0 and content-kernel mechanisms; `S1`, `S2` verdicts; `A3`. From `S2` (advisory): the SVG importer keeps the source XML beside `usvg`'s tree so `tspan` ids, ids inside `symbol`s and class names survive, and external images go through the blob store, not `usvg`'s file loader.
+- **Design inheritance:** root `I4` Tier 0 and content-kernel mechanisms; `S1`, `S2` verdicts; `A3`. From `S1` (advisory): the hybrid-64 rasterizer and its published resolve; wide-tile width is a per-backend tuning value (8 px on Apple, 64 px on the L4); Tier 0 shaders pack halves with integer operations where a target lacks native `f16`; the 2D sample patterns are regenerated from the 3D sample positions (`tools/gen_samples.py`). From `S2` (advisory): the SVG importer keeps the source XML beside `usvg`'s tree so `tspan` ids, ids inside `symbol`s and class names survive, and external images go through the blob store, not `usvg`'s file loader.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
@@ -294,7 +301,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Authored colour:** the byte-identity and ΔE2000 bullets of `A3` on sRGB-encoded output, Rec.709 video, Display P3 and PQ HDR10 at 203-nit graphics white.
   - **Video output convention:** a test of tagged patterns in the players the videos are watched in (at least a browser on YouTube-style playback, QuickTime and VLC) fixes the default video transform and tags; the owner sees the comparison.
   - **Resolve:** shutter-step accumulation with the correlated formula of root `I4`; an interface through which a 3D pass supplies its resolved buffers and the unresolved samples of pixels whose samples differ; the per-sample `Screen` composite of root `I4`; the fixtures `TM(mean L)` and the swapped-backdrop pair (in both readings) pass against a synthetic scene-referred backdrop. 2D motion blur costs in proportion to screen velocity.
-  - Its shaders pass the conformance lane; throughput on `W-math`, with and without motion blur, is reported at each milestone.
+  - Throughput on `W-math`, with and without motion blur, is reported at each milestone.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
 - **Design inheritance:** root `I4` colour and resolve; `A3`.
@@ -312,7 +319,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Depth of field:** small circles of confusion by lens jitter and large ones by the scene-referred gather pass; the large-bokeh fixture of `A3` passes.
   - **Assets:** glTF import with axis conversion, its files read from the blob store by hash; the Khronos sample subset within the registered tolerance; the importer fuzzed.
   - **Diagnostics:** an entity-id buffer on every Tier-1 pipeline.
-  - Every Tier-1 pipeline passes the conformance lane; throughput on `W-3d` is reported at each milestone.
+  - Throughput on `W-3d` is reported at each milestone, per transparency implementation where a backend has more than one.
 - **Edges:** `blocked-by: C1`; closes after `C4`'s resolve milestone; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
 - **Design inheritance:** root `I4`, `I6`; `S3` verdict; `A3`.
@@ -365,13 +372,12 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
-#### C9: Reference Suite, Conformance Lane, Parity Gates and Hardening — `plan`
+#### C9: Reference Suite, Parity Gates and Hardening — `plan`
 
 - **Purpose:** The evidence machinery for `A3`–`A5`, independent of the children it checks.
 - **Acceptance:**
   - **Reference suite:** `C1`'s harness extended to all seven parts of root `I4`'s reference strategy, run in CI, accepting fixtures from the other children as they land. Tolerances for the external suites and for cross-backend agreement are registered in this child's plan before the first run.
-  - **Conformance lane:** a WebGPU backend behind the RHI interface, used in CI only, on which every Tier 0/1 pipeline on trunk is created and drawn from validated WGSL on a core device with no optional features and default limits at 1080p, its frames read back and compared against the reference fixtures of `A3` like the native backends'; a pipeline that cannot be created, or whose pixels fail, is a CI failure.
-  - **Cross-checks:** Vulkan against Metal 4 on every fixture, and the shaders on a CPU Vulkan driver as an extra executor.
+  - **Cross-checks:** Vulkan against Metal 4 on every fixture; every pass implementation a render preset can select against the reference and against the pass's other implementations, within registered tolerances; the shaders on a CPU Vulkan driver as an extra executor.
   - **Parity gates:** the same-host and across-host checks of `A4`.
   - **Hardening:** sanitizer builds; fuzz corpora for the third-party-format parsers and for IPC framing, FlatBuffers verification, `ExprIR` and `.pldn` loading; crash-only daemon restart with caches intact, including after a typesetting hang; the capability manifest check on the L4.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
@@ -408,7 +414,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Convergence:** the rule of `A2`; the final record states what limits each workload on each machine, and the speedup over Manim CE.
 - **Edges:** `blocked-by: C1`; closes after `C2`–`C9`; `blocks: —`.
 - **Contracts:** root `I3`, `I4`, `I6`.
-- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`.
+- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`. From `S1`: `W-math` is a real Manim CE 0.20.1 scene from the owner's set, so the speedup baseline is that scene's Manim render time from its render logs; at 4K the hardware encoder bounds end-to-end throughput on every machine; the L4 is bound by CPU strip build and upload, the Macs by GPU layers and filters.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
@@ -446,7 +452,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | The two hand-written backends diverge | `S3` fixes the RHI interface against both first; `C1` runs every pipeline on both; `C9` compares them on every fixture. |
 | Metal 4 is poorly known to the building agents | `S3`'s Metal 4 harness and interface notes are inherited by `C1`; builders work from Apple's documentation, not from memory. |
 | Per-sample 2D or exact transparency is slow | `S1` and `S3` compare mechanisms and take the fastest correct one; `C11` keeps pushing. |
-| Tier 0/1 needs something outside core WebGPU | `S3` creates the real pipelines on a core device; `C9` keeps the lane in CI. |
+| Per-capability pass implementations drift apart | `C9` compares every selectable implementation against the reference and against each other on every fixture; the render preset fixes the choice, so same-host bit identity is unaffected. |
 | Typst covers too little LaTeX, or hangs on real input | `S2` measures on 2,000 real equations, sizes the fallback, and records every hang or crash. |
 | Providers differ from their documentation | `S4` makes real calls; adapters are written to its findings. |
 | Shared schema drifts across parallel children | Trunk merges, one schema owner (`P1-D4`). |
@@ -473,9 +479,9 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 
 | Child | Grain | Artifact | Status | Closing Evidence |
 |---|---|---|---|---|
-| `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `in-flight` (branch `spike/s1`) | — |
+| `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `done` | findings `5197ba0` on `spike/s1` (publication for `S3` at `3c10a8f`); parent impact applied to root `I4`, `A3`, `C2`, `C11` |
 | `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `done` | findings `c709ff2` on `spike/s2` (corpus counts and usage rankings under `spikes/s2/` there); parent impact folded into `C1`, `C2` |
-| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `done` | findings `6a5c4a1` on `spike/s3` (RHI proposal `spikes/s3/rhi/rhi.h` there); parent impact applied to root `I4`, `I6` |
+| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `in-flight` (native-first follow-up) | first round `6a5c4a1` on `spike/s3` (RHI proposal `spikes/s3/rhi/rhi.h` there); parent impact applied to root `I4`, `I6` |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `done` | findings `b7bbecf` on `spike/s4`; parent impact applied to root `I5`, `A1`, `A5`, `C6` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
 | `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (blocked-by S1, S2, S3, S5)` | — |
