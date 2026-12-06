@@ -6,6 +6,9 @@ namespace s5 {
 static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static Slang::ComPtr<slang::IGlobalSession> g_global;
 static int g_counter = 0;
+static bool g_reuse = false;
+static Slang::ComPtr<slang::ISession> g_sessions[3];
+void slang_reuse_session(bool on) { g_reuse = on; }
 std::string slang_compile(const std::string& src, SlangTarget tgt, SlangTiming& t, std::string& err) {
   double t0 = now_ms();
   if (!g_global) {
@@ -18,7 +21,11 @@ std::string slang_compile(const std::string& src, SlangTarget tgt, SlangTiming& 
   td.profile = g_global->findProfile(tgt == SlangTarget::SPIRV ? "spirv_1_5" : tgt == SlangTarget::Metal ? "metal" : "wgsl");
   slang::SessionDesc sd{}; sd.targets = &td; sd.targetCount = 1;
   Slang::ComPtr<slang::ISession> session;
-  if (SLANG_FAILED(g_global->createSession(sd, session.writeRef()))) { err = "createSession failed"; return {}; }
+  if (g_reuse && g_sessions[(int)tgt]) session = g_sessions[(int)tgt];
+  else {
+    if (SLANG_FAILED(g_global->createSession(sd, session.writeRef()))) { err = "createSession failed"; return {}; }
+    if (g_reuse) g_sessions[(int)tgt] = session;
+  }
   double t2 = now_ms(); t.session_ms = t2 - t1;
   Slang::ComPtr<slang::IBlob> diag;
   std::string name = "expr" + std::to_string(g_counter++);

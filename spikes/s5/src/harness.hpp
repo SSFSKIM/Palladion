@@ -12,7 +12,7 @@ namespace s5 {
 struct ParamsGPU { uint32_t count, mode, gridW, gridH; float u0, u1, v0, v1, t, surface, p1, p2; };
 static_assert(sizeof(ParamsGPU) == 48);
 
-struct Timing { double emit = 0, front = 0, back = 0, pipe = 0, dispatch = 0, total = 0, global_session = 0; };
+struct Timing { double emit = 0, front = 0, back = 0, pipe = 0, dispatch = 0, total = 0, global_session = 0, session = 0; };
 
 struct GpuPipeline { virtual ~GpuPipeline() = default; };
 

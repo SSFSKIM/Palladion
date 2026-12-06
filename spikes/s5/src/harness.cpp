@@ -63,7 +63,7 @@ EditResult edit(Ctx& c, const std::string& path, const ExprDef& e, const std::ve
       double t1 = now_ms(); r.t.emit = t1 - t0;
       SlangTiming st;
       code = slang_compile(src, c.b.wants_spirv() ? SlangTarget::SPIRV : SlangTarget::Metal, st, r.err);
-      r.t.global_session = st.global_session_ms;
+      r.t.global_session = st.global_session_ms; r.t.session = st.session_ms;
       r.t.front = now_ms() - t1;
       if (code.empty()) return r;
     } else if (c.b.wants_spirv()) {
@@ -95,11 +95,14 @@ EditResult edit(Ctx& c, const std::string& path, const ExprDef& e, const std::ve
 
 std::string timing_json(const Timing& t) {
   char b[512];
-  std::snprintf(b, sizeof b, "{\"emit\":%.4f,\"front\":%.4f,\"back\":%.4f,\"pipe\":%.4f,\"dispatch\":%.4f,\"total\":%.4f,\"global_session\":%.4f}",
-    t.emit, t.front, t.back, t.pipe, t.dispatch, t.total, t.global_session);
+  std::snprintf(b, sizeof b, "{\"emit\":%.4f,\"front\":%.4f,\"back\":%.4f,\"pipe\":%.4f,\"dispatch\":%.4f,\"total\":%.4f,\"global_session\":%.4f,\"session\":%.4f}",
+    t.emit, t.front, t.back, t.pipe, t.dispatch, t.total, t.global_session, t.session);
   return b;
 }
 
+std::string esc(const std::string& x) {
+  std::string r; for (char ch : x) { if (ch == '"' || ch == '\\') r += '\\'; if (ch == '\n') { r += "\\n"; continue; } if ((unsigned char)ch < 32) continue; r += ch; } return r;
+}
 std::vector<std::string> split(const std::string& s) {
   std::vector<std::string> r; size_t a = 0;
   while (a <= s.size()) { size_t b = s.find(',', a); if (b == std::string::npos) b = s.size(); if (b > a) r.push_back(s.substr(a, b - a)); a = b + 1; }
@@ -113,6 +116,7 @@ int harness_main(Backend& b, int argc, char** argv) {
   std::string mode = a.count("--mode") ? a["--mode"] : "correctness";
   Ctx c{b};
   if (a.count("--shaders")) c.shader_dir = a["--shaders"];
+  if (a.count("--slang-reuse-session")) slang_reuse_session(a["--slang-reuse-session"] == "1");
   c.nonce_base = (uint32_t)(getpid() * 7919u + (uint32_t)now_ms()) % 8000000u;
   auto exprs = make_exprs();
   std::vector<std::string> paths = split(a.count("--paths") ? a["--paths"] : "slang,direct,interp,hoist");
@@ -125,7 +129,7 @@ int harness_main(Backend& b, int argc, char** argv) {
     ti = now_ms() - t0;
     if (!c.interp) { std::fprintf(stderr, "interpreter pipeline: %s\n", err.c_str()); return 2; }
   }
-  const char* B = b.name().c_str();
+  const std::string Bname = b.name(); const char* B = Bname.c_str();
   std::printf("{\"event\":\"start\",\"backend\":\"%s\",\"device\":\"%s\",\"mode\":\"%s\",\"interp_pipeline_ms\":%.3f}\n",
     B, b.device().c_str(), mode.c_str(), ti);
   int bad = 0;
@@ -145,7 +149,7 @@ int harness_main(Backend& b, int argc, char** argv) {
           if (!r.ok) bad++;
           std::printf("{\"event\":\"edit\",\"backend\":\"%s\",\"mode\":\"%s\",\"path\":\"%s\",\"expr\":\"%s\",\"rep\":%d,\"ok\":%s,\"err\":\"%s\","
                       "\"code_bytes\":%zu,\"tape_regs\":%d,\"timing\":%s,\"check\":%s}\n",
-            B, mode.c_str(), p.c_str(), e.id.c_str(), rep, r.ok ? "true" : "false", r.err.substr(0, 200).c_str(), r.code_bytes, r.tape_regs,
+            B, mode.c_str(), p.c_str(), e.id.c_str(), rep, r.ok ? "true" : "false", esc(r.err.substr(0, 300)).c_str(), r.code_bytes, r.tape_regs,
             timing_json(r.t).c_str(), chk.c_str());
           std::fflush(stdout);
         }
@@ -157,7 +161,7 @@ int harness_main(Backend& b, int argc, char** argv) {
         if (!only.empty() && e.id != only) continue;
         auto s = make_samples(e);
         EditResult r = edit(c, p, e, s, false);
-        if (!r.ok) { std::printf("{\"event\":\"frame\",\"path\":\"%s\",\"expr\":\"%s\",\"ok\":false,\"err\":\"%s\"}\n", p.c_str(), e.id.c_str(), r.err.c_str()); bad++; continue; }
+        if (!r.ok) { std::printf("{\"event\":\"frame\",\"path\":\"%s\",\"expr\":\"%s\",\"ok\":false,\"err\":\"%s\"}\n", p.c_str(), e.id.c_str(), esc(r.err).c_str()); bad++; continue; }
         ParamsGPU prm = e.kind == Kind::Surface ? params_for(e, N, 1, 1024, 1024) : params_for(e, N, 1, N, 1);
         std::vector<double> ms = b.time_dispatch(*r.pipe, prm, r.aux.data(), r.aux.size(), reps);
         std::sort(ms.begin(), ms.end());
