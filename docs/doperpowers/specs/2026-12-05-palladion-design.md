@@ -37,10 +37,6 @@ Closing the five-phase program requires all three checks on macOS Apple Silicon 
 
 *(Each phase declares its own standalone acceptance, so Phase 1 ships as a production-usable studio engine long before Phases 2–5 land.)*
 
-## Open Fork (awaiting the owner)
-
-- **F2 — Source of Kurzgesagt-class 2D art.** Recommended default, assumed below: agents write vector art for diagrams and simple figures, image models supply richer raster layers, and Phase 1 treats raster image layers and mesh-warp rigs as first-class beside vectors; cutting generated images into parts (matting) stays in `P2`. Spike `P1.S6` produces the art for one illustrated section by each route still open, for the owner to judge.
-
 ## Design
 
 Only the **six cross-phase invariants (`I1`–`I6`)** below are locked across children. They freeze into cross-phase contracts `X1`–`X6` at Phase 1 close, after real videos have shipped on them.
@@ -96,6 +92,7 @@ Only the **six cross-phase invariants (`I1`–`I6`)** below are locked across ch
   - **Look continuity:** Tier 1 (direct light plus image-based lighting) and Tier 2 (full global illumination) share OpenPBR Surface parameters and physical units (lumen, candela, nit, EV100). They are aligned in exposure and material response the way Blender's EEVEE and Cycles are, and are explicitly not identical in global illumination.
 - **Advisory mechanisms:**
   - **Tier 0 (2D):** CPU SIMD sparse strips; analytic coverage for previews and per-sample coverage masks, resolved on the GPU, for conflation-free masters (mask width chosen by `P1.S1`); a Slang layer-and-effects compositor (gradients, clipped shading bands, grain and halftone, mattes, blur, glow, displacement; per-group blend spaces, OKLab interpolation and linear-light antialiasing by default, with SVG groups keeping the specification's sRGB blending).
+  - **2D art has two sources** (owner's ruling, 2026-12-06): vector art that agents write in code, and raster layers from image models. Raster image layers and mesh-warp rigs are first-class beside vectors; cutting generated images into riggable parts (matting) stays in `P2`.
   - **2D content kernel:** arc-length trim, dashing, offsetting and planar booleans by adaptive flattening plus Clipper2; topology-aware morphing; SVG import through `usvg` in the Rust helper into animatable node trees that keep element ids; raster image layers with mesh warp; themes and tactile styles; layered graph layout; charts; 2D rigs (bones, analytic two-bone IK, baked iterative IK and springs, bendy strokes, cage warp).
   - **Tier 1 (3D):** forward OpenPBR, reversed-Z, shadow maps, image-based lighting, 4× multisampling, and depth peeling for translucency with a per-sample tie-break key. That key lives in a format core WebGPU accepts as a 4× multisampled render attachment: `r32uint` is not one; `rgba8uint` and `rg16uint` are. `PlanarInWorld` text and vectors are drawn with the Slug algorithm (its patent is dedicated to the public domain; the reference shaders carry an upstream licence whose notice is kept) or from a footprint-matched Tier-0 texture; coplanar decals are layers of the host surface's material, not depth-biased geometry; `Curve3D` is a camera-scaled ribbon or a lit tube. Motion blur by shutter steps scaled to screen velocity; small circles of confusion by lens jitter; large bokeh by a scene-referred gather pass before tone mapping.
   - **Static-view reuse:** when everything rasterized in the 3D pass is unchanged across steps or frames (camera, lights, all in-world content), its resolved `(O3, W3, S3)`, depth and diagnostic buffers are reused. The static path is selected by snapshot equality, never by a cache flag, and `--no-cache` runs the same arithmetic on a re-rendered buffer, so cached and uncached frames are bit-identical. Sample patterns and dither depend on pixel and sample index, never on frame index.
@@ -145,7 +142,6 @@ Only the **six cross-phase invariants (`I1`–`I6`)** below are locked across ch
 | U3 | `P1.S3` | What RHI interface fits Vulkan and Metal 4 alike? Do the Tier 0/1 pipelines exist on a core WebGPU device? Which Slang targets work? Which exact-transparency technique is fastest? |
 | U4 | `P1.S4` | What do the video, image and speech providers actually accept, return and charge, and how accurate are word timestamps on spoken mathematics? |
 | U5 | `P1.S5` | How long does a changed expression take to become a drawable shader, and by which path? |
-| U6 | `P1.S6` | Which route to Kurzgesagt-class 2D art produces work the owner accepts (`F2`)? |
 
 ---
 
@@ -242,7 +238,6 @@ During Phase 1, interfaces evolve on trunk under `I1`–`I6`. At Phase 1 Recompo
 | Per-sample 2D or exact transparency is slow | `P1.S1` and `P1.S3` compare mechanisms on pinned workloads and take the fastest correct one before the foundation is built. |
 | The Typst path covers too little real LaTeX | `P1.S2` measures coverage on thousands of real equations before the default engine is fixed. |
 | Providers do not deliver what the conditioning design assumes | `P1.S4` makes real calls; adapters and conform policy follow its findings. |
-| Agents and image models cannot produce consistent, riggable 2D art | `P1.S6` tries each open route on one section before the 2D child is scoped. |
 | A changed expression cannot reach the GPU inside the edit loop | `P1.S5` measures three paths before the foundation fixes one. |
 | Paid assets are duplicated, lost, or stranded on one machine | Local ledger, attempt caps, lockfile merge, durable blob store, acknowledged-after-durable (`I5`). |
 
