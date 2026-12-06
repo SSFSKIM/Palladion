@@ -31,9 +31,11 @@ class Pool {
     for (int i = 1; i < n; i++) workers_.emplace_back([this] { loop(); });
   }
   int threads() const { return nthreads_; }
+  // Safe to call from several threads: a caller that finds the pool busy runs its loop serially.
   void parallel_for(int n, const std::function<void(int)>& f) {
     if (n <= 0) return;
-    if (nthreads_ <= 1 || n == 1) { for (int i = 0; i < n; i++) f(i); return; }
+    std::unique_lock<std::mutex> busy(busy_, std::try_to_lock);
+    if (!busy.owns_lock() || nthreads_ <= 1 || n == 1) { for (int i = 0; i < n; i++) f(i); return; }
     {
       std::lock_guard<std::mutex> lk(m_);
       job_ = &f; n_ = n; next_.store(0); active_ = nthreads_ - 1; gen_++;
@@ -76,7 +78,7 @@ class Pool {
     quit_ = false;
   }
   std::vector<std::thread> workers_;
-  std::mutex m_;
+  std::mutex m_, busy_;
   std::condition_variable cv_, done_cv_;
   const std::function<void(int)>* job_ = nullptr;
   std::atomic<int> next_{0};

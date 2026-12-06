@@ -12,7 +12,9 @@ mod pdl;
 
 use std::ffi::CString;
 use std::os::raw::c_char;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use pdl::{Affine, DisplayList, Node, NO_CLIP};
 use vello_cpu::color::{AlphaColor, Srgb};
@@ -110,7 +112,8 @@ struct LayerBox {
 }
 
 // ---------------------------------------------------------------- renderer
-struct Renderer<'a> {
+/// Immutable per-file render data (shared by the prerender worker threads).
+struct Scene<'a> {
     d: &'a DisplayList,
     pop: Vec<usize>,
     sc: f32,
@@ -118,16 +121,46 @@ struct Renderer<'a> {
     paths: Vec<BezPath>,
     grads: Vec<Option<Gradient>>,
     native_filters: bool,
-    filter_ms: f64,
-    resources: Resources,
     raster: RasterizerSettings,
+}
+
+/// Mutable per-thread render state.
+struct St {
+    filter_ms: f64,
+    sub_ms: f64,
+    sub_depth: u32,
+    resources: Resources,
+    /// Filtered layers already rendered and filtered this frame (by the parallel prerender).
+    pre: HashMap<usize, (LayerBox, Pixmap)>,
+}
+
+impl St {
+    fn new() -> Self {
+        St { filter_ms: 0.0, sub_ms: 0.0, sub_depth: 0, resources: Resources::new(), pre: HashMap::new() }
+    }
 }
 
 fn k(m: &Affine) -> kurbo::Affine {
     kurbo::Affine::new(m.map(|v| v as f64))
 }
 
-impl<'a> Renderer<'a> {
+fn apply_filter(pm: &mut Pixmap, w: &IRect, node: &Node, sc: f32) {
+    let Node::Push { filter, sigma, dx, dy, shadow_rgba, .. } = node else { unreachable!() };
+    let stride = w.w() as usize * 4;
+    let px = pm.data_as_u8_slice_mut().as_mut_ptr();
+    unsafe {
+        if *filter == 1 {
+            s1_blur(px, w.w(), w.h(), stride, sigma * sc);
+        } else {
+            let a = shadow_rgba[3] as f32;
+            let col = [shadow_rgba[0] as f32 * a / 255.0, shadow_rgba[1] as f32 * a / 255.0, shadow_rgba[2] as f32 * a / 255.0, a];
+            s1_drop_shadow(px, w.w(), w.h(), stride, sigma * sc, dx * sc, dy * sc, col.as_ptr());
+        }
+    }
+    pm.set_may_have_transparency(true);
+}
+
+impl<'a> Scene<'a> {
     fn new(d: &'a DisplayList, s: f32, kss: i32, native_filters: bool, raster: RasterizerSettings) -> Self {
         let mut pop = vec![0usize; d.nodes.len()];
         let mut st = vec![];
@@ -142,11 +175,16 @@ impl<'a> Renderer<'a> {
         let canvas = IRect { x0: 0, y0: 0, x1: (d.width * sc).round() as i32, y1: (d.height * sc).round() as i32 };
         let paths = d.paths.iter().map(|p| build_path(d, p)).collect();
         let grads = d.paints.iter().map(|p| build_gradient(d, p)).collect();
-        Renderer { d, pop, sc, canvas, paths, grads, native_filters, filter_ms: 0.0, resources: Resources::new(), raster }
+        Scene { d, pop, sc, canvas, paths, grads, native_filters, raster }
     }
 
     fn device(&self, f: u32, g: u32, local: &Affine) -> Affine {
         self.d.device(f, self.sc, g, local)
+    }
+
+    fn layer_op(&self, f: u32, i: usize) -> f32 {
+        let Node::Push { group, opacity, .. } = &self.d.nodes[i] else { unreachable!() };
+        opacity * self.d.group(f, *group).opacity
     }
 
     fn content_bbox(&self, f: u32, i0: usize, i1: usize) -> IRect {
@@ -160,7 +198,9 @@ impl<'a> Renderer<'a> {
                     }
                 }
                 Node::Push { .. } => {
-                    r = r.unite(&self.layer_box(f, i).extent);
+                    if self.layer_op(f, i) > 0.0 {
+                        r = r.unite(&self.layer_box(f, i).extent);
+                    }
                     i = self.pop[i];
                 }
                 Node::Pop => {}
@@ -212,50 +252,92 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// Outermost filtered layers in [i0, i1) that are visible at frame f.
+    fn filtered_layers(&self, f: u32, i0: usize, i1: usize, out: &mut Vec<usize>) {
+        let mut i = i0;
+        while i < i1 {
+            if let Node::Push { filter, .. } = &self.d.nodes[i] {
+                let end = self.pop[i];
+                if self.layer_op(f, i) > 0.0 {
+                    if *filter != 0 {
+                        out.push(i);
+                    } else {
+                        self.filtered_layers(f, i + 1, end, out);
+                    }
+                }
+                i = end;
+            }
+            i += 1;
+        }
+    }
+
+    /// Render a filtered layer's content offscreen (into ctxs[0], sized to its work box) and filter it.
+    fn offscreen(&self, st: &mut St, ctxs: &mut [RenderContext], f: u32, i: usize, lb: &LayerBox) -> Pixmap {
+        let w = lb.work;
+        let ts = now();
+        let mut pm = Pixmap::new(w.w() as u16, w.h() as u16);
+        ctxs[0].reset_and_resize(w.w() as u16, w.h() as u16);
+        st.sub_depth += 1;
+        self.render_range(st, ctxs, f, w.x0, w.y0, i + 1, self.pop[i]);
+        st.sub_depth -= 1;
+        ctxs[0].flush();
+        ctxs[0].render_with(&mut pm, &mut st.resources, self.raster);
+        if st.sub_depth == 0 {
+            st.sub_ms += now() - ts; // offscreen record + render, incl. nested filters
+        }
+        let t0 = now();
+        apply_filter(&mut pm, &w, &self.d.nodes[i], self.sc);
+        st.filter_ms += now() - t0;
+        pm
+    }
+
     /// Render nodes [i0, i1) into ctxs[0], whose pixel (0,0) is device pixel (ox, oy);
     /// ctxs[1..] are free contexts for filtered sub-layers.
-    fn render_range(&mut self, ctxs: &mut [RenderContext], f: u32, ox: i32, oy: i32, i0: usize, i1: usize) {
+    fn render_range(&self, st: &mut St, ctxs: &mut [RenderContext], f: u32, ox: i32, oy: i32, i0: usize, i1: usize) {
         let off = [1.0, 0.0, 0.0, 1.0, -ox as f32, -oy as f32];
         let mut i = i0;
         while i < i1 {
-            match self.d.nodes[i].clone() {
+            match &self.d.nodes[i] {
                 Node::Draw { path, paint, fill_rule, group, local, opacity, .. } => {
-                    let op = opacity * self.d.group(f, group).opacity;
+                    let op = opacity * self.d.group(f, *group).opacity;
                     if op > 0.0 {
                         let ctx = &mut ctxs[0];
-                        ctx.set_transform(k(&pdl::mul(&off, &self.device(f, group, &local))));
-                        ctx.set_fill_rule(if fill_rule == 1 { Fill::EvenOdd } else { Fill::NonZero });
-                        self.set_paint(ctx, paint as usize, op);
-                        ctx.fill_path(&self.paths[path as usize]);
+                        ctx.set_transform(k(&pdl::mul(&off, &self.device(f, *group, local))));
+                        ctx.set_fill_rule(if *fill_rule == 1 { Fill::EvenOdd } else { Fill::NonZero });
+                        self.set_paint(ctx, *paint as usize, op);
+                        ctx.fill_path(&self.paths[*path as usize]);
                     }
                 }
-                Node::Push { group, opacity, filter, sigma, dx, dy, shadow_rgba, clip_path, clip_rule, clip_local } => {
-                    let op = opacity * self.d.group(f, group).opacity;
+                Node::Push { group, filter, sigma, dx, dy, shadow_rgba, clip_path, clip_rule, clip_local, .. } => {
+                    let op = self.layer_op(f, i);
                     let end = self.pop[i];
-                    let has_clip = clip_path != NO_CLIP;
+                    let has_clip = *clip_path != NO_CLIP;
+                    let clip_xf = |ctx: &mut RenderContext| {
+                        ctx.set_transform(k(&pdl::mul(&off, &self.device(f, *group, clip_local))));
+                        ctx.set_fill_rule(if *clip_rule == 1 { Fill::EvenOdd } else { Fill::NonZero });
+                    };
                     if op <= 0.0 {
-                    } else if filter == 0 && !has_clip && op >= 1.0 {
+                    } else if *filter == 0 && !has_clip && op >= 1.0 {
                         // pass-through group: source-over is associative, no isolation needed
-                        self.render_range(ctxs, f, ox, oy, i + 1, end);
-                    } else if filter == 0 || self.native_filters {
+                        self.render_range(st, ctxs, f, ox, oy, i + 1, end);
+                    } else if *filter == 0 || self.native_filters {
                         let clip = if has_clip {
-                            ctxs[0].set_transform(k(&pdl::mul(&off, &self.device(f, group, &clip_local))));
-                            ctxs[0].set_fill_rule(if clip_rule == 1 { Fill::EvenOdd } else { Fill::NonZero });
-                            Some(&self.paths[clip_path as usize])
+                            clip_xf(&mut ctxs[0]);
+                            Some(&self.paths[*clip_path as usize])
                         } else {
                             None
                         };
                         ctxs[0].push_layer(clip, None, if op < 1.0 { Some(op) } else { None }, None, None);
                         let mut pushes = 1;
-                        if filter != 0 {
+                        if *filter != 0 {
                             // vello's own filter (approximate Gaussian; single-threaded only)
                             ctxs[0].set_transform(k(&[self.sc, 0.0, 0.0, self.sc, -ox as f32, -oy as f32]));
-                            let prim = if filter == 1 {
-                                FilterPrimitive::GaussianBlur { std_deviation_x: sigma, std_deviation_y: sigma, edge_mode: EdgeMode::None }
+                            let prim = if *filter == 1 {
+                                FilterPrimitive::GaussianBlur { std_deviation_x: *sigma, std_deviation_y: *sigma, edge_mode: EdgeMode::None }
                             } else {
                                 let s = shadow_rgba;
                                 FilterPrimitive::DropShadow {
-                                    dx, dy, std_deviation: sigma,
+                                    dx: *dx, dy: *dy, std_deviation: *sigma,
                                     color: AlphaColor::<Srgb>::from_rgba8(s[0], s[1], s[2], s[3]),
                                     edge_mode: EdgeMode::None,
                                 }
@@ -263,59 +345,43 @@ impl<'a> Renderer<'a> {
                             ctxs[0].push_filter_layer(Filter::from_primitive(prim));
                             pushes = 2;
                         }
-                        self.render_range(ctxs, f, ox, oy, i + 1, end);
+                        self.render_range(st, ctxs, f, ox, oy, i + 1, end);
                         for _ in 0..pushes {
                             ctxs[0].pop_layer();
                         }
                     } else {
-                        let lb = self.layer_box(f, i);
-                        if !lb.extent.empty() {
-                            let w = lb.work;
-                            let mut pm = Pixmap::new(w.w() as u16, w.h() as u16);
-                            {
-                                let rest = &mut ctxs[1..];
-                                rest[0].reset_and_resize(w.w() as u16, w.h() as u16);
-                                self.render_range(rest, f, w.x0, w.y0, i + 1, end);
-                                rest[0].flush();
-                                rest[0].render_with(&mut pm, &mut self.resources, self.raster);
-                            }
-                            let t0 = now();
-                            let stride = w.w() as usize * 4;
-                            let px = pm.data_as_u8_slice_mut().as_mut_ptr();
-                            unsafe {
-                                if filter == 1 {
-                                    s1_blur(px, w.w(), w.h(), stride, sigma * self.sc);
-                                } else {
-                                    let a = shadow_rgba[3] as f32;
-                                    let col = [shadow_rgba[0] as f32 * a / 255.0, shadow_rgba[1] as f32 * a / 255.0,
-                                               shadow_rgba[2] as f32 * a / 255.0, a];
-                                    s1_drop_shadow(px, w.w(), w.h(), stride, sigma * self.sc, dx * self.sc, dy * self.sc, col.as_ptr());
+                        let (lb, pm) = match st.pre.remove(&i) {
+                            Some(p) => p,
+                            None => {
+                                let lb = self.layer_box(f, i);
+                                if lb.extent.empty() {
+                                    i = end + 1;
+                                    continue;
                                 }
+                                let pm = self.offscreen(st, &mut ctxs[1..], f, i, &lb);
+                                (lb, pm)
                             }
-                            self.filter_ms += now() - t0;
-                            pm.set_may_have_transparency(true);
-                            if has_clip {
-                                ctxs[0].set_transform(k(&pdl::mul(&off, &self.device(f, group, &clip_local))));
-                                ctxs[0].set_fill_rule(if clip_rule == 1 { Fill::EvenOdd } else { Fill::NonZero });
-                                ctxs[0].push_layer(Some(&self.paths[clip_path as usize]), None,
-                                                   if op < 1.0 { Some(op) } else { None }, None, None);
-                            }
-                            let img = Image {
-                                image: ImageSource::Pixmap(Arc::new(pm)),
-                                sampler: ImageSampler {
-                                    x_extend: Extend::Pad, y_extend: Extend::Pad, quality: ImageQuality::Low,
-                                    alpha: if has_clip { 1.0 } else { op },
-                                },
-                            };
-                            let ctx = &mut ctxs[0];
-                            ctx.set_transform(kurbo::Affine::translate(((w.x0 - ox) as f64, (w.y0 - oy) as f64)));
-                            ctx.reset_paint_transform();
-                            ctx.set_paint(img);
-                            let e = lb.extent;
-                            ctx.fill_rect(&Rect::new((e.x0 - w.x0) as f64, (e.y0 - w.y0) as f64, (e.x1 - w.x0) as f64, (e.y1 - w.y0) as f64));
-                            if has_clip {
-                                ctx.pop_layer();
-                            }
+                        };
+                        let w = lb.work;
+                        if has_clip {
+                            clip_xf(&mut ctxs[0]);
+                            ctxs[0].push_layer(Some(&self.paths[*clip_path as usize]), None, if op < 1.0 { Some(op) } else { None }, None, None);
+                        }
+                        let img = Image {
+                            image: ImageSource::Pixmap(Arc::new(pm)),
+                            sampler: ImageSampler {
+                                x_extend: Extend::Pad, y_extend: Extend::Pad, quality: ImageQuality::Low,
+                                alpha: if has_clip { 1.0 } else { op },
+                            },
+                        };
+                        let ctx = &mut ctxs[0];
+                        ctx.set_transform(kurbo::Affine::translate(((w.x0 - ox) as f64, (w.y0 - oy) as f64)));
+                        ctx.reset_paint_transform();
+                        ctx.set_paint(img);
+                        let e = lb.extent;
+                        ctx.fill_rect(&Rect::new((e.x0 - w.x0) as f64, (e.y0 - w.y0) as f64, (e.x1 - w.x0) as f64, (e.y1 - w.y0) as f64));
+                        if has_clip {
+                            ctx.pop_layer();
                         }
                     }
                     i = end;
@@ -325,6 +391,60 @@ impl<'a> Renderer<'a> {
             i += 1;
         }
     }
+
+    /// Render every outermost filtered layer of [i0, i1) in parallel, one single-threaded
+    /// vello context stack per worker, into st.pre. vello_cpu's multithreaded mode parallelises
+    /// within one scene; a scene of many small offscreen layers is better parallelised across them.
+    fn prerender(&self, st: &mut St, workers: &mut [Worker], f: u32, i0: usize, i1: usize) {
+        let mut jobs = vec![];
+        self.filtered_layers(f, i0, i1, &mut jobs);
+        let jobs: Vec<(usize, LayerBox)> = jobs.into_iter().map(|i| (i, self.layer_box(f, i))).filter(|(_, lb)| !lb.extent.empty()).collect();
+        if jobs.is_empty() {
+            return;
+        }
+        let ts = now();
+        let next = AtomicUsize::new(0);
+        let results: Vec<Mutex<Option<Pixmap>>> = jobs.iter().map(|_| Mutex::new(None)).collect();
+        let nw = workers.len().min(jobs.len());
+        // contents first (parallel across layers), filters after (each one parallel inside)
+        std::thread::scope(|s| {
+            for w in workers.iter_mut().take(nw) {
+                let (jobs, results, next) = (&jobs, &results, &next);
+                s.spawn(move || {
+                    loop {
+                        let j = next.fetch_add(1, Ordering::Relaxed);
+                        if j >= jobs.len() {
+                            break;
+                        }
+                        let (i, lb) = &jobs[j];
+                        let wb = lb.work;
+                        let mut pm = Pixmap::new(wb.w() as u16, wb.h() as u16);
+                        w.ctxs[0].reset_and_resize(wb.w() as u16, wb.h() as u16);
+                        self.render_range(&mut w.st, &mut w.ctxs, f, wb.x0, wb.y0, i + 1, self.pop[*i]);
+                        w.ctxs[0].flush();
+                        w.ctxs[0].render_with(&mut pm, &mut w.st.resources, self.raster);
+                        *results[j].lock().unwrap() = Some(pm);
+                    }
+                });
+            }
+        });
+        let nested_filter_ms: f64 = workers.iter_mut().map(|w| std::mem::take(&mut w.st.filter_ms)).sum();
+        st.sub_ms += now() - ts;
+        let t0 = now();
+        for ((i, lb), r) in jobs.into_iter().zip(results) {
+            let mut pm = r.into_inner().unwrap().unwrap();
+            apply_filter(&mut pm, &lb.work, &self.d.nodes[i], self.sc);
+            st.pre.insert(i, (lb, pm));
+        }
+        // nested filters ran inside the parallel phase (serially per worker): count their thread time too
+        st.filter_ms += now() - t0 + nested_filter_ms;
+    }
+}
+
+/// A prerender worker: its own single-threaded context stack and state.
+struct Worker {
+    ctxs: Vec<RenderContext>,
+    st: St,
 }
 
 fn build_path(d: &DisplayList, p: &pdl::Path) -> BezPath {
@@ -493,14 +613,32 @@ fn main() {
         render_mode: if o.f32_pipeline { RenderMode::OptimizeQuality } else { RenderMode::OptimizeSpeed },
         ..Default::default()
     };
-    let mut r = Renderer::new(&d, o.scale, o.k, o.native_filters, raster);
-    let (rw, rh) = (r.canvas.x1, r.canvas.y1);
+    let sc = Scene::new(&d, o.scale, o.k, o.native_filters, raster);
+    let mut st = St::new();
+    let (rw, rh) = (sc.canvas.x1, sc.canvas.y1);
     let (w, h) = (rw / o.k, rh / o.k);
     let settings = RenderSettings { num_threads: workers as u16, ..Default::default() };
     let depth = max_depth(&d);
+    // Sub-contexts (filtered layers rendered offscreen) may use another worker count:
+    // S1_VELLO_SUB_THREADS (default: same as the main context).
+    let sub_threads: u16 = std::env::var("S1_VELLO_SUB_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(workers as u16);
+    let sub_settings = RenderSettings { num_threads: sub_threads, ..Default::default() };
     let mut ctxs: Vec<RenderContext> = (0..=depth)
-        .map(|i| if i == 0 { RenderContext::new_with(rw as u16, rh as u16, settings) } else { RenderContext::new_with(1, 1, settings) })
+        .map(|i| if i == 0 { RenderContext::new_with(rw as u16, rh as u16, settings) } else { RenderContext::new_with(1, 1, sub_settings) })
         .collect();
+    // Parallel prerender of filtered layers (multithreaded runs only; S1_VELLO_PRERENDER=0 disables):
+    // one worker per core, each with a single-threaded context stack.
+    let prerender = workers > 0 && !o.native_filters && std::env::var("S1_VELLO_PRERENDER").map(|v| v != "0").unwrap_or(true);
+    let mut pool: Vec<Worker> = if prerender {
+        (0..cores)
+            .map(|_| Worker {
+                ctxs: (0..depth.max(1)).map(|_| RenderContext::new_with(1, 1, RenderSettings { num_threads: 0, ..Default::default() })).collect(),
+                st: St::new(),
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     let mut frame = Pixmap::new(rw as u16, rh as u16);
     let mut out = vec![0f32; (w * h * 4) as usize];
     let setup_ms = now() - ts;
@@ -508,34 +646,38 @@ fn main() {
     let (r0, r1) = if o.layer >= 0 {
         let l = o.layer as usize;
         assert!(matches!(d.nodes.get(l), Some(Node::Push { .. })), "--layer: not a PUSH_LAYER");
-        (l, r.pop[l] + 1)
+        (l, sc.pop[l] + 1)
     } else {
         (0, d.nodes.len())
     };
     let mut b4 = vec![0f32; if o.layer >= 0 { out.len() } else { 0 }];
 
-    let render = |f: u32, r: &mut Renderer, ctxs: &mut Vec<RenderContext>, frame: &mut Pixmap, out: &mut Vec<f32>| -> [f64; 5] {
-        r.filter_ms = 0.0;
+    let render = |f: u32, st: &mut St, pool: &mut Vec<Worker>, ctxs: &mut Vec<RenderContext>, frame: &mut Pixmap, out: &mut Vec<f32>| -> [f64; 6] {
+        st.filter_ms = 0.0;
+        st.sub_ms = 0.0;
         let t0 = now();
+        if !pool.is_empty() {
+            sc.prerender(st, pool, f, r0, r1);
+        }
         ctxs[0].reset();
         if o.layer < 0 {
             ctxs[0].set_paint(AlphaColor::<Srgb>::from_rgba8(bg[0], bg[1], bg[2], 255));
             ctxs[0].fill_rect(&Rect::new(0.0, 0.0, rw as f64, rh as f64));
         }
-        r.render_range(ctxs, f, 0, 0, r0, r1);
+        sc.render_range(st, ctxs, f, 0, 0, r0, r1);
         ctxs[0].flush();
-        ctxs[0].render_with(&mut *frame, &mut r.resources, r.raster);
+        ctxs[0].render_with(&mut *frame, &mut st.resources, sc.raster);
         let t1 = now();
         unsafe { s1_downsample(frame.data_as_u8_slice().as_ptr(), rw, rh, rw as usize * 4, o.k, 0, out.as_mut_ptr()) };
         let t2 = now();
-        [f as f64, t2 - t0, (t1 - t0) - r.filter_ms, r.filter_ms, t2 - t1]
+        [f as f64, t2 - t0, (t1 - t0) - st.filter_ms, st.filter_ms, t2 - t1, st.sub_ms]
     };
 
-    render(o.f0, &mut r, &mut ctxs, &mut frame, &mut out); // warm-up
-    let mut times: Vec<[f64; 5]> = vec![];
+    render(o.f0, &mut st, &mut pool, &mut ctxs, &mut frame, &mut out); // warm-up
+    let mut times: Vec<[f64; 6]> = vec![];
     for rep in 0..o.repeat {
         for f in (o.f0..o.f1 as u32).step_by(o.step as usize) {
-            let t = render(f, &mut r, &mut ctxs, &mut frame, &mut out);
+            let t = render(f, &mut st, &mut pool, &mut ctxs, &mut frame, &mut out);
             times.push(t);
             if !o.out_dir.is_empty() && rep == 0 {
                 let p = CString::new(format!("{}/{}_{:04}.f32", o.out_dir, o.prefix, f)).unwrap();
@@ -562,13 +704,13 @@ fn main() {
     let per_frame: Vec<String> = times.iter().map(|t| format!("[{}, {:.4}, {:.4}, {:.4}, {:.4}]", t[0], t[1], t[2], t[3], t[4])).collect();
     let json = format!(
         "{{\n  \"lib\": \"vello_cpu\", \"version\": \"0.4.0\", \"input\": \"{}\", \"scale\": {}, \"k\": {},\n  \
-         \"width\": {}, \"height\": {}, \"render_width\": {}, \"render_height\": {}, \"threads\": {}, \"vello_num_threads\": {},\n  \
+         \"width\": {}, \"height\": {}, \"render_width\": {}, \"render_height\": {}, \"threads\": {}, \"vello_num_threads\": {}, \"vello_sub_num_threads\": {}, \"layer_prerender\": {},\n  \
          \"pipeline\": \"{}\", \"native_filters\": {}, \"frames\": [{}, {}], \"step\": {}, \"repeat\": {}, \"setup_ms\": {:.3}, \"peak_rss_mb\": {:.1},\n  \
-         \"total_ms\": {},\n  \"raster_ms\": {},\n  \"filter_ms\": {},\n  \"downsample_ms\": {},\n  \
+         \"total_ms\": {},\n  \"raster_ms\": {},\n  \"filter_ms\": {},\n  \"downsample_ms\": {},\n  \"offscreen_layer_ms\": {},\n  \
          \"per_frame\": [{}],\n  \"per_frame_fields\": [\"frame\", \"total\", \"raster\", \"filter\", \"downsample\"]\n}}\n",
-        o.input, o.scale, o.k, w, h, rw, rh, if o.threads < 0 { cores } else { o.threads }, workers,
+        o.input, o.scale, o.k, w, h, rw, rh, if o.threads < 0 { cores } else { o.threads }, workers, sub_threads, prerender,
         if o.f32_pipeline { "f32" } else { "u8" }, o.native_filters, o.f0, o.f1, o.step, o.repeat, setup_ms, rss,
-        stats(&col(1)), stats(&col(2)), stats(&col(3)), stats(&col(4)), per_frame.join(", ")
+        stats(&col(1)), stats(&col(2)), stats(&col(3)), stats(&col(4)), stats(&col(5)), per_frame.join(", ")
     );
     if o.json.is_empty() {
         if !o.quiet {
