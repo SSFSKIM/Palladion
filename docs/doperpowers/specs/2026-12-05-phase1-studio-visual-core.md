@@ -83,13 +83,13 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 
 ### P1-D5. Reference Machines, Workloads and Prerequisites (binding)
 
-- **Machines:** the Apple M1 Max development machine (macOS 27, Metal 4); an Apple M2 Pro with 16 GB reached over SSH (macOS 27), which serves as the second machine of `A4` and as the low-memory Mac in the performance record; a cloud NVIDIA L4 instance rented by the hour (Vulkan, HEVC and AV1 hardware encoding), pinned by image and driver version, with a capability manifest of the Vulkan features Tier 1 requires. A measurement taken on the Mac alone is **provisional** until repeated on the L4.
+- **Machines:** the Apple M1 Max development machine (macOS 27, Metal 4); an Apple M2 Pro with 16 GB reached over SSH (macOS 27), which serves as the second machine of `A4` and as the low-memory Mac in the performance record; a cloud NVIDIA L4 instance rented by the hour (Vulkan, HEVC and AV1 hardware encoding), a Jarvislabs GPU VM paused between uses, pinned by image and driver version (Ubuntu 22.04, driver 580.196.07, Vulkan 1.4.312 at provisioning), with a capability manifest of the Vulkan features Tier 1 requires. A measurement taken on the Mac alone is **provisional** until repeated on the L4.
 - **Workloads:** `W-math` (a typical 2D mathematics scene), `W-illus` (a heavy illustrated scene, on the order of 10⁴ paths and 50 filtered layers), `W-3d` (a Tier-1 scene with translucent parametric surfaces and in-world labels). In Wave 0 they are replayable display lists with fixed frame ranges and render presets, built by `S1` (2D) and `S3` (3D), so prototypes and existing rasterizers run the same input. Once the engine can render them, `C11` replaces each with a real scene from `examples/` of the same composition.
 - **Prerequisites and their owners:**
 
 | Prerequisite | Needed by | Owner |
 |---|---|---|
-| A cloud project able to start an L4 instance | Linux measurements in Wave 0; all Linux acceptance | the owner grants it; this composite's session provisions the machine |
+| A cloud account able to start an L4 instance | Linux measurements in Wave 0; all Linux acceptance | done 2026-12-06: Jarvislabs, prepaid by the owner; provisioned by this composite's session |
 | Topics of the three `A1` videos | `C10` | the owner |
 | Provider keys for real calls | `S4`, `C6`, `C10` | the owner |
 | Blob remote (an object-storage bucket or a shared directory) | `C6`, `A4`, `A5` | the owner decides; this composite's session provisions it |
@@ -114,7 +114,7 @@ Dated rulings by the owner.
 | Decision | Ruling | Date |
 |---|---|---|
 | GPU backends | Vulkan and Metal 4, both hand-written in Phase 1 | 2026-12-06 |
-| Linux reference machine | NVIDIA L4, rented hourly from a cloud | 2026-12-06 |
+| Linux reference machine | NVIDIA L4, rented hourly as a Jarvislabs GPU VM (a VM, so the driver is pinned on our disk); the prepaid balance bounds spend | 2026-12-06 |
 | Speed in acceptance | no speed goal; measure, and aim as high as possible | 2026-12-06 |
 | Agent-authoring spike | none; models write unfamiliar code when given enough information | 2026-12-06 |
 | Spend | no cap on GPU rental or on real provider calls; spend is reported | 2026-12-06 |
