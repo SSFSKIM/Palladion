@@ -221,7 +221,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I2, I6`.
 - **Design inheritance:** Root `I2` (`ExprIR`), `I6`; `A2`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `in-flight` (dispatched 2026-12-06).
+- **Status:** `done` (2026-12-06). Verdict: the tape interpreter for the edit loop, kernels emitted directly from `ExprIR` for masters; the render preset fixes which evaluator a render uses, since the two agree within tolerance but not bit for bit (root `I3`).
 
 ---
 
@@ -475,7 +475,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `in-flight` (branch `spike/s2`) | — |
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `in-flight` (branch `spike/s3`) | — |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `in-flight` (branch `spike/s4`) | — |
-| `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `in-flight` (branch `spike/s5`) | — |
+| `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
 | `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (blocked-by S1, S2, S3, S5)` | — |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
 | `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `not-dispatched (blocked-by C1)` | — |
