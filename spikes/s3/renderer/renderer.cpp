@@ -1,6 +1,7 @@
 #include "renderer.h"
 
 #include "app/common.h"
+#include "s1_overlay.h"
 
 #include <algorithm>
 #include <chrono>
@@ -74,7 +75,7 @@ Renderer::Renderer(Device* dev, app::ShaderLib* shaders, const w3d::DisplayList*
 }
 
 Renderer::~Renderer() {
-    dev_->wait(0);
+    delete s1_;
     for (rhi::BindGroup* g : ownedGroups_) dev_->destroy(g);
     for (rhi::Texture* t : ownedTextures_) dev_->destroy(t);
     for (rhi::Buffer* b : ownedBuffers_) dev_->destroy(b);
@@ -162,7 +163,7 @@ void Renderer::createTargets() {
     }
     resOW_ = ss(Format::RGBA16Float, "resolved O,W", kTexCopySrc);
     resS_ = ss(Format::RGBA16Float, "resolved S", kTexCopySrc);
-    resEdge_ = ss(Format::R32Uint, "edge index");
+    resEdge_ = ss(Format::R32Uint, "edge index", kTexCopySrc);
     resEntity_ = ss(Format::R32Uint, "entity", kTexCopySrc);
     resDepth_ = ss(Format::R32Float, "depth");
     ovColor_ = ss(Format::RGBA16Float, "overlay colour");
@@ -185,6 +186,7 @@ void Renderer::createTargets() {
     if (opt_.keepFloat) {
         floatRead_[0] = newBuffer({uint64_t(floatRowBytes_) * H, kBufReadback | kBufCopyDst, "O,W readback"});
         floatRead_[1] = newBuffer({uint64_t(floatRowBytes_) * H, kBufReadback | kBufCopyDst, "S readback"});
+        edgeRead_ = newBuffer({uint64_t(entityRowBytes_) * H, kBufReadback | kBufCopyDst, "edge readback"});
     }
     if (t == Technique::ABufSample || t == Technique::ABufPixel) {
         const uint32_t nodeBytes = t == Technique::ABufSample ? 20 : 32;
@@ -345,6 +347,21 @@ void Renderer::createPipelines() {
     pOvSample_ = fsq("vsOverlaySample", "fsOverlaySample", {lScene_, lOverlay_}, {blended(Format::R8Unorm, over())}, 4);
     pScreen_ = compute("csScreenComposite", {lScene_, lScreen_});
     pFinal_ = fsq(nullptr, "fsFinal", {lScene_, lFinal_}, {{Format::RGBA8Unorm}}, 1);
+    if (opt_.s1Overlay) {
+        if (opt_.s1Overlay->width != opt_.width || opt_.s1Overlay->height != opt_.height) {
+            fprintf(stderr, "[renderer] the S1 capture is %ux%u, the frame %ux%u\n", opt_.s1Overlay->width, opt_.s1Overlay->height, opt_.width, opt_.height);
+            ok_ = false;
+            return;
+        }
+        s1_ = new S1Resolve(dev_, lib_, opt_.s1Overlay, 1);
+        if (!s1_->ok()) ok_ = false;
+        const BindGroupLayoutEntry e[] = {tex(0, C, TextureSampleType::Float, false), tex(1, C, TextureSampleType::Float, false), tex(2, C, UI, false),
+                                          buf(3, C, BindingType::StorageBufferReadOnly), buf(4, C, BindingType::StorageBufferReadOnly),
+                                          buf(5, C, BindingType::StorageBuffer), buf(6, C, BindingType::StorageBuffer)};
+        lScreenS1_ = dev_->createBindGroupLayout({e, "screen s1"});
+        gScreenS1_ = group(lScreenS1_, {T(0, resOW_), T(1, resS_), T(2, resEdge_), B(3, edgeSamples_), B(4, s1_->output()), B(5, accumOW_), B(6, accumS_)}, "screen s1");
+        pScreenS1_ = compute("csScreenCompositeS1", {lScene_, lScreenS1_});
+    }
     if (lib_->missing()) ok_ = false;
 }
 
@@ -700,7 +717,7 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
     e->copyBufferToBuffer(edgeCounter_, 0, smallRead_, 8, 4);
     mark(e, "overlay");
     const uint32_t nOv = opt_.overlay ? list_->header.overlayCount : 0;
-    {
+    if (!s1_) {
         ColorAttachment ca[1];
         ca[0].texture = ovColor_;
         RenderPassDesc rp;
@@ -715,7 +732,7 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         }
         p->end();
     }
-    {
+    if (!s1_) {
         ColorAttachment ca[1];
         ca[0].texture = ovSamples_;
         RenderPassDesc rp;
@@ -733,9 +750,9 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
     mark(e, "screen");
     {
         ComputePass* c = e->beginComputePass("screen composite");
-        c->setPipeline(pScreen_);
+        c->setPipeline(s1_ ? pScreenS1_ : pScreen_);
         c->setBindGroup(0, s.scene);
-        c->setBindGroup(1, gScreen_);
+        c->setBindGroup(1, s1_ ? gScreenS1_ : gScreen_);
         c->dispatch((opt_.width + 7) / 8, (opt_.height + 7) / 8, 1);
         c->end();
     }
@@ -772,6 +789,10 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         if (j == 0) {
             e->clearBuffer(accumOW_, 0, uint64_t(W) * H * 16);
             e->clearBuffer(accumS_, 0, uint64_t(W) * H * 16);
+            if (s1_) {   // the captured 2D frame is static: resolved once per frame
+                mark(e, "s1resolve");
+                s1_->encode(e);
+            }
         }
         encodeOpaqueAndCount(e, s);
         uint32_t layers = opt_.layerCap;
@@ -850,6 +871,7 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
     if (opt_.keepFloat) {
         e->copyTextureToBuffer(resOW_, floatRead_[0], 0, floatRowBytes_);
         e->copyTextureToBuffer(resS_, floatRead_[1], 0, floatRowBytes_);
+        e->copyTextureToBuffer(resEdge_, edgeRead_, 0, entityRowBytes_);
     }
     submitAndTime(e, true);
 
@@ -870,6 +892,10 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
     for (uint32_t y = 0; y < H; ++y) memcpy(&out.entity[size_t(y) * W], ep + size_t(y) * entityRowBytes_, size_t(W) * 4);
     dev_->unmap(entityRead_);
     if (opt_.keepFloat) {
+        out.edge.resize(size_t(W) * H);
+        const uint8_t* gp = static_cast<const uint8_t*>(dev_->mapRead(edgeRead_));
+        for (uint32_t y = 0; y < H; ++y) memcpy(&out.edge[size_t(y) * W], gp + size_t(y) * entityRowBytes_, size_t(W) * 4);
+        dev_->unmap(edgeRead_);
         for (int k = 0; k < 2; ++k) {
             std::vector<float>& dst = k == 0 ? out.ow : out.s;
             dst.resize(size_t(W) * H * 4);
@@ -881,6 +907,7 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
             dev_->unmap(floatRead_[k]);
         }
     }
+    opt_.abufBands = stats.abufBands;   // the band count a frame needed is where the next frame starts
     stats.wallMs = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
     return dev_->errorCount() == 0;
 }

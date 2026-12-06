@@ -15,6 +15,9 @@ namespace app { class ShaderLib; }
 
 namespace s3 {
 
+struct S1Capture;
+class S1Resolve;
+
 enum class Technique {
     Peel,        // plain depth peeling, one geometry pass per layer, sample-rate shading
     PeelKey,     // depth peeling with a key pre-pass (sample-rate, unshaded) and a pixel-rate shading pass
@@ -35,7 +38,8 @@ struct RenderOptions {
     uint64_t abufNodeBytes = 0;    // 0 = as much as one storage binding allows (capped at 2 GiB)
     uint32_t abufBands = 1;        // initial horizontal bands for the A-buffer build (doubles on overflow)
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
-    bool keepFloat = false;        // read back the resolved (O3,W3) and S3 of the last step as float
+    bool keepFloat = false;        // read back the resolved (O3,W3), S3 and the unresolved-pixel index of the last step
+    const S1Capture* s1Overlay = nullptr;   // Screen overlay = S1's Tier-0 resolve of this capture instead of the list's overlay items
 };
 
 struct FrameStats {
@@ -57,6 +61,7 @@ struct FrameOutput {
     std::vector<uint8_t> rgba8;            // width*height*4, sRGB-encoded, top row first
     std::vector<uint32_t> entity;          // width*height entity ids (from the last step rendered)
     std::vector<float> ow, s;              // keepFloat: width*height*4 each
+    std::vector<uint32_t> edge;            // keepFloat: per pixel 0 = samples equal, else 1 + index in the unresolved store
 };
 
 class Renderer {
@@ -129,6 +134,12 @@ private:
         *pResolve_ = nullptr, *pFinal_ = nullptr, *pOvColor_ = nullptr, *pOvSample_ = nullptr, *pABuild_ = nullptr, *pAResolve_ = nullptr,
         *pDualInit_ = nullptr, *pDualPeel_ = nullptr;
     rhi::ComputePipeline *pMaxCount_ = nullptr, *pScreen_ = nullptr;
+
+    S1Resolve* s1_ = nullptr;
+    rhi::BindGroupLayout* lScreenS1_ = nullptr;
+    rhi::BindGroup* gScreenS1_ = nullptr;
+    rhi::ComputePipeline* pScreenS1_ = nullptr;
+    rhi::Buffer* edgeRead_ = nullptr;
 
     std::vector<Phase> phases_;
     uint32_t tsNext_ = 0;

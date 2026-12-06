@@ -4,9 +4,12 @@
 //               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL]
 //   s3 fixtures --backend B --shader-dir D [--shaders V] [--technique T[,T...]|all] [--only NAME] [--out DIR]
 //   s3 diff     --a PREFIX --b PREFIX --size WxH [--png FILE]
+//   s3 s1       --backend B --shader-dir D [--shaders V] --capture X.s1cap --expected X.expected.rgba8 --expected-b4 X.expected-b4.rgba8 [--repeat R] [--out PNG]
+// render also takes --s1-overlay X.s1cap: the Screen overlay is S1's Tier-0 resolve of that capture.
 // Techniques: peel, peelkey, dual, abuf, abufpix.
 #include "common.h"
 #include "renderer/renderer.h"
+#include "renderer/s1_overlay.h"
 
 #include <algorithm>
 #include <cinttypes>
@@ -74,6 +77,12 @@ int cmdRender(int argc, char** argv) {
     w3d::DisplayList list;
     std::string err;
     if (!w3d::load(list, listPath, &err)) { fprintf(stderr, "cannot load %s: %s\n", listPath.c_str(), err.c_str()); return 2; }
+    S1Capture s1cap;
+    std::string s1Path = app::argValue(argc, argv, "--s1-overlay", "");
+    if (!s1Path.empty()) {
+        if (!loadS1Capture(s1Path, s1cap, &err)) { fprintf(stderr, "cannot load %s: %s\n", s1Path.c_str(), err.c_str()); return 2; }
+        opt.s1Overlay = &s1cap;
+    }
     rhi::DeviceOptions dopt;
     dopt.validation = !app::argFlag(argc, argv, "--no-validation");
     auto dev = app::createDevice(backend, dopt);
@@ -133,6 +142,7 @@ int cmdRender(int argc, char** argv) {
                     writeBin(base + ".rgba8", out.rgba8.data(), out.rgba8.size());
                     writeBin(base + ".entity", out.entity.data(), out.entity.size() * 4);
                     if (o.keepFloat) {
+                        writeBin(base + ".edge", out.edge.data(), out.edge.size() * 4);
                         writeBin(base + ".ow", out.ow.data(), out.ow.size() * 4);
                         writeBin(base + ".s", out.s.data(), out.s.size() * 4);
                     }
@@ -266,6 +276,65 @@ int cmdDiff(int argc, char** argv) {
     return 0;
 }
 
+// Runs S1's Tier-0 resolve over a captured strip buffer and compares colour and per-sample alpha with S1's
+// expected output.
+int cmdS1(int argc, char** argv) {
+    std::string backend = app::argValue(argc, argv, "--backend", "vulkan");
+    std::string shaderDir = app::argValue(argc, argv, "--shader-dir", "out");
+    std::string variant = app::argValue(argc, argv, "--shaders", app::defaultVariant(backend).c_str());
+    std::string capPath = app::argValue(argc, argv, "--capture", ""), expPath = app::argValue(argc, argv, "--expected", ""), expB4Path = app::argValue(argc, argv, "--expected-b4", "");
+    std::string outPng = app::argValue(argc, argv, "--out", "");
+    const int repeat = atoi(app::argValue(argc, argv, "--repeat", "5"));
+    S1Capture cap;
+    std::string err;
+    if (!loadS1Capture(capPath, cap, &err)) { fprintf(stderr, "cannot load %s: %s\n", capPath.c_str(), err.c_str()); return 2; }
+    rhi::DeviceOptions dopt;
+    dopt.validation = !app::argFlag(argc, argv, "--no-validation");
+    auto dev = app::createDevice(backend, dopt);
+    app::ShaderLib lib(dev.get(), shaderDir, variant);
+    S1Resolve res(dev.get(), &lib, &cap, 0);
+    if (!res.ok() || dev->errorCount()) { fprintf(stderr, "S1 resolve setup failed (errors=%u)\n", dev->errorCount()); return 1; }
+    const size_t n = size_t(cap.width) * cap.height;
+    rhi::Buffer* read = dev->createBuffer({res.output()->desc.size, rhi::kBufReadback | rhi::kBufCopyDst, "s1 readback"});
+    Spread gpu;
+    for (int k = 0; k < repeat; ++k) {
+        rhi::CommandEncoder* e = dev->beginCommands();
+        e->writeTimestamp(0);
+        res.encode(e);
+        e->writeTimestamp(1);
+        e->copyBufferToBuffer(res.output(), 0, read, 0, res.output()->desc.size);
+        dev->wait(dev->submit(e));
+        uint64_t ts[2] = {};
+        if (dev->caps().timestamps && dev->readTimestamps(ts) && k > 0) gpu.add(double(ts[1] - ts[0]) * 1e-6);
+    }
+    std::vector<uint32_t> words(n * 2);
+    memcpy(words.data(), dev->mapRead(read), n * 8);
+    dev->unmap(read);
+    auto expect = readAll<uint32_t>(expPath, n, true), expectB4 = readAll<uint32_t>(expB4Path, n, true);
+    uint64_t differ[2] = {}, over1[2] = {}, nonzero = 0;
+    int maxDiff[2] = {};
+    std::vector<uint8_t> rgba(outPng.empty() ? 0 : n * 4);
+    for (size_t i = 0; i < n; ++i) {
+        const uint32_t got[2] = {words[i * 2], words[i * 2 + 1]}, want[2] = {expect[i], expectB4[i]};
+        if (got[0]) nonzero++;
+        for (int w = 0; w < 2; ++w) {
+            int d = 0;
+            for (int c = 0; c < 4; ++c) d = std::max(d, abs(int((got[w] >> (8 * c)) & 255) - int((want[w] >> (8 * c)) & 255)));
+            if (d) differ[w]++;
+            if (d > 1) over1[w]++;
+            maxDiff[w] = std::max(maxDiff[w], d);
+        }
+        if (!rgba.empty()) memcpy(&rgba[i * 4], &got[0], 4);
+    }
+    if (!outPng.empty()) stbi_write_png(outPng.c_str(), int(cap.width), int(cap.height), 4, rgba.data(), int(cap.width) * 4);
+    const bool pass = over1[0] == 0 && over1[1] == 0 && dev->errorCount() == 0 && nonzero > 0;
+    printf("S1 %s backend=%s shaders=%s %ux%u: colour differing=%llu over1=%llu max=%d | b4 differing=%llu over1=%llu max=%d | covered pixels=%llu | gpu ms mean=%.3f min=%.3f max=%.3f (n=%u) | errors=%u | %s\n",
+           capPath.substr(capPath.find_last_of('/') + 1).c_str(), dev->caps().backend.c_str(), variant.c_str(), cap.width, cap.height, (unsigned long long)differ[0],
+           (unsigned long long)over1[0], maxDiff[0], (unsigned long long)differ[1], (unsigned long long)over1[1], maxDiff[1], (unsigned long long)nonzero, gpu.mean(), gpu.n ? gpu.mn : 0.0,
+           gpu.mx, gpu.n, dev->errorCount(), pass ? "PASS" : "FAIL");
+    return pass ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -274,6 +343,7 @@ int main(int argc, char** argv) {
     if (cmd == "render") return cmdRender(argc, argv);
     if (cmd == "fixtures") return cmdFixtures(argc, argv);
     if (cmd == "diff") return cmdDiff(argc, argv);
+    if (cmd == "s1") return cmdS1(argc, argv);
     fprintf(stderr, "usage: s3 render|fixtures|diff ... (see app/main.cpp)\n");
     return 2;
 }
