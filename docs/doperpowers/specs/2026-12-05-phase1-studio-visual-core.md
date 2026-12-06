@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 073a1f3bfa067817ca1e36adc52a02ce95744427 (sha256:a58c65bad5448601cffafa8d1d74189a31ac92634d2e0df527c09886c13d2e4d)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: f454e72c4867420b54f244842fdff35523c8f814 (sha256:809e8b8880a249b2622d11d4cea08ca4d144588352a63a62f0b6cbac7909218a)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -46,7 +46,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
    - **Same host:** raw frames are bit-identical between cached and `--no-cache` renders, between monolithic and shuffled random-access renders on cold caches, and across non-aligned shards (`0:137`, `137:419`, `419:600`) of a scene with a moving baked rig.
    - **Chunks:** masters encode as closed-GOP chunks; the stream-copy concatenation of encoded chunks decodes to exactly the concatenation of the separately decoded chunks, with the right frame count and continuous timestamps. With the lossless archival codec it decodes to the raw frames bit-for-bit.
 5. **A5 — Spend, assets and guards.**
-   - **Spend:** two concurrent refreshes racing for one remaining attempt make at most one provider call; a request beyond the per-asset attempt cap is refused; a final-tier request without an approval record is refused; a dropped provider reply enters `UNKNOWN_PENDING_RECONCILE` and is not resubmitted; a crash on either side of the durable acknowledgement loses no paid completion on providers that support recovery by client identifier (`S4`); a second build that would change a speech request fails with `SPEECH_REQUEST_DRIFT`.
+   - **Spend:** two concurrent refreshes racing for one remaining attempt make at most one provider call; a request beyond the per-asset attempt cap is refused; a final-tier request without a go-ahead record is refused, and a delivered asset without an approval record naming its hash does not enter the lockfile; a dropped provider reply enters `UNKNOWN_PENDING_RECONCILE` and is not resubmitted; a crash on either side of the durable acknowledgement loses no paid completion on providers that support recovery by client identifier (`S4`); a second build that would change a speech request fails with `SPEECH_REQUEST_DRIFT`.
    - **Fresh clone:** with an empty ledger and asset cache and access to the blob remote, materializing one new asset keeps every existing binding and re-spends nothing.
    - **Conditioning:** an unrelated edit, and a render-epoch change that leaves the pixels identical, both reuse the asset. A render-epoch change, a changed input blob, or a moved keyframe that visibly alters the conditioning frame raises `STALE_CONDITIONING`, as does a prompt edit. Accepting a stale asset re-pins it without spending. None of these spends by itself.
    - **Authoring guards:** in the production SDK, `float()`/`bool()` on each of the five forbidden cases of root `I1` raises its diagnostic before the script can branch on the value, and succeeds on a `Constant`; a `Time × RuntimeInput` value entering a baked sink fails with `RUNTIME_INPUT_IN_BAKED_SINK`.
@@ -92,7 +92,7 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 | A cloud account able to start an L4 instance | Linux measurements in Wave 0; all Linux acceptance | done 2026-12-06: Jarvislabs, prepaid by the owner; provisioned by this composite's session |
 | Topics of the three `A1` videos | `C10` | the owner |
 | Provider keys for real calls | `S4`, `C6`, `C10` | the owner |
-| Blob remote (an object-storage bucket or a shared directory) | `C6`, `A4`, `A5` | the owner decides; this composite's session provisions it |
+| Blob remote (Cloudflare R2) | `C6`, `A4`, `A5` | the owner supplies a Cloudflare API token; this composite's session provisions the bucket |
 | Look reviews | `C1` exit, `C10` | the owner |
 | Webhook relay (an always-on HTTPS endpoint that records provider callbacks durably) | `C6`, `A5` | this composite's session provisions it |
 
@@ -131,10 +131,11 @@ Dated rulings by the owner.
 | Manim parity | the rendered look and the motion of mathematics scenes match a pinned Manim CE release (not ManimGL); not pixel identity | 2026-12-06 |
 | Manim parity source data | the owner's existing Manim CE videos, supplied outside the repository (229 videos, indexed in `~/.local/share/palladion-manim-ref/INDEX.md`); they fix the pinned parity release at Manim CE 0.20.1 | 2026-12-06 |
 | Blending of 2D layers | among themselves in sRGB-encoded values, as Manim does; 3D and the overlay-over-scene composite stay linear | 2026-12-06 |
-| Blob remote | pending | — |
+| Blob remote | Cloudflare R2 (S3 API, no egress fees, presigned HTTPS URLs that providers can fetch for reference-video conditioning) | 2026-12-06 |
+| Draft and final | drafts are lower-resolution renders of the same request (Wan 3.0 480p) for composition and timing; finals are 720p/1080p; Prime is not a tier by default; approval binds to the delivered asset's hash | 2026-12-06 |
 | Topics of the three videos | pending | — |
 | Phase 1 gate | the composite spec approved; merged to `main`; Wave 0 spikes start | 2026-12-06 |
-| `S4` providers | video and image through OpenRouter: Wan 3.0 (`alibaba/wan-3.0`, with `wan-3.0-prime` as the other tier) for video, GPT Image 2.6 (`openai/gpt-image-2.6-flare` and `-sunburst`) for images; speech through ElevenLabs | 2026-12-06 |
+| `S4` providers | video and image through OpenRouter: Wan 3.0 (`alibaba/wan-3.0`) for video, GPT Image 2.6 (`openai/gpt-image-2.6-flare` and `-sunburst`) for images; speech through ElevenLabs | 2026-12-06 |
 
 ---
 
@@ -325,7 +326,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Formats first:** the request manifest and the lockfile format are published in the interface ledger as its first milestone, and `C1`'s speech fixture is converted to the lockfile format.
   - **Spend:** the spend and fresh-clone tests of `A5` pass against a deterministic mock provider in CI; the ledger lives outside the repository, keyed by provider account and budget period, so parallel worktrees share it.
   - **Blob store:** put, get, verify, push to and hydrate from the remote, for materialized media and for imported assets; a paid completion is acknowledged only after local and remote durability; the blob-closure half of `A4`'s second-machine check.
-  - **Adapters:** video, image and speech adapters to the contract `S4` set, with draft and final tiers, a per-asset attempt cap and approval records; recovery by client identifier where the provider supports it, including through a durable, internet-reachable webhook relay keyed by the client identifier, which is the only recovery path OpenRouter video offers (`S4`); a provider with no recovery path (OpenRouter images) leaves a lost reply in `UNKNOWN_PENDING_RECONCILE` for a person; placeholder plates before anything is materialized; forced alignment as a fallback for word timestamps.
+  - **Adapters:** video, image and speech adapters to the contract `S4` set, with draft and final tiers (resolution tiers on Wan 3.0), a per-asset attempt cap, go-ahead records and approval records bound to asset hashes; recovery by client identifier where the provider supports it, including through a durable, internet-reachable webhook relay keyed by the client identifier, which is the only recovery path OpenRouter video offers (`S4`); a provider with no recovery path (OpenRouter images) leaves a lost reply in `UNKNOWN_PENDING_RECONCILE` for a person; placeholder plates before anything is materialized; forced alignment as a fallback for word timestamps.
   - **Conditioning:** the conditioning modes `S4` found available; the staleness cases of `A5`, including accept-and-repin.
   - **Orchestration:** once `C1` is on trunk, the eight-step materialization order of root `I2` runs for a scene, including `SPEECH_REQUEST_DRIFT`.
 - **Edges:** `blocked-by: S4` (runs beside `C1`; its orchestration milestone lands after `C1`); `blocks: C10`.
