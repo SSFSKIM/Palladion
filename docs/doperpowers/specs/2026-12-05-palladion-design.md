@@ -269,11 +269,11 @@ During Phase 1, interfaces evolve on trunk under `I1`–`I6`. At Phase 1 Recompo
 
 ## Tracking Map
 
-> **Approved design baseline commit:** pending the owner's gate on this revision.
+> **Approved design baseline commit:** `073a1f3` (the root as approved by the owner on 2026-12-06: "병합하고 스파이크를 시작하자"; merged to `main` with the Phase 1 cut).
 
 | Child | Artifact | Status | Closing Evidence |
 |---|---|---|---|
-| `P1` | `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md` | `in-flight` (awaiting gate) | — |
+| `P1` | `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md` | `in-flight` (Wave 0 dispatched 2026-12-06) | — |
 | `P2` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P1)` | — |
 | `P3` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P1)` | — |
 | `P4` | *(decomposing run at dispatch)* | `not-dispatched (deliberately late — blocked-by P2)` | — |

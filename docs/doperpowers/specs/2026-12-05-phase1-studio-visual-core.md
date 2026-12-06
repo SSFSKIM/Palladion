@@ -132,6 +132,7 @@ Dated rulings by the owner.
 | Blending of 2D layers | among themselves in sRGB-encoded values, as Manim does; 3D and the overlay-over-scene composite stay linear | 2026-12-06 |
 | Blob remote | pending | — |
 | Topics of the three videos | pending | — |
+| Phase 1 gate | the composite spec approved; merged to `main`; Wave 0 spikes start | 2026-12-06 |
 
 ---
 
@@ -155,7 +156,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I3, I4, I6`.
 - **Design inheritance:** Root `I4` (Tier 0, reference strategy); `P1-D5`; `A2`, `A3`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Status:** `in-flight` (dispatched 2026-12-06).
 
 #### S2: Typesetting Coverage, Equation Provenance, Robustness & SVG Import — `spike (findings, never a merge)`
 
@@ -174,7 +175,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I5`.
 - **Design inheritance:** Root `I5` (typesetting library, provenance); `A3` (layout tolerance), `A5`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Status:** `in-flight` (dispatched 2026-12-06).
 
 #### S3: GPU Substrate — RHI Shape on Vulkan & Metal 4, Core-WebGPU Validity, Slang Targets, Transparency — `spike (findings, never a merge)`
 
@@ -191,7 +192,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I4, I6`.
 - **Design inheritance:** Root `I4` (resolve, static-view reuse, Tier 1), `I6`; `P1-D5`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Status:** `in-flight` (dispatched 2026-12-06).
 
 #### S4: Provider & Narration Reality — `spike (findings, never a merge)`
 
@@ -209,7 +210,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I2, I5`.
 - **Design inheritance:** Root `I2` (materialization order), `I5`; `A1`, `A5`.
 - **Required:** required for parent acceptance (knowledge gate for `C6`, `C7`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Status:** `not-dispatched` (waiting for the owner to name the providers its brief must carry).
 
 #### S5: Expression Shaders in the Edit Loop — `spike (findings, never a merge)`
 
@@ -219,7 +220,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I2, I6`.
 - **Design inheritance:** Root `I2` (`ExprIR`), `I6`; `A2`.
 - **Required:** required for parent acceptance (knowledge gate for `C1`).
-- **Status:** `not-dispatched (dispatchable now — after human gate)`.
+- **Status:** `in-flight` (dispatched 2026-12-06).
 
 ---
 
@@ -465,15 +466,15 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 
 ## Tracking Map
 
-> **Approved Phase-1 cut baseline commit:** pending human gate approval of the streamlined cut.
+> **Approved Phase-1 cut baseline commit:** `d1d58f6` (approved by the owner on 2026-12-06: "병합하고 스파이크를 시작하자").
 
 | Child | Grain | Artifact | Status | Closing Evidence |
 |---|---|---|---|---|
-| `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `not-dispatched` | — |
-| `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `not-dispatched` | — |
-| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `not-dispatched` | — |
-| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `not-dispatched` | — |
-| `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `not-dispatched` | — |
+| `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `in-flight` (branch `spike/s1`) | — |
+| `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `in-flight` (branch `spike/s2`) | — |
+| `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `in-flight` (branch `spike/s3`) | — |
+| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `not-dispatched` (waiting for the owner to name providers) | — |
+| `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `in-flight` (branch `spike/s5`) | — |
 | `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (blocked-by S1, S2, S3, S5)` | — |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
 | `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `not-dispatched (blocked-by C1)` | — |
