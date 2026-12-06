@@ -128,6 +128,7 @@ Dated rulings by the owner.
 | Remaining spec-v4 items | all adopted: reference strategy without a CPU Tier-1 oracle, frame and render keys, no-visible-seam across hosts, versioned wire format, phase edges, tiers and approval records, cap outside the agent's reach and ledger outside the repository, timing idiom, priorities, invariants as properties | 2026-12-06 |
 | Second Mac | an M2 Pro with 16 GB is available over SSH | 2026-12-06 |
 | Manim parity | the rendered look and the motion of mathematics scenes match a pinned Manim CE release (not ManimGL); not pixel identity | 2026-12-06 |
+| Manim parity source data | the owner's existing Manim CE videos, supplied outside the repository | 2026-12-06 |
 | Blending of 2D layers | among themselves in sRGB-encoded values, as Manim does; 3D and the overlay-over-scene composite stay linear | 2026-12-06 |
 | Blob remote | pending | — |
 | Topics of the three videos | pending | — |
@@ -269,7 +270,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Purpose:** The complete agent-facing API for mathematics, layout and charts.
 - **Acceptance:**
   - **Surface:** the API of root `I1`; a diagnostic naming the fix for accidental Manim CE idioms and for each misuse the guards below catch.
-  - **Manim CE parity:** the default theme and the core animation set of root `I1`, the set taken from `S2`'s usage ranking; the parity scenes and their frames are registered in this child's plan before the first comparison, and pass `A3`'s parity bullet.
+  - **Manim CE parity:** the default theme and the core animation set of root `I1`, the set taken from `S2`'s usage ranking; parity scenes are drawn first from the owner's own Manim CE videos (scripts, renders, version and settings, kept outside the repository in `~/.local/share/palladion-manim-ref/`), which `S2`'s harvest also includes; the parity scenes and their frames are registered in this child's plan before the first comparison, and pass `A3`'s parity bullet.
   - **Authoring guards:** the five-case `float()`/`bool()` matrix of `A5` passes in the production SDK, with the permitted `Constant` and static-geometry reads as controls.
   - **Mathematics:** `MathTex` with structural morphing (repeated terms, reordering, many-to-one and one-to-many), term highlight, braces, and the `engine="tex"` opt-in, whose cold-cache width read raises `UNMATERIALIZED_EXTERNAL_TEX` and whose measured width feeds layout; `Axes`; `NumberPlane` stable at 1,000× zoom; `ParametricCurve` with traced and build-time-sampled functions, and plots that break at discontinuities; `ParametricSurface` with derivative normals; `RiemannRectangles`, `VectorField`, `MatrixTransform`, `Graph`.
   - **Layout:** flex and grid containers; key-pose avoidance valid over the swept interval; continuous anchoring; layered flowchart and graph layout with routed edges.
