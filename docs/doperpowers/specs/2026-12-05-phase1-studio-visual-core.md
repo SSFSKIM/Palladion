@@ -133,6 +133,7 @@ Dated rulings by the owner.
 | Blob remote | pending | — |
 | Topics of the three videos | pending | — |
 | Phase 1 gate | the composite spec approved; merged to `main`; Wave 0 spikes start | 2026-12-06 |
+| `S4` providers | video and image through OpenRouter: Wan 3.0 (`alibaba/wan-3.0`, with `wan-3.0-prime` as the other tier) for video, GPT Image 2.6 (`openai/gpt-image-2.6-flare` and `-sunburst`) for images; speech through ElevenLabs | 2026-12-06 |
 
 ---
 
@@ -210,7 +211,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** Feeds `I2, I5`.
 - **Design inheritance:** Root `I2` (materialization order), `I5`; `A1`, `A5`.
 - **Required:** required for parent acceptance (knowledge gate for `C6`, `C7`).
-- **Status:** `not-dispatched` (waiting for the owner to name the providers its brief must carry).
+- **Status:** `in-flight` (dispatched 2026-12-06; narration waits for the ElevenLabs key).
 
 #### S5: Expression Shaders in the Edit Loop — `spike (findings, never a merge)`
 
@@ -473,7 +474,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S1` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s1-findings.md` | `in-flight` (branch `spike/s1`) | — |
 | `S2` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md` | `in-flight` (branch `spike/s2`) | — |
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `in-flight` (branch `spike/s3`) | — |
-| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `not-dispatched` (waiting for the owner to name providers) | — |
+| `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `in-flight` (branch `spike/s4`) | — |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `in-flight` (branch `spike/s5`) | — |
 | `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (blocked-by S1, S2, S3, S5)` | — |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
