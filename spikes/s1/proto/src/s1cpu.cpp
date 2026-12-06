@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
   std::string file = argv[1], out, capture;
   int f0 = 0, f1 = 1, kf = 6, repeat = 1;
   float scale = 1;
-  bool resolve = true, exact = false;
+  bool resolve = true, exact = false, transparent = false;
   Config cfg;
   for (int i = 2; i < argc; i++) {
     std::string a = argv[i];
@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
     else if (a == "--capture") capture = next();
     else if (a == "--no-resolve") resolve = false;
     else if (a == "--exact-filters") exact = true;
+    else if (a == "--transparent-root") transparent = true;
     else if (a == "--tol") cfg.tolerance = float(atof(next().c_str()));
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
@@ -47,6 +48,7 @@ int main(int argc, char** argv) {
     double best = 1e30, sum = 0;
     for (int r = 0; r < repeat; r++) {
       sb.build(f, scale, fb);
+      if (transparent) for (float& c : fb.background) c = 0;  // resolve as an overlay (Screen composite input)
       best = std::min(best, fb.t_total_ms); sum += fb.t_total_ms;
     }
     printf("{\"frame\":%d,\"scale\":%g,\"mode\":\"%s\",\"samples\":%d,\"threads\":%d,\"strip_ms_min\":%.3f,\"strip_ms_mean\":%.3f,"

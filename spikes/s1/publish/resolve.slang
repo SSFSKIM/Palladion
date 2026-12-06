@@ -8,8 +8,11 @@
 // the per-sample Screen composite over 3D (root I4).
 //
 // Core WebGPU only: one bind group, 6 storage buffers + 1 uniform, no subgroups, no 64-bit,
-// no f16 arithmetic (f16 only via packing). Variants: -DMW=2|8 (64/256 samples) -DKF=n,
-// -DANALYTIC=1 for the conflating analytic-coverage preview (KF=1, no masks).
+// no f16 arithmetic (f16 only via packing). Variants: -DMW=2|8 (64/256 samples) -DKF=n;
+// -DSIMPLE=1 is the single-fragment kernel for wide tiles where no 4x4 tile holds edges of two
+// items: there every pixel has at most one partial-coverage command, so compositing its
+// coverage (popcount / N, or analytic alpha) as an alpha is exactly the per-sample composite.
+// The same kernel resolves analytic-coverage (conflating preview) buffers everywhere.
 
 #ifndef MW
 #define MW 2
@@ -17,14 +20,12 @@
 #ifndef KF
 #define KF 6
 #endif
-#ifndef ANALYTIC
-#define ANALYTIC 0
+#ifndef SIMPLE
+#define SIMPLE 0
 #endif
-#if ANALYTIC
+#if SIMPLE
 #undef KF
 #define KF 1
-#undef MW
-#define MW 1
 #endif
 
 static const uint NS = MW * 32;
@@ -33,7 +34,7 @@ struct Uniforms {
   uint tiles_x, tiles_y, px_x0, px_y0;
   uint tile_base, out_offset, out_format, msaa_bits;
   float4 init_color;
-  uint frame_w, frame_h, pad0, pad1;
+  uint frame_w, frame_h, list_base, list_n;
 };
 
 struct Paint {
@@ -243,6 +244,13 @@ uint mask_bit(uint m[MW], uint k) {
 [numthreads(64, 4, 1)]
 void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
   uint tx = gid.x, ty = gid.y;
+  if (U.list_base != 0xFFFFFFFFu) {
+    uint li = gid.y * 65535u + gid.x;
+    if (li >= U.list_n) return;
+    uint t = cmds[U.list_base + li];
+    tx = t % U.tiles_x;
+    ty = t / U.tiles_x;
+  }
   int px = int(U.px_x0 + tx * 64u + lid.x), py = int(U.px_y0 + ty * 4u + lid.y);
   uint tb = U.tile_base + 3u * (ty * U.tiles_x + tx);
   uint start = cmds[tb], count = cmds[tb + 1u], dbase = cmds[tb + 2u];
@@ -292,28 +300,49 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     uint clipbits = 15u;
     if (s.clip_on) {
       [ForceUnroll] for (int w = 0; w < MW; w++) clip_partial = clip_partial || (s.clip[w] != 0xFFFFFFFFu);
-#if !ANALYTIC
       clipbits = 0u;
       [ForceUnroll] for (int k = 0; k < 4; k++) clipbits |= mask_bit(s.clip, msb[k]) << uint(k);
-#endif
     }
     float ca = s.clip_alpha;
+#if SIMPLE
+    // single fragment: every command composites as an alpha
+    float cov;
+    uint bits;
+    if (op == 1u) {
+      cov = clip_partial ? float(popc(s.clip)) / float(NS) : 1.0;
+      bits = clipbits;
+    } else if (op == 2u) {
+      uint base = dbase + off + (col * 4u + lid.y) * uint(MW);
+      uint M[MW];
+      [ForceUnroll] for (int w = 0; w < MW; w++) M[w] = sdata[base + uint(w)] & s.clip[w];
+      cov = float(popc(M)) / float(NS);
+      bits = 0u;
+      [ForceUnroll] for (int k = 0; k < 4; k++) bits |= mask_bit(M, msb[k]) << uint(k);
+    } else {
+      uint aw = sdata[dbase + off + col * 2u], bw = sdata[dbase + off + col * 2u + 1u];
+      cov = float((aw >> (8u * lid.y)) & 255u) / 255.0;
+      if (clip_partial) cov *= float(popc(s.clip)) / float(NS);
+      bits = ((bw >> (4u * lid.y)) & 15u) & clipbits;
+    }
+    cov *= ca;
+    float4 cc = c * cov;
+    s.fc[0] = (opaque && cov >= 1.0) ? cc : over(s.fc[0], cc);
+    b4_update(s, c.w * ca, bits, ib4, has_ib4 && op != 3u);
+  }
+#else
     if (op == 1u) {
       if (ca < 1.0) {
         float4 cc = c * ca;
         apply_all(s, cc, false);
         b4_update(s, cc.w, 15u, ib4, false);
       } else if (clip_partial) {
-#if !ANALYTIC
         apply_mask(s, s.clip, c, opaque);
         b4_update(s, c.w, clipbits, ib4, has_ib4);
-#endif
       } else {
         apply_all(s, c, opaque);
         b4_update(s, c.w, 15u, ib4, has_ib4);
       }
     } else if (op == 2u) {
-#if !ANALYTIC
       uint base = dbase + off + (col * 4u + lid.y) * uint(MW);
       uint M[MW];
       [ForceUnroll] for (int w = 0; w < MW; w++) M[w] = sdata[base + uint(w)] & s.clip[w];
@@ -322,33 +351,25 @@ void resolve(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
       float4 cc = c * ca;
       apply_mask(s, M, cc, opaque && ca >= 1.0);
       b4_update(s, cc.w, bits, ib4, has_ib4);
-#endif
     } else if (op == 3u) {
       uint aw = sdata[dbase + off + col * 2u], bw = sdata[dbase + off + col * 2u + 1u];
       float a = float((aw >> (8u * lid.y)) & 255u) / 255.0 * ca;
-#if ANALYTIC
-      if (clip_partial) a *= (s.clip[0] != 0u) ? 1.0 : 0.0;
-#else
       if (clip_partial) a *= float(popc(s.clip)) / float(NS);
-#endif
-      uint bits = (bw >> (4u * lid.y)) & 15u;
-#if !ANALYTIC
-      if (s.clip_on) bits &= clipbits;
-#endif
+      uint bits = ((bw >> (4u * lid.y)) & 15u) & clipbits;
       apply_all(s, c * a, opaque && a >= 1.0);
       b4_update(s, c.w * ca, bits, ib4, false);
     }
   }
+#endif
 
   float4 acc = float4(0.0);
-#if ANALYTIC
+#if SIMPLE
   acc = s.fc[0];
-  float4 ob4 = float4(acc.w);
 #else
   [ForceUnroll] for (int f = 0; f < KF; f++) acc += float(popc(s.fm[f])) * s.fc[f];
   acc /= float(NS);
-  float4 ob4 = s.b4;
 #endif
+  float4 ob4 = s.b4;
   uint lw = U.tiles_x * 64u;
   uint lp = uint(py - int(U.px_y0)) * lw + uint(px - int(U.px_x0));
   if (U.out_format == 0u) {
