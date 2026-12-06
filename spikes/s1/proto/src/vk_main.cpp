@@ -151,19 +151,9 @@ struct Gpu {
     float prio = 1;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = qf; qci.queueCount = 1; qci.pQueuePriorities = &prio;
-    // slangc lowers f32tof16/f16tof32 (filter.slang, resolve.slang out_format 1) to OpFConvert
-    // through half/ushort, so the SPIR-V declares Float16 + Int16 even though no f16 math is done.
-    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12};
-    vkGetPhysicalDeviceFeatures2(pd, &have);
-    if (!f12.shaderFloat16 || !have.features.shaderInt16) { fprintf(stderr, "device lacks shaderFloat16/shaderInt16 (needed by slangc's SPIR-V)\n"); exit(1); }
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     f13.synchronization2 = VK_TRUE;
-    f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13};
-    f12.shaderFloat16 = VK_TRUE;
-    VkPhysicalDeviceFeatures2 want{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12};
-    want.features.shaderInt16 = VK_TRUE;
-    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &want};
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f13};
     dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = uint32_t(en.size()); dci.ppEnabledExtensionNames = en.data();
     VK(vkCreateDevice(pd, &dci, nullptr, &dev));
