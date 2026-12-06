@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: d14489728d46e3df2ec8dbc6954bd137f540fd51 (sha256:94c466a21165016b7cc7e8aedd05478672f932294f611534e87e1e28f4058c83)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 85999cafd857a0b3cc2ca1c5146f73121ff8c74a (sha256:d9eb55cf93ad1b3503319c46088057146e5565306e76a18ec8987a9202c52d40)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -34,7 +34,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
    - an opaque display-referred sRGB colour is byte-identical on sRGB-encoded output, and within ΔE2000 of 1 under the declared output transform on Rec.709 video, Display P3 and PQ HDR10, on `Screen` and `PlanarInWorld`;
    - GPU colour matches OpenColorIO's CPU processor for AgX and ACES 2.1 within one code value at 8 bits;
    - a 12-layer translucent stack equals sorted back-to-front compositing, including coplanar layers from distinct draws; a preview that caps layers reports it;
-   - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair read as two shutter steps (`0.50` and `1.00`); a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
+   - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair gives `0.50` and `1.00` both when read as two shutter steps and when read as the two halves of one pixel; a 2D shape whose edge runs along a bright 3D outline shows no fringe against the reference; a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
    - a large circle of confusion renders as smooth bokeh with no ghosting;
    - analytic 3D fixtures (white furnace, Lambert sphere, grey card at known EV) pass; Khronos glTF sample models and the in-scope resvg tests pass at tolerances registered in `C9`'s plan before its first run; equation layout stays within the tolerance registered in `S2`'s section; plots of `tan x`, `1/x` and `floor x` do not connect across discontinuities;
    - per-entity coverage returns 0 for a fully hidden focal object, `t` behind an occluder of transmittance `t`, and correct fractions for two overlapping focal spheres;
@@ -84,7 +84,7 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 
 ### P1-D5. Reference Machines, Workloads and Prerequisites (binding)
 
-- **Machines:** the Apple M1 Max development machine (macOS 27, Metal 4); a cloud NVIDIA L4 instance rented by the hour (Vulkan, HEVC and AV1 hardware encoding), pinned by image and driver version, with a capability manifest of the Vulkan features Tier 1 requires. A measurement taken on the Mac alone is **provisional** until repeated on the L4.
+- **Machines:** the Apple M1 Max development machine (macOS 27, Metal 4); an Apple M2 Pro with 16 GB reached over SSH (macOS 27), which serves as the second machine of `A4` and as the low-memory Mac in the performance record; a cloud NVIDIA L4 instance rented by the hour (Vulkan, HEVC and AV1 hardware encoding), pinned by image and driver version, with a capability manifest of the Vulkan features Tier 1 requires. A measurement taken on the Mac alone is **provisional** until repeated on the L4.
 - **Workloads:** `W-math` (a typical 2D mathematics section), `W-illus` (a heavy illustrated section, on the order of 10⁴ paths and 50 filtered layers), `W-3d` (a Tier-1 section with translucent parametric surfaces and in-world labels). In Wave 0 they are replayable display lists with fixed frame ranges and render presets, built by `S1` (2D) and `S3` (3D), so prototypes and existing rasterizers run the same input. Once the engine can render them, `C11` replaces each with a real section from `examples/` of the same composition.
 - **Prerequisites and their owners:**
 
@@ -121,6 +121,8 @@ Dated rulings by the owner.
 | Spend | no cap on GPU rental or on real provider calls; spend is reported | 2026-12-06 |
 | Foundation scope | engineering capacity is unlimited; `C1` stays wide | 2026-12-06 |
 | 2D art source | a mix: agents write vector art in code, image models supply raster layers; no spike | 2026-12-06 |
+| `Screen` overlay over 3D inside a pixel | correlated per 3D sample (root `I4`) | 2026-12-06 |
+| Second Mac | an M2 Pro with 16 GB is available over SSH | 2026-12-06 |
 | Blob remote | pending | — |
 | Topics of the three videos | pending | — |
 
@@ -168,7 +170,7 @@ Dated rulings by the owner.
 - **Purpose:** Retire `U3`. Fix the RHI interface against both native APIs before it is built, since an interface designed on one and retrofitted to the other is the usual way two backends go wrong; and find every place Tier 0/1 would leave core WebGPU.
 - **Acceptance:** a findings report with:
   - **Workload:** a replayable `W-3d` display list (translucent parametric surfaces, in-world labels, motion blur) at the size `P1-D5` states.
-  - **Prototype, written once in Slang:** 4× multisampled forward shading with depth peeling, a per-sample tie-break key, the `(O3, W3, S3)` resolve, an entity-id buffer and the coverage reduction; a Slug text card in perspective; and `S1`'s 2D resolve over its captured buffer. It runs on a hand-written Metal 4 harness on the M1 Max and a hand-written Vulkan harness on the L4 (and on the Mac through KosmicKrisp as a pre-flight).
+  - **Prototype, written once in Slang:** 4× multisampled forward shading with depth peeling, a per-sample tie-break key, the `(O3, W3, S3)` resolve with unresolved samples kept where they differ and the per-sample `Screen` composite of root `I4` (its GPU time and memory reported), an entity-id buffer and the coverage reduction; a Slug text card in perspective; and `S1`'s 2D resolve over its captured buffer. It runs on a hand-written Metal 4 harness on the M1 Max and a hand-written Vulkan harness on the L4 (and on the Mac through KosmicKrisp as a pre-flight).
   - **RHI interface proposal:** the interface both harnesses fit (command recording, resource binding within four groups, pipeline creation, multisampled targets, readback for encode), listing each place the two APIs differ and how the interface absorbs it, including Metal 4's command allocators and argument tables against Vulkan's descriptor sets and dynamic rendering.
   - **Validity run:** the same pipelines created and drawn from validated WGSL on a core WebGPU device with no optional features and default limits, at 1080p; the report lists every format, usage and limit constraint met and the layout that satisfies it.
   - **Slang targets:** direct Metal and WGSL output against the SPIR-V fallback on these shaders, with a verdict per target.
@@ -276,7 +278,7 @@ Dated rulings by the owner.
   - **Colour:** view transforms (AgX, ACES 2.1) and display-linear compositing in the output's primaries; GPU results match OpenColorIO's CPU processor per `A3`.
   - **Authored colour:** the byte-identity and ΔE2000 bullets of `A3` on sRGB-encoded output, Rec.709 video, Display P3 and PQ HDR10 at 203-nit graphics white.
   - **Video output convention:** a test of tagged patterns in the players the videos are watched in (at least a browser on YouTube-style playback, QuickTime and VLC) fixes the default video transform and tags; the owner sees the comparison.
-  - **Resolve:** shutter-step accumulation with the correlated formula of root `I4`; an interface through which a 3D pass supplies `(O3, W3, S3)`; the fixtures `TM(mean L)` and the swapped-backdrop pair pass against a synthetic scene-referred backdrop. 2D motion blur costs in proportion to screen velocity.
+  - **Resolve:** shutter-step accumulation with the correlated formula of root `I4`; an interface through which a 3D pass supplies `(O3, W3, S3)` and the unresolved samples of pixels whose samples differ; the per-sample `Screen` composite of root `I4`; the fixtures `TM(mean L)` and the swapped-backdrop pair (in both readings) pass against a synthetic scene-referred backdrop. 2D motion blur costs in proportion to screen velocity.
   - Its shaders pass the conformance lane; throughput on `W-math`, with and without motion blur, is reported at each milestone.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
@@ -291,7 +293,7 @@ Dated rulings by the owner.
   - **Shading:** forward OpenPBR with physical lights, image-based lighting and a physical camera; the analytic 3D fixtures of `A3` pass.
   - **Transparency:** the guarantee of root `I4` holds on its fixtures: twelve layers, coplanar layers from distinct draws, preview overflow reported, master completes or errors.
   - **2D-in-3D:** every embedding in both radiometric domains; `DISPLAY_BEHIND_TRANSMISSIVE` raised where specified.
-  - **Resolve:** the 3D pass supplies `(O3, W3, S3)` through `C4`'s interface; once `C4`'s resolve is on trunk, the emissive-trail and in-world-card fixtures of `A3` pass; static-view reuse is bit-identical to `--no-cache`.
+  - **Resolve:** the 3D pass supplies `(O3, W3, S3)` and the unresolved samples of pixels whose samples differ through `C4`'s interface; once `C4`'s resolve is on trunk, the emissive-trail, in-world-card and outline-fringe fixtures of `A3` pass; static-view reuse is bit-identical to `--no-cache`.
   - **Depth of field:** small circles of confusion by lens jitter and large ones by the scene-referred gather pass; the large-bokeh fixture of `A3` passes.
   - **Assets:** glTF import with axis conversion, its files read from the blob store by hash; the Khronos sample subset within the registered tolerance; the importer fuzzed.
   - **Diagnostics:** entity ids, backdrop radiance and per-entity coverage with the semantics of root `I4`, passing the `A3` coverage fixtures.
