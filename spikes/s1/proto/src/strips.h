@@ -34,6 +34,9 @@ struct Target {
   float sigma_px = 0, dx_px = 0, dy_px = 0;
   float shadow[4] = {0, 0, 0, 0};      // premultiplied
   bool has_content = false;
+  // wide-tile lists (u32 indices ty*tiles_x+tx, stored in cmds): tiles where some 4x4 tile has edges
+  // of two or more items ("complex": need per-sample fragments) and all the others ("simple")
+  uint32_t simple_base = 0, n_simple = 0, complex_base = 0, n_complex = 0;
 };
 
 // One frame's strip buffer plus the dispatch schedule.
@@ -52,7 +55,7 @@ struct FrameBuffers {
   std::vector<int> order;              // resolve order (children before parents), root last
   uint32_t pool_words[3] = {0, 0, 0};  // output pool size per depth (u32 words); [0] = root output
   // statistics
-  uint64_t n_segments = 0, n_cmds = 0, n_mask_px = 0, n_alpha_px = 0, n_fill_px = 0;
+  uint64_t n_segments = 0, n_cmds = 0, n_mask_px = 0, n_alpha_px = 0, n_fill_px = 0, n_complex_tiles = 0, n_tiles = 0;
   double t_flatten_ms = 0, t_rows_ms = 0, t_assemble_ms = 0, t_total_ms = 0;
 };
 

@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
   std::string file = argv[1], out, capture;
   int f0 = 0, f1 = 1, kf = 6, repeat = 1;
   float scale = 1;
-  bool resolve = true;
+  bool resolve = true, exact = false;
   Config cfg;
   for (int i = 2; i < argc; i++) {
     std::string a = argv[i];
@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
     else if (a == "--out") out = next();
     else if (a == "--capture") capture = next();
     else if (a == "--no-resolve") resolve = false;
+    else if (a == "--exact-filters") exact = true;
     else if (a == "--tol") cfg.tolerance = float(atof(next().c_str()));
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
@@ -59,7 +60,7 @@ int main(int argc, char** argv) {
     if (resolve) {
       std::vector<float> rgba, b4; uint64_t ovf = 0;
       auto t0 = std::chrono::steady_clock::now();
-      resolve_frame_cpu(fb, kf, rgba, b4, &ovf, &sb.pool());
+      resolve_frame_cpu(fb, kf, rgba, b4, &ovf, &sb.pool(), exact);
       double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       printf(",\"cpu_resolve_ms\":%.1f,\"kf\":%d,\"overflows\":%llu", ms, kf, (unsigned long long)ovf);
       if (!out.empty()) {

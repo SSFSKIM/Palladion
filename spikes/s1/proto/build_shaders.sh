@@ -10,6 +10,6 @@ for v in "64 2" "64 4" "64 6" "64 8" "256 4" "256 6"; do
   set -- $v; mw=$(( $1 / 32 ))
   $SLANGC shaders/resolve.slang -entry resolve -stage compute -target $T -DMW=$mw -DKF=$2 -O3 -o $O/resolve_s$1_k$2.$ext
 done
-$SLANGC shaders/resolve.slang -entry resolve -stage compute -target $T -DANALYTIC=1 -O3 -o $O/resolve_analytic.$ext
-for e in blur_h blur_v finish to_nv12; do $SLANGC shaders/filter.slang -entry $e -stage compute -target $T -O3 -o $O/$e.$ext; done
+for n in 64 256; do $SLANGC shaders/resolve.slang -entry resolve -stage compute -target $T -DMW=$(( n / 32 )) -DSIMPLE=1 -O3 -o $O/resolve_simple_s$n.$ext; done
+for e in down blur_h blur_v finish to_nv12; do $SLANGC shaders/filter.slang -entry $e -stage compute -target $T -O3 -o $O/$e.$ext; done
 ls $O

@@ -2,6 +2,7 @@
 // (same fragment capacity, same merge policy) so GPU output can be checked against it, and
 // with a large fragment capacity it is the exact per-sample composite of the masks.
 #include "resolve_cpu.h"
+#include "filter_plan.h"
 
 #include <algorithm>
 #include <cmath>
@@ -164,18 +165,22 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
   const int w = T.x1 - T.x0, h = T.y1 - T.y0;
   out_rgba.assign(size_t(w) * h * 4, 0.f);
   out_b4.assign(size_t(w) * h * 4, 0.f);
-  const int mw = std::max(1, fb.mw32);
+  const int mw = fb.mw32 == 0 ? 2 : fb.mw32;  // analytic buffers resolve with the 64-sample simple kernel's clip width
   const bool analytic = fb.mw32 == 0;
   int msb[4];
   for (int k = 0; k < 4; k++) msb[k] = int((fb.msaa_bits >> (8 * k)) & 255);
   float init[4];
   if (ti == 0) memcpy(init, fb.background, 16); else init[0] = init[1] = init[2] = init[3] = 0;
   std::vector<uint64_t> ovf(pool ? pool->size() : 1, 0);
+  std::vector<uint8_t> cplx(size_t(T.tiles_x) * T.tiles_y, 0);
+  if (!analytic) for (uint32_t i = 0; i < T.n_complex; i++) cplx[fb.cmds[T.complex_base + i]] = 1;
   auto do_tile_row = [&](int ty, int tid) {
     PixelState* sp = new PixelState;
     PixelState& s = *sp;
-    s.mw = mw; s.kf = analytic ? 1 : kf;
+    s.mw = mw;
     for (int tx = 0; tx < T.tiles_x; tx++) {
+      const bool simple = !cplx[size_t(ty) * T.tiles_x + tx];
+      s.kf = simple ? 1 : kf;
       uint32_t tb = T.tile_base + 3 * uint32_t(ty * T.tiles_x + tx);
       uint32_t start = fb.cmds[tb], count = fb.cmds[tb + 1], dbase = fb.cmds[tb + 2];
       for (int ly = 0; ly < 4; ly++) for (int lx = 0; lx < 64; lx++) {
@@ -211,18 +216,39 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
           unsigned clipbits = 15;
           if (clip_on) {
             for (int k = 0; k < mw; k++) clip_partial |= s.clip[k] != ~0u;
-            if (!analytic) { clipbits = 0; for (int k = 0; k < 4; k++) clipbits |= ((s.clip[msb[k] >> 5] >> (msb[k] & 31)) & 1u) << k; }
+            clipbits = 0; for (int k = 0; k < 4; k++) clipbits |= ((s.clip[msb[k] >> 5] >> (msb[k] & 31)) & 1u) << k;
           }
           float ca = s.clip_alpha;
+          if (simple) {
+            float cov; unsigned bits;
+            if (op == OP_FILL) { cov = clip_partial ? float(popc(s.clip, mw)) / float(32 * mw) : 1.f; bits = clipbits; }
+            else if (op == OP_MASK) {
+              const uint32_t* m = &fb.data[dbase + off + (col * 4 + ly) * mw];
+              uint32_t M[8]; bits = 0;
+              for (int k = 0; k < mw; k++) M[k] = m[k] & s.clip[k];
+              for (int k = 0; k < 4; k++) bits |= ((M[msb[k] >> 5] >> (msb[k] & 31)) & 1u) << k;
+              cov = float(popc(M, mw)) / float(32 * mw);
+            } else {
+              uint32_t aw = fb.data[dbase + off + col * 2], bw = fb.data[dbase + off + col * 2 + 1];
+              cov = float((aw >> (8 * ly)) & 255) / 255.f;
+              if (clip_partial) cov *= float(popc(s.clip, mw)) / float(32 * mw);
+              bits = ((bw >> (4 * ly)) & 15) & clipbits;
+            }
+            cov *= ca;
+            float cc[4]; for (int k = 0; k < 4; k++) cc[k] = c[k] * cov;
+            if (opaque && cov >= 1.f) memcpy(s.fc[0], cc, 16); else blend(s.fc[0], cc);
+            b4_update(s, c[3] * ca, bits, ib4, has_ib4 && op != OP_ALPHA);
+            continue;
+          }
           if (op == OP_FILL) {
-            if (ca < 1) {  // analytic clip edge: coverage multiplies
+            if (ca < 1) {
               float cc[4]; for (int k = 0; k < 4; k++) cc[k] = c[k] * ca;
               apply_all(s, cc, false);
               b4_update(s, cc[3], 15, ib4, false);
-            } else if (clip_partial && !analytic) {
+            } else if (clip_partial) {
               apply_mask(s, s.clip, c, opaque);
               b4_update(s, c[3], clipbits, ib4, has_ib4);
-            } else if (!clip_partial) {
+            } else {
               apply_all(s, c, opaque);
               b4_update(s, c[3], 15, ib4, has_ib4);
             }
@@ -237,24 +263,22 @@ void resolve_target_cpu(const FrameBuffers& fb, int ti, const std::vector<uint32
           } else if (op == OP_ALPHA) {
             uint32_t aw = fb.data[dbase + off + col * 2], bw = fb.data[dbase + off + col * 2 + 1];
             float a = float((aw >> (8 * ly)) & 255) / 255.f * ca;
-            if (clip_partial) a *= analytic ? (s.clip[0] ? 1.f : 0.f) : float(popc(s.clip, mw)) / float(32 * mw);
-            unsigned bits = (bw >> (4 * ly)) & 15;
-            if (clip_on && !analytic) bits &= clipbits;
+            if (clip_partial) a *= float(popc(s.clip, mw)) / float(32 * mw);
+            unsigned bits = ((bw >> (4 * ly)) & 15) & clipbits;
             float cc[4]; for (int k = 0; k < 4; k++) cc[k] = c[k] * a;
             apply_all(s, cc, opaque && a >= 1);
             b4_update(s, c[3] * ca, bits, ib4, false);
           }
         }
         float acc[4] = {0, 0, 0, 0};
-        if (analytic) memcpy(acc, s.fc[0], 16);
+        if (simple) memcpy(acc, s.fc[0], 16);
         else {
           for (int f = 0; f < s.kf; f++) { float n = float(popc(s.fm[f], mw)); for (int k = 0; k < 4; k++) acc[k] += n * s.fc[f][k]; }
           for (int k = 0; k < 4; k++) acc[k] /= float(32 * mw);
         }
         size_t o = (size_t(py - T.y0) * w + (px - T.x0)) * 4;
         memcpy(&out_rgba[o], acc, 16);
-        if (analytic) for (int k = 0; k < 4; k++) out_b4[o + k] = acc[3];
-        else memcpy(&out_b4[o], s.b4, 16);
+        memcpy(&out_b4[o], s.b4, 16);
       }
     }
     ovf[tid] += s.overflows;
@@ -290,33 +314,47 @@ static void gauss_1d(std::vector<float>& img, int w, int h, int ch, float sigma,
   if (pool) pool->parallel_for(lines, f); else for (int l = 0; l < lines; l++) f(l, 0);
 }
 
-void apply_filter_cpu(const Target& T, std::vector<float>& rgba, ThreadPool* pool) {
-  int w = T.x1 - T.x0, h = T.y1 - T.y0;
-  if (T.filter == 1) {
-    gauss_1d(rgba, w, h, 4, T.sigma_px, true, pool);
-    gauss_1d(rgba, w, h, 4, T.sigma_px, false, pool);
-  } else if (T.filter == 2) {
-    std::vector<float> a(size_t(w) * h);
-    for (size_t i = 0; i < a.size(); i++) a[i] = rgba[4 * i + 3];
-    gauss_1d(a, w, h, 1, T.sigma_px, true, pool);
-    gauss_1d(a, w, h, 1, T.sigma_px, false, pool);
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-      float sx = x + 0.5f - T.dx_px - 0.5f, sy = y + 0.5f - T.dy_px - 0.5f;  // bilinear at p - d
-      int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
-      float fx = sx - x0, fy = sy - y0, v = 0;
-      for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
-        int xx = x0 + i, yy = y0 + j;
-        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
-        v += (i ? fx : 1 - fx) * (j ? fy : 1 - fy) * a[size_t(yy) * w + xx];
-      }
-      float* p = &rgba[(size_t(y) * w + x) * 4];
+// Mirrors shaders/filter.slang: decimate by F (box), Gaussian at the decimated size, bilinear
+// upsample (F = 1: the exact PDL Gaussian). Input is the layer as stored (rgba8 values).
+void apply_filter_cpu(const Target& T, std::vector<float>& rgba, ThreadPool* pool, bool exact) {
+  FilterPlan P = plan_filter(T, exact);
+  const int w = P.w, h = P.h, F = P.factor, lw = P.lw, lh = P.lh;
+  const int ch = T.filter == 1 ? 4 : 1;
+  std::vector<float> low(size_t(lw) * lh * ch, 0.f);
+  for (int y = 0; y < lh; y++) for (int x = 0; x < lw; x++) {
+    float acc[4] = {0, 0, 0, 0};
+    for (int j = 0; j < F && y * F + j < h; j++) for (int i = 0; i < F && x * F + i < w; i++) {
+      const float* p = &rgba[(size_t(y * F + j) * w + (x * F + i)) * 4];
+      for (int c = 0; c < 4; c++) acc[c] += p[c];
+    }
+    for (int c = 0; c < ch; c++) low[(size_t(y) * lw + x) * ch + c] = (ch == 4 ? acc[c] : acc[3]) / float(F * F);
+  }
+  gauss_1d(low, lw, lh, ch, P.sigma_g, true, pool);
+  gauss_1d(low, lw, lh, ch, P.sigma_g, false, pool);
+  auto sample = [&](float px, float py, float* o) {
+    float fx = (px + 0.5f) / F - 0.5f, fy = (py + 0.5f) / F - 0.5f;
+    int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+    float ax = fx - x0, ay = fy - y0;
+    for (int c = 0; c < ch; c++) o[c] = 0;
+    for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+      int xx = x0 + i, yy = y0 + j;
+      if (xx < 0 || yy < 0 || xx >= lw || yy >= lh) continue;
+      float wgt = (i ? ax : 1 - ax) * (j ? ay : 1 - ay);
+      for (int c = 0; c < ch; c++) o[c] += wgt * low[(size_t(yy) * lw + xx) * ch + c];
+    }
+  };
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+    float* p = &rgba[(size_t(y) * w + x) * 4];
+    if (T.filter == 1) sample(float(x), float(y), p);
+    else {
+      float v; sample(float(x) - T.dx_px, float(y) - T.dy_px, &v);
       float k = 1 - p[3];
       for (int c = 0; c < 4; c++) p[c] += k * T.shadow[c] * v;
     }
   }
 }
 
-void resolve_frame_cpu(const FrameBuffers& fb, int kf, std::vector<float>& rgba, std::vector<float>& b4, uint64_t* overflows, ThreadPool* pool) {
+void resolve_frame_cpu(const FrameBuffers& fb, int kf, std::vector<float>& rgba, std::vector<float>& b4, uint64_t* overflows, ThreadPool* pool, bool exact_filters) {
   std::vector<uint32_t> pool_img[3];
   for (int d = 1; d <= 2; d++) pool_img[d].assign(std::max<uint32_t>(fb.pool_words[d], 2), 0);
   uint64_t total = 0;
@@ -328,7 +366,10 @@ void resolve_frame_cpu(const FrameBuffers& fb, int kf, std::vector<float>& rgba,
     resolve_target_cpu(fb, ti, imgs, kf, o, ob, &ov, pool);
     total += ov;
     if (ti == 0) { rgba.swap(o); b4.swap(ob); break; }
-    if (T.filter) apply_filter_cpu(T, o, pool);
+    if (T.filter) {  // filters read the layer as stored (rgba8), as on the GPU
+      for (auto& v : o) v = std::round(std::min(1.f, std::max(0.f, v)) * 255.f) / 255.f;
+      apply_filter_cpu(T, o, pool, exact_filters);
+    }
     // store as the GPU does: rgba8 premultiplied + b4 unorm8x4
     std::vector<uint32_t>& dst = pool_img[T.depth];
     size_t n = o.size() / 4;

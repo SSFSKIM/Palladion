@@ -11,21 +11,21 @@
 
 namespace s1 {
 
-struct CapTarget {  // 64 bytes
+struct CapTarget {  // 64 bytes (+ CapTarget2, 32 bytes)
   int32_t x0, y0, x1, y1;
   uint32_t tiles_x, tiles_y, tile_base, out_offset;
   uint32_t depth, filter;
   float sigma_px, dx_px, dy_px;
   float shadow[3];  // rgb premultiplied; alpha is in shadow_a
 };
-struct CapTarget2 { float shadow_a; uint32_t has_content; uint32_t pad[2]; };
+struct CapTarget2 { float shadow_a; uint32_t has_content; uint32_t simple_base, n_simple, complex_base, n_complex, pad[2]; };
 
 inline void write_capture(const std::string& path, const FrameBuffers& fb) {
   FILE* f = fopen(path.c_str(), "wb");
   if (!f) throw std::runtime_error("cannot write " + path);
   auto u32 = [&](uint32_t v) { fwrite(&v, 4, 1, f); };
   fwrite("S1CAP001", 1, 8, f);
-  u32(1);
+  u32(2);
   u32(uint32_t(fb.width)); u32(uint32_t(fb.height)); u32(uint32_t(fb.mode)); u32(uint32_t(fb.samples));
   u32(uint32_t(fb.mw32)); u32(fb.msaa_bits);
   u32(uint32_t(fb.targets.size())); u32(uint32_t(fb.order.size()));
@@ -37,7 +37,7 @@ inline void write_capture(const std::string& path, const FrameBuffers& fb) {
   for (const Target& t : fb.targets) {
     CapTarget c{t.x0, t.y0, t.x1, t.y1, uint32_t(t.tiles_x), uint32_t(t.tiles_y), t.tile_base, t.out_offset,
                 uint32_t(t.depth), t.filter, t.sigma_px, t.dx_px, t.dy_px, {t.shadow[0], t.shadow[1], t.shadow[2]}};
-    CapTarget2 c2{t.shadow[3], t.has_content ? 1u : 0u, {0, 0}};
+    CapTarget2 c2{t.shadow[3], t.has_content ? 1u : 0u, t.simple_base, t.n_simple, t.complex_base, t.n_complex, {0, 0}};
     fwrite(&c, sizeof c, 1, f); fwrite(&c2, sizeof c2, 1, f);
   }
   for (int o : fb.order) u32(uint32_t(o));
@@ -54,7 +54,7 @@ inline FrameBuffers read_capture(const std::string& path) {
   auto u32 = [&]() { uint32_t v = 0; if (fread(&v, 4, 1, f) != 1) throw std::runtime_error("short capture"); return v; };
   char magic[8];
   if (fread(magic, 1, 8, f) != 8 || memcmp(magic, "S1CAP001", 8)) throw std::runtime_error("bad capture");
-  u32();
+  if (u32() != 2) throw std::runtime_error("capture version != 2");
   FrameBuffers fb;
   fb.width = int(u32()); fb.height = int(u32()); fb.mode = Mode(u32()); fb.samples = int(u32());
   fb.mw32 = int(u32()); fb.msaa_bits = u32();
@@ -71,6 +71,7 @@ inline FrameBuffers read_capture(const std::string& path) {
     t.sigma_px = c.sigma_px; t.dx_px = c.dx_px; t.dy_px = c.dy_px;
     for (int i = 0; i < 3; i++) t.shadow[i] = c.shadow[i];
     t.shadow[3] = c2.shadow_a; t.has_content = c2.has_content != 0;
+    t.simple_base = c2.simple_base; t.n_simple = c2.n_simple; t.complex_base = c2.complex_base; t.n_complex = c2.n_complex;
   }
   fb.order.resize(no);
   for (auto& o : fb.order) o = int(u32());

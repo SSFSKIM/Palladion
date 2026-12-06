@@ -26,6 +26,7 @@
 #include "image_io.h"
 #include "resolve_cpu.h"
 #include "strips.h"
+#include "filter_plan.h"
 
 using namespace s1;
 
@@ -35,15 +36,16 @@ static std::string read_file(const std::string& p) {
   std::ifstream f(p); std::stringstream ss; ss << f.rdbuf(); return ss.str();
 }
 
-struct FilterU { uint32_t w, h, src_off, dst_off, radius, woff, mode, aux_off; float dx, dy, pad0, pad1; float shadow[4]; };
-static_assert(sizeof(FilterU) == 64, "FilterU");
+struct FilterU { uint32_t w, h, src_off, dst_off, radius, woff, mode, factor, lw, lh, pad0, pad1; float dx, dy, pad2, pad3; float shadow[4]; };
+static_assert(sizeof(FilterU) == 80, "FilterU");
 
 struct Gpu {
   id<MTLDevice> dev;
   id<MTLCommandQueue> q;
-  id<MTLComputePipelineState> resolve, blur_h, blur_v, finish, nv12;
+  id<MTLComputePipelineState> resolve, simple, down, blur_h, blur_v, finish, nv12;
   size_t live_bytes = 0, peak_bytes = 0;
 
+  id<MTLComputePipelineState> complex_ps() { return resolve; }
   id<MTLComputePipelineState> load(const std::string& path, const char* entry) {
     NSError* err = nil;
     MTLCompileOptions* o = [MTLCompileOptions new];
@@ -81,6 +83,7 @@ struct Set {  // one in-flight frame's buffers
   uint32_t root_words_per_px = 2, root_w = 0;
 };
 
+static bool g_exact_filters = false;
 static void upload(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv12, std::vector<float>& wscratch) {
   s.cmds.ensure(g, fb.cmds.size() * 4); memcpy(s.cmds.ptr(), fb.cmds.data(), fb.cmds.size() * 4);
   s.data.ensure(g, fb.data.size() * 4); memcpy(s.data.ptr(), fb.data.data(), fb.data.size() * 4);
@@ -97,11 +100,9 @@ static void upload(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv
   for (int ti : fb.order) {
     const Target& T = fb.targets[ti];
     if (!T.filter) continue;
-    maxpx = std::max(maxpx, size_t(T.x1 - T.x0) * (T.y1 - T.y0));
-    int r = int(std::ceil(3 * T.sigma_px));
-    float sum = 0; size_t b = wscratch.size();
-    for (int i = -r; i <= r; i++) { float v = std::exp(-float(i * i) / (2 * T.sigma_px * T.sigma_px)); wscratch.push_back(v); sum += v; }
-    for (size_t i = b; i < wscratch.size(); i++) wscratch[i] /= sum;
+    FilterPlan P = plan_filter(T, g_exact_filters);
+    maxpx = std::max(maxpx, size_t(P.lw) * P.lh);
+    gauss_weights(P.sigma_g, P.radius, wscratch);
   }
   s.t1.ensure(g, maxpx * 8); s.t2.ensure(g, maxpx * 8);
   s.weights.ensure(g, wscratch.size() * 4); if (!wscratch.empty()) memcpy(s.weights.ptr(), wscratch.data(), wscratch.size() * 4);
@@ -110,6 +111,7 @@ static void upload(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv
   if (want_nv12) s.nv12.ensure(g, size_t(fb.width) * fb.height * 3 / 2);
 }
 
+static bool g_no_filter = false;
 static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv12, id<MTLComputeCommandEncoder> enc) {
   uint32_t woff = 0;
   for (int ti : fb.order) {
@@ -123,8 +125,6 @@ static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool w
     u.msaa_bits = fb.msaa_bits;
     if (ti == 0) memcpy(u.init_color, fb.background, 16);
     u.frame_w = uint32_t(fb.width); u.frame_h = uint32_t(fb.height);
-    [enc setComputePipelineState:g.resolve];
-    [enc setBytes:&u length:sizeof u atIndex:0];
     [enc setBuffer:s.cmds.b offset:0 atIndex:1];
     [enc setBuffer:s.data.b offset:0 atIndex:2];
     [enc setBuffer:s.paints.b offset:0 atIndex:3];
@@ -133,42 +133,49 @@ static void encode_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool w
     [enc setBuffer:img.b offset:0 atIndex:5];
     Buf& out = T.depth == 0 ? s.root : T.depth == 1 ? s.pool1 : s.pool2;
     [enc setBuffer:out.b offset:0 atIndex:6];
-    [enc dispatchThreadgroups:MTLSizeMake(T.tiles_x, T.tiles_y, 1) threadsPerThreadgroup:MTLSizeMake(64, 4, 1)];
-    if (T.filter) {
-      uint32_t w = uint32_t(T.x1 - T.x0), h = uint32_t(T.y1 - T.y0);
-      int r = int(std::ceil(3 * T.sigma_px));
+    auto dispatch_list = [&](id<MTLComputePipelineState> ps, uint32_t base, uint32_t n) {
+      if (n == 0) return;
+      u.list_base = base; u.pad1 = n;
+      [enc setComputePipelineState:ps];
+      [enc setBytes:&u length:sizeof u atIndex:0];
+      [enc dispatchThreadgroups:MTLSizeMake(std::min<uint32_t>(n, 65535), (n + 65534) / 65535, 1) threadsPerThreadgroup:MTLSizeMake(64, 4, 1)];
+    };
+    if (fb.mode == Mode::Analytic) {
+      u.list_base = 0xFFFFFFFFu;
+      [enc setComputePipelineState:g.simple];
+      [enc setBytes:&u length:sizeof u atIndex:0];
+      [enc dispatchThreadgroups:MTLSizeMake(T.tiles_x, T.tiles_y, 1) threadsPerThreadgroup:MTLSizeMake(64, 4, 1)];
+    } else {
+      dispatch_list(g.simple, T.simple_base, T.n_simple);
+      dispatch_list(g.complex_ps(), T.complex_base, T.n_complex);
+    }
+    if (T.filter && !g_no_filter) {
+      FilterPlan P = plan_filter(T, g_exact_filters);
       FilterU f; memset(&f, 0, sizeof f);
-      f.w = w; f.h = h; f.radius = uint32_t(r); f.woff = woff; f.mode = T.filter == 1 ? 0 : 1;
+      f.w = uint32_t(P.w); f.h = uint32_t(P.h); f.lw = uint32_t(P.lw); f.lh = uint32_t(P.lh);
+      f.factor = uint32_t(P.factor); f.radius = uint32_t(P.radius); f.woff = woff; f.mode = T.filter == 1 ? 0 : 1;
       f.dx = T.dx_px; f.dy = T.dy_px; memcpy(f.shadow, T.shadow, 16);
-      MTLSize grid = MTLSizeMake((w + 63) / 64, (h + 3) / 4, 1), tg = MTLSizeMake(64, 4, 1);
-      // H: pool -> t1
-      f.src_off = T.out_offset; f.dst_off = 0;
-      [enc setComputePipelineState:g.blur_h];
-      [enc setBytes:&f length:sizeof f atIndex:0];
-      [enc setBuffer:out.b offset:0 atIndex:1];
-      [enc setBuffer:s.weights.b offset:0 atIndex:2];
-      [enc setBuffer:s.t1.b offset:0 atIndex:3];
-      [enc dispatchThreadgroups:grid threadsPerThreadgroup:tg];
-      // V: t1 -> t2
-      f.src_off = 0;
-      [enc setComputePipelineState:g.blur_v];
-      [enc setBytes:&f length:sizeof f atIndex:0];
-      [enc setBuffer:s.t1.b offset:0 atIndex:1];
-      [enc setBuffer:s.t2.b offset:0 atIndex:3];
-      [enc dispatchThreadgroups:grid threadsPerThreadgroup:tg];
-      // finish: t2 (+ content) -> pool
-      f.dst_off = T.out_offset; f.aux_off = T.out_offset;
-      [enc setComputePipelineState:g.finish];
-      [enc setBytes:&f length:sizeof f atIndex:0];
-      [enc setBuffer:s.t2.b offset:0 atIndex:1];
-      [enc setBuffer:out.b offset:0 atIndex:3];
-      [enc dispatchThreadgroups:grid threadsPerThreadgroup:tg];
-      woff += uint32_t(2 * r + 1);
+      MTLSize tg = MTLSizeMake(64, 4, 1);
+      MTLSize lgrid = MTLSizeMake((P.lw + 63) / 64, (P.lh + 3) / 4, 1), grid = MTLSizeMake((P.w + 63) / 64, (P.h + 3) / 4, 1);
+      auto pass = [&](id<MTLComputePipelineState> ps, Buf& src, uint32_t so, Buf& dst, uint32_t dof, MTLSize gr) {
+        f.src_off = so; f.dst_off = dof;
+        [enc setComputePipelineState:ps];
+        [enc setBytes:&f length:sizeof f atIndex:0];
+        [enc setBuffer:src.b offset:0 atIndex:1];
+        [enc setBuffer:s.weights.b offset:0 atIndex:2];
+        [enc setBuffer:dst.b offset:0 atIndex:3];
+        [enc dispatchThreadgroups:gr threadsPerThreadgroup:tg];
+      };
+      pass(g.down, out, T.out_offset, s.t1, 0, lgrid);      // pool -> t1 (decimated)
+      pass(g.blur_h, s.t1, 0, s.t2, 0, lgrid);              // t1 -> t2
+      pass(g.blur_v, s.t2, 0, s.t1, 0, lgrid);              // t2 -> t1
+      pass(g.finish, s.t1, 0, out, T.out_offset, grid);     // t1 (+ content) -> pool
+      woff += uint32_t(2 * P.radius + 1);
     }
   }
   if (want_nv12) {
     FilterU f; memset(&f, 0, sizeof f);
-    f.w = uint32_t(fb.width); f.h = uint32_t(fb.height); f.radius = s.root_words_per_px; f.mode = s.root_w;
+    f.w = uint32_t(fb.width); f.h = uint32_t(fb.height); f.radius = s.root_words_per_px; f.lw = s.root_w;
     [enc setComputePipelineState:g.nv12];
     [enc setBytes:&f length:sizeof f atIndex:0];
     [enc setBuffer:s.root.b offset:0 atIndex:1];
@@ -217,6 +224,8 @@ int main(int argc, char** argv) {
       else if (a == "--pipeline") pipeline = true;
       else if (a == "--encode") encode_path = next();
       else if (a == "--fmt") fmt = atoi(next().c_str());
+      else if (a == "--no-filter") g_no_filter = true;
+      else if (a == "--exact-filters") g_exact_filters = true;
       else if (a[0] != '-') file = a;
       else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
@@ -229,9 +238,10 @@ int main(int argc, char** argv) {
       FrameBuffers t = read_capture(capin);
       cfg.mode = t.mode; cfg.samples = t.samples;
     }
-    if (cfg.mode == Mode::Analytic) variant = "resolve_analytic.metal";
-    else variant = "resolve_s" + std::to_string(cfg.samples) + "_k" + std::to_string(kf) + ".metal";
+    variant = "resolve_s" + std::to_string(cfg.samples == 256 ? 256 : 64) + "_k" + std::to_string(kf) + ".metal";
     g.resolve = g.load(shaders + "/" + variant, "resolve");
+    g.simple = g.load(shaders + "/resolve_simple_s" + std::to_string(cfg.samples == 256 ? 256 : 64) + ".metal", "resolve");
+    g.down = g.load(shaders + "/down.metal", "down");
     g.blur_h = g.load(shaders + "/blur_h.metal", "blur_h");
     g.blur_v = g.load(shaders + "/blur_v.metal", "blur_v");
     g.finish = g.load(shaders + "/finish.metal", "finish");
@@ -278,10 +288,11 @@ int main(int argc, char** argv) {
         std::sort(gpus.begin(), gpus.end());
         printf("{\"frame\":%d,\"scale\":%g,\"mode\":\"%s\",\"samples\":%d,\"kf\":%d,\"strip_ms\":%.3f,\"upload_ms\":%.3f,"
                "\"gpu_ms_min\":%.3f,\"gpu_ms_med\":%.3f,\"gpu_ms_max\":%.3f,\"wall_ms\":%.3f,\"targets\":%zu,\"gpu_peak_mb\":%.1f,"
-               "\"cmd_mb\":%.2f,\"data_mb\":%.2f,\"mask_px\":%llu,\"alpha_px\":%llu,\"device_alloc_mb\":%.1f",
+               "\"cmd_mb\":%.2f,\"data_mb\":%.2f,\"mask_px\":%llu,\"alpha_px\":%llu,\"device_alloc_mb\":%.1f,\"complex_tiles\":%llu,\"tiles\":%llu",
                f, scale, mode_name(cfg.mode), cfg.samples, kf, strip_best, up_best, gpu_best, gpus[gpus.size() / 2], gpus.back(),
                wall_best, fb.targets.size(), g.peak_bytes / 1048576.0, fb.cmds.size() * 4 / 1048576.0, fb.data.size() * 4 / 1048576.0,
-               (unsigned long long)fb.n_mask_px, (unsigned long long)fb.n_alpha_px, [g.dev currentAllocatedSize] / 1048576.0);
+               (unsigned long long)fb.n_mask_px, (unsigned long long)fb.n_alpha_px, [g.dev currentAllocatedSize] / 1048576.0,
+               (unsigned long long)fb.n_complex_tiles, (unsigned long long)fb.n_tiles);
         if (verify || !out.empty()) {
           std::vector<float> rgba, b4;
           readback(s, fb, fmt, rgba, b4);
@@ -292,7 +303,7 @@ int main(int argc, char** argv) {
           }
           if (verify) {
             std::vector<float> c, cb4; uint64_t ovf = 0;
-            resolve_frame_cpu(fb, kf, c, cb4, &ovf, tp);
+            resolve_frame_cpu(fb, kf, c, cb4, &ovf, tp, g_exact_filters);
             int tw = fb.targets[0].x1 - fb.targets[0].x0;
             double maxd = 0, maxb = 0; size_t ndiff = 0;
             for (int y = 0; y < fb.height; y++) for (int x = 0; x < fb.width; x++) for (int k = 0; k < 4; k++) {

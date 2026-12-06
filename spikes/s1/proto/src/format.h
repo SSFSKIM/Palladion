@@ -56,7 +56,8 @@ struct GpuUniforms {
   uint32_t msaa_bits;          // bit indices of the 4 standard 4x MSAA positions, 8 bits each
   float init_color[4];         // premultiplied starting colour (background for root, 0 for layers)
   uint32_t frame_w, frame_h;   // full frame size (pixels outside are not written)
-  uint32_t pad0, pad1;
+  uint32_t list_base;          // u32 index in cmds of this dispatch's wide-tile list; 0xFFFFFFFF = 2D grid over the rect
+  uint32_t pad1;
 };
 static_assert(sizeof(GpuUniforms) == 64, "GpuUniforms layout");
 

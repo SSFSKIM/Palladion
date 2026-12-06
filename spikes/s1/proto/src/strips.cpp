@@ -267,7 +267,7 @@ struct Delta { int col; int r; int dir; int k0, k1, k40, k41; float h; };
 
 struct RowOut {
   std::vector<uint32_t> cmds, data;
-  struct Entry { int target, wt; uint32_t start, count; };
+  struct Entry { int target, wt; uint32_t start, count; uint8_t complex; };
   std::vector<Entry> entries;
   uint64_t n_mask_px = 0, n_alpha_px = 0, n_fill_px = 0;
   uint32_t cmd_base = 0, data_base = 0;
@@ -850,13 +850,13 @@ struct StripBuilder::Impl {
             int b = int(s.pieces.size());
             make_pieces(items_cap[it.clip], R, s);
             clip_ranges.push_back({it.clip, {b, int(s.pieces.size())}});
-            if (cfg.mode == Mode::Hybrid) { touched_tiles(T, b, int(s.pieces.size()), s, tiles); for (int x : tiles) if (s.counts[x - T.x0 / 4] < 255) s.counts[x - T.x0 / 4]++; }
+            touched_tiles(T, b, int(s.pieces.size()), s, tiles); for (int x : tiles) if (s.counts[x - T.x0 / 4] < 255) s.counts[x - T.x0 / 4]++;
           }
         }
         int b = int(s.pieces.size());
         if (it.kind != IK_IMAGE) make_pieces(it, R, s);
         s.ranges.push_back({b, int(s.pieces.size())});
-        if (cfg.mode == Mode::Hybrid && it.kind != IK_IMAGE) {
+        if (it.kind != IK_IMAGE) {
           touched_tiles(T, b, int(s.pieces.size()), s, tiles);
           for (int x : tiles) if (s.counts[x - T.x0 / 4] < 255) s.counts[x - T.x0 / 4]++;
         }
@@ -901,7 +901,9 @@ struct StripBuilder::Impl {
       for (int w = 0; w < ntw; w++) {
         auto& v = s.wt_cmds[w];
         if (v.empty()) continue;
-        ro.entries.push_back({t, w, uint32_t(ro.cmds.size()), uint32_t(v.size())});
+        uint8_t cx = 0;
+        for (int k = 16 * w; k < 16 * w + 16 && k < nt4; k++) cx |= s.counts[k] >= 2;
+        ro.entries.push_back({t, w, uint32_t(ro.cmds.size()), uint32_t(v.size()), cx});
         ro.cmds.insert(ro.cmds.end(), v.begin(), v.end());
       }
       gi = ge;
@@ -957,6 +959,25 @@ struct StripBuilder::Impl {
         o.cmds[idx] = r.cmd_base + e.start; o.cmds[idx + 1] = e.count; o.cmds[idx + 2] = r.data_base;
       }
     });
+    // wide-tile lists per target (appended to cmds)
+    {
+      std::vector<std::vector<uint8_t>> flags(targets.size());
+      for (size_t t = 0; t < targets.size(); t++) flags[t].assign(size_t(targets[t].tiles_x) * targets[t].tiles_y, 0);
+      for (int R = 0; R < nrows; R++) for (const auto& e : rows[R].entries)
+        if (e.complex) flags[e.target][size_t(R - targets[e.target].y0 / 4) * targets[e.target].tiles_x + e.wt] = 1;
+      o.n_complex_tiles = o.n_tiles = 0;
+      for (size_t t = 0; t < targets.size(); t++) {
+        Target& T = targets[t];
+        if (!T.has_content && t) continue;
+        T.simple_base = uint32_t(o.cmds.size());
+        for (size_t i = 0; i < flags[t].size(); i++) if (!flags[t][i]) o.cmds.push_back(uint32_t(i));
+        T.n_simple = uint32_t(o.cmds.size()) - T.simple_base;
+        T.complex_base = uint32_t(o.cmds.size());
+        for (size_t i = 0; i < flags[t].size(); i++) if (flags[t][i]) o.cmds.push_back(uint32_t(i));
+        T.n_complex = uint32_t(o.cmds.size()) - T.complex_base;
+        o.n_complex_tiles += T.n_complex; o.n_tiles += flags[t].size();
+      }
+    }
     // targets, order, pools
     o.targets = targets;
     o.order.clear();
