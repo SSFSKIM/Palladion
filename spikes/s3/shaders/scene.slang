@@ -14,6 +14,12 @@ struct StepUniforms {
     float4 misc;          // x = 1 / number of shutter steps, y = overlay pixel scale (height / 1080)
 };
 
+// The transparency key of a fragment is (depth, draw id, sub-id): nearer first, then the higher draw id, then the
+// higher sub-id (later-submitted content paints over earlier content at the same depth). The sub-id orders
+// primitive groups inside one draw that may coincide in depth, such as the overlapping boxes of neighbouring
+// glyphs in one text run; it is the high half of the vertex's aux word.
+uint subIdOf(uint aux) { return aux >> 16; }
+
 // Draw kinds and flags mirror w3d_format.h.
 static const uint kKindLit = 0;
 static const uint kKindText = 1;
@@ -46,6 +52,7 @@ struct VSIn {
 };
 struct VSOut {
     float4 pos : SV_Position;
+    float4 clip : CLIPPOS;          // the same clip-space position as an ordinary varying (see DepthPlane)
     float3 worldPos : WORLDPOS;
     float3 nrm : NORMAL;
     float2 uv : TEXCOORD0;
@@ -62,6 +69,7 @@ VSOut vsMesh(VSIn i, uint drawIdx : SV_VulkanInstanceID) {
     DrawRec d = gScene.draws[drawIdx];
     float4 wp = mul(d.model, float4(i.pos, 1.0));
     o.pos = mul(gScene.step.viewProj, wp);
+    o.clip = o.pos;
     o.worldPos = wp.xyz;
     o.nrm = mul(d.model, float4(i.nrm, 0.0)).xyz;
     o.uv = i.uv;
@@ -69,6 +77,32 @@ VSOut vsMesh(VSIn i, uint drawIdx : SV_VulkanInstanceID) {
     o.aux = i.aux;
     return o;
 }
+
+// Per-sample depth of a fragment, computed by the shader.
+//
+// SV_Position cannot be used for it: under sample-rate shading Vulkan gives the position of the sample, Metal the
+// pixel centre (xy and z), and a non-`sample` varying may be evaluated at either. So the clip-space position is
+// interpolated as an ordinary varying and the fragment derives, from that one varying, where it was evaluated
+// (xy) and the depth there (z); the depth plane through that point gives the depth at any sample position. The
+// result does not depend on where the implementation chose to evaluate the varying, and it is the same value in
+// every pass that runs the same shader on the same triangle, which is what the peeling key needs.
+// Every technique orders fragments by this depth and tests it against the opaque depth buffer.
+static const float2 kSamplePos[4] = { float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875) };
+
+struct DepthPlane {
+    float3 at;      // xy = framebuffer position the varying was evaluated at, z = depth there
+    float2 slope;   // depth per pixel in x and y
+};
+// Call before any discard or non-uniform branch (it takes derivatives).
+DepthPlane depthPlane(float4 clip) {
+    float3 ndc = clip.xyz / clip.w;
+    DepthPlane p;
+    p.at = float3((ndc.x * 0.5 + 0.5) * float(gScene.step.size.x), (0.5 - ndc.y * 0.5) * float(gScene.step.size.y), ndc.z);
+    p.slope = float2(ddx(ndc.z), ddy(ndc.z));
+    return p;
+}
+float depthAt(DepthPlane p, float2 pos) { return p.at.z + p.slope.x * (pos.x - p.at.x) + p.slope.y * (pos.y - p.at.y); }
+float sampleDepth(DepthPlane p, int2 pixel, int s) { return saturate(depthAt(p, float2(pixel) + kSamplePos[s])); }
 
 // Fullscreen triangle.
 struct FSQOut { float4 pos : SV_Position; };
@@ -101,14 +135,16 @@ struct Shaded {
 // The stage-input struct is copied into this plain one before it is passed to a function: Slang 2026.17's WGSL
 // target re-emits the struct type for the callee with @interpolate(flat) but without @location, which Tint rejects.
 struct Surface {
+    float4 clip;
     float3 worldPos;
     float3 nrm;
     float2 uv;
     uint drawIdx;
     uint aux;
 };
-Surface makeSurface(float3 worldPos, float3 nrm, float2 uv, uint drawIdx, uint aux) {
+Surface makeSurface(float4 clip, float3 worldPos, float3 nrm, float2 uv, uint drawIdx, uint aux) {
     Surface s;
+    s.clip = clip;
     s.worldPos = worldPos;
     s.nrm = nrm;
     s.uv = uv;
@@ -116,7 +152,7 @@ Surface makeSurface(float3 worldPos, float3 nrm, float2 uv, uint drawIdx, uint a
     s.aux = aux;
     return s;
 }
-#define surfaceOf(v) makeSurface((v).worldPos, (v).nrm, (v).uv, (v).drawIdx, (v).aux)
+#define surfaceOf(v) makeSurface((v).clip, (v).worldPos, (v).nrm, (v).uv, (v).drawIdx, (v).aux)
 
 // emsPerPixel = fwidth(i.uv), taken by the caller before any non-uniform control flow.
 Shaded shadeFragment(Surface i, bool frontFacing, float2 emsPerPixel) {
@@ -124,7 +160,7 @@ Shaded shadeFragment(Surface i, bool frontFacing, float2 emsPerPixel) {
     float alpha = d.baseColor.a;
     float3 rgb;
     if (d.meta.x == kKindText) {
-        alpha *= slugRender(gScene.slugCurves, gScene.slugBands, i.uv, emsPerPixel, gScene.glyphs[i.aux]);
+        alpha *= slugRender(gScene.slugCurves, gScene.slugBands, i.uv, emsPerPixel, gScene.glyphs[i.aux & 0xFFFFu]);
         rgb = d.baseColor.rgb;
     } else if ((d.meta.y & kFlagUnlit) != 0) {
         rgb = d.baseColor.rgb;

@@ -1,4 +1,4 @@
-// A-buffer resolve: per sample, sorts the list by (depth, draw id), drops coinciding fragments of one draw,
+// A-buffer resolve: per sample, sorts the list by (depth, draw id, sub-id), drops coinciding fragments of one key,
 // and composites front to back. Runs at sample rate over a fullscreen triangle and writes the same
 // accumulation targets the peeling techniques produce, so everything downstream is shared.
 #include "scene.slang"
@@ -9,7 +9,6 @@ struct AResolveParams {
 };
 ParameterBlock<AResolveParams> gARes;
 
-static const float2 kSampleOffset[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(-0.375, 0.125), float2(0.125, 0.375) };
 static const int kLocal = 16;      // lists up to this length are sorted in registers; longer ones by repeated selection
 static const int kMaxWalk = 4096;  // bound on list length (a WGSL loop must be provably finite to the author, not the compiler)
 
@@ -19,37 +18,37 @@ struct AOut {
     uint2 frontKey : SV_Target2;    // draw id of the frontmost layer, 0xFFFF if none
 };
 
-struct Frag { float z; uint id; uint rg; uint ba; };
+struct Frag { float z; uint id; uint rg; uint ba; };   // id = draw id << 16 | sub-id
 
-// "a is in front of b": nearer depth (reversed Z: greater), then higher draw id, then (for coinciding fragments
-// of one draw, which collapse to one layer) the larger colour words, so the survivor does not depend on the
-// order in which the fragment shaders happened to insert their nodes.
+// "a is in front of b": nearer depth (reversed Z: greater), then higher (draw id, sub-id), then (for coinciding
+// fragments of one key, which collapse to one layer) the larger colour words, so the survivor does not depend on
+// the order in which the fragment shaders happened to insert their nodes.
 bool inFront(Frag a, Frag b) {
     if (a.z != b.z) return a.z > b.z;
     if (a.id != b.id) return a.id > b.id;
     if (a.ba != b.ba) return a.ba > b.ba;
     return a.rg > b.rg;
 }
-bool sameKey(Frag a, Frag b) { return a.z == b.z && (a.id & 0xFFFFu) == (b.id & 0xFFFFu); }
+bool sameKey(Frag a, Frag b) { return a.z == b.z && a.id == b.id; }
 
 void under(inout AOut o, Frag f) {
     float4 c = float4(f16tof32(f.rg & 0xFFFFu), f16tof32(f.rg >> 16), f16tof32(f.ba & 0xFFFFu), f16tof32(f.ba >> 16));
-    if ((f.id & 0x10000u) != 0) o.display += (1.0 - o.display.a) * c;
+    uint draw = f.id >> 16;
+    if ((gScene.draws[draw].meta.y & kFlagDisplayReferred) != 0) o.display += (1.0 - o.display.a) * c;
     else o.scene += (1.0 - o.scene.a) * c;
-    if (o.frontKey.x == 0xFFFFu) o.frontKey.x = f.id & 0xFFFFu;
+    if (o.frontKey.x == 0xFFFFu) o.frontKey = uint2(draw, f.id & 0xFFFFu);
 }
 
 // Reads node n as seen from sample s. perPixel lists carry a coverage mask and a depth plane.
 bool readNode(uint n, uint s, bool perPixel, out Frag f, out uint next) {
     if (perPixel) {
-        uint b = n * 7;
+        uint b = n * 8;
         next = gARes.nodes[b];
-        uint w = gARes.nodes[b + 4];
-        f.z = asfloat(gARes.nodes[b + 1]) + asfloat(gARes.nodes[b + 2]) * kSampleOffset[s].x + asfloat(gARes.nodes[b + 3]) * kSampleOffset[s].y;
-        f.id = w & 0x1FFFFu;
+        f.z = saturate(asfloat(gARes.nodes[b + 1]) + asfloat(gARes.nodes[b + 2]) * (kSamplePos[s].x - 0.5) + asfloat(gARes.nodes[b + 3]) * (kSamplePos[s].y - 0.5));
+        f.id = gARes.nodes[b + 4];
         f.rg = gARes.nodes[b + 5];
         f.ba = gARes.nodes[b + 6];
-        return ((w >> (20 + s)) & 1u) != 0;
+        return ((gARes.nodes[b + 7] >> s) & 1u) != 0;
     }
     uint b = n * 5;
     next = gARes.nodes[b];

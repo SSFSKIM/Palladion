@@ -186,7 +186,7 @@ void Renderer::createTargets() {
         floatRead_[1] = newBuffer({uint64_t(floatRowBytes_) * H, kBufReadback | kBufCopyDst, "S readback"});
     }
     if (t == Technique::ABufSample || t == Technique::ABufPixel) {
-        const uint32_t nodeBytes = t == Technique::ABufSample ? 20 : 28;
+        const uint32_t nodeBytes = t == Technique::ABufSample ? 20 : 32;
         uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : std::min<uint64_t>(maxBind, 2ull << 30);
         budget = std::min(budget, maxBind) / nodeBytes * nodeBytes;
         abufCapacity_ = uint32_t(budget / nodeBytes);
@@ -215,6 +215,9 @@ void Renderer::createPipelines() {
         const BindGroupLayoutEntry e[] = {tex(0, C, UF, true), buf(1, C, BindingType::StorageBuffer)};
         lCount_ = dev_->createBindGroupLayout({e, "count"});
         gCount_ = group(lCount_, {T(0, count_), B(1, countResult_)}, "count");
+        const BindGroupLayoutEntry d[] = {tex(0, F, UF, true)};
+        lCountPass_ = dev_->createBindGroupLayout({d, "count pass"});
+        gCountPass_ = group(lCountPass_, {T(0, opDepth_)}, "count pass");
     }
     {
         const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), tex(1, F, UF, true), tex(2, F, UF, true), tex(3, F, UI, true), tex(4, F, UI, true), tex(5, F, UF, true),
@@ -241,10 +244,10 @@ void Renderer::createPipelines() {
         gPeelPrev_[0] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[1]), T(2, key_[1])}, "peel prev A");
         gPeelPrev_[1] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[0])}, "peel prev B");
         gPeelPrev_[2] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[2])}, "peel prev C");
-        // current-layer key for the shading pass (the depth slot holds the depth texture that pass does not attach)
-        gPeelCur_[0] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[1]), T(2, key_[0])}, "peel cur 0");
-        gPeelCur_[1] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[1])}, "peel cur odd");
-        gPeelCur_[2] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[1]), T(2, key_[2])}, "peel cur even");
+        // the shading pass reads the layer the key pass just wrote: its depth and its key
+        gPeelCur_[0] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[0])}, "peel cur 0");
+        gPeelCur_[1] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[1]), T(2, key_[1])}, "peel cur odd");
+        gPeelCur_[2] = group(lPeel_, {T(0, opDepth_), T(1, peelDepth_[0]), T(2, key_[2])}, "peel cur even");
     }
     if (t == Technique::Peel || t == Technique::PeelKey || t == Technique::Dual) {
         const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), tex(1, F, UF, true)};
@@ -319,12 +322,12 @@ void Renderer::createPipelines() {
     };
     const Format HDR = Format::RGBA16Float, KEY = Format::RG16Uint, D32 = Format::Depth32Float;
     pOpaque_ = mesh("fsOpaque", {lScene_}, {{HDR}, {KEY}}, {D32, CompareOp::Greater, true});
-    pCount_ = mesh("fsCount", {lScene_}, {blended(Format::R8Unorm, add())}, {D32, CompareOp::GreaterEqual, false});
+    pCount_ = mesh("fsCount", {lScene_, lCountPass_}, {blended(Format::R8Unorm, add())}, {});
     pMaxCount_ = compute("csMaxCount", {lScene_, lCount_});
     if (t == Technique::Peel) pPeelFull_ = mesh("fsPeelFull", {lScene_, lPeel_}, {{HDR}, {HDR}, {KEY}}, {D32, CompareOp::GreaterEqual, true});
     if (t == Technique::PeelKey) {
         pPeelKey_ = mesh("fsPeelKey", {lScene_, lPeel_}, {{KEY}}, {D32, CompareOp::GreaterEqual, true});
-        pPeelShade_ = mesh("fsPeelShade", {lScene_, lPeel_}, {{HDR}, {HDR}}, {D32, CompareOp::Equal, false});
+        pPeelShade_ = mesh("fsPeelShade", {lScene_, lPeel_}, {{HDR}, {HDR}}, {});
     }
     if (lLayer_) pUnder_ = fsq(nullptr, "fsCompositeUnder", {lScene_, lLayer_}, {blended(HDR, under()), blended(HDR, under())}, 4);
     if (t == Technique::Dual) {
@@ -333,7 +336,7 @@ void Renderer::createPipelines() {
                           {blended(Format::RG32Float, maxb()), blended(HDR, under()), blended(HDR, under()), blended(HDR, over()), blended(HDR, over())}, {});
     }
     if (t == Technique::ABufSample || t == Technique::ABufPixel) {
-        pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::GreaterEqual, false});
+        pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
         pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, 4);
     }
     pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
@@ -443,12 +446,11 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
         ca[0].texture = count_;
         RenderPassDesc rp;
         rp.color = ca;
-        rp.depth.texture = opDepth_;
-        rp.depth.readOnly = true;
         rp.label = "count";
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pCount_);
         p->setBindGroup(0, s.scene);
+        p->setBindGroup(1, gCountPass_);
         drawList(p, true);
         p->end();
     }
@@ -480,7 +482,7 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
     {   // "previous layer" of layer 0: nearer than everything
         ColorAttachment ca[1];
         ca[0].texture = key_[1];
-        ca[0].clear[0] = 65535.0;
+        ca[0].clear[0] = ca[0].clear[1] = 65535.0;
         RenderPassDesc rp;
         rp.color = ca;
         rp.depth.texture = peelDepth_[1];
@@ -532,8 +534,6 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
                 ca[1].texture = layerD_;
                 RenderPassDesc rp;
                 rp.color = ca;
-                rp.depth.texture = outDepth;
-                rp.depth.readOnly = true;
                 rp.label = "peel shade";
                 RenderPass* p = e->beginRenderPass(rp);
                 p->setPipeline(pPeelShade_);

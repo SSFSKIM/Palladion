@@ -14,8 +14,6 @@ struct OverlayParams {
 };
 ParameterBlock<OverlayParams> gOv;
 
-static const float2 kSampleOffset[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(-0.375, 0.125), float2(0.125, 0.375) };
-
 struct OvOut {
     float4 pos : SV_Position;
     nointerpolation uint item : ITEM;
@@ -74,7 +72,7 @@ float4 fsOverlaySample(OvOut i, uint s : SV_SampleIndex) : SV_Target0 {
     float4 r = scaledRect(it);
     float a = it.color.a;
     if (it.meta.x != 0xFFFFFFFFu) {
-        float2 px = floor(i.pos.xy) + 0.5 + kSampleOffset[s];
+        float2 px = floor(i.pos.xy) + kSamplePos[s];
         float2 ems = abs(float2(it.uv.z - it.uv.x, it.uv.w - it.uv.y) / (r.zw - r.xy)) / 64.0;
         a *= slugRender(gScene.slugCurves, gScene.slugBands, overlayEm(it, r, px), ems, gScene.glyphs[it.meta.x]);
     }

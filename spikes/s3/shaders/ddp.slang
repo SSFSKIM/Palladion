@@ -19,7 +19,8 @@ static const float kNone = -1.0e30;
 
 [shader("fragment")]
 float4 fsDualInit(VSOut i, uint s : SV_SampleIndex) : SV_Target0 {
-    float z = i.pos.z;
+    DepthPlane dp = depthPlane(i.clip);
+    float z = sampleDepth(dp, int2(i.pos.xy), int(s));
     if (z < loadMS(gDual.opaqueDepth, int2(i.pos.xy), int(s))) discard;
     return float4(z, -z, 0.0, 0.0);
 }
@@ -35,8 +36,9 @@ struct DualOut {
 [shader("fragment")]
 DualOut fsDualPeel(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleIndex) {
     float2 ems = fwidth(i.uv);
+    DepthPlane dp = depthPlane(i.clip);
     int2 p = int2(i.pos.xy);
-    float z = i.pos.z;
+    float z = sampleDepth(dp, p, int(s));
     if (z < loadMS(gDual.opaqueDepth, p, int(s))) discard;
     float2 prev = loadMS(gDual.prevDepth, p, int(s)).xy;
     float nearZ = prev.x, farZ = -prev.y;

@@ -122,9 +122,9 @@ private:
     uint32_t edgeCapacity_ = 0, abufCapacity_ = 0, finalRowBytes_ = 0, entityRowBytes_ = 0, floatRowBytes_ = 0;
     // layouts, groups, pipelines
     rhi::BindGroupLayout *lScene_ = nullptr, *lPeel_ = nullptr, *lLayer_ = nullptr, *lCount_ = nullptr, *lRes_ = nullptr, *lScreen_ = nullptr, *lFinal_ = nullptr,
-        *lOverlay_ = nullptr, *lABuf_ = nullptr, *lARes_ = nullptr, *lDual_ = nullptr;
+        *lOverlay_ = nullptr, *lABuf_ = nullptr, *lARes_ = nullptr, *lDual_ = nullptr, *lCountPass_ = nullptr;
     rhi::BindGroup *gPeelPrev_[3] = {}, *gPeelCur_[3] = {}, *gLayer_ = nullptr, *gCount_ = nullptr, *gRes_ = nullptr, *gScreen_ = nullptr, *gFinal_ = nullptr,
-        *gABuf_ = nullptr, *gARes_ = nullptr, *gDual_[2] = {}, *gDualBack_ = nullptr;
+        *gABuf_ = nullptr, *gARes_ = nullptr, *gDual_[2] = {}, *gDualBack_ = nullptr, *gCountPass_ = nullptr;
     rhi::RenderPipeline *pOpaque_ = nullptr, *pCount_ = nullptr, *pPeelFull_ = nullptr, *pPeelKey_ = nullptr, *pPeelShade_ = nullptr, *pUnder_ = nullptr,
         *pResolve_ = nullptr, *pFinal_ = nullptr, *pOvColor_ = nullptr, *pOvSample_ = nullptr, *pABuild_ = nullptr, *pAResolve_ = nullptr,
         *pDualInit_ = nullptr, *pDualPeel_ = nullptr;

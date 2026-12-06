@@ -197,7 +197,7 @@ uint32_t textMesh(Builder& b, slug::SlugFont& font, const std::string& s, double
             x.nrm[1] = -1;
             x.uv[0] = q.em[k][0];
             x.uv[1] = q.em[k][1];
-            x.aux = q.glyph;
+            x.aux = q.glyph | (uint32_t(&q - lay.quads.data()) << 16);   // record index | glyph position in the run
             v.push_back(x);
         }
         idx.insert(idx.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
@@ -431,7 +431,7 @@ int main(int argc, char** argv) {
         const w3d::Mesh& m = r.meshes[dr.mesh];
         for (uint32_t k = 0; k < m.vertexCount; ++k) {
             uint32_t aux = r.vertices[size_t(m.baseVertex) + k].aux;
-            if (dr.kind == w3d::kSlugText) { if (aux >= r.glyphs.size()) return fail("text glyph index"); usedGlyphs.insert(aux); }
+            if (dr.kind == w3d::kSlugText) { if ((aux & 0xFFFFu) >= r.glyphs.size()) return fail("text glyph index"); usedGlyphs.insert(aux & 0xFFFFu); }
             else if (aux != 0) return fail("lit surface aux != 0");
         }
     }

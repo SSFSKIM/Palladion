@@ -391,7 +391,9 @@ public:
                         {"sampleRateShading", f2.features.sampleRateShading}, {"independentBlend", f2.features.independentBlend},
                         {"fragmentStoresAndAtomics", f2.features.fragmentStoresAndAtomics},
                         // Slang lowers SV_VertexID to VertexIndex - BaseVertex on SPIR-V, which declares DrawParameters.
-                        {"shaderDrawParameters (1.1)", f11.shaderDrawParameters}};
+                        {"shaderDrawParameters (1.1)", f11.shaderDrawParameters},
+                        // Slang lowers f32tof16 / f16tof32 to conversions through 16-bit float and integer types on SPIR-V.
+                        {"shaderFloat16 (1.2)", f12.shaderFloat16}, {"shaderInt16", f2.features.shaderInt16}};
         bool ok = true;
         for (auto& nd : needs) {
             if (getenv("S3_VK_MANIFEST")) fprintf(stderr, "[vulkan][manifest] feature %-28s %s\n", nd.name, nd.have ? "yes" : "NO");
@@ -401,13 +403,13 @@ public:
         VkPhysicalDeviceVulkan13Features e13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         e13.dynamicRendering = e13.synchronization2 = VK_TRUE;
         VkPhysicalDeviceVulkan12Features e12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-        e12.timelineSemaphore = VK_TRUE;
+        e12.timelineSemaphore = e12.shaderFloat16 = VK_TRUE;
         e12.pNext = &e13;
         VkPhysicalDeviceVulkan11Features e11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
         e11.shaderDrawParameters = VK_TRUE;
         e13.pNext = &e11;
         VkPhysicalDeviceFeatures2 e2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-        e2.features.sampleRateShading = e2.features.independentBlend = e2.features.fragmentStoresAndAtomics = VK_TRUE;
+        e2.features.sampleRateShading = e2.features.independentBlend = e2.features.fragmentStoresAndAtomics = e2.features.shaderInt16 = VK_TRUE;
         e2.pNext = &e12;
 
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, nullptr);

@@ -213,9 +213,9 @@ FixtureResult runF12(rhi::Device* dev, app::ShaderLib* lib, Technique t, const s
     const bool entityChecked = t != Technique::Dual;   // dual depth peeling keeps no frontmost key
     res.pass = bad8 == 0 && badFloat == 0 && (!entityChecked || badEntity == 0) && r.stats.edgePixels == 0 && r.stats.maxDepthComplexity == maxLayers;
     res.report = fmt("pixels off by >1 code: %llu (max %d) | float values off by >1%%: %llu (max %.5f) | entity mismatches: %llu%s | depth complexity GPU %u, reference %u | "
-                     "layers/passes %u | unresolved pixels %u | bands %u | gpu %.1f ms",
+                     "layers/passes %u | unresolved pixels %u | bands %u nodes %llu retries %u | gpu %.1f ms",
                      (unsigned long long)bad8, max8, (unsigned long long)badFloat, maxFloat, (unsigned long long)badEntity, entityChecked ? "" : " (not tracked)",
-                     r.stats.maxDepthComplexity, maxLayers, r.stats.layersRendered, r.stats.edgePixels, r.stats.abufBands, r.stats.gpuMsTotal);
+                     r.stats.maxDepthComplexity, maxLayers, r.stats.layersRendered, r.stats.edgePixels, r.stats.abufBands, (unsigned long long)r.stats.abufNodes, r.stats.abufRetries, r.stats.gpuMsTotal);
     return res;
 }
 

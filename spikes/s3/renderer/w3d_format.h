@@ -42,7 +42,9 @@ struct Vertex {
     float pos[3];
     float nrm[3];     // unit normal (lit surfaces); unused for text
     float uv[2];      // surface parameter (u,v) for lit surfaces; em-space sample coordinates for Slug text
-    uint32_t aux;     // Slug text: glyph record index; lit surfaces: 0
+    uint32_t aux;     // low 16 bits: Slug glyph record index (text) or 0; high 16 bits: sub-id, the position of the
+                      // vertex's primitive group within its draw (text: glyph position in the run, ascending in
+                      // submission order). The transparency key is (depth, draw id, sub-id).
 };
 static_assert(sizeof(Vertex) == 36);
 
@@ -68,7 +70,7 @@ struct Draw {
 };
 static_assert(sizeof(Draw) == 48);
 
-// "GLYF": Glyph[]. Slug glyph records, indexed by Vertex::aux.
+// "GLYF": Glyph[]. Slug glyph records, indexed by the low 16 bits of Vertex::aux.
 struct Glyph {
     uint32_t bandLocX, bandLocY;   // location of the glyph's band headers in the band texture
     uint32_t bandMaxX, bandMaxY;   // (vertical band count - 1), (horizontal band count - 1)
