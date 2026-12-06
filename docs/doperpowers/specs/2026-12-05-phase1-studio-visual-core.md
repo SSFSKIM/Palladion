@@ -92,9 +92,9 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 | A cloud account able to start an L4 instance | Linux measurements in Wave 0; all Linux acceptance | done 2026-12-06: Jarvislabs, prepaid by the owner; provisioned by this composite's session |
 | Topics of the three `A1` videos | `C10` | the owner |
 | Provider keys for real calls | `S4`, `C6`, `C10` | the owner |
-| Blob remote (Cloudflare R2) | `C6`, `A4`, `A5` | the owner supplies a Cloudflare API token; this composite's session provisions the bucket |
+| Blob remote (Cloudflare R2) | `C6`, `A4`, `A5` | done 2026-12-06: bucket `palladion-blobs` on the owner's Cloudflare account, created through this Mac's logged-in `wrangler`; S3-API keys or a Worker binding are chosen by `C6` |
 | Look reviews | `C1` exit, `C10` | the owner |
-| Webhook relay (an always-on HTTPS endpoint that records provider callbacks durably) | `C6`, `A5` | this composite's session provisions it |
+| Webhook relay (an always-on HTTPS endpoint that records provider callbacks durably) | `C6`, `A5` | this composite's session provisions it; a Cloudflare Worker writing into the same account's R2 or KV is the expected form |
 
 ### P1-D6. Acceptance Style (binding)
 
