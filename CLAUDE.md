@@ -1,6 +1,6 @@
 # Palladion
 
-Automated AI-studio 2D/3D/math/generative-media animation engine producing 3Blue1Brown-class mathematics, Kurzgesagt-class 2D illustration, Blender-class and beyond-Blender 3D, and conditioned AI video/image cuts from declarative Python authored primarily by AI agents. Standing root specification: `docs/doperpowers/specs/2026-12-05-palladion-design.md`.
+Automated AI-studio 2D/3D/math/generative-media animation engine: agents write declarative Python, and the engine renders narrated video mixing 3Blue1Brown-class mathematics, Kurzgesagt-class 2D illustration, Blender-class 3D, and conditioned AI video/image cuts. Priorities, in order: rendering speed, visual richness, visual correctness; and an agent holding only the shipped guide must be able to author a section. Standing root specification: `docs/doperpowers/specs/2026-12-05-palladion-design.md`.
 
 ## Layout
 
@@ -10,7 +10,12 @@ Automated AI-studio 2D/3D/math/generative-media animation engine producing 3Blue
 
 ## Core Invariants
 
-- **Three-role trust isolation:** (1) Untrusted CPU-only Python builder (no GPU device, no provider secrets); (2) daemon trust domain (`palladiond` crash-only queued local daemon + daemon-owned recyclable `palladion-typeset-helper` hosting `taffy`/`typst`/`mitex_parser`, jailed to declared project roots); (3) privileged `palladion-materializer` owning provider secrets and the machine-local SQLite WAL spend/crash-journal ledger (`palladion.budget.db`), while committed `palladion.lock.json` is the source of truth for approved asset bindings; never executes agent Python.
-- **Closed post-materialization IR:** Three public binding times (`Constant < RuntimeInput < Time`) with transitive `{has_runtime_input, has_time}` sink checks; concrete Python float/bool reads allowed on `Constant` and in-daemon intrinsic static geometry, banned on `Time`, `RuntimeInput`, unresolved container placements, unmaterialized speech cues, and cold-cache external `engine="tex"`; post-materialization `ScenePackage` is 100% Python-free.
-- **Coordinates, time & rendering contract:** Right-handed Z-up 3D (1 unit = 1 m; glTF converted at import), pure `int64_t` Flicks time (`1/705,600,000 s`), `-ffp-contract=off -fno-fast-math` on C++23 evaluator, build-once `ScenePackage` for cross-host portability, orthogonal 2D-in-3D + dual-domain OCIO (built-in ACES 2.1 + bundled AgX), and correlated uncovered-HDR resolve (`mean(O) + W_bg * TM(L_uncovered)`).
-- **Tiered RHI (Vulkan 1.3/1.4 & Metal 4, no DX12):** Tier 0/1 Slang shaders obey standard WGSL core limits (`<= 4 ParameterBlock`s, no optional extensions, verified in Phase 1 CI via `slangc -target wgsl` + `tint`/`naga`) so Phase 5 Web is a third thin RHI backend sharing the exact Tier 0/1 renderer; "zero WebGPU compromises" applies strictly to Tier 1.5+. `Slang -> SPIR-V (supported) -> SPIRV-Cross (MSL) / Naga (WGSL)` is the backup path if Slang's experimental Metal/WGSL backends hit bugs.
+The root spec states each one exactly, as `I1`–`I6`; these lines name them and the reason.
+
+- **A video is a program of sections.** Each section builds, lints, hashes and caches independently in local time; program offsets never enter a section hash, so one edit never invalidates the rest.
+- **Closed IR.** Three binding times (`Constant < RuntimeInput < Time`) with transitive sink checks; a built `ScenePackage` is Python-free, so render nodes and the web player never run Python. Concrete `float`/`bool` reads are allowed only on constants; the five forbidden cases are listed in `I1`.
+- **Coordinates and time.** Right-handed Z-up, 1 unit = 1 m (glTF converted at import); integer Flicks; any frame is a pure function of `(ScenePackage, t, settings)`, so anything stateful is baked at build.
+- **Rendering contract.** 2D embedding is independent of radiometric domain; overlays composite in display-linear light of the output's primaries; the shutter resolve keeps overlay coverage and backdrop radiance correlated per step (`mean(O) + W_bg * TM(L_uncovered)`); Tier-1 transparency is order-independent.
+- **Trust and spend.** Only the materializer holds provider keys, and it never runs agent Python. Committed `palladion.lock.json` is the truth for asset bindings and the blob store for their bytes. The hard spend cap lives at the provider, because an agent with a shell can edit any local file; on a one-user machine the roles are accident containment, not isolation.
+- **GPU scope.** macOS Apple Silicon and Linux; no DirectX 12 or Windows. Tier 0/1 stays inside core WebGPU, and CI proves it by creating the pipelines on a core device, since validating shader text cannot see format or limit violations. Tier 1.5+ is native-only.
+- **Acceptance is properties.** A mechanism named in a spec is advisory unless marked binding: replace it with evidence and report the replacement.
