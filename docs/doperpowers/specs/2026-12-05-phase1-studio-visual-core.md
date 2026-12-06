@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 3b8741bd7393ecb99ec8d620e83bacec915feca5 (sha256:17c6954a587a37fd0d0d24f0f7c68e1bfcaf2d77b70b806d3a75d2721ea4b1ed)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: d14489728d46e3df2ec8dbc6954bd137f540fd51 (sha256:94c466a21165016b7cc7e8aedd05478672f932294f611534e87e1e28f4058c83)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -66,7 +66,7 @@ Phase 1 inherits `I1`–`I6` from the root. The rules below are local to Phase 1
 
 ### P1-D2. Sequencing (binding — breadth is never built on unmeasured unknowns)
 
-1. **Wave 0 (`S1`–`S6`)** runs in parallel. `S1`, `S2`, `S3` and `S5` gate `C1`. `S4` gates `C6` and `C7`. `S6` gates `C2`. Each spike writes findings to `docs/doperpowers/ledgers/2026-12-05-p1-<id>-findings.md`.
+1. **Wave 0 (`S1`–`S5`)** runs in parallel. `S1`, `S2`, `S3` and `S5` gate `C1`. `S4` gates `C6` and `C7`. Each spike writes findings to `docs/doperpowers/ledgers/2026-12-05-p1-<id>-findings.md`.
 2. **Wave 1 (`C1`)** is the foundation: thin in every subsystem, wide across all of them, on both backends. `C6` runs beside it.
 3. **Wave 2 (`C2`–`C9`)** runs in parallel on trunk. A child may dispatch as soon as the `C1` milestones its section names are on trunk.
 4. **Beside Wave 2:** integration (`C10`) and performance (`C11`) start when `C1` closes and run to the end of the phase.
@@ -90,12 +90,11 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 
 | Prerequisite | Needed by | Owner |
 |---|---|---|
-| Ruling on `F2` (2D art source) | `S6`, `C2` | the owner |
 | A cloud project able to start an L4 instance | Linux measurements in Wave 0; all Linux acceptance | the owner grants it; this composite's session provisions the machine |
 | Topics of the three `A1` videos | `C10` | the owner |
-| Provider keys for real calls | `S4`, `S6`, `C6`, `C10` | the owner |
+| Provider keys for real calls | `S4`, `C6`, `C10` | the owner |
 | Blob remote (an object-storage bucket or a shared directory) | `C6`, `A4`, `A5` | the owner decides; this composite's session provisions it |
-| Look reviews | `S6`, `C1` exit, `C10` | the owner |
+| Look reviews | `C1` exit, `C10` | the owner |
 
 ### P1-D6. Acceptance Style (binding)
 
@@ -119,9 +118,9 @@ Dated rulings by the owner.
 | Linux reference machine | NVIDIA L4, rented hourly from a cloud | 2026-12-06 |
 | Speed in acceptance | no speed goal; measure, and aim as high as possible | 2026-12-06 |
 | Agent-authoring spike | none; models write unfamiliar code when given enough information | 2026-12-06 |
-| Spend | "no spend cap needed", read as covering GPU rental and the Wave-0 provider calls; spend is reported | 2026-12-06 |
+| Spend | no cap on GPU rental or on real provider calls; spend is reported | 2026-12-06 |
 | Foundation scope | engineering capacity is unlimited; `C1` stays wide | 2026-12-06 |
-| `F2` 2D art source | pending — default: vectors plus image layers, informed by `S6` | — |
+| 2D art source | a mix: agents write vector art in code, image models supply raster layers; no spike | 2026-12-06 |
 | Blob remote | pending | — |
 | Topics of the three videos | pending | — |
 
@@ -208,16 +207,6 @@ Dated rulings by the owner.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (dispatchable after the gate)`.
 
-#### S6: 2D Art Source — `spike`
-
-- **Purpose:** Retire `U6` and inform `F2`. Whether agents and image models can produce consistent, layered, riggable illustration decides video (b) and the scope of `C2`.
-- **Acceptance:** for one illustrated section (a character, a background, three props), the art produced by each route still open after the owner's ruling: agent-written vectors; image-model raster layers; a mix. For each: the assets, shown as stills and as a simple posed sequence made with existing tools; whether style holds across the set; whether the parts separate cleanly enough to rig; attempts and cost. The owner judges the results, and the findings record their ruling on `F2` and what it means for `C2`'s scope.
-- **Edges:** `blocked-by: —`; `blocks: C2`.
-- **Contracts:** resolves `F2`.
-- **Design inheritance:** root `F2`, `I4` content-kernel mechanisms.
-- **Required:** conditional — skipped if the owner rules `F2` and does not want the evidence.
-- **Status:** `not-dispatched (dispatchable after the gate)`.
-
 ---
 
 ### Wave 1 — Foundation
@@ -252,15 +241,15 @@ Dated rulings by the owner.
   - **Curves:** arc-length trim, dashing, offsetting, booleans (union, subtract, intersect, exclusive-or) and fillets match analytic fixtures; rendered flattening error stays within 0.1 px; morphs between shapes of different topology run without self-intersection pops on the fixture set.
   - **SVG:** the illustration set imports with ids, groups, gradients, clips and masks intact and animatable; unsupported features produce diagnostics; at least 95% of the resvg tests in the categories the plan declares in scope pass at the registered tolerance.
   - **Compositor:** multi-stop gradients, clipped shading and rim bands, grain and halftone, blend modes, alpha and luma mattes, blur, glow, drop and inner shadow, displacement. Abutting edges meet the `A3` conflation bar. Unchanged layers are reused bit-identically.
-  - **Image layers:** raster images place, transform, mask and mesh-warp, colour-managed from their tags, and are read from the blob store by hash. *(Scope follows the `F2` ruling.)*
+  - **Image layers:** raster images place, transform, mask and mesh-warp, colour-managed from their tags, and are read from the blob store by hash.
   - **Themes:** design tokens and tactile styles restyle a section without touching its structure.
   - **Rigs:** bones, analytic two-bone IK, baked iterative IK and follow-through springs, bendy limb strokes, cage warp on vectors and images; a moving rig passes same-host shard parity.
   - Every compositor shader passes the conformance lane; illustrated sections join `examples/`; throughput on `W-illus` is reported at each milestone.
-- **Edges:** `blocked-by: C1, S6`; `blocks: C10`.
+- **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I2`, `I3`, `I4`, `I6`.
-- **Design inheritance:** root `I4` Tier 0 and content-kernel mechanisms; `S1`, `S2`, `S6` verdicts; `P1-D8`; `A3`.
+- **Design inheritance:** root `I4` Tier 0 and content-kernel mechanisms; `S1`, `S2` verdicts; `P1-D8`; `A3`.
 - **Required:** required for parent acceptance.
-- **Status:** `not-dispatched (blocked-by C1, S6)`.
+- **Status:** `not-dispatched (blocked-by C1)`.
 
 #### C3: Authoring Surface, Agent Guide, Mathematics, Charts and Program Manifest — `plan`
 
@@ -413,11 +402,10 @@ Dated rulings by the owner.
 ```
 Wave 0, all parallel:
   S1 2D rasterizer ──┐
-  S2 typesetting ────┼──► C1 foundation ──► C3, C4, C5, C8, C9
+  S2 typesetting ────┼──► C1 foundation ──► C2, C3, C4, C5, C8, C9
   S3 GPU substrate ──┤         │
-  S5 expr shaders ───┘         ├──► C7 media and assembly   (also needs S4)
-  S4 providers ────────────────┤
-  S6 art source ───────────────┴──► C2 2D illustration      (also needs C1)
+  S5 expr shaders ───┘         │
+  S4 providers ────────────────┴──► C7 media and assembly   (needs C1 and S4)
   S4 ──► C6 materializer   (runs beside C1)
 
 C1 ──► C10 integration and C11 performance (run beside Wave 2; close after C2–C9)
@@ -444,7 +432,6 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | Tier 0/1 needs something outside core WebGPU | `S3` creates the real pipelines on a core device; `C9` keeps the lane in CI. |
 | Typst covers too little LaTeX | `S2` measures on 2,000 real equations and sizes the fallback. |
 | Providers differ from their documentation | `S4` makes real calls; adapters are written to its findings. |
-| Agents and image models cannot produce usable 2D art | `S6` tries each open route on one section before `C2` is scoped. |
 | Shared schema drifts across parallel children | Trunk merges, one schema owner (`P1-D4`). |
 | Integration defects surface only at the end | `C1` proves every seam; `C10` keeps a full-length program on trunk from mid-Wave 2. |
 | Nothing forces speed without a bar | `C11` owns it, with per-merge tracking and a convergence rule (`P1-D8`). |
@@ -474,9 +461,8 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `not-dispatched` | — |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `not-dispatched` | — |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `not-dispatched` | — |
-| `S6` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s6-findings.md` | `not-dispatched (conditional)` | — |
 | `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (blocked-by S1, S2, S3, S5)` | — |
-| `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1, S6)` | — |
+| `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
 | `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `not-dispatched (blocked-by C1)` | — |
 | `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-frame-pipeline.md` | `not-dispatched (blocked-by C1)` | — |
 | `C5` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c5-tier1-3d.md` | `not-dispatched (blocked-by C1)` | — |
