@@ -1,0 +1,12 @@
+{"event":"batch","backend":"metal","path":"direct","threads":1,"rep":0,"pipelines":20,"fails":0,"wall_ms":725.104}
+{"event":"batch","backend":"metal","path":"direct","threads":1,"rep":1,"pipelines":20,"fails":0,"wall_ms":1044.930}
+{"event":"batch","backend":"metal","path":"direct","threads":1,"rep":2,"pipelines":20,"fails":0,"wall_ms":635.597}
+{"event":"batch","backend":"metal","path":"direct","threads":2,"rep":0,"pipelines":20,"fails":0,"wall_ms":314.283}
+{"event":"batch","backend":"metal","path":"direct","threads":2,"rep":1,"pipelines":20,"fails":0,"wall_ms":341.190}
+{"event":"batch","backend":"metal","path":"direct","threads":2,"rep":2,"pipelines":20,"fails":0,"wall_ms":467.047}
+{"event":"batch","backend":"metal","path":"direct","threads":4,"rep":0,"pipelines":20,"fails":0,"wall_ms":785.055}
+{"event":"batch","backend":"metal","path":"direct","threads":4,"rep":1,"pipelines":20,"fails":0,"wall_ms":769.158}
+{"event":"batch","backend":"metal","path":"direct","threads":4,"rep":2,"pipelines":20,"fails":0,"wall_ms":1000.735}
+{"event":"batch","backend":"metal","path":"direct","threads":8,"rep":0,"pipelines":20,"fails":0,"wall_ms":564.605}
+{"event":"batch","backend":"metal","path":"direct","threads":8,"rep":1,"pipelines":20,"fails":0,"wall_ms":609.611}
+{"event":"batch","backend":"metal","path":"direct","threads":8,"rep":2,"pipelines":20,"fails":0,"wall_ms":681.923}

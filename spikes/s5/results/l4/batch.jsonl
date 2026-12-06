@@ -1,0 +1,13 @@
+{"event":"start","backend":"vulkan","device":"NVIDIA L4; driver NVIDIA 580.196.07; Vulkan 1.4.312","mode":"batch","interp_pipeline_ms":31.529}
+{"event":"batch","backend":"vulkan","path":"direct","threads":1,"rep":0,"pipelines":20,"fails":0,"wall_ms":191.197}
+{"event":"batch","backend":"vulkan","path":"direct","threads":1,"rep":1,"pipelines":20,"fails":0,"wall_ms":201.581}
+{"event":"batch","backend":"vulkan","path":"direct","threads":1,"rep":2,"pipelines":20,"fails":0,"wall_ms":188.987}
+{"event":"batch","backend":"vulkan","path":"direct","threads":2,"rep":0,"pipelines":20,"fails":0,"wall_ms":93.927}
+{"event":"batch","backend":"vulkan","path":"direct","threads":2,"rep":1,"pipelines":20,"fails":0,"wall_ms":94.428}
+{"event":"batch","backend":"vulkan","path":"direct","threads":2,"rep":2,"pipelines":20,"fails":0,"wall_ms":93.029}
+{"event":"batch","backend":"vulkan","path":"direct","threads":4,"rep":0,"pipelines":20,"fails":0,"wall_ms":52.641}
+{"event":"batch","backend":"vulkan","path":"direct","threads":4,"rep":1,"pipelines":20,"fails":0,"wall_ms":50.048}
+{"event":"batch","backend":"vulkan","path":"direct","threads":4,"rep":2,"pipelines":20,"fails":0,"wall_ms":55.422}
+{"event":"batch","backend":"vulkan","path":"direct","threads":8,"rep":0,"pipelines":20,"fails":0,"wall_ms":29.720}
+{"event":"batch","backend":"vulkan","path":"direct","threads":8,"rep":1,"pipelines":20,"fails":0,"wall_ms":28.665}
+{"event":"batch","backend":"vulkan","path":"direct","threads":8,"rep":2,"pipelines":20,"fails":0,"wall_ms":29.282}
