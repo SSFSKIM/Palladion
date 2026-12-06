@@ -38,7 +38,8 @@ reader is `pdl.h` next to it.
     `sigma * s` pixels.
   - `filter = 2` drop shadow: `shadow = gaussian(layer alpha, sigma * s) * shadow_rgba`
     (shadow colour premultiplied by its own alpha), translated by `(dx, dy) * s` pixels,
-    composited *under* the layer content (as SVG `feDropShadow`).
+    composited *under* the layer content (as SVG `feDropShadow`). A fractional offset is applied
+    by bilinear sampling: `shadow_out(p) = bilinear(shadow, p - (dx, dy) * s)`.
   - Gaussian: separable, kernel radius `ceil(3 * sigma_px)`, weights `exp(-x^2 / (2 sigma^2))`
     normalised to sum 1, transparent outside the image, computed in float. Every candidate
     uses this definition, so filtered outputs are comparable.
