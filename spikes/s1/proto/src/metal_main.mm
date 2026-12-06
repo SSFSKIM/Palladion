@@ -379,7 +379,8 @@ int main(int argc, char** argv) {
       char cmd[1024];
       snprintf(cmd, sizeof cmd, "ffmpeg -loglevel error -y -f rawvideo -pix_fmt nv12 -s %dx%d -r %g -i - -c:v hevc_videotoolbox -q:v 65 -tag:v hvc1 %s",
                W, H, dl->fps, encode_path.c_str());
-      ff = popen(cmd, "w");
+      bool raw = encode_path.size() > 5 && encode_path.substr(encode_path.size() - 5) == ".nv12";
+      ff = raw ? fopen(encode_path.c_str(), "wb") : popen(cmd, "w");  // .nv12: raw frames for encode-only timing
       writer = std::thread([&] {
         for (;;) {
           std::vector<uint8_t> v;
@@ -424,9 +425,11 @@ int main(int argc, char** argv) {
     }
     for (int i = 0; i < NSET; i++) dispatch_semaphore_wait(free_sets, DISPATCH_TIME_FOREVER);
     double t_render = now_ms();
+    for (int i = 0; i < NSET; i++) dispatch_semaphore_signal(free_sets);  // libdispatch traps if disposed below its initial value
     if (ff) {
       { std::lock_guard<std::mutex> l(qm); done = true; } qcv.notify_all();
-      writer.join(); pclose(ff);
+      writer.join();
+      if (encode_path.size() > 5 && encode_path.substr(encode_path.size() - 5) == ".nv12") fclose(ff); else pclose(ff);
     }
     double t_end = now_ms();
     for (double v : gpu_times) gpu_sum += v;
