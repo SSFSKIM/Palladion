@@ -5,7 +5,7 @@
 //   s1vk <file.pdl|--capture-in file.s1cap> --shaders <dir of slangc .spv output>
 //     [--frames a:b] [--scale s] [--mode mask|hybrid|analytic] [--samples 64|256] [--kf K]
 //     [--threads n] [--wide 8|16|32|64] [--repeat r] [--out prefix] [--verify] [--pipeline] [--encode out.mp4]
-//     [--encoder hevc_nvenc|av1_nvenc] [--ffmpeg path] [--nv12-out file] [--fmt 0|1] [--no-filter] [--exact-filters] [--barrier-all]
+//     [--encoder hevc_nvenc|av1_nvenc] [--ffmpeg path] [--nv12-out file] [--fmt 0|1] [--no-filter] [--exact-filters] [--barrier-all] [--gpu-repeat n]
 //   s1vk --encode-only file.nv12 --size WxH [--fps 30] [--repeat r] [--encoder e] [--encode out.mp4]
 //
 // Same CLI and JSON keys as s1metal, plus: upload_kind / readback_ms / barriers in the sequential
@@ -352,7 +352,6 @@ static void transfer_barrier(VkCommandBuffer cb, VkPipelineStageFlags2 ss, VkAcc
 static void record_frame(Gpu& g, Set& s, const FrameBuffers& fb, int fmt, bool want_nv12, bool want_rb, bool barrier_all) {
   VK(vkResetCommandPool(g.dev, s.cp, 0));
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   VK(vkBeginCommandBuffer(s.cb, &bi));
   vkCmdResetQueryPool(s.cb, s.qp, 0, 3);
   // this set's previous frame (fenced on the host) wrote pools/root/temps: order those writes first
@@ -507,6 +506,7 @@ int main(int argc, char** argv) {
   float scale = 1;
   double efps = 30;
   bool verify = false, pipeline = false, barrier_all = false;
+  int gpu_repeat = 0;
   Config cfg;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
@@ -533,6 +533,7 @@ int main(int argc, char** argv) {
     else if (a == "--fps") efps = atof(next().c_str());
     else if (a == "--fmt") fmt = atoi(next().c_str());
     else if (a == "--barrier-all") barrier_all = true;
+    else if (a == "--gpu-repeat") gpu_repeat = atoi(next().c_str());
     else if (a == "--no-filter") g_no_filter = true;
     else if (a == "--exact-filters") g_exact_filters = true;
     else if (a[0] != '-') file = a;
@@ -596,6 +597,15 @@ int main(int argc, char** argv) {
         wall_best = std::min(wall_best, t3 - t0);
       }
       std::sort(gpus.begin(), gpus.end());
+      // --gpu-repeat N: resubmit the last recorded frame N times back to back, so the GPU is busy and
+      // its clock is not lowered by the driver's idle policy (sequential mode leaves the GPU mostly idle)
+      std::vector<double> hot;
+      for (int k = 0; k < gpu_repeat; k++) {
+        submit(g, s);
+        VK(vkWaitForFences(g.dev, 1, &s.fence, VK_TRUE, UINT64_MAX));
+        double gms, cms; gpu_times(g, s, gms, cms); hot.push_back(gms);
+      }
+      std::sort(hot.begin(), hot.end());
       double budget = g.budget_usage_mb();
       printf("{\"frame\":%d,\"scale\":%g,\"mode\":\"%s\",\"samples\":%d,\"kf\":%d,\"strip_ms\":%.3f,\"upload_ms\":%.3f,"
              "\"gpu_ms_min\":%.3f,\"gpu_ms_med\":%.3f,\"gpu_ms_max\":%.3f,\"wall_ms\":%.3f,\"targets\":%zu,\"gpu_peak_mb\":%.1f,"
@@ -606,6 +616,7 @@ int main(int argc, char** argv) {
              (unsigned long long)fb.n_mask_px, (unsigned long long)fb.n_alpha_px, budget,
              (unsigned long long)fb.n_complex_tiles, (unsigned long long)fb.n_tiles, fb.wide_w, tp->size(), upload_kind,
              (want_rb || want_nv12) ? copy_best : 0.0, s.dispatches, s.barriers);
+      if (!hot.empty()) printf(",\"gpu_hot_ms_min\":%.3f,\"gpu_hot_ms_med\":%.3f,\"gpu_hot_n\":%zu", hot[0], hot[hot.size() / 2], hot.size());
       if (want_rb) {
         std::vector<float> rgba, b4;
         readback(s, fb, fmt, rgba, b4);
