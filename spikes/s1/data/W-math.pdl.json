@@ -1,0 +1,216 @@
+{
+  "animation": {
+    "filtered_layers": "2 blur layers: glow under the moving dot (sigma 10), glow behind the animated equation (sigma 18)",
+    "group_1_camera": "every group's matrix starts with the camera: zoom 1 -> 1.1 about the centre with a pan of (-70, +30) units, smoothstep eased",
+    "group_2_field": "camera; opacity 0.45 -> 0.10 (draws only, not a layer group)",
+    "group_3_equation": "camera * (Euler identity translates by (520, 260) and scales 1 -> 1.45 about its top-left)",
+    "group_4_dot": "camera * dot moving along the blue curve from x = -6 to 6; also the group of the blurred glow layer",
+    "group_5_square": "camera * rotation 0 -> 90 degrees",
+    "group_6_fade": "camera; opacity 1 -> 0 (draws only)",
+    "layer_group_opacity": "groups used by PUSH_LAYER nodes keep opacity 1 in every frame"
+  },
+  "background_rgba": [
+    0,
+    0,
+    0,
+    255
+  ],
+  "builder": "spikes/s1/workloads (cargo run --release -- all)",
+  "canvas": {
+    "height": 1080.0,
+    "units": "logical units, y down",
+    "width": 1920.0
+  },
+  "composition": {
+    "axes": "x/y axes with arrow tips, ticks, 18 Typst tick numbers (28 pt)",
+    "background_rectangles": "black, opacity 0.75, behind each equation and the title (Manim BackgroundRectangle)",
+    "equations": [
+      {
+        "approx_cap_height_units": 41.0,
+        "box_units": [
+          60.0,
+          255.0,
+          484.18133544921875,
+          149.26199340820312
+        ],
+        "group": 1,
+        "name": "gaussian",
+        "size_pt": 60.0,
+        "typst": "$ integral_(-infinity)^infinity e^(-x^2) dif x = sqrt(pi) $"
+      },
+      {
+        "approx_cap_height_units": 41.0,
+        "box_units": [
+          1180.0,
+          125.0,
+          692.537353515625,
+          149.26199340820312
+        ],
+        "group": 1,
+        "name": "fourier",
+        "size_pt": 60.0,
+        "typst": "$ hat(f)(xi) = integral_(-infinity)^infinity f(x) e^(-2 pi i x xi) dif x $"
+      },
+      {
+        "approx_cap_height_units": 39.6,
+        "box_units": [
+          60.0,
+          905.0,
+          914.4254150390625,
+          150.8347930908203
+        ],
+        "group": 1,
+        "name": "taylor",
+        "size_pt": 58.0,
+        "typst": "$ e^x = sum_(n=0)^infinity x^n / n! = 1 + x + x^2/2! + x^3/3! + dots.c $"
+      },
+      {
+        "approx_cap_height_units": 42.3,
+        "box_units": [
+          1300.0,
+          300.0,
+          557.3021850585938,
+          145.2288055419922
+        ],
+        "group": 1,
+        "name": "quadratic",
+        "size_pt": 62.0,
+        "typst": "$ x = (-b plus.minus sqrt(b^2 - 4 a c)) / (2 a) $"
+      },
+      {
+        "approx_cap_height_units": 34.2,
+        "box_units": [
+          960.332763671875,
+          715.0,
+          929.667236328125,
+          240.85000610351562
+        ],
+        "group": 1,
+        "name": "maxwell",
+        "size_pt": 50.0,
+        "typst": "$ nabla dot bold(E) &= rho / epsilon_0 & quad nabla dot bold(B) &= 0 \\ nabla times bold(E) &= - (partial bold(B)) / (partial t) & quad nabla times bold(B) &= mu_0 bold(J) + mu_0 epsilon_0 (partial bold(E)) / (partial t) $"
+      },
+      {
+        "approx_cap_height_units": 38.2,
+        "box_units": [
+          60.0,
+          455.0,
+          724.8558959960938,
+          209.50160217285156
+        ],
+        "group": 1,
+        "name": "matrix",
+        "size_pt": 56.0,
+        "typst": "$ mat(2, -1, 0; -1, 2, -1; 0, -1, 2) vec(x_1, x_2, x_3) = vec(1, 0, 1) $"
+      },
+      {
+        "approx_cap_height_units": 38.2,
+        "box_units": [
+          1050.0,
+          482.0,
+          819.0255126953125,
+          180.2528076171875
+        ],
+        "group": 1,
+        "name": "cauchy_schwarz",
+        "size_pt": 56.0,
+        "typst": "$ abs(sum_(k=1)^n a_k b_k)^2 <= (sum_(k=1)^n a_k^2)(sum_(k=1)^n b_k^2) $"
+      },
+      {
+        "approx_cap_height_units": 45.1,
+        "box_units": [
+          60.0,
+          140.0,
+          318.85919189453125,
+          60.06660079956055
+        ],
+        "group": 3,
+        "name": "euler",
+        "size_pt": 66.0,
+        "typst": "$ e^(i pi) + 1 = 0 $"
+      }
+    ],
+    "glyph_paths": 244,
+    "number_plane": "48 grid lines: major every Manim unit (BLUE_D, 2 units wide), faded minor lines at half units (1 unit wide, opacity 0.5)",
+    "plots": "three functions (1.5 sin 1.2x, 0.08x^3 - 0.6x, 2.5 exp(-x^2/2)) as 4-unit round-cap strokes over Catmull-Rom cubics",
+    "regions": "area under the Gaussian on [-1.5, 1.5] at fill opacity 0.5; 24 Riemann rectangles (fill opacity 0.7 + 1-unit black outline)",
+    "shapes": "two vectors, circle (stroke + 0.25 fill), rectangle, 12 dots, an arrow, rotating square (0.5 fill + stroke), fading circle/arrow/label",
+    "title": "\"Fourier Analysis\", New Computer Modern 104 pt (cap height ~ 71 units)",
+    "vector_field": "492 arrows (stroked shaft + filled tip each), coloured by magnitude, in a group whose opacity fades 0.55 -> 0.12"
+  },
+  "counts": {
+    "clipped_layers": 0,
+    "draws": 1403,
+    "filtered_layers": 2,
+    "filters": {
+      "blur": 2,
+      "drop_shadow": 0
+    },
+    "gradients": {
+      "linear_draws": 0,
+      "linear_paints": 0,
+      "radial_draws": 0,
+      "radial_paints": 0
+    },
+    "groups": 7,
+    "layers": 2,
+    "max_layer_depth": 1,
+    "nodes": 1407,
+    "paints": 189,
+    "paths": 1403,
+    "points": 19774,
+    "stops": 0,
+    "stroke_derived_draws": 604,
+    "translucent_draws": 64,
+    "verbs": 12062,
+    "verbs_by_kind": {
+      "close": 1518,
+      "cubic": 4615,
+      "line": 4408,
+      "move": 1521,
+      "quad": 0
+    }
+  },
+  "dropped": {},
+  "file_bytes": 342392,
+  "format": "PDL v1 (spikes/s1/common/PDL-FORMAT.md)",
+  "frames": {
+    "count": 120,
+    "first": 0,
+    "fps": 60.0
+  },
+  "name": "W-math",
+  "purpose": "typical 3Blue1Brown / Manim CE mathematics scene (P1-D5 W-math)",
+  "render_presets": [
+    {
+      "height_px": 1080,
+      "name": "1080p",
+      "scale": 1,
+      "width_px": 1920
+    },
+    {
+      "height_px": 2160,
+      "name": "4K",
+      "scale": 2,
+      "width_px": 3840
+    }
+  ],
+  "sources": [
+    {
+      "licence": "generated",
+      "name": "procedural scene (this crate)"
+    },
+    {
+      "licence": "GUST Font License 1.0 (NewCMMath, NewCM10 other than Regular); GPL-3.0+ with font exception (NewCM10-Regular)",
+      "name": "New Computer Modern / New Computer Modern Math glyph outlines via Typst 0.15.1",
+      "notice": "~/.local/share/palladion-spikes/s1-sources/typst-fonts/NOTICE-typst-assets-0.15.1.txt"
+    }
+  ],
+  "stroke_expansion": "kurbo 0.13.1 stroke(), tolerance 0.01 units, nonzero",
+  "typesetting": {
+    "math_font": "New Computer Modern Math (embedded in the Typst CLI)",
+    "text_font": "New Computer Modern",
+    "typst": "typst 0.15.1 (unknown commit)",
+    "units": "typeset at the final size, 1 pt = 1 canvas unit; glyph outlines from Typst SVG export, imported with usvg 0.50"
+  }
+}
