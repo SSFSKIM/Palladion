@@ -186,7 +186,13 @@ int main(int argc, char** argv) {
   const int RW = R.scene.canvas.x1, RH = R.scene.canvas.y1;
   const int W = RW / o.k, H = RH / o.k;
   BLImage frame(RW, RH, BL_FORMAT_PRGB32);
-  std::vector<float> out(size_t(W) * H * 4);
+  std::vector<float> out(size_t(W) * H * 4), b4;
+  uint32_t r0 = 0, r1 = uint32_t(d.nodes.size());
+  if (o.layer >= 0) {
+    if (o.layer >= int(d.nodes.size()) || d.nodes[o.layer].type != pdl::PushLayer) { fprintf(stderr, "--layer: not a PUSH_LAYER\n"); return 2; }
+    r0 = uint32_t(o.layer); r1 = R.scene.pop[r0] + 1;
+    b4.resize(out.size());
+  }
   double setup_ms = s1_now_ms() - ts;
   const uint8_t* bg = d.background;
 
@@ -196,8 +202,9 @@ int main(int argc, char** argv) {
     {
       BLContext ctx(frame, R.cci);
       if (R.flatten_tol > 0) ctx.set_flatten_tolerance(R.flatten_tol);
-      ctx.fill_all(BLRgba32(bg[0], bg[1], bg[2], 255));
-      R.render_range(ctx, f, 0, 0, 0, uint32_t(d.nodes.size()));
+      if (o.layer >= 0) ctx.clear_all();
+      else ctx.fill_all(BLRgba32(bg[0], bg[1], bg[2], 255));
+      R.render_range(ctx, f, 0, 0, r0, r1);
       ctx.end();
     }
     double t1 = s1_now_ms();
@@ -212,7 +219,7 @@ int main(int argc, char** argv) {
   render(uint32_t(o.f0), warm);  // warm-up: JIT pipelines, thread pool
   std::vector<FrameTime> times;
   for (int r = 0; r < o.repeat; r++) {
-    for (int f = o.f0; f < o.f1; f++) {
+    for (int f = o.f0; f < o.f1; f += o.step) {
       FrameTime ft;
       render(uint32_t(f), ft);
       times.push_back(ft);
@@ -222,6 +229,13 @@ int main(int argc, char** argv) {
         s1_write_f32(p, out.data(), W, H);
         snprintf(p, sizeof p, "%s/%s_%04d.png", o.out_dir.c_str(), o.prefix.c_str(), f);
         s1_write_png(p, out.data(), W, H);
+        if (o.layer >= 0) {
+          BLImageData id;
+          frame.get_data(&id);
+          s1_sample_alpha4((const uint8_t*)id.pixel_data, RW, RH, size_t(id.stride), o.k, b4.data());
+          snprintf(p, sizeof p, "%s/%s_%04d.b4.f32", o.out_dir.c_str(), o.prefix.c_str(), f);
+          s1_write_f32(p, b4.data(), W, H);
+        }
       }
     }
   }

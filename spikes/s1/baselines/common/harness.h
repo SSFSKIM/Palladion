@@ -19,19 +19,23 @@ struct Options {
   int k = 1;              // supersampling factor
   int f0 = 0, f1 = -1;    // frame range [f0, f1)
   int threads = -1;       // -1: all cores; 0: synchronous / single thread
+  int step = 1;           // frame stride within the range
   int repeat = 1;         // passes over the frame range (all timed after one warm-up frame)
   std::string out_dir;    // write .f32 + .png per frame when set
   std::string prefix = "frame";
   std::string json;       // timings JSON path
   bool quiet = false;
+  int layer = -1;         // render only this PUSH_LAYER node, on transparent; also write .b4.f32
 };
 
 inline void usage(const char* argv0) {
   fprintf(stderr,
-          "usage: %s FILE.pdl [--scale S] [--k K] [--frames A:B] [--threads N] [--repeat R]\n"
-          "          [--out DIR] [--prefix NAME] [--json PATH] [--quiet]\n"
+          "usage: %s FILE.pdl [--scale S] [--k K] [--frames A:B] [--step N] [--threads N] [--repeat R]\n"
+          "          [--out DIR] [--prefix NAME] [--json PATH] [--quiet] [--layer NODE]\n"
           "  S: 1 = 1080p, 2 = 4K. K: supersampling (render at K*S, box-downsample K x K).\n"
-          "  N: -1 all cores (default), 0 single-threaded/synchronous, n threads.\n",
+          "  N: -1 all cores (default), 0 single-threaded/synchronous, n threads.\n"
+          "  --layer NODE: render only that layer (isolated, on transparent) and also write\n"
+          "    NAME_####.b4.f32: alpha at the 4 MSAA positions (the k x k supersample containing each).\n",
           argv0);
   exit(2);
 }
@@ -46,10 +50,12 @@ inline Options parse_args(int argc, char** argv) {
     else if (a == "--frames") { auto v = next(); auto c = v.find(':'); o.f0 = std::stoi(v.substr(0, c)); o.f1 = std::stoi(v.substr(c + 1)); }
     else if (a == "--threads") o.threads = std::stoi(next());
     else if (a == "--repeat") o.repeat = std::stoi(next());
+    else if (a == "--step") o.step = std::max(1, std::stoi(next()));
     else if (a == "--out") o.out_dir = next();
     else if (a == "--prefix") o.prefix = next();
     else if (a == "--json") o.json = next();
     else if (a == "--quiet") o.quiet = true;
+    else if (a == "--layer") o.layer = std::stoi(next());
     else if (a[0] == '-') usage(argv[0]);
     else o.input = a;
   }
@@ -182,8 +188,8 @@ inline void write_json(const Options& o, const char* lib, const char* version, i
   snprintf(b, sizeof b,
            "  \"lib\": \"%s\", \"version\": \"%s\", \"input\": \"%s\", \"scale\": %g, \"k\": %d,\n"
            "  \"width\": %d, \"height\": %d, \"render_width\": %d, \"render_height\": %d, \"threads\": %d,\n"
-           "  \"frames\": [%d, %d], \"repeat\": %d, \"setup_ms\": %.3f, \"peak_rss_mb\": %.1f,\n",
-           lib, version, o.input.c_str(), o.scale, o.k, w, h, w * o.k, h * o.k, threads, o.f0, o.f1, o.repeat,
+           "  \"frames\": [%d, %d], \"step\": %d, \"repeat\": %d, \"setup_ms\": %.3f, \"peak_rss_mb\": %.1f,\n",
+           lib, version, o.input.c_str(), o.scale, o.k, w, h, w * o.k, h * o.k, threads, o.f0, o.f1, o.step, o.repeat,
            setup_ms, s1_peak_rss_mb());
   s += b;
   s += "  \"total_ms\": " + stats(&FrameTime::total) + ",\n";

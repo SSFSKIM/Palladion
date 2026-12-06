@@ -261,6 +261,18 @@ void s1_downsample(const uint8_t* src, int sw, int sh, size_t sstride, int k, in
   });
 }
 
+void s1_sample_alpha4(const uint8_t* src, int sw, int sh, size_t sstride, int k, float* dst) {
+  static const float P[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
+  const int dw = sw / k, dh = sh / k;
+  int ox[4], oy[4];
+  for (int m = 0; m < 4; m++) { ox[m] = int(std::floor(P[m][0] * k)); oy[m] = int(std::floor(P[m][1] * k)); }
+  pool().parallel_for(dh, [&](int y) {
+    for (int x = 0; x < dw; x++)
+      for (int m = 0; m < 4; m++)
+        dst[(size_t(y) * dw + x) * 4 + m] = src[size_t(y * k + oy[m]) * sstride + size_t(x * k + ox[m]) * 4 + 3] / 255.f;
+  });
+}
+
 void s1_mul_mask(uint8_t* px, const uint8_t* mask, int w, int h, size_t stride, size_t mstride) {
   pool().parallel_for(h, [&](int y) {
     uint8_t* p = px + size_t(y) * stride;

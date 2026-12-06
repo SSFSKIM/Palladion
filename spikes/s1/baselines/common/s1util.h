@@ -29,6 +29,11 @@ void s1_drop_shadow(uint8_t* px, int w, int h, size_t stride, float sigma, float
 // bgra != 0 swaps channels 0 and 2 on the way out. dst is (sw/k) x (sh/k) x 4.
 void s1_downsample(const uint8_t* src, int sw, int sh, size_t sstride, int k, int bgra, float* dst);
 
+// Alpha at the four standard 4x MSAA positions (0.375,0.125) (0.875,0.375) (0.125,0.625)
+// (0.625,0.875) of each output pixel, read from the k x k supersampled image: the supersample
+// containing the position. dst is (sw/k) x (sh/k) x 4 floats in that order.
+void s1_sample_alpha4(const uint8_t* src, int sw, int sh, size_t sstride, int k, float* dst);
+
 // px := px * mask_alpha / 255 over the whole image (mask has the same layout; alpha byte 3).
 void s1_mul_mask(uint8_t* px, const uint8_t* mask, int w, int h, size_t stride, size_t mstride);
 

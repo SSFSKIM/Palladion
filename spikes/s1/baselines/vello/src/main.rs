@@ -26,6 +26,7 @@ unsafe extern "C" {
     fn s1_blur(px: *mut u8, w: i32, h: i32, stride: usize, sigma: f32);
     fn s1_drop_shadow(px: *mut u8, w: i32, h: i32, stride: usize, sigma: f32, dx: f32, dy: f32, color: *const f32);
     fn s1_downsample(src: *const u8, sw: i32, sh: i32, sstride: usize, k: i32, bgra: i32, dst: *mut f32);
+    fn s1_sample_alpha4(src: *const u8, sw: i32, sh: i32, sstride: usize, k: i32, dst: *mut f32);
     fn s1_write_png(path: *const c_char, rgba: *const f32, w: i32, h: i32) -> i32;
     fn s1_write_f32(path: *const c_char, rgba: *const f32, w: i32, h: i32) -> i32;
     fn s1_now_ms() -> f64;
@@ -383,6 +384,7 @@ struct Opts {
     f1: i64,
     threads: i32,
     repeat: u32,
+    step: u32,
     out_dir: String,
     prefix: String,
     json: String,
@@ -390,16 +392,19 @@ struct Opts {
     native_filters: bool,
     f32_pipeline: bool,
     dump: bool,
+    layer: i64,
 }
 
 fn usage() -> ! {
     eprintln!(
-        "usage: pdl_vello FILE.pdl [--scale S] [--k K] [--frames A:B] [--threads N] [--repeat R]\n\
+        "usage: pdl_vello FILE.pdl [--scale S] [--k K] [--frames A:B] [--step N] [--threads N] [--repeat R]\n\
          \x20         [--out DIR] [--prefix NAME] [--json PATH] [--quiet] [--native-filters] [--f32] [--dump]\n\
          \x20 S: 1 = 1080p, 2 = 4K. K: supersampling (render at K*S, box-downsample K x K).\n\
          \x20 N: -1 all cores (default; vello num_threads = cores - 1 workers), 0 single-threaded.\n\
          \x20 --native-filters: vello's own (approximate) filters; requires --threads 0.\n\
          \x20 --f32: vello's f32 pipeline (RenderMode::OptimizeQuality) instead of u8.\n\
+         \x20 --layer NODE: render only that layer (isolated, on transparent); also write NAME_####.b4.f32,\n\
+         \x20   the alpha at the 4 MSAA positions (the k x k supersample containing each).\n\
          \x20 --dump: print the canonical text dump of the file (compare with tools/pdl_dump.py)."
     );
     std::process::exit(2)
@@ -407,8 +412,8 @@ fn usage() -> ! {
 
 fn parse_args() -> Opts {
     let mut o = Opts {
-        input: String::new(), scale: 1.0, k: 1, f0: 0, f1: -1, threads: -1, repeat: 1, out_dir: String::new(),
-        prefix: "frame".into(), json: String::new(), quiet: false, native_filters: false, f32_pipeline: false, dump: false,
+        input: String::new(), scale: 1.0, k: 1, f0: 0, f1: -1, threads: -1, repeat: 1, step: 1, out_dir: String::new(),
+        prefix: "frame".into(), json: String::new(), quiet: false, native_filters: false, f32_pipeline: false, dump: false, layer: -1,
     };
     let a: Vec<String> = std::env::args().collect();
     let mut i = 1;
@@ -426,6 +431,7 @@ fn parse_args() -> Opts {
             }
             "--threads" => o.threads = next().parse().unwrap(),
             "--repeat" => o.repeat = next().parse().unwrap(),
+            "--step" => o.step = next().parse::<u32>().unwrap().max(1),
             "--out" => o.out_dir = next(),
             "--prefix" => o.prefix = next(),
             "--json" => o.json = next(),
@@ -433,6 +439,7 @@ fn parse_args() -> Opts {
             "--native-filters" => o.native_filters = true,
             "--f32" => o.f32_pipeline = true,
             "--dump" => o.dump = true,
+            "--layer" => o.layer = next().parse().unwrap(),
             s if s.starts_with('-') => usage(),
             s => o.input = s.to_string(),
         }
@@ -498,15 +505,24 @@ fn main() {
     let mut out = vec![0f32; (w * h * 4) as usize];
     let setup_ms = now() - ts;
     let bg = d.background;
+    let (r0, r1) = if o.layer >= 0 {
+        let l = o.layer as usize;
+        assert!(matches!(d.nodes.get(l), Some(Node::Push { .. })), "--layer: not a PUSH_LAYER");
+        (l, r.pop[l] + 1)
+    } else {
+        (0, d.nodes.len())
+    };
+    let mut b4 = vec![0f32; if o.layer >= 0 { out.len() } else { 0 }];
 
     let render = |f: u32, r: &mut Renderer, ctxs: &mut Vec<RenderContext>, frame: &mut Pixmap, out: &mut Vec<f32>| -> [f64; 5] {
         r.filter_ms = 0.0;
         let t0 = now();
         ctxs[0].reset();
-        ctxs[0].set_paint(AlphaColor::<Srgb>::from_rgba8(bg[0], bg[1], bg[2], 255));
-        ctxs[0].fill_rect(&Rect::new(0.0, 0.0, rw as f64, rh as f64));
-        let n = d.nodes.len();
-        r.render_range(ctxs, f, 0, 0, 0, n);
+        if o.layer < 0 {
+            ctxs[0].set_paint(AlphaColor::<Srgb>::from_rgba8(bg[0], bg[1], bg[2], 255));
+            ctxs[0].fill_rect(&Rect::new(0.0, 0.0, rw as f64, rh as f64));
+        }
+        r.render_range(ctxs, f, 0, 0, r0, r1);
         ctxs[0].flush();
         ctxs[0].render_with(&mut *frame, &mut r.resources, r.raster);
         let t1 = now();
@@ -518,7 +534,7 @@ fn main() {
     render(o.f0, &mut r, &mut ctxs, &mut frame, &mut out); // warm-up
     let mut times: Vec<[f64; 5]> = vec![];
     for rep in 0..o.repeat {
-        for f in o.f0..o.f1 as u32 {
+        for f in (o.f0..o.f1 as u32).step_by(o.step as usize) {
             let t = render(f, &mut r, &mut ctxs, &mut frame, &mut out);
             times.push(t);
             if !o.out_dir.is_empty() && rep == 0 {
@@ -526,6 +542,11 @@ fn main() {
                 unsafe { s1_write_f32(p.as_ptr(), out.as_ptr(), w, h) };
                 let p = CString::new(format!("{}/{}_{:04}.png", o.out_dir, o.prefix, f)).unwrap();
                 unsafe { s1_write_png(p.as_ptr(), out.as_ptr(), w, h) };
+                if o.layer >= 0 {
+                    unsafe { s1_sample_alpha4(frame.data_as_u8_slice().as_ptr(), rw, rh, rw as usize * 4, o.k, b4.as_mut_ptr()) };
+                    let p = CString::new(format!("{}/{}_{:04}.b4.f32", o.out_dir, o.prefix, f)).unwrap();
+                    unsafe { s1_write_f32(p.as_ptr(), b4.as_ptr(), w, h) };
+                }
             }
         }
     }
@@ -542,11 +563,11 @@ fn main() {
     let json = format!(
         "{{\n  \"lib\": \"vello_cpu\", \"version\": \"0.4.0\", \"input\": \"{}\", \"scale\": {}, \"k\": {},\n  \
          \"width\": {}, \"height\": {}, \"render_width\": {}, \"render_height\": {}, \"threads\": {}, \"vello_num_threads\": {},\n  \
-         \"pipeline\": \"{}\", \"native_filters\": {}, \"frames\": [{}, {}], \"repeat\": {}, \"setup_ms\": {:.3}, \"peak_rss_mb\": {:.1},\n  \
+         \"pipeline\": \"{}\", \"native_filters\": {}, \"frames\": [{}, {}], \"step\": {}, \"repeat\": {}, \"setup_ms\": {:.3}, \"peak_rss_mb\": {:.1},\n  \
          \"total_ms\": {},\n  \"raster_ms\": {},\n  \"filter_ms\": {},\n  \"downsample_ms\": {},\n  \
          \"per_frame\": [{}],\n  \"per_frame_fields\": [\"frame\", \"total\", \"raster\", \"filter\", \"downsample\"]\n}}\n",
         o.input, o.scale, o.k, w, h, rw, rh, if o.threads < 0 { cores } else { o.threads }, workers,
-        if o.f32_pipeline { "f32" } else { "u8" }, o.native_filters, o.f0, o.f1, o.repeat, setup_ms, rss,
+        if o.f32_pipeline { "f32" } else { "u8" }, o.native_filters, o.f0, o.f1, o.step, o.repeat, setup_ms, rss,
         stats(&col(1)), stats(&col(2)), stats(&col(3)), stats(&col(4)), per_frame.join(", ")
     );
     if o.json.is_empty() {
