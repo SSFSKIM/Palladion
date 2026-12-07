@@ -390,6 +390,26 @@ fn fractions_take_the_null_delimiter_space() {
 }
 
 #[test]
+fn script_glyphs_take_the_seven_and_five_point_widths() {
+    // In scripts TeX loads cmr7, cmmi7 and cmsy7 (cmr5… one level down), wider in
+    // proportion than the 10 pt fonts: an arrow, a relation, a digit or a parenthesis takes
+    // that font's width, not its 10 pt glyph's scaled. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"p_{1\to 2\to 3}", 3.287),
+        (r"e^{-2k}", 1.840),
+        (r"2^{n+1}", 1.889),
+        (r"x^{a=b}", 1.920),
+        (r"x^{|a|}", 1.350),
+        (r"a^{2\cdot 3}", 1.485),
+        (r"y_{2\cdots m}", 2.248),
+        (r"e^{2^{-k}}", 1.694),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
 fn an_operator_before_an_inner_atom_takes_a_thin_space() {
     // Appendix G's spacing table: Op followed by Inner is a thin space (not in scripts).
     // Typst sees \left…\right as an opening delimiter and puts nothing after an operator.

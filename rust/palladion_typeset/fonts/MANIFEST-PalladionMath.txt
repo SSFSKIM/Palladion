@@ -7,3 +7,5 @@ MANIFEST-PalladionMath.txt     this file
 GUST-FONT-LICENSE.txt          the GUST Font License, version 1.0
 LPPL-1.3c.txt                  the LaTeX Project Public License, version 1.3c
 make_palladion_math.py         the script that derives the font from the original
+PalladionMath-metrics.tsv      the record of the advances and italic corrections taken
+                               from Computer Modern's TFM files (change 6)

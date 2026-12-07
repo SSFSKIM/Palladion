@@ -74,7 +74,7 @@ pub(crate) struct Decisions {
 /// `\dots` family adds around it (amsmath.sty, `\mdots@@`, `\extrap@`, `\dotsi`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Dots {
-    /// `\cdotp` (cmsy '001, U+22C5) or `\ldotp` (cmmi '072, the period).
+    /// `\cdotp` (cmsy '001, U+00B7, the glyph of `\cdot`) or `\ldotp` (cmmi '072, the period).
     pub dot: char,
     /// The space after each of the first two dots, in em.
     pub inner: f64,
@@ -118,7 +118,7 @@ fn next_token(c: &El) -> Next {
 /// explicit spaces before (`\dotsi`'s `\!`) and after it (amsmath's `\,`), in em.
 fn dots(name: &str, next: &Next, script: bool, sym_char: &dyn Fn(&str) -> Option<char>) -> Option<(Dots, f64, f64)> {
     const THIN: f64 = 3.0 / 18.0;
-    const CDOTP: char = '\u{22C5}';
+    const CDOTP: char = '\u{B7}';
     const LDOTP: char = '.';
     // \extra@: a right delimiter or the end of the formula follows
     let extra = match next {

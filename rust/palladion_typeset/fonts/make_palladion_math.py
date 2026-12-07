@@ -2,13 +2,14 @@
 own metrics where classic LaTeX's output depends on them, renamed as the GUST Font License
 requests (README-PalladionMath.txt lists every change).
 
-usage: make_palladion_math.py NewCMMath-Regular.otf PalladionMath-Regular.otf
+usage: make_palladion_math.py NewCMMath-Regular.otf PalladionMath-Regular.otf PalladionMath-metrics.tsv
 
 The input is typst-assets 0.15.1's copy (sha256 below), the font S2 measured. Needs
 fontTools, and TeX Live's kpsewhich and tftopl for the TFM files (hashes below). Every number below is a metric of Computer Modern as TeX reads it: a TFM value
 printed by `tftopl` (TeX Live 2026; 1/1000 em, i.e. the design-size fraction x 1000), or a
 parameter of Knuth's METAFONT sources. The output is reproducible (no timestamp is written).
 """
+import copy
 import hashlib
 import math
 import re
@@ -77,6 +78,12 @@ TFM_SHA256 = {
     "cmmi7": "ce55681703aae565f17286d800ea9780223132589bdbaeda1751b869aba26a38",
     "cmmi5": "8839e40838381a0a3c976bdd5becf72afd60bde5a965c3d9b985c3479c6cf75e",
     "cmex10": "0890bccea1dd4d27f001ac30e86c63af35bc803e0557c35aafb1903c8d208e92",
+    "cmr10": "87f2d8981927644cbecaf3d639e96e348ea4e7be49d8804468bd8ba9ff3f5244",
+    "cmr7": "28f9f4d237bdae4babef4a59d90f17686a09d6f9df0b2c3c23b2ba15f20eee82",
+    "cmr5": "581be818f67bd11a1792d05e129abe3ea30c5cbdfce3bed8da7c5fb50f5ba95b",
+    "cmsy10": "0ca13d421ac7133271aed7c935099ecf3d1d08ac9e15f81acb34a16564ab8a46",
+    "cmsy7": "4f59bbf683e947c807158641621982dc83f55fec042fea7963d8ce9f9da98256",
+    "cmsy5": "6b7dc18cba9ca8996d7b146f1ed78d9227577b26248083310fec227692198ca5",
 }
 # The style sizes of a 10 pt equation: text, script (7 pt) and scriptscript (5 pt), each
 # with the suffix of the font's `ssty` variant set at that size and the TFM size TeX loads.
@@ -107,6 +114,64 @@ CMMI = {
 # scripts are not limits, so the subscript sits at the width without CHARIC.
 CMEX_ITALICS = {"integral": 0o122, "integral.v1": 0o132, "contourintegral": 0o110,
                 "contourintegral.v1": 0o111}
+
+# 6. The widths of the characters LaTeX sets from cmr, cmmi and cmsy (fontmath.ltx: digits,
+# upright Greek and Latin, punctuation, relations, operators, arrows, delimiters,
+# calligraphic letters), at each style size from the TFM TeX loads there: cmr10/7/5,
+# cmmi10/7/5, cmsy10/7/5. TeX sets a script in the 7 pt and 5 pt fonts, whose characters
+# are wider in proportion than the 10 pt ones; New Computer Modern scales its 10 pt glyph
+# unless an `ssty` variant exists, and some variants keep the 10 pt advance (`+`, `-` at
+# 0.545 em in a superscript where cmr7's is 0.614). Each such glyph takes CHARWD as its
+# advance and CHARIC as its italic correction (Typst adds the correction to the advance as
+# TeX adds CHARIC to the width), its outline centred in the new advance; a character with
+# no variant at a size gets one, its 10 pt outline at that size centred in the TFM's
+# advance (the metric is exact, the outline is not the 7 pt or 5 pt design), added to the
+# `ssty` alternates with the base glyph's stretch constructions and accent attachment.
+# Glyphs that are another design than Computer Modern's keep their metrics (OTHER_DESIGN:
+# their 10 pt ink is 11-71% wider or narrower than latex draws the cmsy character, and
+# most would overrun their neighbours if centred in its advance); the prime keeps change
+# 2's. TFM_CHARS maps a position to the character the library sets for it.
+TFM_CHARS = {
+    "cmr": {0o000: 0x0393, 0o001: 0x0394, 0o002: 0x0398, 0o003: 0x039B, 0o004: 0x039E,
+            0o005: 0x03A0, 0o006: 0x03A3, 0o007: 0x03A5, 0o010: 0x03A6, 0o011: 0x03A8,
+            0o012: 0x03A9, 0o041: 0x0021, 0o050: 0x0028, 0o051: 0x0029, 0o053: 0x002B,
+            **{0o060 + i: 0x0030 + i for i in range(10)}, 0o072: 0x003A, 0o073: 0x003B,
+            0o075: 0x003D, 0o077: 0x003F, **{0o101 + i: 0x0041 + i for i in range(26)},
+            0o133: 0x005B, 0o135: 0x005D, **{0o141 + i: 0x0061 + i for i in range(26)}},
+    "cmmi": {**CMMI, 0o050: 0x21BC, 0o051: 0x21BD, 0o052: 0x21C0, 0o053: 0x21C1, 0o056: 0x25B9,
+             0o057: 0x25C3, 0o072: 0x002E, 0o073: 0x002C, 0o074: 0x003C, 0o075: 0x002F,
+             0o076: 0x003E, 0o077: 0x22C6, 0o100: 0x1D715, 0o133: 0x266D, 0o134: 0x266E,
+             0o135: 0x266F, 0o136: 0x2323, 0o137: 0x2322, 0o140: 0x2113, 0o175: 0x2118},
+    "cmsy": {0o000: 0x2212, 0o001: 0x00B7, 0o002: 0x00D7, 0o003: 0x2217, 0o004: 0x00F7,
+             0o005: 0x22C4, 0o006: 0x00B1, 0o007: 0x2213, 0o010: 0x2295, 0o011: 0x2296,
+             0o012: 0x2297, 0o013: 0x2298, 0o014: 0x2299, 0o015: 0x25EF, 0o017: 0x2022,
+             0o020: 0x224D, 0o021: 0x2261, 0o022: 0x2286, 0o023: 0x2287, 0o024: 0x2264,
+             0o025: 0x2265, 0o026: 0x2AAF, 0o027: 0x2AB0, 0o030: 0x223C, 0o031: 0x2248,
+             0o032: 0x2282, 0o033: 0x2283, 0o034: 0x226A, 0o035: 0x226B, 0o036: 0x227A,
+             0o037: 0x227B, 0o040: 0x2190, 0o041: 0x2192, 0o042: 0x2191, 0o043: 0x2193,
+             0o044: 0x2194, 0o045: 0x2197, 0o046: 0x2198, 0o047: 0x2243, 0o050: 0x21D0,
+             0o051: 0x21D2, 0o052: 0x21D1, 0o053: 0x21D3, 0o054: 0x21D4, 0o055: 0x2196,
+             0o056: 0x2199, 0o057: 0x221D, 0o061: 0x221E, 0o062: 0x2208, 0o063: 0x220B,
+             0o064: 0x25B3, 0o065: 0x25BD, 0o070: 0x2200, 0o071: 0x2203, 0o072: 0x00AC,
+             0o073: 0x2205, 0o074: 0x211C, 0o075: 0x2111, 0o076: 0x22A4, 0o077: 0x22A5,
+             0o100: 0x2135, 0o101: 0x1D49C, 0o102: 0x212C, 0o103: 0x1D49E, 0o104: 0x1D49F,
+             0o105: 0x2130, 0o106: 0x2131, 0o107: 0x1D4A2, 0o110: 0x210B, 0o111: 0x2110,
+             0o112: 0x1D4A5, 0o113: 0x1D4A6, 0o114: 0x2112, 0o115: 0x2133, 0o116: 0x1D4A9,
+             0o117: 0x1D4AA, 0o120: 0x1D4AB, 0o121: 0x1D4AC, 0o122: 0x211B, 0o123: 0x1D4AE,
+             0o124: 0x1D4AF, 0o125: 0x1D4B0, 0o126: 0x1D4B1, 0o127: 0x1D4B2, 0o130: 0x1D4B3,
+             0o131: 0x1D4B4, 0o132: 0x1D4B5, 0o133: 0x222A, 0o134: 0x2229, 0o135: 0x228E,
+             0o136: 0x2227, 0o137: 0x2228, 0o140: 0x22A2, 0o141: 0x22A3, 0o142: 0x230A,
+             0o143: 0x230B, 0o144: 0x2308, 0o145: 0x2309, 0o146: 0x007B, 0o147: 0x007D,
+             0o150: 0x27E8, 0o151: 0x27E9, 0o152: 0x007C, 0o153: 0x2016, 0o154: 0x2195,
+             0o155: 0x21D5, 0o156: 0x005C, 0o157: 0x2240, 0o161: 0x2210, 0o162: 0x2207,
+             0o164: 0x2294, 0o165: 0x2293, 0o166: 0x2291, 0o167: 0x2292, 0o170: 0x00A7,
+             0o171: 0x2020, 0o172: 0x2021, 0o173: 0x00B6, 0o174: 0x2663, 0o175: 0x25C7,
+             0o176: 0x2661, 0o177: 0x2660},
+}
+SUFFIXES = (".st", ".sts")
+# \emptyset \Re \Im \bigtriangleup \bigtriangledown \amalg \diamondsuit (\surd is set as a
+# radical and \smallint as an integral, neither from cmsy)
+OTHER_DESIGN = {("cmsy", p) for p in (0o073, 0o074, 0o075, 0o064, 0o065, 0o161, 0o175)}
 
 FAMILY = "Palladion Math"
 POSTSCRIPT = "PalladionMath-Regular"
@@ -175,6 +240,143 @@ def set_italics(font, values):
     info.ItalicsCorrectionCount = len(order)
 
 
+def add_glyph(font, name, width, draw):
+    """A new CFF glyph (drawn by `draw(pen)`) at the end of the glyph order."""
+    order = font.getGlyphOrder()
+    assert name not in order, name
+    cff = font["CFF "].cff
+    top = cff.topDictIndex[0]
+    charstrings = top.CharStrings
+    pen = T2CharStringPen(width, font.getGlyphSet())
+    draw(pen)
+    cs = pen.getCharString(private=top.Private, globalSubrs=cff.GlobalSubrs)
+    charstrings.charStringsIndex.append(cs)
+    charstrings.charStrings[name] = len(charstrings.charStringsIndex) - 1
+    order = order + [name]
+    font.setGlyphOrder(order)
+    top.charset = order
+    font["maxp"].numGlyphs = len(order)
+    font["hmtx"][name] = (width, 0)
+    set_glyph(font, name, width, draw)
+
+
+def shifted(font, name, dx):
+    """`draw(pen)` of a glyph's outline moved right by dx."""
+    rec = RecordingPen()
+    font.getGlyphSet()[name].draw(rec)
+
+    def draw(pen):
+        rec.replay(TransformPen(pen, (1, 0, 0, 1, dx, 0)))
+
+    return draw
+
+
+def script_metrics(font, ssty):
+    """Change 6: every TFM_CHARS character at each size takes its TFM's CHARWD as advance
+    (outline centred) and CHARIC as italic correction, a script variant made where none
+    exists. Returns ({glyph: italic correction}, rows for the record of changes)."""
+    math_table = font["MATH"].table
+    info = math_table.MathGlyphInfo
+    accents = info.MathTopAccentAttachment
+    extended = info.ExtendedShapeCoverage.glyphs
+    corrections = info.MathItalicsCorrectionInfo
+    before = {g: r.Value for g, r in zip(corrections.Coverage.glyphs, corrections.ItalicsCorrection)}
+    italics, rows, done = {}, [], {}
+    cmap = font.getBestCmap()
+    for family, chars in TFM_CHARS.items():
+        metrics = [tfm(family + size) for _, size in SIZES]
+        for position, code in sorted(chars.items()):
+            base = cmap[code]
+            if (family, position) in OTHER_DESIGN:
+                rows.append((base, family, position, "all", "-", "-", "kept: another design", "-", "-"))
+                continue
+            for level, (suffix, size) in enumerate(SIZES):
+                wd, _, _, ic = metrics[level][position]
+                advance, correction = round(wd * 1000), round(ic * 1000)
+                glyph = base if level == 0 else ssty.get(base, (None, None))[level - 1]
+                made = glyph is None
+                if made:
+                    glyph = base + suffix
+                    old = font["hmtx"][base][0]
+                    add_glyph(font, glyph, advance, shifted(font, base, (advance - old) / 2))
+                    alts = ssty.setdefault(base, [None, None])
+                    alts[level - 1] = glyph
+                    copy_math(math_table, base, glyph, (advance - old) / 2)
+                    if base in extended:
+                        extended.append(glyph)
+                else:
+                    old = font["hmtx"][glyph][0]
+                    if old != advance:
+                        set_glyph(font, glyph, advance, shifted(font, glyph, (advance - old) / 2))
+                        shift_accent(accents, glyph, (advance - old) / 2)
+                assert done.setdefault(glyph, (family, position)) == (family, position), glyph
+                italics[glyph] = correction
+                was = 0 if made else before.get(glyph, 0)
+                if made or old != advance or was != correction:
+                    rows.append((glyph, family, position, size, old, advance, "new" if made else "", was, correction))
+    return italics, rows
+
+
+def copy_math(math_table, base, glyph, dx):
+    """A new variant's MATH data from its base: the top accent attachment (moved with the
+    outline) and the stretch constructions, vertical and horizontal."""
+    accents = math_table.MathGlyphInfo.MathTopAccentAttachment
+    cover = accents.TopAccentCoverage.glyphs
+    if base in cover:
+        record = copy.deepcopy(accents.TopAccentAttachment[cover.index(base)])
+        record.Value = round(record.Value + dx)
+        cover.append(glyph)
+        accents.TopAccentAttachment.append(record)
+    tables = math_table.MathVariants
+    for coverage, constructions in ((tables.VertGlyphCoverage, tables.VertGlyphConstruction),
+                                    (tables.HorizGlyphCoverage, tables.HorizGlyphConstruction)):
+        if base in coverage.glyphs:
+            constructions.append(copy.deepcopy(constructions[coverage.glyphs.index(base)]))
+            coverage.glyphs.append(glyph)
+
+
+def shift_accent(accents, glyph, dx):
+    cover = accents.TopAccentCoverage.glyphs
+    if glyph in cover:
+        record = accents.TopAccentAttachment[cover.index(glyph)]
+        record.Value = round(record.Value + dx)
+
+
+def set_ssty(font, ssty):
+    """The `ssty` alternates, new variants included, in one AlternateSubst subtable."""
+    gsub = font["GSUB"].table
+    for record in gsub.FeatureList.FeatureRecord:
+        if record.FeatureTag == "ssty":
+            lookups = [gsub.LookupList.Lookup[i] for i in record.Feature.LookupListIndex]
+    assert len(lookups) == 1, "one ssty lookup"
+    subtables = lookups[0].SubTable
+    for sub in subtables:
+        sub.alternates = {}
+    subtables[0].alternates = {base: list(alts) for base, alts in ssty.items()}
+    lookups[0].SubTable = subtables[:1]
+    lookups[0].SubTableCount = 1
+
+
+def sort_math(font):
+    """Coverage tables in glyph order, each with its records."""
+    math_table = font["MATH"].table
+    gid = font.getGlyphID
+    accents = math_table.MathGlyphInfo.MathTopAccentAttachment
+    pairs = sorted(zip(accents.TopAccentCoverage.glyphs, accents.TopAccentAttachment), key=lambda p: gid(p[0]))
+    accents.TopAccentCoverage.glyphs = [g for g, _ in pairs]
+    accents.TopAccentAttachment = [r for _, r in pairs]
+    accents.TopAccentAttachmentCount = len(pairs)
+    extended = math_table.MathGlyphInfo.ExtendedShapeCoverage
+    extended.glyphs = sorted(extended.glyphs, key=gid)
+    tables = math_table.MathVariants
+    for side in ("Vert", "Horiz"):
+        coverage = getattr(tables, side + "GlyphCoverage")
+        pairs = sorted(zip(coverage.glyphs, getattr(tables, side + "GlyphConstruction")), key=lambda p: gid(p[0]))
+        coverage.glyphs = [g for g, _ in pairs]
+        setattr(tables, side + "GlyphConstruction", [c for _, c in pairs])
+        setattr(tables, side + "GlyphCount", len(pairs))
+
+
 def set_glyph(font, name, width, draw):
     """Replace a CFF glyph's outline (drawn by `draw(pen)`) and advance."""
     cff = font["CFF "].cff
@@ -222,7 +424,7 @@ def ring(font, wd, ht, dp, rule):
     return round(wd * 1000), draw
 
 
-def main(src, dst):
+def main(src, dst, record_path):
     digest = hashlib.sha256(open(src, "rb").read()).hexdigest()
     if digest != SOURCE_SHA256:
         sys.exit(f"make_palladion_math.py: {src} has sha256 {digest}, expected {SOURCE_SHA256}")
@@ -249,7 +451,6 @@ def main(src, dst):
             italics[sized(font, ssty, code)[level]] = round(metrics[position][3] * 1000)
     cmex = tfm("cmex10")
     italics.update({glyph: round(cmex[position][3] * 1000) for glyph, position in CMEX_ITALICS.items()})
-    set_italics(font, italics)
 
     variants_table = math_table.MathVariants
     vertical = variants_table.VertGlyphCoverage.glyphs
@@ -265,6 +466,20 @@ def main(src, dst):
         construction.MathGlyphVariantRecord = kept
         construction.VariantCount = len(kept)
 
+    ssty = {base: list(alts) for base, alts in ssty.items()}
+    widths, rows = script_metrics(font, ssty)
+    italics.update(widths)
+    set_ssty(font, ssty)
+    sort_math(font)
+    set_italics(font, italics)
+    with open(record_path, "w") as f:
+        f.write("# Palladion Math: the advances and italic corrections change 6 sets from the TFM files\n"
+                "# (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,\n"
+                "# octal position, size (pt), old advance, new advance, 'new' for a variant made from\n"
+                "# the 10 pt outline, old italic correction, new italic correction; 1/1000 em.\n")
+        for row in rows:
+            f.write("\t".join(str(x) if not isinstance(x, int) or i != 2 else f"{x:03o}" for i, x in enumerate(row)).rstrip("\t") + "\n")
+
     name = font["name"]
     for record in list(name.names):
         if record.nameID in NAMES:
@@ -279,4 +494,4 @@ def main(src, dst):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])
