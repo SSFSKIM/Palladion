@@ -15,14 +15,14 @@
 //   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [--copy-queue] [--slots N]
 //                     [--readback] [--size WxH] [NAME...]
 //
-// The copy queue's speed (K2.e): `--copy-queue` asks the device for its copy queue (DeviceOptions::copyQueue; without
-// it, Queue::Copy encoders run on the main queue). `--slots N` renders with N frames in flight (FrameOptions::slots;
-// without it, one frame at a time on the preset's slots, as before). `--readback` reads each finished frame back as a sink
-// would: its target and entity buffer copied on a Queue::Copy encoder into the slot's readback buffers, which the
-// host copies out before the slot's next readback; the frames' tickets are finished in order, `slots` behind. `--size`
-// renders at another output size (the preset's output_width and output_height); the fixture is then judged on a
-// separate render at its own size. Every run adds wall_us_per_frame (host wall clock over the measured frames, from
-// the first submission to the last frame finished and, with --readback, copied out).
+// The copy queue's speed (K2.e): `--copy-queue` asks the device for its copy queue (DeviceOptions::copyQueue;
+// without it, Queue::Copy encoders run on the main queue). `--slots N` renders with N frames in flight
+// (FrameOptions::slots; without it, one frame at a time on the preset's slots, as before). `--readback` reads each
+// finished frame back as a sink would: its target and entity buffer copied on a Queue::Copy encoder into the slot's
+// readback buffers, which the host copies out before the slot's next readback; the frames' tickets are finished in
+// order, `slots` behind. `--size` renders at another output size (the preset's output_width and output_height); the
+// fixture is then judged on a separate render at its own size. Every run adds wall_us_per_frame (host wall clock
+// over the measured frames, from the first submission to the last frame finished and, with --readback, copied out).
 //
 // One line per fixture, `MEAS <name> key=value ...`: steps, 3D steps, overlay steps, renders, nodes, bands;
 // gpu_submit_med, gpu_submit_min, gpu_submit_max (ns over the measured frames, "na" without usable timestamps, as on
@@ -223,8 +223,8 @@ int main(int argc, char** argv) {
             fr::FrameOptions fo;
             fo.worker_threads = 4;  // as K6's runner renders them (closedform_render.cpp)
             fo.slots = uint32_t(slots);
-            const std::vector<std::uint8_t> preset =
-                width ? resized(in.preset, width, height) : std::vector<std::uint8_t>(in.preset.begin(), in.preset.end());
+            std::vector<std::uint8_t> preset(in.preset.begin(), in.preset.end());
+            if (width) preset = resized(preset, width, height);
             fr::FrameRenderer r(dev, fr::testing::resolve(preset, dev.caps()), fo);
             const auto& resources = in.resources;
             fr::FrameInput fi;
