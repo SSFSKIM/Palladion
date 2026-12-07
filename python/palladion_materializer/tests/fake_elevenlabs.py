@@ -63,6 +63,7 @@ class FakeElevenLabs(_Server):
         self.faults: dict = {}
         self.queries: list[str] = []
         self.clock_offset = 0.0
+        self.on_list = None  # called (no arguments) as a history listing is served: a race in between
         super().__init__(_ElevenLabsHandler)
 
     def charged(self) -> list[dict]:
@@ -159,6 +160,8 @@ class _ElevenLabsHandler(_Handler):
         u = urlsplit(self.path)
         if u.path == "/v1/history":
             s.queries.append(u.query)
+            if s.on_list is not None:
+                s.on_list()
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             items = sorted((i for i in s.items.values() if not i.get("_gone")), key=lambda i: -i["date_unix"])
             items = [i for i in items if q.get("voice_id") in (None, i["voice_id"]) and q.get("model_id") in (None, i["model_id"])

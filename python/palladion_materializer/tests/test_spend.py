@@ -571,3 +571,29 @@ def test_a_lost_attempts_charge_is_settled_by_a_named_audited_act(env):
     by, note = db.execute("SELECT by, note FROM events WHERE from_state = 'LOST' AND to_state = 'LOST'").fetchone()
     db.close()
     assert by == "owner" and "0.0075 USD (was 0.01)" in note and "activity shows" in note
+
+
+def test_resolve_decides_on_the_claimed_row_not_the_lookup(env, monkeypatch):
+    """A reconcile marking the delivery unusable between lookup and claim keeps --not-created out."""
+    from palladion_materializer.adapters import UNUSABLE
+    from palladion_materializer.core import Materializer, UsageError
+
+    m, lock = env.checkout("a", manifest(image()))
+    env.materialize(m, lock, mock_faults="drop_reply")
+    monkeypatch.setenv("PALLADION_HOME", str(env.home))
+    monkeypatch.setenv("PALLADION_MOCK_DIR", str(env.mock_dir))
+    monkeypatch.setenv("PALLADION_REMOTE", "none")
+    with Materializer() as mat:
+        claim = mat.ledger.claim
+
+        def claim_after_a_concurrent_ruling(attempt_id, journal_complete):
+            with mat.ledger.tx() as db:  # what a concurrent reconcile commits in between
+                db.execute("UPDATE attempts SET provider_ids = ? WHERE id = ?", (json.dumps({UNUSABLE: "permanent"}), attempt_id))
+            return claim(attempt_id, journal_complete)
+
+        monkeypatch.setattr(mat.ledger, "claim", claim_after_a_concurrent_ruling)
+        with pytest.raises(UsageError, match="charged"):
+            mat.resolve("gen/sketch", "not-created", "owner", "no charge seen")
+    (row,) = env.rows()
+    assert row["state"] == "UNKNOWN_PENDING_RECONCILE" and row["not_created"] == 0 and row["owner"] is None
+

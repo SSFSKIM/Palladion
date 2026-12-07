@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from . import faults
 from .codes import (
@@ -390,18 +390,23 @@ class Ledger:
         release: bool = False,
         by: str | None = None,
         note: str | None = None,
+        check: Callable[[Row], None] | None = None,
         **fields: Any,
     ) -> Row:
         """Move a row this process holds from ``frm`` to ``to`` in one immediate transaction.
 
         ``fields`` are columns to set (JSON columns take Python values). With
-        ``release`` the row is left with no owner (parked for any process).
+        ``release`` the row is left with no owner (parked for any process). ``check`` runs
+        inside the transaction on the row as it is there (it may read other rows) and
+        refuses the transition by raising ``StateConflict``.
         """
         frm = (frm,) if isinstance(frm, str) else frm
         with self.tx() as db:
             row = self.get(attempt_id)
             if row.state not in frm or row.owner != self.owner.token:
                 raise StateConflict(f"attempt {attempt_id} is {row.state} (owner {row.owner}), expected {frm}")
+            if check is not None:
+                check(row)
             try:
                 self._set(db, attempt_id, to, release, fields)
             except sqlite3.IntegrityError as e:

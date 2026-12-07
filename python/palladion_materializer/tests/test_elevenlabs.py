@@ -240,6 +240,35 @@ def test_forced_alignment_of_text_it_cannot_time_is_refused_before_anything_is_r
     assert env.rows() == [] and fake.charged() == []
 
 
+def test_a_rival_sent_while_history_is_listed_stops_a_searched_binding(env, fake):
+    """The rival snapshot precedes the listing: the binding transaction checks the ledger again."""
+    import sqlite3
+
+    from palladion_materializer.ledger import now
+
+    def rival_enters_submitting():
+        fake.on_list = None
+        db = sqlite3.connect(env.home / "ledger.sqlite3", timeout=30)
+        try:
+            (a,) = db.execute("SELECT * FROM attempts").fetchall()
+            cols = [c[1] for c in db.execute("PRAGMA table_info(attempts)")]
+            row = dict(zip(cols, a))
+            row.update(id=None, client_request_id="pldn-" + "9" * 32, asset="narr/other", state="SUBMITTING",
+                       owner=None, provider_ids="{}", submitted_at=now(), lock_base=None)
+            db.execute(f"INSERT INTO attempts ({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+            db.commit()
+        finally:
+            db.close()
+
+    fake.faults["drop"] = True  # created, reply lost: recovery searches history at once
+    fake.on_list = rival_enters_submitting
+    m, lock = env.checkout("a", manifest(narr()))
+    o = outcomes(env.materialize(m, lock))["narr/intro"]
+    assert o["code"] == "UNKNOWN_PENDING_RECONCILE" and "may have made" in o["message"], o
+    mine = next(r for r in env.rows() if r["asset"] == "narr/intro")
+    assert mine["state"] == "UNKNOWN_PENDING_RECONCILE" and json.loads(mine["provider_ids"]) == {}
+
+
 @pytest.mark.parametrize("status", [429, 401, 422])
 def test_a_refusal_at_submit_creates_nothing_and_uses_no_take(env, fake, status):
     fake.faults["submit_status"] = status

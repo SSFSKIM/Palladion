@@ -139,6 +139,7 @@ def test_with_the_provider_fetch_failing_the_result_comes_from_the_archive(env, 
     o, _ = fakes
     m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
     assert env.materialize(m, lock, faults="openrouter:sent").returncode == -9
+    o.settle(1, relay=fakes[1])  # the killed client's request is in the socket: let the fake take it
     p = env.cli("reconcile", faults="openrouter:content=raise")
     assert outcomes(p)["gen/clip"]["outcome"] == "candidate", p.stdout
     row = _candidate(env, "gen/clip")
@@ -152,6 +153,7 @@ def test_a_relay_hint_for_another_request_is_not_bound(env, fakes, tmp_path):
     o.faults["no_callback"] = True
     m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
     assert env.materialize(m, lock, faults="openrouter:sent").returncode == -9
+    o.settle(1)  # the killed client's request is in the socket: let the fake take it
     (cid,) = r.expected
     other = next(iter(o.jobs.values()))
     other["session_id"] = "pldn-" + "0" * 32  # the job OpenRouter has belongs to another request
@@ -247,6 +249,7 @@ def test_an_image_draft_is_delivered_and_a_lost_image_reply_stays_unknown(env, f
     assert json.loads(row["provider_ids"]) == {"generation": "gen-img-1-fake"}
     assert o.charged()[0]["quality"] == "low" and o.charged()[0]["output_format"] == "png"
     assert env.materialize(m, lock, "gen/lost", faults="openrouter:sent").returncode == -9
+    o.settle(2)  # the killed client's request is in the socket: let the fake take it
     for _ in range(3):
         p = env.materialize(m, lock, "gen/lost")
         assert outcomes(p)["gen/lost"]["code"] == "UNKNOWN_PENDING_RECONCILE"

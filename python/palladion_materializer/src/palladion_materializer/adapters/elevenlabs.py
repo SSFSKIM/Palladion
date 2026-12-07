@@ -451,17 +451,21 @@ class ElevenLabsSpeech:
         if len(matches) != 1:
             return None  # none (no proof of non-creation) or ambiguous: a person decides
         h = matches[0]
-        for o in view.others:  # an unaccounted call that could have made this item, judged as this one is
+
+        def rival(o: View) -> bool:  # an unaccounted call that could have made this item, judged as this one is
             if o.provider_ids.get("history-item-id") or o.submitted_at is None or not self._same_call(o.call, h):
-                continue
+                return False
             o_opens, o_closes = _window(o.submitted_at)
-            if o_opens <= h["date_unix"] < o_closes:
-                return None
-        # The ledger binds the id in the transaction that records it, refusing one another attempt holds.
+            return o_opens <= h["date_unix"] < o_closes
+
+        if any(rival(o) for o in view.others):
+            return None
+        # The core checks the ledger's attempts again with ``rival`` in the transaction that binds
+        # the id (one may have been sent during the listing); the unique index is the backstop.
         ids = {"history-item-id": h["history_item_id"]}
         if h.get("request_id"):
             ids["request-id"] = h["request_id"]
-        return Found(ids)
+        return Found(ids, rival=rival)
 
     def _same_call(self, call: Call, h: Mapping[str, Any]) -> bool:
         return (h.get("text") == call.spec["text"] and h.get("voice_id") == call.spec["voice"]

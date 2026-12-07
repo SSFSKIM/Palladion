@@ -15,6 +15,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -90,6 +91,24 @@ class FakeOpenRouter(_Server):
 
     def charged(self) -> list[dict]:
         return list(self.submits)
+
+    def settle(self, submits: int, relay: "FakeRelay | None" = None, timeout: float = 10.0) -> None:
+        """Wait until this many submits were handled (and, with ``relay``, each job's callback has arrived).
+
+        A client killed after sending and before reading leaves its request in the socket: the
+        server thread handles it when it gets to it, possibly after the client's process is gone.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            jobs = [j for j in self.jobs.values() if j.get("session_id")]
+            done = len(self.submits) >= submits and (
+                relay is None or self.faults.get("no_callback")
+                or all(any(d.get("body", {}).get("data", {}).get("id") == j["id"] for d in relay.deliveries.get(j["session_id"], []))
+                       for j in jobs))
+            if done:
+                return
+            time.sleep(0.01)
+        raise TimeoutError(f"the fake handled {len(self.submits)} of {submits} submits")
 
     def _deliver(self, job: dict):
         url = job["callback_url"]

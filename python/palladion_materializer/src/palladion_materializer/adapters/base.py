@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
 from ..formats.capabilities import ModelCapabilities
 
@@ -153,6 +153,11 @@ class Ambiguous:
 @dataclass(frozen=True)
 class Found:
     provider_ids: Mapping[str, str]
+    # A match found by search, not anchored to this attempt's own reply: what makes another
+    # attempt a rival claimant of the same result (its call and send time could have made it).
+    # The core re-checks the ledger's current attempts against it inside the transaction that
+    # binds the ids, and refuses the binding if one is a rival. ``None``: anchored (no check).
+    rival: Callable[["View"], bool] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)

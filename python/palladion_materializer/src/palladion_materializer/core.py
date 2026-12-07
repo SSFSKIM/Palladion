@@ -344,10 +344,16 @@ class Materializer:
             if isinstance(rec, Found):
                 ids = {**row.provider_ids, **rec.provider_ids}
                 if ids != row.provider_ids:
+                    check = None
+                    if rec.rival is not None:  # a searched match: no rival may have appeared since the search began
+                        def check(fresh: L.Row, rival=rec.rival) -> None:
+                            if any(rival(o) for o in self._others(fresh)):
+                                raise L.StateConflict("another attempt sent since could have made the found result")
                     try:
-                        self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids, note="recovered by client request id")
-                    except L.ProviderIdBound as e:  # the ledger, in the binding transaction, says it is another attempt's
-                        return False, f"recovery found a result another attempt holds ({e}); left to a person"
+                        self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids,
+                                               note="recovered by client request id", check=check)
+                    except L.StateConflict as e:  # the binding transaction says it is, or may be, another attempt's
+                        return False, f"recovery found a result another attempt holds or may have made ({e}); left to a person"
                     return True, ""
                 # Recovery names the job already stored, the one that stopped answering: that is
                 # progress only if it answers now. The row keeps its job id (in M3 the relay
@@ -846,15 +852,26 @@ class Materializer:
                 if client_request_id in (None, r.client_request_id)]
         if len(rows) != 1:
             raise UsageError(f"{asset}: {len(rows)} attempts with an unknown outcome match; name one with --attempt")
-        row = rows[0]
-        if self.ledger.claim(row.id, self._journal_complete) is None:
-            return self._outcome(row, "another process holds this attempt; try again")
-        rec = {"by": by, "at": L.now(), "outcome": outcome, "note": note}
-        if outcome == "not-created" and UNUSABLE in row.provider_ids:
+        row = self.ledger.claim(rows[0].id, self._journal_complete)  # decide on the row as claimed, not the lookup
+        if row is None:
+            return self._outcome(rows[0], "another process holds this attempt; try again")
+        if row.state != L.UNKNOWN:
             self.ledger.release(row.id)
-            raise UsageError(f"{asset}: the provider delivered this attempt's result (unusable); it was charged: --charged-lost --cost")
+            return self._outcome(row, "no longer unknown; nothing resolved")
+        rec = {"by": by, "at": L.now(), "outcome": outcome, "note": note}
+
+        def created_nothing(fresh: L.Row) -> None:  # checked again inside the transition's transaction
+            if UNUSABLE in fresh.provider_ids:
+                raise UsageError(f"{asset}: the provider delivered this attempt's result (unusable); it was charged: "
+                                 "--charged-lost --cost")
+
         if outcome == "not-created":
-            row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec, not_created=1)
+            try:
+                row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec,
+                                             not_created=1, check=created_nothing)
+            except UsageError:
+                self.ledger.release(row.id)
+                raise
         elif outcome == "charged-lost":
             row = self.ledger.transition(row.id, L.UNKNOWN, L.LOST, release=True, by=by, note=note, resolution=rec,
                                          cost_amount=cost, cost_unit=row.estimate_unit)
