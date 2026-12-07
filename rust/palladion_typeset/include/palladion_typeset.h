@@ -127,8 +127,8 @@ typedef struct PldTsItem {
                              outline (em, y up) -> content (em, y up) */
   uint32_t rgba;          /* sRGB-encoded RGBA8, 0xRRGGBBAA */
   uint32_t node;          /* math: index into PldTsContent.syntax, or PLD_TS_NONE */
-  uint32_t source_start;  /* byte range in the request's source; PLD_TS_NONE when the
-                             item has no node or its node's range is unknown */
+  uint32_t source_start;  /* byte range in the request's source; PLD_TS_NONE (both) when
+                             no range is available (text items carry a range with no node) */
   uint32_t source_end;
 } PldTsItem;
 
