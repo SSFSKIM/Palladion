@@ -373,8 +373,15 @@ impl Converter {
                 f.write_str("\\#")?;
             }
             TokenAsterisk => {
-                // fontmath.ltx: in math, `*` is cmsy's '003, the asterisk operator
-                f.write_str(if matches!(self.mode, LaTeXMode::Math) { "\u{2217} " } else { "\\*" })?;
+                // fontmath.ltx: in math, `*` is cmsy's '003, the asterisk operator, in the
+                // class texspace gives it (rule 5 makes it ordinary after another operator)
+                if matches!(self.mode, LaTeXMode::Math) {
+                    let at = f.buf.len();
+                    f.write_str("\u{2217} ")?;
+                    self.wrap_class(f, at, ext_key);
+                } else {
+                    f.write_str("\\*")?;
+                }
             }
             TokenAtSign => {
                 f.write_str("\\@")?;

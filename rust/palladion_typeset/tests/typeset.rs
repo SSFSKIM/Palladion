@@ -639,6 +639,18 @@ fn a_scripted_bar_is_an_ordinary_atom() {
 }
 
 #[test]
+fn a_typed_asterisk_is_cmsys_operator_in_texs_class() {
+    // fontmath.ltx: `*` is cmsy '003, a binary operator that rule 5 makes ordinary at a list's
+    // ends and after another operator. Origins measured with latex; each `*` keeps its source.
+    for (tex, xs) in [(r"*a*b*", &[0.0, 0.5, 1.2508, 1.973, 2.4022][..]), (r"a+*b", &[0.0, 0.7508, 1.7508, 2.2508]), (r"p=*q", &[0.0, 0.7809, 1.8364, 2.3365])] {
+        let o = origins(tex);
+        let got: Vec<f64> = o.iter().map(|(_, x)| *x).collect();
+        assert!(got.len() == xs.len() && got.iter().zip(xs).all(|(g, x)| near(*g, *x, 0.002)), "{tex}: {got:?}, latex {xs:?}");
+        assert_eq!(o.iter().filter(|(s, _)| s == "*").count(), tex.matches('*').count(), "{tex}: {o:?}");
+    }
+}
+
+#[test]
 fn style_commands_set_the_style_of_what_follows() {
     // \displaystyle, \textstyle, \scriptstyle and \scriptscriptstyle select the style the
     // rest of the group is spaced in, math units included. Ink widths measured with latex:
