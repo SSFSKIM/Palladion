@@ -6,6 +6,7 @@
 
 #include <numbers>
 
+#include "palladion/eval/reads.h"
 #include "palladion/eval/validate.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
