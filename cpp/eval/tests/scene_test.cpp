@@ -1294,6 +1294,39 @@ TEST(SceneEvaluation, AHeldCurveIsReusedWithItsBounds) {
   }
 }
 
+TEST(SceneEvaluation, AVerticalEndTangentIsCertifiedByTheValueBox) {
+  // (t, sqrt t) on [0, 1] and (t, arcsin t) on [-1, 1]: the derivative is unbounded
+  // at an end at every depth, but the curve lies in the box the interval evaluator
+  // encloses it in, and that box comes within the tolerance of the chord.
+  struct Case {
+    const char* name;
+    double t0, t1;
+    E (*y)(E);
+    double (*f)(double);
+  };
+  const Case cases[] = {
+      {"sqrt", 0, 1, [](E t) { return sqrt(t); }, [](double u) { return std::sqrt(u); }},
+      {"arcsin", -1, 1, [](E t) { return t.b->op(ExprOp::Asin, t); }, [](double u) { return std::asin(u); }},
+  };
+  for (const Case& c : cases) {
+    Package s;
+    s.camera();
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t, c.y(t), c.t0, c.t1);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+    EXPECT_TRUE(path->complete) << c.name;
+    const double tolerance = 8 * 0x1p-16;
+    EXPECT_LE(stray(*path, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
+        << c.name;
+    ir::Diagnostics d;
+    EXPECT_TRUE(e->snapshot(0, 1, d)) << c.name << ": " << messages(d);
+  }
+}
+
 TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
   // t from 1 down to -1, through a break at 0: the same pieces as ascending, in
   // reverse, each from its higher end.

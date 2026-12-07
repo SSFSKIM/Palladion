@@ -197,6 +197,10 @@ Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + 
 /// - a monotone box: where neither component's derivative changes sign, the curve
 ///   stays in the box its ends span, within w h / hypot(w, h) of its diagonal, the
 ///   chord (a steep run beside a pole, where the derivative grows without bound).
+/// - the value box: the curve stays in the box the interval evaluator encloses its
+///   values in, whose farthest point from the chord is a corner (a vertical end
+///   tangent, sqrt or arcsin at an end, where the derivative's enclosure is
+///   unbounded and its sign unknown).
 ///
 /// A segment certified by neither is bisected; one still uncertified at the depth
 /// limit (an oscillation finer than the bisections reach) leaves the path
@@ -250,6 +254,19 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     // The chord, from the lower parameter's end.
     const Sample &p = a.t < b.t ? a : b, &q = a.t < b.t ? b : a;
     const double cx = q.xy[0] - p.xy[0], cy = q.xy[1] - p.xy[1], length = std::hypot(cx, cy);
+    // The value box: the curve lies in the box the value enclosures span, and a
+    // box's farthest point from the chord (a convex set) is one of its corners.
+    const Interval &bx = enclosure[0].v, &by = enclosure[1].v;
+    if (std::isfinite(bx.lo) && std::isfinite(bx.hi) && std::isfinite(by.lo) && std::isfinite(by.hi)) {
+      double farthest = 0;
+      for (double x : {bx.lo, bx.hi})
+        for (double y : {by.lo, by.hi}) {
+          const double ex = x - p.xy[0], ey = y - p.xy[1];
+          const double along = length > 0 ? std::clamp((ex * cx + ey * cy) / (length * length), 0.0, 1.0) : 0.0;
+          farthest = std::max(farthest, std::hypot(ex - along * cx, ey - along * cy));
+        }
+      if (farthest <= tolerance) return true;
+    }
     // The mean-value bound, where the derivative's enclosure is finite.
     double mean_value = std::numeric_limits<double>::infinity();
     const bool bounded = std::isfinite(dx.lo) && std::isfinite(dx.hi) && std::isfinite(dy.lo) && std::isfinite(dy.hi);
