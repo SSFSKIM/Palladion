@@ -747,7 +747,8 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
 
 // Pass by pass, the barriers derived synchronisation records: none where nothing is pending, one stage-precise
 // barrier where something is, never a full one. On Metal a second reader of a write, in its own encoder, waits for it
-// again with an execution-only barrier (its memory is already visible).
+// again, with the cache flush (an execution-only barrier would not flush, and another encoder's flush is not ordered
+// before this one's work).
 TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
     const ShaderSource& src = sh::syncstats();
     BindGroupLayout* l0 = layout(src, 0);
@@ -789,8 +790,9 @@ TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
         {"fill x (nothing pending)", 0, 0, 0, 0},
         {"fill y (another resource)", 0, 0, 0, 0},
         {"copy x to o1 (read after write)", 1, 1, 0, 0},
-        // Visible already; Metal's barrier orders only the encoder it is in, so this pass's encoder waits again.
-        {"copy x to o2 (already visible)", layouts ? 0u : 1u, 0, layouts ? 0u : 1u, 0},
+        // Visible already on Vulkan. Metal's barrier orders and flushes for the encoder it is in only, so this pass's
+        // encoder waits again, with the flush.
+        {"copy x to o2 (already visible)", layouts ? 0u : 1u, layouts ? 0u : 1u, 0, 0},
         {"o1 to readback (read after write, by a copy)", 1, 1, 0, 0},
         {"fill x again (write after write and read)", 1, 1, 0, 0},
         {"copy y to o3 (read after write)", 1, 1, 0, 0},

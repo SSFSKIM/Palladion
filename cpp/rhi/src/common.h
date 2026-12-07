@@ -222,28 +222,36 @@ Texture* mergeUses(std::vector<Use>&);
 
 constexpr uint32_t kQueues = 2;  // Queue::Main, Queue::Copy
 
-// What one queue has pending on a resource: its producer set. Only produce() adds to it, only consume() builds a
-// barrier from it, and only retire() (or a take-back, once the hand-off has completed) empties it.
+// One queue's obligations on a resource: the writes (and layout changes) and reads that ran on this queue, which a
+// later use must be ordered after (and, for a write, see made visible). An obligation is discharged for a consumer
+// only by a dependency that names it, and only for the stages and accesses that dependency covers: a barrier on this
+// queue whose source stages and access include it, or, for a consumer on the other queue, a semaphore wait on its
+// batch at the consumer's stages. Only produce() adds an obligation, only consume() builds a dependency from them, and
+// only retire() drops one.
+//
+// Why obligations accumulate rather than one write standing in for the earlier ones: a barrier orders work only
+// through operations that ran in the stages it names (Vulkan's execution dependency chains form over operations, not
+// stage masks; Metal 4's barriers order work, not other barriers), and a declared write need not run any (a pass that
+// draws nothing, geometry that rasterises to no fragment, an empty native pass). Completion seen by the host is no
+// visibility operation (a semaphore signal's second access scope is empty), so it never drops a write.
 struct SyncLocal {
-    // The producers: the stages and accesses of every write (and layout change) on this queue since the set was last
-    // retired, which a later use must still be ordered after. A barrier orders work only through operations that ran
-    // in the stages it names (Vulkan's execution dependency chains form over operations, not stage masks; Metal 4's
-    // barriers do not combine through a stage in which no work ran), and a declared write need not run any (a pass that
-    // draws nothing, geometry that rasterises to no fragment, an empty native pass), so a later producer never stands
-    // in for an earlier one: every barrier names every producer's own stage.
-    uint32_t writeStages = 0, writeAccess = 0;
-    uint32_t readStages = 0;  // stages that read it on this queue since, which a later write waits for
-    SubmitSerial through = 0; // the latest submission among the producers and readers (0: not tracked)
+    uint32_t writeStages = 0, writeAccess = 0;  // every write on this queue
+    uint32_t readStages = 0;                    // reads on this queue, for a later write (dropped once complete)
+    uint64_t writeBatch = 0, readBatch = 0;     // the latest batches on this queue that wrote and read it
+    SubmitSerial through = 0;                   // the latest submission among them (0: not tracked)
+    // Coverage of this queue's writes for consumers on this queue: the stage and access pairs a barrier naming every
+    // write has ordered after them and made them visible to. A queue-wide barrier covers every later command
+    // (Vulkan's pipeline barrier, `scope` 0); a per-encoder one only the encoder `scope` (Metal 4's consumer barrier).
     struct Visible {
         uint32_t stages = 0, access = 0;
     };
-    Visible visible[4];  // stage and access pairs the last write is already visible to
+    Visible visible[4];
     uint8_t visibleCount = 0;
-    // Where a barrier orders only the encoder that encodes it (Metal 4's consumer barrier; derive's `scope`): the
-    // stages encoder `scope` has been ordered at after the writes (`scopeOrdered`). Visibility is memory's and holds
-    // for all; ordering is per encoder.
-    uint32_t scopeOrdered = 0;
     uint64_t scope = 0;
+    // Coverage of the other queue's writes for consumers on this queue: a wait on the other queue's batch `waitFor` at
+    // `waitStages`. A semaphore wait's second scope is its batch and every later command on its queue, at its stages.
+    uint64_t waitFor = 0;
+    uint32_t waitStages = 0;
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
 };
@@ -251,10 +259,7 @@ struct SyncLocal {
 // What the derivation knows of a texture or buffer, in execution order.
 struct SyncCore {
     SyncLocal local[kQueues];
-    uint32_t writeQueue = 0;
-    uint64_t writeBatch = 0;            // the batch of the last write (0: none)
-    uint64_t readBatch[kQueues] = {};   // the latest batch on each queue that read it since that write
-    bool initialized = false;           // textures: the contents are defined, in `state`
+    bool initialized = false;  // textures: the contents are defined, in `state`
     TextureState state = TextureState::Sampled;
 };
 
@@ -324,31 +329,28 @@ bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 void markTables(const GroupBase&, StateOf);
 
 // What a backend's barriers order, for the producer path below. The defaults are Vulkan's pipeline barrier, with sets
-// that are not retired.
+// whose reads are not dropped.
 struct Ordering {
-    // Nonzero: a barrier orders only the encoder it is encoded in (Metal 4's consumer barrier), `scope` naming that
-    // encoder uniquely: a reader in another encoder waits for the producers again (an execution dependency; the memory
-    // is already visible).
+    // Nonzero: a barrier orders, and makes visible to, only the encoder it is encoded in (Metal 4's consumer barrier),
+    // `scope` naming that encoder uniquely: a reader in another encoder needs its own.
     uint64_t scope = 0;
-    SubmitSerial serial = 0;     // the submission the uses belong to (0: sets are not retired)
+    SubmitSerial serial = 0;     // the submission the uses belong to (0: reads are not dropped)
     SubmitSerial completed = 0;  // every submission through this one has completed
 };
 
-// The producer path. Every event that puts content into a resource enters its set here, with its submission: a declared
-// write, a layout change, an upload, a queue's wait for another queue's write. It joins the producers there.
-void produce(SyncLocal&, uint32_t stages, uint32_t access, const Ordering&);
-// Every barrier toward a use is built here, from the set: what a use of `stages` and `access` needs (srcStages 0:
-// nothing). A write waits for the producers and the readers; a read waits for the producers, and is recorded as a
-// reader (and, where barriers are per encoder, as ordered in this encoder).
-Dependency consume(SyncLocal&, uint32_t stages, uint32_t access, bool write, const Ordering&);
-// Empties a set whose producers and readers are ordered before every later use as whole submissions, so that no
-// barrier needs to name them: a later use of this queue reaches them only through a semaphore wait on a batch that
-// itself waited for them (a write on the other queue).
-void retire(SyncLocal&);
-// Drops the readers of the sets whose producers and readers have all completed (Ordering::completed): a later write
-// need not wait for reads that have finished. The producers stay. Completion is not a device-side visibility
-// operation (a semaphore signal's second access scope is empty), so a write stays an obligation until a dependency
-// that names it has been encoded.
+// The producer path. Every event that puts content into a resource enters its queue's obligations here, with its
+// batch and submission: a declared write, a layout change, an upload.
+void produce(SyncLocal&, uint32_t stages, uint32_t access, uint64_t batch, const Ordering&);
+// Every barrier toward a use is built here, from one queue's obligations: what a use of `stages` and `access` needs
+// (srcStages 0: nothing). A write waits for the writes and the reads; a read waits for the writes not yet covered for
+// it, and is recorded as a read.
+Dependency consume(SyncLocal&, uint32_t stages, uint32_t access, bool write, uint64_t batch, const Ordering&);
+// The same for a use on queue `queue`, batch `batch`, against both queues' obligations: the barrier from this queue's,
+// returned, and the waits on the other queue's, added to `out` (`waited`: one was needed).
+Dependency consume(SyncCore&, uint32_t queue, uint64_t batch, uint32_t stages, uint32_t access, bool write,
+                   const Ordering&, Derived& out, bool* waited = nullptr);
+// Drops the reads of each queue whose obligations have all completed (Ordering::completed): a later write need not
+// wait for reads that have finished. Writes stay until a dependency that names them is encoded.
 void retire(SyncCore&, const Ordering&);
 // Empties every set: everything before has completed (a take-back, accepted once its hand-off's submission has
 // completed; the consumer's own writes are complete when it hands the resource back).

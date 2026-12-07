@@ -1765,7 +1765,7 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, {});
+    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
     addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
 
@@ -1919,7 +1919,7 @@ bool VkDev::recordUploads(CmdPool& pool) {
         // Before the open encoder's earlier uses of what was uploaded, and before the host reads an uploaded buffer.
         Derived after;
         if (uploadSync.trailing.srcStages) after.add(uploadSync.trailing);
-        const Dependency host = consume(uploadHost, kUseHost, kAccHostRead, false, {});
+        const Dependency host = consume(uploadHost, kUseHost, kAccHostRead, false, 0, {});
         if (host.srcStages) after.add(host);
         record(cmd, after);
         if (host.srcStages) tally([](SyncCounters& k) { ++k.hostBarriers; });
@@ -2023,7 +2023,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         fullBarrier(e->cmd, kAllStages, kAllAccess, kAllStages | VK_PIPELINE_STAGE_2_HOST_BIT,
                     kAllAccess | VK_ACCESS_2_HOST_READ_BIT);
         tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
-    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, {}); d.srcStages) {
+    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, 0, {}); d.srcStages) {
         // What it wrote into host-readable buffers is visible to mapRead once it completed.
         Derived host;
         host.add(d);
@@ -2136,7 +2136,7 @@ bool VkEnc::barrier(const char* what) {
     for (const Use& u : uses) {
         if (u.texture) static_cast<VkTex*>(u.texture)->encoderUse = id;
         if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback))
-            produce(hostWrites, u.stages, u.access, {});
+            produce(hostWrites, u.stages, u.access, 0, {});
     }
     derived.clear();
     derive(derived, uses, queue, id, true, sameVulkanLayout, stateOf, dev->ordering());
@@ -2353,7 +2353,7 @@ void VkEnc::handOff(Buffer* b) {
     }
     // The release waits for this queue's uses of it: the derived state's, or every earlier command (oracle mode keeps
     // no derived state).
-    const Dependency d = consume(x->sync.now.local[0], 0, 0, true, {});  // the external consumer's use is a write
+    const Dependency d = consume(x->sync.now.local[0], 0, 0, true, 0, {});  // the external consumer's use is a write
     VkBufferMemoryBarrier2 r{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     r.srcStageMask = dev->oracle() ? kAllStages : vkStages(d.srcStages);
     r.srcAccessMask = dev->oracle() ? VK_ACCESS_2_MEMORY_WRITE_BIT : vkAccess(d.srcAccess);
