@@ -1,0 +1,31 @@
+# Diagnostic codes of C3 (authoring surface, mathematics and charts): the engine
+# values of V1, the engine paths of V2 and the SDK kernel's of V3 share this file
+# (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
+
+# -- V3, the SDK kernel: root I1's guarded reads that C3 adds to K1's two (AD3), the
+# base edit the timeline would lose (AD2), and the Manim idioms (AD3, compat/).
+
+[UNFINISHED_LAYOUT_READ]
+severity = "error"
+summary = "A bound of an item placed by a layout container was read as a number while the container is still open, so its layout is not known yet."
+fix = "Read it after the block or call that builds the container ends, when the build measures the finished layout, or pass the read itself where a value is expected."
+
+[UNMATERIALIZED_SPEECH_DURATION]
+severity = "error"
+summary = "A narration's duration was read as a number, but no bound speech asset gives it yet."
+fix = "Materialize the speech so the lock binds its asset, or anchor to the narration's start, end and cues on the timeline instead of reading its length."
+
+[UNMATERIALIZED_EXTERNAL_TEX]
+severity = "error"
+summary = "A size of MathTex(engine=\"tex\") was read as a number while its typeset result is not in the cache."
+fix = "Materialize the external TeX the build lists first, or pass the read itself where a value is expected."
+
+[BASE_EDIT_AFTER_TIMELINE]
+severity = "error"
+summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
+fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form."
+
+[MANIM_IDIOM]
+severity = "error"
+summary = "A Manim name was used whose meaning rests on mutable state, per-frame Python or play(); it has no counterpart of that shape."
+fix = "Write the form the message names instead (the C3 coverage table gives every Manim name's counterpart)."
