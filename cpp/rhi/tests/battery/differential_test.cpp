@@ -54,15 +54,17 @@ enum class Op : uint8_t {
     ComputeRead, ComputeReadImage, VertexRead, AttributeRead, FragmentRead, FragmentReadImage, CopyRead, CopyReadImage,
     // Declared uses, no work.
     NativeEmpty,
-    // Large uploads into a buffer of their own, staged ahead of what follows (a slow producer for an upload).
-    BulkUpload,
+    // Large uploads into a buffer of their own, staged ahead of what follows (a slow producer for an upload); large
+    // copies between buffers of their own (what delays the copy after them in a copy-queue encoder).
+    BulkUpload, BulkCopy,
 };
 const char* opName(Op o) {
     static const char* names[] = {"begin", "begin copy-queue encoder", "submit", "wait",
                                   "compute write", "fragment write", "colour write", "copy", "clear", "upload",
                                   "upload image", "compute read", "compute read image", "vertex-shader read",
                                   "vertex-fetch read", "fragment read", "fragment read image", "copy read",
-                                  "copy read image", "empty native pass", "bulk upload"};
+                                  "copy read image", "empty native pass", "bulk upload",
+                                  "bulk copy"};
     return names[int(o)];
 }
 // A writer's draw or dispatch: it runs; it runs nothing (a zero-count dispatch, a draw of no area: the vertex stage
@@ -87,7 +89,7 @@ std::string describe(const Script& s) {
     for (const Step& st : s) {
         o += std::string("  ") + opName(st.op);
         switch (st.op) {
-            case Op::Begin: case Op::BeginCopy: case Op::Submit: case Op::BulkUpload: break;
+            case Op::Begin: case Op::BeginCopy: case Op::Submit: case Op::BulkUpload: case Op::BulkCopy: break;
             case Op::Wait: o += " for the submission " + std::to_string(st.back) + " before the latest"; break;
             case Op::Copy: o += std::string(" ") + res[st.src] + " -> " + res[st.res]; break;
             case Op::NativeEmpty:
@@ -163,14 +165,17 @@ Script generate(uint32_t seed) {
                 p = {step(Op::Begin), slowWrite(x), step(Op::Submit), step(Op::Wait), step(Op::Begin), step(reader, x),
                      step(Op::Submit)};
                 break;
-            case 4:  // a copy-queue write late behind a slow main-queue write; on main, a declared write that runs
-                     // nothing, then a reader
-                p = {step(Op::Begin), slowWrite(y), step(Op::Submit), step(Op::BeginCopy), copyStep(x, y),
-                     step(Op::Submit), step(Op::Begin), declaredNothing(x), step(reader, x), step(Op::Submit)};
+            case 4:  // a copy-queue write late behind a slow main-queue write and large copies; on main, a declared
+                     // write that runs nothing, then a reader
+                p = {step(Op::Begin), slowWrite(y), step(Op::Submit), step(Op::BeginCopy), step(Op::BulkCopy),
+                     copyStep(x, y), step(Op::Submit), step(Op::Begin), declaredNothing(x), step(reader, x),
+                     step(Op::Submit)};
                 break;
-            default:  // a main-queue write of its own, then a copy-queue write late behind a slow one, then a reader
+            default:  // a main-queue write of its own, then a copy-queue write late behind a slow one and large
+                      // copies, then a reader
                 p = {step(Op::Begin), step(Op::ComputeWrite, x), slowWrite(y), step(Op::Submit), step(Op::BeginCopy),
-                     copyStep(x, y), step(Op::Submit), step(Op::Begin), step(reader, x), step(Op::Submit)};
+                     step(Op::BulkCopy), copyStep(x, y), step(Op::Submit), step(Op::Begin), step(reader, x),
+                     step(Op::Submit)};
                 break;
         }
         s.insert(s.end(), p.begin(), p.end());
@@ -355,6 +360,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
     }
     constexpr uint64_t kBulk = 16ull << 20;
     Buffer* bulk = nullptr;  // BulkUpload's, made on first use
+    Buffer* bulkCopy[2] = {};  // BulkCopy's source and destination, made on first use
     Texture* tex = keep(d.createTexture({Format::R32Uint, kSide, kSide, 1,
                                          kTexRenderAttachment | kTexSampled | kTexCopySrc | kTexCopyDst,
                                          "differential texture"}));
@@ -498,6 +504,12 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
                 for (int k = 0; k < 6; ++k) d.writeBuffer(bulk, 0, bytes.data(), kBulk);
                 break;
             }
+            case Op::BulkCopy:
+                for (Buffer*& b : bulkCopy)
+                    if (!b) b = keep(d.createBuffer({kBulk, kBufCopySrc | kBufCopyDst, "bulk copy"}));
+                for (int k = 0; k < 4; ++k)
+                    enc->copyBufferToBuffer(bulkCopy[k & 1], 0, bulkCopy[1 - (k & 1)], 0, kBulk);
+                break;
             case Op::UploadImage: {
                 const std::vector<uint32_t> w = stamp(st.seed);
                 d.writeTexture(tex, w.data(), kRowBytes);
@@ -642,10 +654,11 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
 
 // Each known hole, reinstated, on the fixed seeds: a seed shows it with a capture off the oracle's or a validation
 // error. Required where the hardware shows it (K2.d's measurements): on Metal (Apple M1 Max, M2 Pro), a declared write
-// that replaces and the late upload; on the L4, the own write that masks the copy queue's, and under validation the
-// declared write that replaces. Elsewhere what the run saw is recorded. Not seen on that hardware: the second reader
-// and completion's visibility (Apple GPUs order and keep coherent what the header does not promise), the late upload
-// and the dropped copy-queue wait on the L4 (its driver orders them, and validation is silent).
+// that replaces and the late upload; on the L4, the own write that masks the copy queue's. Elsewhere what the run saw
+// is recorded. Not seen on that hardware: the second reader and completion's visibility (Apple GPUs order and keep
+// coherent what the header does not promise); on the L4 the late upload, the dropped copy-queue wait and the declared
+// write that replaces (its driver orders them; validation, which chains through stage masks, flags the last only on
+// the odd seed).
 class DifferentialMutations : public Case, public ::testing::WithParamInterface<SyncMode> {
 public:
     static void TearDownTestSuite() { oracle().reset(); }
@@ -680,8 +693,7 @@ TEST_P(DifferentialMutations, AreSeen) {
     const bool l4 = !metal && requireCopyQueue();
     const bool required =
         (metal && (mode == SyncMode::MutationDeclaredWriteReplaces || mode == SyncMode::MutationLateUploadDropped)) ||
-        (l4 && (mode == SyncMode::MutationOwnWriteMasksOtherQueue ||
-                (validating() && mode == SyncMode::MutationDeclaredWriteReplaces)));
+        (l4 && mode == SyncMode::MutationOwnWriteMasksOtherQueue);
     if (required) EXPECT_GT(wrong, 0u) << "the hole did not show on the fixed seeds";
 }
 std::string modeName(const ::testing::TestParamInfo<SyncMode>& i) {
