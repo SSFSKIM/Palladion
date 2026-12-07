@@ -3,8 +3,8 @@
 // second device on the same GPU (CUDA's place) imports the exported buffer and timeline and copies the frame after
 // waiting on the timeline for the serial. Each producer frame runs a deliberately long chain before it writes. The
 // negative controls (an early hand-off and a surface reused early on Metal; a dropped wait and a buffer taken back
-// early on Vulkan) read a wrong frame every time; the two that race the producer count only the attempts where the
-// completion timeline proves the race was constructed (raceControl).
+// early on Vulkan) read a wrong frame every time: the early hand-off counts only the attempts where the completion
+// timeline proves its race was constructed (RaceControl), the others are ordered so that no race is left.
 #include "battery.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 
@@ -107,6 +107,10 @@ struct Producer {
     }
     // Records frame f into what `g` writes (index 1: a surface, 2: a buffer). False when the encoder refuses a pass.
     bool record(CommandEncoder* enc, uint32_t f, uint32_t index, BindGroup* g) {
+        return recordChain(enc, f) && recordWrite(enc, index, g);
+    }
+    // The chain of frame f, then (in this encoder or a later one) its writes.
+    bool recordChain(CommandEncoder* enc, uint32_t f) {
         const uint32_t p[4] = {f, steps, kW, kH};
         d.writeBuffer(u, 0, p, 16);
         const uint32_t t0 = enc->writeTimestamp();
@@ -120,8 +124,11 @@ struct Producer {
         const uint32_t t1 = enc->writeTimestamp();
         firstTimestamp = t0;
         spinTimestamp = t1;
+        return true;
+    }
+    bool recordWrite(CommandEncoder* enc, uint32_t index, BindGroup* g) {
         BindGroup* wg[] = {g};
-        c = enc->beginComputePass({wg, "write frame"});
+        ComputePass* c = enc->beginComputePass({wg, "write frame"});
         if (!c) return false;
         c->setPipeline(index == 1 ? writeSurface : writeBuffer);
         c->setBindGroup(index, g);
@@ -155,12 +162,10 @@ uint32_t wrongFrames(const std::vector<Nv12>& got, uint32_t first = 0) {
 // A control that races a reader against the producer: the fault (a read that does not wait) shows only if the read
 // runs while the producer's submission is still incomplete, which a loaded host need not give. So the scheduler does
 // not decide: an attempt counts only when the device's completion timeline proves it raced, read just before the
-// unwaited read is issued and just after it has finished (Device::completed: the Metal shared event's signaled value,
-// the Vulkan timeline semaphore's), both short of the producer's serial. An unconstructed attempt doubles the
-// producer's chain for the next one. kRaced constructed attempts are required; kUnconstructed unconstructed ones give
+// unwaited read is issued and just after it has finished (Device::completed, the shared event's signaled value), both
+// short of the producer's serial. An unconstructed attempt doubles the producer's chain for the next one. kRaced constructed attempts are required; kUnconstructed unconstructed ones give
 // up, with their own failure. Worst case: unconstructed attempts at 1, 2, 4 and 8 times the chain, and kRaced + 1
-// constructed ones at up to 8 times, under 47 times the chain (about 50 ms on the L4, 90-140 ms on Apple GPUs under
-// validation): 2.5 s on the L4 and 7 s on Metal at most.
+// constructed ones at up to 8 times, under 47 times the chain (90-140 ms on Apple GPUs under validation): 7 s at most.
 struct RaceControl {
     static constexpr uint32_t kRaced = 3, kUnconstructed = 4;
     uint32_t raced = 0, unconstructed = 0, wrong = 0;
@@ -882,9 +887,12 @@ TEST_F(HandOff, ATakeBackWaitsForTheMainQueueOnly) {
 }
 
 // Controls: the consumer's copy without its wait on the timeline (a dropped CUDA wait), and the buffer taken back as
-// soon as the producer finished and rewritten before the consumer copied it. The dropped wait races the producer
-// (RaceControl). The early take-back does not: the consumer's copy follows the completion of the frame that
-// overwrote the buffer, so it is wrong every time.
+// soon as the producer finished and rewritten before the consumer copied it. Neither is left to the scheduler. The
+// unwaited copy runs, and completes, between the frame's chain and its writes, which are submitted only after it: a
+// consumer that does not wait reads before the frame lands. (A race with the writes in flight cannot be constructed
+// on the L4: the consumer's device does not run alongside the producer's, so its copy lands after the producer's
+// work, before or after the writes as the driver switches between them.) The early take-back's copy follows the completion of the frame that
+// overwrote the buffer. Both read a wrong frame, every frame.
 TEST_F(HandOff, ADroppedWaitAndABufferTakenBackEarlyAreCaught) {
     if (!dev().caps().externalMemory) GTEST_SKIP() << "Vulkan with external memory only";
     Producer p(dev());
@@ -897,35 +905,32 @@ TEST_F(HandOff, ADroppedWaitAndABufferTakenBackEarlyAreCaught) {
     BindGroup* g = p.bufferGroup(buf);
     const int imported = c.importBuffer(dev().exportMemory(buf), kNv12);
     ASSERT_GE(imported, 0);
-    RaceControl dropped;
-    uint32_t early = 0, earlyWrong = 0;
+    constexpr uint32_t kFrames = 3;
+    uint32_t droppedWrong = 0, earlyWrong = 0;
     SubmitSerial previous = 0;
-    for (uint32_t f = 0; !(dropped.done() && early >= RaceControl::kRaced) && !dropped.givenUp(); ++f) {
+    for (uint32_t f = 0; f < kFrames + 1; ++f) {
         CommandEncoder* enc = dev().beginCommands();
         if (f) enc->takeBack(buf);  // as soon as the producer finished: the consumer has not copied frame f - 1 yet
-        EXPECT_TRUE(p.record(enc, f, 2, g));
+        EXPECT_TRUE(p.recordChain(enc, f));
+        dev().submit(enc);
+        // No wait on the timeline: the copy completes before the frame's writes are submitted.
+        if (f < kFrames) droppedWrong += c.read(imported, 0, false) != expected(f);
+        enc = dev().beginCommands();
+        EXPECT_TRUE(p.recordWrite(enc, 2, g));
         enc->handOff(buf);
         const SubmitSerial serial = dev().submit(enc);
-        const bool before = !dev().completed(serial);
-        const Nv12 got = c.read(imported, serial, false);  // no wait on the timeline; returns once the copy is done
-        dropped.attempt(p, before && !dev().completed(serial), got == expected(f));
         dev().wait(serial);
-        if (f) {
-            ++early;
-            earlyWrong += c.read(imported, previous, true) != expected(f - 1);  // the slow consumer's copy of f - 1
-        }
+        if (f) earlyWrong += c.read(imported, previous, true) != expected(f - 1);  // the slow consumer's copy of f - 1
         previous = serial;
     }
     CommandEncoder* enc = dev().beginCommands();
     enc->takeBack(buf);
     dev().wait(dev().submit(enc));
     EXPECT_EQ(c.errors(), 0u) << "the consumer's validation errors";
-    recordObservation("handoff.dropped_wait_frames_wrong", std::to_string(dropped.wrong) + " of " +
-                                                               std::to_string(dropped.raced) + " raced");
-    recordObservation("handoff.taken_back_early_frames_wrong", std::to_string(earlyWrong) + " of " + std::to_string(early));
-    dropped.check("dropped_wait", "a copy without the wait, during the producer's submission, saw the frame: the control did not see "
-                  "the dropped wait");
-    EXPECT_EQ(earlyWrong, early) << "the buffer taken back early still held its frame: the control saw nothing";
+    recordObservation("handoff.dropped_wait_frames_wrong", std::to_string(droppedWrong) + " of " + std::to_string(kFrames));
+    recordObservation("handoff.taken_back_early_frames_wrong", std::to_string(earlyWrong) + " of " + std::to_string(kFrames));
+    EXPECT_EQ(droppedWrong, kFrames) << "a copy without the wait saw the frame: the control did not see the dropped wait";
+    EXPECT_EQ(earlyWrong, kFrames) << "the buffer taken back early still held its frame: the control saw nothing";
 }
 
 // The RHI's side of the rules, on a device of their own. Each wrong call is refused: it reports one error and
