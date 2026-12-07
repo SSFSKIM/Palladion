@@ -2457,9 +2457,10 @@ def NodeEnd(builder):
 # start; a Parallel group starts them together. A group ends at its named child's
 # end (a Sequential group's last child; a Parallel group's child with the latest
 # preferred end, the first such in order, a group's preferred length being its
-# children's, summed or the longest), or later if a constraint holds it. The solve
-# minimises the total hold, in frames, before any weighted deviation, so children
-# stretch first and a group holds only when none can (K1.c, timing.h).
+# children's, summed or the longest), or later if a constraint holds it; a group
+# without children ends at its start unless held. The solve minimises the total
+# hold, in frames, before any weighted deviation, so children stretch first and a
+# group holds only when none can (K1.c, timing.h).
 class Interval(object):
     __slots__ = ['_tab']
 
@@ -2546,7 +2547,8 @@ class Interval(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
-    # The node this interval belongs to, for the solve's tie-break and diagnostics; -1 for none.
+    # The node this interval belongs to, for diagnostics; -1 for none. Ids never
+    # move a solved time: ties go to the componentwise-earliest optimum.
     # Interval
     def Node(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))

@@ -221,9 +221,10 @@ enum IntervalGroup : ubyte { Leaf = 0, Sequential = 1, Parallel = 2 }
 /// start; a Parallel group starts them together. A group ends at its named child's
 /// end (a Sequential group's last child; a Parallel group's child with the latest
 /// preferred end, the first such in order, a group's preferred length being its
-/// children's, summed or the longest), or later if a constraint holds it. The solve
-/// minimises the total hold, in frames, before any weighted deviation, so children
-/// stretch first and a group holds only when none can (K1.c, timing.h).
+/// children's, summed or the longest), or later if a constraint holds it; a group
+/// without children ends at its start unless held. The solve minimises the total
+/// hold, in frames, before any weighted deviation, so children stretch first and a
+/// group holds only when none can (K1.c, timing.h).
 table Interval {
   min:long (id: 0);
   preferred:long (id: 1);
@@ -233,7 +234,8 @@ table Interval {
   weight:double = 1.0 (id: 3);
   group:IntervalGroup (id: 4);
   children:[uint] (id: 5);
-  /// The node this interval belongs to, for the solve's tie-break and diagnostics; -1 for none.
+  /// The node this interval belongs to, for diagnostics; -1 for none. Ids never
+  /// move a solved time: ties go to the componentwise-earliest optimum.
   node:int = -1 (id: 6);
   label:string (id: 7, non_semantic);
   provenance:Provenance (id: 8, non_semantic);
