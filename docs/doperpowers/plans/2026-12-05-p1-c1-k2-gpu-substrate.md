@@ -8,7 +8,7 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
 
 ## Progress
 
-- [ ] M1 — interface, shader toolchain, both backends on the conformance battery (gate `K2.a`).
+- [x] (2026-12-07) M1 — interface, shader toolchain, both backends on the conformance battery (gate `K2.a`). Reviewed clean at 720b3a6 (two fix rounds). Battery zero backend errors on the L4, the mini (Metal and KosmicKrisp) and the M1 Max (Metal and KosmicKrisp); `rhi-xbackend` within 1 code. Shipped with: a resource use that differs by target inside one group is checked per group, not per binding (`rhi.h` states the rule); the Metal feedback timeout path has no test.
 - [ ] M2 — derived synchronisation, non-blocking submission, frames in flight, copy queue (gate `K2.b`).
 - [ ] M3 — variants and preset resolution, native seam, hand-off primitives, further resource kinds (gate `K2.c`); whole-branch review at `high`.
 
