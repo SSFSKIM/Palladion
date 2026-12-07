@@ -386,7 +386,8 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
              "view transform '" + I.settings.view_transform + "' is not in the frame pipeline's table, and the frame has scene-referred content");
     if (!I.tier1) {
       tier1::Limits lim = I.opt.limits;
-      I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim, I.variant);
+      const expr::Evaluator ev = I.settings.expr_evaluator == S::ExprEvaluator::Kernel ? expr::Evaluator::Kernel : expr::Evaluator::Tape;
+      I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim, I.variant, ev);
     }
     prepared = I.tier1->prepare(snap, I.steps, in.resources);
     stats.steps_3d = tier1::Tier1Pass::steps_3d(*prepared);
@@ -424,6 +425,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   tier0::GpuOutput y5;
   try {
     y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
+    if (prepared) I.tier1->prepass(*enc, *prepared);  // may refuse a KernelGeometry: before the slot is taken
   } catch (const tier0::Y5TooLarge& e) {
     I.dev.submit(enc);  // empty: Tier 0 records nothing for a frame it refuses
     refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
@@ -484,6 +486,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
         ++s.stats.renders;
         CommandEncoder* enc = I.dev.beginCommands();
         try {
+          I.tier1->prepass(*enc, *s.prepared);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
         } catch (...) {
           I.dev.wait(I.dev.submit(enc));

@@ -5,7 +5,8 @@
 // Reads. Exactly what FD6 lets a delegate read: the snapshot (root FrameSnapshot), the resolved
 // preset given at construction (output size, 3D samples, shutter steps n, view and output transform,
 // Tier-0 mode, the resolved variant of `tier1.transparency`), the resources the snapshot names by
-// hash (MeshData for Tier-1 draws, PathData for overlay paths) through FrameInput::resources, and the
+// hash (MeshData and ExprGraph kernels for Tier-1 draws, PathData for overlay paths) through
+// FrameInput::resources, and the
 // device. No package, timeline, frame index or clock; blobs are not read in K6.a.
 //
 // Does, per frame. Validates the snapshot (validate_snapshot with n); Tier 0 builds the overlay's
@@ -64,10 +65,11 @@
 //   at construction  FRAME_OUTPUT_TRANSFORM_UNAVAILABLE (not "sRGB"), FRAME_SAMPLES_UNSUPPORTED (not 4)
 //   at submit        SNAPSHOT_INVALID; FRAME_OVERLAY_INVALID; FRAME_OVERLAY_TOO_LARGE (Y5TooLarge);
 //                    on a frame with Tier-1 content: FRAME_VARIANT_UNAVAILABLE (the resolved preset's
-//                    `tier1.transparency` is neither `abuf_px_cs` nor `tile`), TIER1_KERNEL_GEOMETRY_UNSUPPORTED,
+//                    `tier1.transparency` is neither `abuf_px_cs` nor `tile`),
 //                    TIER1_CARD_UNSUPPORTED (a card with draws), TIER1_LIGHTS_EXCEEDED (more than 8),
-//                    TIER1_DRAWS_EXCEEDED (more than 65535), TIER1_RESOURCE_INVALID (a mesh missing or
-//                    malformed); on a frame with SceneReferred content (the only content whose pixels
+//                    TIER1_DRAWS_EXCEEDED (more than 65535), TIER1_RESOURCE_INVALID (a mesh or an
+//                    ExprGraph kernel missing or malformed), TIER1_KERNEL_GEOMETRY_INVALID (a
+//                    KernelGeometry the expression pre-pass refuses); on a frame with SceneReferred content (the only content whose pixels
 //                    read it): FRAME_VIEW_TRANSFORM_UNAVAILABLE, naming the view transform. A frame of
 //                    overlays, background and DisplayReferred draws renders under any view transform.
 //   at finish        TIER1_POOL_EXHAUSTED: the frame cannot be made exact within one storage binding;

@@ -71,6 +71,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
+#include "palladion/render/expr/prepass.h"
 #include "palladion/rhi/preset.h"
 #include "palladion/rhi/rhi.h"
 
@@ -138,8 +139,9 @@ class Tier1Pass {
   // Pipelines for `device` and targets for `width` x `height` (the preset's output); `slots` frames
   // in flight. Throws std::runtime_error when the device lacks what the pass needs (4x samples,
   // 32-wide subgroups) or refuses a pipeline.
+  // `evaluator`: the expression pre-pass's, from the resolved preset (FD8, FD11), for KernelGeometry.
   Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {},
-            std::string_view variant = kAbufPxCs);
+            std::string_view variant = kAbufPxCs, expr::Evaluator evaluator = expr::Evaluator::Tape);
   ~Tier1Pass();
   Tier1Pass(const Tier1Pass&) = delete;
   Tier1Pass& operator=(const Tier1Pass&) = delete;
@@ -154,15 +156,24 @@ class Tier1Pass {
   // pass (C1 FD9: no pixel changes code on the frame a 3D object appears elsewhere).
   static std::array<float, 3> background_linear(const schema::ViewSection&);
 
-  // The CPU half of a frame: draw records per step, meshes uploaded (cached by hash), lights and
-  // exposure. `snapshot` has passed validate_snapshot for `shutter_steps`. Throws Refused for what
-  // K6.a does not draw (a KernelGeometry draw, a card with draws, more than 8 lights, more than
-  // 65535 draws) and for a mesh missing or malformed.
+  // The CPU half of a frame: draw records per step, meshes uploaded (cached by hash), each
+  // KernelGeometry's surface prepared for the pre-pass (K8, Y7: its ExprGraph resource by hash;
+  // under a kernel preset its kernel compiles now, or was compiled for its structure before), lights
+  // and exposure. `snapshot` has passed validate_snapshot for `shutter_steps`. Throws Refused for
+  // what this build does not draw (a card with draws, more than 8 lights, more than 65535 draws),
+  // for a mesh or kernel resource missing or malformed (TIER1_RESOURCE_INVALID) and for a
+  // KernelGeometry the pre-pass refuses (TIER1_KERNEL_GEOMETRY_INVALID).
   PreparedPtr prepare(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps, const ResourceFn& resources);
   // The number of distinct 3D steps: 1 when every per-step vector of the view and the Tier-1
   // section has length 1 (the 3D result is the same at every step), else the shutter steps.
   static std::uint32_t steps_3d(const Prepared&);
 
+  // Records the pre-pass of the frame's KernelGeometry draws into `encoder` (nothing without one)
+  // and points their draws at its streams, which are drawn as given (FD11: a non-finite position's
+  // triangles are already degenerate). Once per submission of the frame, before its steps are
+  // recorded into that submission: the pre-pass rewrites a surface's streams at every recording.
+  // Throws Refused (TIER1_KERNEL_GEOMETRY_INVALID) for a job the pre-pass refuses to record.
+  void prepass(rhi::CommandEncoder& encoder, Prepared&);
   // Uploads the frame's records into the slot (call before recording any step of it, and again
   // before recording it again after an overflow).
   void begin(std::uint32_t slot, const Prepared&);

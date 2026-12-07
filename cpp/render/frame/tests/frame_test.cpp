@@ -40,7 +40,7 @@ TEST(ViewTransforms, TheTableHoldsTheOneFormulaEntryOfK6a) {
 TEST(Diagnostics, EveryCodeTheFramePipelineRaisesIsRegistered) {
   for (const char* c : {"FRAME_VIEW_TRANSFORM_UNAVAILABLE", "FRAME_OUTPUT_TRANSFORM_UNAVAILABLE", "FRAME_SAMPLES_UNSUPPORTED",
                         "FRAME_VARIANT_UNAVAILABLE", "FRAME_OVERLAY_INVALID", "FRAME_OVERLAY_TOO_LARGE",
-                        "TIER1_KERNEL_GEOMETRY_UNSUPPORTED", "TIER1_CARD_UNSUPPORTED", "TIER1_LIGHTS_EXCEEDED",
+                        "TIER1_KERNEL_GEOMETRY_INVALID", "TIER1_CARD_UNSUPPORTED", "TIER1_LIGHTS_EXCEEDED",
                         "TIER1_DRAWS_EXCEEDED", "TIER1_RESOURCE_INVALID", "TIER1_POOL_EXHAUSTED", "SNAPSHOT_INVALID"}) {
     const auto* code = palladion::ir::find_diagnostic_code(c);
     ASSERT_NE(code, nullptr) << c;

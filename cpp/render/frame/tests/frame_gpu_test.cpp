@@ -27,6 +27,9 @@
 #include "palladion/reference/closedform.h"
 #include "palladion/reference/closedform_kit.h"
 #include "palladion/render/frame/frame.h"
+#include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
 
 namespace rhi = palladion::rhi;
@@ -685,7 +688,7 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     k.domain = std::make_unique<S::Vec4f>(0.f, 1.f, 0.f, 1.f);
     t.tier1->draws[0]->geometry.Set(std::move(k));
     b.snapshot = pack(t);
-    refused(b, "TIER1_KERNEL_GEOMETRY_UNSUPPORTED");
+    refused(b, "TIER1_RESOURCE_INVALID");  // its ExprGraph is not among the resources
   }
   {  // a snapshot outside its one encoding
     cf::Built b = fixture("tm-mean").build();
@@ -1004,6 +1007,118 @@ TEST_P(FrameGpuTest, TheEntityBufferSkipsLayersOfZeroAlphaAndTakesTheOverlayFirs
   EXPECT_EQ(f.entity[20 * 64 + 48], 7u) << "a layer of alpha 0 claims nothing: the opaque draw behind it";
   EXPECT_EQ(f.entity[56 * 64 + 16], 11u) << "the overlay first";
   EXPECT_EQ(f.entity[56 * 64 + 48], 11u) << "the overlay first";
+}
+
+// K6.b: a KernelGeometry draw from K8's pre-pass (Y7), its two streams drawn as given, under both
+// evaluators, within FD15's row for frames with Tier-1 content (at least 99.99% of pixels within one
+// code, none beyond 8) of the same surface drawn as a mesh from the CPU evaluator; nothing drawn
+// where its position is not finite. The surface: a lit sheet z = -(30 + 5 sin(u/20) cos(v/15) +
+// 0.001 sqrt(u + 40)), not finite for u < -40 (the left quarter of the frame).
+TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEvaluators) {
+  namespace pe = palladion::eval;
+  const uint32_t W = 192, H = 128, GU = 64, GV = 41;
+  const float u0 = -80, u1 = 80, v0 = -50, v1 = 50;
+  pe::Builder gb;
+  const auto u = gb.param(0), v = gb.param(1);
+  const auto z = -1.0 * (30.0 + 5.0 * pe::sin(u / 20.0) * pe::cos(v / 15.0) + 0.001 * pe::sqrt(u + 40.0));
+  const pe::Graph graph = gb.graph;
+  const std::vector<uint32_t> outs = {u.id, v.id, z.id};
+  const std::vector<uint8_t> graph_bytes = pe::serialize(graph);
+  const Hash kernel = palladion::ir::blake3(graph_bytes);
+
+  // The CPU evaluator's surface as a mesh: abi.h's grid and triangles, P and normalize(dP/du x dP/dv)
+  // per sample, every triangle touching a non-finite position left out.
+  std::string err;
+  auto prog = pe::Program::compile(graph, outs, 2, 0, err);
+  ASSERT_TRUE(prog) << err;
+  S::MeshDataT mesh;
+  std::vector<bool> finite(size_t(GU) * GV);
+  for (uint32_t y = 0; y < GV; ++y)
+    for (uint32_t x = 0; x < GU; ++x) {
+      const double par[2] = {u0 + (u1 - u0) * (double(x) / (GU - 1)), v0 + (v1 - v0) * (double(y) / (GV - 1))};
+      std::array<pe::Dual, 3> o;
+      prog->evaluate(pe::Point{0, {}, par}, o);
+      const double du[3] = {o[0].d[0], o[1].d[0], o[2].d[0]}, dv[3] = {o[0].d[1], o[1].d[1], o[2].d[1]};
+      double n[3] = {du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]};
+      const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+      const bool ok = std::isfinite(o[0].v) && std::isfinite(o[1].v) && std::isfinite(o[2].v);
+      finite[size_t(y) * GU + x] = ok;
+      for (int c = 0; c < 3; ++c) {
+        mesh.positions.push_back(ok ? float(o[size_t(c)].v) : 0.0f);
+        mesh.normals.push_back(ok && len > 0 && std::isfinite(len) ? float(n[c] / len) : 0.0f);
+      }
+    }
+  for (uint32_t y = 0; y + 1 < GV; ++y)
+    for (uint32_t x = 0; x + 1 < GU; ++x) {
+      const uint32_t i00 = y * GU + x, i10 = i00 + 1, i01 = i00 + GU, i11 = i01 + 1;
+      for (auto t : {std::array<uint32_t, 3>{i00, i10, i11}, std::array<uint32_t, 3>{i00, i11, i01}})
+        if (finite[t[0]] && finite[t[1]] && finite[t[2]]) mesh.indices.insert(mesh.indices.end(), t.begin(), t.end());
+    }
+
+  auto frame = [&](bool as_kernel, S::ExprEvaluator ev) {
+    kit::Scene sc(W, H, 1);
+    const Hash dummy = sc.quad_mesh({0, 0, 1, 1}, 5.0);
+    sc.draw(dummy, 3, S::RadiometricDomain::SceneReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
+    auto light = std::make_unique<S::DirectionalLightT>();
+    light->direction = std::make_unique<S::Vec3f>(0.48f, 0.36f, 0.8f);
+    light->color = std::make_unique<S::Vec3f>(1.0f, 1.0f, 1.0f);
+    light->illuminance = 3.0f;
+    sc.snapshot().tier1->lights.push_back(std::move(light));
+    sc.snapshot().tier1->environment = std::make_unique<S::Vec3f>(0.05f, 0.05f, 0.05f);
+    cf::Built b;
+    sc.finish(b, "test:reinhard-w4", 4);
+    S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+    if (as_kernel) {
+      S::KernelGeometryT k;
+      k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
+      k.outputs = outs;
+      k.leaf_count = 0;
+      k.u_samples = GU;
+      k.v_samples = GV;
+      k.domain = std::make_unique<S::Vec4f>(u0, u1, v0, v1);
+      t.tier1->draws[0]->geometry.Set(std::move(k));
+      b.resources[kernel] = graph_bytes;
+    } else {
+      const cf::Bytes mb = pack(mesh);
+      const Hash mh = palladion::ir::blake3(mb);
+      S::MeshGeometryT g;
+      g.mesh = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(mh.bytes.data(), 32));
+      t.tier1->draws[0]->geometry.Set(std::move(g));
+      b.resources[mh] = mb;
+    }
+    b.snapshot = pack(t);
+    S::PresetT pr;
+    flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&pr);
+    pr.settings->expr_evaluator = ev;
+    b.preset = pack(pr);
+    return render(*dev_, b);
+  };
+  const fr::CpuFrame want = frame(false, S::ExprEvaluator::Tape);
+  size_t lit = 0;
+  for (size_t i = 0; i < want.rgba8.size(); i += 4) lit += want.rgba8[i] != 0;
+  ASSERT_GT(lit, size_t(W) * H / 3) << "the reference surface covers 120 x 100 pixels";
+  for (S::ExprEvaluator ev : {S::ExprEvaluator::Tape, S::ExprEvaluator::Kernel}) {
+    const std::string name = ev == S::ExprEvaluator::Kernel ? "kernel" : "tape";
+    const fr::CpuFrame got = frame(true, ev);
+    ASSERT_EQ(got.rgba8.size(), want.rgba8.size());
+    size_t within = 0, beyond8 = 0, drawn_left = 0;
+    int most = 0;
+    for (size_t p = 0; p < size_t(W) * H; ++p) {
+      int d = 0;
+      for (int c = 0; c < 3; ++c) d = std::max(d, std::abs(int(got.rgba8[p * 4 + c]) - int(want.rgba8[p * 4 + c])));
+      most = std::max(most, d);
+      within += d <= 1;
+      beyond8 += d > 8;
+      const size_t x = p % W;
+      if (x + 1 < W / 2 - 40 && (got.rgba8[p * 4] | got.rgba8[p * 4 + 1] | got.rgba8[p * 4 + 2]) != 0) ++drawn_left;
+    }
+    EXPECT_GE(double(within) / double(size_t(W) * H), 0.9999) << name << ": largest difference " << most;
+    EXPECT_EQ(beyond8, 0u) << name;
+    EXPECT_EQ(drawn_left, 0u) << name << ": something was drawn where the position is not finite";
+    EXPECT_EQ(got.entity, want.entity) << name;
+    std::printf("[ kernel geometry ] %s: largest difference %d code(s), %zu of %zu pixels within one\n", name.c_str(), most, within,
+                size_t(W) * H);
+  }
 }
 
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and

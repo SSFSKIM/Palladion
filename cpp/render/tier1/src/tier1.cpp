@@ -14,6 +14,7 @@
 #include <string>
 
 #include "internal.h"
+#include "palladion/eval/expr_graph.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
 
@@ -273,6 +274,25 @@ struct Tier1Pass::Impl {
 
   detail::MeshCache meshes;
 
+  // KernelGeometry (FD11): the pre-pass, made with the first such draw; graphs by resource hash; and
+  // surfaces by (kernel, outputs), as many per key as one frame draws of it, since a surface is
+  // recorded once per submission (its compiled kernel is shared by structure inside the pre-pass).
+  expr::Evaluator evaluator;
+  std::unique_ptr<expr::Prepass> prepass;
+  struct Kernel {
+    eval::Graph graph;
+    uint64_t last_used = 0;
+  };
+  std::map<ir::Hash, Kernel> graphs;
+  struct SurfaceSet {
+    std::vector<std::shared_ptr<expr::Surface>> surfaces;
+    uint32_t leaf_count = 0;
+    uint64_t frame = 0;  // the frame that last took one, and how many it took
+    uint32_t taken = 0;
+  };
+  std::map<std::pair<ir::Hash, std::vector<uint32_t>>, SurfaceSet> surface_sets;
+  uint64_t frames = 0;
+
   struct Readback {
     enum Kind : uint8_t { Nodes, Unresolved, Layers, Cut, Stripe };  // Stripe: one of a band's kTileStripes counters
     std::vector<Kind> words;
@@ -290,7 +310,7 @@ struct Tier1Pass::Impl {
   };
   std::vector<Slot> slot;
 
-  Impl(Device& d, uint32_t w, uint32_t h, uint32_t n, const Limits& lim, std::string_view variant)
+  Impl(Device& d, uint32_t w, uint32_t h, uint32_t n, const Limits& lim, std::string_view variant, expr::Evaluator ev)
       : dev(d),
         width(w),
         height(h),
@@ -298,7 +318,8 @@ struct Tier1Pass::Impl {
         metal(d.caps().backend == Backend::Metal),
         tile(variant == kTile),
         node_bytes(tile ? detail::kTileNodeBytes : kNodeBytes),
-        meshes(d, lim.mesh_cache_bytes, n) {
+        meshes(d, lim.mesh_cache_bytes, n),
+        evaluator(ev) {
     if (variant != kTile && variant != kAbufPxCs)
       throw std::invalid_argument("Tier1Pass: no transparency variant '" + std::string(variant) + "'");
     const Caps& caps = dev.caps();
@@ -441,6 +462,8 @@ struct Tier1Pass::Impl {
         if (b) dev.destroy(b);
     }
     meshes.clear();  // a mesh a Prepared still pins goes with it
+    surface_sets.clear();
+    prepass.reset();
     tile_pass.reset();
     for (Texture* t : {opaque_color, opaque_draw, depth, y10.ow, y10.s, y10.edge, y10.entity, y10.depth, tile_resolved_depth})
       if (t) dev.destroy(t);
@@ -460,6 +483,61 @@ struct Tier1Pass::Impl {
       if (l) dev.destroy(l);
     for (ShaderModule* m : {opaque_module, build_module, resolve_module})
       if (m) dev.destroy(m);
+  }
+
+  // Draw i's KernelGeometry: its graph (the ExprGraph resource it names), a surface of this frame's
+  // own, its grid and leaves.
+  Prepared::KernelDraw kernel_draw(uint32_t i, const S::KernelGeometry& k, const ResourceFn& resources) {
+    const std::string where = "tier1.draws[" + std::to_string(i) + "]";
+    ir::Hash h;
+    std::memcpy(h.bytes.data(), k.kernel()->bytes()->data(), 32);
+    auto g = graphs.find(h);
+    if (g == graphs.end()) {
+      const std::span<const uint8_t> bytes = resources ? resources(h) : std::span<const uint8_t>();
+      if (bytes.empty()) refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": kernel " + h.hex() + " is not among the frame's resources");
+      flatbuffers::Verifier v(bytes.data(), bytes.size());
+      if (!v.VerifyBuffer<S::ExprGraph>(nullptr))
+        refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": kernel " + h.hex() + " is not an ExprGraph");
+      g = graphs.emplace(h, Kernel{eval::from_schema(flatbuffers::GetRoot<S::ExprGraph>(bytes.data())), 0}).first;
+    }
+    g->second.last_used = frames;
+    if (!prepass) {
+      std::string error;
+      expr::PrepassOptions o;
+      o.evaluator = evaluator;
+      if (!(prepass = expr::Prepass::create(dev, o, error))) throw std::runtime_error("Tier1Pass: the expression pre-pass: " + error);
+    }
+    const std::vector<uint32_t> outs(k.outputs()->begin(), k.outputs()->end());
+    SurfaceSet& set = surface_sets[{h, outs}];
+    if (set.frame != frames) {
+      set.frame = frames;
+      set.taken = 0;
+    }
+    Prepared::KernelDraw kd;
+    kd.draw = i;
+    if (set.taken < set.surfaces.size() && set.leaf_count == k.leaf_count()) {
+      kd.surface = set.surfaces[set.taken];
+    } else {
+      std::string error;
+      kd.surface = prepass->prepare(g->second.graph, k, error);
+      if (!kd.surface) refuse(ir::code("TIER1_KERNEL_GEOMETRY_INVALID"), where + ": " + error);
+      if (set.leaf_count != k.leaf_count()) set.surfaces.clear();
+      set.leaf_count = k.leaf_count();
+      if (set.taken < set.surfaces.size()) set.surfaces[set.taken] = kd.surface;
+      else set.surfaces.push_back(kd.surface);
+    }
+    ++set.taken;
+    const S::Vec4f& dom = *k.domain();
+    kd.grid = {k.u_samples(), k.v_samples(), dom.x(), dom.y(), dom.z(), dom.w()};
+    if (k.params()) kd.leaves.assign(k.params()->begin(), k.params()->end());
+    return kd;
+  }
+
+  // Graphs and surfaces no frame of the last slots drew leave (a Prepared keeps its own surfaces).
+  void evict_kernels() {
+    for (auto it = surface_sets.begin(); it != surface_sets.end();)
+      it = it->second.frame + slots < frames ? surface_sets.erase(it) : std::next(it);
+    for (auto it = graphs.begin(); it != graphs.end();) it = it->second.last_used + slots < frames ? graphs.erase(it) : std::next(it);
   }
 
   // Records step `step` of the tile variant, band by band (tile_mtl.mm).
@@ -522,8 +600,9 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
   S.rb.words.push_back(Readback::Cut);
 }
 
-Tier1Pass::Tier1Pass(Device& device, uint32_t width, uint32_t height, uint32_t slots, Limits limits, std::string_view variant)
-    : impl_(std::make_unique<Impl>(device, width, height, slots, limits, variant)) {}
+Tier1Pass::Tier1Pass(Device& device, uint32_t width, uint32_t height, uint32_t slots, Limits limits, std::string_view variant,
+                     expr::Evaluator evaluator)
+    : impl_(std::make_unique<Impl>(device, width, height, slots, limits, variant, evaluator)) {}
 Tier1Pass::~Tier1Pass() = default;
 
 const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
@@ -535,6 +614,7 @@ bool Tier1Pass::caches_mesh(const ir::Hash& h) const { return impl_->meshes.hold
 PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_steps, const ResourceFn& resources) {
   Impl& I = *impl_;
   I.meshes.next_frame();
+  ++I.frames;
   const S::Tier1Section& t1 = *snap.tier1();
   const S::ViewSection& view = *snap.view();
   if (t1.cards())
@@ -552,9 +632,9 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   bool per_step = view.steps()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {
     const S::Tier1Draw* d = t1.draws()->Get(i);
-    if (d->geometry_type() == S::Tier1Geometry::KernelGeometry)
-      refuse(ir::code("TIER1_KERNEL_GEOMETRY_UNSUPPORTED"), "tier1.draws[" + std::to_string(i) + "]: kernel geometry is drawn from K6.b");
     per_step = per_step || d->model()->size() > 1;
+    if (const S::KernelGeometry* k = d->geometry_as_KernelGeometry())
+      per_step = per_step || (k->params() && k->params()->size() > k->leaf_count());
   }
   p->steps3d = per_step ? shutter_steps : 1;
 
@@ -569,6 +649,12 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   std::map<const detail::Mesh*, bool> used;
   for (uint32_t i = 0; i < ndraws; ++i) {
     const S::Tier1Draw* d = t1.draws()->Get(i);
+    p->entities[i] = d->entity();
+    (d->translucent() ? p->translucent : p->opaque).push_back(i);
+    if (const S::KernelGeometry* k = d->geometry_as_KernelGeometry()) {
+      p->kernels.push_back(I.kernel_draw(i, *k, resources));
+      continue;
+    }
     ir::Hash h;
     std::memcpy(h.bytes.data(), d->geometry_as_MeshGeometry()->mesh()->bytes()->data(), 32);
     std::shared_ptr<const detail::Mesh> m = I.meshes.get(h, resources, i);
@@ -579,9 +665,9 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
     }
     for (uint32_t k = 0; k < p->steps3d; ++k) p->geometry[size_t(k) * ndraws + i] = {m->vertices, 0, m->indices, 0, m->index_count};
     p->meshes.push_back(std::move(m));
-    p->entities[i] = d->entity();
-    (d->translucent() ? p->translucent : p->opaque).push_back(i);
   }
+  p->mesh_buffers = p->vertex_buffers.size();
+  p->outputs.resize(p->kernels.size());
 
   p->steps.resize(p->steps3d);
   p->records.resize(size_t(p->steps3d) * ndraws);
@@ -646,7 +732,30 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
     }
   }
   I.meshes.evict();
+  I.evict_kernels();
   return p;
+}
+
+void Tier1Pass::prepass(CommandEncoder& enc, Prepared& p) {
+  Impl& I = *impl_;
+  if (p.kernels.empty()) return;
+  p.vertex_buffers.resize(p.mesh_buffers);
+  p.index_buffers.resize(p.mesh_buffers);
+  for (size_t j = 0; j < p.kernels.size(); ++j) {
+    Prepared::KernelDraw& kd = p.kernels[j];
+    expr::Outputs o = I.prepass->record(enc, *kd.surface, kd.grid, kd.leaves);
+    if (!o.buffer)
+      refuse(ir::code("TIER1_KERNEL_GEOMETRY_INVALID"), "tier1.draws[" + std::to_string(kd.draw) + "]: the pre-pass refuses it: " + o.error);
+    for (uint32_t k = 0; k < p.steps3d; ++k) {
+      const uint32_t sk = std::min(k, o.steps - 1);
+      p.geometry[size_t(k) * p.draw_count + kd.draw] = {o.buffer, o.draw_offset(sk), o.buffer, o.index_offset(sk), o.cells * 6};
+    }
+    if (std::find(p.vertex_buffers.begin(), p.vertex_buffers.end(), o.buffer) == p.vertex_buffers.end()) {
+      p.vertex_buffers.push_back(o.buffer);
+      p.index_buffers.push_back(o.buffer);
+    }
+    p.outputs[j] = std::move(o);
+  }
 }
 
 void Tier1Pass::begin(uint32_t s, const Prepared& p) {

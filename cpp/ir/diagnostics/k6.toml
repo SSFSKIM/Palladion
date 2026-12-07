@@ -32,10 +32,10 @@ severity = "error"
 summary = "Tier 0's output for this frame needs more bytes than one storage binding holds, and is refused rather than truncated."
 fix = "Render at a smaller output size or with fewer overlay steps (2D motion blur off makes the overlay one step)."
 
-[TIER1_KERNEL_GEOMETRY_UNSUPPORTED]
+[TIER1_KERNEL_GEOMETRY_INVALID]
 severity = "error"
-summary = "A Tier-1 draw holds KernelGeometry, which this build of the frame pipeline does not yet draw (gate K6.b draws K8's pre-pass)."
-fix = "Draw the surface as a mesh until K6.b is on trunk."
+summary = "The expression pre-pass refuses a Tier-1 draw's KernelGeometry: its outputs or leaf count do not match its ExprGraph, or its grid or job is of a size the pre-pass does not record (palladion/render/expr/abi.h)."
+fix = "Correct the named draw's KernelGeometry (the message gives the pre-pass's reason), or split a surface too large for one job."
 
 [TIER1_CARD_UNSUPPORTED]
 severity = "error"

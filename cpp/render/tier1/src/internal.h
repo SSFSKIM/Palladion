@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/render/expr/prepass.h"
 #include "palladion/render/tier1/tier1.h"
 
 namespace palladion::render::tier1::detail {
@@ -114,7 +115,19 @@ struct Prepared {
   std::vector<detail::DrawGeometry> geometry;       // step-major: steps3d x draw_count
   std::vector<rhi::CullMode> cull;                  // step-major (a model's winding may change per step)
   std::vector<std::uint32_t> opaque, translucent;   // draw indices, in draw order
-  std::vector<rhi::Buffer*> vertex_buffers, index_buffers;  // every buffer a draw reads, once
+  std::vector<rhi::Buffer*> vertex_buffers, index_buffers;  // every buffer a draw reads, once (meshes, then the pre-pass's)
+  std::size_t mesh_buffers = 0;                     // how many of each list are the meshes'
+
+  // KernelGeometry draws (FD11): the pre-pass records their streams once per submission of the
+  // frame (Tier1Pass::prepass), which points geometry[] of those draws at them.
+  struct KernelDraw {
+    std::uint32_t draw = 0;
+    std::shared_ptr<expr::Surface> surface;  // this frame's own: one recording per submission
+    expr::Grid grid;
+    std::vector<float> leaves;               // KernelGeometry.params, copied: the snapshot is read during submit only
+  };
+  std::vector<KernelDraw> kernels;
+  std::vector<expr::Outputs> outputs;        // per kernel draw: its last recording (holds its surface)
 
   const detail::DrawGeometry& geom(std::uint32_t step, std::uint32_t draw) const { return geometry[std::size_t(step) * draw_count + draw]; }
   rhi::CullMode cull_of(std::uint32_t step, std::uint32_t draw) const { return cull[std::size_t(step) * draw_count + draw]; }
