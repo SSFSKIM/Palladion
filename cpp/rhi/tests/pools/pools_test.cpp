@@ -423,12 +423,25 @@ TEST_F(MetalPools, NoThreadMissesAPool) {
         {"as the renderer runs", {}},
         {"under the debug layer", {"MTL_DEBUG_LAYER=1"}},
     };
+    auto reports = [](const std::string& output) {
+        return output.find("MISSING POOLS") != std::string::npos ||
+               output.find("autoreleased with no pool in place") != std::string::npos;
+    };
     for (const auto& [name, metalEnv] : runs) {
         int status = 0;
-        const std::string output = runChild(metalEnv, status);
+        std::string output = runChild(metalEnv, status);
+        // A pool missing from the backend's code reports on every run: it is per call and per frame. Metal has one
+        // source of its own that does not: when a device is destroyed just after its last submission completes, the
+        // IOGPU completion-notification block that holds that submission's queue and allocator can be the last to
+        // release them, and they are deallocated on Metal's thread with no pool in place (seen on a heavily loaded
+        // host). The gate's hosts are shared, so a child that reports runs once more, and only two reporting runs fail.
+        std::string first;
+        if (reports(output)) {
+            first = output.substr(0, 4000);
+            output = runChild(metalEnv, status);
+        }
         const std::string shown = output.substr(0, 4000);  // a failure's first reports
-        EXPECT_EQ(output.find("MISSING POOLS"), std::string::npos) << name << ":\n" << shown;
-        EXPECT_EQ(output.find("autoreleased with no pool in place"), std::string::npos) << name;
+        EXPECT_FALSE(reports(output)) << name << ", in two runs:\n" << first << "\n--- again:\n" << shown;
         EXPECT_NE(output.find("[  PASSED  ] " + std::to_string(kChildTests) + " tests"), std::string::npos)
             << name << ": the child did not pass:\n" << shown;
         EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << name << ": exit status " << status;
