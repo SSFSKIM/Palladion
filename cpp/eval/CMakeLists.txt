@@ -1,4 +1,35 @@
-# cpp/eval/ — owner K1 (C1 FD2). A stub from K0: replace it freely; keep the
-# directory building with `pld_library` / `pld_test` (cmake/Palladion.cmake).
-pld_library(pld_eval SOURCES eval.cpp)
-pld_test(pld_eval_test SOURCES tests/eval_test.cpp DEPS pld_eval)
+# cpp/eval/ — owner K1 (C1 FD2): ExprIR's operation table and CPU evaluators (value,
+# derivative, interval, f32 bound), the plot-break helper and the build stage that
+# validates expressions and binding times (FD4, FD11); scene evaluation joins at K1.d.
+pld_library(pld_eval
+  SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
+  PUBLIC_DEPS pld_ir)
+
+# S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
+pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld_eval)
+
+pld_test(pld_eval_test
+  SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
+          tests/plot_test.cpp tests/validate_test.cpp
+  DEPS pld_eval_testing)
+
+# The closed-package slider test (K1.b): the SDK writes the package in a fixture
+# step, and the test reads it in a process with no Python (none on its PATH).
+add_executable(pld_eval_slider_test tests/slider_test.cpp)
+target_compile_options(pld_eval_slider_test PRIVATE -Wall -Wextra)
+target_link_libraries(pld_eval_slider_test PRIVATE pld_eval GTest::gtest)
+set(_slider "${CMAKE_CURRENT_BINARY_DIR}/slider.pldn")
+add_test(NAME pld_eval_slider_package
+  COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/py/slider_scene.py"
+          --pld-ir $<TARGET_FILE:pld-ir> --out "${_slider}")
+set_tests_properties(pld_eval_slider_package PROPERTIES
+  FIXTURES_SETUP slider_package ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
+add_test(NAME pld_eval_slider COMMAND pld_eval_slider_test "${_slider}")
+set_tests_properties(pld_eval_slider PROPERTIES FIXTURES_REQUIRED slider_package ENVIRONMENT "PATH=")
+
+# The Python side of the table: the tracer's ops, NumPy faithfulness, constant
+# evaluation and the build's binding-time diagnostics, through pld-ir.
+add_test(NAME pld_eval_python
+  COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
+set_tests_properties(pld_eval_python PROPERTIES
+  ENVIRONMENT "PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python")

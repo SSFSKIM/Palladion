@@ -1,8 +1,9 @@
 // The build stages K1 owns (C1 FD3), as library calls the daemon's build job (K9)
-// sequences. At K1.a the build turns a wire container into a package: verify the
-// wire, hash, sort and deduplicate the resources, assign node ids, repack the IR
-// with every default stored, and hash it. Later stages (binding-time validation,
-// the timing solve, track resolution, bakes) join here.
+// sequences; library `pld_ir_build`. The build turns a wire container into a
+// package: verify the wire, hash, sort and deduplicate the resources, assign node
+// ids, repack the IR with every default stored, validate expressions and binding
+// times (cpp/eval's validate.h), and hash it. Later stages (the timing solve, track
+// resolution, bakes) join here.
 #pragma once
 #include <cstdint>
 #include <optional>

@@ -1,0 +1,242 @@
+"""The Python side of the operation table (C1 FD4: the tracer is checked against the
+table) and the build's binding-time diagnostics, end to end through `pld-ir`.
+
+- Every ExprOp has a row with its four rules; every op the tracer emits has the
+  arity and types its row states.
+- Every NumPy function the tracer maps onto ops traces faithfully: the C++ evaluator
+  (`pld-ir eval`) gives NumPy's value at special and random points.
+- `float()` of a constant agrees with the C++ evaluator for every op.
+- RUNTIME_INPUT_IN_BAKED_SINK names the author's file and line for each baked sink.
+
+Run by ctest (`pld_eval_python`), which passes the built `pld-ir` in PALLADION_PLD_IR.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import math
+import os
+import struct
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from palladion import expr as E
+from palladion.core import Flex, Grid, Group, ParametricCurve, Scene
+from palladion.expr import Op
+from palladion.ir import schema_fb as fb
+
+PLD_IR = os.environ.get("PALLADION_PLD_IR", "")
+if not PLD_IR:
+    pytest.fail("PALLADION_PLD_IR is not set: this test runs under ctest (pld_eval_python)", pytrace=False)
+
+OPS = {name: value for name, value in vars(fb.ExprOp).items() if not name.startswith("_")}
+
+
+def table() -> dict[str, dict]:
+    out = subprocess.run([PLD_IR, "ops"], capture_output=True, text=True, check=True).stdout
+    return {row["name"]: row for row in map(json.loads, out.splitlines())}
+
+
+def test_every_op_has_a_row_with_its_four_rules() -> None:
+    rows = table()
+    assert set(rows) == set(OPS)
+    for name, row in rows.items():
+        assert row["id"] == OPS[name]
+        assert all(row["rules"][r] for r in ("value", "derivative", "interval", "f32_bound")), name
+        assert row["rules"]["decide"] == ("decision" in row["flags"]), name
+
+
+def traced_ops() -> dict[int, E.Expr]:
+    """One node per op, each built the way an author's code builds it."""
+    x, y = E.param(0), E.param(1)
+    c = x < y
+    loop_result = E.loop(3, 0.0, lambda k, s: s + k * x)
+    loop = loop_result.args[0]
+    built = [E.const(1.0), E.time(), E.runtime_input(0), x, x + y, x - y, x * y, x / y, -x, x ** y,
+             np.sin(x), np.cos(x), np.tan(x), np.arcsin(x), np.arccos(x), np.arctan(x), np.arctan2(x, y),
+             np.sinh(x), np.cosh(x), np.tanh(x), np.exp(x), np.log(x), np.sqrt(x), abs(x), np.floor(x), np.ceil(x),
+             np.minimum(x, y), np.maximum(x, y), c, x <= y, E.eq(x, y), ~c, c & (x > 0), c | (x > 0),
+             np.where(c, x, y), loop, loop_result]
+    nodes = {e.op: e for e in built}
+    g = E.Graph()
+    g.index(loop_result)
+    for n in g.nodes:
+        nodes.setdefault(n.op, n)
+    return nodes
+
+
+def test_the_tracer_emits_what_the_table_states() -> None:
+    rows = table()
+    nodes = traced_ops()
+    assert set(nodes) == set(OPS.values()), "an op the tracer cannot build"
+    by_id = {row["id"]: row for row in rows.values()}
+    type_name = {E.Type.F64: "f64", E.Type.Bool: "bool", E.Type.Tuple: "tuple"}
+    for op, e in nodes.items():
+        row = by_id[op]
+        if "variadic" in row["flags"]:
+            assert len(e.args) % 2 == 0 and e.type == E.Type.Tuple
+            continue
+        assert len(e.args) == row["arity"], row["name"]
+        for arg, want in zip(e.args, row["operands"]):
+            assert want == "any" and arg.type in (E.Type.F64, E.Type.Bool) or type_name[arg.type] == want, row["name"]
+        assert row["result"] == "any" or type_name[e.type] == row["result"], row["name"]
+
+
+# ---------------------------------------------------------------- evaluation through pld-ir
+
+def evaluate(exprs: list[E.Expr], points: list[tuple[float, ...]], tmp_path: Path) -> np.ndarray:
+    """Each expression's C++ value at each point (Param i = point[i])."""
+    g = E.Graph()
+    index = [g.index(e) for e in exprs]
+    path = tmp_path / "graph.bin"
+    path.write_bytes(g.to_bytes())
+    lines = "".join("p=" + ",".join(float(v).hex() for v in p) + "\n" for p in points)
+    out = subprocess.run([PLD_IR, "eval", str(path)], input=lines, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    rows = [line.split() for line in out.stdout.splitlines()]
+    return np.array([[float.fromhex(r[i]) for i in index] for r in rows])
+
+
+SPECIALS = [0.0, -0.0, 0.5, -0.5, 1.0, -1.0, 2.0, -2.5, 3.0, math.pi / 2, 1e300, -1e-310, math.inf, -math.inf, math.nan]
+# Correctly rounded or exact: NumPy and C must agree bit for bit. The rest are libm
+# calls, which NumPy may route through its own SIMD code: within a few ulps.
+EXACT = {np.add, np.subtract, np.multiply, np.true_divide, np.negative, np.positive, np.absolute, np.fabs, np.sqrt,
+         np.floor, np.ceil, np.minimum, np.maximum, np.square, np.less, np.less_equal, np.greater,
+         np.greater_equal, np.equal, np.logical_not, np.logical_and, np.logical_or}
+
+
+# NumPy's own result for an equal pair of zeros differs by host (arm64 orders -0 below
+# +0, x86 returns the second operand); the table fixes -0 < +0 and the Python
+# constant evaluator follows the table, so only these compare zero signs loosely here.
+HOST_ZERO_SIGN = {np.minimum, np.maximum}
+
+
+def ulps(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    ia, ib = a.view(np.int64), b.view(np.int64)
+    ia = np.where(ia < 0, np.int64(-0x8000000000000000) - ia, ia)
+    ib = np.where(ib < 0, np.int64(-0x8000000000000000) - ib, ib)
+    return np.abs(ia - ib)
+
+
+def agree(got: np.ndarray, want: np.ndarray, exact: bool, what: str, zero_sign: bool = True) -> None:
+    want = np.asarray(want, dtype=np.float64)
+    nan = np.isnan(want)
+    assert (np.isnan(got) == nan).all(), f"{what}: NaN where NumPy has none, or the reverse"
+    g, w = got[~nan], want[~nan]
+    if not zero_sign:
+        g, w = g + 0.0, w + 0.0  # -0 + 0 is +0
+    if exact:
+        assert (g.view(np.uint64) == w.view(np.uint64)).all(), f"{what}: {g[g != w][:4]} vs {w[g != w][:4]}"
+    else:
+        same_inf = np.isinf(w) & (g == w)
+        bad = ~same_inf & (ulps(g, w) > 4)
+        assert not bad.any(), f"{what}: {g[bad][:4]} vs NumPy's {w[bad][:4]}"
+
+
+def points(arity: int, rng: np.random.Generator) -> np.ndarray:
+    grid = np.array(np.meshgrid(*[SPECIALS] * arity)).reshape(arity, -1).T
+    random = rng.uniform(-4, 4, size=(400, arity))
+    return np.concatenate([grid, random])
+
+
+def test_numpy_functions_trace_faithfully(tmp_path: Path) -> None:
+    rng = np.random.default_rng(20261206)
+    x, y = E.param(0), E.param(1)
+    for ufunc, fn in E.UFUNCS.items():
+        bool_in = ufunc in (np.logical_not, np.logical_and, np.logical_or)
+        args = (x > 0, y > 0)[: ufunc.nin] if bool_in else (x, y)[: ufunc.nin]
+        traced = fn(*args)
+        e = E.where(traced, 1.0, 0.0) if traced.type == E.Type.Bool else traced
+        pts = points(ufunc.nin, rng)
+        got = evaluate([e], [tuple(p) for p in pts], tmp_path)[:, 0]
+        with np.errstate(all="ignore"):
+            inputs = [pts[:, i] > 0 if bool_in else pts[:, i] for i in range(ufunc.nin)]
+            want = ufunc(*inputs).astype(np.float64)
+        agree(got, want, ufunc in EXACT, ufunc.__name__, zero_sign=ufunc not in HOST_ZERO_SIGN)
+    pts = points(2, rng)
+    for name, traced, direct in [
+        ("where", np.where(x > y, x, y * 2), lambda a, b: np.where(a > b, a, b * 2)),
+        ("clip", np.clip(x, -1.5, y), lambda a, b: np.clip(a, -1.5, b)),
+    ]:
+        got = evaluate([traced], [tuple(p) for p in pts], tmp_path)[:, 0]
+        with np.errstate(all="ignore"):
+            agree(got, direct(pts[:, 0], pts[:, 1]), True, name, zero_sign=name != "clip")
+
+
+def test_constant_evaluation_agrees_with_the_cpp_evaluator(tmp_path: Path) -> None:
+    exprs = []
+    for a in SPECIALS:
+        exprs += [E.sin(a), E.tan(a), E.arcsin(a), E.arccos(a), E.arctan(a), E.sinh(a), E.cosh(a), E.tanh(a),
+                  E.exp(a), E.log(a), E.sqrt(a), E.floor(a), E.ceil(a), abs(E.const(a)), -E.const(a)]
+        for b in SPECIALS[::2]:
+            ca = E.const(a)
+            exprs += [ca + b, ca - b, ca * b, ca / b, ca ** b, E.arctan2(a, b), E.minimum(a, b), E.maximum(a, b),
+                      E.where(ca < b, 1.0, 0.0), E.where(ca <= b, 1.0, 0.0), E.where(E.eq(a, b), 1.0, 0.0)]
+    exprs.append(E.loop(5, (1.0, 0.0), lambda k, p, s: (p * 0.5, s + p * k))[1])
+    got = evaluate(exprs, [()], tmp_path)[0]
+    want = np.array([float(e) for e in exprs])
+    for i, e in enumerate(exprs):  # both call the same libm: bit for bit
+        agree(got[i:i + 1], want[i:i + 1], True, repr(e))
+
+
+# ---------------------------------------------------------------- binding times, end to end
+
+def build(scene: Scene, tmp: Path) -> subprocess.CompletedProcess:
+    wire = tmp / "scene.wire"
+    scene.write_wire(wire)
+    return subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp / "scene.pldn")], capture_output=True, text=True)
+
+
+def diagnostics(p: subprocess.CompletedProcess) -> list[dict]:
+    return [json.loads(line) for line in p.stderr.splitlines() if line.startswith("{")]
+
+
+def here() -> int:
+    return inspect.currentframe().f_back.f_lineno
+
+
+@pytest.mark.parametrize("sink", ["flex_gap", "flex_padding", "grid_gap", "spring_target", "time_times_input"])
+def test_a_runtime_input_in_a_baked_sink_is_refused_at_its_line(sink: str, tmp_path: Path) -> None:
+    scene = Scene()
+    slider = scene.runtime_input("slider", 0.5)
+    beat = scene.beat(1.0)
+    scene.timeline = beat
+    if sink == "flex_gap":
+        line = here() + 1
+        node = Flex(gap=slider * 0.1)
+    elif sink == "flex_padding":
+        line = here() + 1
+        node = Flex(padding=slider + 0.25)
+    elif sink == "grid_gap":
+        line = here() + 1
+        node = Grid(columns=2, row_gap=slider)
+    elif sink == "time_times_input":
+        line = here() + 1
+        node = Flex(gap=E.time() * slider)
+    else:
+        node = Group()
+        line = here() + 1
+        node.spring("opacity", target=slider, during=beat, stiffness=100, damping=20)
+    scene.add(node)
+    p = build(scene, tmp_path)
+    assert p.returncode == 1
+    found = [d for d in diagnostics(p) if d["code"] == "RUNTIME_INPUT_IN_BAKED_SINK"]
+    assert len(found) == 1, p.stderr
+    assert found[0]["file"].endswith("test_table_python.py") and found[0]["line"] == line, found[0]
+    assert "'slider'" in found[0]["message"]
+
+
+def test_runtime_inputs_and_loops_where_values_are_evaluated_at_run_time_build(tmp_path: Path) -> None:
+    scene = Scene()
+    slider = scene.runtime_input("slider", 0.5)
+    curve = ParametricCurve(lambda t: (t, E.summation(20, lambda k: E.sin((2 * k + 1) * t) / (2 * k + 1)) * slider),
+                            (0.0, 6.0))
+    curve.opacity = slider
+    scene.add(Flex(curve, gap=E.time() * 0.1))  # time alone is baked at its key poses
+    p = build(scene, tmp_path)
+    assert p.returncode == 0, p.stderr
+    assert diagnostics(p) == []
