@@ -79,3 +79,16 @@ def test_a_word_pin_as_documented_solves_on_the_grid(tmp_path, offset, frames):
     at = {iv.get("label"): solved[i] for i, iv in enumerate(intervals) if iv.get("label")}
     assert at["voice"]["start"] == 60
     assert at["pinned"]["start"] == 60 + frames
+
+
+def test_a_narrations_role_survives_a_generic_registration():
+    s = Scene(fps=30)
+    leaf = s.narration(AUDIO, size=10, duration_flicks=30 * F30)
+    s.blob(AUDIO, size=10)  # a helper naming the same blob with no role
+    s.timeline = s.seq(leaf)
+    pkg = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir)
+    assert pkg.Blobs(0).Role() == b"narration"
+    t = Scene(fps=30)
+    t.blob(AUDIO, size=10, role="image")
+    with pytest.raises(ValueError, match="role 'image'"):
+        t.narration(AUDIO, size=10, duration_flicks=30 * F30)

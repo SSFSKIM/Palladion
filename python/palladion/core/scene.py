@@ -85,7 +85,10 @@ class Scene:
         if not isinstance(sha256, str) or not _DIGEST.match(sha256):
             raise ValueError(f"a blob is named by its 64-hex-digit SHA-256 digest, not {sha256!r}; "
                              "a package never holds a URL")
-        self._blobs[bytes.fromhex(sha256)] = (int(size), role)
+        digest = bytes.fromhex(sha256)
+        if not role and digest in self._blobs:
+            role = self._blobs[digest][1]  # a role already given (a narration's) is kept
+        self._blobs[digest] = (int(size), role)
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
                   label: str = "") -> T.Interval:
@@ -98,6 +101,9 @@ class Scene:
         duration = duration_flicks
         if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
             raise ValueError(f"a narration's duration_flicks is a positive whole number of Flicks, got {duration!r}")
+        held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
+        if held is not None and held[1] not in ("", "narration"):
+            raise ValueError(f"blob {sha256} is already named with role {held[1]!r}, not narration")
         self.blob(sha256, size=size, role="narration")
         f = self.frame
         length = -(-duration // f) * f

@@ -1,6 +1,7 @@
 #include "palladion/eval/validate.h"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -330,6 +331,10 @@ bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnost
     if (iv->group() != schema::IntervalGroup::Leaf) fail("its interval is not a leaf");
     if (num > 0 && den > 0) {
       const std::int64_t frame = kFlicksPerSecond * den / num;  // whole: the frame rate's check
+      if (c->duration() > std::numeric_limits<std::int64_t>::max() - frame) {
+        fail("its duration rounded up to the frame grid is not representable");
+        continue;
+      }
       const std::int64_t rounded = (c->duration() + frame - 1) / frame * frame;
       if (iv->min() != rounded || iv->preferred() != rounded || iv->max() != rounded)
         fail("its interval's min, preferred and max must all be its duration rounded up to the frame grid (" +
@@ -348,24 +353,32 @@ bool check_narration_overlap(const schema::ScenePackage& pkg, std::span<const sc
     const schema::NarrationClip* c = clips->Get(k);
     return "narration " + std::to_string(k) + (c->key() ? " \"" + c->key()->str() + "\"" : std::string());
   };
+  // In order of solved start, each clip against the one that plays latest so far: O(n log n),
+  // and one diagnostic per clip that starts while another still plays.
+  std::vector<std::uint32_t> order;
+  for (std::uint32_t k = 0; k < clips->size(); ++k)
+    if (clips->Get(k)->interval() < solved.size()) order.push_back(k);  // else check_narrations refused it
+  auto span = [&](std::uint32_t k) -> const schema::SolvedInterval& { return solved[clips->Get(k)->interval()]; };
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::uint32_t a, std::uint32_t b) { return span(a).start() < span(b).start(); });
   bool ok = true;
-  for (std::uint32_t a = 0; a < clips->size(); ++a)
-    for (std::uint32_t b = a + 1; b < clips->size(); ++b) {
-      const std::uint32_t ia = clips->Get(a)->interval(), ib = clips->Get(b)->interval();
-      if (ia >= solved.size() || ib >= solved.size()) continue;  // check_narrations has refused it
-      const std::int64_t from = std::max(solved[ia].start(), solved[ib].start());
-      const std::int64_t to = std::min(solved[ia].end(), solved[ib].end());
-      if (from >= to) continue;
-      ir::Diagnostic& d = diagnostics.add(ir::code("NARRATION_OVERLAP"), name(a) + " and " + name(b) +
+  for (std::size_t i = 1, latest = 0; i < order.size(); ++i) {
+    const std::uint32_t a = order[latest], b = order[i];
+    const std::int64_t from = span(b).start(), to = std::min(span(a).end(), span(b).end());
+    if (from < to) {
+      ir::Diagnostic& d = diagnostics.add(ir::code("NARRATION_OVERLAP"), name(std::min(a, b)) + " and " +
+                                                                            name(std::max(a, b)) +
                                                                             " both play from frame " +
                                                                             std::to_string(from) + " to frame " +
                                                                             std::to_string(to - 1));
-      if (const schema::Provenance* p = comp->timing()->intervals()->Get(ib)->provenance()) {
+      if (const schema::Provenance* p = comp->timing()->intervals()->Get(clips->Get(b)->interval())->provenance()) {
         if (p->file()) d.file = p->file()->str();
         d.line = p->line();
       }
       ok = false;
     }
+    if (span(b).end() > span(a).end()) latest = i;
+  }
   return ok;
 }
 
