@@ -151,7 +151,7 @@ A speech entry (audio and word timestamps locked as one asset):
   "approval": {"by": "policy:speech-auto", "at": "2026-12-07T10:00:00Z", "blob": "sha256:…"},
   "go_ahead": null,
   "provenance": {
-    "provider": "elevenlabs", "account": "elevenlabs:3f9a1c0b77d2", "attempt": 1,
+    "provider": "elevenlabs", "account": "elevenlabs:studio", "attempt": 1,
     "client_request_id": "pldn-b661c6702d944beca1aeab84e79cd978",
     "provider_ids": {"request-id": "…", "history-item-id": "…"},
     "cost": {"amount": "882", "unit": "credits"},
@@ -209,7 +209,7 @@ A video entry differs in `media`, and adds `conditioning` and a real approval an
 
 ### C6-D9. Ledger and attempt state machine (binding)
 
-One SQLite database, WAL mode, every transition its own `BEGIN IMMEDIATE` transaction, synchronous and full-fsync settings such that a committed transition survives power loss. Spend is accounted per `(provider account, budget period)`: the account is a configured label or `"<provider>:" + sha256(key)[:12]`; the period is the UTC calendar month of the reservation. An attempt keeps its id, its client request id and its period for life.
+One SQLite database, WAL mode, every transition its own `BEGIN IMMEDIATE` transaction, synchronous and full-fsync settings such that a committed transition survives power loss. Spend is accounted per `(provider account, budget period)`: the account is a configured label (`"<provider>:<label>"`, kept in configuration under `$PALLADION_HOME`), which is what a lock entry's `provenance.account` carries; the key-fingerprint form `"<provider>:" + sha256(key)[:12]` is a fallback only the local ledger holds and never enters a committed file. *Why:* the repository is treated as public, so nothing that identifies the owner's accounts (account ids, endpoints, hostnames, key fingerprints) is committed; endpoints and the relay URL likewise come from the environment or `$PALLADION_HOME` configuration, never from committed defaults; the period is the UTC calendar month of the reservation. An attempt keeps its id, its client request id and its period for life.
 
 | State | Entered when | Next |
 |---|---|---|
