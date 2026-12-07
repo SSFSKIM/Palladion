@@ -1,0 +1,39 @@
+# Phase 1 Interface Ledger
+
+> **Parent:** `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, rule `P1-D4`. Opened 2026-12-07 when Wave 1 (`C1`, with `C6` beside it) dispatched.
+
+This ledger coordinates; what is on trunk is the contract. It records every shared record, file format, diagnostic code and diagnostic buffer with its owner and consumers, and the shared files with the order they land in. Its one writer is the session holding the Phase 1 composite, which is also the schema owner. A child proposes an entry, or a change to one, in its own ledger or report. The writer records it here, and lands shared IR additions on trunk itself; children rebase onto them.
+
+## Rules
+
+- **Schema:** FlatBuffers explicit field ids are contiguous from zero, so no child reserves an id range. A shared IR addition reaches trunk only through the schema owner.
+- **Entries:** a name enters with its owner, its consumers, the milestone it lands in and its status: `proposed`, `on trunk <commit>`, or `changed <commit>` with a line on what moved.
+- **Before a consumer codes against an entry** that is only `proposed`, its owner confirms the shape here. A consumer that needs a change asks the owner through this ledger's writer and does not fork the shape.
+
+## Entries
+
+| Name | Kind | Owner | Consumers | Lands in | Status |
+|---|---|---|---|---|---|
+| `ScenePackage` schema, `.pldn` wire form, canonical hash | IR record, file format | schema owner; first implementation `C1` G2 | every child; `P5` | `C1` G2 | proposed |
+| Diagnostic codes (`RUNTIME_INPUT_IN_BAKED_SINK`, `GRID_INFEASIBLE`, `AMBIGUOUS_PREDECESSOR`, `PROPERTY_CONFLICT`, and those added later) | diagnostic codes | `C1` G2 (registry); each child adds its own here | `C8` (consumers), `C3` | `C1` G2 | proposed |
+| `EvaluatedScene`, `FrameSnapshot`, frame key, render key, render epoch (`X4`) | records | `C1` G6 | `C2`, `C4`, `C5`, `C7` (chunk keys), `C11` | `C1` G6 | proposed |
+| Entity-id buffer (`X4`) | diagnostic buffer | `C1` G4 | `C2`, `C5`, `C8`, `C9` | `C1` G4 | proposed |
+| RHI interface (`cpp/rhi/`), with pass-level declarations, non-blocking submission and the per-capability pass mechanism (root `I6`) | C++ interface | `C1` G3 | `C2`, `C4`, `C5`, `C7`, `C11` | `C1` G3 | proposed; starting point `spikes/s3/rhi/rhi.h` on `spike/s3` |
+| Render preset field fixing each pass implementation and the expression evaluator | record | `C1` G3, G4 | `C4`, `C5`, `C9`, `C11` | `C1` G3 | proposed |
+| Encoder hand-off (who holds a surface or buffer when) | C++ interface | `C1` G4 | `C7` | `C1` G4 | proposed |
+| Request manifest | file format | `C6` (first milestone) | `C1` (fixture), `C3`, `C10` | `C6` M1 | proposed |
+| Lockfile | file format | `C6` (first milestone) | `C1` (speech fixture converts to it), `C7`, `C9` (`A4`), `C10` | `C6` M1 | proposed |
+| Speech asset: audio and word timestamps locked as one asset | record in the lockfile | `C6` | `C1` (fixture), `C3` (cue scheduling), `C7` (narration mux) | `C6` M1 | proposed |
+| Blob store API (put, get, verify, push, hydrate; addressed by hash) | library interface | `C6` | `C2` (SVG, images), `C5` (glTF), `C7` (media in), `C9` (`A4`) | `C6` | proposed |
+| Spend ledger (outside the repository, keyed by provider account and budget period) | file format | `C6` | `C9` (`A5`) | `C6` | proposed |
+| Webhook relay (an HTTPS endpoint that records provider callbacks durably, keyed by client identifier) | service | this composite's session provisions it; `C6` consumes | `C6` | when `C6` asks | proposed |
+
+## Shared files and landing order
+
+| File or directory | Owner | Order |
+|---|---|---|
+| `cpp/ir/` schema files | schema owner | lands through the schema owner only |
+| Top-level build (`CMakeLists.txt`, toolchain files), CI configuration, `.gitignore` | `C1` G1 | `C1` lands the build and CI skeleton first. Until then `C6` keeps everything under `python/palladion_materializer/` (code, tests, its own `pyproject.toml`) and runs its tests locally; afterwards it adds its CI job as its own file |
+| `python/palladion/` | `C1` | — |
+| `python/palladion_materializer/` | `C6` | — |
+| `examples/` | `C1` opens it with the `G4` fixture | each child adds scenes to the supported list as they land |
