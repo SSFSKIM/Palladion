@@ -95,13 +95,13 @@ struct RowOut {
   };
   std::vector<uint32_t> cmds, data;
   std::vector<Entry> entries;
-  uint64_t mask_px = 0, alpha_px = 0, fill_px = 0, gap_violations = 0;
+  uint64_t mask_px = 0, alpha_px = 0, fill_px = 0, gap_violations = 0, self_mask_px = 0, complex4 = 0;
   uint32_t cmd_base = 0, data_base = 0;
   void clear() {
     cmds.clear();
     data.clear();
     entries.clear();
-    mask_px = alpha_px = fill_px = gap_violations = 0;
+    mask_px = alpha_px = fill_px = gap_violations = self_mask_px = complex4 = 0;
   }
 };
 
@@ -398,6 +398,7 @@ struct StripBuilder::Impl {
             }
           push_span(xt, xt + 4, kOpMask, off);
           ro.mask_px += 16;
+          if (cfg.mode == Mode::Hybrid64 && s.counts[size_t(tile)] < 2) ro.self_mask_px += 16;
         }
       } else {
         float acc[4][4];
@@ -518,6 +519,8 @@ struct StripBuilder::Impl {
       emit_spans(s, it.paint);
     }
     const int t4_per_wt = ww / 4;
+    if (cfg.mode != Mode::Analytic)
+      for (uint8_t c : s.counts) ro.complex4 += c >= 2;
     for (int w = 0; w < ntw; ++w) {
       auto& v = s.wt_cmds[size_t(w)];
       if (v.empty()) continue;
@@ -609,6 +612,8 @@ struct StripBuilder::Impl {
       st.alpha_px += r.alpha_px;
       st.fill_px += r.fill_px;
       st.gap_violations += r.gap_violations;
+      st.self_mask_px += r.self_mask_px;
+      st.complex_tiles4 += r.complex4;
     }
     o.commands.resize(cb);
     o.data.resize(db);

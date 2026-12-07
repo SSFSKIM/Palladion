@@ -31,3 +31,37 @@ hosts = ["cross"]
 consumes = [{ job = "tier0-strip-hashes", hosts = ["mac", "l4"] }]
 run = 'python3 perf/tools/pdl/tier0_hashes.py --compare "$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" "$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" --lines 1154'
 groups = ["premerge"]
+
+[[job]]
+# Gate K5.b: Tier 0's GPU resolve against its CPU mirror within FD15 (colour within one code, b_s
+# and entity indices identical) on the four fixtures, frames 0-3 at 1080p and 4K, in every mode and
+# wide-tile width, every width bit-identical to every other (so the width stays outside the preset
+# key, FD8), under the backend's validation with zero errors: Metal on the mini, Vulkan on the L4.
+# Frames and the b_s and entity hashes land in the artifacts for `tier0-xbackend`. The resolve's
+# unit tests (Y5 from a snapshot, frames in flight against oracle mode) run in K0's gpu-smoke.
+name = "tier0-gpu"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 perf/tools/pdl/gpu_check.py --bin build/release/bin --out "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 20
+
+[[job]]
+# K5's member of xbackend (FD15: Metal against Vulkan for 2D, every pixel within one code): the
+# GPU resolve's frames (colour and b_s) from the mini against the L4's, and their b_s and entity
+# hashes equal. Run inside the inputs directory: pld-compare's report names its inputs.
+name = "tier0-xbackend"
+hosts = ["cross"]
+consumes = [{ job = "tier0-gpu", hosts = ["mac", "l4"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && compare="$PWD/build/release/bin/pld-compare" && cd "$PALLADION_GATE_INPUTS/tier0-gpu" && "$compare" dir mac/frames/ l4/frames/ --profile within-1 > "$PALLADION_ARTIFACTS/tier0-xbackend.json" && test "$(wc -l < mac/exact.tsv)" -eq 96 && cmp -s mac/exact.tsv l4/exact.tsv && echo "192 frames within one code, 96 b_s and entity hashes equal"'
+groups = ["xbackend", "premerge"]
+
+[[job]]
+# W-math replayed through production Tier 0 (FD16, a measurement and not in premerge: the capture
+# is the owner's and is read only from the blob store). Timed under the machine's measurement lock,
+# validation off; the job's output is the figures (perf/tools/pdl/replay.sh).
+name = "tier0-replay"
+hosts = ["mini", "l4"]
+blobs = "ci/blobs/k5.json"
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-tier0-gpu > /dev/null && perf/tools/pdl/replay.sh "$PALLADION_GATE_BLOBS/W-math.pdl" "$PALLADION_ARTIFACTS"'
+timeout = 90

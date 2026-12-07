@@ -76,6 +76,9 @@ inline constexpr uint32_t kPaintOpaque = 1u << 8;
 struct StripStats {  // not part of the buffer's identity
   uint64_t segments = 0, commands = 0, mask_px = 0, alpha_px = 0, fill_px = 0, complex_tiles = 0;
   uint64_t gap_violations = 0;  // a uniform gap between tiles that was not uniform: always 0 unless broken
+  uint64_t self_mask_px = 0;    // of mask_px, those in 4 x 4 tiles with one draw's edges (hybrid64's
+                                // masks for a draw's own overlapping edges)
+  uint64_t complex_tiles4 = 0;  // 4 x 4 tiles where edges of two or more draws meet
   double flatten_ms = 0, rows_ms = 0, assemble_ms = 0, total_ms = 0;
 };
 

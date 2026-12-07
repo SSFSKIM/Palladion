@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -168,7 +169,7 @@ TEST_P(GpuResolveTest, Y5FromASnapshotWithOneStepAndWithN) {
 TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
   // Six different frames through three slots under derived synchronisation, against the same
   // frames one at a time on an oracle device; frame sizes change on the way, so slots regrow.
-  std::vector<Scene> scenes;
+  std::deque<Scene> scenes;  // a Scene's draws point into it: never copied
   for (int f = 0; f < 6; ++f) scenes.push_back(busy_scene(float(f) * 3.5f));
   std::vector<StripBuffer> sbs;
   for (int f = 0; f < 6; ++f) {

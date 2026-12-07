@@ -24,3 +24,11 @@ set_tests_properties(pld_tier0_fixtures PROPERTIES LABELS reference)
 add_test(NAME pld_tier0_judge_selftest
   COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_judge.py"
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Tier 0's GPU resolve over PDL lists: the check against the CPU mirror on the fixtures (the gate's
+# tier0-gpu) and the timed replay of W-math (tier0-replay), ci/jobs.d/k5.toml.
+find_package(ZLIB REQUIRED)
+add_executable(pld-tier0-gpu tools/pld_tier0_gpu.cpp)
+target_compile_options(pld-tier0-gpu PRIVATE -Wall -Wextra)
+target_link_libraries(pld-tier0-gpu PRIVATE pld_perf_pdl pld_render_tier0_gpu BLAKE3::blake3 ZLIB::ZLIB)
+set_target_properties(pld-tier0-gpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
