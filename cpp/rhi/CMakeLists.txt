@@ -27,3 +27,7 @@ pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_sync_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 add_subdirectory(tests/battery)
+
+# Pass variants and the render preset (FD8): resolution and the preset key, which needs K1's schema and canonical hash.
+pld_library(pld_rhi_preset SOURCES src/preset.cpp PUBLIC_DEPS pld_rhi pld_ir)
+pld_test(pld_rhi_preset_test SOURCES tests/preset_test.cpp DEPS pld_rhi_preset)
