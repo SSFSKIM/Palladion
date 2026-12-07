@@ -31,7 +31,7 @@ struct TileStepDesc {
     TileMode mode = TileMode::Store;
     uint32_t width = 0, height = 0;
     uint32_t k = 0;                    // fragments per sample kept in the tile; 0 = the mode's default (2 or 1)
-    uint32_t blockFragments = 4;       // fragments per overflow block, 1..8
+    uint32_t blockFragments = 1;       // fragments per overflow block, 1..8 (1 = a plain linked list)
     uint32_t stripes = 64;             // allocation stripes of the overflow pool, 1..256
     bool nearestInTile = false;        // eviction policy: false = the first K to arrive stay; true = the nearest K stay
     bool writeResolved = true;         // Composite: also write resolvedOW / resolvedS / edgeIndex and the unresolved store

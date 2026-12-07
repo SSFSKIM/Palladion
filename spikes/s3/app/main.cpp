@@ -72,7 +72,7 @@ int cmdRender(int argc, char** argv) {
     opt.abufBands = uint32_t(atoi(app::argValue(argc, argv, "--bands", "1")));
     opt.edgeFraction = float(atof(app::argValue(argc, argv, "--edge-fraction", "1.0")));
     opt.tileK = uint32_t(atoi(app::argValue(argc, argv, "--tile-k", "0")));
-    opt.tileBlock = uint32_t(atoi(app::argValue(argc, argv, "--tile-block", "4")));
+    opt.tileBlock = uint32_t(atoi(app::argValue(argc, argv, "--tile-block", "1")));
     opt.tileStripes = uint32_t(atoi(app::argValue(argc, argv, "--tile-stripes", "64")));
     opt.tileNearest = app::argFlag(argc, argv, "--tile-nearest");
     opt.tileStored = app::argFlag(argc, argv, "--tile-stored");
