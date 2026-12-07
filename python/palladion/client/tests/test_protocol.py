@@ -79,6 +79,17 @@ def _result(payload: bytes) -> bytes:
     return _body(protocol._message(b, w.Body.Result, w.ResultEnd(b)))
 
 
+@pytest.mark.parametrize("payload, sizes", [(bytes(protocol.MAX_MESSAGE + 1), []),
+                                            (b"", [protocol.MAX_RESOURCE + 1])])
+def test_a_submission_over_the_limits_is_refused_before_it_is_encoded(monkeypatch, payload, sizes):
+    def no_builder(*_args):
+        raise AssertionError("the submission was encoded before its limits were checked")
+
+    monkeypatch.setattr(protocol.flatbuffers, "Builder", no_builder)
+    with pytest.raises(ProtocolError, match="over"):
+        protocol.submit(1, "test.echo", {}, payload, sizes)
+
+
 def test_parse_reads_a_result():
     assert protocol.parse(_result(b"xyz")) == protocol.Result(3, w.JobStatus.Failed, "why", b"xyz", (4,))
 

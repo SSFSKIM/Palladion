@@ -274,6 +274,22 @@ def decode_measure(payload: bytes) -> list[Measurement]:
     return out
 
 
+# The most stop's last read takes: far more than a daemon's whole reply to a stop
+# (Welcome, Queued, Started, Result: a few KiB), so a peer still sending past it is not
+# answering the stop.
+_LAST_READ = 64 << 10
+
+
+def _above_stdio(fd: int) -> int:
+    """`fd`, moved above 2 when it is one of 0-2 (the original closed once moved): a
+    child's stdio setup overwrites 0-2, so no descriptor a child inherits may sit there."""
+    if fd > 2:
+        return fd
+    moved = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
+    os.close(fd)
+    return moved
+
+
 def _ended(e: OSError) -> Exception:
     """A receive error as _Lost or _Broken. Linux reports ECONNRESET on a Unix socket
     whose peer closed with input unread, and only once every byte it sent has been
@@ -438,7 +454,10 @@ class Client:
         """Starts a daemon unless another client did first. None when the new daemon
         vanished right after saying it was ready, so the caller looks again."""
         self._check_runtime_dir(create=True)
-        with open(self.socket.with_name(self.socket.name + ".lock"), "a") as lock:
+        lock_path = self.socket.with_name(self.socket.name + ".lock")
+        lock = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC, 0o600)
+        try:
+            lock = _above_stdio(lock)
             fcntl.flock(lock, fcntl.LOCK_EX)
             sock = self._try_connect()
             if sock is not None:
@@ -446,11 +465,13 @@ class Client:
             stale = os.path.lexists(self.socket)
             if stale:
                 os.unlink(self.socket)
-            pid = self._spawn(lock.fileno())
+            pid = self._spawn(lock)
             self.started.append(pid)
             found = f"found no daemon listening at {self.socket} (removed its stale socket); " if stale else ""
             self.report(f"{found}started palladiond pid {pid} (build {self.build_id[:16]}) at {self.socket}")
             return self._try_connect()
+        finally:
+            os.close(lock)
 
     def _spawn(self, lock_fd: int) -> int:
         """Starts `palladiond --detach` holding the start lock: the child keeps the locked
@@ -458,6 +479,7 @@ class Client:
         publication or by its death, not by this process giving up."""
         r, wfd = os.pipe()
         try:
+            wfd = _above_stdio(wfd)
             with open(self._log_path(), "ab") as log:
                 proc = subprocess.Popen(
                     [str(self.daemon), "--socket", str(self.socket), "--detach", "--ready-fd", str(wfd),
@@ -774,19 +796,26 @@ class Client:
     def _after_failed_send(self, job: str, request: int) -> None:
         """A write failed while the request was being sent. The daemon may have had the
         whole request (a final empty resource completes it at its header), run it and
-        gone. Drains what it sent: a drained end of stream with nothing but Welcome and
-        Queued in it means it ran nothing (_Lost, so it is resent); anything else (a
-        Started, a protocol error from either side, a drain cut short) is
-        OutcomeUnknown, with the protocol error as its cause, and it is not sent again."""
+        gone. Drains what it sent: a drained end of stream with nothing but the request's
+        Queued in it means it ran nothing (_Lost, so it is resent); anything else (its
+        Started, any other message, a protocol error from either side, a drain cut short)
+        is OutcomeUnknown, with the protocol error as its cause, and it is not sent
+        again."""
         started = False
         cause: ProtocolError | None = None
         try:
             while True:
                 msg = self._recv_message(time.monotonic() + self.stall_timeout)
+                if started or (isinstance(msg, protocol.Queued) and msg.request == request):
+                    continue
+                if isinstance(msg, protocol.Started) and msg.request == request:
+                    started = True
+                    continue
                 if isinstance(msg, protocol.ErrorMessage):
                     cause = ProtocolError(f"the daemon refused request {request}: {msg.message}")
-                    break
-                started |= isinstance(msg, protocol.Started) and msg.request == request
+                else:
+                    cause = ProtocolError(f"unexpected {msg!r} while waiting for request {request}")
+                break
         except _Lost:
             if not started:
                 raise
@@ -969,24 +998,32 @@ class Client:
     def _stop_at_expiry(self, pid: int, wait: float) -> None:
         """The budget is spent and the connection is open. What arrived last is taken
         without blocking and answered as above; an incomplete reply left over is reported
-        and kills nothing; only genuine silence on the open connection, with nothing left
-        unread, whose peer the kernel still names as `pid`, earns the SIGKILL."""
+        and kills nothing, as does a peer still sending past _LAST_READ bytes; only
+        genuine silence on the open connection, with nothing left unread, whose peer the
+        kernel still names as `pid`, earns the SIGKILL."""
         assert self._sock is not None
         ended = broken = False
+        took = 0
         self._sock.setblocking(False)
         try:
-            while True:
-                chunk = self._sock.recv(1 << 16)
+            while took < _LAST_READ:
+                chunk = self._sock.recv(min(1 << 16, _LAST_READ - took))
                 if not chunk:
                     ended = True
                     break
                 self._rbuf += chunk
+                took += len(chunk)
         except (BlockingIOError, InterruptedError):
             pass
         except OSError as e:
             ended, broken = e.errno == errno.ECONNRESET, e.errno != errno.ECONNRESET
         finally:
             self._sock.setblocking(True)
+        if took >= _LAST_READ:
+            self.report(f"palladiond pid {pid} at {self.socket} was still sending when the stop expired (over "
+                        f"{_LAST_READ} bytes): its response is indeterminate; nothing was killed")
+            raise DaemonError(f"palladiond at {self.socket} was still sending when the stop expired: its response "
+                              "is indeterminate; nothing was killed")
         self._stop_answers(pid, time.monotonic())  # what is complete in the buffer: a refusal raises
         if self._rbuf:
             self.report(f"palladiond pid {pid} at {self.socket} left an incomplete reply to the stop "
