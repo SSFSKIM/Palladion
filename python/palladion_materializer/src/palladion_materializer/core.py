@@ -36,6 +36,7 @@ from .blobstore.resolve import source_key
 from .blobstore.remote import RemoteError, hydrate, open_remote, push, receipt_key
 from .codes import (
     APPROVAL_HASH_MISMATCH,
+    ATTEMPT_CAP_EXCEEDED,
     LOCK_WRITE_PENDING,
     STALE_CONDITIONING,
     UNKNOWN_PENDING_RECONCILE,
@@ -58,6 +59,9 @@ from . import ledger as L
 from .plates import Plate, plate
 
 DEFAULT_CAP = {"speech": 10, "draft": 10, "final": 3}
+# Proven non-creations do not count against the cap (C6-D9 rule 4); what bounds them is
+# the invocation: after this many for one (asset, tier), it reserves that one no more.
+NOT_CREATED_PER_INVOCATION = 1
 SPEECH_APPROVER = "policy:speech-auto"
 
 
@@ -170,6 +174,7 @@ class Materializer:
         self.journal_dir = self.home / "journal"
         self.wait_s = wait_s
         self.poll_interval = poll_interval
+        self._not_created: dict[tuple[str, str, str, str], int] = {}
 
     def close(self) -> None:
         self.ledger.close()
@@ -324,7 +329,7 @@ class Materializer:
                 time.sleep(self.poll_interval)
                 return True, ""
             if isinstance(rec, NotCreated):
-                self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}")
+                self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}", not_created=1)
                 return False, ""
             return False, ""
         raise AssertionError(s)
@@ -335,7 +340,9 @@ class Materializer:
         try:
             reply = adapter.submit(call)
         except NotCreated as e:
-            self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=str(e))
+            self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=str(e), not_created=1)
+            key = (row.project, row.scene, row.asset, row.tier)
+            self._not_created[key] = self._not_created.get(key, 0) + 1
             return False
         except Exception as e:  # noqa: BLE001 - anything else is an unknown outcome; never resubmitted
             self.ledger.transition(row.id, L.SUBMITTING, L.UNKNOWN, note=f"{type(e).__name__}: {e}")
@@ -632,6 +639,11 @@ class Materializer:
         if isinstance(prepared, Outcome):
             return prepared
         r, _adapter = prepared
+        refused = self._not_created.get((project, scene, r.asset, r.tier), 0)
+        if refused >= NOT_CREATED_PER_INVOCATION:
+            return Outcome(r.asset, "refused", ATTEMPT_CAP_EXCEEDED,
+                           f"{r.asset} ({r.tier}): {refused} proven non-creation(s) in this invocation; rerun to try again",
+                           tier=r.tier)
         deadline = time.monotonic() + self.wait_s
         while True:
             faults.point("reserve:before")
@@ -783,7 +795,7 @@ class Materializer:
             return self._outcome(row, "another process holds this attempt; try again")
         rec = {"by": by, "at": L.now(), "outcome": outcome, "note": note}
         if outcome == "not-created":
-            row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec)
+            row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec, not_created=1)
         elif outcome == "charged-lost":
             row = self.ledger.transition(row.id, L.UNKNOWN, L.LOST, release=True, by=by, note=note, resolution=rec,
                                          cost_amount=row.estimate_amount, cost_unit=row.estimate_unit)

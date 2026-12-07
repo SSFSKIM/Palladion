@@ -492,3 +492,42 @@ def test_a_transient_poll_failure_parks_the_row_and_the_run_goes_on(env):
     assert [r["state"] for r in env.rows()] == ["SUBMITTING", "DELIVERED"]  # parked with its reply journaled
     assert outcomes(env.materialize(m, lock))["gen/a"]["outcome"] == "candidate"
     assert len(env.calls()) == 2
+
+
+def test_a_proven_non_creation_does_not_count_against_the_cap(env):
+    """C6-D9 rule 4: a refusal at submit (nothing created) uses no take; a job created and then failed does."""
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1}), video(cap={"draft": 1})))
+    for _ in range(2):  # refused before anything was created, twice: the one take is still there
+        p = env.materialize(m, lock, "gen/sketch", mock_faults="reject")
+        assert outcomes(p)["gen/sketch"]["outcome"] == "failed"
+    o = outcomes(env.materialize(m, lock, "gen/sketch"))["gen/sketch"]
+    assert o["outcome"] == "candidate"
+    assert [r["ordinal"] for r in env.rows()] == [1, 1, 1]  # the take that counted is the first
+    p = env.materialize(m, lock, "gen/clip", mock_faults="job_fails")  # created, then failed: counts
+    assert outcomes(p)["gen/clip"]["outcome"] == "failed"
+    p = env.materialize(m, lock, "gen/clip")
+    assert outcomes(p)["gen/clip"]["code"] == "ATTEMPT_CAP_EXCEEDED"
+    assert len(env.calls()) == 2
+
+
+def test_a_person_ruling_nothing_was_created_uses_no_take(env):
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    assert env.materialize(m, lock, faults="SUBMITTING:after-commit").returncode == -9
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    env.cli("resolve", "gen/sketch", "--not-created", "--by", "owner", "--note", "the mock's log shows no call")
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
+    assert len(env.calls()) == 1
+
+
+def test_retries_of_proven_non_creations_are_bounded_inside_one_invocation(env, monkeypatch):
+    from palladion_materializer.core import Materializer
+
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    for k, v in env.env(mock_faults="reject").items():
+        monkeypatch.setenv(k, v)
+    with Materializer() as mat:
+        doc = json.loads(m.read_text())
+        assert mat.materialize(doc, lock).outcomes[0].outcome == "failed"
+        again = mat.materialize(doc, lock).outcomes[0]
+    assert again.code == "ATTEMPT_CAP_EXCEEDED" and "invocation" in again.message
+    assert len((env.mock_dir / "rejected.jsonl").read_text().splitlines()) == 1

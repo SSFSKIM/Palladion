@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS attempts (
   delivered_at TEXT,
   approval TEXT, rejection TEXT, resolution TEXT,
   max_processing_s INTEGER,        -- how long an unknown outcome keeps its concurrency slot
+  not_created INTEGER NOT NULL DEFAULT 0,  -- FAILED on proof nothing was created: no take (rule 4)
   entry BLOB,                      -- the entry bytes recorded when LOCKED (adoption reads them)
   created_at TEXT NOT NULL, submitted_at TEXT, updated_at TEXT NOT NULL
 );
@@ -137,7 +138,7 @@ def jdump(value: Any) -> str:
     return canonical_bytes(value).decode()
 
 
-SCHEMA_VERSION = 2  # unreleased: an older ledger is refused at open, never migrated
+SCHEMA_VERSION = 3  # unreleased: an older ledger is refused at open, never migrated
 
 
 class LedgerSchemaError(Exception):
@@ -576,12 +577,14 @@ class Ledger:
                     if rows:
                         return outcome(rows[-1])
             # Rule 4, as a high-water mark shared by every checkout of the ledger: the
-            # greatest ordinal any attempt that reached SUBMITTING carries, or this
-            # checkout's same-tier entry ordinal if higher. Ordinals are assigned from it.
+            # greatest ordinal any attempt that counts carries (it reached SUBMITTING and
+            # did not end FAILED on proof that nothing was created), or this checkout's
+            # same-tier entry ordinal if higher. Ordinals are assigned from it, so a take
+            # the provider never created leaves its ordinal to the next attempt.
             top = db.execute(
                 "SELECT MAX(ordinal) FROM attempts WHERE project=? AND scene=? AND asset=? AND tier=?"
-                " AND submitted_at IS NOT NULL",
-                (*key, r.tier),
+                " AND submitted_at IS NOT NULL AND NOT (state = ? AND not_created = 1)",
+                (*key, r.tier, FAILED),
             ).fetchone()[0]
             count = max(top or 0, r.floor)
             if count >= r.cap:
