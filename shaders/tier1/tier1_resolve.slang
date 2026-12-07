@@ -10,7 +10,8 @@ struct ResolveParams {
     StructuredBuffer<uint> heads;
     StructuredBuffer<uint> nodes;
     StructuredBuffer<uint> entities;   // per draw: its entity index (read for the entity output only)
-    RWStructuredBuffer<Atomic<uint>> counters;  // [0] unresolved pixels asked for, [1] most layers at a sample
+    RWStructuredBuffer<Atomic<uint>> counters;  // [0] unresolved pixels asked for, [1] most layers at a sample,
+                                                // [2] non-zero when some pixel's list is longer than kMaxWalk
     RWStructuredBuffer<uint> store;    // per unresolved pixel, per sample: O.rg, O.b | W, S.rg, S.b (halves)
     RWTexture2D<float4> outOW;         // rgba16f: O3, W3
     RWTexture2D<float4> outS;          // rgba16f: S3, 0
@@ -58,7 +59,9 @@ void under(inout Acc acc, Frag f) {
     acc.T *= 1.0 - alpha;
 }
 
-static const int kMaxWalk = 4096;  // a list longer than this at one pixel is cut (S3); the layer count is reported
+// The longest list a pixel may hold: the resolve walks at most this many nodes and flags a longer list
+// in counters[2], so the CPU refuses the frame (TIER1_LAYERS_EXCEEDED) instead of returning it cut.
+static const int kMaxWalk = 4096;
 static const int kReg = 8;         // lists up to this length sort in registers; longer ones by repeated selection
 
 bool readNode(uint n, uint s, out Frag f, out uint next) {
@@ -75,9 +78,11 @@ bool readNode(uint n, uint s, out Frag f, out uint next) {
 
 // Composites sample s of the list at `head` front to back into acc; returns the layers composited.
 // Sorted in registers (every index constant after unrolling) up to kReg fragments, else by repeated
-// selection of the frontmost fragment behind the last one, exact for any length (S3 abuffer_sort.slang).
-uint compositeList(uint head, uint s, inout Acc acc) {
+// selection of the frontmost fragment behind the last one, exact for any length up to kMaxWalk
+// (S3 abuffer_sort.slang). `cut`: the list is longer than kMaxWalk (acc is then not the sample's).
+uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
     uint layers = 0;
+    cut = false;
     if (head == 0) return 0;
     Frag a[kReg];
     [ForceUnroll] for (int k = 0; k < kReg; ++k) { a[k].z = 0; a[k].id = 0; a[k].rg = 0; a[k].ba = 0; }
@@ -98,6 +103,7 @@ uint compositeList(uint head, uint s, inout Acc acc) {
         ++n;
     }
     if (!overflow) {
+        if (cur != 0) { cut = true; return 0; }
         [ForceUnroll] for (int k = 0; k < kReg; ++k) {
             if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) { under(acc, a[k]); ++layers; }
         }
@@ -119,6 +125,7 @@ uint compositeList(uint head, uint s, inout Acc acc) {
             if (!inFront(last, f) || (layer > 0 && sameKey(f, last))) continue;
             if (!found || inFront(f, best)) { best = f; found = true; }
         }
+        if (cur != 0) { cut = true; return layers; }
         if (!found) break;
         under(acc, best);
         ++layers;
@@ -140,7 +147,9 @@ void csResolve(uint3 gid : SV_GroupID) {
 
     Acc acc;
     acc.O = float3(0); acc.W = 0; acc.S = float3(0); acc.T = 1.0; acc.front = kNoDraw;
-    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc);
+    bool cut;
+    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);
+    if (cut) gRes.counters[2].max(1u);
     uint od = loadMS(gRes.opaqueDraw, p, int(s));
     if (od != 0u) {
         float4 oc = loadMS(gRes.opaqueColor, p, int(s));

@@ -8,6 +8,7 @@
 // capacity, so the CPU sees an overflow and renders the step again (tier1.h).
 struct BuildParams {
     Texture2DMS<float> opaqueDepth;
+    Texture2DMS<uint> opaqueDraw;      // draw index + 1, 0 where nothing opaque is drawn
     RWStructuredBuffer<Atomic<uint>> heads;
     RWStructuredBuffer<Atomic<uint>> counter;
     RWStructuredBuffer<uint> nodes;
@@ -16,6 +17,17 @@ ParameterBlock<BuildParams> gBuild;
 
 // ---- A-buffer build ---------------------------------------------------------------------------
 
+// Whether a translucent sample at depth zs of draw `draw` lies in front of the opaque surface at
+// that sample: nearer (reversed Z: greater), or at equal depth the later draw (snapshot.fbs: at equal
+// depth the later draw is in front). The one comparison between the two kinds of surface: the
+// resolve puts the opaque surface behind every fragment the build kept.
+bool inFrontOfOpaque(float zs, uint draw, int2 p, int s) {
+    uint od = loadMS(gBuild.opaqueDraw, p, s);
+    if (od == 0u) return true;
+    float zo = loadMS(gBuild.opaqueDepth, p, s);
+    return zs > zo || (zs == zo && draw + 1u > od);
+}
+
 // Leaves by `return`, never `discard` (rhi.h: no storage write after discard).
 void buildNode(VSOut i, bool front, uint coverage, DepthPlane dp) {
     int2 p = int2(i.pos.xy);
@@ -23,7 +35,7 @@ void buildNode(VSOut i, bool front, uint coverage, DepthPlane dp) {
     uint m = 0;
     for (int s = 0; s < 4; ++s) {
         float zs = saturate(zc + dp.slope.x * (kSamplePos4[s].x - 0.5) + dp.slope.y * (kSamplePos4[s].y - 0.5));
-        if (((coverage >> uint(s)) & 1u) != 0 && zs >= loadMS(gBuild.opaqueDepth, p, s)) m |= 1u << uint(s);
+        if (((coverage >> uint(s)) & 1u) != 0 && inFrontOfOpaque(zs, i.draw, p, s)) m |= 1u << uint(s);
     }
     if (m == 0) return;
     float4 c = shade(i, front);

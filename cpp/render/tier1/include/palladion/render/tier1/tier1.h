@@ -3,7 +3,8 @@
 // it; nothing else needs to.
 //
 // Per shutter step: an opaque forward pass at 4x with reversed Z (depth 1 near, 0 far, test
-// GreaterEqual so the later of two coincident draws is in front); the transparency variant
+// GreaterEqual so the later of two coincident draws is in front; a translucent sample at the opaque
+// surface's depth is kept only when its draw comes later, snapshot.fbs's rule); the transparency variant
 // `abuf_px_cs` (a per-pixel A-buffer, its list resolve fused with the 3D resolve in one compute pass,
 // no count pass; on Metal its build is gated to one sample per fragment); and the 3D resolve of root
 // I4 into Y10.
@@ -22,6 +23,9 @@
 // sample order, rounded once) and its samples in the store. Every value is a half rounded to
 // nearest even before it is stored. Units: O is display-linear; S is scene radiance in nits times
 // the exposure 1 / (1.2 x 2^EV100) ("pre-exposed"), so the view transform takes S / W as it is.
+// Range: every stored value is a finite half, so pre-exposed radiance (and any O or S) above 65504
+// is clamped to 65504 when it is stored, before a translucent layer's transmittance attenuates it
+// in a later sum (S3's representation; a view transform that needs more headroom needs another).
 // The background, display-referred and opaque, is the layer behind all 3D content: a sample adds
 // T x dec(background) to O, T its transmittance through the 3D content in front.
 //
@@ -70,7 +74,9 @@ struct Refused : std::exception {
   std::string message;
 };
 
-// Y10 (header). Owned by the Tier1Pass; valid from the step's record until the next record.
+// Y10 (header). Owned by the Tier1Pass, one set shared by every frame slot: it holds a step from the
+// commands record() recorded for it until the next record() of any slot, so a reader records its
+// reads right after the step (the frame entry point's capture seam, frame.h), never after finish.
 struct Resolved3D {
   rhi::Texture* ow = nullptr;
   rhi::Texture* s = nullptr;
@@ -85,9 +91,12 @@ struct Limits {
   std::uint64_t binding_limit = 0;   // bytes one storage binding may hold, below the device's (0: the device's)
   std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
   std::uint64_t initial_store = 0;   // unresolved-sample store, in pixels, to start with (0: 1/16 of the pixels)
+  std::uint64_t mesh_cache_bytes = 512ull << 20;  // meshes kept past their frames up to this (a Prepared pins its own)
 };
 
-// A frame's Tier-1 work after prepare: what record() uploads and draws. Opaque to callers.
+// A frame's Tier-1 work after prepare: what record() uploads and draws. Opaque to callers. It pins
+// the meshes it draws in the pass's cache until it is destroyed, so keep it until the frame's last
+// record (a re-record after an overflow included).
 struct Prepared;
 struct PreparedDeleter {
   void operator()(Prepared*) const;
@@ -139,14 +148,17 @@ class Tier1Pass {
   const Resolved3D& record(rhi::CommandEncoder&, std::uint32_t slot, const Prepared&, std::uint32_t step);
   // After the frame's last submission completed: what it asked of the pools. On an overflow the
   // pools grow (or the A-buffer build splits into more horizontal bands) for the next record, and
-  // the capacities carry over to later frames. Throws Refused (TIER1_POOL_EXHAUSTED) when the frame
-  // cannot be made exact within one storage binding.
+  // the capacities carry over to later frames. Throws Refused: TIER1_POOL_EXHAUSTED when the frame
+  // cannot be made exact within one storage binding, TIER1_LAYERS_EXCEEDED when a pixel's list is
+  // longer than the resolve walks (4096 fragments).
   Usage check(std::uint32_t slot);
 
   const Resolved3D& y10() const;
   std::uint32_t bands() const;
   std::uint64_t node_capacity() const;
   std::uint64_t store_capacity() const;
+  // Whether the mesh cache holds the mesh `hash` (tests: pinning and eviction).
+  bool caches_mesh(const ir::Hash& hash) const;
 
  private:
   struct Impl;

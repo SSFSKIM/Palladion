@@ -61,3 +61,8 @@ fix = "Pass every resource the snapshot names, and rebuild the named mesh."
 severity = "error"
 summary = "The frame's transparency lists or unresolved samples need more memory than one storage binding holds, even split into bands of one row, so it cannot be rendered exactly and is refused rather than truncated."
 fix = "Reduce the translucent depth complexity or the output size, or render on a device with a larger storage-binding limit."
+
+[TIER1_LAYERS_EXCEEDED]
+severity = "error"
+summary = "Some pixel's transparency list holds more than 4096 translucent fragments, more than the resolve walks, so the frame is refused rather than returned with layers dropped."
+fix = "Reduce how many translucent surfaces overlap at one pixel (merge coincident layers, or make some of them opaque)."

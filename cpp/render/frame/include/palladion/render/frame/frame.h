@@ -25,9 +25,20 @@
 // per frame slot, and hold the frame from finish() until the next submit() on the same slot (with
 // frames in flight, `slots` submits later); read them with passes recorded after finish() returned,
 // declaring them as usual (derived synchronisation orders them after the frame's writes, and the
-// slot's next frame after those reads). `backdrop` (Y10) and `overlay` (Y5) are exposed for C4, C5
-// and tests: Y10 is shared by all slots and holds the frame's last 3D step only until the next
-// submit(); Y5 is the slot's, like the target.
+// slot's next frame after those reads). `overlay` (Y5, every overlay step) is the slot's, valid like
+// the target.
+//
+// Y10 through the capture seam. The 3D pass's buffers (Y10, palladion/render/tier1/tier1.h) are one
+// set shared by every slot and rewritten by each 3D step of every frame, so finish() does not return
+// them. A caller that reads them (C4, C5, tests) passes FrameInput::capture: the renderer calls it
+// once per shutter step k = 0..n-1, on the recording thread, with the frame's open encoder, right
+// after it recorded step k's composite, with the Y10 that composite read (the same 3D step for every
+// k when the frame has one 3D step) and the frame's Y5. The capture records its reads into that
+// encoder (copies, passes; it must not submit it or open another), and its commands see exactly that
+// step's Y10. Y10 pointers are valid only during the call. When finish renders the frame again
+// after a pool overflow, the capture is called again for every step, and those later commands
+// supersede the earlier ones' results (they run after them and see the exact frame). The renderer
+// keeps the capture from submit until finish returns or throws, then drops it.
 //
 // Threads and frame slots. One recording thread: construction, submit, finish, read and the
 // destructor are not thread-safe among themselves, and no other encoder of the device may be open
@@ -52,7 +63,11 @@
 //                    malformed); on a frame with SceneReferred content (the only content whose pixels
 //                    read it): FRAME_VIEW_TRANSFORM_UNAVAILABLE, naming the view transform. A frame of
 //                    overlays, background and DisplayReferred draws renders under any view transform.
-//   at finish        TIER1_POOL_EXHAUSTED: the frame cannot be made exact within one storage binding.
+//   at finish        TIER1_POOL_EXHAUSTED: the frame cannot be made exact within one storage binding;
+//                    TIER1_LAYERS_EXCEEDED: a pixel's transparency list is longer than 4096 fragments.
+// A refused submit leaves the slot rotation as it was and no encoder open, as does any exception
+// thrown after submit began recording (std::logic_error for a slot whose frame is unfinished
+// included); a refusal at finish ends that ticket.
 // Construction throws std::runtime_error when the device cannot run the passes.
 #pragma once
 #include <cstdint>
@@ -71,10 +86,19 @@ namespace palladion::render::frame {
 using Refused = tier1::Refused;
 using ResourceFn = tier1::ResourceFn;
 
+// One shutter step as the capture seam sees it (header: Y10 through the capture seam).
+struct StepCapture {
+  std::uint32_t step = 0;                       // shutter step k, 0..n-1
+  const tier1::Resolved3D* backdrop = nullptr;  // the Y10 step k's composite read; null without Tier-1 content
+  const tier0::GpuOutput* overlay = nullptr;    // the frame's Y5 (its steps: 0, 1 or n)
+};
+using CaptureFn = std::function<void(rhi::CommandEncoder&, const StepCapture&)>;
+
 struct FrameInput {
   std::span<const std::uint8_t> snapshot;  // root FrameSnapshot; read during submit only
   ResourceFn resources;                    // read during submit only
   bool entity = false;                     // also write FD5's entity buffer
+  CaptureFn capture;                       // optional: reads of Y10 per step, kept until finish
 };
 
 struct FrameStats {
@@ -94,8 +118,7 @@ struct FrameOutput {
   rhi::Buffer* entity = nullptr;
   std::uint32_t width = 0, height = 0;
   FrameStats stats;
-  const tier1::Resolved3D* backdrop = nullptr;  // Y10 of the last 3D step; null without a 3D pass
-  tier0::GpuOutput overlay;                      // Y5
+  tier0::GpuOutput overlay;  // Y5, the slot's
 };
 
 // A submitted frame, to be finished once.

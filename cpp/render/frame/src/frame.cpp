@@ -99,7 +99,8 @@ struct FrameRenderer::Impl {
     Buffer* entity = nullptr;
     Buffer* uniforms = nullptr;
     std::vector<BindGroup*> groups;
-    tier1::PreparedPtr prepared;
+    tier1::PreparedPtr prepared;  // pins the frame's meshes until finish
+    CaptureFn capture;            // kept until finish
     tier0::GpuOutput y5;
     bool entity_requested = false;
     bool finished = true;
@@ -110,6 +111,7 @@ struct FrameRenderer::Impl {
     uint32_t view_id = 0;
   };
   std::vector<Slot> slot;
+  uint32_t next_slot = 0;  // the slot FrameSlots::acquire hands out next (its rotation, frames.h)
   uint64_t frames = 0;
 
   static uint32_t slots_of(const ResolvedPreset& p, const FrameOptions& o) {
@@ -272,6 +274,7 @@ struct FrameRenderer::Impl {
     for (uint32_t k = 0; k < steps; ++k) {
       if (s.stats.tier1 && k < s.stats.steps_3d) tier1->record(enc, index, *s.prepared, k);
       composite(enc, s, k);
+      if (s.capture) s.capture(enc, StepCapture{k, s.stats.tier1 ? &tier1->y10() : nullptr, &s.y5});
     }
     if (s.stats.tier1) s.stats.bands = tier1->bands();
   }
@@ -287,7 +290,12 @@ uint32_t FrameRenderer::height() const { return impl_->height; }
 
 Ticket FrameRenderer::submit(const FrameInput& in) {
   Impl& I = *impl_;
-  // Everything that can refuse the frame runs before it takes a slot or records anything.
+  // Everything that can refuse the frame runs before it takes a slot, and nothing it recorded
+  // stays open: the slot is the one FrameSlots hands out next, taken only once Tier 0 accepted the
+  // frame (its size limits are checked as it records).
+  const uint32_t index = I.next_slot;
+  Impl::Slot& s = I.slot[index];
+  if (!s.finished) throw std::logic_error("FrameRenderer::submit: the frame on this slot was not finished");
   ir::Diagnostics invalid = ir::validate_snapshot(in.snapshot, I.steps);
   if (invalid.has_errors()) throw Refused(std::move(invalid));
   const S::FrameSnapshot& snap = *flatbuffers::GetRoot<S::FrameSnapshot>(in.snapshot.data());
@@ -338,31 +346,42 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     refuse(ir::code("FRAME_OVERLAY_INVALID"), e.what());
   }
 
-  const uint32_t index = I.frame_slots.acquire();
-  Impl::Slot& s = I.slot[index];
-  if (!s.finished) {
-    I.frame_slots.release(index, s.serial);
-    throw std::logic_error("FrameRenderer::submit: the frame on this slot was not finished");
-  }
-  for (BindGroup* g : s.groups) I.dev.destroy(g);
-  s.groups.clear();
-  if (in.entity && !s.entity) s.entity = I.buffer(uint64_t(I.width) * I.height * 4, kBufStorage | kBufCopySrc, "frame.entity");
-  s.entity_requested = in.entity;
-  s.prepared = std::move(prepared);
-  s.background = tier1::Tier1Pass::background_linear(*snap.view());
-  s.view_id = view_id;
-
+  // As acquire() would: the slot's last frame has completed before Tier 0 uploads into its buffers.
+  if (const SubmitSerial last = I.frame_slots.serial(index)) I.dev.wait(last);
   CommandEncoder* enc = I.dev.beginCommands();
+  tier0::GpuOutput y5;
   try {
-    s.y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
+    y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
   } catch (const tier0::Y5TooLarge& e) {
-    I.frame_slots.release(index, I.dev.submit(enc));  // nothing was recorded
+    I.dev.submit(enc);  // empty: Tier 0 records nothing for a frame it refuses
     refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
+  } catch (...) {
+    I.dev.submit(enc);
+    throw;
   }
-  stats.overlay_steps = s.y5.steps;
-  s.stats = stats;
-  I.write_uniforms(s);
-  I.record_frame(*enc, index, s);
+
+  if (I.frame_slots.acquire() != index) throw std::logic_error("FrameRenderer: the slot rotation went out of step");
+  I.next_slot = (index + 1) % uint32_t(I.slot.size());
+  try {
+    for (BindGroup* g : s.groups) I.dev.destroy(g);
+    s.groups.clear();
+    if (in.entity && !s.entity) s.entity = I.buffer(uint64_t(I.width) * I.height * 4, kBufStorage | kBufCopySrc, "frame.entity");
+    s.entity_requested = in.entity;
+    s.prepared = std::move(prepared);
+    s.capture = in.capture;
+    s.background = tier1::Tier1Pass::background_linear(*snap.view());
+    s.view_id = view_id;
+    s.y5 = y5;
+    stats.overlay_steps = y5.steps;
+    s.stats = stats;
+    I.write_uniforms(s);
+    I.record_frame(*enc, index, s);
+  } catch (...) {
+    I.frame_slots.release(index, I.dev.submit(enc));
+    s.prepared.reset();
+    s.capture = nullptr;
+    throw;
+  }
   s.serial = I.dev.submit(enc);
   I.frame_slots.release(index, s.serial);
   s.finished = false;
@@ -376,6 +395,12 @@ FrameOutput FrameRenderer::finish(Ticket t) {
   Impl::Slot& s = I.slot[t.slot];
   if (s.finished || s.frame != t.frame) throw std::logic_error("FrameRenderer::finish: the ticket was finished already or is stale");
   I.dev.wait(s.serial);
+  // The ticket ends here whatever happens: the slot drops the frame's pins and capture.
+  auto end = [&] {
+    s.finished = true;
+    s.prepared.reset();
+    s.capture = nullptr;
+  };
   if (s.stats.tier1) {
     try {
       for (;;) {
@@ -386,23 +411,27 @@ FrameOutput FrameRenderer::finish(Ticket t) {
         if (!u.overflow) break;
         ++s.stats.renders;
         CommandEncoder* enc = I.dev.beginCommands();
-        I.record_frame(*enc, t.slot, s);
+        try {
+          I.record_frame(*enc, t.slot, s);
+        } catch (...) {
+          I.dev.wait(I.dev.submit(enc));
+          throw;
+        }
         s.serial = I.dev.submit(enc);
         I.dev.wait(s.serial);
       }
-    } catch (const Refused&) {
-      s.finished = true;
+    } catch (...) {
+      end();
       throw;
     }
   }
-  s.finished = true;
+  end();
   FrameOutput o;
   o.target = s.target;
   o.entity = s.entity_requested ? s.entity : nullptr;
   o.width = I.width;
   o.height = I.height;
   o.stats = s.stats;
-  o.backdrop = s.stats.tier1 ? &I.tier1->y10() : nullptr;
   o.overlay = s.y5;
   return o;
 }

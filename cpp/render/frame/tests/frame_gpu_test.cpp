@@ -1,8 +1,12 @@
 // The frame entry point on every backend this host has, under its validation (FD2: zero backend
 // errors): every closed-form fixture of K4.b's registry (S3's and K6's) within FD15; the composite
-// recomputed in float64 from the GPU's own intermediate buffers within one code; derived
+// recomputed in float64 from the GPU's own intermediate buffers (each step's Y10 through the capture
+// seam) within one code, for one step and for two steps in one run and in split runs; derived
 // synchronisation bit-identical to oracle mode, also on frames where a pass has nothing to do; frames
-// in flight bit-identical to one; pools too small ending in an exact frame or an error; entity fields
+// in flight bit-identical to one, each with its own Y10; pools too small ending in an exact frame or
+// an error; a list longer than the resolve walks refused; meshes pinned while a frame needs them;
+// the tie of a translucent and an opaque surface at one depth going to the later draw; the cull mode
+// following the winding per step; a refused submit leaving the slot rotation as it was; entity fields
 // kept out of colour; a 2D-only frame equal to the same overlay beside 3D content; the refusals.
 #include <gtest/gtest.h>
 
@@ -110,11 +114,11 @@ fr::CpuFrame render(rhi::Device& dev, const cf::Built& b, fr::FrameOptions o = o
 // A frame with what the fixtures lack: triangles at odd angles, opaque and translucent, scene- and
 // display-referred, crossing pixels in every direction, under overlay rectangles at fractional
 // positions, so 3D edges and overlay edges meet inside pixels (unresolved pixels whose b_s differ).
-cf::Built stress(uint32_t W, uint32_t H, bool with_3d = true, bool with_overlay = true) {
+cf::Built stress(uint32_t W, uint32_t H, bool with_3d = true, bool with_overlay = true, uint32_t seed = 20261207) {
   kit::Scene s(W, H, 1);
   s.snapshot().view->background = std::make_unique<S::Vec3f>(0.10f, 0.15f, 0.25f);
   cf::Built b;
-  std::mt19937 rng(20261207);
+  std::mt19937 rng(seed);
   std::uniform_real_distribution<double> ux(0, W), uy(0, H), uc(0, 1);
   auto tri = [&](double z) {
     S::MeshDataT m;
@@ -197,73 +201,217 @@ double h2d(uint16_t h) {
 double lo(uint32_t w) { return h2d(uint16_t(w & 0xFFFF)); }
 double hi(uint32_t w) { return h2d(uint16_t(w >> 16)); }
 
+// Y10 as the capture seam hands it over: per shutter step, copies of ow, s, edge and the store,
+// recorded into the frame's encoder right after the step's composite (again on a re-render).
+class Y10Capture {
+ public:
+  explicit Y10Capture(rhi::Device& dev) : dev_(dev) {}
+  ~Y10Capture() {
+    for (Step& st : steps_)
+      for (rhi::Buffer* b : {st.ow, st.s, st.edge, st.store})
+        if (b) dev_.destroy(b);
+  }
+  Y10Capture(const Y10Capture&) = delete;
+  Y10Capture& operator=(const Y10Capture&) = delete;
+
+  fr::CaptureFn fn() {
+    return [this](rhi::CommandEncoder& e, const fr::StepCapture& c) {
+      ++calls_;
+      if (!c.backdrop) return;
+      if (steps_.size() <= c.step) steps_.resize(c.step + 1);
+      Step& st = steps_[c.step];
+      st.w = c.backdrop->width;
+      st.h = c.backdrop->height;
+      st.row8 = (st.w * 8 + 255) / 256 * 256;
+      st.row4 = (st.w * 4 + 255) / 256 * 256;
+      sized(st.ow, uint64_t(st.row8) * st.h);
+      sized(st.s, uint64_t(st.row8) * st.h);
+      sized(st.edge, uint64_t(st.row4) * st.h);
+      st.store_bytes = c.backdrop->store->desc.size;
+      sized(st.store, st.store_bytes);
+      e.copyTextureToBuffer(c.backdrop->ow, st.ow, 0, st.row8);
+      e.copyTextureToBuffer(c.backdrop->s, st.s, 0, st.row8);
+      e.copyTextureToBuffer(c.backdrop->edge, st.edge, 0, st.row4);
+      e.copyBufferToBuffer(c.backdrop->store, 0, st.store, 0, st.store_bytes);
+    };
+  }
+  uint32_t calls() const { return calls_; }
+  size_t steps() const { return steps_.size(); }
+
+  // Step k's backdrop parts at pixel i: (O, W, S) per 3D sample, all four equal where the pixel's
+  // samples are (read after finish).
+  struct Pixel {
+    bool unresolved = false;
+    double O[4][3], W[4], S[4][3];
+  };
+  Pixel at(size_t k, size_t i) const {
+    const Step& st = steps_.at(k);
+    const size_t x = i % st.w, y = i / st.w;
+    const auto* ow = static_cast<const uint8_t*>(dev_.mapRead(st.ow)) + y * st.row8 + x * 8;
+    const auto* sv = static_cast<const uint8_t*>(dev_.mapRead(st.s)) + y * st.row8 + x * 8;
+    uint32_t e;
+    std::memcpy(&e, static_cast<const uint8_t*>(dev_.mapRead(st.edge)) + y * st.row4 + x * 4, 4);
+    Pixel p;
+    if (e == 0) {
+      uint16_t q[4], v[4];
+      std::memcpy(q, ow, 8);
+      std::memcpy(v, sv, 8);
+      for (int j = 0; j < 4; ++j) {
+        for (int c = 0; c < 3; ++c) {
+          p.O[j][c] = h2d(q[c]);
+          p.S[j][c] = h2d(v[c]);
+        }
+        p.W[j] = h2d(q[3]);
+      }
+      return p;
+    }
+    p.unresolved = true;
+    const auto* store = static_cast<const uint32_t*>(dev_.mapRead(st.store));
+    for (int j = 0; j < 4; ++j) {
+      const uint32_t* w = &store[(size_t(e - 1) * 4 + size_t(j)) * 4];
+      const double o[3] = {lo(w[0]), hi(w[0]), lo(w[1])}, sv3[3] = {lo(w[2]), hi(w[2]), lo(w[3])};
+      for (int c = 0; c < 3; ++c) {
+        p.O[j][c] = o[c];
+        p.S[j][c] = sv3[c];
+      }
+      p.W[j] = hi(w[1]);
+    }
+    return p;
+  }
+
+ private:
+  struct Step {
+    rhi::Buffer *ow = nullptr, *s = nullptr, *edge = nullptr, *store = nullptr;
+    uint64_t store_bytes = 0;
+    uint32_t w = 0, h = 0, row8 = 0, row4 = 0;
+  };
+  void sized(rhi::Buffer*& b, uint64_t bytes) {
+    if (b && b->desc.size >= bytes) return;
+    if (b) dev_.destroy(b);
+    b = dev_.createBuffer({bytes, rhi::kBufReadback | rhi::kBufCopyDst, "test.y10"});
+  }
+  rhi::Device& dev_;
+  std::vector<Step> steps_;
+  uint32_t calls_ = 0;
+};
+
 struct Recompute {
-  uint64_t pixels = 0, beyond_one = 0, unresolved = 0, unresolved_partial = 0;
+  uint64_t pixels = 0, beyond_one = 0, unresolved = 0, unresolved_partial = 0, split_runs = 0, merged_runs = 0;
   int max_code = 0;
 };
 
-// The composite of FD10 for a one-step frame, in float64, from Y10 and Y5 as the GPU left them.
-Recompute recompute(rhi::Device& dev, const fr::FrameOutput& out, const fr::CpuFrame& frame, const S::FrameSnapshot& snap) {
-  const uint32_t W = out.width, H = out.height;
-  const size_t n = size_t(W) * H;
-  std::vector<uint32_t> y5 = out.overlay.overlay ? read_buffer(dev, out.overlay.overlay, n * 16) : std::vector<uint32_t>(n * 4, 0);
-  std::vector<uint8_t> ow, sv, edge;
-  std::vector<uint32_t> store;
-  if (out.backdrop) {
-    ow = read_texture(dev, out.backdrop->ow, 8);
-    sv = read_texture(dev, out.backdrop->s, 8);
-    edge = read_texture(dev, out.backdrop->edge, 4);
-    store = read_buffer(dev, out.backdrop->store, std::min<uint64_t>(out.backdrop->store->desc.size, (out.stats.unresolved + 1) * 64));
-  }
+// The composite of FD10 in float64 from the GPU's own intermediates: each step's Y10 as captured and
+// Y5 as the frame left it, by runs of equal overlay records, then compared with the frame's codes.
+Recompute recompute(rhi::Device& dev, const fr::FrameOutput& out, const Y10Capture& y10, const fr::CpuFrame& frame,
+                    const S::FrameSnapshot& snap) {
+  const uint32_t W = out.width, H = out.height, n = out.stats.steps, ov = out.overlay.steps;
+  const size_t np = size_t(W) * H;
+  std::vector<uint32_t> y5 = ov ? read_buffer(dev, out.overlay.overlay, uint64_t(ov) * np * 16) : std::vector<uint32_t>();
   const auto bg = palladion::render::tier1::Tier1Pass::background_linear(*snap.view());
+  const bool three_d = out.stats.tier1;
+  EXPECT_EQ(y10.steps(), three_d ? size_t(n) : size_t(0));
   Recompute r;
-  r.pixels = n;
-  for (size_t i = 0; i < n; ++i) {
-    const uint32_t* rec = &y5[i * 4];
-    const double o_hat[3] = {lo(rec[0]), hi(rec[0]), lo(rec[1])}, a = hi(rec[1]);
-    const double b[4] = {lo(rec[2]), hi(rec[2]), lo(rec[3]), hi(rec[3])};
-    double O[3] = {bg[0], bg[1], bg[2]}, Wt = 0, Sv[3] = {0, 0, 0};
-    if (out.backdrop) {
-      uint32_t e;
-      std::memcpy(&e, &edge[i * 4], 4);
-      const uint16_t* q = reinterpret_cast<const uint16_t*>(&ow[i * 8]);
-      const uint16_t* s = reinterpret_cast<const uint16_t*>(&sv[i * 8]);
-      if (e == 0) {
-        for (int c = 0; c < 3; ++c) {
-          O[c] = h2d(q[c]);
-          Sv[c] = h2d(s[c]);
-        }
-        Wt = h2d(q[3]);
-      } else {
-        ++r.unresolved;
-        if (!(b[0] == b[1] && b[1] == b[2] && b[2] == b[3])) ++r.unresolved_partial;
-        double qs[4], sum = 0;
-        for (int j = 0; j < 4; ++j) sum += (qs[j] = 1.0 - b[j]);
-        for (double& x : qs) x = sum > 0 ? x / sum : 0.25;
-        for (int c = 0; c < 3; ++c) O[c] = Sv[c] = 0;
-        for (int j = 0; j < 4; ++j) {
-          const uint32_t* w = &store[(size_t(e - 1) * 4 + size_t(j)) * 4];
-          const double so[3] = {lo(w[0]), hi(w[0]), lo(w[1])}, sw = hi(w[1]), ss[3] = {lo(w[2]), hi(w[2]), lo(w[3])};
-          for (int c = 0; c < 3; ++c) {
-            O[c] += qs[j] * so[c];
-            Sv[c] += qs[j] * ss[c];
-          }
-          Wt += qs[j] * sw;
+  r.pixels = np;
+  static const uint32_t kNone[4] = {0, 0, 0, 0};
+  for (size_t i = 0; i < np; ++i) {
+    double acc[3] = {0, 0, 0}, rO[3] = {0, 0, 0}, rW = 0, rS[3] = {0, 0, 0};
+    uint32_t m = 0;
+    const uint32_t* prev = nullptr;
+    auto close = [&](const uint32_t* rec) {
+      const double o_hat[3] = {lo(rec[0]), hi(rec[0]), lo(rec[1])}, a = hi(rec[1]);
+      for (int c = 0; c < 3; ++c) {
+        const double L = rW > 0 ? rS[c] / rW : 0;
+        const double B = rO[c] / m + (rW / m) * fr::reinhard_w4(L);
+        const double v = a == 0 ? B : a == 1 ? cf::srgb_decode(o_hat[c]) : cf::srgb_decode(o_hat[c] + (1 - a) * cf::srgb_encode(B));
+        acc[c] += double(m) / n * v;
+      }
+      rO[0] = rO[1] = rO[2] = rW = rS[0] = rS[1] = rS[2] = 0;
+      m = 0;
+    };
+    for (uint32_t k = 0; k < n; ++k) {
+      const uint32_t* rec = ov ? &y5[((ov == n ? size_t(k) : 0) * np + i) * 4] : kNone;
+      if (prev && ov == n && n > 1) {
+        if (!std::equal(rec, rec + 4, prev)) {
+          close(prev);
+          ++r.split_runs;
+        } else if (hi(rec[1]) > 0) {
+          ++r.merged_runs;
         }
       }
+      double O[3] = {bg[0], bg[1], bg[2]}, Wt = 0, Sv[3] = {0, 0, 0};
+      if (three_d) {
+        const Y10Capture::Pixel px = y10.at(k, i);
+        const double b[4] = {lo(rec[2]), hi(rec[2]), lo(rec[3]), hi(rec[3])};
+        double qs[4] = {0.25, 0.25, 0.25, 0.25};
+        if (px.unresolved) {
+          ++r.unresolved;
+          if (!(b[0] == b[1] && b[1] == b[2] && b[2] == b[3])) ++r.unresolved_partial;
+          double sum = 0;
+          for (int j = 0; j < 4; ++j) sum += (qs[j] = 1.0 - b[j]);
+          for (double& x : qs) x = sum > 0 ? x / sum : 0.25;
+        }
+        O[0] = O[1] = O[2] = 0;
+        for (int j = 0; j < 4; ++j) {
+          for (int c = 0; c < 3; ++c) {
+            O[c] += qs[j] * px.O[j][c];
+            Sv[c] += qs[j] * px.S[j][c];
+          }
+          Wt += qs[j] * px.W[j];
+        }
+      }
+      for (int c = 0; c < 3; ++c) {
+        rO[c] += O[c];
+        rS[c] += Sv[c];
+      }
+      rW += Wt;
+      ++m;
+      prev = rec;
     }
+    close(prev);
     int worst = 0;
     for (int c = 0; c < 3; ++c) {
-      const double L = Wt > 0 ? Sv[c] / Wt : 0;
-      const double B = O[c] + Wt * fr::reinhard_w4(L);
-      const double v = a == 0 ? B : a == 1 ? cf::srgb_decode(o_hat[c]) : cf::srgb_decode(o_hat[c] + (1 - a) * cf::srgb_encode(B));
-      const int want = int(std::floor(255.0 * cf::srgb_encode(std::clamp(v, 0.0, 1.0)) + 0.5));
+      const int want = int(std::floor(255.0 * cf::srgb_encode(std::clamp(acc[c], 0.0, 1.0)) + 0.5));
       worst = std::max(worst, std::abs(want - int(frame.rgba8[i * 4 + size_t(c)])));
     }
     r.max_code = std::max(r.max_code, worst);
     r.beyond_one += worst > 1;
   }
   return r;
+}
+
+// A two-step frame: 3D triangles visible in one step or both (so each step has its own Y10) under
+// overlay rectangles that, when `overlay_moves`, sit elsewhere in step 1 (records equal in some
+// pixels, a merged run, and different in others, split runs), else stay put (one run everywhere).
+cf::Built two_steps(uint32_t W, uint32_t H, bool overlay_moves) {
+  kit::Scene s(W, H, 2);
+  s.snapshot().view->background = std::make_unique<S::Vec3f>(0.10f, 0.15f, 0.25f);
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> ux(0, W), uy(0, H), uc(0, 1);
+  for (int i = 0; i < 16; ++i) {
+    const double x0 = ux(rng) * 0.8, y0 = uy(rng) * 0.8;
+    const kit::PixelRect rect{x0 + 0.37, y0 + 0.61, x0 + 0.37 + W / 4.0 * (0.3 + uc(rng)), y0 + 0.61 + H / 4.0 * (0.3 + uc(rng))};
+    const bool translucent = i % 3 != 0;
+    std::vector<bool> visible = i % 4 == 0 ? std::vector<bool>{true, false} : i % 4 == 1 ? std::vector<bool>{false, true} : std::vector<bool>{};
+    const cf::Rgb c{uc(rng), uc(rng), uc(rng)};
+    if (i % 5 == 2)
+      s.draw(s.quad_mesh(rect, 2.0 + 20.0 * uc(rng)), uint32_t(i + 1), S::RadiometricDomain::DisplayReferred, translucent, c,
+             translucent ? 0.4 : 1.0, {0, 0, 0}, visible);
+    else
+      s.draw(s.quad_mesh(rect, 2.0 + 20.0 * uc(rng)), uint32_t(i + 1), S::RadiometricDomain::SceneReferred, translucent, {0, 0, 0},
+             translucent ? 0.5 : 1.0, {3 * c[0], 3 * c[1], 3 * c[2]}, visible);
+  }
+  for (int i = 0; i < 5; ++i) {
+    const double x0 = ux(rng), y0 = uy(rng), w = W / 3.0 * uc(rng), h = H / 3.0 * uc(rng);
+    const cf::Rgb c{uc(rng), uc(rng), uc(rng)};
+    const double a = 0.25 + 0.7 * uc(rng);
+    s.overlay_rect(0, {x0 + 0.3, y0 + 0.7, std::min<double>(W, x0 + 0.3 + w), std::min<double>(H, y0 + 0.7 + h)}, c, a, uint32_t(100 + i));
+    const double dx = overlay_moves ? W / 9.0 : 0;
+    s.overlay_rect(1, {std::min<double>(W, x0 + 0.3 + dx), y0 + 0.7, std::min<double>(W, x0 + 0.3 + w + dx), std::min<double>(H, y0 + 0.7 + h)}, c,
+                   a, uint32_t(100 + i));
+  }
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  return b;
 }
 
 class FrameGpuTest : public ::testing::TestWithParam<rhi::Backend> {
@@ -311,16 +459,33 @@ TEST_P(FrameGpuTest, TheCompositeRecomputedInFloat64FromTheGpusIntermediatesAgre
                         "k6-half-white-over-background", "k6-grey-card"})
     frames.emplace_back(n, fixture(n).build());
   frames.emplace_back("stress", stress(331, 197));
+  frames.emplace_back("two steps, one run", two_steps(331, 197, false));
+  frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
   uint64_t partial = 0;
   for (const auto& [name, b] : frames) {
     fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), options());
-    const fr::FrameOutput out = r.render(input(b));
+    Y10Capture y10(*dev_);
+    fr::FrameInput in = input(b);
+    in.capture = y10.fn();
+    const fr::FrameOutput out = r.render(in);
     const fr::CpuFrame frame = r.read(out);
-    const Recompute rc = recompute(*dev_, out, frame, *flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()));
+    EXPECT_EQ(y10.calls(), out.stats.steps * out.stats.renders) << name << ": the capture is called per step and per render";
+    const Recompute rc = recompute(*dev_, out, y10, frame, *flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()));
     EXPECT_EQ(rc.beyond_one, 0u) << name << ": largest difference " << rc.max_code;
     partial += rc.unresolved_partial;
-    std::printf("[ recompute ] %s: max %d code(s), %llu unresolved pixels, %llu under an overlay whose b_s differ\n", name.c_str(),
-                rc.max_code, (unsigned long long)rc.unresolved, (unsigned long long)rc.unresolved_partial);
+    if (name == "two steps, one run") {
+      EXPECT_EQ(out.stats.steps_3d, 2u);
+      EXPECT_EQ(out.overlay.steps, 1u) << "an overlay equal in both steps is one Y5 step (FD6)";
+    }
+    if (name == "two steps, split runs") {
+      EXPECT_EQ(out.stats.steps_3d, 2u);
+      EXPECT_EQ(out.overlay.steps, 2u);
+      EXPECT_GT(rc.split_runs, 0u);
+      EXPECT_GT(rc.merged_runs, 0u);
+    }
+    std::printf("[ recompute ] %s: max %d code(s), %llu unresolved pixel-steps, %llu under an overlay whose b_s differ, %llu split, %llu merged\n",
+                name.c_str(), rc.max_code, (unsigned long long)rc.unresolved, (unsigned long long)rc.unresolved_partial,
+                (unsigned long long)rc.split_runs, (unsigned long long)rc.merged_runs);
   }
   EXPECT_GT(partial, 0u) << "no pixel exercised the correlated resolve inside a pixel";
 }
@@ -520,6 +685,202 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
       EXPECT_TRUE(e.diagnostics.contains("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE")) << e.what();
     }
   }
+}
+
+// Each frame's Y10 is its own: with two frames in flight and pools so small that finish renders
+// each again, what the capture seam saw of each equals what it saw of the frame rendered alone.
+TEST_P(FrameGpuTest, EachFrameInFlightCapturesItsOwnY10) {
+  const cf::Built a = stress(256, 160, true, true, 1), b = stress(256, 160, true, true, 2);
+  auto alone = [&](const cf::Built& x, Y10Capture& cap) {
+    fr::FrameRenderer r(*dev_, fr::testing::resolve(x.preset, dev_->caps()), options());
+    fr::FrameInput in = input(x);
+    in.capture = cap.fn();
+    return r.read(r.render(in));
+  };
+  Y10Capture ra(*dev_), rb(*dev_);
+  const fr::CpuFrame fa = alone(a, ra), fb = alone(b, rb);
+  fr::FrameOptions o = options(2);
+  o.limits.initial_nodes = 1000;
+  o.limits.initial_store = 64;
+  fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
+  Y10Capture ca(*dev_), cb(*dev_);
+  fr::FrameInput ia = input(a), ib = input(b);
+  ia.capture = ca.fn();
+  ib.capture = cb.fn();
+  const fr::Ticket ta = r.submit(ia), tb = r.submit(ib);
+  const fr::FrameOutput oa = r.finish(ta);
+  const fr::CpuFrame ga = r.read(oa);
+  const fr::FrameOutput ob = r.finish(tb);
+  const fr::CpuFrame gb = r.read(ob);
+  EXPECT_GT(oa.stats.renders, 1u);
+  EXPECT_GT(ca.calls(), 1u) << "the re-render called the capture again";
+  expect_same(ga, fa, "frame A in flight");
+  expect_same(gb, fb, "frame B in flight");
+  auto same_y10 = [&](const Y10Capture& x, const Y10Capture& y, const char* what) {
+    size_t differ = 0;
+    for (size_t i = 0; i < size_t(256) * 160; ++i) {
+      const Y10Capture::Pixel p = x.at(0, i), q = y.at(0, i);
+      bool same = p.unresolved == q.unresolved;
+      for (int j = 0; j < 4 && same; ++j) {
+        same = p.W[j] == q.W[j];
+        for (int c = 0; c < 3; ++c) same = same && p.O[j][c] == q.O[j][c] && p.S[j][c] == q.S[j][c];
+      }
+      differ += !same;
+    }
+    EXPECT_EQ(differ, 0u) << what << ": pixels whose Y10 differs from the frame rendered alone";
+  };
+  same_y10(ca, ra, "frame A");
+  same_y10(cb, rb, "frame B");
+}
+
+// A pixel whose list is longer than the resolve walks (4096 fragments) refuses the frame, also when
+// the node pool holds every fragment, rather than dropping layers.
+TEST_P(FrameGpuTest, AListLongerThanTheResolveWalksIsRefusedNotCut) {
+  kit::Scene s(32, 32, 1);
+  const Hash quad = s.quad_mesh({14, 14, 18, 18}, 5.0);
+  for (uint32_t i = 0; i < 4097; ++i) s.draw(quad, i + 1, S::RadiometricDomain::DisplayReferred, true, {0.5, 0.5, 0.5}, 0.01, {0, 0, 0});
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  fr::FrameOptions o = options();
+  o.limits.initial_nodes = 1u << 17;  // 16 pixels x 4097 fragments fit
+  fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), o);
+  try {
+    r.render(input(b));
+    ADD_FAILURE() << "a frame with a list cut short was rendered";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("TIER1_LAYERS_EXCEEDED")) << e.what();
+  }
+  // The renderer goes on with its next frame (a list of 4096 is exact, but sorting it is too slow
+  // for a test under shader validation).
+  kit::Scene few(32, 32, 1);
+  for (uint32_t i = 0; i < 16; ++i) few.draw(quad, i + 1, S::RadiometricDomain::DisplayReferred, true, {0.5, 0.5, 0.5}, 0.01, {0, 0, 0});
+  cf::Built fb;
+  few.finish(fb, "test:reinhard-w4", 4);
+  EXPECT_NO_THROW(r.read(r.render(input(fb))));
+}
+
+// A Prepared pins its meshes: preparing other frames under a cache budget of 0 evicts every mesh no
+// frame needs, and not the meshes of a frame still to be recorded, which records exactly.
+TEST_P(FrameGpuTest, AFrameStillToBeRecordedKeepsItsMeshesThroughEviction) {
+  namespace t1 = palladion::render::tier1;
+  auto scene = [](double x0) {
+    kit::Scene s(64, 64, 1);
+    const Hash h = s.quad_mesh({x0, 8, x0 + 20, 40}, 5.0);
+    s.draw(h, 1, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, {1, 0.5, 0.25});
+    cf::Built b;
+    s.finish(b, "test:reinhard-w4", 4);
+    return std::make_pair(h, std::move(b));
+  };
+  const auto [ha, a] = scene(4);
+  auto prep = [](t1::Tier1Pass& pass, const cf::Built& b) {
+    return pass.prepare(*flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()), 1, input(b).resources);
+  };
+  auto ow_of = [&](t1::Tier1Pass& pass, const t1::Prepared& p) {
+    pass.begin(0, p);
+    rhi::CommandEncoder* e = dev_->beginCommands();
+    pass.record(*e, 0, p, 0);
+    dev_->wait(dev_->submit(e));
+    EXPECT_FALSE(pass.check(0).overflow);
+    return read_texture(*dev_, pass.y10().ow, 8);
+  };
+  std::vector<uint8_t> want;
+  {
+    t1::Tier1Pass fresh(*dev_, 64, 64, 1);
+    want = ow_of(fresh, *prep(fresh, a));
+  }
+  t1::Limits lim;
+  lim.mesh_cache_bytes = 0;
+  t1::Tier1Pass pass(*dev_, 64, 64, 1, lim);
+  t1::PreparedPtr pa = prep(pass, a);
+  std::vector<Hash> others;
+  for (double x0 : {10.0, 16.0, 22.0}) {
+    const auto [h, b] = scene(x0);
+    others.push_back(h);
+    prep(pass, b);  // prepared and dropped
+  }
+  EXPECT_TRUE(pass.caches_mesh(ha)) << "the mesh of a frame still to be recorded was evicted";
+  EXPECT_FALSE(pass.caches_mesh(others[0])) << "a mesh no frame needs stayed past the budget";
+  EXPECT_EQ(ow_of(pass, *pa), want);
+  pa.reset();
+  prep(pass, scene(28).second);
+  EXPECT_FALSE(pass.caches_mesh(ha)) << "the mesh stayed after its frame let go";
+}
+
+// A translucent and an opaque surface at one depth: the later draw is in front (snapshot.fbs), in
+// colour and entity, whichever of the two comes first.
+TEST_P(FrameGpuTest, AtEqualDepthTheLaterOfAnOpaqueAndATranslucentDrawIsInFront) {
+  auto frame = [&](int order) {  // 0: opaque then translucent; 1: translucent then opaque; 2: translucent nearer; 3: opaque alone
+    kit::Scene s(64, 64, 1);
+    const Hash q = s.quad_mesh({8, 8, 56, 56}, 5.0);
+    const Hash near = s.quad_mesh({8, 8, 56, 56}, 4.0);
+    auto opaque = [&] { s.draw(q, 1, S::RadiometricDomain::DisplayReferred, false, {0.8, 0.1, 0.1}, 1, {0, 0, 0}); };
+    auto translucent = [&](const Hash& h) { s.draw(h, 2, S::RadiometricDomain::DisplayReferred, true, {0.1, 0.7, 0.2}, 0.5, {0, 0, 0}); };
+    if (order == 1) translucent(q);
+    opaque();
+    if (order == 0) translucent(q);
+    if (order == 2) translucent(near);
+    cf::Built b;
+    s.finish(b, "test:reinhard-w4", 4);
+    return render(*dev_, b);
+  };
+  const fr::CpuFrame later_translucent = frame(0), later_opaque = frame(1), in_front = frame(2), alone = frame(3);
+  expect_same(later_translucent, in_front, "the translucent draw comes later");
+  expect_same(later_opaque, alone, "the opaque draw comes later");
+  EXPECT_EQ(later_translucent.entity[32 * 64 + 32], 2u);
+  EXPECT_EQ(later_opaque.entity[32 * 64 + 32], 1u);
+}
+
+// The cull mode follows each step's winding: a single-sided quad mirrored in step 1 (its front faces
+// wind clockwise there) is drawn in both steps, as the same quad unmirrored is.
+TEST_P(FrameGpuTest, TheCullModeFollowsTheWindingOfEachStep) {
+  auto frame = [&](bool mirror_step1) {
+    kit::Scene s(64, 64, 2);
+    s.draw(s.quad_mesh({16, 16, 48, 48}, 5.0), 1, S::RadiometricDomain::DisplayReferred, false, {0.2, 0.6, 0.9}, 1, {0, 0, 0});
+    cf::Built b;
+    s.finish(b, "test:reinhard-w4", 4);
+    if (mirror_step1) {
+      S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+      auto& d = *t.tier1->draws[0];
+      EXPECT_FALSE(d.double_sided);
+      std::array<float, 16> m{};
+      for (int i = 0; i < 16; ++i) m[size_t(i)] = d.model[0].m()->Get(i);
+      for (int i = 0; i < 4; ++i) m[size_t(i)] = -m[size_t(i)];  // x -> -x in the quad's own frame: same pixels, reversed winding
+      d.model.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m.data(), 16)));
+      b.snapshot = pack(t);
+    }
+    fr::FrameStats st;
+    const fr::CpuFrame f = render(*dev_, b, options(), &st);
+    EXPECT_EQ(st.steps_3d, mirror_step1 ? 2u : 1u);
+    return f;
+  };
+  expect_same(frame(true), frame(false), "mirrored in step 1");
+}
+
+// A submit refused by Tier 0's size limit leaves the slot rotation as it was and no encoder open;
+// so does one refused for a slot whose frame is unfinished.
+TEST_P(FrameGpuTest, ARefusedSubmitLeavesTheSlotRotationAsItWas) {
+  const cf::Built ok = fixture("k6-grey-card").build();             // no overlay
+  const cf::Built big = fixture("k6-half-white-over-background").build();  // an overlay
+  fr::FrameOptions o = options(2);
+  o.overlay_binding_limit = 4096;  // smaller than any overlay of 320 x 180
+  fr::FrameRenderer r(*dev_, fr::testing::resolve(ok.preset, dev_->caps()), o);
+  const fr::CpuFrame want = render(*dev_, ok);
+  const fr::Ticket t0 = r.submit(input(ok));
+  EXPECT_EQ(t0.slot, 0u);
+  try {
+    r.submit(input(big));
+    ADD_FAILURE() << "an overlay larger than its binding was accepted";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("FRAME_OVERLAY_TOO_LARGE")) << e.what();
+  }
+  const fr::Ticket t1 = r.submit(input(ok));
+  EXPECT_EQ(t1.slot, 1u) << "the refused frame took a slot";
+  EXPECT_THROW(r.submit(input(ok)), std::logic_error);  // slot 0's frame is unfinished
+  expect_same(r.read(r.finish(t0)), want, "slot 0");
+  const fr::Ticket t2 = r.submit(input(ok));
+  EXPECT_EQ(t2.slot, 0u);
+  expect_same(r.read(r.finish(t1)), want, "slot 1");
+  expect_same(r.read(r.finish(t2)), want, "slot 0 again");
 }
 
 INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(backends()),
