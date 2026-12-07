@@ -371,8 +371,8 @@ class Lease {
   std::vector<std::uint32_t> touched_;
 };
 
-/// Runs a plan's steps at `t`: first every computation they need, so none runs
-/// inside another's scene.
+/// Runs a plan's steps at `t`. Its caller has made every computation they need
+/// first, so none runs inside another's scene (one scratch scene at a time).
 void run_plan(const SceneEvaluator::Impl& e, const ClipGraph::Plan& plan, std::int64_t t,
               const Activation& activation, Lease& lease) {
   for (std::uint32_t pos : plan.steps) {
