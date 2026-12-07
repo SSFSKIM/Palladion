@@ -22,9 +22,9 @@
 //   writes visible (Vulkan's host write ordering): it keeps every write until a dependency names it, on both backends.
 // - Where the model is stricter than practice by following the letter of a specification, its rule says so
 //   ("stricter than practice"): chains form only through operations that ran; a layout transition is in no pipeline
-//   stage; the order of two transitions carries no other command; a semaphore wait chains into no later barrier
-//   beyond V4b's transition; a Metal consumer barrier orders its own encoder's work only (M1, the header's scope;
-//   Apple's online article is wider).
+//   stage; the order of two transitions carries no other command; a semaphore wait orders a later barrier's layout
+//   transition only (V4b), and nothing through it; a Metal consumer barrier orders its own encoder's work only (M1,
+//   the header's scope; Apple's online article is wider).
 #pragma once
 
 #include <cstdint>
@@ -68,8 +68,9 @@ namespace mtl {
 enum Stage : uint32_t { Vertex = 1u << 0, Fragment = 1u << 1, Tile = 1u << 2, Dispatch = 1u << 3, Blit = 1u << 4 };
 }
 
-// One operation that ran: an access of a resource in one stage. Operations that did not run (a draw that produced no
-// fragments, an empty native pass, a store a shader skipped) are not in the program: nothing orders through them.
+// One operation that ran: an access of a resource in one stage, or (resource < 0) work in a stage that touched no
+// tracked resource, which chains dependencies and is no access. Operations that did not run (a draw that produced no
+// fragments, an empty native pass) are not in the program: nothing orders through them.
 struct Op {
     int resource = 0;
     uint32_t stage = 0;   // one bit

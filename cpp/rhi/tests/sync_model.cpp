@@ -6,8 +6,8 @@
 // The model is a happens-before graph over the operations that ran and the synchronisation commands, built only from
 // the rules below. An execution dependency chain exists only through an operation (sync, "synchronization-dependencies-
 // chains": "an execution dependency chain exists if the intersection of ScopedOps2 in ExeDep_A and ScopedOps1 in
-// ExeDep_B is not an empty set"), so a synchronisation command has an edge to another one only where a rule below
-// gives it one (V4b, into a layout transition).
+// ExeDep_B is not an empty set"), so no synchronisation command has an edge to another one. V4b orders a layout
+// transition after a wait outside the graph, so that nothing chains through it.
 //
 // Queue-family ownership is not modelled: "Resources created with a VkSharingMode of VK_SHARING_MODE_EXCLUSIVE must
 // have their ownership explicitly transferred" (sync, "synchronization-queue-transfers"), and the RHI creates every
@@ -36,8 +36,17 @@ struct Node {
 struct Graph {
     std::vector<Node> nodes;
     std::vector<std::vector<int>> next;
-    std::vector<std::vector<bool>> reach;  // reach[a][b]: a happens-before b
+    std::vector<std::vector<bool>> reach;  // reach[a][b]: a happens-before b, by the edges
+    std::vector<std::vector<int>> v4b;     // v4b[t]: the waits layout transition t follows (V4b)
     void edge(int a, int b) { next[a].push_back(b); }
+    // a happens-before b: by the edges, or b is a transition that follows a wait a happens-before (or is). V4b's
+    // order ends at the transition: nothing after the transition follows the wait through it.
+    bool before(int a, int b) const {
+        if (reach[a][b]) return true;
+        for (int w : v4b[b])
+            if (a == w || reach[a][w]) return true;
+        return false;
+    }
     void close() {
         const size_t n = nodes.size();
         reach.assign(n, std::vector<bool>(n, false));
@@ -137,6 +146,7 @@ std::vector<Violation> check(const Program& p) {
         g.nodes.push_back(sig);
     }
     g.next.assign(g.nodes.size(), {});
+    g.v4b.assign(g.nodes.size(), {});
     const int n = int(g.nodes.size());
     const Api api = p.api;
 
@@ -187,6 +197,12 @@ std::vector<Violation> check(const Program& p) {
                 // more semaphores to wait on before execution of the rest of the batch"), its signal included: a batch
                 // that runs nothing still relays what it waited for.
                 if (X.kind == Node::Wait && X.event == B.event) g.edge(x, b);
+                // V3c. Its first scope also holds the signal operations earlier in submission order (sync, the note
+                // on signaling timeline semaphores: "the first synchronization scope for a semaphore signal operation
+                // contains all semaphore signal operations which occur earlier in submission order"). Vulkan: on
+                // Metal, the host's observation of a completion covers every earlier submission already (V5).
+                if (api == Api::Vulkan && X.kind == Node::Signal && X.queue == B.queue && X.event < B.event)
+                    g.edge(x, b);
             }
         }
         if (B.kind == Node::Wait) {
@@ -205,11 +221,13 @@ std::vector<Violation> check(const Program& p) {
                 // whose source stages meet the wait's stages follows the wait with nothing run between. cmdbuffers, the
                 // note on pWaitDstStageMask: a wait at COLOR_ATTACHMENT_OUTPUT and an image barrier from
                 // COLOR_ATTACHMENT_OUTPUT, "the first operation submitted to the queue", accomplish "a dependency chain
-                // ... with the layout transition performed in between". By the letter a transition is in no stage, so
-                // in no wait's second scope. Only the transition is carried, the note's case: the barrier's other
-                // dependencies chain through operations, as the normative definition (sync, "synchronization-
-                // dependencies-chains") has it, which is stricter than practice.
-                if (X.kind == Node::Transition && (dst & andEarlier(api, X.barrier.srcStages))) g.edge(b, x);
+                // ... with the layout transition performed in between", from UNDEFINED too. By the letter a transition
+                // is in no stage, so in no wait's second scope (scopes are sets of operations, sync, "synchronization-
+                // dependencies-scopes"). Only the transition follows the wait, the note's case, whose consumer is in
+                // the wait's own second scope: no edge, so neither the barrier's other dependencies nor the
+                // transition's second scope (V2) chain from the wait, as the normative definition (sync,
+                // "synchronization-dependencies-chains") has it. Stricter than practice.
+                if (X.kind == Node::Transition && (dst & andEarlier(api, X.barrier.srcStages))) g.v4b[x].push_back(b);
             }
         }
         if (B.kind == Node::Host) {
@@ -306,7 +324,10 @@ std::vector<Violation> check(const Program& p) {
             for (int v = 0; v < n; ++v) {
                 const Node& V = g.nodes[v];
                 if (!direct(v, x)) continue;
-                if (V.kind == Node::Wait || V.kind == Node::Host) out.push_back(v);
+                // A wait's second access scope holds only the stages its mask names explicitly (sync,
+                // "synchronization-pipeline-stages-masks"), though its execution scope takes in the later ones.
+                if (V.kind == Node::Host) out.push_back(v);
+                if (V.kind == Node::Wait && X.kind == Node::Operation && (X.op.stage & V.waitStages)) out.push_back(v);
                 if (V.kind == Node::Sync && X.kind == Node::Operation && (X.op.stage & V.barrier.dstStages) &&
                     (r & V.barrier.dstAccess) && (V.barrier.image < 0 || V.barrier.image == X.op.resource))
                     out.push_back(v);
@@ -322,7 +343,7 @@ std::vector<Violation> check(const Program& p) {
                 bool ok = false;
                 for (int a : avail)
                     for (int v : vis)
-                        ok = ok || a == v || g.reach[a][v] || (Y.kind == Node::Transition && a == y && v == y - 1);
+                        ok = ok || a == v || g.before(a, v) || (Y.kind == Node::Transition && a == y && v == y - 1);
                 if (!ok) return false;
             }
         return true;
@@ -335,7 +356,7 @@ std::vector<Violation> check(const Program& p) {
     // The last write is the last one that ran: its pass's writes of the resource, or a layout transition, and through
     // a transition that keeps the contents (sync, "synchronization-image-layout-transitions": a transition "may
     // perform read and write accesses", and from a layout other than UNDEFINED "preserves the contents") the last write
-    // before it as well.
+    // before it as well, and for a write through a transition from UNDEFINED too.
     std::vector<Violation> out;
     auto end = [&](const Node& v) {
         Violation::End e;
@@ -353,7 +374,7 @@ std::vector<Violation> check(const Program& p) {
     auto samePass = [&](const Node& a, const Node& b) { return a.op.pass && a.op.pass == b.op.pass; };
     for (int x = 0; x < n; ++x) {
         const Node& X = g.nodes[x];
-        if (!isAccess(X)) continue;
+        if (!isAccess(X) || X.op.resource < 0) continue;
         enum { Seeking, InPass, Done } state = Seeking;
         int pass = 0;
         for (int y = x - 1; y >= 0; --y) {
@@ -367,7 +388,11 @@ std::vector<Violation> check(const Program& p) {
                 } else if (state == Seeking) {
                     last = true;
                     if (Y.kind == Node::Transition) {
-                        if (Y.barrier.discard) state = Done;  // else the write before it is a last write too
+                        // From UNDEFINED, a reader need not see the write before it. A writer must still be ordered
+                        // after it and see it: the transition "may" discard, so it does not retire the earlier store
+                        // (sync, "synchronization-image-layout-transitions"), and a write-after-write hazard needs a
+                        // memory dependency. Else the write before it is a last write for every access.
+                        if (Y.barrier.discard && !X.op.write) state = Done;
                     } else {
                         pass = Y.op.pass;
                         state = pass ? InPass : Done;
@@ -388,7 +413,7 @@ std::vector<Violation> check(const Program& p) {
                      : Y.op.write ? Violation::WriteAfterWrite
                                   : Violation::WriteAfterRead;
             v.earlier = end(Y), v.later = end(X);
-            if (!g.reach[y][x]) {
+            if (!g.before(y, x)) {
                 v.unordered = true;
                 v.what = name(Y) + " does not happen-before " + name(X);
                 out.push_back(v);

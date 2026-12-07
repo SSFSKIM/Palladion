@@ -123,7 +123,9 @@ enum Work : uint32_t {
     kTileShading = 1u << 7,
 };
 // Where a pass may touch a resource: the work it belongs to, its stage on each API, the access types it may perform
-// there (reads and writes), of which an execution performs a nonempty part, or none (a store a shader skips).
+// there (reads and writes), of which an execution performs a nonempty part. A shader's access, or a native pass's, may
+// also not happen at all (a store a shader skips); fixed-function work (fetch, tests, attachments, copies, clears)
+// touches what it names whenever it runs.
 struct Place {
     uint32_t work;
     uint32_t vkStage, vkReads, vkWrites;
@@ -163,6 +165,19 @@ public:
     sc::Program run();
     std::set<int> uploadPasses;  // the pass ids of the uploads' copies
 
+    // A recording written by hand (the mutations' witnesses). Each pass touches every place it ran with every access
+    // type it may perform there, and returns its pass id.
+    void begin(bool copyOnly);
+    int computeWrite(int b);
+    int computeRead(int b);
+    int idleFragmentWrite(int b);  // a render pass that declares a fragment-stage write of b and draws nothing
+    int idleNativeFragmentWrite(int b);  // the same, from an empty native pass
+    int copyBuffer(int from, int to);
+    int upload(int r);  // r: a buffer, or 2 for the colour texture
+    void submit();
+    int observe(int through);  // the event it adds
+    const sc::Program& recorded() const { return program; }
+
 private:
     static constexpr int kColor = 2, kDepth = 3;  // resources: buffers 0 and 1, then the two textures
     const Config cfg;
@@ -172,6 +187,7 @@ private:
     CBuf buf[2];
     CTex color, depth;
     bool texStorage = false;  // the colour texture has storage usage: shaders read and write it in one state
+    bool exact = false;       // a recording by hand: no random trace
 
     struct Batch {
         int queue, event;
@@ -218,7 +234,7 @@ private:
     TextureState colorShaderState() const { return texStorage ? TextureState::Storage : TextureState::Sampled; }
 
     void barriers(std::vector<sc::Command>& cmds, const Derived& d, std::span<const Transition> transitions);
-    void pass(std::vector<Part> parts, uint32_t ran);
+    void pass(std::vector<Part> parts, uint32_t ran, bool opaque = false);
     void computePass();
     void renderPass();
     void nativePass();
@@ -226,7 +242,6 @@ private:
     void upload();
     std::vector<sc::Command> uploadCommands();
     int addSubmission(int queue, std::vector<sc::Command> cmds, std::span<const QueueWait> waits, int mainUpTo);
-    void submit();
     void observe();
 };
 
@@ -257,8 +272,9 @@ void Recording::barriers(std::vector<sc::Command>& cmds, const Derived& d, std::
     if (b.srcStages) cmds.push_back(syncCommand(b));
 }
 
-// A pass or copy of the open encoder (VkEnc::barrier, MtlEnc::plan): its barrier, then what ran, resource by resource.
-void Recording::pass(std::vector<Part> parts, uint32_t ran) {
+// A pass or copy of the open encoder (VkEnc::barrier, MtlEnc::plan): its barrier, then what ran, resource by resource,
+// then, for each stage that ran and touched no resource, its work alone (no access, but it links chains).
+void Recording::pass(std::vector<Part> parts, uint32_t ran, bool opaque) {
     std::vector<Use> uses;
     for (const Part& p : parts) uses.push_back(p.use);
     EXPECT_EQ(mergeUses(uses), nullptr);
@@ -279,18 +295,30 @@ void Recording::pass(std::vector<Part> parts, uint32_t ran) {
     }
     barriers(open->cmds, d, d.transitions);
     const int id = ++passes;
+    constexpr uint32_t kShading = kVertexShading | kFragmentShading | kComputeShading | kTileShading;
+    uint32_t touched = 0, ranStages = 0;  // stages, on this API
     for (const Part& p : parts)
         for (const Place& pl : p.places) {
-            if (!(ran & pl.work) || coin(0.15)) continue;  // the work did not run, or did not touch it
-            uint32_t access = 0;
+            if (!(ran & pl.work)) continue;  // the work did not run
+            const uint32_t stage = vk ? pl.vkStage : pl.mtlStage;
+            ranStages |= stage;
+            if (!exact && (opaque || (pl.work & kShading)) && coin(0.15)) continue;  // it ran, and did not touch it
+            uint32_t access = exact ? pl.vkReads | pl.vkWrites : 0u;
             while (!access) {
                 if (pl.vkReads && coin(0.7)) access |= pl.vkReads;
                 if (pl.vkWrites && coin(0.7)) access |= pl.vkWrites;
             }
             const bool write = (access & kVkWrites) != 0;
+            touched |= stage;
             open->cmds.push_back(accessCommand(vk ? sc::Op{p.resource, pl.vkStage, access, write, id}
                                                   : sc::Op{p.resource, pl.mtlStage, 0, write, id}));
         }
+    // A draw's or dispatch's shaders run whether or not they touch a declared resource.
+    if (ran & kVertexShading) ranStages |= vk ? uint32_t(sc::vk::VertexShader) : uint32_t(sc::mtl::Vertex);
+    if (ran & kFragmentShading) ranStages |= vk ? uint32_t(sc::vk::FragmentShader) : uint32_t(sc::mtl::Fragment);
+    if (ran & kComputeShading) ranStages |= vk ? uint32_t(sc::vk::ComputeShader) : uint32_t(sc::mtl::Dispatch);
+    for (uint32_t s = ranStages & ~touched; s; s &= s - 1)
+        open->cmds.push_back(accessCommand(sc::Op{-1, s & ~(s - 1), 0, false, id}));
 }
 
 Use declared(Buffer* b, uint32_t stages, uint32_t access, bool write) {
@@ -513,7 +541,7 @@ void Recording::nativePass() {
     if (!coin(0.3))
         for (uint32_t w = works; w; w &= w - 1)
             if (coin(0.6)) ran |= w & ~(w - 1);
-    pass(parts, ran);
+    pass(parts, ran, true);
 }
 
 // A copy or clear (rhi.h: copies only on a copy-queue encoder, and only of buffers there). The declaration is what the
@@ -549,8 +577,8 @@ void Recording::copy() {
 }
 
 // writeBuffer or writeTexture, staged (VkDev::addUpload, MtlDev::addUpload): it runs before the open encoder.
-void Recording::upload() {
-    const int r = pick(open && open->usedTexture ? 2 : 3);  // writeTexture refuses a texture the encoder used
+void Recording::upload() { upload(pick(open && open->usedTexture ? 2 : 3)); }  // writeTexture refuses a used texture
+int Recording::upload(int r) {
     const Use u = r < 2 ? uploadUse(&buf[r]) : uploadUse(static_cast<Texture*>(&color));
     if (!uploadBatch) uploadBatch = ++batchIds;
     UploadSync one;
@@ -571,6 +599,7 @@ void Recording::upload() {
     uploadSync.trailing.merge(one.trailing);
     uploads.push_back({r == 2 ? kColor : r, one.intra, ++passes});
     uploadPasses.insert(passes);
+    return passes;
 }
 
 // The uploads' commands, ahead of the encoder (VkDev::recordUploads; MtlDev::submit's uploads encoder): each upload is
@@ -663,14 +692,58 @@ void Recording::observe() {
     std::vector<int> later;
     for (int e = 0; e < int(serialOf.size()); ++e)
         if (serialOf[e] > completed) later.push_back(e);
-    if (later.empty()) return;
-    const int through = later[pick(int(later.size()))];
+    if (!later.empty()) observe(later[pick(int(later.size()))]);
+}
+int Recording::observe(int through) {
     completed = serialOf[through];
     sc::Event ev;
     ev.kind = sc::Event::Observe;
     ev.observe.through = through;
     program.events.push_back(ev);
     serialOf.push_back(0);
+    return int(program.events.size()) - 1;
+}
+
+void Recording::begin(bool copyOnly) {
+    exact = true;
+    Enc e;
+    e.id = ++batchIds;
+    e.copyOnly = copyOnly;
+    e.queue = copyOnly && vk && cfg.copyQueue ? 1 : 0;
+    open = std::move(e);
+}
+int Recording::computeWrite(int b) {
+    pass({{declared(&buf[b], kUseComputeShader, kAccShaderRead | kAccShaderWrite, true), b,
+           {shaderPlace(kComputeShading, true, false, true)}}},
+         kComputeShading);
+    return passes;
+}
+int Recording::computeRead(int b) {
+    pass({{declared(&buf[b], kUseComputeShader, kAccShaderRead, false), b,
+           {shaderPlace(kComputeShading, true, false, false)}}},
+         kComputeShading);
+    return passes;
+}
+int Recording::idleFragmentWrite(int b) {
+    pass({{declared(&buf[b], kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true), b,
+           {shaderPlace(kFragmentShading, true, false, true)}}},
+         0);
+    return passes;
+}
+int Recording::idleNativeFragmentWrite(int b) {
+    Use u;
+    u.buffer = &buf[b];
+    u.write = true;
+    u.stages = kUseFragmentShader;
+    u.access = kAccShaderRead | kAccUniform | kAccShaderWrite;  // appendNativeUses' shape
+    pass({{u, b, {shaderPlace(kFragmentShading, true, false, true)}}}, 0, true);
+    return passes;
+}
+int Recording::copyBuffer(int from, int to) {
+    const Place reads = place(kTransfer, sc::vk::Copy, sc::vk::TransferRead, 0, sc::mtl::Blit);
+    const Place writes = place(kTransfer, sc::vk::Copy, 0, sc::vk::TransferWrite, sc::mtl::Blit);
+    pass({{copySourceUse(&buf[from]), from, {reads}}, {copyDestinationUse(&buf[to]), to, {writes}}}, kTransfer);
+    return passes;
 }
 
 sc::Program Recording::run() {
@@ -765,6 +838,8 @@ TEST(SyncModel, ABarrierChainRunsOnlyThroughOperations) {
     p.events[0].submission.commands.insert(p.events[0].submission.commands.begin() + 2,
                                            vkRead(1, FragmentShader, ShaderStorageRead));
     EXPECT_EQ(hazards(p), 0) << "fragment shading of anything links the chain, and the write is made visible";
+    p.events[0].submission.commands[2] = accessCommand({-1, FragmentShader, 0, false, 0});
+    EXPECT_TRUE(sc::check(p).empty()) << "so does fragment shading that touches no resource";
 }
 
 TEST(SyncModel, ExecutionScopesTakeInLogicallyEarlierAndLaterStages) {
@@ -827,15 +902,44 @@ TEST(SyncModel, ASemaphoreWaitChainsIntoALayoutTransitionFromItsStages) {
                                vkWrite(0, ColorAttachmentOutput, ColorAttachmentRead | ColorAttachmentWrite)},
                               {{0, ColorAttachmentOutput}})}};
     EXPECT_TRUE(sc::check(p).empty());
+    p.events[1].submission.commands[0].barrier.discard = true;
+    EXPECT_TRUE(sc::check(p).empty()) << "the note's variant from UNDEFINED";
     // Only the transition: a memory barrier from the wait's stages, nothing run between, then a compute read of what
-    // the other queue wrote, is no chain (V4b, stricter than practice).
+    // the other queue wrote, is no chain (V4b, stricter than practice). The model review's repro (round 2).
     sc::Program q{sc::Api::Vulkan,
                   {submission(1, {vkWrite(0, Copy, TransferWrite)}),
                    submission(0,
-                              {vkBarrier(FragmentShader, 0, ComputeShader, ShaderStorageRead),
+                              {vkBarrier(VertexShader, 0, ComputeShader, ShaderStorageRead),
                                vkRead(0, ComputeShader, ShaderStorageRead)},
-                              {{0, FragmentShader}})}};
+                              {{0, VertexShader}})}};
     EXPECT_EQ(hazards(q), 1);
+    // Nor through an unrelated image's transition: it follows the wait, and nothing follows the wait through it.
+    q.events[1].submission.commands[0] = vkImageBarrier(1, VertexShader, 0, ComputeShader, ShaderStorageRead);
+    const std::vector<sc::Violation> v = sc::check(q);
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_TRUE(v[0].cls == sc::Violation::Hazard && v[0].unordered && v[0].earlier.queue == 1);
+}
+
+TEST(SyncModel, AWaitMakesWritesVisibleOnlyAtTheStagesItNames) {
+    // The model review's repro (round 2): a wait at the vertex shader orders a later fragment read, and makes the
+    // other queue's write visible to it only at the stages it names.
+    sc::Program p{sc::Api::Vulkan,
+                  {submission(1, {vkWrite(0, Copy, TransferWrite)}),
+                   submission(0, {vkRead(0, FragmentShader, ShaderStorageRead)}, {{0, VertexShader}})}};
+    const std::vector<sc::Violation> v = sc::check(p);
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_FALSE(v[0].unordered);
+    p.events[1].submission.waits[0].stages = FragmentShader;
+    EXPECT_TRUE(sc::check(p).empty());
+}
+
+TEST(SyncModel, ASignalFollowsTheEarlierSignalsOfItsQueue) {
+    // The model review's repro (round 2): queue 1 waits for queue 0's write in an empty batch, then signals again in
+    // another empty one; queue 2 waits for the second signal.
+    sc::Program p{sc::Api::Vulkan,
+                  {submission(0, {vkWrite(0, ComputeShader, ShaderStorageWrite)}), submission(1, {}, {{0, Copy}}),
+                   submission(1, {}), submission(2, {vkRead(0, Copy, TransferRead)}, {{2, Copy}})}};
+    EXPECT_TRUE(sc::check(p).empty());
 }
 
 TEST(SyncModel, AnEmptyBatchRelaysWhatItWaitedFor) {
@@ -941,6 +1045,23 @@ TEST(SyncModel, AReadAfterAPreservingTransitionSeesTheWriteBeforeIt) {
     EXPECT_EQ(hazards(p), 0) << "a transition from UNDEFINED drops the contents: only it is the last write";
 }
 
+TEST(SyncModel, AWriteAfterATransitionFromUndefinedStillNeedsTheWriteBeforeIt) {
+    // The model review's repro (round 2): compute writes image A; A's transition from UNDEFINED makes nothing
+    // available; compute writes A. The transition may discard, so the first write is still a write-after-write hazard.
+    sc::Program p{sc::Api::Vulkan,
+                  {submission(0, {vkWrite(0, ComputeShader, ShaderStorageWrite),
+                                  vkImageBarrier(0, ComputeShader, 0, ComputeShader, ShaderStorageWrite, true),
+                                  vkWrite(0, ComputeShader, ShaderStorageWrite)})}};
+    const std::vector<sc::Violation> v = sc::check(p);
+    ASSERT_EQ(hazards(p), 1);
+    for (const sc::Violation& x : v)
+        if (x.cls == sc::Violation::Hazard)
+            EXPECT_TRUE(x.kind == sc::Violation::WriteAfterWrite && !x.unordered && x.earlier.command == 0 &&
+                        x.later.command == 2);
+    p.events[0].submission.commands[1].barrier.srcAccess = ShaderStorageWrite;
+    EXPECT_TRUE(sc::check(p).empty());
+}
+
 // ---- The sweep ------------------------------------------------------------------------------------------------------
 
 struct Outcome {
@@ -980,8 +1101,144 @@ TEST(SyncCheck, EveryHazardOfTheDerivationIsOrdered) {
     }
 }
 
-// Each known hole, reinstated, must make its own hazard on its own backend within the sweep: the kind, which end
-// fails, and where.
+// Each known hole, reinstated, on a short recording written for it: without the mutation it has no hazard; with it, its
+// hazards are exactly the ones the hole makes, each named by its kind and its two ends.
+struct WitnessEnd {
+    int queue, pass;
+};
+struct Witness {
+    sc::Violation::Kind kind;
+    bool unordered;
+    WitnessEnd earlier, later;
+    bool observedBetween = false;
+};
+std::vector<sc::Violation> hazardsOf(const sc::Program& p) {
+    std::vector<sc::Violation> h;
+    for (const sc::Violation& v : sc::check(p))
+        if (v.cls == sc::Violation::Hazard) h.push_back(v);
+    return h;
+}
+// Records `script` without and with `m`: the first has no hazard; the second has exactly one, the `Witness` the script
+// returns (its passes are the recording's pass ids).
+template <class Script>
+void expectWitness(Config c, SyncMutation m, Script script) {
+    {
+        Recording r(c, 0);
+        script(r);
+        const std::vector<sc::Violation> h = hazardsOf(r.recorded());
+        EXPECT_TRUE(h.empty()) << "derived: " << (h.empty() ? "" : h[0].what) << "\n" << sc::describe(r.recorded());
+    }
+    c.mutation = m;
+    Recording r(c, 0);
+    const Witness want = script(r);
+    const std::vector<sc::Violation> h = hazardsOf(r.recorded());
+    ASSERT_EQ(h.size(), 1u) << sc::describe(r.recorded());
+    const sc::Violation& v = h[0];
+    EXPECT_EQ(v.kind, want.kind) << v.what;
+    EXPECT_EQ(v.unordered, want.unordered) << v.what;
+    EXPECT_TRUE(v.earlier.write && v.earlier.queue == want.earlier.queue && v.earlier.pass == want.earlier.pass)
+        << v.what;
+    EXPECT_TRUE(v.later.queue == want.later.queue && v.later.pass == want.later.pass) << v.what;
+    if (want.observedBetween) {  // the host saw the write's submission complete before the read's
+        const auto& ev = r.recorded().events;
+        EXPECT_TRUE(std::any_of(ev.begin() + v.earlier.event, ev.begin() + v.later.event,
+                                [](const sc::Event& e) { return e.kind == sc::Event::Observe; }))
+            << v.what;
+    }
+}
+using K = sc::Violation;
+
+TEST(SyncMutationWitness, SecondReaderUnordered) {
+    // Metal: a compute write, then two readers, each in an encoder of its own. The second reader, not the first, is
+    // unordered: it counted the first reader's barrier, which orders only its own encoder (M1).
+    expectWitness(kMetal, SyncMutation::SecondReaderUnordered, [](Recording& r) {
+        r.begin(false);
+        const int w = r.computeWrite(0);
+        r.computeRead(0);
+        const int second = r.computeRead(0);
+        r.submit();
+        return Witness{K::ReadAfterWrite, true, {0, w}, {0, second}};
+    });
+}
+
+TEST(SyncMutationWitness, DeclaredWriteReplaces) {
+    // A compute write; a render pass that declares a fragment-stage write and draws nothing; a compute read. The read
+    // waits only for the declared stage, in which nothing ran: the compute write is unordered.
+    for (const Config& c : {kVulkan, kMetal})
+        expectWitness(c, SyncMutation::DeclaredWriteReplaces, [](Recording& r) {
+            r.begin(false);
+            const int w = r.computeWrite(0);
+            r.idleFragmentWrite(0);
+            const int read = r.computeRead(0);
+            r.submit();
+            return Witness{K::ReadAfterWrite, true, {0, w}, {0, read}};
+        });
+}
+
+TEST(SyncMutationWitness, LateUploadDropped) {
+    // An empty native pass declares a fragment-stage write; an upload staged after it runs before the encoder; a
+    // compute read waits only for the declared stage: the upload's copy is unordered.
+    for (const Config& c : {kVulkan, kMetal})
+        expectWitness(c, SyncMutation::LateUploadDropped, [](Recording& r) {
+            r.begin(false);
+            r.idleNativeFragmentWrite(0);
+            const int up = r.upload(0);
+            const int read = r.computeRead(0);
+            r.submit();
+            return Witness{K::ReadAfterWrite, true, {0, up}, {0, read}};
+        });
+}
+
+TEST(SyncMutationWitness, CompletionRetiresWrites) {
+    // Metal: a compute write; the host sees its submission complete; a compute read in the next one. Ordered (V5), and
+    // with the write retired the read has no flushing barrier: not made visible (M4).
+    expectWitness(kMetal, SyncMutation::CompletionRetiresWrites, [](Recording& r) {
+        r.begin(false);
+        const int w = r.computeWrite(0);
+        r.submit();
+        r.observe(0);
+        r.begin(false);
+        const int read = r.computeRead(0);
+        r.submit();
+        return Witness{K::ReadAfterWrite, false, {0, w}, {0, read}, true};
+    });
+}
+
+TEST(SyncMutationWitness, DeclaredWriteDropsWait) {
+    // Vulkan with the copy queue: the copy queue writes A; on the main queue a render pass declares a fragment-stage
+    // write of A and draws nothing (its wait is at the fragment stage), then a compute read of A. The declared write
+    // dropped the copy queue's write, so the read's batch waits at the fragment stage only: unordered.
+    expectWitness(kVulkanCopy, SyncMutation::DeclaredWriteDropsWait, [](Recording& r) {
+        r.begin(true);
+        const int w = r.copyBuffer(1, 0);
+        r.submit();
+        r.begin(false);
+        r.idleFragmentWrite(0);
+        const int read = r.computeRead(0);
+        r.submit();
+        return Witness{K::ReadAfterWrite, true, {1, w}, {0, read}};
+    });
+}
+
+TEST(SyncMutationWitness, OwnWriteMasksOtherQueue) {
+    // Vulkan with the copy queue: the main queue writes A; the copy queue overwrites it; a main-queue read of A waits
+    // for no copy-queue batch, as the main queue's own write masks the other queue's: unordered after the copy, while
+    // the main queue's own write stays ordered.
+    expectWitness(kVulkanCopy, SyncMutation::OwnWriteMasksOtherQueue, [](Recording& r) {
+        r.begin(false);
+        r.computeWrite(0);
+        r.submit();
+        r.begin(true);
+        const int w = r.copyBuffer(1, 0);
+        r.submit();
+        r.begin(false);
+        const int read = r.computeRead(0);
+        r.submit();
+        return Witness{K::ReadAfterWrite, true, {1, w}, {0, read}};
+    });
+}
+
+// Each known hole, reinstated, must also make a hazard of its kind on its own backend within the sweep.
 struct Expected {
     SyncMutation mutation;
     std::vector<Config> on;
