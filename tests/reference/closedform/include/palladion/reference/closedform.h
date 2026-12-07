@@ -12,7 +12,10 @@
 // namespace-scope `const Registrar` per fixture, compile it into an OBJECT library that links
 // pld_closedform, and link that object library into the runner binary that should carry them
 // (a static library would drop a translation unit nothing refers to). Names are unique across
-// the registry; prefix yours with your child ("k6-grey-card").
+// the registry; prefix yours with your child ("k6-grey-card"). This harness's own fixtures
+// (S3's) are the OBJECT library pld_closedform_s3: a renderer's runner links it, and
+// pld_closedform alone carries no fixture. Asking run() for a name that is not linked in is an
+// error result, never an empty pass.
 //
 // Attaching a renderer: in process, a renderer's own test links pld_closedform and calls
 // run() with a RenderFn; out of process, `pld-closedform export` writes the inputs and
@@ -28,8 +31,9 @@
 //    processor (float32; built-in config cg-config-v5.0.0_aces-v2.1_ocio-v2.6, display
 //    `sRGB - Display`, view `ACES 2.0 - SDR 100 nits (Rec.709)`, input `Linear Rec.709
 //    (sRGB)`). Another name is refused until it is added to tone_map().
-//  - Output transform `sRGB`: enc/dec are the piecewise sRGB functions; an 8-bit code is
-//    255 * enc(clamp(display-linear, 0, 1)), compared unrounded.
+//  - Output transform `sRGB`: enc/dec are the piecewise sRGB functions; the expected 8-bit
+//    code is 255 * enc(clamp(display-linear, 0, 1)) rounded half up, and the tolerance counts
+//    whole codes from it, as pld-compare's profiles do (swap-pixel-a's 127.5 is code 128).
 //  - Exposure: scene radiance L, in nits, reaches the tone map as L * 1 / (1.2 * 2^EV100)
 //    (the photometric convention for EV at ISO 100), EV100 the stored float32 value. S3's
 //    fixtures store exposure_ev100 = float(-log2(1.2)), under which radiance passes within
@@ -38,13 +42,23 @@
 //    emission; a translucent draw composites with straight alpha base_color.a:
 //    L = a E + (1 - a) L_behind. A DisplayReferred Tier-1 draw shows base_color.rgb as
 //    display-linear colour with alpha base_color.a, unlit.
-//  - The background is display-referred and opaque: a 3D sample nothing covers has
-//    o = dec(background), a = 1, L = 0.
+//  - The background is display-referred and behind everything: a 3D sample nothing covers
+//    has o = dec(background), a = 1, L = 0; under scene-referred content of coverage c and
+//    premultiplied radiance R it shows as c TM(R / c) + (1 - c) dec(background) (FD10).
 //  - Ties at equal depth: the later draw in tier1.draws is in front.
 //  - Orthographic camera: ortho_height is the full vertical extent; the horizontal extent is
 //    ortho_height times the output's aspect; pixel row 0 is at the top. Overlay frame units
 //    (origin at the centre, +Y up) scale to output pixels by output_width / frame_size.x.
-//  - Entity: where an Expectation states one, it is the pixel's frontmost Tier-1 draw.
+//  - Entity (FD5): the frontmost contributor at 3D sample position 0 whose alpha there is
+//    non-zero, an overlay before the 3D pass, 0 for none; sample 0 of the standard 4x pattern
+//    lies at (0.375, 0.125) in the pixel. FD5 does not say which shutter step names a pixel's
+//    entity, so fixtures of several steps leave entities unchecked.
+//  - The preset fixes the output-affecting settings and leaves `preferences` empty: the
+//    variant of a pass is what a renderer's test varies (every variant passes the same
+//    fixtures, K6.b), so the renderer under test supplies the variant it judges.
+//  - Overlay states are compared as the expectation gives them when the resolve forms runs:
+//    a fixture keeps distinct states apart by more than the renderer's storage precision
+//    (FD9 delivers them as half floats).
 #pragma once
 #include <array>
 #include <cstdint>
@@ -71,7 +85,7 @@ struct Expectation {
   /// Expected entity per pixel (kAnyEntity: not checked); empty: entities not checked.
   std::vector<std::uint32_t> entity;
   /// The largest allowed difference, in 8-bit codes, between a rendered channel and the
-  /// expectation's unrounded code (FD15: 1).
+  /// expectation's code rounded to the nearest (half up; FD15: 1).
   double tolerance_codes = 1.0;
 };
 
@@ -119,7 +133,8 @@ using RenderFn = std::function<Rendered(const RenderInput&)>;
 struct WorstPixel {
   std::uint32_t x, y;
   int channel;
-  double expected_code;
+  double expected_code;  // unrounded, for diagnosis
+  int expected;          // the rounded code the tolerance counts from
   int got;
 };
 

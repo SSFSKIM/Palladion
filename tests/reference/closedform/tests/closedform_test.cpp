@@ -109,6 +109,17 @@ TEST(Resolve, SwapPixelHoldsForAnySplitOfTheSamples) {
   }
 }
 
+TEST(Kit, CompositeOfAStack) {
+  using kit::Layer;
+  // Translucent scene radiance over the background: c TM(R / c) + (1 - c) dec(background) (FD10).
+  const Sample s = kit::composite({{false, {2, 2, 2}, 0.5}}, {0.5, 0.5, 0.5});
+  EXPECT_NEAR(resolve({Step{{s}, {}}}, tm_unit)[0], 0.5 * reinhard_w4(2.0) + 0.5 * srgb_decode(0.5), 1e-12);
+  // A display layer in front: its colour, then what lies behind it at its transmittance.
+  const Sample d = kit::composite({{true, {0.8, 0.8, 0.8}, 0.25}, {false, {2, 2, 2}, 1}}, {0, 0, 0});
+  EXPECT_NEAR(resolve({Step{{d}, {}}}, tm_unit)[0], 0.25 * 0.8 + 0.75 * 0.75, 1e-12);
+  EXPECT_THROW(kit::composite({{false, {1, 1, 1}, 0.5}, {true, {1, 1, 1}, 1}}, {0, 0, 0}), std::invalid_argument);
+}
+
 TEST(Resolve, OcioViewTransform) {
   const ToneMap aces = tone_map("ACES 2.1", kit::Scene::unit_exposure_ev100());
   const Rgb lo = aces({0.18, 0.18, 0.18}), hi = aces({2, 2, 2});
@@ -195,7 +206,7 @@ TEST(Judge, AcceptsTheExpectationAndRejectsAnOffPixel) {
     Rendered r = ideal(b);
     Result ok = judge(prepare(find(n), b), b.expect, r);
     EXPECT_TRUE(ok.pass) << n << " " << ok.error;
-    EXPECT_LE(ok.max_code_diff, 0.5 + 1e-9);
+    EXPECT_EQ(ok.max_code_diff, 0.0);
     r.rgba8[(size_t(17) * b.expect.width + 960) * 4 + 1] += 2;
     Result bad = judge(prepare(find(n), b), b.expect, r);
     EXPECT_FALSE(bad.pass);
@@ -205,6 +216,34 @@ TEST(Judge, AcceptsTheExpectationAndRejectsAnOffPixel) {
     EXPECT_EQ(bad.worst[0].y, 17u);
     EXPECT_EQ(bad.worst[0].channel, 1);
   }
+}
+
+TEST(Judge, ToleranceCountsWholeCodesFromTheRoundedExpectation) {
+  // swap-pixel-a's column 960 expects 127.5, code 128: 127 and 129 are within one code, 130 is not.
+  const Built& b = built("swap-pixel-a");
+  for (int got : {127, 128, 129, 130}) {
+    Rendered r = ideal(b);
+    for (std::uint32_t y = 0; y < 1080; ++y)
+      for (int c = 0; c < 3; ++c) r.rgba8[(size_t(y) * 1920 + 960) * 4 + size_t(c)] = std::uint8_t(got);
+    const Result res = judge(prepare(find("swap-pixel-a"), b), b.expect, r);
+    EXPECT_EQ(res.pass, got != 130) << got;
+  }
+}
+
+TEST(Judge, SwapPixelEntitiesFollowSampleZero) {
+  const Expectation& a = built("swap-pixel-a").expect;
+  const Expectation& b = built("swap-pixel-b").expect;
+  EXPECT_EQ(a.entity[100 * 1920 + 959], 100u);   // overlay
+  EXPECT_EQ(a.entity[100 * 1920 + 960], 100u);   // sample 0 is under the overlay's half
+  EXPECT_EQ(a.entity[100 * 1920 + 961], 0u);     // the background
+  EXPECT_EQ(b.entity[100 * 1920 + 959], 1u);     // the quad
+  EXPECT_EQ(b.entity[100 * 1920 + 960], 1u);     // sample 0 is on the quad's half
+  EXPECT_EQ(b.entity[100 * 1920 + 961], 100u);   // overlay over the background
+  // A renderer that never writes overlay ids fails swap-pixel-b although its colours are right.
+  Rendered r = ideal(built("swap-pixel-b"));
+  for (auto& id : *r.entity)
+    if (id == 100) id = 0;
+  EXPECT_FALSE(judge(prepare(find("swap-pixel-b"), built("swap-pixel-b")), b, r).pass);
 }
 
 TEST(Judge, Entities) {
@@ -253,6 +292,13 @@ TEST(Run, AnIdealRendererPassesEveryFixture) {
     EXPECT_NE(json.find(key), std::string::npos) << key;
 }
 
+TEST(Run, AnUnknownNameIsAnErrorNotAnEmptyPass) {
+  const auto results = run([](const RenderInput& in) { return ideal(built(in.name)); }, {"no-such-fixture"});
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_FALSE(results[0].pass);
+  EXPECT_NE(results[0].error, "");
+}
+
 TEST(Run, RenderFailureIsAnError) {
   const auto results = run([](const RenderInput&) -> Rendered { throw std::runtime_error("no device"); }, {"tm-mean"});
   ASSERT_EQ(results.size(), 1u);
@@ -280,6 +326,38 @@ Fixture custom(std::function<void(kit::Scene&)> edit, std::string view = "test:r
 
 TEST(Prepare, RefusesWhatCannotBeJudged) {
   auto error = [](const Fixture& f) { return prepare(f, f.build()).error; };
+  // An overlay-only scene carries the sentinel camera and zero exposure, and validates.
+  const Fixture overlay_only{"overlay-only", "", [] {
+                               kit::Scene s(64, 32, 1);
+                               s.overlay_rect(0, {0, 0, 32, 32}, {1, 1, 1}, 0.5, 7);
+                               Built b;
+                               s.finish(b, "test:reinhard-w4", 4);
+                               b.expect.width = 64;
+                               b.expect.height = 32;
+                               b.expect.linear.assign(64 * 32, Rgb{});
+                               return b;
+                             }};
+  EXPECT_EQ(error(overlay_only), "");
+  // Steps that differ only below float32 precision serialize equal and collapse.
+  const Fixture near_equal{"near-equal", "", [] {
+                             kit::Scene s(64, 32, 2);
+                             s.overlay_rect(0, {0, 0, 32, 32}, {1, 1, 1}, 0.5, 7);
+                             s.overlay_rect(1, {0, 0, 32, 32}, {1, 1, 1}, 0.500000001, 7);
+                             Built b;
+                             s.finish(b, "test:reinhard-w4", 2);
+                             b.expect.width = 64;
+                             b.expect.height = 32;
+                             b.expect.linear.assign(64 * 32, Rgb{});
+                             return b;
+                           }};
+  EXPECT_EQ(error(near_equal), "");
+  Fixture nan = custom([](kit::Scene&) {});
+  nan.build = [inner = nan.build] {
+    Built b = inner();
+    b.expect.linear[5][1] = std::nan("");
+    return b;
+  };
+  EXPECT_NE(error(nan).find("not finite"), std::string::npos);
   EXPECT_EQ(error(custom([](kit::Scene&) {})), "");
   EXPECT_NE(error(custom([](kit::Scene&) {}, "AgX")).find("has no tone map"), std::string::npos);
   EXPECT_NE(error(custom([](kit::Scene&) {}, "test:reinhard-w4", true)).find("is not among the resources"), std::string::npos);

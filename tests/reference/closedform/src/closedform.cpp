@@ -97,7 +97,9 @@ ToneMap tone_map(const std::string& name, float exposure_ev100) {
     return [scale](const Rgb& L) { return Rgb{reinhard_w4(L[0] * scale), reinhard_w4(L[1] * scale), reinhard_w4(L[2] * scale)}; };
   const OcioView* v = find_ocio(name);
   if (!v) throw std::runtime_error("view transform '" + name + "' has no tone map in the closed-form runner");
-  // As pld-ocio-check evaluates it: float32 in and out, lossless optimisation.
+  // As pld-ocio-check evaluates it: float32 in and out, lossless optimisation, with the
+  // environment's override of the optimisation cleared.
+  unsetenv(OCIO::OCIO_OPTIMIZATION_FLAGS_ENVVAR);
   OCIO::ConstConfigRcPtr config = OCIO::Config::CreateFromFile(v->config);
   auto t = OCIO::DisplayViewTransform::Create();
   t->setSrc(v->input);
@@ -188,6 +190,10 @@ const T* root(const Bytes& b) {
 
 double code_of(double linear) { return 255.0 * srgb_encode(std::clamp(linear, 0.0, 1.0)); }
 
+// The expectation's 8-bit code, rounded as an encoder rounds: the tolerance counts whole codes
+// from it, as pld-compare's profiles do (127.5 is code 128).
+int rounded_code(double linear) { return int(std::floor(code_of(linear) + 0.5)); }
+
 }  // namespace
 
 Result prepare(const Fixture& f, const Built& b) {
@@ -225,6 +231,15 @@ Result prepare(const Fixture& f, const Built& b) {
     r.error = "the expectation's arrays do not match its size";
     return r;
   }
+  if (!std::isfinite(b.expect.tolerance_codes) || b.expect.tolerance_codes < 0) {
+    r.error = "the expectation's tolerance is not a finite non-negative number of codes";
+    return r;
+  }
+  for (const Rgb& v : b.expect.linear)
+    if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) {
+      r.error = "the expectation holds a value that is not finite";
+      return r;
+    }
   for (const auto& d : ir::validate_snapshot(std::span<const std::uint8_t>(b.snapshot), st.shutter_steps()).items())
     r.snapshot_diagnostics.push_back(d.message);
   if (!r.snapshot_diagnostics.empty()) {
@@ -260,10 +275,10 @@ Result judge(Result r, const Expectation& e, const Rendered& out) {
   }
   std::map<std::array<double, 3>, std::uint64_t> values;
   auto keep_worst = [&](const WorstPixel& w) {
-    if (r.worst.size() == 16 && std::fabs(w.got - w.expected_code) <= std::fabs(r.worst.back().got - r.worst.back().expected_code)) return;
+    if (r.worst.size() == 16 && std::abs(w.got - w.expected) <= std::abs(r.worst.back().got - r.worst.back().expected)) return;
     if (r.worst.size() == 16) r.worst.pop_back();
     auto at = std::upper_bound(r.worst.begin(), r.worst.end(), w, [](const WorstPixel& a, const WorstPixel& b) {
-      return std::fabs(a.got - a.expected_code) > std::fabs(b.got - b.expected_code);
+      return std::abs(a.got - a.expected) > std::abs(b.got - b.expected);
     });
     r.worst.insert(at, w);
   };
@@ -274,11 +289,12 @@ Result judge(Result r, const Expectation& e, const Rendered& out) {
       bool beyond = false;
       for (int c = 0; c < 3; ++c) {
         code[c] = code_of(e.linear[i][c]);
+        const int want = rounded_code(e.linear[i][c]);
         const int got = out.rgba8[i * 4 + size_t(c)];
-        const double d = std::fabs(got - code[c]);
+        const double d = std::abs(got - want);
         r.max_code_diff = std::max(r.max_code_diff, d);
         if (d > e.tolerance_codes) beyond = true;
-        if (d > 0.5) keep_worst({x, y, c, code[c], got});
+        if (d > 0) keep_worst({x, y, c, code[c], want, got});
       }
       if (beyond) ++r.pixels_beyond_tolerance;
       auto it = values.find(code);
@@ -305,6 +321,16 @@ Result judge(Result r, const Expectation& e, const Rendered& out) {
 
 std::vector<Result> run(const RenderFn& render, const std::vector<std::string>& filter) {
   std::vector<Result> out;
+  for (const std::string& n : filter) {
+    bool found = false;
+    for (const Fixture& f : fixtures()) found = found || f.name == n;
+    if (!found) {
+      Result r;
+      r.name = n;
+      r.error = "no fixture of this name is linked into this binary";
+      out.push_back(std::move(r));
+    }
+  }
   for (const Fixture& f : fixtures()) {
     if (!filter.empty() && std::find(filter.begin(), filter.end(), f.name) == filter.end()) continue;
     Built b;

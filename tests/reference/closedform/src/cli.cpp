@@ -35,7 +35,7 @@ std::string to_json(const std::vector<Result>& results) {
     j.key("worst").arr();
     for (const WorstPixel& w : r.worst)
       j.obj().kv("x", (unsigned long long)w.x).kv("y", (unsigned long long)w.y).kv("channel", w.channel)
-          .kv("expected_code", w.expected_code).kv("got", w.got).end();
+          .kv("expected_code", w.expected_code).kv("expected", w.expected).kv("got", w.got).end();
     j.end();
     j.key("expected_values").arr();
     for (const auto& [code, count] : r.expected_values) {

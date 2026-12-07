@@ -38,7 +38,8 @@ and the owning draw `.owner.u32`. A 4K frame of these fixtures takes about 0.15 
 expectation assumes (tone maps by view-transform name, exposure, how unlit and display-referred
 Tier-1 draws composite, ties at equal depth, the orthographic mapping), how a child registers a
 fixture, how a renderer attaches, and the result's fields. A renderer's own test links
-`pld_closedform` and calls `run()`; out of process, `pld-closedform export DIR` writes each
+`pld_closedform` with the fixture libraries it runs (this harness's are `pld_closedform_s3`)
+and calls `run()`; out of process, `pld-closedform export DIR` writes each
 fixture's snapshot, preset and resources and `pld-closedform check RENDERED_DIR` judges the
 frames a renderer wrote there. The first entries, `S3`'s `f12`, `tm-mean` and both swap pairs
 (with display-referred variants of the swap pairs), are in `closedform/fixtures/s3.cpp`.

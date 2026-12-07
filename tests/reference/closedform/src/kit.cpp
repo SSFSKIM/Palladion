@@ -85,11 +85,20 @@ std::uint32_t Scene::draw(const ir::Hash& mesh, std::uint32_t entity, S::Radiome
 }
 
 void Scene::overlay_rect(std::uint32_t step, const PixelRect& r, const Rgb& srgb, double alpha, std::uint32_t entity) {
-  overlay_.at(step).push_back({r, srgb, alpha, entity});
+  // Kept as stored (float32), so steps that serialize equal compare equal and collapse.
+  auto f = [](double v) { return double(float(v)); };
+  overlay_.at(step).push_back({{f(r.x0), f(r.y0), f(r.x1), f(r.y1)}, {f(srgb[0]), f(srgb[1]), f(srgb[2])}, f(alpha), entity});
 }
 
 void Scene::finish(Built& b, const std::string& view_transform, std::uint32_t samples_3d) {
   const double cx = width_ / 2.0, cy = height_ / 2.0;
+  if (snap_.tier1->draws.empty() && snap_.tier1->cards.empty()) {
+    // An empty Tier-1 section holds a zero exposure and the sentinel camera (FD6).
+    snap_.view->exposure_ev100 = 0.0f;
+    auto& cam = *snap_.view->steps.at(0);
+    cam.projection = S::Projection::Perspective;
+    cam.vertical_fov = cam.ortho_height = cam.near = cam.far = 0.0f;
+  }
   bool same = true;
   for (const auto& s : overlay_) same = same && s == overlay_[0];
   snap_.overlay = std::make_unique<S::OverlaySectionT>();
@@ -146,9 +155,14 @@ Sample composite(const std::vector<Layer>& layers, const Rgb& background_srgb) {
       if (l.alpha == 1.0) return s;
     }
   }
-  if (scene) throw std::invalid_argument("composite: translucent scene-referred layers over the background");
-  for (int c = 0; c < 3; ++c) s.o[c] += (1.0 - s.a) * srgb_decode(background_srgb[c]);
-  s.a = 1.0;
+  // The background behind scene-referred coverage c = 1 - T of premultiplied radiance R
+  // (FD10): c TM(R / c) + (1 - c) dec(background), so the radiance is tone-mapped on its own.
+  const double c = 1.0 - T;
+  for (int k = 0; k < 3; ++k) {
+    s.o[k] += (1.0 - s.a) * T * srgb_decode(background_srgb[k]);
+    s.L[k] = c > 0 ? s.L[k] / c : 0.0;
+  }
+  s.a += (1.0 - s.a) * T;
   return s;
 }
 

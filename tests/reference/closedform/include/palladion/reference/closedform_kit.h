@@ -82,9 +82,9 @@ struct Layer {
 
 /// The 3D sample of a front-to-back stack over a display-referred background (closedform.h):
 /// display layers composite into (o, a); scene layers composite into L down to the first
-/// opaque scene layer; where no opaque scene layer ends the stack the background ends it as
-/// an opaque display layer. Throws for the forms no convention defines: a display layer
-/// behind a scene layer, or translucent scene layers over the background.
+/// opaque scene layer; where none ends the stack, the background shows behind the scene
+/// layers' coverage c as FD10 defines it, c TM(R / c) + (1 - c) dec(background), with R their
+/// premultiplied radiance. Throws for a display layer behind a scene layer (no convention).
 Sample composite(const std::vector<Layer>& front_to_back, const Rgb& background_srgb);
 
 /// The overlay state of a solid rectangle of encoded colour `srgb` and alpha `alpha`

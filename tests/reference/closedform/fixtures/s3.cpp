@@ -19,7 +19,8 @@
 //  swap-pixel-a/b the same inside pixel column 960: the backdrop covers its left half, an opaque
 //                 white overlay the same half (a) or the other (b): dec(0.5 + 0.5 enc(B)) with
 //                 B = 0 / 1, codes 128 / 255. Holds for any 3D sample pattern with samples on
-//                 both sides of the pixel's vertical centre line.
+//                 both sides of the pixel's vertical centre line; the entities (FD5, sample 0)
+//                 assume the standard 4x pattern.
 //  *-display      the swap fixtures with a DisplayReferred white quad for the backdrop: the
 //                 O' term of the resolve instead of W' and S'.
 #include <algorithm>
@@ -198,8 +199,18 @@ Built swap_pixel(bool a, bool display) {
   };
   const Rgb at_left = column(959), at_edge = column(960), at_right = column(961);
   b.expect = blank();
+  // Entities (FD5): the frontmost contributor at sample 0, which lies left of the centre line
+  // (x 0.375), the overlay first: (a) the overlay up to column 960, the background (0) after;
+  // (b) the quad up to column 960, the overlay after.
+  const std::uint32_t quad = 1, overlay = 100;
+  const std::uint32_t id_left = a ? overlay : quad, id_right = a ? 0 : overlay;
+  b.expect.entity.assign(size_t(W) * H, 0);
   for (std::uint32_t y = 0; y < H; ++y)
-    for (std::uint32_t x = 0; x < W; ++x) b.expect.linear[size_t(y) * W + x] = x < 960 ? at_left : x == 960 ? at_edge : at_right;
+    for (std::uint32_t x = 0; x < W; ++x) {
+      const size_t i = size_t(y) * W + x;
+      b.expect.linear[i] = x < 960 ? at_left : x == 960 ? at_edge : at_right;
+      b.expect.entity[i] = x <= 960 ? id_left : id_right;
+    }
   return b;
 }
 
