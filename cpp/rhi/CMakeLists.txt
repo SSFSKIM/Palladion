@@ -7,7 +7,7 @@ set(_rhi_sources src/common.cpp src/frames.cpp src/vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _rhi_sources src/metal/device_mtl.mm)
 endif()
-pld_library(pld_rhi SOURCES ${_rhi_sources} DEPS Vulkan::Vulkan)
+pld_library(pld_rhi SOURCES ${_rhi_sources} PUBLIC_DEPS Vulkan::Vulkan)  # public: palladion/rhi/vulkan/native.h
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(src/vulkan/device_vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)
