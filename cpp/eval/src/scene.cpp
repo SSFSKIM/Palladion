@@ -1266,7 +1266,6 @@ EvaluatedScene SceneEvaluator::Impl::run(std::int64_t t, std::size_t stop) const
     switch (step.kind) {
       case EvalStep::Kind::Property: {
         const std::size_t k = std::size_t(step.property);
-        }
         if (p.track[k] >= 0)
           track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene.reads, n.properties[k]);
         else
