@@ -488,3 +488,62 @@ fn hidden_subtrees_draw_nothing() {
     assert!(close(b[4].left, -0.5, 1e-4), "negative em margin: {}", b[4].left);
     assert!(close(b[0].baseline, b[4].baseline + b[4].top, 1e-4), "baseline from the visible child");
 }
+
+/// The PostScript name of the font each glyph item of a one-request batch is drawn from.
+fn fonts_of(req: Request) -> Vec<String> {
+    let b = typeset_batch(&[req]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    c.items.iter().filter(|it| !it.rule).map(|it| b.outlines[it.outline as usize].font.as_deref().unwrap().to_string()).collect()
+}
+
+fn text_req(t: &str) -> TextRequest<'_> {
+    TextRequest { text: t, ..Default::default() }
+}
+
+#[test]
+fn text_is_set_in_latin_modern_roman() {
+    // the default family of text, and its bold and italic
+    assert!(fonts_of(Request::Text(text_req("Area = 1/2"))).iter().all(|f| f == "LMRoman10-Regular"));
+    assert!(fonts_of(Request::Text(TextRequest { weight: 700, ..text_req("Bold") })).iter().all(|f| f == "LMRoman10-Bold"));
+    assert!(fonts_of(Request::Text(TextRequest { italic: true, ..text_req("Italic") })).iter().all(|f| f == "LMRoman10-Italic"));
+    assert!(
+        fonts_of(Request::Text(TextRequest { weight: 700, italic: true, ..text_req("Both") }))
+            .iter()
+            .all(|f| f == "LMRoman10-BoldItalic")
+    );
+    // text inside an equation: the text face; the mathematics around it: the math face
+    let tex = r"x \text{if } y \textrm{a} \textbf{b} \textit{c}";
+    let c = math(tex);
+    let fonts = fonts_of(Request::Math(tex));
+    let by_source: Vec<(&str, &str)> = (0..c.items.len()).map(|i| (source(tex, &c, i), fonts[i].as_str())).collect();
+    assert_eq!(
+        by_source,
+        [
+            ("x", "PalladionMath-Regular"),
+            ("if", "LMRoman10-Regular"),
+            ("if", "LMRoman10-Regular"),
+            ("y", "PalladionMath-Regular"),
+            ("a", "LMRoman10-Regular"),
+            ("b", "LMRoman10-Bold"),
+            ("c", "LMRoman10-Italic"),
+        ]
+    );
+    // the only families: naming another one is an invalid request
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("New Computer Modern"), ..text_req("x") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
+    assert!(fonts_of(Request::Text(TextRequest { family: Some("Palladion Math"), ..text_req("x") })).iter().all(|f| f == "PalladionMath-Regular"));
+}
+
+#[test]
+fn a_character_no_linked_face_has_is_an_error() {
+    for req in [Request::Text(text_req("a \u{4e2d} b \u{0436}")), Request::Math("x = \\text{a \u{4e2d} b \u{0436}}")] {
+        let b = typeset_batch(&[req.clone()]);
+        let Err(e) = &b.results[0] else { panic!("{req:?}: {:?}", b.results[0]) };
+        assert_eq!(e.kind, ErrorKind::Glyph);
+        assert!(e.message.contains("U+0436") && e.message.contains("U+4E2D"), "{}", e.message);
+    }
+    // a character the text face lacks and the math face has comes from the math face
+    // (Latin Modern Roman has the Greek capitals, not the small letters)
+    let fonts = fonts_of(Request::Math("\\text{\u{03a9}\u{03b1}}"));
+    assert_eq!(fonts, ["LMRoman10-Regular", "PalladionMath-Regular"]);
+}

@@ -16,7 +16,6 @@ path = "src/bin/pld-typeset-corpus.rs"
 [dependencies]
 typst = "=0.15.1"
 typst-layout = "=0.15.1"
-typst-assets = { version = "=0.15.1", features = ["fonts"] }
 # mitex at 23ab8dff, vendored with a macro-expansion budget and a nesting-depth limit
 # (vendor/mitex/PATCHES.md).
 mitex-parser = { path = "vendor/mitex/mitex-parser" }

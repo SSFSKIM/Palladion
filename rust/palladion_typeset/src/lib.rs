@@ -50,6 +50,9 @@ pub enum ErrorKind {
     Limit,
     /// A bug: a panic inside the library, caught at the request boundary.
     Internal,
+    /// A character no linked face has a glyph for (a non-Latin script in the text face,
+    /// for one), which would otherwise be drawn as an empty box.
+    Glyph,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]

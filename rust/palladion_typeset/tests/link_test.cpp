@@ -106,6 +106,26 @@ TEST(TypesetC, BatchOfMathTextAndErrors) {
   pld_typeset_free(out);
 }
 
+// Text is set in the default text face, and a character no linked face has is an error
+// that names it rather than an empty box.
+TEST(TypesetC, DefaultTextFaceAndMissingGlyphs) {
+  PldTsRequest reqs[3] = {text("Area"), text("x \xe4\xb8\xad"), math("\\text{\xd0\xb6}")};
+  PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset(reqs, 3, &out), PLD_TS_OK);
+  const PldTsResult& t = out->results[0];
+  ASSERT_EQ(t.status, PLD_TS_OK) << view(t.message);
+  ASSERT_GT(t.content.item_count, 0u);
+  for (size_t i = 0; i < t.content.item_count; ++i)
+    EXPECT_EQ(view(out->outlines[t.content.items[i].outline].font), "LMRoman10-Regular");
+  for (size_t i : {size_t{1}, size_t{2}}) {
+    EXPECT_EQ(out->results[i].status, PLD_TS_ERR_GLYPH) << i;
+    EXPECT_NE(view(out->results[i].message).find(i == 1 ? "U+4E2D" : "U+0436"), std::string_view::npos)
+        << view(out->results[i].message);
+    EXPECT_EQ(out->results[i].content.item_count, 0u);
+  }
+  pld_typeset_free(out);
+}
+
 TEST(TypesetC, LayoutTreeWithLeaves) {
   PldTsRequest leaves[2] = {math("e^{i\\pi} + 1 = 0"), text("Euler")};
   const PldTsLayoutNode nodes[3] = {

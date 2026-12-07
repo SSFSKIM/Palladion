@@ -107,6 +107,7 @@ fn status_name(s: i32) -> &'static str {
         ffi::PLD_TS_ERR_CONVERT => "convert_error",
         ffi::PLD_TS_ERR_COMPILE => "compile_error",
         ffi::PLD_TS_ERR_LIMIT => "limit",
+        ffi::PLD_TS_ERR_GLYPH => "glyph_error",
         _ => "panic",
     }
 }

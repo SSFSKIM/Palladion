@@ -58,7 +58,7 @@ pub(crate) fn raw_box(typst_math: &str) -> Result<([f32; 3], Vec<(f32, f32)>), T
     let (eq, eq_pos) = find_eq_frame(&doc.pages()[0].frame);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw);
+    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
     let b = [eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT];
     Ok((b.map(|v| v as f32), raw.iter().map(|r| (r.transform[4] as f32, r.transform[5] as f32)).collect()))
 }
@@ -99,7 +99,7 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
     let (eq, eq_pos) = find_eq_frame(page);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw);
+    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
 
     let spans = span_table(&w);
     let index = MapIndex::new(&conv.map);
