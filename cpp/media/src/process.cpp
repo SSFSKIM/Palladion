@@ -31,9 +31,30 @@ std::string describeStatus(int status) {
     return "ended with wait status " + std::to_string(status);
 }
 
-// Spawns `exe` with the given descriptors as its standard input, output and error (-1: /dev/null).
+// A pipe whose ends are close-on-exec from birth (where the platform has pipe2) and numbered above the standard
+// streams, so no child inherits an end it was not given and a redirection never lands on a descriptor it reuses.
+bool makePipe(int fds[2]) {
+#ifdef __APPLE__
+    if (pipe(fds) != 0) return false;  // a child spawned meanwhile closes it: POSIX_SPAWN_CLOEXEC_DEFAULT below
+#else
+    if (pipe2(fds, O_CLOEXEC) != 0) return false;
+#endif
+    for (int i = 0; i < 2; ++i) {
+        if (fds[i] < 3) {
+            const int moved = fcntl(fds[i], F_DUPFD_CLOEXEC, 3);
+            ::close(fds[i]);
+            fds[i] = moved;
+        }
+        if (fds[i] < 0) return false;
+        fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+    }
+    return true;
+}
+
+// Spawns `exe` with the given descriptors as its standard input, output and error (-1: /dev/null), and no other
+// descriptor of ours: every other one is close-on-exec (and on Apple closed by default).
 pid_t spawn(const std::string& exe, const std::vector<std::string>& args, int in, int out, int err,
-            const std::vector<int>& closeInChild, std::string* error) {
+            std::string* error) {
     std::vector<char*> argv;
     argv.push_back(const_cast<char*>(exe.c_str()));
     for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
@@ -47,7 +68,6 @@ pid_t spawn(const std::string& exe, const std::vector<std::string>& args, int in
         else
             posix_spawn_file_actions_addopen(&fa, i, "/dev/null", i ? O_WRONLY : O_RDONLY, 0);
     }
-    for (int fd : closeInChild) posix_spawn_file_actions_addclose(&fa, fd);
     // The child starts with default signal handling, whatever the parent ignores or blocks.
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
@@ -56,7 +76,11 @@ pid_t spawn(const std::string& exe, const std::vector<std::string>& args, int in
     sigfillset(&all);
     posix_spawnattr_setsigmask(&attr, &none);
     posix_spawnattr_setsigdefault(&attr, &all);
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+    short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+#ifdef __APPLE__
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
+    posix_spawnattr_setflags(&attr, flags);
     pid_t pid = -1;
     const int rc = posix_spawnp(&pid, exe.c_str(), &fa, &attr, argv.data(), environ);
     posix_spawn_file_actions_destroy(&fa);
@@ -150,24 +174,19 @@ ChildProcess::ChildProcess(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) 
 
 std::unique_ptr<ChildProcess> ChildProcess::start(const std::string& exe, const std::vector<std::string>& args,
                                                   std::string* error) {
-    int inPipe[2], errPipe[2];
-    if (pipe(inPipe) != 0) {
+    int inPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
+    if (!makePipe(inPipe) || !makePipe(errPipe)) {
         if (error) *error = std::string("pipe: ") + std::strerror(errno);
+        for (int fd : {inPipe[0], inPipe[1], errPipe[0], errPipe[1]})
+            if (fd >= 0) ::close(fd);
         return nullptr;
     }
-    if (pipe(errPipe) != 0) {
-        if (error) *error = std::string("pipe: ") + std::strerror(errno);
-        ::close(inPipe[0]), ::close(inPipe[1]);
-        return nullptr;
-    }
-    // Our ends must not leak into this child or any other.
-    for (int fd : {inPipe[1], errPipe[0]}) fcntl(fd, F_SETFD, FD_CLOEXEC);
 #ifdef __APPLE__
     fcntl(inPipe[1], F_SETNOSIGPIPE, 1);
 #endif
     auto impl = std::make_unique<Impl>();
     impl->exe = exe;
-    impl->pid = spawn(exe, args, inPipe[0], -1, errPipe[1], {inPipe[1], errPipe[0]}, error);
+    impl->pid = spawn(exe, args, inPipe[0], -1, errPipe[1], error);
     ::close(inPipe[0]);
     ::close(errPipe[1]);
     if (impl->pid < 0) {
@@ -224,15 +243,15 @@ std::string ChildProcess::diagnostics() const {
 
 RunResult run(const std::string& exe, const std::vector<std::string>& args) {
     RunResult r;
-    int outPipe[2], errPipe[2];
-    if (pipe(outPipe) != 0) return r;
-    if (pipe(errPipe) != 0) {
-        ::close(outPipe[0]), ::close(outPipe[1]);
+    int outPipe[2] = {-1, -1}, errPipe[2] = {-1, -1};
+    if (!makePipe(outPipe) || !makePipe(errPipe)) {
+        for (int fd : {outPipe[0], outPipe[1], errPipe[0], errPipe[1]})
+            if (fd >= 0) ::close(fd);
+        r.err = std::string("pipe: ") + std::strerror(errno);
         return r;
     }
-    for (int fd : {outPipe[0], errPipe[0]}) fcntl(fd, F_SETFD, FD_CLOEXEC);
     std::string error;
-    const pid_t pid = spawn(exe, args, -1, outPipe[1], errPipe[1], {outPipe[0], errPipe[0]}, &error);
+    const pid_t pid = spawn(exe, args, -1, outPipe[1], errPipe[1], &error);
     ::close(outPipe[1]);
     ::close(errPipe[1]);
     if (pid < 0) {

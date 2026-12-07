@@ -121,12 +121,18 @@ public:
             // Back-pressure: the encoder's queue stays bounded. The frames still on the GPU reach the encoder without
             // us; if it then holds them all and waits for more (the hardware encoders refuse a frame-delay limit),
             // it is told to finish them.
+            // (A frame the ReuseBeforeRelease control withholds reaches the encoder only after the next is recorded.)
+            const uint64_t withheld = deferred_.pb ? 1 : 0;
             std::unique_lock lock(m_);
             while (submitted_ - stats_.frames >= std::max(o_.depth, 1u) && error_.empty()) {
-                if (delivered_ == submitted_) {
+                if (delivered_ + withheld == submitted_) {
                     lock.unlock();
-                    VTCompressionSessionCompleteFrames(session_, kCMTimeInvalid);
+                    const OSStatus s = VTCompressionSessionCompleteFrames(session_, kCMTimeInvalid);
                     lock.lock();
+                    if (s != noErr) {
+                        if (error_.empty()) error_ = status("VTCompressionSessionCompleteFrames", s);
+                        break;
+                    }
                     ++stats_.encoderFlushes;
                 } else {
                     cv_.wait(lock);
@@ -144,6 +150,10 @@ public:
         CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, primaries_, kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, transfer_, kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, matrix_, kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(pb, kCVImageBufferChromaLocationTopFieldKey, kCVImageBufferChromaLocation_Center,
+                              kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(pb, kCVImageBufferChromaLocationBottomFieldKey, kCVImageBufferChromaLocation_Center,
+                              kCVAttachmentMode_ShouldPropagate);
         Surface* s = surface(pb);
         if (!s) {
             CVPixelBufferRelease(pb);
@@ -176,13 +186,15 @@ public:
             std::lock_guard lock(m_);
             ++submitted_;
         }
-        for (Surface& s : evicted_) destroy(s);  // their take-back is in the submission just made
+        for (auto& [id, s] : evicted_) destroy(s);  // their take-back is in the submission just made
         evicted_.clear();
         f.surface->handedOff = serial;
         switch (o_.fault) {
             case SinkFault::HandOffBeforeCompletion:
                 deliver(f.pb, f.frame);
-                VTCompressionSessionCompleteFrames(session_, pts(f.frame));  // the encoder reads the surface now
+                // The encoder reads the surface now.
+                if (OSStatus s = VTCompressionSessionCompleteFrames(session_, pts(f.frame)); s != noErr)
+                    fail(status("VTCompressionSessionCompleteFrames", s));
                 break;
             case SinkFault::ReuseBeforeRelease:
                 if (deferred_.pb) {
@@ -212,7 +224,9 @@ public:
             std::unique_lock lock(m_);
             cv_.wait(lock, [&] { return delivered_ == submitted_; });
         }
-        if (session_) VTCompressionSessionCompleteFrames(session_, kCMTimeInvalid);
+        if (session_)
+            if (OSStatus s = VTCompressionSessionCompleteFrames(session_, kCMTimeInvalid); s != noErr)
+                fail(status("VTCompressionSessionCompleteFrames", s));
         if (mux_) {
             const bool exited = mux_->close();
             if (!exited) fail(mux_->diagnostics());
@@ -265,7 +279,18 @@ private:
             fail("a pool surface has no IOSurface");
             return nullptr;
         }
-        auto [it, added] = surfaces_.try_emplace(IOSurfaceGetID(io));
+        const IOSurfaceID id = IOSurfaceGetID(io);
+        if (auto ev = evicted_.find(id); ev != evicted_.end()) {
+            // Handed out again before its textures are destroyed: they still hold the one import, and are taken back
+            // in this very encoder, so they are kept.
+            Surface& s = surfaces_[id] = ev->second;
+            evicted_.erase(ev);
+            s.handedOff = 0;
+            std::lock_guard lock(m_);
+            --stats_.surfacesReleased;
+            return &s;
+        }
+        auto [it, added] = surfaces_.try_emplace(id);
         Surface& s = it->second;
         if (!added) return &s;
         const uint32_t w = o_.format.width, h = o_.format.height;
@@ -283,14 +308,20 @@ private:
     }
 
     // The pool frees surfaces it has not handed out for a while (a second, by default) and allocates new ones, so the
-    // cache follows it: a surface the pool has not handed out for 4 x depth frames, which the encoder has therefore
-    // let go of (it holds at most `depth`), is taken back in this encoder and its textures destroyed once that is
-    // submitted. Should the pool hand it out again later, it is imported again (K2.c allows that after the destroy).
+    // cache follows it: a surface the pool has not handed out for 4 x depth frames, and whose last frame the encoder
+    // has returned, is taken back in this encoder and its textures destroyed once that is submitted. Should the pool
+    // hand it out again before then, the entry is revived (surface()); after, it is imported again (K2.c allows that
+    // after the destroy).
     void evict(CommandEncoder& enc) {
         const uint64_t idle = 4 * uint64_t(std::max(o_.depth, 1u));
+        uint64_t returned;
+        {
+            std::lock_guard lock(m_);
+            returned = stats_.frames;
+        }
         for (auto it = surfaces_.begin(); it != surfaces_.end();) {
             Surface& s = it->second;
-            if (recorded_ - s.lastUsed <= idle) {
+            if (recorded_ - s.lastUsed <= idle || s.lastUsed >= returned) {
                 ++it;
                 continue;
             }
@@ -299,7 +330,7 @@ private:
                 enc.takeBack(s.luma);
                 enc.takeBack(s.chroma);
             }
-            evicted_.push_back(s);
+            evicted_.emplace(it->first, s);
             it = surfaces_.erase(it);
             std::lock_guard lock(m_);
             ++stats_.surfacesReleased;
@@ -381,7 +412,7 @@ private:
         if (enc) dev_.wait(dev_.submit(enc));  // destruction waits for the take-back's submission (K2.c)
         for (auto& [id, s] : surfaces_) destroy(s);
         surfaces_.clear();
-        for (Surface& s : evicted_) destroy(s);
+        for (auto& [id, s] : evicted_) destroy(s);
         evicted_.clear();
         if (held_) CVPixelBufferRelease(held_);
         held_ = nullptr;
@@ -395,7 +426,7 @@ private:
     CFStringRef primaries_ = nullptr, transfer_ = nullptr, matrix_ = nullptr;
     std::unique_ptr<ChildProcess> mux_;
     std::unordered_map<uint32_t, Surface> surfaces_;  // by IOSurfaceID; recording thread only
-    std::vector<Surface> evicted_;                      // taken back in the open encoder, destroyed once it is submitted
+    std::unordered_map<uint32_t, Surface> evicted_;   // taken back in the open encoder, destroyed once it is submitted
     Open open_, deferred_;
     CVPixelBufferRef held_ = nullptr;  // ReuseBeforeRelease's one surface
     uint64_t recorded_ = 0, submitted_ = 0;

@@ -121,7 +121,8 @@ std::string writeFile(const std::string& name, const std::vector<uint8_t>& bytes
 std::map<std::string, std::string> probe(const std::string& file) {
     const RunResult r = run("ffprobe", {"-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
                                         "stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,"
-                                        "nb_read_frames,color_range,color_space,color_transfer,color_primaries,time_base",
+                                        "nb_read_frames,color_range,color_space,color_transfer,color_primaries,chroma_location,"
+                                        "time_base",
                                         "-of", "default=noprint_wrappers=1", file});
     EXPECT_EQ(r.status, 0) << r.err;
     std::map<std::string, std::string> m;
@@ -145,6 +146,7 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["color_transfer"], kVideoTags.transferName);
     EXPECT_EQ(m["color_space"], kVideoTags.matrixName);
     EXPECT_EQ(m["color_range"], kVideoTags.rangeName);
+    EXPECT_EQ(m["chroma_location"], kVideoTags.chromaLocationName);
     if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], "Main");
 }
 
@@ -189,7 +191,7 @@ struct Judged {
     bool pass = false;
     ref::DecodeCompare d;
     ref::Verdict verdict;
-    uint32_t wrong = 0;  // frames with a plane under 35 dB or nearer another frame's source
+    uint32_t wrong = 0;  // compared frames with a plane under 35 dB or nearer another frame's source
     std::string summary() const {
         std::string s;
         for (const auto& c : verdict.checks) s += (c.pass ? "  pass: " : "  FAIL: ") + c.name + " " + c.detail + "\n";
@@ -217,7 +219,6 @@ Judged judge(const std::vector<ref::YuvFrame>& sources, const std::vector<ref::Y
         }
         j.wrong += bad;
     }
-    j.wrong += uint32_t(j.d.source_frames > j.d.decoded_frames ? j.d.source_frames - j.d.decoded_frames : 0);
     return j;
 }
 
@@ -258,6 +259,11 @@ protected:
         o.output = g.out + "/" + name + ".mp4";
         o.fault = fault;
         std::string why;
+        // No frame byte crosses to the CPU: counted where any sink maps a frame, and on Vulkan where the RHI makes a
+        // GPU write visible to the host (no work of this run but the sink's records any).
+        const uint64_t mappedBefore = frameBytesReadOnCpu();
+        const bool vulkan = dev().caps().backend == rhi::Backend::Vulkan;
+        const uint64_t hostBefore = dev().syncCounters().hostBarriers;
         auto sink = createHardwareSink(dev(), o, &why);
         if (!sink) {
             ADD_FAILURE() << why;
@@ -267,7 +273,11 @@ protected:
         EXPECT_TRUE(fed) << why;
         const SinkStats st = sink->stats();
         sink.reset();
-        EXPECT_EQ(st.cpuFrameBytes, 0u) << "frame bytes crossed to the CPU on the hardware path";
+        const uint64_t cpuBytes = frameBytesReadOnCpu() - mappedBefore;
+        const uint64_t hostBarriers = dev().syncCounters().hostBarriers - hostBefore;
+        EXPECT_EQ(cpuBytes, 0u) << "frame bytes crossed to the CPU on the hardware path";
+        EXPECT_EQ(st.cpuFrameBytes, 0u);
+        if (vulkan) EXPECT_EQ(hostBarriers, 0u) << "a GPU write was made visible to the host on the hardware path";
         EXPECT_EQ(st.frames, kFrames);
         if (!fed) return {};
         const bool control = fault != SinkFault::None;
@@ -285,7 +295,9 @@ protected:
                "\", \"in_flight\": " + std::to_string(inFlight) + ", \"delay_steps\": " + std::to_string(delay) +
                ", \"frames\": " + std::to_string(kFrames) + ", \"frames_wrong\": " + std::to_string(j.wrong) +
                ", \"min_plane_psnr_db\": " + psnr(j) + ", \"pass\": " + (j.pass ? "true" : "false") +
-               ", \"cpu_frame_bytes\": " + std::to_string(st.cpuFrameBytes) + ", \"surfaces\": " + std::to_string(st.surfaces) +
+               ", \"cpu_frame_bytes_mapped\": " + std::to_string(cpuBytes) +
+               (vulkan ? ", \"host_barriers\": " + std::to_string(hostBarriers) : std::string()) +
+               ", \"surfaces\": " + std::to_string(st.surfaces) +
                ", \"surfaces_released\": " + std::to_string(st.surfacesReleased) +
                ", \"encoder_flushes\": " + std::to_string(st.encoderFlushes) +
                ", \"bitstream_bytes\": " + std::to_string(st.bitstreamBytes) + "}");
@@ -419,6 +431,8 @@ TEST_F(Encode, EveryNegativeControlIsCaught) {
         for (uint32_t inFlight : {1u, 3u}) {
             const Judged j = hardwareRun(std::string(name) + "-" + std::to_string(inFlight), fault, inFlight, delay);
             EXPECT_FALSE(j.pass) << name << ", " << inFlight << " in flight: the decode check passed, so it did not see the fault";
+            // Caught by what the frames show, not by frames gone missing.
+            EXPECT_EQ(j.d.decoded_frames, kFrames) << name;
             EXPECT_GT(j.wrong, 0u) << name;
             std::printf("[ control  ] %s, %u in flight: %u of %u frames wrong\n", name, inFlight, j.wrong, kFrames);
         }
@@ -454,8 +468,14 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    const int rc = RUN_ALL_TESTS();
+    const uint32_t atStart = g.errors.load();
+    int rc = RUN_ALL_TESTS();
     g.dev.reset();
+    // The zero-error rule covers the device's creation and teardown too, outside any test.
+    if (const uint32_t outside = g.errors.load(); outside != 0) {
+        std::fprintf(stderr, "%u backend errors (%u before the tests); the zero-error rule fails the run\n", outside, atStart);
+        rc = rc ? rc : 1;
+    }
     std::filesystem::remove(g.out + "/sources.nv12");  // regenerated by every run; the encoded files stay as evidence
     return rc;
 }

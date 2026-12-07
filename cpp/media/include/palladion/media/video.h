@@ -35,17 +35,21 @@ struct ColourTags {
     uint8_t transfer;   // H.273 TransferCharacteristics
     uint8_t matrix;     // H.273 MatrixCoefficients
     bool fullRange;     // video_full_range_flag
+    uint8_t chromaLocation;  // H.273 chroma_sample_loc_type (both fields): where the GPU conversion sites chroma
     const char* primariesName;
     const char* transferName;
     const char* matrixName;
     const char* rangeName;
+    const char* chromaLocationName;
     // The BT.709 matrix's luma weights, which the GPU conversion applies to sRGB-encoded R'G'B'.
     double kr, kb;
 };
-inline constexpr ColourTags kVideoTags{1, 13, 1, false, "bt709", "iec61966-2-1", "bt709", "tv", 0.2126, 0.0722};
+// Chroma is a 2x2 box average, so sited at the centre of its four luma samples (type 1).
+inline constexpr ColourTags kVideoTags{1, 13, 1, false, 1, "bt709", "iec61966-2-1", "bt709", "tv", "center",
+                                       0.2126, 0.0722};
 
-// ffmpeg options that tag a stream with kVideoTags, in the order primaries, transfer, matrix, range (an RGB stream
-// takes the first two).
+// ffmpeg options that tag a stream with kVideoTags, in the order primaries, transfer, matrix, range, chroma location
+// (an RGB stream takes the first two).
 std::vector<std::string> ffmpegTagArgs();
 // The bitstream filter that writes kVideoTags into an HEVC stream's VUI, whatever the encoder wrote.
 std::string hevcMetadataFilter();

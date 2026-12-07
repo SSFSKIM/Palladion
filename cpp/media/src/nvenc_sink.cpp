@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include <unistd.h>
+
 namespace palladion::media {
 
 using namespace palladion::rhi;
@@ -97,7 +99,9 @@ public:
         if (mux_ && !mux_->close()) fail(mux_->diagnostics());
         if (ok() && stats_.frames != next_)
             fail("the encoder returned " + std::to_string(stats_.frames) + " of " + std::to_string(next_) + " frames");
-        // Every buffer back to the renderer.
+        // NVENC and CUDA let go of every buffer (whatever is still queued after a failure completes or is abandoned
+        // with them) before the buffers go back to the renderer.
+        closeEncoder();
         CommandEncoder* enc = nullptr;
         for (Slot& s : slots_)
             if (s.handedOff) {
@@ -214,6 +218,8 @@ private:
         v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(kVideoTags.primaries);
         v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(kVideoTags.transfer);
         v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(kVideoTags.matrix);
+        v.chromaSampleLocationFlag = 1;
+        v.chromaSampleLocationTop = v.chromaSampleLocationBot = kVideoTags.chromaLocation;
         NV_ENC_INITIALIZE_PARAMS ip{NV_ENC_INITIALIZE_PARAMS_VER};
         ip.encodeGUID = codec;
         ip.presetGUID = preset;
@@ -233,7 +239,10 @@ private:
         sd.type = CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD;
         sd.handle.fd = dev_.exportTimeline();
         if (sd.handle.fd < 0) return fail("the device exported no completion timeline");
-        if (!cu("cuImportExternalSemaphore", cu_->cuImportExternalSemaphore(&timeline_, &sd))) return false;
+        if (!cu("cuImportExternalSemaphore", cu_->cuImportExternalSemaphore(&timeline_, &sd))) {
+            ::close(sd.handle.fd);  // not imported, so still ours
+            return false;
+        }
         // The buffers, each exported and imported once into CUDA, and registered once with NVENC.
         const uint32_t count = o_.fault == SinkFault::TakeBackBeforeRelease ? 1u : std::max(o_.depth, 1u);
         const uint64_t size = f.nv12Bytes(pitch_);
@@ -243,13 +252,19 @@ private:
             if (!s.buffer) return fail("an exported NV12 buffer could not be created");
             s.group = convert_.buffer(s.buffer);
             const ExportedMemory m = dev_.exportMemory(s.buffer);
-            if (m.fd < 0 || !s.group) return fail("an NV12 buffer could not be exported");
+            if (m.fd < 0 || !s.group) {
+                if (m.fd >= 0) ::close(m.fd);
+                return fail("an NV12 buffer could not be exported");
+            }
             CUDA_EXTERNAL_MEMORY_HANDLE_DESC md{};
             md.type = CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD;
             md.handle.fd = m.fd;  // CUDA owns it once imported
             md.size = m.size;
             md.flags = m.dedicated ? 0x1 /* CUDA_EXTERNAL_MEMORY_DEDICATED */ : 0;
-            if (!cu("cuImportExternalMemory", cu_->cuImportExternalMemory(&s.memory, &md))) return false;
+            if (!cu("cuImportExternalMemory", cu_->cuImportExternalMemory(&s.memory, &md))) {
+                ::close(m.fd);  // not imported, so still ours
+                return false;
+            }
             CUDA_EXTERNAL_MEMORY_BUFFER_DESC bd{};
             bd.size = size;
             if (!cu("cuExternalMemoryGetMappedBuffer", cu_->cuExternalMemoryGetMappedBuffer(&s.ptr, s.memory, &bd)))
@@ -298,6 +313,10 @@ private:
             pp.inputTimeStamp = f.frame;
             ok = nv("nvEncEncodePicture", fl_.nvEncEncodePicture(enc_, &pp));
             f.slot->encoding = ok;
+            if (!ok) {  // nothing queued reads it: unmapped now, so the slot is whole for teardown
+                fl_.nvEncUnmapInputResource(enc_, f.slot->mapped);
+                f.slot->mapped = nullptr;
+            }
         }
         pop();
         return ok;
@@ -327,9 +346,9 @@ private:
         return ok;
     }
 
-    // Teardown in dependency order: NVENC's resources, the session, the imported objects, the context (CUDA's exit
-    // handlers hang with imported Vulkan memory still mapped, S3). Then the RHI's buffers, all taken back by finish().
-    void close() {
+    // Teardown in dependency order: NVENC's resources, the session, the stream's queued work, the imported objects,
+    // the context (CUDA's exit handlers hang with imported Vulkan memory still mapped, S3).
+    void closeEncoder() {
         if (cu_ && ctx_) {
             push();
             if (enc_) {
@@ -343,13 +362,23 @@ private:
             }
             if (stream_) cu_->cuStreamSynchronize(stream_);
             if (timeline_) cu_->cuDestroyExternalSemaphore(timeline_);
-            for (Slot& s : slots_)
+            timeline_ = nullptr;
+            for (Slot& s : slots_) {
+                if (s.ptr) cu_->cuMemFree(s.ptr);  // a mapped buffer is freed before its memory is destroyed
                 if (s.memory) cu_->cuDestroyExternalMemory(s.memory);
+                s = {s.buffer, s.group, nullptr, 0, nullptr, nullptr, nullptr, false, s.handedOff};
+            }
             if (stream_) cu_->cuStreamDestroy(stream_);
+            stream_ = nullptr;
             pop();
             cu_->cuCtxDestroy(ctx_);
             ctx_ = nullptr;
         }
+    }
+
+    // Then the RHI's buffers, all taken back by finish() (one still handed off after a failed take-back leaks).
+    void close() {
+        closeEncoder();
         for (Slot& s : slots_) {
             if (s.group) dev_.destroy(s.group);
             if (s.buffer && !s.handedOff) dev_.destroy(s.buffer);

@@ -9,6 +9,9 @@
 #include <fstream>
 #include <iterator>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 using namespace palladion::media;
 
 TEST(Video, FormatsAreValidated) {
@@ -26,11 +29,14 @@ TEST(Video, TagsAreBt709LimitedWithTheSrgbTransfer) {
     EXPECT_EQ(kVideoTags.matrix, 1);
     EXPECT_EQ(kVideoTags.transfer, 13);
     EXPECT_FALSE(kVideoTags.fullRange);
-    const std::vector<std::string> want = {"-color_primaries", "bt709", "-color_trc", "iec61966-2-1",
-                                           "-colorspace", "bt709", "-color_range", "tv"};
+    EXPECT_EQ(kVideoTags.chromaLocation, 1) << "the conversion's 2x2 box sites chroma at the centre";
+    const std::vector<std::string> want = {"-color_primaries", "bt709",  "-color_trc",   "iec61966-2-1",
+                                           "-colorspace",      "bt709",  "-color_range", "tv",
+                                           "-chroma_sample_location", "center"};
     EXPECT_EQ(ffmpegTagArgs(), want);
     EXPECT_EQ(hevcMetadataFilter(),
-              "hevc_metadata=colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1:video_full_range_flag=0");
+              "hevc_metadata=colour_primaries=1:transfer_characteristics=13:matrix_coefficients=1:video_full_range_flag=0"
+              ":chroma_sample_loc_type=1");
 }
 
 TEST(Bitstream, LengthPrefixedUnitsBecomeAnnexB) {
@@ -88,4 +94,24 @@ TEST(Run, CapturesOutputAndStatus) {
     EXPECT_EQ(r.status, 4);
     EXPECT_EQ(r.out, "out");
     EXPECT_EQ(r.err, "err");
+}
+
+// With this process's standard streams closed, a new pipe takes their numbers; the child still gets the right ends,
+// and no other descriptor of ours.
+TEST(Run, WorksWithTheStandardStreamsClosed) {
+    const char* script = "printf out; printf err >&2; ls /dev/fd | wc -l | tr -d ' ' >&2";
+    const RunResult open = run("sh", {"-c", script});  // what the child sees with nothing to leak
+    ASSERT_EQ(open.status, 0) << open.err;
+    std::fflush(nullptr);
+    int saved[3];
+    for (int fd = 0; fd < 3; ++fd) saved[fd] = fcntl(fd, F_DUPFD_CLOEXEC, 10);
+    for (int fd = 0; fd < 3; ++fd) close(fd);
+    const RunResult r = run("sh", {"-c", script});
+    for (int fd = 0; fd < 3; ++fd) {
+        dup2(saved[fd], fd);
+        close(saved[fd]);
+    }
+    EXPECT_EQ(r.status, 0) << r.err;
+    EXPECT_EQ(r.out, "out");
+    EXPECT_EQ(r.err, open.err) << "err, then how many descriptors the child holds: the same as with the streams open";
 }

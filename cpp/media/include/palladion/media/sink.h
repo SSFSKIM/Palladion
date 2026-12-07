@@ -44,6 +44,10 @@ struct SinkStats {
     uint64_t encoderFlushes = 0;    // times the encoder held `depth` frames and was told to finish them
 };
 
+// Bytes of frame data every sink in this process has read on the CPU, counted where the readback sinks map a frame
+// (Device::mapRead): the hardware paths' zero is measured at this boundary, not reported by the hardware sinks.
+uint64_t frameBytesReadOnCpu();
+
 class FrameSink {
 public:
     virtual ~FrameSink() = default;

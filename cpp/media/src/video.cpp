@@ -14,14 +14,16 @@ std::string validate(const VideoFormat& f) {
 
 std::vector<std::string> ffmpegTagArgs() {
     return {"-color_primaries", kVideoTags.primariesName, "-color_trc", kVideoTags.transferName,
-            "-colorspace",      kVideoTags.matrixName,    "-color_range", kVideoTags.rangeName};
+            "-colorspace",      kVideoTags.matrixName,    "-color_range", kVideoTags.rangeName,
+            "-chroma_sample_location", kVideoTags.chromaLocationName};
 }
 
 std::string hevcMetadataFilter() {
     return "hevc_metadata=colour_primaries=" + std::to_string(kVideoTags.primaries) +
            ":transfer_characteristics=" + std::to_string(kVideoTags.transfer) +
            ":matrix_coefficients=" + std::to_string(kVideoTags.matrix) +
-           ":video_full_range_flag=" + std::string(kVideoTags.fullRange ? "1" : "0");
+           ":video_full_range_flag=" + std::string(kVideoTags.fullRange ? "1" : "0") +
+           ":chroma_sample_loc_type=" + std::to_string(kVideoTags.chromaLocation);
 }
 
 }  // namespace palladion::media

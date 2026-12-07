@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -27,6 +28,7 @@
 #include <thread>
 #include <vector>
 #include <sys/resource.h>
+#include <time.h>
 #include <unistd.h>
 #include <cstdlib>
 #ifdef __APPLE__
@@ -87,7 +89,7 @@ public:
     void start() {}
     void stop() {}
     bool ok() const { return false; }
-    double txMB = 0, rxMB = 0;
+    double txMB = 0, rxMB = 0, cpuMs = 0;
 #else
     ~Pcie() { stop(); }
     void start() {
@@ -100,12 +102,14 @@ public:
         run_ = true;
         t0_ = Clock::now();
         th_ = std::thread([this] {
-            while (run_) {  // each call samples over 20 ms, in KB/s
+            while (run_) {  // each call samples over 20 ms, in KB/s; a failed sample is left out
                 unsigned tx = 0, rx = 0;
-                get_(dev_, 0, &tx);
-                get_(dev_, 1, &rx);
+                if (get_(dev_, 0, &tx) != 0 || get_(dev_, 1, &rx) != 0) continue;
                 tx_ += tx, rx_ += rx, ++n_;
             }
+            timespec t{};  // this thread's own CPU time, which the run's is not to include
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+            cpuMs = t.tv_sec * 1e3 + t.tv_nsec * 1e-6;
         });
     }
     void stop() {
@@ -116,7 +120,7 @@ public:
         if (n_) txMB = tx_ / n_ * s / 1024, rxMB = rx_ / n_ * s / 1024;
     }
     bool ok() const { return n_ > 0; }
-    double txMB = 0, rxMB = 0;
+    double txMB = 0, rxMB = 0, cpuMs = 0;
 
 private:
     void* lib_ = nullptr;
@@ -144,7 +148,27 @@ struct Result {
     SinkStats stats;
     bool pcieOk = false;
     double pcieTxMB = 0, pcieRxMB = 0;
+    uint64_t cpuFrameBytes = 0;  // at the mapping boundary (frameBytesReadOnCpu)
 };
+
+std::string jsonString(const std::string& s) {
+    std::string o = "\"";
+    for (unsigned char ch : s) {
+        if (ch == '"' || ch == '\\') o += '\\', o += char(ch);
+        else if (ch < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\u%04x", ch);
+            o += b;
+        } else o += char(ch);
+    }
+    return o + "\"";
+}
+std::string number(double v, int precision) {
+    if (!std::isfinite(v)) return "null";
+    char b[64];
+    std::snprintf(b, sizeof b, "%.*f", precision, v);
+    return b;
+}
 
 uint32_t gDepth = 8;
 
@@ -153,6 +177,7 @@ Result measure(rhi::Device& d, const std::string& path, const VideoFormat& f, ui
     Result r;
     const bool metal = d.caps().backend == rhi::Backend::Metal;
     const double cpu0 = cpuMs(RUSAGE_SELF), child0 = cpuMs(RUSAGE_CHILDREN), svc0 = serviceCpuMs("VTEncoderXPCService");
+    const uint64_t mapped0 = frameBytesReadOnCpu();
     Pcie pcie;
     pcie.start();
     const auto t0 = Clock::now();
@@ -215,7 +240,8 @@ Result measure(rhi::Device& d, const std::string& path, const VideoFormat& f, ui
     r.setupMs = ms(t1 - t0);
     r.framesMs = ms(t2 - t1);
     r.streamMs = ms(t3 - t1);
-    r.cpu = (cpuMs(RUSAGE_SELF) - cpu0) / frames;
+    r.cpu = (cpuMs(RUSAGE_SELF) - cpu0 - pcie.cpuMs) / frames;
+    r.cpuFrameBytes = frameBytesReadOnCpu() - mapped0;
     r.child = (cpuMs(RUSAGE_CHILDREN) - child0) / frames;
     // A service process that exits during the run takes its time with it: never below zero.
     r.service = std::max(0.0, serviceCpuMs("VTEncoderXPCService") - svc0) / frames;
@@ -249,6 +275,7 @@ int main(int argc, char** argv) {
     const rhi::Caps& c = d->caps();
     std::printf("device: %s %s, driver %s\n", rhi::backendName(c.backend), c.adapter.c_str(), c.driverVersion.c_str());
     std::ofstream log(out, std::ios::app);
+    int failed = 0;
     const std::string tmp = std::filesystem::temp_directory_path() / ("pld-media-bench-" + std::to_string(getpid()));
     for (const std::string& size : split(sizes)) {
         const bool k4 = size == "4k";
@@ -259,26 +286,33 @@ int main(int argc, char** argv) {
                 for (int rep = 0; rep <= reps; ++rep) {  // rep 0 warms up and is not reported as timed
                     const std::string load0 = loadAverage();
                     Result r = measure(*d, path, f, frames, inFlight, tmp);
-                    char line[1024];
-                    std::snprintf(line, sizeof line,
-                                  "{\"adapter\": \"%s\", \"path\": \"%s\", \"size\": \"%s\", \"in_flight\": %u, \"depth\": %u, \"rep\": %d, "
-                                  "\"timed\": %s, \"ok\": %s, \"frames\": %u, \"setup_ms\": %.1f, \"fps_end_to_end\": %.2f, "
-                                  "\"fps_frames\": %.2f, \"cpu_ms_per_frame\": %.3f, \"child_cpu_ms_per_frame\": %.3f, "
-                                  "\"service_cpu_ms_per_frame\": %.3f, \"cpu_frame_bytes\": %llu, \"surfaces\": %llu, "
-                                  "\"encoder_flushes\": %llu, \"pcie_tx_mb_per_frame\": %s, \"pcie_rx_mb_per_frame\": %s, "
-                                  "\"load_before\": %s, \"load_after\": %s, \"error\": \"%s\"}",
-                                  c.adapter.c_str(), path.c_str(), size.c_str(), inFlight, gDepth, rep, rep ? "true" : "false",
-                                  r.ok ? "true" : "false", frames, r.setupMs, frames / (r.streamMs * 1e-3),
-                                  frames / (r.framesMs * 1e-3), r.cpu, r.child, r.service,
-                                  (unsigned long long)r.stats.cpuFrameBytes, (unsigned long long)r.stats.surfaces,
-                                  (unsigned long long)r.stats.encoderFlushes,
-                                  r.pcieOk ? std::to_string(r.pcieTxMB / frames).c_str() : "null",
-                                  r.pcieOk ? std::to_string(r.pcieRxMB / frames).c_str() : "null", load0.c_str(),
-                                  loadAverage().c_str(), r.error.substr(0, 200).c_str());
-                    std::puts(line);
+                    const bool timed = r.ok && r.streamMs > 0 && r.framesMs > 0;
+                    if (!r.ok) ++failed;
+                    std::string line = "{\"adapter\": " + jsonString(c.adapter) + ", \"path\": " + jsonString(path) +
+                                       ", \"size\": " + jsonString(size) + ", \"in_flight\": " + std::to_string(inFlight) +
+                                       ", \"depth\": " + std::to_string(gDepth) + ", \"rep\": " + std::to_string(rep) +
+                                       ", \"timed\": " + (rep ? "true" : "false") + ", \"ok\": " + (r.ok ? "true" : "false") +
+                                       ", \"frames\": " + std::to_string(frames) + ", \"setup_ms\": " + number(r.setupMs, 1);
+                    const auto field = [&](const char* name, double v, int precision) {
+                        line += std::string(", \"") + name + "\": " + (timed ? number(v, precision) : "null");
+                    };
+                    field("fps_end_to_end", frames / (r.streamMs * 1e-3), 2);
+                    field("fps_frames", frames / (r.framesMs * 1e-3), 2);
+                    field("cpu_ms_per_frame", r.cpu, 3);
+                    field("child_cpu_ms_per_frame", r.child, 3);
+                    field("service_cpu_ms_per_frame", r.service, 3);
+                    line += ", \"cpu_frame_bytes\": " + std::to_string(r.cpuFrameBytes) +
+                            ", \"surfaces\": " + std::to_string(r.stats.surfaces) +
+                            ", \"encoder_flushes\": " + std::to_string(r.stats.encoderFlushes) +
+                            ", \"pcie_tx_mb_per_frame\": " + (r.pcieOk && timed ? number(r.pcieTxMB / frames, 3) : "null") +
+                            ", \"pcie_rx_mb_per_frame\": " + (r.pcieOk && timed ? number(r.pcieRxMB / frames, 3) : "null") +
+                            ", \"load_before\": " + load0 + ", \"load_after\": " + loadAverage() +
+                            ", \"error\": " + jsonString(r.error) + "}";
+                    std::puts(line.c_str());
                     log << line << "\n";
                     log.flush();
                 }
     }
-    return 0;
+    if (failed) std::fprintf(stderr, "%d runs failed\n", failed);
+    return failed ? 1 : 0;
 }

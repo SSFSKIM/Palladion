@@ -6,6 +6,7 @@
 #include "palladion/media/sink.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace palladion::media {
@@ -13,6 +14,8 @@ namespace palladion::media {
 using namespace palladion::rhi;
 
 namespace {
+
+std::atomic<uint64_t> gFrameBytesReadOnCpu{0};
 
 class ReadbackSink final : public FrameSink {
 public:
@@ -120,6 +123,7 @@ private:
             error_ = "a readback buffer could not be mapped";
             return;
         }
+        gFrameBytesReadOnCpu += frameBytes_;
         std::span<const uint8_t> bytes(p, frameBytes_);
         if (!packed_.empty()) {
             const uint32_t row = format_.width * 4;
@@ -203,7 +207,7 @@ public:
         return ok;
     }
     SinkStats stats() const override { return sink_ ? sink_->stats() : SinkStats{}; }
-    std::string error() const override { return error_; }
+    std::string error() const override { return error_.empty() && sink_ ? sink_->error() : error_; }
 
 private:
     VideoFormat format_;
@@ -235,5 +239,7 @@ std::unique_ptr<FrameSink> createRawSink(Device& dev, const RawSinkOptions& o, s
     if (error) *error = s->error();
     return nullptr;
 }
+
+uint64_t frameBytesReadOnCpu() { return gFrameBytesReadOnCpu.load(); }
 
 }  // namespace palladion::media
