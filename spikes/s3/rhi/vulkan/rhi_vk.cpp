@@ -243,6 +243,10 @@ struct VkEncoderImpl final : CommandEncoder {
                     case BindingType::UniformBuffer: useBuffer(r.buffer, st, VK_ACCESS_2_UNIFORM_READ_BIT, false); break;
                     case BindingType::StorageBufferReadOnly: useBuffer(r.buffer, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, false); break;
                     case BindingType::StorageBuffer: useBuffer(r.buffer, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, true); break;
+                    // integ: storage textures rest in GENERAL (createTexture), the only layout storage access allows.
+                    case BindingType::StorageTexture:
+                        useTexture(r.texture, VK_IMAGE_LAYOUT_GENERAL, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, true, false);
+                        break;
                     default: break;
                 }
             }
@@ -421,8 +425,13 @@ public:
     VkCommandBuffer uploadCmd = VK_NULL_HANDLE;
     bool uploadOpen = false;
     std::vector<VkBuffer> uploadDsts;   // buffers the open upload pre-pass already copies into
-    struct Garbage { SubmitSerial serial; VkBuffer buffer; VkDeviceMemory memory; VkImage image; VkImageView view; };
+    struct Garbage { SubmitSerial serial; VkBuffer buffer; VkDeviceMemory memory; VkImage image; VkImageView view; void* mapped = nullptr; uint64_t poolSize = 0; };
     std::deque<Garbage> garbage;
+    // integ (S3_VK_STAGING_POOL=1): writeBuffer's staging buffers are kept and reused once their submission completed,
+    // instead of one vkAllocateMemory + vkFreeMemory per upload (on the L4 each is a GSP round trip; spikes/s3/notes/integ.md).
+    struct Staging { VkBuffer buffer; VkDeviceMemory memory; void* mapped; uint64_t size; };
+    std::vector<Staging> stagingFree;
+    const bool stagingPool = getenv("S3_VK_STAGING_POOL") != nullptr;
 
     static VKAPI_ATTR VkBool32 VKAPI_CALL debugCb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
         auto* self = static_cast<VkDeviceImpl*>(user);
@@ -1265,6 +1274,23 @@ public:
         if (std::find(uploadDsts.begin(), uploadDsts.end(), x->buffer) != uploadDsts.end())
             vksync::memoryBarrier(uploadCmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         else uploadDsts.push_back(x->buffer);
+        if (stagingPool) {
+            uint64_t want = 65536;
+            while (want < size) want *= 2;
+            Staging st{};
+            auto it = std::find_if(stagingFree.begin(), stagingFree.end(), [&](const Staging& f) { return f.size == want; });
+            if (it != stagingFree.end()) { st = *it; stagingFree.erase(it); }
+            else {
+                auto* nb = makeBuffer(want, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+                st = {nb->buffer, nb->memory, nb->mapped, want};
+                delete nb;
+            }
+            memcpy(st.mapped, data, size);
+            VkBufferCopy r{0, offset, size};
+            vkCmdCopyBuffer(uploadCmd, st.buffer, x->buffer, 1, &r);
+            garbage.push_back({lastSerial + 1, st.buffer, st.memory, VK_NULL_HANDLE, VK_NULL_HANDLE, st.mapped, want});
+            return;
+        }
         auto* staging = makeBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
         memcpy(staging->mapped, data, size);
         VkBufferCopy r{0, offset, size};
@@ -1479,6 +1505,7 @@ public:
         }
         while (!garbage.empty() && doneAll(garbage.front().serial) && !(uploadOpen && garbage.front().serial > lastMain)) {
             auto& g = garbage.front();
+            if (g.poolSize) { stagingFree.push_back({g.buffer, g.memory, g.mapped, g.poolSize}); garbage.pop_front(); continue; }
             if (g.view) vkDestroyImageView(dev, g.view, nullptr);
             if (g.image) vkDestroyImage(dev, g.image, nullptr);
             if (g.buffer) vkDestroyBuffer(dev, g.buffer, nullptr);

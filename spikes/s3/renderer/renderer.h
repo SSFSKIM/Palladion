@@ -143,6 +143,9 @@ public:
     bool submitFrame(uint32_t frame);
     bool finishFrame(FrameOutput& out, FrameStats& stats);
     uint32_t framesPending() const { return uint32_t(pending_.size()); }
+    // integ: with RenderOptions::encodeHook, submitFrame records the hook after the final pass in place of the readback
+    // and finishFrame reads no pixels; this is the serial of the last submitted frame's final submission.
+    rhi::SubmitSerial lastSubmitted() const { return pending_.empty() ? 0 : pending_.back().serial; }
     const RenderOptions& options() const { return opt_; }
 
 private:
@@ -187,7 +190,9 @@ private:
     rhi::BindGroup *gAResC_ = nullptr, *gCs_ = nullptr;
     std::vector<rhi::BindGroup*> gCsBand_;   // per band slot: its first row
     std::vector<rhi::Buffer*> csBandRows_;
+    std::vector<uint32_t> csBandRowValue_;   // what each band slot's buffer holds
     rhi::BindGroup* csBandGroup(uint32_t slot, uint32_t firstRow);
+    rhi::BindGroup* csTargetsGroup(rhi::Texture* entity);
     void encodeResolve3D(rhi::CommandEncoder* e, StepSlot& s);
     void encodeOverlay(rhi::CommandEncoder* e, StepSlot& s);
     void encodeScreen(rhi::CommandEncoder* e, StepSlot& s);
@@ -247,6 +252,7 @@ private:
     struct FlightSlot {
         rhi::Buffer *finalRead = nullptr, *entityRead = nullptr;
         rhi::Texture *final = nullptr, *entity = nullptr;   // copyQueue: this slot's final colour and entity targets
+        rhi::BindGroup* cs = nullptr;                        // copyQueue with +cs: the compute resolve's targets with this slot's entity
         std::vector<rhi::Buffer*> stepRead;    // per step: the small readback words of that step
         std::vector<Phase> phases;
         uint32_t timestamps = 0;

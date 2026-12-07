@@ -168,15 +168,7 @@ void Renderer::createNativePipelines() {
         const BindGroupLayoutEntry c[] = {tex(0, TextureSampleType::UnfilterableFloat), tex(1, TextureSampleType::Uint), tex(2, TextureSampleType::UnfilterableFloat),
                                           buf(3, BindingType::StorageBuffer), buf(4, BindingType::StorageBuffer), sto(5), sto(6), sto(7), sto(8), sto(9)};
         lCs_ = dev_->createBindGroupLayout({c, "abuf cs resolve"});
-        Texture* ts[] = {opL_, opEntity_, opDepth_};
-        Buffer* bs[] = {edgeCounter_, edgeSamples_};
-        Texture* os[] = {resOW_, resS_, resEdge_, resEntity_, resDepth_};
-        BindGroupEntry ce[10];
-        for (uint32_t k = 0; k < 10; ++k) ce[k].binding = k;
-        for (uint32_t k = 0; k < 3; ++k) ce[k].texture = ts[k];
-        for (uint32_t k = 0; k < 2; ++k) ce[3 + k].buffer = bs[k];
-        for (uint32_t k = 0; k < 5; ++k) ce[5 + k].texture = os[k];
-        gCs_ = newBindGroup({lCs_, ce, "abuf cs resolve"});
+        gCs_ = csTargetsGroup(resEntity_);
         const BindGroupLayoutEntry bb[] = {{0, kStageCompute, BindingType::UniformBuffer}};
         lCsBand_ = dev_->createBindGroupLayout({bb, "abuf cs band"});
         ComputePipelineDesc d;
@@ -197,16 +189,37 @@ void Renderer::createNativePipelines() {
     }
 }
 
+// The compute resolve's group 2 with `entity` as its entity target: resEntity_, or a frame slot's own entity target
+// (submitFrame with a copy queue, renderer/inflight.cpp).
+BindGroup* Renderer::csTargetsGroup(Texture* entity) {
+    Texture* ts[] = {opL_, opEntity_, opDepth_};
+    Buffer* bs[] = {edgeCounter_, edgeSamples_};
+    Texture* os[] = {resOW_, resS_, resEdge_, entity, resDepth_};
+    BindGroupEntry ce[10];
+    for (uint32_t k = 0; k < 10; ++k) ce[k].binding = k;
+    for (uint32_t k = 0; k < 3; ++k) ce[k].texture = ts[k];
+    for (uint32_t k = 0; k < 2; ++k) ce[3 + k].buffer = bs[k];
+    for (uint32_t k = 0; k < 5; ++k) ce[5 + k].texture = os[k];
+    return newBindGroup({lCs_, ce, "abuf cs resolve"});
+}
+
 BindGroup* Renderer::csBandGroup(uint32_t slot, uint32_t firstRow) {
     while (gCsBand_.size() <= slot) {
         Buffer* b = newBuffer({16, kBufUniform | kBufCopyDst, "abuf cs band rows"});
         BindGroupEntry e[1];
         e[0].binding = 0; e[0].buffer = b;
         csBandRows_.push_back(b);
+        csBandRowValue_.push_back(~0u);
         gCsBand_.push_back(newBindGroup({lCsBand_, e, "abuf cs band"}));
     }
-    const uint32_t rows[4] = {firstRow, 0, 0, 0};
-    dev_->writeBuffer(csBandRows_[slot], 0, rows, 16);
+    // integ: written only when the band's row changes. Every upload costs a staging allocation in the Vulkan backend,
+    // which bounds the pipelined path's CPU side (spikes/s3/notes/integ.md); the uploads order themselves before the next
+    // submission, so a rewrite stays correct with frames in flight.
+    if (csBandRowValue_[slot] != firstRow) {
+        const uint32_t rows[4] = {firstRow, 0, 0, 0};
+        dev_->writeBuffer(csBandRows_[slot], 0, rows, 16);
+        csBandRowValue_[slot] = firstRow;
+    }
     return gCsBand_[slot];
 }
 

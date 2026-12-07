@@ -118,8 +118,12 @@ int main(int argc, char** argv) {
     const VideoCodec codec = codecName == "av1" ? VideoCodec::AV1 : VideoCodec::HEVC;
     const uint32_t total = N * R;
 
+    const uint32_t inflight = uint32_t(atoi(argValue(argc, argv, "--inflight", "0")));
+    const std::string renderSync = argValue(argc, argv, "--render-sync", "full");
+    if (inflight && (cheap || none || path == "rb-rgba" || verify || inflight > 4)) { fprintf(stderr, "--inflight: w3d source, a hook path (not rb-rgba / none), no --verify, at most 4\n"); return 2; }
     DeviceOptions dopt;
     dopt.validation = validation;
+    dopt.sync = renderSync == "derived" ? SyncMode::Derived : SyncMode::Full;
     dopt.exportMemory = zc;
     dopt.videoEncode = vv;
     auto dev = createVulkanDevice(dopt);
@@ -147,7 +151,8 @@ int main(int argc, char** argv) {
         return dev->createBindGroup({lConv, ge, "nv12"});
     };
     auto convert = [&](CommandEncoder* e, BindGroup* g) {
-        ComputePass* c = e->beginComputePass("nv12");
+        BindGroup* used[] = {g};   // declared for --render-sync derived
+        ComputePass* c = e->beginComputePass(ComputePassDesc{"nv12", used});
         c->setPipeline(pConv);
         c->setBindGroup(0, g);
         c->dispatch((W / 4 + 15) / 16, (H / 2 + 7) / 8);
@@ -160,7 +165,11 @@ int main(int argc, char** argv) {
     if (!w3d::load(list, listPath, &err)) { fprintf(stderr, "cannot load %s: %s\n", listPath.c_str(), err.c_str()); return 2; }
     s3::RenderOptions ropt;
     ropt.width = W; ropt.height = H;
-    s3::parseTechnique(argValue(argc, argv, "--technique", "abufpix"), ropt.technique);
+    // integ: technique modifiers (abufpix+cs+nc), --render-sync derived, --inflight F (frames in flight through
+    // submitFrame/finishFrame with the encode hook; GPU timing off).
+    if (!s3::parseTechniqueSpec(argValue(argc, argv, "--technique", "abufpix"), ropt.technique, ropt.variant)) { fprintf(stderr, "unknown --technique\n"); return 2; }
+    ropt.framesInFlight = inflight ? inflight : 1;
+    ropt.gpuTiming = inflight == 0;
     ropt.steps = 1;
     ropt.abufNodeBytes = uint64_t(atof(argValue(argc, argv, "--abuf-mib", "0")) * 1048576.0);
     auto listFrame = [&](uint32_t i) { return (first + i * stride) % list.header.frameCount; };
@@ -449,6 +458,14 @@ int main(int argc, char** argv) {
             } else {
                 curSlot = &s;
                 s3::FrameStats st;
+                if (inflight) {   // integ: the frame is submitted; the oldest one in flight is retired first when all slots are taken
+                    s3::FrameOutput none_;
+                    if (renderer->framesPending() == inflight && !renderer->finishFrame(none_, st)) { failed = true; fprintf(stderr, "[s3enc] render failed\n"); }
+                    if (!renderer->submitFrame(listFrame(g))) { failed = true; fprintf(stderr, "[s3enc] submit failed\n"); }
+                    it.serial = renderer->lastSubmitted();
+                    se.work.push(it);
+                    continue;
+                }
                 if (!renderer->renderFrame(listFrame(g), s.out, st)) { failed = true; fprintf(stderr, "[s3enc] render failed\n"); }
                 it.serial = st.finalSerial;
                 uint32_t r = j / N;
@@ -460,6 +477,11 @@ int main(int argc, char** argv) {
             }
             se.work.push(it);
         }
+    }
+    while (inflight && !failed && renderer->framesPending()) {   // the node-budget check of the frames still in flight
+        s3::FrameOutput none_;
+        s3::FrameStats st;
+        if (!renderer->finishFrame(none_, st)) { failed = true; fprintf(stderr, "[s3enc] render failed\n"); }
     }
     if (failed) { for (auto& se : sessions) se->th.detach(); fprintf(stderr, "[s3enc] FAILED\n"); _exit(1); }
     for (auto& se : sessions) se->th.join();

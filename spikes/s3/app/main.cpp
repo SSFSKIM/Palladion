@@ -102,7 +102,15 @@ int cmdRender(int argc, char** argv) {
     opt.samples = samples;
     if (samples != 4 && opt.variant.any()) { fprintf(stderr, "technique modifiers are built for 4 samples only\n"); return 2; }
     if (parseSync(argc, argv) != rhi::SyncMode::Full && isTileTechnique(opt.technique)) { fprintf(stderr, "the tile techniques run with --sync full only (their native pass is outside the barrier derivation)\n"); return 2; }
-    if ((inflight || parseSync(argc, argv) != rhi::SyncMode::Full) && opt.variant.any()) { fprintf(stderr, "technique modifiers run with --sync full and without --inflight only\n"); return 2; }
+    // Technique modifiers with derived synchronisation or frames in flight: only the combinations gated in
+    // spikes/s3/notes/integ.md (abufpix+cs+nc, +g on Metal; without --async-compute, whose composite overlap assumes the 3D resolve
+    // runs in the resolve submission, which the fused resolve does not).
+    const bool composed = opt.technique == Technique::ABufPixel && opt.variant.compute && opt.variant.noCount && !opt.variant.subgroup &&
+                          opt.variant.early == TranspVariant::Early::Off && !opt.variant.vecLoads && !opt.asyncCompute;
+    if ((inflight || parseSync(argc, argv) != rhi::SyncMode::Full) && opt.variant.any() && !composed) {
+        fprintf(stderr, "technique modifiers run with --sync full and without --inflight, except abufpix+cs+nc (no --async-compute)\n");
+        return 2;
+    }
     opt.halfShading = app::argFlag(argc, argv, "--half");
     opt.tileK = uint32_t(atoi(app::argValue(argc, argv, "--tile-k", "0")));
     opt.tileBlock = uint32_t(atoi(app::argValue(argc, argv, "--tile-block", "1")));
@@ -200,12 +208,18 @@ int cmdRender(int argc, char** argv) {
                 }
             }
     };
+    // integ: one FrameOutput for the whole run (S3_FRESH_OUTPUT=1: a new one per frame, as before). A fresh 4K output
+    // (33 MB, above glibc's largest mmap threshold) is page-faulted in on every frame: ~45 ms of kernel time per frame
+    // on the L4 VM, which bounded the pipelined 4K runs (spikes/s3/notes/integ.md).
+    const bool freshOutput = getenv("S3_FRESH_OUTPUT") != nullptr;
+    FrameOutput reused;
     if (!inflight) {
         for (uint32_t rep = 0; rep < repeat; ++rep) {
             for (uint32_t k = 0; k < count; ++k) {
                 uint32_t frame = first + k * stride;
                 if (frame >= list.header.frameCount) break;
-                FrameOutput out;
+                FrameOutput fresh;
+                FrameOutput& out = freshOutput ? fresh : reused;
                 FrameStats st;
                 bool fine = r.renderFrame(frame, out, st);
                 ok = ok && fine && r.ok();
@@ -216,7 +230,8 @@ int cmdRender(int argc, char** argv) {
     } else {
         std::vector<std::pair<uint32_t, uint32_t>> order;   // (rep, frame) of the submitted frames, oldest first
         auto finishOne = [&] {
-            FrameOutput out;
+            FrameOutput fresh;
+            FrameOutput& out = freshOutput ? fresh : reused;
             FrameStats st;
             bool fine = r.finishFrame(out, st);
             ok = ok && fine && r.ok();
