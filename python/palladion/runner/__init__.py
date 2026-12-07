@@ -20,9 +20,16 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     report.json        each job's result, diagnostics, timings, and the client's report lines
 
+Every run first writes `<out>/requests.json`, the scene's request manifest
+(`palladion.requests/1`, through `palladion_materializer.formats`), before anything else can
+fail (C1 FD3). When the scene needs a speech asset its lock directory does not bind, the run
+stops there: it reports the unbound requests and exits 4. Its project id is the lock
+directory's when it has one, else $PALLADION_PROJECT, else the project root's directory name.
+
 Exit status: 0 done; 1 the build or a job reported an error; 2 a usage error; 3 the daemon
 could not be reached or lost the job (its message names the socket, the build id and what
-recovers it).
+recovers it); 4 speech the lock directory does not bind (materialize the requests, then run
+again).
 """
 
 from __future__ import annotations
@@ -44,7 +51,7 @@ from palladion.client.verify import VerifyError, parse_schema, verify
 from . import jobs_fb as J
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
-EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON = 0, 1, 2, 3
+EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
 
 __all__ = ["run", "Runner", "main_flags", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON"]
 
@@ -98,10 +105,42 @@ def _project_root(start: Path) -> Path:
     return start
 
 
+def _segment(name: str) -> str:
+    """A name as one id segment of C6's formats: lowercase [a-z0-9._-]."""
+    out = "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "-" for c in name.lower()).strip("-.")
+    return out or "project"
+
+
+def _project_id(scene, project_root: Path) -> str:
+    lock_dir = getattr(scene, "lock_dir", None)
+    if lock_dir is not None and (Path(lock_dir) / "lock.json").is_file():
+        from palladion_materializer.formats import LockDirectory
+        return LockDirectory(lock_dir).header()["project"]
+    return os.environ.get("PALLADION_PROJECT") or _segment(project_root.name)
+
+
+def write_requests(scene, path: Path, *, project: str, scene_id: str) -> dict:
+    """Writes the scene's request manifest (palladion.requests/1) through C6's formats, which
+    validate it; returns the document."""
+    from palladion_materializer.formats import write_manifest
+    from palladion_materializer.formats.manifest import FORMAT
+    doc = {"format": FORMAT, "project": project, "scene": scene_id,
+           "requests": list(getattr(scene, "speech_requests", ()))}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_manifest(path, doc)
+    return doc
+
+
 def _diagnostic_line(d: dict) -> str:
     where = f"{d['file']}:{d['line']}: " if d.get("file") else ""
     fix = f" ({d['fix']})" if d.get("fix") else ""
     return f"{where}{d.get('severity', 'error')} {d['code']}: {d['message']}{fix}"
+
+
+class _Stop(Exception):
+    def __init__(self, status: int):
+        super().__init__(status)
+        self.status = status
 
 
 @dataclass
@@ -271,10 +310,24 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK
     try:
+        project = _project_id(scene, runner.project)
+        doc = write_requests(scene, out / "requests.json", project=project, scene_id=_segment(stem))
+        runner.report["requests"] = {"file": "requests.json", "project": project,
+                                     "ids": [r["id"] for r in doc["requests"]]}
+        unbound = list(getattr(scene, "unbound", ()))
+        if unbound:
+            try:
+                scene.to_wire()
+                why = ""
+            except ValueError as e:  # the vocabulary's UnboundSpeech names each request's status
+                why = f": {e}"
+            print(f"palladion: speech not bound by {getattr(scene, 'lock_dir', 'the lock directory')}: "
+                  f"{', '.join(unbound)}{why}", file=sys.stderr)
+            runner.report["unbound"] = unbound
+            raise _Stop(EXIT_UNBOUND)
         t0 = time.perf_counter()
         wire = scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
-        out.mkdir(parents=True, exist_ok=True)
         package = out / f"{stem}.pldn"
         if not runner.build(wire, package):
             status = EXIT_ERROR
@@ -287,6 +340,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size):
                 status = EXIT_ERROR
+    except _Stop as e:
+        status = e.status
     except DaemonError as e:
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["daemon_error"] = str(e)
