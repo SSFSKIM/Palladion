@@ -175,6 +175,49 @@ fn primes_after_scripts_attach_to_the_nucleus() {
     assert_eq!(c.items.len(), 7, "x 0 prime + y 1 double-prime");
 }
 
+// --- K3.d: the height class, against classic `latex` + `dvisvgm` (Manim's template:
+// standalone, amsmath, amssymb, align*). Ink in em, y up, from the equation's origin; each
+// expectation is a TeX rule or a Computer Modern metric (tftopl) and its probe.
+
+/// Each drawn item: its source text and its exact ink box.
+fn inks(tex: &str) -> Vec<(String, [f64; 4])> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .filter_map(|it| {
+            let ink = b.outlines[it.outline as usize].path.bounds_through(it.transform.map(f64::from))?;
+            let (s, e) = it.source;
+            Some((tex.get(s as usize..e as usize).unwrap_or("").to_string(), ink))
+        })
+        .collect()
+}
+
+fn ink_of<'a>(v: &'a [(String, [f64; 4])], src: &str) -> Vec<&'a [f64; 4]> {
+    v.iter().filter(|(s, _)| s == src).map(|(_, i)| i).collect()
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+#[test]
+fn circ_is_cmsys_ring() {
+    // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
+    // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,
+    // 0.444] from its origin, so it is as wide as a+b with a 0.5 em operator.
+    let v = inks(r"a\circ b");
+    let r = ink_of(&v, r"\circ")[0];
+    assert!(near(r[3] - r[1], 0.3889, 0.002) && near(r[1], 0.0556, 0.002), "{r:?}");
+    let plus = 0.7778; // cmr10 '+' CHARWD
+    assert!(near(width(r"a\circ b") as f64, width("a+b") as f64 - plus + 0.5, 0.003), "medium spaces kept");
+    // In a superscript it is cmsy7's ring (CHARWD 0.58532, CHARHT 0.46528, CHARDP
+    // -0.03472 at 7 pt): latex 90^\circ puts it at [1.012, 0.438, 1.313, 0.738].
+    let v = inks(r"90^\circ");
+    let r = ink_of(&v, r"\circ")[0];
+    assert!(near(r[2] - r[0], 0.3014, 0.002) && near(r[3], 0.738, 0.003), "{r:?}");
+}
+
 #[test]
 fn synthesized_marks_name_their_commands() {
     for (tex, cmd) in [
