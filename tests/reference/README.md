@@ -9,7 +9,7 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 |---|---|
 | Exact-area 2D reference (root `I4` reference strategy 1; a port of `S1`'s `exact_render`, bit-identical to it on `S1`'s fixtures) | `pld-exact`, `exact.h` |
 | PDL v1, the display-list format of the 2D fixtures | `PDL-FORMAT.md`, `pdl.h`, `fixtures/pdl.py` |
-| Generators of `S1`'s `F-abut-white`, `F-abut-color`, `F-axis` (`F-coverage` follows) | `fixtures/generate.py` |
+| Generators of `S1`'s `F-abut-white`, `F-abut-color`, `F-axis`, and of `F-coverage` with its text line in a GUST-licensed face | `fixtures/generate.py` |
 | Comparison measures and `FD15`'s tolerances as profiles | `pld-compare`, `compare.h` |
 | OpenColorIO CPU comparison on the registered patch set | `pld-ocio-check`, `ocio_check.h` |
 
@@ -17,11 +17,14 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 
 `python3 tests/reference/fixtures/generate.py --out DIR [NAME...]` writes `DIR/<NAME>.pdl`
 (1920 x 1080 units, 4 frames; scale 1 is 1080p, scale 2 is 4K) and a descriptive `.json`.
-The bytes equal the files `S1` measured, on every host: the generator uses IEEE double
-arithmetic only, with `detmath`'s sine and cosine, and `test_fixtures.py` pins each file's
-SHA-256. `F-coverage` follows in its own change: `S1` set its text line in a GPL-licensed
-face, whose outlines are not committed, so the line is re-set in a GUST-licensed face of the
-same family.
+The bytes are the same on every host: the generator uses IEEE double arithmetic only, with
+`detmath`'s sine and cosine, and `test_fixtures.py` pins each file's SHA-256. Three equal the
+files `S1` measured. `F-coverage` does not: `S1` set its text line in `NewCM10-Regular`, which
+is GPL-licensed and whose outlines are never committed, so the same line was set once in New
+Computer Modern Italic (GUST Font License) through `S1`'s builder, and its outlines are
+`fixtures/f_coverage_glyphs.json`, with `GUST-FONT-LICENSE.txt` and
+`F-COVERAGE-GLYPHS-NOTICE.txt` beside it. Its shapes are `S1`'s; `K5` measures it afresh
+against `FD15`'s bar.
 
 `pld-exact DIR/F-abut-white.pdl --out REF --frames 0-3 --scales 1,2 --coverage` writes, per
 frame and scale, `REF_f<frame>_s<scale>.f32` (premultiplied RGBA float32 in sRGB-encoded

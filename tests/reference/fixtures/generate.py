@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generators for S1's Tier-0 fixtures F-abut-white, F-abut-color and F-axis (F-coverage follows).
+"""Generators for S1's Tier-0 fixtures F-abut-white, F-abut-color, F-axis and F-coverage.
 
 usage: generate.py --out DIR [NAME ...]      (default: all of them)
 
@@ -7,15 +7,16 @@ Writes DIR/<NAME>.pdl (PDL v1, ../PDL-FORMAT.md) and DIR/<NAME>.json (what the f
 for people; never needed to render). Each fixture is 1920 x 1080 units, black background,
 4 frames, every draw in group 1; render at scale 1 for 1080p and 2 for 4K.
 
-The output is byte-identical to the files S1 measured (spike/s1 spikes/s1/data/, built by
-spikes/s1/workloads/src/fixtures.rs), so S1's figures and C1 FD15's tolerances apply to it
-unchanged, and it is the same on every host: arithmetic is IEEE double with no fused
+The first three are byte-identical to the files S1 measured (spike/s1 spikes/s1/data/, built by
+spikes/s1/workloads/src/fixtures.rs), so S1's figures and C1 FD15's tolerances apply to them
+unchanged. Every file is the same on every host: arithmetic is IEEE double with no fused
 multiply-add, transcendental functions come from detmath, and test_fixtures.py pins each
 file's SHA-256.
 
-F-coverage is owed: S1's text line was set in a GPL-licensed face, whose outlines are not
-committed (CLAUDE.md). `coverage()` builds its shapes; its text line comes with the outlines
-of a GUST-licensed face of the same family.
+F-coverage is not S1's file. S1 set its text line in a GPL-licensed face, whose outlines are
+never committed (CLAUDE.md); here the same line is set in New Computer Modern Italic, under the
+GUST Font License, and its outlines come from f_coverage_glyphs.json (see
+F-COVERAGE-GLYPHS-NOTICE.txt). Its shapes are S1's, byte for byte.
 """
 import argparse
 import json
@@ -30,7 +31,7 @@ W, H = 1920.0, 1080.0
 CX, CY = W / 2.0, H / 2.0
 TAU = 6.283185307179586
 FRAC_PI_2 = 1.5707963267948966
-NAMES = ('F-abut-white', 'F-abut-color', 'F-axis')
+NAMES = ('F-abut-white', 'F-abut-color', 'F-axis', 'F-coverage')
 WHITE = (255, 255, 255, 255)
 
 
@@ -436,8 +437,7 @@ def load_glyphs():
     return out
 
 
-def coverage(with_text=True):
-    """F-coverage; `with_text=False` leaves out the text line (its shapes alone)."""
+def coverage():
     dl = new_dl()
     g = dl.add_group(lambda fr: (fixture_frame(fr), 1.0))
     rng = Rng(0xC0FE)
@@ -463,9 +463,8 @@ def coverage(with_text=True):
         items.append((circle(cx, cy, r), None, 'circle'))
         x = cx + r + 14.0
     assert x < W - 20.0
-    if with_text:
-        for p, local in load_glyphs():
-            items.append((p, local, 'glyph'))
+    for p, local in load_glyphs():
+        items.append((p, local, 'glyph'))
     # every pair of items at least 2 units apart (conservative control-point boxes), so each
     # pixel's coverage belongs to one path
     boxes = []
@@ -490,7 +489,9 @@ def coverage(with_text=True):
             'thin_quads': '180 rectangles 36 x 2.5 rotated at every whole degree 0..179, random sub-pixel offsets',
             'thin_triangles': '180 isosceles triangles (36 long, base 8) at every degree + 0.5',
             'circles': f'{len(radii)} circles, radii {radii}, 4 cubics per circle',
-            'text': '48 glyph paths (f_coverage_glyphs.json)',
+            'text': ('48 glyph paths: "Sphinx of black quartz, judge my vow. 0123456789 (Typst)" set by '
+                     'Typst 0.15.1 in New Computer Modern Italic (GUST Font License), 34 units, tracking '
+                     '0.16 em (f_coverage_glyphs.json)'),
         },
         'frames': FRAMES_NOTE,
     }
@@ -501,6 +502,7 @@ BUILDERS = {
     'F-abut-white': lambda: abut(False),
     'F-abut-color': lambda: abut(True),
     'F-axis': axis,
+    'F-coverage': coverage,
 }
 
 
