@@ -488,3 +488,48 @@ TEST(Strips, AFarEdgeTwoDrawsShareCoversEverySampleOnce) {
     }
   }
 }
+
+TEST(Strips, ANearlyHorizontalEdgeToAFarPointKeepsEveryPointTest) {
+  // From an on-screen vertex to 1e9 px out across an eighth of a pixel: at the vertex's own height
+  // the triangle is that vertex alone, so the 3D samples of row 20 right of it are outside. Every
+  // 3D sample of every pixel against the point test in double (nonzero; an edge counts for the
+  // samples strictly right of it within its half-open span [top y, bottom y)), as b_s and entity.
+  auto mirror = [](Point p) { return Point{64 - p.x, p.y}; };
+  const Point a{20.5f, 20.125f}, b{1e9f, 20.25f}, c{20.5f, 21.5f};
+  const std::vector<std::pair<const char*, std::vector<Point>>> variants = {
+      {"triangle", {a, b, c}}, {"mirrored", {mirror(a), mirror(b), mirror(c)}}, {"reversed", {a, c, b}}};
+  for (const auto& [name, v] : variants) {
+    Scene s(64, 48);
+    s.add(polygon({v[0], v[1], v[2]}), {1, 1, 1, 1});
+    auto covered = [&](double x, double y) {
+      int w = 0;
+      for (size_t i = 0; i < 3; ++i) {
+        Point p = v[i], q = v[(i + 1) % 3];
+        if (p.y == q.y) continue;
+        const bool down = q.y > p.y;
+        const Point t = down ? p : q, d = down ? q : p;
+        if (!(y >= t.y && y < d.y)) continue;
+        const bool from_top = y <= 0.5 * (double(t.y) + double(d.y));
+        const Point o = from_top ? t : d;
+        const double xe = double(o.x) + (y - double(o.y)) * ((double(d.x) - double(t.x)) / (double(d.y) - double(t.y)));
+        if (xe < x) w += down ? 1 : -1;
+      }
+      return w != 0;
+    };
+    for (Mode m : kModes) {
+      Overlay o = render(s.list, m, 8);
+      int wrong = 0;
+      for (int y = 0; y < 48; ++y)
+        for (int x = 0; x < 64; ++x) {
+          const size_t i = size_t(y) * 64 + size_t(x);
+          for (int k = 0; k < 4; ++k) {
+            const SamplePosition sp = standard_4x()[size_t(k)];
+            const bool in = covered(x + double(sp.x), y + double(sp.y));
+            wrong += o.alpha_at[4 * i + size_t(k)] != (in ? 1.f : 0.f);
+            if (k == 0) wrong += o.entity[i] != (in ? 1u : 0u);
+          }
+        }
+      EXPECT_EQ(wrong, 0) << name << " " << mode_name(m);
+    }
+  }
+}

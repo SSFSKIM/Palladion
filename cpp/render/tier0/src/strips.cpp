@@ -76,7 +76,9 @@ struct Piece {  // one segment inside one pixel row
   int j0, j1;   // pixel columns it touches
   int k0, k1, k40, k41;  // samples (64-pattern, 3D positions) in its half-open row span [la, lb)
   float la, lb, xa, xb;
-  float xt, slope;  // canonical edge: its x at the row's top (rebased in double), dx/dy
+  // The canonical edge in double: its x at the piece's top (y = row top + la) and dx/dy. A
+  // sample's x is x0 + (sy - la) * slope, evaluated in double and narrowed only then.
+  double x0, slope;
 };
 struct Delta {
   int col, r, dir, k0, k1, k40, k41;
@@ -227,15 +229,16 @@ struct StripBuilder::Impl {
       bool down = g.y1 > g.y0;
       float xt = down ? g.x0 : g.x1, yt = down ? g.y0 : g.y1;
       float xb = down ? g.x1 : g.x0, yb = down ? g.y1 : g.y0;
-      // The edge is rebased to each row in double, from its endpoint nearer the row: its x at the
-      // row's top, so an edge whose endpoints lie far outside the frame (a plot next to a pole,
-      // 1e9 px out) keeps its in-frame position, which float differences against those endpoints
-      // would cancel away. Exact for an edge with an endpoint in the frame at any distance, and
-      // within 1e-3 px for one with both endpoints up to 1e13 px out. Everything is computed from
-      // the canonical (top, bottom) order and the row, never the direction, so an edge two draws
-      // share gives both the same values and still partitions the samples.
+      // The edge is evaluated in double, from its endpoint nearer the row, at points on the
+      // segment itself (the piece's top and bottom, and each sample's y), and narrowed to float
+      // only after: an edge whose endpoints lie far outside the frame (a plot next to a pole, 1e9
+      // px out), or a nearly horizontal one, keeps its in-frame position, which float differences
+      // against far points would cancel away. Exact for an edge with an endpoint in the frame at
+      // any distance, and within 1e-3 px for one with both endpoints up to 1e13 px out.
+      // Everything is computed from the canonical (top, bottom) order, the row and the sample,
+      // never the direction, so an edge two draws share gives both the same values and still
+      // partitions the samples.
       const double dslope = (double(xb) - double(xt)) / (double(yb) - double(yt));
-      const float slope = float(dslope);
       const double ymid = 0.5 * (double(yt) + double(yb));
       int rb = std::max(0, floor_clamped(yt, y0 - 1, y0 + 4) - y0);
       int re = std::min(3, -floor_clamped(-yb, -(y0 + 5), -(y0 - 1)) - 1 - y0);  // ceil(yb) - 1
@@ -245,17 +248,17 @@ struct StripBuilder::Impl {
         if (!(ya < yb2)) continue;
         const bool from_top = double(py) <= ymid;
         const double ax = from_top ? xt : xb, ay = from_top ? yt : yb;
-        auto x_at = [&](float y) { return float(ax + (double(y) - ay) * dslope); };
+        auto x_at = [&](float y) { return ax + (double(y) - ay) * dslope; };
         Piece p;
         p.r = r;
         p.seg = *b;
         p.dir = down ? 1 : -1;
         p.la = ya - py;
         p.lb = yb2 - py;
-        p.xt = x_at(py);
-        p.slope = slope;
-        p.xa = x_at(ya);
-        p.xb = x_at(yb2);
+        p.x0 = x_at(ya);
+        p.slope = dslope;
+        p.xa = float(p.x0);
+        p.xb = float(x_at(yb2));
         float mn = std::min(p.xa, p.xb), mx = std::max(p.xa, p.xb);
         p.j0 = floor_clamped(mn - 1e-2f, -1, WA + 1);
         p.j1 = floor_clamped(mx + 1e-2f, -1, WA + 1);
@@ -384,7 +387,8 @@ struct StripBuilder::Impl {
         for (size_t q = ti; q < te; ++q) {
           const Piece& p = s.pieces[size_t(s.pt[q].second)];
           if (p.k0 >= p.k1) continue;
-          for (int k = 0; k < kSamples; ++k) s.t[k] = (p.xt + pat.sy[k] * p.slope) - pat.sx[k];
+          for (int k = 0; k < kSamples; ++k)
+            s.t[k] = float(p.x0 + (double(pat.sy[k]) - double(p.la)) * p.slope) - pat.sx[k];
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
           for (int j = ja; j <= jb; ++j) acc[p.r][j - xt].add(detail::lt_bits(s.t, float(j)) & rm, p.dir);
@@ -428,7 +432,7 @@ struct StripBuilder::Impl {
           float t4[4];
           bool has4 = p.k40 < p.k41;
           if (has4)
-            for (int k = 0; k < 4; ++k) t4[k] = (p.xt + pat4.sy[k] * p.slope) - pat4.sx[k];
+            for (int k = 0; k < 4; ++k) t4[k] = float(p.x0 + (double(pat4.sy[k]) - double(p.la)) * p.slope) - pat4.sx[k];
           uint64_t rm4 = range_mask(p.k40, p.k41);
           for (int j = ja; j <= jb; ++j) {
             acc[p.r][j - xt] += float(p.dir) * h * area_right(p.xa, p.xb, float(j));
