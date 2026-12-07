@@ -52,6 +52,7 @@ private:
 
 #ifndef __APPLE__
 std::unique_ptr<ResolveVariant> makeTileResolve(Device&, const ResolveScene&) { return nullptr; }
+std::unique_ptr<TileWriter> makeTileWriter(Device&) { return nullptr; }
 #endif
 
 void renderSceneToSamples(CommandEncoder* enc, const ResolveScene& s, BindGroup* sceneGroup) {

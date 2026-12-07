@@ -116,7 +116,99 @@ private:
     id<MTL4ArgumentTable> table_;
 };
 
+const char* kTileWriteSource = R"msl(
+#include <metal_stdlib>
+using namespace metal;
+struct DiffUniforms {
+    uint4 p;  // x: seed, z: spin iterations, w: 0
+};
+// differential.slang's csWrite, from the tile stage: word i of the target, after the spin.
+kernel void tkWrite(uint2 gid [[thread_position_in_grid]], constant DiffUniforms& u [[buffer(0)]],
+                    device uint* data [[buffer(1)]]) {
+    uint acc = u.p.x;
+    for (uint i = 0; i < u.p.z; ++i) acc = acc * 1664525u + 1013904223u;
+    uint at = gid.y * 128u + gid.x;
+    data[at ^ (acc & u.p.w)] = (at * 2654435761u) ^ u.p.x ^ acc;
+}
+)msl";
+constexpr NSUInteger kWriteSide = 128;
+
+class MtlTileWriter final : public TileWriter {
+public:
+    explicit MtlTileWriter(Device& d) : dev_(d) {
+        id<MTLDevice> device = metal::device(d);
+        id<MTL4Compiler> compiler = metal::compiler(d);
+        NSError* err = nil;
+        MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
+        ld.source = [NSString stringWithUTF8String:kTileWriteSource];
+        ld.name = @"differential.tile";
+        id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:ld error:&err];
+        if (lib) {
+            MTL4TileRenderPipelineDescriptor* td = [MTL4TileRenderPipelineDescriptor new];
+            td.label = @"differential tile write";
+            td.tileFunctionDescriptor = function(lib, "tkWrite");
+            td.rasterSampleCount = 1;
+            td.threadgroupSizeMatchesTileSize = YES;
+            td.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+            pso_ = [compiler newRenderPipelineStateWithDescriptor:td compilerTaskOptions:nil error:&err];
+        }
+        MTLTextureDescriptor* md = [MTLTextureDescriptor new];
+        md.pixelFormat = MTLPixelFormatRGBA8Unorm;
+        md.width = md.height = kWriteSide;
+        md.usage = MTLTextureUsageRenderTarget;
+        md.storageMode = MTLStorageModeMemoryless;
+        attachment_ = [device newTextureWithDescriptor:md];
+        MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
+        ad.maxBufferBindCount = 2;
+        table_ = [device newArgumentTableWithDescriptor:ad error:&err];
+        if (!pso_ || !attachment_ || !table_)
+            metal::reportError(d, err ? err.localizedDescription.UTF8String : "differential tile write: setup failed");
+    }
+    ~MtlTileWriter() override {
+        for (id o : {(id)pso_, (id)attachment_, (id)table_}) metal::releaseLater(dev_, nil, o);
+    }
+    bool ok() const { return pso_ && attachment_ && table_; }
+
+    bool record(CommandEncoder* enc, Buffer* uniforms, Buffer* target, bool runs) override {
+        const NativeUse uses[] = {{nullptr, uniforms, Access::Read, kNativeTile},
+                                  {nullptr, target, Access::Write, kNativeTile}};
+        NativePass* np = enc->beginNativePass({uses, "differential tile write"});
+        if (!np) return false;
+        MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
+        pd.colorAttachments[0].texture = attachment_;
+        pd.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pd.colorAttachments[0].storeAction = MTLStoreActionDontCare;
+        pd.renderTargetWidth = pd.renderTargetHeight = kWriteSide;
+        pd.tileWidth = pd.tileHeight = kTile;
+        id<MTL4RenderCommandEncoder> re = [metal::commandBuffer(np) renderCommandEncoderWithDescriptor:pd];
+        metal::beginEncoder(np, re);
+        [table_ setAddress:metal::buffer(uniforms).gpuAddress atIndex:0];
+        [table_ setAddress:metal::buffer(target).gpuAddress atIndex:1];
+        [re setArgumentTable:table_ atStages:MTLRenderStageTile];
+        if (runs) {
+            [re setRenderPipelineState:pso_];
+            [re dispatchThreadsPerTile:MTLSizeMake(kTile, kTile, 1)];
+        }
+        [re endEncoding];
+        np->end();
+        return true;
+    }
+
+private:
+    Device& dev_;
+    id<MTLRenderPipelineState> pso_;
+    id<MTLTexture> attachment_;
+    id<MTL4ArgumentTable> table_;
+};
+
 }  // namespace
+
+std::unique_ptr<TileWriter> makeTileWriter(Device& d) {
+    if (d.caps().backend != Backend::Metal || !d.caps().tileMemory) return nullptr;
+    auto w = std::make_unique<MtlTileWriter>(d);
+    if (!w->ok()) return nullptr;
+    return w;
+}
 
 std::unique_ptr<ResolveVariant> makeTileResolve(Device& d, const ResolveScene& s) {
     if (d.caps().backend != Backend::Metal || !d.caps().tileMemory) return nullptr;

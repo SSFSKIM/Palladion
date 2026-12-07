@@ -51,6 +51,18 @@ inline bool dropNativeBarrier = false;
 std::unique_ptr<ResolveVariant> makeTileResolve(Device&, const ResolveScene&);
 std::unique_ptr<ResolveVariant> makeNativeComputeResolve(Device&, const ResolveScene&);
 
+// A Metal 4 tile producer through the native seam (the differential generator): a render pass whose tile kernel writes
+// kSide x kSide words into a buffer from the tile stage, slowly, as differential.slang's csWrite does. Null on another
+// backend or without tile memory.
+class TileWriter {
+public:
+    virtual ~TileWriter() = default;
+    // `uniforms` holds differential.slang's DiffUniforms. With !runs, the pass declares the write and dispatches
+    // nothing. False if the pass was refused.
+    virtual bool record(CommandEncoder*, Buffer* uniforms, Buffer* target, bool runs) = 0;
+};
+std::unique_ptr<TileWriter> makeTileWriter(Device&);
+
 // A native pass on `d`'s backend (vkCmdCopyBuffer; a Metal blit) that copies `size` bytes within `b` from `srcOffset`
 // to `dstOffset`, declared as one Write use at the copy stage (which lets it read as well). False if refused.
 bool nativeCopyWithin(Device& d, CommandEncoder*, Buffer* b, uint64_t srcOffset, uint64_t dstOffset, uint64_t size);

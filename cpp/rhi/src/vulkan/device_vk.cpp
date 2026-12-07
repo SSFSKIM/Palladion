@@ -1075,6 +1075,8 @@ bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysi
                               {"shaderStorageBufferArrayNonUniformIndexing",
                                f.f12.shaderStorageBufferArrayNonUniformIndexing}})
         entry(name, yes(have), true, have);
+    // Storage writes from the vertex stage (Metal always has them).
+    entry("vertexPipelineStoresAndAtomics", yes(f.f.vertexPipelineStoresAndAtomics), false, true);
     entry("samples.4x", yes(caps_.sampleCounts & 4), true, caps_.sampleCounts & 4);
     entry("samples.8x", yes(caps_.sampleCounts & 8), false, true);
     // The standard 4x positions, which the shaders rely on (palladion/msaa.slang).

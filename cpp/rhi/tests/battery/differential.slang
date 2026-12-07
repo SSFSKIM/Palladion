@@ -71,6 +71,22 @@ uint fsWrite(PlainOut i) : SV_Target0 {
     gD.data[at ^ (acc & gU.u.p.w)] = word(gU.u.p.x, at, acc);
     return 0u;
 }
+// Writes storage from the vertex stage: vertex i writes word i (a triangle list of no area, so no fragment runs).
+[shader("vertex")]
+PlainOut vsWrite(uint vid : SV_VulkanVertexID) {
+    uint acc = spin(gU.u.p.x, gU.u.p.z);
+    if (vid < kSide * kSide) gD.data[vid ^ (acc & gU.u.p.w)] = word(gU.u.p.x, vid, acc);
+    PlainOut o;
+    o.pos = float4(0.25, 0.25, 0.5, 1.0);
+    return o;
+}
+// Writes the depth attachment: a word's top 24 bits as a depth in [0, 1), exact in Depth32Float.
+[shader("fragment")]
+float fsDepth(PlainOut i) : SV_Depth {
+    uint acc = spin(gU.u.p.x, gU.u.p.z);
+    uint2 p = uint2(i.pos.xy);
+    return float(word(gU.u.p.x, p.y * kSide + p.x, acc) >> 8) / 16777216.0;
+}
 // Writes the colour attachment.
 [shader("fragment")]
 uint fsWord(PlainOut i) : SV_Target0 {
