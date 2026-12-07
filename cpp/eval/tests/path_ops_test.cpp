@@ -178,6 +178,35 @@ TEST(PathOps, ATrimmedCurveReachesTheSnapshotWithItsCurves) {
   EXPECT_EQ(differ, 0u) << "pixels whose coverage differs, of " << inked << " inked";
 }
 
+TEST(PathOps, AWhollyRevealedClosedPathReachesTheSnapshotWithItsClose) {
+  // An explicit full range keeps the path inline, Close included: four points, five verbs.
+  auto styled = [](Package& s, std::uint32_t n) {
+    s.base(n, P::FillColor, constant({0.9, 0.8, 0.2}));
+    s.base(n, P::FillOpacity, constant({1}));
+    s.base(n, P::StrokeWidth, constant({0}));
+  };
+  Package revealed, stored;
+  const auto a = revealed.path(0, unit_square());
+  revealed.base(a, P::TrimEnd, constant({1}));
+  styled(revealed, a);
+  styled(stored, stored.path(0, unit_square()));
+  auto ba = build(revealed), bb = build(stored);
+  ASSERT_TRUE(ba && bb);
+  auto ea = evaluator(*ba), eb = evaluator(*bb);
+  ASSERT_TRUE(ea && eb);
+  const EvaluatedPath& g = geometry(ea->evaluate(0), a);
+  EXPECT_EQ(g.verbs, (std::vector<std::uint8_t>{0, 1, 1, 1, 4}));
+  EXPECT_EQ(g.points.size(), 8u);
+  const auto pa = render_frame(*ba, *ea, 320, 180), pb = render_frame(*bb, *eb, 320, 180);
+  std::size_t inked = 0, differ = 0;
+  for (std::size_t i = 3; i < pa.size(); i += 4) {
+    inked += pb[i] > 0;
+    differ += pa[i] != pb[i];
+  }
+  EXPECT_GT(inked, 1000u);
+  EXPECT_EQ(differ, 0u) << "pixels whose coverage differs, of " << inked << " inked";
+}
+
 TEST(PathOps, OnlyTheDashsOwnRepresentationAndDeclaredModesAreRead) {
   {  // a general pattern ignores Manim's ratio, finite or not
     Package s;
