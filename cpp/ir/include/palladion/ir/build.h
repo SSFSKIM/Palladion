@@ -3,7 +3,7 @@
 // package. FD3's order, with the stages other children insert:
 //
 //   auto build = PackageBuild::from_wire(wire, d);  // 1. verify the wire; ids
-//   validate_stage(*build, d);                      // 2. binding times, sinks
+//   validate_stage(*build, d);                      // 2. binding times, sinks, track shape
 //   //   K3: typeset and measure intrinsics
 //   solve_stage(*build, d);                         // 4. the timing solve
 //   resolve_stage(*build, d);                       // 5. tracks on solved times
@@ -64,7 +64,8 @@ class PackageBuild {
   bool stale_ = true;
 };
 
-/// Stage 2: expressions and binding times (cpp/eval's validate.h).
+/// Stage 2: expressions and binding times (cpp/eval's validate.h), and the shape of
+/// tracks and base values (tracks.h's check_tracks).
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 4: places every timing interval on the frame grid (timing.h); writes `baked.solved`.
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
@@ -83,7 +84,8 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
                                           const BuildOptions& options = {});
 
 /// Structural checks every IR buffer passes before any stage reads it (the schema
-/// version is parse_container's): the frame rate, parents before children, no empty
+/// version is parse_container's): the frame rate (positive, a whole number of Flicks
+/// per frame, num and den at most 2^20), parents before children, no empty
 /// key, expressions in topological order, the blob table sorted. Each stage checks
 /// the indices it reads.
 bool check_structure(const schema::ScenePackage& package, Diagnostics& diagnostics);

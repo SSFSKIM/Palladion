@@ -84,7 +84,7 @@ std::unique_ptr<S::ScenePackageT> awkward_package() {
   iv->min = kMin;
   iv->preferred = 0;  // the timing solve refuses a negative preference
   iv->max = kMax;
-  iv->weight = bits(kAwkward[3]);
+  iv->weight = 0x1p-16;  // the finest weight the timing contract accepts
   comp.timing->intervals.push_back(std::move(iv));
   auto cue = std::make_unique<S::CueT>();
   cue->name = "riemann";
@@ -140,7 +140,7 @@ TEST(Container, RoundTripIsBitExact) {
   EXPECT_EQ(iv->min(), kMin);
   EXPECT_EQ(iv->max(), kMax);
   EXPECT_EQ(iv->preferred(), 0);
-  EXPECT_EQ(bits_of(iv->weight()), kAwkward[3]);
+  EXPECT_EQ(iv->weight(), 0x1p-16);
   EXPECT_EQ(comp->cues()->Get(0)->time(), kMin + 1);
   EXPECT_EQ(bits_of(pkg.runtime_inputs()->Get(0)->default_value()), kAwkward[0]);
   EXPECT_EQ(comp->nodes()->Get(4)->kind_as_Equation()->source()->str(), "e^{i\\pi} + 1 = 0 \xcf\x80");

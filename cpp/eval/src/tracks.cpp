@@ -28,6 +28,7 @@ class Resolver {
         grid_(pkg.frame_rate()->num(), pkg.frame_rate()->den()) {}
 
   std::optional<std::vector<Predecessor>> run();
+  bool check_structure();
 
  private:
   const S::Track& track(std::uint32_t t) const { return *comp_.tracks()->Get(t); }
@@ -50,7 +51,7 @@ class Resolver {
   std::string subject(std::uint32_t t) const;
 
   bool check_value(std::uint32_t t, std::uint32_t c, S::Value type, const void* value, const char* what);
-  bool check_structure();
+  bool node_invalid(std::uint32_t node, const std::string& what);
   void conflicts(std::uint32_t t);
   /// The predecessor, -1 for the base value, or nothing (reported) when ambiguous.
   std::optional<std::int32_t> predecessor(std::uint32_t t, std::uint32_t c);
@@ -136,40 +137,51 @@ bool Resolver::check_value(std::uint32_t t, std::uint32_t c, S::Value type, cons
   return true;
 }
 
+bool Resolver::node_invalid(std::uint32_t node, const std::string& what) {
+  const S::Node& n = *comp_.nodes()->Get(node);
+  ir::Diagnostic& diag = d_.add(ir::code("PACKAGE_INVALID"), what);
+  diag.node_id = n.id();
+  if (const auto* p = n.provenance()) {
+    if (p->file()) diag.file = p->file()->str();
+    diag.line = p->line();
+  }
+  return false;
+}
+
 bool Resolver::check_structure() {
   const auto* nodes = comp_.nodes();
   const std::uint32_t node_count = nodes ? nodes->size() : 0;
   const std::uint32_t intervals =
       comp_.timing() && comp_.timing()->intervals() ? comp_.timing()->intervals()->size() : 0;
   bool ok = true;
-  // Base values: components, and never from_current().
+  // Base values: sorted by id and unique, components, and never from_current().
   for (std::uint32_t i = 0; i < node_count; ++i)
-    if (const auto* props = nodes->Get(i)->properties())
+    if (const auto* props = nodes->Get(i)->properties()) {
+      int previous = -1;
       for (const S::Property* p : *props) {
         const PropertyInfo* info = property_info(p->id());
         std::string what = "node " + std::to_string(i) + "'s property " + std::to_string(int(p->id()));
-        if (!info) {
-          d_.add(ir::code("PACKAGE_INVALID"), what + " does not exist");
-          return false;
-        }
+        if (!info) return node_invalid(i, what + " does not exist");
+        if (int(p->id()) <= previous)
+          return node_invalid(i, what + " (" + std::string(info->name) +
+                                     ") is out of order or repeated; a node's properties are sorted by id and unique");
+        previous = int(p->id());
         std::size_t n = 0;
         if (p->value_type() == S::Value::Constant && p->value_as_Constant()->values())
           n = p->value_as_Constant()->values()->size();
         else if (p->value_type() == S::Value::ExprRef && p->value_as_ExprRef()->outputs())
           n = p->value_as_ExprRef()->outputs()->size();
         else {
-          d_.add(ir::code("PACKAGE_INVALID"), what + " (" + std::string(info->name) +
-                                                  ") is not a constant or an expression; from_current() is valid only "
-                                                  "as an absolute Tween's from");
-          ok = false;
+          ok = node_invalid(i, what + " (" + std::string(info->name) +
+                                   ") is not a constant or an expression; from_current() is valid only as an absolute "
+                                   "Tween's from");
           continue;
         }
-        if (n != info->components) {
-          d_.add(ir::code("PACKAGE_INVALID"), what + " (" + std::string(info->name) + ") has " + std::to_string(n) +
-                                                  " components, not " + std::to_string(info->components));
-          ok = false;
-        }
+        if (n != info->components)
+          ok = node_invalid(i, what + " (" + std::string(info->name) + ") has " + std::to_string(n) +
+                                   " components, not " + std::to_string(info->components));
       }
+    }
   if (!comp_.tracks()) return ok;
   std::set<std::pair<std::uint32_t, int>> seen;
   for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
@@ -181,7 +193,7 @@ bool Resolver::check_structure() {
     if (!tr.clips()) continue;
     for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
       const S::Clip& cl = clip(t, c);
-      if (cl.interval() >= intervals || cl.interval() >= solved_.size())
+      if (cl.interval() >= intervals)
         return invalid(t, c, "interval " + std::to_string(cl.interval()) + " does not exist");
       if (cl.mode() != S::ClipMode::Absolute && cl.mode() != S::ClipMode::Additive)
         return invalid(t, c, "unknown clip mode");
@@ -370,7 +382,15 @@ std::optional<std::uint32_t> Resolver::input_of_end(std::uint32_t t, std::int32_
 }
 
 std::optional<std::vector<Predecessor>> Resolver::run() {
+  // The shape stage 2 checked (check_tracks): rechecked so a direct call is safe; it
+  // adds nothing for a package that passed.
   if (!check_structure()) return std::nullopt;
+  const std::uint32_t intervals =
+      comp_.timing() && comp_.timing()->intervals() ? comp_.timing()->intervals()->size() : 0;
+  if (solved_.size() != intervals) {
+    d_.add(ir::code("PACKAGE_INVALID"), "the solved times do not match the timing table; solve the timing first");
+    return std::nullopt;
+  }
   std::vector<Predecessor> out;
   if (!comp_.tracks()) return out;
   const std::size_t before = d_.items().size();
@@ -411,6 +431,11 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
 }
 
 }  // namespace
+
+bool check_tracks(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) {
+  if (!package.composition()) return true;
+  return Resolver(package, {}, diagnostics).check_structure();
+}
 
 std::optional<std::vector<Predecessor>> resolve_tracks(const schema::ScenePackage& package,
                                                        std::span<const schema::SolvedInterval> solved,

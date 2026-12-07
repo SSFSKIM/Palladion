@@ -9,9 +9,10 @@
 // expression of absolute time, read through its Time leaf. The bake integrates with
 // classic RK4 over the clip's solved span, sampled every 1/240 s of domain-local time
 // from 0 to the first sample at or after the span's end, values and derivatives per
-// second for cubic Hermite interpolation; each sample step is split into the fewest
-// power-of-two substeps (at most 256) that keep the step within the spring's time
-// scale, and a spring too stiff for 256 is refused (PACKAGE_INVALID).
+// second for cubic Hermite interpolation. Each sample step is split into the fewest
+// power-of-two substeps n <= 256 with (h / n) * max(sqrt(k/m), c/m) <= 1, h = 1/240 s;
+// a spring that needs more is refused (PACKAGE_INVALID), and so is a bake with a
+// value or a derivative that is not finite.
 //
 // A clip's end value, which the next clip's from_current() reads, is the value at its
 // end: a Tween's from + (to - from) * rate(1), with `to` and `from` at the end's

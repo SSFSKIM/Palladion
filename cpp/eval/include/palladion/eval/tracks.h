@@ -19,9 +19,11 @@
 //   through any predecessor's end value or the base value, is refused
 //   (RUNTIME_INPUT_IN_BAKED_SINK). Its target is a `baked_sink` the binding-time
 //   stage checks.
-// - Structure: every reference in range, one track per (node, property), component
-//   counts as properties.h says, `from_current()` only as an absolute Tween's `from`,
-//   springs absolute with positive stiffness and mass and non-negative damping.
+// - Structure, checked by check_tracks in the validation stage (FD3 step 2, before
+//   anything typesets or solves): every reference in range, one track per (node,
+//   property), a node's base properties sorted by id and unique, component counts as
+//   properties.h says, `from_current()` only as an absolute Tween's `from`, springs
+//   absolute with positive stiffness and mass and non-negative damping.
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -40,6 +42,11 @@ struct Predecessor {
   std::int32_t predecessor = -1;
 };
 
+/// The shape of tracks and base values (PACKAGE_INVALID); true when it holds.
+bool check_tracks(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// Resolution on the solved times: conflicts, predecessors, the spring-start sink
+/// check. Expects a package that passed check_tracks (and rechecks it).
 std::optional<std::vector<Predecessor>> resolve_tracks(const schema::ScenePackage& package,
                                                        std::span<const schema::SolvedInterval> solved,
                                                        ir::Diagnostics& diagnostics);

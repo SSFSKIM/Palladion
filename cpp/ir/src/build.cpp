@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
@@ -28,6 +29,13 @@ bool check_structure(const schema::ScenePackage& pkg, Diagnostics& diagnostics) 
   const schema::Rational* fps = pkg.frame_rate();
   if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0)
     return invalid(diagnostics, "the frame rate is missing or not positive");
+  // A frame is a whole number of Flicks (every standard rate's is), so frame f starts
+  // at exactly f frames' worth of Flicks and a whole-frame shift moves every time
+  // within a clip or a bake by the same amount (C1 FD6).
+  if (fps->num() > (std::int64_t(1) << 20) || fps->den() > (std::int64_t(1) << 20) ||
+      __int128(eval::kFlicksPerSecond) * fps->den() % fps->num() != 0)
+    return invalid(diagnostics, "the frame rate " + std::to_string(fps->num()) + "/" + std::to_string(fps->den()) +
+                                    " does not give a whole number of Flicks per frame");
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return invalid(diagnostics, "the package has no composition");
   if (const auto* nodes = comp->nodes()) {
@@ -192,7 +200,9 @@ schema::BakedT& baked(PackageBuild& build) {
 }  // namespace
 
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
-  return eval::validate_expressions(build.view(), diagnostics);
+  const bool expressions = eval::validate_expressions(build.view(), diagnostics);
+  const bool tracks = eval::check_tracks(build.view(), diagnostics);
+  return expressions && tracks;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {

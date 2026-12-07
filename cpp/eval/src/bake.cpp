@@ -133,7 +133,7 @@ class TrackBaker {
     const double rate = std::max(std::sqrt(k / m), damping / m);
     std::uint32_t n = 1;
     while (n < kMaxSubsteps && h / n * rate > 1.0) n *= 2;
-    if (!(h / n * rate <= 2.5)) {
+    if (!(h / n * rate <= 1.0)) {
       failures_.push_back({t_, c, "the Spring (stiffness " + std::to_string(k) + ", damping " + std::to_string(damping) +
                                       ", mass " + std::to_string(m) +
                                       ") is too stiff to bake at 240 Hz with 256 substeps; soften it or raise its mass"});
@@ -190,11 +190,15 @@ class TrackBaker {
       }
       record();
     }
-    for (double value : values)
-      if (!std::isfinite(value)) {
-        failures_.push_back({t_, c, "the Spring's bake is not finite: its target or start value is not"});
-        return std::nullopt;
-      }
+    // Values and derivatives alike: an acceleration can overflow while positions stay
+    // finite, and the Hermite interpolant reads both.
+    for (const Vec* samples : {&values, &derivatives})
+      for (double value : *samples)
+        if (!std::isfinite(value)) {
+          failures_.push_back({t_, c, "the Spring's bake is not finite: its target, its start value or its motion "
+                                      "overflows a double"});
+          return std::nullopt;
+        }
 
     flatbuffers::FlatBufferBuilder fbb(1024 + 16 * values.size());
     fbb.ForceDefaults(true);

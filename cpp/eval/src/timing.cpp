@@ -3,12 +3,14 @@
 // that name the requirements of a conflicting cycle (timing.h).
 #include "palladion/eval/timing.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <numeric>
 #include <string>
+#include <tuple>
 
 #include "palladion/eval/time.h"
 
@@ -26,6 +28,7 @@ constexpr std::int64_t kLimit = std::int64_t(1) << 48;
 constexpr std::int64_t kMaxRateTerm = std::int64_t(1) << 20;
 constexpr std::uint32_t kMaxIntervals = 1u << 20;
 constexpr double kMaxWeight = 256.0;
+constexpr double kWeightUnit = 65536.0;
 constexpr Int128 kInf = Int128(1) << 124;
 
 /// Why a difference bound exists, for naming a conflicting cycle.
@@ -72,8 +75,6 @@ std::string seconds(std::int64_t flicks) {
   return buf;
 }
 
-std::string frames(std::int64_t n) { return std::to_string(n) + (n == 1 ? " frame" : " frames"); }
-
 class Solver {
  public:
   Solver(const S::ScenePackage& pkg, ir::Diagnostics& d)
@@ -107,6 +108,10 @@ class Solver {
   bool check();
   std::optional<std::uint32_t> anchor(const S::TimeAnchor& a, bool bounded, const S::Constraint& c);
   void build();
+  /// Sorts the arcs by what they say, not by where their tables list them, so the
+  /// cycle a conflict reports, and the requirement it points at, do not depend on
+  /// input order (the solution never does).
+  void canonical_order();
   /// Shortest paths in y = -x from the scene start; a negative cycle as arcs, in order.
   std::optional<std::vector<Int128>> paths(bool on_grid, std::vector<std::uint32_t>& cycle) const;
 
@@ -134,12 +139,12 @@ bool Solver::check() {
   if (num > kMaxRateTerm || den > kMaxRateTerm)
     return invalid("the frame rate " + rate + " has a term above 2^20; reduce the fraction");
   if (num < den || num > 1000 * den) return invalid("the frame rate " + rate + " is outside [1, 1000] fps");
-  if (num / std::gcd(kFlicksPerSecond * den, num) > 1024)
-    return invalid("a frame at " + rate + " fps is not a whole number of 1/1024 Flicks");
+  if (Int128(kFlicksPerSecond) * den % num != 0)
+    return invalid("a frame at " + rate + " fps is not a whole number of Flicks (every standard rate's is)");
   const std::uint32_t n = interval_count();
   if (n > kMaxIntervals) return invalid("more than 2^20 intervals");
-  if (n == 0) return true;
-  if (timing()->root() >= n) return invalid("the root interval " + std::to_string(timing()->root()) + " does not exist");
+  if (n > 0 && timing()->root() >= n)
+    return invalid("the root interval " + std::to_string(timing()->root()) + " does not exist");
   std::vector<std::int64_t> parent(n, -1);
   for (std::uint32_t i = 0; i < n; ++i) {
     const S::Interval& iv = interval(i);
@@ -152,8 +157,10 @@ bool Solver::check() {
       return invalid(who + ": the preferred duration is outside [0, 2^48] Flicks", where);
     if (iv.min() > iv.preferred() || iv.preferred() > iv.max())
       return invalid(who + ": the bounds do not satisfy min <= preferred <= max", where);
-    if (!(iv.weight() >= 0.0 && iv.weight() <= kMaxWeight))
-      return invalid(who + ": the weight is not in [0, 256]", where);
+    // Weights are exact: 0, or a whole number of 1/65536 up to 256 (the SDK's contract).
+    const double units = iv.weight() * kWeightUnit;
+    if (!(units >= 0.0 && units <= kMaxWeight * kWeightUnit && units == std::floor(units)))
+      return invalid(who + ": the weight is not 0 or a whole multiple of 1/65536 in (0, 256]", where);
     const auto* children = iv.children();
     if (iv.group() == S::IntervalGroup::Leaf && children && children->size() > 0)
       return invalid(who + " is a leaf with children", where);
@@ -176,6 +183,7 @@ bool Solver::check() {
   }
   if (const auto* cs = timing()->constraints())
     for (const S::Constraint* c : *cs) {
+      if (!c->a() || !c->b()) return invalid("a constraint lacks one of its two time anchors", c->provenance());
       if (!(unbounded(c->lo()) || in_limit(c->lo())) || c->lo() == kMaxFlicks ||
           !(unbounded(c->hi()) || in_limit(c->hi())) || c->hi() == kMinFlicks)
         return invalid("a constraint bound beyond +-2^48 Flicks; leave it unbounded instead", c->provenance());
@@ -265,13 +273,10 @@ void Solver::build() {
   for (std::uint32_t i = 0; i < n; ++i) {
     const S::Interval& iv = interval(i);
     const std::int64_t lo = std::max<std::int64_t>(iv.min(), 0);
-    // A duration bound is whole frames by definition (the nearest), in continuous time too.
-    const std::int64_t lo_frames = grid_.nearest_frame(lo);
-    add(end_of(i), start_of(i), -Int128(lo_frames) * q_, -lo_frames, Why::IntervalMin, i);
-    if (iv.max() != kMaxFlicks) {
-      const std::int64_t hi_frames = grid_.nearest_frame(iv.max());
-      add(start_of(i), end_of(i), Int128(hi_frames) * q_, hi_frames, Why::IntervalMax, i);
-    }
+    // Hard like every bound: exact in continuous time, rounded inward on the grid.
+    add(end_of(i), start_of(i), -Int128(lo) * r_, -grid_.frames_ceil(lo), Why::IntervalMin, i);
+    if (iv.max() != kMaxFlicks)
+      add(start_of(i), end_of(i), Int128(iv.max()) * r_, grid_.frames_floor(iv.max()), Why::IntervalMax, i);
     add(start_of(i), 0, 0, 0, Why::AfterStart, i);
     if (iv.group() == S::IntervalGroup::Parallel && iv.children())
       for (std::uint32_t c : *iv.children()) add(end_of(i), end_of(c), 0, 0, Why::ParallelEnd, c, i);
@@ -294,15 +299,75 @@ void Solver::build() {
     add(at, 0, -Int128(f) * q_, -f, Why::CueAt, j);
   }
 
+  canonical_order();
   problem_.variables = variables_;
   problem_.scale = q_;
   for (const Arc& arc : arcs_) problem_.bounds.push_back({arc.a, arc.b, arc.frames});
   for (std::uint32_t i = 0; i < n; ++i) {
     const S::Interval& iv = interval(i);
-    const std::int64_t w = std::llround(iv.weight() * 65536.0);
+    const auto w = std::int64_t(iv.weight() * kWeightUnit);  // exact: check() admits only whole units
     if (w == 0 || var_[start_of(i)] == var_[end_of(i)]) continue;
     problem_.terms.push_back({var_[start_of(i)], var_[end_of(i)], w, Int128(iv.preferred()) * r_});
   }
+}
+
+void Solver::canonical_order() {
+  auto text = [](const flatbuffers::String* s) { return s ? s->str() : std::string(); };
+  auto where = [&](const S::Provenance* p) {
+    return std::make_pair(p ? text(p->file()) : std::string(), p ? p->line() : 0u);
+  };
+  auto ranks = [](std::size_t n, auto less) {  // rank of each element in the sorted order
+    std::vector<std::uint32_t> order(n), rank(n);
+    std::iota(order.begin(), order.end(), 0u);
+    std::stable_sort(order.begin(), order.end(), less);
+    for (std::uint32_t k = 0; k < n; ++k) rank[order[k]] = k;
+    return rank;
+  };
+  const std::uint32_t n = interval_count();
+  const auto* nodes = pkg_.composition()->nodes();
+  auto interval_key = [&](std::uint32_t i) {
+    const S::Interval& iv = interval(i);
+    const std::uint64_t node =
+        iv.node() >= 0 && nodes && std::uint32_t(iv.node()) < nodes->size() ? nodes->Get(iv.node())->id() : 0;
+    return std::make_tuple(where(iv.provenance()), text(iv.label()), iv.min(), iv.preferred(), iv.max(),
+                           iv.weight(), int(iv.group()), iv.children() ? iv.children()->size() : 0u, node);
+  };
+  const std::vector<std::uint32_t> interval_rank =
+      ranks(n, [&](std::uint32_t a, std::uint32_t b) { return interval_key(a) < interval_key(b); });
+  const auto* cues = pkg_.composition()->cues();
+  const std::uint32_t cue_count = cues ? cues->size() : 0;
+  auto cue_key = [&](std::uint32_t j) { return std::make_pair(text(cues->Get(j)->name()), cues->Get(j)->time()); };
+  const std::vector<std::uint32_t> cue_rank =
+      ranks(cue_count, [&](std::uint32_t a, std::uint32_t b) { return cue_key(a) < cue_key(b); });
+  auto anchor_key = [&](const S::TimeAnchor& a) {
+    const bool interval_kind =
+        a.kind() == S::TimeAnchorKind::IntervalStart || a.kind() == S::TimeAnchorKind::IntervalEnd;
+    const std::uint32_t r = interval_kind && a.index() < n                       ? interval_rank[a.index()]
+                            : a.kind() == S::TimeAnchorKind::Cue && a.index() < cue_count ? cue_rank[a.index()]
+                                                                                           : 0u;
+    return std::make_pair(int(a.kind()), r);
+  };
+  const auto* cs = timing()->constraints();
+  const std::uint32_t constraint_count = cs ? cs->size() : 0;
+  auto constraint_key = [&](std::uint32_t k) {
+    const S::Constraint& c = *cs->Get(k);
+    return std::make_tuple(where(c.provenance()), text(c.label()), c.lo(), c.hi(), anchor_key(*c.a()),
+                           anchor_key(*c.b()));
+  };
+  const std::vector<std::uint32_t> constraint_rank =
+      ranks(constraint_count, [&](std::uint32_t a, std::uint32_t b) { return constraint_key(a) < constraint_key(b); });
+  auto arc_key = [&](const Arc& arc) {
+    std::uint32_t first = 0, second = 0;
+    switch (arc.why) {
+      case Why::ConstraintLo:
+      case Why::ConstraintHi: first = constraint_rank[arc.index]; break;
+      case Why::CueAt: first = cue_rank[arc.index]; second = arc.a == 0 ? 0u : 1u; break;  // from, to the start
+      case Why::ParallelEnd: first = interval_rank[arc.group]; second = interval_rank[arc.index]; break;
+      default: first = interval_rank[arc.index]; break;
+    }
+    return std::make_tuple(int(arc.why), first, second);
+  };
+  std::stable_sort(arcs_.begin(), arcs_.end(), [&](const Arc& a, const Arc& b) { return arc_key(a) < arc_key(b); });
 }
 
 std::optional<std::vector<Int128>> Solver::paths(bool on_grid, std::vector<std::uint32_t>& cycle) const {
@@ -362,13 +427,10 @@ std::string Solver::describe(const Arc& arc) const {
   switch (arc.why) {
     case Why::IntervalMin: {
       const S::Interval& iv = interval(arc.index);
-      return iv.min() > 0 ? name_interval(arc.index) + " lasts at least " + frames(-arc.frames) + " (min " +
-                                seconds(iv.min()) + ", to the nearest frame)"
+      return iv.min() > 0 ? name_interval(arc.index) + " lasts at least " + seconds(iv.min())
                           : name_interval(arc.index) + " ends no earlier than it starts";
     }
-    case Why::IntervalMax:
-      return name_interval(arc.index) + " lasts at most " + frames(arc.frames) + " (max " +
-             seconds(interval(arc.index).max()) + ", to the nearest frame)";
+    case Why::IntervalMax: return name_interval(arc.index) + " lasts at most " + seconds(interval(arc.index).max());
     case Why::ParallelEnd:
       return "parallel group " + name_interval(arc.group) + " ends no earlier than its child " + name_interval(arc.index);
     case Why::AfterStart: return name_interval(arc.index) + " starts at or after the scene start";
@@ -424,8 +486,8 @@ void Solver::report(const std::vector<std::uint32_t>& cycle, bool grid) {
     char rate[64];
     std::snprintf(rate, sizeof rate, "%" PRId64 "/%" PRId64, grid_.num(), grid_.den());
     message = std::string("on the frame grid of ") + rate +
-              " fps these requirements cannot all hold, though they can in continuous time, because a "
-              "constraint's bounds round inward to whole frames:";
+              " fps these requirements cannot all hold, though they can in continuous time, because a hard "
+              "bound rounds inward to whole frames:";
   } else {
     message = "these timing requirements contradict each other:";
   }
@@ -443,7 +505,8 @@ std::optional<SolvedTiming> Solver::run() {
   if (!pkg_.composition()) return SolvedTiming{};
   if (!check()) return std::nullopt;
   const std::uint32_t n = interval_count();
-  if (n == 0) return SolvedTiming{};
+  if (n == 0 && !(timing() && timing()->constraints() && timing()->constraints()->size()))
+    return SolvedTiming{};  // nothing to place, and nothing relating the cues
   const std::size_t before = d_.items().size();
   build();
   if (d_.items().size() != before) return std::nullopt;
@@ -471,7 +534,7 @@ std::optional<SolvedTiming> Solver::run() {
   SolvedTiming out;
   out.intervals.reserve(n);
   for (std::uint32_t i = 0; i < n; ++i) out.intervals.emplace_back(x[var_[start_of(i)]], x[var_[end_of(i)]]);
-  out.duration = out.intervals[timing()->root()].end();
+  out.duration = n > 0 ? out.intervals[timing()->root()].end() : 0;
   return out;
 }
 

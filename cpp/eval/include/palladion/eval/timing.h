@@ -9,15 +9,19 @@
 // hold). Every time is at or after the scene start, every interval ends no earlier
 // than it starts, the root interval starts at the scene start, and a cue sits at the
 // frame nearest its time.
-//   - A constraint t_b - t_a in [lo, hi] is hard and exact: on the grid its bounds
-//     round inward (ceil lo, floor hi frames).
-//   - An interval's [min, max] is hard, each bound taken to the nearest frame: a
-//     duration is a visual event's length, which is whole frames, the way a cue's
-//     time is the nearest frame. So only a constraint's rounding can make timing that
-//     holds in continuous time fail on the grid.
+//   - Every bound is hard and exact: a constraint t_b - t_a in [lo, hi] and an
+//     interval's [min, max] hold exactly in continuous time and round inward on the
+//     grid (ceil lo, floor hi frames).
 //   - Minimised: sum over intervals of weight * (duration - preferred)^2, durations
-//     in whole frames and `preferred` exact in frames. Weights are taken in steps of
-//     2^-16 and must lie in [0, 256].
+//     in whole frames and `preferred` exact in frames, each weight exactly as stored:
+//     0, or a whole number of 1/65536 up to 256 (other weights are refused).
+//   - Consequence (stated behaviour): each duration is chosen on its own, so a chain
+//     of beats of fractional length that nothing anchors drifts from its nominal
+//     time by up to half a frame per beat (the SDK's beat(d) spans the whole frames
+//     around d, and each beat takes its nearest). A cue, or a constraint pinning a
+//     total, absorbs the drift; hard offsets cannot, since they round inward. In
+//     exchange an edit upstream shifts later beats by whole frames and leaves their
+//     lengths, and so their frame keys, unchanged.
 //   - Ties: the result is the earliest optimal placement, the optimum every time of
 //     which is as early as any optimum allows. It exists and is unique because the
 //     optimal set of this problem is closed under taking the earlier of two optima
@@ -26,17 +30,19 @@
 //     and so does any other order: the answer depends on the timing alone, never on
 //     input order or ids.
 // Failures: TIMING_CONFLICT names a cycle of requirements that contradict each other
-// in continuous time (durations and cues already on the grid); GRID_INFEASIBLE names
-// the rounded constraints of a cycle that holds in continuous time but not on the
-// grid (a hard half-frame offset is the smallest case); PACKAGE_INVALID a malformed table or a bound outside the limits
-// below. Arithmetic is exact (integers, 128-bit where needed).
+// in continuous time; GRID_INFEASIBLE names a cycle that holds in continuous time but
+// not on the grid, pointing at a bound that is not whole frames (a hard half-frame
+// offset is the smallest case); PACKAGE_INVALID a malformed table or a value outside
+// the limits below. The cycle named, and where it points, do not depend on input
+// order. Cues and the constraints between them are checked even with no interval.
+// Arithmetic is exact (integers, 128-bit where needed).
 //
 // Limits, which keep every product within 128 bits: a finite bound, a preferred
 // duration, a cue a bounded constraint reads and the solved timeline are within
 // +-2^48 Flicks (about 4.6 days), the extremes of int64 being unbounded; the frame
-// rate is 1 to 1000 fps, num and den at most 2^20, its frame a whole number of
-// 1/1024 Flicks (every standard rate's is a whole number of Flicks); at most 2^20
-// intervals.
+// rate is 1 to 1000 fps, num and den at most 2^20, and its frame a whole number of
+// Flicks (every standard rate's is; check_structure refuses any other package rate);
+// at most 2^20 intervals.
 #pragma once
 #include <cstdint>
 #include <optional>

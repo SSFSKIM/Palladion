@@ -241,6 +241,43 @@ TEST(Tracks, ASpringsStartMayNotDependOnARuntimeInput) {
   }
 }
 
+TEST(Tracks, ShapeIsCheckedBeforeAnySolve) {
+  // check_tracks needs no solved times: the validation stage runs it before anything
+  // typesets or solves.
+  {
+    Three f;
+    f.s.tween(f.n, P::Opacity, 7, constant({0}), constant({1}));  // no interval 7
+    ir::Diagnostics d;
+    EXPECT_FALSE(check_tracks(f.s.pack(), d));
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  }
+  {  // base properties are sorted by id and unique, so every reader sees one value
+    Three f;
+    f.s.base(f.n, P::Opacity, constant({0.25}));
+    f.s.base(f.n, P::Opacity, constant({0.75}));
+    ir::Diagnostics d;
+    EXPECT_FALSE(check_tracks(f.s.pack(), d));
+    ASSERT_EQ(d.items().size(), 1u) << messages(d);
+    EXPECT_NE(d.items()[0].message.find("sorted by id and unique"), std::string::npos);
+    EXPECT_EQ(d.items()[0].node_id, 0x5000u);
+    EXPECT_EQ(d.items()[0].line, 10u);
+  }
+  {
+    Three f;
+    f.s.base(f.n, P::Opacity, constant({1}));
+    f.s.base(f.n, P::Scale, constant({1, 1, 1}));  // out of order: Scale's id is lower
+    ir::Diagnostics d;
+    EXPECT_FALSE(check_tracks(f.s.pack(), d));
+  }
+  {
+    Three f;
+    f.s.tween(f.n, P::Opacity, f.a, constant({0}), constant({1}));
+    ir::Diagnostics d;
+    EXPECT_TRUE(check_tracks(f.s.pack(), d));
+    EXPECT_TRUE(d.items().empty());
+  }
+}
+
 TEST(Tracks, StructureIsChecked) {
   {
     Three f;

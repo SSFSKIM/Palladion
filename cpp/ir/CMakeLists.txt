@@ -76,7 +76,7 @@ target_link_libraries(pld-ir PRIVATE pld_ir_build)
 
 pld_test(pld_ir_test
   SOURCES tests/hash_test.cpp tests/sensitivity_test.cpp tests/container_test.cpp
-          tests/node_id_test.cpp tests/diagnostics_test.cpp tests/snapshot_test.cpp
+          tests/node_id_test.cpp tests/diagnostics_test.cpp tests/snapshot_test.cpp tests/build_test.cpp
           tests/test_support.cpp
   DEPS pld_ir_build)
 target_compile_definitions(pld_ir_test PRIVATE

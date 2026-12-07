@@ -37,8 +37,9 @@ class Scene:
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
-        if rate <= 0:
-            raise ValueError("the frame rate is positive")
+        if not 1 <= rate <= 1000:
+            raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
+        self.frame = T.frame_flicks(rate)  # Flicks per frame
         self.frame_rate = rate
         bg = N.coerce(background, 3, "Scene.background")
         if not all(isinstance(c, float) for c in bg):
@@ -76,8 +77,11 @@ class Scene:
 
     # -- time ------------------------------------------------------------------
     def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "") -> T.Interval:
-        """An interval of `duration` seconds (fixed unless `min`/`max` widen it)."""
-        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label)
+        """An interval of `duration` seconds. Fixed when that is a whole number of
+        frames; otherwise free between the frames either side of it, preferring the
+        exact duration. `min`/`max` replace either bound (hard, exact). `weight` is
+        what a second off the preferred duration costs, relative to other beats."""
+        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame)
         self._intervals.append(iv)
         return iv
 

@@ -176,6 +176,27 @@ TEST(Bake, ATooStiffSpringIsRefused) {
   Baked ok = bake(s);
   ASSERT_TRUE(ok.bakes);
   EXPECT_NEAR(at((*ok.bakes)[0], 10 * s.frame)[0], 1.0, 1e-6);
+  // The rule: the fewest power-of-two substeps up to 256 with (h / n) * sqrt(k/m) <= 1,
+  // h = 1/240 s; sqrt(k) = 240 * 256 = 61,440 is the edge.
+  s.pkg->composition->tracks[0]->clips[0]->content.AsSpring()->stiffness = 3.7e9;  // sqrt: 60,828
+  EXPECT_TRUE(bake(s).bakes);
+  s.pkg->composition->tracks[0]->clips[0]->content.AsSpring()->stiffness = 3.8e9;  // sqrt: 61,644
+  EXPECT_FALSE(bake(s).bakes);
+}
+
+TEST(Bake, ANonFiniteDerivativeIsRefused) {
+  // A target near the top of the doubles: the positions of one frame at 240 fps stay
+  // finite, but the acceleration k (target - x) overflows.
+  Scene s(240);
+  const auto n = s.node();
+  s.t().root = s.frames(1);
+  s.spring(n, P::Opacity, 0, expr({(s.b.time() * 1.6e308).id}), 300, 20, 1, 88);
+  Baked b = bake(s);
+  EXPECT_FALSE(b.bakes);
+  ASSERT_EQ(b.d.items().size(), 1u);
+  EXPECT_EQ(b.d.items()[0].code->code, "PACKAGE_INVALID");
+  EXPECT_EQ(b.d.items()[0].line, 88u);
+  EXPECT_NE(b.d.items()[0].message.find("not finite"), std::string::npos);
 }
 
 }  // namespace

@@ -119,14 +119,72 @@ TEST(TimingSolve, SequenceOfFixedBeats) {
   EXPECT_EQ(s->duration, 90);
 }
 
-TEST(TimingSolve, ADurationRoundsToTheNearestFrame) {
-  Timeline tl(24);  // 0.1 s is 2.4 frames, 0.15 s is 3.6
-  const auto a = tl.fixed(kFlicksPerSecond / 10), b = tl.fixed(kFlicksPerSecond * 15 / 100);
+TEST(TimingSolve, HardBoundsOffTheGridThatCannotBeMetAreGridInfeasible) {
+  // An interval's [min, max] is hard: exact in continuous time, rounded inward on the
+  // grid. A fixed 0.1 s at 24 fps (2.4 frames) has no whole frame in [2.4, 2.4].
+  Timeline tl(24);
+  const auto a = tl.fixed(kFlicksPerSecond, "a"), b = tl.fixed(kFlicksPerSecond / 10, "tenth");
   tl.t().root = tl.seq({a, b});
   ir::Diagnostics d;
-  const auto s = tl.solve(d);
+  EXPECT_FALSE(tl.solve(d));
+  ASSERT_EQ(d.items().size(), 1u);
+  const ir::Diagnostic& diag = d.items()[0];
+  EXPECT_EQ(diag.code->code, "GRID_INFEASIBLE");
+  EXPECT_EQ(diag.line, 101u);  // the interval's own line: no constraint is in the cycle
+  EXPECT_NE(diag.message.find("interval 'tenth' (scene.py:101) lasts at least 0.1 s [not a whole number of frames]"),
+            std::string::npos)
+      << diag.message;
+}
+
+/// The window the SDK's beat(d) emits: preferred d exactly, min and max the whole
+/// frames below and above it (both d when d is whole frames).
+std::uint32_t sdk_beat(Timeline& tl, std::int64_t flicks) {
+  const std::int64_t below = flicks / tl.frame * tl.frame;
+  const std::int64_t above = below == flicks ? flicks : below + tl.frame;
+  return tl.interval(below, flicks, above);
+}
+
+TEST(TimingSolve, AChainOfFractionalBeatsDriftsUnlessAnchored) {
+  // Five beat(0.1) at 24 fps: 2.4 frames each, 12 in all.
+  Timeline tl(24);
+  std::vector<std::uint32_t> beats;
+  for (int k = 0; k < 5; ++k) beats.push_back(sdk_beat(tl, kFlicksPerSecond / 10));
+  const auto root = tl.seq(beats);
+  tl.t().root = root;
+  ir::Diagnostics d;
+  auto s = tl.solve(d);
   ASSERT_TRUE(s);
-  EXPECT_EQ(spans(*s), (Spans{{0, 2}, {2, 6}, {0, 6}}));
+  // Unanchored, each beat takes its nearest length on its own: 2 frames, 10 in all,
+  // two frames short of the nominal 12 (up to half a frame of drift per beat).
+  EXPECT_EQ(spans(*s), (Spans{{0, 2}, {2, 4}, {4, 6}, {6, 8}, {8, 10}, {0, 10}}));
+  // A pinned total absorbs it: two beats take 3 frames, the latest ones (the earliest
+  // optimum).
+  tl.constrain(start(root), end(root), kFlicksPerSecond / 2, kFlicksPerSecond / 2);
+  s = tl.solve(d);
+  ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+  EXPECT_EQ(spans(*s), (Spans{{0, 2}, {2, 4}, {4, 6}, {6, 9}, {9, 12}, {0, 12}}));
+}
+
+TEST(TimingSolve, AFractionalUpstreamEditShiftsLaterBeatsByWholeFrames) {
+  // Editing the first beat from 1 s to 1.2 s (24 -> 28.8 frames) moves every later
+  // beat by whole frames and changes none of their lengths, so their frame keys hold.
+  auto solve = [](std::int64_t first) {
+    Timeline tl(24);
+    std::vector<std::uint32_t> beats{sdk_beat(tl, first)};
+    for (std::int64_t ms : {100, 150, 230, 1000, 70}) beats.push_back(sdk_beat(tl, kFlicksPerSecond / 1000 * ms));
+    tl.t().root = tl.seq(beats);
+    ir::Diagnostics d;
+    return *tl.solve(d);
+  };
+  const SolvedTiming before = solve(kFlicksPerSecond), after = solve(kFlicksPerSecond * 12 / 10);
+  const std::int64_t shift = after.intervals[1].start() - before.intervals[1].start();
+  EXPECT_EQ(shift, 5);
+  for (std::size_t i = 1; i < 6; ++i) {
+    EXPECT_EQ(after.intervals[i].start(), before.intervals[i].start() + shift) << i;
+    EXPECT_EQ(after.intervals[i].end() - after.intervals[i].start(),
+              before.intervals[i].end() - before.intervals[i].start())
+        << i;
+  }
 }
 
 TEST(TimingSolve, AConflictingCycleIsNamed) {
@@ -141,8 +199,9 @@ TEST(TimingSolve, AConflictingCycleIsNamed) {
   EXPECT_EQ(diag.code->code, "TIMING_CONFLICT");
   EXPECT_EQ(diag.file, "scene.py");
   EXPECT_EQ(diag.line, 42u);  // the constraint of the cycle
-  for (const char* part : {"constraint 'tight' (scene.py:42)", "is at most 1.5 s", "interval 'intro' (scene.py:100) lasts at least 60 frames (min 1 s",
-                           "interval 'proof' (scene.py:101) lasts at least 60 frames"})
+  for (const char* part : {"constraint 'tight' (scene.py:42)", "is at most 1.5 s",
+                           "interval 'intro' (scene.py:100) lasts at least 1 s",
+                           "interval 'proof' (scene.py:101) lasts at least 1 s"})
     EXPECT_NE(diag.message.find(part), std::string::npos) << part << "\n" << diag.message;
 }
 
@@ -274,6 +333,67 @@ TEST(TimingSolve, MalformedTablesAreRefused) {
   }
 }
 
+TEST(TimingSolve, WeightsAreExactOrRefused) {
+  // A weight is 0 or a whole number of 1/65536 up to 256: the solve uses it exactly.
+  for (double w : {1e-6, 0.1, 256.5, -1.0}) {
+    Timeline tl;
+    tl.t().root = tl.interval(0, kFlicksPerSecond, kUnboundedHi, w);
+    ir::Diagnostics d;
+    EXPECT_FALSE(tl.solve(d)) << w;
+    ASSERT_EQ(d.items().size(), 1u);
+    EXPECT_EQ(d.items()[0].code->code, "PACKAGE_INVALID");
+    EXPECT_EQ(d.items()[0].line, 100u);  // the interval's line
+  }
+  // The smallest weight still pulls a lone elastic beat to its preference.
+  Timeline tl;
+  tl.t().root = tl.interval(0, kFlicksPerSecond, kUnboundedHi, 1.0 / 65536);
+  ir::Diagnostics d;
+  const auto s = tl.solve(d);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(s->duration, 60);
+}
+
+TEST(TimingSolve, AFrameRateWithoutWholeFlicksPerFrameIsRefused) {
+  // At 11 fps a frame is 64,145,454.5 Flicks: frame starts would alternate between
+  // two spacings, and a whole-frame shift could change what a bake sees.
+  Timeline tl(60);
+  tl.pkg->frame_rate = std::make_unique<S::Rational>(11, 1);
+  tl.t().root = tl.fixed(kFlicksPerSecond);
+  ir::Diagnostics d;
+  EXPECT_FALSE(tl.solve(d));
+  ASSERT_EQ(d.items().size(), 1u);
+  EXPECT_NE(d.items()[0].message.find("not a whole number of Flicks"), std::string::npos) << d.items()[0].message;
+}
+
+TEST(TimingSolve, AConstraintWithAnOmittedAnchorIsRefused) {
+  Timeline tl;
+  tl.t().root = tl.fixed(kFlicksPerSecond);
+  tl.constrain(scene_start(), end(0), 0, kFlicksPerSecond, "half", 31);
+  tl.t().constraints[0]->b.reset();
+  ir::Diagnostics d;
+  EXPECT_FALSE(tl.solve(d));
+  ASSERT_EQ(d.items().size(), 1u);
+  EXPECT_EQ(d.items()[0].code->code, "PACKAGE_INVALID");
+  EXPECT_EQ(d.items()[0].line, 31u);
+}
+
+TEST(TimingSolve, CuesAreCheckedWithoutIntervals) {
+  // No interval to place, but a constraint between two cues still has to hold.
+  Timeline tl;
+  const auto a = tl.cue("a", kFlicksPerSecond), b = tl.cue("b", 2 * kFlicksPerSecond);
+  tl.constrain(cue_at(a), cue_at(b), 0, kFlicksPerSecond / 2, "close", 12);
+  ir::Diagnostics d;
+  EXPECT_FALSE(tl.solve(d));
+  ASSERT_EQ(d.items().size(), 1u);
+  EXPECT_EQ(d.items()[0].code->code, "TIMING_CONFLICT");
+  EXPECT_EQ(d.items()[0].line, 12u);
+  tl.t().constraints[0]->hi = 2 * kFlicksPerSecond;
+  ir::Diagnostics ok;
+  const auto s = tl.solve(ok);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(s->duration, 0);
+}
+
 TEST(TimingSolve, AnUnboundedConstraintOnAFarCueIsInert) {
   Timeline tl;
   const auto a = tl.fixed(kFlicksPerSecond);
@@ -399,9 +519,10 @@ void random_timeline(Timeline& tl, std::mt19937_64& rng, std::int64_t h) {
       return kind % 2 ? start(i) : end(i);
     };
     const S::TimeAnchor a = anchor(), b = anchor();
+    const std::uint32_t line = 300 + std::uint32_t(k);
     const std::int64_t lo = rng() % 3 == 0 ? kUnboundedLo : flicks(-4, 6);
     const std::int64_t hi = rng() % 3 == 0 ? kUnboundedHi : std::max(lo == kUnboundedLo ? 0 : lo, flicks(-2, 8));
-    tl.constrain(a, b, lo, hi);
+    tl.constrain(a, b, lo, hi, {}, line);
   }
 }
 
@@ -423,8 +544,8 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
   reqs.push_back({0, st(t.root), 0, 0});
   for (std::uint32_t i = 0; i < n; ++i) {
     const S::IntervalT& iv = *t.intervals[i];
-    reqs.push_back({st(i), en(i), std::max<std::int64_t>(0, iv.min > 0 ? grid.nearest_frame(iv.min) : 0),
-                    iv.max == kUnboundedHi ? kBig : grid.nearest_frame(iv.max)});
+    reqs.push_back({st(i), en(i), iv.min > 0 ? grid.frames_ceil(iv.min) : 0,
+                    iv.max == kUnboundedHi ? kBig : grid.frames_floor(iv.max)});
     reqs.push_back({0, st(i), 0, kBig});
     if (iv.group == S::IntervalGroup::Sequential) {
       std::uint32_t at = st(i);
@@ -569,7 +690,11 @@ TEST(TimingSolve, InvariantUnderInputOrder) {
     const auto s2 = tl.solve(d2);
     ASSERT_EQ(s1.has_value(), s2.has_value()) << "trial " << trial;
     if (!s1) {
-      ASSERT_EQ(d1.items()[0].code, d2.items()[0].code);
+      // The same requirement named, wherever the tables list it.
+      ASSERT_EQ(d1.items()[0].code, d2.items()[0].code) << "trial " << trial;
+      ASSERT_EQ(d1.items()[0].line, d2.items()[0].line) << "trial " << trial << "\n"
+                                                        << d1.items()[0].message << "\n" << d2.items()[0].message;
+      ASSERT_EQ(d1.items()[0].file, d2.items()[0].file);
       continue;
     }
     ++compared;
