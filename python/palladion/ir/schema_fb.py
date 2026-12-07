@@ -2454,7 +2454,12 @@ def NodeEnd(builder):
 
 
 # A timing interval. A Sequential group runs its children back to back from its
-# start; a Parallel group starts them together and ends with the last.
+# start; a Parallel group starts them together. A group ends at its named child's
+# end (a Sequential group's last child; a Parallel group's child with the latest
+# preferred end, the first such in order, a group's preferred length being its
+# children's, summed or the longest), or later if a constraint holds it. The solve
+# minimises the total hold, in frames, before any weighted deviation, so children
+# stretch first and a group holds only when none can (K1.c, timing.h).
 class Interval(object):
     __slots__ = ['_tab']
 
@@ -2498,7 +2503,8 @@ class Interval(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
-    # Weight of the squared deviation from `preferred` in the solve (FD6).
+    # Weight of the squared deviation from `preferred` in the solve (FD6), used
+    # exactly: 0 or a whole multiple of 1/65536 in (0, 256]; the build refuses others.
     # Interval
     def Weight(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
