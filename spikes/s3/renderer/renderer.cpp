@@ -800,11 +800,16 @@ bool Renderer::readTileCounts(uint32_t bands, uint64_t& total) {
     const uint32_t stripeCapacity = abufCapacity_ / opt_.tileStripes;
     bool overflow = false;
     total = 0;
+    uint32_t fullest = 0;
     for (uint32_t i = 0; i < bands * opt_.tileStripes; ++i) {
         total += r[i * 16];
+        fullest = std::max(fullest, r[i * 16]);
         overflow |= r[i * 16] + 1 >= stripeCapacity;
     }
     dev_->unmap(tileCountRead_);
+    if (getenv("S3_TILE_STRIPE_FILL"))   // how unevenly the stripes fill: what the pool must hold beyond the blocks used
+        printf("TILE_STRIPES bands=%u stripes=%u blocks=%llu fullest stripe of a band=%u (%.2f x the mean) capacity=%u\n", bands, opt_.tileStripes, (unsigned long long)total, fullest,
+               total ? double(fullest) * bands * opt_.tileStripes / double(total) : 0.0, stripeCapacity);
     return overflow;
 }
 

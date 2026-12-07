@@ -7,6 +7,7 @@
 # spaces]"; a statistic prints as "mean ~median [min-max]" in milliseconds of GPU time. The default
 # set is the two first-round references (peel, abuf), the per-pixel A-buffer with its writes guarded to run once
 # per fragment (abufpix1, an experiment of this workstream), and the three tile techniques at their defaults.
+# The fixture runs with a pool large enough for one band (S3_FIX_ABUF_MIB=2048), as the first round timed it.
 BIN=$1; SHADERS=$2; STATS=$3
 BLOCKS=${4:-w1080s1,w1080s8,w2160s1,w2160s8,f12}
 CONFIGS=${5:-peel:peel abuf:abuf abufpix1:abufpix tile:tile tiler:tiler tilec:tilec}
@@ -48,7 +49,8 @@ for b in ${BLOCKS//,/ }; do
            IFS=: read label t extra <<< "$cfg"; extra=${extra//,/ }
            env=""; [ "$label" = abufpix1 ] && env="S3_EXP_ABUF_ONCE=1"
            k=$(echo "$extra" | sed -nE 's/.*--tile-k ([0-9]+).*/\1/p'); blk=$(echo "$extra" | sed -nE 's/.*--tile-block ([0-9]+).*/\1/p')
-           [ -n "$k" ] && env="$env S3_FIX_TILE_K=$k"; [ -n "$blk" ] && env="$env S3_FIX_TILE_BLOCK=$blk"
+           str=$(echo "$extra" | sed -nE 's/.*--tile-stripes ([0-9]+).*/\1/p')
+           [ -n "$k" ] && env="$env S3_FIX_TILE_K=$k"; [ -n "$blk" ] && env="$env S3_FIX_TILE_BLOCK=$blk"; [ -n "$str" ] && env="$env S3_FIX_TILE_STRIPES=$str"
            case "$extra" in *--tile-nearest*) env="$env S3_FIX_TILE_NEAREST=1" ;; esac
            case "$extra" in *--tile-stored*) env="$env S3_FIX_TILE_STORED=1" ;; esac
            env $env S3_FIX_REPEAT=${S3_FIX_REPEAT:-12} S3_FIX_ABUF_MIB=2048 $LOCK $BIN fixtures --backend metal --shader-dir $SHADERS --no-validation --technique $t --only f12 2>&1 \
