@@ -1,0 +1,1111 @@
+// The operation table: four CPU rules per ExprOp (C1 FD4). See expr_ops.h.
+//
+// Value rules are the f64 semantics of ExprIR, and they are NumPy's where the
+// tracer maps a NumPy function onto an op (IEEE arithmetic, C's libm, NaN-propagating
+// minimum and maximum). NumPy leaves the sign of min/max over an equal pair of zeros
+// to the host (x86 returns the second operand); the table fixes -0 below +0. Interval rules enclose what the value rules
+// produce over a box: correctly rounded operations (+ - * / sqrt, floor, abs, min,
+// max) are monotone under rounding, so their endpoint results bound every point's;
+// libm results are widened outward by two ulps unless the operand is a point, which
+// absorbs a non-monotone last bit.
+#include "palladion/eval/expr_ops.h"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <utility>
+
+namespace palladion::eval {
+
+Interval Interval::point(double v) {
+  if (std::isnan(v)) return nan();
+  return {v, v, false, false};
+}
+
+bool Interval::contains(double v) const {
+  if (std::isnan(v)) return may_be_nan;
+  return lo <= v && v <= hi;
+}
+
+namespace {
+
+// Every rule's value is the value rule's, bit for bit. Clang fuses sin(x) and cos(x)
+// in one function into one sincos call, whose results differ from sin's and cos's in
+// the last bit on Apple's libm; calling them through these keeps each call separate.
+[[gnu::noinline]] double lsin(double x) { return std::sin(x); }
+[[gnu::noinline]] double lcos(double x) { return std::cos(x); }
+
+constexpr double kInf = std::numeric_limits<double>::infinity();
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kU = 0x1p-24;   // f32 unit roundoff
+constexpr double kTA = 0x1p-21;  // absolute error of a fast sin, cos or log
+
+// ------------------------------------------------------------------ helpers
+
+/// A tangent scaled by a derivative factor; a zero tangent stays zero.
+double tmul(double factor, double tangent) { return tangent == 0 ? 0 : factor * tangent; }
+
+Dual chain(const Dual& x, double v, double factor) {
+  Dual o;
+  o.v = v;
+  for (int i = 0; i < kTangents; ++i) o.d[i] = tmul(factor, x.d[i]);
+  return o;
+}
+
+double down(double v, int ulps = 2) {
+  for (int i = 0; i < ulps && std::isfinite(v); ++i) v = std::nextafter(v, -kInf);
+  return v;
+}
+double up(double v, int ulps = 2) {
+  for (int i = 0; i < ulps && std::isfinite(v); ++i) v = std::nextafter(v, kInf);
+  return v;
+}
+
+/// Ors the operands' marks into `r`.
+Interval inherit(Interval r, std::initializer_list<Interval> xs) {
+  for (const Interval& x : xs) {
+    r.may_jump |= x.may_jump;
+    r.may_be_nan |= x.may_be_nan;
+  }
+  return r;
+}
+
+/// The hull of the non-NaN values among `vs`; NaN among them marks may_be_nan.
+Interval hull(std::initializer_list<double> vs) {
+  Interval r{kInf, -kInf, false, false};
+  for (double v : vs) {
+    if (std::isnan(v)) {
+      r.may_be_nan = true;
+      continue;
+    }
+    r.lo = std::min(r.lo, v);
+    r.hi = std::max(r.hi, v);
+  }
+  if (r.lo > r.hi) return Interval::nan();
+  return r;
+}
+
+Interval join(const Interval& a, const Interval& b) {
+  if (a.empty()) return inherit(b, {a});
+  if (b.empty()) return inherit(a, {b});
+  Interval r{std::min(a.lo, b.lo), std::max(a.hi, b.hi), false, false};
+  return inherit(r, {a, b});
+}
+
+/// A zero endpoint stands for both signed zeros: an interval does not track the
+/// sign of zero, so [0, 1] holds -0 as well as +0 (abs and products land on either),
+/// and a rule that tells the zeros apart (division, atan2, pow) must see both.
+template <class G>
+void each_zero_sign(double v, G g) {
+  g(v);
+  if (v == 0) g(-v);
+}
+
+/// The hull of `f` at the given operand values, zeros taken with both signs.
+template <class F>
+Interval eval1(F f, std::initializer_list<double> as) {
+  Interval r{kInf, -kInf, false, false};
+  for (double a : as)
+    each_zero_sign(a, [&](double p) {
+      const double v = f(p);
+      if (std::isnan(v)) {
+        r.may_be_nan = true;
+        return;
+      }
+      r.lo = std::min(r.lo, v);
+      r.hi = std::max(r.hi, v);
+    });
+  if (r.lo > r.hi) return Interval::nan();
+  return r;
+}
+template <class F>
+Interval eval2(F f, std::initializer_list<double> as, std::initializer_list<double> bs) {
+  Interval r{kInf, -kInf, false, false};
+  for (double a : as)
+    for (double b : bs)
+      each_zero_sign(a, [&](double p) {
+        each_zero_sign(b, [&](double q) {
+          const double v = f(p, q);
+          if (std::isnan(v)) {
+            r.may_be_nan = true;
+            return;
+          }
+          r.lo = std::min(r.lo, v);
+          r.hi = std::max(r.hi, v);
+        });
+      });
+  if (r.lo > r.hi) return Interval::nan();
+  return r;
+}
+
+/// A libm result's enclosure: widened outward unless the operand was a point.
+Interval libm(Interval r, bool exact) {
+  if (exact || r.empty()) return r;
+  r.lo = down(r.lo);
+  r.hi = up(r.hi);
+  return r;
+}
+
+/// A monotone unary function (either way): the hull of its endpoints' values.
+template <class F>
+Interval monotone(const Interval& a, F f, bool correctly_rounded) {
+  if (a.empty()) return inherit(Interval::nan(), {a});
+  return inherit(libm(eval1(f, {a.lo, a.hi}), correctly_rounded || a.is_point()), {a});
+}
+
+/// The four corners of a function monotone in each argument (or bilinear).
+template <class F>
+Interval corners(const Interval& a, const Interval& b, F f, bool correctly_rounded) {
+  if (a.empty() || b.empty()) return inherit(Interval::nan(), {a, b});
+  const bool exact = a.is_point() && b.is_point();
+  return inherit(libm(eval2(f, {a.lo, a.hi}, {b.lo, b.hi}), correctly_rounded || exact), {a, b});
+}
+
+bool contains_zero(const Interval& a) { return !a.empty() && a.lo <= 0 && 0 <= a.hi; }
+bool contains_inf(const Interval& a) { return !a.empty() && (a.lo == -kInf || a.hi == kInf); }
+
+/// Whether some phase + k * period may lie in [lo, hi] (conservatively: rounding
+/// in the division is absorbed by a relative margin).
+bool hits(double lo, double hi, double phase, double period) {
+  const double eps = 1e-12 * std::max({1.0, std::fabs(lo), std::fabs(hi)}) / period;
+  return std::ceil((lo - phase) / period - eps) <= std::floor((hi - phase) / period + eps);
+}
+
+/// The f32 representation error of a value an f32 evaluator receives.
+double representation(double v) {
+  const float f = static_cast<float>(v);
+  if (std::isnan(v)) return 0;
+  return std::fabs(v - static_cast<double>(f));
+}
+
+/// No finite bound: a pole or a domain edge is within the operand's reach (see Err).
+Err unbounded() {
+  Err e;
+  e.v = kInf;
+  e.d.fill(kInf);
+  e.unbounded = true;
+  return e;
+}
+
+bool has_tangent(const Dual& a) {
+  for (double d : a.d)
+    if (d != 0) return true;
+  return false;
+}
+
+/// Whether the f32 tangent may be nonzero: a zero f64 tangent with an error is not
+/// a zero f32 tangent (cancellation leaves one behind).
+bool may_vary(const Dual& a, const Err& e) {
+  if (has_tangent(a)) return true;
+  for (double d : e.d)
+    if (d != 0) return true;
+  return false;
+}
+/// Whether f32 holds exactly this value, with zero tangents.
+bool exact(const Dual& a, const Err& e) { return e.v == 0 && !may_vary(a, e); }
+
+/// Whether tangent `i` may be nonzero in f32 for any operand.
+bool may_vary_at(int i, std::initializer_list<std::pair<const Dual*, const Err*>> operands) {
+  for (const auto& [x, e] : operands)
+    if (x->d[i] != 0 || e->d[i] != 0) return true;
+  return false;
+}
+
+/// S5's unary error rule, made to hold beyond first order: r = f(a), r' = k(a) a'.
+/// The caller passes the largest values over the operand's reach [a - ea, a + ea]
+/// (the mean value theorem then bounds the differences, and no product of errors
+/// is dropped): fp = max |f'|, kv = max |k|, kp = max |k'|; and the f32 path's own
+/// errors in the value (ef) and in the factor (ek). The f32 tangent is
+/// (k(a') + dk)(a'_d) rounded, so its error is at most
+/// kp ea |a_d| + (kv + ek) ea_d + ek |a_d|, plus the rounding of the product.
+/// An error that is zero propagates as zero through an infinite factor (sqrt at 0).
+Err unary(const Dual& A, const Err& EA, const Dual& O, double fp, double ef, double kv, double kp, double ek) {
+  Err e;
+  e.v = tmul(fp, EA.v) + ef;
+  for (int i = 0; i < kTangents; ++i) {
+    const double err = tmul(std::fabs(kv) + ek, EA.d[i]) + tmul(tmul(kp, EA.v) + ek, std::fabs(A.d[i]));
+    e.d[i] = err + kU * (std::fabs(O.d[i]) + err);
+  }
+  return e;
+}
+
+// ------------------------------------------------------------------ leaves
+
+// A leaf's value is bound by the evaluator (the constant, the time, a slot, a
+// parameter with its seed tangent, the loop's index or state) and passed as x[0].
+double v_leaf(const double* x, const OpContext&) { return x[0]; }
+Dual d_leaf(const Dual* x, const OpContext&) { return x[0]; }
+Interval i_leaf(const Interval* x, const OpContext&) { return x[0]; }
+/// Const, Time, RuntimeInput, Param, LoopIndex: rounded once into f32.
+Err b_input(const Dual* x, const Err*, const Dual&, const OpContext&) { return Err{representation(x[0].v), {}}; }
+/// LoopState, Loop's carry, LoopResult: the state's own error.
+Err b_pass(const Dual*, const Err* e, const Dual&, const OpContext&) { return e[0]; }
+
+// ------------------------------------------------------------------ arithmetic
+
+double v_add(const double* x, const OpContext&) { return x[0] + x[1]; }
+Dual d_add(const Dual* x, const OpContext&) {
+  Dual o;
+  o.v = x[0].v + x[1].v;
+  for (int i = 0; i < kTangents; ++i) o.d[i] = x[0].d[i] + x[1].d[i];
+  return o;
+}
+Interval i_add(const Interval* x, const OpContext&) {
+  return corners(x[0], x[1], [](double a, double b) { return a + b; }, true);
+}
+Err b_addsub(const Dual*, const Err* e, const Dual& r, const OpContext&) {
+  // The f32 sum is rounded once, at its own value: within the operands' errors of r.
+  Err o;
+  const double ev = e[0].v + e[1].v;
+  o.v = ev + kU * (std::fabs(r.v) + ev);
+  for (int i = 0; i < kTangents; ++i) {
+    const double ed = e[0].d[i] + e[1].d[i];
+    o.d[i] = ed + kU * (std::fabs(r.d[i]) + ed);
+  }
+  return o;
+}
+
+double v_sub(const double* x, const OpContext&) { return x[0] - x[1]; }
+Dual d_sub(const Dual* x, const OpContext&) {
+  Dual o;
+  o.v = x[0].v - x[1].v;
+  for (int i = 0; i < kTangents; ++i) o.d[i] = x[0].d[i] - x[1].d[i];
+  return o;
+}
+Interval i_sub(const Interval* x, const OpContext&) {
+  return corners(x[0], x[1], [](double a, double b) { return a - b; }, true);
+}
+
+double v_mul(const double* x, const OpContext&) { return x[0] * x[1]; }
+Dual d_mul(const Dual* x, const OpContext&) {
+  Dual o;
+  o.v = x[0].v * x[1].v;
+  for (int i = 0; i < kTangents; ++i) o.d[i] = tmul(x[1].v, x[0].d[i]) + tmul(x[0].v, x[1].d[i]);
+  return o;
+}
+Interval i_mul(const Interval* x, const OpContext&) {
+  Interval r = corners(x[0], x[1], [](double a, double b) { return a * b; }, true);
+  // 0 * inf: NaN, at a corner or inside the box; a zero against the finite values
+  // next to an infinite end is 0, which a corner that is NaN does not show.
+  if ((contains_zero(x[0]) && contains_inf(x[1])) || (contains_inf(x[0]) && contains_zero(x[1]))) {
+    r = join(r, Interval::point(0.0));
+    r.may_be_nan = true;
+  }
+  return r;
+}
+Err b_mul(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  // (a + da)(b + db) - ab = b da + a db + da db: the joint term too, and roundings
+  // at the f32 operands' magnitudes (|a| + ea, |b| + eb).
+  const Dual &A = x[0], &B = x[1];
+  const Err &EA = e[0], &EB = e[1];
+  const double ma = std::fabs(A.v) + EA.v, mb = std::fabs(B.v) + EB.v;
+  Err o;
+  o.v = std::fabs(B.v) * EA.v + std::fabs(A.v) * EB.v + EA.v * EB.v + kU * ma * mb;
+  for (int i = 0; i < kTangents; ++i) {
+    // r' = a' b + a b': each product's error with its joint term, each product's
+    // rounding, and the sum's.
+    const double lin = mb * EA.d[i] + std::fabs(A.d[i]) * EB.v + ma * EB.d[i] + std::fabs(B.d[i]) * EA.v;
+    const double products = mb * (std::fabs(A.d[i]) + EA.d[i]) + ma * (std::fabs(B.d[i]) + EB.d[i]);
+    const double err = lin + kU * products;
+    o.d[i] = err + kU * (std::fabs(r.d[i]) + err);
+  }
+  return o;
+}
+
+double v_div(const double* x, const OpContext&) { return x[0] / x[1]; }
+Dual d_div(const Dual* x, const OpContext&) {
+  Dual o;
+  o.v = x[0].v / x[1].v;
+  for (int i = 0; i < kTangents; ++i) {
+    const double num = x[0].d[i] - tmul(o.v, x[1].d[i]);
+    o.d[i] = num == 0 ? 0 : num / x[1].v;
+  }
+  return o;
+}
+Interval i_div(const Interval* x, const OpContext&) {
+  const Interval &a = x[0], &b = x[1];
+  if (a.empty() || b.empty()) return inherit(Interval::nan(), {a, b});
+  if (a.is_point() && b.is_point()) return inherit(eval2([](double p, double q) { return p / q; }, {a.lo}, {b.lo}), {a, b});
+  if (contains_zero(b)) {
+    if (a.is_point() && a.lo == 0) {  // 0 / b: a signed zero, or NaN at b = 0
+      Interval r = Interval::of(-0.0, 0.0);
+      r.may_be_nan = true;
+      return inherit(r, {a, b});
+    }
+    Interval r = Interval::of(-kInf, kInf);
+    r.may_jump = true;  // the pole at b = 0
+    r.may_be_nan = contains_zero(a) || contains_inf(a);
+    return inherit(r, {a, b});
+  }
+  Interval r = corners(a, b, [](double p, double q) { return p / q; }, true);
+  // inf / inf: NaN at a corner; the finite values next to an infinite end over an
+  // infinite denominator are zeros, which a corner that is NaN does not show.
+  if (contains_inf(a) && contains_inf(b)) {
+    r = join(r, Interval::of(-0.0, 0.0));
+    r.may_be_nan = true;
+  }
+  return r;
+}
+Err b_div(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const Dual& B = x[1];
+  const Err &EA = e[0], &EB = e[1];
+  if (EB.v >= std::fabs(B.v)) return unbounded();  // the denominator may reach zero: the pole
+  // |a'/b' - a/b| <= (|a' - a| + |q| |b' - b|) / |b'|, with |b'| >= |b| - EB.
+  const double q = r.v, bi = 1.0 / (std::fabs(B.v) - EB.v);
+  Err o;
+  const double lin = (EA.v + std::fabs(q) * EB.v) * bi;
+  o.v = lin + 3 * kU * (std::fabs(q) + lin);
+  for (int i = 0; i < kTangents; ++i) {
+    // r' = (a' - q b') / b. The numerator's error: ea' + |q' - q| |b'_d| + |q| eb',
+    // with |b'_d| <= |b_d| + eb'; then 1/b' against 1/b moves r' by |r'| eb bi.
+    const double num = EA.d[i] + o.v * (std::fabs(B.d[i]) + EB.d[i]) + std::fabs(q) * EB.d[i];
+    const double err = num * bi + std::fabs(r.d[i]) * EB.v * bi +
+                       kU * (std::fabs(q) + o.v) * (std::fabs(B.d[i]) + EB.d[i]) * bi;
+    o.d[i] = err + 4 * kU * (std::fabs(r.d[i]) + err);
+  }
+  return o;
+}
+
+double v_neg(const double* x, const OpContext&) { return -x[0]; }
+Dual d_neg(const Dual* x, const OpContext&) {
+  Dual o;
+  o.v = -x[0].v;
+  for (int i = 0; i < kTangents; ++i) o.d[i] = -x[0].d[i];
+  return o;
+}
+Interval i_neg(const Interval* x, const OpContext&) {
+  if (x[0].empty()) return x[0];
+  Interval r = x[0];
+  r.lo = -x[0].hi;
+  r.hi = -x[0].lo;
+  return r;
+}
+Err b_same(const Dual*, const Err* e, const Dual&, const OpContext&) { return e[0]; }
+
+double v_pow(const double* x, const OpContext&) { return std::pow(x[0], x[1]); }
+Dual d_pow(const Dual* x, const OpContext&) {
+  const Dual &a = x[0], &b = x[1];
+  Dual o;
+  o.v = std::pow(a.v, b.v);
+  // r' = b a^(b-1) a' + a^b ln(a) b'; each term only where its tangent is nonzero.
+  // Where b = 0, a^b is 1 for every a; where a^b = 0 (a = 0, b > 0), it is 0 for
+  // every b near: those factors are 0, not 0 * inf.
+  const double ka = b.v == 0 ? 0.0 : b.v * std::pow(a.v, b.v - 1.0);
+  const double kb = o.v == 0 ? 0.0 : o.v * std::log(a.v);
+  for (int i = 0; i < kTangents; ++i) o.d[i] = tmul(ka, a.d[i]) + tmul(kb, b.d[i]);
+  return o;
+}
+/// pow over the operands' non-NaN values.
+Interval pow_values(const Interval& a, const Interval& b) {
+  auto f = [](double p, double q) { return std::pow(p, q); };
+  if (a.empty() || b.empty()) return {Interval::kNaN, Interval::kNaN, false, false};  // no pair of values
+  if (a.is_point() && b.is_point()) return inherit(eval2(f, {a.lo}, {b.lo}), {a, b});
+  if (b.is_point() && std::nearbyint(b.lo) == b.lo && std::fabs(b.lo) <= 0x1p53) {
+    const double n = b.lo;
+    if (n == 0) return inherit(Interval::point(1.0), {a, b});
+    const bool even = std::fmod(n, 2.0) == 0;
+    if (!contains_zero(a)) return inherit(libm(hull({f(a.lo, n), f(a.hi, n)}), false), {a, b});
+    Interval r;
+    if (n > 0) {
+      r = even ? Interval::of(0.0, std::max(f(a.lo, n), f(a.hi, n))) : hull({f(a.lo, n), f(a.hi, n)});
+      r = libm(r, false);
+      if (even) r.lo = 0.0;
+    } else {
+      r = even ? Interval::of(down(std::min(f(a.lo, n), f(a.hi, n))), kInf) : Interval::of(-kInf, kInf);
+      r.may_jump = true;  // the pole at 0
+    }
+    return inherit(r, {a, b});
+  }
+  if (a.lo < 0) {
+    // A negative base is defined only at integer exponents: anything may happen.
+    Interval r = Interval::of(-kInf, kInf);
+    r.may_jump = r.may_be_nan = true;
+    return inherit(r, {a, b});
+  }
+  // a >= 0: monotone in a for fixed b, and in b for fixed a, so the corners bound it
+  // (a zero corner taken with both signs: pow(-0, -1) is -inf).
+  Interval r = corners(a, b, f, false);
+  if (contains_zero(a) && b.lo <= 0) r.may_jump = true;  // 0^b jumps at b = 0 and has a pole below
+  // pow(-0, b) is -inf at a negative odd b inside the range, not at its corners.
+  if (contains_zero(a) && b.lo <= -1) r = join(r, Interval::point(-kInf));
+  return r;
+}
+Interval i_pow(const Interval* x, const OpContext&) {
+  Interval a = x[0], b = x[1];
+  // NaN operands (C99 F.9.4.4): pow(NaN, +-0) = 1 and pow(1, NaN) = 1; any other
+  // pair with a NaN is NaN.
+  const bool b_nonzero = !b.empty() && !(b.lo == 0 && b.hi == 0);
+  const bool a_not_one = !a.empty() && !(a.lo == 1 && a.hi == 1);
+  const bool one = (a.may_be_nan && contains_zero(b)) || (b.may_be_nan && a.contains(1.0));
+  const bool nan = (a.may_be_nan && (b_nonzero || b.may_be_nan)) || (b.may_be_nan && (a_not_one || a.may_be_nan));
+  a.may_be_nan = b.may_be_nan = false;
+  Interval r = pow_values(a, b);
+  if (one) r = join(r, Interval::point(1.0));
+  r.may_be_nan |= nan;
+  return r;
+}
+Err b_pow(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  // As exp(y), y = b ln|a| (S5's exp and log models), bounded over the operands'
+  // reach rather than linearized: |y' - y| <= ey, so |r' - r| <= |r| (e^ey - 1).
+  const Dual &A = x[0], &B = x[1];
+  const Err &EA = e[0], &EB = e[1];
+  if (B.v == 0 && exact(B, EB)) return {};  // a^0 = 1 for every a
+  if (A.v == 0 && exact(A, EA) && B.v - EB.v > 0) return {};  // 0^b = 0 for every b > 0
+  if (std::fabs(A.v) <= EA.v) return unbounded();  // the base may reach zero: log's pole
+  if (A.v < 0 && (EB.v > 0 || may_vary(B, EB))) return unbounded();  // a negative base needs an exact integer exponent
+  const double aa = std::fabs(A.v), low = aa - EA.v, la = std::log(aa), ar = std::fabs(r.v);
+  const double dl = EA.v / low;                      // |ln|a'| - ln|a||
+  const double lm = std::fabs(la) + dl;              // max |ln|a'||
+  const double bm = std::fabs(B.v) + EB.v;           // max |b'|
+  const double ey = std::fabs(B.v) * dl + EB.v * lm;  // |y' - y|
+  const double ym = std::fabs(B.v * la) + ey;        // max |y'|
+  // The fast path's own relative error: ln's absolute error scaled by b, exp's.
+  const double own = bm * (kTA + 3 * kU * lm) + kU * ym + kU * (2 + 1.2 * ym);
+  const double rel = std::expm1(ey) + own * std::exp(ey);  // |r' - r| / |r|, rounding included
+  Err o;
+  o.v = ar * rel;
+  for (int i = 0; i < kTangents; ++i) {
+    if (!may_vary_at(i, {{&A, &EA}, {&B, &EB}})) continue;  // zero in f64 and in f32
+    // r' = r g, g = b a_d / a + b_d ln|a|; |g' - g| over the reach:
+    const double g = std::fabs(B.v * A.d[i] / A.v) + std::fabs(B.d[i] * la);
+    const double eg = (EB.v * (std::fabs(A.d[i]) + EA.d[i]) + std::fabs(B.v) * EA.d[i]) / low +
+                      std::fabs(B.v * A.d[i]) * EA.v / (aa * low) + EB.d[i] * lm + std::fabs(B.d[i]) * dl;
+    const double err = ar * rel * (g + eg) + ar * eg;
+    o.d[i] = err + 2 * kU * (std::fabs(r.d[i]) + err);
+  }
+  return o;
+}
+
+// ------------------------------------------------------------------ elementary functions
+
+double sin_cos_abs_error(double a) { return kTA * std::max(1.0, std::fabs(a) / kPi) + 2 * kU; }
+
+Interval trig(const Interval& a, bool is_sin) {
+  auto f = [is_sin](double v) { return is_sin ? lsin(v) : lcos(v); };
+  if (a.empty()) return inherit(Interval::nan(), {a});
+  if (a.is_point()) return inherit(eval1(f, {a.lo}), {a});
+  Interval r = Interval::of(-1, 1);
+  if (!std::isfinite(a.lo) || !std::isfinite(a.hi)) {
+    r.may_be_nan = true;
+  } else if (a.hi - a.lo < 2 * kPi && std::max(std::fabs(a.lo), std::fabs(a.hi)) < 0x1p40) {
+    r = libm(hull({f(a.lo), f(a.hi)}), false);
+    r.lo = std::max(r.lo, -1.0);
+    r.hi = std::min(r.hi, 1.0);
+    if (hits(a.lo, a.hi, is_sin ? kPi / 2 : 0.0, 2 * kPi)) r.hi = 1;
+    if (hits(a.lo, a.hi, is_sin ? -kPi / 2 : kPi, 2 * kPi)) r.lo = -1;
+  }
+  return inherit(r, {a});
+}
+
+double v_sin(const double* x, const OpContext&) { return lsin(x[0]); }
+Dual d_sin(const Dual* x, const OpContext&) { return chain(x[0], lsin(x[0].v), lcos(x[0].v)); }
+Interval i_sin(const Interval* x, const OpContext&) { return trig(x[0], true); }
+/// sin and cos are 1-Lipschitz, so over the reach |sin| <= |sin a| + ea (and cos).
+Err b_sin(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const double a = x[0].v, ea = e[0].v, ta = sin_cos_abs_error(std::fabs(a) + ea);
+  const double sm = std::min(1.0, std::fabs(lsin(a)) + ea), cm = std::min(1.0, std::fabs(lcos(a)) + ea);
+  return unary(x[0], e[0], r, cm, ta, cm, sm, ta);
+}
+
+double v_cos(const double* x, const OpContext&) { return lcos(x[0]); }
+Dual d_cos(const Dual* x, const OpContext&) { return chain(x[0], lcos(x[0].v), -lsin(x[0].v)); }
+Interval i_cos(const Interval* x, const OpContext&) { return trig(x[0], false); }
+Err b_cos(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const double a = x[0].v, ea = e[0].v, ta = sin_cos_abs_error(std::fabs(a) + ea);
+  const double sm = std::min(1.0, std::fabs(lsin(a)) + ea), cm = std::min(1.0, std::fabs(lcos(a)) + ea);
+  return unary(x[0], e[0], r, sm, ta, sm, cm, ta);
+}
+
+double v_tan(const double* x, const OpContext&) { return std::tan(x[0]); }
+Dual d_tan(const Dual* x, const OpContext&) {
+  const double t = std::tan(x[0].v);
+  return chain(x[0], t, 1.0 + t * t);
+}
+Interval i_tan(const Interval* x, const OpContext&) {
+  const Interval& a = x[0];
+  if (a.empty()) return inherit(Interval::nan(), {a});
+  if (a.is_point()) return inherit(eval1([](double v) { return std::tan(v); }, {a.lo}), {a});
+  if (!std::isfinite(a.lo) || !std::isfinite(a.hi) || a.hi - a.lo >= kPi ||
+      std::max(std::fabs(a.lo), std::fabs(a.hi)) >= 0x1p40 || hits(a.lo, a.hi, kPi / 2, kPi)) {
+    Interval r = Interval::of(-kInf, kInf);
+    r.may_jump = true;  // a pole
+    r.may_be_nan = !std::isfinite(a.lo) || !std::isfinite(a.hi);
+    return inherit(r, {a});
+  }
+  return monotone(a, [](double v) { return std::tan(v); }, false);
+}
+Err b_tan(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const double a = x[0].v, ea = e[0].v;
+  if (!std::isfinite(a) || hits(a - ea, a + ea, kPi / 2, kPi)) return unbounded();  // a pole within reach
+  // sec^2 is convex between poles: its largest value within reach is at an end.
+  const double t = r.v, tl = std::tan(a - ea), th = std::tan(a + ea);
+  const double k = 1 + std::max({t * t, tl * tl, th * th}), tm = std::sqrt(k - 1);
+  const double ta = kTA * std::max(1.0, (std::fabs(a) + ea) / kPi);
+  // tan = sin / cos: their errors over the least |cos| within reach, 1 / sqrt(k).
+  const double et = (ta + tm * ta) * std::sqrt(k) + 4 * kU * tm;
+  return unary(x[0], e[0], r, k, et, k, 2 * tm * k, 2 * tm * et + 2 * kU * k);
+}
+
+/// Inverse trigonometric functions: an assumed fast path of 2^-21 absolute + 3 ulp.
+double inverse_trig_error(double r) { return kTA + 3 * kU * std::fabs(r); }
+
+Interval inverse_sine(const Interval& a, bool is_asin) {
+  if (a.empty()) return inherit(Interval::nan(), {a});
+  if (a.hi < -1 || a.lo > 1) return inherit(Interval::nan(), {a});
+  Interval c = a;
+  if (a.lo < -1 || a.hi > 1) {
+    c.lo = std::max(a.lo, -1.0);
+    c.hi = std::min(a.hi, 1.0);
+    c.may_be_nan = true;
+  }
+  return is_asin ? monotone(c, [](double v) { return std::asin(v); }, false)
+                 : monotone(c, [](double v) { return std::acos(v); }, false);
+}
+
+double v_asin(const double* x, const OpContext&) { return std::asin(x[0]); }
+Dual d_asin(const Dual* x, const OpContext&) {
+  return chain(x[0], std::asin(x[0].v), 1.0 / std::sqrt(1.0 - x[0].v * x[0].v));
+}
+Interval i_asin(const Interval* x, const OpContext&) { return inverse_sine(x[0], true); }
+/// asin and acos: the slope 1/sqrt(1 - a^2) at the end of the operand's reach;
+/// none at +-1, the domain's edge and an infinite slope.
+Err inverse_sine_bound(const Dual* x, const Err* e, const Dual& r) {
+  const double m = std::fabs(x[0].v) + e[0].v;
+  if (!(m < 1)) return unbounded();
+  const double k = 1.0 / std::sqrt(1.0 - m * m);
+  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, m * k * k * k, 4 * kU * k);
+}
+Err b_asin(const Dual* x, const Err* e, const Dual& r, const OpContext&) { return inverse_sine_bound(x, e, r); }
+
+double v_acos(const double* x, const OpContext&) { return std::acos(x[0]); }
+Dual d_acos(const Dual* x, const OpContext&) {
+  return chain(x[0], std::acos(x[0].v), -1.0 / std::sqrt(1.0 - x[0].v * x[0].v));
+}
+Interval i_acos(const Interval* x, const OpContext&) { return inverse_sine(x[0], false); }
+Err b_acos(const Dual* x, const Err* e, const Dual& r, const OpContext&) { return inverse_sine_bound(x, e, r); }
+
+double v_atan(const double* x, const OpContext&) { return std::atan(x[0]); }
+Dual d_atan(const Dual* x, const OpContext&) {
+  return chain(x[0], std::atan(x[0].v), 1.0 / (1.0 + x[0].v * x[0].v));
+}
+Interval i_atan(const Interval* x, const OpContext&) {
+  return monotone(x[0], [](double v) { return std::atan(v); }, false);
+}
+Err b_atan(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  // k = 1 / (1 + x^2) is largest at the least |x| within reach; |k'| = 2|x| k^2
+  // never exceeds 3 sqrt(3) / 8 < 0.65.
+  const double lo = std::max(std::fabs(x[0].v) - e[0].v, 0.0), hi = std::fabs(x[0].v) + e[0].v;
+  const double k = 1.0 / (1.0 + lo * lo), kp = std::min(0.65, 2 * hi * k * k);
+  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, kp, 3 * kU * k);
+}
+
+double v_atan2(const double* x, const OpContext&) { return std::atan2(x[0], x[1]); }
+Dual d_atan2(const Dual* x, const OpContext&) {
+  const Dual &y = x[0], &xx = x[1];
+  Dual o;
+  o.v = std::atan2(y.v, xx.v);
+  const double s = xx.v * xx.v + y.v * y.v;
+  for (int i = 0; i < kTangents; ++i) {
+    const double num = tmul(xx.v, y.d[i]) - tmul(y.v, xx.d[i]);
+    o.d[i] = num == 0 ? 0 : num / s;
+  }
+  return o;
+}
+Interval i_atan2(const Interval* x, const OpContext&) {
+  const Interval &y = x[0], &xx = x[1];
+  if (y.empty() || xx.empty()) return inherit(Interval::nan(), {y, xx});
+  if (y.is_point() && xx.is_point())
+    return inherit(eval2([](double p, double q) { return std::atan2(p, q); }, {y.lo}, {xx.lo}), {y, xx});
+  const double pi = std::atan2(0.0, -1.0);
+  if (contains_zero(y) && (xx.lo < 0 || contains_zero(xx))) {
+    // The box holds the origin or crosses the cut along the negative x axis.
+    Interval r = Interval::of(-pi, pi);
+    r.may_jump = true;
+    return inherit(r, {y, xx});
+  }
+  Interval r = corners(y, xx, [](double p, double q) { return std::atan2(p, q); }, false);
+  r.lo = std::max(r.lo, -pi);
+  r.hi = std::min(r.hi, pi);
+  return r;
+}
+Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const Dual &Y = x[0], &X = x[1];
+  const Err &EY = e[0], &EX = e[1];
+  if (std::fabs(X.v) <= EX.v && std::fabs(Y.v) <= EY.v) return unbounded();  // the origin within reach
+  // The value's slope over the reach: |x'| |dy| + |y'| |dx| over the least x'^2 + y'^2.
+  const double gx = std::max(std::fabs(X.v) - EX.v, 0.0), gy = std::max(std::fabs(Y.v) - EY.v, 0.0);
+  Err o;
+  o.v = ((std::fabs(X.v) + EX.v) * EY.v + (std::fabs(Y.v) + EY.v) * EX.v) / (gx * gx + gy * gy) +
+        inverse_trig_error(r.v);
+  // The cut along the negative x axis: y may change sign where x may be negative.
+  if (EY.v > 0 && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
+  // r' = (x y_d - y x_d) / s over s' >= the least s within reach, the products'
+  // joint terms and roundings at the f32 operands' magnitudes included.
+  const double smin = gx * gx + gy * gy, mx = std::fabs(X.v) + EX.v, my = std::fabs(Y.v) + EY.v;
+  const double es = 2 * std::fabs(X.v) * EX.v + EX.v * EX.v + 2 * std::fabs(Y.v) * EY.v + EY.v * EY.v + 2 * kU * (mx * mx + my * my);
+  for (int i = 0; i < kTangents; ++i) {
+    if (!may_vary_at(i, {{&X, &EX}, {&Y, &EY}})) continue;  // zero in f64 and in f32
+    const double en = (std::fabs(Y.d[i]) + EY.d[i]) * EX.v + std::fabs(X.v) * EY.d[i] +
+                      (std::fabs(X.d[i]) + EX.d[i]) * EY.v + std::fabs(Y.v) * EX.d[i] +
+                      kU * (mx * (std::fabs(Y.d[i]) + EY.d[i]) + my * (std::fabs(X.d[i]) + EX.d[i]));
+    const double err = en / smin + std::fabs(r.d[i]) * es / smin;
+    o.d[i] = err + 2 * kU * (std::fabs(r.d[i]) + err);
+  }
+  return o;
+}
+
+/// exp's error model (S5): (2 + 1.2 |x|) ulp of the result.
+double exp_error(double a, double r) { return std::fabs(r) * kU * (2 + 1.2 * std::fabs(a)); }
+
+double v_sinh(const double* x, const OpContext&) { return std::sinh(x[0]); }
+Dual d_sinh(const Dual* x, const OpContext&) { return chain(x[0], std::sinh(x[0].v), std::cosh(x[0].v)); }
+Interval i_sinh(const Interval* x, const OpContext&) {
+  return monotone(x[0], [](double v) { return std::sinh(v); }, false);
+}
+/// sinh, cosh: |sinh| and cosh grow with |x|, so their largest values within reach
+/// are at |a| + ea.
+Err b_sinh(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const double m = std::fabs(x[0].v) + e[0].v, c = std::cosh(m), s = std::sinh(m);
+  const double ef = exp_error(m, c) + kU * s;
+  return unary(x[0], e[0], r, c, ef, c, s, ef);
+}
+
+double v_cosh(const double* x, const OpContext&) { return std::cosh(x[0]); }
+Dual d_cosh(const Dual* x, const OpContext&) { return chain(x[0], std::cosh(x[0].v), std::sinh(x[0].v)); }
+Interval i_cosh(const Interval* x, const OpContext&) {
+  const Interval& a = x[0];
+  if (!a.empty() && !a.is_point() && a.lo < 0 && 0 < a.hi) {
+    Interval r = Interval::of(1.0, up(std::max(std::cosh(a.lo), std::cosh(a.hi))));
+    return inherit(r, {a});
+  }
+  return monotone(a, [](double v) { return std::cosh(v); }, false);
+}
+Err b_cosh(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const double m = std::fabs(x[0].v) + e[0].v, c = std::cosh(m), s = std::sinh(m);
+  const double ef = exp_error(m, c) + kU * c;
+  return unary(x[0], e[0], r, s, ef, s, c, ef);
+}
+
+double v_tanh(const double* x, const OpContext&) { return std::tanh(x[0]); }
+Dual d_tanh(const Dual* x, const OpContext&) {
+  const double t = std::tanh(x[0].v);
+  return chain(x[0], t, 1.0 - t * t);
+}
+Interval i_tanh(const Interval* x, const OpContext&) {
+  return monotone(x[0], [](double v) { return std::tanh(v); }, false);
+}
+Err b_tanh(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  // k = 1 - tanh^2 is largest at the least |x| within reach; |k'| = 2|t| k never
+  // exceeds 4 / (3 sqrt(3)) < 0.77.
+  const double lo = std::max(std::fabs(x[0].v) - e[0].v, 0.0), m = std::fabs(x[0].v) + e[0].v;
+  const double tl = std::tanh(lo), tm = std::tanh(m), k = 1 - tl * tl;
+  const double ef = kU * (3 * tm + (2 + 2.4 * m) * k);
+  return unary(x[0], e[0], r, k, ef, k, std::min(0.77, 2 * tm * k), ef * 2 * tm + 2 * kU * k);
+}
+
+double v_exp(const double* x, const OpContext&) { return std::exp(x[0]); }
+Dual d_exp(const Dual* x, const OpContext&) {
+  const double v = std::exp(x[0].v);
+  return chain(x[0], v, v);
+}
+Interval i_exp(const Interval* x, const OpContext&) {
+  return monotone(x[0], [](double v) { return std::exp(v); }, false);
+}
+Err b_exp(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const double v = std::exp(x[0].v + e[0].v);  // the largest value within reach
+  const double ee = exp_error(std::fabs(x[0].v) + e[0].v, v);
+  return unary(x[0], e[0], r, v, ee, v, v, ee);
+}
+
+double v_log(const double* x, const OpContext&) { return std::log(x[0]); }
+Dual d_log(const Dual* x, const OpContext&) { return chain(x[0], std::log(x[0].v), 1.0 / x[0].v); }
+Interval i_log(const Interval* x, const OpContext&) {
+  const Interval& a = x[0];
+  if (a.empty() || a.hi < 0) return inherit(Interval::nan(), {a});
+  Interval c = a;
+  if (a.lo < 0) {
+    c.lo = 0.0;
+    c.may_be_nan = true;
+  }
+  return monotone(c, [](double v) { return std::log(v); }, false);
+}
+Err b_log(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  if (e[0].v >= x[0].v) return unbounded();  // zero within reach: the pole
+  const double ia = 1.0 / (x[0].v - e[0].v);  // the steepest slope within reach
+  return unary(x[0], e[0], r, ia, kTA + 3 * kU * (std::fabs(r.v) + ia * e[0].v), ia, ia * ia, 3 * kU * ia);
+}
+
+double v_sqrt(const double* x, const OpContext&) { return std::sqrt(x[0]); }
+Dual d_sqrt(const Dual* x, const OpContext&) {
+  const double s = std::sqrt(x[0].v);
+  return chain(x[0], s, 0.5 / s);
+}
+Interval i_sqrt(const Interval* x, const OpContext&) {
+  const Interval& a = x[0];
+  if (a.empty() || a.hi < 0) return inherit(Interval::nan(), {a});
+  Interval c = a;
+  if (a.lo < 0) {
+    c.lo = 0.0;
+    c.may_be_nan = true;
+  }
+  return monotone(c, [](double v) { return std::sqrt(v); }, true);
+}
+Err b_sqrt(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  const double a = x[0].v, ea = e[0].v;
+  // Below zero within reach (NaN), or at zero with a tangent (an infinite slope).
+  if (a < ea || (a <= ea && may_vary(x[0], e[0]))) return unbounded();
+  // |sqrt(a') - sqrt(a)| = |a' - a| / (sqrt(a') + sqrt(a)), with a' >= a - ea.
+  const double s = r.v, low = std::sqrt(a - ea), k = 0.5 / low;
+  return unary(x[0], e[0], r, 1.0 / (low + s), 3 * kU * std::sqrt(a + ea), k, k / (2 * (a - ea)), 4 * kU * k);
+}
+
+// ------------------------------------------------------------------ piecewise (decisions)
+
+double relative(double margin, std::initializer_list<double> scale) {
+  double s = 1.0;
+  for (double v : scale) s = std::max(s, std::fabs(v));
+  return margin / s;
+}
+
+Decision c_abs(const double* x) { return {std::signbit(x[0]) ? 1 : 0, std::fabs(x[0])}; }
+double v_abs(const double* x, const OpContext& n) {
+  if (n.side < 0 || n.side == c_abs(x).side) return std::fabs(x[0]);
+  return n.side == 1 ? -x[0] : x[0];
+}
+Dual d_abs(const Dual* x, const OpContext& n) {
+  const int side = n.side < 0 ? (std::signbit(x[0].v) ? 1 : 0) : n.side;
+  Dual o = x[0];
+  o.v = v_abs(&x[0].v, n);
+  if (side == 1)
+    for (double& d : o.d) d = -d;
+  return o;
+}
+Err b_abs(const Dual* x, const Err* e, const Dual&, const OpContext&) {
+  Err o = e[0];
+  // The sign may differ in f32 (a zero's included): the tangent may flip.
+  if (std::fabs(x[0].v) <= e[0].v)
+    for (int i = 0; i < kTangents; ++i) o.d[i] += 2 * std::fabs(x[0].d[i]);
+  return o;
+}
+Interval i_abs(const Interval* x, const OpContext&) {
+  const Interval& a = x[0];
+  if (a.empty()) return a;
+  Interval r = a;
+  if (a.lo >= 0) {
+    r.lo = std::fabs(a.lo);  // abs(-0.0) is +0
+    return r;
+  }
+  if (a.hi <= 0) {
+    r.lo = -a.hi;
+    r.hi = -a.lo;
+    return r;
+  }
+  r.lo = 0;
+  r.hi = std::max(-a.lo, a.hi);
+  return r;
+}
+
+Decision c_floor(const double* x) {
+  const double r = std::nearbyint(x[0]);
+  return {x[0] >= r ? 1 : 0, relative(std::fabs(x[0] - r), {x[0]})};
+}
+// A forced side that is the natural one gives the natural value bit for bit (-0.0 included).
+double v_floor(const double* x, const OpContext& n) {
+  if (n.side < 0 || n.side == c_floor(x).side) return std::floor(x[0]);
+  const double r = std::nearbyint(x[0]);
+  return n.side == 1 ? r : r - 1.0;
+}
+Dual d_floor(const Dual* x, const OpContext& n) { return Dual{v_floor(&x[0].v, n), {}}; }
+Interval i_floor(const Interval* x, const OpContext&) {
+  const Interval& a = x[0];
+  if (a.empty()) return a;
+  Interval r = a;
+  r.lo = std::floor(a.lo);
+  r.hi = std::floor(a.hi);
+  if (r.lo != r.hi) r.may_jump = true;
+  return r;
+}
+Decision c_ceil(const double* x) {
+  const double r = std::nearbyint(x[0]);
+  return {x[0] <= r ? 0 : 1, relative(std::fabs(x[0] - r), {x[0]})};
+}
+double v_ceil(const double* x, const OpContext& n) {
+  if (n.side < 0 || n.side == c_ceil(x).side) return std::ceil(x[0]);
+  const double r = std::nearbyint(x[0]);
+  return n.side == 0 ? r : r + 1.0;
+}
+Dual d_ceil(const Dual* x, const OpContext& n) { return Dual{v_ceil(&x[0].v, n), {}}; }
+Interval i_ceil(const Interval* x, const OpContext&) {
+  const Interval& a = x[0];
+  if (a.empty()) return a;
+  Interval r = a;
+  r.lo = std::ceil(a.lo);
+  r.hi = std::ceil(a.hi);
+  if (r.lo != r.hi) r.may_jump = true;
+  return r;
+}
+/// Floor and ceil: exact, unless the operand's error reaches an integer, where the
+/// f32 result may land up to floor(error) + 1 away.
+Err b_step(const Dual* x, const Err* e, const Dual&, const OpContext&) {
+  Err o;
+  const double a = x[0].v, ea = e[0].v;
+  if (ea > 0 && std::fabs(a - std::nearbyint(a)) <= ea) o.v = std::floor(ea) + 1;
+  return o;
+}
+
+// NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
+// (fixed here; NumPy's own choice for zeros differs by host).
+bool min_picks_first(double a, double b) { return a < b || (a == b && std::signbit(a)); }
+bool max_picks_first(double a, double b) { return b < a || (a == b && !std::signbit(a)); }
+
+Decision c_min(const double* x) {
+  return {min_picks_first(x[0], x[1]) ? 1 : 0, relative(std::fabs(x[0] - x[1]), {x[0], x[1]})};
+}
+Decision c_max(const double* x) {
+  return {max_picks_first(x[0], x[1]) ? 1 : 0, relative(std::fabs(x[0] - x[1]), {x[0], x[1]})};
+}
+int min_side(const double* x, const OpContext& n) { return n.side >= 0 ? n.side : (min_picks_first(x[0], x[1]) ? 1 : 0); }
+int max_side(const double* x, const OpContext& n) { return n.side >= 0 ? n.side : (max_picks_first(x[0], x[1]) ? 1 : 0); }
+double v_min(const double* x, const OpContext& n) {
+  if (std::isnan(x[0])) return x[0];
+  if (std::isnan(x[1])) return x[1];
+  return min_side(x, n) == 1 ? x[0] : x[1];
+}
+double v_max(const double* x, const OpContext& n) {
+  if (std::isnan(x[0])) return x[0];
+  if (std::isnan(x[1])) return x[1];
+  return max_side(x, n) == 1 ? x[0] : x[1];
+}
+Dual pick2(const Dual* x, double v, int side) {
+  Dual o = side == 1 ? x[0] : x[1];
+  o.v = v;
+  return o;
+}
+Dual d_min(const Dual* x, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return pick2(x, v_min(xv, n), min_side(xv, n));
+}
+Dual d_max(const Dual* x, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return pick2(x, v_max(xv, n), max_side(xv, n));
+}
+Interval i_min(const Interval* x, const OpContext&) {
+  const Interval &a = x[0], &b = x[1];
+  if (a.empty() || b.empty()) return inherit(Interval::nan(), {a, b});
+  return inherit(Interval::of(std::min(a.lo, b.lo), std::min(a.hi, b.hi)), {a, b});
+}
+Interval i_max(const Interval* x, const OpContext&) {
+  const Interval &a = x[0], &b = x[1];
+  if (a.empty() || b.empty()) return inherit(Interval::nan(), {a, b});
+  return inherit(Interval::of(std::max(a.lo, b.lo), std::max(a.hi, b.hi)), {a, b});
+}
+/// Min and max are 1-Lipschitz in value; where the operands are within their
+/// errors' reach of each other (equal ones included) f32 may pick the other, and
+/// the tangent may be the other's.
+Err pick_bound(const Dual* x, const Err* e, int side) {
+  if (std::fabs(x[0].v - x[1].v) > e[0].v + e[1].v) return side == 1 ? e[0] : e[1];
+  Err o;
+  o.v = std::max(e[0].v, e[1].v);
+  for (int i = 0; i < kTangents; ++i) o.d[i] = std::max(e[0].d[i], e[1].d[i]) + std::fabs(x[0].d[i] - x[1].d[i]);
+  return o;
+}
+Err b_min(const Dual* x, const Err* e, const Dual&, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return pick_bound(x, e, min_side(xv, n));
+}
+Err b_max(const Dual* x, const Err* e, const Dual&, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return pick_bound(x, e, max_side(xv, n));
+}
+
+// ------------------------------------------------------------------ comparisons and logic
+
+/// A Bool interval: decided (a point) or undecided over the box, which is a jump.
+Interval boolean(bool can_be_false, bool can_be_true, std::initializer_list<Interval> operands) {
+  Interval r = Interval::of(can_be_true && !can_be_false ? 1 : 0, can_be_true ? 1 : 0);
+  for (const Interval& x : operands) r.may_jump |= x.may_jump;
+  if (can_be_false && can_be_true) r.may_jump = true;
+  return r;
+}
+
+/// A Bool's error is 1 where f32 may decide the other way, else 0: a comparison's
+/// operands within their errors' reach of each other.
+Err b_compare(const Dual* x, const Err* e, const Dual&, const OpContext&) {
+  Err o;
+  const double reach = e[0].v + e[1].v;
+  if (reach > 0 && std::fabs(x[0].v - x[1].v) <= reach) o.v = 1;
+  return o;
+}
+Err b_logic(const Dual*, const Err* e, const Dual&, const OpContext&) {
+  Err o;
+  o.v = std::max(e[0].v, e[1].v);
+  return o;
+}
+
+Decision c_lt(const double* x) { return {x[0] < x[1] ? 1 : 0, relative(std::fabs(x[0] - x[1]), {x[0], x[1]})}; }
+Decision c_le(const double* x) { return {x[0] <= x[1] ? 1 : 0, relative(std::fabs(x[0] - x[1]), {x[0], x[1]})}; }
+Decision c_eq(const double* x) { return {x[0] == x[1] ? 1 : 0, relative(std::fabs(x[0] - x[1]), {x[0], x[1]})}; }
+double v_lt(const double* x, const OpContext& n) { return n.side >= 0 ? n.side : (x[0] < x[1] ? 1.0 : 0.0); }
+double v_le(const double* x, const OpContext& n) { return n.side >= 0 ? n.side : (x[0] <= x[1] ? 1.0 : 0.0); }
+double v_eq(const double* x, const OpContext& n) { return n.side >= 0 ? n.side : (x[0] == x[1] ? 1.0 : 0.0); }
+Dual d_lt(const Dual* x, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return Dual{v_lt(xv, n), {}};
+}
+Dual d_le(const Dual* x, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return Dual{v_le(xv, n), {}};
+}
+Dual d_eq(const Dual* x, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return Dual{v_eq(xv, n), {}};
+}
+Interval i_lt(const Interval* x, const OpContext&) {
+  const Interval &a = x[0], &b = x[1];
+  if (a.empty() || b.empty()) return boolean(true, false, {a, b});
+  const bool nan = a.may_be_nan || b.may_be_nan;
+  return boolean(nan || a.hi >= b.lo, a.lo < b.hi, {a, b});
+}
+Interval i_le(const Interval* x, const OpContext&) {
+  const Interval &a = x[0], &b = x[1];
+  if (a.empty() || b.empty()) return boolean(true, false, {a, b});
+  const bool nan = a.may_be_nan || b.may_be_nan;
+  return boolean(nan || a.hi > b.lo, a.lo <= b.hi, {a, b});
+}
+Interval i_eq(const Interval* x, const OpContext&) {
+  const Interval &a = x[0], &b = x[1];
+  if (a.empty() || b.empty()) return boolean(true, false, {a, b});
+  const bool nan = a.may_be_nan || b.may_be_nan;
+  const bool same_point = a.is_point() && b.is_point() && a.lo == b.lo;
+  const bool overlap = a.lo <= b.hi && b.lo <= a.hi;
+  return boolean(nan || !same_point, overlap, {a, b});
+}
+
+double v_not(const double* x, const OpContext&) { return x[0] != 0 ? 0.0 : 1.0; }
+double v_and(const double* x, const OpContext&) { return (x[0] != 0 && x[1] != 0) ? 1.0 : 0.0; }
+double v_or(const double* x, const OpContext&) { return (x[0] != 0 || x[1] != 0) ? 1.0 : 0.0; }
+Dual d_not(const Dual* x, const OpContext& n) { return Dual{v_not(&x[0].v, n), {}}; }
+Dual d_and(const Dual* x, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return Dual{v_and(xv, n), {}};
+}
+Dual d_or(const Dual* x, const OpContext& n) {
+  const double xv[2] = {x[0].v, x[1].v};
+  return Dual{v_or(xv, n), {}};
+}
+Interval i_not(const Interval* x, const OpContext&) {
+  Interval r = x[0];
+  r.lo = 1 - x[0].hi;
+  r.hi = 1 - x[0].lo;
+  return r;
+}
+Interval i_and(const Interval* x, const OpContext&) {
+  return inherit(Interval::of(std::min(x[0].lo, x[1].lo), std::min(x[0].hi, x[1].hi)), {x[0], x[1]});
+}
+Interval i_or(const Interval* x, const OpContext&) {
+  return inherit(Interval::of(std::max(x[0].lo, x[1].lo), std::max(x[0].hi, x[1].hi)), {x[0], x[1]});
+}
+
+double v_select(const double* x, const OpContext&) { return x[0] != 0 ? x[1] : x[2]; }
+Dual d_select(const Dual* x, const OpContext&) { return x[0].v != 0 ? x[1] : x[2]; }
+Interval i_select(const Interval* x, const OpContext&) {
+  const Interval& c = x[0];
+  if (c.lo == 1) return x[1];
+  if (c.hi == 0) return x[2];
+  Interval r = join(x[1], x[2]);
+  r.may_jump = true;
+  return r;
+}
+/// The taken branch's error; where the condition may flip in f32, also the distance
+/// to the other branch. A branch not taken and out of reach adds nothing, its
+/// `unbounded` mark included (the evaluator leaves Select's marks to this rule).
+Err b_select(const Dual* x, const Err* e, const Dual&, const OpContext&) {
+  Err o;
+  if (e[0].v == 0) {
+    o = x[0].v != 0 ? e[1] : e[2];
+  } else {
+    o.v = std::max(e[1].v, e[2].v) + std::fabs(x[1].v - x[2].v);
+    for (int i = 0; i < kTangents; ++i) o.d[i] = std::max(e[1].d[i], e[2].d[i]) + std::fabs(x[1].d[i] - x[2].d[i]);
+    o.unbounded = e[1].unbounded || e[2].unbounded;
+  }
+  o.unbounded |= e[0].unbounded;
+  return o;
+}
+
+// ------------------------------------------------------------------ the table
+
+using O = Operand;
+constexpr std::array<Operand, 3> kNone3{O::F64, O::F64, O::F64};
+constexpr std::array<Operand, 3> kF1{O::F64, O::F64, O::F64};
+constexpr std::array<Operand, 3> kB{O::Bool, O::Bool, O::Bool};
+constexpr std::array<Operand, 3> kSel{O::Bool, O::Any, O::Any};
+constexpr std::array<Operand, 3> kTup{O::Tuple, O::F64, O::F64};
+
+#define LEAF(OP, BOUND) \
+  OpRow { ExprOp::OP, #OP, 0, kNone3, O::F64, kLeaf, v_leaf, d_leaf, i_leaf, BOUND, nullptr }
+#define UNARY(OP, F, FLAGS) \
+  OpRow { ExprOp::OP, #OP, 1, kF1, O::F64, FLAGS, v_##F, d_##F, i_##F, b_##F, nullptr }
+
+constexpr std::array kTable = {
+    OpRow{ExprOp::Const, "Const", 0, kNone3, O::Any, kLeaf, v_leaf, d_leaf, i_leaf, b_input, nullptr},
+    LEAF(Time, b_input),
+    LEAF(RuntimeInput, b_input),
+    LEAF(Param, b_input),
+    OpRow{ExprOp::Add, "Add", 2, kF1, O::F64, 0, v_add, d_add, i_add, b_addsub, nullptr},
+    OpRow{ExprOp::Sub, "Sub", 2, kF1, O::F64, 0, v_sub, d_sub, i_sub, b_addsub, nullptr},
+    OpRow{ExprOp::Mul, "Mul", 2, kF1, O::F64, 0, v_mul, d_mul, i_mul, b_mul, nullptr},
+    OpRow{ExprOp::Div, "Div", 2, kF1, O::F64, kMayJump, v_div, d_div, i_div, b_div, nullptr},
+    OpRow{ExprOp::Neg, "Neg", 1, kF1, O::F64, 0, v_neg, d_neg, i_neg, b_same, nullptr},
+    OpRow{ExprOp::Pow, "Pow", 2, kF1, O::F64, kMayJump, v_pow, d_pow, i_pow, b_pow, nullptr},
+    UNARY(Sin, sin, 0),
+    UNARY(Cos, cos, 0),
+    UNARY(Tan, tan, kMayJump),
+    UNARY(Asin, asin, 0),
+    UNARY(Acos, acos, 0),
+    UNARY(Atan, atan, 0),
+    OpRow{ExprOp::Atan2, "Atan2", 2, kF1, O::F64, kMayJump, v_atan2, d_atan2, i_atan2, b_atan2, nullptr},
+    UNARY(Sinh, sinh, 0),
+    UNARY(Cosh, cosh, 0),
+    UNARY(Tanh, tanh, 0),
+    UNARY(Exp, exp, 0),
+    UNARY(Log, log, 0),
+    UNARY(Sqrt, sqrt, 0),
+    OpRow{ExprOp::Abs, "Abs", 1, kF1, O::F64, kDecision, v_abs, d_abs, i_abs, b_abs, c_abs},
+    OpRow{ExprOp::Floor, "Floor", 1, kF1, O::F64, kDecision | kMayJump, v_floor, d_floor, i_floor, b_step, c_floor},
+    OpRow{ExprOp::Ceil, "Ceil", 1, kF1, O::F64, kDecision | kMayJump, v_ceil, d_ceil, i_ceil, b_step, c_ceil},
+    OpRow{ExprOp::Min, "Min", 2, kF1, O::F64, kDecision, v_min, d_min, i_min, b_min, c_min},
+    OpRow{ExprOp::Max, "Max", 2, kF1, O::F64, kDecision, v_max, d_max, i_max, b_max, c_max},
+    OpRow{ExprOp::Lt, "Lt", 2, kF1, O::Bool, kDecision | kMayJump, v_lt, d_lt, i_lt, b_compare, c_lt},
+    OpRow{ExprOp::Le, "Le", 2, kF1, O::Bool, kDecision | kMayJump, v_le, d_le, i_le, b_compare, c_le},
+    OpRow{ExprOp::Eq, "Eq", 2, kF1, O::Bool, kDecision | kMayJump, v_eq, d_eq, i_eq, b_compare, c_eq},
+    OpRow{ExprOp::Not, "Not", 1, kB, O::Bool, 0, v_not, d_not, i_not, b_same, nullptr},
+    OpRow{ExprOp::And, "And", 2, kB, O::Bool, 0, v_and, d_and, i_and, b_logic, nullptr},
+    OpRow{ExprOp::Or, "Or", 2, kB, O::Bool, 0, v_or, d_or, i_or, b_logic, nullptr},
+    OpRow{ExprOp::Select, "Select", 3, kSel, O::Any, kMayJump, v_select, d_select, i_select, b_select, nullptr},
+    OpRow{ExprOp::LoopIndex, "LoopIndex", 0, kNone3, O::F64, kLeaf | kLoop, v_leaf, d_leaf, i_leaf, b_input,
+          nullptr},
+    OpRow{ExprOp::LoopState, "LoopState", 0, kNone3, O::Any, kLeaf | kLoop, v_leaf, d_leaf, i_leaf, b_pass,
+          nullptr},
+    // A loop's rules carry each state's update into the next iteration unchanged;
+    // the iteration itself is the evaluator's (expr_program.cpp).
+    OpRow{ExprOp::Loop, "Loop", 0, kNone3, O::Tuple, kLoop | kVariadic, v_leaf, d_leaf, i_leaf, b_pass, nullptr},
+    OpRow{ExprOp::LoopResult, "LoopResult", 1, kTup, O::Any, kLoop, v_leaf, d_leaf, i_leaf, b_pass, nullptr},
+};
+
+#undef LEAF
+#undef UNARY
+
+constexpr bool in_id_order() {
+  for (std::size_t i = 0; i < kTable.size(); ++i)
+    if (static_cast<std::size_t>(kTable[i].op) != i) return false;
+  return true;
+}
+static_assert(in_id_order(), "the operation table is in op-id order with no gap");
+
+}  // namespace
+
+std::span<const OpRow> op_table() { return kTable; }
+
+const OpRow* find_op(std::uint32_t id) { return id < kTable.size() ? &kTable[id] : nullptr; }
+
+}  // namespace palladion::eval

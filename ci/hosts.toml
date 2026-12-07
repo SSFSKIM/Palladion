@@ -10,6 +10,11 @@
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on its own ssh machine
 #   slots          how many gate jobs from all sessions run at once on the machine
+#   min_free_gb    free space the machine's home disk needs before a run starts its
+#                  jobs there: a cold `release` plus `sanitize` build of one
+#                  checkout, with headroom (the run fails fast below it). Measured
+#                  cold: 5.8 GB on the mini, 6.5 GB on the L4 (which runs two
+#                  jobs at once)
 #
 # There are no self-hosted runners: the owner's machines are reached only over
 # ssh from a developer's gate run, never by a workflow.
@@ -19,12 +24,14 @@ description = "Apple Silicon with Metal: the mini"
 ssh = "mini"
 status = "premerge (mac)"
 slots = 1
+min_free_gb = 15
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"
 ssh = "mini"
 status = "premerge (mac)"
 slots = 1
+min_free_gb = 15
 
 [host.linux]
 description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
@@ -32,15 +39,18 @@ ssh = "palladion-l4"
 local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"
 slots = 2
+min_free_gb = 10
 
 [host.l4]
 description = "the NVIDIA L4 (Vulkan, NVENC)"
 ssh = "palladion-l4"
 status = "premerge (l4)"
 slots = 2
+min_free_gb = 20
 
 [host.cross]
 description = "cross-host comparisons over other hosts' artifacts: the L4"
 ssh = "palladion-l4"
 status = "premerge (cross)"
 slots = 2
+min_free_gb = 20

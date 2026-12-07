@@ -1,0 +1,133 @@
+// The ExprIR operation table (C1 FD4, contract Y7): for every ExprOp, its value
+// rule, forward-mode derivative rule, interval rule and first-order f32 error-bound
+// rule. The CPU evaluators (expr_program.h) run these rules and nothing else; the
+// Python tracer is checked against the table (`pld-ir ops`, cpp/eval/tests/py).
+//
+// Rows are in op-id order and every ExprOp has one: `op_table()[id].op == id`.
+// K8's lowering table keys on the same ids, and its joined test enumerates this
+// table. Adding an op means appending it to the schema's ExprOp, adding its row
+// here (the table test fails until all four rules exist) and its row in K8's table.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <string_view>
+
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+using schema::ExprOp;
+using schema::ExprType;
+
+/// Derivatives are taken with respect to domain parameters Param 0..kTangents-1
+/// (a curve's t; a surface's u and v; a third for implicit forms later).
+inline constexpr int kTangents = 3;
+
+/// A value and its tangent (forward mode). Rules keep a zero tangent zero, so a
+/// subexpression that does not depend on a parameter contributes nothing, even
+/// where its derivative factor is infinite (sqrt at 0, a pole of tan).
+struct Dual {
+  double v = 0;
+  std::array<double, kTangents> d{};
+};
+
+/// A bound on the error of an f32 evaluation of a value and of its tangent: the
+/// registered first-order model of S5 (u = 2^-24 per rounding; sin and cos carry
+/// 2^-21 * max(1, |x|/pi) absolute, the loosest GPU fast path; exp (2 + 1.2|x|) ulp;
+/// log 2^-21 absolute + 3 ulp; division and sqrt 3 ulp), extended to every op.
+///
+/// The operands' propagated errors are also what finds a threshold or pole within
+/// reach of the f32 evaluation. A threshold (floor, ceil, a comparison, abs's sign,
+/// min's and max's choice, a select's branch, atan2's cut) widens the bound by the
+/// jump the other side gives. A pole or a domain edge (division by a denominator
+/// that may reach zero, log, sqrt, pow, asin, acos and tan at theirs, atan2 at the
+/// origin) has no finite bound: `unbounded` is set, every bound is +inf, and the f32
+/// evaluation cannot stand in for the CPU's at this point (FD11).
+struct Err {
+  double v = 0;
+  std::array<double, kTangents> d{};
+  bool unbounded = false;
+};
+
+/// An enclosure of every value the f64 evaluator produces over a box of inputs.
+/// `lo`..`hi` holds the non-NaN values; an empty interval (`empty()`) has none.
+/// The marks are conservative: `may_jump` says the function may be discontinuous
+/// over the box (floor, ceil, tan, division, atan2's cut, pow's pole and undecided
+/// comparisons set it; plot breaking and lint's swept bounds read it), and
+/// `may_be_nan` that some point of the box may evaluate to NaN. A Bool is 0 or 1.
+struct Interval {
+  double lo = 0, hi = 0;
+  bool may_jump = false;
+  bool may_be_nan = false;
+
+  static Interval point(double v);
+  static Interval of(double lo, double hi) { return {lo, hi, false, false}; }
+  static Interval nan() { return {kNaN, kNaN, false, true}; }
+  bool empty() const { return !(lo <= hi); }
+  bool is_point() const { return lo == hi; }
+  bool contains(double v) const;  // a NaN `v` needs may_be_nan
+
+  static constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+};
+
+/// What a rule reads of its node besides its operands.
+struct OpContext {
+  double constant = 0;  // Const's value
+  std::uint32_t index = 0;
+  /// Decision ops: the side to take, or -1 for the natural one (see Decision).
+  int side = -1;
+};
+
+/// A decision op's natural side at a point, and how near the point is to the
+/// threshold where the side flips (relative: S5's margin). Sides: Abs 1 negates
+/// (natural where the sign bit is set);
+/// Floor 1 = nearbyint(x), 0 = nearbyint(x) - 1; Ceil 0 = nearbyint(x),
+/// 1 = nearbyint(x) + 1; Min and Max 1 = the first operand; Lt, Le, Eq 1 = true.
+struct Decision {
+  int side = 0;
+  double margin = 0;
+};
+
+using ValueRule = double (*)(const double* x, const OpContext& n);
+using DerivativeRule = Dual (*)(const Dual* x, const OpContext& n);
+using IntervalRule = Interval (*)(const Interval* x, const OpContext& n);
+/// `x` and `e`: the operands' values (with tangents) and error bounds; `r` the result.
+using BoundRule = Err (*)(const Dual* x, const Err* e, const Dual& r, const OpContext& n);
+using DecideRule = Decision (*)(const double* x);
+
+/// How a row's operands are typed.
+enum class Operand : std::uint8_t { F64, Bool, Any, Tuple };
+
+enum OpFlag : std::uint32_t {
+  kLeaf = 1u << 0,        // no operands: the evaluator binds its value (Const, Time, Param, ...)
+  kDecision = 1u << 1,    // piecewise: has a DecideRule, may be forced to a side
+  kMayJump = 1u << 2,     // its interval rule can set may_jump (a discontinuity of its own)
+  kLoop = 1u << 3,        // part of the loop construct (LoopIndex, LoopState, Loop, LoopResult)
+  kVariadic = 1u << 4,    // operands in ExprNode.args (Loop)
+};
+
+struct OpRow {
+  ExprOp op;
+  std::string_view name;   // the schema's enum name
+  std::uint8_t arity;      // operands in a, b, c (0 for leaves and Loop)
+  std::array<Operand, 3> operands;
+  /// The result type; Any means "the type of the operands typed Any" (Select),
+  /// the state's type (LoopState, LoopResult) or the constant's (Const).
+  Operand result;
+  std::uint32_t flags;
+  ValueRule value;
+  DerivativeRule derivative;
+  IntervalRule interval;
+  BoundRule f32_bound;
+  DecideRule decide;  // decision ops only
+};
+
+/// Every op, in id order.
+std::span<const OpRow> op_table();
+/// The row of a valid op id, or null.
+const OpRow* find_op(std::uint32_t id);
+inline const OpRow& op_row(ExprOp op) { return op_table()[static_cast<std::size_t>(op)]; }
+
+}  // namespace palladion::eval
