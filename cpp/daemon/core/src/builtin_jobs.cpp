@@ -4,7 +4,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 
 #include "palladion/daemon/core/jobs.h"
@@ -67,6 +69,12 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   };
   registry.add("test.hold", Replay::Yes, any_payload, hold);
   registry.add("test.hold_once", Replay::No, any_payload, hold);
+
+  // A job whose payload verifier throws, as a parser that throws on bad input would.
+  registry.add(
+      "test.throwing_verifier", Replay::No,
+      [](std::span<const std::uint8_t>) -> bool { throw std::runtime_error("test.throwing_verifier refuses everything"); },
+      [](const JobRequest&) { return JobReply{}; });
 
   // Arms a stop inside the cache's publication: payload "<stage> <skip> <marker>", stage
   // 0 before the temporary is written, 1 after it is written and before the rename, 2

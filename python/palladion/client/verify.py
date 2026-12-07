@@ -184,6 +184,7 @@ class _Verifier:
                     self.span(pos + tv, 1, 1, f"{what}_type")
                     kind = self.buf[pos + tv]
                 if kind == 0:
+                    self.check(not vv, f"{what} has a value but no type")
                     continue
                 members = self.s.unions[ftype]
                 self.check(kind <= len(members), f"{what} has an unknown type {kind}")

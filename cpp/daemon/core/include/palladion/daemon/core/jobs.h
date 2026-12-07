@@ -109,8 +109,8 @@ class JobRegistry {
 bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 
 // The daemon's own jobs: `measure` (measure.h) and `shutdown`; with `test_jobs`, also
-// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hang` and
-// `test.pause_store` (palladiond --test-jobs).
+// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hang`,
+// `test.pause_store` and `test.throwing_verifier` (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
 
 // Self-registration of linked job libraries (PALLADION_DAEMON_JOBS).

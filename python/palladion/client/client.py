@@ -93,6 +93,14 @@ class _Broken(Exception):
     """A connection failure other than the end of stream: what was sent is unknown."""
 
 
+class _SendFailed(Exception):
+    """A write failed: the peer may have read the request, run it and gone."""
+
+
+class _SendStalled(Exception):
+    """A write made no progress for stall_timeout."""
+
+
 
 
 class _Stalled(Exception):
@@ -286,16 +294,6 @@ def _attested_peer(sock: socket.socket) -> int | None:
     return pid if pid > 0 else None
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 def _stderr_report(line: str) -> None:
     print(f"palladion: {line}", file=sys.stderr, flush=True)
 
@@ -408,14 +406,30 @@ class Client:
                               "PALLADION_RUNTIME_DIR)")
 
     def _try_connect(self) -> socket.socket | None:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            s.connect(str(self.socket))
-        except OSError as e:
-            s.close()
-            if e.errno in (errno.ENOENT, errno.ECONNREFUSED):
-                return None
-            raise DaemonError(f"cannot connect to {self.socket}: {e}") from e
+        """A connection to the socket, None when nobody listens there. A listener that
+        accepts nothing within hello_timeout (its backlog is full: on Linux a connect
+        then waits, or fails with EAGAIN) is unresponsive, not dead: DaemonError."""
+        end = time.monotonic() + self.hello_timeout
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise DaemonError(f"{self._unresponsive('a connection')}; nothing was killed")
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.settimeout(left)
+                s.connect(str(self.socket))
+                s.settimeout(None)
+                break
+            except TimeoutError:
+                s.close()
+            except BlockingIOError:
+                s.close()
+                time.sleep(min(0.02, left))
+            except OSError as e:
+                s.close()
+                if e.errno in (errno.ENOENT, errno.ECONNREFUSED):
+                    return None
+                raise DaemonError(f"cannot connect to {self.socket}: {e}") from e
         _pid, uid = _peer(s)
         if uid != os.getuid():
             s.close()
@@ -492,10 +506,10 @@ class Client:
         except ProtocolError:
             self.close()
             raise
-        except (_Lost, _Broken):
+        except (_Lost, _Broken, _SendFailed):
             self.close()
             return False
-        except _Timeout:
+        except (_Timeout, _SendStalled):
             self.close()
             return None
         if isinstance(answer, protocol.Refused):
@@ -525,12 +539,19 @@ class Client:
     # ------------------------------------------------------------------- frames
 
     def _send(self, data: bytes) -> None:
+        """Writes all of `data`; each write may wait stall_timeout for progress
+        (_SendStalled), and a failed write raises _SendFailed. Nothing is written for
+        empty data."""
         assert self._sock is not None
+        view, sent = memoryview(data), 0
+        self._sock.settimeout(self.stall_timeout)
         try:
-            self._sock.settimeout(None)
-            self._sock.sendall(data)
+            while sent < len(view):
+                sent += self._sock.send(view[sent:])
+        except TimeoutError:
+            raise _SendStalled() from None
         except OSError as e:
-            raise _Lost() from e
+            raise _SendFailed() from e
 
     def _fill(self, need: int, end: float | None, stall: float | None = None) -> None:
         """Receives until `need` bytes are buffered. Past `end` raises _Timeout; with no
@@ -631,11 +652,23 @@ class Client:
             submit = protocol.submit(request, job, roots, payload, [len(r) for r in resources])
             headers = [protocol.header(protocol.RESOURCE, len(r)) for r in resources]
             try:
-                self._send(submit)
-                for h, r in zip(headers, resources):
-                    self._send(h)
-                    self._send(r)
+                try:
+                    self._send(submit)
+                    for h, r in zip(headers, resources):
+                        self._send(h)
+                        self._send(r)
+                except _SendFailed:
+                    self._after_failed_send(job, request)  # raises _Lost when it ran nothing
                 return self._await(job, request, deadline, queue_timeout)
+            except _SendStalled:
+                self.close()
+                self.report(f"sending job {job} to palladiond at {self.socket} stopped making progress for "
+                            f"{self.stall_timeout} s; nothing was killed")
+                raise OutcomeUnknown(f"sending job {job} to palladiond at {self.socket} (build {self.build_id}) "
+                                     f"stopped making progress for {self.stall_timeout} s: the daemon is not reading. "
+                                     "Whether the job ran is unknown; it is not sent again, and nothing was killed. "
+                                     "If the daemon is hung, an explicit stop recovers it: Client.stop(), or "
+                                     "`palladion daemon stop`") from None
             except ProtocolError as e:
                 self.close()
                 raise OutcomeUnknown(f"palladiond broke the protocol while job {job} was in flight ({e}); whether it "
@@ -704,8 +737,8 @@ class Client:
                 if not withdrawing:
                     try:
                         self._send(protocol.withdraw(request))  # the daemon decides: Withdrawn, or Started
-                    except _Lost:
-                        pass  # gone: what it sent before is still to be read, then the end of the stream
+                    except (_SendFailed, _SendStalled):
+                        pass  # what it sent before is still to be read; the wait below is bounded
                     withdrawing = True
                     queued_until = time.monotonic() + self.hello_timeout
                     continue
@@ -713,13 +746,11 @@ class Client:
                 raise OutcomeUnknown(f"job {job} was being withdrawn; {self._unresponsive('the Withdraw')}. Whether "
                                      "the job ran is unknown; it is not sent again, and nothing was killed")
             if isinstance(msg, protocol.Queued) and msg.request == request:
-                if self.progress:
-                    self.progress("queued", msg.ahead)
+                self._progress("queued", msg.ahead)
                 continue
             if isinstance(msg, protocol.Started) and msg.request == request:
                 started_at = time.monotonic()  # the deadline runs from here, whatever the callback does
-                if self.progress:
-                    self.progress("started", 0)
+                self._progress("started", 0)
                 return self._await_started(job, request, deadline, started_at, withdrawing)
             if isinstance(msg, protocol.Result) and msg.request == request:
                 if msg.status == w.JobStatus.Withdrawn:
@@ -729,6 +760,40 @@ class Client:
                                        "Client.stop(), or `palladion daemon stop`")
                 return self._finish(job, msg)
             self._unexpected(msg, request)
+
+    def _progress(self, what: str, ahead: int) -> None:
+        """Calls the progress callback. If it raises, or is interrupted, the call is
+        abandoned: its connection is closed (which withdraws a job still queued; a
+        started job runs on unanswered), and nothing is sent again."""
+        if self.progress is None:
+            return
+        try:
+            self.progress(what, ahead)
+        except BaseException:
+            self.close()
+            raise
+
+    def _after_failed_send(self, job: str, request: int) -> None:
+        """A write failed while the request was being sent. The daemon may have had the
+        whole request (a final empty resource completes it at its header), run it and
+        gone. Drains what it sent: a drained end of stream with no Started for the
+        request means it ran nothing (_Lost, so it is resent); anything else is
+        OutcomeUnknown, and it is not sent again."""
+        started = False
+        try:
+            while True:
+                msg = self._recv_message(time.monotonic() + self.stall_timeout)
+                started |= isinstance(msg, protocol.Started) and msg.request == request
+        except _Lost:
+            if not started:
+                raise
+        except (_Timeout, _Broken, ProtocolError):
+            pass
+        self.close()
+        seen = "the job had started" if started else "what the daemon sent could not be read to its end"
+        self.report(f"a write to palladiond at {self.socket} failed while job {job} was being sent, and {seen}")
+        raise OutcomeUnknown(f"a write to palladiond at {self.socket} failed while job {job} was being sent, and "
+                             f"{seen}; whether it ran is unknown, and it is not sent again")
 
     def _await_started(self, job: str, request: int, deadline: float | None, started_at: float,
                        withdrawn: bool) -> Reply:
@@ -819,6 +884,7 @@ class Client:
         explicit act of whoever runs it, so FD14's deadline rule does not bind it;
         whatever it interrupts loses its daemon (contract Y8)."""
         self.close()
+        self._check_runtime_dir(create=False)
         end = time.monotonic() + wait
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:

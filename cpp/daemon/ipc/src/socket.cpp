@@ -3,10 +3,12 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 
 namespace palladion::daemon::ipc {
@@ -42,6 +44,22 @@ void set_nonblocking(int fd) { ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NON
 int listen_unix(const std::filesystem::path& path, std::string& error) {
   sockaddr_un addr;
   if (!make_address(path, addr, error)) return -1;
+  // Anyone who can connect can run jobs with this user's files: the directory must be
+  // this user's own and closed to everyone else (contract Y8), whoever started us.
+  const std::filesystem::path dir = path.parent_path().empty() ? "." : path.parent_path();
+  struct stat st{};
+  if (::stat(dir.c_str(), &st) != 0) {
+    error = "stat " + dir.native() + ": " + std::strerror(errno);
+    return -1;
+  }
+  if (st.st_uid != ::getuid() || (st.st_mode & 077) != 0) {
+    char mode[8];
+    std::snprintf(mode, sizeof mode, "%o", static_cast<unsigned>(st.st_mode & 0777));
+    error = "the socket's directory " + dir.native() + " belongs to uid " + std::to_string(st.st_uid) +
+            " with mode " + mode + "; it must be this user's (uid " + std::to_string(::getuid()) +
+            ") with mode 700, since anyone who can reach the socket can run jobs as this user";
+    return -1;
+  }
   const int fd = stream_socket(error);
   if (fd < 0) return -1;
   if (::bind(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof addr) != 0 || ::listen(fd, 64) != 0) {

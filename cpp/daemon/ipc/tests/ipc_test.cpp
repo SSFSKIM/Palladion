@@ -5,7 +5,13 @@
 #include <cstring>
 #include <random>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <filesystem>
+
 #include "palladion/daemon/ipc/frame.h"
+#include "palladion/daemon/ipc/socket.h"
 #include "palladion/daemon/ipc/wire.h"
 
 namespace ipc = palladion::daemon::ipc;
@@ -155,4 +161,20 @@ TEST(Protocol, IdentityIsAHexDigest) {
   const auto id = ipc::protocol_id();
   ASSERT_EQ(id.size(), 64u);
   EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string_view::npos);
+}
+
+TEST(ListenUnix, RefusesADirectoryThatIsNotPrivate) {
+  std::string tmpl = (std::filesystem::temp_directory_path() / "pld-ipc-XXXXXX").native();
+  ASSERT_NE(::mkdtemp(tmpl.data()), nullptr);
+  const std::filesystem::path dir(tmpl);
+  std::string error;
+  ASSERT_EQ(::chmod(dir.c_str(), 0755), 0);
+  EXPECT_EQ(ipc::listen_unix(dir / "s.sock", error), -1);
+  EXPECT_NE(error.find("mode 755"), std::string::npos) << error;
+  EXPECT_FALSE(std::filesystem::exists(dir / "s.sock"));
+  ASSERT_EQ(::chmod(dir.c_str(), 0700), 0);
+  const int fd = ipc::listen_unix(dir / "s.sock", error);
+  EXPECT_GE(fd, 0) << error;
+  ::close(fd);
+  std::filesystem::remove_all(dir);
 }

@@ -15,7 +15,8 @@ namespace palladion::daemon::ipc {
 inline constexpr std::size_t kMaxSocketPath = sizeof(sockaddr_un{}.sun_path) - 1;
 
 // A listening socket bound at `path`, non-blocking and close-on-exec; -1 with `error`
-// set when the path is too long, taken, or cannot be bound.
+// set when the path is too long, taken, or cannot be bound, or when its directory is
+// not this user's own with no group or other permission (contract Y8).
 int listen_unix(const std::filesystem::path& path, std::string& error);
 
 // A blocking connection to `path`, close-on-exec; -1 with `error` set.
