@@ -25,6 +25,7 @@ that varies with time or a runtime input, before the script can branch on it.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import math
 import struct
@@ -359,7 +360,9 @@ ARRAY_FUNCTIONS: dict[Callable, Callable] = {
 
 # -- bounded loops (C1 FD4) ---------------------------------------------------------
 
-_ACTIVE_LOOPS: list[object] = []  # loops whose bodies are being traced, innermost last
+# The loops whose bodies are being traced, innermost last: per tracing context
+# (thread or task), so independent traces that interleave keep their own.
+_ACTIVE_LOOPS: contextvars.ContextVar[tuple[object, ...]] = contextvars.ContextVar("palladion_active_loops", default=())
 
 
 def loop(count: int, init, body: Callable):
@@ -380,11 +383,11 @@ def loop(count: int, init, body: Callable):
     token = object()
     k = Expr(Op.LoopIndex, Type.F64, owner=token)
     states = [Expr(Op.LoopState, v.type, (), 0.0, j, token) for j, v in enumerate(inits)]
-    _ACTIVE_LOOPS.append(token)
+    active = _ACTIVE_LOOPS.set(_ACTIVE_LOOPS.get() + (token,))
     try:
         out = body(k, *states)
     finally:
-        _ACTIVE_LOOPS.pop()
+        _ACTIVE_LOOPS.reset(active)
     outs = tuple(out) if isinstance(out, (tuple, list)) else (out,)
     if len(outs) != len(inits):
         raise ValueError(f"the loop body returned {len(outs)} value(s) for a state of {len(inits)}")
@@ -397,7 +400,7 @@ def loop(count: int, init, body: Callable):
     # read in the body is carried in as a state of this loop.
     outer = [x for x in _free_leaves(updates) if x.owner is not token]
     for x in outer:
-        if not any(x.owner is t for t in _ACTIVE_LOOPS):
+        if not any(x.owner is t for t in _ACTIVE_LOOPS.get()):
             raise ValueError("a loop variable is used outside its loop")
     m = len(inits)
     mapping = {id(k): Expr(Op.LoopIndex, Type.F64)}

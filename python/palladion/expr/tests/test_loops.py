@@ -4,6 +4,7 @@ an enclosing loop's values as states, and the escape rule inside a body."""
 from __future__ import annotations
 
 import math
+import threading
 
 import numpy as np
 import pytest
@@ -94,3 +95,41 @@ def test_constant_evaluation_follows_the_table() -> None:
     assert math.isnan(float(E.sqrt(-1.0))) and math.isnan(float(E.const(-8.0) ** (1 / 3)))
     assert float(E.log(0.0)) == -math.inf
     assert float(np.clip(E.const(5.0), 0, 1)) == 1.0
+
+
+def test_interleaved_traces_keep_their_own_loops() -> None:
+    # Thread A opens a loop and waits inside its body while thread B opens its own;
+    # A closes first. B's nested loop must still see B's outer loop as open.
+    a_open, b_open, a_closed = threading.Event(), threading.Event(), threading.Event()
+    results: dict[str, E.Expr] = {}
+    errors: list[BaseException] = []
+
+    def a() -> None:
+        def body(k, s):
+            a_open.set()
+            b_open.wait(5)
+            return s + k
+
+        results["a"] = E.loop(3, 0.0, body)
+        a_closed.set()
+
+    def b() -> None:
+        a_open.wait(5)
+
+        def outer(k, s):
+            b_open.set()
+            a_closed.wait(5)
+            return s + E.loop(2, 0.0, lambda j, t: t + k * j)  # reads the enclosing k
+
+        try:
+            results["b"] = E.loop(4, 0.0, outer)
+        except BaseException as e:  # noqa: BLE001 - reported below
+            errors.append(e)
+
+    threads = [threading.Thread(target=a), threading.Thread(target=b)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert not errors, errors
+    assert float(results["a"]) == 3.0 and float(results["b"]) == 6.0
