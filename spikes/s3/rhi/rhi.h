@@ -264,6 +264,7 @@ struct Caps {
     uint32_t maxColorAttachmentBytesPerSample = 0;  // 0 = unlimited (native)
     bool memoryExport = false;  // exportMemory / exportTimeline work
     bool videoEncodeHEVC = false, videoEncodeAV1 = false;   // createVideoEncoder works for that codec
+    uint8_t deviceUUID[16] = {};   // identifies the GPU to an importing API (CUDA: cuDeviceGetUuid)
 };
 
 using SubmitSerial = uint64_t;

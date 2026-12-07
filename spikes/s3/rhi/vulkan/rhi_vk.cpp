@@ -534,6 +534,11 @@ public:
                  validation ? " +validation+sync" : "");
         caps_.adapter = buf;
         caps_.timestamps = tsOk;
+        VkPhysicalDeviceIDProperties idp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        p2.pNext = &idp;
+        vkGetPhysicalDeviceProperties2(phys, &p2);
+        memcpy(caps_.deviceUUID, idp.deviceUUID, 16);
         caps_.float32Blend = fmtHas(VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT);
         caps_.rg32FloatMsaa = msaa4(VK_FORMAT_R32G32_SFLOAT);
         caps_.maxStorageBufferBindingSize = props.limits.maxStorageBufferRange;

@@ -40,6 +40,10 @@ struct RenderOptions {
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
     bool keepFloat = false;        // read back the resolved (O3,W3), S3 and the unresolved-pixel index of the last step
     const S1Capture* s1Overlay = nullptr;   // Screen overlay = S1's Tier-0 resolve of this capture instead of the list's overlay items
+    // Video encode hand-off (spikes/s3/encode): when set, the final target is sampleable, and renderFrame records this
+    // into the final submission after the final pass in place of every readback; FrameOutput stays empty and
+    // FrameStats::finalSerial names the submission that wrote the final target.
+    std::function<void(rhi::CommandEncoder*, rhi::Texture* finalTarget)> encodeHook;
 };
 
 struct FrameStats {
@@ -55,6 +59,7 @@ struct FrameStats {
     uint32_t abufBands = 0;                // bands the A-buffer build ended up using
     uint32_t abufRetries = 0;
     uint32_t submits = 0;
+    rhi::SubmitSerial finalSerial = 0;
 };
 
 struct FrameOutput {
