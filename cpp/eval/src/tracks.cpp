@@ -1,0 +1,423 @@
+#include "palladion/eval/tracks.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+#include <string>
+
+#include "palladion/eval/expr_graph.h"
+#include "palladion/eval/properties.h"
+#include "palladion/eval/time.h"
+
+namespace palladion::eval {
+
+namespace {
+
+namespace S = palladion::schema;
+
+struct Span {
+  std::int64_t start, end;
+  bool empty() const { return start == end; }
+};
+
+class Resolver {
+ public:
+  Resolver(const S::ScenePackage& pkg, std::span<const S::SolvedInterval> solved, ir::Diagnostics& d)
+      : pkg_(pkg), comp_(*pkg.composition()), solved_(solved), d_(d),
+        grid_(pkg.frame_rate()->num(), pkg.frame_rate()->den()) {}
+
+  std::optional<std::vector<Predecessor>> run();
+
+ private:
+  const S::Track& track(std::uint32_t t) const { return *comp_.tracks()->Get(t); }
+  const S::Clip& clip(std::uint32_t t, std::uint32_t c) const { return *track(t).clips()->Get(c); }
+  Span span(std::uint32_t t, std::uint32_t c) const {
+    const S::SolvedInterval& s = solved_[clip(t, c).interval()];
+    return {s.start(), s.end()};
+  }
+  bool absolute(std::uint32_t t, std::uint32_t c) const { return clip(t, c).mode() == S::ClipMode::Absolute; }
+  /// Whether the clip starts from the current value: a Tween from from_current(), or a Spring.
+  bool reads_current(const S::Clip& c) const {
+    if (c.content_type() == S::ClipContent::Spring) return true;
+    const auto* tw = c.content_as_Tween();
+    return tw && tw->from_type() == S::Value::FromCurrent;
+  }
+
+  ir::Diagnostic& add(const ir::DiagnosticCode& code, std::uint32_t t, std::uint32_t c, std::string message);
+  bool invalid(std::uint32_t t, std::int64_t c, const std::string& what);
+  std::string where(std::uint32_t t, std::uint32_t c) const;
+  std::string subject(std::uint32_t t) const;
+
+  bool check_value(std::uint32_t t, std::uint32_t c, S::Value type, const void* value, const char* what);
+  bool check_structure();
+  void conflicts(std::uint32_t t);
+  /// The predecessor, -1 for the base value, or nothing (reported) when ambiguous.
+  std::optional<std::int32_t> predecessor(std::uint32_t t, std::uint32_t c);
+  void held_ambiguity(std::uint32_t t);
+  /// The runtime input a clip's end value depends on, through its own values and its
+  /// predecessors', or nothing.
+  std::optional<std::uint32_t> input_of_end(std::uint32_t t, std::int32_t c);
+  std::optional<std::uint32_t> input_of(S::Value type, const void* value);
+  std::optional<std::uint32_t> input_of_nodes(std::span<const std::uint32_t> nodes);
+
+  const S::ScenePackage& pkg_;
+  const S::Composition& comp_;
+  std::span<const S::SolvedInterval> solved_;
+  ir::Diagnostics& d_;
+  FrameGrid grid_;
+  Graph graph_;
+  std::vector<NodeFacts> facts_;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;
+  std::map<std::pair<std::uint32_t, std::int32_t>, std::optional<std::uint32_t>> taint_;
+};
+
+std::string Resolver::where(std::uint32_t t, std::uint32_t c) const {
+  const S::Clip& cl = clip(t, c);
+  std::string s = "the clip";
+  if (const auto* p = cl.provenance(); p && p->file()) s += " at " + p->file()->str() + ":" + std::to_string(p->line());
+  const Span sp = span(t, c);
+  s += " [" + std::to_string(sp.start) + ", " + std::to_string(sp.end) + ")";
+  return s;
+}
+
+std::string Resolver::subject(std::uint32_t t) const {
+  const S::Track& tr = track(t);
+  const S::Node& n = *comp_.nodes()->Get(tr.node());
+  std::string s = n.type_name() ? n.type_name()->str() : "node";
+  if (n.key()) s += "[" + n.key()->str() + "]";
+  const PropertyInfo* info = property_info(tr.property());
+  s += "." + std::string(info ? info->name : "?");
+  if (const auto* p = n.provenance(); p && p->file())
+    s += " (the node at " + p->file()->str() + ":" + std::to_string(p->line()) + ")";
+  return s;
+}
+
+ir::Diagnostic& Resolver::add(const ir::DiagnosticCode& code, std::uint32_t t, std::uint32_t c, std::string message) {
+  ir::Diagnostic& diag = d_.add(code, std::move(message));
+  const auto* nodes = comp_.nodes();
+  if (nodes && track(t).node() < nodes->size()) diag.node_id = nodes->Get(track(t).node())->id();
+  if (track(t).clips() && c < track(t).clips()->size())
+    if (const auto* p = clip(t, c).provenance()) {
+      if (p->file()) diag.file = p->file()->str();
+      diag.line = p->line();
+    }
+  return diag;
+}
+
+bool Resolver::invalid(std::uint32_t t, std::int64_t c, const std::string& what) {
+  add(ir::code("PACKAGE_INVALID"), t, c < 0 ? ~0u : std::uint32_t(c),
+      "track " + std::to_string(t) + (c < 0 ? "" : ", clip " + std::to_string(c)) + ": " + what);
+  return false;
+}
+
+bool Resolver::check_value(std::uint32_t t, std::uint32_t c, S::Value type, const void* value, const char* what) {
+  const PropertyInfo* info = property_info(track(t).property());
+  if (type == S::Value::FromCurrent)
+    return invalid(t, c, std::string(what) + " is from_current(), valid only as an absolute Tween's from");
+  if (value == nullptr) return invalid(t, c, std::string(what) + " has no value");
+  std::size_t n = 0;
+  switch (type) {
+    case S::Value::Constant: {
+      const auto* v = static_cast<const S::Constant*>(value)->values();
+      n = v ? v->size() : 0;
+      break;
+    }
+    case S::Value::ExprRef: {
+      const auto* o = static_cast<const S::ExprRef*>(value)->outputs();
+      n = o ? o->size() : 0;
+      break;
+    }
+    default: return invalid(t, c, std::string(what) + " has no value");
+  }
+  if (n != info->components)
+    return invalid(t, c, std::string(what) + " has " + std::to_string(n) + " components; " + std::string(info->name) +
+                             " has " + std::to_string(info->components));
+  return true;
+}
+
+bool Resolver::check_structure() {
+  const auto* nodes = comp_.nodes();
+  const std::uint32_t node_count = nodes ? nodes->size() : 0;
+  const std::uint32_t intervals =
+      comp_.timing() && comp_.timing()->intervals() ? comp_.timing()->intervals()->size() : 0;
+  bool ok = true;
+  // Base values: components, and never from_current().
+  for (std::uint32_t i = 0; i < node_count; ++i)
+    if (const auto* props = nodes->Get(i)->properties())
+      for (const S::Property* p : *props) {
+        const PropertyInfo* info = property_info(p->id());
+        std::string what = "node " + std::to_string(i) + "'s property " + std::to_string(int(p->id()));
+        if (!info) {
+          d_.add(ir::code("PACKAGE_INVALID"), what + " does not exist");
+          return false;
+        }
+        std::size_t n = 0;
+        if (p->value_type() == S::Value::Constant && p->value_as_Constant()->values())
+          n = p->value_as_Constant()->values()->size();
+        else if (p->value_type() == S::Value::ExprRef && p->value_as_ExprRef()->outputs())
+          n = p->value_as_ExprRef()->outputs()->size();
+        else {
+          d_.add(ir::code("PACKAGE_INVALID"), what + " (" + std::string(info->name) +
+                                                  ") is not a constant or an expression; from_current() is valid only "
+                                                  "as an absolute Tween's from");
+          ok = false;
+          continue;
+        }
+        if (n != info->components) {
+          d_.add(ir::code("PACKAGE_INVALID"), what + " (" + std::string(info->name) + ") has " + std::to_string(n) +
+                                                  " components, not " + std::to_string(info->components));
+          ok = false;
+        }
+      }
+  if (!comp_.tracks()) return ok;
+  std::set<std::pair<std::uint32_t, int>> seen;
+  for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
+    const S::Track& tr = track(t);
+    if (tr.node() >= node_count) return invalid(t, -1, "node " + std::to_string(tr.node()) + " does not exist");
+    if (!property_info(tr.property())) return invalid(t, -1, "property " + std::to_string(int(tr.property())) + " does not exist");
+    if (!seen.insert({tr.node(), int(tr.property())}).second)
+      return invalid(t, -1, "a second track for " + subject(t) + "; one (node, property) has one track");
+    if (!tr.clips()) continue;
+    for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
+      const S::Clip& cl = clip(t, c);
+      if (cl.interval() >= intervals || cl.interval() >= solved_.size())
+        return invalid(t, c, "interval " + std::to_string(cl.interval()) + " does not exist");
+      if (cl.mode() != S::ClipMode::Absolute && cl.mode() != S::ClipMode::Additive)
+        return invalid(t, c, "unknown clip mode");
+      if (cl.blend() != S::ClipBlend::None) return invalid(t, c, "unknown blend mode");
+      switch (cl.content_type()) {
+        case S::ClipContent::Tween: {
+          const S::Tween& tw = *cl.content_as_Tween();
+          if (tw.from_type() == S::Value::FromCurrent) {
+            if (cl.mode() != S::ClipMode::Absolute)
+              ok = invalid(t, c, "an additive Tween starts from an offset, not from_current()") && ok;
+          } else {
+            ok = check_value(t, c, tw.from_type(), tw.from(), "the Tween's from") && ok;
+          }
+          ok = check_value(t, c, tw.to_type(), tw.to(), "the Tween's to") && ok;
+          break;
+        }
+        case S::ClipContent::ExprClip: {
+          const S::ExprClip& ec = *cl.content_as_ExprClip();
+          ok = (ec.value() ? check_value(t, c, S::Value::ExprRef, ec.value(), "the ExprClip's value")
+                           : invalid(t, c, "the ExprClip has no value")) &&
+               ok;
+          break;
+        }
+        case S::ClipContent::Spring: {
+          const S::Spring& sp = *cl.content_as_Spring();
+          if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a Spring is an absolute clip") && ok;
+          ok = check_value(t, c, sp.target_type(), sp.target(), "the Spring's target") && ok;
+          if (!(std::isfinite(sp.stiffness()) && sp.stiffness() > 0 && std::isfinite(sp.mass()) && sp.mass() > 0 &&
+                std::isfinite(sp.damping()) && sp.damping() >= 0))
+            ok = invalid(t, c, "a Spring needs a finite positive stiffness and mass and a finite non-negative damping") && ok;
+          break;
+        }
+        default: ok = invalid(t, c, "the clip has no content") && ok;
+      }
+    }
+  }
+  return ok;
+}
+
+void Resolver::conflicts(std::uint32_t t) {
+  std::vector<std::uint32_t> abs;
+  for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
+    if (absolute(t, c) && !span(t, c).empty()) abs.push_back(c);
+  std::stable_sort(abs.begin(), abs.end(), [&](auto a, auto b) {
+    const Span x = span(t, a), y = span(t, b);
+    return x.start != y.start ? x.start < y.start : x.end < y.end;
+  });
+  std::int64_t holder = -1;  // the clip so far with the latest end
+  for (std::uint32_t c : abs) {
+    const Span s = span(t, c);
+    if (holder >= 0) {
+      const Span h = span(t, std::uint32_t(holder));
+      if (s.start < h.end) {
+        ir::Diagnostic& diag = add(ir::code("PROPERTY_CONFLICT"), t, c,
+                                   subject(t) + ": " + where(t, c) + " overlaps " + where(t, std::uint32_t(holder)) +
+                                       " in frames [" + std::to_string(s.start) + ", " +
+                                       std::to_string(std::min(s.end, h.end)) + "); both are absolute");
+        diag.time_start = grid_.frame_start(s.start);
+        diag.time_end = grid_.frame_start(std::min(s.end, h.end));
+      }
+      if (s.end > h.end) holder = c;
+    } else {
+      holder = c;
+    }
+  }
+}
+
+std::optional<std::int32_t> Resolver::predecessor(std::uint32_t t, std::uint32_t c) {
+  const Span me = span(t, c);
+  std::int64_t best = -1;
+  std::vector<std::uint32_t> tied;
+  for (std::uint32_t w = 0; w < track(t).clips()->size(); ++w) {
+    if (w == c || !absolute(t, w)) continue;
+    const Span s = span(t, w);
+    if (s.end > me.start) continue;
+    if (me.empty() && s.empty() && s.start == me.start) {  // simultaneous with c: unordered
+      add(ir::code("AMBIGUOUS_PREDECESSOR"), t, c,
+          subject(t) + ": " + where(t, c) + " starts from the current value, but " + where(t, w) +
+              " sets the property at the same instant and neither comes first.");
+      return std::nullopt;
+    }
+    if (best < 0) {
+      best = w;
+      continue;
+    }
+    const Span b = span(t, std::uint32_t(best));
+    if (s.end > b.end || (s.end == b.end && s.start > b.start)) {
+      best = w;
+      tied.clear();
+    } else if (s.end == b.end && s.start == b.start) {
+      tied.push_back(w);
+    }
+  }
+  if (!tied.empty()) {
+    add(ir::code("AMBIGUOUS_PREDECESSOR"), t, c,
+        subject(t) + ": " + where(t, c) + " starts from the current value, but " + where(t, std::uint32_t(best)) +
+            " and " + where(t, tied.front()) + " both end last before it and neither comes first.");
+    return std::nullopt;
+  }
+  return std::int32_t(best);
+}
+
+void Resolver::held_ambiguity(std::uint32_t t) {
+  std::map<std::int64_t, std::vector<std::uint32_t>> instants;  // zero-length absolute clips by frame
+  for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
+    if (absolute(t, c) && span(t, c).empty()) instants[span(t, c).start].push_back(c);
+  for (const auto& [at, clips] : instants) {
+    if (clips.size() < 2) continue;
+    bool covered = false;  // another writer's span holds the frame
+    for (std::uint32_t w = 0; w < track(t).clips()->size() && !covered; ++w) {
+      const Span s = span(t, w);
+      covered = absolute(t, w) && s.start <= at && at < s.end;
+    }
+    if (covered) continue;
+    ir::Diagnostic& diag =
+        add(ir::code("AMBIGUOUS_PREDECESSOR"), t, clips[1],
+            subject(t) + ": " + where(t, clips[0]) + " and " + where(t, clips[1]) +
+                " set the property at the same instant, so the value held from frame " + std::to_string(at) +
+                " has two latest writers.");
+    diag.time_start = grid_.frame_start(at);
+  }
+}
+
+std::optional<std::uint32_t> Resolver::input_of_nodes(std::span<const std::uint32_t> nodes) {
+  for (std::uint32_t o : nodes) {
+    if (o >= facts_.size() || !facts_[o].has_runtime_input) continue;
+    std::vector<std::uint32_t> stack{o};  // the first slot it reads
+    std::vector<char> seen(graph_.nodes.size(), 0);
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (seen[x]) continue;
+      seen[x] = 1;
+      if (graph_.nodes[x].op == ExprOp::RuntimeInput) return graph_.nodes[x].index;
+      for (std::uint32_t k : graph_.nodes[x].operands()) stack.push_back(k);
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::uint32_t> Resolver::input_of(S::Value type, const void* value) {
+  if (type != S::Value::ExprRef || value == nullptr) return std::nullopt;
+  const auto* o = static_cast<const S::ExprRef*>(value)->outputs();
+  if (!o) return std::nullopt;
+  const std::vector<std::uint32_t> outs(o->begin(), o->end());
+  return input_of_nodes(outs);
+}
+
+std::optional<std::uint32_t> Resolver::input_of_end(std::uint32_t t, std::int32_t c) {
+  const auto key = std::make_pair(t, c);
+  if (auto it = taint_.find(key); it != taint_.end()) return it->second;
+  std::optional<std::uint32_t> in;
+  if (c < 0) {  // the base value
+    const S::Node& n = *comp_.nodes()->Get(track(t).node());
+    if (n.properties())
+      for (const S::Property* p : *n.properties())
+        if (p->id() == track(t).property()) in = input_of(p->value_type(), p->value());
+  } else {
+    const S::Clip& cl = clip(t, std::uint32_t(c));
+    auto from_current = [&]() -> std::optional<std::uint32_t> {
+      const auto it = resolved_.find({t, std::uint32_t(c)});
+      return it == resolved_.end() ? std::nullopt : input_of_end(t, it->second);
+    };
+    switch (cl.content_type()) {
+      case S::ClipContent::Tween: {
+        const S::Tween& tw = *cl.content_as_Tween();
+        in = tw.from_type() == S::Value::FromCurrent ? from_current() : input_of(tw.from_type(), tw.from());
+        if (!in) in = input_of(tw.to_type(), tw.to());
+        if (!in && tw.rate() != kNone) {
+          const std::uint32_t r[1] = {tw.rate()};
+          in = input_of_nodes(r);
+        }
+        break;
+      }
+      case S::ClipContent::ExprClip: in = input_of(S::Value::ExprRef, cl.content_as_ExprClip()->value()); break;
+      case S::ClipContent::Spring: {
+        const S::Spring& sp = *cl.content_as_Spring();
+        in = from_current();
+        if (!in) in = input_of(sp.target_type(), sp.target());
+        break;
+      }
+      default: break;
+    }
+  }
+  taint_[key] = in;
+  return in;
+}
+
+std::optional<std::vector<Predecessor>> Resolver::run() {
+  if (!check_structure()) return std::nullopt;
+  std::vector<Predecessor> out;
+  if (!comp_.tracks()) return out;
+  const std::size_t before = d_.items().size();
+  for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
+    if (!track(t).clips()) continue;
+    conflicts(t);
+    held_ambiguity(t);
+    for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c) {
+      if (!absolute(t, c) || !reads_current(clip(t, c))) continue;
+      if (const auto p = predecessor(t, c)) {
+        out.push_back({t, c, *p});
+        resolved_[{t, c}] = *p;
+      }
+    }
+  }
+  if (d_.items().size() != before) return std::nullopt;
+
+  // A spring's start is baked: it may not depend on a runtime input.
+  std::string error;
+  graph_ = from_schema(comp_.expr());
+  facts_ = validate(graph_, pkg_.runtime_inputs() ? pkg_.runtime_inputs()->size() : 0, error);
+  for (const Predecessor& p : out) {
+    if (clip(p.track, p.clip).content_type() != S::ClipContent::Spring) continue;
+    const auto slot = input_of_end(p.track, p.predecessor);
+    if (!slot) continue;
+    std::string input = "a runtime input";
+    if (pkg_.runtime_inputs() && *slot < pkg_.runtime_inputs()->size() && pkg_.runtime_inputs()->Get(*slot)->name())
+      input = "runtime input '" + pkg_.runtime_inputs()->Get(*slot)->name()->str() + "'";
+    add(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), p.track, p.clip,
+        subject(p.track) + ": the Spring at " + where(p.track, p.clip) +
+            " is baked at build from the current value, which depends on " + input + " through " +
+            (p.predecessor < 0 ? std::string("the property's base value")
+                               : where(p.track, std::uint32_t(p.predecessor)) + " and what it starts from") +
+            ". Give the property a value independent of the runtime input before the spring.");
+  }
+  if (d_.items().size() != before) return std::nullopt;
+  return out;
+}
+
+}  // namespace
+
+std::optional<std::vector<Predecessor>> resolve_tracks(const schema::ScenePackage& package,
+                                                       std::span<const schema::SolvedInterval> solved,
+                                                       ir::Diagnostics& diagnostics) {
+  if (!package.composition()) return std::vector<Predecessor>{};
+  return Resolver(package, solved, diagnostics).run();
+}
+
+}  // namespace palladion::eval

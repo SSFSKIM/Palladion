@@ -1,0 +1,48 @@
+// Stateful bakes (root I3; C1 FD3 step 7, FD6): every stateful domain is baked at
+// build into a BakedTrackData resource sampled by domain-local time, so any frame
+// stays a pure function of the package and its time. The first domain is the Spring
+// clip.
+//
+// A Spring starts at rest from the current value (its resolved predecessor's end
+// value, or the property's base value at the spring's start) and follows its target,
+// componentwise: m x'' = k (target(t) - x) - c x'. The target is a constant or an
+// expression of absolute time, read through its Time leaf. The bake integrates with
+// classic RK4 over the clip's solved span, sampled every 1/240 s of domain-local time
+// from 0 to the first sample at or after the span's end, values and derivatives per
+// second for cubic Hermite interpolation; each sample step is split into the fewest
+// power-of-two substeps (at most 256) that keep the step within the spring's time
+// scale, and a spring too stiff for 256 is refused (PACKAGE_INVALID).
+//
+// A clip's end value, which the next clip's from_current() reads, is the value at its
+// end: a Tween's from + (to - from) * rate(1), with `to` and `from` at the end's
+// absolute time; an ExprClip's value at its clip-local length; a Spring's sample at
+// its length. Domains on different tracks are independent and bake in parallel; the
+// bytes do not depend on the thread count.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "palladion/eval/tracks.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+struct Bake {
+  std::uint32_t track = 0, clip = 0;
+  std::vector<std::uint8_t> data;  // a BakedTrackData FlatBuffer
+};
+
+/// Sorted by (track, clip). `threads` 0 uses the hardware's concurrency.
+std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package,
+                                               std::span<const schema::SolvedInterval> solved,
+                                               std::span<const Predecessor> predecessors, unsigned threads,
+                                               ir::Diagnostics& diagnostics);
+
+/// A baked domain's value at domain-local time `local` (Flicks), by cubic Hermite
+/// interpolation between the samples around it; clamped to the samples' span.
+void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::span<double> out);
+
+}  // namespace palladion::eval

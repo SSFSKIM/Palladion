@@ -3,7 +3,7 @@
 # validates expressions and binding times (FD4, FD11); scene evaluation joins at K1.d.
 pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
-          src/time.cpp src/timing.cpp src/timing_optimize.cpp
+          src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
   PUBLIC_DEPS pld_ir)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -12,6 +12,7 @@ pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld
 pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
+          tests/tracks_test.cpp tests/bake_test.cpp
   DEPS pld_eval_testing)
 
 # The closed-package slider test (K1.b): the SDK writes the package in a fixture

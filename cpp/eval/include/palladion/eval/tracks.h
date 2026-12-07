@@ -1,0 +1,47 @@
+// Track resolution (root I3; C1 FD3 step 5): a build stage that runs on the solved
+// times, since which clip precedes which, and which clips overlap, is defined by
+// solved clip boundaries and cannot be decided from preferred durations.
+//
+// - A clip spans its interval's solved [start, end) frames, half-open; a track's
+//   last clip holds its end value.
+// - The writers of a property are its absolute clips; additive clips add offsets on
+//   top and neither conflict nor are written over.
+// - PROPERTY_CONFLICT: two absolute clips of one (node, property) share a frame (no
+//   blend mode exists yet).
+// - `from_current()` (a Tween's `from`) and a Spring's start resolve to the end value
+//   of the latest writer that ends at or before the clip starts: the one with the
+//   latest end, and of those the latest start. AMBIGUOUS_PREDECESSOR when that is not
+//   unique, which on frames that no two writers share means two zero-length writers
+//   at one instant, or a zero-length clip at the instant of another (the two are
+//   unordered); also when such a pair leaves the value held after them ambiguous. No
+//   writer before the clip: the property's base value (predecessor -1).
+// - A Spring's start is baked, so a start value that depends on a RuntimeInput,
+//   through any predecessor's end value or the base value, is refused
+//   (RUNTIME_INPUT_IN_BAKED_SINK). Its target is a `baked_sink` the binding-time
+//   stage checks.
+// - Structure: every reference in range, one track per (node, property), component
+//   counts as properties.h says, `from_current()` only as an absolute Tween's `from`,
+//   springs absolute with positive stiffness and mass and non-negative damping.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+/// The clip a `from_current()` or a Spring's start reads: a clip of the same track,
+/// or -1 for the property's base value. Sorted by (track, clip).
+struct Predecessor {
+  std::uint32_t track = 0, clip = 0;
+  std::int32_t predecessor = -1;
+};
+
+std::optional<std::vector<Predecessor>> resolve_tracks(const schema::ScenePackage& package,
+                                                       std::span<const schema::SolvedInterval> solved,
+                                                       ir::Diagnostics& diagnostics);
+
+}  // namespace palladion::eval
