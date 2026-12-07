@@ -182,7 +182,7 @@ class StyleMixin:
         return self
 
     def fade_to(self, color, alpha: float, family: bool = True):
-        if self.get_num_points() > 0:
+        if self._has_own_points():
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
             self.set_color(Color(new_color), family=False)
         if family:

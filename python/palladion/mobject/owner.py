@@ -33,6 +33,23 @@ class Owner(Mobject):
         super().__init__(node)
         self.add(*members)
 
+    def add(self, *mobjects) -> Owner:
+        """Adds members: their nodes become children of the owner's node."""
+        from .handle import scene_nodes
+
+        self._assert_valid_submobjects(mobjects)
+        self.node.add(*scene_nodes(mobjects, type(self).__name__))
+        return super().add(*mobjects)
+
+    def remove(self, *mobjects) -> Owner:
+        from .handle import family_nodes
+
+        for n in family_nodes([m for m in mobjects if any(s is m for s in self.submobjects)], type(self).__name__):
+            if n.parent is self.node:
+                self.node.children.remove(n)
+                n.parent = None
+        return super().remove(*mobjects)
+
     def _owns_members(self) -> bool:
         return True
 

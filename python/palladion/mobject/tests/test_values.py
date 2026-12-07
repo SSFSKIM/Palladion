@@ -107,3 +107,9 @@ def test_a_choice_that_needs_a_number_obeys_the_escape_rule() -> None:
     assert e.value.code == "TIME_VARYING_READ"
     with pytest.raises(DiagnosticError):
         float(a.get_center()[0])
+
+
+def test_a_coordinate_mask_adds_no_expression() -> None:
+    a = square().shift(point([R, R, 0]))
+    b = square().move_to(a, coor_mask=np.array([1, 0, 0]))
+    assert b.node.translation[0] is R and b.node.translation[1] == 0.0

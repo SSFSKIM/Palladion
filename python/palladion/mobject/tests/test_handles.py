@@ -117,3 +117,14 @@ def test_an_expression_translation_reaches_the_node() -> None:
     p = tri().shift(point([r, 0, 0]))
     assert p.node.translation[0] is r and p.node.translation[1:] == (0.0, 0.0)
     assert p.points.dtype == object
+
+
+def test_an_owners_members_follow_add_and_remove_and_the_scene_takes_the_owner() -> None:
+    a, b = tri("a"), tri("b")
+    world = InWorld(a, key="w")
+    world.add(b)
+    assert [n.key for n in world.node.children] == ["a", "b"] and world.submobjects == [a, b]
+    world.remove(a)
+    assert [n.key for n in world.node.children] == ["b"] and a.node.parent is None
+    with pytest.raises(ValueError, match="add its owner"):
+        Scene().add(b)

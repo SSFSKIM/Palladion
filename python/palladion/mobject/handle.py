@@ -235,6 +235,8 @@ class Mobject(StyleMixin):
 
     # -- what reads reduce ---------------------------------------------------------------
     def _has_own_points(self) -> bool:
+        if type(self)._point_groups is Mobject._point_groups:  # a wrapped node has geometry, the build's
+            return True
         return bool(self._carries() and any(len(a) for a, _ in self._point_groups(False)))
 
     def _geometry_family(self) -> list:

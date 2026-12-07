@@ -66,8 +66,11 @@ class Scene:
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
         frame 0, painted in this order after what is there."""
-        from palladion.mobject.handle import scene_nodes
+        from palladion.mobject.handle import Mobject, scene_nodes
 
+        for m in mobjects:
+            if isinstance(m, Mobject) and m.node is not None and m.node.parent is not None:
+                raise ValueError(f"{m!r} is a member of a {m.node.parent.type_name}: add its owner to the scene")
         self.core.add(*scene_nodes(mobjects, "Scene.add"))
         self._handles.extend(mobjects)
         return self

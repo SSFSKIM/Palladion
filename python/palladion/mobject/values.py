@@ -52,13 +52,37 @@ class Vector(np.ndarray):
             raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
         arrays = np.broadcast_arrays(*[np.asarray(i, dtype=object) if isinstance(i, np.ndarray) else
                                        np.array(i, dtype=object) for i in inputs])
-        out = [fold(fn(*args)) if any(isinstance(a, Expr) for a in args) else ufunc(*args)
-               for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
+        out = [_apply(ufunc, fn, args) for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
         shape = arrays[0].shape
         return point(out) if len(shape) == 1 else np.array(out, dtype=object).reshape(shape)
 
     def __repr__(self) -> str:
         return f"Vector({list(self)!r})"
+
+
+def _apply(ufunc, fn, args):
+    """One component of a ufunc over a `Vector`: adding no node where a number 0 or 1
+    makes the operation an identity (a coordinate mask, a zero offset)."""
+    if not any(isinstance(a, Expr) for a in args):
+        return ufunc(*args)
+    if len(args) == 2:
+        a, b = (fold(x) for x in args)
+        num_a, num_b = not isinstance(a, Expr), not isinstance(b, Expr)
+        if ufunc is np.multiply:
+            if (num_a and a == 0) or (num_b and b == 0):
+                return 0.0
+            if num_a and a == 1:
+                return b
+            if num_b and b == 1:
+                return a
+        if ufunc is np.add:
+            if num_a and a == 0:
+                return b
+            if num_b and b == 0:
+                return a
+        if ufunc is np.subtract and num_b and b == 0:
+            return a
+    return fold(fn(*args))
 
 
 def point(components):
