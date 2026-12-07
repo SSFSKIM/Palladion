@@ -45,8 +45,10 @@ struct SinkStats {
     uint64_t encoderFlushes = 0;    // times the encoder held `depth` frames and was told to finish them
 };
 
-// Bytes of frame data every sink in this process has read on the CPU, counted where the readback sinks map a frame
-// (Device::mapRead): the hardware paths' zero is measured at this boundary, not reported by the hardware sinks.
+// Bytes of frame data every sink in this process has read on the CPU, counted where the media library maps a frame
+// (the readback sinks' Device::mapRead, the library's one read of frame bytes). The hardware sinks have no such read:
+// their surfaces and buffers go to VideoToolbox or CUDA. This counter shows no readback ran beside them; on Vulkan the
+// RHI's SyncCounters::hostBarriers is the independent check that no GPU write was made visible to the host.
 uint64_t frameBytesReadOnCpu();
 
 class FrameSink {

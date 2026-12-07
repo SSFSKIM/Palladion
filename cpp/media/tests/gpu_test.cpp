@@ -253,8 +253,10 @@ protected:
         return s;
     }
     // The hardware sink's stream with `fault`, `inFlight` frames in flight and `delay` chain steps a frame, judged.
-    Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay, bool kept = false) {
+    Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay, bool kept = false,
+                       uint32_t depth = HardwareSinkOptions{}.depth) {
         HardwareSinkOptions o;
+        o.depth = depth;
         o.format = kHardware;
         o.output = g.out + "/" + name + ".mp4";
         o.fault = fault;
@@ -422,25 +424,54 @@ TEST_F(Encode, AnyOtherFinalTargetIsRefused) {
 }
 
 // FD12's negative controls, each with the GPU work delayed: every one must fail the decode check.
+// The source a decoded frame shows: every plane nearest that source and within 35 dB of it; -1 when none.
+long shown(const ref::DecodeCompare::Frame& f, size_t own) {
+    const double mse35 = 255.0 * 255.0 / std::pow(10.0, 3.5);
+    const size_t j = f.nearest_source[0];
+    for (int p = 0; p < 3; ++p) {
+        if (f.nearest_source[p] != j) return -1;
+        if ((j == own ? f.own_mse[p] : f.best_other_mse[p]) > mse35) return -1;
+    }
+    return long(j);
+}
+
+// What each frame of a control's stream shows, as its fault predicts it (sink.h).
+enum class Shows {
+    Past,    // read before its writes were submitted, from a pool surface: an earlier frame, or no frame
+    Behind,  // read before its writes were submitted, from a ring of `depth` buffers: frame i - depth, or no frame
+    Next,    // read after the next frame's writes completed: frame i + 1; the last frame, which nothing overwrites,
+             // itself
+};
+bool asPredicted(Shows s, long shows, size_t i, size_t depth) {
+    switch (s) {
+        case Shows::Past: return shows < long(i);
+        case Shows::Behind: return i >= depth ? shows == long(i - depth) : shows != long(i);
+        case Shows::Next: return shows == long(i + 1 < kFrames ? i + 1 : i);
+    }
+    return false;
+}
+
 TEST_F(Encode, EveryNegativeControlIsCaught) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     const bool metal = dev().caps().backend == rhi::Backend::Metal;
-    // Each control shows its fault by program order (sink.h), so how many frames it gets wrong is exact, on a loaded
-    // machine as on an idle one. Read before submission: every frame. Read after the next frame's writes completed:
-    // every frame but the last, which no later frame overwrites and which is read once written.
+    // Each control shows its fault by program order (sink.h), so how many frames it gets wrong, and what each shows
+    // instead, is exact, on a loaded machine as on an idle one. Read before submission: every frame wrong. Read after
+    // the next frame's writes completed: every frame but the last, which nothing overwrites and is read once written.
     struct Control {
         const char* name;
         SinkFault fault;
         uint32_t wrong;
+        Shows shows;
     };
     const Control controls[] = {
-        metal ? Control{"control-hand-off-before-completion", SinkFault::HandOffBeforeCompletion, kFrames}
-              : Control{"control-dropped-encoder-wait", SinkFault::DropEncoderWait, kFrames},
-        metal ? Control{"control-surface-reused-before-release", SinkFault::ReuseBeforeRelease, kFrames - 1}
-              : Control{"control-taken-back-before-release", SinkFault::TakeBackBeforeRelease, kFrames - 1},
+        metal ? Control{"control-hand-off-before-completion", SinkFault::HandOffBeforeCompletion, kFrames, Shows::Past}
+              : Control{"control-dropped-encoder-wait", SinkFault::DropEncoderWait, kFrames, Shows::Behind},
+        metal ? Control{"control-surface-reused-before-release", SinkFault::ReuseBeforeRelease, kFrames - 1, Shows::Next}
+              : Control{"control-taken-back-before-release", SinkFault::TakeBackBeforeRelease, kFrames - 1, Shows::Next},
     };
+    const size_t depth = HardwareSinkOptions{}.depth;
     const uint32_t delay = handoff::Sequence(dev(), kW, kH).delaySteps();
-    for (const auto& [name, fault, wrong] : controls)
+    for (const auto& [name, fault, wrong, shows] : controls)
         for (uint32_t inFlight : {1u, 3u}) {
             // The same structure with the rule kept is right on every frame, so the rule alone makes the difference.
             const Judged kept = hardwareRun(std::string(name) + "-kept-" + std::to_string(inFlight), fault, inFlight, delay, true);
@@ -451,8 +482,20 @@ TEST_F(Encode, EveryNegativeControlIsCaught) {
             // Caught by what the frames show, not by frames gone missing.
             EXPECT_EQ(j.d.decoded_frames, kFrames) << name;
             EXPECT_EQ(j.wrong, wrong) << name << ", " << inFlight << " in flight";
+            std::string unexpected;
+            for (size_t i = 0; i < j.d.frames.size(); ++i)
+                if (const long s = shown(j.d.frames[i], i); !asPredicted(shows, s, i, depth))
+                    unexpected += " " + std::to_string(i) + "->" + std::to_string(s);
+            EXPECT_EQ(unexpected, "") << name << ", " << inFlight << " in flight: frames that show (->) other than the "
+                                      << "fault predicts (-1: no source)";
             std::printf("[ control  ] %s, %u in flight: %u of %u frames wrong\n", name, inFlight, j.wrong, kFrames);
         }
+    if (metal) {  // the withheld frame at the smallest depth: back-pressure must not wait for it
+        const Judged j = hardwareRun("control-surface-reused-before-release-depth-1", SinkFault::ReuseBeforeRelease, 3,
+                                     delay, false, 1);
+        EXPECT_EQ(j.d.decoded_frames, kFrames);
+        EXPECT_EQ(j.wrong, kFrames - 1) << "depth 1";
+    }
 }
 
 }  // namespace

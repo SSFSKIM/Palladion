@@ -102,10 +102,7 @@ public:
 
     ~VtSink() override {
         if (!finished_) finish();
-        if (session_) {
-            VTCompressionSessionInvalidate(session_);
-            CFRelease(session_);
-        }
+        if (session_) CFRelease(session_);  // invalidated by finish()
     }
 
     bool ok() const {
@@ -124,7 +121,7 @@ public:
             // (A frame the ReuseBeforeRelease control withholds reaches the encoder only after the next is recorded.)
             const uint64_t withheld = deferred_.pb ? 1 : 0;
             std::unique_lock lock(m_);
-            while (submitted_ - stats_.frames >= std::max(o_.depth, 1u) && error_.empty()) {
+            while (submitted_ - withheld - stats_.frames >= std::max(o_.depth, 1u) && error_.empty()) {
                 if (delivered_ + withheld == submitted_) {
                     lock.unlock();
                     const OSStatus s = VTCompressionSessionCompleteFrames(session_, kCMTimeInvalid);
@@ -138,15 +135,17 @@ public:
                     cv_.wait(lock);
                 }
             }
+            if (!error_.empty()) return false;
         }
         evict(enc);
         CVPixelBufferRef pb = nullptr;
-        if (o_.fault == SinkFault::ReuseBeforeRelease && held_) {
+        const bool reuse = o_.fault == SinkFault::ReuseBeforeRelease && !o_.controlKept;  // the twin takes the pool's
+        if (reuse && held_) {
             pb = CVPixelBufferRetain(held_);
         } else if (CVReturn r = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool_, &pb); r != kCVReturnSuccess) {
             return fail("the encoder's pool handed out no surface (" + std::to_string(int(r)) + ")");
         }
-        if (o_.fault == SinkFault::ReuseBeforeRelease && !held_) held_ = CVPixelBufferRetain(pb);
+        if (reuse && !held_) held_ = CVPixelBufferRetain(pb);
         CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, primaries_, kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, transfer_, kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, matrix_, kCVAttachmentMode_ShouldPropagate);
@@ -175,6 +174,10 @@ public:
         enc.handOff(s->chroma);
         open_ = {pb, s, recorded_++};
         if (o_.fault == SinkFault::HandOffBeforeCompletion && !o_.controlKept) {
+            {
+                std::lock_guard lock(m_);
+                ++submitted_;  // given to the encoder now, whether or not the caller goes on to submit
+            }
             deliver(pb, open_.frame);  // the encoder reads the surface before this frame's writes are submitted
             open_.pb = nullptr, open_.delivered = true;
             if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(open_.frame)); e != noErr)
@@ -188,7 +191,7 @@ public:
         convert_.submitted();
         const Open f = open_;
         open_ = {};
-        {
+        if (!f.delivered) {
             std::lock_guard lock(m_);
             ++submitted_;
         }
@@ -210,6 +213,9 @@ public:
                 if (deferred_.pb) {
                     dev_.wait(serial);  // the encoder's read of the previous frame comes after this frame's writes
                     deliver(deferred_.pb, deferred_.frame);
+                    // and before the next frame's: it shows exactly this frame.
+                    if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(deferred_.frame)); e != noErr)
+                        fail(status("VTCompressionSessionCompleteFrames", e));
                 }
                 deferred_ = f;
                 break;
@@ -233,9 +239,13 @@ public:
             std::unique_lock lock(m_);
             cv_.wait(lock, [&] { return delivered_ == submitted_; });
         }
-        if (session_)
+        if (session_) {
             if (OSStatus s = VTCompressionSessionCompleteFrames(session_, kCMTimeInvalid); s != noErr)
                 fail(status("VTCompressionSessionCompleteFrames", s));
+            // No callback runs and no surface is read after this, drained or not: then the output closes and the
+            // surfaces go back.
+            VTCompressionSessionInvalidate(session_);
+        }
         if (mux_) {
             const bool exited = mux_->close();
             if (!exited) fail(mux_->diagnostics());
