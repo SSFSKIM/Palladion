@@ -383,5 +383,39 @@ TEST_F(Sync, CompletionDropsReadersButNotAWritesObligation) {
     EXPECT_EQ(v.memory[0].srcStages, uint32_t(kUseComputeShader)) << "the completed reads are dropped, the writes stay";
 }
 
+// K2.d (the copy queue is opt-in until then). The copy queue writes x (batch 1); one main submission (batch 2) records
+// an empty native pass declaring a fragment write of x, then a compute read: the read must wait for batch 1 itself.
+TEST_F(Sync, DISABLED_K2d_CopyQueueWaitSurvivesADeclaredWrite) {
+    std::vector<Use> copy = {copyDestinationUse(&x)};
+    Derived c;
+    derive(c, copy, 1, 1, true, noLayouts, stateOf);
+    std::vector<Use> declared = {bufferUse(&x, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true)};
+    std::vector<Use> read = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
+    Derived a, b;
+    derive(a, declared, 0, 2, true, noLayouts, stateOf);
+    derive(b, read, 0, 2, true, noLayouts, stateOf);
+    uint32_t waited = 0;
+    for (const Derived* d : {&a, &b})
+        for (const QueueWait& w : d->waits)
+            if (w.batch == 1) waited |= w.dstStages;
+    EXPECT_EQ(waited & kUseComputeShader, uint32_t(kUseComputeShader)) << "the declared write may have run nothing";
+}
+
+// K2.d. A copy-queue encoder (batch 1) writes x; writeBuffer(x) while it is open (upload batch 2, run first, on the
+// main queue); submit; a main-queue read of x (batch 3) must wait for the copy, which ran after the upload.
+TEST_F(Sync, DISABLED_K2d_PrependedUploadDoesNotMaskACopyQueueWrite) {
+    std::vector<Use> copy = {copyDestinationUse(&x)};
+    Derived c;
+    derive(c, copy, 1, 1, true, noLayouts, stateOf);
+    UploadSync u;
+    deriveUpload(u, uploadUse(&x), 2, 1, noLayouts, x.sync);
+    std::vector<Use> read = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
+    Derived r;
+    derive(r, read, 0, 3, true, noLayouts, stateOf);
+    bool waited = false;
+    for (const QueueWait& w : r.waits) waited = waited || (w.batch == 1 && (w.dstStages & kUseComputeShader));
+    EXPECT_TRUE(waited) << "the upload ran before the copy-queue write; the read must wait for that write";
+}
+
 }  // namespace
 }  // namespace palladion::rhi::detail
