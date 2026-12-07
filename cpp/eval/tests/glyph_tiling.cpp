@@ -67,7 +67,7 @@ std::vector<std::vector<std::uint32_t>> glyph_children(ir::PackageBuild& b) {
 // and, when it declares glyphs, its items (one outline resource per outline of the batch) bound
 // to its Glyph children by key.
 bool typeset_stage(ir::PackageBuild& b, std::uint32_t node, const Typeset& ts,
-                   std::span<const std::uint32_t> glyphs, ir::Diagnostics& d) {
+                   std::span<const std::uint32_t> glyphs, ir::Diagnostics& d, GlyphBinding binding) {
   const PldTsResults& r = *ts.out;
   const PldTsContent& c = ts.content();
   auto result = std::make_unique<S::TypesetResultT>();
@@ -94,7 +94,7 @@ bool typeset_stage(ir::PackageBuild& b, std::uint32_t node, const Typeset& ts,
   }
   if (!glyphs.empty()) {
     const auto keys = item_keys(ts.ranges());
-    const auto bound = bind_glyphs(declared, keys, GlyphBinding::Declared, "Equation", d);
+    const auto bound = bind_glyphs(declared, keys, binding, nodes[node]->kind.AsText() ? "Text" : "Equation", d);
     if (!bound) return false;
     std::map<std::uint32_t, std::uint32_t> resource_of;  // outline -> resource
     for (std::size_t i = 0; i < c.item_count; ++i) {
@@ -113,14 +113,16 @@ bool typeset_stage(ir::PackageBuild& b, std::uint32_t node, const Typeset& ts,
 }
 
 std::unique_ptr<Built> build_typeset(Package& s, const std::vector<std::uint32_t>& nodes, const Typeset& ts,
-                                     ir::Diagnostics& d, const std::function<void(ir::PackageBuild&)>& before_entities) {
-  auto pb = ir::PackageBuild::from_wire(s.wire(), d);
+                                     ir::Diagnostics& d, const std::function<void(ir::PackageBuild&)>& before_entities,
+                                     GlyphBinding binding) {
+  const auto wire = s.wire();  // the build keeps spans into it until finish
+  auto pb = ir::PackageBuild::from_wire(wire, d);
   if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
       !ir::bake_stage(*pb, d))
     return nullptr;
   const auto children = glyph_children(*pb);
   for (auto node : nodes)
-    if (!typeset_stage(*pb, node, ts, children[node], d)) return nullptr;
+    if (!typeset_stage(*pb, node, ts, children[node], d, binding)) return nullptr;
   if (before_entities) before_entities(*pb);
   if (!ir::entity_stage(*pb, d)) return nullptr;
   auto built = pb->finish(d);
@@ -139,14 +141,22 @@ void style(Package& s, std::uint32_t n) {
 
 // An Equation node at (x, y), with a Glyph child per item when `glyphs`.
 std::uint32_t equation(Package& s, const std::string& tex, const Typeset& ts, bool glyphs, std::string key,
-                       std::array<double, 2> at) {
-  S::EquationT eq;
-  eq.source = tex;
-  eq.style = std::make_unique<S::TextStyleT>();
-  eq.style->font_size = kEm;
+                       std::array<double, 2> at, bool text) {
   S::NodeKindUnion k;
-  k.Set(std::move(eq));
-  const auto e = s.add(std::move(k), 0, "MathTex");
+  if (text) {
+    S::TextT t;
+    t.source = tex;
+    t.style = std::make_unique<S::TextStyleT>();
+    t.style->font_size = kEm;
+    k.Set(std::move(t));
+  } else {
+    S::EquationT eq;
+    eq.source = tex;
+    eq.style = std::make_unique<S::TextStyleT>();
+    eq.style->font_size = kEm;
+    k.Set(std::move(eq));
+  }
+  const auto e = s.add(std::move(k), 0, text ? "Text" : "MathTex");
   s.pkg->composition->nodes[e]->key = std::move(key);
   s.base(e, P::Translation, constant({at[0], at[1], 0}));
   style(s, e);

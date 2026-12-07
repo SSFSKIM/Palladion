@@ -37,20 +37,23 @@ std::vector<std::vector<std::uint32_t>> glyph_children(ir::PackageBuild& build);
 /// What K9's typeset stage writes for one typeset node: its outlines as one path in frame units,
 /// and, when it declares `glyphs`, its items bound to them by key (bind_glyphs).
 bool typeset_stage(ir::PackageBuild& build, std::uint32_t node, const Typeset& ts,
-                   std::span<const std::uint32_t> glyphs, ir::Diagnostics& diagnostics);
+                   std::span<const std::uint32_t> glyphs, ir::Diagnostics& diagnostics,
+                   GlyphBinding binding = GlyphBinding::Declared);
 
 /// The build's stages with the stand-in typesetting `nodes` from `ts`; `before_entities` may
 /// change the package after typesetting (the tests' tampering).
 std::unique_ptr<Built> build_typeset(Package& scene, const std::vector<std::uint32_t>& nodes, const Typeset& ts,
                                      ir::Diagnostics& diagnostics,
-                                     const std::function<void(ir::PackageBuild&)>& before_entities = {});
+                                     const std::function<void(ir::PackageBuild&)>& before_entities = {},
+                                     GlyphBinding binding = GlyphBinding::Declared);
 
 /// A filled style, no stroke.
 void style(Package& scene, std::uint32_t node);
 
-/// An Equation node at (x, y) declaring a Glyph child per item of `ts` when `glyphs`.
+/// An Equation node (a Text node when `text`) at (x, y) declaring a Glyph child per item of
+/// `ts` when `glyphs`.
 std::uint32_t equation(Package& scene, const std::string& tex, const Typeset& ts, bool glyphs, std::string key,
-                       std::array<double, 2> at = {-2, 0});
+                       std::array<double, 2> at = {-2, 0}, bool text = false);
 
 /// The tiling's equation: 14 items.
 extern const std::string kTilingTex;

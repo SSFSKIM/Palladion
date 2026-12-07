@@ -79,7 +79,7 @@ std::optional<std::vector<std::uint32_t>> bind_glyphs(std::span<const GlyphKey> 
 
 bool check_glyph_nodes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
-  if (!nodes) return true;
+  const std::uint32_t node_count = nodes ? nodes->size() : 0;
   bool ok = true;
   // One typeset result per node, where any holds items: which result a glyph binds to and which
   // the whole form draws are then the same.
@@ -110,16 +110,26 @@ bool check_glyph_nodes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         }
     }
   std::map<std::uint32_t, std::vector<bool>> named;  // typeset node -> its items named so far
-  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+  for (std::uint32_t i = 0; i < node_count; ++i) {
     const S::Node& n = *nodes->Get(i);
     const S::Glyph* g = n.kind_as_Glyph();
     if (!g) continue;
     const std::string name = "node " + std::to_string(i);
     const std::int32_t parent = n.parent();
-    const S::NodeKind pk = parent >= 0 && std::uint32_t(parent) < nodes->size() ? nodes->Get(std::uint32_t(parent))->kind_type()
-                                                                                 : S::NodeKind::NONE;
-    if (pk != S::NodeKind::Text && pk != S::NodeKind::Equation) {
+    const S::Node* pn = parent >= 0 && std::uint32_t(parent) < node_count ? nodes->Get(std::uint32_t(parent)) : nullptr;
+    const flatbuffers::String* source = !pn                  ? nullptr
+                                        : pn->kind_as_Text() ? pn->kind_as_Text()->source()
+                                        : pn->kind_as_Equation() ? pn->kind_as_Equation()->source()
+                                                                 : nullptr;
+    if (!pn || (!pn->kind_as_Text() && !pn->kind_as_Equation())) {
       ok = invalid(d, name + ": a Glyph's parent is a Text or an Equation", n.id()) && ok;
+      continue;
+    }
+    // Its key's range is unknown (both ends the sentinel) or bytes of the parent's source.
+    const std::uint32_t length = source ? source->size() : 0;
+    const bool unknown = g->source_start() == kNoRange && g->source_end() == kNoRange;
+    if (!unknown && !(g->source_start() <= g->source_end() && g->source_end() <= length)) {
+      ok = invalid(d, name + ": its source range is neither unknown nor bytes of its parent's source", n.id()) && ok;
       continue;
     }
     const S::TypesetResult* r = typeset.of(std::uint32_t(parent));
@@ -139,7 +149,7 @@ bool check_glyph_nodes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   for (const auto& [parent, used] : named)
     if (std::find(used.begin(), used.end(), false) != used.end())
       ok = invalid(d, "node " + std::to_string(parent) + ": an item of its typeset result has no Glyph node",
-                   nodes->Get(parent)->id()) && ok;
+                   parent < node_count ? nodes->Get(parent)->id() : 0) && ok;
   for (const auto& [node, k] : keys)
     if (!named.count(node))
       ok = invalid(d, "node " + std::to_string(node) + ": its typeset result holds items but it declares no Glyph") && ok;

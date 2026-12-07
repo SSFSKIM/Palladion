@@ -281,10 +281,10 @@ TEST(GlyphNodes, ReWrappedTextKeepsItsGlyphsAtTheirNewPlaces) {
   EXPECT_GT(moved, 0u) << "no glyph moved to another line";
   Forms f;
   Package whole, split;
-  const auto nw = equation(whole, text, narrow, false, "t");
-  f.node = equation(split, text, wide, true, "t");
-  f.whole = build_typeset(whole, {nw}, narrow, d);
-  f.split = build_typeset(split, {f.node}, narrow, d);
+  const auto nw = equation(whole, text, narrow, false, "t", {-2, 0}, true);
+  f.node = equation(split, text, wide, true, "t", {-2, 0}, true);
+  f.whole = build_typeset(whole, {nw}, narrow, d, {}, GlyphBinding::Rewrapped);
+  f.split = build_typeset(split, {f.node}, narrow, d, {}, GlyphBinding::Rewrapped);
   ASSERT_TRUE(f.whole && f.split) << messages(d);
   f.ew = evaluator(*f.whole);
   f.es = evaluator(*f.split);
@@ -300,6 +300,10 @@ TEST(GlyphNodes, ReWrappedTextKeepsItsGlyphsAtTheirNewPlaces) {
     float worst = 0;
     for (std::size_t i = 0; i < a.rgba.size(); i += 4) {
       inked += a.rgba[i + 3] > 0;
+      // Colour is premultiplied: it may move only with its alpha.
+      for (int c = 0; c < 3; ++c)
+        EXPECT_LE(std::fabs(a.rgba[i + c] - b.rgba[i + c]), std::fabs(a.rgba[i + 3] - b.rgba[i + 3]) + 1e-4f / 255)
+            << render::tier0::mode_name(mode) << " pixel " << i / 4;
       if (a.rgba[i + 3] == b.rgba[i + 3]) continue;
       const int x = int((i / 4) % kW), y = int((i / 4) / kW);
       const double fx = (x + 0.5 - kW / 2.0) * 8.0 / kH, fy = (kH / 2.0 - y - 0.5) * 8.0 / kH, pad = 4 * 8.0 / kH;
@@ -363,6 +367,17 @@ TEST(GlyphNodes, ABuiltBindingIsCheckedAgainstItsKeys) {
               again->items = results.back()->items;
               results.push_back(std::move(again));
             }).find("more than one typeset result"),
+            std::string::npos);
+  // A key (on the glyph and its item alike) whose range is not bytes of the source.
+  EXPECT_NE(refusal([](ir::PackageBuild& pb, std::uint32_t e) {
+              auto* g = pb.object().composition->nodes[e + 1]->kind.AsGlyph();
+              auto& it = pb.object().baked->typeset.back()->items[g->item];
+              g->source_start = 1000, g->source_end = 1001;
+              std::array<double, 6> m;
+              for (int k = 0; k < 6; ++k) m[std::size_t(k)] = it.transform()->Get(k);
+              it = S::TypesetItem(it.outline(), flatbuffers::span<const double, 6>(m.data(), 6), 1000, 1001, 0,
+                                  it.flags());
+            }).find("source range"),
             std::string::npos);
   // An item outline whose verbs and points disagree.
   EXPECT_NE(refusal([](ir::PackageBuild& pb, std::uint32_t) {
