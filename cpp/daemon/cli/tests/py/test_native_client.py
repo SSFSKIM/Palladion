@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import flatbuffers
@@ -34,15 +35,17 @@ DAEMON, WAIT = k3.DAEMON, k3.WAIT
 BUILD = build_id_of(DAEMON)
 
 
-def argv(rt, *command, sock=None, daemon=DAEMON, project="native", hello=None, stall=None, start=None,
-         replay=True, resources=(), zeros=(), payload_zeros=None, progress=None, progress_throw=None, go=None,
-         daemon_args=()):
+def argv(rt, *command, sock=None, daemon=DAEMON, project="native", raw_project=None, hello=None, stall=None,
+         start=None, replay=True, resources=(), zeros=(), payload_zeros=None, progress=None, progress_throw=None,
+         hold_after_throw=None, go=None, between=None, out=None, daemon_args=()):
     (rt.dir / project).mkdir(exist_ok=True)
     a = [PROBE, "--socket", str(sock or rt.socket), "--daemon", str(daemon), "--project", str(rt.dir / project)]
     for x in ("--test-jobs", "--idle-exit", "900", *daemon_args):
         a += ["--daemon-arg", x]
     for flag, v in (("--hello", hello), ("--stall", stall), ("--start", start), ("--payload-zeros", payload_zeros),
-                    ("--progress", progress), ("--progress-throw", progress_throw), ("--go", go)):
+                    ("--progress", progress), ("--progress-throw", progress_throw),
+                    ("--hold-after-throw", hold_after_throw), ("--go", go), ("--between", between),
+                    ("--out", out), ("--raw-project", raw_project)):
         if v is not None:
             a += [flag, str(v)]
     if not replay:
@@ -55,16 +58,26 @@ def argv(rt, *command, sock=None, daemon=DAEMON, project="native", hello=None, s
 
 
 class Probe:
-    """The probe running one command in its own process."""
+    """The probe running its commands in its own process. `closed` names standard descriptors
+    (0, 1, 2) the probe starts with closed; `cwd` is its working directory."""
 
-    def __init__(self, rt, *command, **kw):
-        self.proc = subprocess.Popen(argv(rt, *command, **kw), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     text=True)
+    def __init__(self, rt, *command, closed=(), cwd=None, **kw):
+        self.out = kw.get("out")
+        a = argv(rt, *command, **kw)
+        if closed:
+            a = ["/bin/sh", "-c", 'exec "$@" ' + " ".join(f"{fd}<&-" if fd == 0 else f"{fd}>&-" for fd in closed),
+                 "sh", *a]
+        self.proc = subprocess.Popen(a, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
 
     def result(self, timeout=WAIT) -> dict:
-        out, err = self.proc.communicate(timeout=timeout)
+        try:
+            out, err = self.proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()  # not communicate(): a daemon it started may hold its pipes
+            self.proc.wait()
+            raise AssertionError(f"the probe did not finish within {timeout} s") from None
         assert self.proc.returncode == 0, err
-        r = json.loads(out)
+        r = json.loads(Path(self.out).read_text() if self.out else out)
         r["payload"] = bytes.fromhex(r["payload"])
         return r
 
@@ -86,6 +99,124 @@ def the_daemon(rt) -> int:
     return next(iter(live_daemons(rt)))
 
 
+def protocol_error_frame(text: str) -> bytes:
+    b = flatbuffers.Builder(128)
+    message = b.CreateString(text)
+    w.ProtocolErrorStart(b)
+    w.ProtocolErrorAddMessage(b, message)
+    return protocol._message(b, w.Body.ProtocolError, w.ProtocolErrorEnd(b))
+
+
+def started_frame(request: int = 1) -> bytes:
+    b = flatbuffers.Builder(64)
+    w.StartedStart(b)
+    w.StartedAddRequest(b, request)
+    return protocol._message(b, w.Body.Started, w.StartedEnd(b))
+
+
+def queued_frame(request: int = 1) -> bytes:
+    b = flatbuffers.Builder(64)
+    w.QueuedStart(b)
+    w.QueuedAddRequest(b, request)
+    return protocol._message(b, w.Body.Queued, w.QueuedEnd(b))
+
+
+def result_frame(payload: bytes = b"", resources: tuple[int, ...] = (), request: int = 1) -> bytes:
+    b = flatbuffers.Builder(256)
+    data = b.CreateByteVector(payload)
+    w.ResultStartResourcesVector(b, len(resources))
+    for size in reversed(resources):
+        b.PrependUint64(size)
+    sizes = b.EndVector()
+    w.ResultStart(b)
+    w.ResultAddRequest(b, request)
+    w.ResultAddStatus(b, w.JobStatus.Ok)
+    w.ResultAddPayload(b, data)
+    w.ResultAddResources(b, sizes)
+    return protocol._message(b, w.Body.Result, w.ResultEnd(b))
+
+
+def greet(conn) -> None:
+    """A fake daemon's handshake: reads the Hello and answers it as this build, from this pid."""
+    k3.read_frame(conn)
+    conn.sendall(k3.welcome_frame(BUILD, os.getpid()))
+
+
+# A daemon played by another process (so a client that wrongly kills it kills only it), on the
+# connection stop() makes: it reads the pipelined Hello and Submit, then answers by its mode.
+# argv: the socket path, the build id, the mode and its arguments.
+STOP_FAKE = r"""
+import os, socket, struct, sys, time
+import flatbuffers
+from palladion.client import protocol
+from palladion.client import wire_fb as w
+
+path, build_id, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+
+
+def read_frame(conn):
+    data = b""
+    while len(data) < 8:
+        chunk = conn.recv(8 - len(data))
+        assert chunk, "the client closed the connection"
+        data += chunk
+    n = struct.unpack_from("<I", data)[0]
+    body = b""
+    while len(body) < n:
+        chunk = conn.recv(n - len(body))
+        assert chunk, "the client closed the connection mid-frame"
+        body += chunk
+    return body
+
+
+def welcome(build, pid):
+    b = flatbuffers.Builder(256)
+    bid, proto = b.CreateString(build), b.CreateString(protocol.protocol_id())
+    w.WelcomeStart(b)
+    w.WelcomeAddBuildId(b, bid)
+    w.WelcomeAddProtocol(b, proto)
+    w.WelcomeAddPid(b, pid)
+    return protocol._message(b, w.Body.Welcome, w.WelcomeEnd(b))
+
+
+def queued():
+    b = flatbuffers.Builder(64)
+    w.QueuedStart(b)
+    w.QueuedAddRequest(b, 1)
+    return protocol._message(b, w.Body.Queued, w.QueuedEnd(b))
+
+
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+server.listen(8)
+print("ready", flush=True)
+conn = server.accept()[0]
+read_frame(conn)  # Hello
+read_frame(conn)  # Submit(shutdown), pipelined
+if mode == "welcome":  # a Welcome stop may not use (argv: its build, its pid or "self"), then silence
+    conn.sendall(welcome(sys.argv[4], os.getpid() if sys.argv[5] == "self" else int(sys.argv[5])))
+elif mode == "flood":  # a Welcome, then Queued frames faster than they are read, for ever
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 << 20)
+    conn.sendall(welcome(build_id, os.getpid()))
+    blob = queued() * 25000
+    try:
+        while True:
+            conn.sendall(blob)
+    except OSError:
+        pass  # the client closed
+while True:
+    time.sleep(60)
+"""
+
+
+class StopFake(k3.Fake):
+    def __init__(self, rt, mode: str, *args: str):
+        self.path = rt.dir / f"stop-{mode}.sock"
+        self.proc = subprocess.Popen([sys.executable, "-c", STOP_FAKE, str(self.path), BUILD, mode, *args],
+                                     stdout=subprocess.PIPE, text=True)
+        assert self.proc.stdout.readline().strip() == "ready"
+
+
 # ------------------------------------------------------------- runtime directory, start lock
 
 
@@ -96,7 +227,10 @@ def test_the_runtime_directory_must_be_private_and_the_path_short(rt):
     r = probe(rt, "connect", sock=wide / "palladiond.sock")
     assert not r["ok"] and "has mode 755; it must be 700" in r["error"], r
     r = probe(rt, "connect", sock=Path("/tmp/palladiond-k9-test.sock"))
-    assert not r["ok"] and ("belongs to uid 0" in r["error"] or "has mode 1777" in r["error"]), r
+    # /tmp is root's, mode 1777: another user's directory to a user; to root its own, and too wide
+    # (the client shows the permission bits, 777).
+    expected = "has mode 777; it must be 700" if os.getuid() == 0 else "belongs to uid 0"
+    assert not r["ok"] and expected in r["error"], r
     r = probe(rt, "connect", sock=rt.dir / ("d" * 120) / "palladiond.sock")
     assert not r["ok"] and "over this platform's limit" in r["error"] and "PALLADION_RUNTIME_DIR" in r["error"], r
     assert not list(rt.dir.rglob("*.log"))  # nothing was started
@@ -109,6 +243,20 @@ def test_the_runtime_directory_must_be_private_and_the_path_short(rt):
     assert r["ok"] and r["payload"] == b"x" and len(started(r)) == 1, r
     r = probe(rt, "connect", sock=longest.with_name(name + "x"))
     assert not r["ok"] and "over this platform's limit" in r["error"], r
+
+
+def test_a_relative_socket_is_taken_from_the_working_directory(rt):
+    # Its runtime directory is the working directory: checked, and a daemon started there.
+    wide = rt.dir / "wide"
+    wide.mkdir()
+    wide.chmod(0o755)
+    r = probe(rt, "connect", sock="s.sock", cwd=wide)
+    assert not r["ok"] and f"the runtime directory {wide.resolve()} has mode 755" in r["error"], r
+    private = rt.dir / "private"
+    private.mkdir(mode=0o700)
+    r = probe(rt, "call", "test.echo", "x", sock="s.sock", cwd=private)
+    assert r["ok"] and r["payload"] == b"x" and len(started(r)) == 1, r
+    assert (private / "s.sock").is_socket()
 
 
 def race(rt) -> list[dict]:
@@ -145,12 +293,38 @@ def test_two_clients_that_find_the_daemon_dead_start_exactly_one(rt):
         assert rt.daemon_pids() == seen
 
 
-def test_a_starter_that_gives_up_does_not_let_a_second_daemon_start(rt):
-    slow = probe(rt, "connect", start=0.5, daemon_args=("--test-delay-listen", "3"))
+@pytest.mark.parametrize("closed", [(), (0,), (0, 1, 2)], ids=["stdio open", "stdin closed", "stdio closed"])
+def test_a_starter_that_gives_up_does_not_let_a_second_daemon_start(rt, closed):
+    # With the starter's standard descriptors closed, the lock and the ready pipe would take
+    # their numbers; the daemon must still be handed the lock, not /dev/null in its place.
+    out = rt.dir / "slow.json" if 1 in closed else None
+    slow = Probe(rt, "connect", start=0.5, daemon_args=("--test-delay-listen", "3"), closed=closed,
+                 out=out).result()
     assert not slow["ok"] and "did not listen within 0.5 s" in slow["error"], slow
     b = probe(rt, "connect")
     assert b["ok"] and not started(b), b
     assert rt.daemon_pids() == {b["pid"]}
+
+
+def test_a_client_with_stdout_closed_reads_the_build_id_and_starts_a_daemon(rt):
+    out = rt.dir / "probe.json"
+    r = Probe(rt, "call", "test.echo", "x", closed=(1,), out=out).result()
+    assert r["ok"] and r["payload"] == b"x" and len(started(r)) == 1, r
+
+
+def test_a_daemon_log_that_cannot_be_opened_starts_nothing(rt):
+    # Without its log the daemon would inherit the starter's stdout and stderr.
+    home = rt.dir / "nolog"
+    home.mkdir(mode=0o700)
+    sock = home / "palladiond.sock"
+    log = home / "palladiond.sock.log"
+    log.mkdir()
+    try:
+        r = Probe(rt, "connect", sock=sock).result(timeout=30)
+        assert not r["ok"] and f"cannot open the daemon's log {log}" in r["error"], r
+        assert "palladiond was not started" in r["error"] and not started(r) and not sock.exists()
+    finally:
+        log.rmdir()
 
 
 # ------------------------------------------------------------------------------ handshake
@@ -293,29 +467,90 @@ def test_a_send_that_fails_after_started_is_not_sent_again(rt):
         assert not k3.kills(r["events"])
 
 
-def protocol_error_frame(text: str) -> bytes:
-    b = flatbuffers.Builder(128)
-    message = b.CreateString(text)
-    w.ProtocolErrorStart(b)
-    w.ProtocolErrorAddMessage(b, message)
-    return protocol._message(b, w.Body.ProtocolError, w.ProtocolErrorEnd(b))
-
-
-def test_a_send_that_fails_on_a_protocol_error_is_not_sent_again(rt):
-    # The daemon answers the request's first bytes with ProtocolError and closes while the
-    # client still writes: the error is the cause, so the job's fate is unknown, not "lost".
+@pytest.mark.parametrize("answer, why", [
+    (protocol_error_frame("refused"), "the daemon answered with ProtocolError: refused"),
+    (started_frame(request=2), "sent a Started message"),
+    (protocol.submit(1, "test.echo", {}, b"", []), "sent a Submit message"),
+], ids=["ProtocolError", "Started of another request", "a client's message"])
+def test_a_send_that_fails_on_a_protocol_error_is_not_sent_again(rt, answer, why):
+    # The daemon answers the request's first bytes and closes while the client still writes.
+    # Only a Queued for the request may come before a drained end that means "ran nothing";
+    # anything else is the cause, so the job's fate is unknown and it is not sent again.
     path = rt.dir / "strict.sock"
 
     def script(conn):
-        k3.read_frame(conn)  # Hello
-        conn.sendall(k3.welcome_frame(BUILD, os.getpid()))
+        greet(conn)
         conn.recv(8)
-        conn.sendall(protocol_error_frame("refused"))
+        conn.sendall(answer)
 
     done = k3.fake_daemon(path, script)
     r = probe(rt, "call", "test.echo", "", sock=path, hello=2, zeros=[8 << 20])
     done()
-    assert r["kind"] == "OutcomeUnknown" and "not sent again" in r["error"], r
+    assert r["kind"] == "OutcomeUnknown" and "not sent again" in r["error"] and why in r["error"], r
+
+
+def test_a_job_whose_write_fails_at_a_drained_end_is_resent_at_most_three_times(rt):
+    # Each connection is greeted, takes a few bytes of the Submit and ends, with no Started,
+    # while the client still writes: a failed write, then a clean end. The job ran nothing, so
+    # it is sent again, three times, and then the client gives up.
+    path = rt.dir / "drop.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(8)
+    server.settimeout(0.05)
+    served, failures, stop = [], [], threading.Event()
+
+    def serve():
+        while not stop.is_set():
+            try:
+                conn, _ = server.accept()
+            except TimeoutError:
+                continue
+            with conn:
+                conn.settimeout(WAIT)
+                try:
+                    greet(conn)
+                    conn.recv(64)
+                    served.append(1)
+                except Exception as e:  # noqa: BLE001 - reported to the test
+                    failures.append(e)
+
+    t = threading.Thread(target=serve)
+    t.start()
+    try:
+        r = probe(rt, "call", "test.echo", "", sock=path, hello=5, zeros=[8 << 20])
+    finally:
+        stop.set()
+        t.join(WAIT)
+        server.close()
+    assert not failures, failures
+    assert len(served) == 4, (served, r)
+    assert r["kind"] == "DaemonError" and "went away 4 times before job test.echo started" in r["error"], r
+    assert len([e for e in r["events"] if "was queued; it never started, so sending it again" in e]) == 3, r
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="on macOS a write to a peer that shut its read half succeeds "
+                                                     "(the bytes are dropped), so no write fails")
+def test_the_drain_after_a_failed_write_is_bounded_by_the_stall_timeout(rt):
+    # The peer stops reading for good but keeps its write half open: the write fails and the
+    # drain that follows waits stall_timeout, not hello_timeout.
+    path = rt.dir / "halfshut.sock"
+    release = threading.Event()
+
+    def script(conn):
+        greet(conn)
+        conn.recv(64)
+        conn.shutdown(socket.SHUT_RD)
+        release.wait(WAIT)
+
+    done = k3.fake_daemon(path, script)
+    begun = time.monotonic()
+    r = probe(rt, "call", "test.echo", "", sock=path, hello=60, stall=0.5, zeros=[8 << 20])
+    elapsed = time.monotonic() - begun
+    release.set()
+    done()
+    assert r["kind"] == "OutcomeUnknown" and "did not end within 0.5 s" in r["error"], r
+    assert elapsed < 30, elapsed
 
 
 # --------------------------------------------------------------------------- answers
@@ -328,18 +563,18 @@ def test_an_answer_that_begins_and_stalls_is_given_up_without_a_kill(rt):
         assert fake.proc.poll() is None and not k3.kills(r["events"])
 
 
-@pytest.mark.parametrize("frame", [
-    struct.pack("<IB3x", 4, 3) + b"xxxx",  # an unknown frame type
-    struct.pack("<IB3B", 4, 1, 0, 1, 0) + b"xxxx",  # reserved bytes that are not zero
-    struct.pack("<IB3x", (64 << 20) + 1, 1),  # a message over the limit, judged before its body
-    struct.pack("<IB3x", 8, 1) + b"PLDDjunk",  # a body that does not verify
-])
-def test_a_malformed_answer_is_a_protocol_error_and_the_outcome_unknown(rt, frame):
+@pytest.mark.parametrize("frame, why", [
+    (struct.pack("<IB3x", 4, 3) + b"xxxx", "a frame of type 3"),
+    (struct.pack("<IB3B", 4, 1, 0, 1, 0) + b"xxxx", "non-zero reserved bytes"),
+    (struct.pack("<IB3x", (64 << 20) + 1, 1), "an oversized message"),  # judged before its body
+    (struct.pack("<IB3x", 8, 1) + b"PLDDjunk", "without the file identifier"),  # PLDD belongs at 4..7
+    (struct.pack("<IB3x", 8, 1) + struct.pack("<I", 1000) + b"PLDD", "fails FlatBuffers verification"),
+], ids=["unknown type", "reserved bytes", "oversize", "identifier misplaced", "root offset out of the buffer"])
+def test_a_malformed_answer_is_a_protocol_error_and_the_outcome_unknown(rt, frame, why):
     path = rt.dir / "malformed.sock"
 
     def script(conn):
-        k3.read_frame(conn)  # Hello
-        conn.sendall(k3.welcome_frame(BUILD, os.getpid()))
+        greet(conn)
         k3.read_frame(conn)  # Submit
         conn.sendall(started_frame())
         conn.sendall(frame)
@@ -348,21 +583,100 @@ def test_a_malformed_answer_is_a_protocol_error_and_the_outcome_unknown(rt, fram
     done = k3.fake_daemon(path, script)
     r = probe(rt, "call", "test.echo", "", sock=path)
     done()
+    assert r["kind"] == "OutcomeUnknown" and "broke the protocol" in r["error"] and why in r["error"], r
+
+
+@pytest.mark.parametrize("second", [started_frame(), queued_frame()], ids=["Started", "Queued"])
+def test_after_started_only_the_result_may_come(rt, second):
+    path = rt.dir / "twice.sock"
+
+    def script(conn):
+        greet(conn)
+        k3.read_frame(conn)  # Submit
+        conn.sendall(started_frame() + second + result_frame(b"answer"))
+        conn.recv(1)  # until the client closes
+
+    done = k3.fake_daemon(path, script)
+    r = probe(rt, "call", "test.echo", "", sock=path)
+    done()
     assert r["kind"] == "OutcomeUnknown" and "broke the protocol" in r["error"], r
+    assert "after its Started" in r["error"] and "not sent again" in r["error"] and not started(r), r
 
 
-def started_frame() -> bytes:
-    b = flatbuffers.Builder(64)
-    w.StartedStart(b)
-    w.StartedAddRequest(b, 1)
-    return protocol._message(b, w.Body.Started, w.StartedEnd(b))
+def test_a_resource_header_unlike_its_announcement_is_refused_before_its_body(rt):
+    # The Result announces one resource of 4 bytes; the header that follows says 5, and no body
+    # comes. The header is judged at once: no wait for the body (that would last stall_timeout).
+    path = rt.dir / "resource.sock"
+
+    def script(conn):
+        greet(conn)
+        k3.read_frame(conn)  # Submit
+        conn.sendall(started_frame() + result_frame(b"", (4,)) + struct.pack("<IB3x", 5, 2))
+        conn.recv(1)  # until the client closes
+
+    done = k3.fake_daemon(path, script)
+    begun = time.monotonic()
+    r = probe(rt, "call", "test.echo", "", sock=path, stall=60)
+    elapsed = time.monotonic() - begun
+    done()
+    assert r["kind"] == "OutcomeUnknown" and "a resource of another length than announced" in r["error"], r
+    assert elapsed < 30, elapsed
 
 
-def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt):
-    r = probe(rt, "call", "test.echo", "", payload_zeros=protocol.MAX_MESSAGE + 1)
+def test_resources_travel_whole_and_in_order(rt):
+    r = probe(rt, "call", "test.echo", "p", resources=("ab", "", "cdef"))
+    assert r["ok"] and r["payload"] == b"p", r
+    assert r["resources"] == [2, 0, 4] and r["resources_hex"] == ["6162", "", "63646566"], r
+
+
+@pytest.mark.parametrize("payload, connects", [(protocol.MAX_MESSAGE + 1, False), (protocol.MAX_MESSAGE - 64, True)],
+                         ids=["payload over the limit", "payload under it, request over it"])
+def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt, payload, connects):
+    # The fake daemon greets and records every byte that follows the Hello until the client
+    # closes. A payload that alone is over the limit is refused before connecting; one whose
+    # request is over it only with its framing, after the Hello and before the Submit.
+    path = rt.dir / "count.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+    server.settimeout(0.05)
+    after_hello, failures, stop = [], [], threading.Event()
+
+    def serve():
+        while not stop.is_set():
+            try:
+                conn, _ = server.accept()
+            except TimeoutError:
+                continue
+            with conn:
+                conn.settimeout(WAIT)
+                try:
+                    greet(conn)
+                    n = 0
+                    while chunk := conn.recv(1 << 16):
+                        n += len(chunk)
+                    after_hello.append(n)
+                except Exception as e:  # noqa: BLE001 - reported to the test
+                    failures.append(e)
+            return
+
+    t = threading.Thread(target=serve)
+    t.start()
+    try:
+        r = probe(rt, "call", "test.echo", "", sock=path, payload_zeros=payload)
+    finally:
+        stop.set()
+        t.join(WAIT)
+        server.close()
+    assert not failures, failures
     assert r["kind"] == "ProtocolError" and "over the limit" in r["error"] and "nothing was sent" in r["error"], r
-    again = probe(rt, "call", "test.echo", "x")
-    assert again["ok"] and again["payload"] == b"x" and rt.daemon_pids() == {again["pid"]}
+    assert after_hello == ([0] if connects else []), after_hello
+
+
+def test_a_root_that_is_not_absolute_is_refused_and_nothing_is_sent(rt):
+    r = probe(rt, "call", "test.echo", "x", raw_project="relative/project")
+    assert r["kind"] == "ProtocolError" and "the project root of job test.echo is not absolute" in r["error"], r
+    assert "nothing was sent" in r["error"] and not started(r) and not rt.daemon_pids(), r
 
 
 def test_a_progress_callback_that_throws_closes_the_call_and_nothing_is_replayed(rt):
@@ -370,13 +684,24 @@ def test_a_progress_callback_that_throws_closes_the_call_and_nothing_is_replayed
     hold = rt.dir / "hold"
     th, _ = k3.in_thread(holder.call, "test.hold", str(hold).encode(), deadline=WAIT)
     k3.wait_for((rt.dir / "hold.started").exists, "the holder's job to start")
-    queued = rt.dir / "queued"
-    r = probe(rt, "call", "test.hold_once", queued, progress_throw="queued")
-    assert r["kind"] == "Interrupted", r
+    # Thrown while queued: the probe keeps its client alive until `release`, so only the
+    # client's own close can withdraw the job, not the process's exit.
+    queued, release = rt.dir / "queued", rt.dir / "release"
+    p = Probe(rt, "call", "test.hold_once", queued, progress_throw="queued", hold_after_throw=release)
+    k3.wait_for(Path(f"{release}.waiting").exists, "the callback to throw")
     hold.touch()
     th.join(WAIT)
-    assert probe(rt, "call", "test.echo", "next")["payload"] == b"next"
-    assert not (rt.dir / "queued.started").exists()  # closing withdrew it
+    # Had the job still been queued, it would be admitted now, ahead of this echo.
+    nxt = rt.client(rt.roots("n"))
+    te, echoed = k3.in_thread(nxt.call, "test.echo", b"next")
+    k3.wait_for(lambda: echoed or (rt.dir / "queued.started").exists(), "the echo, or the queued job to start")
+    admitted = (rt.dir / "queued.started").exists()
+    queued.touch()
+    te.join(WAIT)
+    assert not admitted and echoed[0].payload == b"next", echoed  # closing withdrew it
+    release.touch()
+    r = p.result()
+    assert r["kind"] == "Interrupted", r
     started_ = rt.dir / "started"
     r = probe(rt, "call", "test.hold_once", started_, progress_throw="started")
     assert r["kind"] == "Interrupted", r
@@ -423,6 +748,49 @@ def test_a_listener_whose_backlog_is_full_is_named_and_left_alone(rt):
         finally:
             for s in pending:
                 s.close()
+
+
+def test_running_on_a_reused_client_asks_the_daemon_again(rt):
+    between = rt.dir / "between"
+    between.mkdir()
+    p = Probe(rt, "connect", "running", between=between)
+    k3.wait_for((between / "done-0").exists, "the connect")
+    daemon = the_daemon(rt)
+    os.kill(daemon, signal.SIGKILL)
+    k3.wait_dead(daemon)
+    (between / "go-0").touch()
+    r = p.result()
+    assert r["ok"] and r["payload"] == b"\x00", r
+
+
+@pytest.mark.parametrize("wait", ["-1", "nan", "inf", "1e300"])
+def test_stop_refuses_a_wait_it_cannot_keep_before_it_sends_anything(rt, wait):
+    with k3.Fake(rt, "mute") as fake:
+        r = probe(rt, "stop", wait, sock=fake.path)
+        assert r["kind"] == "DaemonError" and "Nothing was sent" in r["error"], r
+        assert fake.proc.poll() is None and not k3.kills(r["events"]) and not r["events"], r
+
+
+@pytest.mark.parametrize("build, pid, kind, text", [
+    ("0" * 64, "self", "BuildMismatch", "is build 0000"),
+    (BUILD, "1", "DaemonError", "says it is pid 1, but the socket's peer is pid"),
+], ids=["another build", "another pid"])
+def test_stop_kills_nothing_whose_welcome_it_may_not_use(rt, build, pid, kind, text):
+    with StopFake(rt, "welcome", build, pid) as fake:
+        r = probe(rt, "stop", 1.0, sock=fake.path)
+        assert r["kind"] == kind and text in r["error"] and "nothing was killed" in r["error"], r
+        assert fake.proc.poll() is None and not k3.kills(r["events"]), r
+
+
+def test_stop_is_not_held_past_its_budget_by_a_peer_that_keeps_sending(rt):
+    with StopFake(rt, "flood") as fake:
+        begun = time.monotonic()
+        r = Probe(rt, "stop", 0.5, sock=fake.path).result(timeout=30)
+        elapsed = time.monotonic() - begun
+        assert r["kind"] == "DaemonError" and "nothing was killed" in r["error"], r
+        assert "still sending" in r["error"] or "incomplete" in r["error"], r
+        assert fake.proc.poll() is None and not k3.kills(r["events"]), r
+        assert elapsed < 20, elapsed
 
 
 def test_stop_kills_only_the_process_at_the_other_end_of_its_connection(rt):

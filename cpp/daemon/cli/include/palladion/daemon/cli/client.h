@@ -12,10 +12,12 @@
 // - a connect is bounded by hello_timeout, every write by stall_timeout without progress;
 // - a job lost before its Started (the daemon's drained end of stream) ran nothing and is sent
 //   again, at most three times; a write that fails proves nothing unless the stream then drains
-//   to its end with no Started; anything else is OutcomeUnknown and the job is not sent again;
+//   to its end with nothing but a Queued for the request before it, each message within
+//   stall_timeout; anything else is OutcomeUnknown and the job is not sent again;
 // - a job lost after its Started is run again once if the daemon registered it Replay::Yes;
 //   a `shutdown` that loses its daemon has what it asked for, and nothing is started;
-// - from a frame's first byte on, an answer is bounded by stall_timeout without progress;
+// - after a job's Started only its Result may come; from a frame's first byte on, an answer is
+//   bounded by stall_timeout without progress;
 // - a request over the frame limits is refused before anything is sent;
 // - this client sets no deadline, so it never kills a daemon for a job: only stop() kills, and
 //   only the process the kernel names at the other end of stop's own connection.
@@ -90,13 +92,17 @@ class Client {
 
   /// Connects, starting a daemon if nobody listens. Idempotent.
   void connect();
-  /// Whether a daemon of this build answers at the socket, without starting one.
+  /// Whether a daemon of this build answers at the socket now, without starting one: a fresh
+  /// connection and handshake, whatever this client held before.
   bool running();
-  /// Runs a job and returns its reply; a job that failed is DaemonError{JobFailed}.
+  /// Runs a job and returns its reply; a job that failed is DaemonError{JobFailed}. A root that
+  /// is not absolute, or a request over the frame limits, is DaemonError{Protocol} and nothing
+  /// is sent.
   Reply call(const std::string& job, std::span<const std::uint8_t> payload,
              const std::vector<std::vector<std::uint8_t>>& resources = {});
   /// Y8's explicit stop: asks for shutdown, waits `wait` seconds, then SIGKILLs the process at
-  /// the other end of its own connection as the kernel names it. Starts nothing.
+  /// the other end of its own connection as the kernel names it. Starts nothing. A `wait` that is
+  /// negative, not finite or over 1e9 s is refused before anything is sent.
   void stop(double wait = 10);
   void close();
 
@@ -113,18 +119,19 @@ class Client {
   struct LostRunning {};  // the stream ended after the job's Started
 
   void check_runtime_dir(bool create);
-  int try_connect();
+  int try_connect(double timeout);
   int start();
   int spawn(int lock_fd);
   std::string log_tail() const;
   fs::path log_path() const;
   int handshake(int fd);  // 1 connected, 0 the daemon vanished, -1 no answer in time
-  std::string unresponsive(const std::string& what) const;
-  void send(std::span<const std::uint8_t> bytes);
+  std::string unresponsive(const std::string& what, double seconds) const;
+  void send(std::span<const std::uint8_t> bytes, double stall);
   void fill(std::size_t need, std::optional<std::chrono::steady_clock::time_point> end, double stall);
   std::vector<std::uint8_t> recv_frame(std::optional<std::chrono::steady_clock::time_point> end, int expect_type,
                                        std::uint64_t expect_size, double stall);
-  bool drained_without_started(std::uint64_t request);
+  bool drained_without_started(std::uint64_t request, std::string& why);
+  std::size_t buffered() const { return rbuf_.size() - rpos_; }
   Reply await(const std::string& job, std::uint64_t request);
   void report(const std::string& line) const;
 
@@ -134,7 +141,8 @@ class Client {
   int fd_ = -1;
   int pid_ = 0;
   std::vector<std::string> jobs_, replayable_;
-  std::vector<std::uint8_t> rbuf_;
+  std::vector<std::uint8_t> rbuf_;  // bytes received; those from rpos_ on are not yet taken as a frame
+  std::size_t rpos_ = 0;
   std::uint64_t request_ = 0;
 };
 
