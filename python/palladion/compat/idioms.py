@@ -9,9 +9,8 @@ the place an author writes it:
 - a method or attribute of every handle, of the scene, or of every timeline leaf: the
   receiver module calls `install(cls, receiver)`, and reading the name on an instance
   (or assigning it) raises;
-- a hook a subclass defines (`construct` on a scene, `interpolate_mobject` on an
-  animation, `init_points` on a handle): the base's `__init_subclass__` calls
-  `check_subclass`.
+- a hook an author's subclass defines (`construct` on a scene, `interpolate_mobject`
+  on an animation): the base's `__init_subclass__` calls `check_subclass`.
 
 The diagnostic is raised at the author's line (`palladion.expr.call_site`) and names the
 row's form to write. Nothing here imports the receivers, so they can install at import.
