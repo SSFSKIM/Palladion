@@ -314,15 +314,12 @@ def write_status(d: Path, status: dict) -> None:
 
 def job_command(root: Path, e: Entry, nice: int) -> list[str]:
     """An entry's command. On a host that sets `nice` it runs at that niceness (or the
-    one it inherits, if higher), and everything it starts inherits it; sccache's
-    server, which runs the compilers, is a separate one on the next port, started by
-    the job and so niced too. A timed entry is left at the priority it inherits."""
-    cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec"]
-    if not nice or e.timed:
-        return [*cmd, e.run]
-    run = 'export SCCACHE_SERVER_PORT=$(( ${SCCACHE_SERVER_PORT:-4226} + 1 ))\n' + e.run
+    one it inherits, if higher), and everything it starts inherits it. Not yet the
+    compilers behind a cache miss: sccache's shared server runs them at the priority
+    it was started with. A timed entry is left at the priority it inherits."""
+    cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run]
     here = os.nice(0)
-    return [*(["nice", "-n", str(nice - here)] if here < nice else []), *cmd, run]
+    return ["nice", "-n", str(nice - here), *cmd] if nice and not e.timed and here < nice else cmd
 
 
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log, run_id: str,
