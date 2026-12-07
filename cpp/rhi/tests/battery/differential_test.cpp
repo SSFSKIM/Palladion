@@ -1129,10 +1129,16 @@ struct Errors {
         return {v.begin() + std::ptrdiff_t(std::min(i, v.size())), v.end()};
     }
 };
+// The copy queue where the device has one, unless PALLADION_COPY_QUEUE=0 (its encoders then run on the main queue:
+// the evidence for its default, K2.e).
+bool copyQueueWanted() {
+    const char* v = std::getenv("PALLADION_COPY_QUEUE");
+    return !v || std::strcmp(v, "0") != 0;
+}
 std::unique_ptr<Device> deviceFor(SyncMode mode, Errors& errors) {
     DeviceOptions o;
     o.sync = mode;
-    o.copyQueue = true;
+    o.copyQueue = copyQueueWanted();
     o.onError = [&errors](const char* m) {
         std::lock_guard<std::mutex> g(errors.m);
         errors.v.emplace_back(m);
@@ -1302,8 +1308,8 @@ INSTANTIATE_TEST_SUITE_P(Holes, DifferentialMutations,
 // (mutant_program.h). Calibrates the checker against an independent implementation: a hazard validation reports and
 // the checker does not is a defect of the model. The checker reads the program as validation sees it: every recorded
 // draw and dispatch runs (validation cannot tell one that runs nothing). On demand: PALLADION_MUTANTS mutants per seed
-// over the seed window (the rhi-mutants job); PALLADION_MUTANTS_COPY_QUEUE=0 runs copy-queue encoders on the main
-// queue. Each mutant's line goes to stdout as `MUTANT ...`.
+// over the seed window (the rhi-mutants job); PALLADION_COPY_QUEUE=0 runs copy-queue encoders on the main queue.
+// Each mutant's line goes to stdout as `MUTANT ...`.
 uint32_t envNumber(const char* name, uint32_t fallback) {
     const char* v = std::getenv(name);
     return v && *v ? uint32_t(std::strtoul(v, nullptr, 10)) : fallback;
@@ -1376,7 +1382,7 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     setenv("VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC", "true", 1);
     Errors errors;
     DeviceOptions o;
-    o.copyQueue = envNumber("PALLADION_MUTANTS_COPY_QUEUE", 1) != 0;
+    o.copyQueue = copyQueueWanted();
     o.onError = [&errors](const char* m) {
         std::lock_guard<std::mutex> g(errors.m);
         errors.v.emplace_back(m);

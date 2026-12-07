@@ -53,7 +53,7 @@ timeout = 90
 # fewer), each run under synchronisation validation with its shader-access
 # heuristic and judged by the symbolic checker; a hazard validation reports and
 # the checker does not fails it. Each mutant's line is in the job's log.
-# PALLADION_MUTANTS caps the mutants per seed; PALLADION_MUTANTS_COPY_QUEUE=0
+# PALLADION_MUTANTS caps the mutants per seed; PALLADION_COPY_QUEUE=0
 # runs copy-queue encoders on the main queue (another window: as rhi-fuzz).
 name = "rhi-mutants"
 hosts = ["l4"]
