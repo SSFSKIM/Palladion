@@ -322,7 +322,7 @@ TEST_F(Basics, SubmitDoesNotBlockAndCompletionIsNotifiedInOrder) {
     ASSERT_TRUE(!dev().caps().timestamps || dev().readTimestamps(s1, ts));
     const double gpuMs = (ts[1] - ts[0]) * 1e-6;
     const double submitMs = std::chrono::duration<double, std::milli>(submitTime).count();
-    recordGpuTime("spin", ts[1] - ts[0]);
+    if (dev().caps().timestamps) recordGpuTime("spin", ts[1] - ts[0]);
     recordObservation("submit.ms", std::to_string(submitMs));
     EXPECT_GT(busyMs, 5.0) << "the spin is long enough to tell blocking from not";
     EXPECT_FALSE(doneAtReturn) << "the spin (" << busyMs << " ms from submit to completion, " << gpuMs

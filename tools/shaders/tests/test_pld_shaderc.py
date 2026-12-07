@@ -130,6 +130,9 @@ CS_BODY = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid cs(uint3 t : SV_Disp
     # A scalar then a float3 in a storage buffer: std430 aligns the float3 to 16, Metal packs it at 4.
     ("struct T { float a; float3 b; };\nstruct P { StructuredBuffer<T> s; RWStructuredBuffer<float> o; };",
      "gP.o[0] = gP.s[0].b.x;", "gP.s.b"),
+    # A structured buffer of float3: records 16 bytes apart in SPIR-V, 12 in MSL (packed_float3).
+    ("struct P { StructuredBuffer<float3> v; RWStructuredBuffer<float> o; };",
+     "gP.o[0] = gP.v[1].y;", "gP.v: record stride 16 in SPIR-V but 12 in MSL"),
     # A uniform array of scalars: 16-byte stride in SPIR-V, 4 in MSL.
     ("struct T { float k[4]; };\nstruct P { ConstantBuffer<T> u; RWStructuredBuffer<float> o; };",
      "gP.o[0] = gP.u.k[1];", "gP.u.k"),
@@ -146,6 +149,10 @@ def test_mixed_width_payloads_with_one_layout_are_accepted(tmp_path):
     with pytest.raises(shaderc.ShaderError, match=re.escape("gP.u.i")):
         compile_src(tmp_path, text)  # the float3 still breaks the constant buffer
     compile_src(tmp_path, text.replace("float3 h; float i;", "float4 h;").replace("gP.s[0].i", "gP.s[0].h.w"))
+    # The packed 3-vector the header names: a struct of three scalars is 12 bytes apart on both backends.
+    compile_src(tmp_path, "struct P3 { float x, y, z; };\n"
+                "struct P { StructuredBuffer<P3> v; RWStructuredBuffer<float> o; };\n"
+                "ParameterBlock<P> gP;\n" + CS_BODY % "gP.o[0] = gP.v[1].y;")
 
 
 def test_generated_code_and_diagnostics_name_no_local_directory(tmp_path):
@@ -155,6 +162,38 @@ def test_generated_code_and_diagnostics_name_no_local_directory(tmp_path):
     with pytest.raises(shaderc.ShaderError) as e:
         compile_src(tmp_path, "this is not slang", name="bad")
     assert str(tmp_path) not in str(e.value) and "bad.slang" in str(e.value)
+
+
+DIVERGENT = """
+struct A { RWStructuredBuffer<uint> a; StructuredBuffer<uint> b; };
+struct B { RWStructuredBuffer<uint> c; };
+ParameterBlock<A> gA;
+ParameterBlock<B> gB;
+uint readIt() {
+    __target_switch {
+    case metal: return gB.c[0];
+    default: return gA.b[0];
+    }
+}
+[shader("compute")][numthreads(1, 1, 1)] void cs1(uint3 t : SV_DispatchThreadID) { gA.a[0] = readIt(); }
+[shader("compute")][numthreads(1, 1, 1)] void cs2(uint3 t : SV_DispatchThreadID) { gA.a[1] = gB.c[1]; }
+"""
+
+
+def test_entry_points_whose_resource_use_differs_by_target_are_refused(tmp_path):
+    # cs1 reaches gB only on Metal: the uses generated from SPIR-V would let a dispatch leave gB unset there.
+    with pytest.raises(shaderc.ShaderError, match=re.escape("'cs1' touches ParameterBlock group(s) [0] on SPIR-V but [0, 1] on Metal")):
+        compile_src(tmp_path, DIVERGENT)
+    # Without the divergence, both entries pass, each checked against its own Metal compile.
+    compile_src(tmp_path, DIVERGENT.replace("case metal: return gB.c[0];\n", ""))
+
+
+def test_a_relative_output_directory_is_accepted(tmp_path, monkeypatch):
+    (tmp_path / "mod.slang").write_text(TWO_BLOCKS)
+    monkeypatch.chdir(tmp_path)
+    shaderc.compile_module(Path("mod.slang"), Path("out"), "test::shaders", [], SLANGC, SPIRV_VAL, None)
+    assert (tmp_path / "out" / "mod.gen.cpp").exists()
+    assert sorted(p.name for p in (tmp_path / "out").iterdir() if p.name.startswith("entry.")) == []
 
 
 def test_entry_point_uniform_parameters_are_refused(tmp_path):

@@ -23,4 +23,4 @@ consumes = [{ job = "rhi-battery", hosts = ["mac", "l4"] }]
 # The comparison runs inside the inputs directory: pld-compare's report names
 # its inputs, and relative names keep machine paths out of the public log.
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && compare="$PWD/build/release/bin/pld-compare" && cd "$PALLADION_GATE_INPUTS/rhi-battery" && "$compare" dir mac/metal/frames/ l4/vulkan/frames/ --profile within-1 && "$compare" dir mac/metal/frames/ mac/vulkan/frames/ --profile within-1'
-groups = ["xbackend"]
+groups = ["xbackend", "premerge"]

@@ -28,7 +28,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -267,18 +269,31 @@ public:
     bool init(const DeviceOptions&);
     ~MtlDev() override {
         if (lastSerial) wait(lastSerial);
-        drainFeedback(lastSerial);  // no feedback handler may run after the device is gone
+        drainFeedback(lastSerial);  // the GPU errors of every submission
         collect();
     }
 
-    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes. Each SubmitSerial is one
-    // commit, so `feedbackReceived >= s` means every submission up to s has reported.
-    std::mutex feedbackMutex;
-    std::condition_variable feedbackCv;
-    uint64_t feedbackReceived = 0;
+    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes, one per SubmitSerial. The
+    // handlers share this state with the device and own it with it, so a handler that arrives after a drain gave up
+    // (or after the device is gone) touches nothing else; the errors it carries reach `errors` at the next drain.
+    struct Feedback {
+        std::mutex mutex;
+        std::condition_variable cv;
+        SubmitSerial through = 0;                // every serial up to this one has reported
+        std::set<SubmitSerial> early;            // reported, beyond `through`
+        std::vector<std::string> gpuErrors;      // not yet passed to `errors`
+    };
+    std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
     void drainFeedback(SubmitSerial upTo) {
-        std::unique_lock lock(feedbackMutex);
-        if (!feedbackCv.wait_for(lock, std::chrono::seconds(10), [&] { return feedbackReceived >= upTo; }))
+        std::vector<std::string> gpuErrors;
+        bool arrived;
+        {
+            std::unique_lock lock(feedback->mutex);
+            arrived = feedback->cv.wait_for(lock, std::chrono::seconds(10), [&] { return feedback->through >= upTo; });
+            gpuErrors.swap(feedback->gpuErrors);
+        }
+        for (const std::string& e : gpuErrors) errors.report("metal command buffer: %s", e.c_str());
+        if (!arrived)
             errors.report("metal: commit feedback for submissions up to %llu did not arrive", (unsigned long long)upTo);
     }
 
@@ -845,14 +860,15 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         residencyDirty = false;
     }
     MTL4CommitOptions* opts = [MTL4CommitOptions new];
-    MtlDev* self = this;  // valid: the destructor drains every handler
+    std::shared_ptr<Feedback> fbState = feedback;  // the handler's own reference: it may outlive the device
     [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
-      if (fb.error) self->errors.report("metal command buffer: %s", fb.error.localizedDescription.UTF8String);
       {
-          std::lock_guard lock(self->feedbackMutex);
-          ++self->feedbackReceived;
+          std::lock_guard lock(fbState->mutex);
+          if (fb.error) fbState->gpuErrors.emplace_back(fb.error.localizedDescription.UTF8String);
+          fbState->early.insert(serial);
+          while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
       }
-      self->feedbackCv.notify_all();
+      fbState->cv.notify_all();
     }];
     [queue commit:cmds count:count options:opts];
     [queue signalEvent:event value:serial];

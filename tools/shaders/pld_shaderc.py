@@ -258,16 +258,30 @@ def payload_layout(t: dict, path: str, out: list) -> None:
         out.append((path, "size", size))
 
 
-def check_payload_abi(module: str, where: str, spv_t: dict, msl_t: dict) -> None:
+def element_stride(t: dict) -> int | None:
+    """The distance between consecutive records of a structured buffer: the element's size rounded to its alignment
+    (a float3 record is 16 bytes apart in SPIR-V and 12 in MSL, where it is a packed_float3)."""
+    size = next((x for x in t.get("sizes", []) if x.get("kind") == "uniform"), None)
+    if size is None:
+        return None
+    align = size.get("alignment", 1)
+    return -(-size["value"] // align) * align
+
+
+def check_payload_abi(module: str, where: str, spv_binding: dict, msl_binding: dict) -> None:
     """Uniform and storage payloads are written once by the CPU for both backends: their byte layouts must agree."""
     a, b = [], []
-    payload_layout(spv_t, where, a)
-    payload_layout(msl_t, where, b)
+    for binding, out in ((spv_binding, a), (msl_binding, b)):
+        t = payload_type(binding) or {}
+        payload_layout(t, where, out)
+        if binding.get("baseShape") == "structuredBuffer":
+            out.append((where, "record stride", element_stride(t)))
     for x, y in zip(a, b):
         if x != y:
             raise ShaderError(f"{module}: {x[0]}: {x[1]} {x[2]} in SPIR-V but {y[2]} in MSL; a payload must have one "
                               f"byte layout on both backends (a float3 takes 16 bytes in a Metal constant buffer and "
-                              f"12 in SPIR-V, and uniform arrays have a 16-byte stride in SPIR-V only): use 4-component "
+                              f"12 in SPIR-V, a structured buffer of float3 has a 16-byte record stride in SPIR-V and 12 "
+                              f"in MSL, and uniform arrays have a 16-byte stride in SPIR-V only): use 4-component "
                               f"vectors, explicit padding or arrays of 16-byte elements")
     if len(a) != len(b):
         raise ShaderError(f"{module}: {where}: the payload's SPIR-V and MSL layouts differ in shape")
@@ -299,8 +313,7 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
             if fb.get("kind") != "descriptorTableSlot" or fb.get("index") != i:
                 raise ShaderError(f"{module}: {name}.{f['name']} has SPIR-V binding {fb}, expected {i}")
             if mfields is not None and payload_type(f["type"]) is not None:
-                check_payload_abi(module, f"{name}.{f['name']}", payload_type(f["type"]),
-                                  payload_type(mfields[f["name"]]["type"]) or {})
+                check_payload_abi(module, f"{name}.{f['name']}", f["type"], mfields[f["name"]]["type"])
             mfb = mfields.get(f["name"], {}).get("binding", {}) if mfields is not None else {"offset": 8 * i, "size": 8}
             if mfb.get("offset") != 8 * i or mfb.get("size") != 8:
                 raise ShaderError(f"{module}: {name}.{f['name']} sits at Metal argument-buffer offset "
@@ -502,11 +515,37 @@ def run(cmd: list[str], cwd: Path = ROOT) -> str:
     return p.stdout + p.stderr
 
 
+def metal_entry_groups(common: list[str], base: Path, out_dir: Path, entry: dict) -> set[int]:
+    """The ParameterBlock groups one entry point touches on Metal. A whole-module MSL compile hands every block to
+    every entry function, so this compiles the entry point alone and reads which blocks its reflection marks used."""
+    stem = out_dir / f"entry.{entry['name']}"
+    run(common + ["-target", "metal", "-entry", entry["name"], "-stage", entry["stage"], "-o", f"{stem}.metal",
+                  "-reflection-json", f"{stem}.json"], base)
+    refl = json.loads(Path(f"{stem}.json").read_text())
+    Path(f"{stem}.metal").unlink()
+    Path(f"{stem}.json").unlink()
+    return {b["binding"]["index"] for b in refl["entryPoints"][0].get("bindings", [])
+            if b["binding"].get("kind") == "constantBuffer" and b["binding"].get("used")}
+
+
+def check_target_uses(module: str, entries: list, metal_groups: dict[str, set[int]]) -> None:
+    """Refuse an entry point whose ParameterBlock use differs by target (a __target_switch reaching another block):
+    the generated uses come from SPIR-V, and the RHI checks a draw or dispatch against them on both backends."""
+    for e in entries:
+        spv = {u["group"] for u in e["uses"]}
+        mtl = metal_groups[e["name"]]
+        if spv != mtl:
+            raise ShaderError(f"{module}: entry point {e['name']!r} touches ParameterBlock group(s) "
+                              f"{sorted(spv)} on SPIR-V but {sorted(mtl)} on Metal; an entry point's resource use "
+                              "must not differ by target")
+
+
 def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str], slangc: str, spirv_val: str,
                    depfile: str | None) -> None:
     name = src.stem
     if not re.match(r"^[a-z_][a-z0-9_]*$", name):
         raise ShaderError(f"{src.name}: a module's file stem is a C++ identifier in lower case")
+    out_dir = out_dir.resolve()  # the tools below run from other directories
     out_dir.mkdir(parents=True, exist_ok=True)
     spv, msl, refl, mrefl = (out_dir / f"{name}{s}" for s in (".spv", ".metal", ".json", ".metal.json"))
     # slangc runs from the checkout root on relative paths (from the module's directory for a module outside it), so
@@ -530,6 +569,8 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
     words = spirv_words(spv.read_bytes())
     groups, entries = build_layout(name, spv_refl, msl_refl, spirv_interface(words))
+    if "metal" in targets:
+        check_target_uses(name, entries, {e["name"]: metal_entry_groups(common, base, out_dir, e) for e in entries})
     binding_patches = resolve_binding_patches(name, named_binding_patches, groups)
     if entry_patches or binding_patches:
         words = patch_spirv(words, entry_patches, binding_patches)

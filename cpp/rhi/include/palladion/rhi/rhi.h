@@ -29,7 +29,11 @@
 //    a binding's number is its field index, every field is a resource (uniform data sits in a ConstantBuffer<T> field).
 //    Per-draw data is a storage-buffer record indexed by the instance index. A uniform or storage payload has one byte
 //    layout on both backends (the toolchain refuses a type whose SPIR-V and MSL layouts differ, such as a float3
-//    followed by a scalar in a constant buffer), so the CPU writes it once.
+//    followed by a scalar in a constant buffer, or a StructuredBuffer<float3>, whose records are 16 bytes apart in
+//    SPIR-V and 12 in MSL), so the CPU writes it once. Tightly packed 3-vectors (positions, normals) are either vertex
+//    attributes (VertexFormat::Float3 at the stride the VertexBufferLayout states, the same on both backends) or
+//    storage records of a struct of three scalars (struct P { float x, y, z; }: 12 bytes apart on both); a float4
+//    record is the other storage choice.
 //  * A pipeline's bind-group layouts cover what its entry points touch (ShaderEntryPoint::bindings, checked when the
 //    pipeline is created): each binding an entry point uses is in the layout at its group, of its kind, visible to
 //    its stage. Synchronisation is derived from the layouts, so they must not understate access.
