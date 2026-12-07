@@ -304,9 +304,30 @@ fn scripts_follow_the_italic_correction() {
         (r"\int_0^1 x", &[("0", 0.5556), ("1", 1.0), ("x", 1.6153)]),
         (r"\textstyle\int_0^1 x", &[("0", 0.4722), ("1", 0.6667), ("x", 1.2819)]),
         (r"\scriptstyle T_1^2", &[("1", 0.4723), ("2", 0.58)]),
+        // with a subscript the nucleus counts w, not w + δ: what follows a narrow subscript
+        // starts before the character's full advance
+        (r"V_{1\!\!\!}y", &[("1", 0.5833), ("y", 0.6222)]),
+        ("V_1y", &[("1", 0.5833), ("y", 1.0319)]),
+        ("V^2y", &[("2", 0.8056), ("y", 1.2542)]),
+        // amsmath's italic capital Greek (cmmi '000-'012) and the dotless i and j
+        (r"\varGamma_1^2y", &[("2", 0.7542), ("1", 0.6153), ("y", 1.2028)]),
+        (r"\varDelta_1^2y", &[("2", 0.8333), ("1", 0.8333), ("y", 1.2819)]),
+        (r"\varTheta_1^2y", &[("2", 0.7906), ("1", 0.7628), ("y", 1.2392)]),
+        (r"\varLambda_1^2y", &[("2", 0.6944), ("1", 0.6944), ("y", 1.1431)]),
+        (r"\varXi_1^2y", &[("2", 0.8181), ("1", 0.7424), ("y", 1.2667)]),
+        (r"\varPi_1^2y", &[("2", 0.9125), ("1", 0.8313), ("y", 1.3611)]),
+        (r"\varSigma_1^2y", &[("2", 0.8375), ("1", 0.7799), ("y", 1.2861)]),
+        (r"\varUpsilon_1^2y", &[("2", 0.7222), ("1", 0.5833), ("y", 1.1708)]),
+        (r"\varPhi_1^2y", &[("2", 0.6667), ("1", 0.6667), ("y", 1.1153)]),
+        (r"\varPsi_1^2y", &[("2", 0.7222), ("1", 0.6122), ("y", 1.1708)]),
+        (r"\varOmega_1^2y", &[("2", 0.8226), ("1", 0.7724), ("y", 1.2712)]),
+        (r"\imath_1^2y", &[("2", 0.3225), ("1", 0.3225), ("y", 0.7711)]),
+        (r"\jmath_1^2y", &[("2", 0.384), ("1", 0.384), ("y", 0.8326)]),
     ];
     for (tex, want) in cases {
         let v = origins(tex);
+        // one glyph for the nucleus and one for each script or following character
+        assert_eq!(v.len(), want.len() + 1, "{tex}: {v:?}");
         for (src, x) in want.iter() {
             let got = v.iter().find(|(s, _)| s == src).map(|(_, x)| *x);
             assert!(got.is_some_and(|g| near(g, *x, 0.002)), "{tex}: {src} at {got:?}, latex {x}");

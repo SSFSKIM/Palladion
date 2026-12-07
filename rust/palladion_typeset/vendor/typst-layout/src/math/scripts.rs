@@ -172,7 +172,14 @@ fn layout_attachments(
     // Calculate the final frame width.
     let pre_width = t_pre_width.max(b_pre_width).max(tl_pre_width).max(bl_pre_width);
     let base_width = base.width();
-    let post_width = t_post_width.max(b_post_width).max(tr_post_width).max(br_post_width);
+    // Palladion: the box ends where its last part does (tex.web §755–756): with a subscript
+    // the nucleus counts w, not w + δ (δ joins it only without one), so a subscript
+    // narrower than δ leaves the box short of the character's full advance.
+    let nucleus_end = if br.is_some() { -base.italics_correction() } else { Abs::zero() };
+    let post_width = [(&t, t_post_width), (&b, b_post_width), (&tr, tr_post_width), (&br, br_post_width)]
+        .into_iter()
+        .filter(|(part, _)| part.is_some())
+        .fold(nucleus_end, |end, (_, w)| end.max(w));
     let width = pre_width + base_width + post_width;
 
     // Calculate the horizontal position of each element in the final frame.

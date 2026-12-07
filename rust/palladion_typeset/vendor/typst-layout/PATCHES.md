@@ -31,7 +31,9 @@ marked `Palladion:` in the source.
   placed a subscript by the MATH table's cut-in kerns (`MathKernInfo`) less δ, which set
   subscripts up to 0.18 em left of TeX's over the italic alphabet; the patch places the
   subscript at the base's width less δ and the superscript at the base's width, and
-  applies no cut-in kerns to post-scripts, TeX having none. δ itself is cmmi's and cmex10's
+  applies no cut-in kerns to post-scripts, TeX having none. With a subscript the box
+  counts the nucleus as w, so it ends at the end of the subscript even when that is short
+  of w + δ, where Typst's box never ended before the base's full advance. δ itself is cmmi's and cmex10's
   CHARIC in Palladion Math (`../../fonts/README-PalladionMath.txt`). Every script box is
   followed by plain.tex's `\scriptspace`, 0.5 pt whatever the style, where Typst took the
   MATH table's `SpaceAfterScript` scaled with the nucleus.
