@@ -36,7 +36,8 @@ def scene(lock_dir: Path, store: BlobStore):
 
 
 @needs_daemon
-def test_two_builds(tmp_path, runtime):  # noqa: F811
+def test_two_builds(tmp_path, runtime, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("PALLADION_PROJECT", "k9-test")
     store = BlobStore(tmp_path / "blobs")
     lock_dir = tmp_path / "scene.lock"
     out = tmp_path / "out"
@@ -75,3 +76,18 @@ def test_two_builds(tmp_path, runtime):  # noqa: F811
     assert listed["blobs"] == [{"id": ENTRY["blob"], "size": ENTRY["size"], "role": "narration", "present": True,
                                 "stored": ENTRY["size"]}]
 
+
+
+def test_project_is_never_guessed(tmp_path, monkeypatch):
+    store = BlobStore(tmp_path / "blobs")
+    monkeypatch.delenv("PALLADION_PROJECT", raising=False)
+    s, _ = scene(tmp_path / "scene.lock", store)
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_USAGE
+    # A lock directory of another project than the environment names is refused too.
+    lock = tmp_path / "scene.lock"
+    lock.mkdir()
+    (lock / "lock.json").write_text(json.dumps({"format": "palladion.lock/1", "project": "one", "scene": "scene"}))
+    monkeypatch.setenv("PALLADION_PROJECT", "other")
+    s, _ = scene(lock, store)
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_USAGE
