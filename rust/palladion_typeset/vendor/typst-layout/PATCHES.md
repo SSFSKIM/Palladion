@@ -35,6 +35,11 @@ marked `Palladion:` in the source.
   CHARIC in Palladion Math (`../../fonts/README-PalladionMath.txt`). Every script box is
   followed by plain.tex's `\scriptspace`, 0.5 pt whatever the style, where Typst took the
   MATH table's `SpaceAfterScript` scaled with the nucleus.
+- **`src/math/fraction.rs`: `\nulldelimiterspace` (rule 15e).** TeX flanks a fraction with
+  its delimiters, a null delimiter being `\nulldelimiterspace` wide (plain.tex's 1.2 pt, a
+  fixed length whatever the style); Typst padded each side by 0.1 em of the fraction's own
+  size. A fraction with a rule now takes 0.12 em of the equation's text size on each side;
+  `binom`, whose delimiters are drawn, keeps Typst's padding.
 - **`src/math/fenced.rs`: `\left`/`\middle`/`\right` sizes (rule 19).** The delimiters
   cover at least `max(0.901 * 2δ, 2δ - 5pt)` (`\delimiterfactor`, `\delimitershortfall`,
   the latter a fixed length whatever the style); Typst's `lr` took `size` of 2δ. The

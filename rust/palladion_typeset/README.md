@@ -70,6 +70,7 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   text punctuation inside, its edge spaces kept, math spaces outside it ignored.
 - Ellipses are three punctuation dots in an Inner atom (`\cdotp` or `\ldotp`), amsmath's
   `\dots` choosing by the next token and adding `\,` or `\!` where amsmath does.
+- A fraction is flanked by `\nulldelimiterspace` (1.2 pt in every style, rule 15e).
 - Long arrows are LaTeX's joined relations (`\relbar\joinrel\rightarrow`, 1.611 em).
 - `\circ` is cmsy's ring at each size (0.389 em across at 10 pt, 0.301 em in a superscript).
 - Delimiters come in TeX's sizes: the text size (1.0 em), cmex10's 1.2, 1.8, 2.4 and 3.0 em,

@@ -380,6 +380,16 @@ fn long_arrows_are_joined_relations() {
 }
 
 #[test]
+fn fractions_take_the_null_delimiter_space() {
+    // Rule 15e: a fraction sits between null delimiters, \nulldelimiterspace (1.2 pt) wide
+    // in every style. Ink widths measured with latex:
+    for (tex, w) in [(r"a\frac{b}{c}d", 1.677), (r"a\tfrac{3}{5}b", 1.542), (r"x^{\frac{1}{2}}y", 1.663)] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
     // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,
