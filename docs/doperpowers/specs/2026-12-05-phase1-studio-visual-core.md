@@ -96,7 +96,7 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 | A cloud account for the speed-ceiling machine | `C11`, `P2` | done 2026-12-07: Nebius, the owner's account; the VM, its price cap and an agent service account that starts and stops it are provisioned by this composite's session |
 | Blob remote (Cloudflare R2) | `C6`, `A4`, `A5` | done 2026-12-06: bucket `palladion-blobs` on the owner's Cloudflare account, created through this Mac's logged-in `wrangler`; an S3-API token scoped to that bucket, created 2026-12-07 through the owner's browser at their instruction, is stored on this Mac as `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_ENDPOINT` |
 | Look reviews | `C1` exit, `C10` | the owner |
-| Webhook relay (an always-on HTTPS endpoint that records provider callbacks durably) | `C6`, `A5` | this composite's session provisions it; a Cloudflare Worker writing into the same account's R2 or KV is the expected form; it holds a dedicated OpenRouter key with a $1 limit (`OPENROUTER_RELAY_KEY`, created 2026-12-07 through the owner's browser at their instruction), placed as a Worker secret by `C6` |
+| Webhook relay (an always-on HTTPS endpoint that records provider callbacks durably) | `C6`, `A5` | this composite's session provisions it; a Cloudflare Worker writing into the same account's R2 or KV is the expected form; it holds a dedicated OpenRouter key with a $1 limit (`OPENROUTER_RELAY_KEY`, created 2026-12-07 through the owner's browser at their instruction), placed as a Worker secret by `C6`. Deployed by `C6` on 2026-12-07; its URL is in this Mac's secret store as `PALLADION_RELAY_URL` and stays out of the repository, and its read token is `PALLADION_RELAY_TOKEN` |
 | Code host and CI | `C1` (`G1`), every child's merge | done 2026-12-07: public repository `SSFSKIM/Palladion` on GitHub, no licence yet, created by this composite's session (spike branch `spike/s4` stays local: its data names this Mac's tailnet host); GitHub-hosted runners for work without a GPU; the M2 Pro (Metal) and the L4 (Vulkan) are driven over ssh by `C1`'s `tools/gate`, which posts their results as commit statuses (no self-hosted runner, since the repository is public) |
 
 ### P1-D6. Acceptance Style (binding)
@@ -356,7 +356,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** root `I2`, `I5`.
 - **Design inheritance:** root `I5`; `S4` verdicts; `A4`, `A5`.
 - **Required:** required for parent acceptance.
-- **Status:** `in-flight` (dispatched 2026-12-07 beside `C1`). M1, formats, on trunk at a3d3378 (241 tests, no provider calls); M2, blob remotes, spend ledger, records, conditioning, plates and closure against the mock, on trunk at 7b2c57d (363 tests, no provider calls; presign and a fresh-clone restore proved against R2). M3, the relay, real adapters and real spend, under way; from M3 on `C6` lands through pull requests.
+- **Status:** `in-flight` (dispatched 2026-12-07 beside `C1`). M1, formats, on trunk at a3d3378 (241 tests, no provider calls); M2, blob remotes, spend ledger, records, conditioning, plates and closure against the mock, on trunk at 7b2c57d (363 tests, no provider calls; presign and a fresh-clone restore proved against R2). M3, the relay, real adapters and real spend, under way (the relay deployed, and recovery through it proved end to end with real spend); from M3 on `C6` lands through pull requests.
 
 #### C7: Media and Assembly — Conform, Encode, Chunks, Narration Mux — `plan`
 
