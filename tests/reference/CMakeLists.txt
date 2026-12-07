@@ -34,6 +34,14 @@ pld_test(pld_reference_test
   DEPS pld_reference_ocio LABELS reference)
 set_tests_properties(pld_reference_test PROPERTIES FIXTURES_REQUIRED pld_ref_fixtures
   ENVIRONMENT "PLD_FIXTURE_DIR=${_pld_ref_fixtures}")
+if(PALLADION_SANITIZE AND APPLE)
+  # libc++ annotates vectors for ASan only in instrumented code, and the installed GoogleTest is
+  # not instrumented: when its registration grows a vector<int> through this binary's
+  # instrumented growth path, ASan reports a false overflow (seen on the Mac only; libstdc++
+  # does not annotate by default). Container-overflow detection is off for this binary alone.
+  set_tests_properties(pld_reference_test PROPERTIES
+    ENVIRONMENT_MODIFICATION "ASAN_OPTIONS=string_append::detect_container_overflow=0")
+endif()
 
 # The fixture generators (Python): byte-identical output on every host, and the end-to-end
 # path generator -> pld-exact -> pld-compare.
