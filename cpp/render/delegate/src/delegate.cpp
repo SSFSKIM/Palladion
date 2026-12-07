@@ -205,24 +205,39 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
 
   bool have_previous = false;
   ir::Hash previous;
-  for (std::int64_t f : frames) {
-    ir::Diagnostics d;
-    std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, steps, d);
-    if (!snap) throw std::runtime_error("frame " + std::to_string(f) + ": no snapshot: " + join(d));
-    const std::optional<ir::Hash> key = ir::frame_key(*snap);
-    if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");
-    if (reuse && have_previous && *key == previous) {
-      pending.push_back({f, *key, std::nullopt});
-    } else {
-      while (in_flight >= delegate.slots()) deliver_front();
-      const frame::Ticket t = delegate.submit(*snap, resources, entity);
-      ++in_flight;
-      pending.push_back({f, *key, t});
+  // With the entity buffer, a frame reuses the previous one's only when their snapshots are
+  // equal, entity ids included: the frame key leaves the ids out (they are non_semantic).
+  std::vector<std::uint8_t> previous_snapshot;
+  try {
+    for (std::int64_t f : frames) {
+      ir::Diagnostics d;
+      std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, steps, d);
+      if (!snap) throw std::runtime_error("frame " + std::to_string(f) + ": no snapshot: " + join(d));
+      const std::optional<ir::Hash> key = ir::frame_key(*snap);
+      if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");
+      if (reuse && have_previous && *key == previous && (!entity || *snap == previous_snapshot)) {
+        pending.push_back({f, *key, std::nullopt});
+      } else {
+        while (in_flight >= delegate.slots()) deliver_front();
+        const frame::Ticket t = delegate.submit(*snap, resources, entity);
+        ++in_flight;
+        pending.push_back({f, *key, t});
+      }
+      previous = *key;
+      have_previous = true;
+      if (entity) previous_snapshot = std::move(*snap);
     }
-    previous = *key;
-    have_previous = true;
+    while (!pending.empty()) deliver_front();
+  } catch (...) {
+    // The renderer refuses a submit on a slot whose frame is unfinished, and the delegate
+    // outlives this call (the daemon keeps one per preset): finish every frame still in flight.
+    for (const Pending& p : pending)
+      if (p.ticket) try {
+          delegate.finish(*p.ticket);
+        } catch (...) {
+        }
+    throw;
   }
-  while (!pending.empty()) deliver_front();
   return stats;
 }
 

@@ -72,7 +72,9 @@ extern "C" char** environ;
 
 // --detach: run this image again with the same arguments, less --detach, in a new
 // session. The ready and lock descriptors are passed as 3 and 4 (or 3 alone); every
-// other descriptor but stdin, stdout and stderr is closed in the new process. The lock
+// other descriptor but stdin, stdout and stderr is closed in the new process, and one
+// of those three that is closed here (or is the ready or lock descriptor) is /dev/null
+// there, so the daemon always holds 0, 1 and 2. The lock
 // descriptor shares the starter's lock, so the lock is held throughout. Returns the
 // exit status for this process: 0 once the new process is running its image.
 int start_detached(int argc, char** argv, int ready_fd, int lock_fd) {
@@ -98,8 +100,16 @@ int start_detached(int argc, char** argv, int ready_fd, int lock_fd) {
   short flags = POSIX_SPAWN_SETSID;
 #if defined(__APPLE__)
   flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;  // nothing is inherited but what is named below
-  for (int fd = 0; fd <= 2; ++fd) posix_spawn_file_actions_addinherit_np(&actions, fd);
 #endif
+  for (int fd = 0; fd <= 2; ++fd) {
+    if (fd == ready_fd || fd == lock_fd || ::fcntl(fd, F_GETFD) < 0) {
+      posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0);
+    } else {
+#if defined(__APPLE__)
+      posix_spawn_file_actions_addinherit_np(&actions, fd);  // inheriting a closed one fails the spawn
+#endif
+    }
+  }
   posix_spawnattr_setflags(&attr, flags);
   int next = 3;
   for (const auto& [fd, flag] : {std::pair{ready_fd, "--ready-fd"}, std::pair{lock_fd, "--lock-fd"}}) {

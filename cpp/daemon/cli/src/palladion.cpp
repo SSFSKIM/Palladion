@@ -41,6 +41,7 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "args.h"
 #include "json.h"
 #include "palladion/daemon/cli/client.h"
 #include "palladion/daemon/jobs/schema_id.h"
@@ -82,12 +83,8 @@ struct Args {
 };
 
 std::uint32_t positive(const std::string& s, const std::string& what) {
-  try {
-    std::size_t n = 0;
-    const long v = std::stol(s, &n);
-    if (n == s.size() && v > 0 && v < (1L << 20)) return std::uint32_t(v);
-  } catch (...) {
-  }
+  const std::optional<std::int64_t> v = cli::args::whole(s);
+  if (v && *v > 0 && *v < (1L << 20)) return std::uint32_t(*v);
   throw Usage(what + " takes a positive number, got " + s);
 }
 
@@ -110,34 +107,25 @@ Args parse(int argc, char** argv) {
     } else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
-      try {
-        a.frame = std::stoll(value());
-      } catch (...) {
-        throw Usage("--frame takes a frame number");
-      }
+      const std::string v = value();
+      const std::optional<std::int64_t> f = cli::args::whole(v);
+      if (!f) throw Usage("--frame takes a frame number, got " + v);
+      a.frame = *f;
     } else if (s == "--at") {
       const std::string v = value();
-      const auto c = v.find(',');
-      try {
-        if (c == std::string::npos) throw 0;
-        std::size_t n1 = 0, n2 = 0;
-        const unsigned long x = std::stoul(v.substr(0, c), &n1), y = std::stoul(v.substr(c + 1), &n2);
-        if (n1 != c || n2 != v.size() - c - 1) throw 0;
-        a.at.push_back(std::uint32_t(x));
-        a.at.push_back(std::uint32_t(y));
-      } catch (...) {
-        throw Usage("--at takes a pixel X,Y, got " + v);
-      }
+      const auto p = cli::args::point(v);
+      if (!p) throw Usage("--at takes a pixel X,Y (whole numbers), got " + v);
+      a.at.push_back(p->first);
+      a.at.push_back(p->second);
     }
     else if (s == "--frames") a.frames = value();
     else if (s == "--no-reuse") a.reuse = false;
     else if (s == "--entity") a.entity = true;
     else if (s == "--wait") {
-      try {
-        a.wait = std::stod(value());
-      } catch (...) {
-        throw Usage("--wait takes seconds");
-      }
+      const std::string v = value();
+      const std::optional<double> w = cli::args::seconds(v);
+      if (!w) throw Usage("--wait takes a non-negative number of seconds, got " + v);
+      a.wait = *w;
     } else if (s == "-h" || s == "--help") throw Usage("");
     else if (s.rfind("--", 0) == 0) throw Usage("unknown option " + s);
     else pos.push_back(s);
@@ -160,26 +148,17 @@ Args parse(int argc, char** argv) {
 }
 
 std::vector<std::int64_t> frame_list(const std::string& text) {
-  std::vector<std::int64_t> out;
-  std::stringstream ss(text);
-  std::string part;
-  while (std::getline(ss, part, ',')) {
-    try {
-      const auto dash = part.find('-', 1);
-      if (dash == std::string::npos) {
-        out.push_back(std::stoll(part));
-      } else {
-        const std::int64_t a = std::stoll(part.substr(0, dash)), b = std::stoll(part.substr(dash + 1));
-        if (b < a || b - a > 10'000'000) throw Usage("a frame range runs backwards or is too long: " + part);
-        for (std::int64_t f = a; f <= b; ++f) out.push_back(f);
-      }
-    } catch (const Usage&) {
-      throw;
-    } catch (...) {
-      throw Usage("--frames takes frames and ranges such as 0,5,10-20, got " + text);
-    }
-  }
-  return out;
+  std::string error;
+  std::optional<std::vector<std::int64_t>> out = cli::args::frame_list(text, error);
+  if (!out) throw Usage(error);
+  return std::move(*out);
+}
+
+// The hash of the package a request means (Y8: fixed by the request, not by the file later).
+// Empty for a file that is not a built package: the daemon then says what is wrong with it.
+std::string package_hash(const Args& a) {
+  std::string error;
+  return cli::args::package_hash(a.package, error).value_or("");
 }
 
 // The descriptors of a keys request's frames file, in order.
@@ -196,7 +175,7 @@ std::vector<cli::json::Value> descriptors(const fs::path& file) {
     const auto* ver = d.get("v");
     const auto* fr = d.get("frame");
     if (d.type != cli::json::Value::Type::Object || !ver || ver->type != cli::json::Value::Type::Number ||
-        ver->number != 1 || !fr || fr->type != cli::json::Value::Type::Number || fr->number != double(std::int64_t(fr->number)))
+        ver->number != 1 || !fr || fr->type != cli::json::Value::Type::Number || !cli::args::integral(fr->number))
       throw Usage(file.string() + ": each descriptor is {\"v\": 1, \"frame\": <integer>}");
   }
   return v->items;
@@ -288,7 +267,7 @@ int render(cli::Client& c, const Args& a) {
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateRenderRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                        out.c_str(), &frames, a.reuse, a.entity));
+                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str()));
   const cli::Reply reply = c.call("render", bytes(b));
   const auto* r = reply_as<W::RenderReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -305,7 +284,7 @@ int sheet(cli::Client& c, const Args& a) {
   const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".sheet.png") : fs::absolute(a.out);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                       out.c_str()));
+                                       out.c_str(), 12, 4, 480, package_hash(a).c_str()));
   const cli::Reply reply = c.call("sheet", bytes(b));
   const auto* r = reply_as<W::SheetReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -318,14 +297,14 @@ int keys(cli::Client& c, const Args& a) {
   if (a.frames.empty()) throw Usage("palladion keys needs --frames FILE");
   const std::vector<cli::json::Value> ds = descriptors(a.frames);
   std::vector<std::int64_t> frames;
-  for (const auto& d : ds) frames.push_back(std::int64_t(d.get("frame")->number));
+  for (const auto& d : ds) frames.push_back(*cli::args::integral(d.get("frame")->number));
   if (frames.empty()) {
     std::printf("{\"render_epoch\": null, \"preset_key\": null, \"frames\": []}\n");
     return kOk;
   }
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateKeysRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      &frames));
+                                      &frames, package_hash(a).c_str()));
   const cli::Reply reply = c.call("keys", bytes(b));
   const auto* r = reply_as<W::KeysReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
@@ -343,7 +322,8 @@ int keys(cli::Client& c, const Args& a) {
 
 int lint(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateLintRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str()));
+  b.Finish(W::CreateLintRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                      package_hash(a).c_str()));
   const cli::Reply reply = c.call("lint", bytes(b));
   const auto* r = reply_as<W::LintReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -356,7 +336,7 @@ int dump(cli::Client& c, const Args& a) {
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateDumpRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), out.c_str(),
-                                      &frames));
+                                      &frames, package_hash(a).c_str()));
   const cli::Reply reply = c.call("dump", bytes(b));
   const auto* r = reply_as<W::DumpReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -366,7 +346,8 @@ int dump(cli::Client& c, const Args& a) {
 
 int blobs(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateBlobsRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str()));
+  b.Finish(W::CreateBlobsRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                       package_hash(a).c_str()));
   const cli::Reply reply = c.call("blobs", bytes(b));
   const auto* r = reply_as<W::BlobsReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
@@ -386,7 +367,7 @@ int pick(cli::Client& c, const Args& a) {
   if (a.frame < 0 || a.at.empty()) throw Usage("palladion pick takes --frame N and at least one --at X,Y");
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreatePickRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      a.frame, &a.at));
+                                      a.frame, &a.at, package_hash(a).c_str()));
   const cli::Reply reply = c.call("pick", bytes(b));
   const auto* r = reply_as<W::PickReply>(reply);
   if (!print_outcome(r->outcome())) return kError;

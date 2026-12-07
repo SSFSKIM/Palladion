@@ -18,6 +18,7 @@
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
 #include "palladion/render/delegate/delegate.h"
@@ -33,16 +34,6 @@ namespace S = palladion::schema;
 
 std::string_view jobs_schema_id() noexcept { return kJobsSchemaId; }
 
-namespace {
-// Until K6 fixes Tier 0's resolve on Metal (it reads the entity buffer when it was not given
-// one: "Buffer binding at index 1 for gE_1 was never set" under shader validation), every
-// render on Metal draws the entity buffer; it is written only where a request asks for it.
-#ifdef __APPLE__
-constexpr bool kEntityAlways = true;
-#else
-constexpr bool kEntityAlways = false;
-#endif
-}  // namespace
 
 namespace {
 
@@ -51,8 +42,11 @@ namespace {
 struct Gpu {
   std::atomic<std::uint32_t> errors{0};
   std::unique_ptr<rhi::Device> device;
-  // Renderers by preset key: each holds its compiled pipelines and frame slots.
-  std::map<std::string, std::unique_ptr<dl::RenderDelegate>> delegates;
+  // Renderers by preset key, the most recently used first: each holds its compiled pipelines,
+  // frame slots at the preset's output size and its own Tier-0 workers, so only the last few
+  // stay (a run alternates a preview and a master preset; each --size is another key).
+  static constexpr std::size_t kDelegates = 2;
+  std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
 bool env_on(const char* name) {
@@ -90,13 +84,16 @@ dl::RenderDelegate& delegate_for(Gpu& g, const W::RenderSettings* s, ir::Diagnos
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
   if (!preset) throw JobError("preset " + name + ": " + error);
   const std::string key = preset->key.hex();
-  auto it = g.delegates.find(key);
-  if (it == g.delegates.end()) {
+  auto it = std::find_if(g.delegates.begin(), g.delegates.end(), [&](const auto& e) { return e.first == key; });
+  if (it != g.delegates.end()) {
+    std::rotate(g.delegates.begin(), it, it + 1);
+  } else {
+    if (g.delegates.size() >= Gpu::kDelegates) g.delegates.pop_back();  // before the new one takes its memory
     render::frame::FrameOptions o;
-    it = g.delegates.emplace(key, std::make_unique<dl::RenderDelegate>(*g.device, std::move(*preset), o)).first;
+    g.delegates.emplace(g.delegates.begin(), key, std::make_unique<dl::RenderDelegate>(*g.device, std::move(*preset), o));
   }
   (void)d;
-  return *it->second;
+  return *g.delegates.front().second;
 }
 
 // ------------------------------------------------------------------ requests and replies
@@ -254,9 +251,28 @@ JobReply build_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+// Y8: a replayable job's effects are fixed by its request, not by what the file holds when the
+// job runs (on replay, or after the queue), so a request names its package's hash too.
+bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d) {
+  const std::string_view w = want ? want->string_view() : std::string_view();
+  if (w == have.hex()) return true;
+  d.add(ir::code("PACKAGE_CHANGED"), w.empty() ? "the request names no package hash"
+                                               : "the request names package " + std::string(w) +
+                                                     "; the file now holds package " + have.hex());
+  return false;
+}
+
 // The package of a render-side request, or the outcome that says why there is none.
-std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const flatbuffers::String* p, ir::Diagnostics& d) {
-  return dl::PackageFrames::open(resolve(q, p, "package"), d);
+template <class R>
+std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r, ir::Diagnostics& d) {
+  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(resolve(q, r.package(), "package"), d);
+  if (pkg && !same_package(r.package_hash(), pkg->container().package_hash, d)) return nullptr;
+  return pkg;
+}
+
+// Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
+void require_frames(const dl::PackageFrames& pkg, const char* job) {
+  if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames (its scene lasts 0 frames)");
 }
 
 // ------------------------------------------------------------------ render
@@ -266,13 +282,14 @@ JobReply render_job(const JobRequest& q) {
   const std::uint64_t calls = typeset_calls();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
   if (!pkg) {
     const auto oc = outcome(fbb, false, d);
     W::RenderReplyBuilder b(fbb);
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   }
+  require_frames(*pkg, "render");
   const fs::path out = resolve(q, r.out(), "output directory");
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
@@ -280,6 +297,13 @@ JobReply render_job(const JobRequest& q) {
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
 
+  // An older manifest names files this render overwrites: it goes before the first frame does,
+  // and the new one appears by rename once every frame it names is written.
+  {
+    std::error_code ec;
+    fs::remove(out / "frames.json", ec);
+    if (ec) throw JobError("removing the old " + (out / "frames.json").string() + ": " + ec.message());
+  }
   std::string manifest;
   std::uint32_t width = 0, height = 0;
   dl::RenderStats stats;
@@ -298,7 +322,7 @@ JobReply render_job(const JobRequest& q) {
                   ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" +
                   ir::render_key(f.frame_key, delegate.preset().key, epoch).hex() + "\", \"blake3\": \"" +
                   ir::blake3(f.pixels->rgba8).hex() + "\", \"rendered\": " + (f.rendered ? "true" : "false") + "}";
-    }, r.entity() || kEntityAlways, r.reuse());
+    }, r.entity(), r.reuse());
   } catch (const render::frame::Refused& e) {
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
@@ -330,6 +354,9 @@ JobReply render_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ sheet
 
+constexpr std::uint32_t kSheetCells = 1024, kSheetSide = 16384;
+constexpr std::uint64_t kSheetPixels = std::uint64_t(1) << 26;  // 64 Mpx, 192 MiB of RGB
+
 // The cell's pixels: the frame box-filtered down to cw x ch (sRGB-encoded values averaged as
 // they are stored; a review artifact).
 void downscale(const render::frame::CpuFrame& f, std::uint32_t cw, std::uint32_t ch, std::vector<std::uint8_t>& sheet,
@@ -355,32 +382,44 @@ JobReply sheet_job(const JobRequest& q) {
   const std::uint64_t calls = typeset_calls();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
   if (!pkg) {
     const auto oc = outcome(fbb, false, d);
     W::SheetReplyBuilder b(fbb);
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   }
+  require_frames(*pkg, "sheet");
   const fs::path out = resolve(q, r.out(), "sheet");
   const std::uint32_t cells = std::max(1u, r.cells()), columns = std::max(1u, std::min(r.columns(), cells));
   const std::uint32_t rows = (cells + columns - 1) / columns, cw = std::max(8u, r.cell_width());
+  if (cells > kSheetCells || cw > kSheetSide)
+    throw JobError("a sheet takes at most " + std::to_string(kSheetCells) + " cells of at most " +
+                   std::to_string(kSheetSide) + " pixels wide; the request asks for " + std::to_string(r.cells()) +
+                   " of " + std::to_string(r.cell_width()));
   const std::vector<std::int64_t> frames = spread(pkg->frame_count(), cells);
 
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, r.settings(), d);
   const auto& settings = *delegate.preset().table.settings;
-  const std::uint32_t ch = std::max(1u, std::uint32_t(std::llround(double(cw) * settings.output_height / settings.output_width)));
-  const std::uint32_t gap = 4, sw = columns * cw + (columns + 1) * gap, sh = rows * ch + (rows + 1) * gap;
+  // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
+  // aspect, which a narrow portrait size makes as large as it likes.
+  const double cell_h = std::max(1.0, std::round(double(cw) * settings.output_height / std::max(1u, settings.output_width)));
+  const std::uint64_t gap = 4, sw64 = std::uint64_t(columns) * cw + (columns + 1) * gap,
+                      sh64 = cell_h > kSheetSide ? ~std::uint64_t(0) : rows * std::uint64_t(cell_h) + (rows + 1) * gap;
+  if (sw64 > kSheetSide || sh64 > kSheetSide || sw64 * sh64 > kSheetPixels)
+    throw JobError("the sheet would be larger than " + std::to_string(kSheetSide) + " pixels a side or " +
+                   std::to_string(kSheetPixels) + " pixels: ask for fewer or narrower cells");
+  const std::uint32_t ch = std::uint32_t(cell_h), sw = std::uint32_t(sw64), sh = std::uint32_t(sh64);
   std::vector<std::uint8_t> sheet(std::size_t(sw) * sh * 3, 48);
   std::uint32_t index = 0;
   try {
     dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       const std::uint32_t col = index % columns, row = index / columns;
-      downscale(*f.pixels, cw, ch, sheet, sw, gap + col * (cw + gap), gap + row * (ch + gap));
+      downscale(*f.pixels, cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)), std::uint32_t(gap + row * (ch + gap)));
       ++index;
-    }, kEntityAlways, true);
+    }, false, true);
   } catch (const render::frame::Refused& e) {
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
@@ -416,7 +455,7 @@ JobReply keys_job(const JobRequest& q) {
   const W::KeysRequest& r = request<W::KeysRequest>(q);
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
   if (!pkg) {
     const auto oc = outcome(fbb, false, d);
     W::KeysReplyBuilder b(fbb);
@@ -469,7 +508,7 @@ JobReply lint_job(const JobRequest& q) {
   const W::LintRequest& r = request<W::LintRequest>(q);
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
   if (pkg) lint::lint(pkg->container(), pkg->evaluator(), d);
   std::uint32_t errors = 0, warnings = 0;
   for (const ir::Diagnostic& x : d.items()) (x.severity() == ir::Severity::Error ? errors : warnings) += 1;
@@ -485,13 +524,14 @@ JobReply dump_job(const JobRequest& q) {
   const W::DumpRequest& r = request<W::DumpRequest>(q);
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
   if (!pkg) {
     const auto oc = outcome(fbb, false, d);
     W::DumpReplyBuilder b(fbb);
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   }
+  require_frames(*pkg, "dump");
   const fs::path out = resolve(q, r.out(), "dump");
   const std::vector<std::int64_t> frames =
       r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), 12);
@@ -513,13 +553,14 @@ JobReply pick_job(const JobRequest& q) {
   const std::uint64_t calls = typeset_calls();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
-  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
   if (!pkg) {
     const auto oc = outcome(fbb, false, d);
     W::PickReplyBuilder b(fbb);
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   }
+  require_frames(*pkg, "pick");
   if (r.frame() < 0 || r.frame() >= pkg->frame_count())
     throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
                    std::to_string(pkg->frame_count() - 1) + ")");
@@ -612,6 +653,9 @@ JobReply blobs_job(const JobRequest& q) {
     if (!in) throw JobError("cannot read the package " + path.string());
     bytes.assign(std::istreambuf_iterator<char>(in), {});
     c = ir::parse_container(bytes, ir::Verify::Structure, d);
+    // The build path's semantic checks (a blob with a digest, the table sorted), which
+    // list_blobs relies on.
+    if (c && (!ir::check_structure(*c->package(), d) || !same_package(r.package_hash(), c->package_hash, d))) c.reset();
   }
   std::vector<flatbuffers::Offset<W::BlobInfo>> infos;
   if (c) {

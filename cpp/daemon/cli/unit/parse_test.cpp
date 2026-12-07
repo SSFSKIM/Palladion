@@ -1,0 +1,81 @@
+// The command line's parsers on the inputs a mistyped flag or a hand-written descriptor file
+// gives: no prefix read as a value, no overflow, no lossy conversion.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <fstream>
+#include <limits>
+
+#include "args.h"
+#include "json.h"
+
+namespace args = palladion::daemon::cli::args;
+namespace json = palladion::daemon::cli::json;
+
+namespace {
+
+TEST(CliArgs, WholeTakesTheWholeToken) {
+  EXPECT_EQ(args::whole("0"), 0);
+  EXPECT_EQ(args::whole("9223372036854775807"), std::numeric_limits<std::int64_t>::max());
+  for (const char* bad : {"", "5oops", "-1", "+1", " 1", "1 ", "9223372036854775808", "99999999999999999999"})
+    EXPECT_FALSE(args::whole(bad)) << bad;
+}
+
+TEST(CliArgs, FrameList) {
+  std::string e;
+  EXPECT_EQ(args::frame_list("0,5,10-12", e), (std::vector<std::int64_t>{0, 5, 10, 11, 12}));
+  for (const char* bad : {"5oops", "1,,2", "3-1", "-2", "1-", "a-b", ""}) EXPECT_FALSE(args::frame_list(bad, e)) << bad;
+  // A range ending at the largest frame number neither overflows nor loops.
+  EXPECT_EQ(args::frame_list("9223372036854775806-9223372036854775807", e),
+            (std::vector<std::int64_t>{9223372036854775806, 9223372036854775807}));
+  EXPECT_FALSE(args::frame_list("0-9223372036854775807", e));
+  // The bound is on the whole list, not on each range.
+  EXPECT_TRUE(args::frame_list("0-9", e, 10));
+  EXPECT_FALSE(args::frame_list("0-9,10", e, 10));
+}
+
+TEST(CliArgs, Point) {
+  EXPECT_EQ(args::point("3,4"), std::make_pair(3u, 4u));
+  EXPECT_EQ(args::point("4294967295,0"), std::make_pair(4294967295u, 0u));
+  for (const char* bad : {"-1,2", "4294967296,0", "1", "1,2,3", "1,", "x,1"}) EXPECT_FALSE(args::point(bad)) << bad;
+}
+
+TEST(CliArgs, Seconds) {
+  EXPECT_EQ(args::seconds("2.5"), 2.5);
+  EXPECT_EQ(args::seconds("0"), 0.0);
+  for (const char* bad : {"-1", "inf", "nan", "1e999", "3s", "", " 1", "0x10"}) EXPECT_FALSE(args::seconds(bad)) << bad;
+}
+
+TEST(CliArgs, IntegralBeforeConversion) {
+  EXPECT_EQ(args::integral(42.0), 42);
+  EXPECT_EQ(args::integral(-9223372036854775808.0), std::numeric_limits<std::int64_t>::min());
+  for (double bad : {0.5, 9223372036854775808.0, 1e300, -1e300, std::nan(""), HUGE_VAL})
+    EXPECT_FALSE(args::integral(bad)) << bad;
+}
+
+TEST(CliArgs, PackageHashFromTheHeader) {
+  const auto path = std::filesystem::temp_directory_path() / "pld_cli_parse_test.pldn";
+  std::string header(128, '\0');
+  header.replace(0, 4, "PLDN");
+  header[8] = 1;  // built
+  for (int i = 0; i < 32; ++i) header[48 + i] = char(i * 8);
+  std::ofstream(path, std::ios::binary) << header;
+  std::string e;
+  EXPECT_EQ(args::package_hash(path, e), "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f8");
+  header[8] = 0;  // the wire form carries no hash
+  std::ofstream(path, std::ios::binary) << header;
+  EXPECT_FALSE(args::package_hash(path, e));
+  std::filesystem::remove(path);
+  EXPECT_FALSE(args::package_hash(path, e));
+}
+
+TEST(CliJson, SurrogatePairsDecodeToOneCodePoint) {
+  std::string e;
+  auto v = json::parse(R"("😀 é")", e);
+  ASSERT_TRUE(v) << e;
+  EXPECT_EQ(v->text, "\xF0\x9F\x98\x80 \xC3\xA9");
+  for (const char* bad : {R"("\ud83d")", R"("\ud83dx")", R"("\ude00")", R"("\ud83dA")", R"("\u12g4")", R"("\u12")"})
+    EXPECT_FALSE(json::parse(bad, e)) << bad;
+}
+
+}  // namespace

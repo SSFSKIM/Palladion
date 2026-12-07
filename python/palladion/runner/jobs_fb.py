@@ -379,8 +379,15 @@ class RenderRequest(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # RenderRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def RenderRequestStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def RenderRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -405,6 +412,9 @@ def RenderRequestAddReuse(builder, reuse):
 
 def RenderRequestAddEntity(builder, entity):
     builder.PrependBoolSlot(6, entity, 0)
+
+def RenderRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
 
 def RenderRequestEnd(builder):
     return builder.EndObject()
@@ -620,8 +630,15 @@ class SheetRequest(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 480
 
+    # SheetRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def SheetRequestStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def SheetRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -643,6 +660,9 @@ def SheetRequestAddColumns(builder, columns):
 
 def SheetRequestAddCellWidth(builder, cellWidth):
     builder.PrependUint32Slot(6, cellWidth, 480)
+
+def SheetRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
 
 def SheetRequestEnd(builder):
     return builder.EndObject()
@@ -820,8 +840,15 @@ class KeysRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # KeysRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def KeysRequestStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def KeysRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -837,6 +864,9 @@ def KeysRequestAddFrames(builder, frames):
 
 def KeysRequestStartFramesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def KeysRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
 
 def KeysRequestEnd(builder):
     return builder.EndObject()
@@ -1019,14 +1049,24 @@ class LintRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # LintRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def LintRequestStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def LintRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
 
 def LintRequestAddPackage(builder, package):
     builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
+
+def LintRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
 
 def LintRequestEnd(builder):
     return builder.EndObject()
@@ -1158,8 +1198,15 @@ class DumpRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # DumpRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def DumpRequestStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def DumpRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -1175,6 +1222,9 @@ def DumpRequestAddFrames(builder, frames):
 
 def DumpRequestStartFramesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def DumpRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
 
 def DumpRequestEnd(builder):
     return builder.EndObject()
@@ -1295,14 +1345,24 @@ class BlobsRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # BlobsRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def BlobsRequestStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(3)
 
 def BlobsRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
 
 def BlobsRequestAddPackage(builder, package):
     builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
+
+def BlobsRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
 
 def BlobsRequestEnd(builder):
     return builder.EndObject()
@@ -1540,8 +1600,15 @@ class PickRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         return o == 0
 
+    # PickRequest
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def PickRequestStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def PickRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -1560,6 +1627,9 @@ def PickRequestAddPoints(builder, points):
 
 def PickRequestStartPointsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def PickRequestAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
 
 def PickRequestEnd(builder):
     return builder.EndObject()

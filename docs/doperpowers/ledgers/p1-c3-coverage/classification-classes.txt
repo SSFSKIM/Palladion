@@ -8,14 +8,14 @@
 
 ## mobjects
 # -- base types and grouping
-Mobject | general | C3 | group | the base of everything on screen: a node; a bare Mobject used as a container is `Group`
-Group | same | C3 | Group |
+Mobject | general | C3 | group | the base of everything on screen; a bare Mobject used as a container is `Group`
+Group | same | C3 | Group | a collection that owns nothing; placement reduces every point of its members, as Manim's `Mobject` does (a `VGroup` reduces anchors). Style setters (`set_fill`, `set_stroke`, `set_opacity`) distribute to the members here; Manim's `Group` has none
 VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation
 VGroup | same | C3 | VGroup |
-VDict | same | C3 | VDict | a group whose children are reached by key; the key is also the node's `key=`
+VDict | same | C3 | VDict | a collection whose members are reached by key
 VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor
 CurvesAsSubmobjects | same | C3 | CurvesAsSubmobjects |
-DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves
+DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves. Equal lengths are exact by arc length where Manim estimates with ten chords a curve: at most 1.04e-4 units apart on the curved goldens (0.014 px at 1080p), equal within 1e-12 on straight paths and with `equal_lengths=False`
 TipableVMobject | general | C3 | path | the shared tip behaviour of arcs and lines (`add_tip`, `pop_tips`, `tip`), on every open path
 Point | same | C3 | Point |
 PMobject | general | C2+C5 | points | a point cloud: one node drawing many dots from an array
@@ -190,12 +190,12 @@ OpenGLVectorizedPoint | same | C3 | VectorizedPoint | the OpenGL renderer's twin
 ## animations
 # -- base and timing
 Animation | general | C3 | timeline | the base: an animation is a leaf of the timeline with a run time and a rate function. A subclass that overrides `interpolate_mobject` to mutate per frame becomes a traced expression of progress, or a bake
-Wait | same | C3 | Wait | a hold of a stated length; `stop_condition` is refused, since a package has no frame-by-frame state: end the hold at a cue
+Wait | same | C3 | Wait | a hold of a stated length, one second by default; `stop_condition` is refused, since a package has no frame-by-frame state: end an elastic `Hold()` at a cue
 Add | same | C3 | Add | appears at an instant
-AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and lengths are Manim's, exact in continuous time
-LaggedStart | same | C3 | LaggedStart |
-LaggedStartMap | same | C3 | LaggedStartMap |
-Succession | same | C3 | Succession |
+AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and lengths are Manim's, exact in continuous time; members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+LaggedStart | same | C3 | LaggedStart | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+LaggedStartMap | same | C3 | LaggedStartMap | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+Succession | same | C3 | Succession | a `Sequential` of its members with the group's run time and rate function: each member starts from what the one before left, as in Manim, and hand-offs fall on frames
 ChangeSpeed | same | C3 | ChangeSpeed | a time remap of the animations it holds, computed at build; `add_updater` under it is a traced expression of the remapped time
 # -- creation
 ShowPartial | general | C3 | trim | the base of the reveals below: a path's visible range by Manim's proportion of curves
@@ -268,7 +268,7 @@ TransformAnimations | general | C3 | morph | undocumented in the pinned release 
 FadeTransform | same | C3 | FadeTransform |
 FadeTransformPieces | same | C3 | FadeTransformPieces |
 TransformMatchingAbstractBase | general | C3 | morph | the base of the two below, not built by authors
-TransformMatchingShapes | same | C3 | TransformMatchingShapes |
+TransformMatchingShapes | same | C3 | TransformMatchingShapes | pairs by Manim's key (points centred, scaled to unit height, rounded to three decimals) of each part as authored; a clip that turned, unevenly scaled or warped a part before the transform does not change its key here, where Manim hashes the points as they then are
 TransformMatchingTex | better | C3 | TransformMatchingTex | Manim's result where its string keys match; beyond it, terms are matched on the equations' syntax trees, so repeated terms, reordering, many-to-one and one-to-many (`x + x -> 2x`, `a(b + c) -> ab + ac`) resolve deterministically with no `key_map` and no isolated substrings
 # -- updaters as animations
 UpdateFromFunc | general | C3 | expr | a function run on the object every frame: the property it sets is written as an expression of what it reads

@@ -32,13 +32,14 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import flatbuffers
 
-from palladion.client import Client, DaemonError, Roots
+from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.verify import VerifyError, parse_schema, verify
 
 from . import jobs_fb as J
@@ -98,6 +99,18 @@ def _project_root(start: Path) -> Path:
     return start
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Writes beside `path` under a name of this writer's own, then renames over it."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def _diagnostic_line(d: dict) -> str:
     where = f"{d['file']}:{d['line']}: " if d.get("file") else ""
     fix = f" ({d['fix']})" if d.get("fix") else ""
@@ -114,6 +127,7 @@ class Runner:
     project: Path
     blob_root: Path | None = None
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
+    package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
 
@@ -162,7 +176,8 @@ class Runner:
         o = r.Outcome()
         extra = {}
         if o and o.Ok():
-            extra = {"package": r.Package().decode(), "package_hash": r.PackageHash().decode(),
+            self.package_hash = r.PackageHash().decode()
+            extra = {"package": r.Package().decode(), "package_hash": self.package_hash,
                      "ir_hash": r.IrHash().decode(), "frames": r.Frames(), "rate": [r.RateNum(), r.RateDen()]}
         extra["typeset_calls"] = r.TypesetCalls()
         self._record("build", dt, o, extra)
@@ -180,10 +195,12 @@ class Runner:
                entity: bool = False) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
         st = self._settings(b, preset, size)
         J.RenderRequestStart(b)
         J.RenderRequestAddJobsSchema(b, sid)
         J.RenderRequestAddPackage(b, pkg)
+        J.RenderRequestAddPackageHash(b, ph)
         J.RenderRequestAddSettings(b, st)
         J.RenderRequestAddOut(b, o)
         J.RenderRequestAddReuse(b, reuse)
@@ -202,10 +219,12 @@ class Runner:
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int]) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
         st = self._settings(b, preset, size)
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
         J.SheetRequestAddPackage(b, pkg)
+        J.SheetRequestAddPackageHash(b, ph)
         J.SheetRequestAddSettings(b, st)
         J.SheetRequestAddOut(b, o)
         J.SheetRequestAddCells(b, 12)
@@ -222,27 +241,28 @@ class Runner:
 
     def lint(self, package: Path, out: Path) -> bool:
         b = flatbuffers.Builder(256)
-        sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
+        sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
         J.LintRequestStart(b)
         J.LintRequestAddJobsSchema(b, sid)
         J.LintRequestAddPackage(b, pkg)
+        J.LintRequestAddPackageHash(b, ph)
         b.Finish(J.LintRequestEnd(b))
         payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
         r = J.LintReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings()})
-        tmp = out.with_name(out.name + ".tmp")
-        tmp.write_text(json.dumps({"format": "palladion.lint/0", "errors": r.Errors(), "warnings": r.Warnings(),
-                                   "diagnostics": diags}, indent=2) + "\n")
-        os.replace(tmp, out)
+        _write_atomic(out, json.dumps({"format": "palladion.lint/0", "errors": r.Errors(), "warnings": r.Warnings(),
+                                       "diagnostics": diags}, indent=2) + "\n")
         return bool(oc and oc.Ok())
 
     def dump(self, package: Path, out: Path) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
         J.DumpRequestStart(b)
         J.DumpRequestAddJobsSchema(b, sid)
         J.DumpRequestAddPackage(b, pkg)
+        J.DumpRequestAddPackageHash(b, ph)
         J.DumpRequestAddOut(b, o)
         b.Finish(J.DumpRequestEnd(b))
         payload, dt = self._job("dump", bytes(b.Output()), (), "DumpReply")
@@ -254,9 +274,7 @@ class Runner:
 
     def write_report(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
-        tmp = self.out / "report.json.tmp"
-        tmp.write_text(json.dumps(self.report, indent=2) + "\n")
-        os.replace(tmp, self.out / "report.json")
+        _write_atomic(self.out / "report.json", json.dumps(self.report, indent=2) + "\n")
 
 
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
@@ -293,6 +311,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size):
                 status = EXIT_ERROR
+    except JobFailed as e:  # the daemon answered: the job's error, not an unreachable daemon
+        print(f"palladion: {e}", file=sys.stderr)
+        runner.report["job_error"] = str(e)
+        status = EXIT_ERROR
     except DaemonError as e:
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["daemon_error"] = str(e)

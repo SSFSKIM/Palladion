@@ -256,7 +256,8 @@ table Constraint {
   provenance:Provenance (id: 5, non_semantic);
 }
 
-/// A narration cue at a constant time (Flicks), mapped to the nearest frame.
+/// A cue at a constant time (Flicks) from the scene's start, mapped to the nearest frame. A
+/// narration's words are pinned by constraints from its NarrationClip's leaf instead.
 table Cue {
   name:string (id: 0);
   time:long (id: 1);
@@ -316,6 +317,19 @@ table Track {
   clips:[Clip] (id: 2);
 }
 
+/// A narration's audio on the timeline (C1 FD3; C3 AD12 `Narration`): blob `blob` (an index
+/// into ScenePackage.blobs, role "narration") plays from the solved start of `interval`, a
+/// Leaf under Timing.root whose min, preferred and max are `duration` rounded up to the frame
+/// grid. A pin at a word is a Constraint from that leaf's start, its offset rounded to the
+/// nearest whole frame (ties to the later); words are not in the package. The muxer and the
+/// web player read it; rendering does not. Two narrations may not overlap (mixing is undefined).
+table NarrationClip {
+  blob:uint (id: 0);
+  interval:uint (id: 1);
+  duration:long (id: 2);   // the audio's exact length, Flicks (> 0)
+  key:string (id: 3, non_semantic);
+}
+
 // ---------------------------------------------------------------- package
 
 table Composition {
@@ -329,6 +343,7 @@ table Composition {
   /// The 2D frame in units (Manim's is 8 high): Screen content's coordinates,
   /// origin at the centre, +X right, +Y up.
   frame_size:Vec2 (id: 6);
+  narrations:[NarrationClip] (id: 7);
 }
 
 /// A run-time input (root I2): a slider the player sets; never baked.

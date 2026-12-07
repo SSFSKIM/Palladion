@@ -1356,3 +1356,14 @@ fn unitless_zero_is_a_length_only_where_css_takes_one() {
     ]);
     assert!(f[1].width < 2.0 && f[2].width > 15.0, "{f:?}");
 }
+
+#[test]
+fn a_zero_percentage_stays_a_percentage() {
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 20em; padding: 0% 2em", leaf: None },
+        LayoutNode { parent: Some(0), style: "width: 0%; flex-shrink: 0", leaf: None },
+        LayoutNode { parent: Some(0), style: "width: 50%; flex-shrink: 0", leaf: None },
+    ]);
+    assert!(close(b[1].left, 2.0, 1e-3) && close(b[1].width, 0.0, 1e-3), "{b:?}");
+    assert!(close(b[2].left, 2.0, 1e-3) && close(b[2].width, 8.0, 1e-3), "{b:?}");
+}

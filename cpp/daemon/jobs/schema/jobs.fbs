@@ -7,6 +7,11 @@
 // `python3 python/palladion/runner/regen.py` (a test fails while it is stale). Every request
 // carries `jobs_schema`, the SHA-256 of this file, and a job refuses a request written for
 // another, since a client and a daemon of two builds may read a field differently.
+//
+// Every request that names a built package also carries `package_hash`, its hash as
+// BuildReply.package_hash reports it (the container header's): the job refuses with
+// PACKAGE_CHANGED a file that holds another package, so what a replayed or queued job does
+// is fixed by its request (Y8), not by what the path holds when it runs.
 namespace palladion.daemon.jobs.wire;
 
 // What renders: a built-in preset (K2.c) resolved for the daemon's device, its output size
@@ -54,6 +59,7 @@ table RenderRequest {
   frames: [long];      // empty: every frame
   reuse: bool = true;  // a run of equal frame keys is rendered once (false renders every frame)
   entity: bool;        // also read back the entity-id buffer (FD5) to <frame>.entity
+  package_hash: string;
 }
 table RenderReply {
   outcome: Outcome;
@@ -80,6 +86,7 @@ table SheetRequest {
   cells: uint = 12;
   columns: uint = 4;
   cell_width: uint = 480;
+  package_hash: string;
 }
 table SheetReply {
   outcome: Outcome;
@@ -95,6 +102,7 @@ table KeysRequest {
   package: string;
   settings: RenderSettings;
   frames: [long];      // empty: every frame
+  package_hash: string;
 }
 table KeysReply {
   outcome: Outcome;
@@ -111,6 +119,7 @@ table KeysReply {
 table LintRequest {
   jobs_schema: string;
   package: string;
+  package_hash: string;
 }
 table LintReply {
   outcome: Outcome;
@@ -125,6 +134,7 @@ table DumpRequest {
   package: string;
   out: string;
   frames: [long];
+  package_hash: string;
 }
 table DumpReply {
   outcome: Outcome;
@@ -138,6 +148,7 @@ table DumpReply {
 table BlobsRequest {
   jobs_schema: string;
   package: string;
+  package_hash: string;
 }
 table BlobInfo {
   id: string;       // "sha256:<64 hex>"
@@ -162,6 +173,7 @@ table PickRequest {
   settings: RenderSettings;
   frame: long;
   points: [uint];   // x, y pairs
+  package_hash: string;
 }
 table Picked {
   x: uint;

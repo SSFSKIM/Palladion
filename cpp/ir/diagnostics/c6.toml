@@ -87,3 +87,13 @@ fix = "Fix the request at the path the message names; the manifest is written by
 severity = "error"
 summary = "A lock directory entry, import entry or header does not match palladion.lock/1 (or a configuration file is malformed)."
 fix = "Restore the file from git, or rewrite it through the materializer (approve, accept, import); never edit lock entries by hand."
+
+[PROJECT_NOT_FOUND]
+severity = "error"
+summary = "No valid palladion.json names the scene's project between the scene script and the repository root; the project id is part of what makes a paid asset paid for once, so it is never guessed or taken from the environment."
+fix = "Commit a palladion.json at the project's root: {\"format\": \"palladion.project/1\", \"project\": \"<id>\"}, with an id of lowercase letters, digits, '.', '_' and '-' that no other project on this machine uses."
+
+[PROJECT_MISMATCH]
+severity = "error"
+summary = "The scene's lock directory names a different project or scene than palladion.json and the script's file name do."
+fix = "Restore the name the lock directory was made under; or, to rename, change palladion.json and every lock.json under it in one commit while no attempt is open."
