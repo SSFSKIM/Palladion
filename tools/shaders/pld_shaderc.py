@@ -25,6 +25,12 @@ Rules the module must follow, checked here so a pass never meets them at run tim
 A binding's visibility is the set of stages whose entry points in this module touch it (from the SPIR-V entry-point
 interfaces).
 
+Slang's Metal output gives every entry function all of its module's ParameterBlocks, used or not, and so does
+SPIRV-Cross on the fallback route; Metal needs each one bound. Each entry point records the groups its Metal functions declare
+(ShaderEntryPoint::declaredGroups, read from the entry functions of both routes), and pipeline creation refuses layouts
+that leave one out. Groups an entry point declares but never touches are reported, not refused: that is correct code,
+whose pipelines include those groups all the same.
+
 A module that only one backend can run (it uses a capability the other lacks) says so with `//! targets spirv`; its
 Metal payload is then empty and createShaderModule refuses it on Metal.
 
@@ -515,8 +521,9 @@ def emit_cpp(name: str, namespace: str, spirv: bytes, msl: str, groups: list, en
     out.append("const ShaderEntryPoint kEntries[] = {")
     for i, e in enumerate(entries):
         t = e["threads"]
+        declared = sum(1 << g for g in e.get("declared", []))
         out.append(f'    {{"{e["name"]}", {STAGE_BIT[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
-                   f'std::span<const ShaderBindingUse>(kUses{i}, {len(e["uses"])})}},')
+                   f'std::span<const ShaderBindingUse>(kUses{i}, {len(e["uses"])}), 0x{declared:x}u}},')
     out.append("};")
     for g, grp in enumerate(groups):
         out.append(f"const BindGroupLayoutEntry kGroup{g}[] = {{")
@@ -596,6 +603,44 @@ def check_target_uses(module: str, entries: list, metal_groups: dict[str, set[in
                               "must not differ by target")
 
 
+def metal_declared_groups(module: str, text: str, entry: str, groups: list, cross: bool = False) -> set[int]:
+    """The ParameterBlock groups entry function `entry` of Metal text `text` takes: its `[[buffer(g)]]` parameters on
+    Slang's route, its `spvDescriptorSetBuffer<g>` parameters on SPIRV-Cross's (cross). Group g is Metal buffer g on
+    both; a buffer parameter that is no ParameterBlock's is refused, since nothing would bind it."""
+    if cross:  # `[[ early_fragment_tests ]] fragment fsMain_out fsMain(...)`
+        sig = re.search(r"^(?:\[\[[^\]\n]*\]\]\s*)*(?:vertex|fragment|kernel)\b[^\n{;]*?\b" + re.escape(entry)
+                        + r"\((.*?)\)\s*\{", text, re.M | re.S)
+    else:  # `[[fragment]] pixelOutput_0 fsMain(...)`, other attributes and a line break possibly between
+        sig = re.search(r"^\[\[(?:vertex|fragment|kernel)\]\][^{;]*?\b" + re.escape(entry) + r"\((.*?)\)\s*\{", text,
+                        re.M | re.S)
+    if not sig:
+        raise ShaderError(f"{module}: {'SPIRV-Cross' if cross else 'Slang'}'s MSL has no entry function {entry!r}")
+    params = sig.group(1)
+    declared = set()
+    for m in re.finditer(r"\[\[buffer\((\d+)\)\]\]", params):
+        b = int(m.group(1))
+        arg = params[params.rfind(",", 0, m.start()) + 1:m.start()]
+        block = re.search(r"\bspvDescriptorSetBuffer(\d+)\s*&", arg) if cross else True
+        if b >= len(groups) or not block or (cross and int(block.group(1)) != b):
+            raise ShaderError(f"{module}: {entry}'s Metal code ({'SPIRV-Cross' if cross else 'Slang'}) takes Metal "
+                              f"buffer {b} ({arg.strip()}), which is no ParameterBlock's argument buffer")
+        declared.add(b)
+    return declared
+
+
+def report_unused(module: str, entries: list, groups: list) -> None:
+    """Report the groups an entry point's Metal code declares but the entry point never touches (correct code: its
+    pipelines include them all the same), one line per module, without failing the build."""
+    unused = []
+    for e in entries:
+        idle = sorted(set(e["declared"]) - {u["group"] for u in e["uses"]})
+        if idle:
+            unused.append(f"{e['name']}: " + ", ".join(f"group {g} ({groups[g]['block']})" for g in idle))
+    if unused:
+        print(f"pld_shaderc: {module}: declared on Metal but unused, so in every pipeline's layouts all the same: "
+              + "; ".join(unused), file=sys.stderr)
+
+
 CROSS_STAGE = {"vertex": "vert", "fragment": "frag", "compute": "comp"}
 CROSS_FLAGS = ["--msl", "--msl-version", "30200", "--msl-argument-buffers", "--msl-argument-buffer-tier", "1",
                "--msl-force-active-argument-buffer-resources", "--msl-decoration-binding"]
@@ -665,6 +710,8 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
     msl_text = patch_msl(msl.read_text(), name, entry_patches, binding_patches, groups) if "metal" in targets else ""
     msl.write_text(msl_text)
+    for e in entries:
+        e["declared"] = sorted(metal_declared_groups(name, msl_text, e["name"], groups)) if "metal" in targets else []
     cross = []
     if "metal" in targets:
         xspv = out_dir / f"{name}.cross.spv"
@@ -675,6 +722,10 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
         cross = [patch_msl(t, name, {e: k for e, k in entry_patches.items() if e == entry["name"]}, binding_patches,
                            groups, cross=True)
                  for entry, t in zip(entries, cross_msl(name, xspv, entries, groups, spirv_cross, out_dir))]
+        # A pipeline is created without knowing the route: an entry point declares what either route's code takes.
+        for e, t in zip(entries, cross):
+            e["declared"] = sorted(set(e["declared"]) | metal_declared_groups(name, t, e["name"], groups, cross=True))
+        report_unused(name, entries, groups)
     gen = out_dir / f"{name}.gen.cpp"
     text = emit_cpp(name, namespace, spv.read_bytes(), msl_text, groups, entries, version, cross)
     if not gen.exists() or gen.read_text() != text:
