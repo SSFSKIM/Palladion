@@ -1573,6 +1573,7 @@ dev = [
     { name = "jsonschema" },
     { name = "moto", extra = ["server"] },
     { name = "pytest" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
 
 [package.metadata]
@@ -1590,6 +1591,7 @@ dev = [
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "moto", extras = ["server"], specifier = ">=5.2.6" },
     { name = "pytest", specifier = ">=8" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2" },
 ]
 
 [[package]]
