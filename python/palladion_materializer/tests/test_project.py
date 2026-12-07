@@ -178,3 +178,12 @@ def test_a_number_too_long_to_parse_is_a_format_error(tmp_path):
     with pytest.raises(MaterializerError) as e:
         find_project(script)
     assert e.value.code == codes.PROJECT_NOT_FOUND
+
+
+def test_a_plain_file_where_the_lock_directory_belongs_is_refused(tmp_path):
+    _project_file(tmp_path)
+    script = _scene(tmp_path)
+    (tmp_path / "riemann.lock").write_text("", encoding="utf-8")
+    with pytest.raises(MaterializerError) as e:
+        find_project(script)
+    assert e.value.code == codes.LOCK_INVALID

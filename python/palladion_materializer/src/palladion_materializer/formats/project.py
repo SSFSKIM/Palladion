@@ -13,7 +13,7 @@ import stat
 from pathlib import Path
 from typing import NamedTuple
 
-from ..codes import PROJECT_MISMATCH, PROJECT_NOT_FOUND, MaterializerError
+from ..codes import LOCK_INVALID, PROJECT_MISMATCH, PROJECT_NOT_FOUND, MaterializerError
 from ._check import Checker
 from .jsonio import loads
 from .lockfile import LockDirectory, lock_dir_for
@@ -58,16 +58,19 @@ def project_of_directory(directory: str | os.PathLike[str]) -> Project:
     start = Path(os.path.realpath(directory))
     for d in (start, *start.parents):
         try:
-            names = [n for n in os.listdir(d) if n.casefold() == PROJECT_FILE]
+            entries = os.listdir(d)
         except OSError as e:
             raise MaterializerError(PROJECT_NOT_FOUND, f"cannot be searched ({e.strerror})", str(d)) from None
+        names = [n for n in entries if n.casefold() == PROJECT_FILE]
         if names == [PROJECT_FILE]:
             return Project(_read(d / PROJECT_FILE), d)
         if names:
             raise MaterializerError(
-                PROJECT_NOT_FOUND, f"the project file must be named exactly {PROJECT_FILE}", str(d / names[0])
+                PROJECT_NOT_FOUND,
+                f"the project file must be named exactly {PROJECT_FILE}",
+                str(d / next(n for n in names if n != PROJECT_FILE)),
             )
-        if os.path.lexists(d / ".git"):
+        if ".git" in entries:
             stopped = f"up to the repository root {d}"
             break
     else:
@@ -93,6 +96,8 @@ def find_project(scene_script: str | os.PathLike[str]) -> Project:
     project = project_of_directory(script.parent)
     lock = LockDirectory(lock_dir_for(script))
     if os.path.lexists(lock.path):
+        if not lock.path.is_dir():
+            raise MaterializerError(LOCK_INVALID, "not a directory", str(lock.path))
         header = lock.header()
         if (header["project"], header["scene"]) != (project.id, script.stem):
             raise MaterializerError(
