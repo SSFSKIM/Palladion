@@ -343,6 +343,12 @@ fn collect(
                 for part in n.children_with_tokens() {
                     match part.kind() {
                         K::TokenCaret | K::TokenUnderscore => seen_script = true,
+                        // a braced script is an ItemCurly of its own, not an argument
+                        K::ItemCurly if seen_script => {
+                            if let Some(p) = part.as_node() {
+                                list(p, true, d, sym_char);
+                            }
+                        }
                         K::ClauseArgument => {
                             let Some(p) = part.as_node() else { continue };
                             if seen_script {
