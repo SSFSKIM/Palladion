@@ -8,6 +8,11 @@
 #   cargo license --manifest-path rust/palladion_typeset/Cargo.toml --avoid-dev-deps --avoid-build-deps
 #
 # (cargo-deny and cargo-license installed outside the repository with `cargo install`.)
+#
+# Fonts linked through crates: typst-assets' 14 Foxit PDF fallback fonts (BSD-style licence,
+# LICENSE-PDFium-fonts.txt), pulled in by typst -> typst-html -> typst-svg and never in the
+# library's font book. They may stay linked (ruling on K3's M1b review): FD2 admits permissively
+# licensed faces.
 # CRATE-LICENSES.txt beside this file is the second command's output.
 
 [graph]

@@ -419,18 +419,10 @@ fn items() -> i32 {
                     .iter()
                     .filter_map(|it| {
                         let o = &b.outlines[it.outline as usize];
-                        let [x0, y0, x1, y1] = o.path.bounds.map(f64::from);
-                        if o.path.is_empty() {
-                            return None;
-                        }
                         let t = it.transform.map(f64::from);
-                        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]));
-                        let ink = [
-                            corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
-                            corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min),
-                            corners.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
-                            corners.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
-                        ];
+                        // exact ink: the extrema of the placed outline (S2 3.3a), as the
+                        // reference side bounds its SVG paths
+                        let ink = o.path.bounds_through(t)?;
                         let node = c.syntax.get(it.node as usize);
                         let known = it.source.0 != palladion_typeset::NONE;
                         Some(json!({
