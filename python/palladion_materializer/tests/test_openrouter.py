@@ -11,12 +11,11 @@ import base64
 import json
 
 import pytest
+from fake_openrouter import KEY, RELAY_TOKEN, FakeOpenRouter, FakeRelay
+from helpers import Env, manifest, outcomes
 
 from palladion_materializer.formats import read_lock
 from palladion_materializer.pngio import pattern, png_size
-
-from fake_openrouter import KEY, RELAY_TOKEN, FakeOpenRouter, FakeRelay
-from helpers import Env, manifest, outcomes
 
 WAN, FLARE = "alibaba/wan-3.0", "openai/gpt-image-2.6-flare"
 
@@ -124,7 +123,7 @@ def test_submit_statuses(env, fakes, tmp_path, status, state, counts):
 
 
 def test_a_lost_video_reply_is_recovered_through_the_relay_with_one_charge(env, fakes, tmp_path):
-    o, r = fakes
+    o, _ = fakes
     m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
     assert env.materialize(m, lock, faults="openrouter:replied").returncode == -9  # the reply is never read
     assert env.states() == ["SUBMITTING"] and len(o.charged()) == 1
@@ -136,7 +135,7 @@ def test_a_lost_video_reply_is_recovered_through_the_relay_with_one_charge(env, 
 
 
 def test_with_the_provider_fetch_failing_the_result_comes_from_the_archive(env, fakes, tmp_path):
-    o, r = fakes
+    o, _ = fakes
     m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
     assert env.materialize(m, lock, faults="openrouter:sent").returncode == -9
     p = env.cli("reconcile", faults="openrouter:content=raise")
@@ -163,7 +162,7 @@ def test_a_relay_hint_for_another_request_is_not_bound(env, fakes, tmp_path):
 
 
 def test_an_attempt_the_relay_never_registered_was_never_sent(env, fakes, tmp_path):
-    o, r = fakes
+    o, _ = fakes
     m, lock = env.checkout("a", manifest(wan(env, tmp_path, cap={"draft": 1})))
     assert env.materialize(m, lock, faults="SUBMITTING:after-commit").returncode == -9
     p = env.cli("reconcile")
@@ -173,7 +172,7 @@ def test_an_attempt_the_relay_never_registered_was_never_sent(env, fakes, tmp_pa
 
 
 def test_a_failed_video_job_counts_and_its_reason_is_kept(env, fakes, tmp_path):
-    o, r = fakes
+    o, _ = fakes
     o.faults["job_fails"] = True
     m, lock = env.checkout("a", manifest(wan(env, tmp_path, frames=False)))
     p = env.materialize(m, lock)

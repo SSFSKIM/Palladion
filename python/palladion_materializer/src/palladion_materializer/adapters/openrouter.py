@@ -209,6 +209,9 @@ class OpenRouterVideo(_OpenRouter):
         seconds = 0
         for inp in call.inputs:
             if inp.role == "reference_video":
+                if not self.store.has(inp.sent):  # a plan on a host without it: the longest a reference may be
+                    seconds += 30
+                    continue
                 media = probe_video(self.store.get(inp.sent))
                 seconds += int((Decimal(media["duration_flicks"]) / 705_600_000).to_integral_value(ROUND_CEILING))
         return seconds
@@ -406,7 +409,7 @@ class OpenRouterImage(_OpenRouter):
 
     def poll(self, view: View) -> Running | Ready | Failed | Ambiguous:
         try:
-            status, headers, body = parse_journal(view.journal)
+            _, headers, body = parse_journal(view.journal)
             items = _json(body)["data"]
             if not items or not ("b64_json" in items[0] or "url" in items[0]):
                 raise ValueError("no image")

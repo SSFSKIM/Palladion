@@ -19,15 +19,14 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from conftest import PACKAGE
+from helpers import Env, manifest, outcomes
+from r2 import Created
 
 from palladion_materializer.adapters.http import request
 from palladion_materializer.blobstore.remote import blob_key, open_remote, receipt_key
 from palladion_materializer.formats import read_lock
 from palladion_materializer.relay import Relay
-
-from conftest import PACKAGE
-from helpers import Env, manifest, outcomes
-from r2 import Created
 
 pytestmark = pytest.mark.real
 
