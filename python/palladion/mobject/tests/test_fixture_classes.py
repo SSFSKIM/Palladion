@@ -60,3 +60,24 @@ def test_linear_is_clamped_to_the_unit_interval() -> None:
     from palladion.rate import linear
 
     assert (linear(-0.5), linear(0.25), linear(2.0)) == (0.0, 0.25, 1.0)
+
+
+def test_a_star_import_gives_exactly_the_export_list() -> None:
+    import subprocess
+    import sys
+
+    code = ("import palladion.text, palladion.plot; ns = {}; exec('from palladion import *', ns); "
+            "import palladion.vocabulary as v; print(sorted(set(ns) - {'__builtins__'}) == sorted(v.__all__))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "True"
+
+
+def test_the_core_imports_without_the_materializer() -> None:
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])}
+    code = "import sys; sys.modules['palladion_materializer'] = None; import palladion.core; import palladion"
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)

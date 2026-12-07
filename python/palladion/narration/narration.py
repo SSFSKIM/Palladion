@@ -23,7 +23,6 @@ import os
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Item, TimePoint, _seconds
-from palladion_materializer.formats import LockDirectory, binding_status
 
 FLICKS_PER_SECOND = 705_600_000
 
@@ -76,6 +75,8 @@ class Narration(Item):
         self.request = {"id": asset_id, "kind": "speech", "spec": {"text": text, **spec}}
         if line > 0:
             self.request["origin"] = {"file": _relpath(file), "line": line}
+        from palladion_materializer.formats import LockDirectory, binding_status
+
         entry = LockDirectory(scene.lock_dir).read_asset(asset_id) if os.path.isdir(scene.lock_dir) else None
         if entry is not None and entry.get("kind") != "speech":
             raise ValueError(f"lock entry {asset_id!r} is a {entry.get('kind')} asset, not speech")

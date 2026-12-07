@@ -123,6 +123,7 @@ class Axes(Mobject):
             sx = ((x0 - mx) * ux, (x1 - mx) * ux)
             # fn is called inside its authored domain: the map back from scene x is clamped
             # to it, so rounding cannot step past an endpoint (sqrt at -2e-16).
-            curve = SampledCurve(lambda X: (float(fn(min(max(X / ux + mx, x0), x1))) - my) * uy, sx,
+            lo, hi = min(x0, x1), max(x0, x1)
+            curve = SampledCurve(lambda X: (float(fn(min(max(X / ux + mx, lo), hi))) - my) * uy, sx,
                                  DEFAULT_SAMPLES if samples is None else int(samples), key=key)
         return Mobject(apply_style(curve, **style))

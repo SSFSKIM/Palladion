@@ -20,8 +20,6 @@ from palladion.core import Scene as CoreScene
 from palladion.core import timing as T
 from palladion.expr import call_site
 from palladion.theme.colors import BLACK, color
-from palladion_materializer.blobstore.local import BlobStore
-from palladion_materializer.formats import lock_dir_for
 
 from .animation import Animation, Item, Parallel, Sequential, TimePoint
 
@@ -38,9 +36,23 @@ class Scene:
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
         # beside the scene's script); set it before `narrate` to read another.
-        self.lock_dir = lock_dir_for(file) if file != "<unknown>" else Path("scene.lock")
+        self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
-        self.blob_store = BlobStore.default()
+        # The materializer is imported only by a scene that narrates, so core-only callers
+        # of `palladion` need nothing beyond `python/` on their path.
+        self._blob_store = None
+
+    @property
+    def blob_store(self):
+        if self._blob_store is None:
+            from palladion_materializer.blobstore.local import BlobStore
+
+            self._blob_store = BlobStore.default()
+        return self._blob_store
+
+    @blob_store.setter
+    def blob_store(self, store) -> None:
+        self._blob_store = store
 
     @property
     def root(self) -> Node:

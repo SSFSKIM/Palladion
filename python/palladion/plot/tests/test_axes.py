@@ -58,3 +58,9 @@ def test_a_function_that_needs_a_number_is_sampled() -> None:
 
 def test_a_sampled_plot_is_called_inside_its_domain() -> None:
     Axes(x_range=(-1, 4, 1), x_length=4).plot(math.sqrt, x_range=(0, 4))
+
+
+def test_a_descending_sampled_plot_keeps_its_order() -> None:
+    node = Axes(x_range=(-1, 1, 1), y_range=(-1, 1, 1), x_length=2, y_length=2).plot(
+        lambda x: float(x), x_range=(1, -1), samples=3).node
+    assert list(node.values) == [1.0, 0.0, -1.0]
