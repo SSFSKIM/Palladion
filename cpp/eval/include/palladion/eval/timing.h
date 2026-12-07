@@ -45,8 +45,11 @@
 // in continuous time; GRID_INFEASIBLE names a cycle that holds in continuous time but
 // not on the grid, pointing at a bound that is not whole frames (a hard half-frame
 // offset is the smallest case); PACKAGE_INVALID a malformed table or a value outside
-// the limits below. The cycle named, its wording (labels and source lines, never
-// table indices) and where it points do not depend on input order. Cues and the
+// the limits below. Whether timing is refused, and with which code, does not
+// depend on input order. The cycle named, its wording (labels and source lines,
+// never table indices) and where it points are canonical too, except among
+// requirements with identical labels, lines and bounds (two equal beats from one
+// line): there the tables' order picks one of equally valid witnesses. Cues and the
 // constraints between them are checked even with no interval.
 // Arithmetic is exact (integers, 128-bit where needed).
 //
