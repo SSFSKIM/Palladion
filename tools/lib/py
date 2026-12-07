@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs a tools/lib/*.py script under a Python >= 3.11 (they use only the
+# standard library, tomllib included): the one tools/bootstrap fetched, else the
+# first suitable python3 on PATH.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+deps_root="${PALLADION_DEPS:-$HOME/.local/share/palladion-deps}"
+platform="$("$here/../env" --platform)"
+for c in "$deps_root/$platform"/tools/python/cpython-3.12*/bin/python3 python3 python3.13 python3.12 python3.11; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    PYTHONDONTWRITEBYTECODE=1 exec "$c" "$@"
+  fi
+done
+echo "tools: no Python >= 3.11 found; run tools/bootstrap" >&2
+exit 2

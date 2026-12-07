@@ -1,0 +1,46 @@
+# Hosts the gate runs jobs on (C1 FD2). Owned by K0.
+#
+# A host is a role. Keys:
+#   ssh            the machine, reached through tools/on (the worktree, or with
+#                  --post the exact commit, is synced to ~/c1/<worktree>/ there)
+#   local_platform the host is this machine when the gate runs on this platform
+#                  and is given no --as (used by CI, which never reaches over ssh)
+#   ci             the GitHub-hosted runner image whose job `premerge (<host>)` runs
+#                  this host's premerge jobs; the workflow is generated from it
+#   status         the commit-status context `tools/gate run premerge --post` sets
+#                  for this host when its jobs ran on its own ssh machine
+#   slots          how many gate jobs from all sessions run at once on the machine
+#
+# There are no self-hosted runners: the owner's machines are reached only over
+# ssh from a developer's gate run, never by a workflow.
+
+[host.mac]
+description = "Apple Silicon with Metal: the mini"
+ssh = "mini"
+status = "premerge (mac)"
+slots = 1
+
+[host.mini]
+description = "the mini specifically (timed runs, the low-memory Mac)"
+ssh = "mini"
+status = "premerge (mac)"
+slots = 1
+
+[host.linux]
+description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
+ssh = "palladion-l4"
+local_platform = "linux-x86_64"
+ci = "ubuntu-22.04"
+slots = 2
+
+[host.l4]
+description = "the NVIDIA L4 (Vulkan, NVENC)"
+ssh = "palladion-l4"
+status = "premerge (l4)"
+slots = 2
+
+[host.cross]
+description = "cross-host comparisons over other hosts' artifacts: the L4"
+ssh = "palladion-l4"
+status = "premerge (cross)"
+slots = 2

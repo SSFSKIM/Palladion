@@ -1,0 +1,118 @@
+# Build conventions every directory uses (C1 FD1). Owned by K0.
+#
+#   pld_library(<target> SOURCES ... [DEPS ...] [PUBLIC_DEPS ...])
+#   pld_test(<target> SOURCES ... [DEPS ...] [LABELS ...])
+#   pld_rust_staticlib(<target> MANIFEST <Cargo.toml> CRATE <name> INCLUDE <dir> [NATIVE_LIBS ...])
+#
+# Every C/C++/Objective-C++ translation unit is compiled without floating-point
+# contraction and without fast-math (root I3): CPU results compared across
+# machines (ir, eval, curve, the strip builder) are bit-identical only under
+# that rule, and applying it everywhere keeps code that moves between
+# directories from changing its arithmetic. Metal's fast math for compiled
+# expression kernels (FD11) is a run-time compiler option and is unaffected.
+
+option(PALLADION_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_OBJCXX_STANDARD 23)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+add_compile_options(
+  "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off;-fno-fast-math>")
+
+if(PALLADION_SANITIZE)
+  set(_pld_san -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:${_pld_san};-O1>")
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+# A lock change moves the install: refuse a build directory configured for another.
+set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_SOURCE_DIR}/deps.lock")
+file(GLOB _pld_lock_fragments CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/deps.d/*.lock")
+set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_pld_lock_fragments})
+if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INSTALL STREQUAL PALLADION_INSTALL)
+  message(FATAL_ERROR
+    "This build directory was configured against ${PALLADION_CONFIGURED_INSTALL}; the lock now names "
+    "${PALLADION_INSTALL}. Run tools/bootstrap if needed, then reconfigure with `cmake --preset <name> --fresh`.")
+endif()
+set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
+
+# Shared compiler cache (sccache): one server and cache per machine, with the
+# source root stripped from cache keys so worktrees share hits.
+set(PALLADION_SCCACHE "${PALLADION_INSTALL_BIN}/sccache")
+set(_pld_cache_size "${PALLADION_ENV_SCCACHE_CACHE_SIZE}")
+if(DEFINED ENV{PALLADION_SCCACHE_CACHE_SIZE})  # CI's smaller cache
+  set(_pld_cache_size "$ENV{PALLADION_SCCACHE_CACHE_SIZE}")
+endif()
+set(_pld_sccache_env
+  "SCCACHE_DIR=${PALLADION_ENV_SCCACHE_DIR}"
+  "SCCACHE_SERVER_PORT=${PALLADION_ENV_SCCACHE_SERVER_PORT}"
+  "SCCACHE_CACHE_SIZE=${_pld_cache_size}"
+  "SCCACHE_BASEDIRS=${CMAKE_SOURCE_DIR}")
+if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
+  foreach(lang C CXX OBJC OBJCXX)
+    set(CMAKE_${lang}_COMPILER_LAUNCHER "${CMAKE_COMMAND};-E;env;${_pld_sccache_env};${PALLADION_SCCACHE}")
+  endforeach()
+endif()
+
+enable_testing()
+find_package(GTest CONFIG REQUIRED)
+
+function(pld_library name)
+  cmake_parse_arguments(A "" "" "SOURCES;DEPS;PUBLIC_DEPS" ${ARGN})
+  add_library(${name} STATIC ${A_SOURCES})
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_include_directories(${name} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  endif()
+  target_compile_options(${name} PRIVATE -Wall -Wextra)
+  target_link_libraries(${name} PRIVATE ${A_DEPS} PUBLIC ${A_PUBLIC_DEPS})
+endfunction()
+
+function(pld_test name)
+  cmake_parse_arguments(A "" "" "SOURCES;DEPS;LABELS" ${ARGN})
+  add_executable(${name} ${A_SOURCES})
+  target_compile_options(${name} PRIVATE -Wall -Wextra)
+  target_link_libraries(${name} PRIVATE ${A_DEPS} GTest::gtest_main)
+  add_test(NAME ${name} COMMAND ${name})
+  set_tests_properties(${name} PROPERTIES LABELS "${A_LABELS}")
+endfunction()
+
+# A Rust crate built by Cargo into this build directory (one target directory
+# per build directory: a shared one would serialize builds on Cargo's lock and
+# let worktrees overwrite each other's library). Third-party crates are shared
+# across worktrees through sccache.
+function(pld_rust_staticlib name)
+  cmake_parse_arguments(A "" "MANIFEST;CRATE;INCLUDE" "NATIVE_LIBS" ${ARGN})
+  find_program(PALLADION_CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
+  if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(profile release)
+    set(flag --release)
+  else()
+    set(profile debug)
+    set(flag "")
+  endif()
+  set(target_dir "${CMAKE_BINARY_DIR}/cargo")
+  set(lib "${target_dir}/${profile}/lib${A_CRATE}.a")
+  set(wrapper "")
+  if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
+    set(wrapper "RUSTC_WRAPPER=${PALLADION_SCCACHE}" ${_pld_sccache_env})
+  endif()
+  add_custom_target(${name}_cargo ALL
+    COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${target_dir}" ${wrapper}
+            "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag}
+    BYPRODUCTS "${lib}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "cargo build ${A_CRATE} (${profile})"
+    VERBATIM)
+  add_library(${name} STATIC IMPORTED GLOBAL)
+  set_target_properties(${name} PROPERTIES
+    IMPORTED_LOCATION "${lib}"
+    INTERFACE_INCLUDE_DIRECTORIES "${A_INCLUDE}")
+  target_link_libraries(${name} INTERFACE ${A_NATIVE_LIBS})
+  add_dependencies(${name} ${name}_cargo)
+endfunction()

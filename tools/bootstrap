@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# tools/bootstrap — build and publish this lock's dependency install (C1 FD1).
+#
+#   tools/bootstrap [--dry-run] [--jobs N]
+#
+# Reads deps.lock and deps.d/*.lock, builds each missing package once under
+# $PALLADION_DEPS/<platform>/pkgs/, and publishes the install
+# $PALLADION_DEPS/<platform>/<lock hash>/ by atomic rename. Idempotent: when the
+# install exists it only prints its versions. Writes nothing in the repository.
+# Concurrent runs on one machine serialize on a lock under $PALLADION_DEPS.
+#
+# Stage 0 (here): a pinned uv, which supplies the Python that runs stage 1
+# (tools/lib/bootstrap.py). uv's version reaches no output, so it is pinned
+# here rather than in the lock.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+platform="$("$root/tools/env" --platform)"
+deps_root="${PALLADION_DEPS:-$HOME/.local/share/palladion-deps}"
+
+uv_version=0.13.13
+case "$platform" in
+  macos-arm64)  uv_asset=uv-aarch64-apple-darwin
+                uv_sha=9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5 ;;
+  linux-x86_64) uv_asset=uv-x86_64-unknown-linux-gnu
+                uv_sha=f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 ;;
+esac
+
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+
+uv_dir="$deps_root/$platform/tools/uv-$uv_version"
+if [ ! -x "$uv_dir/uv" ]; then
+  mkdir -p "$deps_root/$platform/tools"
+  tmp="$(mktemp -d "$deps_root/$platform/tools/.uv.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL --retry 3 -o "$tmp/uv.tar.gz" \
+    "https://github.com/astral-sh/uv/releases/download/$uv_version/$uv_asset.tar.gz"
+  got="$(sha256 "$tmp/uv.tar.gz")"
+  [ "$got" = "$uv_sha" ] || { echo "tools/bootstrap: uv archive sha256 $got, expected $uv_sha" >&2; exit 1; }
+  mkdir -p "$tmp/x" && tar -xzf "$tmp/uv.tar.gz" -C "$tmp/x" --strip-components 1
+  mv "$tmp/x" "$uv_dir" 2>/dev/null || [ -x "$uv_dir/uv" ]
+fi
+
+export UV_PYTHON_INSTALL_DIR="$deps_root/$platform/tools/python"
+export PALLADION_UV="$uv_dir/uv"
+exec "$uv_dir/uv" run --quiet --no-project --no-config --python 3.12.13 --managed-python \
+  "$root/tools/lib/bootstrap.py" "$@"

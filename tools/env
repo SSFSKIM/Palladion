@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# tools/env — the environment every Palladion command runs in.
+#
+#   tools/env <command> [args...]   run a command with the dependency install,
+#                                   the source-tree Python path and the shared
+#                                   compiler cache on its paths
+#   tools/env --print               print `export` lines (eval "$(tools/env --print)")
+#   tools/env --install-dir         print this lock's install directory
+#   tools/env --lock-hash           print this lock's hash
+#
+# The install is $PALLADION_DEPS/<platform>/<lock hash>, made by tools/bootstrap.
+# This file is the one implementation of the lock hash: bootstrap and the CMake
+# toolchain ask it.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+deps_root="${PALLADION_DEPS:-$HOME/.local/share/palladion-deps}"
+
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) platform=macos-arm64 ;;
+  Linux-x86_64) platform=linux-x86_64 ;;
+  *) echo "tools/env: unsupported platform $(uname -s)-$(uname -m)" >&2; exit 2 ;;
+esac
+
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
+
+lock_hash() {
+  # deps.lock, then each deps.d/*.lock in byte order, each preceded by its
+  # path and a NUL so that moving text between files changes the hash.
+  (
+    cd "$root"
+    printf 'deps.lock\0'; cat deps.lock
+    if [ -d deps.d ]; then
+      LC_ALL=C ls deps.d | LC_ALL=C sort | while IFS= read -r f; do
+        case "$f" in *.lock) printf 'deps.d/%s\0' "$f"; cat "deps.d/$f" ;; esac
+      done
+    fi
+  ) | sha256 | cut -c1-16
+}
+
+install_dir="$deps_root/$platform/$(lock_hash)"
+
+case "${1:-}" in
+  --install-dir) echo "$install_dir"; exit 0 ;;
+  --lock-hash) lock_hash; exit 0 ;;
+  --platform) echo "$platform"; exit 0 ;;
+esac
+
+export PALLADION_ROOT="$root"
+export PALLADION_DEPS="$deps_root"
+export PALLADION_PLATFORM="$platform"
+export PALLADION_INSTALL="$install_dir"
+if [ -f "$install_dir/env.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$install_dir/env.sh"
+elif [ "${1:-}" != "--print" ]; then
+  echo "tools/env: no dependency install for this lock at $install_dir (run tools/bootstrap); continuing without it" >&2
+fi
+# Build tools that are not in the install: Homebrew's on macOS, rustup's cargo.
+[ -d /opt/homebrew/bin ] && PATH="$PATH:/opt/homebrew/bin"
+[ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin"
+export PATH
+# The source tree is the Python import root: the SDK and C6's materializer side by side.
+export PYTHONPATH="$root/python:$root/python/palladion_materializer/src${PYTHONPATH:+:$PYTHONPATH}"
+
+if [ "${1:-}" = "--print" ]; then
+  for v in PALLADION_ROOT PALLADION_DEPS PALLADION_PLATFORM PALLADION_INSTALL PATH PYTHONPATH \
+           $( [ -f "$install_dir/env.sh" ] && sed -n 's/^export \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$install_dir/env.sh" | sort -u ); do
+    printf 'export %s=%q\n' "$v" "${!v}"
+  done
+  exit 0
+fi
+
+[ $# -gt 0 ] || { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+exec "$@"

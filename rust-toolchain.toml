@@ -1,0 +1,4 @@
+# The Rust toolchain for every crate in this repository (C1 FD1). Owned by K0.
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"
