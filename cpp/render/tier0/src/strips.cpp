@@ -76,7 +76,7 @@ struct Piece {  // one segment inside one pixel row
   int j0, j1;   // pixel columns it touches
   int k0, k1, k40, k41;  // samples (64-pattern, 3D positions) in its half-open row span [la, lb)
   float la, lb, xa, xb;
-  float xt, base, slope;  // canonical edge: top x, row top minus top y, dx/dy
+  float xt, base, slope;  // canonical edge: x of its endpoint nearer the row, row top minus that endpoint's y, dx/dy
 };
 struct Delta {
   int col, r, dir, k0, k1, k40, k41;
@@ -234,17 +234,23 @@ struct StripBuilder::Impl {
         float py = float(y0 + r);
         float ya = std::max(yt, py), yb2 = std::min(yb, py + 1);
         if (!(ya < yb2)) continue;
+        // The edge is evaluated from its endpoint nearer this row: a segment from inside the frame to
+        // a far point (a plot next to a pole, 1e9 px out) keeps its in-frame position, which
+        // differences against the far endpoint would round away. The choice depends only on the
+        // segment and the row, never on its direction, so an edge two draws share stays canonical.
+        const bool from_top = py - yt <= yb - py;
+        const float ax = from_top ? xt : xb, ay = from_top ? yt : yb;
         Piece p;
         p.r = r;
         p.seg = *b;
         p.dir = down ? 1 : -1;
         p.la = ya - py;
         p.lb = yb2 - py;
-        p.xt = xt;
-        p.base = py - yt;
+        p.xt = ax;
+        p.base = py - ay;
         p.slope = slope;
-        p.xa = xt + (ya - yt) * slope;
-        p.xb = xt + (yb2 - yt) * slope;
+        p.xa = ax + (ya - ay) * slope;
+        p.xb = ax + (yb2 - ay) * slope;
         float mn = std::min(p.xa, p.xb), mx = std::max(p.xa, p.xb);
         p.j0 = floor_clamped(mn - 1e-2f, -1, WA + 1);
         p.j1 = floor_clamped(mx + 1e-2f, -1, WA + 1);

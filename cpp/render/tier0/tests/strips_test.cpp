@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -348,5 +349,82 @@ TEST(Strips, WindingBeyondFifteenStaysCovered) {
           ASSERT_NEAR(o.rgba[4 * px + 3], want, 2.0 / 64 + 1e-6) << mode_name(m) << " pixel " << x << "," << y;
         }
       }
+  }
+}
+
+namespace {
+
+// A plot next to a pole: samples about 1e9 frame units out reach Tier 0 unclipped. Against the
+// same path clipped (in double) to a band just past the frame: every coverage within `tol`, and a
+// segment count bounded by a constant whatever the extent (a line is one segment; a curve's pieces
+// outside the view become chords, and each piece crossing it at most kMaxCurveSteps). `tol` is 0
+// for near-vertical lines (the in-frame edges are the same floats) and the flattening's error for
+// a curve.
+void expect_as_clipped(const Path& far, const Path& clipped, float tol, const char* what) {
+  Scene a(64, 48), b(64, 48);
+  a.add(Path(far), {1, 0.5f, 0.25f, 0.8f});
+  b.add(Path(clipped), {1, 0.5f, 0.25f, 0.8f});
+  for (Mode m : kModes) {
+    StripBuffer sa, sb;
+    auto t0 = std::chrono::steady_clock::now();
+    Overlay oa = render(a.list, m, 8, 2, &sa);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    Overlay ob = render(b.list, m, 8, 2, &sb);
+    float worst = 0;
+    for (size_t i = 0; i < oa.rgba.size(); ++i) {
+      ASSERT_TRUE(std::isfinite(oa.rgba[i])) << what;
+      worst = std::max({worst, std::abs(oa.rgba[i] - ob.rgba[i]), std::abs(oa.alpha_at[i] - ob.alpha_at[i])});
+    }
+    EXPECT_LE(worst, tol) << what << " " << mode_name(m);
+    EXPECT_LE(sa.stats.segments, uint64_t(4 * palladion::curve::kMaxCurveSteps)) << what << " " << mode_name(m);
+    EXPECT_EQ(sa.stats.gap_violations, 0u) << what;
+    EXPECT_LT(ms, 1000.0) << what << " " << mode_name(m);  // loose: sanitizer builds run this too
+  }
+}
+
+Point on_edge(Point a, Point b, double y) {  // the edge a-b at height y, in double
+  double t = (y - double(a.y)) / (double(b.y) - double(a.y));
+  return {float(double(a.x) + t * (double(b.x) - double(a.x))), float(y)};
+}
+
+}  // namespace
+
+TEST(Strips, APathReachingAPoleIsCoveredAsIfClippedAndCostsWhatIsOnScreen) {
+  for (float far : {1e9f, -1e9f, 1e37f}) {
+    // A wedge from inside the frame out to the pole: its legs cross the frame nearly vertically.
+    Point a{20.25f, far > 0 ? 10.5f : 37.5f}, p{20.75f, far}, q{41.3f, far}, c{40.5f, a.y};
+    const double cut = far > 0 ? 60.0 : -12.0;
+    expect_as_clipped(polygon({a, p, q, c}), polygon({a, on_edge(a, p, cut), on_edge(c, q, cut), c}), 0.f, "line");
+    // A cubic from inside out to the pole and back: within the frame its two ends are vertical
+    // lines (x = 20.25 and x = 60.5) to far below a pixel's worth of the flattening tolerance.
+    Path curve;
+    curve.move_to(a).cubic_to({20.25f, far}, {60.5f, far}, {60.5f, a.y}).close();
+    expect_as_clipped(curve, polygon({a, {20.25f, float(cut)}, {60.5f, float(cut)}, {60.5f, a.y}}), 1.f / 255.f, "cubic");
+  }
+}
+
+TEST(Strips, APathWhollyOutsideTheFrameNearAPoleLeavesNoTraceAndNoWork) {
+  Scene s(64, 48);
+  s.add(polygon({{-1e9f, -5}, {1e9f, -5}, {3, -1e9f}}), {1, 1, 1, 1});  // above the frame
+  Path curve;  // left of the frame, out to the pole and back
+  curve.move_to({-3, 10}).cubic_to({-1e9f, 1e9f}, {-1e9f, -1e9f}, {-3, 30}).close();
+  s.add(std::move(curve), {1, 1, 1, 1});
+  for (Mode m : kModes) {
+    StripBuffer sb;
+    auto t0 = std::chrono::steady_clock::now();
+    Overlay o = render(s.list, m, 8, 2, &sb);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_TRUE(sb.commands.empty()) << mode_name(m);
+    EXPECT_LE(sb.stats.segments, 64u) << mode_name(m);
+    EXPECT_TRUE(std::all_of(o.rgba.begin(), o.rgba.end(), [](float v) { return v == 0.f; })) << mode_name(m);
+    EXPECT_LT(ms, 1000.0) << mode_name(m);
+  }
+}
+
+TEST(Strips, ASegmentFromInsideTheFrameToAFarPointKeepsItsInFramePosition) {
+  // At 45 degrees, so its in-frame position depends on every bit of the far endpoint's offset.
+  for (float far : {1e9f, 1e30f}) {
+    Point a{20.5f, 40.5f}, p{20.5f + far, 40.5f - far}, c{60.25f, 40.5f};
+    expect_as_clipped(polygon({a, p, c}), polygon({a, on_edge(a, p, -12.0), on_edge(c, p, -12.0), c}), 1e-5f, "diagonal");
   }
 }
