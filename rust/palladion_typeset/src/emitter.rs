@@ -748,7 +748,7 @@ impl Converter {
         // calls so their glyphs carry a span in the equation file.
         if matches!(self.mode, LaTeXMode::Math) {
             if let Some((text, limits)) = typst_op(typst_name) {
-                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                write_op(f, text, limits)?;
                 return Ok(());
             }
         }
@@ -1257,7 +1257,7 @@ impl Converter {
         if matches!(self.mode, LaTeXMode::Math) {
             let alias = cmd_shape.alias.as_deref().unwrap_or(name);
             if let (Some((text, limits)), ArgShape::Right { pattern: ArgPattern::None }) = (typst_op(alias), arg_shape) {
-                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                write_op(f, text, limits)?;
                 return Ok(());
             }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
@@ -1876,6 +1876,32 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
     let codex::Def::Module(sym) = codex::ROOT.get("sym")?.def else { return None };
     let codex::Def::Symbol(s) = sym.get(head)?.def else { return None };
     s.get(codex::ModifierSet::from_raw_dotted(rest)).map(|(c, _)| c)
+}
+
+/// A named operator as upright letters, each a glyph of the math font, so in scripts each
+/// takes its script variant (cmr7 and cmr5 in TeX) as a text run would not. A space is
+/// `\,`, as amsopn.sty spells `\liminf` (`lim\,inf`). Between letters, cmr10's kern (TeX's
+/// rule 14 kerns adjacent characters of one font in math too); the only pairs among
+/// [`typst_op`]'s names, from tftopl's LIGTABLE of cmr10.tfm. In scripts it scales with the
+/// size, within 0.003 em of the script's own font: cmr7's kern is 0.030755 of 7 pt, cmr5's
+/// 0.034723 of 5 pt.
+fn write_op(f: &mut impl Write, text: &str, limits: bool) -> fmt::Result {
+    const KERNS: &[(char, char, f64)] = &[('c', 'h', -0.027779), ('k', 'e', -0.027779), ('o', 'd', 0.027779)];
+    f.write_str("op(upright(")?;
+    for (i, word) in text.split(' ').enumerate() {
+        if i > 0 {
+            f.write_str("#h(0.166667em) ")?;
+        }
+        let mut prev = None;
+        for c in word.chars() {
+            if let Some(&(_, _, k)) = KERNS.iter().find(|&&(l, r, _)| prev == Some(l) && r == c) {
+                write!(f, "#h({k}em) ")?;
+            }
+            write!(f, "{c} ")?;
+            prev = Some(c);
+        }
+    }
+    write!(f, "), limits: #{limits}) ")
 }
 
 /// Typst's predefined math operators (typst-library math/op.rs): name -> (text, limits).

@@ -74,6 +74,11 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   space, which Typst, seeing an opening delimiter, would omit.
 - A fraction is flanked by `\nulldelimiterspace` (1.2 pt in every style, rule 15e).
 - Long arrows are LaTeX's joined relations (`\relbar\joinrel\rightarrow`, 1.611 em).
+- Script glyphs take the widths of the fonts TeX loads at each size: cmr7, cmmi7, cmsy7
+  in scripts, the 5 pt fonts below them (`p_{1\to 2\to 3}` = 3.287 em; the list of corrected
+  advances is `fonts/PalladionMath-metrics.tsv`).
+- Operator names are cmr letters, script variants in scripts, with cmr10's kerns
+  (`\ker`'s k–e) and amsopn's `lim\,inf`.
 - `\circ` is cmsy's ring at each size (0.389 em across at 10 pt, 0.301 em in a superscript).
 - Delimiters come in TeX's sizes: the text size (1.0 em), cmex10's 1.2, 1.8, 2.4 and 3.0 em,
   then the extensible recipe in whole repeats (3.6 em and 0.6 em steps for parentheses,

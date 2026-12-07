@@ -410,6 +410,23 @@ fn script_glyphs_take_the_seven_and_five_point_widths() {
 }
 
 #[test]
+fn operator_names_are_set_letter_by_letter_as_tex_sets_them() {
+    // \operator@font is cmr: in scripts cmr7's letters, wider than cmr10's scaled; cmr10's
+    // k-e kern (rule 14); amsopn.sty's \liminf is lim\,inf. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"e^{\inf}", 1.366),
+        (r"x_{\lim}", 1.623),
+        (r"a_{\Pr}", 1.311),
+        (r"\ker f", 2.027),
+        (r"\limsup x", 3.722),
+        (r"\liminf_{n} a_n", 3.895),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
 fn an_operator_before_an_inner_atom_takes_a_thin_space() {
     // Appendix G's spacing table: Op followed by Inner is a thin space (not in scripts).
     // Typst sees \left…\right as an opening delimiter and puts nothing after an operator.
