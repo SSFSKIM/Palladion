@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 
 import pytest
 from fake_openrouter import KEY, RELAY_TOKEN, FakeOpenRouter, FakeRelay
@@ -161,14 +162,70 @@ def test_a_relay_hint_for_another_request_is_not_bound(env, fakes, tmp_path):
     assert env.states() == ["UNKNOWN_PENDING_RECONCILE"]
 
 
-def test_an_attempt_the_relay_never_registered_was_never_sent(env, fakes, tmp_path):
-    o, _ = fakes
+def test_a_missing_registration_is_no_proof_that_nothing_was_sent(env, fakes, tmp_path):
+    """A lost reply whose registration the relay no longer has (replaced, misconfigured, lost) stays unknown."""
+    o, r = fakes
+    o.faults["no_callback"] = True
     m, lock = env.checkout("a", manifest(wan(env, tmp_path, cap={"draft": 1})))
+    assert env.materialize(m, lock, faults="openrouter:replied").returncode == -9
+    r.expected.clear()  # the relay has lost the registration of a job that was created
+    for _ in range(2):
+        assert outcomes(env.cli("reconcile"))["gen/clip"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+        assert outcomes(env.materialize(m, lock))["gen/clip"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    assert env.states() == ["UNKNOWN_PENDING_RECONCILE"] and len(o.charged()) == 1  # never sent again
+
+
+def test_a_kill_before_registration_stays_unknown_and_sends_nothing(env, fakes, tmp_path):
+    o, r = fakes
+    m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
     assert env.materialize(m, lock, faults="SUBMITTING:after-commit").returncode == -9
-    p = env.cli("reconcile")
-    assert outcomes(p)["gen/clip"]["outcome"] == "failed"
+    assert outcomes(env.cli("reconcile"))["gen/clip"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    assert o.charged() == [] and not r.expected  # a person resolves it (resolve --not-created)
+
+
+def test_an_unreadable_relay_token_is_relay_unavailable_and_uses_no_take(env, fakes, tmp_path):
+    o, _ = fakes
+    token = tmp_path / "secrets" / "token"
+    token.unlink()
+    m, lock = env.checkout("a", manifest(wan(env, tmp_path, frames=False, cap={"draft": 1})))
+    res = outcomes(env.materialize(m, lock))["gen/clip"]
+    assert (res["outcome"], res["code"]) == ("failed", "RELAY_UNAVAILABLE")
     assert env.rows()[0]["not_created"] == 1 and o.charged() == []
-    assert outcomes(env.materialize(m, lock))["gen/clip"]["outcome"] == "candidate"  # no take was used
+    token.write_text(RELAY_TOKEN)
+    assert outcomes(env.materialize(m, lock))["gen/clip"]["outcome"] == "candidate"
+
+
+def test_with_openrouter_unreadable_a_restart_recovers_from_the_archive(env, fakes, tmp_path):
+    """Recovery, polling, cost and content with every OpenRouter read failing: the relay's confirmed archive."""
+    o, r = fakes
+    m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
+    assert env.materialize(m, lock, faults="openrouter:replied").returncode == -9
+    (cid,) = r.expected
+    deadline = time.monotonic() + 10
+    while cid not in r.archive:  # the callback arrives and the relay archives it
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    o.faults["get_down"] = True
+    p = env.cli("reconcile")
+    assert outcomes(p)["gen/clip"]["outcome"] == "candidate", p.stdout
+    row = _candidate(env, "gen/clip")
+    assert json.loads(row["provider_ids"])["source"] == "relay" and row["cost_amount"] == "0.06"
+    assert len(o.charged()) == 1
+
+
+def test_the_archive_never_overrides_the_providers_session_mismatch(env, fakes, tmp_path):
+    o, r = fakes
+    o.faults["no_callback"] = True
+    m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
+    assert env.materialize(m, lock, faults="openrouter:replied").returncode == -9
+    (cid,) = r.expected
+    job = next(iter(o.jobs.values()))
+    job["session_id"] = "pldn-" + "0" * 32  # OpenRouter says the job is another request's
+    r.archive[cid] = {"job": job["id"], "session_id": cid, "size": 1, "cost": "0.06"}  # a relay that says otherwise
+    r.content[cid] = o.video
+    for _ in range(2):
+        assert outcomes(env.cli("reconcile"))["gen/clip"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+
 
 
 def test_a_failed_video_job_counts_and_its_reason_is_kept(env, fakes, tmp_path):
@@ -198,13 +255,28 @@ def test_an_image_draft_is_delivered_and_a_lost_image_reply_stays_unknown(env, f
     assert outcomes(p)["gen/lost"]["outcome"] == "lost"
 
 
-def test_a_spec_key_the_adapter_cannot_send_is_refused_before_anything_is_sent(env, fakes):
+@pytest.mark.parametrize("edit", [
+    lambda r: r["spec"].update(style="vivid"),  # a field the adapter does not send
+    lambda r: r["spec"].update(background="none"),  # a value the provider does not take
+    lambda r: r.update(renditions={"draft": {"quality": "low", "size": "1024x1024"}}),  # a dropped rendition key
+])
+def test_a_request_the_adapter_cannot_send_as_written_is_refused_before_reserving(env, fakes, edit):
     o, _ = fakes
     req = flare()
-    req["spec"]["style"] = "vivid"
+    edit(req)
     m, lock = env.checkout("a", manifest(req))
-    assert outcomes(env.materialize(m, lock))["gen/plate"]["outcome"] == "failed"
-    assert o.charged() == [] and env.rows()[0]["not_created"] == 1
+    p = env.materialize(m, lock)
+    assert p.returncode == 1 and "MANIFEST_INVALID" in p.stderr
+    assert o.charged() == [] and env.rows() == []
+
+
+def test_audio_must_be_a_boolean(env, fakes, tmp_path):
+    req = wan(env, tmp_path, frames=False)
+    req["spec"]["audio"] = "false"  # would have switched audio on through bool()
+    m, lock = env.checkout("a", manifest(req))
+    p = env.materialize(m, lock)
+    assert "MANIFEST_INVALID" in p.stderr and "audio" in p.stderr and env.rows() == []
+
 
 
 def test_a_provider_error_quoting_a_url_is_recorded_without_it():

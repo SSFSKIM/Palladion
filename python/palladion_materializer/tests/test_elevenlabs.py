@@ -181,9 +181,9 @@ def test_a_server_error_after_the_call_was_made_is_recovered(env, fake):
 
 def test_spec_keys_or_settings_the_adapter_cannot_send_are_refused_before_sending(env, fake):
     m, lock = env.checkout("a", manifest(narr(settings={"stability": "0.5", "pitch": "2"})))
-    o = outcomes(env.materialize(m, lock))["narr/intro"]
-    assert o["outcome"] == "failed" and "pitch" in o["message"]
-    assert fake.charged() == [] and fake.refused == []
+    p = env.materialize(m, lock)  # refused by manifest validation, before any reservation
+    assert p.returncode == 1 and "MANIFEST_INVALID" in p.stderr and "pitch" in p.stderr
+    assert fake.charged() == [] and fake.refused == [] and env.rows() == []
 
 
 # --- the adapter in-process: timestamps, and when forced alignment takes over ----------

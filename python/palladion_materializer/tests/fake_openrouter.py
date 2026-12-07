@@ -77,7 +77,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 class FakeOpenRouter(_Server):
     """``faults``: ``submit_status`` (an HTTP status for every submit), ``drop`` (close the
-    connection after a submit is accepted), ``no_callback``, ``job_fails``, ``content_404``."""
+    connection after a submit is accepted), ``no_callback``, ``job_fails``, ``content_404``,
+    ``get_down`` (every GET answers 503)."""
 
     def __init__(self):
         self.jobs: dict[str, dict] = {}
@@ -146,6 +147,8 @@ class _OpenRouterHandler(_Handler):
         s: FakeOpenRouter = self.s
         if not self._authorized():
             return
+        if s.faults.get("get_down"):  # every read endpoint failing (OpenRouter's metadata and content)
+            return self._send(503, "unavailable")
         m = re.match(r"^/videos/([^/?]+)(/content\?index=0)?$", self.path)
         if m:
             job = s.jobs.get(m.group(1))

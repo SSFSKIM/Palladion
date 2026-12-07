@@ -34,13 +34,19 @@ class Relay:
     def _call(self, method: str, route: str, client_id: str, body: bytes | None = None, timeout: float | None = None):
         if not CLIENT_ID.match(client_id):
             raise ValueError(f"not a client request id: {client_id!r}")
-        headers = {"Authorization": "Bearer " + self.token_file.read_text().strip()}  # read where used
+        try:
+            token = self.token_file.read_text().strip()  # read where used
+        except OSError as e:
+            raise RelayError(f"relay read token unreadable: {type(e).__name__}") from None
+        if not token:
+            raise RelayError("relay read token file is empty")
+        headers = {"Authorization": "Bearer " + token}
         if body is not None:
             headers["Content-Type"] = "application/json"
         try:
             return request(method, f"{self.url}/v1/{route}/{client_id}", headers=headers, body=body,
                            timeout=timeout or self.timeout)
-        except (NeverOpened, ReplyLost) as e:
+        except (NeverOpened, ReplyLost, ValueError) as e:  # ValueError: a relay URL that is no http(s) URL
             raise RelayError(f"relay {method} /v1/{route}: {e}") from None
 
     def expect(self, client_id: str, **measure: Any) -> None:

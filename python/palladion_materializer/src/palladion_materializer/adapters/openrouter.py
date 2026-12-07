@@ -147,6 +147,10 @@ class _OpenRouter:
 
     def _submit(self, path: str, body: Mapping[str, Any], timeout: float) -> bytes:
         try:
+            self._key()
+        except OSError as e:  # a local failure before anything is sent
+            raise NotCreated(f"the OpenRouter key file is unreadable: {type(e).__name__}") from None
+        try:
             r = self._call("POST", path, body, timeout=timeout, sent_point="openrouter:sent")
         except NeverOpened as e:
             raise NotCreated(f"connection never opened: {e}") from None
@@ -217,7 +221,7 @@ class OpenRouterVideo(_OpenRouter):
         body: dict[str, Any] = {
             "model": call.model, "prompt": spec["prompt"], "duration": int(spec["duration_s"]),
             "resolution": call.rendition["resolution"], "aspect_ratio": f"{aw}:{ah}",
-            "generate_audio": bool(spec.get("audio", False)),
+            "generate_audio": spec.get("audio", False),  # a boolean: manifest validation checked it
         }
         if "seed" in spec:
             body["seed"] = spec["seed"]
@@ -243,7 +247,7 @@ class OpenRouterVideo(_OpenRouter):
             raise NotCreated("no relay is configured; a video attempt registers its client id first", code=RELAY_UNAVAILABLE)
         try:  # the relay is proved reachable and writable before money is spent (C6-D12)
             self.relay.expect(call.client_request_id)
-        except RelayError as e:
+        except RelayError as e:  # unreachable, refused, or a local token/URL problem: nothing was sent
             raise NotCreated(str(e), code=RELAY_UNAVAILABLE) from None
         faults.point("openrouter:registered")
         body.update(session_id=call.client_request_id, callback_url=self.relay.hook_url(call.client_request_id))
@@ -275,11 +279,17 @@ class OpenRouterVideo(_OpenRouter):
             if reply.get("status") in FAILED_STATES:
                 return Failed(f"openrouter: job {reply.get('status')}: {_scrub(reply.get('error'))}", {"job": job})
             return Running({"job": job})
-        r = self._call("GET", f"/videos/{job}")
-        if r.status == 404:  # OpenRouter no longer serves it: the archive may still hold the result
+        try:
+            r = self._call("GET", f"/videos/{job}")
+        except (NeverOpened, ReplyLost) as e:
+            r = None
+            why = str(e)
+        if r is not None and r.status == 404:  # OpenRouter no longer serves it: the archive may still hold the result
             return Ready({"job": job}) if self._archived(view, job) else Ambiguous(f"openrouter: 404 for job {job}")
-        if r.status != 200:
-            raise OSError(f"openrouter /videos/{job}: HTTP {r.status}")
+        if r is None or r.status != 200:  # OpenRouter unreachable or failing: the relay's confirmed archive stands in
+            if self._archived(view, job):
+                return Ready({"job": job})
+            raise OSError(f"openrouter /videos/{job}: {why if r is None else f'HTTP {r.status}'}")
         p = _json(r.body)
         status = p.get("status")
         if status == "completed":
@@ -324,7 +334,10 @@ class OpenRouterVideo(_OpenRouter):
         return Delivery(media=media, cost=Cost(cost, "USD"), provider_ids={"job": job, "source": source}, data=data)
 
     def _settled_cost(self, view: View, job: str) -> str:
-        gen = self._generation(job)
+        try:
+            gen = self._generation(job)
+        except (NeverOpened, ReplyLost, OSError):
+            gen = None  # the relay's archive recorded the cost when it confirmed the job
         if gen is not None and _amount(gen.get("total_cost")) is not None:
             return _amount(gen["total_cost"])
         archive = self._archived(view, job)
@@ -332,7 +345,7 @@ class OpenRouterVideo(_OpenRouter):
             return str(archive["cost"])
         raise OSError(f"openrouter: no settled cost for job {job} yet")
 
-    def recover(self, view: View) -> Found | NotCreated | None:
+    def recover(self, view: View) -> Found | None:
         cid = view.call.client_request_id
         if self.relay is None:
             return None
@@ -340,9 +353,8 @@ class OpenRouterVideo(_OpenRouter):
             record = self.relay.deliveries(cid)
         except RelayError:
             return None  # nothing known now; the next run asks again
-        if not record.get("expected"):
-            # Registration precedes every submit (``submit``), and the relay keeps what it wrote.
-            return NotCreated("the relay never registered this client id, so no request was sent")
+        # ``expected: false`` is no proof that nothing was sent: a replaced or misconfigured
+        # relay, or a lost record, looks the same for a job that was paid for. It stays unknown.
         jobs = []
         for d in record.get("deliveries", []):
             body = d.get("body")
@@ -354,10 +366,15 @@ class OpenRouterVideo(_OpenRouter):
         if isinstance(archive.get("job"), str) and JOB_ID.match(archive["job"]) and archive["job"] not in jobs:
             jobs.append(archive["job"])
         for job in jobs:  # a hint until OpenRouter confirms it
-            gen = self._generation(job)
-            if gen is not None and gen.get("session_id") == cid:
-                return Found({"job": job})
-            if gen is None and archive.get("job") == job and archive.get("session_id") == cid:
+            try:
+                gen = self._generation(job)
+            except (NeverOpened, ReplyLost, OSError):
+                gen = None  # OpenRouter cannot answer now: only the relay's own confirmation can stand in
+            if gen is not None:
+                if gen.get("session_id") == cid:
+                    return Found({"job": job})
+                continue  # OpenRouter says the job belongs to another request: no archive overrides that
+            if archive.get("job") == job and archive.get("session_id") == cid:
                 return Found({"job": job})  # confirmed by the relay with the provider while it served the job
         return None
 
