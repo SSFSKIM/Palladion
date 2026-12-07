@@ -1,0 +1,68 @@
+// Test-only (gate K2.e, the mutant differential): the synchronisation the Vulkan backend records, as it records it,
+// and one mutation of it. A test sets a trace on a device (setSyncTrace); the backend then reports, in recording order:
+//  * each entry of each vkCmdPipelineBarrier2 it records for the derived synchronisation (memory barriers and image
+//    barriers; not the hand-off's queue-family transfers);
+//  * each boundary between the commands those barriers order (a pass, copy or clear begins; an upload's copy);
+//  * each batch it submits, with its command buffers and its semaphore waits;
+//  * each advance of what it knows to have completed (the derivation reads that to retire reads).
+// The mutation, when set, changes one dependency before it is recorded: an entry or a wait is dropped, or loses one
+// stage or access bit (accesses no remaining stage supports go with a stage). Nothing outside tests may use this.
+#pragma once
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+#include "palladion/rhi/rhi.h"
+
+namespace palladion::rhi::vulkan {
+
+struct TraceEvent {
+    enum Kind : uint8_t { Barrier, Boundary, Submit, Observe } kind = Barrier;
+    // Barrier and Boundary: the command buffer it is recorded into.
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    // Barrier: one entry; `command` numbers the vkCmdPipelineBarrier2 it belongs to (from 1). `index` numbers the
+    // dependencies a mutation may change (from 1, over barrier entries and waits, in recording order; 0: a barrier
+    // towards the host, which no mutation changes). `image`: an image barrier's image (it changes the layout; from
+    // UNDEFINED with `discard`).
+    uint64_t command = 0, index = 0;
+    VkPipelineStageFlags2 srcStages = 0, dstStages = 0;
+    VkAccessFlags2 srcAccess = 0, dstAccess = 0;
+    VkImage image = VK_NULL_HANDLE;
+    bool discard = false;
+    bool mutated = false;  // Barrier: this entry is the mutant (as recorded after the mutation; a dropped memory
+                           // barrier is reported with no stages)
+    // Boundary: an upload's copy into `buffer` or `image`, else a pass, copy or clear.
+    bool upload = false;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    // Submit: the batch's queue, its command buffers in order, its waits, and its serial. Observe: every submission
+    // through `serial` has completed, as far as the backend knows.
+    uint32_t queue = 0;
+    std::vector<VkCommandBuffer> cmds;
+    struct Wait {
+        uint32_t queue;              // the queue whose timeline is waited on
+        SubmitSerial value;          // for its submissions through this serial
+        VkPipelineStageFlags2 stages;
+        uint64_t index;              // as for a barrier entry
+        bool mutated;                // a dropped wait is reported with no stages
+    };
+    std::vector<Wait> waits;
+    SubmitSerial serial = 0;
+};
+
+struct SyncTrace {
+    std::function<void(const TraceEvent&)> onEvent;  // called on the thread that records or submits, or that learns
+                                                     // of a completion; one call at a time
+    // The mutant: the dependency numbered `mutate` (0: none) is dropped (`bit` < 0), or loses the `bit`-th set bit
+    // (counted from the lowest) of the mask `mask` names. A drop of an image barrier keeps its layout change and
+    // orders nothing (no stages, no access).
+    uint64_t mutate = 0;
+    enum Mask : uint8_t { SrcStages, SrcAccess, DstStages, DstAccess } mask = SrcStages;
+    int bit = -1;
+};
+
+// Sets the trace (null: none) for everything recorded from now on. The device keeps the pointer.
+void setSyncTrace(Device&, SyncTrace*);
+
+}  // namespace palladion::rhi::vulkan

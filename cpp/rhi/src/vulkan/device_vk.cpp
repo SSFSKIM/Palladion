@@ -24,6 +24,7 @@
 //  * Clip-space y: a negative-height viewport, so one set of matrices and one winding serve both backends.
 #include "../common.h"
 #include "palladion/rhi/vulkan/native.h"
+#include "palladion/rhi/vulkan/sync_trace.h"
 
 #include <vulkan/vulkan.h>
 
@@ -397,6 +398,17 @@ public:
     std::deque<SubmitSerial> outstanding[kQueues];
     SubmitSerial lastSerial = 0;                // guarded by serialMutex once submitted
     std::atomic<SubmitSerial> completedSerial{0};  // every submission up to it has completed
+    // Test-only (vulkan/sync_trace.h): the trace and its mutant; `traced` numbers the dependencies a mutation may
+    // change, `barrierCommands` the vkCmdPipelineBarrier2 commands, since the trace was set.
+    vulkan::SyncTrace* trace = nullptr;
+    std::mutex traceMutex;
+    uint64_t traced = 0, barrierCommands = 0;
+    void emit(const vulkan::TraceEvent& e) {
+        std::lock_guard lock(traceMutex);
+        if (trace && trace->onEvent) trace->onEvent(e);
+    }
+    // Numbers one dependency for the trace; whether it is the mutant.
+    bool mutant() { return trace && ++traced == trace->mutate; }
     uint64_t batchIds = 0;  // encoders and upload batches (detail::derive)
     struct Batch {
         uint64_t id;
@@ -640,6 +652,12 @@ public:
             if (!outstanding[q].empty()) through = std::min(through, outstanding[q].front() - 1);
         }
         SubmitSerial c = completedSerial.load();
+        if (trace && through > c) {  // reported before the derivation can read it
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Observe;
+            e.serial = through;
+            emit(e);
+        }
         while (c < through && !completedSerial.compare_exchange_weak(c, through)) {}
         return std::max(c, through);
     }
@@ -1813,6 +1831,50 @@ VkImageMemoryBarrier2 VkDev::imageBarrier(const Transition& t) const {
     return b;
 }
 
+namespace {
+// Test-only (sync_trace.h): the accesses some stage of `stages` performs.
+VkAccessFlags2 accessesOf(VkPipelineStageFlags2 stages) {
+    if (stages & VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT) return ~VkAccessFlags2(0);
+    VkAccessFlags2 a = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT)
+        a |= VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT;
+    if (stages & (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT))
+        a |= VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    if (stages & (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT))
+        a |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
+        a |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_COPY_BIT) a |= VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_CLEAR_BIT) a |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_HOST_BIT) a |= VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_HOST_WRITE_BIT;
+    return a;
+}
+uint64_t withoutBit(uint64_t mask, int bit) {
+    for (uint64_t m = mask; m; m &= m - 1)
+        if (bit-- == 0) return mask & ~(m & ~(m - 1));
+    return mask;
+}
+// The mutant's change to one barrier entry: dropped (no stages, no access), or one bit fewer; a stage mask that loses
+// its last bit drops that side, and accesses no remaining stage performs go with it.
+template <class B>
+void mutate(B& b, const vulkan::SyncTrace& t) {
+    using M = vulkan::SyncTrace::Mask;
+    if (t.bit < 0) {
+        b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+        b.srcAccessMask = b.dstAccessMask = 0;
+        return;
+    }
+    if (t.mask == M::SrcStages) b.srcStageMask = withoutBit(b.srcStageMask, t.bit);
+    if (t.mask == M::SrcAccess) b.srcAccessMask = withoutBit(b.srcAccessMask, t.bit);
+    if (t.mask == M::DstStages) b.dstStageMask = withoutBit(b.dstStageMask, t.bit);
+    if (t.mask == M::DstAccess) b.dstAccessMask = withoutBit(b.dstAccessMask, t.bit);
+    b.srcAccessMask &= b.srcStageMask ? accessesOf(b.srcStageMask) : 0;
+    b.dstAccessMask &= b.dstStageMask ? accessesOf(b.dstStageMask) : 0;
+}
+}  // namespace
+
 void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImageMemoryBarrier2> extraImages) {
     if (!d.barrier() && extraImages.empty()) return;
     const bool drop = sync == SyncMode::DropBarriers;
@@ -1835,6 +1897,35 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
     for (const Transition& t : d.transitions) images.push_back(imageBarrier(t));
     images.insert(images.end(), extraImages.begin(), extraImages.end());
     k.layoutTransitions = images.size();  // each a full barrier on its queue: counted in layoutBarriers
+    if (trace && (!memory.empty() || !images.empty())) {
+        // Test-only: each entry reported as recorded, the mutant changed first (a dropped memory barrier is left out).
+        const uint64_t command = ++barrierCommands;
+        auto report = [&](const auto& b, uint64_t index, bool mutated, VkImage image, bool discard) {
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Barrier;
+            e.cmd = cmd, e.command = command, e.index = index, e.mutated = mutated;
+            e.srcStages = b.srcStageMask, e.srcAccess = b.srcAccessMask;
+            e.dstStages = b.dstStageMask, e.dstAccess = b.dstAccessMask;
+            e.image = image, e.discard = discard;
+            emit(e);
+        };
+        for (auto it = memory.begin(); it != memory.end();) {
+            const bool host = it->dstStageMask == VK_PIPELINE_STAGE_2_HOST_BIT;
+            const uint64_t index = host ? 0 : traced + 1;
+            const bool m = !host && mutant();
+            if (m) mutate(*it, *trace);
+            report(*it, index, m, VK_NULL_HANDLE, false);
+            if (m && trace->bit < 0) it = memory.erase(it);
+            else ++it;
+        }
+        for (VkImageMemoryBarrier2& b : images) {
+            const uint64_t index = traced + 1;
+            const bool m = mutant();
+            if (m) mutate(b, *trace);
+            report(b, index, m, b.image, b.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
+        }
+        if (memory.empty() && images.empty()) return;
+    }
     if (memory.empty() && images.empty()) return;
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = uint32_t(memory.size());
@@ -1903,6 +1994,12 @@ bool VkDev::recordUploads(CmdPool& pool) {
             Derived intra;
             intra.add(oracle() ? Dependency{kUseCopy, kAccTransferWrite, kUseCopy, kAccTransferWrite} : u.after);
             record(cmd, intra);
+        }
+        if (trace) {
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Boundary;
+            e.cmd = cmd, e.upload = true, e.buffer = u.buffer, e.image = u.image;
+            emit(e);
         }
         if (u.buffer) {
             const VkBufferCopy r{u.stagingOffset, u.offset, u.size};
@@ -1975,13 +2072,22 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
     }
     VkSemaphoreSubmitInfo waitInfo[kQueues];
     uint32_t nWaits = 0;
+    std::vector<vulkan::TraceEvent::Wait> traceWaits;
     if (sync != SyncMode::DropQueueWaits)
         for (uint32_t p = 0; p < kQueues; ++p)
             if (p != q && value[p]) {
+                VkPipelineStageFlags2 at = vkStages(stages[p]);
+                if (trace) {  // test-only: the mutant dropped, or one stage fewer (none left: dropped)
+                    const uint64_t index = traced + 1;
+                    const bool m = mutant();
+                    if (m) at = trace->bit < 0 ? 0 : withoutBit(at, trace->bit);
+                    traceWaits.push_back({p, value[p], at, index, m});
+                    if (!at) continue;
+                }
                 waitInfo[nWaits] = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
                 waitInfo[nWaits].semaphore = queues[p].timeline;
                 waitInfo[nWaits].value = value[p];
-                waitInfo[nWaits].stageMask = vkStages(stages[p]);
+                waitInfo[nWaits].stageMask = at;
                 ++nWaits;
             }
     SubmitSerial serial;
@@ -1989,6 +2095,14 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
         std::lock_guard lock(serialMutex);
         serial = ++lastSerial;
         outstanding[q].push_back(serial);
+    }
+    if (trace) {
+        vulkan::TraceEvent e;
+        e.kind = vulkan::TraceEvent::Submit;
+        e.queue = q, e.serial = serial;
+        e.cmds.assign(cmds.begin(), cmds.end());
+        e.waits = std::move(traceWaits);
+        emit(e);
     }
     VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     signal.semaphore = queues[q].timeline;
@@ -2147,6 +2261,12 @@ bool VkEnc::barrier(const char* what) {
     uses.clear();
     mergeWaits(waits, derived.waits);
     dev->record(cmd, derived);
+    if (dev->trace) {
+        vulkan::TraceEvent e;
+        e.kind = vulkan::TraceEvent::Boundary;
+        e.cmd = cmd;
+        dev->emit(e);
+    }
     return true;
 }
 
@@ -2525,6 +2645,12 @@ uint32_t queueFamily(Device& d) { return static_cast<VkDev&>(d).queues[0].family
 VkPipelineCache pipelineCache(Device& d) { return static_cast<VkDev&>(d).pipelineCache; }
 
 VkImage image(Texture* t) { return static_cast<VkTex*>(t)->image; }
+void setSyncTrace(Device& d, SyncTrace* t) {
+    auto& x = static_cast<VkDev&>(d);
+    std::lock_guard lock(x.traceMutex);
+    x.trace = t;
+    x.traced = x.barrierCommands = 0;
+}
 VkImageView imageView(Texture* t) { return static_cast<VkTex*>(t)->view; }
 VkImageSubresourceRange subresources(Texture* t) {
     auto* x = static_cast<VkTex*>(t);

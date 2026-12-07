@@ -13,6 +13,8 @@
 // show those the hardware shows (DifferentialMutations). What the derivation emits is judged against the specifications
 // by the symbolic checker (tests/sync_check_test.cpp), which witnesses every hole; this is the half that runs on a GPU.
 #include "battery.h"
+#include "mutant_program.h"
+#include "palladion/rhi/vulkan/native.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 #include "variants.h"
 
@@ -26,6 +28,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #ifdef __APPLE__
@@ -556,8 +559,47 @@ uint32_t pauseAfterSubmit() {
     return v && *v ? uint32_t(std::strtoul(v, nullptr, 10)) : 0;
 }
 
-Outcome run(Rig& rig, const Script& script, uint32_t seed) {
+// What each command of a run touches, for the mutant differential (Vulkan; `tr` set): from the step and what the RHI
+// documents of each command, in the model's bits, nothing taken from the derivation. A draw or dispatch that runs
+// nothing (a zero-count dispatch, a draw of no area) still counts as recorded (Touch::ran false).
+namespace vk = ::battery::mutants::sc::vk;
+using mutants::Touch;
+uint64_t handle(Buffer* b) { return reinterpret_cast<uint64_t>(palladion::rhi::vulkan::buffer(b)); }
+uint64_t handle(Texture* t) { return reinterpret_cast<uint64_t>(palladion::rhi::vulkan::image(t)); }
+Touch touch(uint64_t r, uint32_t stage, uint32_t access, bool ran = true) {
+    constexpr uint32_t writes = vk::ShaderStorageWrite | vk::ColorAttachmentWrite | vk::DepthStencilWrite |
+                                vk::TransferWrite;
+    return {r, stage, access, (access & writes) != 0, ran};
+}
+Touch work(uint32_t stage, bool ran = true) { return {0, stage, 0, false, ran}; }
+constexpr uint32_t kStorage = vk::ShaderStorageRead | vk::ShaderStorageWrite;  // an RWStructuredBuffer
+// A render pass: its colour attachment (loaded or cleared, stored) and depth attachment (the tests read and write it
+// when a draw runs), the draw's vertex and fragment work.
+std::vector<Touch> renderTouches(Texture* color, Texture* depth, bool load, bool draw, bool fragments) {
+    std::vector<Touch> t;
+    if (color)
+        t.push_back(touch(handle(color), vk::ColorAttachmentOutput,
+                          vk::ColorAttachmentWrite | (load ? uint32_t(vk::ColorAttachmentRead) : 0u)));
+    if (depth) {
+        t.push_back(touch(handle(depth), vk::EarlyFragmentTests,
+                          vk::DepthStencilWrite | (load || draw ? uint32_t(vk::DepthStencilRead) : 0u)));
+        t.push_back(touch(handle(depth), vk::LateFragmentTests,
+                          vk::DepthStencilWrite | (draw ? uint32_t(vk::DepthStencilRead) : 0u)));
+    }
+    if (draw) {
+        t.push_back(work(vk::VertexShader));
+        t.push_back(work(vk::FragmentShader, fragments));
+    }
+    return t;
+}
+Touch copyRead(uint64_t r) { return touch(r, vk::Copy, vk::TransferRead); }
+Touch copyWrite(uint64_t r) { return touch(r, vk::Copy, vk::TransferWrite); }
+
+Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = nullptr) {
     Device& d = rig.d;
+    auto traced = [&](auto touches) {
+        if (tr) tr->unit(touches());
+    };
     std::vector<std::function<void()>> cleanup;
     auto keep = [&](auto* x) {
         if (x) cleanup.push_back([&d, x] { d.destroy(x); });
@@ -658,11 +700,19 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
     {  // the setup has landed: uploads, the depth texture and the table readers' captures cleared (one may run nothing)
         CommandEncoder* enc = d.beginCommands();
         for (size_t i = 0; i < script.size(); ++i)
-            if (script[i].op == Op::TableRead) enc->clearBuffer(prep[i].capture, 0, kBytes);
+            if (script[i].op == Op::TableRead) {
+                enc->clearBuffer(prep[i].capture, 0, kBytes);
+                traced([&] {
+                    return std::vector<Touch>{touch(handle(prep[i].capture), vk::Clear, vk::TransferWrite)};
+                });
+            }
         RenderPassDesc rp;
         rp.depth.texture = depth;
         rp.label = "clear depth";
-        if (RenderPass* r = enc->beginRenderPass(rp)) r->end();
+        if (RenderPass* r = enc->beginRenderPass(rp)) {
+            r->end();
+            traced([&] { return renderTouches(nullptr, depth, false, false, false); });
+        }
         d.wait(d.submit(enc));
     }
 
@@ -682,8 +732,9 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
                 break;
             default: break;
         }
+        // A compute pass; `touched`: its dispatch's accesses (when it has one), each run unless the dispatch is empty.
         auto computePass = [&](std::initializer_list<std::pair<uint32_t, BindGroup*>> groups, ComputePipeline* pipe,
-                               uint32_t x, uint32_t y, Work work) {
+                               uint32_t x, uint32_t y, Work work, std::function<std::vector<Touch>()> touched) {
             std::vector<BindGroup*> gs;
             for (auto& g : groups) gs.push_back(g.second);
             ComputePass* c = enc->beginComputePass({gs, opName(st.op)});
@@ -693,9 +744,18 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
             if (work == Work::Runs) c->dispatch(x, y);
             else if (work == Work::Empty) c->dispatch(0, y);
             c->end();
+            traced([&] {
+                std::vector<Touch> t = work == Work::None ? std::vector<Touch>{} : touched();
+                for (Touch& u : t) u.ran = work == Work::Runs;
+                return t;
+            });
         };
+        // A render pass; `touched`: its draw's accesses besides the attachments' (when it has one), at stages that
+        // run when `fragments` says so for the fragment stage.
         auto renderPass = [&](Texture* t, bool load, std::initializer_list<std::pair<uint32_t, BindGroup*>> groups,
-                              RenderPipeline* pipe, uint32_t count, Buffer* vertices = nullptr, Texture* z = nullptr) {
+                              RenderPipeline* pipe, uint32_t count, bool fragments,
+                              std::function<std::vector<Touch>()> touched, Buffer* vertices = nullptr,
+                              Texture* z = nullptr) {
             ColorAttachment ca[1];
             ca[0].texture = t;
             ca[0].load = load ? LoadOp::Load : LoadOp::Clear;
@@ -718,7 +778,17 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
             if (vertices) r->setVertexBuffer(0, vertices);
             if (count) r->draw(count);
             r->end();
+            traced([&] {
+                std::vector<Touch> all = renderTouches(t, z, load, count != 0, fragments);
+                if (count)
+                    for (Touch u : touched()) {
+                        u.ran = u.stage != vk::FragmentShader || fragments;
+                        all.push_back(u);
+                    }
+                return all;
+            });
         };
+        const auto none = [] { return std::vector<Touch>{}; };
         switch (st.op) {
             case Op::Begin:
             case Op::BeginCopy:
@@ -738,32 +808,54 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
             case Op::Wait:
                 if (serials.size() > st.back) d.wait(serials[serials.size() - 1 - st.back]);
                 break;
-            case Op::ComputeWrite:
-                computePass({{0, p.u}, {2, p.dst}}, rig.write, kWords / 64, 1, st.work);
+            case Op::ComputeWrite:  // csWrite: the uniforms, its target
+                computePass({{0, p.u}, {2, p.dst}}, rig.write, kWords / 64, 1, st.work, [&] {
+                    return std::vector<Touch>{touch(handle(p.ub), vk::ComputeShader, vk::UniformRead),
+                                              touch(handle(buf[st.res]), vk::ComputeShader, kStorage)};
+                });
                 break;
             case Op::VertexWrite:  // a triangle list of no area, kWords vertices and up to a whole triangle
                 if (rig.vertexWrite)
                     renderPass(p.target, false, {{0, p.u}, {2, p.dst}}, rig.vertexWrite,
-                               st.work == Work::Runs ? (kWords + 2) / 3 * 3 : 0);
+                               st.work == Work::Runs ? (kWords + 2) / 3 * 3 : 0, false, [&] {
+                                   return std::vector<Touch>{touch(handle(p.ub), vk::VertexShader, vk::UniformRead),
+                                                             touch(handle(buf[st.res]), vk::VertexShader, kStorage),
+                                                             touch(handle(p.ub), vk::FragmentShader, vk::UniformRead)};
+                               });
                 break;
-            case Op::FragmentWrite:
+            case Op::FragmentWrite:  // fsWrite: the uniforms, its target, in the fragment stage
                 renderPass(p.target, false, {{0, p.u}, {2, p.dst}},
                            st.work == Work::Empty ? rig.writeNone : rig.writeFull,
-                           st.work == Work::None ? 0 : 3);
+                           st.work == Work::None ? 0 : 3, st.work == Work::Runs, [&] {
+                               return std::vector<Touch>{touch(handle(p.ub), vk::FragmentShader, vk::UniformRead),
+                                                         touch(handle(buf[st.res]), vk::FragmentShader, kStorage)};
+                           });
                 break;
-            case Op::ColorWrite:
+            case Op::ColorWrite:  // fsWord: the uniforms; its output is the attachment's
                 renderPass(tex, st.load, {{0, p.u}}, st.work == Work::Empty ? rig.wordNone : rig.wordFull,
-                           st.work == Work::None ? 0 : 3);
+                           st.work == Work::None ? 0 : 3, st.work == Work::Runs, [&] {
+                               return std::vector<Touch>{touch(handle(p.ub), vk::FragmentShader, vk::UniformRead)};
+                           });
                 break;
-            case Op::DepthWrite:
+            case Op::DepthWrite:  // fsDepth: the uniforms; its depth is the attachment's
                 renderPass(nullptr, st.load, {{0, p.u}}, st.work == Work::Empty ? rig.depthNone : rig.depthFull,
-                           st.work == Work::None ? 0 : 3, nullptr, depth);
+                           st.work == Work::None ? 0 : 3, st.work == Work::Runs, [&] {
+                               return std::vector<Touch>{touch(handle(p.ub), vk::FragmentShader, vk::UniformRead)};
+                           }, nullptr, depth);
                 break;
             case Op::TileWrite:
                 if (rig.tile) rig.tile->record(enc, p.ub, buf[st.res], st.work == Work::Runs);
                 break;
-            case Op::Copy: enc->copyBufferToBuffer(buf[st.src], 0, buf[st.res], 0, kBytes); break;
-            case Op::Clear: enc->clearBuffer(buf[st.res], 0, kBytes); break;
+            case Op::Copy:
+                enc->copyBufferToBuffer(buf[st.src], 0, buf[st.res], 0, kBytes);
+                traced([&] {
+                    return std::vector<Touch>{copyRead(handle(buf[st.src])), copyWrite(handle(buf[st.res]))};
+                });
+                break;
+            case Op::Clear:
+                enc->clearBuffer(buf[st.res], 0, kBytes);
+                traced([&] { return std::vector<Touch>{touch(handle(buf[st.res]), vk::Clear, vk::TransferWrite)}; });
+                break;
             case Op::Upload: {
                 const std::vector<uint32_t> w = stamp(st.seed);
                 d.writeBuffer(buf[st.res], 0, w.data(), kBytes);
@@ -778,8 +870,13 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
             case Op::BulkCopy:
                 for (Buffer*& b : bulkCopy)
                     if (!b) b = keep(d.createBuffer({kBulk, kBufCopySrc | kBufCopyDst, "bulk copy"}));
-                for (int k = 0; k < 4; ++k)
+                for (int k = 0; k < 4; ++k) {
                     enc->copyBufferToBuffer(bulkCopy[k & 1], 0, bulkCopy[1 - (k & 1)], 0, kBulk);
+                    traced([&] {
+                        return std::vector<Touch>{copyRead(handle(bulkCopy[k & 1])),
+                                                  copyWrite(handle(bulkCopy[1 - (k & 1)]))};
+                    });
+                }
                 break;
             case Op::StagedUpload: {
                 if (!staged) staged = keep(d.createTexture({Format::R32Uint, kSide, kSide, 1, kTexCopyDst, "staged"}));
@@ -792,19 +889,50 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
                 d.writeTexture(tex, w.data(), kRowBytes);
                 break;
             }
-            case Op::ComputeRead:
-                computePass({{1, p.src}, {2, p.dst}}, rig.read, kWords / 64, 1, Work::Runs);
+            case Op::ComputeRead:  // csRead: the source, the capture
+                computePass({{1, p.src}, {2, p.dst}}, rig.read, kWords / 64, 1, Work::Runs, [&] {
+                    return std::vector<Touch>{touch(handle(buf[st.res]), vk::ComputeShader, vk::ShaderStorageRead),
+                                              touch(handle(p.capture), vk::ComputeShader, kStorage)};
+                });
                 break;
-            case Op::ComputeReadImage:
-                computePass({{2, p.dst}, {3, p.image}}, rig.readImage, kSide / 8, kSide / 8, Work::Runs);
+            case Op::ComputeReadImage:  // csReadImage: the texture (a sampled image), the capture
+                computePass({{2, p.dst}, {3, p.image}}, rig.readImage, kSide / 8, kSide / 8, Work::Runs, [&] {
+                    return std::vector<Touch>{touch(handle(tex), vk::ComputeShader, vk::ShaderSampledRead),
+                                              touch(handle(p.capture), vk::ComputeShader, kStorage)};
+                });
                 break;
-            case Op::VertexRead: renderPass(p.target, false, {{1, p.src}}, rig.cells, kCellVertices); break;
-            case Op::AttributeRead: renderPass(p.target, false, {}, rig.attribute, kCellVertices, buf[st.res]); break;
-            case Op::FragmentRead: renderPass(p.target, false, {{1, p.src}}, rig.fragmentData, 3); break;
-            case Op::FragmentReadImage: renderPass(p.target, false, {{3, p.image}}, rig.fragmentImage, 3); break;
-            case Op::CopyRead: enc->copyBufferToBuffer(buf[st.res], 0, p.capture, 0, kBytes); break;
-            case Op::CopyReadImage: enc->copyTextureToBuffer(tex, p.capture, 0, kRowBytes); break;
-            case Op::CopyReadDepth: enc->copyTextureToBuffer(depth, p.capture, 0, kRowBytes); break;
+            case Op::VertexRead:  // vsCells reads the source
+                renderPass(p.target, false, {{1, p.src}}, rig.cells, kCellVertices, true, [&] {
+                    return std::vector<Touch>{touch(handle(buf[st.res]), vk::VertexShader, vk::ShaderStorageRead)};
+                });
+                break;
+            case Op::AttributeRead:  // the source as a vertex buffer
+                renderPass(p.target, false, {}, rig.attribute, kCellVertices, true, [&] {
+                    return std::vector<Touch>{touch(handle(buf[st.res]), vk::VertexInput, vk::VertexAttributeRead)};
+                }, buf[st.res]);
+                break;
+            case Op::FragmentRead:  // fsReadData reads the source
+                renderPass(p.target, false, {{1, p.src}}, rig.fragmentData, 3, true, [&] {
+                    return std::vector<Touch>{touch(handle(buf[st.res]), vk::FragmentShader, vk::ShaderStorageRead)};
+                });
+                break;
+            case Op::FragmentReadImage:  // fsReadImage reads the texture
+                renderPass(p.target, false, {{3, p.image}}, rig.fragmentImage, 3, true, [&] {
+                    return std::vector<Touch>{touch(handle(tex), vk::FragmentShader, vk::ShaderSampledRead)};
+                });
+                break;
+            case Op::CopyRead:
+                enc->copyBufferToBuffer(buf[st.res], 0, p.capture, 0, kBytes);
+                traced([&] { return std::vector<Touch>{copyRead(handle(buf[st.res])), copyWrite(handle(p.capture))}; });
+                break;
+            case Op::CopyReadImage:
+                enc->copyTextureToBuffer(tex, p.capture, 0, kRowBytes);
+                traced([&] { return std::vector<Touch>{copyRead(handle(tex)), copyWrite(handle(p.capture))}; });
+                break;
+            case Op::CopyReadDepth:
+                enc->copyTextureToBuffer(depth, p.capture, 0, kRowBytes);
+                traced([&] { return std::vector<Touch>{copyRead(handle(depth)), copyWrite(handle(p.capture))}; });
+                break;
             case Op::TableRead: {  // into its capture, through a result group of its own
                 if (!tableGroup) tableGroup = keep(rig.table(buf[kTableData]));
                 BindGroup* result = keep(rig.result(p.capture));
@@ -815,6 +943,12 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
                     c->setBindGroup(1, result);
                     c->dispatch(st.work == Work::Runs ? kWords / 64 : 0);
                     c->end();
+                    traced([&] {  // csTableRead: the table's buffer, the capture
+                        const bool ran = st.work == Work::Runs;
+                        return std::vector<Touch>{
+                            touch(handle(buf[kTableData]), vk::ComputeShader, vk::ShaderStorageRead, ran),
+                            touch(handle(p.capture), vk::ComputeShader, kStorage, ran)};
+                    });
                 }
                 break;
             }
@@ -829,22 +963,33 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
                         u.buffer = buf[r];
                     uses.push_back(u);
                 }
-                if (NativePass* n = enc->beginNativePass({uses, "empty native pass"})) n->end();
+                if (NativePass* n = enc->beginNativePass({uses, "empty native pass"})) {
+                    n->end();
+                    traced(none);  // it declares, and runs nothing
+                }
                 break;
             }
             case Op::OwnedWrite:
                 if (owned.texture)
-                    renderPass(owned.texture, false, {{0, p.u}}, rig.wordFull, 3);
+                    renderPass(owned.texture, false, {{0, p.u}}, rig.wordFull, 3, true, none);
                 else if (owned.buffer)
-                    computePass({{0, p.u}, {2, p.dst}}, rig.write, kWords / 64, 1, Work::Runs);
+                    computePass({{0, p.u}, {2, p.dst}}, rig.write, kWords / 64, 1, Work::Runs, [&] {
+                        return std::vector<Touch>{touch(handle(p.ub), vk::ComputeShader, vk::UniformRead),
+                                                  touch(handle(owned.buffer), vk::ComputeShader, kStorage)};
+                    });
                 break;
             case Op::OwnedRead:
-                if (owned.texture)
+                if (owned.texture) {
                     enc->copyTextureToBuffer(owned.texture, p.capture, 0, kRowBytes);
-                else if (owned.buffer)
+                } else if (owned.buffer) {
                     enc->copyBufferToBuffer(owned.buffer, 0, p.capture, 0, kBytes);
-                else
+                    traced([&] {
+                        return std::vector<Touch>{copyRead(handle(owned.buffer)), copyWrite(handle(p.capture))};
+                    });
+                } else {
                     enc->clearBuffer(p.capture, 0, kBytes);
+                    traced([&] { return std::vector<Touch>{touch(handle(p.capture), vk::Clear, vk::TransferWrite)}; });
+                }
                 break;
             case Op::HandOff:
                 if (owned.texture) enc->handOff(owned.texture);
@@ -869,15 +1014,27 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
                                       "differential readback"}));
     enc = d.beginCommands();
     uint64_t at = 0;
+    auto readBack = [&](auto* from) {  // into a range of the readback buffer of its own
+        if constexpr (std::is_same_v<decltype(from), Buffer*>)
+            enc->copyBufferToBuffer(from, 0, rb, at * kBytes, kBytes);
+        else
+            enc->copyTextureToBuffer(from, rb, at * kBytes, kRowBytes);
+        ++at;
+        traced([&] {
+            Touch range = copyWrite(handle(rb));
+            range.part = uint32_t(at);
+            return std::vector<Touch>{copyRead(handle(from)), range};
+        });
+    };
     for (const Capture& c : captures) {
-        if (c.buffer) enc->copyBufferToBuffer(c.buffer, 0, rb, (at++) * kBytes, kBytes);
-        if (c.target) enc->copyTextureToBuffer(c.target, rb, (at++) * kBytes, kRowBytes);
+        if (c.buffer) readBack(c.buffer);
+        if (c.target) readBack(c.target);
     }
-    for (uint32_t i : {0u, 1u, 2u, 4u}) enc->copyBufferToBuffer(buf[i], 0, rb, (at++) * kBytes, kBytes);
-    enc->copyTextureToBuffer(tex, rb, (at++) * kBytes, kRowBytes);
-    enc->copyTextureToBuffer(depth, rb, (at++) * kBytes, kRowBytes);
-    if (owned.texture) enc->copyTextureToBuffer(owned.texture, rb, (at++) * kBytes, kRowBytes);
-    if (owned.buffer) enc->copyBufferToBuffer(owned.buffer, 0, rb, (at++) * kBytes, kBytes);
+    for (uint32_t i : {0u, 1u, 2u, 4u}) readBack(buf[i]);
+    readBack(tex);
+    readBack(depth);
+    if (owned.texture) readBack(owned.texture);
+    if (owned.buffer) readBack(owned.buffer);
     d.wait(d.submit(enc));
     const auto* w = static_cast<const uint32_t*>(d.mapRead(rb));
     out.complete = w != nullptr && at == gpuOutputs + finals;
@@ -1139,6 +1296,205 @@ INSTANTIATE_TEST_SUITE_P(Holes, DifferentialMutations,
                                            SyncMode::MutationOwnWriteMasksOtherQueue),
                          modeName);
 
+// The mutant differential (gate K2.e): single mutants of what the Vulkan backend records to synchronise (one barrier
+// entry or semaphore wait dropped, or one stage or access bit fewer; vulkan/sync_trace.h), each run on the GPU under
+// synchronisation validation and judged by the symbolic checker on the program the run's trace describes
+// (mutant_program.h). Calibrates the checker against an independent implementation: a hazard validation reports and
+// the checker does not is a defect of the model. The checker reads the program as validation sees it: every recorded
+// draw and dispatch runs (validation cannot tell one that runs nothing). On demand: PALLADION_MUTANTS mutants per seed
+// over the seed window (the rhi-mutants job); PALLADION_MUTANTS_COPY_QUEUE=0 runs copy-queue encoders on the main
+// queue. Each mutant's line goes to stdout as `MUTANT ...`.
+uint32_t envNumber(const char* name, uint32_t fallback) {
+    const char* v = std::getenv(name);
+    return v && *v ? uint32_t(std::strtoul(v, nullptr, 10)) : fallback;
+}
+std::string hazardClass(const std::string& m) {
+    for (const char* c : {"READ-AFTER-WRITE", "WRITE-AFTER-WRITE", "WRITE-AFTER-READ", "READ-RACING-WRITE",
+                          "WRITE-RACING-WRITE", "WRITE-RACING-READ"}) {
+        std::string u = c;
+        std::replace(u.begin(), u.end(), '-', '_');
+        if (m.find(c) != std::string::npos || m.find(u) != std::string::npos) return c;
+    }
+    return "other hazard";
+}
+std::string violationClass(const mutants::sc::Violation& v) {
+    static const char* kinds[] = {"READ-AFTER-WRITE", "WRITE-AFTER-WRITE", "WRITE-AFTER-READ"};
+    return std::string(v.cls == mutants::sc::Violation::Transition ? "transition " : "") + kinds[v.kind] +
+           (v.unordered ? "" : " (not visible)");
+}
+struct Mutant {
+    uint64_t index;
+    palladion::rhi::vulkan::SyncTrace::Mask mask;
+    int bit;
+};
+std::string describe(const Mutant& m) {
+    static const char* masks[] = {"source stages", "source access", "destination stages", "destination access"};
+    return "dependency " + std::to_string(m.index) +
+           (m.bit < 0 ? std::string(" dropped")
+                      : ", " + std::string(masks[m.mask]) + " less bit " + std::to_string(m.bit));
+}
+// Every mutant of the dependencies a baseline run reported: each dropped, and each without one bit of each mask.
+std::vector<Mutant> mutantsOf(const std::vector<mutants::Record>& records) {
+    using palladion::rhi::vulkan::SyncTrace;
+    using palladion::rhi::vulkan::TraceEvent;
+    std::vector<Mutant> out;
+    auto bits = [&](uint64_t index, SyncTrace::Mask mask, uint64_t v) {
+        for (int b = 0; v; v &= v - 1, ++b) out.push_back({index, mask, b});
+    };
+    for (const mutants::Record& r : records) {
+        if (r.unit) continue;
+        const TraceEvent& e = r.event;
+        if (e.kind == TraceEvent::Barrier && e.index) {
+            out.push_back({e.index, SyncTrace::SrcStages, -1});
+            bits(e.index, SyncTrace::SrcStages, e.srcStages);
+            bits(e.index, SyncTrace::SrcAccess, e.srcAccess);
+            bits(e.index, SyncTrace::DstStages, e.dstStages);
+            bits(e.index, SyncTrace::DstAccess, e.dstAccess);
+        }
+        if (e.kind == TraceEvent::Submit)
+            for (const TraceEvent::Wait& w : e.waits) {
+                out.push_back({w.index, SyncTrace::SrcStages, -1});
+                bits(w.index, SyncTrace::SrcStages, w.stages);
+            }
+    }
+    return out;
+}
+
+class DifferentialMutants : public Case {};
+TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
+    const uint32_t perSeed = envNumber("PALLADION_MUTANTS", 0);
+    if (!perSeed) GTEST_SKIP() << "on demand (PALLADION_MUTANTS)";
+    if (dev().caps().backend != Backend::Vulkan) GTEST_SKIP() << "synchronisation validation is Vulkan's";
+    Window win;
+    std::string bad;
+    ASSERT_TRUE(seedWindow(win, bad)) << bad;
+    // Validation's settings, read from the environment when the instance is created. It reports a message id ten
+    // times per instance by default (each hazard class is one id): every report is wanted here. And since layer
+    // 1.3.290 synchronisation validation ignores what shaders access through descriptors unless its shader-access
+    // heuristic is on (it takes a descriptor's whole range as accessed by every shader that uses it).
+    setenv("VK_LAYER_ENABLE_MESSAGE_LIMIT", "false", 1);
+    setenv("VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC", "true", 1);
+    Errors errors;
+    DeviceOptions o;
+    o.copyQueue = envNumber("PALLADION_MUTANTS_COPY_QUEUE", 1) != 0;
+    o.onError = [&errors](const char* m) {
+        std::lock_guard<std::mutex> g(errors.m);
+        errors.v.emplace_back(m);
+    };
+    std::unique_ptr<Device> md = makeDevice(o);
+    ASSERT_TRUE(md && md->caps().validation);
+    Rig rig(*md);
+    ASSERT_TRUE(rig.ok());
+    mutants::Trace trace;
+    palladion::rhi::vulkan::SyncTrace hook;
+    hook.onEvent = [&trace](const palladion::rhi::vulkan::TraceEvent& e) { trace.device(e); };
+    // One traced run; its validation messages, and the checker's findings on the program as validation sees it and
+    // as it ran.
+    struct Judged {
+        std::vector<std::string> hazards, others;
+        std::vector<mutants::sc::Violation> issued, ran;
+        std::string error;
+        std::vector<mutants::Record> records;
+    };
+    auto judge = [&](const Script& script, uint32_t seed, const Mutant* m) {
+        trace.records.clear();
+        hook.mutate = m ? m->index : 0;
+        hook.mask = m ? m->mask : palladion::rhi::vulkan::SyncTrace::SrcStages;
+        hook.bit = m ? m->bit : -1;
+        const size_t before = errors.size();
+        palladion::rhi::vulkan::setSyncTrace(*md, &hook);
+        run(rig, script, seed, &trace);
+        md->errorCount();
+        palladion::rhi::vulkan::setSyncTrace(*md, nullptr);
+        Judged j;
+        for (const std::string& e : errors.since(before))
+            (e.find("SYNC-HAZARD") != std::string::npos || e.find("hazard detected") != std::string::npos ? j.hazards
+                                                                                                          : j.others)
+                .push_back(e);
+        j.records = trace.records;
+        const mutants::Built issued = mutants::build(j.records, true), ran = mutants::build(j.records, false);
+        j.error = issued.error;
+        j.issued = mutants::sc::check(issued.program);
+        j.ran = mutants::sc::check(ran.program);
+        return j;
+    };
+    uint32_t total = 0, invalid = 0, both = 0, neither = 0, checkerOnly = 0, ranAlso = 0;
+    std::map<std::string, uint32_t> checkerOnlyClasses, validationClasses;
+    std::vector<std::string> missed;  // validation reports, the checker does not: each a model defect
+    const auto started = std::chrono::steady_clock::now();
+    for (uint32_t k = 0; k < win.count; ++k) {
+        const uint32_t seed = win.first + k;
+        const Script script = generate(seed);
+        const Judged base = judge(script, seed, nullptr);
+        ASSERT_TRUE(base.error.empty()) << "seed " << seed << ": " << base.error;
+        ASSERT_TRUE(base.hazards.empty() && base.others.empty())
+            << "seed " << seed << ", unmutated: "
+            << (base.hazards.empty() ? base.others : base.hazards).front().substr(0, 400);
+        ASSERT_TRUE(base.issued.empty()) << "seed " << seed << ", unmutated: " << base.issued.front().what;
+        std::vector<Mutant> all = mutantsOf(base.records);
+        Rng pick{0x3A7A0000ull + seed};
+        for (size_t i = all.size(); i > 1; --i) std::swap(all[i - 1], all[pick.below(uint32_t(i))]);
+        if (all.size() > perSeed) all.resize(perSeed);
+        // One mutant, its program listed (diagnosis): PALLADION_MUTANT=index,mask,bit (mask 0-3, bit -1: dropped).
+        if (const char* one = std::getenv("PALLADION_MUTANT"); one && *one) {
+            int index = 0, mask = 0, bit = -1;
+            ASSERT_EQ(std::sscanf(one, "%d,%d,%d", &index, &mask, &bit), 3) << one;
+            all = {{uint64_t(index), palladion::rhi::vulkan::SyncTrace::Mask(mask), bit}};
+            const Judged j = judge(script, seed, &all[0]);
+            const std::string listing = mutants::sc::describe(mutants::build(j.records, true).program);
+            std::printf("%s\n%s", describe(script).c_str(), listing.c_str());
+            for (const auto& v : j.issued) std::printf("finding: %s\n", v.what.c_str());
+            for (const auto& h : j.hazards) std::printf("validation: %s\n", h.c_str());
+            continue;
+        }
+        for (const Mutant& m : all) {
+            const Judged j = judge(script, seed, &m);
+            ++total;
+            const bool v = !j.hazards.empty(), c = !j.issued.empty();
+            std::string line = "seed=" + std::to_string(seed) + " " + describe(m) +
+                               " validation=" + std::to_string(j.hazards.size()) +
+                               " other=" + std::to_string(j.others.size()) + " checker=" +
+                               std::to_string(j.issued.size()) + " ran=" + std::to_string(j.ran.size());
+            if (!j.error.empty()) line += " error=" + j.error;
+            if (!j.issued.empty()) line += " | first: " + violationClass(j.issued[0]) + ": " + j.issued[0].what;
+            if (!j.hazards.empty() || !j.others.empty())
+                line += " | validation: " + (j.hazards.empty() ? j.others : j.hazards)[0].substr(0, 500);
+            std::printf("MUTANT %s\n", line.c_str());
+            ASSERT_TRUE(j.error.empty()) << "seed " << seed << ", " << describe(m) << ": " << j.error;
+            if (!j.others.empty()) {
+                ++invalid;
+                continue;
+            }
+            for (const std::string& h : j.hazards) ++validationClasses[hazardClass(h)];
+            if (v && c) ++both;
+            if (!v && !c) ++neither;
+            if (c && !v) {
+                ++checkerOnly;
+                ranAlso += !j.ran.empty();
+                for (const mutants::sc::Violation& x : j.issued) ++checkerOnlyClasses[violationClass(x)];
+            }
+            if (v && !c)
+                missed.push_back("seed " + std::to_string(seed) + ", " + describe(m) + ": " +
+                                 j.hazards.front().substr(0, 600));
+        }
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    std::string classes;
+    for (auto& [c, n] : checkerOnlyClasses) classes += (classes.empty() ? "" : ", ") + c + " " + std::to_string(n);
+    std::string vclasses;
+    for (auto& [c, n] : validationClasses) vclasses += (vclasses.empty() ? "" : ", ") + c + " " + std::to_string(n);
+    const std::string summary =
+        std::to_string(total) + " mutants over seeds " + std::to_string(win.first) + ".." +
+        std::to_string(win.first + win.count - 1) + " (copy queue " + (md->caps().copyQueue ? "on" : "off") + ", " +
+        std::to_string(int(seconds)) + " s): both " + std::to_string(both) + ", validation only " +
+        std::to_string(missed.size()) + ", checker only " + std::to_string(checkerOnly) + " (" +
+        std::to_string(ranAlso) + " also as run; findings by class: " + classes + "), neither " +
+        std::to_string(neither) + ", other validation errors " + std::to_string(invalid) +
+        "; validation's hazards by class: " + vclasses;
+    std::printf("[mutants] %s\n", summary.c_str());
+    recordObservation("differential.mutants", summary);
+    for (const std::string& x : missed) ADD_FAILURE() << "validation reports a hazard the checker does not: " << x;
+}
 
 }  // namespace
 }  // namespace battery
