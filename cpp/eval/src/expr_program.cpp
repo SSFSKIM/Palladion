@@ -228,16 +228,16 @@ struct Run {
   /// indeterminate product), where the f64 value or a tangent is infinite, or where
   /// the reach of the value or of a tangent leaves f32's range (an f32 overflow).
   ///
-  /// A number an operation computes (an F64 result: not a Bool decision, which is
-  /// exact, nor a Select or a tuple, which pass on what they choose) also carries
-  /// kUnderflow where f32 may hold it as a subnormal, an absolute allowance the
-  /// rules' relative roundings lack: a result below f32's smallest normal may be
-  /// flushed to zero (K8's shaders may flush subnormals; Metal's and Vulkan's
-  /// defaults allow it), an error up to FLT_MIN = 2^-126, counted for up to four
-  /// roundings in one operation's rule. f32 may hold a
-  /// subnormal where |r| - e < FLT_MIN, except an exact zero (e = 0): an exact
-  /// result that is zero or normal (an integer from floor, a loop's index, a
-  /// structurally zero tangent) stays exact.
+  /// A number an operation computes or a constant gives (an F64 result or a Const:
+  /// not a Bool decision, which is exact, nor a Select or a tuple, which pass on
+  /// what they choose) also carries kUnderflow where f32 may hold it as a
+  /// subnormal, an absolute allowance the rules' relative roundings lack: a result
+  /// below f32's smallest normal may be flushed to zero (K8's shaders may flush
+  /// subnormals; Metal's and Vulkan's defaults allow it), an error up to
+  /// FLT_MIN = 2^-126, counted for up to four roundings in one operation's rule.
+  /// f32 may hold a subnormal where |r| - e < FLT_MIN, except an exact zero (e = 0):
+  /// an exact result that is zero or normal (an integer from floor, a loop's index,
+  /// a structurally zero tangent) stays exact.
   static constexpr double kUnderflow = 4 * 0x1p-126;
   static double underflow(double v, double err) {
     if (std::fabs(v) - err >= FLT_MIN || (err == 0 && v == 0)) return err;
@@ -260,7 +260,7 @@ struct Run {
     }
     return e;
   }
-  static bool computes(const OpRow& row) { return row.result == Operand::F64; }
+  static bool computes(const OpRow& row) { return row.result == Operand::F64 || row.op == ExprOp::Const; }
 
   static double value_of(const T& x) {
     if constexpr (std::is_same_v<D, DualD>) return x.v;

@@ -457,6 +457,26 @@ TEST(F32Bound, UnderflowHasAnAbsoluteAllowance) {
   EXPECT_TRUE(err[1].unbounded);
 }
 
+/// A constant f32 holds only as a subnormal may be flushed to zero (K8's shaders may
+/// flush): 0 < 2^-140 is true in f64 and may be false in f32.
+TEST(F32Bound, ASubnormalConstantMayFlushToZero) {
+  Builder b;
+  const E tiny = b.constant(0x1p-140);
+  const E positive = lt(b.constant(0), tiny);
+  std::string error;
+  const std::uint32_t outs[2] = {tiny.id, positive.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(2);
+  std::vector<Err> err(2);
+  const double zero[1] = {0.0};
+  p->bound(Point{0, {}, zero}, v, err);
+  EXPECT_EQ(v[0].v, 0x1p-140);
+  EXPECT_GE(err[0].v, 0x1p-140);
+  EXPECT_EQ(v[1].v, 1.0);
+  EXPECT_GE(err[1].v, 1.0);  // the comparison may come out false
+}
+
 /// The underflow allowance is for results f32 may hold as a subnormal; it leaves
 /// exact results exact: an integer from floor, a loop's index, an exact constant
 /// and a structurally zero tangent. (-2) ** floor(t) at t = 1.5 is -2 with a
