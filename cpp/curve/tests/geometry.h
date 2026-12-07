@@ -1,0 +1,53 @@
+// Test helpers: measures of filled paths computed independently of the code under test's
+// rasterization (exact horizontal measure per scanline, midpoint rule in y).
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+#include "palladion/curve/flatten.h"
+
+namespace curve_test {
+
+using palladion::curve::Affine;
+using palladion::curve::Path;
+using palladion::curve::Segment;
+
+struct Fill {
+  double area = 0;
+  int min_winding = 0, max_winding = 0;  // over the whole plane (0 outside)
+};
+
+// Area of the non-zero fill of a path of lines, over n scanlines between y0 and y1.
+inline Fill nonzero_fill(const Path& p, double y0, double y1, int n) {
+  std::vector<Segment> segs;
+  palladion::curve::flatten(p, Affine{}, 1e-4f, segs);
+  Fill f;
+  double h = (y1 - y0) / n;
+  std::vector<std::pair<double, int>> xs;
+  for (int i = 0; i < n; ++i) {
+    double y = y0 + (i + 0.5) * h + 1.234567e-7 * h;  // off any vertex row
+    xs.clear();
+    for (const Segment& s : segs) {
+      double a = s.y0, b = s.y1;
+      if (a == b) continue;
+      int dir = b > a ? 1 : -1;
+      double lo = std::min(a, b), hi = std::max(a, b);
+      if (y < lo || y >= hi) continue;
+      double t = (y - a) / (b - a);
+      xs.push_back({s.x0 + t * (double(s.x1) - s.x0), dir});
+    }
+    std::sort(xs.begin(), xs.end());
+    int w = 0;
+    for (size_t k = 0; k < xs.size(); ++k) {
+      w += xs[k].second;
+      f.min_winding = std::min(f.min_winding, w);
+      f.max_winding = std::max(f.max_winding, w);
+      if (w != 0 && k + 1 < xs.size()) f.area += (xs[k + 1].first - xs[k].first) * h;
+    }
+  }
+  return f;
+}
+
+}  // namespace curve_test
