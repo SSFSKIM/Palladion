@@ -1,0 +1,250 @@
+// Derived synchronisation (src/common.cpp), without a GPU: what each declared use needs before it, per resource and
+// queue, and what it needs nothing for. The backends record exactly this (Vulkan barriers, Metal queue barriers, queue
+// waits); the battery proves on the GPU that it gives the oracle's frames.
+#include "../src/common.h"
+
+#include <gtest/gtest.h>
+
+#include <map>
+#include <vector>
+
+namespace palladion::rhi::detail {
+namespace {
+
+struct Tex : Texture {
+    SyncState sync;
+};
+struct Buf : Buffer {
+    SyncState sync;
+};
+SyncState& stateOf(const Use& u) {
+    return u.texture ? static_cast<Tex*>(u.texture)->sync : static_cast<Buf*>(u.buffer)->sync;
+}
+
+Use bufferUse(Buf* b, uint32_t stages, uint32_t access, bool write) {
+    Use u;
+    u.buffer = b;
+    u.stages = stages;
+    u.access = access;
+    u.write = write;
+    return u;
+}
+Use textureUse(Tex* t, uint32_t stages, uint32_t access, bool write, TextureState s, bool discard = false) {
+    Use u;
+    u.texture = t;
+    u.stages = stages;
+    u.access = access;
+    u.write = write;
+    u.state = s;
+    u.discard = discard;
+    return u;
+}
+
+class Sync : public ::testing::Test {
+protected:
+    Buf x, y;
+    Tex t;
+    uint64_t batch = 1;
+    Derived pass(std::vector<Use> uses, uint32_t queue = 0, SameLayout same = sameVulkanLayout) {
+        EXPECT_EQ(mergeUses(uses), nullptr);
+        Derived d;
+        derive(d, uses, queue, batch, true, same, stateOf);
+        return d;
+    }
+    void submit() { ++batch; }  // the next pass belongs to the next submission
+};
+
+const Use kWriteX(Buf* b) { return bufferUse(b, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true); }
+
+TEST_F(Sync, NothingPendingNeedsNothing) {
+    EXPECT_FALSE(pass({kWriteX(&x)}).barrier());
+    EXPECT_FALSE(pass({kWriteX(&y)}).barrier()) << "an unrelated resource is no hazard";
+}
+
+TEST_F(Sync, ReadAfterWriteIsOneStagePreciseMemoryDependency) {
+    pass({kWriteX(&x)});
+    Derived d = pass({bufferUse(&x, kUseVertexInput, kAccVertexAttribute, false)});
+    ASSERT_EQ(d.memory.size(), 1u);
+    EXPECT_EQ(d.memory[0].srcStages, uint32_t(kUseComputeShader));
+    EXPECT_EQ(d.memory[0].srcAccess, uint32_t(kAccShaderWrite));
+    EXPECT_EQ(d.memory[0].dstStages, uint32_t(kUseVertexInput));
+    EXPECT_EQ(d.memory[0].dstAccess, uint32_t(kAccVertexAttribute));
+    EXPECT_TRUE(d.transitions.empty());
+    EXPECT_FALSE(pass({bufferUse(&x, kUseVertexInput, kAccVertexAttribute, false)}).barrier())
+        << "the write is already visible to vertex input";
+    Derived f = pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});
+    ASSERT_EQ(f.memory.size(), 1u) << "visible to vertex input is not visible to the fragment shader";
+    EXPECT_EQ(f.memory[0].dstStages, uint32_t(kUseFragmentShader));
+}
+
+TEST_F(Sync, WriteAfterReadOnlyOrders) {
+    pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});  // read, never written
+    Derived d = pass({copyDestinationUse(&x)});
+    ASSERT_EQ(d.memory.size(), 1u);
+    EXPECT_EQ(d.memory[0].srcStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(d.memory[0].srcAccess, 0u) << "write after read needs no memory made visible";
+    EXPECT_EQ(d.memory[0].dstStages, uint32_t(kUseCopy));
+}
+
+TEST_F(Sync, WriteAfterWriteWaitsForTheWriteAndItsReaders) {
+    pass({kWriteX(&x)});
+    pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});
+    Derived d = pass({clearUse(&x)});
+    ASSERT_EQ(d.memory.size(), 1u);
+    EXPECT_EQ(d.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader));
+    EXPECT_EQ(d.memory[0].dstStages, uint32_t(kUseClear));
+}
+
+TEST_F(Sync, DependenciesWithOneStagePairMerge) {
+    pass({kWriteX(&x), kWriteX(&y)});
+    Derived d = pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false),
+                      bufferUse(&y, kUseFragmentShader, kAccUniform, false)});
+    ASSERT_EQ(d.memory.size(), 1u);
+    EXPECT_EQ(d.memory[0].dstAccess, uint32_t(kAccShaderRead | kAccUniform));
+}
+
+TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
+    Derived w = pass({textureUse(&t, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true, TextureState::Storage)});
+    ASSERT_EQ(w.transitions.size(), 1u);
+    EXPECT_TRUE(w.transitions[0].fromUndefined);
+    EXPECT_EQ(w.transitions[0].dep.srcStages, 0u) << "nothing to wait for";
+    Derived r = pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)});
+    ASSERT_EQ(r.transitions.size(), 1u);
+    EXPECT_TRUE(r.memory.empty()) << "the layout change carries the dependency";
+    const Transition& tr = r.transitions[0];
+    EXPECT_FALSE(tr.fromUndefined);
+    EXPECT_EQ(tr.from, TextureState::Storage);
+    EXPECT_EQ(tr.to, TextureState::Sampled);
+    EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseComputeShader));
+    EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccShaderWrite));
+    EXPECT_EQ(tr.dep.dstStages, uint32_t(kUseFragmentShader));
+    // A later reader at another stage waits for the layout change.
+    Derived c = pass({textureUse(&t, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)});
+    ASSERT_EQ(c.memory.size(), 1u);
+    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseFragmentShader));
+    EXPECT_FALSE(pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)}).barrier());
+}
+
+TEST_F(Sync, WithoutLayoutsATextureIsLikeABuffer) {
+    pass({textureUse(&t, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true, TextureState::Storage)}, 0,
+         noLayouts);
+    Derived r = pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)}, 0, noLayouts);
+    EXPECT_TRUE(r.transitions.empty());
+    ASSERT_EQ(r.memory.size(), 1u);
+    EXPECT_EQ(r.memory[0].srcStages, uint32_t(kUseComputeShader));
+}
+
+TEST_F(Sync, AClearedAttachmentDiscardsTheOldContents) {
+    pass({textureUse(&t, kUseColorAttachment, kAccColorRead | kAccColorWrite, true, TextureState::ColorAttachment)});
+    pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)});
+    Derived d = pass({textureUse(&t, kUseColorAttachment, kAccColorRead | kAccColorWrite, true,
+                                 TextureState::ColorAttachment, true)});
+    ASSERT_EQ(d.transitions.size(), 1u);
+    EXPECT_TRUE(d.transitions[0].fromUndefined);
+    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseFragmentShader)) << "after the readers";
+}
+
+TEST_F(Sync, MergedUsesOfOneTexture) {
+    std::vector<Use> uses = {textureUse(&t, kUseDepthAttachment, kAccDepthRead, false, TextureState::DepthReadOnly),
+                             textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)};
+    EXPECT_EQ(mergeUses(uses), nullptr) << "a read-only depth attachment may be sampled";
+    ASSERT_EQ(uses.size(), 1u);
+    EXPECT_EQ(uses[0].stages, uint32_t(kUseDepthAttachment | kUseFragmentShader));
+    std::vector<Use> bad = {textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled),
+                            textureUse(&t, kUseComputeShader, kAccShaderWrite, true, TextureState::Storage)};
+    EXPECT_EQ(mergeUses(bad), &t);
+}
+
+TEST_F(Sync, AnotherQueueWaitsForTheBatchItDependsOn) {
+    pass({kWriteX(&x)});  // batch 1, main
+    submit();
+    Derived c = pass({copySourceUse(&x)}, 1);  // batch 2, copy queue
+    EXPECT_FALSE(c.barrier()) << "the wait makes the write visible";
+    ASSERT_EQ(c.waits.size(), 1u);
+    EXPECT_EQ(c.waits[0].batch, 1u);
+    EXPECT_EQ(c.waits[0].dstStages, uint32_t(kUseCopy));
+    submit();
+    // The main queue reads it too: its own write, not yet visible to the fragment shader there.
+    Derived m = pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});
+    EXPECT_TRUE(m.waits.empty()) << "a read after a read on the other queue";
+    ASSERT_EQ(m.memory.size(), 1u);
+    submit();
+    // Writing it again waits for the copy queue's read.
+    Derived w = pass({kWriteX(&x)});
+    ASSERT_EQ(w.waits.size(), 1u);
+    EXPECT_EQ(w.waits[0].batch, 2u);
+    EXPECT_EQ(w.waits[0].dstStages, uint32_t(kUseComputeShader));
+}
+
+TEST_F(Sync, ALayoutChangeAfterAQueueWaitChainsFromTheWait) {
+    pass({textureUse(&t, kUseColorAttachment, kAccColorRead | kAccColorWrite, true, TextureState::ColorAttachment)});
+    submit();
+    Derived c = pass({copySourceUse(&t)}, 1);
+    ASSERT_EQ(c.waits.size(), 1u);
+    ASSERT_EQ(c.transitions.size(), 1u);
+    EXPECT_FALSE(c.transitions[0].fromUndefined);
+    EXPECT_EQ(c.transitions[0].dep.srcStages, uint32_t(kUseCopy)) << "the wait's stages, so the change follows it";
+    EXPECT_EQ(c.transitions[0].dep.srcAccess, 0u);
+}
+
+TEST_F(Sync, ALayoutChangeWaitsForTheOtherQueuesReads) {
+    pass({textureUse(&t, kUseColorAttachment, kAccColorRead | kAccColorWrite, true, TextureState::ColorAttachment)});
+    submit();
+    pass({copySourceUse(&t)});  // batch 2, main: the change to the copy-source layout
+    submit();
+    Derived c = pass({copySourceUse(&t)}, 1);  // batch 3, copy queue: reads in that layout
+    EXPECT_TRUE(c.transitions.empty());
+    submit();
+    // Sampling on the main queue changes the layout under the copy queue's read: it must wait for it.
+    Derived m = pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)});
+    ASSERT_EQ(m.transitions.size(), 1u);
+    ASSERT_EQ(m.waits.size(), 1u);
+    EXPECT_EQ(m.waits[0].batch, 3u);
+    EXPECT_EQ(m.waits[0].dstStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(m.transitions[0].dep.srcStages & kUseFragmentShader, uint32_t(kUseFragmentShader))
+        << "the change follows the wait";
+}
+
+TEST_F(Sync, UploadsDependOnEarlierSubmissionsAndOnEachOther) {
+    pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});  // batch 1
+    submit();                                                          // batch 2 holds the uploads
+    UploadSync a;
+    deriveUpload(a, uploadUse(&x), batch, 0, sameVulkanLayout, x.sync);
+    ASSERT_EQ(a.leading.memory.size(), 1u);
+    EXPECT_EQ(a.leading.memory[0].srcStages, uint32_t(kUseFragmentShader));
+    EXPECT_FALSE(a.intra);
+    UploadSync b;
+    deriveUpload(b, uploadUse(&x), batch, 0, sameVulkanLayout, x.sync);
+    EXPECT_FALSE(b.leading.barrier());
+    EXPECT_TRUE(b.intra) << "two copies into one buffer in call order";
+    UploadSync c;
+    deriveUpload(c, uploadUse(&y), batch, 0, sameVulkanLayout, y.sync);
+    EXPECT_FALSE(c.leading.barrier());
+    EXPECT_FALSE(c.intra);
+    // The encoder that follows them sees the upload as a copy write.
+    Derived d = pass({bufferUse(&x, kUseComputeShader, kAccUniform, false)});
+    ASSERT_EQ(d.memory.size(), 1u);
+    EXPECT_EQ(d.memory[0].srcStages, uint32_t(kUseCopy));
+}
+
+TEST_F(Sync, AnUploadIntoWhatTheOpenEncoderUsedRunsBeforeThatUse) {
+    pass({kWriteX(&x)});  // batch 1
+    submit();
+    // The open encoder (batch 2) reads x, then x is uploaded (batch 3, which runs first).
+    Derived r = pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});
+    ASSERT_EQ(r.memory.size(), 1u);
+    UploadSync u;
+    deriveUpload(u, uploadUse(&x), 3, 2, sameVulkanLayout, x.sync);
+    ASSERT_EQ(u.leading.memory.size(), 1u) << "after the earlier submission's write";
+    EXPECT_EQ(u.leading.memory[0].srcStages, uint32_t(kUseComputeShader));
+    EXPECT_TRUE(u.encoderUsed);
+    EXPECT_EQ(u.trailingStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(u.trailingAccess, uint32_t(kAccShaderRead));
+    // The upload is now the last write; a later read at another stage waits for it.
+    Derived c = pass({bufferUse(&x, kUseComputeShader, kAccShaderRead, false)});
+    ASSERT_EQ(c.memory.size(), 1u);
+    EXPECT_EQ(c.memory[0].srcStages & kUseCopy, uint32_t(kUseCopy));
+}
+
+}  // namespace
+}  // namespace palladion::rhi::detail

@@ -23,6 +23,10 @@ namespace battery {
 using namespace palladion::rhi;
 
 Device* device();  // null when the backend has no device here
+// Another device of the run's backend, with the run's validation and these options (sync mode, copy queue; with an
+// error sink, its errors go there instead of stderr).
+std::unique_ptr<Device> makeDevice(DeviceOptions);
+bool requireCopyQueue();  // PALLADION_REQUIRE_COPY_QUEUE=1: the host has one (the L4), so its cases must not skip
 
 // Frames and measurements for the manifest.
 void recordGpuTime(const std::string& name, uint64_t ns);
