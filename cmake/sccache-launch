@@ -1,0 +1,16 @@
+#!/bin/sh
+# The compiler cache in front of every C, C++, Objective-C++ and Rust compile
+# (cmake/Palladion.cmake): runs "$PALLADION_SCCACHE_BIN" "$@".
+#
+# sccache's server runs the compilers of cache misses, at the niceness it was
+# started with. A gate job on a host that sets `nice` exports
+# PALLADION_SCCACHE_NICE, and its compiles go to a server of their own on the
+# next port with its own cache directory (two servers on one directory race).
+# Only such jobs, themselves niced, start that server, so it and every compiler
+# it spawns run niced whoever else builds on the machine.
+if [ -n "${PALLADION_SCCACHE_NICE:-}" ]; then
+  SCCACHE_DIR="${SCCACHE_DIR}-nice"
+  SCCACHE_SERVER_PORT=$((SCCACHE_SERVER_PORT + 1))
+  export SCCACHE_DIR SCCACHE_SERVER_PORT
+fi
+exec "$PALLADION_SCCACHE_BIN" "$@"

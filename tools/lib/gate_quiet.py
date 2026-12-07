@@ -23,6 +23,8 @@ DAILY = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])Z$")
 DATED = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$")
 NICED_OK = re.compile(r"(?<![\w-])niced-ok(?![\w-])")
 NICED_ENOUGH = 10
+# A `lanes=` note: to its closing bracket when it opens one, else to the next space.
+LANES = re.compile(r"\(\s*lanes=[^)]*\)?|\[\s*lanes=[^\]]*\]?|lanes=\S*")
 
 
 def read(path: str) -> str:
@@ -79,7 +81,7 @@ def parse(text: str) -> tuple[list[Window], list[str]]:
         except ValueError as e:
             problems.append(f"line {n}: {raw.strip()!r}: {e}")
             continue
-        flags = re.sub(r"lanes=[^\s)\]]*", "", why)  # the coordinator's note, not read
+        flags = LANES.sub("", why)  # the coordinator's note, not read
         windows.append(Window(line, start, end, bool(NICED_OK.search(flags))))
     return windows, problems
 

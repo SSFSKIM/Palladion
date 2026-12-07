@@ -306,25 +306,28 @@ def test_nice_is_a_niceness_and_timed_a_boolean(repo):
     assert "timed is true or false" in gate(repo, "list").stderr
 
 
-def test_a_niced_job_raises_a_running_sccache_server_to_its_niceness(repo, tmp_path):
-    import socket
-    import sys
+def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp_path):
     write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
-    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    server = subprocess.Popen([sys.executable, "-c", "import socket, time; s = socket.socket(); "
-                               f"s.bind(('127.0.0.1', {port})); s.listen(); print(flush=True); time.sleep(60)"],
-                              stdout=subprocess.PIPE, text=True)  # stands in for a server a hand build started
-    try:
-        server.stdout.readline()
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
-        env.update(PALLADION_GATE_SLOTS_DIR=str(repo / ".slots"), SCCACHE_SERVER_PORT=str(port))
-        r = subprocess.run([str(repo / "tools/gate"), "run", "x", "--as", "a,b,c", "--run-dir", str(tmp_path / "run")],
-                           cwd=repo, env=env, capture_output=True, text=True)
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert os.getpriority(os.PRIO_PROCESS, server.pid) == max(10, os.nice(0))
-    finally:
-        server.kill()
-        server.wait()
+    probe = 'env SCCACHE_DIR=/c SCCACHE_SERVER_PORT=4271 PALLADION_SCCACHE_BIN=/usr/bin/env {} sh -c ' \
+            '"echo \\$SCCACHE_DIR \\$SCCACHE_SERVER_PORT"'.format(REPO / "cmake/sccache-launch")
+    write(repo, "ci/jobs.d/k0.toml", f"""
+        [[job]]
+        name = "build"
+        hosts = ["a", "b"]
+        run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
+        [[job]]
+        name = "bench"
+        hosts = ["a"]
+        timed = true
+        run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
+    """)
+    env = {**os.environ, "PALLADION_SCCACHE_NICE": "5"}  # inherited, and not ours to keep
+    rd = tmp_path / "run"
+    subprocess.run([str(repo / "tools/gate"), "run", "build", "bench", "--as", "a,b,c", "--run-dir", str(rd)],
+                   cwd=repo, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}, capture_output=True)
+    seen = {(h, j): (rd / h / j / "artifacts/server.txt").read_text().split()
+            for h, j in (("a", "build"), ("b", "build"), ("a", "bench")) if (rd / h / j / "artifacts/server.txt").exists()}
+    assert seen[("a", "build")] == ["/c-nice", "4272"]
+    assert seen[("b", "build")] == ["/c", "4271"]
+    if os.nice(0) == 0:
+        assert seen[("a", "bench")] == ["/c", "4271"]

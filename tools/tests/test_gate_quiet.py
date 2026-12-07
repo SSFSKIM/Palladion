@@ -94,8 +94,9 @@ def test_the_gate_reads_the_hosts_quiet_file_and_reports_a_bad_line(checkout, tm
 
 def test_niced_ok_inside_the_lanes_note_does_not_count():
     ws, _ = gate_quiet.parse("10:00Z 11:00Z release lanes=host,niced-ok\n10:00Z 11:00Z (lanes=host,niced-ok)\n"
-                             "10:00Z 11:00Z niced-ok lanes=host\n")
-    assert [w.niced_ok for w in ws] == [False, False, True]
+                             "10:00Z 11:00Z niced-ok lanes=host\n10:00Z 11:00Z release (lanes=host, niced-ok)\n"
+                             "10:00Z 11:00Z [lanes=vm, niced-ok] gate\n10:00Z 11:00Z (lanes=host) niced-ok\n")
+    assert [w.niced_ok for w in ws] == [False, False, True, False, False, True]
 
 
 def test_a_window_that_begins_while_a_job_waits_for_its_slot_holds_it(tmp_path, monkeypatch):
