@@ -9,6 +9,7 @@ different assets merge in git with no conflict.
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -310,7 +311,7 @@ class LockDirectory:
                     str(lock.header_path),
                 )
         else:
-            write_atomic(lock.header_path, dump_bytes(header))
+            write_atomic(lock.header_path, dump_bytes(header), durable_from=lock.path)
         return lock
 
     def header(self) -> dict:
@@ -331,12 +332,13 @@ class LockDirectory:
         return self._names(self.path / "imports")
 
     def read_asset(self, asset_id: str) -> dict | None:
+        """The entry, or ``None`` only when no file of that name exists."""
         p = self.asset_path(asset_id)
-        return validate_entry(self._read(p), file=str(p)) if p.exists() else None
+        return validate_entry(self._read(p), file=str(p)) if _present(p) else None
 
     def read_import(self, name: str) -> dict | None:
         p = self.import_path(name)
-        return validate_import(self._read(p), file=str(p)) if p.exists() else None
+        return validate_import(self._read(p), file=str(p)) if _present(p) else None
 
     def write_asset(self, asset_id: str, entry: dict) -> Path:
         """Write one asset entry atomically. Refuses an approval that names another blob."""
@@ -348,26 +350,31 @@ class LockDirectory:
                 f"approval names {entry['approval']['blob']}, entry binds {entry['blob']}",
                 str(p),
             )
-        write_atomic(p, dump_bytes(entry))
+        write_atomic(p, dump_bytes(entry), durable_from=self.path)
         return p
 
     def write_import(self, name: str, entry: dict) -> Path:
         p = self.import_path(name)
-        write_atomic(p, dump_bytes(validate_import(entry, file=str(p))))
+        write_atomic(p, dump_bytes(validate_import(entry, file=str(p))), durable_from=self.path)
         return p
 
     def load(self) -> Lock:
+        """Read the whole directory; every enumerated entry must be readable (no ``None``)."""
         header = self.header()
-        return Lock(
-            path=self.path,
-            project=header["project"],
-            scene=header["scene"],
-            assets={i: self.read_asset(i) for i in self.asset_ids()},
-            imports={n: self.read_import(n) for n in self.import_names()},
-        )
+        lock = Lock(path=self.path, project=header["project"], scene=header["scene"])
+        for i in self.asset_ids():
+            p = self.asset_path(i)
+            lock.assets[i] = validate_entry(self._read(p), file=str(p))
+        for n in self.import_names():
+            p = self.import_path(n)
+            lock.imports[n] = validate_import(self._read(p), file=str(p))
+        return lock
 
     def _read(self, p: Path) -> Any:
+        """Parse an entry file that must exist and be a regular file (not a symlink)."""
         try:
+            if not stat.S_ISREG(os.lstat(p).st_mode):
+                raise MaterializerError(LOCK_INVALID, "not a regular file", str(p))
             data = p.read_bytes()
         except FileNotFoundError:
             raise MaterializerError(LOCK_INVALID, "missing", str(p)) from None
@@ -392,17 +399,31 @@ class LockDirectory:
             for d in dirnames:
                 if Path(dirpath, d).is_symlink():
                     raise MaterializerError(LOCK_INVALID, "symbolic link to a directory", str(Path(dirpath, d)))
+                if d.endswith(".json"):
+                    raise MaterializerError(LOCK_INVALID, "a directory named like an entry file", str(Path(dirpath, d)))
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for fn in filenames:
                 if fn.startswith("."):
                     continue  # temporaries of an interrupted atomic write, .DS_Store
-                rel = Path(dirpath, fn).relative_to(base).as_posix()
+                path = Path(dirpath, fn)
+                rel = path.relative_to(base).as_posix()
                 if not rel.endswith(".json"):
-                    raise MaterializerError(LOCK_INVALID, "not an entry file", str(Path(dirpath, fn)))
+                    raise MaterializerError(LOCK_INVALID, "not an entry file", str(path))
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    raise MaterializerError(LOCK_INVALID, "entry is not a regular file", str(path))
                 name = rel[: -len(".json")]
                 Checker(LOCK_INVALID, str(Path(dirpath, fn))).asset_id(name, "name from path")
                 names.append(name)
         return sorted(names)
+
+
+def _present(p: Path) -> bool:
+    """Whether a directory entry exists at ``p`` (a dangling symlink counts: it is then refused)."""
+    try:
+        os.lstat(p)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def read_lock(path: str | os.PathLike[str]) -> Lock:

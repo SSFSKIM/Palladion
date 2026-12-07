@@ -190,6 +190,12 @@
       "required": ["speech"]
     },
     {
+      "if": {
+        "properties": {
+          "tier": {"const": "final"}
+        },
+        "required": ["tier"]
+      },
       "properties": {
         "kind": {
           "enum": ["image", "video"]
@@ -198,7 +204,13 @@
       "propertyNames": {
         "enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media", "approval", "go_ahead", "provenance", "conditioning", "accepted"]
       },
-      "required": ["conditioning"]
+      "required": ["conditioning"],
+      "then": {
+        "description": "A final-tier image or video carries the go-ahead it was generated under (the library also checks it names provenance.generated_request_hash).",
+        "properties": {
+          "go_ahead": {"type": "object"}
+        }
+      }
     }
   ],
   "properties": {

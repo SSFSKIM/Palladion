@@ -104,6 +104,36 @@ def test_absent_entry_directories_mean_empty(tmp_path):
     assert (lock.load().assets, lock.load().imports) == ({}, {})
 
 
+@pytest.mark.parametrize("kind", ["dangling symlink", "symlink to a file", "directory"])
+def test_entry_that_is_not_a_regular_file(tmp_path, kind):
+    lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
+    lock.write_import("a", IMPORT)
+    target = lock.path / "imports" / "b.json"
+    if kind == "dangling symlink":
+        os.symlink(tmp_path / "nowhere.json", target)
+    elif kind == "symlink to a file":
+        os.symlink(lock.import_path("a"), target)
+    else:
+        target.mkdir()
+    with pytest.raises(MaterializerError) as e:
+        lock.load()
+    assert e.value.code == LOCK_INVALID
+    if kind != "directory":
+        with pytest.raises(MaterializerError) as e:
+            lock.read_import("b")  # a direct lookup refuses it too; only absence is None
+        assert e.value.code == LOCK_INVALID
+
+
+def test_load_fails_when_an_enumerated_entry_cannot_be_read(tmp_path, monkeypatch):
+    lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
+    lock.write_import("a", IMPORT)
+    monkeypatch.setattr(LockDirectory, "import_names", lambda self: ["a", "gone"])  # vanished after the scan
+    assert lock.read_import("gone") is None
+    with pytest.raises(MaterializerError) as e:
+        lock.load()
+    assert e.value.code == LOCK_INVALID
+
+
 def test_symlinked_directory_is_refused(tmp_path):
     lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
     lock.write_import("a", IMPORT)

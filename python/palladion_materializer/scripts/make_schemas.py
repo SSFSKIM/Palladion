@@ -190,6 +190,10 @@ asset = schema(
                                      "media", "approval", "go_ahead", "provenance", "speech"]}},
          {"properties": {"kind": {"enum": ["image", "video"]}},
           "required": ["conditioning"],
+          "if": {"properties": {"tier": {"const": "final"}}, "required": ["tier"]},
+          "then": {"properties": {"go_ahead": {"type": "object"}},
+                   "description": "A final-tier image or video carries the go-ahead it was generated under "
+                                  "(the library also checks it names provenance.generated_request_hash)."},
           "propertyNames": {"enum": ["kind", "tier", "rendition", "request_hash", "request", "blob", "size",
                                      "media", "approval", "go_ahead", "provenance", "conditioning", "accepted"]}},
      ]},

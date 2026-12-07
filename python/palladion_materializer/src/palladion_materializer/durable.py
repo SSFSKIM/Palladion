@@ -45,8 +45,9 @@ def fsync_dir(path: str | os.PathLike[str]) -> None:
 def make_dirs(d: str | os.PathLike[str]) -> None:
     """Create ``d`` and any missing ancestors, flushing the parent of each one created.
 
-    A directory another process creates concurrently is the caller's to flush (see
-    ``BlobStore.put_stream``): this function flushes only what it created.
+    A directory that already exists may have been created by another process that has
+    not flushed its parent yet, so existence proves nothing about durability: callers
+    that need a known chain durable flush it with ``fsync_chain`` after their write.
     """
     d = Path(d)
     missing = []
@@ -63,8 +64,36 @@ def make_dirs(d: str | os.PathLike[str]) -> None:
         fsync_dir(m.parent)
 
 
-def write_atomic(path: str | os.PathLike[str], data: bytes, mode: int = 0o644) -> None:
-    """Write ``data`` to ``path`` durably: flushed temporary file, rename, flushed directories."""
+def fsync_chain(start: str | os.PathLike[str], top: str | os.PathLike[str]) -> None:
+    """Flush every directory from ``start`` up to and including ``top``, then ``top``'s parent.
+
+    After a rename into ``start``, this makes the new entry reachable from ``top``'s
+    parent even when intermediate directories were made by a concurrent writer.
+    """
+    d, top = Path(start), Path(top)
+    if d != top and top not in d.parents:
+        raise ValueError(f"{d} is not inside {top}")
+    while True:
+        fsync_dir(d)
+        if d == top:
+            break
+        d = d.parent
+    fsync_dir(top.parent)
+
+
+def write_atomic(
+    path: str | os.PathLike[str],
+    data: bytes,
+    mode: int = 0o644,
+    *,
+    durable_from: str | os.PathLike[str] | None = None,
+) -> None:
+    """Write ``data`` to ``path`` durably: flushed temporary file, rename, flushed directories.
+
+    With ``durable_from`` (an ancestor directory of ``path``), every directory from
+    ``path``'s parent up to it, and its parent, is flushed after the rename; otherwise
+    ``path``'s parent and any directory this call created.
+    """
     path = Path(path)
     make_dirs(path.parent)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
@@ -81,4 +110,7 @@ def write_atomic(path: str | os.PathLike[str], data: bytes, mode: int = 0o644) -
         except FileNotFoundError:
             pass
         raise
-    fsync_dir(path.parent)
+    if durable_from is None:
+        fsync_dir(path.parent)
+    else:
+        fsync_chain(path.parent, durable_from)

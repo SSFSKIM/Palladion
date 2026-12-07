@@ -107,6 +107,30 @@ ASSET_BAD = [
 ]
 
 
+VIDEO_BAD = [
+    lambda e: e.update(go_ahead=None),  # a final-tier video without its go-ahead
+    lambda e: e["conditioning"][0].update(width=0),
+    lambda e: e["media"].update(frame_rate=[30, 1.5]),
+]
+
+
+@pytest.mark.parametrize("edit", VIDEO_BAD)
+def test_video_asset_parity(edit):
+    entry = video_entry()
+    assert validator("asset").is_valid(entry)
+    edit(entry)
+    assert not validator("asset").is_valid(entry)
+    with pytest.raises(MaterializerError):
+        validate_entry(entry)
+
+
+def test_draft_video_without_go_ahead_is_valid_in_both():
+    entry = video_entry()
+    entry.update(tier="draft", go_ahead=None)
+    assert validator("asset").is_valid(entry)
+    validate_entry(entry)
+
+
 @pytest.mark.parametrize("edit", ASSET_BAD)
 def test_asset_parity(tmp_path, edit):
     entry = speech_entry(BlobStore(tmp_path))

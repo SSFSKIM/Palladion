@@ -125,9 +125,6 @@ class BlobStore:
                 raise MaterializerError(LOCK_BLOB_MISMATCH, f"bytes hash to {blob_id}, expected {expect}")
             final = self.path(blob_id)
             make_dirs(final.parent)
-            # The shard may have been created by a concurrent writer that has not
-            # flushed its parent yet: flush it here, so success implies reachability.
-            fsync_dir(final.parent.parent)
             os.replace(tmp, final)
         except BaseException:
             try:
@@ -135,5 +132,9 @@ class BlobStore:
             except FileNotFoundError:
                 pass
             raise
-        fsync_dir(final.parent)
+        # Shard, sha256/ and the root: any of them may have been made by a concurrent
+        # writer that has not flushed it yet, so success implies reachability only
+        # once all three are flushed.
+        for d in (final.parent, final.parent.parent, self.root):
+            fsync_dir(d)
         return blob_id
