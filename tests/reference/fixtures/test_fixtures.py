@@ -14,12 +14,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import detmath  # noqa: E402
 import generate  # noqa: E402
 
-# SHA-256 of each generated file. They equal S1's files (spike/s1 spikes/s1/data/, the bytes
-# S1 measured), and every host must produce them (C1 K5.a compares strip buffers across hosts).
+# SHA-256 of each generated file; every host must produce them (C1 K5.a compares strip buffers
+# across hosts). The first three equal S1's files (spike/s1 spikes/s1/data/, the bytes S1
+# measured); F-coverage equals what S1's builder writes with its text line set in New Computer
+# Modern Italic (generate.py).
 PINNED = {
     'F-abut-white': 'afa9063c5f57e3084489702d8fc42a2cfbec550f441e2ce302c05c4982f1cc44',
     'F-abut-color': '3c17fb18824a8d572d6cd3f0586b14014aad54ad26f5b0670646a3aa07a2c411',
     'F-axis': '8f1d1156468909a90305703061865cd6d39c5782b168ffabcbcfbc0d193c79fd',
+    'F-coverage': '22252b31772ecc8cf9e0a20d81b7a8eb64f0ada50b8e570c11f8c6b274867e3f',
 }
 
 
@@ -90,7 +93,7 @@ def test_bleed_measured_end_to_end(tmp_path):
 
 @needs_bin
 def test_coverage_measured_end_to_end(tmp_path):
-    (tmp_path / 'F-coverage.pdl').write_bytes(generate.coverage(with_text=False)[0].to_bytes())
+    (tmp_path / 'F-coverage.pdl').write_bytes(generate.build('F-coverage')[0])
     run('pld-exact', tmp_path / 'F-coverage.pdl', '--out', tmp_path / 'c', '--frames', 1, '--coverage')
     W, H = 1920, 1080
     j = json.loads((tmp_path / 'c_f1_s1.json').read_text())
