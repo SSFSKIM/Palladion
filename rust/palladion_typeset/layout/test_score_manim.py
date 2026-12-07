@@ -70,7 +70,7 @@ def test_every_drawn_string_is_in_the_denominator(tmp_path):
 def test_the_failure_profile_reads_only_measures(tmp_path):
     rows = sm.score([drawn(tmp_path, "a", None, width_em=0.5), drawn(tmp_path, "b", None)],
                     [ours(), dict(ours(), items=[dict(ours()["items"][0], ink=[0.0, 0.0, 1.0, 1.0],
-                                                      font="LMRoman10-Regular")])])
+                                                      font="PalladionText-Regular")])])
     p = sm.summarize(2, rows)["failure_profile"]
     assert p["width"] == {"ours-wider": 1} and p["height"] == {"ours-taller": 1} and p["set_text"] == 1
 

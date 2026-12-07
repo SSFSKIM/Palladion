@@ -382,7 +382,7 @@ def summarize(population, rows):
     }
 
 
-TEXT_FACE = "LMRoman10-"  # the text face's PostScript names (src/world.rs, FACES)
+TEXT_FACE = "PalladionText-"  # the text face's PostScript names (src/world.rs, FACES)
 
 
 def profile(failed):

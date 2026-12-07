@@ -621,15 +621,15 @@ fn text_req(t: &str) -> TextRequest<'_> {
 }
 
 #[test]
-fn text_is_set_in_latin_modern_roman() {
+fn text_is_set_in_palladion_text() {
     // the default family of text, and its bold and italic
-    assert!(fonts_of(Request::Text(text_req("Area = 1/2"))).iter().all(|f| f == "LMRoman10-Regular"));
-    assert!(fonts_of(Request::Text(TextRequest { weight: 700, ..text_req("Bold") })).iter().all(|f| f == "LMRoman10-Bold"));
-    assert!(fonts_of(Request::Text(TextRequest { italic: true, ..text_req("Italic") })).iter().all(|f| f == "LMRoman10-Italic"));
+    assert!(fonts_of(Request::Text(text_req("Area = 1/2"))).iter().all(|f| f == "PalladionText-Regular"));
+    assert!(fonts_of(Request::Text(TextRequest { weight: 700, ..text_req("Bold") })).iter().all(|f| f == "PalladionText-Bold"));
+    assert!(fonts_of(Request::Text(TextRequest { italic: true, ..text_req("Italic") })).iter().all(|f| f == "PalladionText-Italic"));
     assert!(
         fonts_of(Request::Text(TextRequest { weight: 700, italic: true, ..text_req("Both") }))
             .iter()
-            .all(|f| f == "LMRoman10-BoldItalic")
+            .all(|f| f == "PalladionText-BoldItalic")
     );
     // text inside an equation: the text face; the mathematics around it: the math face
     let tex = r"x \text{if } y \textrm{a} \textbf{b} \textit{c}";
@@ -640,18 +640,76 @@ fn text_is_set_in_latin_modern_roman() {
         by_source,
         [
             ("x", "PalladionMath-Regular"),
-            ("if", "LMRoman10-Regular"),
-            ("if", "LMRoman10-Regular"),
+            ("if", "PalladionText-Regular"),
+            ("if", "PalladionText-Regular"),
             ("y", "PalladionMath-Regular"),
-            ("a", "LMRoman10-Regular"),
-            ("b", "LMRoman10-Bold"),
-            ("c", "LMRoman10-Italic"),
+            ("a", "PalladionText-Regular"),
+            ("b", "PalladionText-Bold"),
+            ("c", "PalladionText-Italic"),
         ]
     );
     // the only families: naming another one is an invalid request
     let b = typeset_batch(&[Request::Text(TextRequest { family: Some("New Computer Modern"), ..text_req("x") })]);
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
     assert!(fonts_of(Request::Text(TextRequest { family: Some("Palladion Math"), ..text_req("x") })).iter().all(|f| f == "PalladionMath-Regular"));
+    // the renamed face does not answer to Latin Modern's name (GUST's renaming request)
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Latin Modern Roman"), ..text_req("x") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
+}
+
+/// Computer Modern's text kerns, as fonts/make_palladion_text.py wrote them into the four
+/// Palladion Text faces (from cmr10, cmbx10, cmti10, cmbxti10 through tftopl).
+const KERNS: &str = include_str!("../fonts/PalladionText-kerns.tsv");
+
+#[test]
+fn palladion_text_kerns_exactly_as_computer_modern() {
+    // Every pair of the TFM programs is kerned by its value, and no other pair of letters,
+    // digits and TeX's punctuation and quotes is kerned at all (Latin Modern's own kerns,
+    // e.g. e-V, are gone). Ligatures (ff, fi, fl) are one glyph and not pairs.
+    let mut table: std::collections::HashMap<(&str, String, String), f32> = Default::default();
+    for line in KERNS.lines().filter(|l| !l.starts_with('#')) {
+        let f: Vec<&str> = line.split('\t').collect();
+        table.insert((f[0], f[1].to_string(), f[2].to_string()), f[3].parse::<f32>().unwrap() / 1000.0);
+    }
+    let mut chars: Vec<String> = ('A'..='Z').chain('a'..='z').chain('0'..='9').map(String::from).collect();
+    chars.extend(".,;:!?()[]-/\u{2018}\u{2019}\u{201c}\u{201d}".chars().map(String::from));
+    chars.push("ff".into());
+    for (style, weight, italic, pairs) in [("Regular", 400, false, 179), ("Bold", 700, false, 179), ("Italic", 400, true, 178), ("BoldItalic", 700, true, 178)] {
+        assert_eq!(table.keys().filter(|k| k.0 == style).count(), pairs, "{style}");
+        fn req(t: &str, weight: u16, italic: bool) -> Request<'_> {
+            Request::Text(TextRequest { text: t, weight, italic, ..Default::default() })
+        }
+        let texts: Vec<String> = chars.iter().flat_map(|a| chars.iter().map(move |b| format!("{a}{b}"))).collect();
+        let alone = typeset_batch(&chars.iter().map(|c| req(c, weight, italic)).collect::<Vec<_>>());
+        let pairs = typeset_batch(&texts.iter().map(|t| req(t, weight, italic)).collect::<Vec<_>>());
+        let (mut kerned, mut seen) = (0, 0);
+        for (k, (a, b)) in chars.iter().flat_map(|a| chars.iter().map(move |b| (a, b))).enumerate() {
+            let Ok(Output::Content(c)) = &pairs.results[k] else { panic!("{a}{b}") };
+            let Ok(Output::Content(l)) = &alone.results[chars.iter().position(|c| c == a).unwrap()] else { panic!("{a}") };
+            let glyph = |b: &Batch, c: &Content, i: usize| b.outlines[c.items[i].outline as usize].glyph;
+            if c.items.len() != 2 || glyph(&pairs, c, 0) != glyph(&alone, l, 0) {
+                assert!(["ff", "fi", "fl"].iter().any(|lig| format!("{a}{b}").contains(lig)), "{style} {a}{b}: {} glyphs", c.items.len());
+                continue;
+            }
+            assert!(b2f(&pairs, k, 0).starts_with("PalladionText-"), "{style} {a}{b}");
+            let kern = c.items[1].transform[4] - c.items[0].transform[4] - l.items[0].advance;
+            let want = table.get(&(style, a.clone(), b.clone())).copied().unwrap_or(0.0);
+            assert!(close(kern, want, 1e-4), "{style} {a}{b}: kern {kern}, Computer Modern {want}");
+            seen += usize::from(want != 0.0);
+            kerned += usize::from(kern.abs() > 1e-4);
+        }
+        assert_eq!((kerned, seen), (pairs_in(&table, style), pairs_in(&table, style)), "{style}: every pair seen");
+    }
+}
+
+fn pairs_in(table: &std::collections::HashMap<(&str, String, String), f32>, style: &str) -> usize {
+    table.keys().filter(|k| k.0 == style).count()
+}
+
+/// The PostScript name of item `i` of result `k`.
+fn b2f(b: &Batch, k: usize, i: usize) -> String {
+    let Ok(Output::Content(c)) = &b.results[k] else { panic!() };
+    b.outlines[c.items[i].outline as usize].font.as_deref().unwrap_or("").to_string()
 }
 
 #[test]
@@ -665,7 +723,7 @@ fn a_character_no_linked_face_has_is_an_error() {
     // a character the text face lacks and the math face has comes from the math face
     // (Latin Modern Roman has the Greek capitals, not the small letters)
     let fonts = fonts_of(Request::Math("\\text{\u{03a9}\u{03b1}}"));
-    assert_eq!(fonts, ["LMRoman10-Regular", "PalladionMath-Regular"]);
+    assert_eq!(fonts, ["PalladionText-Regular", "PalladionMath-Regular"]);
 }
 
 /// The glyph ids a one-request batch draws, in item order.

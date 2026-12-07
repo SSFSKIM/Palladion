@@ -19,12 +19,14 @@ typesets.
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
   its command specification, embedded as committed JSON so that the build never runs a
   `typst` binary.
-- `fonts/` — Palladion Math, a renamed New Computer Modern Math with classic TeX script
-  constants (`fonts/README-PalladionMath.txt`, GUST Font License), the only font file
-  committed. Every linked face is in one allowlist, `FACES` in `src/world.rs` (GUST or OFL
-  only; no GPL face is linked, ledger rule 028f9cb). The text face, Latin Modern Roman 10
-  (GUST, unmodified), comes from GUST's archive pinned in `deps.d/k3.lock`; `build.rs`
-  embeds it from `$PALLADION_LATIN_MODERN`, so the crate builds only inside `tools/env`.
+- `fonts/` — the two families the library links, both GUST-licensed faces patched to
+  Computer Modern's metrics, renamed, with their licence, change notices and generating
+  scripts: Palladion Math, New Computer Modern Math with classic TeX script constants,
+  primes, ring and delimiter sizes (`fonts/README-PalladionMath.txt`); Palladion Text,
+  Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
+  generated from GUST's archive pinned in `deps.d/k3.lock`. Every linked face is in one
+  allowlist, `FACES` in `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger
+  rule 028f9cb).
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s
   second-registration measure), over a drawn sample of the owner's Tex cache read in
   place; `layout/draw_manim.py` rebuilds `S2`'s population and draws `FD15`'s holdout;
@@ -88,4 +90,6 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   once into `~/.local/share/palladion-k3/holdout-20261209/sample.json` and prints its
   identity. Both exit 77 (skipped) without the owner's data.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
-  `fonts/make_palladion_math.py` and `gen/gen_texclass.py` regenerate their outputs.
+  `fonts/make_palladion_math.py`, `fonts/make_palladion_text.py` (needs fontTools and TeX
+  Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`) and `gen/gen_texclass.py` regenerate
+  their outputs.
