@@ -1,4 +1,5 @@
-"""Fail a build whose recorded dependencies name a file in another checkout (C1 FD1).
+"""Fail a build whose recorded dependencies name a file in another checkout (C1 FD1),
+or whose cache names a program from outside the dependency install.
 
   tools/lib/py tools/lib/check_build_deps.py <build dir>
 
@@ -8,11 +9,18 @@ Cargo target directory). A dependency outside this checkout means a change here
 would not rebuild what includes it. Allowed: this checkout (not a checkout nested
 inside it, such as .claude/worktrees/*), the build directory, the dependency
 install ($PALLADION_DEPS), and the toolchain and system locations.
+
+A program the build runs is cached in CMakeCache.txt by the path it resolved to.
+One that the install provides (by name, a version suffix aside: python3.14 is a
+python) but that the cache names from elsewhere was picked by PATH order, as
+Homebrew's python3 without NumPy was. Programs the install does not carry
+(Homebrew's ninja on macOS, cargo, clang) are not judged.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -22,8 +30,12 @@ ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = ("/usr/", "/System/", "/Library/Developer/", "/Applications/Xcode", "/opt/homebrew/")
 
 
+def deps_root() -> str:
+    return os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
+
+
 def allowed_roots() -> list[str]:
-    deps = os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
+    deps = deps_root()
     cargo = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
     rustup = os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")
     return [os.path.realpath(deps) + "/", os.path.realpath(cargo) + "/registry/", os.path.realpath(cargo) + "/git/",
@@ -125,11 +137,68 @@ def foreign(root: Path, build: Path) -> list[tuple[str, str]]:
     return bad
 
 
+VERSION_SUFFIX = re.compile(r"[-.]?[0-9]+(\.[0-9]+)*$")
+CACHE_ENTRY = re.compile(r"^([A-Za-z_][A-Za-z0-9_.+-]*):[A-Z]+=(/[^;]*)$")
+
+
+def program_stem(name: str) -> str:
+    return VERSION_SUFFIX.sub("", name) or name
+
+
+def install_programs(root: Path) -> dict[str, str]:
+    """The install's programs by name and by stem, the first of each in tools/env's order."""
+    r = subprocess.run([str(root / "tools/env"), "--program-path"], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"check_build_deps: {r.stderr.strip()}")
+    found: dict[str, str] = {}
+    for d in r.stdout.splitlines():
+        if os.path.isdir(d):
+            for n in sorted(os.listdir(d)):
+                f = os.path.join(d, n)
+                if os.path.isfile(f) and os.access(f, os.X_OK):
+                    found.setdefault(n, f)
+                    found.setdefault("stem:" + program_stem(n), f)
+    return found
+
+
+def foreign_programs(root: Path, build: Path) -> list[tuple[str, str, str]]:
+    """(cache variable, cached path, the install's program of that name) for each program
+    the cache names from outside the dependency store while the install provides it."""
+    cache = build / "CMakeCache.txt"
+    if not cache.is_file():
+        return []
+    provided = install_programs(root)
+    store = (os.path.realpath(deps_root()) + "/", os.path.normpath(deps_root()) + "/")
+    bad = []
+    for line in cache.read_text(errors="replace").splitlines():
+        m = CACHE_ENTRY.match(line)
+        if not m:
+            continue
+        var, value = m.groups()
+        path = os.path.normpath(value)  # not resolved: a venv's python3 is a link out of the venv
+        name = os.path.basename(path)
+        ours = provided.get(name) or provided.get("stem:" + program_stem(name))
+        if ours is None or os.path.isdir(path) or any(path.startswith(s) for s in store):
+            continue
+        bad.append((var, value, ours))
+    return bad
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print(__doc__, file=sys.stderr)
         return 2
     build = Path(argv[0])
+    rc = 0
+    progs = foreign_programs(ROOT, build)
+    if progs:
+        print(f"check_build_deps: {build}/CMakeCache.txt names programs from outside the dependency install, "
+              f"which provides them:", file=sys.stderr)
+        for var, value, ours in progs:
+            print(f"  {var} = {value} (the install's: {ours})", file=sys.stderr)
+        print("A configure resolved them by PATH order. Remove the build directory and configure again "
+              "(cmake/toolchain.cmake now searches the install first).", file=sys.stderr)
+        rc = 1
     bad = foreign(ROOT, build)
     if bad:
         targets = sorted({t for t, _ in bad})
@@ -139,7 +208,10 @@ def main(argv: list[str]) -> int:
             print(f"  {t}: {p}", file=sys.stderr)
         print("Remove the build directory and build again.", file=sys.stderr)
         return 1
-    print(f"check_build_deps: every recorded dependency in {build} is in this checkout or the toolchain")
+    if rc:
+        return rc
+    print(f"check_build_deps: every recorded dependency in {build} is in this checkout or the toolchain, "
+          f"and every program the install provides is the install's")
     return 0
 
 

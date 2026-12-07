@@ -50,8 +50,12 @@ requirements and never relaxes a plan.
   first build on a host is therefore cold.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
-    build/<preset>`, which fails if any recorded dependency lies in another checkout.
+    build/<preset>`, which fails if any recorded dependency lies in another checkout, or if
+    `CMakeCache.txt` names a program the install provides (`python3`, `flatc`, ...) from
+    elsewhere. Remove such a build directory.
   - Run that check on a build directory you suspect.
+  - The toolchain resolves a program the install provides from the install, whatever `PATH`
+    the configure runs under, and names the install's Python to `find_package(Python3)`.
   - `PALLADION_BUILD_EPOCH` in `cmake/Palladion.cmake`, when raised, makes every build directory
     recompile everything on its next build and makes older cache entries miss. Nobody needs to
     delete build directories by hand.
