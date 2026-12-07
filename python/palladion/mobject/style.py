@@ -1,12 +1,12 @@
 """Style: Manim's setters and getters of paint, on a handle's node (C3 AD1, AD4; the `style` family).
 
 Ported from `manim/mobject/mobject.py` and `manim/mobject/types/vectorized_mobject.py`
-of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file): which
+of Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community
+developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file): which
 members a setter reaches (`family=True` reaches the submobjects first), the defaults
 (the current theme's paint: in the default theme Manim's white, no fill, strokes of
-width 4), `get_color` (the stroke's colour while
-the fill is transparent), `fade`, `fade_to` and the gradient across a family, with
-colour arithmetic in encoded sRGB.
+width 4), `get_color` (the stroke's colour while the fill is transparent), `fade`,
+`fade_to` and the gradient across a family, with colour arithmetic in encoded sRGB.
 
 A handle whose node is a 2D shape (a path, a typeset node) keeps its paint on the
 node: `color`, `fill_color`, `fill_opacity`, `stroke_color`, `stroke_width` and

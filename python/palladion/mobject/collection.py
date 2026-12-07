@@ -1,14 +1,17 @@
 """Collections: `Group` and `VGroup` (C3 AD2, the `group` family).
 
 A collection is an ordered set of handles that owns nothing: it has no node, a handle
-may be in several, and what it is told its members do, with Manim's arithmetic (one
-box over the family, one about-point for all). Ported from `manim/mobject/mobject.py`
-(`Group`) and `manim/mobject/types/vectorized_mobject.py` (`VGroup`) of Manim CE
-0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file). As in Manim, a `VGroup`
-places by the anchors of its family and a `Group` by every point (AD4), and a
+may be in several, and what it is told its members do, with Manim's arithmetic (one box
+over the family, one about-point for all). Ported from `manim/mobject/mobject.py`
+(`Group`) and `manim/mobject/types/vectorized_mobject.py` (`VGroup`) of Manim CE 0.20.1
+(MIT: the licences of 3Blue1Brown and of the Manim Community developers,
+MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file). As in Manim, a
+`VGroup` places by the anchors of its family and a `Group` by every point (AD4), and a
 `VGroup` holds only what Manim calls a `VMobject` (paths, typeset text, other
 `VGroup`s). Like Manim's, a `VGroup` has the operations a `VMobject` applies to its
 family (`vector.py`): `scale(..., scale_stroke=True)`, `make_smooth`, ...
+Changed from Manim's code: a collection has no node and no points of its own, and every
+change of its members goes through `membership.py`.
 """
 
 from __future__ import annotations

@@ -1,8 +1,9 @@
 """Placement and reads: Manim's `place` and `read` families on a handle's points (C3 AD4, AD11; Z4).
 
-Ported from `manim/mobject/mobject.py` of Manim CE 0.20.1 (MIT, licence in
-MANIM-LICENSE.txt beside this file), with Manim's names, parameters and arithmetic,
-written on the four primitives each kind of handle supplies (`handle.py`).
+Ported from `manim/mobject/mobject.py` of Manim CE 0.20.1 (MIT: the licences of
+3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file), with Manim's names, parameters and
+arithmetic, written on the four primitives each kind of handle supplies (`handle.py`).
 
 Reads reduce points plus translation: numbers when both are constants, expressions
 otherwise (AD3). Manim reduces two point sets (AD4): `get_critical_point` and what is

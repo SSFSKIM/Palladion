@@ -8,9 +8,10 @@ is 0 below 0 and 1 above 1; under `zero` it is 0 outside [0, 1].
 `squish_rate_func` and `not_quite_there` take a rate function and return one.
 
 Ported from `manim/utils/rate_functions.py`, with `sigmoid` from
-`manim/utils/simple_functions.py`, of Manim CE 0.20.1 (MIT, licence in
-MANIM-LICENSE.txt beside this file): every rate function's arithmetic, operation for
-operation. Checked against `tests/parity/goldens/rate_functions.json`.
+`manim/utils/simple_functions.py`, of Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown
+and of the Manim Community developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt
+beside this file): every rate function's arithmetic, operation for operation. Checked
+against `tests/parity/goldens/rate_functions.json`.
 """
 
 from __future__ import annotations

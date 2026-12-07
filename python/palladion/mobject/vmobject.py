@@ -1,10 +1,11 @@
 """`VMobject`: a path that holds Manim's cubic control points (C3 AD2, AD4; the `path` family).
 
-Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT,
-licence in MANIM-LICENSE.txt beside this file): the point-building methods, their
-curve segmentation (four points per cubic curve, subpaths split where a curve does
-not start where the last ended), the reads of curves, anchors and subpaths, and how
-Cairo draws the points (`Camera.set_cairo_context_path`), operation for operation.
+Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT: the
+licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file): the point-building methods, their curve
+segmentation (four points per cubic curve, subpaths split where a curve does not start
+where the last ended), the reads of curves, anchors and subpaths, and how Cairo draws
+the points (`Camera.set_cairo_context_path`), operation for operation.
 
 The base state (Z4, settled before M2) is Manim's control points as a constant n×3
 array plus a translation, the node's, which may be an `Expr`. While the translation

@@ -1,15 +1,16 @@
 """Manim's point arithmetic, ported (C3 AD1, AD4: the same result needs the same arithmetic).
 
-Ported from Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file):
+Ported from Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community
+developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file):
 `manim/utils/bezier.py` (`bezier`, `partial_bezier_points`, `subdivide_bezier`,
 `bezier_remap`, `interpolate`, `integer_interpolate`, the smooth-handle solvers,
 `is_closed`, `proportions_along_bezier_curve_for_point`), `manim/utils/space_ops.py`
-(`normalize`, `rotation_matrix`, `angle_between_vectors`, `rotate_vector`,
-`shoelace`), `manim/utils/iterables.py` (`make_even`, `remove_list_redundancies`,
-`list_update`) and `manim/utils/color/core.py` (`color_gradient`,
-`interpolate_color`), operation for operation. `rotation_matrix` goes through
-SciPy's `Rotation.from_rotvec(...).as_matrix()` in Manim; its quaternion arithmetic
-is written out here, so SciPy is not a dependency.
+(`normalize`, `rotation_matrix`, `angle_between_vectors`, `rotate_vector`, `shoelace`),
+`manim/utils/iterables.py` (`make_even`, `remove_list_redundancies`, `list_update`) and
+`manim/utils/color/core.py` (`color_gradient`, `interpolate_color`), operation for
+operation. `rotation_matrix` goes through SciPy's
+`Rotation.from_rotvec(...).as_matrix()` in Manim; its quaternion arithmetic is written
+out here, so SciPy is not a dependency.
 """
 
 from __future__ import annotations
