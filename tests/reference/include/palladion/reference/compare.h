@@ -14,8 +14,9 @@ namespace palladion::reference {
 
 // ---- code differences ---------------------------------------------------------------------
 
-// Both images must have the same size. Channel counts must match, except that RGB against
-// RGBA compares the three colour channels when the RGBA image is opaque everywhere.
+// Both images must have the same size and channel count, an image without alpha being read
+// as opaque RGBA: S1 calibrated PSNR over RGBA, and an opaque frame's redundant alpha must not
+// move a verdict.
 struct CodeDiff {
   int width = 0, height = 0, channels = 0;  // channels compared
   double mse = 0;                           // mean squared code difference over every compared sample
@@ -92,17 +93,27 @@ struct DecodeCompare {
   size_t source_frames = 0, decoded_frames = 0;
   struct Frame {
     std::array<std::optional<double>, 3> plane_psnr_db;  // empty: plane identical
-    size_t nearest_source = 0;                           // the source nearest by MSE over all planes
-    double own_mse = 0, best_other_mse = 0;              // best_other_mse: infinity when no other source is compared
+    // With the nearest-source search: per plane, the source frame whose plane is nearest the
+    // decoded plane by MSE (its own index when it is strictly nearest), and the margin.
+    std::array<size_t, 3> nearest_source{0, 0, 0};
+    std::array<double, 3> own_mse{0, 0, 0}, best_other_mse{0, 0, 0};  // infinity when no other source
   };
   std::vector<Frame> frames;  // one per decoded frame present in both
   std::optional<double> min_plane_psnr_db;  // empty when every plane of every frame is identical
-  bool bit_exact = false;                   // equal counts and every plane identical
-  bool all_nearest_own = false;             // every decoded frame is strictly nearest its own source
+  bool bit_exact = false;                   // equal counts, at least one frame, every plane identical
+  bool searched = false;                    // the nearest-source search ran
+  int window = 0;                           // and over sources within +-window only (0: all of them)
+  bool all_nearest_own = false;             // every plane of every decoded frame strictly nearest its own source
+  // Presentation times, when given: exact rationals in seconds, one per frame.
+  std::optional<bool> timestamps_equal;
 };
-// `window`: compare each decoded frame with sources within +-window of its index (0: all).
-DecodeCompare decode_compare(const std::vector<YuvFrame>& sources, const std::vector<YuvFrame>& decoded, int window = 0,
-                             int threads = 0);
+// `search`: compare each decoded plane with every other source's (FD15's "nearer its own source
+// than any other frame's"); `window` > 0 restricts that to nearby sources, a diagnostic only.
+DecodeCompare decode_compare(const std::vector<YuvFrame>& sources, const std::vector<YuvFrame>& decoded, bool search,
+                             int window = 0, int threads = 0);
+// One presentation time per line as `PTS TB_NUM/TB_DEN` (ffprobe's pts and time_base) or a
+// rational `NUM/DEN` in seconds; returned reduced, as (num, den).
+std::vector<std::pair<long long, long long>> read_timestamps(const std::string& path);
 
 // ---- FD15 tolerances as profiles ----------------------------------------------------------
 
@@ -117,16 +128,17 @@ struct Verdict {
 };
 
 // Image profiles: "within-1" (every pixel within 1 code), "xbackend-3d" (at least 99.99% of
-// pixels within 1 code, none beyond 8, entity indices differ on at most 0.001% when entity
-// buffers are compared), "psnr-48", "f-abut-white" (zero bleed and PSNR at least 48 dB;
-// needs the bleed measure). Returns false for an unknown name.
+// pixels within 1 code, none beyond 8, entity indices differ on at most 0.001%; needs the
+// entity measure), "psnr-48", "f-abut-white" (zero bleed on the interior eroded by exactly one
+// pixel and PSNR at least 48 dB; needs the bleed measure). Returns false for an unknown name;
+// throws when a needed measure is missing.
 bool apply_image_profile(const std::string& profile, const CodeDiff& d, const std::optional<Bleed>& b,
                          const std::optional<EntityDiff>& e, Verdict& out);
 // "f-coverage": coverage error at most 0.12 per pixel and RMS over edge pixels at most 0.025.
 bool apply_coverage_profile(const std::string& profile, const CoverageError& c, Verdict& out);
-// "decode" (the hand-off sequence: equal frame counts, every plane at least 35 dB, every frame
-// nearest its own source), "decode-scene" (equal counts, every plane at least 35 dB),
-// "lossless" (bit for bit).
+// "decode" (the hand-off sequence: equal frame counts, every plane at least 35 dB, every plane
+// nearest its own source over all sources), "decode-scene" (equal counts, exact timestamps,
+// every plane at least 35 dB), "lossless" (bit for bit). Every profile needs at least one frame.
 bool apply_decode_profile(const std::string& profile, const DecodeCompare& d, Verdict& out);
 std::vector<std::string> image_profiles();
 std::vector<std::string> coverage_profiles();

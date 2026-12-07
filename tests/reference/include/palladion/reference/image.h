@@ -22,10 +22,10 @@ using ImageU32 = Image<uint32_t>;  // entity indices (r32uint)
 // 8-bit code of a float in [0, 1]: floor(clamp(v, 0, 1) * 255 + 0.5), the rounding the
 // renderer's 8-bit output and S1's comparison use.
 uint8_t to_code(float v);
-ImageU8 to_codes(const ImageF32& img);
+ImageU8 to_codes(const ImageF32& img);  // throws on a non-finite sample, naming the pixel
 
 // PNG, 8 bits per sample, grey, grey+alpha, RGB or RGBA, not interlaced. Samples are read
-// as stored (PNG alpha is straight).
+// as stored (PNG alpha is straight); colour-key transparency (tRNS) is refused.
 ImageU8 read_png(const std::string& path);
 void write_png(const std::string& path, const ImageU8& img);  // 1-4 channels
 

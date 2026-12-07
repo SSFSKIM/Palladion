@@ -13,7 +13,7 @@ static const char* kUsage = R"(usage:
   pld-ocio-check expect VIEW --out EXPECTED.png
   pld-ocio-check compare VIEW --candidate CAND [--size WxH --format rgba8|rgb8] [--max-code N] [--json OUT]
       CAND: the GPU's 8-bit output for PATCHES (PNG, or raw with --size); passes when every
-      patch is within N codes (default 1) of the expectation
+      patch is within N codes (default 1) of the expectation and the view defines every patch
   pld-ocio-check list --config C
 VIEW: --config PATH|ocio://NAME --input-space S --display D --view V
 )";
@@ -90,7 +90,8 @@ int main(int argc, char** argv) {
           c = read_raw_u8(cand, size->first, size->second, format == "rgba8" ? 4 : 3);
         }
         ocio::Comparison r = ocio::compare(e, c);
-        pass = r.max_abs_code <= max_code;
+        // A patch the view leaves undefined is a failed comparison, not an agreeing one.
+        pass = r.max_abs_code <= max_code && e.non_finite.empty();
         j.kv("candidate", cand).kv("patches_compared", r.patches_compared).kv("max_abs_code", r.max_abs_code)
             .kv("patches_beyond_1", r.patches_beyond_1).kv("worst_patch", r.worst_patch);
         if (r.worst_patch >= 0) {

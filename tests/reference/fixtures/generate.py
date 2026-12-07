@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generators for S1's Tier-0 fixtures F-abut-white, F-abut-color, F-axis and F-coverage.
+"""Generators for S1's Tier-0 fixtures F-abut-white, F-abut-color and F-axis (F-coverage follows).
 
-usage: generate.py --out DIR [NAME ...]      (default: all four)
+usage: generate.py --out DIR [NAME ...]      (default: all of them)
 
 Writes DIR/<NAME>.pdl (PDL v1, ../PDL-FORMAT.md) and DIR/<NAME>.json (what the fixture is,
 for people; never needed to render). Each fixture is 1920 x 1080 units, black background,
@@ -11,8 +11,11 @@ The output is byte-identical to the files S1 measured (spike/s1 spikes/s1/data/,
 spikes/s1/workloads/src/fixtures.rs), so S1's figures and C1 FD15's tolerances apply to it
 unchanged, and it is the same on every host: arithmetic is IEEE double with no fused
 multiply-add, transcendental functions come from detmath, and test_fixtures.py pins each
-file's SHA-256. F-coverage's text line is the glyph outlines S1 typeset, read from
-f_coverage_glyphs.json, so no font or typesetter is needed here.
+file's SHA-256.
+
+F-coverage is owed: S1's text line was set in a GPL-licensed face, whose outlines are not
+committed (CLAUDE.md). `coverage()` builds its shapes; its text line comes with the outlines
+of a GUST-licensed face of the same family.
 """
 import argparse
 import json
@@ -27,7 +30,7 @@ W, H = 1920.0, 1080.0
 CX, CY = W / 2.0, H / 2.0
 TAU = 6.283185307179586
 FRAC_PI_2 = 1.5707963267948966
-NAMES = ('F-abut-white', 'F-abut-color', 'F-axis', 'F-coverage')
+NAMES = ('F-abut-white', 'F-abut-color', 'F-axis')
 WHITE = (255, 255, 255, 255)
 
 
@@ -433,7 +436,8 @@ def load_glyphs():
     return out
 
 
-def coverage():
+def coverage(with_text=True):
+    """F-coverage; `with_text=False` leaves out the text line (its shapes alone)."""
     dl = new_dl()
     g = dl.add_group(lambda fr: (fixture_frame(fr), 1.0))
     rng = Rng(0xC0FE)
@@ -459,8 +463,9 @@ def coverage():
         items.append((circle(cx, cy, r), None, 'circle'))
         x = cx + r + 14.0
     assert x < W - 20.0
-    for p, local in load_glyphs():
-        items.append((p, local, 'glyph'))
+    if with_text:
+        for p, local in load_glyphs():
+            items.append((p, local, 'glyph'))
     # every pair of items at least 2 units apart (conservative control-point boxes), so each
     # pixel's coverage belongs to one path
     boxes = []
@@ -496,7 +501,6 @@ BUILDERS = {
     'F-abut-white': lambda: abut(False),
     'F-abut-color': lambda: abut(True),
     'F-axis': axis,
-    'F-coverage': coverage,
 }
 
 

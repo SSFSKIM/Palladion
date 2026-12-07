@@ -20,7 +20,6 @@ PINNED = {
     'F-abut-white': 'afa9063c5f57e3084489702d8fc42a2cfbec550f441e2ce302c05c4982f1cc44',
     'F-abut-color': '3c17fb18824a8d572d6cd3f0586b14014aad54ad26f5b0670646a3aa07a2c411',
     'F-axis': '8f1d1156468909a90305703061865cd6d39c5782b168ffabcbcfbc0d193c79fd',
-    'F-coverage': 'f18020a3a55a51279120c108bd89ef653fc8cf040b9d32c8b612f3a99a508967',
 }
 
 
@@ -67,7 +66,6 @@ def run(*args, ok=(0,)):
 @needs_bin
 def test_bleed_measured_end_to_end(tmp_path):
     (tmp_path / 'F-abut-white.pdl').write_bytes(generate.build('F-abut-white')[0])
-    crop = ['--crop', 200, 0, 560, 540]  # quadrant a (the wedges)
     run('pld-exact', tmp_path / 'F-abut-white.pdl', '--out', tmp_path / 'ref', '--frames', 2, '--coverage')
     ref = tmp_path / 'ref_f2_s1'
     W, H = 1920, 1080
@@ -88,12 +86,11 @@ def test_bleed_measured_end_to_end(tmp_path):
     r = json.loads(run('pld-compare', 'image', ref.with_suffix('.f32'), cand, '--size', f'{W}x{H}',
                        '--interior', str(ref) + '.cov.f32', '--profile', 'f-abut-white', ok=(1,)).stdout)
     assert not r['pass'] and r['bleed']['bleed_code'] == [3, 3, 3] and r['max_abs_code'] == 3
-    del crop
 
 
 @needs_bin
 def test_coverage_measured_end_to_end(tmp_path):
-    (tmp_path / 'F-coverage.pdl').write_bytes(generate.build('F-coverage')[0])
+    (tmp_path / 'F-coverage.pdl').write_bytes(generate.coverage(with_text=False)[0].to_bytes())
     run('pld-exact', tmp_path / 'F-coverage.pdl', '--out', tmp_path / 'c', '--frames', 1, '--coverage')
     W, H = 1920, 1080
     j = json.loads((tmp_path / 'c_f1_s1.json').read_text())
@@ -102,7 +99,7 @@ def test_coverage_measured_end_to_end(tmp_path):
     # white on black: the exact render's red channel is the coverage
     r = json.loads(run('pld-compare', 'coverage', cov, tmp_path / 'c_f1_s1.f32', '--size', f'{W}x{H}',
                        '--profile', 'f-coverage').stdout)
-    assert r['pass'] and r['max'] < 1e-6 and r['edge_pixels'] > 10000
+    assert r['pass'] and r['max'] < 1e-6 and r['edge_pixels'] > 5000
     # a candidate whose edges are all 0.2 too dark fails the registered bar
     vals = struct.unpack(f'<{W * H}f', cov.read_bytes())
     bad = struct.pack(f'<{W * H}f', *(v - 0.2 if 0 < v < 1 else v for v in vals))
@@ -129,3 +126,14 @@ def test_dir_mode_and_png(tmp_path):
     (b / 'extra.png').write_bytes((b / 'x_f0_s1.png').read_bytes())
     r = json.loads(run('pld-compare', 'dir', a, b, '--profile', 'within-1', ok=(1,)).stdout)
     assert not r['pass'] and r['only_in_one']
+
+
+@needs_bin
+def test_options_a_mode_would_ignore_are_refused(tmp_path):
+    a = tmp_path / 'a.u32'
+    a.write_bytes(bytes(16))
+    run('pld-compare', 'entity', a, a, '--size', '2x2', '--profile', 'within-1', ok=(2,))
+    run('pld-compare', 'dir', tmp_path, tmp_path, '--entity', a, a, ok=(2,))
+    run('pld-compare', 'image', a, a, '--size', '2x2', '--max-fraction', '0', ok=(2,))
+    r = json.loads(run('pld-compare', 'entity', a, a, '--size', '2x2', '--max-fraction', '0').stdout)
+    assert r['pass'] and r['differing'] == 0

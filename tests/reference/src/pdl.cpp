@@ -118,7 +118,8 @@ DisplayList parse(const uint8_t* data, size_t size) {
   if (depth != 0) bad("unbalanced PUSH_LAYER");
   d.groups.resize(size_t(d.frame_count) * d.n_groups);
   for (auto& g : d.groups) { g.m = c.aff(); g.opacity = c.f32(); }
-  for (const auto& p : d.paths) {  // verbs valid and consume exactly the path's points
+  for (const auto& p : d.paths) {  // verbs valid, a current point first, exactly the path's points
+    if (p.verb_count && d.verbs[p.verb_start] != MoveTo) bad("a path must begin with MoveTo");
     uint64_t need = 0;
     for (uint32_t v = 0; v < p.verb_count; ++v) {
       uint8_t verb = d.verbs[p.verb_start + v];

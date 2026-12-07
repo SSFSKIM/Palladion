@@ -23,9 +23,13 @@ static const char* kUsage = R"(usage:
   pld-compare coverage REFCOV CAND --size WxH [--format F] [--channel K] [--profile f-coverage]
       coverage error of a white-on-black render against exact coverage (pld-exact --coverage)
   pld-compare entity REF CAND --size WxH [--max-fraction X]
-  pld-compare yuv SOURCES DECODED --size WxH --pix-fmt nv12|yuv420p [--window K]
-                  [--profile decode|decode-scene|lossless] [--min-psnr X]
-      decode-and-compare over the encoder's planes, frames concatenated in each file
+  pld-compare yuv SOURCES DECODED --size WxH --pix-fmt nv12|yuv420p [--timestamps SRC DEC]
+                  [--profile decode|decode-scene|lossless] [--min-psnr X] [--search [--window K]]
+      decode-and-compare over the encoder's planes, frames concatenated in each file. The
+      nearest-source search (each decoded plane against every source's) runs for --profile
+      decode or --search; --window K limits it to nearby sources, a diagnostic the decode profile
+      refuses. --timestamps: one presentation time per line, 'PTS NUM/DEN' (ffprobe's pts and
+      time_base) or 'NUM/DEN' seconds; decode-scene needs them
   pld-compare identical A B          byte-for-byte equality
 
 image options:
@@ -35,6 +39,7 @@ image options:
                       set one side. Float inputs are quantised to codes as floor(clamp(v)*255+0.5)
   --interior COV      exact union coverage (float32 per pixel); --erode N (default 1)
   --entity REF CAND   r32uint entity buffers (raw, --size)
+  (--interior and --entity belong to one frame: `image` only, never `dir`)
   --deltae-threshold X  count pixels with dE00 above X (default 1.0)
   --heatmap OUT.png
 checks (any number):
@@ -54,6 +59,8 @@ struct Opts {
   std::optional<int> max_code;
   std::optional<double> min_psnr, max_fraction;
   std::vector<std::pair<int, double>> max_fraction_over;
+  bool search = false;
+  std::string ts_src, ts_dec;
 };
 
 std::string ext_format(const std::string& path) {
@@ -179,10 +186,12 @@ int main(int argc, char** argv) {
       return a.more() ? 0 : 2;
     }
     std::string mode = a.next("mode");
+    std::set<std::string> given;
     std::vector<std::string> pos;
     Opts o;
     while (a.more()) {
       std::string s = a.next("argument");
+      if (!s.empty() && s[0] == '-') given.insert(s);
       if (s == "--size") o.size = cli::parse_size(a.next("--size"));
       else if (s == "--format") o.ref_format = o.cand_format = a.next("--format");
       else if (s == "--ref-format") o.ref_format = a.next("--ref-format");
@@ -205,10 +214,29 @@ int main(int argc, char** argv) {
       } else if (s == "--channel") o.channel = std::stoi(a.next("--channel"));
       else if (s == "--pix-fmt") o.pix_fmt = a.next("--pix-fmt");
       else if (s == "--window") o.window = std::stoi(a.next("--window"));
+      else if (s == "--search") o.search = true;
+      else if (s == "--timestamps") { o.ts_src = a.next("--timestamps SRC"); o.ts_dec = a.next("--timestamps DEC"); }
       else if (!s.empty() && s[0] == '-') throw std::runtime_error("unknown option " + s);
       else pos.push_back(s);
     }
     if (pos.size() != 2) throw std::runtime_error(mode + ": two inputs expected");
+    // An option a mode would not apply is an error, so a miswired gate cannot pass by measuring
+    // nothing.
+    const std::set<std::string> image_opts{"--size", "--format", "--ref-format", "--cand-format", "--interior", "--erode",
+                                           "--entity", "--deltae-threshold", "--heatmap", "--json", "--profile",
+                                           "--max-code", "--min-psnr", "--max-fraction-over"};
+    const std::map<std::string, std::set<std::string>> allowed{
+        {"image", image_opts},
+        {"dir", {"--size", "--format", "--ref-format", "--cand-format", "--deltae-threshold", "--json", "--profile",
+                 "--max-code", "--min-psnr", "--max-fraction-over"}},
+        {"coverage", {"--size", "--format", "--cand-format", "--channel", "--profile", "--json"}},
+        {"entity", {"--size", "--max-fraction", "--json"}},
+        {"yuv", {"--size", "--pix-fmt", "--window", "--search", "--timestamps", "--profile", "--min-psnr", "--json"}},
+        {"identical", {"--json"}}};
+    auto it = allowed.find(mode);
+    if (it == allowed.end()) throw std::runtime_error("unknown mode " + mode);
+    for (const auto& g : given)
+      if (!it->second.count(g)) throw std::runtime_error("option " + g + " does not apply to mode " + mode);
     cli::Json j;
     bool pass = true;
     j.obj().kv("tool", "pld-compare").kv("mode", mode);
@@ -259,13 +287,27 @@ int main(int argc, char** argv) {
       auto [w, h] = need_size(o, pos[0]);
       YuvLayout layout = o.pix_fmt == "nv12" ? YuvLayout::NV12 : o.pix_fmt == "yuv420p" ? YuvLayout::YUV420P
                          : throw std::runtime_error("--pix-fmt nv12|yuv420p");
-      DecodeCompare d = decode_compare(read_yuv_frames(pos[0], w, h, layout), read_yuv_frames(pos[1], w, h, layout), o.window);
+      bool search = o.search || std::find(o.profiles.begin(), o.profiles.end(), "decode") != o.profiles.end();
+      if (o.window && !search) throw std::runtime_error("--window limits the search; add --search");
+      DecodeCompare d = decode_compare(read_yuv_frames(pos[0], w, h, layout), read_yuv_frames(pos[1], w, h, layout), search, o.window);
+      if (!o.ts_src.empty()) {
+        auto ts = read_timestamps(o.ts_src), td = read_timestamps(o.ts_dec);
+        d.timestamps_equal = ts == td && ts.size() == d.source_frames;
+        j.kv("source_timestamps", ts.size()).kv("decoded_timestamps", td.size());
+      }
       j.kv("source_frames", d.source_frames).kv("decoded_frames", d.decoded_frames).kv("min_plane_psnr_db", d.min_plane_psnr_db)
-          .kv("bit_exact", d.bit_exact).kv("all_nearest_own", d.all_nearest_own).kv("window", o.window);
+          .kv("bit_exact", d.bit_exact).kv("searched", d.searched).kv("window", d.window);
+      if (d.searched) j.kv("all_nearest_own", d.all_nearest_own);
+      if (d.timestamps_equal) j.kv("timestamps_equal", *d.timestamps_equal);
       j.key("frames").arr();
       for (const auto& F : d.frames) {
         j.obj().key("plane_psnr_db").arr().val(F.plane_psnr_db[0]).val(F.plane_psnr_db[1]).val(F.plane_psnr_db[2]).end();
-        j.kv("nearest_source", F.nearest_source).kv("own_mse", F.own_mse).kv("best_other_mse", F.best_other_mse).end();
+        if (d.searched) {
+          j.key("nearest_source").arr().val(F.nearest_source[0]).val(F.nearest_source[1]).val(F.nearest_source[2]).end();
+          j.key("own_mse").arr().val(F.own_mse[0]).val(F.own_mse[1]).val(F.own_mse[2]).end();
+          j.key("best_other_mse").arr().val(F.best_other_mse[0]).val(F.best_other_mse[1]).val(F.best_other_mse[2]).end();
+        }
+        j.end();
       }
       j.end();
       Verdict v;
@@ -280,8 +322,6 @@ int main(int argc, char** argv) {
     } else if (mode == "identical") {
       pass = read_all(pos[0]) == read_all(pos[1]);
       j.kv("a", pos[0]).kv("b", pos[1]).kv("identical", pass).kv("pass", pass);
-    } else {
-      throw std::runtime_error("unknown mode " + mode);
     }
     j.end();
     std::puts(j.text().c_str());

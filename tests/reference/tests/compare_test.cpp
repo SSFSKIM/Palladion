@@ -34,13 +34,28 @@ TEST(Compare, CodeDifferences) {
   EXPECT_EQ(d.over(3), 0u);
 }
 
-TEST(Compare, RgbAgainstOpaqueRgba) {
-  ImageU8 rgb = solid(4, 4, 3, 50), rgba = solid(4, 4, 4, 50);
+// An image without alpha is opaque RGBA: dropping a redundant alpha never moves PSNR.
+TEST(Compare, RgbIsOpaqueRgba) {
+  ImageU8 rgb = solid(4, 4, 3, 0), rgba = solid(4, 4, 4, 0);
   for (size_t p = 0; p < 16; ++p) rgba.v[p * 4 + 3] = 255;
-  EXPECT_EQ(diff_codes(rgb, rgba).channels, 3);
-  rgba.v[3] = 254;
-  EXPECT_THROW(diff_codes(rgb, rgba), std::runtime_error);
+  ImageU8 cand_rgb = rgb, cand_rgba = rgba;
+  cand_rgb.v[0] = 2;
+  cand_rgba.v[0] = 2;
+  CodeDiff a = diff_codes(rgba, cand_rgba), b = diff_codes(rgba, cand_rgb), c = diff_codes(rgb, cand_rgb);
+  EXPECT_EQ(a.channels, 4);
+  EXPECT_EQ(*a.psnr_db, *b.psnr_db);
+  EXPECT_EQ(*a.psnr_db, *c.psnr_db);
+  rgba.v[3] = 254;  // a translucent pixel is a difference from an opaque one
+  EXPECT_EQ(diff_codes(rgb, rgba).max_abs_code, 1);
   EXPECT_THROW(diff_codes(solid(4, 4, 3, 0), solid(5, 4, 3, 0)), std::runtime_error);
+}
+
+TEST(Compare, NonFiniteSamplesAreRefused) {
+  ImageF32 f{2, 1, 4, std::vector<float>(8, 0.f)};
+  f.v[5] = std::nanf("");
+  EXPECT_THROW(to_codes(f), std::runtime_error);
+  ImageF32 ref{2, 1, 1, {0.f, 0.f}}, cand{2, 1, 1, {0.f, std::nanf("")}};
+  EXPECT_THROW(coverage_error(ref, cand), std::runtime_error);
 }
 
 TEST(Compare, BleedOnTheErodedInterior) {
@@ -129,20 +144,28 @@ TEST(Compare, Profiles) {
   apply_image_profile("xbackend-3d", diff_codes(a, b), {}, EntityDiff{10000, 0}, v);
   EXPECT_TRUE(v.pass());
   b.at(3, 3)[0] = 102;
+  EntityDiff none{10000, 0};
   v = {};
-  apply_image_profile("xbackend-3d", diff_codes(a, b), {}, {}, v);
+  apply_image_profile("xbackend-3d", diff_codes(a, b), {}, none, v);
   EXPECT_FALSE(v.pass());
   ImageU8 c = a;
   c.at(4, 4)[1] = 109;
   v = {};
-  apply_image_profile("xbackend-3d", diff_codes(a, c), {}, {}, v);
+  apply_image_profile("xbackend-3d", diff_codes(a, c), {}, none, v);
   EXPECT_FALSE(v.pass());
+  v = {};  // the entity rule is part of the row: no entity measure, no verdict
+  EXPECT_THROW(apply_image_profile("xbackend-3d", diff_codes(a, a), {}, {}, v), std::runtime_error);
+  EXPECT_THROW(apply_image_profile("xbackend-3d", diff_codes(a, a), {}, EntityDiff{99, 0}, v), std::runtime_error);
   v = {};
-  apply_image_profile("xbackend-3d", diff_codes(a, a), {}, EntityDiff{1000000, 11}, v);
+  ImageU8 big = solid(1000, 1000, 4, 9);
+  apply_image_profile("xbackend-3d", diff_codes(big, big), {}, EntityDiff{1000000, 11}, v);
   EXPECT_FALSE(v.pass());
   v = {};
   EXPECT_FALSE(apply_image_profile("no-such-profile", diff_codes(a, a), {}, {}, v));
   EXPECT_THROW(apply_image_profile("f-abut-white", diff_codes(a, a), {}, {}, v), std::runtime_error);
+  Bleed wide;
+  wide.erode = 2;  // the registered erosion is one pixel
+  EXPECT_THROW(apply_image_profile("f-abut-white", diff_codes(a, a), wide, {}, v), std::runtime_error);
 }
 
 TEST(Compare, DecodeAndCompare) {
@@ -156,7 +179,7 @@ TEST(Compare, DecodeAndCompare) {
     for (auto* p : {&f.y, &f.u, &f.v})
       for (auto& s : *p) s = uint8_t(rng());
   }
-  DecodeCompare same = decode_compare(src, src);
+  DecodeCompare same = decode_compare(src, src, true);
   EXPECT_TRUE(same.bit_exact);
   EXPECT_TRUE(same.all_nearest_own);
   Verdict v;
@@ -165,7 +188,7 @@ TEST(Compare, DecodeAndCompare) {
   auto noisy = src;  // +-1 noise: about 48 dB, nearest its own source
   for (auto& f : noisy)
     for (auto& s : f.y) s = uint8_t(std::clamp(int(s) + int(rng() % 3) - 1, 0, 255));
-  DecodeCompare d = decode_compare(src, noisy);
+  DecodeCompare d = decode_compare(src, noisy, true);
   EXPECT_FALSE(d.bit_exact);
   EXPECT_TRUE(d.all_nearest_own);
   EXPECT_GT(*d.min_plane_psnr_db, 35.0);
@@ -174,15 +197,26 @@ TEST(Compare, DecodeAndCompare) {
   EXPECT_TRUE(v.pass());
   auto stale = src;  // frame 3 shows frame 2 again: a stale hand-off
   stale[3] = src[2];
-  d = decode_compare(src, stale);
+  d = decode_compare(src, stale, true);
   EXPECT_FALSE(d.all_nearest_own);
-  EXPECT_EQ(d.frames[3].nearest_source, 2u);
+  EXPECT_EQ(d.frames[3].nearest_source[0], 2u);
   v = {};
   apply_decode_profile("decode", d, v);
   EXPECT_FALSE(v.pass());
-  stale.pop_back();  // and a dropped frame
+  // A truncated search cannot certify "nearer than any other frame's".
   v = {};
-  apply_decode_profile("decode-scene", decode_compare(src, stale), v);
+  EXPECT_THROW(apply_decode_profile("decode", decode_compare(src, stale, true, 1), v), std::runtime_error);
+  EXPECT_THROW(apply_decode_profile("decode", decode_compare(src, stale, false), v), std::runtime_error);
+  stale.pop_back();  // and a dropped frame
+  DecodeCompare dropped = decode_compare(src, stale, false);
+  dropped.timestamps_equal = true;
+  v = {};
+  apply_decode_profile("decode-scene", dropped, v);
+  EXPECT_FALSE(v.pass());
+  v = {};  // no timestamps, no scene verdict
+  EXPECT_THROW(apply_decode_profile("decode-scene", decode_compare(src, src, false), v), std::runtime_error);
+  v = {};  // two empty streams are not a lossless encode
+  apply_decode_profile("lossless", decode_compare({}, {}, false), v);
   EXPECT_FALSE(v.pass());
   // NV12 and planar files of the same frames read to the same planes
   std::vector<uint8_t> nv12, i420;
@@ -197,8 +231,41 @@ TEST(Compare, DecodeAndCompare) {
   write_raw(tmp("a.yuv"), i420.data(), i420.size());
   auto A = read_yuv_frames(tmp("a.nv12"), W, H, YuvLayout::NV12), B = read_yuv_frames(tmp("a.yuv"), W, H, YuvLayout::YUV420P);
   ASSERT_EQ(A.size(), 5u);
-  EXPECT_TRUE(decode_compare(A, B).bit_exact);
-  EXPECT_TRUE(decode_compare(src, A).bit_exact);
+  EXPECT_TRUE(decode_compare(A, B, false).bit_exact);
+  EXPECT_TRUE(decode_compare(src, A, false).bit_exact);
+}
+
+// Identity is per plane: a stale chroma plane is caught though luma is right.
+TEST(Compare, StaleChromaPlaneIsCaught) {
+  const int W = 16, H = 8;
+  std::vector<YuvFrame> src(2);
+  for (int k = 0; k < 2; ++k) {
+    src[size_t(k)].y.assign(W * H, uint8_t(40 + 100 * k));
+    src[size_t(k)].u.assign(W * H / 4, uint8_t(80 + k));
+    src[size_t(k)].v.assign(W * H / 4, 128);
+  }
+  auto dec = src;
+  dec[0].u = src[1].u;
+  DecodeCompare d = decode_compare(src, dec, true);
+  EXPECT_FALSE(d.all_nearest_own);
+  EXPECT_EQ(d.frames[0].nearest_source[1], 1u);
+  Verdict v;
+  apply_decode_profile("decode", d, v);
+  EXPECT_FALSE(v.pass());
+}
+
+TEST(Compare, Timestamps) {
+  std::string a = tmp("ts_a.txt"), b = tmp("ts_b.txt");
+  std::string ta = "0 1/60\n1 1/60\n2 1/60\n", tb = "0/1\n1001 1/60060\n2002 1/60060\n";
+  write_raw(a, ta.data(), ta.size());
+  write_raw(b, tb.data(), tb.size());
+  EXPECT_EQ(read_timestamps(a), read_timestamps(b));
+  std::string tc = "0 1/60\n1 1/60\n3 1/60\n";
+  write_raw(b, tc.data(), tc.size());
+  EXPECT_NE(read_timestamps(a), read_timestamps(b));
+  std::string bad = "zero\n";
+  write_raw(b, bad.data(), bad.size());
+  EXPECT_THROW(read_timestamps(b), std::runtime_error);
 }
 
 // PNG: what write_png writes reads back, and every row filter decodes (other writers use them).
@@ -249,4 +316,11 @@ TEST(Image, PngRoundTripAndFilters) {
   ImageU8 dec = read_png(tmp("filters.png"));
   EXPECT_EQ(dec.channels, 3);
   EXPECT_EQ(dec.v, rgb.v);
+  // colour-key transparency would make an RGB file translucent: refused, not ignored
+  std::vector<uint8_t> keyed(f.begin(), f.end() - 12);
+  f = std::move(keyed);
+  chunk("tRNS", {0, 0, 0, 0, 0, 0});
+  chunk("IEND", {});
+  write_raw(tmp("trns.png"), f.data(), f.size());
+  EXPECT_THROW(read_png(tmp("trns.png")), std::runtime_error);
 }

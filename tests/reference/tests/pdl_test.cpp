@@ -59,4 +59,10 @@ TEST(Pdl, RejectsDefects) {
   B w = sample();
   w.d.background[3] = 128;                       // translucent background
   bad(w.bytes());
+  B m = sample();
+  m.d.verbs[5] = pdl::LineTo;                    // the second path starts without a current point
+  m.d.verbs[6] = pdl::LineTo;
+  m.d.verbs.insert(m.d.verbs.begin() + 7, pdl::LineTo);
+  m.d.paths[1].verb_count = 5;
+  bad(m.bytes());
 }

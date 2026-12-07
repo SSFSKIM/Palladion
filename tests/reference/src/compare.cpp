@@ -17,21 +17,24 @@ std::string fmt(const char* f, double v) {
   return b;
 }
 
-// Channels compared between two images, with RGB against opaque RGBA allowed.
-int common_channels(const ImageU8& a, const ImageU8& b) {
+// An image without alpha is read as opaque RGBA, so whether a side carries its redundant alpha
+// never changes a measure (S1 calibrated PSNR over RGBA).
+ImageU8 with_alpha(const ImageU8& m) {
+  if (m.channels != 3) return m;
+  ImageU8 o{m.width, m.height, 4, std::vector<uint8_t>(m.pixels() * 4)};
+  for (size_t p = 0; p < m.pixels(); ++p) {
+    std::copy_n(&m.v[p * 3], 3, &o.v[p * 4]);
+    o.v[p * 4 + 3] = 255;
+  }
+  return o;
+}
+
+void same_shape(const ImageU8& a, const ImageU8& b) {
   if (a.width != b.width || a.height != b.height)
     throw std::runtime_error("image sizes differ: " + std::to_string(a.width) + "x" + std::to_string(a.height) + " and " +
                              std::to_string(b.width) + "x" + std::to_string(b.height));
-  if (a.channels == b.channels) return a.channels;
-  auto opaque = [](const ImageU8& m) {
-    for (size_t p = 0; p < m.pixels(); ++p)
-      if (m.v[p * 4 + 3] != 255) return false;
-    return true;
-  };
-  if (a.channels == 3 && b.channels == 4 && opaque(b)) return 3;
-  if (a.channels == 4 && b.channels == 3 && opaque(a)) return 3;
-  throw std::runtime_error("channel counts differ (" + std::to_string(a.channels) + " and " + std::to_string(b.channels) +
-                           ") and the extra channel is not an opaque alpha");
+  if (a.channels != b.channels)
+    throw std::runtime_error("channel counts differ: " + std::to_string(a.channels) + " and " + std::to_string(b.channels));
 }
 
 double quantile(std::vector<double> v, double q) {  // linear interpolation between order statistics
@@ -70,13 +73,6 @@ double plane_mse(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
   }
   return a.empty() ? 0.0 : double(s) / double(a.size());
 }
-double frame_mse(const YuvFrame& a, const YuvFrame& b) {  // over every sample of every plane
-  double n = double(a.y.size() + a.u.size() + a.v.size());
-  return (plane_mse(a.y, b.y) * double(a.y.size()) + plane_mse(a.u, b.u) * double(a.u.size()) +
-          plane_mse(a.v, b.v) * double(a.v.size())) /
-         n;
-}
-
 }  // namespace
 
 size_t CodeDiff::over(int t) const {
@@ -85,8 +81,10 @@ size_t CodeDiff::over(int t) const {
   throw std::logic_error("CodeDiff::over: threshold " + std::to_string(t) + " was not measured");
 }
 
-CodeDiff diff_codes(const ImageU8& ref, const ImageU8& cand, const std::vector<int>& thresholds) {
-  int c = common_channels(ref, cand);
+CodeDiff diff_codes(const ImageU8& ref_in, const ImageU8& cand_in, const std::vector<int>& thresholds) {
+  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  same_shape(ref, cand);
+  int c = ref.channels;
   CodeDiff d;
   d.width = ref.width;
   d.height = ref.height;
@@ -116,8 +114,10 @@ CodeDiff diff_codes(const ImageU8& ref, const ImageU8& cand, const std::vector<i
   return d;
 }
 
-ImageU8 diff_heatmap(const ImageU8& ref, const ImageU8& cand) {
-  int c = common_channels(ref, cand);
+ImageU8 diff_heatmap(const ImageU8& ref_in, const ImageU8& cand_in) {
+  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  same_shape(ref, cand);
+  int c = ref.channels;
   ImageU8 h{ref.width, ref.height, 3, std::vector<uint8_t>(ref.pixels() * 3)};
   for (size_t p = 0; p < ref.pixels(); ++p) {
     int m = 0;
@@ -133,8 +133,9 @@ ImageU8 diff_heatmap(const ImageU8& ref, const ImageU8& cand) {
   return h;
 }
 
-Bleed bleed(const ImageU8& ref, const ImageU8& cand, const ImageF32& cov, int erode) {
-  common_channels(ref, cand);
+Bleed bleed(const ImageU8& ref_in, const ImageU8& cand_in, const ImageF32& cov, int erode) {
+  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  same_shape(ref, cand);
   if (cov.width != ref.width || cov.height != ref.height || cov.channels != 1)
     throw std::runtime_error("bleed: the union coverage must be one channel of the image's size");
   if (ref.channels < 3 || cand.channels < 3) throw std::runtime_error("bleed: colour images needed");
@@ -183,6 +184,8 @@ CoverageError coverage_error(const ImageF32& ref, const ImageF32& cand, int chan
   for (int y = 0; y < ref.height; ++y)
     for (int x = 0; x < ref.width; ++x) {
       double r = ref.at(x, y)[0], a = cand.at(x, y)[channel], e = std::fabs(a - r);
+      if (!std::isfinite(r) || !std::isfinite(a))
+        throw std::runtime_error("coverage_error: non-finite value at pixel (" + std::to_string(x) + ", " + std::to_string(y) + ")");
       if (e > c.max) {
         c.max = e;
         c.worst_x = x;
@@ -247,8 +250,9 @@ double ciede2000(const Lab& p, const Lab& q) {
   return std::sqrt(l * l + c * c + h * h + RT * c * h);
 }
 
-DeltaE delta_e2000(const ImageU8& ref, const ImageU8& cand, double threshold) {
-  common_channels(ref, cand);
+DeltaE delta_e2000(const ImageU8& ref_in, const ImageU8& cand_in, double threshold) {
+  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  same_shape(ref, cand);
   if (ref.channels < 3 || cand.channels < 3) throw std::runtime_error("delta_e2000: colour images needed");
   DeltaE d;
   d.threshold = threshold;
@@ -302,38 +306,46 @@ std::vector<YuvFrame> read_yuv_frames(const std::string& path, int w, int h, Yuv
   return out;
 }
 
-DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector<YuvFrame>& dec, int window, int threads) {
+DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector<YuvFrame>& dec, bool search, int window,
+                             int threads) {
   DecodeCompare r;
   r.source_frames = src.size();
   r.decoded_frames = dec.size();
+  r.searched = search;
+  r.window = search ? window : 0;
+  for (const auto* list : {&src, &dec})
+    for (const auto& f : *list)
+      if (f.y.size() != src[0].y.size() || f.u.size() != src[0].u.size() || f.v.size() != src[0].v.size())
+        throw std::runtime_error("yuv frame sizes differ");
   size_t n = std::min(src.size(), dec.size());
-  for (size_t i = 0; i < n; ++i)
-    if (src[i].y.size() != dec[i].y.size() || src[i].u.size() != dec[i].u.size() || src[i].v.size() != dec[i].v.size() ||
-        src[i].y.size() != src[0].y.size() || src[i].u.size() != src[0].u.size())
-      throw std::runtime_error("yuv frame sizes differ");
-  for (const auto& f : src)
-    if (f.y.size() != src[0].y.size() || f.u.size() != src[0].u.size() || f.v.size() != src[0].v.size())
-      throw std::runtime_error("yuv source frame sizes differ");
   r.frames.resize(n);
+  auto planes = [](const YuvFrame& f) { return std::array<const std::vector<uint8_t>*, 3>{&f.y, &f.u, &f.v}; };
   std::atomic<size_t> next{0};
   auto work = [&]() {
     for (size_t i; (i = next.fetch_add(1)) < n;) {
       DecodeCompare::Frame& F = r.frames[i];
-      const YuvFrame &s = src[i], &d = dec[i];
-      F.plane_psnr_db = {psnr(plane_mse(s.y, d.y)), psnr(plane_mse(s.u, d.u)), psnr(plane_mse(s.v, d.v))};
-      F.own_mse = frame_mse(s, d);
-      F.best_other_mse = std::numeric_limits<double>::infinity();
-      F.nearest_source = i;
+      auto s = planes(src[i]), d = planes(dec[i]);
+      for (int p = 0; p < 3; ++p) {
+        F.own_mse[size_t(p)] = plane_mse(*s[size_t(p)], *d[size_t(p)]);
+        F.plane_psnr_db[size_t(p)] = psnr(F.own_mse[size_t(p)]);
+        F.best_other_mse[size_t(p)] = std::numeric_limits<double>::infinity();
+        F.nearest_source[size_t(p)] = i;
+      }
+      if (!search) continue;
       size_t lo = window > 0 && i > size_t(window) ? i - size_t(window) : 0;
       size_t hi = window > 0 ? std::min(src.size(), i + size_t(window) + 1) : src.size();
-      double best = F.own_mse;
+      std::array<double, 3> nearest = F.own_mse;
       for (size_t k = lo; k < hi; ++k) {
         if (k == i) continue;
-        double m = frame_mse(src[k], d);
-        F.best_other_mse = std::min(F.best_other_mse, m);
-        if (m < best) {
-          best = m;
-          F.nearest_source = k;
+        auto o = planes(src[k]);
+        for (int p = 0; p < 3; ++p) {
+          double m = plane_mse(*o[size_t(p)], *d[size_t(p)]);
+          double& best = F.best_other_mse[size_t(p)];
+          if (m < best) best = m;
+          if (m < nearest[size_t(p)]) {
+            nearest[size_t(p)] = m;
+            F.nearest_source[size_t(p)] = k;
+          }
         }
       }
     }
@@ -343,18 +355,51 @@ DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector
   for (int t = 1; t < T; ++t) pool.emplace_back(work);
   work();
   for (auto& t : pool) t.join();
-  r.bit_exact = src.size() == dec.size();
-  r.all_nearest_own = n > 0;
-  for (const auto& F : r.frames) {
-    for (const auto& p : F.plane_psnr_db) {
-      if (p) {
+  r.bit_exact = n > 0 && src.size() == dec.size();
+  r.all_nearest_own = search && n > 0;
+  for (const auto& F : r.frames)
+    for (int p = 0; p < 3; ++p) {
+      if (const auto& v = F.plane_psnr_db[size_t(p)]) {
         r.bit_exact = false;
-        r.min_plane_psnr_db = r.min_plane_psnr_db ? std::min(*r.min_plane_psnr_db, *p) : *p;
+        r.min_plane_psnr_db = r.min_plane_psnr_db ? std::min(*r.min_plane_psnr_db, *v) : *v;
       }
+      if (!(F.own_mse[size_t(p)] < F.best_other_mse[size_t(p)])) r.all_nearest_own = false;
     }
-    if (!(F.own_mse < F.best_other_mse)) r.all_nearest_own = false;
-  }
   return r;
+}
+
+std::vector<std::pair<long long, long long>> read_timestamps(const std::string& path) {
+  std::vector<uint8_t> b = read_file(path);
+  std::string text(b.begin(), b.end());
+  std::vector<std::pair<long long, long long>> out;
+  size_t pos = 0;
+  int line = 0;
+  while (pos < text.size()) {
+    size_t e = text.find('\n', pos);
+    std::string l = text.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+    pos = e == std::string::npos ? text.size() : e + 1;
+    ++line;
+    if (l.find_first_not_of(" \t\r") == std::string::npos) continue;
+    long long pts = 1, num = 0, den = 1;
+    char tail = 0;
+    if (std::sscanf(l.c_str(), "%lld %lld/%lld %c", &pts, &num, &den, &tail) == 3) {
+    } else if (std::sscanf(l.c_str(), "%lld/%lld %c", &num, &den, &tail) == 2) {
+      pts = 1;
+    } else {
+      throw std::runtime_error(path + ":" + std::to_string(line) + ": expected 'PTS NUM/DEN' or 'NUM/DEN'");
+    }
+    if (den <= 0) throw std::runtime_error(path + ":" + std::to_string(line) + ": denominator must be positive");
+    __int128 n = __int128(pts) * num, d = den;
+    __int128 a = n < 0 ? -n : n, g = d;
+    while (a) {
+      __int128 t = g % a;
+      g = a;
+      a = t;
+    }
+    if (g == 0) g = 1;
+    out.push_back({(long long)(n / g), (long long)(d / g)});
+  }
+  return out;
 }
 
 bool Verdict::pass() const {
@@ -383,11 +428,14 @@ bool apply_image_profile(const std::string& p, const CodeDiff& d, const std::opt
     double frac = px ? double(d.over(1)) / double(px) : 0.0;
     out.checks.push_back({"fraction of pixels beyond 1 code <= 0.0001", frac <= 1e-4, fmt("%.6g", frac)});
     out.checks.push_back({"max_abs_code <= 8", d.max_abs_code <= 8, std::to_string(d.max_abs_code)});
-    if (e) out.checks.push_back({"entity fraction differing <= 0.00001", e->fraction() <= 1e-5, fmt("%.6g", e->fraction())});
+    if (!e) throw std::runtime_error("profile xbackend-3d needs the entity measure (--entity)");
+    if (e->pixels != px) throw std::runtime_error("the entity buffers are not the colour frame's size");
+    out.checks.push_back({"entity fraction differing <= 0.00001", e->fraction() <= 1e-5, fmt("%.6g", e->fraction())});
   } else if (p == "psnr-48") {
     psnr_at_least(d, 48.0, out);
   } else if (p == "f-abut-white") {
     if (!b) throw std::runtime_error("profile f-abut-white needs the bleed measure (--interior)");
+    if (b->erode != 1) throw std::runtime_error("profile f-abut-white is registered with an erosion of 1 pixel");
     out.checks.push_back({"zero bleed on the eroded interior", b->zero_bleed(),
                           std::to_string(b->bleed_code[0]) + "," + std::to_string(b->bleed_code[1]) + "," +
                               std::to_string(b->bleed_code[2]) + " over " + std::to_string(b->interior_pixels) + " px"});
@@ -407,7 +455,7 @@ bool apply_coverage_profile(const std::string& p, const CoverageError& c, Verdic
 
 bool apply_decode_profile(const std::string& p, const DecodeCompare& d, Verdict& out) {
   auto count = [&]() {
-    out.checks.push_back({"frame counts equal", d.source_frames == d.decoded_frames,
+    out.checks.push_back({"frame counts equal and non-zero", d.source_frames == d.decoded_frames && d.decoded_frames > 0,
                           std::to_string(d.source_frames) + " sources, " + std::to_string(d.decoded_frames) + " decoded"});
   };
   auto planes = [&]() {
@@ -415,11 +463,15 @@ bool apply_decode_profile(const std::string& p, const DecodeCompare& d, Verdict&
     out.checks.push_back({"every plane >= 35 dB", ok, d.min_plane_psnr_db ? fmt("min %.3f dB", *d.min_plane_psnr_db) : "identical"});
   };
   if (p == "decode") {
+    if (!d.searched || d.window != 0)
+      throw std::runtime_error("profile decode needs the nearest-source search over every source (no --window)");
     count();
     planes();
-    out.checks.push_back({"every frame nearest its own source", d.all_nearest_own, ""});
+    out.checks.push_back({"every plane nearest its own source", d.all_nearest_own, ""});
   } else if (p == "decode-scene") {
+    if (!d.timestamps_equal) throw std::runtime_error("profile decode-scene needs the timestamps (--timestamps)");
     count();
+    out.checks.push_back({"timestamps exact", *d.timestamps_equal, ""});
     planes();
   } else if (p == "lossless") {
     count();

@@ -5,6 +5,33 @@ buffers built from them across the Mac and the L4), and the platform libm is not
 to round its transcendental functions the same way everywhere. These are musl's ports of
 fdlibm's kernels and medium-range argument reduction (error under 1 ulp), which CPython
 evaluates in a fixed order with no fused multiply-add, so every host gets the same bits.
+
+The kernels and the reduction are translated from musl's src/math/__sin.c, __cos.c, __tan.c
+and __rem_pio2.c, which derive from FreeBSD's msun and carry Sun's notice, preserved here:
+
+  ====================================================
+  Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+  Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.  (__tan.c)
+
+  Developed at SunPro, a Sun Microsystems, Inc. business.
+  Permission to use, copy, modify, and distribute this
+  software is freely granted, provided that this notice
+  is preserved.
+  ====================================================
+
+musl's own changes to those files are under its MIT licence:
+Copyright (c) 2005-2020 Rich Felker, et al. Permission is hereby granted, free of charge, to
+any person obtaining a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions: The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE
+OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 import struct
 

@@ -41,7 +41,14 @@ uint8_t to_code(float v) { return uint8_t(std::floor(std::clamp(double(v), 0.0, 
 
 ImageU8 to_codes(const ImageF32& img) {
   ImageU8 o{img.width, img.height, img.channels, std::vector<uint8_t>(img.v.size())};
-  for (size_t i = 0; i < img.v.size(); ++i) o.v[i] = to_code(img.v[i]);
+  for (size_t i = 0; i < img.v.size(); ++i) {
+    if (!std::isfinite(img.v[i])) {
+      size_t p = i / size_t(img.channels);
+      throw std::runtime_error("non-finite sample at pixel (" + std::to_string(p % size_t(img.width)) + ", " +
+                               std::to_string(p / size_t(img.width)) + ")");
+    }
+    o.v[i] = to_code(img.v[i]);
+  }
   return o;
 }
 
@@ -52,7 +59,9 @@ std::vector<uint8_t> read_file(const std::string& path) {
   uint8_t tmp[1 << 16];
   size_t k;
   while ((k = std::fread(tmp, 1, sizeof tmp, f)) > 0) buf.insert(buf.end(), tmp, tmp + k);
+  bool failed = std::ferror(f) != 0;
   std::fclose(f);
+  if (failed) throw std::runtime_error("cannot read " + path);
   return buf;
 }
 
@@ -94,6 +103,8 @@ ImageU8 read_png(const std::string& path) {
       ihdr = true;
     } else if (std::memcmp(type, "IDAT", 4) == 0) {
       z.insert(z.end(), d, d + n);
+    } else if (std::memcmp(type, "tRNS", 4) == 0) {
+      throw std::runtime_error(path + ": colour-key transparency (tRNS) is not read");
     } else if (std::memcmp(type, "IEND", 4) == 0) {
       break;
     }

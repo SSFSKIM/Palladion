@@ -30,7 +30,8 @@ struct View {
 };
 // Codes of each patch through the view: OCIO's CPU processor with lossless optimisation and
 // float32 in and out, then floor(clamp(v, 0, 1) * 255 + 0.5). RGB, kPatchWidth wide. Patches
-// whose output is not finite are listed and carry code 0; a comparison skips them.
+// whose output is not finite are listed and carry code 0; `compare` skips them, and
+// `pld-ocio-check compare` fails when there are any.
 struct Expected {
   ImageU8 codes;
   std::vector<int> non_finite;  // patch indices
