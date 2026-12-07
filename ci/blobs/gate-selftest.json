@@ -1,0 +1,10 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "selftest.bin",
+      "blob": "sha256:3409eedba623906b88edcad8ee75339c5b15a5395ed668f6b384f346acf86042",
+      "size": 1048576
+    }
+  ]
+}
