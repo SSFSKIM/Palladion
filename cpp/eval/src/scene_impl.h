@@ -40,6 +40,8 @@ struct ValueSource {
 
 /// What the evaluator computes once per clip, when first asked (captures.h): a
 /// clip's start and end values where they read another node, and its captures.
+/// Computing one never re-enters its flag: ClipGraph::check (captures.cpp) refuses
+/// at creation, as EXPR_READ_CYCLE, computations that need one another.
 struct ClipMemo {
   std::once_flag start_once, end_once, capture_once;
   Vec4 start{}, end{};
