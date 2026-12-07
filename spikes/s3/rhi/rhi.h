@@ -14,7 +14,8 @@
 //    dynamic offsets and no push constants; per-draw data is indexed with a per-instance vertex attribute.
 //  * Clip space is x right, y up, z in [0,1]; framebuffer origin is top-left; front faces are CCW by default.
 //  * Buffer<->texture copies state bytesPerRow, a multiple of 256.
-//  * Sample counts are 1 or 4. A multisampled texture can be an attachment and a textureLoad source, nothing else.
+//  * Sample counts are 1 or 4, or 8 where caps().sampleCounts has it. A multisampled texture can be an attachment and
+//    a textureLoad source, nothing else.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -66,7 +67,7 @@ enum ShaderStage : uint32_t { kStageVertex = 1, kStageFragment = 2, kStageComput
 struct TextureDesc {
     Format format = Format::Undefined;
     uint32_t width = 0, height = 0;
-    uint32_t sampleCount = 1;   // 1 or 4
+    uint32_t sampleCount = 1;   // 1 or 4; 8 where caps().sampleCounts has it
     uint32_t usage = 0;         // TextureUsage bits
     const char* label = "";
 };
@@ -262,6 +263,9 @@ struct Caps {
     bool rg32FloatMsaa = false; // RG32Float as a 4x multisampled attachment (never on core WebGPU)
     uint64_t maxStorageBufferBindingSize = 0;
     uint32_t maxColorAttachmentBytesPerSample = 0;  // 0 = unlimited (native)
+    // Multisample counts usable for the forward targets (rgba16float, rg16uint, r8unorm, depth32float as attachment and
+    // load source), as a mask whose bit values are the counts (Vulkan VkSampleCountFlags): 1|4 on every device.
+    uint32_t sampleCounts = 1 | 4;
 };
 
 struct MemoryStats {

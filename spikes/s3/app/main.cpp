@@ -1,11 +1,12 @@
 // Palladion S3 spike — the Tier-1 prototype's command line.
 //   s3 render   --backend B --shader-dir D [--shaders V] --list w3d.bin [--technique T] [--size WxH] [--steps N]
 //               [--layer-cap N] [--frames first:count:stride] [--repeat R] [--out DIR] [--dump-raw] [--keep-float]
-//               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL]
-//   s3 fixtures --backend B --shader-dir D [--shaders V] [--technique T[,T...]|all] [--only NAME] [--out DIR]
+//               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL] [--samples 4|8]
+//   s3 fixtures --backend B --shader-dir D [--shaders V] [--technique T[,T...]|all] [--only NAME] [--out DIR] [--samples 4|8]
 //   s3 diff     --a PREFIX --b PREFIX --size WxH [--png FILE]
 //   s3 s1       --backend B --shader-dir D [--shaders V] --capture X.s1cap --expected X.expected.rgba8 --expected-b4 X.expected-b4.rgba8 [--repeat R] [--out PNG]
 // render also takes --s1-overlay X.s1cap: the Screen overlay is S1's Tier-0 resolve of that capture.
+// --samples 8 defaults --shaders to the 8x variant (spirv8 / metal8, built by tools/build_shaders.py --samples 8).
 // Techniques: peel, peelkey, dual, abuf, abufpix.
 #include "common.h"
 #include "renderer/renderer.h"
@@ -62,10 +63,15 @@ uint64_t fnv(const void* data, size_t n) {
 
 struct Spread { double mn = 1e300, mx = 0, sum = 0; uint32_t n = 0; void add(double v) { mn = std::min(mn, v); mx = std::max(mx, v); sum += v; n++; } double mean() const { return n ? sum / n : 0; } };
 
+std::string variantFor(int argc, char** argv, const std::string& backend, uint32_t samples) {
+    return app::argValue(argc, argv, "--shaders", (app::defaultVariant(backend) + (samples == 4 ? "" : std::to_string(samples))).c_str());
+}
+
 int cmdRender(int argc, char** argv) {
     std::string backend = app::argValue(argc, argv, "--backend", "vulkan");
     std::string shaderDir = app::argValue(argc, argv, "--shader-dir", "out");
-    std::string variant = app::argValue(argc, argv, "--shaders", app::defaultVariant(backend).c_str());
+    const uint32_t samples = uint32_t(atoi(app::argValue(argc, argv, "--samples", "4")));
+    std::string variant = variantFor(argc, argv, backend, samples);
     std::string listPath = app::argValue(argc, argv, "--list", "w3d.bin");
     std::string outDir = app::argValue(argc, argv, "--out", "");
     std::string statsPath = app::argValue(argc, argv, "--stats", "");
@@ -87,6 +93,7 @@ int cmdRender(int argc, char** argv) {
     const bool noHash = app::argFlag(argc, argv, "--no-hash");   // throughput runs: no 16 MB byte-wise hash per frame on the CPU
     if (inflight > 4) { fprintf(stderr, "--inflight is at most 4\n"); return 2; }
     opt.framesInFlight = std::max(1u, inflight);
+    opt.samples = samples;
     uint32_t first = 0, count = 1, stride = 1;
     sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
     uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "1")));
@@ -109,8 +116,8 @@ int cmdRender(int argc, char** argv) {
     Renderer r(dev.get(), &lib, &list, opt);
     if (!r.ok() || dev->errorCount()) { fprintf(stderr, "renderer setup failed (errors=%u)\n", dev->errorCount()); return 1; }
     const RenderOptions& o = r.options();
-    printf("backend=%s adapter=\"%s\" shaders=%s technique=%s size=%ux%u steps=%u layerCap=%u sync=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(),
-           variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, syncName(dopt.sync));
+    printf("backend=%s adapter=\"%s\" shaders=%s technique=%s size=%ux%u steps=%u layerCap=%u samples=%u sync=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(),
+           variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, o.samples, syncName(dopt.sync));
     if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
 
     FILE* sf = statsPath.empty() ? nullptr : fopen(statsPath.c_str(), "a");
@@ -138,11 +145,11 @@ int cmdRender(int argc, char** argv) {
                      "{\"tag\":\"%s\",\"backend\":\"%s\",\"sync\":\"%s\",\"shaders\":\"%s\",\"technique\":\"%s\",\"w\":%u,\"h\":%u,\"steps\":%u,\"layerCap\":%u,\"rep\":%u,\"frame\":%u,"
                      "\"gpuMs\":%.3f,\"wallMs\":%.3f,\"phases\":{%s},\"layers\":%u,\"maxDepthComplexity\":%u,\"peelCapExceeded\":%d,\"edgePixels\":%u,\"edgeOverflow\":%d,"
                      "\"abufNodes\":%" PRIu64 ",\"abufBands\":%u,\"abufRetries\":%u,\"submits\":%u,\"peakTextureBytes\":%" PRIu64 ",\"peakBufferBytes\":%" PRIu64
-                     ",\"driverBytes\":%" PRIu64 ",\"errors\":%u,\"imageHash\":\"%016" PRIx64 "\",\"entityHash\":\"%016" PRIx64 "\"}",
+                     ",\"driverBytes\":%" PRIu64 ",\"errors\":%u,\"imageHash\":\"%016" PRIx64 "\",\"entityHash\":\"%016" PRIx64 "\",\"samples\":%u}",
                      tag.c_str(), dev->caps().backend.c_str(), syncName(dopt.sync), variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, rep, frame, st.gpuMsTotal,
                      st.wallMs, phases.c_str(), st.layersRendered, st.maxDepthComplexity, int(st.peelCapExceeded), st.edgePixels, int(st.edgeOverflow), st.abufNodes,
                      st.abufBands, st.abufRetries, st.submits, ms.peakTextureBytes, ms.peakBufferBytes, ms.driverBytes, dev->errorCount(),
-                     noHash ? 0 : fnv(out.rgba8.data(), out.rgba8.size()), noHash ? 0 : fnv(out.entity.data(), out.entity.size() * 4));
+                     noHash ? 0 : fnv(out.rgba8.data(), out.rgba8.size()), noHash ? 0 : fnv(out.entity.data(), out.entity.size() * 4), o.samples);
             puts(line);
             if (sf) { fputs(line, sf); fputc('\n', sf); }
             if (st.peelCapExceeded) printf("PEEL_CAP_EXCEEDED frame=%u cap=%u depthComplexity=%u\n", frame, o.layerCap, st.maxDepthComplexity);
@@ -224,7 +231,8 @@ int cmdRender(int argc, char** argv) {
 int cmdFixtures(int argc, char** argv) {
     std::string backend = app::argValue(argc, argv, "--backend", "vulkan");
     std::string shaderDir = app::argValue(argc, argv, "--shader-dir", "out");
-    std::string variant = app::argValue(argc, argv, "--shaders", app::defaultVariant(backend).c_str());
+    const uint32_t samples = uint32_t(atoi(app::argValue(argc, argv, "--samples", "4")));
+    std::string variant = variantFor(argc, argv, backend, samples);
     std::string techs = app::argValue(argc, argv, "--technique", "all");
     std::string only = app::argValue(argc, argv, "--only", "");
     std::string outDir = app::argValue(argc, argv, "--out", "");
@@ -233,7 +241,7 @@ int cmdFixtures(int argc, char** argv) {
     dopt.sync = parseSync(argc, argv);
     auto dev = app::createDevice(backend, dopt);
     app::ShaderLib lib(dev.get(), shaderDir, variant);
-    printf("backend=%s adapter=\"%s\" shaders=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(), variant.c_str());
+    printf("backend=%s adapter=\"%s\" shaders=%s samples=%u\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(), variant.c_str(), samples);
     if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
     std::vector<Technique> list;
     for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel}) {
@@ -249,7 +257,7 @@ int cmdFixtures(int argc, char** argv) {
                 std::vector<uint8_t> rgb(size_t(w) * h * 3);
                 for (size_t i = 0; i < size_t(w) * h; ++i) memcpy(&rgb[i * 3], &px[i * 4], 3);
                 stbi_write_png((outDir + "/" + n + "_" + dev->caps().backend + "_" + techniqueName(t) + ".png").c_str(), int(w), int(h), 3, rgb.data(), int(w) * 3);
-            });
+            }, samples);
             run++;
             if (!res.pass) failed++;
             printf("FIXTURE %-14s technique=%-8s %s  %s\n", name.c_str(), techniqueName(t), res.pass ? "PASS" : "FAIL", res.report.c_str());

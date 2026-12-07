@@ -565,6 +565,35 @@ public:
         caps_.rg32FloatMsaa = msaa4(VK_FORMAT_R32G32_SFLOAT);
         caps_.maxStorageBufferBindingSize = props.limits.maxStorageBufferRange;
         caps_.maxColorAttachmentBytesPerSample = 0;
+        {   // Multisample counts: the device limits for colour, integer colour and depth attachments and loads, and the
+            // image-format sample counts of every forward-target format (attachment + sampled usage).
+            VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            p2.pNext = &p12;
+            vkGetPhysicalDeviceProperties2(phys, &p2);
+            const VkPhysicalDeviceLimits& L = props.limits;
+            uint32_t mask = L.framebufferColorSampleCounts & L.framebufferDepthSampleCounts & p12.framebufferIntegerColorSampleCounts &
+                            L.sampledImageColorSampleCounts & L.sampledImageIntegerSampleCounts & L.sampledImageDepthSampleCounts;
+            const bool manifest = getenv("S3_VK_MANIFEST") != nullptr;
+            if (manifest)
+                fprintf(stderr, "[vulkan][manifest] samples limits: framebufferColor=0x%x framebufferIntegerColor=0x%x framebufferDepth=0x%x sampledColor=0x%x sampledInteger=0x%x sampledDepth=0x%x storageImage=0x%x (bit value = count)\n",
+                        L.framebufferColorSampleCounts, p12.framebufferIntegerColorSampleCounts, L.framebufferDepthSampleCounts, L.sampledImageColorSampleCounts,
+                        L.sampledImageIntegerSampleCounts, L.sampledImageDepthSampleCounts, L.storageImageSampleCounts);
+            const VkImageUsageFlags CA = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, DA = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            const struct { const char* name; VkFormat f; VkImageUsageFlags u; bool forward; } sf[] = {
+                {"rgba16float", VK_FORMAT_R16G16B16A16_SFLOAT, CA, true}, {"rg16uint", VK_FORMAT_R16G16_UINT, CA, true}, {"r8unorm", VK_FORMAT_R8_UNORM, CA, true},
+                {"depth32float", VK_FORMAT_D32_SFLOAT, DA, true}, {"rg32float", VK_FORMAT_R32G32_SFLOAT, CA, false}, {"r32uint", VK_FORMAT_R32_UINT, CA, false},
+                {"rgba8unorm", VK_FORMAT_R8G8B8A8_UNORM, CA, false}, {"rgba32float", VK_FORMAT_R32G32B32A32_SFLOAT, CA, false}};
+            for (auto& f : sf) {
+                VkImageFormatProperties ip{};
+                const uint32_t c = vkGetPhysicalDeviceImageFormatProperties(phys, f.f, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, f.u, 0, &ip) == VK_SUCCESS ? uint32_t(ip.sampleCounts) : 0u;
+                if (f.forward) mask &= c;
+                if (manifest) fprintf(stderr, "[vulkan][manifest] samples format %-12s sampleCounts=0x%x (2x=%d 4x=%d 8x=%d 16x=%d)%s\n", f.name, c, (c & 2) != 0, (c & 4) != 0, (c & 8) != 0,
+                                      (c & 16) != 0, f.forward ? " forward target" : "");
+            }
+            caps_.sampleCounts = mask & (1 | 4 | 8);   // the counts the renderer has shader variants for
+            if (manifest) fprintf(stderr, "[vulkan][manifest] samples caps.sampleCounts=0x%x (8x %s)\n", caps_.sampleCounts, (caps_.sampleCounts & 8) ? "available" : "absent");
+        }
         if (getenv("S3_VK_MANIFEST")) {
             struct F { const char* name; VkFormat f; bool color; };
             F fs[] = {{"rgba16float", VK_FORMAT_R16G16B16A16_SFLOAT, true}, {"rg16uint", VK_FORMAT_R16G16_UINT, true}, {"rgba8uint", VK_FORMAT_R8G8B8A8_UINT, true},
@@ -611,7 +640,7 @@ public:
         ci.extent = {d.width, d.height, 1};
         ci.mipLevels = 1;
         ci.arrayLayers = 1;
-        ci.samples = d.sampleCount == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+        ci.samples = VkSampleCountFlagBits(d.sampleCount);   // 1, 4 or 8: the flag bit values are the counts
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         if (d.usage & kTexRenderAttachment) ci.usage |= fi.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (d.usage & kTexSampled) ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -812,7 +841,7 @@ public:
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;   // with the flipped viewport, CCW in the interface's clip space
         rs.lineWidth = 1.0f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        ms.rasterizationSamples = d.sampleCount == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+        ms.rasterizationSamples = VkSampleCountFlagBits(d.sampleCount);
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         if (d.depth.format != Format::Undefined) {
             ds.depthTestEnable = VK_TRUE;
