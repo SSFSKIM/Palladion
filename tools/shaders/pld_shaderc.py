@@ -41,6 +41,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -518,12 +519,13 @@ def run(cmd: list[str], cwd: Path = ROOT) -> str:
 def metal_entry_groups(common: list[str], base: Path, out_dir: Path, entry: dict) -> set[int]:
     """The ParameterBlock groups one entry point touches on Metal. A whole-module MSL compile hands every block to
     every entry function, so this compiles the entry point alone and reads which blocks its reflection marks used."""
-    stem = out_dir / f"entry.{entry['name']}"
-    run(common + ["-target", "metal", "-entry", entry["name"], "-stage", entry["stage"], "-o", f"{stem}.metal",
-                  "-reflection-json", f"{stem}.json"], base)
-    refl = json.loads(Path(f"{stem}.json").read_text())
-    Path(f"{stem}.metal").unlink()
-    Path(f"{stem}.json").unlink()
+    # A scratch directory of its own: the build compiles modules concurrently into one output directory, and entry
+    # names repeat across modules.
+    with tempfile.TemporaryDirectory(prefix="entry.", dir=out_dir) as scratch:
+        stem = Path(scratch) / entry["name"]
+        run(common + ["-target", "metal", "-entry", entry["name"], "-stage", entry["stage"], "-o", f"{stem}.metal",
+                      "-reflection-json", f"{stem}.json"], base)
+        refl = json.loads(Path(f"{stem}.json").read_text())
     return {b["binding"]["index"] for b in refl["entryPoints"][0].get("bindings", [])
             if b["binding"].get("kind") == "constantBuffer" and b["binding"].get("used")}
 

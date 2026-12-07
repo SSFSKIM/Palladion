@@ -196,6 +196,22 @@ def test_a_relative_output_directory_is_accepted(tmp_path, monkeypatch):
     assert sorted(p.name for p in (tmp_path / "out").iterdir() if p.name.startswith("entry.")) == []
 
 
+def test_modules_sharing_an_entry_name_compile_concurrently_into_one_directory(tmp_path):
+    # The build runs one compile per module into a shared output directory: per-entry scratch must not collide.
+    import concurrent.futures
+    out = tmp_path / "out"
+    srcs = []
+    for i in range(6):
+        srcs.append(tmp_path / f"mod{i}.slang")
+        srcs[-1].write_text(TWO_BLOCKS)
+    with concurrent.futures.ThreadPoolExecutor(len(srcs)) as pool:
+        for f in [pool.submit(shaderc.compile_module, src, out, "test::shaders", [], SLANGC, SPIRV_VAL, None)
+                  for src in srcs]:
+            f.result()
+    assert all((out / f"mod{i}.gen.cpp").exists() for i in range(len(srcs)))
+    assert not [p.name for p in out.iterdir() if "entry" in p.name]
+
+
 def test_entry_point_uniform_parameters_are_refused(tmp_path):
     text = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid cs(uint3 t : SV_DispatchThreadID, uniform float k) {}\n'
     with pytest.raises(shaderc.ShaderError, match="uniform parameter"):

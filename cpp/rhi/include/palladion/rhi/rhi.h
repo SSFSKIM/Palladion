@@ -36,7 +36,9 @@
 //    record is the other storage choice.
 //  * A pipeline's bind-group layouts cover what its entry points touch (ShaderEntryPoint::bindings, checked when the
 //    pipeline is created): each binding an entry point uses is in the layout at its group, of its kind, visible to
-//    its stage. Synchronisation is derived from the layouts, so they must not understate access.
+//    its stage. Synchronisation is derived from the layouts, so they must not understate access. The uses come from
+//    SPIR-V, so a module's resource use must not differ by target (no resource access under __target_switch); the
+//    toolchain checks this per group, not per binding.
 //  * Objects made from a BindGroupLayout (groups, pipelines) keep what they need of it: a layout may be destroyed
 //    while they live.
 //  * Clip space is x right, y up, z in [0, 1]; framebuffer origin top-left; counter-clockwise is front.
