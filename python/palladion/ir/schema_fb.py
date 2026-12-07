@@ -5018,6 +5018,7 @@ class CameraStep(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Radians, perspective: the vertical field of view.
     # CameraStep
     def VerticalFov(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -5025,6 +5026,8 @@ class CameraStep(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # Metres, orthographic: the full vertical extent; the horizontal extent is
+    # ortho_height x the output's aspect (the preset's width / height).
     # CameraStep
     def OrthoHeight(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -5109,6 +5112,8 @@ class ViewSection(object):
         return None
 
     # The 2D frame's width and height in units; Screen content's coordinates.
+    # Overlay frame units map to output pixels by output_width / frame_size.x, origin
+    # at the centre, +Y up; pixel row 0 is the top of the frame.
     # ViewSection
     def FrameSize(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
@@ -5119,6 +5124,8 @@ class ViewSection(object):
             return obj
         return None
 
+    # Scene radiance is in nits, scaled by 1 / (1.2 * 2^exposure_ev100) before the
+    # view transform.
     # ViewSection
     def ExposureEv100(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -5522,6 +5529,11 @@ def MaterialEnd(builder):
 
 
 
+# At equal depth the later draw in Tier1Section.draws is in front, then
+# sub-element order within a draw. A DisplayReferred draw shows
+# material.base_color.rgb as display-linear colour with alpha base_color.a, unlit,
+# emission ignored. A scene-referred draw with no light and a zero environment
+# shows its emission, with straight alpha base_color.a.
 class Tier1Draw(object):
     __slots__ = ['_tab']
 
