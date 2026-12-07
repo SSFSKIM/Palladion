@@ -54,6 +54,9 @@ protected:
     void submit() { ++batch; }  // the next pass belongs to the next submission
 };
 
+// Metal 4's ordering for an encoder `scope`; 0 stands for a queue-wide barrier that chains (Vulkan's).
+Ordering metal(uint64_t scope) { return {scope != 0, scope}; }
+
 const Use kWriteX(Buf* b) { return bufferUse(b, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true); }
 
 TEST_F(Sync, NothingPendingNeedsNothing) {
@@ -84,7 +87,7 @@ TEST_F(Sync, AnEncoderScopedBarrierIsRepeatedPerReadingEncoder) {
     auto read = [&](uint64_t scope) {
         std::vector<Use> uses = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
         Derived d;
-        derive(d, uses, 0, batch, true, noLayouts, stateOf, scope);
+        derive(d, uses, 0, batch, true, noLayouts, stateOf, metal(scope));
         return d;
     };
     pass({kWriteX(&x)}, 0, noLayouts);
@@ -110,7 +113,7 @@ TEST_F(Sync, WithoutChainingAWriteKeepsTheEarlierProducers) {
     auto use = [&](Use u, uint64_t scope) {
         std::vector<Use> uses = {u};
         Derived d;
-        derive(d, uses, 0, batch, true, noLayouts, stateOf, scope);
+        derive(d, uses, 0, batch, true, noLayouts, stateOf, metal(scope));
         return d;
     };
     const Use computeWrite = kWriteX(&x);
@@ -272,15 +275,15 @@ TEST_F(Sync, UploadsDependOnEarlierSubmissionsAndOnEachOther) {
     deriveUpload(a, uploadUse(&x), batch, 0, sameVulkanLayout, x.sync);
     ASSERT_EQ(a.leading.memory.size(), 1u);
     EXPECT_EQ(a.leading.memory[0].srcStages, uint32_t(kUseFragmentShader));
-    EXPECT_FALSE(a.intra);
+    EXPECT_EQ(a.intra.srcStages, 0u);
     UploadSync b;
     deriveUpload(b, uploadUse(&x), batch, 0, sameVulkanLayout, x.sync);
     EXPECT_FALSE(b.leading.barrier());
-    EXPECT_TRUE(b.intra) << "two copies into one buffer in call order";
+    EXPECT_EQ(b.intra.srcStages, uint32_t(kUseCopy)) << "two copies into one buffer in call order";
     UploadSync c;
     deriveUpload(c, uploadUse(&y), batch, 0, sameVulkanLayout, y.sync);
     EXPECT_FALSE(c.leading.barrier());
-    EXPECT_FALSE(c.intra);
+    EXPECT_EQ(c.intra.srcStages, 0u);
     // The encoder that follows them sees the upload as a copy write.
     Derived d = pass({bufferUse(&x, kUseComputeShader, kAccUniform, false)});
     ASSERT_EQ(d.memory.size(), 1u);
@@ -298,12 +301,54 @@ TEST_F(Sync, AnUploadIntoWhatTheOpenEncoderUsedRunsBeforeThatUse) {
     ASSERT_EQ(u.leading.memory.size(), 1u) << "after the earlier submission's write";
     EXPECT_EQ(u.leading.memory[0].srcStages, uint32_t(kUseComputeShader));
     EXPECT_TRUE(u.encoderUsed);
-    EXPECT_EQ(u.trailingStages, uint32_t(kUseFragmentShader));
-    EXPECT_EQ(u.trailingAccess, uint32_t(kAccShaderRead));
+    EXPECT_EQ(u.trailing.srcStages, uint32_t(kUseCopy));
+    EXPECT_EQ(u.trailing.dstStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(u.trailing.dstAccess, uint32_t(kAccShaderRead));
     // The upload is now the last write; a later read at another stage waits for it.
     Derived c = pass({bufferUse(&x, kUseComputeShader, kAccShaderRead, false)});
     ASSERT_EQ(c.memory.size(), 1u);
     EXPECT_EQ(c.memory[0].srcStages & kUseCopy, uint32_t(kUseCopy));
+}
+
+// An upload staged after the open encoder wrote the resource runs before the encoder. Where barriers chain (Vulkan),
+// the encoder's write stays the producer a later reader waits for: the trailing barrier orders the upload before it.
+// Where they do not (Metal), the encoder's declared write may run nothing, so the upload joins the producers and the
+// reader names its copy stage too.
+TEST_F(Sync, ALateUploadAfterTheEncodersWriteJoinsTheProducersWithoutChaining) {
+    for (const bool chainless : {false, true}) {
+        SCOPED_TRACE(chainless ? "chainless" : "chaining");
+        Buf b;
+        const Ordering o{chainless, chainless ? 1u : 0u};
+        std::vector<Use> write = {bufferUse(&b, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true)};
+        Derived w;
+        derive(w, write, 0, 2, true, noLayouts, stateOf, o);  // the open encoder (batch 2) declares a write
+        UploadSync u;
+        deriveUpload(u, uploadUse(&b), 3, 2, noLayouts, b.sync, {chainless, 0});
+        EXPECT_EQ(u.trailing.srcStages, uint32_t(kUseCopy));
+        EXPECT_EQ(u.trailing.dstStages, uint32_t(kUseFragmentShader));
+        std::vector<Use> read = {bufferUse(&b, kUseComputeShader, kAccShaderRead, false)};
+        Derived r;
+        derive(r, read, 0, 2, true, noLayouts, stateOf, o);
+        ASSERT_EQ(r.memory.size(), 1u);
+        EXPECT_EQ(r.memory[0].srcStages, uint32_t(kUseFragmentShader | (chainless ? kUseCopy : 0u)));
+        EXPECT_EQ((r.memory[0].srcAccess & kAccTransferWrite) != 0, chainless) << "the copy's write is made visible";
+    }
+}
+
+// A set is emptied only once every submission that used the resource has completed.
+TEST_F(Sync, ASetIsRetiredOnlyOnceItsLastSubmissionHasCompleted) {
+    auto use = [&](Use u, SubmitSerial serial, SubmitSerial completed) {
+        std::vector<Use> uses = {u};
+        Derived d;
+        derive(d, uses, 0, serial, true, noLayouts, stateOf, {true, serial, serial, completed});
+        return d;
+    };
+    const Use read = bufferUse(&x, kUseCopy, kAccTransferRead, false);
+    use(kWriteX(&x), 1, 0);
+    use(read, 2, 0);
+    EXPECT_TRUE(use(read, 3, 1).barrier()) << "submission 2 read it and has not completed";
+    EXPECT_TRUE(use(kWriteX(&x), 4, 2).barrier()) << "submission 3 read it and has not completed";
+    EXPECT_FALSE(use(kWriteX(&x), 5, 4).barrier()) << "everything that used it has completed";
 }
 
 }  // namespace

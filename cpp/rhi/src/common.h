@@ -222,10 +222,15 @@ Texture* mergeUses(std::vector<Use>&);
 
 constexpr uint32_t kQueues = 2;  // Queue::Main, Queue::Copy
 
-// What one queue has pending on a resource.
+// What one queue has pending on a resource: its producer set. Only produce() adds to it, only consume() builds a
+// barrier from it, and only retire() (or a take-back, once the hand-off has completed) empties it.
 struct SyncLocal {
-    uint32_t writeStages = 0, writeAccess = 0;  // the last write (or layout change), when it was on this queue
-    uint32_t readStages = 0;                    // stages that read it on this queue since
+    // The producers: the stages and accesses of the writes (and layout changes) on this queue that a later use must
+    // still be ordered after. Where barriers chain (Vulkan), the last write, through which the earlier ones are
+    // ordered; where they do not (Metal 4), every write since the set was last retired.
+    uint32_t writeStages = 0, writeAccess = 0;
+    uint32_t readStages = 0;  // stages that read it on this queue since, which a later write waits for
+    SubmitSerial through = 0; // the latest submission among the producers and readers (0: not tracked)
     struct Visible {
         uint32_t stages = 0, access = 0;
     };
@@ -257,9 +262,6 @@ struct SyncState {
     bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
     bool reacquiring = false;  // taken back by the open encoder, which is not yet submitted
     SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
-    // Metal: the submission that last used the resource. Its write and read stages accumulate until that submission
-    // has completed (barriers there do not chain through a stage in which no work ran), then they are dropped.
-    SubmitSerial lastUse = 0;
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -269,6 +271,9 @@ struct SyncState {
 
 struct Dependency {
     uint32_t srcStages = 0, srcAccess = 0, dstStages = 0, dstAccess = 0;  // UseStage, UseAccess bits
+    void merge(const Dependency& d) {
+        srcStages |= d.srcStages, srcAccess |= d.srcAccess, dstStages |= d.dstStages, dstAccess |= d.dstAccess;
+    }
 };
 struct Transition {
     Texture* texture = nullptr;
@@ -315,17 +320,42 @@ bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 // Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
 void markTables(const GroupBase&, StateOf);
 
+// What a backend's barriers order, for the producer path below. The defaults are Vulkan's pipeline barrier.
+struct Ordering {
+    // A barrier does not combine with another through a stage in which no work ran (Metal 4), and a declared write need
+    // not run any (a pass that draws nothing, geometry that rasterises to no fragment, an empty native pass), so a
+    // producer joins the set instead of replacing it: every barrier names every producer's own stage.
+    bool chainless = false;
+    // Nonzero: a barrier orders only the encoder it is encoded in (Metal 4's consumer barrier), `scope` naming that
+    // encoder uniquely: a reader in another encoder waits for the producers again (an execution dependency; the memory
+    // is already visible).
+    uint64_t scope = 0;
+    SubmitSerial serial = 0;     // the submission the uses belong to (0: sets are not retired)
+    SubmitSerial completed = 0;  // every submission through this one has completed
+};
+
+// The producer path. Every event that puts content into a resource enters its set here: a declared write, a layout
+// change, an upload, a queue's wait for another queue's write. `latest`: the producer runs after the set's present
+// ones; false for an upload staged after the open encoder wrote the resource (the upload runs before the encoder).
+void produce(SyncLocal&, uint32_t stages, uint32_t access, const Ordering&, bool latest = true);
+// Every barrier toward a use is built here, from the set: what a use of `stages` and `access` needs (srcStages 0:
+// nothing). A write waits for the producers and the readers; a read waits for the producers, and is recorded as a
+// reader (and, where barriers are per encoder, as ordered in this encoder).
+Dependency consume(SyncLocal&, uint32_t stages, uint32_t access, bool write, const Ordering&);
+// Empties a set whose producers and readers are ordered before every later use as whole submissions, so that no
+// barrier needs to name them: a later use of this queue reaches them only through a semaphore wait on a batch that
+// itself waited for them (a write on the other queue).
+void retire(SyncLocal&);
+// Empties the sets whose producers and readers have all completed (Ordering::completed).
+void retire(SyncCore&, const Ordering&);
+// Empties every set: everything before has completed (a take-back, accepted once its hand-off's submission has
+// completed; the consumer's own writes are complete when it hands the resource back).
+void retire(SyncCore&);
+
 // What a pass of batch `batch` on queue `queue` needs before it, given its merged uses; advances their states. With
-// `encoder`, the uses are the open encoder's (so a later upload knows what the encoder did). `scope` 0: a barrier
-// orders all later work on the queue (Vulkan's pipeline barrier). Otherwise it orders only the encoder it is encoded
-// in (Metal 4's consumer barrier), `scope` naming that encoder uniquely: a reader in another encoder waits for the
-// write again (an execution dependency; the memory is already visible). Such barriers do not combine through a stage in
-// which no work ran, and a declared write need not run any (a pass that draws nothing, geometry that rasterises to no
-// fragment, an empty native pass), so there a write adds its stages to the earlier writes' and readers' instead of
-// replacing them: every barrier names every producer's own stage. The backend drops the accumulated stages once the
-// resource's last submission has completed (SyncState::lastUse).
+// `encoder`, the uses are the open encoder's (so a later upload knows what the encoder did).
 void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout,
-            StateOf, uint64_t scope = 0);
+            StateOf, const Ordering& = {});
 
 // An upload (uploadUse) of upload batch `batch` (main queue) while encoder batch `encoderBatch` on `encoderQueue` is
 // open (0: none). The upload runs after every earlier submission and before the open encoder, so its dependencies go
@@ -334,13 +364,12 @@ void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t 
 // (`trailing`, for an encoder on the main queue; a copy-queue encoder waits for the uploads' submission).
 struct UploadSync {
     Derived leading;
-    bool intra = false;                              // this upload: a dependency on an earlier copy of the batch
-    uint32_t trailingStages = 0, trailingAccess = 0; // after the batch, before these stages of the open encoder
-    bool encoderUsed = false;                        // the open encoder used one of the uploaded resources
+    Dependency intra;     // this upload, after an earlier copy of the batch (srcStages 0: none)
+    Dependency trailing;  // after the batch, before the open encoder's earlier uses (srcStages 0: none)
+    bool encoderUsed = false;  // the open encoder used one of the uploaded resources
 };
-// `chainless`: barriers do not chain through stages (Metal), as derive's nonzero `scope`.
 void deriveUpload(UploadSync& out, const Use& upload, uint64_t batch, uint64_t encoderBatch, SameLayout, SyncState&,
-                  bool chainless = false);
+                  const Ordering& = {});
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The declaration rules of one pass while it is recorded.

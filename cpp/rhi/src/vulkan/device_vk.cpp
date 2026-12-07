@@ -138,6 +138,9 @@ VkImageLayout layoutFor(TextureState s) {
 }
 
 constexpr VkPipelineStageFlags2 kAllStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+// The host reads what several resources' producers wrote: barriers do not chain from one resource's producers to
+// another's, so the host's set keeps every producer (Ordering::chainless).
+constexpr Ordering kHostSet{.chainless = true};
 constexpr VkAccessFlags2 kAllAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
 constexpr uint32_t kQueries = 4096;
 constexpr uint32_t kMaxTableElements = 1u << 16;  // elements of one array binding
@@ -289,7 +292,7 @@ struct VkEnc final : CommandEncoder {
     std::vector<Use> uses;
     Derived derived;
     std::vector<QueueWait> waits;   // on the other queue's batches
-    uint32_t hostStages = 0, hostAccess = 0;  // writes into host-readable buffers
+    SyncLocal hostWrites;           // the producers of host-readable buffers' contents (kHostSet)
     std::vector<uint32_t> queries;  // timestamp query indices, in writeTimestamp order
     bool rendering = false;         // inside vkCmdBeginRendering
 
@@ -420,7 +423,7 @@ public:
         VkImageSubresourceLayers subresource;
         uint32_t width, height, rowTexels;  // an image's extent and the staged rows' length in texels
         uint64_t offset, size;
-        bool after;  // derived: waits for an earlier copy of this batch
+        Dependency after;  // derived: on an earlier copy of this batch (srcStages 0: none)
         VkImageLayout oracleFrom = VK_IMAGE_LAYOUT_UNDEFINED;  // oracle: the layout it is in before (undefined when
                                                                 // the upload replaces the whole image)
     };
@@ -428,7 +431,7 @@ public:
     uint64_t uploadBatch = 0;  // derived: the batch of the pending uploads (0: none yet)
     UploadSync uploadSync;     // derived: what the pending uploads need around them; its layout changes are in
     std::vector<VkImageMemoryBarrier2> uploadImages;  // built when each upload is added
-    bool uploadHost = false;   // an upload writes a host-readable buffer
+    SyncLocal uploadHost;      // derived: the uploads into host-readable buffers, as producers (kHostSet)
     struct Chunk {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -1736,7 +1739,7 @@ void mergeWaits(std::vector<QueueWait>& into, std::span<const QueueWait> from) {
 
 void VkDev::addUpload(const Upload& up, const Use& use, SyncState& st) {
     Upload u = up;
-    u.after = false;
+    u.after = {};
     if (!oracle()) {
         if (!uploadBatch) uploadBatch = ++batchIds;
         UploadSync one;
@@ -1744,8 +1747,7 @@ void VkDev::addUpload(const Upload& up, const Use& use, SyncState& st) {
         for (const Dependency& m : one.leading.memory) uploadSync.leading.add(m);
         for (const Transition& t : one.leading.transitions) uploadImages.push_back(imageBarrier(t));
         mergeWaits(uploadSync.leading.waits, one.leading.waits);
-        uploadSync.trailingStages |= one.trailingStages;
-        uploadSync.trailingAccess |= one.trailingAccess;
+        uploadSync.trailing.merge(one.trailing);
         uploadSync.encoderUsed = uploadSync.encoderUsed || one.encoderUsed;
         u.after = one.intra;
     }
@@ -1759,8 +1761,8 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    if (x->desc.usage & kBufReadback) uploadHost = true;
-    addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, false}, uploadUse(b), x->sync);
+    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, kHostSet);
+    addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
 
 void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
@@ -1779,7 +1781,7 @@ void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
     // Oracle: an upload into part of the image keeps the rest; the encoder's later uses find the texture where the
     // upload leaves it (the upload runs first).
     addUpload({src, srcOffset, VK_NULL_HANDLE, x->image, v->first(), t->desc.width, t->desc.height,
-               bytesPerRow / formatInfo(t->desc.format).bytesPerTexel, 0, size, false,
+               bytesPerRow / formatInfo(t->desc.format).bytesPerTexel, 0, size, {},
                v->whole() ? VK_IMAGE_LAYOUT_UNDEFINED : x->layout},
               uploadUse(t), x->sync);
     x->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -1889,9 +1891,9 @@ bool VkDev::recordUploads(CmdPool& pool) {
     }
     for (size_t i = 0; i < uploads.size(); ++i) {
         const Upload& u = uploads[i];
-        if (oracle() ? i > 0 : u.after) {
+        if (oracle() ? i > 0 : u.after.srcStages != 0) {
             Derived intra;
-            intra.add({kUseCopy, kAccTransferWrite, kUseCopy, kAccTransferWrite});
+            intra.add(oracle() ? Dependency{kUseCopy, kAccTransferWrite, kUseCopy, kAccTransferWrite} : u.after);
             record(cmd, intra);
         }
         if (u.buffer) {
@@ -1912,11 +1914,11 @@ bool VkDev::recordUploads(CmdPool& pool) {
     } else {
         // Before the open encoder's earlier uses of what was uploaded, and before the host reads an uploaded buffer.
         Derived after;
-        if (uploadSync.trailingStages)
-            after.add({kUseCopy, kAccTransferWrite, uploadSync.trailingStages, uploadSync.trailingAccess});
-        if (uploadHost) after.add({kUseCopy, kAccTransferWrite, kUseHost, kAccHostRead});
+        if (uploadSync.trailing.srcStages) after.add(uploadSync.trailing);
+        const Dependency host = consume(uploadHost, kUseHost, kAccHostRead, false, kHostSet);
+        if (host.srcStages) after.add(host);
         record(cmd, after);
-        if (uploadHost) tally([](SyncCounters& k) { ++k.hostBarriers; });
+        if (host.srcStages) tally([](SyncCounters& k) { ++k.hostBarriers; });
     }
     VK_CHECK(vkEndCommandBuffer(cmd));
     uploads.clear();
@@ -2017,10 +2019,10 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         fullBarrier(e->cmd, kAllStages, kAllAccess, kAllStages | VK_PIPELINE_STAGE_2_HOST_BIT,
                     kAllAccess | VK_ACCESS_2_HOST_READ_BIT);
         tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
-    } else if (e->hostStages) {
+    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, kHostSet); d.srcStages) {
         // What it wrote into host-readable buffers is visible to mapRead once it completed.
         Derived host;
-        host.add({e->hostStages, e->hostAccess, kUseHost, kAccHostRead});
+        host.add(d);
         record(e->cmd, host);
         tally([](SyncCounters& k) { ++k.hostBarriers; });
     }
@@ -2039,7 +2041,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         if (uploadBatch) batches.push_back({uploadBatch, 0, s});
         uploadBatch = 0;
         uploadSync = {};
-        uploadHost = false;
+        uploadHost = {};
     };
     SubmitSerial serial;
     if (e->queue == 1) {
@@ -2129,10 +2131,8 @@ bool VkEnc::barrier(const char* what) {
     }
     for (const Use& u : uses) {
         if (u.texture) static_cast<VkTex*>(u.texture)->encoderUse = id;
-        if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback)) {
-            hostStages |= u.stages;
-            hostAccess |= u.access & kAccWrites;
-        }
+        if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback))
+            produce(hostWrites, u.stages, u.access, kHostSet);
     }
     derived.clear();
     derive(derived, uses, queue, id, true, sameVulkanLayout, stateOf);
@@ -2349,10 +2349,10 @@ void VkEnc::handOff(Buffer* b) {
     }
     // The release waits for this queue's uses of it: the derived state's, or every earlier command (oracle mode keeps
     // no derived state).
-    const SyncLocal& L = x->sync.now.local[0];
+    const Dependency d = consume(x->sync.now.local[0], 0, 0, true, {});  // the external consumer's use is a write
     VkBufferMemoryBarrier2 r{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-    r.srcStageMask = dev->oracle() ? kAllStages : vkStages(L.writeStages | L.readStages);
-    r.srcAccessMask = dev->oracle() ? VK_ACCESS_2_MEMORY_WRITE_BIT : vkAccess(L.writeAccess);
+    r.srcStageMask = dev->oracle() ? kAllStages : vkStages(d.srcStages);
+    r.srcAccessMask = dev->oracle() ? VK_ACCESS_2_MEMORY_WRITE_BIT : vkAccess(d.srcAccess);
     r.srcQueueFamilyIndex = dev->queues[0].family;
     r.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
     r.buffer = x->buffer;
@@ -2392,7 +2392,7 @@ void VkEnc::takeBack(Buffer* b) {
     di.pBufferMemoryBarriers = &a;
     vkCmdPipelineBarrier2(cmd, &di);
     dev->tally([](SyncCounters& k) { ++k.barriers; });
-    x->sync.now = SyncCore{};
+    retire(x->sync.now);
     x->sync.held = false;
     x->sync.heldFrom = 0;
     x->sync.reacquiring = true;  // until this encoder is submitted: an upload would run before the acquisition

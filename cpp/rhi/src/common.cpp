@@ -712,7 +712,7 @@ void addWait(Derived& out, uint64_t batch, uint32_t stages) {
 
 // One merged use of queue q, batch `batch`, against `st`; advances st.
 void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayout same, SyncCore& st,
-               uint64_t scope, bool chainless) {
+               const Ordering& o) {
     const uint32_t p = 1 - q;
     SyncLocal& L = st.local[q];
     // A layout change rewrites the texture, so it is a write here even under a read.
@@ -730,51 +730,25 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         t.fromUndefined = !st.initialized || u.discard;
         t.from = st.state;
         t.to = u.state;
-        // After a wait, from the wait's stages, so the change follows it.
-        t.dep.srcStages = L.writeStages | L.readStages | (waitedWrite || waitedRead ? u.stages : 0u);
-        t.dep.srcAccess = L.writeAccess;
-        t.dep.dstStages = u.stages;
-        t.dep.dstAccess = u.access;
+        t.dep = consume(L, u.stages, u.access, true, o);
+        if (waitedWrite || waitedRead) t.dep.srcStages |= u.stages;  // after a wait, from the wait's stages
         out.transitions.push_back(t);
-        // The change is a write: later users wait for it.
-        L = {};
-        L.writeStages = u.stages;
-        if (u.write) {
-            L.writeAccess = u.access & kAccWrites;
-        } else {
-            L.readStages = u.stages;
+        produce(L, u.stages, u.write ? u.access : 0u, o);  // the change is a write: later users wait for it
+        if (!u.write) {
+            L.readStages |= u.stages;
             L.addVisible(u.stages, u.access);
         }
     } else if (u.write) {
-        const uint32_t src = L.writeStages | L.readStages;
-        if (src) out.add({src, L.writeAccess, u.stages, u.access});
-        SyncLocal next;
-        next.writeStages = u.stages;
-        next.writeAccess = u.access & kAccWrites;
-        if (chainless) {  // the earlier writers and readers stay until their work is known complete
-            next.writeStages |= L.writeStages;
-            next.writeAccess |= L.writeAccess;
-            next.readStages = L.readStages;
-        }
-        L = next;
+        const Dependency d = consume(L, u.stages, u.access, true, o);
+        if (d.srcStages) out.add(d);
+        produce(L, u.stages, u.access, o);
     } else if (waitedWrite) {
-        L.writeStages = u.stages;  // later uses on this queue chain from the wait
+        produce(L, u.stages, 0, o);  // the wait stands for the other queue's write: later uses chain from it
         L.addVisible(u.stages, ~0u);
-        L.readStages = u.stages;
-    } else {
-        if (L.writeStages && !L.covers(u.stages, u.access)) {
-            out.add({L.writeStages, L.writeAccess, u.stages, u.access});
-            L.addVisible(u.stages, u.access);
-        } else if (L.writeStages && scope) {
-            // Visible, but a barrier of another encoder does not order this one.
-            const uint32_t ordered = L.scope == scope ? L.scopeOrdered : 0u;
-            if (u.stages & ~ordered) out.add({L.writeStages, 0, u.stages, 0});
-        }
-        if (L.writeStages && scope) {
-            if (L.scope != scope) L.scope = scope, L.scopeOrdered = 0;
-            L.scopeOrdered |= u.stages;
-        }
         L.readStages |= u.stages;
+    } else {
+        const Dependency d = consume(L, u.stages, u.access, false, o);
+        if (d.srcStages) out.add(d);
     }
 
     if (u.texture) {
@@ -785,17 +759,65 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         st.writeQueue = q;
         st.writeBatch = batch;
         st.readBatch[q] = st.readBatch[p] = 0;
-        st.local[p] = {};
+        retire(st.local[p]);
     }
     if (!u.write) st.readBatch[q] = batch;
 }
 
 }  // namespace
 
+void produce(SyncLocal& L, uint32_t stages, uint32_t access, const Ordering& o, bool latest) {
+    L.through = std::max(L.through, o.serial);
+    if (!o.chainless) {
+        if (!latest) return;  // ordered before the set's producers, through which every later barrier chains
+        const SubmitSerial through = L.through;
+        L = {};
+        L.through = through;
+    } else {
+        // A new producer: nothing is visible of it yet, and no encoder is ordered after it.
+        L.visibleCount = 0;
+        L.scope = 0;
+        L.scopeOrdered = 0;
+    }
+    L.writeStages |= stages;
+    L.writeAccess |= access & kAccWrites;
+}
+
+Dependency consume(SyncLocal& L, uint32_t stages, uint32_t access, bool write, const Ordering& o) {
+    L.through = std::max(L.through, o.serial);
+    if (write) return {L.writeStages | L.readStages, L.writeAccess, stages, access};
+    Dependency d{0, 0, stages, access};
+    if (L.writeStages && !L.covers(stages, access)) {
+        d.srcStages = L.writeStages;
+        d.srcAccess = L.writeAccess;
+        L.addVisible(stages, access);
+    } else if (L.writeStages && o.scope) {
+        // Visible, but a barrier of another encoder does not order this one.
+        const uint32_t ordered = L.scope == o.scope ? L.scopeOrdered : 0u;
+        if (stages & ~ordered) d = {L.writeStages, 0, stages, 0};
+    }
+    if (L.writeStages && o.scope) {
+        if (L.scope != o.scope) L.scope = o.scope, L.scopeOrdered = 0;
+        L.scopeOrdered |= stages;
+    }
+    L.readStages |= stages;
+    return d;
+}
+
+void retire(SyncLocal& L) { L = {}; }
+
+void retire(SyncCore& st, const Ordering& o) {
+    for (SyncLocal& L : st.local)
+        if (L.through && L.through <= o.completed) retire(L);
+}
+
+void retire(SyncCore& st) { st = SyncCore{}; }
+
 void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout same,
-            StateOf stateOf, uint64_t scope) {
+            StateOf stateOf, const Ordering& o) {
     for (const Use& u : merged) {
         SyncState& s = stateOf(u);
+        retire(s.now, o);
         if (encoder && s.encoderBatch != batch) {
             s.encoderBatch = batch;
             s.beforeEncoder = s.now;
@@ -803,7 +825,7 @@ void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t 
             s.encoderStages = s.encoderAccess = 0;
             s.encoderWrote = false;
         }
-        deriveOne(out, u, queue, batch, same, s.now, scope, scope != 0);
+        deriveOne(out, u, queue, batch, same, s.now, o);
         if (encoder) {
             s.encoderStages |= u.stages;
             s.encoderAccess |= u.access;
@@ -813,44 +835,41 @@ void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t 
 }
 
 void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encoderBatch, SameLayout same,
-                  SyncState& s, bool chainless) {
+                  SyncState& s, const Ordering& ordering) {
+    Ordering o = ordering;
+    o.scope = 0;  // an upload is a write: nothing to order per encoder
+    retire(s.now, o);
     const bool encoderUsed = encoderBatch && s.encoderBatch == encoderBatch;
     SyncCore& base = encoderUsed ? s.beforeEncoder : s.now;
     Derived d;
     const bool intra = base.writeBatch == batch;  // an earlier upload of this batch wrote it
-    deriveOne(d, u, 0, batch, same, base, 0, chainless);  // an upload is a write: nothing to order per encoder
+    deriveOne(d, u, 0, batch, same, base, o);
     if (intra) {
-        out.intra = out.intra || d.barrier();
+        for (const Dependency& m : d.memory) out.intra.merge(m);
     } else {
         for (const Dependency& m : d.memory) out.leading.add(m);
         out.leading.transitions.insert(out.leading.transitions.end(), d.transitions.begin(), d.transitions.end());
     }
     for (const QueueWait& w : d.waits) addWait(out.leading, w.batch, w.dstStages);
-    if (!encoderUsed) return;
-    // The encoder's earlier use runs after this upload.
+    if (!encoderUsed) return;  // the upload entered the live set above
     out.encoderUsed = true;
+    // The encoder's earlier uses run after the upload: they wait for it (a copy-queue encoder waits for the uploads'
+    // submission instead).
     if (s.encoderQueue == 0) {
-        out.trailingStages |= s.encoderStages;
-        out.trailingAccess |= s.encoderAccess;
+        SyncLocal upload;
+        produce(upload, kUseCopy, kAccTransferWrite, o);
+        out.trailing.merge(consume(upload, s.encoderStages, s.encoderAccess, s.encoderWrote, o));
     }
-    if (s.encoderWrote) return;  // the encoder's write stays the last one
-    // The upload is the last write; the encoder's reads follow it (made visible by the trailing dependency or, on the
-    // copy queue, by its wait for the uploads' submission).
+    // In the live set the upload is a producer like any other: the latest one when the encoder only read the resource
+    // (its reads follow the upload), else one that runs before the encoder's write.
     SyncCore& st = s.now;
     const uint32_t q = s.encoderQueue;
+    produce(st.local[0], kUseCopy, kAccTransferWrite, o, !s.encoderWrote);
+    if (s.encoderWrote) return;  // the encoder's write stays the last one
     st.writeQueue = 0;
     st.writeBatch = batch;
     st.readBatch[1 - q] = 0;
-    const SyncLocal before = st.local[0];
-    st.local[0] = {};
-    st.local[0].writeStages = kUseCopy;
-    st.local[0].writeAccess = kAccTransferWrite;
-    if (chainless) {  // the earlier writers and readers stay, as in deriveOne
-        st.local[0].writeStages |= before.writeStages;
-        st.local[0].writeAccess |= before.writeAccess;
-        st.local[0].readStages = before.readStages;
-    }
-    if (q == 0) {
+    if (q == 0) {  // the encoder's reads follow the upload, made visible by the trailing dependency
         st.local[0].readStages |= s.encoderStages;
         st.local[0].addVisible(s.encoderStages, s.encoderAccess);
     }

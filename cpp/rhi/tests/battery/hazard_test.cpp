@@ -105,6 +105,7 @@ public:
         return b;
     }
     Buffer* readback() { return keep(d.createBuffer({kWords * 4, kBufReadback | kBufCopyDst, "readback"})); }
+    Buffer* bulk(uint64_t size) { return keep(d.createBuffer({size, kBufStorage | kBufCopyDst, "bulk"})); }
     Texture* image() {
         return keep(d.createTexture({Format::RGBA8Unorm, kSize, kSize, 1, kTexStorage | kTexSampled | kTexCopySrc, "image"}));
     }
@@ -620,6 +621,33 @@ Results runCases(Rig& r) {
     declaredButIdle(43, Middle::ZeroInstances, false, "declared write, zero instances>copy");
     declaredButIdle(44, Middle::EmptyNativeVertex, false, "empty native pass, vertex write>copy");
     declaredButIdle(45, Middle::EmptyNativeFragment, true, "empty native pass, fragment write>compute");
+    {  // a pass declares a write but runs nothing, then an upload staged while the encoder is open (it runs before the
+       // encoder, behind large uploads), then a reader: it must wait for the upload's copy itself
+        std::vector<uint32_t> a(kWords);
+        for (uint32_t i = 0; i < kWords; ++i) a[i] = i * 53u + 9u;
+        // X is created idle (written directly, so no earlier copy of it is pending), then work goes in flight, so
+        // the uploads below are staged.
+        r.d.wait(r.d.submit(r.d.beginCommands()));
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        Buffer* busyOut = r.storage();
+        Buffer* ru = r.uniform(0, 256, 0);  // the reader's own uniform: a staged copy of it would order X's too
+        CommandEncoder* busy = r.d.beginCommands();
+        r.dispatch(busy, r.writeBuffer, r.writer(r.uniform(98, 256, 20 * ws), busyOut), 0, 4);
+        r.d.submit(busy);
+        constexpr uint64_t kBulk = 16ull << 20;
+        Buffer* bulk = r.bulk(kBulk);
+        static const std::vector<uint8_t> bulkBytes(kBulk, 0x5a);
+        CommandEncoder* enc = r.d.beginCommands();
+        const NativeUse uses[] = {{nullptr, x, Access::Write, kNativeFragment}};
+        if (NativePass* np = enc->beginNativePass({uses, "empty native pass"})) np->end();
+        for (int i = 0; i < 6; ++i) r.d.writeBuffer(bulk, 0, bulkBytes.data(), kBulk);
+        r.d.writeBuffer(x, 0, a.data(), kWords * 4);
+        r.dispatch(enc, r.readBuffer, r.reader(ru, x, nullptr, nullptr, o), 1, 4);
+        std::vector<uint32_t> want(kWords, 0);
+        for (uint32_t i = 0; i < 256; ++i) want[i] = a[i] * 3u + 1u;
+        out["empty native pass, fragment write, late upload>compute"] = {readWords(enc, o), want};
+    }
     {  // compute writes a buffer, then a native pass copies within it (it reads what it writes)
         Buffer* x = r.storage();
         CommandEncoder* enc = r.d.beginCommands();

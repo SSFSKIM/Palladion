@@ -360,12 +360,9 @@ public:
     };
     std::map<std::pair<IOSurfaceID, uint32_t>, RetiredPlane> retiredPlanes;
     uint64_t scopes = 0;  // one per Metal encoder whose barrier derive plans (derive's `scope`)
-    // Before a use is derived: the accumulated stages of a resource whose last submission has completed are dropped
-    // (SyncState::lastUse), and the use belongs to the next submission.
-    void settle(SyncState& st) {
-        if (st.lastUse && completed(st.lastUse)) st.now.local[0] = {};
-        st.lastUse = nextSerial();
-    }
+    // How Metal 4's barriers order work (Ordering): they do not chain, a consumer barrier orders only the encoder
+    // `scope`, and a use belongs to the next submission.
+    Ordering ordering(uint64_t scope) const { return {true, scope, nextSerial(), event.signaledValue}; }
     MtlEnc* open = nullptr;
 
     struct Pending {
@@ -388,7 +385,7 @@ public:
         uint32_t level, slice;
         uint64_t offset, size;
         uint32_t bytesPerRow, width, height;
-        bool after;  // derived: waits for an earlier copy of this batch
+        Dependency after;  // derived: on an earlier copy of this batch (srcStages 0: none)
     };
     void addUpload(Upload, const Use&, SyncState&);
     std::vector<Upload> uploads;
@@ -1131,15 +1128,13 @@ std::pair<id<MTLBuffer>, uint64_t> MtlDev::stage(const void* data, uint64_t size
 }
 
 void MtlDev::addUpload(Upload u, const Use& use, SyncState& st) {
-    u.after = false;
+    u.after = {};
     if (!oracle()) {
         if (!uploadBatch) uploadBatch = ++encoderIds;
         UploadSync one;
-        settle(st);
-        deriveUpload(one, use, uploadBatch, open ? open->encoderId : 0, noLayouts, st, true);
+        deriveUpload(one, use, uploadBatch, open ? open->encoderId : 0, noLayouts, st, ordering(0));
         for (const Dependency& m : one.leading.memory) uploadSync.leading.add(m);
-        uploadSync.trailingStages |= one.trailingStages;
-        uploadSync.trailingAccess |= one.trailingAccess;
+        uploadSync.trailing.merge(one.trailing);
         u.after = one.intra;
     }
     uploads.push_back(u);
@@ -1155,7 +1150,7 @@ void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t 
         return;
     }
     auto [staging, stagingOffset] = stage(data, size);
-    addUpload({staging, stagingOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, false}, uploadUse(b), x->sync);
+    addUpload({staging, stagingOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
 }
 
 void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
@@ -1170,7 +1165,7 @@ void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
     const uint64_t size = uint64_t(bytesPerRow) * t->desc.height;
     auto [staging, stagingOffset] = stage(data, size);
     addUpload({staging, stagingOffset, nil, x->tex, v->baseMip, v->baseLayer, 0, size, bytesPerRow, t->desc.width,
-               t->desc.height, false},
+               t->desc.height, {}},
               uploadUse(t), x->sync);
 }
 
@@ -1246,16 +1241,29 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         const bool dropped = sync == SyncMode::DropBarriers;
         for (size_t i = 0; i < uploads.size(); ++i) {
             const Upload& u = uploads[i];
-            // A later upload overlapping an earlier one (a buffer range, or the same whole texture) waits for it.
-            bool after = u.after;
-            for (size_t j = 0; oracle() && j < i && !after; ++j)
-                after = (u.buffer && uploads[j].buffer == u.buffer && uploads[j].offset < u.offset + u.size &&
-                         u.offset < uploads[j].offset + uploads[j].size) ||
-                        (u.texture && uploads[j].texture == u.texture && uploads[j].level == u.level &&
-                         uploads[j].slice == u.slice);
-            if (after && !dropped) {
-                [be barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
-                tally([](SyncCounters& k) { ++k.barriers, ++k.memoryDependencies; });
+            if (!oracle()) {
+                // Within the uploads' encoder (a queue barrier would order only earlier encoders' work); the set's
+                // producers of earlier submissions are ordered before every copy by the leading barrier already.
+                Derived after;
+                if (u.after.srcStages) after.add(u.after);
+                if (const MtlBarrier b = plan(after); b.after)
+                    [be barrierAfterEncoderStages:b.after
+                              beforeEncoderStages:b.before
+                                visibilityOptions:b.visible ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone];
+            } else {
+                // A later upload overlapping an earlier one (a buffer range, or the same whole texture) waits for it.
+                bool after = false;
+                for (size_t j = 0; j < i && !after; ++j)
+                    after = (u.buffer && uploads[j].buffer == u.buffer && uploads[j].offset < u.offset + u.size &&
+                             u.offset < uploads[j].offset + uploads[j].size) ||
+                            (u.texture && uploads[j].texture == u.texture && uploads[j].level == u.level &&
+                             uploads[j].slice == u.slice);
+                if (after) {
+                    [be barrierAfterEncoderStages:MTLStageBlit
+                              beforeEncoderStages:MTLStageBlit
+                                visibilityOptions:MTL4VisibilityOptionDevice];
+                    tally([](SyncCounters& k) { ++k.barriers, ++k.memoryDependencies; });
+                }
             }
             if (u.buffer)
                 [be copyFromBuffer:u.staging sourceOffset:u.stagingOffset toBuffer:u.buffer destinationOffset:u.offset size:u.size];
@@ -1271,9 +1279,9 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                       destinationOrigin:MTLOriginMake(0, 0, 0)];
         }
         // Before the open encoder's earlier uses of what was uploaded (they run after the uploads).
-        if (!oracle() && !dropped && uploadSync.trailingStages) {
-            [be barrierAfterStages:MTLStageBlit
-                 beforeQueueStages:mtlStages(uploadSync.trailingStages)
+        if (!oracle() && !dropped && uploadSync.trailing.srcStages) {
+            [be barrierAfterStages:mtlStages(uploadSync.trailing.srcStages)
+                 beforeQueueStages:mtlStages(uploadSync.trailing.dstStages)
                  visibilityOptions:MTL4VisibilityOptionDevice];
             tally([](SyncCounters& k) { ++k.barriers, ++k.memoryDependencies; });
         }
@@ -1346,8 +1354,7 @@ MtlBarrier MtlEnc::plan(std::vector<Use>& uses, MTLStages stages) {
         dev->tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
     } else {
         Derived d;
-        for (const Use& u : uses) dev->settle(stateOf(u));
-        derive(d, uses, 0, encoderId, true, noLayouts, stateOf, ++dev->scopes);  // each plan opens one encoder
+        derive(d, uses, 0, encoderId, true, noLayouts, stateOf, dev->ordering(++dev->scopes));  // one encoder each
         b = dev->plan(d);
     }
     uses.clear();
@@ -1604,7 +1611,7 @@ void MtlEnc::takeBack(Texture* t) {
         return;
     }
     // Everything before the hand-off has completed, so nothing is pending on it.
-    x->sync.now = SyncCore{};
+    retire(x->sync.now);
     x->sync.held = false;
     x->sync.heldFrom = 0;
     x->sync.reacquiring = true;  // until this encoder is submitted, as on Vulkan: uploads run before the encoder
