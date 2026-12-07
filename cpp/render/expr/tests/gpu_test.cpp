@@ -222,6 +222,9 @@ std::vector<OpCase> op_cases() {
          return pe::select(b.op(pe::ExprOp::Or, pe::lt(x, b.constant(-0.5)), pe::lt(b.constant(0.5), x)), x * x, x);
        }},
       {"Select", -1, 1, [](pe::Builder& b, E x) { return pe::select(pe::lt(x, b.constant(0)), pe::exp(x), 1.0 + x); }},
+      // A read of another node (C3 AD6), a leaf supplied per step like time; every
+      // leaf of a case holds the case's time.
+      {"Read", -1, 1, [](pe::Builder& b, E x) { return x * b.read(0) + pe::sin(b.read(1) * x); }},
       {"Loop", -1, 1,
        [](pe::Builder& b, E x) {
          return b.loop(6, {b.constant(0), x}, [&](E k, std::span<const E> s) {
@@ -249,7 +252,8 @@ pe::testing::ReferenceExpr op_expr(const OpCase& c) {
   double lo = INFINITY, hi = -INFINITY;
   for (const auto& p : pe::testing::grid_points(e)) {
     double out[3];
-    prog->evaluate(pe::Point{0, {}, std::span<const double>(&p[0], 1)}, out);
+    const double reads[2] = {e.time, e.time};
+    prog->evaluate(pe::Point{e.time, {}, std::span<const double>(&p[0], 1), reads}, out);
     if (std::isfinite(out[1])) lo = std::min(lo, out[1]), hi = std::max(hi, out[1]);
   }
   const double pad = std::max(1e-3, 0.05 * (hi - lo));
@@ -272,9 +276,7 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }
   for (const pe::OpRow& row : pe::op_table())
-    // Read is skipped until C3 V1's M2 lowers it: that milestone removes this skip
-    // together with Read's first GPU case.
-    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput && row.op != pe::ExprOp::Read)
+    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput)
       EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
 }
 
