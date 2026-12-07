@@ -22,6 +22,8 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.ir.schema_fb import ExprOp
 
+from . import guards
+
 
 def fold(v):
     """A number for a number or a constant expression; the expression otherwise."""
@@ -37,7 +39,9 @@ def is_expr(v) -> bool:
 
 
 class Vector(np.ndarray):
-    """A point or vector with expressions among its components."""
+    """A point or vector with expressions among its components, or an array of such
+    points (a path's control points). A concrete read of the whole (`float()`, `int()`,
+    `bool()`, an index) obeys root I1's guards (`guards.py`)."""
 
     def __new__(cls, components):
         a = np.empty(len(components), dtype=object)
@@ -46,7 +50,10 @@ class Vector(np.ndarray):
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         if method != "__call__" or kwargs:
-            return NotImplemented
+            # A reduction or an `out=`: numpy's own loop over the components, whose
+            # comparisons and sums of expressions trace or guard as any expression does.
+            inputs = tuple(np.asarray(i) if isinstance(i, Vector) else i for i in inputs)
+            return getattr(ufunc, method)(*inputs, **kwargs)
         fn = X.UFUNCS.get(ufunc)
         if fn is None:
             raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
@@ -54,10 +61,34 @@ class Vector(np.ndarray):
                                        np.array(i, dtype=object) for i in inputs])
         out = [_apply(ufunc, fn, args) for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
         shape = arrays[0].shape
-        return point(out) if len(shape) == 1 else np.array(out, dtype=object).reshape(shape)
+        return point(out) if len(shape) == 1 else np.array(out, dtype=object).reshape(shape).view(Vector)
 
     def __repr__(self) -> str:
         return f"Vector({list(self)!r})"
+
+    # -- root I1's guards: raised before numpy's own refusal of a whole array --------------
+    def _guard(self, what: str) -> None:
+        guards.check(self, what, "a point" if self.ndim == 1 else "control points")
+
+    def __float__(self):
+        self._guard("float()")
+        return super().__float__()
+
+    def __int__(self):
+        self._guard("int()")
+        return super().__int__()
+
+    def __complex__(self):
+        self._guard("complex()")
+        return super().__complex__()
+
+    def __index__(self):
+        self._guard("an integer use")
+        return super().__index__()
+
+    def __bool__(self):
+        self._guard("bool()")
+        return super().__bool__()
 
 
 def _apply(ufunc, fn, args):

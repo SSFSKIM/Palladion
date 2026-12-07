@@ -24,7 +24,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
-from .values import Lin, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
+from .values import Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
 
 
 class Placement:
@@ -722,7 +722,7 @@ def _stack(groups) -> np.ndarray:
     out = np.empty((len(rows), 3), dtype=object)
     for i, r in enumerate(rows):
         out[i] = list(r)
-    return out
+    return out.view(Vector)
 
 
 def _row(groups, index: int):
