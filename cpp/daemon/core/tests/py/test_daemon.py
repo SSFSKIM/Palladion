@@ -10,6 +10,7 @@ margin past the deadline it tests.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import random
@@ -305,8 +306,9 @@ def test_the_runtime_directory_must_be_private_and_the_path_short(rt):
     with pytest.raises(DaemonError, match="has mode 755; it must be 700"):
         rt.client(sock=wide / "palladiond.sock").connect()
     # /tmp belongs to root (and is world-writable): never a runtime directory. Run as
-    # root, the directory is this user's, and its mode refuses it.
-    owner = "has mode 1777" if os.getuid() == 0 else "belongs to uid 0"
+    # root, the directory is this user's, and its mode refuses it (reported without its
+    # sticky bit).
+    owner = "has mode 777" if os.getuid() == 0 else "belongs to uid 0"
     with pytest.raises(DaemonError, match=owner):
         rt.client(sock=Path("/tmp/palladiond-k3-test.sock")).connect()
     with pytest.raises(DaemonError, match=owner):
@@ -623,7 +625,8 @@ if mode == "started-close":  # runs the job at its Submit, then goes away
     conn.sendall(queued() + started())
     conn.close()
     sys.exit(0)
-if mode in ("error-close", "garbage-close", "other-started-close"):  # answers the Submit wrongly, goes away
+if mode in ("error-close", "garbage-close", "other-started-close", "started-error-close"):  # answers wrongly
+    # while the Submit's resource is still being sent, then goes away
     read_frame(conn)  # Hello
     conn.sendall(welcome())
     read_frame(conn)  # Submit; its resource is never read
@@ -631,24 +634,32 @@ if mode in ("error-close", "garbage-close", "other-started-close"):  # answers t
         conn.sendall(protocol_error("the fake refuses this submission"))
     elif mode == "garbage-close":  # a message frame no verifier accepts
         conn.sendall(protocol.HEADER.pack(8, protocol.MESSAGE, protocol.RESERVED) + bytes(8))
-    else:  # a Started for a request this connection never sent
+    elif mode == "other-started-close":  # a Started for a request this connection never sent
         conn.sendall(started(request=2))
+    else:  # starts the job, then refuses it
+        conn.sendall(queued() + started() + protocol_error("the fake refuses after starting"))
     conn.close()
     sys.exit(0)
 if mode == "drop-submit":  # on every connection: reads the Submit, not its resource, and goes away
-    while True:
+    for n in range(1, 6):
         read_frame(conn)  # Hello
         conn.sendall(welcome())
         read_frame(conn)  # Submit
         print("submit", flush=True)
+        if n == 5:  # a retry past the client's cap ends at once, not at the suite's timeout
+            conn.sendall(protocol_error("a fifth submission"))
         conn.close()
         conn = server.accept()[0]
 if mode == "flood":  # welcomes the stop, then sends Queued without end
     read_frame(conn)  # Hello
     conn.sendall(welcome())
     frames = queued() * 1024
-    while True:
-        conn.sendall(frames)
+    try:
+        while True:
+            conn.sendall(frames)
+    except OSError:  # the client closed: wait for the test to end this process
+        while True:
+            time.sleep(60)
 if not mode.startswith("mute") and mode != "deaf":
     read_frame(conn)  # Hello
     conn.sendall(welcome())
@@ -882,10 +893,12 @@ def queued_frame() -> bytes:
     return protocol._message(b, w.Body.Queued, w.QueuedEnd(b))
 
 
-def test_the_last_read_of_a_stop_takes_a_bounded_amount(rt):
+@pytest.mark.parametrize("first", ["", "refused", "welcome"])
+def test_the_last_read_of_a_stop_takes_a_bounded_amount(rt, first):
     # At the budget's expiry the peer's connection already holds more than a daemon's
     # reply to a stop could be (whole frames, the connection open): the last read takes
-    # a bounded amount and calls the rest indeterminate; nothing is killed.
+    # a bounded amount and calls the rest indeterminate; nothing is killed. A refusal,
+    # or a Welcome of another build, complete in what it took still says so.
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -893,12 +906,14 @@ def test_the_last_read_of_a_stop_takes_a_bounded_amount(rt):
         ours.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
         frame = queued_frame()
         theirs.setblocking(False)
-        theirs.sendall(frame * ((128 << 10) // len(frame) + 1))  # all of it buffered, or this raises
+        lead = {"": b"", "refused": refused_frame(), "welcome": welcome_frame("e" * 64, victim.pid)}[first]
+        theirs.sendall(lead + frame * ((128 << 10) // len(frame) + 1))  # all of it buffered, or this raises
         c = rt.client()
         c._sock = ours
-        with pytest.raises(DaemonError, match="indeterminate; nothing was killed") as e:
+        error, says = (DaemonError, "indeterminate; nothing was killed") if not first else (BuildMismatch, "is build")
+        with pytest.raises(error, match=says) as e:
             c._stop_at_expiry(victim.pid, 0.0)
-        assert type(e.value) is DaemonError and victim.poll() is None and not kills(c.events), c.events
+        assert type(e.value) is error and victim.poll() is None and not kills(c.events), c.events
     finally:
         victim.kill()
         victim.wait()
@@ -1030,7 +1045,8 @@ def test_a_send_that_fails_after_started_is_not_sent_again(rt):
 
 @pytest.mark.parametrize("mode, cause", [("error-close", "the fake refuses this submission"),
                                          ("garbage-close", "a malformed Message"),
-                                         ("other-started-close", "unexpected Started(request=2)")])
+                                         ("other-started-close", "unexpected Started(request=2)"),
+                                         ("started-error-close", "the fake refuses after starting")])
 def test_a_protocol_error_read_after_a_failed_send_is_not_sent_again(rt, mode, cause):
     # The daemon answered the half-sent request with a protocol error (its own, or a frame
     # that breaks the protocol) and went away: no Started was seen, but the request is
@@ -1244,16 +1260,35 @@ def client_with_closed(rt, closed: str, start_timeout: float, *args: str) -> str
     return said.read_text()
 
 
+def lock_is_free(path: Path) -> bool:
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
 def test_a_start_lock_opened_where_stdin_was_still_passes_to_the_daemon(rt):
     # With stdin closed the lock file would open as descriptor 0, which the starter's own
-    # stdin replaces. The first client gives up while its daemon is still starting; the
-    # daemon must hold the lock, so the next client waits for it instead of starting a
-    # second one.
-    said = client_with_closed(rt, "0", 1.0, "--test-delay-listen", "5")
-    assert said.startswith("gave up: "), said
-    c = rt.client()
-    c.connect()
-    assert not c.started and rt.daemon_pids() == {c.pid}, (c.started, rt.daemon_pids())
+    # stdin replaces. The client gives up while its daemon is still starting (it listens
+    # only when the test ends it, far past the client's wait); the daemon must hold the
+    # lock, so that a next client waits for it instead of starting a second daemon.
+    said = client_with_closed(rt, "0", 5.0, "--test-delay-listen", "600")
+    starting = [int(p) for p in subprocess.run(["pgrep", "-f", str(rt.socket)], capture_output=True,
+                                               text=True).stdout.split()]
+    try:
+        assert said.startswith("gave up: "), said
+        assert len(starting) == 1, starting
+        lock = rt.socket.with_name(rt.socket.name + ".lock")
+        assert not lock_is_free(lock), "the client gave up and the starting daemon does not hold the start lock"
+    finally:
+        for pid in starting:
+            os.kill(pid, signal.SIGKILL)
+            wait_dead(pid)
+    assert lock_is_free(lock)  # the daemon was what held it
 
 
 def test_a_client_with_its_standard_descriptors_closed_starts_its_daemon(rt):

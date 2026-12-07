@@ -797,19 +797,22 @@ class Client:
         whole request (a final empty resource completes it at its header), run it and
         gone. Drains what it sent: a drained end of stream with nothing but the request's
         Queued in it means it ran nothing (_Lost, so it is resent); anything else (its
-        Started, any other message, a protocol error from either side, a drain cut short)
-        is OutcomeUnknown, with the protocol error as its cause, and it is not sent
-        again."""
+        Started, then its Result; any other message, before or after the Started; a
+        protocol error from either side; a drain cut short) is OutcomeUnknown, with the
+        protocol error as its cause, and it is not sent again."""
         started = False
         cause: ProtocolError | None = None
         try:
             while True:
                 msg = self._recv_message(time.monotonic() + self.stall_timeout)
-                if started or (isinstance(msg, protocol.Queued) and msg.request == request):
+                ours = getattr(msg, "request", None) == request
+                if not started and ours and isinstance(msg, protocol.Queued):
                     continue
-                if isinstance(msg, protocol.Started) and msg.request == request:
+                if not started and ours and isinstance(msg, protocol.Started):
                     started = True
                     continue
+                if started and ours and isinstance(msg, protocol.Result):
+                    break  # the job is over; its answer, unread, cannot be told from a loss
                 if isinstance(msg, protocol.ErrorMessage):
                     cause = ProtocolError(f"the daemon refused request {request}: {msg.message}")
                 else:
@@ -824,7 +827,7 @@ class Client:
             cause = e
         self.close()
         if started:
-            seen = "the job had started"
+            seen = "the job had started" + (f", and then the daemon broke the protocol ({cause})" if cause else "")
         elif cause is not None:
             seen = f"what the daemon sent broke the protocol ({cause})"
         else:
@@ -1018,12 +1021,12 @@ class Client:
             ended, broken = e.errno == errno.ECONNRESET, e.errno != errno.ECONNRESET
         finally:
             self._sock.setblocking(True)
+        self._stop_answers(pid, time.monotonic())  # what is complete in the buffer: a refusal raises
         if took >= _LAST_READ:
             self.report(f"palladiond pid {pid} at {self.socket} was still sending when the stop expired (over "
                         f"{_LAST_READ} bytes): its response is indeterminate; nothing was killed")
             raise DaemonError(f"palladiond at {self.socket} was still sending when the stop expired: its response "
                               "is indeterminate; nothing was killed")
-        self._stop_answers(pid, time.monotonic())  # what is complete in the buffer: a refusal raises
         if self._rbuf:
             self.report(f"palladiond pid {pid} at {self.socket} left an incomplete reply to the stop "
                         f"({len(self._rbuf)} bytes): its response is indeterminate; nothing was killed")
