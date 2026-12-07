@@ -497,6 +497,10 @@ bool Preparer::run(std::span<const double> inputs) {
   if (const auto* reads = comp_->reads())
     for (const S::Read* r : *reads)
       if (std::size_t(r->property()) < kPropertyCount) e_.active[std::size_t(r->property())] = true;
+  for (const PropertyInfo& info : properties()) {
+    e_.blank.properties[std::size_t(info.id)] = info.unset;
+    if (e_.active[std::size_t(info.id)]) e_.active_rows.push_back(&info);
+  }
 
   // Expressions and track shapes: what the build's validation stage checked.
   if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
@@ -1111,18 +1115,17 @@ void track_value(const TrackEval& tr, const ValueSource& base, std::int64_t t, s
 EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
   EvaluatedScene scene;
   scene.time = t;
-  scene.nodes.resize(nodes.size());
+  // A property no node sets, animates or reads keeps the blank node's unset value
+  // and costs nothing per frame.
+  scene.nodes.assign(nodes.size(), blank);
   const double seconds = FrameGrid::seconds(t);
   const std::int64_t frame = grid.frame_at(t);
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     const NodePrep& p = nodes[i];
     EvaluatedNode& n = scene.nodes[i];
-    for (const PropertyInfo& info : properties()) {
+    for (const PropertyInfo* row : active_rows) {
+      const PropertyInfo& info = *row;
       const std::size_t k = std::size_t(info.id);
-      if (!active[k]) {  // no node of the package sets or animates it: its unset value
-        n.properties[k] = p.base[k].values;
-        continue;
-      }
       if (p.track[k] >= 0)
         track_value(tracks[std::size_t(p.track[k])], p.base[k], t, inputs, n.properties[k]);
       else
