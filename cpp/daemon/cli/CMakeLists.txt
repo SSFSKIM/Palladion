@@ -16,7 +16,7 @@ pld_test(pld_daemon_cli_test SOURCES tests/cli_test.cpp DEPS pld_daemon_cli)
 target_include_directories(pld_daemon_cli_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # The value parsers and the JSON reader on malformed input.
-pld_test(pld_daemon_cli_parse_test SOURCES unit/parse_test.cpp DEPS pld_daemon_cli)
+pld_test(pld_daemon_cli_parse_test SOURCES tests/parse_test.cpp DEPS pld_daemon_cli)
 target_include_directories(pld_daemon_cli_parse_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # The native client against palladiond and K3's fake daemons, through a probe binary, in the
