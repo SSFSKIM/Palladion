@@ -1052,7 +1052,8 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedPath& p = *path;
   // Three pieces, split at -pi/2 and pi/2.
   std::vector<double> starts;
   for (std::size_t k = 0; k < p.verbs.size(); ++k)
@@ -1087,7 +1088,8 @@ TEST(SceneEvaluation, ATracedCurveFindsExcursionsBetweenItsProbes) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedPath& p = *path;
   EXPECT_TRUE(p.complete);
   double lo = 0, hi = 0;
   for (std::size_t k = 1; k < p.points.size(); k += 2) {
@@ -1116,7 +1118,8 @@ TEST(SceneEvaluation, AnExcursionOnOneAxisIsNotMaskedByTheOthersSpan) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedPath& p = *path;
   EXPECT_TRUE(p.complete);
   double lo = 0, hi = 0;
   for (std::size_t k = 1; k < p.points.size(); k += 2) {
@@ -1126,6 +1129,54 @@ TEST(SceneEvaluation, AnExcursionOnOneAxisIsNotMaskedByTheOthersSpan) {
   EXPECT_GT(hi, 0.0999);
   EXPECT_LT(lo, -0.0999);
   EXPECT_GT(p.verbs.size(), 65u);
+}
+
+TEST(SceneEvaluation, AnOscillationAlongASlopeIsFound) {
+  // (8t, 8t + 0.1 sin(128 pi t)) over [-1/2, 1/2]: every uniform probe and midpoint
+  // lies on y = x, and the wiggle is smaller than either axis's span per segment;
+  // the curve still comes out within tolerance of its chords.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t * 8.0, t * 8.0 + sin(t * (128 * std::numbers::pi)) * 0.1, -0.5, 0.5);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedPath& p = *path;
+  EXPECT_TRUE(p.complete);
+  double off = 0;
+  for (std::size_t k = 0; k < p.points.size(); k += 2) off = std::max(off, std::abs(p.points[k + 1] - p.points[k]));
+  EXPECT_GT(off, 0.0999);
+  const double tolerance = 8 * 0x1p-16;
+  for (std::size_t k = 1; k < p.verbs.size(); ++k) {
+    const double x0 = p.points[2 * k - 2], y0 = p.points[2 * k - 1], x = p.points[2 * k], y = p.points[2 * k + 1];
+    const double tm = (x0 + x) / 16, xm = 8 * tm, ym = 8 * tm + 0.1 * std::sin(128 * std::numbers::pi * tm);
+    EXPECT_LE(std::abs((x - x0) * (ym - y0) - (y - y0) * (xm - x0)) / std::hypot(x - x0, y - y0), tolerance);
+  }
+}
+
+TEST(SceneEvaluation, ACurvesToleranceIsInFrameUnits) {
+  // (1e-5 t, 1e-5 sin(128 pi t)) under a group scaled by 1e5: in the frame, a sine
+  // of amplitude 1 across [0, 1]. Flattened at the frame's tolerance in local units
+  // it would be a flat line; through the world scale it keeps its amplitude.
+  for (bool varies : {false, true}) {
+    Package s;
+    const E t = s.b.param(0);
+    const auto group = s.group();
+    s.base(group, P::Scale, constant({1e5, 1e5, 1}));
+    const E phase = varies ? s.b.time() * 0.0 : s.b.constant(0.0);
+    const auto plot = s.curve(group, t * 1e-5, sin(t * (128 * std::numbers::pi) + phase) * 1e-5, 0, 1);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const EvaluatedScene sc = e->evaluate(0);
+    const EvaluatedPath& p = *sc.nodes[plot].geometry.path;
+    double hi = 0;
+    for (std::size_t k = 1; k < p.points.size(); k += 2) hi = std::max(hi, p.points[k] * 1e5);
+    EXPECT_GT(hi, 0.999) << varies;
+  }
 }
 
 TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {
@@ -1139,7 +1190,8 @@ TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedPath& p = *path;
   EXPECT_TRUE(p.complete);
   const double tolerance = 8 * 0x1p-16;
   for (std::size_t k = 1; k < p.verbs.size(); ++k) {
@@ -1170,7 +1222,9 @@ TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
 }
 
 TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
-  auto refusal = [](auto make, bool varies) {
+  // A curve is sampled at evaluation (its tolerance comes from its world transform),
+  // so the snapshot of a frame that draws it refuses it, whether or not it moves.
+  auto refusal = [](auto make, bool) {
     Package s;
     const E t = s.b.param(0);
     const auto [x, y] = make(s, t);
@@ -1179,14 +1233,10 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
     if (!b) return std::string("no build");
     ir::Diagnostics d;
     auto e = SceneEvaluator::create(*b->container, d);
-    if (varies) {
-      EXPECT_TRUE(e) << messages(d);
-      if (!e) return messages(d);
-      EXPECT_FALSE(e->evaluate(0).nodes[1].geometry.path->complete);
-      EXPECT_FALSE(e->snapshot(0, 1, d));
-    } else {
-      EXPECT_FALSE(e);
-    }
+    EXPECT_TRUE(e) << messages(d);
+    if (!e) return messages(d);
+    EXPECT_FALSE(e->evaluate(0).nodes[1].geometry.path->complete);
+    EXPECT_FALSE(e->snapshot(0, 1, d));
     return messages(d);
   };
   // An oscillation every probe down to the deepest bisection meets at a zero (2^19
@@ -1194,7 +1244,7 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
   const double f = std::ldexp(std::numbers::pi, 20);
   const std::string fast = refusal([f](Package&, E t) { return std::pair{t, sin(t * f)}; }, false);
   EXPECT_NE(fast.find("PLOT_UNRESOLVED"), std::string::npos) << fast;
-  // The same, moving with time: refused by the snapshot.
+  // The same, moving with time.
   const std::string moving =
       refusal([f](Package& s, E t) { return std::pair{t, sin(t * f + s.b.time() * 0.0)}; }, true);
   EXPECT_NE(moving.find("PLOT_UNRESOLVED"), std::string::npos) << moving;

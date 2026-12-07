@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <utility>
 #include <vector>
@@ -75,9 +76,17 @@ struct NodePrep {
   // Geometry fixed for the evaluator, with its local bounds.
   NodeGeometry geometry;
   Bounds local_bounds;
-  // A ParametricCurve that varies with time: sampled per instant.
+  // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
+  // gives (scene.cpp). One that does not vary with time keeps its samplings, one
+  // per tolerance, in `samplings`.
   std::shared_ptr<const Program> curve;
+  bool curve_varies = false;
   double t_min = 0, t_max = 0;
+  struct Samplings {
+    std::mutex mutex;
+    std::map<int, std::shared_ptr<const EvaluatedPath>> by_exponent;  // tolerance 2^exponent
+  };
+  std::shared_ptr<Samplings> samplings;
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;
@@ -107,7 +116,7 @@ struct SceneEvaluator::Impl {
   std::int32_t camera = -1;  // the first Camera node
   std::array<double, 3> background{};
   std::array<double, 2> frame_size{};
-  double curve_tolerance = 0;                             // local units (scene.cpp)
+  double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
 
   EvaluatedScene evaluate(std::int64_t t) const;

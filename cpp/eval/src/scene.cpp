@@ -166,20 +166,17 @@ constexpr int kCurveDepth = 10;               // bisections of a segment at most
 
 /// A ParametricCurve sampled for display (FD11): its pieces between the
 /// discontinuities the interval evaluator finds (plot.h), each sampled uniformly and
-/// bisected, at most kCurveDepth times, while a segment's midpoint leaves its chord
-/// by more than `tolerance` (local units) or the curve may make an excursion between
-/// its probes (ends and midpoint). The interval evaluator's enclosure of the segment
-/// reaching beyond the probes' range on an axis by more than the tolerance and more
-/// than that axis's own probe span is an excursion, and splits the segment: the
-/// probes of an oscillation that aliases span far less than its enclosure on its
-/// axis, however far the other axis moves. Interval arithmetic also overshoots a
-/// smooth segment, by about the segment's size, so at the depth limit only an
-/// overshoot beyond the probes' larger span on either axis marks the path
-/// incomplete; a lesser one, or a segment still off its chord with no excursion (a
-/// steep run, as near a pole), is drawn as its chord, as is an oscillation whose
-/// probes already span most of its range (a band of chords, which is how it looks
-/// at the tolerance's scale). The path is also incomplete when the break search ran
-/// out of budget.
+/// bisected, at most kCurveDepth times, while the curve leaves its chord by more
+/// than `tolerance` (local units) at any of three interior probes (the quarter
+/// points and the midpoint), or may make an excursion between them: the interval
+/// evaluator's enclosure of the segment reaches beyond the probes by more than the
+/// tolerance, and its overshoot over each half is more than three quarters of the
+/// whole's. Interval arithmetic's own overshoot of a smooth curve shrinks about in
+/// proportion to the width, so it is not an excursion; an oscillation the probes
+/// miss overshoots by its amplitude at any width. The path is incomplete when an
+/// excursion remains at the depth limit, or the break search ran out of budget; a
+/// segment still off its chord there with no excursion (a steep run, as near a
+/// pole) is drawn as its chord.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds, std::span<const double> inputs,
                            double tolerance) {
   EvaluatedPath out;
@@ -199,48 +196,68 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   struct Sample {
     double t, xy[2];
   };
+  auto probe = [&](double t) {
+    Sample x;
+    x.t = t;
+    at(t, x.xy);
+    return x;
+  };
+  // Per axis, how far the interval evaluator's enclosure of the curve over [a, b]
+  // reaches beyond the probes' range; infinite where the enclosure may jump or be
+  // NaN.
   Interval range[1], enclosure[2];
-  enum class Excursion { None, Split, Unresolved };  // Unresolved also splits
-  auto excursion = [&](const Sample& a, const Sample& m, const Sample& b) {
+  auto excess = [&](std::initializer_list<const Sample*> probes) {
+    const Sample& a = **probes.begin();
+    const Sample& b = **(probes.end() - 1);
     range[0] = Interval::of(std::min(a.t, b.t), std::max(a.t, b.t));
     program.evaluate(Box{Interval::point(seconds), input_box, range}, std::span<Interval>(enclosure, 2));
-    double excess[2], span[2];
+    double out = 0;
     for (int j = 0; j < 2; ++j) {
       const Interval& e = enclosure[j];
-      if (e.empty() || e.may_jump || e.may_be_nan) return Excursion::Unresolved;
-      const double lo = std::min({a.xy[j], m.xy[j], b.xy[j]}), hi = std::max({a.xy[j], m.xy[j], b.xy[j]});
-      excess[j] = std::max({0.0, e.hi - hi, lo - e.lo});
-      span[j] = hi - lo;
-    }
-    const double size = std::max(span[0], span[1]);
-    Excursion out = Excursion::None;
-    for (int j = 0; j < 2; ++j) {
-      if (!(excess[j] > tolerance && excess[j] > span[j])) continue;
-      if (excess[j] > size) return Excursion::Unresolved;
-      out = Excursion::Split;
+      if (e.empty() || e.may_jump || e.may_be_nan) return std::numeric_limits<double>::infinity();
+      double lo = a.xy[j], hi = a.xy[j];
+      for (const Sample* p : probes) {
+        lo = std::min(lo, p->xy[j]);
+        hi = std::max(hi, p->xy[j]);
+      }
+      out = std::max({out, e.hi - hi, lo - e.lo});
     }
     return out;
   };
-  PolylineWriter w{out};
-  std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
-    Sample m;
-    m.t = a.t + (b.t - a.t) * 0.5;
-    at(m.t, m.xy);
+  // A point's distance from the chord ab (from a when the chord is a point).
+  auto off = [](const Sample& a, const Sample& b, const Sample& q) {
     const double dx = b.xy[0] - a.xy[0], dy = b.xy[1] - a.xy[1];
-    const double ex = m.xy[0] - a.xy[0], ey = m.xy[1] - a.xy[1];
+    const double ex = q.xy[0] - a.xy[0], ey = q.xy[1] - a.xy[1];
     const double length = std::hypot(dx, dy);
-    // The midpoint's distance from the chord (from a when the chord is a point).
-    const double off = length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
-    const bool split = depth < kCurveDepth;
-    const Excursion hidden = split && !(off <= tolerance) ? Excursion::Split : excursion(a, m, b);
-    if (split && hidden != Excursion::None) {
-      segment(a, m, depth + 1);
-      segment(m, b, depth + 1);
-      return;
-    }
-    if (hidden == Excursion::Unresolved) out.complete = false;
-    w.point(b.xy[0], b.xy[1]);
+    return length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
   };
+  PolylineWriter w{out};
+  // A segment from a to b, its midpoint m already probed.
+  std::function<void(const Sample&, const Sample&, const Sample&, int)> segment =
+      [&](const Sample& a, const Sample& m, const Sample& b, int depth) {
+        const Sample q1 = probe(a.t + (m.t - a.t) * 0.5), q3 = probe(m.t + (b.t - m.t) * 0.5);
+        // Off its chord at any of three interior probes: finer.
+        bool split = !(off(a, b, q1) <= tolerance && off(a, b, m) <= tolerance && off(a, b, q3) <= tolerance);
+        bool hidden = false;
+        if (!split) {
+          // An excursion between the probes: the enclosure overshoots them by more
+          // than the tolerance, and the overshoot does not shrink with the halves as
+          // interval arithmetic's own overshoot of a smooth curve does (about in
+          // proportion to the width): an oscillation's is its amplitude at any width.
+          const double whole = excess({&a, &q1, &m, &q3, &b});
+          if (whole > tolerance) {
+            const double halves = std::max(excess({&a, &q1, &m}), excess({&m, &q3, &b}));
+            hidden = !(halves <= 0.75 * whole);
+          }
+        }
+        if (depth < kCurveDepth && (split || hidden)) {
+          segment(a, q1, m, depth + 1);
+          segment(m, q3, b, depth + 1);
+          return;
+        }
+        if (hidden) out.complete = false;
+        w.point(b.xy[0], b.xy[1]);
+      };
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
     if (!(piece.t0 < piece.t1)) continue;
@@ -252,7 +269,8 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     }
     w.lift();
     w.point(samples[0].xy[0], samples[0].xy[1]);
-    for (std::uint32_t i = 0; i < kCurveSegments; ++i) segment(samples[i], samples[i + 1], 0);
+    for (std::uint32_t i = 0; i < kCurveSegments; ++i)
+      segment(samples[i], probe(samples[i].t + (samples[i + 1].t - samples[i].t) * 0.5), samples[i + 1], 0);
   }
   return out;
 }
@@ -274,12 +292,6 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
 }
 
 // ------------------------------------------------------------------ preparation
-
-std::string plot_unresolved(const std::string& name) {
-  return name + ": its curve was not resolved within the sampling limits (more discontinuities than the break "
-                "search's budget, or an oscillation finer than the deepest bisection); narrow its parameter "
-                "range or smooth what it plots";
-}
 
 class Preparer {
  public:
@@ -427,8 +439,9 @@ bool Preparer::run(std::span<const double> inputs) {
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
-  // Curves are flattened to 2^-16 of the frame's height in their local units (taken
-  // as frame units): 0.033 px at 2160 lines; Manim's 8-unit frame where none is set.
+  // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
+  // 2160 lines; Manim's 8-unit frame where none is set), carried into each curve's
+  // local units through its world transform at evaluation.
   e_.curve_tolerance = (e_.frame_size[1] > 0 && std::isfinite(e_.frame_size[1]) ? e_.frame_size[1] : 8.0) * 0x1p-16;
 
   // Timing: the solved spans the tracks run on.
@@ -623,19 +636,10 @@ bool Preparer::geometry(std::uint32_t i) {
           if (!program) return false;
           p.t_min = c.t_min();
           p.t_max = c.t_max();
-          if (varies(outputs)) {
-            p.curve = std::move(program);
-            p.geometry.kind = NodeGeometry::Kind::Path;
-          } else {
-            auto path_points = std::make_shared<EvaluatedPath>(
-                sample_curve(*program, p.t_min, p.t_max, 0.0, e_.inputs, e_.curve_tolerance));
-            if (!path_points->complete) {
-              add(ir::code("PLOT_UNRESOLVED"), plot_unresolved(name), std::int32_t(i));
-              return false;
-            }
-            p.local_bounds = path_bounds(*path_points);
-            p.geometry = {NodeGeometry::Kind::Path, {}, std::move(path_points)};
-          }
+          p.curve = std::move(program);
+          p.curve_varies = varies(outputs);
+          if (!p.curve_varies) p.samplings = std::make_shared<NodePrep::Samplings>();
+          p.geometry.kind = NodeGeometry::Kind::Path;
           return true;
         }
         case S::PathSource::SampledCurve: {
@@ -1020,8 +1024,25 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
     n.geometry = p.geometry;
     Bounds local_bounds = p.local_bounds;
     if (p.curve) {
-      auto path =
-          std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, curve_tolerance));
+      // The frame tolerance in local units, through the largest stretch of the world
+      // transform's x-y part, rounded down to a power of two (never coarser; a few
+      // samplings per curve however the scale moves).
+      const double a = n.world[0], b = n.world[1], c = n.world[4], d = n.world[5];
+      const double tr = a * a + b * b + c * c + d * d, det = a * d - b * c;
+      const double stretch = std::sqrt((tr + std::sqrt(std::max(0.0, tr * tr - 4 * det * det))) * 0.5);
+      const double local = stretch > 0 && std::isfinite(stretch) ? curve_tolerance / stretch : curve_tolerance;
+      int exponent = 0;
+      std::frexp(std::max(local, 0x1p-1000), &exponent);
+      const double tolerance = std::ldexp(1.0, exponent - 1);
+      std::shared_ptr<const EvaluatedPath> path;
+      if (p.curve_varies) {
+        path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, tolerance));
+      } else {
+        std::lock_guard lock(p.samplings->mutex);
+        auto& slot = p.samplings->by_exponent[exponent];
+        if (!slot) slot = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, 0.0, inputs, tolerance));
+        path = slot;
+      }
       local_bounds = path_bounds(*path);
       n.geometry.path = std::move(path);
     } else if (p.surface_varies) {
