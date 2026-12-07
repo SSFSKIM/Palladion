@@ -26,6 +26,8 @@ Evaluator evaluator_of(const schema::ResolvedPreset& preset) {
 
 namespace {
 constexpr std::uint64_t kWord = 4;
+/// abi.h's grid sizes, for a non-empty grid.
+bool grid_size_ok(std::uint32_t u, std::uint32_t v, bool surface) { return u >= 2 && (surface ? v >= 2 : v == 1); }
 }
 
 std::uint64_t Outputs::draw_offset(std::uint32_t step) const {
@@ -196,6 +198,7 @@ struct Prepass::Impl {
   Outputs record(rhi::CommandEncoder& enc, Surface& s, std::uint32_t mode, const Grid& grid,
                  std::span<const float> uv, std::span<const float> leaves, bool surface_normal) {
     Outputs o;
+    if (mode == abi::kModeGrid && grid.u * grid.v != 0 && !grid_size_ok(grid.u, grid.v, surface_normal)) return o;
     const std::uint32_t lc = s.lowered.leaf_count;
     o.steps = lc == 0 ? 1 : std::max<std::uint32_t>(1, static_cast<std::uint32_t>(leaves.size() / lc));
     o.count = mode == abi::kModeGrid ? grid.u * grid.v : static_cast<std::uint32_t>(uv.size() / 2);
@@ -327,6 +330,11 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& kernel, const schem
   if (s->lowered.leaf_count != g.leaf_count()) {
     error = "the KernelGeometry's leaf_count is " + std::to_string(g.leaf_count()) + ", but its kernel has " +
             std::to_string(s->lowered.leaf_count) + " Time and RuntimeInput nodes";
+    return nullptr;
+  }
+  if (!grid_size_ok(g.u_samples(), g.v_samples(), true)) {
+    error = "a KernelGeometry's grid is at least 2 x 2 samples, not " + std::to_string(g.u_samples()) + " x " +
+            std::to_string(g.v_samples());
     return nullptr;
   }
   const std::size_t n = g.params() ? g.params()->size() : 0;

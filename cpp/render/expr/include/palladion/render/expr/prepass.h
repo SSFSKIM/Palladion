@@ -87,7 +87,10 @@ class Prepass {
   bool ready(const Surface& surface) const;
 
   /// Records the evaluation and fix-up passes over the grid for every step of `leaves`
-  /// (KernelGeometry.params' encoding: leaf_count values, or leaf_count x steps).
+  /// (KernelGeometry.params' encoding: leaf_count values, or leaf_count x steps). A grid
+  /// of a size abi.h refuses records nothing and returns Outputs with no buffer. A
+  /// surface is recorded at most once per submission: its uploads land before the next
+  /// submission, so a second recording into the same encoder would overwrite the first's.
   Outputs record(rhi::CommandEncoder& encoder, Surface& surface, const Grid& grid, std::span<const float> leaves);
   /// The same for a KernelGeometry (its grid and leaves).
   Outputs record(rhi::CommandEncoder& encoder, Surface& surface, const schema::KernelGeometry& geometry);

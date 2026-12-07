@@ -31,8 +31,12 @@
 // in step order.
 //
 // The grid: sample i is (x, y) = (i % gridU, i / gridU), u-major rows: x runs along u, y
-// along v, and both ends of the domain are samples: u = u0 + (u1 - u0) * (x / (gridU - 1))
-// (u0 when gridU is 1), v likewise. Cell c = (x, y) for x < gridU - 1, y < gridV - 1, at
+// along v, and both ends of the domain are samples: u = u0 + (u1 - u0) * (x / (gridU - 1)),
+// v likewise. Sizes: a surface's grid is gridU >= 2 by gridV >= 2 and a curve's gridU >= 2
+// by gridV = 1, or the grid is empty (gridU * gridV = 0: no pass is recorded). The pre-pass
+// refuses any other size: a KernelGeometry when it is prepared (at load), a Grid when it is
+// recorded (nothing is recorded; prepass.h). Explicit points (kModePoints) have no grid.
+// Cell c = (x, y) for x < gridU - 1, y < gridV - 1, at
 // c = y * (gridU - 1) + x, has corners i00 = y gridU + x, i10 = i00 + 1, i01 = i00 + gridU,
 // i11 = i01 + 1 and the triangles (i00, i10, i11) and (i00, i11, i01): the diagonal from
 // (u0, v0) towards (u1, v1), each counter-clockwise seen from the side N points to, where

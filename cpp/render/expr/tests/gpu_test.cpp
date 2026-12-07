@@ -623,6 +623,18 @@ TEST_P(Streams, KernelGeometryWithTwoShutterSteps) {
   bad.Finish(palladion::schema::KernelGeometry::Pack(bad, &kg));
   EXPECT_FALSE(pp->prepare(g, *flatbuffers::GetRoot<palladion::schema::KernelGeometry>(bad.GetBufferPointer()), err));
   EXPECT_NE(err.find("leaf_count"), std::string::npos) << err;
+  // abi.h's grid sizes: refused at load for a KernelGeometry, at record for a Grid.
+  kg.leaf_count = 2;
+  kg.u_samples = 1;
+  flatbuffers::FlatBufferBuilder thin;
+  thin.Finish(palladion::schema::KernelGeometry::Pack(thin, &kg));
+  EXPECT_FALSE(pp->prepare(g, *flatbuffers::GetRoot<palladion::schema::KernelGeometry>(thin.GetBufferPointer()), err));
+  EXPECT_NE(err.find("2 x 2"), std::string::npos) << err;
+  const float leaves[2] = {1, 10};
+  rhi::CommandEncoder* e2 = dev().beginCommands();
+  EXPECT_EQ(pp->record(*e2, *s, Grid{1, 4, 0, 1, 0, 1}, leaves).buffer, nullptr);
+  EXPECT_EQ(pp->record(*e2, *s, Grid{4, 1, 0, 1, 0, 1}, leaves).buffer, nullptr);
+  dev().wait(dev().submit(e2));
 }
 
 }  // namespace
