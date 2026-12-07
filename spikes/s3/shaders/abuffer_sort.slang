@@ -9,7 +9,19 @@
 #pragma once
 #include "abuffer_resolve.slang"
 
-float4 roundHalf(float4 v) { return float4(f16tof32(f32tof16(v.x)), f16tof32(f32tof16(v.y)), f16tof32(f32tof16(v.z)), f16tof32(f32tof16(v.w))); }
+// Rounds to binary16 and back as an RGBA16F render-target store does, so the fused and compute resolves composite the
+// values the two-pass path reads back from its accumulation targets. Those stores round toward zero on both measured GPUs
+// (L4 and M1 Max: with this rounding "fr" and "cs" are bit-identical to the two-pass path on W-3d frame 60; with round to
+// nearest even about 20K pixels change which samples are kept unresolved and the image moves by one 8-bit code here and
+// there). f32tof16/f16tof32 is not used: on the L4 the driver did not round through that round trip (OpFConvert to half and back),
+// samples kept float32 differences below half precision, which nearly doubled the unresolved-pixel store (174,714 against 92,386). Float-only ops, all exact:
+// truncating the low 13 mantissa bits for normal halves, multiples of 2^-24 below them, clamped at the largest half.
+float roundHalf1(float x) {
+    float a = abs(x);
+    float r = a < 6.103515625e-5 ? trunc(a * 16777216.0) * 5.9604644775390625e-8 : asfloat(asuint(min(a, 65504.0)) & 0xFFFFE000u);
+    return asfloat(asuint(r) | (asuint(x) & 0x80000000u));
+}
+float4 roundHalf(float4 v) { return float4(roundHalf1(v.x), roundHalf1(v.y), roundHalf1(v.z), roundHalf1(v.w)); }
 
 static const int kReg = 8;
 

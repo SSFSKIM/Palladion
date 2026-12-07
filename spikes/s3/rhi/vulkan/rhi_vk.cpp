@@ -583,7 +583,16 @@ public:
         if (d.usage & kTexSampled) t->rest = fi.depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         else if (d.usage & kTexCopySrc) t->rest = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         else t->rest = fi.depth ? VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        if (d.usage & kTexStorage) t->rest = VK_IMAGE_LAYOUT_GENERAL;   // storage writes need GENERAL; sampling and copies accept it
+        if (d.usage & kTexStorage) {
+            // Storage writes need GENERAL (sampling and copies accept it). A storage texture may be first touched through a
+            // binding, which moves no layout, so it enters GENERAL now, ahead of the next submission.
+            t->rest = VK_IMAGE_LAYOUT_GENERAL;
+            ensureUpload();
+            VkEncoderImpl tmp;
+            tmp.dev = this;
+            tmp.cmd = uploadCmd;
+            tmp.transition(t, VK_IMAGE_LAYOUT_GENERAL, true);
+        }
         t->bytes = uint64_t(d.width) * d.height * d.sampleCount * fi.bytesPerTexel;
         stats.textureBytes += t->bytes;
         stats.peakTextureBytes = std::max(stats.peakTextureBytes, stats.textureBytes);

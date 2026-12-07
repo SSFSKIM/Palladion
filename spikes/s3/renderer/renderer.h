@@ -137,6 +137,7 @@ private:
     // Follow-up variants (renderer/transp_native.cpp).
     void createNativePipelines();
     void diagLists();
+    void diagEdge(uint32_t pixels);   // S3_DIAG_EDGE=<file>: raw unresolved-sample store after the frame
     rhi::RenderPipeline* pAFused_ = nullptr;
     rhi::BindGroup* gResFused_ = nullptr;
     rhi::ComputePipeline* pACs_ = nullptr;

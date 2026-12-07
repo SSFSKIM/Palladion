@@ -211,7 +211,8 @@ BindGroup* Renderer::csBandGroup(uint32_t slot, uint32_t firstRow) {
 }
 
 // Diagnostic (S3_DIAG_LISTS=1): reads the A-buffer's lists back after the build and prints their length distribution
-// and, for per-pixel nodes, how often a sample's order differs from the order at the pixel centre.
+// and, for per-pixel nodes, how often a sample's order differs from the order at the pixel centre. S3_DIAG_DUMP=<file>
+// also writes the raw lists (header: cells, nodes, words per node; then heads, then nodes).
 void Renderer::diagLists() {
     const bool perPixel = opt_.technique == Technique::ABufPixel;
     const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : 4);
@@ -227,6 +228,16 @@ void Renderer::diagLists() {
     dev_->wait(dev_->submit(e));
     const uint32_t* heads = static_cast<const uint32_t*>(dev_->mapRead(hb));
     const uint32_t* nodes = static_cast<const uint32_t*>(dev_->mapRead(nb));
+    if (const char* path = getenv("S3_DIAG_DUMP")) {   // raw heads then nodes, for offline comparison of two runs
+        FILE* f = fopen(path, "wb");
+        if (f) {
+            const uint64_t hdr[3] = {cells, used + 1, words};
+            fwrite(hdr, 8, 3, f);
+            fwrite(heads, 4, cells, f);
+            fwrite(nodes, 4, (used + 1) * words, f);
+            fclose(f);
+        }
+    }
     std::map<uint32_t, uint64_t> listLen, sampleLen;
     uint64_t pixelsCrossing = 0, samplesTotal = 0, nodesPartial = 0, nodesSeen = 0;
     const float sp[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
@@ -275,4 +286,22 @@ void Renderer::diagLists() {
     dev_->destroy(nb);
 }
 
+// Diagnostic (S3_DIAG_EDGE=<file>): writes the unresolved-sample store of the last frame (16 words per pixel, in store
+// order; the .edge dump maps pixels to 1 + index), to compare which pixels each resolve path keeps unresolved and why.
+void Renderer::diagEdge(uint32_t pixels) {
+    if (!pixels) return;
+    const uint64_t bytes = uint64_t(pixels) * 64;
+    Buffer* b = dev_->createBuffer({bytes, kBufReadback | kBufCopyDst, "diag edge"});
+    CommandEncoder* e = dev_->beginCommands();
+    e->copyBufferToBuffer(edgeSamples_, 0, b, 0, bytes);
+    dev_->wait(dev_->submit(e));
+    if (FILE* f = fopen(getenv("S3_DIAG_EDGE"), "wb")) {
+        fwrite(dev_->mapRead(b), 1, bytes, f);
+        fclose(f);
+    }
+    dev_->unmap(b);
+    dev_->destroy(b);
+}
+
 } // namespace s3
+

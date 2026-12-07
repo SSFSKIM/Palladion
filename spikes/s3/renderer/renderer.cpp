@@ -959,6 +959,7 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         stats.edgePixels = r[2];
         dev_->unmap(smallRead_);
         stats.edgeOverflow = stats.edgePixels > edgeCapacity_;
+        if (getenv("S3_DIAG_EDGE")) diagEdge(std::min(stats.edgePixels, edgeCapacity_));
         if (peeling && opt_.layerCap != 0) stats.peelCapExceeded = stats.maxDepthComplexity > opt_.layerCap;
     }
     out.rgba8.resize(size_t(W) * H * 4);
