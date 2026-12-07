@@ -1,5 +1,5 @@
 // The fixed point of a complex tile's fragments (resolve.h): colour channels in units of 2^-24,
-// integer arithmetic in uint32 only, so the GPU kernel (tier0_resolve.slang, the same functions)
+// integer arithmetic in uint32 only, so the GPU kernel (tier0_resolve_common.slang, the same functions)
 // takes the same fragment decisions and computes the same fragment colours bit for bit, and fine
 // enough that a stack of translucent draws keeps its alpha (1024 draws at 2^-16 lose under 1e-4).
 #pragma once
