@@ -13,6 +13,9 @@
 # LICENSE-PDFium-fonts.txt), pulled in by typst -> typst-html -> typst-svg and never in the
 # library's font book. They may stay linked (ruling on K3's M1b review): FD2 admits permissively
 # licensed faces.
+# Vendored and patched, licence beside each: mitex (vendor/mitex) and typst-layout
+# (vendor/typst-layout), Apache-2.0. Fonts the library embeds itself are not crates: the
+# GUST-licensed Palladion Math and Palladion Text in fonts/, with their change notices.
 # CRATE-LICENSES.txt beside this file is the second command's output.
 
 [graph]

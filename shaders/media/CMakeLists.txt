@@ -1,4 +1,2 @@
-# shaders/media/ — owner K7 (C1 FD2). A stub from K0: Slang sources here compile
-# through the shader toolchain K2 defines in tools/shaders/ (added before this
-# directory by the top-level build, so its functions are in scope).
-add_custom_target(pld_shaders_media)
+# shaders/media/ — owner K7 (C1 FD2, FD12): the GPU conversion of a final target into a video encoder's 4:2:0 layout.
+pld_shader_library(pld_shaders_media NAMESPACE palladion::media::shaders SOURCES convert.slang)
