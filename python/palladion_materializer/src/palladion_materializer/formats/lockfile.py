@@ -24,7 +24,7 @@ from ..durable import write_atomic
 from . import capabilities as caps
 from ._check import CLIENT_ID_RE, Checker
 from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
-from .manifest import KINDS, SOURCE_KINDS, TIERS, identity_hash
+from .manifest import KINDS, SOURCE_KINDS, TIERS, identity_hash, sha256_id
 from .speech import WAV_HEADER_SIZE, samples_to_flicks, tokens
 
 FORMAT = "palladion.lock/1"
@@ -333,8 +333,18 @@ class LockDirectory:
 
     def read_asset(self, asset_id: str) -> dict | None:
         """The entry, or ``None`` only when no file of that name exists."""
+        return self.snapshot_asset(asset_id)[0]
+
+    def snapshot_asset(self, asset_id: str) -> tuple[dict | None, str | None]:
+        """The entry and the digest of exactly the bytes it was parsed from; ``(None, None)`` when absent.
+
+        A decision made on the entry conditions its write on that digest (C6-D9).
+        """
         p = self.asset_path(asset_id)
-        return validate_entry(self._read(p), file=str(p)) if _present(p) else None
+        if not _present(p):
+            return None, None
+        data = self._read_bytes(p)
+        return validate_entry(loads(data, LOCK_INVALID, str(p)), file=str(p)), sha256_id(data)
 
     def read_import(self, name: str) -> dict | None:
         p = self.import_path(name)
@@ -372,13 +382,15 @@ class LockDirectory:
 
     def _read(self, p: Path) -> Any:
         """Parse an entry file that must exist and be a regular file (not a symlink)."""
+        return loads(self._read_bytes(p), LOCK_INVALID, str(p))
+
+    def _read_bytes(self, p: Path) -> bytes:
         try:
             if not stat.S_ISREG(os.lstat(p).st_mode):
                 raise MaterializerError(LOCK_INVALID, "not a regular file", str(p))
-            data = p.read_bytes()
+            return p.read_bytes()
         except FileNotFoundError:
             raise MaterializerError(LOCK_INVALID, "missing", str(p)) from None
-        return loads(data, LOCK_INVALID, str(p))
 
     def _names(self, base: Path) -> list[str]:
         """Entry names under ``assets/`` or ``imports/``; only an absent directory means none.

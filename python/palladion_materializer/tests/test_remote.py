@@ -12,9 +12,10 @@ import pytest
 
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.blobstore.remote import DirectoryRemote, RemoteError, S3Remote, hydrate, push
-from palladion_materializer.blobstore.resolve import resolve_asset
+from palladion_materializer.blobstore.resolve import resolve_asset, resolve_import
 from palladion_materializer.codes import ASSET_NOT_IMPORTED, MaterializerError
-from palladion_materializer.core import Materializer
+from palladion_materializer import core
+from palladion_materializer.core import Materializer, UsageError
 from palladion_materializer.formats import LockDirectory, read_lock
 from palladion_materializer.formats.status import binding_status
 
@@ -176,19 +177,46 @@ def test_a_file_outside_the_project_needs_an_import(tmp_path):
     assert e.value.code == ASSET_NOT_IMPORTED
     remote = DirectoryRemote(tmp_path / "remote")
     with Materializer(home=tmp_path / "home", store=store, remote=remote) as m:
-        name, entry, pushed = m.import_file(outside, lock_dir, "owner", "refs/planet-sketch")
-    assert pushed and name == "refs/planet-sketch" and entry["media_type"] == "image/png"
+        name, entry = m.import_file(str(outside), lock_dir, "owner", "refs/planet-sketch")
+    assert name == "refs/planet-sketch" and entry["media_type"] == "image/png"
+    assert entry["source_name"] == str(outside)  # the path exactly as given
     assert remote.has_blob(entry["blob"]) == len(b"outside")
     assert resolve_asset(outside, project, read_lock(lock_dir), store) == entry["blob"]
     outside.write_bytes(b"changed since the import")
     with pytest.raises(MaterializerError):
         resolve_asset(outside, project, read_lock(lock_dir), store)
-    # A second machine: the outside file is absent; the import entry still resolves it by name.
+    # Another machine: the file is absent; only the path recorded at import, or the import's name, resolves it.
     outside.unlink()
-    assert resolve_asset(outside, project, read_lock(lock_dir), store) == entry["blob"]
-    with pytest.raises(MaterializerError) as e:  # absent and never imported: not a file error
-        resolve_asset(tmp_path / "elsewhere" / "never-imported.png", project, read_lock(lock_dir), store)
+    assert resolve_asset(str(outside), project, read_lock(lock_dir), store) == entry["blob"]
+    assert resolve_import("refs/planet-sketch", read_lock(lock_dir)) == entry["blob"]
+    for absent in (tmp_path / "other" / "planet-sketch.png", tmp_path / "elsewhere" / "never-imported.png"):
+        with pytest.raises(MaterializerError) as e:  # a file of the same name elsewhere is not that import
+            resolve_asset(absent, project, read_lock(lock_dir), store)
+        assert e.value.code == ASSET_NOT_IMPORTED
+    with pytest.raises(MaterializerError) as e:
+        resolve_import("refs/never", read_lock(lock_dir))
     assert e.value.code == ASSET_NOT_IMPORTED
+
+
+def test_import_records_nothing_until_the_file_is_in_the_remote(tmp_path, monkeypatch):
+    outside = tmp_path / "ref.png"
+    outside.write_bytes(b"a reference")
+    lock_dir = tmp_path / "riemann.lock"
+    LockDirectory.create(lock_dir, "demo", "riemann")
+    store = BlobStore(tmp_path / "blobs")
+    with Materializer(home=tmp_path / "home", store=store, remote=None) as m:
+        with pytest.raises(UsageError):
+            m.import_file(outside, lock_dir, "owner")
+    remote = DirectoryRemote(tmp_path / "remote")
+
+    def failing(*_args):
+        raise RemoteError("the remote refused the write")
+
+    monkeypatch.setattr(core, "push", failing)
+    with Materializer(home=tmp_path / "home", store=store, remote=remote) as m:
+        with pytest.raises(RemoteError):
+            m.import_file(outside, lock_dir, "owner")
+    assert read_lock(lock_dir).imports == {}
 
 
 def test_closure_export_verifies_with_shasum(tmp_path):
@@ -197,7 +225,7 @@ def test_closure_export_verifies_with_shasum(tmp_path):
     extra = tmp_path / "ref.bin"
     extra.write_bytes(b"an imported reference")
     with Materializer(home=tmp_path / "home", store=store, remote=remote) as m:
-        _, imp, _ = m.import_file(extra, lock_dir, "owner", "refs/ref")
+        _, imp = m.import_file(extra, lock_dir, "owner", "refs/ref")
         ids = m.closure_export(lock_dir, tmp_path / "closure")
     assert ids == sorted({entry["blob"], imp["blob"]})
     out = subprocess.run(["shasum", "-a", "256", "-c", "MANIFEST.sha256"], cwd=tmp_path / "closure", capture_output=True, text=True)

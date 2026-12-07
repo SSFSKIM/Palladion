@@ -202,6 +202,39 @@ def test_a_kill_before_submitting_abandons_the_reservation_without_counting(env)
     assert env.states() == ["ABANDONED", "DELIVERED"] and len(env.calls()) == 1
 
 
+@pytest.mark.parametrize("faults,after", [
+    ("SUBMITTING:before-commit=raise", "ABANDONED"),  # the failed step abandons its own reservation
+    ("SUBMITTING:before-commit=raise,ABANDONED:before-commit=raise", "RESERVED"),  # left ownerless instead
+])
+def test_a_reservation_whose_send_failed_is_never_sent_by_another_invocation(env, faults, after):
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    p = env.materialize(m, lock, faults=faults)
+    assert p.returncode == 1 and outcomes(p)["gen/sketch"]["outcome"] == "error"
+    assert env.states() == [after] and env.rows()[0]["owner"] is None
+    assert env.cli("reconcile").returncode == 0
+    assert env.states() == ["ABANDONED"] and env.calls() == []
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"  # it never counted
+    assert len(env.calls()) == 1
+
+
+def test_a_failed_fetch_is_a_retryable_failure_and_a_running_job_is_not(env):
+    m, lock = env.checkout("a", manifest(video()))
+    p = env.materialize(m, lock, mock_faults="fetch_error")
+    assert p.returncode == 1 and outcomes(p)["gen/clip"]["outcome"] == "error"
+    assert env.states() == ["SUBMITTED"]
+    p = env.cli("reconcile", mock_faults="fetch_error")
+    assert p.returncode == 1 and outcomes(p)["gen/clip"]["outcome"] == "error"
+    p = env.cli("reconcile")
+    assert p.returncode == 0 and outcomes(p)["gen/clip"]["outcome"] == "candidate"
+    assert len(env.calls()) == 1
+    # A job still at work is no failure: the walk leaves it, and the run succeeds.
+    m2, lock2 = env.checkout("b", manifest(video("gen/slow", prompt="slow")))
+    assert env.materialize(m2, lock2, faults="SUBMITTED:after-commit", mock_faults="pending=1000").returncode == -9
+    p = env.cli("reconcile")
+    assert p.returncode == 0 and json.loads(p.stdout)["outcomes"] == []
+    assert env.states() == ["DELIVERED", "SUBMITTED"]
+
+
 def test_a_plain_rerun_reports_the_candidate_and_regenerate_makes_one_more(env):
     m, lock = env.checkout("a", manifest(image(cap={"draft": 2})))
     env.materialize(m, lock)
@@ -317,6 +350,8 @@ def test_with_the_remote_failing_nothing_passes_fetched(env, tmp_path):
         p = env.materialize(m, lock, remote=f"file://{broken}")
         assert p.returncode == 1 and outcomes(p)["narr/intro"]["outcome"] == "pending-remote"
         assert env.states() == ["FETCHED"] and list(tree(lock)) == ["lock.json"]
+    p = env.cli("reconcile", remote=f"file://{broken}")  # the walk reports it too, as unfinished
+    assert p.returncode == 1 and outcomes(p)["narr/intro"]["outcome"] == "pending-remote"
     assert outcomes(env.materialize(m, lock))["narr/intro"]["outcome"] == "locked"
     assert len(env.calls()) == 1 and env.states() == ["LOCKED"]
 
@@ -334,18 +369,22 @@ def test_two_project_directories_share_attempt_counts_through_one_ledger(env):
 
 
 def test_the_floor_and_local_attempts_add_up_for_the_last_remaining_attempt(tmp_path):
-    """An entry of attempt 1 under cap 2, in a fresh ledger: one more take, then no more."""
+    """An entry of attempt 1 under cap 2, in a fresh ledger: one more take, then no more,
+    from that checkout or from another checkout of the ledger that lacks the entry."""
     first = Env(tmp_path / "host1")
-    m, lock = first.checkout("a", manifest(image(cap={"draft": 2})))
+    doc = manifest(image(cap={"draft": 2}))
+    m, lock = first.checkout("a", doc)
     _entry_with_attempts(first, lock, m, 1)
     fresh = Env(tmp_path / "host2")
     fresh.remote = first.remote
     o = outcomes(fresh.materialize(m, lock, "gen/sketch", extra=("--regenerate",)))["gen/sketch"]
     assert o["outcome"] == "candidate" and fresh.rows()[0]["ordinal"] == 2
-    for _ in range(2):
-        o = outcomes(fresh.materialize(m, lock, "gen/sketch", extra=("--regenerate",)))["gen/sketch"]
-        assert o["code"] == "ATTEMPT_CAP_EXCEEDED"
-    assert len(fresh.calls()) == 1
+    m_b, lock_b = fresh.checkout("b", doc)  # shares host2's ledger; has no entry, so no floor
+    o = outcomes(fresh.materialize(m_b, lock_b, "gen/sketch", extra=("--regenerate",)))["gen/sketch"]
+    assert o["code"] == "ATTEMPT_CAP_EXCEEDED"
+    o = outcomes(fresh.materialize(m, lock, "gen/sketch", extra=("--regenerate",)))["gen/sketch"]
+    assert o["code"] == "ATTEMPT_CAP_EXCEEDED"
+    assert len(fresh.calls()) == 1 and [r["ordinal"] for r in fresh.rows()] == [2]
 
 
 def test_reject_after_a_kill_past_the_entry_write_finds_it_bound(env):

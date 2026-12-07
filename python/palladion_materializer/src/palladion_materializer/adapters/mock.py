@@ -19,7 +19,8 @@ and charge, then lose the reply), ``reject`` (refuse with a 4xx before creating
 anything), ``job_fails``, ``pending=<n>`` (the job runs for n polls),
 ``fetch_error`` (result download fails, transiently), ``garbled_reply`` (accept and
 charge, then return a reply nothing can parse), ``poll_error`` (a transient failure
-while polling).
+while polling), ``job_vanished`` (a created job no longer answers polls as a job, while
+recovery by client request id still names it).
 """
 
 from __future__ import annotations
@@ -219,6 +220,8 @@ class MockAdapter:
             return Ready({"job": job_id})
         if "poll_error" in _faults():
             raise OSError("mock: status endpoint unreachable")
+        if "job_vanished" in _faults():
+            return Ambiguous(f"mock: 404 no job {job_id}")
         with self._locked():
             job = self._job(job_id)
             job["polls"] += 1

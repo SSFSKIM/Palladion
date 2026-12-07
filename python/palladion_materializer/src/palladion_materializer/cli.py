@@ -2,7 +2,9 @@
 
 Exit status: 0 when every outcome is clean, 1 when any carries a diagnostic code
 (refused, unknown, stale, rejected, pending) or did not finish (failed, error,
-pending-remote, busy, skipped, blocked), 2 for a usage or configuration error.
+pending-remote, busy, skipped, blocked) -- or when the walk that resumes earlier work
+hit a retryable failure --, 2 for a usage or configuration error (including a ledger
+written by an earlier development build).
 ``--json`` prints machine-readable output.
 """
 
@@ -17,10 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from .blobstore.local import BlobStore, blob_root
-from .blobstore.remote import hydrate, open_remote, push
+from .blobstore.remote import RemoteError, hydrate, open_remote, push
 from .codes import MaterializerError
 from .config import ConfigError, _remote_from_url
-from .core import Materializer, Outcome, UsageError
+from .core import RETRYABLE, Materializer, Outcome, UsageError
+from .ledger import LedgerSchemaError
 from .formats.lockfile import lock_dir_for
 from .formats.manifest import load_manifest
 
@@ -138,7 +141,8 @@ def _outcomes(args: argparse.Namespace, outcomes: list[Outcome], walked: list[Ou
     lines = [f"{o.asset:32} {o.outcome:14} {o.code or '':28} {o.message}".rstrip() for o in outcomes]
     lines += [f"(resumed) {o.asset} {o.outcome} {o.message}".rstrip() for o in walked]
     _out(args, {"outcomes": [o.as_json() for o in outcomes], "walked": [o.as_json() for o in walked]}, "\n".join(lines))
-    return 1 if any(o.code or o.outcome in _NOT_DONE for o in outcomes) else 0
+    failed = any(o.code or o.outcome in _NOT_DONE for o in outcomes) or any(o.outcome in RETRYABLE for o in walked)
+    return 1 if failed else 0
 
 
 def run(argv: list[str] | None = None) -> int:
@@ -220,9 +224,8 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         _out(args, ids, "\n".join(ids))
         return 0
     if args.cmd == "import":
-        name, entry, pushed = m.import_file(args.file, _lock_dir(args), args.by, args.name)
-        _out(args, {"name": name, "entry": entry, "pushed": pushed},
-             f"imports/{name}.json {entry['blob']}" + ("" if pushed else " (no remote configured: not pushed)"))
+        name, entry = m.import_file(args.file, _lock_dir(args), args.by, args.name)
+        _out(args, {"name": name, "entry": entry}, f"imports/{name}.json {entry['blob']}")
         return 0
     if args.cmd == "lock":
         if args.lock_cmd == "verify":
@@ -282,10 +285,10 @@ def _blob_cmd(args: argparse.Namespace, store: BlobStore, remote: Any) -> int:
 def main(argv: list[str] | None = None) -> None:
     try:
         code = run(argv)
-    except (UsageError, ConfigError) as e:
+    except (UsageError, ConfigError, LedgerSchemaError) as e:
         print(f"palladion-materializer: {e}", file=sys.stderr)
         code = 2
-    except MaterializerError as e:
+    except (MaterializerError, RemoteError) as e:
         print(f"palladion-materializer: {e}", file=sys.stderr)
         code = 1
     sys.exit(code)

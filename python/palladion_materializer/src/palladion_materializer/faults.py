@@ -3,7 +3,8 @@
 ``PALLADION_FAULTS`` holds comma-separated ``<point>=<action>`` items. Actions:
 ``kill`` (SIGKILL this process on the first hit), ``kill@<n>`` (on the n-th hit),
 ``wait:<path>`` (block until ``path`` exists, then continue; the point first creates
-``<path>.reached`` so a test can tell the process got there). With the variable
+``<path>.reached`` so a test can tell the process got there), ``raise`` (raise
+``FaultInjected`` on the first hit: an ordinary exception, the process lives on). With the variable
 unset every point is a dictionary lookup, nothing more.
 
 Points: ``<STATE>:before-commit`` and ``<STATE>:after-commit`` around every ledger
@@ -27,6 +28,10 @@ from pathlib import Path
 _hits: dict[str, int] = {}
 
 
+class FaultInjected(RuntimeError):
+    """The ``raise`` action of a fault point."""
+
+
 def _actions() -> dict[str, str]:
     spec = os.environ.get("PALLADION_FAULTS", "")
     out = {}
@@ -47,6 +52,8 @@ def point(name: str) -> None:
     if action == "kill" or (action.startswith("kill@") and _hits[name] == int(action[5:])):
         os.kill(os.getpid(), signal.SIGKILL)
         time.sleep(10)  # SIGKILL is delivered asynchronously; never run past the point
+    elif action == "raise" and _hits[name] == 1:
+        raise FaultInjected(f"fault injected at {name}")
     elif action.startswith("wait:"):
         target = Path(action[5:])
         Path(str(target) + ".reached").touch()

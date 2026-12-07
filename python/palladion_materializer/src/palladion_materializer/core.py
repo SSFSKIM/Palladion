@@ -14,7 +14,7 @@ import os
 import shutil
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -44,7 +44,6 @@ from .conditioning import Conditioner, ConditioningUnavailable, FrameSource
 from .config import ConfigError, load_config
 from .durable import fsync_dir, write_atomic
 from .lockwrite import DONE as WRITE_DONE
-from .lockwrite import digest as file_digest
 from .lockwrite import write_entry
 from .formats import capabilities as caps
 from .formats.jsonio import dump_bytes
@@ -63,6 +62,11 @@ SPEECH_APPROVER = "policy:speech-auto"
 
 class UsageError(Exception):
     """A request the materializer refuses as asked (exit status 2 at the CLI)."""
+
+
+# Outcomes of a step that failed and is retried by the next run (a fetch that failed, a
+# push that did not land); distinct from "running", an asynchronous job still at work.
+RETRYABLE = frozenset({"error", "pending-remote"})
 
 
 @dataclass
@@ -224,7 +228,8 @@ class Materializer:
             return Outcome(outcome="pending-remote", message=note or "fetched; not yet durable in the remote", **base)
         return Outcome(outcome="running", message=note or f"{s}", **base)
 
-    def _drive(self, attempt_id: int, *, wait: bool) -> Outcome:
+    def _drive(self, attempt_id: int, *, wait: bool, submit: bool = False) -> Outcome:
+        """Drive a row forward. ``submit``: this invocation just reserved it, and only it may send it."""
         deadline = time.monotonic() + (self.wait_s if wait else 0)
         note = ""
         waited = False
@@ -239,11 +244,12 @@ class Materializer:
                 time.sleep(self.poll_interval)
                 continue
             try:
-                more, note = self._step(row, deadline)
+                more, note = self._step(row, deadline, submit)
             except Exception as e:  # noqa: BLE001 - transient: park the row, report it, go on
-                self.ledger.release(attempt_id)
+                self._park(attempt_id, f"{type(e).__name__}: {e}")
                 o = self._outcome(self.ledger.get(attempt_id))
-                o.outcome, o.message = "error", f"parked at {o.outcome}: {type(e).__name__}: {e}; rerun to retry"
+                after = "nothing was sent; rerun to try again" if o.outcome == "abandoned" else f"parked at {o.outcome}; rerun to retry"
+                o.outcome, o.message = "error", f"{type(e).__name__}: {e}; {after}"
                 return o
             except BaseException:
                 self.ledger.release(attempt_id)
@@ -252,7 +258,18 @@ class Materializer:
                 self.ledger.release(attempt_id)
                 return self._outcome(self.ledger.get(attempt_id), note)
 
-    def _step(self, row: L.Row, deadline: float) -> tuple[bool, str]:
+    def _park(self, attempt_id: int, why: str) -> None:
+        """Release a row after a failed step. A row still ``RESERVED`` was never sent and never
+        will be (only its reserving invocation may send it): it is abandoned, not parked."""
+        if self.ledger.get(attempt_id).state == L.RESERVED:
+            try:
+                self.ledger.transition(attempt_id, L.RESERVED, L.ABANDONED, release=True, note=f"not sent: {why}")
+                return
+            except Exception:  # noqa: BLE001 - the next claim abandons it all the same
+                pass
+        self.ledger.release(attempt_id)
+
+    def _step(self, row: L.Row, deadline: float, submit: bool = False) -> tuple[bool, str]:
         """One forward step of a row this process holds; ``(continue?, note)``."""
         s = row.state
         if s in L.TERMINAL:
@@ -268,6 +285,9 @@ class Materializer:
         if adapter.account != row.account:
             return False, "the configured account for this provider is not the one this attempt was reserved under; nothing was sent"
         if s == L.RESERVED:
+            if not submit:  # never sent by a walk or a waiter: only the reserving invocation sends
+                self.ledger.transition(row.id, L.RESERVED, L.ABANDONED, note="left unsent by its reserving invocation")
+                return False, ""
             return self._submit(row, adapter), ""
         if s == L.SUBMITTING:
             return self._interpret(row, adapter)
@@ -288,7 +308,19 @@ class Materializer:
         if s == L.UNKNOWN:
             rec = adapter.recover(self._view(row))
             if isinstance(rec, Found):
-                self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids={**row.provider_ids, **rec.provider_ids}, note="recovered by client request id")
+                ids = {**row.provider_ids, **rec.provider_ids}
+                if ids != row.provider_ids:
+                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids, note="recovered by client request id")
+                    return True, ""
+                # Recovery names the job already stored, the one that stopped answering: that is
+                # progress only if it answers now. The row keeps its job id (in M3 the relay
+                # archive is the fetch source for this case); it is never resubmitted.
+                if not isinstance(adapter.poll(self._view(row)), Ambiguous):
+                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, note="the stored job answers again")
+                    return True, ""
+                if time.monotonic() >= deadline:
+                    return False, f"the provider's job {ids} no longer answers polls; left UNKNOWN with its id (rerun, or resolve)"
+                time.sleep(self.poll_interval)
                 return True, ""
             if isinstance(rec, NotCreated):
                 self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}")
@@ -332,10 +364,7 @@ class Materializer:
     def _fetch(self, row: L.Row, adapter: Adapter, provider_ids: Mapping[str, str]) -> tuple[bool, str]:
         ids = {**row.provider_ids, **provider_ids}
         view = View(Call.from_json(row.call), ids, self._read_journal(row.id), row.submitted_at)
-        try:
-            d = adapter.fetch(view)
-        except Exception as e:  # noqa: BLE001 - fetching never charges; the next run retries
-            return False, f"fetch failed ({type(e).__name__}: {e}); rerun to retry"
+        d = adapter.fetch(view)  # a failure parks the row as a retryable error: fetching never charges
         blob = self.store.put_bytes(d.data) if d.data is not None else self.store.put_file(d.path)
         speech = None
         if d.alignment is not None:
@@ -419,6 +448,7 @@ class Materializer:
             "lock", row.project, row.scene, row.asset, str(lock_dir.resolve()), data, sha256_id(data), expect,
             attempt=row.id, approval=approval,
         )
+        LockDirectory.create(lock_dir, row.project, row.scene)
         return self._apply_write(self.ledger.writes("id = ?", (wid,))[0])
 
     def _apply_write(self, w: L.Row) -> str:
@@ -437,15 +467,23 @@ class Materializer:
         self.ledger.finish_write(w.id, L.BLOCKED, res.message)
         return f"{res.message}; rerun approve against a named checkout" if w.kind == "lock" else res.message
 
-    def _adopt(self, row: L.Row, lock: LockDirectory) -> Outcome:
-        """Write a ``LOCKED`` attempt's recorded entry into this checkout (journaled; no call)."""
+    def _adopt(self, row: L.Row, lock: LockDirectory, expect: str | None) -> Outcome:
+        """Write a ``LOCKED`` attempt's recorded entry into this checkout (journaled; no call).
+
+        ``expect`` is the digest of the checkout's entry the decision to adopt was made
+        on; the journaling transaction checks the attempt is still ``LOCKED`` with
+        exactly this entry.
+        """
         data = row.entry
-        wid = self.ledger.intend(
-            "adopt", row.project, row.scene, row.asset, str(lock.path.resolve()), data, sha256_id(data),
-            file_digest(lock.asset_path(row.asset)),
-        )
-        note = self._apply_write(self.ledger.writes("id = ?", (wid,))[0])
         base = dict(tier=row.tier, attempt=row.client_request_id, blob=row.blob)
+        try:
+            wid = self.ledger.intend(
+                "adopt", row.project, row.scene, row.asset, str(lock.path.resolve()), data, sha256_id(data), expect,
+                source=row.id,
+            )
+        except L.StateConflict as e:
+            return Outcome(row.asset, "error", message=f"not adopted: {e}", **base)
+        note = self._apply_write(self.ledger.writes("id = ?", (wid,))[0])
         if note:
             return Outcome(row.asset, "error", message=f"adoption blocked: {note}", **base)
         return Outcome(row.asset, "adopted", message="adopted the recorded entry; no call", **base)
@@ -463,7 +501,7 @@ class Materializer:
                     continue  # a candidate awaiting a person, or a write awaiting a named checkout
             before = row.state
             o = self._drive(row.id, wait=False)
-            if self.ledger.get(row.id).state != before or o.code or o.outcome == "error":
+            if self.ledger.get(row.id).state != before or o.code or o.outcome in RETRYABLE:
                 report.walked.append(o)
         for w in self.ledger.writes("status = ? AND kind != ?", (L.PENDING, "lock")):
             note = self._apply_write(w)
@@ -476,7 +514,12 @@ class Materializer:
         return validate_manifest(dict(manifest), self.capabilities)
 
     def status(self, request: Mapping[str, Any], lock: LockDirectory, *, hydrate_missing: bool = True, remember: bool = True) -> BindingStatus:
-        entry = lock.read_asset(request["id"])
+        """The binding status, computed from one read of the entry; ``base`` is that read's digest.
+
+        A write that follows from this status names ``base`` as its expected
+        predecessor, so it lands only over the bytes the decision was made on.
+        """
+        entry, base = lock.snapshot_asset(request["id"])
         if entry is not None and hydrate_missing and self.remote is not None and not self.store.has(entry["blob"]):
             try:
                 hydrate(self.store, self.remote, [entry["blob"]])
@@ -488,10 +531,10 @@ class Materializer:
             if not needs_frames or self.conditioner.frame_source is not None:
                 fresh = self.conditioner.input_fresh(request, lock, remember=remember)
         try:
-            return binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh)
+            return replace(binding_status(request, entry, self.store, self.capabilities, input_fresh=fresh), base=base)
         except ConditioningUnavailable as e:
             st = binding_status(request, entry, self.store, self.capabilities)
-            return BindingStatus(st.asset, st.status, st.entry, str(e), st.draft_bound, True)
+            return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
     def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool) -> Outcome | tuple[L.Reservation, Adapter]:
         rid, kind = request["id"], request["kind"]
@@ -545,7 +588,7 @@ class Materializer:
             cap=cap_for(request, tier),
             floor=entry["provenance"]["attempt"] if entry is not None and entry["tier"] == tier else 0,
             estimate=(est.amount, est.unit), lock_dir=str(lock.path.resolve()),
-            lock_base=file_digest(lock.asset_path(rid)),
+            lock_base=st.base,
             needs_go_ahead=kind != "speech" and tier == "final",
             max_in_flight=model.max_in_flight, regenerate=regenerate, max_processing_s=model.max_processing_s,
         ), adapter
@@ -594,16 +637,16 @@ class Materializer:
         if isinstance(res, L.Busy):
             return Outcome(r.asset, "busy", message=f"{res.in_flight} requests in flight on {r.account}", tier=r.tier)
         if isinstance(res, L.Adopt):
-            return self._adopt(res.row, lock)
+            return self._adopt(res.row, lock, r.lock_base)
         if isinstance(res, L.Candidate) and r.kind != "speech":
             return self._outcome(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
-        outcome = self._drive(res.row.id, wait=True)
+        outcome = self._drive(res.row.id, wait=True, submit=isinstance(res, L.New))
         row = self.ledger.get(res.row.id)
-        if row.state == L.LOCKED and file_digest(lock.asset_path(r.asset)) != sha256_id(row.entry):
+        if row.state == L.LOCKED:
             # Locked by another invocation (we waited on it, or it wrote another checkout): adopt it here.
-            current = lock.read_asset(r.asset)
-            if current is None or current["blob"] != row.blob:
-                return self._adopt(row, lock)
+            current, base = lock.snapshot_asset(r.asset)
+            if base != sha256_id(row.entry) and (current is None or current["blob"] != row.blob):
+                return self._adopt(row, lock, base)
         return outcome
 
     def plan(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str]) -> list[dict]:
@@ -676,21 +719,29 @@ class Materializer:
         self.walk()
         lock = LockDirectory(lock_dir)
         row = self._attempt_with_blob(asset, blob, lock, (L.DELIVERED, L.LOCKED))
+        current, base = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
         if row.state == L.LOCKED:  # adoption into this checkout, unless it already binds this blob
-            current = lock.read_asset(asset) if lock.header_path.is_file() else None
             if current is not None and current["blob"] == blob:
                 return Outcome(asset, "locked", tier=current["tier"], attempt=row.client_request_id, blob=blob)
-            return self._adopt(row, LockDirectory.create(lock_dir, row.project, row.scene))
+            return self._adopt(row, LockDirectory.create(lock_dir, row.project, row.scene), base)
         claimed = self.ledger.claim(row.id, self._journal_complete)
         if claimed is None:
             return self._outcome(row, "another process holds this attempt; try again")
+        conflict = False
         try:
-            LockDirectory.create(lock_dir, row.project, row.scene)
+            # The journaling transaction checks the attempt is still DELIVERED and held here
+            # (a rejection or another approval may have landed since the lookup); nothing is
+            # written before it.
             approval = claimed.approval or {"by": by, "at": L.now(), "blob": blob}
-            note = self._intend_lock(claimed, Path(lock_dir), file_digest(lock.asset_path(asset)), approval)
+            note = self._intend_lock(claimed, Path(lock_dir), base, approval)
+        except L.StateConflict as e:
+            conflict, note = True, f"not approved: {e}"
         finally:
             self.ledger.release(row.id)
-        return self._outcome(self.ledger.get(row.id), note)
+        now = self.ledger.get(row.id)
+        if conflict and now.state == L.LOCKED and (current is None or current["blob"] != blob):
+            return self._adopt(now, LockDirectory.create(lock_dir, row.project, row.scene), base)
+        return self._outcome(now, note)
 
     def reject(self, asset: str, blob: str, by: str, lock_dir: str | os.PathLike[str], note: str = "") -> Outcome:
         row = self._attempt_with_blob(asset, blob, LockDirectory(lock_dir), (L.DELIVERED,))
@@ -756,7 +807,7 @@ class Materializer:
         header = lock.header()
         wid = self.ledger.intend(
             "accept", header["project"], header["scene"], asset, str(lock.path.resolve()), data, sha256_id(data),
-            file_digest(lock.asset_path(asset)),
+            st.base,  # the entry this accept was prepared from: a write since then blocks it
         )
         note = self._apply_write(self.ledger.writes("id = ?", (wid,))[0])
         if note:
@@ -808,24 +859,30 @@ class Materializer:
             raise UsageError("no blob remote is configured")
         return push(self.store, self.remote, self.closure_ids(lock_dir))
 
-    def import_file(self, path: str | os.PathLike[str], lock_dir: str | os.PathLike[str], by: str, name: str | None = None) -> tuple[str, dict, bool]:
+    def import_file(self, path: str | os.PathLike[str], lock_dir: str | os.PathLike[str], by: str, name: str | None = None) -> tuple[str, dict]:
+        """Put a file from outside the project, push it, then write ``imports/<name>.json`` (C6-D8).
+
+        The entry records the path exactly as given (``source_name``): a scene that names
+        the same path on a host where the file is absent resolves through it. Refused
+        without a remote, since every external byte a package reads lives in the blob store.
+        """
         import mimetypes
 
-        path = Path(path)
+        if self.remote is None:
+            raise UsageError("import pushes the file to the blob remote before recording it; no remote is configured")
+        given = os.fspath(path)
+        path = Path(given)
         name = name or path.name.lower()
         lock = LockDirectory(lock_dir)
         blob = self.store.put_file(path)
-        pushed = False
-        if self.remote is not None:
-            push(self.store, self.remote, [blob])
-            pushed = True
+        push(self.store, self.remote, [blob])
         entry = {
             "blob": blob, "size": path.stat().st_size,
             "media_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
-            "by": by, "at": L.now(), "source_name": path.name,
+            "by": by, "at": L.now(), "source_name": given,
         }
         lock.write_import(name, entry)
-        return name, entry, pushed
+        return name, entry
 
     def lock_verify(self, lock_dir: str | os.PathLike[str]) -> list[dict]:
         """Honour every entry with its digest checked; hydrates missing blobs first when a remote is configured."""

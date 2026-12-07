@@ -137,6 +137,13 @@ def jdump(value: Any) -> str:
     return canonical_bytes(value).decode()
 
 
+SCHEMA_VERSION = 2  # unreleased: an older ledger is refused at open, never migrated
+
+
+class LedgerSchemaError(Exception):
+    """The ledger on disk has another schema (exit status 2 at the CLI)."""
+
+
 class StateConflict(Exception):
     """A row was not in the state (or not held by the owner) a transition expected."""
 
@@ -273,8 +280,16 @@ class Ledger:
             self.db.execute("PRAGMA fullfsync=1")
             self.db.execute("PRAGMA checkpoint_fullfsync=1")
             with self.tx():
+                version = self.db.execute("PRAGMA user_version").fetchone()[0]
+                tables = self.db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
+                if tables and version != SCHEMA_VERSION:
+                    raise LedgerSchemaError(
+                        f"{self.path} was written by an earlier development build (schema {version}, this build "
+                        f"reads {SCHEMA_VERSION}); move it aside and reconcile from the lock directories and receipts"
+                    )
                 for stmt in filter(None, (s.strip() for s in _SCHEMA.split(";"))):
                     self.db.execute(stmt)
+                self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self.owner = Owner(self.home / "run")
         self.db.row_factory = sqlite3.Row
 
@@ -421,18 +436,28 @@ class Ledger:
         *,
         attempt: int | None = None,
         approval: Mapping[str, Any] | None = None,
+        source: int | None = None,
     ) -> int:
-        """Journal a lock write; with ``approval``, record it on the attempt in the same transaction.
+        """Journal a lock write, checking in the same transaction that it may be made.
 
-        An attempt has at most one live write: an earlier pending or blocked one is
-        marked replaced.
+        ``attempt`` (a lock write): the attempt must be ``DELIVERED``, held by this
+        process, and ``approval`` (recorded here if none is) must name its blob. An
+        attempt has at most one live write: an earlier pending or blocked one is marked
+        replaced. ``source`` (an adoption): the attempt must be ``LOCKED`` with exactly
+        these entry bytes recorded.
         """
         at = now()
         with self.tx() as db:
+            if source is not None:
+                src = self.get(source)
+                if src.state != LOCKED or src.entry != entry:
+                    raise StateConflict(f"attempt {source} is {src.state}, not LOCKED with this entry")
             if attempt is not None:
                 row = self.get(attempt)
-                if row.owner != self.owner.token:
-                    raise StateConflict(f"attempt {attempt} is held by {row.owner}")
+                if row.state != DELIVERED or row.owner != self.owner.token:
+                    raise StateConflict(f"attempt {attempt} is {row.state} (owner {row.owner}), expected DELIVERED")
+                if (row.approval or approval or {}).get("blob") != row.blob:
+                    raise StateConflict(f"attempt {attempt}: no approval names its blob")
                 if approval is not None and row.approval is None:
                     db.execute("UPDATE attempts SET approval = ?, updated_at = ? WHERE id = ?", (jdump(approval), at, attempt))
                 db.execute(
@@ -493,14 +518,15 @@ class Ledger:
                 return None
             orphan = row.owner is not None
             state = row.state
-            if orphan and state == RESERVED:
+            if state == RESERVED:  # only the invocation that reserved it may submit it
                 state = ABANDONED
             elif orphan and state == SUBMITTING and not journal_complete(attempt_id):
                 state = UNKNOWN
             db.execute("UPDATE attempts SET owner = ? WHERE id = ?", (self.owner.token, attempt_id))
             if state != row.state:
                 self._set(db, attempt_id, state, state in TERMINAL, {})
-                self._event(db, attempt_id, row.state, state, None, "restart: its process died")
+                self._event(db, attempt_id, row.state, state, None,
+                            "restart: its process died" if orphan else "left unsent by its reserving invocation")
                 faults.point(f"{state}:before-commit")
         if state != row.state:
             faults.point(f"{state}:after-commit")
@@ -536,14 +562,15 @@ class Ledger:
                     )
                     if rows:
                         return outcome(rows[-1])
-            # Rule 4. The checkout's entry of this tier stands for the attempts that led to
-            # it (its ordinal); attempts this ledger made beyond that ordinal add to it.
-            beyond = db.execute(
-                "SELECT COUNT(*) FROM attempts WHERE project=? AND scene=? AND asset=? AND tier=?"
-                " AND submitted_at IS NOT NULL AND ordinal > ?",
-                (*key, r.tier, r.floor),
+            # Rule 4, as a high-water mark shared by every checkout of the ledger: the
+            # greatest ordinal any attempt that reached SUBMITTING carries, or this
+            # checkout's same-tier entry ordinal if higher. Ordinals are assigned from it.
+            top = db.execute(
+                "SELECT MAX(ordinal) FROM attempts WHERE project=? AND scene=? AND asset=? AND tier=?"
+                " AND submitted_at IS NOT NULL",
+                (*key, r.tier),
             ).fetchone()[0]
-            count = r.floor + beyond
+            count = max(top or 0, r.floor)
             if count >= r.cap:
                 return Refused(ATTEMPT_CAP_EXCEEDED, f"{r.asset} ({r.tier}): {count} attempts made, cap {r.cap}")
             go_ahead = None

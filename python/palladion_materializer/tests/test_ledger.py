@@ -88,3 +88,33 @@ def test_an_unknown_outcome_keeps_its_slot_for_the_processing_window_only(tmp_pa
         assert isinstance(led.reserve(other, dry_run=True), L.Would)
     finally:
         led.close()
+
+
+def test_a_reservation_released_by_its_invocation_is_abandoned_by_the_next_claim(tmp_path):
+    first, second = L.Ledger(tmp_path), L.Ledger(tmp_path)
+    try:
+        res = first.reserve(_reservation())
+        assert isinstance(res, L.New)
+        first.release(res.row.id)  # its invocation failed before sending and let go of it
+        row = second.claim(res.row.id, lambda _id: False)
+        assert row.state == L.ABANDONED and row.submitted_at is None and row.owner is None
+    finally:
+        first.close()
+        second.close()
+
+
+def test_a_ledger_of_an_earlier_development_build_is_refused_at_open(tmp_path):
+    import sqlite3
+
+    from helpers import Env
+
+    env = Env(tmp_path)
+    env.home.mkdir()
+    db = sqlite3.connect(env.home / "ledger.sqlite3")
+    db.execute("CREATE TABLE attempts (id INTEGER PRIMARY KEY, state TEXT)")
+    db.commit()
+    db.close()
+    p = env.cli("ledger", "report")
+    assert p.returncode == 2 and "earlier development build" in p.stderr and "Traceback" not in p.stderr
+    L.Ledger(tmp_path / "new").close()  # a fresh ledger opens, and opens again
+    L.Ledger(tmp_path / "new").close()

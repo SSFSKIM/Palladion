@@ -32,6 +32,7 @@ class BindingStatus:
     reason: str = ""
     draft_bound: bool = False  # DRAFT_ASSET_BOUND: a draft entry where the manifest wants final
     inputs_unchecked: bool = False  # conditioning inputs were not compared (no input_fresh given)
+    base: str | None = None  # digest of the entry bytes this status was computed from (C6-D9 snapshot)
 
     @property
     def bound(self) -> bool:

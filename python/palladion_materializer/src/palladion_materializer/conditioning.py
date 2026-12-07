@@ -123,7 +123,9 @@ class Conditioner:
         for item in request.get("conditioning", []):
             role, kind = item["role"], item["source"]["kind"]
             key = self.current_key(item, size if kind == "render" else None, lock)
-            if role == "reference_video":
+            if role == "reference_video":  # sent as is: it must be here to be sent (a fresh host hydrates it)
+                if persist:
+                    self._local(key)
                 pins.append({"role": role, "kind": kind, "key": key, "blob": key})
                 continue
             exact = role in caps.FRAME_ROLES

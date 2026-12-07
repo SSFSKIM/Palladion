@@ -6,7 +6,7 @@ import pytest
 
 from palladion_materializer.adapters.mock import MODELS, MockAdapter
 from palladion_materializer.blobstore import BlobStore
-from palladion_materializer.blobstore.remote import DirectoryRemote
+from palladion_materializer.blobstore.remote import DirectoryRemote, push
 from palladion_materializer.core import Materializer, UsageError
 from palladion_materializer.formats import LockDirectory, read_lock
 from palladion_materializer.formats.capabilities import output_size
@@ -165,6 +165,43 @@ def test_accept_is_journaled(world):
     m.accept(manifest(changed, *doc["requests"][1:]), "gen/clip", "editor", lock)
     (w,) = m.ledger.writes("kind = 'accept'")
     assert w.status == "done" and w.entry == (lock / "assets/gen/clip.json").read_bytes()
+
+
+def test_accept_does_not_overwrite_an_entry_written_while_it_froze(world, tmp_path, monkeypatch):
+    """accept decides on one read of the entry; a write landing after it blocks the accept."""
+    m, doc, lock, fs, checks, *_ = world
+    other = Materializer(home=tmp_path / "home", store=m.store, remote=m.remote, adapters=[checks], frame_source=fs)
+    freeze = m.conditioner.freeze
+
+    def concurrently(*args, **kw):
+        pins = freeze(*args, **kw)
+        moved = _clip(first=dict(FIRST, object_x=9))
+        assert other.accept(manifest(moved, *doc["requests"][1:]), "gen/clip", "other editor", lock).outcome == "accepted"
+        return pins
+
+    monkeypatch.setattr(m.conditioner, "freeze", concurrently)
+    try:
+        changed = _clip(first=dict(FIRST, object_x=6))
+        o = m.accept(manifest(changed, *doc["requests"][1:]), "gen/clip", "editor", lock)
+        assert o.outcome == "error" and "accept blocked" in o.message
+        assert read_lock(lock).assets["gen/clip"]["accepted"][0]["by"] == "other editor"
+        assert [w.status for w in m.ledger.writes("kind = 'accept'")] == ["done", "blocked"]
+    finally:
+        other.close()
+
+
+def test_a_reference_video_held_only_by_the_remote_is_hydrated_to_be_sent(tmp_path):
+    first = BlobStore(tmp_path / "host1-blobs")
+    remote = DirectoryRemote(tmp_path / "remote")
+    clip = first.put_bytes(b"a reference clip, remote-only on the fresh host")
+    push(first, remote, [clip])
+    fresh = BlobStore(tmp_path / "host2-blobs")
+    req = video("gen/styled", conditioning=[{"role": "reference_video", "source": {"kind": "blob", "blob": clip}}])
+    adapter = MockAdapter(fresh, tmp_path / "mock")
+    with Materializer(home=tmp_path / "home", store=fresh, remote=remote, adapters=[adapter]) as m:
+        (o,) = m.materialize(manifest(req), tmp_path / "riemann.lock").outcomes
+    assert o.outcome == "candidate" and fresh.has(clip)
+    assert [c["sent"] for c in adapter.calls()] == [[clip]]
 
 
 def test_a_plate_before_materialization(tmp_path, _isolated_home):
