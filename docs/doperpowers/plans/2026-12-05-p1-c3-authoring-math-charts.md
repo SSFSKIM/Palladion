@@ -357,7 +357,7 @@ V0 (landed) ─► V1 engine: values ─┐
 | `V4` | `direct` | — | brief held by the design session | not-dispatched | starts on `V3`'s contract milestone; a second milestone (expression parameters, shapes that follow a target, `DashedLine`) after #43, `V2`'s path operations and `V3`'s timeline |
 | `V5` | `spec` | — | — | not-dispatched | — |
 | `V6` | `spec` | — | — | not-dispatched | — |
-| `V7` | `spec` | — | — | not-dispatched | — |
+| `V7` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v7-plots.md` | not-dispatched | execution file written ahead; starts on `V4`'s first milestone |
 | `V8` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v8-layout.md` | not-dispatched | execution file written ahead, so `K9` can read what its layout stage will be asked for (a container's size, spans, items joining and leaving the flow); starts on `V3`'s contract milestone, its engine milestones after #43 |
 | `V9` | `direct` | — | — | not-dispatched | — |
 | `V10` | `spec` | — | — | not-dispatched | — |
