@@ -175,6 +175,11 @@ constexpr uint32_t kAccAllDevice = (kAccHostRead - 1);  // every device access (
 // Every device stage the RHI records: a barrier's ALL_COMMANDS.
 constexpr uint32_t kUseAllDevice = kUseVertexInput | kUseVertexShader | kUseFragmentShader | kUseComputeShader |
                                    kUseColorAttachment | kUseDepthAttachment | kUseCopy | kUseClear;
+// The same on queue q, and every write and every access there: queue 1 is a transfer-only copy queue (Vulkan, where
+// layouts exist), which runs copies and clears only.
+inline uint32_t allStagesOn(uint32_t q) { return q ? uint32_t(kUseCopy | kUseClear) : kUseAllDevice; }
+inline uint32_t allWritesOn(uint32_t q) { return q ? uint32_t(kAccTransferWrite) : kAccWrites; }
+inline uint32_t allAccessOn(uint32_t q) { return q ? uint32_t(kAccTransferRead | kAccTransferWrite) : kAccAllDevice; }
 
 // The state a texture must be in for a use (Vulkan maps it to an image layout).
 enum class TextureState : uint8_t { Sampled, Storage, ColorAttachment, DepthAttachment, DepthReadOnly, CopySrc, CopyDst };

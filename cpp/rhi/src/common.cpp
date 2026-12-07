@@ -722,13 +722,13 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         t.fromUndefined = !st.initialized || u.discard;
         t.from = st.state;
         t.to = u.state;
-        // A layout change is a full memory barrier on its queue: from every device stage and write, to every device
-        // stage and access. Everything earlier on the queue then happens-before the change and everything later, and
-        // is visible to it (a transition is in no stage, so only its own barrier's second scope orders it before later
-        // work; a full one orders it before all of it). consume() adds the waits on the other queue.
+        // A layout change is a full memory barrier on its queue: from every stage and write, to every stage and
+        // access, that the queue runs. Everything earlier on the queue then happens-before the change and everything
+        // later, and is visible to it (a transition is in no stage, so only its own barrier's second scope orders it
+        // before later work; a full one orders it before all of it). consume() adds the waits on the other queue.
         t.dep = consume(st, q, batch, u.stages, u.access, true, o, out);
-        t.dep.srcStages = kUseAllDevice, t.dep.srcAccess = kAccWrites;
-        t.dep.dstStages = kUseAllDevice, t.dep.dstAccess = kAccAllDevice;
+        t.dep.srcStages = allStagesOn(q), t.dep.srcAccess = allWritesOn(q);
+        t.dep.dstStages = allStagesOn(q), t.dep.dstAccess = allAccessOn(q);
         out.transitions.push_back(t);
         // This queue's obligations restart from the change: the change itself, a write (its batch is what the other
         // queue waits for, and that wait covers everything earlier here), covered for every later use here unless
@@ -737,7 +737,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         L.readBatch = 0;
         produce(L, u.stages, u.write ? u.access : 0u, batch, o);
         if (!u.write) {
-            L.addVisible(kUseAllDevice, kAccAllDevice);
+            L.addVisible(allStagesOn(q), allAccessOn(q));
             L.readStages |= u.stages;
             L.readBatch = batch;
         }
