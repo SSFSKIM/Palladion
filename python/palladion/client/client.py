@@ -128,7 +128,13 @@ def build_id_of(daemon: Path) -> str:
     out = subprocess.run([str(daemon), "--print-build-id"], capture_output=True, text=True, check=False)
     build_id = out.stdout.strip()
     if out.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", build_id):
-        raise DaemonError(f"{daemon} --print-build-id failed: {out.stderr.strip() or out.stdout.strip()}")
+        if out.returncode < 0:
+            names = {s.value: s.name for s in signal.Signals}
+            how = f"killed by signal {-out.returncode} ({names.get(-out.returncode, 'unnamed')})"
+        else:
+            how = f"exit status {out.returncode}" + ("" if out.returncode else ", no build id")
+        said = out.stderr.strip() or out.stdout.strip()
+        raise DaemonError(f"{daemon} --print-build-id failed ({how})" + (f": {said}" if said else ""))
     return build_id
 
 
