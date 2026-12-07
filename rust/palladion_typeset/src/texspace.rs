@@ -23,6 +23,7 @@ use mitex_parser::syntax::{SyntaxElement as El, SyntaxKind as K, SyntaxNode};
 use typst::utils::default_math_class;
 use unicode_math_class::MathClass;
 
+use crate::dots_table::{DOTS_B, DOTS_I};
 use crate::texclass_table::{CHARS, COMMANDS};
 
 /// TeX's atom classes.
@@ -141,23 +142,40 @@ fn next_token(c: &El) -> Next {
                     .find(|t| !matches!(t.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment)),
             };
             let Some(t) = first else { return Next::Other };
-            return match t.kind() {
-                K::TokenCommandSym | K::ClauseCommandName => {
-                    Next::Cmd(t.text().trim_start_matches('\\').trim_end().to_string())
+            // amsmath looks through \boldsymbol to its argument's first token
+            // (\boldsymboldots@)
+            if t.text().trim_end() == "\\boldsymbol" {
+                if let El::Node(n) = &e {
+                    let inner = n
+                        .children()
+                        .filter(|x| x.kind() == K::ClauseArgument)
+                        .flat_map(|a| a.descendants_with_tokens().filter_map(|x| x.into_token()).collect::<Vec<_>>())
+                        .find(|t| !matches!(t.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::TokenLBrace));
+                    if let Some(t) = inner {
+                        return token_next(&t);
+                    }
                 }
-                K::TokenDollar => Next::Dollar,
-                K::TokenLBrace => Next::Other,
-                _ => t.text().chars().next().map(Next::Char).unwrap_or(Next::Other),
-            };
+                return Next::Other;
+            }
+            return token_next(&t);
         }
         sib = e.next_sibling_or_token();
     }
     Next::Other
 }
 
+fn token_next(t: &mitex_parser::syntax::SyntaxToken) -> Next {
+    match t.kind() {
+        K::TokenCommandSym | K::ClauseCommandName => Next::Cmd(t.text().trim_start_matches('\\').trim_end().to_string()),
+        K::TokenDollar => Next::Dollar,
+        K::TokenLBrace => Next::Other,
+        _ => t.text().chars().next().map(Next::Char).unwrap_or(Next::Other),
+    }
+}
+
 /// The ellipsis LaTeX makes of `name` before `next` (amsmath's definitions), with the
 /// explicit spaces before (`\dotsi`'s `\!`) and after it (amsmath's `\,`), in em.
-fn dots(name: &str, next: &Next, style: Style, sym_char: &dyn Fn(&str) -> Option<char>) -> Option<(Dots, f64, f64)> {
+fn dots(name: &str, next: &Next, style: Style) -> Option<(Dots, f64, f64)> {
     const THIN: f64 = 3.0 / 18.0;
     const CDOTP: char = '\u{B7}';
     const LDOTP: char = '.';
@@ -183,35 +201,19 @@ fn dots(name: &str, next: &Next, style: Style, sym_char: &dyn Fn(&str) -> Option
         "dotsi" => make(CDOTP, -THIN, false),
         "dotso" => make(LDOTP, 0.0, punct || extra),
         "dotsc" => make(LDOTP, 0.0, matches!(next, Next::Char(';' | '.')) || extra),
-        "dots" => {
-            let bin = match next {
-                Next::Char(c) => matches!(c, '+' | '=' | '<' | '>' | '-' | '*' | ':'),
-                Next::Cmd(c) => {
-                    c == "not"
-                        || DOTSB.contains(&c.as_str())
-                        || matches!(cmd_class(c, sym_char(c)), TC::Bin | TC::Rel)
-                }
-                _ => false,
-            };
-            match next {
-                Next::Char(',') => make(LDOTP, 0.0, false),
-                Next::Cmd(c) if DOTSI.contains(&c.as_str()) => make(CDOTP, -THIN, false),
-                _ if bin => make(CDOTP, 0.0, false),
-                _ => make(LDOTP, 0.0, extra),
-            }
-        }
+        // amsmath's \mdots@@: `,` gives \dotsc; `\not` and \keybin@'s characters give
+        // \dotsb@; a command as amsmath judges its meaning (generated: DOTS_B, DOTS_I);
+        // anything else \dotso
+        "dots" => match next {
+            Next::Char(',') => make(LDOTP, 0.0, false),
+            Next::Char('+' | '=' | '<' | '>' | '-' | '*' | ':') => make(CDOTP, 0.0, false),
+            Next::Cmd(c) if c == "not" || DOTS_B.binary_search(&c.as_str()).is_ok() => make(CDOTP, 0.0, false),
+            Next::Cmd(c) if DOTS_I.binary_search(&c.as_str()).is_ok() => make(CDOTP, -THIN, false),
+            _ => make(LDOTP, 0.0, extra),
+        },
         _ => return None,
     })
 }
-
-/// amsmath's commands marked `\DOTSB` and `\DOTSI` for `\dots`.
-const DOTSB: &[&str] = &[
-    "coprod", "bigvee", "bigwedge", "biguplus", "bigcap", "bigcup", "prod", "sum", "bigotimes", "bigoplus",
-    "bigodot", "bigsqcup", "implies", "impliedby", "And", "longrightarrow", "Longrightarrow", "longleftarrow",
-    "Longleftarrow", "longleftrightarrow", "Longleftrightarrow", "mapsto", "longmapsto", "hookrightarrow",
-    "hookleftarrow", "iff", "doteq",
-];
-const DOTSI: &[&str] = &["int", "oint", "iint", "iiint", "iiiint", "idotsint"];
 
 /// TeX inter-atom spacing in em (TeXbook p. 170).
 fn tex_space(l: TC, r: TC, script: bool) -> f64 {
@@ -511,7 +513,7 @@ fn collect(
                 let Some(t) = c.as_token() else { continue };
                 let name = t.text().trim_start_matches('\\').to_string();
                 let mut pad = (0.0, 0.0);
-                if let Some((x, before, after)) = dots(&name, &next_token(&c), style, sym_char) {
+                if let Some((x, before, after)) = dots(&name, &next_token(&c), style) {
                     d.dots.insert(start, x);
                     pad = (before, after);
                 }
@@ -526,7 +528,7 @@ fn collect(
                 let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
                 let mut pad = (0.0, 0.0);
                 if !has_args {
-                    if let Some((x, before, after)) = dots(&name, &next_token(&c), style, sym_char) {
+                    if let Some((x, before, after)) = dots(&name, &next_token(&c), style) {
                         d.dots.insert(start, x);
                         pad = (before, after);
                     }

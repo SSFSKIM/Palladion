@@ -380,6 +380,25 @@ fn ellipses_are_three_punctuation_dots_in_an_inner_atom() {
     // every dot is attributed to the command
     let v = inks(r"a\cdots b");
     assert_eq!(ink_of(&v, r"\cdots").len(), 3, "{v:?}");
+    // amsmath's \dots looks at the next token as \mdots@@ does: centred dots (on the axis,
+    // their centre about 0.25 em above the baseline) or baseline dots (about 0.05 em), as
+    // latex sets them
+    for (tex, centred) in [
+        (r"a\dots\boldsymbol{+}b", true),
+        (r"a\dots\boldsymbol{x}b", false),
+        (r"a\dots\le b", true),
+        (r"a\dots\neq b", false),
+        (r"a\dots\bmod b", false),
+        (r"a\dots\mathbin{x}b", false),
+        (r"a\dots+b", true),
+        (r"a\dots\implies b", true),
+    ] {
+        let v = inks(tex);
+        let dots = ink_of(&v, r"\dots");
+        assert_eq!(dots.len(), 3, "{tex}: {v:?}");
+        let mid = dots.iter().map(|i| ((i[1] + i[3]) / 2.0).abs()).fold(0.0, f64::max);
+        assert_eq!(mid > 0.15, centred, "{tex}: dots' centre {mid} em from the baseline");
+    }
 }
 
 #[test]

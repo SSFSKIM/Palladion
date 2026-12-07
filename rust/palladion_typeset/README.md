@@ -36,6 +36,8 @@ typesets.
   the public corpus is a blob (`ci/blobs/k3.json`), see `corpus/README.md`.
 - `gen/gen_texclass.py` — writes `src/texclass_table.rs` from LaTeX's own mathcode and
   symbol declarations (`fontmath.ltx`, `amsfonts.sty`, `amssymb.sty`).
+- `gen/gen_dots.py` — writes `src/dots_table.rs`: amsmath's `\dots` decision after each
+  command, made by running amsmath's own lookahead (`\mdots@@`) in `latex`.
 
 ## TeX's rules, as measured
 
@@ -114,5 +116,5 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   identity. Both exit 77 (skipped) without the owner's data.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
   `fonts/make_palladion_math.py`, `fonts/make_palladion_text.py` (needs fontTools and TeX
-  Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`) and `gen/gen_texclass.py` regenerate
+  Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`), `gen/gen_texclass.py` and `gen/gen_dots.py` regenerate
   their outputs.
