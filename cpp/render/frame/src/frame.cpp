@@ -141,7 +141,10 @@ const ViewTransformEntry* find_view_transform(std::string_view name) {
   return nullptr;
 }
 
-std::string_view colour_configuration_hash() { return detail::kOcio.config_hash; }
+ir::Hash colour_configuration_hash() {
+  static const ir::Hash h = *ir::Hash::from_hex(detail::kOcio.config_hash);
+  return h;
+}
 
 double reinhard_w4(double x) { return std::clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 

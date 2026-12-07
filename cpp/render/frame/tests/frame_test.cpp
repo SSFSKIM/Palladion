@@ -42,9 +42,7 @@ TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
   EXPECT_EQ(fr::find_view_transform("no-such-view"), nullptr);
   // The config named from the checkout's root, so nothing generated names a local directory.
   EXPECT_NE(fr::find_view_transform("AgX")->definition.find("config cpp/render/frame/colour/agx.ocio,"), std::string_view::npos);
-  const std::string_view h = fr::colour_configuration_hash();
-  EXPECT_EQ(h.size(), 64u);
-  EXPECT_EQ(h.find_first_not_of("0123456789abcdef"), std::string_view::npos);
+  EXPECT_FALSE(fr::colour_configuration_hash().is_zero());
   EXPECT_EQ(fr::reinhard_w4(4.0), 1.0);
   EXPECT_EQ(fr::reinhard_w4(2.0), 0.75);
   EXPECT_EQ(fr::reinhard_w4(0.0), 0.0);

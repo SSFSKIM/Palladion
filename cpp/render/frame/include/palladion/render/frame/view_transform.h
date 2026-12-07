@@ -9,6 +9,8 @@
 #include <span>
 #include <string_view>
 
+#include "palladion/ir/hash.h"
+
 namespace palladion::render::frame {
 
 enum class ViewTransformKind : std::uint8_t { Formula, OpenColorIO };
@@ -25,9 +27,10 @@ std::span<const ViewTransformEntry> view_transforms();
 // The entry of that name, or null.
 const ViewTransformEntry* find_view_transform(std::string_view name);
 
-// The colour configuration hash of FD6's render epoch: BLAKE3 over each OpenColorIO view's config
-// as written, the GPU code generated from it and its tables, as 64 lowercase hex digits.
-std::string_view colour_configuration_hash();
+// The colour configuration hash of FD6's render epoch (palladion/ir/keys.h, RenderEpochInputs::
+// colour_config): BLAKE3 over each OpenColorIO view's config as written, the GPU code generated
+// from it and its tables.
+ir::Hash colour_configuration_hash();
 
 // `test:reinhard-w4`, S3's stand-in that the closed-form fixtures name: per channel
 // clamp(x (1 + x/16) / (1 + x), 0, 1), so TM(4) = 1 and TM(2) = 0.75 exactly.

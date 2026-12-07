@@ -1096,7 +1096,7 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
         if (finite[t[0]] && finite[t[1]] && finite[t[2]]) mesh.indices.insert(mesh.indices.end(), t.begin(), t.end());
     }
 
-  auto frame = [&](bool as_kernel, S::ExprEvaluator ev) {
+  auto built = [&](bool as_kernel, S::ExprEvaluator ev) {
     kit::Scene sc(W, H, 1);
     const Hash dummy = sc.quad_mesh({0, 0, 1, 1}, 5.0);
     sc.draw(dummy, 3, S::RadiometricDomain::SceneReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
@@ -1132,8 +1132,23 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
     flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&pr);
     pr.settings->expr_evaluator = ev;
     b.preset = pack(pr);
-    return render(*dev_, b);
+    return b;
   };
+  auto frame = [&](bool as_kernel, S::ExprEvaluator ev) { return render(*dev_, built(as_kernel, ev)); };
+  // The pre-pass writes buffers only, so a kernel draw changes no image's layout that the same
+  // surface as a mesh does not (Vulkan counts each change as a full barrier on its queue, K2.d):
+  // counted over a second frame of one renderer, past what the first frame creates.
+  auto layout_changes = [&](const cf::Built& b) {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    r.read(r.render(input(b)));
+    const uint64_t before = dev_->syncCounters().layoutTransitions;
+    r.read(r.render(input(b)));
+    return dev_->syncCounters().layoutTransitions - before;
+  };
+  const uint64_t mesh_changes = layout_changes(built(false, S::ExprEvaluator::Tape));
+  EXPECT_EQ(layout_changes(built(true, S::ExprEvaluator::Kernel)), mesh_changes);
+  std::printf("[ kernel geometry ] image layout changes in a frame of one step: %llu, as a mesh and as a kernel\n",
+              (unsigned long long)mesh_changes);
   const fr::CpuFrame want = frame(false, S::ExprEvaluator::Tape);
   size_t lit = 0;
   for (size_t i = 0; i < want.rgba8.size(); i += 4) lit += want.rgba8[i] != 0;
