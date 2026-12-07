@@ -18,7 +18,7 @@ Terms used below. **Asset id:** the stable name of one request slot in a scene (
 - [x] (2026-12-07) Residue grilled against `S4`'s findings and the environment; rulings `C6-D1`–`C6-D4` confirmed by the composite's session.
 - [ ] Execution document committed and merged to `main`; buildability review folded.
 - [x] (2026-12-07T03:20Z) M1 — Formats on trunk; interface-ledger entries recorded; speech fixture published for `C1`. Reviewed clean at `642ae78` (commits `87fd648`, fixes `49e27ad`, `642ae78`); fixture `python/palladion_materializer/fixtures/s4-narration/riemann.lock/`, audio `sha256:ab18e2ffcfa04134dbc7d56ff095403ae2bab2b58cccbb5a8e5583c2216e3a0c` local and in `palladion-blobs`. Merge to trunk is the design session's.
-- [ ] M2 — Core against the mock: blob store, ledger, tiers and records, conditioning, plates, closure.
+- [x] (2026-12-07T05:30Z) M2 — Core against the mock: blob store, ledger, tiers and records, conditioning, plates, closure. Reviewed clean at `e59aa2d` (build `28549c9`..`d4c1f32`, four fix rounds to `e59aa2d`); `A4` transport passed on the second Mac; real-R2 round trip, fresh-clone restore and presigned fetch pass under `-m real`.
 - [ ] M3 — Real providers, relay, R2, forced alignment.
 - [ ] M4 — Orchestration on `C1`'s trunk; CI job; whole-branch review at `high`.
 
