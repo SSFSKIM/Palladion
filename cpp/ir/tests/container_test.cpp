@@ -160,7 +160,9 @@ TEST(Container, RoundTripIsBitExact) {
 }
 
 TEST(Container, ReloadedPackageRebuildsToTheSameHash) {
-  // A package's IR wrapped back into the wire form builds to the same IR hash.
+  // A package's IR wrapped back into the wire form, with what the build writes
+  // (baked results, the entity table) cleared, builds to the same IR hash; wrapped
+  // back as it is, it is refused (FD4: the wire carries no baked results).
   const BuiltPackage built = build_ok(test::wire(*awkward_package(), kResources));
   Diagnostics d;
   auto c = parse_container(built.file, Verify::Full, d);
@@ -168,6 +170,11 @@ TEST(Container, ReloadedPackageRebuildsToTheSameHash) {
   std::unique_ptr<S::ScenePackageT> again(c->package()->UnPack());
   std::vector<std::vector<std::uint8_t>> res;
   for (std::size_t i = 0; i < c->resources.size(); ++i) res.emplace_back(c->resource(i).begin(), c->resource(i).end());
+  Diagnostics refused;
+  EXPECT_FALSE(build_package(test::wire(*again, res), refused));
+  EXPECT_TRUE(refused.contains("PACKAGE_INVALID"));
+  again->baked.reset();
+  again->entities.clear();
   EXPECT_EQ(build_ok(test::wire(*again, res)).ir_hash, built.ir_hash);
 }
 

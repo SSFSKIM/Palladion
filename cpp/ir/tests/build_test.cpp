@@ -57,6 +57,46 @@ TEST(BuildStages, AFrameRateWithoutWholeFlicksPerFrameIsRefused) {
   }
 }
 
+TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
+  // The wire form carries no baked results (FD4): a built package's IR rewrapped as
+  // a wire would keep stale layout or outlines, so intake refuses it.
+  auto with = [](auto fill) {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    fill(*pkg);
+    Diagnostics d;
+    EXPECT_FALSE(PackageBuild::from_wire(test::wire(*pkg, {}), d));
+    return d.contains("PACKAGE_INVALID") && !d.items().empty() &&
+           d.items()[0].message.find("baked results") != std::string::npos;
+  };
+  EXPECT_TRUE(with([](S::ScenePackageT& p) {
+    p.baked = std::make_unique<S::BakedT>();
+    p.baked->layout.push_back(std::make_unique<S::LayoutBoxT>());
+  }));
+  EXPECT_TRUE(with([](S::ScenePackageT& p) {
+    p.baked = std::make_unique<S::BakedT>();
+    p.baked->typeset.push_back(std::make_unique<S::TypesetResultT>());
+  }));
+  EXPECT_TRUE(with([](S::ScenePackageT& p) { p.entities.push_back(std::make_unique<S::EntityT>()); }));
+  // A built package's own IR, rewrapped.
+  auto pkg = test::minimal_package();
+  pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+  Diagnostics d;
+  auto built = build_package(test::wire(*pkg, {}), d);
+  ASSERT_TRUE(built);
+  auto c = parse_container(built->file, Verify::Full, d);
+  ASSERT_TRUE(c);
+  std::unique_ptr<S::ScenePackageT> back(c->package()->UnPack());
+  Diagnostics again;
+  EXPECT_FALSE(PackageBuild::from_wire(test::wire(*back, {}), again));
+  // A stage still writes them through object() after intake.
+  auto fresh = PackageBuild::from_wire(test::wire(*pkg, {}), d);
+  ASSERT_TRUE(fresh);
+  fresh->object().baked = std::make_unique<S::BakedT>();
+  fresh->object().baked->layout.push_back(std::make_unique<S::LayoutBoxT>());
+  EXPECT_EQ(fresh->view().baked()->layout()->size(), 1u);
+}
+
 TEST(BuildStages, TheEntityTableNamesEveryNode) {
   auto pkg = test::minimal_package();
   pkg->composition->nodes.push_back(test::node(-1, "Scene", {}, 3));

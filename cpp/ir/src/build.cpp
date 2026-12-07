@@ -102,6 +102,19 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     return std::nullopt;
   }
   if (!check_structure(*c->package(), diagnostics)) return std::nullopt;
+  {
+    // The wire carries no baked results (FD4): an imported layout or outline would
+    // outlive the build that should have recomputed it.
+    const schema::ScenePackage& pkg = *c->package();
+    auto count = [](const auto* v) { return v ? v->size() : 0u; };
+    const schema::Baked* baked = pkg.baked();
+    if (count(pkg.entities()) ||
+        (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
+                   count(baked->typeset()) || count(baked->layout())))) {
+      invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
+      return std::nullopt;
+    }
+  }
   std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
   bool refs_ok = true;
   each_resource_ref(ir, [&](std::uint32_t& index) { refs_ok = refs_ok && index < c->resources.size(); });
