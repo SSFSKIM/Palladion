@@ -1004,6 +1004,50 @@ TEST(SceneEvaluation, ATracedCurveFindsExcursionsBetweenItsProbes) {
   }
 }
 
+TEST(SceneEvaluation, AnExcursionOnOneAxisIsNotMaskedByTheOthersSpan) {
+  // (8t - 4, 0.1 sin(256 pi t)): x spans 1/8 per uniform segment, more than the
+  // 0.1 the y probes miss, so the excursion is judged against y's own span.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t * 8.0 - 4.0, sin(t * (256 * std::numbers::pi)) * 0.1, 0, 1);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  EXPECT_TRUE(p.complete);
+  double lo = 0, hi = 0;
+  for (std::size_t k = 1; k < p.points.size(); k += 2) {
+    lo = std::min(lo, p.points[k]);
+    hi = std::max(hi, p.points[k]);
+  }
+  EXPECT_GT(hi, 0.0999);
+  EXPECT_LT(lo, -0.0999);
+  EXPECT_GT(p.verbs.size(), 65u);
+}
+
+TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {
+  // t sin t over [0, 100]: the enclosure of t * sin(t) overshoots its probes near
+  // every extremum (t appears twice), by about the segment's size; that is no
+  // excursion, and the plot is complete and within tolerance.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, t * sin(t), 0, 100);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  EXPECT_TRUE(p.complete);
+  const double tolerance = 8 * 0x1p-16;
+  for (std::size_t k = 1; k < p.verbs.size(); ++k) {
+    const double x0 = p.points[2 * k - 2], y0 = p.points[2 * k - 1], x = p.points[2 * k], y = p.points[2 * k + 1];
+    const double xm = x0 + (x - x0) * 0.5, ym = xm * std::sin(xm);
+    EXPECT_LE(std::abs((x - x0) * (ym - y0) - (y - y0) * (xm - x0)) / std::hypot(x - x0, y - y0), tolerance);
+  }
+  EXPECT_LT(p.verbs.size(), 200000u);
+}
+
 TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
   auto refusal = [](auto make, bool varies) {
     Package s;

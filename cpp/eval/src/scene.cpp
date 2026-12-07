@@ -167,16 +167,18 @@ constexpr int kCurveDepth = 10;               // bisections of a segment at most
 /// discontinuities the interval evaluator finds (plot.h), each sampled uniformly and
 /// bisected, at most kCurveDepth times, while a segment's midpoint leaves its chord
 /// by more than `tolerance` (local units) or the curve may make an excursion between
-/// its probes. An excursion is the interval evaluator's enclosure of the segment
-/// reaching beyond the box of its three probes (ends and midpoint) by more than the
-/// tolerance and more than that box's larger side: the probes of an oscillation
-/// that aliases sit in a box much smaller than its enclosure, while the enclosure of
-/// a smooth segment overshoots its probes' box by about that box's size at most. An
-/// oscillation whose probes already span most of its range is drawn as a band of
-/// chords, which is how it looks at the tolerance's scale.
-/// The path is incomplete when the break search ran out of budget or an excursion
-/// remains at the depth limit; a segment still off its chord there with no
-/// excursion (a steep run, as near a pole) is drawn as its chord.
+/// its probes (ends and midpoint). The interval evaluator's enclosure of the segment
+/// reaching beyond the probes' range on an axis by more than the tolerance and more
+/// than that axis's own probe span is an excursion, and splits the segment: the
+/// probes of an oscillation that aliases span far less than its enclosure on its
+/// axis, however far the other axis moves. Interval arithmetic also overshoots a
+/// smooth segment, by about the segment's size, so at the depth limit only an
+/// overshoot beyond the probes' larger span on either axis marks the path
+/// incomplete; a lesser one, or a segment still off its chord with no excursion (a
+/// steep run, as near a pole), is drawn as its chord, as is an oscillation whose
+/// probes already span most of its range (a band of chords, which is how it looks
+/// at the tolerance's scale). The path is also incomplete when the break search ran
+/// out of budget.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds, std::span<const double> inputs,
                            double tolerance) {
   EvaluatedPath out;
@@ -194,18 +196,26 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     double t, xy[2];
   };
   Interval range[1], enclosure[2];
+  enum class Excursion { None, Split, Unresolved };  // Unresolved also splits
   auto excursion = [&](const Sample& a, const Sample& m, const Sample& b) {
     range[0] = Interval::of(a.t, b.t);
     program.evaluate(Box{Interval::point(seconds), input_box, range}, std::span<Interval>(enclosure, 2));
-    double excess = 0, size = 0;
+    double excess[2], span[2];
     for (int j = 0; j < 2; ++j) {
       const Interval& e = enclosure[j];
-      if (e.empty() || e.may_jump || e.may_be_nan) return true;
+      if (e.empty() || e.may_jump || e.may_be_nan) return Excursion::Unresolved;
       const double lo = std::min({a.xy[j], m.xy[j], b.xy[j]}), hi = std::max({a.xy[j], m.xy[j], b.xy[j]});
-      excess = std::max({excess, e.hi - hi, lo - e.lo});
-      size = std::max(size, hi - lo);
+      excess[j] = std::max({0.0, e.hi - hi, lo - e.lo});
+      span[j] = hi - lo;
     }
-    return excess > tolerance && excess > size;
+    const double size = std::max(span[0], span[1]);
+    Excursion out = Excursion::None;
+    for (int j = 0; j < 2; ++j) {
+      if (!(excess[j] > tolerance && excess[j] > span[j])) continue;
+      if (excess[j] > size) return Excursion::Unresolved;
+      out = Excursion::Split;
+    }
+    return out;
   };
   PolylineWriter w{out};
   std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
@@ -218,13 +228,13 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     // The midpoint's distance from the chord (from a when the chord is a point).
     const double off = length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
     const bool split = depth < kCurveDepth;
-    const bool hidden = !(split && !(off <= tolerance)) && excursion(a, m, b);
-    if (split && (!(off <= tolerance) || hidden)) {
+    const Excursion hidden = split && !(off <= tolerance) ? Excursion::Split : excursion(a, m, b);
+    if (split && hidden != Excursion::None) {
       segment(a, m, depth + 1);
       segment(m, b, depth + 1);
       return;
     }
-    if (hidden) out.complete = false;
+    if (hidden == Excursion::Unresolved) out.complete = false;
     w.point(b.xy[0], b.xy[1]);
   };
   for (const PlotPiece& piece : breaks.pieces) {
