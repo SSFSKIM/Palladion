@@ -261,10 +261,30 @@ def test_a_lost_image_reply_stays_unknown_until_resolved(real):
         p = real.cli("materialize", "--manifest", m, "--lock-dir", lock)
         assert outcomes(p)["gen/lost"]["code"] == "UNKNOWN_PENDING_RECONCILE"
     assert real.states() == ["UNKNOWN_PENDING_RECONCILE"]
-    p = real.cli("resolve", "gen/lost", "--charged-lost", "--by", "owner", "--note", "real reply discarded unread (M3 test)")
+    charged = settled_usage_delta(before, ceiling=Decimal("0.02"))  # what a person reads off the account
+    p = real.cli("resolve", "gen/lost", "--charged-lost", "--cost", str(charged), "--by", "owner",
+                 "--note", "real reply discarded unread (M3 test); charge from the key's usage")
     assert outcomes(p)["gen/lost"]["outcome"] == "lost"
-    time.sleep(30)  # let the account's usage catch up
-    record_row(real, "image-lost", "gen/lost", main_key_usage_delta=str(key_usage() - before))
+    row = record_row(real, "image-lost", "gen/lost", main_key_usage_delta=str(charged))
+    assert row["cost_amount"] == str(charged)
+    evidence(test="ledger-report", report=json.loads(real.cli("ledger", "report").stdout))
+
+
+def settled_usage_delta(before: Decimal, ceiling: Decimal, patience_s: float = 900) -> Decimal:
+    """The key's usage since ``before`` once it has settled: positive, at most ``ceiling``, unchanged for a minute.
+
+    Usage lags a charge and briefly shows provisional holds above it (measured), so a
+    single read is not the charge.
+    """
+    deadline, last, since = time.monotonic() + patience_s, None, time.monotonic()
+    while time.monotonic() < deadline:
+        delta = key_usage() - before
+        if delta != last:
+            last, since = delta, time.monotonic()
+        elif Decimal(0) < delta <= ceiling and time.monotonic() - since >= 60:
+            return delta.normalize()
+        time.sleep(10)
+    raise AssertionError(f"the key's usage did not settle (last delta {last})")
 
 
 def test_the_relay_refuses_an_unexpected_id_and_stores_nothing():
