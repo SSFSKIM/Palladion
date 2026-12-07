@@ -32,4 +32,4 @@ class MathTex(Typeset):
         super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
         self.tex_strings = tex_strings
         self.tex_string = node.source
-        self.font_size = font_size
+        self._font_size = font_size

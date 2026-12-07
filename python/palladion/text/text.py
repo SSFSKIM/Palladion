@@ -34,4 +34,4 @@ class Text(Typeset):
                           italic=slant in (ITALIC, OBLIQUE))
         node = CoreText(text, style=style, key=key, type_name="Text")
         super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
-        self.text, self.font_size = text, font_size
+        self.text, self._font_size = text, font_size

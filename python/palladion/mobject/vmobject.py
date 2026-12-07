@@ -35,7 +35,7 @@ import numpy as np
 from palladion.core import Path
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
-from palladion.theme.colors import WHITE
+from palladion.theme.colors import BLACK, WHITE
 
 from . import manim_math as mm
 from .frame import add, affine_vector
@@ -589,6 +589,11 @@ class VMobject(Mobject):
             vmob._become_partial(self, a, b)
         return vmob
 
+    def get_point_mobject(self, center=None) -> VectorizedPoint:
+        point = VectorizedPoint(self.get_center() if center is None else center)
+        point.match_style(self)
+        return point
+
     def get_direction(self) -> str:
         return mm.shoelace_direction(self._points[::4])
 
@@ -603,4 +608,38 @@ class VMobject(Mobject):
         return self
 
 
-__all__ = ["VMobject"]
+class VectorizedPoint(VMobject):
+    """An invisible anchor: a path of one point, which reads as 0.01 wide and high."""
+
+    def __init__(self, location=C.ORIGIN, color=BLACK, fill_opacity=0, stroke_width=0, artificial_width=0.01,
+                 artificial_height=0.01, *, key: str | None = None, **kwargs):
+        self.artificial_width = artificial_width
+        self.artificial_height = artificial_height
+        super().__init__(color=color, fill_opacity=fill_opacity, stroke_width=stroke_width, key=key, **kwargs)
+        self._set_points(np.zeros((1, 3)))
+        self.set_location(location)
+
+    @property
+    def width(self):
+        return self.artificial_width
+
+    @width.setter
+    def width(self, value) -> None:
+        self.scale_to_fit_width(value)
+
+    @property
+    def height(self):
+        return self.artificial_height
+
+    @height.setter
+    def height(self, value) -> None:
+        self.scale_to_fit_height(value)
+
+    def get_location(self):
+        return self._world(self._points)[0]
+
+    def set_location(self, new_loc) -> None:
+        self.shift(as_point(new_loc, "set_location") - self.get_location())
+
+
+__all__ = ["VMobject", "VectorizedPoint"]

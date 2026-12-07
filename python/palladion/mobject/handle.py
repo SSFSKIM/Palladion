@@ -777,6 +777,9 @@ class Mobject(StyleMixin):
     def _reverse_points(self) -> None:
         raise TypeError(f"{type(self).__name__} has no points to reverse")
 
+    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
+        raise NotImplementedError("add_background_rectangle stands on BackgroundRectangle, which V4 builds")
+
     def set(self, **kwargs) -> Mobject:
         for attr, value in kwargs.items():
             setattr(self, attr, value)

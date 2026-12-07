@@ -128,3 +128,14 @@ def test_an_owners_members_follow_add_and_remove_and_the_scene_takes_the_owner()
     assert [n.key for n in world.node.children] == ["b"] and a.node.parent is None
     with pytest.raises(ValueError, match="add its owner"):
         Scene().add(b)
+
+
+def test_a_vectorized_point_is_an_invisible_anchor() -> None:
+    from palladion.mobject import VectorizedPoint
+
+    v = VectorizedPoint((1, 2, 0))
+    assert np.allclose(v.get_location(), (1, 2, 0)) and v.width == 0.01 and v.get_stroke_width() == 0
+    v.set_location((0, -1, 0))
+    assert np.allclose(v.get_center(), (0, -1, 0))
+    p = tri().set_fill("#FC6255", 0.5).get_point_mobject()
+    assert np.allclose(p.get_center(), (0.5, 0.5, 0)) and p.get_fill_opacity() == 0.5

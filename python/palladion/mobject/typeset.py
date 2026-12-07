@@ -161,6 +161,19 @@ class Typeset(Mobject):
     def get_num_points(self) -> int:
         return 4
 
+    @property
+    def font_size(self) -> float:
+        """The size it was made at times the scale base edits have given it (Manim reads it
+        off the height); setting it scales about the centre, as Manim's setter does."""
+        f = self.__dict__.get("_node_frame")
+        return self._font_size if f is None else self._font_size * float(np.linalg.norm(f.M[:, 1]))
+
+    @font_size.setter
+    def font_size(self, value) -> None:
+        if value <= 0:
+            raise ValueError("font_size must be greater than 0.")
+        self.scale(value / self.font_size)
+
 
 __all__ = ["TypesetRequest", "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider",
            "using_measure_provider", "Typeset"]

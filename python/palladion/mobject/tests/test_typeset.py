@@ -111,3 +111,12 @@ def test_a_copy_keeps_its_measurement_and_placement(boxes) -> None:
     c = eq.copy().shift(RIGHT)
     assert np.allclose(c.get_center() - eq.get_center(), RIGHT)
     assert c.node is not eq.node and c.node.key is None and math.isclose(c.width, eq.width)
+
+
+def test_font_size_reads_the_scale_and_setting_it_scales(boxes) -> None:
+    eq = MathTex("a+b", font_size=48)
+    w = eq.width
+    eq.scale(1.5)
+    assert eq.font_size == pytest.approx(72)
+    eq.font_size = 24
+    assert eq.width == pytest.approx(w / 2) and np.allclose(eq.get_center(), ORIGIN)
