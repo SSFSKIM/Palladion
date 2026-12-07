@@ -1,0 +1,14 @@
+// Every schema file, for code generation: one C++ header, one Python module and one
+// binary schema (the canonical hash and its tests read the binary schema).
+include "common.fbs";
+include "expr.fbs";
+include "package.fbs";
+include "resources.fbs";
+include "snapshot.fbs";
+include "preset.fbs";
+
+namespace palladion.schema;
+
+// The IR buffer of a .pldn (and of the wire form).
+root_type ScenePackage;
+file_identifier "PLIR";

@@ -1,0 +1,55 @@
+# Diagnostic codes of C1.K1 (IR, evaluation and keys). The registry is this
+# directory (C1 FD5, contract Y2): one file per child, each a table per code.
+# The C++ table (built with cpp/ir) and the Python table
+# (palladion.ir.diagnostics) are both generated from these files; a code defined
+# in two files fails both, naming the two files.
+
+[RUNTIME_INPUT_IN_BAKED_SINK]
+severity = "error"
+summary = "A value that depends on a RuntimeInput reaches a field that is baked at build."
+fix = "Make the value independent of the runtime input (a constant or a Time-only expression), or drive a property that is evaluated at run time instead."
+
+[GRID_INFEASIBLE]
+severity = "error"
+summary = "The timing constraints can be met in continuous time but not on the scene's frame grid."
+fix = "Widen the named constraint by at least one frame, or make its offset a whole number of frames at the scene's frame rate."
+
+[AMBIGUOUS_PREDECESSOR]
+severity = "error"
+summary = "from_current() has two latest writers that end at or before the clip's start and are not ordered."
+fix = "Order the two writers with a constraint, or give the clip an explicit start value."
+
+[PROPERTY_CONFLICT]
+severity = "error"
+summary = "Two absolute clips on one node and property overlap in time."
+fix = "Separate the clips in time, make one of them additive, or declare a blend mode."
+
+[DUPLICATE_NODE_KEY]
+severity = "error"
+summary = "Two children of one parent carry the same key."
+fix = "Give each sibling a distinct key=."
+
+[NODE_ID_COLLISION]
+severity = "error"
+summary = "Two nodes have the same 64-bit node id."
+fix = "Change the key= of either node."
+
+[PACKAGE_INVALID]
+severity = "error"
+summary = "The wire or package file is malformed or was written for another schema version."
+fix = "Rebuild the package from its script with this engine build's SDK."
+
+[TIME_VARYING_READ]
+severity = "error"
+summary = "float() or bool() was called on a value that varies with time."
+fix = "Keep the value symbolic: pass the expression where a value is expected, and use where()/select() instead of a Python if."
+
+[RUNTIME_INPUT_READ]
+severity = "error"
+summary = "float() or bool() was called on a value that depends on a RuntimeInput."
+fix = "Keep the value symbolic: pass the expression where a value is expected, and use where()/select() instead of a Python if."
+
+[SNAPSHOT_INVALID]
+severity = "error"
+summary = "A FrameSnapshot is not in its one encoding: a per-step vector of a length other than 1 or the preset's shutter steps, or of n equal entries; a required section or field absent; or a value the frame cannot show (lights, environment or exposure with no Tier-1 content, an unused camera or stroke parameter) or an unresolved Inherit domain."
+fix = "Store a per-step value once when every step's value is bit-identical and once per shutter step otherwise (a kernel's params: leaf_count values, or leaf_count times the steps); set every required field; give a value the frame cannot show its zero or default, and resolve every domain (snapshot.fbs header)."

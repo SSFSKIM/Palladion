@@ -1,0 +1,60 @@
+// The render preset (C1 FD8, contract Y4; resolution is K2's). A preset holds, per
+// pass id and backend, an ordered preference list of variants; resolving it against
+// a device takes the first variant the device supports, with no fallback outside the
+// list. The preset key is the canonical hash of the ResolvedPreset table, so it
+// covers the output-affecting settings and the resolved variant ids, and excludes
+// the tuning fields (non_semantic), which a standing identity test proves neutral.
+
+include "common.fbs";
+
+namespace palladion.schema;
+
+enum Backend : ubyte { Vulkan = 0, Metal = 1 }
+enum ExprEvaluator : ubyte { Tape = 0, Kernel = 1 }
+enum Tier0Mode : ubyte { Hybrid64 = 0, Mask64 = 1, Analytic = 2 }
+
+/// Output-affecting settings: every field is in the preset key.
+table PresetSettings {
+  output_width:uint (id: 0);
+  output_height:uint (id: 1);
+  samples_3d:uint (id: 2);
+  shutter_steps:uint (id: 3);
+  view_transform:string (id: 4);     // e.g. "AgX", "ACES 2.1"
+  output_transform:string (id: 5);   // e.g. "sRGB"
+  expr_evaluator:ExprEvaluator (id: 6);
+  tier0_mode:Tier0Mode (id: 7);
+}
+
+table PassPreference {
+  pass:string (id: 0);               // e.g. "tier1.transparency"
+  backend:Backend (id: 1);
+  variants:[string] (id: 2);         // in order of preference
+}
+
+/// Output-neutral tuning, outside the preset key.
+table Tuning {
+  frames_in_flight:uint (id: 0);
+  copy_queue:bool (id: 1);
+  worker_threads:uint (id: 2);
+}
+
+table Preset {
+  name:string (id: 0);
+  settings:PresetSettings (id: 1);
+  preferences:[PassPreference] (id: 2);
+  tuning:Tuning (id: 3, non_semantic);
+}
+
+table ResolvedVariant {
+  pass:string (id: 0);
+  variant:string (id: 1);
+}
+
+/// A preset resolved for one device: its canonical hash is the preset key (FD6).
+table ResolvedPreset {
+  name:string (id: 0, non_semantic);
+  settings:PresetSettings (id: 1);
+  backend:Backend (id: 2);
+  variants:[ResolvedVariant] (id: 3);   // sorted by pass, unique
+  tuning:Tuning (id: 4, non_semantic);
+}
