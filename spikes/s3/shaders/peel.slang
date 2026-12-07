@@ -81,7 +81,7 @@ ShadeOut fsPeelShade(VSOut i, bool front : SV_IsFrontFace) {
     DepthPlane dp = depthPlane(i.clip);
     int2 p = int2(i.pos.xy);
     uint m = 0;
-    for (int s = 0; s < 4; ++s) {
+    for (int s = 0; s < S3_SAMPLES; ++s) {
         float z = sampleDepth(dp, p, s), stored = loadMS(gPeel.prevDepth, p, s);
         uint2 k = loadMS(gPeel.key, p, s);
         if (k.x == i.drawIdx && k.y == subIdOf(i.aux) && abs(z - stored) <= 1.9e-6 * max(z, stored)) m |= 1u << uint(s);

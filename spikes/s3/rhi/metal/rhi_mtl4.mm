@@ -272,6 +272,39 @@ public:
         caps_.rg32FloatMsaa = true;
         caps_.maxStorageBufferBindingSize = device.maxBufferLength;
         caps_.maxColorAttachmentBytesPerSample = 0;
+        {   // Multisample counts: the device's own answer for 2/4/8/16; with S3_MTL_MANIFEST containing "create", a 64x64
+            // multisampled texture of each forward-target format is also created at 8x (and 4x) to see whether the device accepts it.
+            const char* mf = getenv("S3_MTL_MANIFEST");
+            caps_.sampleCounts = 1 | ([device supportsTextureSampleCount:4] ? 4 : 0) | ([device supportsTextureSampleCount:8] ? 8 : 0);
+            if (mf) {
+                fprintf(stderr, "[metal4][manifest] samples supportsTextureSampleCount: 1=%d 2=%d 4=%d 8=%d 16=%d; caps.sampleCounts=0x%x (8x %s)\n", [device supportsTextureSampleCount:1],
+                        [device supportsTextureSampleCount:2], [device supportsTextureSampleCount:4], [device supportsTextureSampleCount:8], [device supportsTextureSampleCount:16],
+                        caps_.sampleCounts, (caps_.sampleCounts & 8) ? "available" : "absent");
+                if ([device supportsTextureSampleCount:8]) {
+                    MTLSamplePosition p8[8];
+                    [device getDefaultSamplePositions:p8 count:8];
+                    fprintf(stderr, "[metal4][manifest] samples default 8x positions:");
+                    for (auto& q : p8) fprintf(stderr, " (%.4f,%.4f)", q.x, q.y);
+                    fprintf(stderr, "\n");
+                }
+            }
+            if (mf && strstr(mf, "create")) {
+                for (uint32_t count : {4u, 8u})
+                    for (Format f : {Format::RGBA16Float, Format::RG16Uint, Format::R8Unorm, Format::Depth32Float, Format::RG32Float, Format::R32Uint}) {
+                        MTLTextureDescriptor* td = [MTLTextureDescriptor new];
+                        td.textureType = MTLTextureType2DMultisample;
+                        td.pixelFormat = toMtl(f);
+                        td.width = td.height = 64;
+                        td.sampleCount = count;
+                        td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+                        td.storageMode = MTLStorageModePrivate;
+                        id<MTLTexture> t = nil;
+                        NSString* why = @"";
+                        @try { t = [device newTextureWithDescriptor:td]; } @catch (NSException* ex) { why = ex.reason; }
+                        fprintf(stderr, "[metal4][manifest] samples create %ux %-12s %s %s\n", count, formatInfo(f).name, t ? "created" : "REJECTED", why.UTF8String);
+                    }
+            }
+        }
         if (getenv("S3_MTL_MANIFEST")) {
             MTLSamplePosition pos[4];
             [device getDefaultSamplePositions:pos count:4];

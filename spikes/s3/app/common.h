@@ -53,7 +53,9 @@ public:
     rhi::ShaderModule* get(const char* entry, rhi::ShaderStage stage) {
         auto it = cache_.find(entry);
         if (it != cache_.end()) return it->second;
-        const char* ext = variant_ == "spirv" ? ".spv" : (variant_ == "metal" || variant_ == "msl-cross") ? ".metal" : ".wgsl";
+        // A variant name may carry a sample-count suffix (spirv8, metal8: tools/build_shaders.py --samples 8).
+        auto is = [&](const char* p) { return variant_.rfind(p, 0) == 0; };
+        const char* ext = is("spirv") ? ".spv" : (is("metal") || is("msl-cross")) ? ".metal" : ".wgsl";
         std::string path = dir_ + "/" + variant_ + "/" + entry + ext;
         std::vector<uint8_t> code = readFile(path, false);
         rhi::ShaderModule* m = nullptr;

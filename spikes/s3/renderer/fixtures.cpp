@@ -13,7 +13,7 @@
 //                overlay in one step, uncovered black in the other -> 0.50.
 //  swap-steps-b  the backdrops swapped -> 1.00. (An uncorrelated resolve returns 0.875 for both.)
 //  swap-pixel-a  the same counterexample inside one pixel: a white backdrop covers the left half of pixel column 960
-//                (3D samples 0 and 2), an opaque white overlay covers the same half -> 0.50.
+//                (3D samples 0 and 2 at 4x; 1, 3, 4 and 5 at 8x), an opaque white overlay covers the same half -> 0.50.
 //  swap-pixel-b  the overlay covers the other half -> 1.00.
 #include "renderer.h"
 
@@ -114,8 +114,11 @@ std::string fmt(const char* f, ...) {
 }
 
 struct Rendered { bool ok = false; FrameOutput out; FrameStats stats; double gpuBest = 0, gpuMean = 0, peelMs = 0; };
+uint32_t gSamples = 4;   // MSAA count of the fixture run (runFixture's argument)
+
 Rendered render(rhi::Device* dev, app::ShaderLib* lib, const w3d::DisplayList& L, Technique t) {
     RenderOptions opt;
+    opt.samples = gSamples;
     opt.width = W; opt.height = H;
     opt.technique = t;
     opt.steps = L.header.stepsPerFrame;
@@ -178,7 +181,7 @@ FixtureResult runF12(rhi::Device* dev, app::ShaderLib* lib, Technique t, const s
     if (!r.ok) { res.pass = false; res.report = "render failed"; return res; }
     dump("f12", W, H, r.out.rgba8);
 
-    // CPU reference at pixel centres (every edge lies on a pixel boundary, so all four samples of a pixel agree).
+    // CPU reference at pixel centres (every edge lies on a pixel boundary, so all samples of a pixel agree, at 4x and 8x).
     auto inside = [](const Quad& q, float x, float y) { return x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1; };
     uint64_t bad8 = 0, badEntity = 0, badFloat = 0;
     int max8 = 0;
@@ -263,7 +266,8 @@ FixtureResult checkProbes(const std::string& name, const Rendered& r, std::initi
 std::vector<std::string> fixtureNames() { return {"f12", "tm-mean", "swap-steps-a", "swap-steps-b", "swap-pixel-a", "swap-pixel-b"}; }
 
 FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderLib* lib, Technique t,
-                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump) {
+                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump, uint32_t samples) {
+    gSamples = samples;
     if (name == "f12") return runF12(dev, lib, t, dump);
     const Quad full{0, 0, float(W), float(H), 0.5f};
     Builder b;

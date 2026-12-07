@@ -40,6 +40,7 @@ struct RenderOptions {
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
     bool keepFloat = false;        // read back the resolved (O3,W3), S3 and the unresolved-pixel index of the last step
     const S1Capture* s1Overlay = nullptr;   // Screen overlay = S1's Tier-0 resolve of this capture instead of the list's overlay items
+    uint32_t samples = 4;          // MSAA count of the 3D targets: 4, or 8 where caps().sampleCounts has it (needs shaders built with -DS3_SAMPLES=8)
 };
 
 struct FrameStats {
@@ -152,6 +153,6 @@ struct FixtureResult { bool pass = true; std::string report; };
 std::vector<std::string> fixtureNames();
 // Builds, renders and checks one fixture with the given technique. `dump` receives (name, width, height, rgba8).
 FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderLib* shaders, Technique technique,
-                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump);
+                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump, uint32_t samples = 4);
 
 } // namespace s3

@@ -1,4 +1,4 @@
-// Per-step 3D resolve (root I4): turns the 4x multisampled 3D pass into its resolved (O3, W3, S3), and keeps
+// Per-step 3D resolve (root I4): turns the multisampled (S3_SAMPLES) 3D pass into its resolved (O3, W3, S3), and keeps
 // the unresolved samples of every pixel whose samples differ in a compact store.
 //
 // Per sample s:  o_s, a_s = accumulated display-referred layers (premultiplied colour, coverage)
@@ -14,7 +14,7 @@ struct Resolve3DParams {
     Texture2DMS<uint2> frontKey;        // RG16Uint: draw id of the frontmost translucent layer, 0xFFFF if none
     Texture2DMS<float> opaqueDepth;
     RWStructuredBuffer<Atomic<uint>> edgeCounter;   // [0] = pixels stored so far
-    RWStructuredBuffer<uint> edgeSamples;           // 16 words per stored pixel: 4 samples x (o.rg, o.b|a, L.rg, L.b)
+    RWStructuredBuffer<uint> edgeSamples;           // 4 * S3_SAMPLES words per stored pixel: per sample (o.rg, o.b|a, L.rg, L.b)
 };
 ParameterBlock<Resolve3DParams> gRes;
 
@@ -31,12 +31,12 @@ uint packHalf2(float a, float b) { return f32tof16(a) | (f32tof16(b) << 16); }
 [shader("fragment")]
 ResolveOut fsResolve3D(FSQOut i) {
     int2 p = int2(i.pos.xy);
-    float4 o[4];
-    float3 L[4];
+    float4 o[S3_SAMPLES];
+    float3 L[S3_SAMPLES];
     float4 sumO = float4(0);
     float3 sumS = float3(0);
     bool differ = false;
-    for (int s = 0; s < 4; ++s) {
+    for (int s = 0; s < S3_SAMPLES; ++s) {
         float4 d = loadMS(gRes.accDisplay, p, s);
         float4 a = loadMS(gRes.accScene, p, s);
         float3 op = loadMS(gRes.opaque, p, s).rgb;
@@ -47,14 +47,14 @@ ResolveOut fsResolve3D(FSQOut i) {
         if (s > 0 && (any(o[s] != o[0]) || any(L[s] != L[0]))) differ = true;
     }
     ResolveOut r;
-    r.ow = sumO * 0.25;
-    r.s = float4(sumS * 0.25, 1.0);
+    r.ow = sumO * S3_INV_SAMPLES;
+    r.s = float4(sumS * S3_INV_SAMPLES, 1.0);
     r.edge = 0;
     if (differ) {
         uint idx = gRes.edgeCounter[0].add(1);
         if (idx < gScene.step.limits.y) {
-            for (int s = 0; s < 4; ++s) {
-                uint b = idx * 16 + uint(s) * 4;
+            for (int s = 0; s < S3_SAMPLES; ++s) {
+                uint b = idx * (4 * S3_SAMPLES) + uint(s) * 4;
                 gRes.edgeSamples[b + 0] = packHalf2(o[s].r, o[s].g);
                 gRes.edgeSamples[b + 1] = packHalf2(o[s].b, o[s].a);
                 gRes.edgeSamples[b + 2] = packHalf2(L[s].r, L[s].g);

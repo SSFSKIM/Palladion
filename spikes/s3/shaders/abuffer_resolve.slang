@@ -65,7 +65,7 @@ AOut resolveList(int2 p, uint s, bool perPixel) {
     o.display = float4(0);
     o.frontKey = uint2(0xFFFFu, 0);
     uint cell = uint(p.y) * gScene.step.size.x + uint(p.x);
-    uint head = perPixel ? gARes.heads[cell] : gARes.heads[cell * 4 + s];
+    uint head = perPixel ? gARes.heads[cell] : gARes.heads[cell * S3_SAMPLES + s];
     if (head == 0) return o;
 
     // Pass 1: gather up to kLocal fragments, insertion-sorted front to back.

@@ -69,6 +69,13 @@ Renderer::Renderer(Device* dev, app::ShaderLib* shaders, const w3d::DisplayList*
         ok_ = false;
         return;
     }
+    // 8x: needs the device's 8x for every forward-target format, and is implemented for the exact techniques and the
+    // list's own overlay (S1's Tier-0 output carries the overlay alpha at the four 4x positions only).
+    if (opt_.samples != 4 && (opt_.samples != 8 || !(dev->caps().sampleCounts & opt_.samples) || opt_.technique == Technique::Dual || opt_.s1Overlay)) {
+        fprintf(stderr, "[renderer] %ux multisampling is not available here (device sampleCounts=0x%x; 8x excludes dual and --s1-overlay)\n", opt_.samples, dev->caps().sampleCounts);
+        ok_ = false;
+        return;
+    }
     createStatic();
     createTargets();
     createPipelines();
@@ -137,7 +144,7 @@ void Renderer::createStatic() {
 
 void Renderer::createTargets() {
     const uint32_t W = opt_.width, H = opt_.height;
-    auto ms = [&](Format f, const char* label) { return newTexture({f, W, H, 4, kTexRenderAttachment | kTexSampled, label}); };
+    auto ms = [&](Format f, const char* label) { return newTexture({f, W, H, opt_.samples, kTexRenderAttachment | kTexSampled, label}); };
     auto ss = [&](Format f, const char* label, uint32_t extra = 0) { return newTexture({f, W, H, 1, kTexRenderAttachment | kTexSampled | extra, label}); };
     opL_ = ms(Format::RGBA16Float, "opaque radiance");
     opEntity_ = ms(Format::RG16Uint, "opaque entity");
@@ -171,9 +178,10 @@ void Renderer::createTargets() {
 
     const uint64_t maxBind = dev_->caps().maxStorageBufferBindingSize;
     const uint64_t pixels = uint64_t(W) * H;
-    edgeCapacity_ = uint32_t(std::min<uint64_t>(uint64_t(double(pixels) * opt_.edgeFraction), maxBind / 64));
+    const uint64_t edgeRecord = 16ull * opt_.samples;   // per stored pixel: samples x (o.rg, o.b|a, L.rg, L.b) halves
+    edgeCapacity_ = uint32_t(std::min<uint64_t>(uint64_t(double(pixels) * opt_.edgeFraction), maxBind / edgeRecord));
     edgeCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "edge counter"});
-    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * 64, kBufStorage, "unresolved samples"});
+    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * edgeRecord, kBufStorage, "unresolved samples"});
     accumOW_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum O,W"});
     accumS_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum S"});
     countResult_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "max count"});
@@ -193,7 +201,7 @@ void Renderer::createTargets() {
         uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : std::min<uint64_t>(maxBind, 2ull << 30);
         budget = std::min(budget, maxBind) / nodeBytes * nodeBytes;
         abufCapacity_ = uint32_t(budget / nodeBytes);
-        const uint64_t cells = pixels * (t == Technique::ABufSample ? 4 : 1);
+        const uint64_t cells = pixels * (t == Technique::ABufSample ? opt_.samples : 1);
         abufHeads_ = newBuffer({cells * 4, kBufStorage | kBufCopyDst, "abuf heads"});
         abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "abuf counter"});
         abufNodes_ = newBuffer({budget, kBufStorage, "abuf nodes"});
@@ -289,7 +297,7 @@ void Renderer::createPipelines() {
         d.vertexBuffers = meshLayout;
         d.colorTargets = c;
         d.depth = depth;
-        d.sampleCount = 4;
+        d.sampleCount = opt_.samples;
         d.label = fs;
         RenderPipeline* p = dev_->createRenderPipeline(d);
         if (!p) ok_ = false;
@@ -332,7 +340,7 @@ void Renderer::createPipelines() {
         pPeelKey_ = mesh("fsPeelKey", {lScene_, lPeel_}, {{KEY}}, {D32, CompareOp::GreaterEqual, true});
         pPeelShade_ = mesh("fsPeelShade", {lScene_, lPeel_}, {{HDR}, {HDR}}, {});
     }
-    if (lLayer_) pUnder_ = fsq(nullptr, "fsCompositeUnder", {lScene_, lLayer_}, {blended(HDR, under()), blended(HDR, under())}, 4);
+    if (lLayer_) pUnder_ = fsq(nullptr, "fsCompositeUnder", {lScene_, lLayer_}, {blended(HDR, under()), blended(HDR, under())}, opt_.samples);
     if (t == Technique::Dual) {
         pDualInit_ = mesh("fsDualInit", {lScene_, lDual_}, {blended(Format::RG32Float, maxb())}, {});
         pDualPeel_ = mesh("fsDualPeel", {lScene_, lDual_},
@@ -347,11 +355,11 @@ void Renderer::createPipelines() {
             pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {dummy}, {});
         } else
         pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
-        pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, 4);
+        pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, opt_.samples);
     }
     pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
     pOvColor_ = fsq("vsOverlayColor", "fsOverlayColor", {lScene_, lOverlay_}, {blended(HDR, over())}, 1);
-    pOvSample_ = fsq("vsOverlaySample", "fsOverlaySample", {lScene_, lOverlay_}, {blended(Format::R8Unorm, over())}, 4);
+    pOvSample_ = fsq("vsOverlaySample", "fsOverlaySample", {lScene_, lOverlay_}, {blended(Format::R8Unorm, over())}, opt_.samples);
     pScreen_ = compute("csScreenComposite", {lScene_, lScreen_});
     pFinal_ = fsq(nullptr, "fsFinal", {lScene_, lFinal_}, {{Format::RGBA8Unorm}}, 1);
     if (opt_.s1Overlay) {
@@ -660,7 +668,7 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
 
 void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, bool perPixel) {
     mark(e, "peel");
-    const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : 4);
+    const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : opt_.samples);
     e->clearBuffer(abufHeads_, 0, cells * 4);
     for (uint32_t b = 0; b < bands; ++b) {
         const uint32_t y0 = uint32_t(uint64_t(opt_.height) * b / bands), y1 = uint32_t(uint64_t(opt_.height) * (b + 1) / bands);
