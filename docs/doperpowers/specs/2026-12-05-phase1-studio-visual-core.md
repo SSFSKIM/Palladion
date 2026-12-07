@@ -336,7 +336,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - Throughput on `W-3d` is reported at each milestone, per transparency implementation where a backend has more than one.
 - **Edges:** `blocked-by: C1`; closes after `C4`'s resolve milestone; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
-- **Design inheritance:** root `I4`, `I6`; `S3` verdict (findings F3, F4: the Vulkan and Metal transparency passes and the Apple resolve and composite in tile memory; not yet built there: `S1`'s overlay inside the tile pass, automatic choice of the list capacity, a chunked stripe allocator); `A3`.
+- **Design inheritance:** root `I4`, `I6`; `S3` verdict (findings F3, F4: the Vulkan and Metal transparency passes and the Apple resolve and composite in tile memory; not yet built there: `S1`'s overlay inside the tile pass, automatic choice of the list capacity, a chunked stripe allocator); `A3`. From `C1`'s `K2` (advisory): KosmicKrisp runs a fragment shader per sample after a device atomic under multisampling, so a pass with atomics under multisampling does not match the L4 there, and KosmicKrisp cannot stand in for the L4 on the transparency pass.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
@@ -428,7 +428,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Convergence:** the rule of `A2`; the final record states what limits each workload on each machine, and the speedup over Manim CE.
 - **Edges:** `blocked-by: C1`; closes after `C2`–`C9`; `blocks: —`.
 - **Contracts:** root `I3`, `I4`, `I6`.
-- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`. From `S1`: `W-math` is a real Manim CE 0.20.1 scene from the owner's set, so the speedup baseline is that scene's Manim render time from its render logs; at 4K the hardware encoder bounds end-to-end throughput on every machine; the L4 is bound by CPU strip build and upload, both on the pipeline's main thread, the Macs by GPU layers and filters; GPU times are taken at a sustained clock (repeated submission) or from the GPU-bound pipelined rate, because the NVIDIA driver drops an idle GPU from 2040 to about 600 MHz while it waits on CPU work, which inflates sequential GPU times; CPU reference paths are checked for determinism across thread counts (an uninitialised accumulator in `S1`'s CPU resolve was clean at 10 threads and wrong at 28).
+- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`. From `S1`: `W-math` is a real Manim CE 0.20.1 scene from the owner's set, so the speedup baseline is that scene's Manim render time from its render logs; at 4K the hardware encoder bounds end-to-end throughput on every machine; the L4 is bound by CPU strip build and upload, both on the pipeline's main thread, the Macs by GPU layers and filters; GPU times are taken at a sustained clock (repeated submission) or from the GPU-bound pipelined rate, because the NVIDIA driver drops an idle GPU from 2040 to about 600 MHz while it waits on CPU work, which inflates sequential GPU times; CPU reference paths are checked for determinism across thread counts (an uninitialised accumulator in `S1`'s CPU resolve was clean at 10 threads and wrong at 28). From `C1`'s `K2`: KosmicKrisp's GPU timestamps do not bracket the work, so no timing is taken on it.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
@@ -472,7 +472,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | Shared schema drifts across parallel children | Trunk merges, one schema owner (`P1-D4`). |
 | Integration defects surface only at the end | `C1` proves every seam; `C10` keeps a full-length video on trunk from mid-Wave 2. |
 | Nothing forces speed without a bar | `C11` owns it, with per-merge tracking and a convergence rule (`P1-D8`). |
-| The rented L4 is not there when a measurement is due | The Vulkan backend runs on the Mac through KosmicKrisp between sessions; verdicts stay provisional until the L4 confirms them. |
+| The rented L4 is not there when a measurement is due | The Vulkan backend runs on the Mac through KosmicKrisp between sessions, except for passes with atomics under multisampling and for timings, which KosmicKrisp does not reproduce (`C1` `K2`); verdicts stay provisional until the L4 confirms them. |
 
 ## Deferred / Out of Scope
 
