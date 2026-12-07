@@ -72,7 +72,8 @@ struct Walker {
     return T.sel(one_case, T.flit(1.0f), r);
   }
 
-  /// C's atan2 on the signed axes, where backends differ; elsewhere the intrinsic.
+  /// C's atan2 on the signed axes and with both arguments infinite, where backends
+  /// differ; elsewhere the intrinsic.
   V atan2_value(V y, V x) {
     const V pi = T.flit(3.14159265358979f), nan = T.flit(std::nanf(""));
     const V sy = T.sel(T.un(Un::SignBit, y), T.flit(-1.0f), T.flit(1.0f));
@@ -80,7 +81,11 @@ struct Walker {
     const V on_y_axis = T.sel(y0, T.bin(Bin::FMul, sy, T.sel(T.un(Un::SignBit, x), pi, zero())),
                               T.bin(Bin::FMul, sy, T.flit(0.5f * 3.14159265358979f)));
     const V on_x_axis = T.sel(T.bin(Bin::FLt, zero(), x), y, T.bin(Bin::FMul, sy, pi));
-    const V r = T.sel(x0, on_y_axis, T.sel(y0, on_x_axis, T.call(ExprOp::Atan2, y, x)));
+    const V both_inf = T.bin(Bin::And, T.un(Un::IsInf, y), T.un(Un::IsInf, x));
+    const V diagonal = T.bin(Bin::FMul, sy, T.sel(T.bin(Bin::FLt, zero(), x), T.flit(0.25f * 3.14159265358979f),
+                                                  T.flit(0.75f * 3.14159265358979f)));
+    const V r = T.sel(x0, on_y_axis,
+                      T.sel(y0, on_x_axis, T.sel(both_inf, diagonal, T.call(ExprOp::Atan2, y, x))));
     return T.sel(T.bin(Bin::Or, T.un(Un::IsNan, y), T.un(Un::IsNan, x)), nan, r);
   }
 

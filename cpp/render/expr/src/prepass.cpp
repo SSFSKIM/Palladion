@@ -77,6 +77,10 @@ struct BufferSet {
   rhi::Buffer *job = nullptr, *leaves = nullptr, *aux = nullptr, *uv = nullptr, *out = nullptr;
   std::uint64_t job_cap = 0, leaves_cap = 0, aux_cap = 0, uv_cap = 0, out_cap = 0;
   rhi::BindGroup* group = nullptr;
+  /// The encoder of the set's last recording, and whether the set came from the pool and
+  /// has not been recorded by its new surface yet.
+  const rhi::CommandEncoder* last_encoder = nullptr;
+  bool pooled = false;
 
   void destroy(rhi::Device& dev) {
     if (group) dev.destroy(group);
@@ -104,6 +108,7 @@ struct Pool {
     if (sets.empty()) return {};
     BufferSet b = sets.back();
     sets.pop_back();
+    b.pooled = true;
     return b;
   }
   void give(BufferSet b) {
@@ -126,7 +131,7 @@ std::uint64_t next_owner_id() {
 
 class Surface {
  public:
-  Lowered lowered;
+  std::uint32_t leaf_count = 0;  // Lowered::leaf_count (the lowering itself is not kept)
   bool surface_normal = true;  // params == 2
   bool derivatives = false;    // SurfaceOptions::derivative_stream
   std::uint64_t owner = 0;     // the Prepass that prepared it (Impl::id)
@@ -278,12 +283,14 @@ struct Prepass::Impl {
       return r;
     };
     if (s.owner != id) return refuse("the surface was prepared by another pre-pass (its evaluator and kernels are that one's)");
+    if (mode == abi::kModePoints && uv.size() % 2 != 0)
+      return refuse("the explicit points hold " + std::to_string(uv.size()) + " coordinates, not (u, v) pairs");
     const std::uint64_t samples = mode == abi::kModeGrid ? std::uint64_t(grid.u) * grid.v : uv.size() / 2;
     if (mode == abi::kModeGrid && samples != 0 && !grid_size_ok(grid.u, grid.v, surface_normal))
       return refuse(std::string("a ") +
                     (surface_normal ? "surface's grid is at least 2 x 2" : "curve's grid is at least 2 x 1") +
                     " samples (abi.h), not " + std::to_string(grid.u) + " x " + std::to_string(grid.v));
-    const std::uint32_t lc = s.lowered.leaf_count;
+    const std::uint32_t lc = s.leaf_count;
     if (lc == 0 ? !leaves.empty() : (leaves.empty() || leaves.size() % lc != 0))
       return refuse("the leaves hold " + std::to_string(leaves.size()) + " values, not leaf_count (" +
                     std::to_string(lc) + ") per shutter step");
@@ -298,6 +305,11 @@ struct Prepass::Impl {
                              : steps > abi::kMaxSteps ? "over " + std::to_string(abi::kMaxSteps) + " steps"
                              : bytes > limit ? "over the largest output binding, " + std::to_string(limit) + " bytes"
                                              : "";
+    for (const auto& [name, n] : {std::pair{"leaves", leaves.size()}, std::pair{"tape or constants", s.aux.size()},
+                                  std::pair{"explicit points", uv.size()}})
+      if (4 * std::uint64_t(n) > limit)
+        return refuse("the pre-pass's " + std::string(name) + " are " + std::to_string(4 * std::uint64_t(n)) +
+                      " bytes, over the largest storage binding, " + std::to_string(limit) + " bytes");
     if (!over.empty())
       return refuse("the pre-pass job of " + std::to_string(samples) + " samples x " + std::to_string(steps) +
                     " steps (" + std::to_string(bytes) + " bytes of output) is " + over);
@@ -316,6 +328,16 @@ struct Prepass::Impl {
 
     using namespace rhi;
     BufferSet& b = s.buffers;
+    // A pooled set last recorded into this encoder may be read by a recording not yet
+    // submitted, which this one's uploads would overwrite (uploads land before the next
+    // submission): take fresh buffers. One encoder is open at a time, so a set last
+    // recorded into another encoder was submitted with it.
+    if (b.pooled && b.last_encoder == &enc) {
+      pool->give(b);
+      b = {};
+    }
+    b.pooled = false;
+    b.last_encoder = &enc;
     if (!grow(b.job, b.job_cap, abi::kJobWords * 4, kBufStorage | kBufCopyDst, "expr job", b) ||
         !grow(b.leaves, b.leaves_cap, leaves.size() * 4, kBufStorage | kBufCopyDst, "expr leaves", b) ||
         !grow(b.aux, b.aux_cap, s.aux.size() * 4, kBufStorage | kBufCopyDst, "expr aux", b) ||
@@ -415,6 +437,7 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
   s->buffers = impl_->pool->take();
   s->surface_normal = params == 2;
   s->derivatives = options.derivative_stream;
+  s->leaf_count = l->leaf_count;
   if (impl_->options.evaluator == Evaluator::Tape) {
     auto t = compile_tape(*l, error);
     if (!t) return nullptr;
@@ -432,13 +455,12 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
       ++impl_->stats.kernels_compiled;
       {
         std::lock_guard lock(impl_->qm);
-        impl_->queue.emplace_back(k, std::make_shared<const Lowered>(*l));
+        impl_->queue.emplace_back(k, std::make_shared<const Lowered>(std::move(*l)));
       }
       impl_->qcv.notify_one();
     }
     s->kernel = k;
   }
-  s->lowered = std::move(*l);
   return s;
 }
 
@@ -451,9 +473,9 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& kernel, const schem
   const std::uint32_t outs[3] = {g.outputs()->Get(0), g.outputs()->Get(1), g.outputs()->Get(2)};
   auto s = prepare(kernel, outs, 2, error, options);
   if (!s) return nullptr;
-  if (s->lowered.leaf_count != g.leaf_count()) {
+  if (s->leaf_count != g.leaf_count()) {
     error = "the KernelGeometry's leaf_count is " + std::to_string(g.leaf_count()) + ", but its kernel has " +
-            std::to_string(s->lowered.leaf_count) + " Time and RuntimeInput nodes";
+            std::to_string(s->leaf_count) + " Time and RuntimeInput nodes";
     return nullptr;
   }
   if (!grid_size_ok(g.u_samples(), g.v_samples(), true)) {

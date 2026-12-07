@@ -694,7 +694,8 @@ TEST_P(Streams, SpecialValuesMatchK1) {
   const std::vector<std::array<float, 2>> pts = {
       {1, -0.0f}, {-1, -0.0f}, {1, 0}, {-1, 0}, {-0.0f, -1}, {0, -1}, {-0.0f, 1}, {0, 1}, {0, 0}, {-0.0f, -0.0f},
       {0, -0.0f}, {100, 2}, {-100, 3}, {30, 0.5f}, {-inf, -0.5f}, {-inf, 0.5f}, {-inf, -3}, {-inf, 3}, {0, nan},
-      {nan, 0}, {1, nan}, {-1, inf}, {-2, 0.5f}, {-2, 3}, {-0.0f, -3}, {0.5f, inf}, {2, -inf}};
+      {nan, 0}, {1, nan}, {-1, inf}, {-2, 0.5f}, {-2, 3}, {-0.0f, -3}, {0.5f, inf}, {2, -inf},
+      {inf, inf}, {-inf, inf}, {inf, -inf}, {-inf, -inf}};
   SurfaceOptions so;
   so.derivative_stream = true;
   auto s = pp->prepare(b.graph, outs, 2, err, so);
@@ -833,8 +834,42 @@ TEST_F(Gpu, RecordRefusesWhatItCannotRun) {
   EXPECT_NE(pp->record(*enc, *s, d.grid, {}).error.find("leaf_count"), std::string::npos);
   EXPECT_TRUE(pp->record(*enc, *s, d.grid, two).error.empty());  // two shutter steps
   EXPECT_NE(other->record(*enc, *s, d.grid, std::span(two, 1)).error.find("another pre-pass"), std::string::npos);
+  const float odd[3] = {0, 0, 1};
+  EXPECT_NE(pp->record_points(*enc, *s, odd, std::span(two, 1), true).error.find("pairs"), std::string::npos);
   dev().wait(dev().submit(enc));
   EXPECT_EQ(other->stats().tape_dispatches + other->stats().kernel_dispatches, 0u);
+}
+
+/// A surface dropped before its recording is submitted lends its buffers to the next
+/// surface only once that cannot overwrite what the first recording reads.
+TEST_P(Streams, PooledBuffersOutliveTheirRecording) {
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  auto line_at = [](double x) {
+    pe::Builder b;
+    const auto u = b.param(0), v = b.param(1);
+    SurfaceDef s{{}, {(u * 0.0 + x).id, v.id, (u + 0.0 * b.time()).id}, {2, 2, 0, 1, 0, 1}};
+    s.graph = std::move(b.graph);
+    return s;
+  };
+  const float t = 0;
+  rhi::CommandEncoder* enc = dev().beginCommands();
+  rhi::Buffer* rb[2];
+  for (int k = 0; k < 2; ++k) {
+    const SurfaceDef d = line_at(10 + k);
+    auto s = pp->prepare(d.graph, d.out, 2, err);  // dropped at the end of the iteration
+    ASSERT_TRUE(s) << err;
+    const Outputs o = pp->record(*enc, *s, d.grid, std::span(&t, 1));
+    ASSERT_TRUE(o.buffer) << o.error;
+    rb[k] = dev().createBuffer({4, rhi::kBufReadback | rhi::kBufCopyDst, "pool readback"});
+    enc->copyBufferToBuffer(o.buffer, 0, rb[k], 0, 4);
+  }
+  dev().wait(dev().submit(enc));
+  for (int k = 0; k < 2; ++k) {
+    EXPECT_EQ(static_cast<const float*>(dev().mapRead(rb[k]))[0], 10.0f + k) << "surface " << k;
+    dev().destroy(rb[k]);
+  }
 }
 
 }  // namespace

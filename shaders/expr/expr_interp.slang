@@ -57,10 +57,11 @@ float powValue(float a, float b) {
     return (b == 0.0 || a == 1.0 || (a == -1.0 && isinf(b))) ? 1.0 : r;
 }
 
-// C's atan2 on the signed axes, where backends differ; elsewhere the intrinsic.
+// C's atan2 on the signed axes and with both arguments infinite, where backends differ; elsewhere the intrinsic.
 float atan2Value(float y, float x) {
     if (isnan(y) || isnan(x)) return kNaN;
     float sy = signbit_(y) ? -1.0 : 1.0;
+    if (isinf(y) && isinf(x)) return sy * (x > 0.0 ? 0.25 * kPi : 0.75 * kPi);
     if (x == 0.0) return y == 0.0 ? sy * (signbit_(x) ? kPi : 0.0) : sy * (0.5 * kPi);
     if (y == 0.0) return x > 0.0 ? y : sy * kPi;
     return atan2(y, x);
@@ -147,8 +148,15 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
              C = gExpr.aux[4u * pc + 3u];
         uint op = w0 & 255u, d = (w0 >> 8u) & (kRegs - 1u);
         uint ia = A & (kRegs - 1u), ib = B & (kRegs - 1u), ic = C & (kRegs - 1u);
-        float av = rv[ia], aa = ra[ia], ab = rb[ia];
-        float bv = rv[ib], ba = ra[ib], bb = rb[ib];
+        // Registers are read only by instructions that have them as operands (tape.h's
+        // tape_undefined_read proves those were written); other fields are literals.
+        bool unary = op == OpMov || op == OpOut || op == OpNeg || (op >= OpSin && op <= OpCeil && op != OpAtan2) ||
+                     op == OpNot;
+        bool binary = (op >= OpAdd && op <= OpPow && op != OpNeg) || op == OpAtan2 || op == OpMin || op == OpMax ||
+                      (op >= OpLt && op <= OpSelect && op != OpNot);
+        float av = 0.0, aa = 0.0, ab = 0.0, bv = 0.0, ba = 0.0, bb = 0.0;
+        if (unary || binary) { av = rv[ia]; aa = ra[ia]; ab = rb[ia]; }
+        if (binary) { bv = rv[ib]; ba = ra[ib]; bb = rb[ib]; }
         float ov = 0.0, oa = 0.0, ob = 0.0;
         bool write = true;
         uint next = pc + 1u;
