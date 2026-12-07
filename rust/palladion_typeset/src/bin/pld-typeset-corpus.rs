@@ -6,7 +6,8 @@
 //!       in a supervised worker process (this binary, `worker`), under a wall-clock
 //!       watchdog, and checks FD15's bars: at least 95% of the public corpus compiles;
 //!       zero panics, hangs or crashes on both corpora. Writes summary.json and
-//!       results.jsonl to OUT_DIR; exits non-zero when a bar fails.
+//!       results.jsonl (counts and statuses, no corpus text) to OUT_DIR; exits non-zero
+//!       when a bar fails.
 //!   pld-typeset-corpus latency PUBLIC_JSONL [--n N] [--repeat R]
 //!       Per-equation latency of unseen equations through the C interface, in process,
 //!       with the machine's load average before and after.
@@ -243,6 +244,11 @@ fn run(public: &Path, malformed: &Path, out_dir: &Path, timeout_s: f64) -> i32 {
                 events.push(json!({"id": id, "status": status, "known_good_after": good}));
             }
             *counts.entry(status).or_default() += 1;
+            // statuses and counts only: an error message can quote the corpus string
+            let mut rec = rec;
+            if let Some(m) = rec.as_object_mut() {
+                m.remove("message");
+            }
             let _ = writeln!(results, "{}", json!({"set": name, "rec": rec}));
         }
         let total = set.len();

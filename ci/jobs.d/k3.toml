@@ -1,0 +1,17 @@
+# K3's jobs (C1 FD2, FD15): the typesetting library's corpus checks. Its unit tests (the
+# C interface from C++, and the crate's own tests) join `unit` and `unit-sanitize`
+# through ctest.
+
+[[job]]
+# FD15 on S2's corpora: the 12,093-string public corpus (a blob, never committed) and
+# the 100 malformed strings of our generator, one string at a time in a supervised
+# worker with a watchdog. Fails below 95% compiling on the public corpus, or on any
+# panic, hang or crash. About ten seconds after `build`, so it gates every merge.
+# The artifacts hold counts and statuses only, never corpus text.
+name = "typeset-corpus"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k3.json"
+run = 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 20
