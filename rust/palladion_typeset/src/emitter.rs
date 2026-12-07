@@ -86,6 +86,11 @@ pub struct Converter {
     align_amp: usize,
     // where the last row strut ends: whitespace right after it is dropped
     strut_end: Option<usize>,
+    // text mode: the last `'` written as ’, its source end and its place in the output,
+    // so that a `'` right after it makes the pair one ” (TeX's ligature)
+    last_quote: Option<(u32, usize)>,
+    // the source (CST) ranges of the `''` ligatures written
+    ligatures: Vec<(u32, u32)>,
 }
 
 /// (Typst turns whitespace next to a box in math into a word space, so a strut is a call
@@ -115,6 +120,8 @@ impl Converter {
             after_text: false,
             align_amp: 0,
             strut_end: None,
+            last_quote: None,
+            ligatures: Vec::new(),
         }
     }
 
@@ -284,8 +291,9 @@ impl Converter {
                         f.write_char(' ')?;
                     }
                 } else {
-                    // write the word directly in text mode
-                    f.write_str(elem.as_token().unwrap().text())?;
+                    // write the word directly in text mode, with TeX's opening quotes as
+                    // the characters its ligatures make (a backtick would open Typst raw text)
+                    f.write_str(&elem.as_token().unwrap().text().replace("``", "\u{201c}").replace('`', "\u{2018}"))?;
                 }
             }
             // do nothing
@@ -312,6 +320,27 @@ impl Converter {
                 self.skip_next_space = true;
             }
             // escapes
+            TokenApostrophe if matches!(self.mode, LaTeXMode::Text) => {
+                // TeX's closing quotes: `'` is ’, and `''` one ” whose record spans both
+                // tokens. The parser nests a run of apostrophes as primes, so the pair is
+                // found in the output: a `'` that starts where the last one ended, with
+                // nothing written since.
+                let r = elem.text_range();
+                let (s, e): (u32, u32) = (r.start().into(), r.end().into());
+                const CLOSE: char = '\u{2019}';
+                if let Some((end, pos)) = self.last_quote.take() {
+                    if end == s && pos + CLOSE.len_utf8() == f.buf.len() {
+                        f.buf.replace_range(pos.., "\u{201d}");
+                        if let Some(rec) = f.map.iter_mut().rev().find(|m| m.t0 as usize == pos && m.kind == "TokenApostrophe") {
+                            rec.l1 = e;
+                            self.ligatures.push((rec.l0, e));
+                        }
+                        return Ok(());
+                    }
+                }
+                self.last_quote = Some((e, f.buf.len()));
+                f.write_char(CLOSE)?;
+            }
             TokenApostrophe => {
                 f.write_char('\'')?;
             }
@@ -1816,6 +1845,8 @@ pub(crate) struct Converted {
     pub map: Vec<SpanRec>,
     pub tree: SyntaxNode,
     pub offsets: OffsetMap,
+    /// Source (CST) ranges of the text-mode `''` ligatures: one node each in the tree.
+    pub ligatures: Vec<(u32, u32)>,
 }
 
 pub(crate) enum ConvertFailure {
@@ -1862,5 +1893,5 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
     }
     ctx.convert(&mut out, LatexSyntaxElem::Node(node.clone()), spec)
         .map_err(|e| ConvertFailure::Convert(e.to_string()))?;
-    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets })
+    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures })
 }

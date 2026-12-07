@@ -20,6 +20,14 @@
  *   CLOSE 4 (no point).
  * Every path is filled with the non-zero rule; strokes arrive already converted to fills.
  *
+ * Fonts. Two families are linked: "Palladion Math" (equations) and "Latin Modern Roman"
+ * (Latin Modern Roman 10: regular, bold, italic, bold italic), which is the default text
+ * family and the face of text inside equations (\text, \textrm, \textbf, \textit and
+ * kin). A character the chosen face lacks is taken from the other family when that has
+ * it (Greek small letters in \text{} come from Palladion Math); a character neither has
+ * fails the request with PLD_TS_ERR_GLYPH instead of drawing an empty box. The text face
+ * covers Latin scripts and the Greek capitals; no linked face covers Cyrillic or CJK.
+ *
  * Provenance (math). An item names the node of the request's LaTeX syntax tree it came
  * from, and carries that node's byte range in the request's source. Synthesized marks
  * (fraction bars, radicals, stretched delimiters) name the command or environment that
@@ -48,8 +56,12 @@
 extern "C" {
 #endif
 
-/* Bumped on any change to this file's types or semantics. */
-#define PLD_TS_ABI_VERSION 2u
+/* Bumped on any change to this file's types or semantics.
+ *   3: added PLD_TS_ERR_GLYPH; the default text family is Latin Modern Roman (10 pt
+ *      design, with its bold and italic) and text inside equations (\text and its kin)
+ *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
+ *      box could be larger than the ink). Every version-2 type is unchanged. */
+#define PLD_TS_ABI_VERSION 3u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -79,6 +91,8 @@ extern "C" {
 #define PLD_TS_ERR_COMPILE 3  /* the layout engine rejected the converted equation */
 #define PLD_TS_ERR_LIMIT 4    /* over a limit: 64 KiB of source, nesting depth, macro budget */
 #define PLD_TS_ERR_INTERNAL 5 /* a bug in the library, caught; the library stays usable */
+#define PLD_TS_ERR_GLYPH 6    /* a character no linked font has a glyph for (the text face
+                                 covers Latin scripts only); the message names each one */
 
 /* A UTF-8 string, not NUL-terminated. {NULL, 0} is the empty string. */
 typedef struct PldTsStr {
@@ -142,7 +156,8 @@ typedef struct PldTsSyntaxNode {
 } PldTsSyntaxNode;
 
 /* Typeset content: its box (width, height above and depth below the first baseline),
- * the bounds of its ink (x0, y0, x1, y1; zeros when nothing is drawn), its items in
+ * the exact bounds of its ink (x0, y0, x1, y1: the extrema of the drawn outlines, not
+ * their control points; zeros when nothing is drawn), its items in
  * drawing order, and (math) its syntax tree. */
 typedef struct PldTsContent {
   float width;

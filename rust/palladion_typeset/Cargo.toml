@@ -16,7 +16,6 @@ path = "src/bin/pld-typeset-corpus.rs"
 [dependencies]
 typst = "=0.15.1"
 typst-layout = "=0.15.1"
-typst-assets = { version = "=0.15.1", features = ["fonts"] }
 # mitex at 23ab8dff, vendored with a macro-expansion budget and a nesting-depth limit
 # (vendor/mitex/PATCHES.md).
 mitex-parser = { path = "vendor/mitex/mitex-parser" }
@@ -31,6 +30,10 @@ comemo = "0.5"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[features]
+# Per-phase timing for the latency breakdown (src/phases.rs); off in every shipped build.
+phases = []
 
 [profile.release]
 panic = "unwind"   # panics are caught at the C boundary (C1 FD13)

@@ -8,6 +8,8 @@ use typst::syntax::Span;
 use typst::visualize::{CurveItem, FixedStroke, Geometry, LineCap, LineJoin, Paint};
 
 use crate::outline::{self, GlyphKey, Path};
+use crate::phases::{Phase, timed};
+use crate::{ErrorKind, TsError};
 
 pub(crate) enum Ink {
     Glyph(GlyphKey, Arc<outline::Glyph>),
@@ -58,17 +60,27 @@ pub(crate) fn rgba(paint: &Paint) -> u32 {
     }
 }
 
-/// Collect the ink of `frame` (placed at page transform `ts`) into `out`.
-pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>) {
+/// Collect the ink of `frame` (placed at page transform `ts`) into `out`. A character
+/// that no linked face has a glyph for (the layout engine draws `.notdef`, glyph 0, in
+/// its place) fails the request with `ErrorKind::Glyph`, naming every such character.
+pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>) -> Result<(), TsError> {
     let out_affine = to_out.affine();
-    walk(frame, ts, &out_affine, out, &mut 0);
+    let mut missing = Vec::new();
+    timed(Phase::Walk, || walk(frame, ts, &out_affine, out, &mut 0, &mut missing));
+    if missing.is_empty() {
+        return Ok(());
+    }
+    missing.sort_unstable();
+    missing.dedup();
+    let list: Vec<String> = missing.iter().map(|c| format!("U+{:04X} {c:?}", u32::from(*c))).collect();
+    Err(TsError::new(ErrorKind::Glyph, format!("no linked font has a glyph for {}", list.join(", "))))
 }
 
-fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, runs: &mut u32) {
+fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, runs: &mut u32, missing: &mut Vec<char>) {
     for (pos, item) in frame.items() {
         let at = ts * Affine::translate((pos.x.to_pt(), pos.y.to_pt()));
         match item {
-            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, out, runs),
+            FrameItem::Group(g) => walk(&g.frame, at * to_affine(&g.transform), out_affine, out, runs, missing),
             FrameItem::Text(t) => {
                 let size = t.size.to_pt();
                 let mut x = 0.0;
@@ -81,7 +93,11 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                     let gy = y - g.y_offset.at(t.size).to_pt();
                     x += g.x_advance.at(t.size).to_pt();
                     y -= g.y_advance.at(t.size).to_pt();
-                    let (key, glyph) = outline::glyph(&t.font, g.id);
+                    if g.id == 0 {
+                        missing.extend(t.text.get(g.range()).unwrap_or("\u{fffd}").chars());
+                        continue;
+                    }
+                    let (key, glyph) = timed(Phase::Outline, || outline::glyph(&t.font, g.id));
                     if glyph.path.is_empty() {
                         continue;
                     }
@@ -109,7 +125,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                     }
                 }
                 if let Some(stroke) = &shape.stroke {
-                    let outline = stroke_outline(&path, stroke);
+                    let outline = timed(Phase::Stroke, || stroke_outline(&path, stroke));
                     push_shape(out, Path::from_kurbo(&outline, &m), rgba(&stroke.paint), *span);
                 }
             }
@@ -207,18 +223,7 @@ fn stroke_outline(path: &BezPath, stroke: &FixedStroke) -> BezPath {
     kurbo::stroke(path.elements().iter().copied(), &style, &StrokeOpts::default(), 1e-3)
 }
 
-/// Ink bounds (em, y up) of an item: its outline's bounds through its transform.
+/// Ink bounds (em, y up) of an item: the exact extrema of its outline placed by `m`.
 pub(crate) fn item_bounds(path: &Path, m: &[f64; 6]) -> Option<[f64; 4]> {
-    if path.is_empty() {
-        return None;
-    }
-    let [x0, y0, x1, y1] = path.bounds.map(f64::from);
-    let a = Affine::new(*m);
-    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-    for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
-        let p = a * kurbo::Point::new(x, y);
-        b = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
-    }
-    Some(b)
+    path.bounds_through(*m)
 }
-

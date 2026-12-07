@@ -488,3 +488,139 @@ fn hidden_subtrees_draw_nothing() {
     assert!(close(b[4].left, -0.5, 1e-4), "negative em margin: {}", b[4].left);
     assert!(close(b[0].baseline, b[4].baseline + b[4].top, 1e-4), "baseline from the visible child");
 }
+
+/// The PostScript name of the font each glyph item of a one-request batch is drawn from.
+fn fonts_of(req: Request) -> Vec<String> {
+    let b = typeset_batch(&[req]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    c.items.iter().filter(|it| !it.rule).map(|it| b.outlines[it.outline as usize].font.as_deref().unwrap().to_string()).collect()
+}
+
+fn text_req(t: &str) -> TextRequest<'_> {
+    TextRequest { text: t, ..Default::default() }
+}
+
+#[test]
+fn text_is_set_in_latin_modern_roman() {
+    // the default family of text, and its bold and italic
+    assert!(fonts_of(Request::Text(text_req("Area = 1/2"))).iter().all(|f| f == "LMRoman10-Regular"));
+    assert!(fonts_of(Request::Text(TextRequest { weight: 700, ..text_req("Bold") })).iter().all(|f| f == "LMRoman10-Bold"));
+    assert!(fonts_of(Request::Text(TextRequest { italic: true, ..text_req("Italic") })).iter().all(|f| f == "LMRoman10-Italic"));
+    assert!(
+        fonts_of(Request::Text(TextRequest { weight: 700, italic: true, ..text_req("Both") }))
+            .iter()
+            .all(|f| f == "LMRoman10-BoldItalic")
+    );
+    // text inside an equation: the text face; the mathematics around it: the math face
+    let tex = r"x \text{if } y \textrm{a} \textbf{b} \textit{c}";
+    let c = math(tex);
+    let fonts = fonts_of(Request::Math(tex));
+    let by_source: Vec<(&str, &str)> = (0..c.items.len()).map(|i| (source(tex, &c, i), fonts[i].as_str())).collect();
+    assert_eq!(
+        by_source,
+        [
+            ("x", "PalladionMath-Regular"),
+            ("if", "LMRoman10-Regular"),
+            ("if", "LMRoman10-Regular"),
+            ("y", "PalladionMath-Regular"),
+            ("a", "LMRoman10-Regular"),
+            ("b", "LMRoman10-Bold"),
+            ("c", "LMRoman10-Italic"),
+        ]
+    );
+    // the only families: naming another one is an invalid request
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("New Computer Modern"), ..text_req("x") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
+    assert!(fonts_of(Request::Text(TextRequest { family: Some("Palladion Math"), ..text_req("x") })).iter().all(|f| f == "PalladionMath-Regular"));
+}
+
+#[test]
+fn a_character_no_linked_face_has_is_an_error() {
+    for req in [Request::Text(text_req("a \u{4e2d} b \u{0436}")), Request::Math("x = \\text{a \u{4e2d} b \u{0436}}")] {
+        let b = typeset_batch(&[req.clone()]);
+        let Err(e) = &b.results[0] else { panic!("{req:?}: {:?}", b.results[0]) };
+        assert_eq!(e.kind, ErrorKind::Glyph);
+        assert!(e.message.contains("U+0436") && e.message.contains("U+4E2D"), "{}", e.message);
+    }
+    // a character the text face lacks and the math face has comes from the math face
+    // (Latin Modern Roman has the Greek capitals, not the small letters)
+    let fonts = fonts_of(Request::Math("\\text{\u{03a9}\u{03b1}}"));
+    assert_eq!(fonts, ["LMRoman10-Regular", "PalladionMath-Regular"]);
+}
+
+/// The glyph ids a one-request batch draws, in item order.
+fn glyph_ids(req: Request) -> Vec<Option<u16>> {
+    let b = typeset_batch(&[req]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    c.items.iter().map(|it| b.outlines[it.outline as usize].glyph).collect()
+}
+
+#[test]
+fn text_mode_quotes_and_dashes_are_texs_ligatures() {
+    // `\text{}` draws exactly what text holding the characters TeX's ligatures make draws
+    for (tex, chars) in [
+        (r"\text{it's}", "it\u{2019}s"),
+        (r"\text{``quoted''}", "\u{201c}quoted\u{201d}"),
+        (r"\text{`x'}", "\u{2018}x\u{2019}"),
+        (r"\text{a--b---c}", "a\u{2013}b\u{2014}c"),
+    ] {
+        assert_eq!(glyph_ids(Request::Math(tex)), glyph_ids(Request::Text(text_req(chars))), "{tex}");
+    }
+    // `''` is one character, and its source is both apostrophes
+    let tex = r"x \text{a ''}";
+    let c = math(tex);
+    assert_eq!(c.items.len(), 3);
+    assert_eq!(source(tex, &c, 2), "''");
+    assert_eq!(c.syntax[c.items[2].node as usize].kind, "TokenApostrophe");
+    // mitex nests a quote pair after a letter as primes of two attachments; the pair's
+    // node still nests in its parent, and so does every other node with a known range
+    for tex in [r"\text{a''}", r"\text{a ``b'' c}", r"\text{it's ``x''}", "x''"] {
+        let c = math(tex);
+        for (i, n) in c.syntax.iter().enumerate().skip(1) {
+            let p = &c.syntax[n.parent as usize];
+            if n.start != NONE && p.start != NONE {
+                assert!(p.start <= n.start && n.end <= p.end, "{tex}: node {i} {n:?} outside its parent {p:?}");
+            }
+        }
+        if tex.contains("text") {
+            let pair = c.syntax.iter().find(|n| n.kind == "TokenApostrophe" && &tex[n.start as usize..n.end as usize] == "''");
+            assert!(pair.is_some(), "{tex}: {:?}", c.syntax);
+        }
+    }
+}
+
+/// The exact bounds of a placed outline, independently through kurbo's `BezPath`.
+fn kurbo_bounds(p: &palladion_typeset::Path, m: [f32; 6]) -> kurbo::Rect {
+    use kurbo::Shape;
+    let mut bp = kurbo::BezPath::new();
+    let pt = |i: usize| kurbo::Point::new(f64::from(p.points[2 * i]), f64::from(p.points[2 * i + 1]));
+    let mut k = 0;
+    for &v in &p.verbs {
+        match v {
+            0 => { bp.move_to(pt(k)); k += 1; }
+            1 => { bp.line_to(pt(k)); k += 1; }
+            2 => { bp.quad_to(pt(k), pt(k + 1)); k += 2; }
+            3 => { bp.curve_to(pt(k), pt(k + 1), pt(k + 2)); k += 3; }
+            _ => bp.close_path(),
+        }
+    }
+    (kurbo::Affine::new(m.map(f64::from)) * bp).bounding_box()
+}
+
+#[test]
+fn ink_is_the_exact_extent_of_the_drawn_outlines() {
+    for req in [Request::Math("O"), Request::Math(r"\mathcal{O} + F"), Request::Text(text_req("O"))] {
+        let b = typeset_batch(&[req.clone()]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{req:?}") };
+        let r = c
+            .items
+            .iter()
+            .map(|it| kurbo_bounds(&b.outlines[it.outline as usize].path, it.transform))
+            .reduce(|a, b| a.union(b))
+            .unwrap();
+        let want = [r.x0, r.y0, r.x1, r.y1];
+        for (got, want) in c.ink.iter().zip(want) {
+            assert!((f64::from(*got) - want).abs() < 1e-5, "{req:?}: ink {:?}, exact {want:?}", c.ink);
+        }
+    }
+}
