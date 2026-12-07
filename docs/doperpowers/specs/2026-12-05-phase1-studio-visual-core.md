@@ -256,7 +256,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** first implementation of what becomes `X1`, `X3`, `X4`, `X6`.
 - **Design inheritance:** root `I1`–`I6`; `P1-D1`–`P1-D8`; the verdicts of `S1`, `S2`, `S3`, `S5`; `A3`, `A4`. From `S2` (advisory): the emitter carries a TeX spacing model and the bundled math font uses classic TeX script parameters, without which layout misses `A3`'s tolerance and Manim parity; provenance needs an offset map to the source, native emission for every construct that draws marks, and scripts re-attached to their atom; the in-daemon typesetter runs with a macro-expansion budget, a depth check and a large stack, with `A5`'s watchdog as the backstop. From `S5`: the render preset fixes which expression evaluator a render uses. From `S3` (advisory, findings F1–F5): its RHI header (`spikes/s3/rhi/rhi.h` on `spike/s3`) is the starting point, and its transparency passes and Apple tile pass are the first per-capability implementations; the tile path restates the 3D resolve and composite arithmetic in MSL and should share one Slang source; Slang needs a post-compile patch step for what it cannot express (post-depth coverage, `globallycoherent`, raster order groups); synchronisation validation does not see a missing cross-queue wait and Metal's debug layer checks no synchronisation, so multi-queue paths and Metal carry frame-identity tests; no preset whose frames must agree across backends uses 8× multisampling; half precision, 64-bit atomics and asynchronous compute stay out until a pass shows a gain.
 - **Required:** required for parent acceptance.
-- **Status:** `not-dispatched (ready: S1, S2, S3, S5 done)`.
+- **Status:** `in-flight` (dispatched 2026-12-07; writing its execution document).
 
 ---
 
@@ -343,7 +343,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** root `I2`, `I5`.
 - **Design inheritance:** root `I5`; `S4` verdicts; `A4`, `A5`.
 - **Required:** required for parent acceptance.
-- **Status:** `not-dispatched (blocked-by S4)`.
+- **Status:** `in-flight` (dispatched 2026-12-07 beside `C1`; writing its execution document).
 
 #### C7: Media and Assembly — Conform, Encode, Chunks, Narration Mux — `plan`
 
@@ -487,12 +487,12 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `done` | follow-up `08a5245` on `spike/s3` (RHI header `spikes/s3/rhi/rhi.h` there; F9, the composed stack on the L4, follows); first round `6a5c4a1`; parent impact applied to root `I4`, `I5`, `I6` and `C1`, `C5`, `C7`, `C9` |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `done` | findings `b7bbecf` on `spike/s4`; parent impact applied to root `I5`, `A1`, `A5`, `C6` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
-| `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `not-dispatched (ready: S1, S2, S3, S5 done)` | — |
+| `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` | dispatched 2026-12-07 |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
 | `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `not-dispatched (blocked-by C1)` | — |
 | `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-frame-pipeline.md` | `not-dispatched (blocked-by C1)` | — |
 | `C5` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c5-tier1-3d.md` | `not-dispatched (blocked-by C1)` | — |
-| `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md` | `not-dispatched (blocked-by S4)` | — |
+| `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md` | `in-flight` | dispatched 2026-12-07 |
 | `C7` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c7-media-assembly.md` | `not-dispatched (blocked-by C1, S4)` | — |
 | `C8` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c8-lint-review.md` | `not-dispatched (blocked-by C1)` | — |
 | `C9` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c9-reference-hardening.md` | `not-dispatched (blocked-by C1)` | — |
