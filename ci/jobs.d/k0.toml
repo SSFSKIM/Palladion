@@ -4,17 +4,19 @@
 # Hosts (ci/hosts.toml): `mac` is the mini, `linux` the hosted runner in CI and
 # the L4 in the local loop, `l4` the L4's GPU, `cross` comparisons on the L4.
 
+# A build ends by checking that every dependency its objects recorded is in this
+# checkout (tools/lib/check_build_deps.py): an incremental build trusts them.
 [[job]]
 name = "build"
 hosts = ["mac", "linux", "l4"]
-run = "cmake --preset release && cmake --build --preset release"
+run = "cmake --preset release && cmake --build --preset release && tools/lib/py tools/lib/check_build_deps.py build/release"
 groups = ["premerge"]
 timeout = 90
 
 [[job]]
 name = "build-sanitize"
 hosts = ["mac", "linux"]
-run = "cmake --preset sanitize && cmake --build --preset sanitize"
+run = "cmake --preset sanitize && cmake --build --preset sanitize && tools/lib/py tools/lib/check_build_deps.py build/sanitize"
 groups = ["premerge"]
 timeout = 90
 

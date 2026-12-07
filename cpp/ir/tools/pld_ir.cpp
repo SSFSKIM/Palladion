@@ -6,25 +6,139 @@
 //   pld-ir hash <file>                  {"ir_hash"[, "package_hash"]} of a wire or package
 //   pld-ir dump <file>                  the IR as JSON, floats as exact bits
 //   pld-ir codes                        the diagnostics registry
+//   pld-ir ops                          the ExprIR operation table, one JSON object per op
+//   pld-ir eval <graph>                 evaluates an ExprGraph buffer (the kernel-resource
+//                                       form) at the points read from stdin, one per line:
+//                                       `t=<v> i=<v>,... p=<v>,...` (any part may be left out,
+//                                       values as strtod reads them, hex floats included);
+//                                       prints every node's value per line as a hex float,
+//                                       `-` for a node a point cannot evaluate (a loop, or
+//                                       inside one). For tests and for checking an expression.
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <sstream>
 #include <string>
 #include <string_view>
 
+#include "palladion/eval/expr_program.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/reflect.h"
 
 namespace ir = palladion::ir;
+namespace ev = palladion::eval;
 
 namespace {
 
 int usage() {
   std::fputs(
-      "usage: pld-ir build <wire> -o <out.pldn> | verify <file.pldn> | hash <file> | dump <file> | codes\n",
+      "usage: pld-ir build <wire> -o <out.pldn> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
+      " | eval <graph>\n",
       stderr);
   return 2;
+}
+
+const char* operand_name(ev::Operand o) {
+  switch (o) {
+    case ev::Operand::F64: return "f64";
+    case ev::Operand::Bool: return "bool";
+    case ev::Operand::Any: return "any";
+    case ev::Operand::Tuple: return "tuple";
+  }
+  return "?";
+}
+
+int ops() {
+  for (const ev::OpRow& r : ev::op_table()) {
+    std::string flags;
+    for (auto [bit, name] : {std::pair{ev::kLeaf, "leaf"}, {ev::kDecision, "decision"}, {ev::kMayJump, "may_jump"},
+                             {ev::kLoop, "loop"}, {ev::kVariadic, "variadic"}})
+      if (r.flags & bit) flags += std::string(flags.empty() ? "" : ",") + "\"" + name + "\"";
+    std::string operands;
+    for (int k = 0; k < r.arity; ++k) operands += std::string(k ? "," : "") + "\"" + operand_name(r.operands[k]) + "\"";
+    std::printf(
+        "{\"id\":%d,\"name\":\"%.*s\",\"arity\":%d,\"operands\":[%s],\"result\":\"%s\",\"flags\":[%s],"
+        "\"rules\":{\"value\":%s,\"derivative\":%s,\"interval\":%s,\"f32_bound\":%s,\"decide\":%s}}\n",
+        int(r.op), int(r.name.size()), r.name.data(), r.arity, operands.c_str(), operand_name(r.result), flags.c_str(),
+        r.value ? "true" : "false", r.derivative ? "true" : "false", r.interval ? "true" : "false",
+        r.f32_bound ? "true" : "false", r.decide ? "true" : "false");
+  }
+  return 0;
+}
+
+std::vector<double> numbers(std::string_view list) {
+  std::vector<double> out;
+  std::string s(list);
+  std::stringstream ss(s);
+  std::string item;
+  while (std::getline(ss, item, ',')) out.push_back(std::strtod(item.c_str(), nullptr));
+  return out;
+}
+
+int eval(const char* path) {
+  std::string error;
+  auto bytes = ir::read_file(path, error);
+  if (!bytes) {
+    std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
+    return 1;
+  }
+  flatbuffers::Verifier verifier(bytes->data(), bytes->size());
+  if (!verifier.VerifyBuffer<palladion::schema::ExprGraph>(nullptr)) {
+    std::fputs("pld-ir: not an ExprGraph buffer\n", stderr);
+    return 1;
+  }
+  const ev::Graph graph = ev::from_schema(flatbuffers::GetRoot<palladion::schema::ExprGraph>(bytes->data()));
+  const std::vector<ev::NodeFacts> facts = ev::validate(graph, 0xFFFFFFFFu, error);
+  if (facts.empty() && !graph.nodes.empty()) {
+    std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
+    return 1;
+  }
+  std::vector<std::uint32_t> outputs;
+  std::uint32_t params = 0, inputs = 0;
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+    params = std::max(params, facts[i].params);
+    if (graph.nodes[i].op == ev::ExprOp::RuntimeInput) inputs = std::max(inputs, graph.nodes[i].index + 1);
+    if (!facts[i].free && graph.nodes[i].type != ev::ExprType::Tuple) outputs.push_back(i);
+  }
+  auto program = ev::Program::compile(graph, outputs, params, inputs, error);
+  if (!program) {
+    std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
+    return 1;
+  }
+  std::vector<double> values(outputs.size());
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    ev::Point p;
+    std::vector<double> in, par;
+    std::stringstream ss(line);
+    std::string token;
+    while (ss >> token) {
+      if (token.starts_with("t=")) p.time = std::strtod(token.c_str() + 2, nullptr);
+      else if (token.starts_with("i=")) in = numbers(std::string_view(token).substr(2));
+      else if (token.starts_with("p=")) par = numbers(std::string_view(token).substr(2));
+    }
+    in.resize(inputs);
+    par.resize(params);
+    p.inputs = in;
+    p.params = par;
+    program->evaluate(p, values);
+    std::string out;
+    std::size_t k = 0;
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      char buf[64];
+      if (k < outputs.size() && outputs[k] == i)
+        std::snprintf(buf, sizeof buf, "%a", values[k++]);
+      else
+        std::snprintf(buf, sizeof buf, "-");
+      out += (i ? " " : "") + std::string(buf);
+    }
+    std::printf("%s\n", out.c_str());
+  }
+  return 0;
 }
 
 int report(const ir::Diagnostics& diagnostics) {
@@ -51,6 +165,8 @@ int main(int argc, char** argv) {
       std::printf("%.*s\t%.*s\n", int(c.code.size()), c.code.data(), int(c.source.size()), c.source.data());
     return 0;
   }
+  if (cmd == "ops" && argc == 2) return ops();
+  if (cmd == "eval" && argc == 3) return eval(argv[2]);
   if (cmd == "build" && argc == 5 && std::string_view(argv[3]) == "-o") {
     auto wire = read(argv[2]);
     if (!wire) return 1;

@@ -4,12 +4,15 @@ Two kinds share one key layout: a directory (tests, air-gapped transfer) and an 
 endpoint (R2 in production). ``push`` is complete for a blob only when the remote
 holds an object of the blob's size whose SHA-256 the remote verified on upload or a
 read-back confirmed; ``hydrate`` verifies the hash before the blob is renamed into
-the local store. ``boto3`` is imported only when an S3 remote is opened.
+the local store. A blob's put is create-only, so ``push_blob`` can say whether its own
+put created the object or found it already there (the bucket is shared: an object this
+push did not create is not its to remove). ``boto3`` is imported only when an S3 remote is opened.
 """
 
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import os
 import shutil
@@ -23,6 +26,10 @@ from .local import _CHUNK, BlobStore, _hex
 
 class RemoteError(Exception):
     """The remote could not be reached or did not confirm a write."""
+
+
+class _Present(Exception):
+    """A create-only put found the object already there."""
 
 
 def blob_key(blob_id: str) -> str:
@@ -55,11 +62,16 @@ class DirectoryRemote:
     def _path(self, key: str) -> Path:
         return self.root / key
 
-    def push_blob(self, blob_id: str, path: Path) -> None:
+    def push_blob(self, blob_id: str, path: Path) -> bool:
+        """Store the blob; ``True`` only when this call's put created the object."""
         dest = self._path(blob_key(blob_id))
         want = bytes.fromhex(_hex(blob_id))
+
+        def matches() -> bool:
+            return dest.is_file() and dest.stat().st_size == path.stat().st_size and _sha256_file(dest) == want
+
         try:
-            if dest.is_file() and dest.stat().st_size == path.stat().st_size and _sha256_file(dest) == want:
+            if matches():
                 # Matching bytes may be an interrupted earlier push whose rename is not yet
                 # on disk: flush the file and its directories before calling it durable.
                 fd = os.open(dest, os.O_RDONLY)
@@ -68,7 +80,7 @@ class DirectoryRemote:
                 finally:
                     os.close(fd)
                 fsync_chain(dest.parent, self.root)
-                return
+                return False
             make_dirs(dest.parent)
             fd, tmp = tempfile.mkstemp(prefix=".put-", dir=dest.parent)
             try:
@@ -76,16 +88,29 @@ class DirectoryRemote:
                     shutil.copyfileobj(src, out, _CHUNK)
                     out.flush()
                     full_fsync(out.fileno())
-                os.replace(tmp, dest)
-            except BaseException:
+                try:
+                    os.link(tmp, dest)  # create-only
+                    created = True
+                except FileExistsError:
+                    created = False
+                    if not matches():  # bytes that do not match: repaired, still not this push's object
+                        os.replace(tmp, dest)
+                except OSError as e:
+                    if e.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+                        raise
+                    # No hard links here (exFAT and the like): the publish is a replacing rename, which
+                    # cannot tell whether another writer got there first, so it never claims creation.
+                    created = False
+                    os.replace(tmp, dest)
+            finally:
                 try:
                     os.unlink(tmp)
                 except FileNotFoundError:
                     pass
-                raise
             fsync_chain(dest.parent, self.root)
             if _sha256_file(dest) != want:  # the read-back
                 raise RemoteError(f"{blob_id}: read-back of {dest} does not match")
+            return created
         except OSError as e:
             raise RemoteError(f"{self.describe()}: {e}") from e
 
@@ -180,8 +205,11 @@ class S3Remote:
         try:
             return getattr(self.client, op)(Bucket=self.bucket, **kw)
         except ClientError as e:
-            if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            code = e.response.get("Error", {}).get("Code")
+            if code in ("404", "NoSuchKey", "NotFound"):
                 raise KeyError(kw.get("Key")) from None
+            if kw.get("IfNoneMatch") and code in ("PreconditionFailed", "ConditionalRequestConflict"):
+                raise _Present(kw.get("Key")) from None
             raise RemoteError(self._scrub(f"{self.describe()} {op}: {e}")) from None
         except BotoCoreError as e:
             raise RemoteError(self._scrub(f"{self.describe()} {op}: {e}")) from None
@@ -214,18 +242,29 @@ class S3Remote:
             return base64.b64decode(reported) == digest
         return self._read_back(key) == digest
 
-    def push_blob(self, blob_id: str, path: Path) -> None:
+    def push_blob(self, blob_id: str, path: Path) -> bool:
+        """Store the blob; ``True`` only when this call's put created the object (a create-only
+        put, ``If-None-Match: *``: an object another writer stored after the check is not ours)."""
         key, size = blob_key(blob_id), path.stat().st_size
         digest = bytes.fromhex(_hex(blob_id))
         if self._confirmed(key, size, digest):
-            return
-        with open(path, "rb") as f:
-            self._call(
-                "put_object", Key=key, Body=f, ContentLength=size,
-                ChecksumSHA256=base64.b64encode(digest).decode(),
-            )
+            return False
+
+        def put(**cond: str) -> None:
+            with open(path, "rb") as f:
+                self._call("put_object", Key=key, Body=f, ContentLength=size,
+                           ChecksumSHA256=base64.b64encode(digest).decode(), **cond)
+
+        try:
+            put(IfNoneMatch="*")
+            created = True
+        except _Present:
+            created = False
+            if not self._confirmed(key, size, digest):  # bytes that do not match: repaired, still not ours
+                put()
         if not self._confirmed(key, size, digest):
             raise RemoteError(f"{self.describe()}: {key} not confirmed after upload")
+        return created
 
     def has_blob(self, blob_id: str) -> int | None:
         head = self._head(blob_key(blob_id))

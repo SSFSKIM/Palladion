@@ -1,0 +1,16 @@
+# The webhook relay (C6-D12). No account id here: the repository is public, and
+# wrangler takes the account from its login. Secrets (never in this file):
+#   npx wrangler secret put RELAY_TOKEN            < ~/.config/claude-secrets/PALLADION_RELAY_TOKEN
+#   npx wrangler secret put OPENROUTER_RELAY_KEY   < ~/.config/claude-secrets/OPENROUTER_RELAY_KEY
+name = "palladion-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "palladion-relay"
+
+# Owed archives (pending/) are retried every five minutes until OpenRouter's retention passes.
+[triggers]
+crons = ["*/5 * * * *"]

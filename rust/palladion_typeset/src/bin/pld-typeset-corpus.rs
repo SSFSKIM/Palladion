@@ -10,11 +10,16 @@
 //!       when a bar fails.
 //!   pld-typeset-corpus latency PUBLIC_JSONL [--n N] [--repeat R]
 //!       Per-equation latency of unseen equations through the C interface, in process,
-//!       with the machine's load average before and after.
+//!       with the machine's load average before and after. Built with `--features
+//!       phases`, each run also reports the mean time per equation in each phase.
 //!   pld-typeset-corpus one TEX
 //!       Typesets one equation and prints its Typst markup and result (diagnostics).
 //!   pld-typeset-corpus worker
 //!       Serves JSON lines {"id", "tex"} on stdin with one result line each on stdout.
+//!   pld-typeset-corpus items
+//!       Reads JSON lines {"id", "tex"} on stdin and writes, per line, the equation's ink as
+//!       the layout comparison against Manim's output reads it (layout/score_manim.py): each
+//!       item's ink box, origin, source range, node kind and font, and the syntax tree.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -43,8 +48,9 @@ fn main() {
         Some("one") if args.len() >= 3 => one(&args[2]),
         Some("worker") => worker(),
         Some("canon") if args.len() >= 3 => canon(Path::new(&args[2])),
+        Some("items") => items(),
         _ => {
-            eprintln!("usage: pld-typeset-corpus run PUBLIC_JSONL MALFORMED_JSONL OUT_DIR [--timeout S] | latency PUBLIC_JSONL [--n N] [--repeat R] | one TEX | worker | canon FILE");
+            eprintln!("usage: pld-typeset-corpus run PUBLIC_JSONL MALFORMED_JSONL OUT_DIR [--timeout S] | latency PUBLIC_JSONL [--n N] [--repeat R] | one TEX | worker | canon FILE | items");
             2
         }
     };
@@ -102,6 +108,7 @@ fn status_name(s: i32) -> &'static str {
         ffi::PLD_TS_ERR_CONVERT => "convert_error",
         ffi::PLD_TS_ERR_COMPILE => "compile_error",
         ffi::PLD_TS_ERR_LIMIT => "limit",
+        ffi::PLD_TS_ERR_GLYPH => "glyph_error",
         _ => "panic",
     }
 }
@@ -304,6 +311,7 @@ fn latency(public: &Path, n: usize, repeat: usize) -> i32 {
     let load_before = load_average();
     typeset_c(KNOWN_GOOD); // fonts, scope and prelude: what a warm daemon has
     let mut runs = Vec::new();
+    palladion_typeset::phases::take();
     for r in 0..repeat {
         let mut ms: Vec<f64> = Vec::with_capacity(sample.len());
         for tex in &sample {
@@ -313,8 +321,18 @@ fn latency(public: &Path, n: usize, repeat: usize) -> i32 {
             typeset_c(&tex);
             ms.push(t.elapsed().as_secs_f64() * 1e3);
         }
+        let mean_ms = ms.iter().sum::<f64>() / ms.len() as f64;
         ms.sort_by(f64::total_cmp);
-        runs.push(json!({"n": ms.len(), "p50_ms": pct(&ms, 50.0), "p90_ms": pct(&ms, 90.0), "p99_ms": pct(&ms, 99.0), "max_ms": ms[ms.len() - 1]}));
+        let mut run = json!({"n": ms.len(), "p50_ms": pct(&ms, 50.0), "p90_ms": pct(&ms, 90.0), "p99_ms": pct(&ms, 99.0), "max_ms": ms[ms.len() - 1], "mean_ms": mean_ms});
+        if let Some(t) = palladion_typeset::phases::take() {
+            let per: serde_json::Map<String, Value> = palladion_typeset::phases::NAMES
+                .iter()
+                .zip(t)
+                .map(|(n, ns)| (n.to_string(), json!(ns as f64 / 1e6 / ms.len() as f64)))
+                .collect();
+            run["mean_ms_by_phase"] = Value::Object(per);
+        }
+        runs.push(run);
     }
     let report = json!({
         "what": "per unseen equation, one-request batches through pld_typeset, warm library",
@@ -349,8 +367,9 @@ fn one(tex: &str) -> i32 {
                 let node = c.syntax.get(it.node as usize);
                 let text = node.and_then(|n| tex.get(n.start as usize..n.end as usize));
                 println!(
-                    "  {:>5} rule={} at ({:.3},{:.3}) scale {:.3} node {:?} {:?} {:?}",
+                    "  {:>5} {} rule={} at ({:.3},{:.3}) scale {:.3} node {:?} {:?} {:?}",
                     o.glyph.map_or(-1, i64::from),
+                    o.font.as_deref().unwrap_or("-"),
                     it.rule,
                     it.transform[4],
                     it.transform[5],
@@ -379,6 +398,52 @@ fn canon(file: &Path) -> i32 {
     }
     for o in &b.outlines {
         let _ = writeln!(out, "{:?} {:?} {:?} {:?} {:?}", o.glyph, o.font, o.path.verbs, o.path.points, o.path.bounds);
+    }
+    0
+}
+
+/// Ink of each equation read from stdin, one JSON line out per line in (see `items` above).
+/// Lengths in em, y up, origin at the left end of the first baseline.
+fn items() -> i32 {
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let req: Value = serde_json::from_str(&line).expect("a JSON line {id, tex}");
+        let tex = req["tex"].as_str().unwrap_or("");
+        let b = palladion_typeset::typeset_batch(&[palladion_typeset::Request::Math(tex)]);
+        let rec = match &b.results[0] {
+            Ok(palladion_typeset::Output::Content(c)) => {
+                let items: Vec<Value> = c
+                    .items
+                    .iter()
+                    .filter_map(|it| {
+                        let o = &b.outlines[it.outline as usize];
+                        let t = it.transform.map(f64::from);
+                        // exact ink: the extrema of the placed outline (S2 3.3a), as the
+                        // reference side bounds its SVG paths
+                        let ink = o.path.bounds_through(t)?;
+                        let node = c.syntax.get(it.node as usize);
+                        let known = it.source.0 != palladion_typeset::NONE;
+                        Some(json!({
+                            "rule": it.rule,
+                            "s0": known.then_some(it.source.0),
+                            "s1": known.then_some(it.source.1),
+                            "kind": node.map(|n| n.kind),
+                            "text": node.filter(|n| n.kind == "Char").and_then(|n| tex.get(n.start as usize..n.end as usize)),
+                            "x": t[4],
+                            "ink": ink,
+                            "font": o.font.as_deref(),
+                        }))
+                    })
+                    .collect();
+                let syntax: Vec<Value> = c.syntax.iter().map(|n| json!([n.parent as i64, n.start, n.end, n.kind])).collect();
+                json!({"id": req["id"], "status": "ok", "box": [c.width, c.height, c.depth], "items": items, "syntax": syntax})
+            }
+            Ok(_) => json!({"id": req["id"], "status": "not-content"}),
+            Err(e) => json!({"id": req["id"], "status": format!("{:?}", e.kind)}),
+        };
+        let _ = writeln!(out, "{rec}");
     }
     0
 }

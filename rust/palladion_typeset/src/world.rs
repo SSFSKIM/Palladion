@@ -1,4 +1,4 @@
-//! The Typst world every request compiles in: bundled fonts, the mitex scope and
+//! The Typst world every request compiles in: the linked fonts, the mitex scope and
 //! the prelude, shared read-only by every thread. Nothing is read from disk.
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -10,13 +10,43 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 
-/// The bundled math font: New Computer Modern Math with classic TeX script
-/// parameters, renamed (fonts/README-PalladionMath.txt).
-const MATH_FONT: &[u8] = include_bytes!("../fonts/PalladionMath-Regular.otf");
+/// A font licence the allowlist admits (C1 FD2: GUST- and OFL-licensed faces only; no
+/// GPL face is linked into the engine, ledger rule 028f9cb).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Licence {
+    /// The GUST Font License (LPPL 1.3c with a request to rename modified versions).
+    Gust,
+    /// The SIL Open Font License 1.1.
+    #[allow(dead_code)] // admitted, no OFL face linked yet
+    Ofl,
+}
+
+/// A linked face: its bytes, the PostScript name they must carry, and its licence.
+pub(crate) struct Face {
+    pub bytes: &'static [u8],
+    pub postscript: &'static str,
+    pub licence: Licence,
+}
+
+/// The allowlist: every font the library links and resolves families against, and the
+/// one place a face enters. Palladion Math is New Computer Modern Math with classic TeX
+/// script parameters, renamed and committed (fonts/README-PalladionMath.txt). Latin
+/// Modern Roman 10 is GUST's release, unmodified and never committed: build.rs finds it
+/// in the dependency install (deps.d/k3.lock pins the archive by hash).
+pub(crate) const FACES: &[Face] = &[
+    Face { bytes: include_bytes!("../fonts/PalladionMath-Regular.otf"), postscript: "PalladionMath-Regular", licence: Licence::Gust },
+    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_REGULAR")), postscript: "LMRoman10-Regular", licence: Licence::Gust },
+    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_BOLD")), postscript: "LMRoman10-Bold", licence: Licence::Gust },
+    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_ITALIC")), postscript: "LMRoman10-Italic", licence: Licence::Gust },
+    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_BOLDITALIC")), postscript: "LMRoman10-BoldItalic", licence: Licence::Gust },
+];
+
 pub(crate) const MATH_FAMILY: &str = "Palladion Math";
-/// The text family when a request names none. The one definition of the default face
-/// (with `font_set` below, the one definition of the linked fonts).
-pub(crate) const TEXT_FAMILY: &str = "New Computer Modern";
+/// The text family when a request names none, and the face of text inside equations
+/// (`\text{}` and its kin): Latin Modern Roman 10, the Computer Modern that LaTeX and
+/// Manim's `Tex` set text in (C1 FD13). Non-Latin scripts are not covered; a character
+/// no linked face has is an error (`ErrorKind::Glyph`).
+pub(crate) const TEXT_FAMILY: &str = "Latin Modern Roman";
 /// Every request is typeset at this size, so 1 em = 10 pt (Manim's reference size).
 pub(crate) const EM_PT: f64 = 10.0;
 
@@ -32,6 +62,18 @@ const SPEC_FILES: &[(&str, &str)] = &[
     spec_file!("latex/standard.typ"),
 ];
 
+/// mitex's names for LaTeX's text-mode commands (`\text` is `textmath`), with the style
+/// each adds to the text face.
+const TEXT_COMMANDS: &[(&str, &str)] = &[
+    ("textmath", ""),
+    ("textnormal", ""),
+    ("textrm", ""),
+    ("textup", ""),
+    ("textmd", ""),
+    ("textbf", ", weight: \"bold\""),
+    ("textit", ", style: \"italic\""),
+];
+
 /// Typst functions the emitter calls directly, so that the marks they draw keep a
 /// span at the call site (C1 FD13: mark-synthesizing constructs are native calls).
 const NATIVE: &[&str] = &[
@@ -39,16 +81,22 @@ const NATIVE: &[&str] = &[
     "overbracket", "underbracket", "lr", "class", "stretch",
 ];
 
-/// Every font the library links and resolves families against: the one definition of
-/// the font set. Typst's bundled faces (from the typst-assets crate, through Cargo; never
-/// copied into the repository) minus its copies of New Computer Modern Math, plus
-/// Palladion Math: the math font is the bundled one, and nothing may fall back to the
-/// other math weights silently.
+/// The allowlisted faces as Typst fonts. A face whose bytes do not carry the PostScript
+/// name the allowlist gives is a build mistake and panics at first use.
 fn font_set() -> Vec<Font> {
-    typst_assets::fonts()
-        .flat_map(|data| Font::iter(Bytes::new(data)))
-        .filter(|f| f.info().family != "New Computer Modern Math")
-        .chain(Font::iter(Bytes::new(MATH_FONT)))
+    FACES
+        .iter()
+        .flat_map(|face| {
+            let fonts: Vec<Font> = Font::iter(Bytes::new(face.bytes)).collect();
+            let names: Vec<_> = fonts.iter().map(Font::post_script_name).collect();
+            assert!(
+                fonts.len() == 1 && names[0].as_deref() == Some(face.postscript),
+                "allowlisted face {} ({:?} licence) has PostScript names {names:?}",
+                face.postscript,
+                face.licence
+            );
+            fonts
+        })
         .collect()
 }
 
@@ -93,6 +141,11 @@ impl Shared {
         let mut prelude = String::from("#import \"/specs/mod.typ\": mitex-scope\n");
         for k in sh.scope_keys() {
             prelude.push_str(&format!("#let {k} = mitex-scope.at(\"{k}\")\n"));
+        }
+        // Text inside an equation is set in the text face, as LaTeX sets it in its text
+        // font (C1 FD13); mitex's scope leaves it in the math font.
+        for (k, style) in TEXT_COMMANDS {
+            prelude.push_str(&format!("#let {k}(it) = std.text(font: \"{TEXT_FAMILY}\"{style}, it)\n"));
         }
         for f in NATIVE {
             prelude.push_str(&format!("#let pldn{f} = math.{f}\n"));
@@ -169,5 +222,26 @@ impl World for EqWorld<'_> {
     }
     fn today(&self, _: Option<typst::foundations::Duration>) -> Option<Datetime> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_font_book_is_the_allowlist() {
+        let sh = shared();
+        let faces: Vec<(String, Option<String>)> =
+            sh.fonts.iter().map(|f| (f.info().family.clone(), f.post_script_name())).collect();
+        let want: Vec<(String, Option<String>)> = FACES
+            .iter()
+            .map(|f| {
+                let family = if f.postscript.starts_with("PalladionMath") { MATH_FAMILY } else { TEXT_FAMILY };
+                (family.to_string(), Some(f.postscript.to_string()))
+            })
+            .collect();
+        assert_eq!(faces, want);
+        assert!(sh.has_family(TEXT_FAMILY) && sh.has_family(MATH_FAMILY));
     }
 }

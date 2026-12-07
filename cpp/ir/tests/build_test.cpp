@@ -1,0 +1,60 @@
+// The build stages as library calls (K1.c, C1 FD3): a malformed track or base value
+// is refused by the validation stage, before anything typesets or solves; a frame
+// rate without whole Flicks per frame is refused before any stage.
+#include <gtest/gtest.h>
+
+#include "palladion/ir/build.h"
+#include "test_support.h"
+
+namespace palladion::ir {
+namespace {
+
+namespace S = palladion::schema;
+
+std::unique_ptr<S::ScenePackageT> with_a_track_on_a_missing_interval() {
+  auto pkg = test::minimal_package();
+  pkg->composition->nodes.push_back(test::node(-1, "Circle"));
+  auto track = std::make_unique<S::TrackT>();
+  track->node = 0;
+  track->property = S::PropertyId::Opacity;
+  auto clip = std::make_unique<S::ClipT>();
+  clip->interval = 3;  // the package has no timing
+  S::TweenT tween;
+  S::ConstantT zero, one;
+  zero.values = {0};
+  one.values = {1};
+  tween.from.Set(std::move(zero));
+  tween.to.Set(std::move(one));
+  clip->content.Set(std::move(tween));
+  track->clips.push_back(std::move(clip));
+  pkg->composition->tracks.push_back(std::move(track));
+  return pkg;
+}
+
+TEST(BuildStages, TheValidationStageRefusesAMalformedTrack) {
+  const auto w = test::wire(*with_a_track_on_a_missing_interval(), {});
+  Diagnostics d;
+  auto build = PackageBuild::from_wire(w, d);
+  ASSERT_TRUE(build);
+  EXPECT_FALSE(validate_stage(*build, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+  Diagnostics whole;
+  EXPECT_FALSE(build_package(w, whole));
+}
+
+TEST(BuildStages, AFrameRateWithoutWholeFlicksPerFrameIsRefused) {
+  auto pkg = test::minimal_package();
+  pkg->frame_rate = std::make_unique<S::Rational>(11, 1);
+  Diagnostics d;
+  EXPECT_FALSE(PackageBuild::from_wire(test::wire(*pkg, {}), d));
+  ASSERT_EQ(d.items().size(), 1u);
+  EXPECT_NE(d.items()[0].message.find("whole number of Flicks per frame"), std::string::npos);
+  for (auto [num, den] : {std::pair<std::int64_t, std::int64_t>{24000, 1001}, {25, 1}, {60000, 1001}, {240, 1}}) {
+    pkg->frame_rate = std::make_unique<S::Rational>(num, den);
+    Diagnostics ok;
+    EXPECT_TRUE(build_package(test::wire(*pkg, {}), ok)) << num << "/" << den;
+  }
+}
+
+}  // namespace
+}  // namespace palladion::ir

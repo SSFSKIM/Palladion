@@ -22,6 +22,8 @@ mod frame;
 mod layout;
 mod math;
 pub mod outline;
+#[doc(hidden)]
+pub mod phases;
 mod spec;
 mod syntax;
 mod texclass_table;
@@ -50,6 +52,9 @@ pub enum ErrorKind {
     Limit,
     /// A bug: a panic inside the library, caught at the request boundary.
     Internal,
+    /// A character no linked face has a glyph for (a non-Latin script in the text face,
+    /// for one), which would otherwise be drawn as an empty box.
+    Glyph,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -130,7 +135,8 @@ pub struct Content {
     pub height: f32,
     /// Extent below the first baseline.
     pub depth: f32,
-    /// x0, y0, x1, y1 of the drawn outlines; zeros when nothing is drawn.
+    /// x0, y0, x1, y1 of the drawn ink, exact (curve extrema, not control points); zeros
+    /// when nothing is drawn.
     pub ink: [f32; 4],
     pub items: Vec<Item>,
     /// The LaTeX syntax tree (math only), pre-order.
@@ -259,11 +265,11 @@ fn pool() -> &'static rayon::ThreadPool {
 pub const STACK_BYTES: usize = 256 << 20;
 
 fn run_one(req: &Request) -> Result<Partial, TsError> {
-    match req {
+    phases::timed(phases::Phase::Request, || match req {
         Request::Math(tex) => math::typeset(tex).map(Partial::Content),
         Request::Text(t) => text::typeset(t).map(Partial::Content),
         Request::Layout(nodes) => layout::solve(nodes).map(Partial::Layout),
-    }
+    })
 }
 
 fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
@@ -276,6 +282,10 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
 /// Typeset a batch. Requests run in parallel; the results, and the outline table they
 /// share, depend only on the requests (not on scheduling).
 pub fn typeset_batch(requests: &[Request]) -> Batch {
+    phases::timed(phases::Phase::Batch, || batch(requests))
+}
+
+fn batch(requests: &[Request]) -> Batch {
     let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
         requests
             .par_iter()
@@ -288,7 +298,7 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
     });
     // Keep memoized layout from recent batches only, so a long-lived daemon's memory
     // stays bounded.
-    comemo::evict(10);
+    phases::timed(phases::Phase::Evict, || comemo::evict(10));
     assemble(partials)
 }
 

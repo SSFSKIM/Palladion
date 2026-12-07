@@ -106,6 +106,47 @@ def _check_conditioning(
             raise unsupported.fail(f"{where}[{j}]", "a reference_video needs a video (blob or asset), not a rendered frame")
 
 
+def _check_spec_fields(ck: Checker, where: str, spec: Mapping[str, Any], model_caps: caps.ModelCapabilities) -> None:
+    """The spec's fields against what the model's adapter sends, with their types."""
+    fields = model_caps.spec_fields
+    if fields is None:
+        return
+    for key, value in spec.items():
+        w = f"{where}.{key}"
+        kind = fields.get(key)
+        if kind is None:
+            raise ck.fail(w, f"{spec.get('model')!r} takes no spec field {key!r} (it takes {', '.join(sorted(fields))})")
+        if kind == "string":
+            ck.string(value, w)
+        elif kind == "integer":
+            ck.integer(value, w, lo=0)
+        elif kind == "boolean":
+            if not isinstance(value, bool):
+                raise ck.fail(w, f"expected true or false, got {value!r}")
+        elif kind == "aspect":
+            items = ck.lst(value, w)
+            if len(items) != 2:
+                raise ck.fail(w, "expected [width, height]")
+            for j, v in enumerate(items):
+                ck.integer(v, f"{w}[{j}]", lo=1)
+        elif kind == "background":
+            ck.enum(value, w, caps.IMAGE_BACKGROUNDS)
+        elif kind == "timestamps":
+            ck.enum(value, w, TIMESTAMP_MODES)
+        elif kind == "voice_settings":
+            ck.open_obj(value, w)
+            for name, v in value.items():
+                if name in caps.VOICE_BOOL_SETTINGS:
+                    if not isinstance(v, bool):
+                        raise ck.fail(f"{w}.{name}", f"expected true or false, got {v!r}")
+                elif name in caps.VOICE_DECIMAL_SETTINGS:
+                    ck.decimal(v, f"{w}.{name}")
+                else:
+                    raise ck.fail(f"{w}.{name}", f"unknown voice setting {name!r}")
+        else:  # pragma: no cover - a table entry this checker does not know
+            raise AssertionError(kind)
+
+
 def validate_manifest(
     doc: Any,
     capabilities: Mapping[ModelKey, caps.ModelCapabilities] = caps.DEFAULT,
@@ -191,6 +232,14 @@ def validate_manifest(
             if kind == "video":
                 lo, hi = VIDEO_DURATION_S
                 ck.integer(spec.get("duration_s"), f"{w}.spec.duration_s", lo=lo, hi=hi)
+
+        _check_spec_fields(ck, f"{w}.spec", spec, model_caps)
+        strict = model_caps.spec_fields is not None  # a model whose adapter's parameters are all known
+        for t, params in r.get("renditions", {}).items() if kind != "speech" and strict else ():
+            known = model_caps.allowed_renditions.get(t, {})
+            for param in params:
+                if param not in known:  # an adapter would drop it and spend on another request
+                    raise ck.fail(f"{w}.renditions.{t}.{param}", f"{model} at {t} takes no rendition parameter {param!r}")
 
         for tier, allowed in model_caps.allowed_renditions.items():
             if kind == "speech" or tier not in TIERS:
