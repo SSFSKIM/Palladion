@@ -1,5 +1,8 @@
 #include "palladion/eval/properties.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace palladion::eval {
 
 namespace {
@@ -52,5 +55,36 @@ const PropertyInfo* property_info(schema::PropertyId id) {
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }
+
+std::array<double, 4> unit_quaternion(std::array<double, 4> q) {
+  const double length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+  if (!(length > 0) || !std::isfinite(length)) return {0, 0, 0, 1};
+  for (double& v : q) v = v / length;
+  return q;
+}
+
+void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
+                 std::span<double> out) {
+  if (id != P::Rotation) {
+    for (std::size_t j = 0; j < out.size(); ++j) out[j] = from[j] + ((to[j] - from[j]) * r);
+    return;
+  }
+  const std::array<double, 4> a = unit_quaternion({from[0], from[1], from[2], from[3]});
+  std::array<double, 4> b = unit_quaternion({to[0], to[1], to[2], to[3]});
+  double d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (d < 0) {  // q and -q are one rotation: take the shorter way round
+    for (double& v : b) v = -v;
+    d = -d;
+  }
+  double wa = 1 - r, wb = r;  // nearly parallel: lerp, then normalize
+  if (d < 0.9995) {
+    const double theta = std::acos(d), s = std::sin(theta);
+    wa = std::sin((1 - r) * theta) / s;
+    wb = std::sin(r * theta) / s;
+  }
+  const std::array<double, 4> q =
+      unit_quaternion({wa * a[0] + wb * b[0], wa * a[1] + wb * b[1], wa * a[2] + wb * b[2], wa * a[3] + wb * b[3]});
+  std::copy(q.begin(), q.end(), out.begin());
+}
 
 }  // namespace palladion::eval

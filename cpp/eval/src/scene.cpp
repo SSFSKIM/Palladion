@@ -77,7 +77,7 @@ constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 /// T * R * Rz(angle) * S from the node's evaluated properties (package.fbs).
 Mat4 local_transform(const EvaluatedNode& n) {
   const Vec4& t = n[S::PropertyId::Translation];
-  const Vec4& q = n[S::PropertyId::Rotation];
+  const Vec4& q = n[S::PropertyId::Rotation];  // unit length (evaluate)
   const double angle = n[S::PropertyId::Angle][0];
   const Vec4& s = n[S::PropertyId::Scale];
   const double x = q[0], y = q[1], z = q[2], w = q[3];
@@ -737,6 +737,7 @@ bool Preparer::tracks() {
     const S::Track& tr = *tracks->Get(t);
     const PropertyInfo* info = property_info(tr.property());
     TrackEval& out = e_.tracks[t];
+    out.property = info->id;
     out.components = info->components;
     NodePrep& node = e_.nodes[tr.node()];  // check_tracks checked the reference
     node.track[std::size_t(tr.property())] = std::int32_t(t);
@@ -849,7 +850,8 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
           const double one[1] = {1.0};
           ce.rate->evaluate(Point{FrameGrid::seconds(ce.end), e_.inputs, one}, std::span<double>(&r, 1));
         }
-        for (std::uint32_t j = 0; j < dims; ++j) ce.end_value[j] = from[j] + ((to[j] - from[j]) * r);
+        tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
+                    std::span(ce.end_value).first(dims));
         break;
       }
       case S::ClipContent::ExprClip: {
@@ -875,7 +877,8 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
 // ------------------------------------------------------------------ evaluation
 
 /// A clip's value at `t`, inside its span.
-void clip_value(const ClipEval& c, std::int64_t t, std::span<const double> inputs, std::uint32_t dims, Vec4& out) {
+void clip_value(const TrackEval& tr, const ClipEval& c, std::int64_t t, std::span<const double> inputs, Vec4& out) {
+  const std::uint32_t dims = tr.components;
   const std::int64_t local = t - c.start;  // clip-local time: integer Flicks first (FD6)
   switch (c.kind) {
     case S::ClipContent::Tween: {
@@ -890,7 +893,8 @@ void clip_value(const ClipEval& c, std::int64_t t, std::span<const double> input
         const double p[1] = {r};
         c.rate->evaluate(Point{FrameGrid::seconds(t), inputs, p}, std::span<double>(&r, 1));
       }
-      for (std::uint32_t j = 0; j < dims; ++j) out[j] = from[j] + ((to[j] - from[j]) * r);
+      tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
+                  std::span(out).first(dims));
       return;
     }
     case S::ClipContent::ExprClip: {
@@ -922,7 +926,7 @@ void track_value(const TrackEval& tr, const ValueSource& base, std::int64_t t, s
     }
   }
   if (active >= 0)
-    clip_value(tr.clips[std::size_t(active)], t, inputs, dims, out);
+    clip_value(tr, tr.clips[std::size_t(active)], t, inputs, out);
   else if (held >= 0)
     out = tr.clips[std::size_t(held)].end_value;
   else
@@ -931,7 +935,7 @@ void track_value(const TrackEval& tr, const ValueSource& base, std::int64_t t, s
     if (c.absolute || t < c.start) continue;
     Vec4 add{};
     if (t < c.end)
-      clip_value(c, t, inputs, dims, add);
+      clip_value(tr, c, t, inputs, add);
     else
       add = c.end_value;
     for (std::uint32_t j = 0; j < dims; ++j) out[j] = out[j] + add[j];
@@ -956,6 +960,10 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
       else
         read(p.base[k], t, inputs, info.components, n.properties[k]);
     }
+    // A rotation is a unit quaternion whatever its source (an expression, a spring,
+    // an additive clip, an authored value off unit length).
+    Vec4& rotation = n.properties[std::size_t(S::PropertyId::Rotation)];
+    rotation = unit_quaternion(rotation);
     const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
     Mat4 local = local_transform(n);
     if (!p.layout.empty()) {

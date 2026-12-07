@@ -104,7 +104,7 @@ class TrackBaker {
           r = evaluate(rate, at, one)[0];
         }
         out = Vec(dims_);
-        for (std::uint32_t j = 0; j < dims_; ++j) (*out)[j] = (*from)[j] + ((to[j] - (*from)[j]) * r);
+        tween_value(tr_.property(), *from, to, r, *out);
         break;
       }
       case S::ClipContent::ExprClip: {

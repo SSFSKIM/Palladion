@@ -25,4 +25,15 @@ struct PropertyInfo {
 const PropertyInfo* property_info(schema::PropertyId id);
 std::span<const PropertyInfo> properties();
 
+/// A Tween's value at progress `r` (outside [0, 1] under an easing that overshoots)
+/// from `from` to `to`, `components` entries of each: linear per component, except
+/// Rotation, a quaternion, which both ends normalize and which follows the shortest
+/// arc between them at a constant angular rate (slerp), at unit length. Scene
+/// evaluation and the bakes' predecessor values share this rule.
+void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
+                 std::span<double> out);
+
+/// `q` (x, y, z, w) at unit length; the identity when it has no length or is not finite.
+std::array<double, 4> unit_quaternion(std::array<double, 4> q);
+
 }  // namespace palladion::eval

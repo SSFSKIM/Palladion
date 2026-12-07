@@ -43,6 +43,7 @@ struct ClipEval {
 };
 
 struct TrackEval {
+  S::PropertyId property = S::PropertyId::Translation;
   std::uint32_t components = 0;
   std::vector<ClipEval> clips;
 };

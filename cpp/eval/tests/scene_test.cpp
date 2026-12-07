@@ -229,6 +229,59 @@ TEST(SceneEvaluation, MalformedLayoutBoxesAreRefused) {
   EXPECT_NE(refused(true, {{7, 0, {}, {}, {}}}).find("out of range"), std::string::npos);
 }
 
+TEST(SceneEvaluation, RotationTweensFollowTheShortestArcAtUnitLength) {
+  // a: identity -> a half turn about Z, linear. b: a quarter turn about X from the
+  // negated identity (the same rotation), so the shortest arc is the quarter turn.
+  // c: identity -> half turn at rate p / 2, so it ends at the quarter turn; a spring
+  // then starts from that end value (the bake's predecessor evaluation).
+  Package s;
+  const auto a = s.frames(10, "a");
+  const auto b = s.frames(10, "b");
+  const auto c = s.frames(10, "c");
+  const auto d = s.frames(10, "d");
+  s.t().root = s.seq({a, b, c, d});
+  const double h = std::sqrt(0.5);
+  const auto turn = s.path(0, unit_square());
+  s.tween(turn, P::Rotation, a, constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
+  const auto flip = s.path(0, unit_square());
+  s.tween(flip, P::Rotation, b, constant({0, 0, 0, -1}), constant({h, 0, 0, h}));
+  const auto eased = s.path(0, unit_square());
+  const E p = s.b.param(0);
+  s.tween(eased, P::Rotation, c, constant({0, 0, 0, 1}), constant({0, 0, 1, 0}), S::ClipMode::Absolute, 0,
+          (p * 0.5).id);
+  s.spring(eased, P::Rotation, d, constant({0, 0, 1, 0}), 120, 22);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto& g = e->grid();
+  auto q = [&](std::int64_t frame, std::uint32_t n) -> std::array<double, 4> {
+    return e->evaluate(g.frame_start(frame)).nodes[n][P::Rotation];
+  };
+  auto unit = [](const std::array<double, 4>& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]); };
+  for (std::int64_t f = 0; f <= 40; ++f) {
+    for (std::uint32_t n : {turn, flip, eased}) EXPECT_NEAR(unit(q(f, n)), 1.0, 1e-12) << "frame " << f;
+  }
+  // Midpoints: a quarter turn about Z; an eighth turn about X.
+  const auto mid = q(5, turn);
+  EXPECT_NEAR(mid[2], h, 1e-12);
+  EXPECT_NEAR(mid[3], h, 1e-12);
+  const Mat4 w = e->evaluate(g.frame_start(5)).nodes[turn].world;
+  EXPECT_NEAR(w[0], 0, 1e-12);  // x -> y
+  EXPECT_NEAR(w[1], 1, 1e-12);
+  const auto half = q(15, flip);
+  const double angle = 2 * std::atan2(std::abs(half[0]), std::abs(half[3]));
+  EXPECT_NEAR(angle, std::numbers::pi / 4, 1e-12);
+  // Constant angular rate: a quarter of the way is a quarter of the half turn.
+  const std::array<double, 4> quarter =
+      e->evaluate((g.frame_start(10) - g.frame_start(0)) / 4).nodes[turn][P::Rotation];
+  EXPECT_NEAR(2 * std::atan2(quarter[2], quarter[3]), std::numbers::pi / 4, 1e-12);
+  // c ends at the quarter turn, held into the spring's start.
+  const auto end = q(30, eased);
+  EXPECT_NEAR(end[2], h, 1e-12);
+  EXPECT_NEAR(end[3], h, 1e-12);
+}
+
 TEST(SceneEvaluation, TracksFollowRootI3OnSolvedSpans) {
   Beat f(3);
   auto b = build(f.s);
