@@ -33,3 +33,12 @@ pld_library(pld_rhi_preset SOURCES src/preset.cpp PUBLIC_DEPS pld_rhi pld_ir)
 pld_test(pld_rhi_preset_test SOURCES tests/preset_test.cpp DEPS pld_rhi_preset)
 target_compile_options(pld_rhi_preset PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_compile_options(pld_rhi_preset_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+# The Metal backend's autorelease pools: frames recorded from a thread with no pool leave nothing autoreleased
+# behind, on that thread or the backend's own (a GPU test; Metal only).
+if(APPLE)
+  pld_shader_library(pld_rhi_pools_shaders NAMESPACE palladion::rhi::pools SOURCES tests/pools/pools.slang)
+  pld_test(pld_rhi_pools_test SOURCES tests/pools/pools_test.cpp DEPS pld_rhi_pools_shaders LABELS gpu)
+  target_compile_options(pld_rhi_pools_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+  target_link_libraries(pld_rhi_pools_test PRIVATE "-framework CoreFoundation")
+endif()

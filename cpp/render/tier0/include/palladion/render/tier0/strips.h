@@ -14,8 +14,9 @@
 // partition its samples exactly.
 //
 // Layout. The frame is cut into wide tiles of `wide_w` x 4 pixels (wide_w is 8, 16, 32 or 64),
-// row-major. `tiles` holds 3 words per wide tile: index of its first command in `commands`
-// (in commands), command count, and the base in `data` its commands' offsets are relative to.
+// row-major. `tiles` holds 4 words per wide tile: index of its first command in `commands`
+// (in commands), command count, the base in `data` its commands' offsets are relative to, and
+// its complex 4 x 4 tiles (bit k: the k-th from the left holds edges of two or more draws).
 // A command is 2 words, in paint order:
 //   word 0: op (bits 0-3) | x0 (bits 4-9) | x1 inclusive (bits 10-15) | paint (bits 16-31);
 //           columns x0..x1 of the wide tile, all four rows
@@ -26,9 +27,12 @@
 //           the coverage bits at the 3D sample positions (row r in bits 4r..4r+3, bit 4r+i for
 //           position i)
 // Ops 4 and above, and paint kinds other than solid, are left free for C2 (clips, gradients,
-// images). A wide tile is `complex` when one of its 4 x 4 tiles holds edges of two or more
-// draws, which needs per-sample fragments to resolve; every other tile is `simple`, where each
-// pixel has at most one partially covering command and the coverage composites as an alpha.
+// images). A 4 x 4 tile that holds edges of two or more draws is complex: its pixels resolve
+// with per-sample fragments. In every other 4 x 4 tile each pixel has at most one partially
+// covering command, and its coverage composites as an alpha. A pixel's arithmetic depends on its
+// own 4 x 4 tile only, so the wide-tile width changes no output bit (a standing test); a wide
+// tile is listed in `complex` when one of its 4 x 4 tiles is, else in `simple`, so the GPU
+// dispatches the single-fragment kernel where it can.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -36,6 +40,7 @@
 
 #include "palladion/curve/flatten.h"
 #include "palladion/render/tier0/display_list.h"
+#include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/render/tier0/thread_pool.h"
 
@@ -45,6 +50,7 @@ enum class Mode : uint8_t { Hybrid64 = 0, Analytic = 1, Mask64 = 2 };
 const char* mode_name(Mode m);  // "hybrid64", "analytic", "mask64"
 
 inline constexpr int kTileRows = 4;  // a wide tile and a strip row are 4 pixels tall
+inline constexpr int kTileWords = 4;  // words per wide tile in StripBuffer::tiles
 inline constexpr uint32_t kMaxPaints = 1u << 16;
 
 // Tier 0's flattening tolerance, device pixels: half of FD9's bound. A chord lies on one side of
@@ -58,12 +64,13 @@ inline uint32_t command_word(uint32_t op, uint32_t x0, uint32_t x1, uint32_t pai
   return op | (x0 << 4) | (x1 << 10) | (paint << 16);
 }
 
-// 32 bytes, std430-compatible.
+// 48 bytes, std430-compatible.
 struct Paint {
   uint32_t flags = 0;  // kind in bits 0-7 (0: solid); kPaintOpaque: every covered sample becomes `color`
   uint32_t entity = 0;
   uint32_t reserved[2] = {0, 0};
-  float color[4] = {0, 0, 0, 0};  // premultiplied, sRGB-encoded
+  float color[4] = {0, 0, 0, 0};  // premultiplied, sRGB-encoded; zeros are +0
+  uint32_t fixed[4] = {0, 0, 0, 0};  // `color` in fixed point (fixed.h to_fixed), for a complex tile's fragments
   friend bool operator==(const Paint&, const Paint&) = default;
 };
 inline constexpr uint32_t kPaintOpaque = 1u << 8;
@@ -71,6 +78,9 @@ inline constexpr uint32_t kPaintOpaque = 1u << 8;
 struct StripStats {  // not part of the buffer's identity
   uint64_t segments = 0, commands = 0, mask_px = 0, alpha_px = 0, fill_px = 0, complex_tiles = 0;
   uint64_t gap_violations = 0;  // a uniform gap between tiles that was not uniform: always 0 unless broken
+  uint64_t self_mask_px = 0;    // of mask_px, those in 4 x 4 tiles with one draw's edges (hybrid64's
+                                // masks for a draw's own overlapping edges)
+  uint64_t complex_tiles4 = 0;  // 4 x 4 tiles where edges of two or more draws meet
   double flatten_ms = 0, rows_ms = 0, assemble_ms = 0, total_ms = 0;
 };
 
@@ -79,6 +89,7 @@ struct StripBuffer {
   int wide_w = 64, tiles_x = 0, tiles_y = 0;
   Mode mode = Mode::Hybrid64;
   uint32_t sample_bits = 0;    // byte i: the mask bit of 3D sample position i
+  std::vector<SamplePosition> positions;  // the 3D sample positions built for, in sample order (pattern.h)
   std::vector<uint32_t> tiles, commands, data;
   std::vector<Paint> paints;
   std::vector<uint32_t> simple, complex;  // wide-tile indices, ascending
@@ -89,7 +100,11 @@ struct StripBuffer {
 
 struct Config {
   Mode mode = Mode::Hybrid64;
-  int wide_w = 64;                         // 8, 16, 32 or 64: a per-backend tuning value
+  // 8, 16, 32 or 64: an output-neutral tuning field (FD8), outside the preset key, so each backend
+  // may pick its own. The strip buffer's bytes differ by width (commands are relative to their wide
+  // tile); the resolved output (Y5, and the mirror's planes) is bit-identical at every width:
+  // Determinism.AcrossWideTileWidths, the GPU resolve test and the gate's tier0-gpu job hold it.
+  int wide_w = 64;
   const SamplePattern* pattern = nullptr;  // 4 3D sample positions; null: standard_pattern()
   float tolerance = kFlattenTolerance;  // flattening, device pixels: at most 0.1 (FD9)
 };
