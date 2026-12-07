@@ -1,13 +1,13 @@
 // Palladion S3 spike — the Tier-1 prototype's command line.
 //   s3 render   --backend B --shader-dir D [--shaders V] --list w3d.bin [--technique T] [--size WxH] [--steps N]
 //               [--layer-cap N] [--frames first:count:stride] [--repeat R] [--out DIR] [--dump-raw] [--keep-float]
-//               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL] [--samples 4|8]
+//               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL] [--samples 4|8] [--half]
 //   s3 fixtures --backend B --shader-dir D [--shaders V] [--technique T[,T...]|all] [--only NAME] [--out DIR] [--samples 4|8]
 //   s3 diff     --a PREFIX --b PREFIX --size WxH [--png FILE]
 //   s3 s1       --backend B --shader-dir D [--shaders V] --capture X.s1cap --expected X.expected.rgba8 --expected-b4 X.expected-b4.rgba8 [--repeat R] [--out PNG]
 // render also takes --s1-overlay X.s1cap: the Screen overlay is S1's Tier-0 resolve of that capture.
 // --samples 8 defaults --shaders to the 8x variant (spirv8 / metal8, built by tools/build_shaders.py --samples 8).
-// Techniques: peel, peelkey, dual, abuf, abufpix.
+// Techniques: peel, peelkey, dual, abuf, abufpix. --half: the A-buffer build shades in half precision (fixtures: S3_FIX_HALF=1).
 #include "common.h"
 #include "renderer/renderer.h"
 #include "renderer/s1_overlay.h"
@@ -96,6 +96,7 @@ int cmdRender(int argc, char** argv) {
     opt.copyQueue = app::argFlag(argc, argv, "--copy-queue");          // with --inflight: readback on the copy queue
     opt.asyncCompute = app::argFlag(argc, argv, "--async-compute");    // with --inflight: Screen composite on the compute queue
     opt.samples = samples;
+    opt.halfShading = app::argFlag(argc, argv, "--half");
     uint32_t first = 0, count = 1, stride = 1;
     sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
     uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "1")));

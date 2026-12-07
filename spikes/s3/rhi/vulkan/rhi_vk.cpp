@@ -26,6 +26,9 @@
 #include <vector>
 
 namespace rhi {
+void printVulkanManifest(VkPhysicalDevice phys);
+void enableVulkanCapsFeatures(VkPhysicalDevice, VkPhysicalDeviceFeatures2&, VkPhysicalDeviceVulkan11Features&, VkPhysicalDeviceVulkan12Features&,
+                              VkPhysicalDeviceVulkan13Features&, std::vector<const char*>&);
 namespace {
 
 #define VK_CHECK(x)                                                                    \
@@ -593,6 +596,7 @@ public:
         }
         if (sharingFamilies.size() == 1 && sharingFamilies[0] == queueFamily) sharingFamilies.clear();   // extra queues share the main family
         else if (!sharingFamilies.empty() && std::find(sharingFamilies.begin(), sharingFamilies.end(), queueFamily) == sharingFamilies.end()) sharingFamilies.push_back(queueFamily);
+        enableVulkanCapsFeatures(phys, e2, e11, e12, e13, dext);   // S3_VK_CAPS_FEATURES only (manifest_vk.cpp)
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dci.pNext = &e2;
         dci.queueCreateInfoCount = uint32_t(qcis.size());
@@ -694,20 +698,7 @@ public:
         }
         caps_.maxPushConstantBytes = props.limits.maxPushConstantsSize;   // draws workstream
         caps_.maxBindingArrayCount = bindingArrays ? std::min(props.limits.maxPerStageDescriptorSampledImages, props.limits.maxDescriptorSetSampledImages) : 0;
-        if (getenv("S3_VK_MANIFEST")) {
-            struct F { const char* name; VkFormat f; bool color; };
-            F fs[] = {{"rgba16float", VK_FORMAT_R16G16B16A16_SFLOAT, true}, {"rg16uint", VK_FORMAT_R16G16_UINT, true}, {"rgba8uint", VK_FORMAT_R8G8B8A8_UINT, true},
-                      {"r32uint", VK_FORMAT_R32_UINT, true}, {"r32float", VK_FORMAT_R32_SFLOAT, true}, {"rg32float", VK_FORMAT_R32G32_SFLOAT, true},
-                      {"rgba32float", VK_FORMAT_R32G32B32A32_SFLOAT, true}, {"r8unorm", VK_FORMAT_R8_UNORM, true}, {"rgba8unorm", VK_FORMAT_R8G8B8A8_UNORM, true}};
-            for (auto& f : fs)
-                fprintf(stderr, "[vulkan][manifest] format %-12s attach=%d blend=%d msaa4=%d\n", f.name, fmtHas(f.f, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT),
-                        fmtHas(f.f, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT), msaa4(f.f));
-            VkImageFormatProperties ip;
-            vkGetPhysicalDeviceImageFormatProperties(phys, VK_FORMAT_D32_SFLOAT, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 0, &ip);
-            fprintf(stderr, "[vulkan][manifest] format depth32float msaa4=%d\n", (ip.sampleCounts & VK_SAMPLE_COUNT_4_BIT) != 0);
-            fprintf(stderr, "[vulkan][manifest] limits standardSampleLocations=%d maxStorageBufferRange=%u maxColorAttachments=%u timestampPeriod=%f\n", props.limits.standardSampleLocations,
-                    props.limits.maxStorageBufferRange, props.limits.maxColorAttachments, props.limits.timestampPeriod);
-        }
+        if (getenv("S3_VK_MANIFEST")) printVulkanManifest(phys);   // rhi/vulkan/manifest_vk.cpp
     }
 
     ~VkDeviceImpl() override {

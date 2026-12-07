@@ -47,6 +47,7 @@ struct RenderOptions {
     bool copyQueue = false;        // submitFrame: the readback copies run on the device's copy queue (per-slot final targets)
     bool asyncCompute = false;     // submitFrame: the Screen composite runs on the compute queue, overlapping the next step
     uint32_t samples = 4;          // MSAA count of the 3D targets: 4, or 8 where caps().sampleCounts has it (needs shaders built with -DS3_SAMPLES=8)
+    bool halfShading = false;      // A-buffer build: forward shading in half precision (shaders/abuffer_half.slang)
 };
 
 struct FrameStats {

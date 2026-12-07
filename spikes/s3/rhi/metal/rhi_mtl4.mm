@@ -38,6 +38,7 @@
 #include <vector>
 
 namespace rhi {
+void printMetal4Manifest(id<MTLDevice>, id<MTL4Compiler>);
 namespace {
 
 constexpr NSUInteger kVertexSlotBase = 20;     // argument-table buffer slots 20.. hold vertex buffers; 0..3 hold bind groups
@@ -427,18 +428,9 @@ public:
         // Apple's feature-set tables: 1M textures per stage from an argument buffer (Apple6+); the bind-group arena
         // (kBindArenaBytes / 8 slots, shared by every bind group) is the tighter bound here.
         caps_.maxBindingArrayCount = device.argumentBuffersSupport == MTLArgumentBuffersTier2 ? uint32_t(kBindArenaBytes / 8 / 2) : 0;
-        if (getenv("S3_MTL_MANIFEST")) {
-            MTLSamplePosition pos[4];
-            [device getDefaultSamplePositions:pos count:4];
-            fprintf(stderr, "[metal4][manifest] default 4x sample positions: (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f)\n", pos[0].x, pos[0].y, pos[1].x, pos[1].y, pos[2].x, pos[2].y,
-                    pos[3].x, pos[3].y);
-            fprintf(stderr, "[metal4][manifest] Apple GPU family: apple7=%d apple8=%d apple9=%d metal4=%d; maxBufferLength=%llu; timestampFrequency=%llu Hz\n",
-                    [device supportsFamily:MTLGPUFamilyApple7], [device supportsFamily:MTLGPUFamilyApple8], [device supportsFamily:MTLGPUFamilyApple9],
-                    [device supportsFamily:MTLGPUFamilyMetal4], (unsigned long long)device.maxBufferLength, (unsigned long long)freq);
-            fprintf(stderr, "[metal4][manifest] draws: argumentBuffersSupport=tier%d maxArgumentBufferSamplerCount=%lu push constants: ring chunks of %llu bytes, slot %u\n",
-                    device.argumentBuffersSupport == MTLArgumentBuffersTier2 ? 2 : 1, (unsigned long)device.maxArgumentBufferSamplerCount,
-                    (unsigned long long)kPushChunkBytes, kPushConstantSlot);
-        }
+        if (getenv("S3_MTL_MANIFEST")) printMetal4Manifest(device, compiler);   // rhi/metal/manifest_mtl4.mm
+        if (getenv("S3_MTL_MANIFEST"))
+            fprintf(stderr, "[metal4][manifest] draws: push constants: ring chunks of %llu bytes, slot %u\n", (unsigned long long)kPushChunkBytes, kPushConstantSlot);
     }
 
     ~MtlDeviceImpl() override {

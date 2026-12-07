@@ -349,12 +349,13 @@ void Renderer::createPipelines() {
     if (t == Technique::ABufSample || t == Technique::ABufPixel) {
         // S3_EXP_ABUF_COLOR=1 (experiment): give the build pass a colour attachment it never writes, to see whether
         // the absence of one is what makes Apple GPUs run the pixel-rate build shader once per sample.
+        const char* build = t == Technique::ABufSample ? (opt_.halfShading ? "fsABuildSampleHalf" : "fsABuildSample") : (opt_.halfShading ? "fsABuildPixelHalf" : "fsABuildPixel");
         if (getenv("S3_EXP_ABUF_COLOR")) {
             ColorTargetState dummy{Format::R8Unorm};
             dummy.writeMask = 0;
-            pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {dummy}, {});
+            pABuild_ = mesh(build, {lScene_, lABuf_}, {dummy}, {});
         } else
-        pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
+        pABuild_ = mesh(build, {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
         pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, opt_.samples);
     }
     pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
