@@ -78,6 +78,8 @@ std::array<double, 2> anchor_centre(std::span<const double> p) {
 
 ShapeKey shape_key(std::span<const double> manim_xy) {
   if (manim_xy.size() % 8) throw std::invalid_argument("shape key: points are not four per curve");
+  for (double v : manim_xy)
+    if (!std::isfinite(v)) throw std::invalid_argument("shape key: a point is not finite");
   std::vector<double> p(manim_xy.begin(), manim_xy.end());
   const std::size_t n = p.size() / 2;
   if (n > 0) {
@@ -93,9 +95,9 @@ ShapeKey shape_key(std::span<const double> manim_xy) {
       y1 = std::max(y1, p[2 * i + 1]);
     }
     const double h = y1 - y0;
-    if (h != 0) {
+    const double k = 1.0 / h;
+    if (h != 0 && std::isfinite(k)) {
       const auto c2 = anchor_centre(p);
-      const double k = 1.0 / h;
       for (std::size_t i = 0; i < n; ++i) {
         p[2 * i] = (k * (p[2 * i] - c2[0])) + c2[0];
         p[2 * i + 1] = (k * (p[2 * i + 1] - c2[1])) + c2[1];

@@ -64,10 +64,7 @@ Spline Spline::of(const PathD& path) {
     s.subpaths_.push_back({std::uint32_t(s.curves_.size()), 0, false});
     open = true;
   };
-  if (npoints) {
-    s.first_ = point(0);
-    s.last_ = point(npoints - 1);
-  }
+  if (npoints) s.first_ = point(0);
   for (std::size_t i = 0; i < path.verbs.size(); ++i) {
     const Verb v = Verb(path.verbs[i]);
     if (std::uint8_t(v) > std::uint8_t(Verb::Close))
@@ -80,6 +77,7 @@ Spline Spline::of(const PathD& path) {
       const auto p = point(k);
       sx = cx = p[0];
       sy = cy = p[1];
+      s.last_ = p;
       begun = true;
       start_subpath();
     } else if (v == Verb::Close) {
@@ -98,6 +96,7 @@ Spline Spline::of(const PathD& path) {
         open = false;
         cx = sx;
         cy = sy;
+        s.last_ = {sx, sy};
       }
     } else {
       if (!open) start_subpath();  // drawing after a close starts a new subpath at the same point
@@ -113,6 +112,7 @@ Spline Spline::of(const PathD& path) {
       c.subpath = std::uint32_t(s.subpaths_.size() - 1);
       cx = c.p[2 * c.degree];
       cy = c.p[2 * c.degree + 1];
+      s.last_ = {cx, cy};
       s.curves_.push_back(c);
       ++s.subpaths_.back().count;
     }
@@ -367,23 +367,39 @@ ArcLengths::ArcLengths(const Spline& spline) {
   }
 }
 
-CurvePos ArcLengths::at(const Spline& spline, double s) const {
-  const std::size_t n = spline.size();
-  if (!(s > 0)) return {0, 0.0};
-  if (s >= total()) return {std::uint32_t(n - 1), 1.0};
-  // The first curve k with cumulative[k + 1] > s.
+CurvePos at_length_in(const Spline& spline, std::span<const double> cumulative, std::span<const double> lengths,
+                      std::uint32_t first, double s) {
+  const std::size_t n = lengths.size();
+  const double total = cumulative[n];
+  if (!(s > 0)) return {first, 0.0};
+  if (s >= total) return {first + std::uint32_t(n - 1), 1.0};
+  // The first curve k with cumulative[k + 1] > s (past any zero-length curves).
   auto first_after = [&](double v) {
     return std::size_t(std::upper_bound(cumulative.begin() + 1, cumulative.end(), v) - cumulative.begin()) - 1;
   };
+  auto start_of = [&](std::size_t j) -> CurvePos {  // where joint j is, as an exact lookup finds it
+    if (cumulative[j] >= total) return {first + std::uint32_t(n - 1), 1.0};
+    return {first + std::uint32_t(first_after(cumulative[j])), 0.0};
+  };
   const std::size_t k = first_after(s);
+  if (s == cumulative[k]) return start_of(k);
   // A length within rounding of a joint is the joint: integration leaves the last bits of a
-  // sum of lengths uncertain, and a joint must not become a sliver of the curve beside it. The
-  // uncertainty is relative to the joint's own distance from the start; a snapped length is then
-  // looked up as the joint's exact value is.
-  auto snap = [&](std::size_t j) { return std::fabs(cumulative[j] - s) <= cumulative[j] * 1e-12; };
-  if (k + 1 < n && snap(k + 1)) return {std::uint32_t(first_after(cumulative[k + 1])), 0.0};
-  if (snap(k)) return {std::uint32_t(k), 0.0};
-  return {std::uint32_t(k), curve_parameter_at_length(spline.curves()[k], s - cumulative[k])};
+  // curve's length uncertain, and a joint must not become a sliver of the curve beside it. The
+  // tolerance is relative to the shorter of the curves that meet there, so neither a long curve
+  // elsewhere nor a long one beside it swallows a short one.
+  auto near_joint = [&](std::size_t j) {
+    double m = 0;
+    for (std::size_t c : {j - 1, j})
+      if (c < n && lengths[c] > 0) m = m > 0 ? std::min(m, lengths[c]) : lengths[c];
+    return std::fabs(cumulative[j] - s) <= m * 1e-12;
+  };
+  if (k + 1 < n && near_joint(k + 1)) return start_of(k + 1);
+  if (k > 0 && near_joint(k)) return start_of(k);
+  return {first + std::uint32_t(k), curve_parameter_at_length(spline.curves()[first + k], s - cumulative[k])};
+}
+
+CurvePos ArcLengths::at(const Spline& spline, double s) const {
+  return at_length_in(spline, cumulative, lengths, 0, s);
 }
 
 double ArcLengths::to(const Spline& spline, CurvePos pos) const {

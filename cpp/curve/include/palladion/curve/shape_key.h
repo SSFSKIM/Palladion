@@ -7,13 +7,18 @@
 // y; z is zero in 2D and plays no part), every step IEEE float64 in this order:
 //   1. c = (min + max) / 2 per axis over the anchors (points 4k and 4k + 3), and every point
 //      becomes P + (-c)  (Mobject.center over VMobject's anchors).
-//   2. h = max(y) - min(y) over all points. If h != 0: c2 = the anchors' centre again as in 1,
-//      k = 1.0 / h, and every point becomes (k * (P - c2)) + c2  (set(height=1) about the centre).
+//   2. h = max(y) - min(y) over all points and k = 1.0 / h. If h != 0 and k is finite: c2 = the
+//      anchors' centre again as in 1, and every point becomes (k * (P - c2)) + c2 (set(height=1)
+//      about the centre). Otherwise the points stay as step 1 left them: a shape of zero height
+//      (a horizontal line) is not scaled, as Manim's rescale_to_fit returns at zero length, and
+//      neither is one so flat that 1 / h overflows, where Manim's own points turn to NaN.
 //   3. q = rint(1000 * v) + 0.0 for each coordinate v (round half to even, as numpy.round(points,
 //      3) decides, kept as a float64 so no range is excluded; + 0.0 turns -0 into 0, as Manim's
 //      key does).
 //   4. The key is SHA-256 of the q as float64 little-endian, x then y per point, in point order.
-// An empty point list hashes the empty string.
+// Every input coordinate is finite (std::invalid_argument otherwise), so no NaN reaches the
+// bytes; a value step 2 overflows is +-inf, whose encoding is unique. An empty point list hashes
+// the empty string.
 //
 // A path's Manim points (manim_points) are what Manim's SVG import builds for it: a line is a
 // cubic with handles (2s + e) / 3 and (s + 2e) / 3, a quadratic is raised to a cubic with handles

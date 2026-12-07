@@ -97,15 +97,18 @@ def dash_cases():
 def canonical_key(points):
     """The canonical form of cpp/curve/include/palladion/curve/shape_key.h, in numpy."""
     p = np.asarray(points, dtype=float)[:, :2].copy()
+    assert np.isfinite(p).all()
     if len(p):
         anchors = np.concatenate([p[0::4], p[3::4]])
         c = (anchors.min(axis=0) + anchors.max(axis=0)) / 2
         p = p + (-c)
         h = p[:, 1].max() - p[:, 1].min()
-        if h != 0:
+        with np.errstate(divide="ignore", over="ignore"):
+            k = np.float64(1.0) / h
+        if h != 0 and np.isfinite(k):
             anchors = np.concatenate([p[0::4], p[3::4]])
             c2 = (anchors.min(axis=0) + anchors.max(axis=0)) / 2
-            p = (1.0 / h) * (p - c2) + c2
+            p = k * (p - c2) + c2
     q = np.rint(p * 1000) + 0.0
     return hashlib.sha256(q.astype("<f8").tobytes()).hexdigest(), q
 
@@ -161,6 +164,16 @@ def shape_key_cases():
         assert np.array_equal(q, manim_rounded(m)), name
         same = sorted(o for o in keyed if keys[o] == keys[name])
         cases.append({"shape": name, "points": xy(m.points), "key": digest, "same_manim_key": same})
+    # Zero height: Manim does not scale it (rescale_to_fit returns), nor does the key.
+    flat = Line(LEFT * 2, RIGHT * 3)
+    digest, q = canonical_key(flat.points)
+    assert np.array_equal(q, manim_rounded(flat))
+    cases.append({"shape": "horizontal_line", "points": xy(flat.points), "key": digest, "zero_height": True})
+    # So flat that 1 / h overflows: Manim's points turn to NaN; the key skips the scale.
+    sliver = VMobject()
+    sliver.points = np.array([[0, 0, 0], [1 / 3, 1e-320 / 3, 0], [2 / 3, 2e-320 / 3, 0], [1, 1e-320, 0]])
+    digest, _ = canonical_key(sliver.points)
+    cases.append({"shape": "overflowing_scale", "points": xy(sliver.points), "key": digest, "zero_height": False})
     assert keys["square"] == keys["square_moved_scaled"] != keys["square_rotated"]
     return {"cases": cases, "svg": svg_case()}
 
