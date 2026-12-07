@@ -68,16 +68,21 @@ public:
 std::string checkFinalTarget(const rhi::Texture& t, const VideoFormat& format, bool copySource = false);
 
 // Test-only faults, each breaking one rule of the hand-off contract on purpose: encode-check's negative controls
-// (FD12), which it must catch. Like rhi::SyncMode's controls, never set outside a test.
+// (FD12), which it must catch. Like rhi::SyncMode's controls, never set outside a test. Each shows its fault by program
+// order, never by winning a race against GPU work in flight (which a loaded or time-sliced GPU can lose): the
+// encoder's read happens before the frame's writes are submitted, or after the next frame's writes have completed.
+// HardwareSinkOptions::controlKept runs the same structure with the broken rule kept, which must be right on every
+// frame: what tells the two apart is the rule alone.
 enum class SinkFault : uint8_t {
     None,
-    // Metal: the surface goes to the encoder at submit, before the submission has completed; the encoder is made to
-    // read it at once (VTCompressionSessionCompleteFrames).
+    // Metal: the surface goes to the encoder before its submission completed, in the extreme: as soon as the frame is
+    // recorded, before it is submitted, and the encoder is made to read it then (VTCompressionSessionCompleteFrames).
     HandOffBeforeCompletion,
     // Metal: one surface for every frame, taken back once its hand-off completed rather than when the pool hands it
     // out again, and written while the encoder still holds the previous frame (whose encode waits until then).
     ReuseBeforeRelease,
-    // Vulkan: NVENC reads the buffer with no wait on the completion timeline.
+    // Vulkan: NVENC reads the buffer with no wait on the completion timeline, in the extreme: as soon as the frame is
+    // recorded, before it is submitted (the bitstream is collected then).
     DropEncoderWait,
     // Vulkan: one buffer for every frame, taken back once the timeline passed rather than when the encoder released
     // it, and written while the encoder still holds the previous frame (whose encode waits until then).
@@ -96,6 +101,10 @@ struct HardwareSinkOptions {
     // frame delay and the ring of NVENC's exported buffers are sized from it.
     uint32_t depth = 8;
     SinkFault fault = SinkFault::None;
+    // With a fault: its control's structure (one surface or buffer for the reuse controls; every frame read by the
+    // encoder, and its output collected, as soon as the sink has it) with the rule kept: each frame goes to the encoder
+    // once its submission completed (on Vulkan: behind the timeline wait), and is released before it is written again.
+    bool controlKept = false;
 };
 // HEVC in MP4 through the platform's hardware encoder, zero-copy: VideoToolbox on a Metal device, NVENC through CUDA on
 // a Vulkan device with external memory. Null, with the reason in *error, where the device or host has neither.

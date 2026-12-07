@@ -53,6 +53,9 @@ public:
         if (!convert_.recordBuffer(enc, src, s.group)) return fail("the encoder refused the conversion pass");
         enc.handOff(s.buffer);
         open_ = {&s, next_++, 0};
+        // NVENC reads the buffer, and the bitstream is collected, before this frame's writes are submitted.
+        if (o_.fault == SinkFault::DropEncoderWait && !o_.controlKept && !(encode(open_, false) && receive(s)))
+            return false;
         return true;
     }
 
@@ -63,10 +66,14 @@ public:
         open_ = {};
         f.serial = serial;
         f.slot->handedOff = serial;
+        if (o_.fault != SinkFault::None && o_.controlKept) {
+            // The controls' structure with the rule kept: read behind the timeline wait, collected (so released) at once.
+            if (encode(f, true)) receive(*f.slot);
+            return;
+        }
         switch (o_.fault) {
             case SinkFault::DropEncoderWait:
-                encode(f, false);
-                break;
+                break;  // encoded at record()
             case SinkFault::TakeBackBeforeRelease:
                 if (deferred_.slot) {
                     dev_.wait(serial);  // the encoder's read of the previous frame comes after this frame's writes

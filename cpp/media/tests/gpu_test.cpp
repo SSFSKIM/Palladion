@@ -253,11 +253,12 @@ protected:
         return s;
     }
     // The hardware sink's stream with `fault`, `inFlight` frames in flight and `delay` chain steps a frame, judged.
-    Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay) {
+    Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay, bool kept = false) {
         HardwareSinkOptions o;
         o.format = kHardware;
         o.output = g.out + "/" + name + ".mp4";
         o.fault = fault;
+        o.controlKept = kept;
         std::string why;
         // No frame byte crosses to the CPU: counted where any sink maps a frame, and on Vulkan where the RHI makes a
         // GPU write visible to the host (no work of this run but the sink's records any).
@@ -280,7 +281,7 @@ protected:
         if (vulkan) EXPECT_EQ(hostBarriers, 0u) << "a GPU write was made visible to the host on the hardware path";
         EXPECT_EQ(st.frames, kFrames);
         if (!fed) return {};
-        const bool control = fault != SinkFault::None;
+        const bool control = fault != SinkFault::None && !kept;
         const auto decoded = decode(o.output);
         Judged j = control ? judge(sources(), decoded, "decode")
                            : judge(sources(), decoded, "decode-scene", sourceTimestamps(kHardware), decodedTimestamps(o.output));
@@ -424,20 +425,32 @@ TEST_F(Encode, AnyOtherFinalTargetIsRefused) {
 TEST_F(Encode, EveryNegativeControlIsCaught) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     const bool metal = dev().caps().backend == rhi::Backend::Metal;
-    const std::pair<const char*, SinkFault> controls[] = {
-        metal ? std::pair{"control-hand-off-before-completion", SinkFault::HandOffBeforeCompletion}
-              : std::pair{"control-dropped-encoder-wait", SinkFault::DropEncoderWait},
-        metal ? std::pair{"control-surface-reused-before-release", SinkFault::ReuseBeforeRelease}
-              : std::pair{"control-taken-back-before-release", SinkFault::TakeBackBeforeRelease},
+    // Each control shows its fault by program order (sink.h), so how many frames it gets wrong is exact, on a loaded
+    // machine as on an idle one. Read before submission: every frame. Read after the next frame's writes completed:
+    // every frame but the last, which no later frame overwrites and which is read once written.
+    struct Control {
+        const char* name;
+        SinkFault fault;
+        uint32_t wrong;
+    };
+    const Control controls[] = {
+        metal ? Control{"control-hand-off-before-completion", SinkFault::HandOffBeforeCompletion, kFrames}
+              : Control{"control-dropped-encoder-wait", SinkFault::DropEncoderWait, kFrames},
+        metal ? Control{"control-surface-reused-before-release", SinkFault::ReuseBeforeRelease, kFrames - 1}
+              : Control{"control-taken-back-before-release", SinkFault::TakeBackBeforeRelease, kFrames - 1},
     };
     const uint32_t delay = handoff::Sequence(dev(), kW, kH).delaySteps();
-    for (const auto& [name, fault] : controls)
+    for (const auto& [name, fault, wrong] : controls)
         for (uint32_t inFlight : {1u, 3u}) {
+            // The same structure with the rule kept is right on every frame, so the rule alone makes the difference.
+            const Judged kept = hardwareRun(std::string(name) + "-kept-" + std::to_string(inFlight), fault, inFlight, delay, true);
+            EXPECT_TRUE(kept.pass) << name << " with the rule kept, " << inFlight << " in flight:\n" << kept.summary();
+            EXPECT_EQ(kept.wrong, 0u) << name << " with the rule kept";
             const Judged j = hardwareRun(std::string(name) + "-" + std::to_string(inFlight), fault, inFlight, delay);
             EXPECT_FALSE(j.pass) << name << ", " << inFlight << " in flight: the decode check passed, so it did not see the fault";
             // Caught by what the frames show, not by frames gone missing.
             EXPECT_EQ(j.d.decoded_frames, kFrames) << name;
-            EXPECT_GT(j.wrong, 0u) << name;
+            EXPECT_EQ(j.wrong, wrong) << name << ", " << inFlight << " in flight";
             std::printf("[ control  ] %s, %u in flight: %u of %u frames wrong\n", name, inFlight, j.wrong, kFrames);
         }
 }

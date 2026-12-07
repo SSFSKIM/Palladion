@@ -174,11 +174,17 @@ public:
         enc.handOff(s->luma);
         enc.handOff(s->chroma);
         open_ = {pb, s, recorded_++};
+        if (o_.fault == SinkFault::HandOffBeforeCompletion && !o_.controlKept) {
+            deliver(pb, open_.frame);  // the encoder reads the surface before this frame's writes are submitted
+            open_.pb = nullptr, open_.delivered = true;
+            if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(open_.frame)); e != noErr)
+                return fail(status("VTCompressionSessionCompleteFrames", e));
+        }
         return true;
     }
 
     void submitted(SubmitSerial serial) override {
-        if (!open_.pb) return;
+        if (!open_.pb && !open_.delivered) return;
         convert_.submitted();
         const Open f = open_;
         open_ = {};
@@ -189,13 +195,17 @@ public:
         for (auto& [id, s] : evicted_) destroy(s);  // their take-back is in the submission just made
         evicted_.clear();
         f.surface->handedOff = serial;
+        if (o_.fault != SinkFault::None && o_.controlKept) {
+            // The controls' structure with the rule kept: delivered once written, and read before it is written again.
+            dev_.wait(serial);
+            deliver(f.pb, f.frame);
+            if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(f.frame)); e != noErr)
+                fail(status("VTCompressionSessionCompleteFrames", e));
+            return;
+        }
         switch (o_.fault) {
             case SinkFault::HandOffBeforeCompletion:
-                deliver(f.pb, f.frame);
-                // The encoder reads the surface now.
-                if (OSStatus s = VTCompressionSessionCompleteFrames(session_, pts(f.frame)); s != noErr)
-                    fail(status("VTCompressionSessionCompleteFrames", s));
-                break;
+                break;  // delivered at record()
             case SinkFault::ReuseBeforeRelease:
                 if (deferred_.pb) {
                     dev_.wait(serial);  // the encoder's read of the previous frame comes after this frame's writes
@@ -212,11 +222,10 @@ public:
     bool finish() override {
         if (finished_) return ok();
         finished_ = true;
-        if (open_.pb) {  // recorded and never submitted: not delivered
-            CVPixelBufferRelease(open_.pb);
-            open_ = {};
-        }
-        if (deferred_.pb) {
+        if (open_.pb) CVPixelBufferRelease(open_.pb);  // recorded and never submitted: not delivered
+        open_ = {};
+        if (deferred_.pb) {  // the control's last frame, which nothing overwrites: delivered once written
+            dev_.wait(deferred_.surface->handedOff);
             deliver(deferred_.pb, deferred_.frame);
             deferred_ = {};
         }
@@ -261,6 +270,7 @@ private:
         CVPixelBufferRef pb = nullptr;
         Surface* surface = nullptr;
         uint64_t frame = 0;
+        bool delivered = false;  // HandOffBeforeCompletion: delivered at record(), so pb is the encoder's
     };
 
     bool fail(const std::string& why) {
