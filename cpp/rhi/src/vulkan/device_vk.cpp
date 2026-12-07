@@ -37,6 +37,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace palladion::rhi::detail {
@@ -193,6 +194,8 @@ struct VkBuf final : Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkDeviceSize allocationSize = 0;
+    VkBufferUsageFlags vulkanUsage = 0;
+    uint32_t memoryTypeIndex = 0;
     void* mapped = nullptr;
     SyncState sync;
 };
@@ -216,6 +219,7 @@ struct VkLayout final : LayoutBase {};
 struct VkGroup final : GroupBase {
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
+    bool ownsPool = false;  // a large group's pool of its own, destroyed with the group
 };
 struct VkModule final : ModuleBase {
     VkShaderModule module = VK_NULL_HANDLE;
@@ -290,8 +294,9 @@ struct VkEnc final : CommandEncoder {
     bool rendering = false;         // inside vkCmdBeginRendering
 
     Errors& errors();
-    // Synchronises `uses` (then clears them): derived, or the oracle's full barrier.
-    void barrier(const char* what);
+    // Admits `uses` (admitUses) and synchronises them (then clears them): derived, or the oracle's full barrier. False,
+    // with nothing recorded, when they are refused.
+    bool barrier(const char* what);
     void oracleBarrier(const char* what);
     RenderPass* beginRenderPass(const RenderPassDesc&) override;
     ComputePass* beginComputePass(const ComputePassDesc&) override;
@@ -305,6 +310,7 @@ struct VkEnc final : CommandEncoder {
     void takeBack(Texture*) override;
     void takeBack(Buffer*) override;
     std::vector<VkBuf*> handedOff;  // stamped with the serial at submit
+    std::vector<VkBuf*> takenBack;  // reacquiring until submitted
     bool outsidePass(const char* call) {
         if (!rules.active()) return true;
         errors().report("%s inside pass '%s'", call, rules.label());
@@ -348,7 +354,8 @@ public:
     VkPhysicalDeviceMemoryProperties memProps{};
     VkQueryPool queryPool = VK_NULL_HANDLE;
     double tsPeriodNs = 1.0;
-    std::vector<VkDescriptorPool> descPools;
+    std::vector<VkDescriptorPool> descPools;          // shared; the last has room
+    std::unordered_set<VkDescriptorPool> groupPools;  // large groups' own pools, until the group is destroyed
     std::vector<uint32_t> sharingFamilies;  // with a copy queue: resources are shared concurrently by these
     // The pipeline cache (DeviceOptions::pipelineCache): read at creation, written at destruction.
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
@@ -518,6 +525,10 @@ public:
     void destroy(Buffer* b) override {
         if (!b) return;
         auto* x = static_cast<VkBuf*>(b);
+        if (x->sync.held || x->sync.reacquiring) {
+            errors.report("destroy: buffer '%s' is handed off (take it back and submit that first)", b->desc.label);
+            return;
+        }
         later([d = dev, buf = x->buffer, mem = x->memory] {
             vkDestroyBuffer(d, buf, nullptr);
             vkFreeMemory(d, mem, nullptr);
@@ -537,7 +548,14 @@ public:
     void destroy(BindGroup* g) override {
         if (!g) return;
         auto* x = static_cast<VkGroup*>(g);
-        later([d = dev, pool = x->pool, set = x->set, keep = x->layout] { vkFreeDescriptorSets(d, pool, 1, &set); });
+        later([this, pool = x->pool, set = x->set, own = x->ownsPool, keep = x->layout] {
+            if (own) {
+                vkDestroyDescriptorPool(dev, pool, nullptr);
+                groupPools.erase(pool);
+            } else {
+                vkFreeDescriptorSets(dev, pool, 1, &set);
+            }
+        });
         delete x;
     }
     void destroy(ShaderModule* m) override {
@@ -822,6 +840,9 @@ bool VkDev::init(const DeviceOptions& opt) {
     e13.dynamicRendering = e13.synchronization2 = VK_TRUE;
     VkPhysicalDeviceVulkan12Features e12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     e12.timelineSemaphore = VK_TRUE;
+    // Resource tables indexed per invocation (NonUniformResourceIndex, rhi.h): sampled images and samplers share one
+    // feature, read-only structured buffers are storage buffers.
+    e12.shaderSampledImageArrayNonUniformIndexing = e12.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
     e12.pNext = &e13;
     VkPhysicalDeviceVulkan11Features e11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     e11.shaderDrawParameters = f11.shaderDrawParameters;
@@ -832,6 +853,8 @@ bool VkDev::init(const DeviceOptions& opt) {
     e2.features.shaderStorageImageWriteWithoutFormat = e2.features.shaderStorageImageReadWithoutFormat = VK_TRUE;
     e2.features.vertexPipelineStoresAndAtomics = f2.features.vertexPipelineStoresAndAtomics;
     e2.features.imageCubeArray = f2.features.imageCubeArray;
+    e2.features.shaderSampledImageArrayDynamicIndexing = e2.features.shaderStorageBufferArrayDynamicIndexing = VK_TRUE;
+    e2.features.depthBiasClamp = f2.features.depthBiasClamp;  // a nonzero clamp is refused without it
     e13.subgroupSizeControl = f13.subgroupSizeControl;
     e13.computeFullSubgroups = f13.computeFullSubgroups;
     {
@@ -849,6 +872,10 @@ bool VkDev::init(const DeviceOptions& opt) {
             {"shaderStorageImageWriteWithoutFormat", f2.features.shaderStorageImageWriteWithoutFormat},
             {"shaderStorageImageReadWithoutFormat", f2.features.shaderStorageImageReadWithoutFormat},
             {"shaderDrawParameters", f11.shaderDrawParameters},
+            {"shaderSampledImageArrayDynamicIndexing", f2.features.shaderSampledImageArrayDynamicIndexing},
+            {"shaderStorageBufferArrayDynamicIndexing", f2.features.shaderStorageBufferArrayDynamicIndexing},
+            {"shaderSampledImageArrayNonUniformIndexing", f12.shaderSampledImageArrayNonUniformIndexing},
+            {"shaderStorageBufferArrayNonUniformIndexing", f12.shaderStorageBufferArrayNonUniformIndexing},
         };
         bool ok = true;
         for (auto& nd : needs)
@@ -1013,7 +1040,13 @@ bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysi
                               {"fragmentStoresAndAtomics", f.f.fragmentStoresAndAtomics},
                               {"shaderStorageImageWriteWithoutFormat", f.f.shaderStorageImageWriteWithoutFormat},
                               {"shaderStorageImageReadWithoutFormat", f.f.shaderStorageImageReadWithoutFormat},
-                              {"shaderDrawParameters", f.f11.shaderDrawParameters}})
+                              {"shaderDrawParameters", f.f11.shaderDrawParameters},
+                              {"shaderSampledImageArrayDynamicIndexing", f.f.shaderSampledImageArrayDynamicIndexing},
+                              {"shaderStorageBufferArrayDynamicIndexing", f.f.shaderStorageBufferArrayDynamicIndexing},
+                              {"shaderSampledImageArrayNonUniformIndexing",
+                               f.f12.shaderSampledImageArrayNonUniformIndexing},
+                              {"shaderStorageBufferArrayNonUniformIndexing",
+                               f.f12.shaderStorageBufferArrayNonUniformIndexing}})
         entry(name, yes(have), true, have);
     entry("samples.4x", yes(caps_.sampleCounts & 4), true, caps_.sampleCounts & 4);
     entry("samples.8x", yes(caps_.sampleCounts & 8), false, true);
@@ -1032,6 +1065,7 @@ bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysi
     entry("subgroup.compute_full_subgroups", yes(f.f13.computeFullSubgroups), false, true);
     entry("postDepthCoverage", yes(caps_.postDepthCoverage), false, true);
     entry("imageCubeArray", yes(f.f.imageCubeArray), false, true);
+    entry("depthBiasClamp", yes(f.f.depthBiasClamp), false, true);
     entry("copy_queue", yes(caps_.copyQueue), false, true);
     entry("external_memory_fd", yes(caps_.externalMemory), false, true);
     entry("timestamps", yes(caps_.timestamps), false, true);
@@ -1072,6 +1106,7 @@ VkDev::~VkDev() {
     for (auto& c : busyChunks) freeChunk(c);
     for (auto& c : freeChunks) freeChunk(c);
     for (VkDescriptorPool p : descPools) vkDestroyDescriptorPool(dev, p, nullptr);
+    for (VkDescriptorPool p : groupPools) vkDestroyDescriptorPool(dev, p, nullptr);
     if (queryPool) vkDestroyQueryPool(dev, queryPool, nullptr);
     if (pipelineCache) {
         size_t size = 0;
@@ -1081,8 +1116,14 @@ VkDev::~VkDev() {
             if (vkGetPipelineCacheData(dev, pipelineCache, &size, data.data()) == VK_SUCCESS) {
                 // Written beside, then moved over the old file: a reader never sees half of one.
                 const std::string tmp = cachePath + "." + std::to_string(uintptr_t(this)) + ".tmp";
-                std::ofstream(tmp, std::ios::binary).write(data.data(), std::streamsize(size));
-                std::rename(tmp.c_str(), cachePath.c_str());
+                // A failed write or move keeps the old cache; the message names no path.
+                std::ofstream out(tmp, std::ios::binary);
+                out.write(data.data(), std::streamsize(size));
+                out.close();
+                if (!out || std::rename(tmp.c_str(), cachePath.c_str()) != 0) {
+                    std::remove(tmp.c_str());
+                    std::fprintf(stderr, "[rhi][vulkan] pipeline cache not saved: writing or replacing it failed\n");
+                }
             }
         }
         vkDestroyPipelineCache(dev, pipelineCache, nullptr);
@@ -1228,6 +1269,7 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
     emi.pNext = &dai;
     if (exported) ai.pNext = &emi;
     b->allocationSize = mr.size;
+    b->vulkanUsage = ci.usage;
     const bool host = d.usage & kBufReadback;
     ai.memoryTypeIndex =
         host ? findMemory(mr.memoryTypeBits,
@@ -1235,6 +1277,7 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
                               VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
              : findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    b->memoryTypeIndex = ai.memoryTypeIndex;
     VK_CHECK(vkAllocateMemory(dev, &ai, nullptr, &b->memory));
     VK_CHECK(vkBindBufferMemory(dev, b->buffer, b->memory, 0));
     if (host) VK_CHECK(vkMapMemory(dev, b->memory, 0, VK_WHOLE_SIZE, 0, &b->mapped));
@@ -1258,6 +1301,8 @@ ExportedMemory VkDev::exportMemory(Buffer* b) {
     }
     out.size = x->allocationSize;
     out.dedicated = true;
+    out.vulkanUsage = x->vulkanUsage;
+    out.memoryTypeIndex = x->memoryTypeIndex;
     return out;
 }
 
@@ -1353,14 +1398,15 @@ BindGroup* VkDev::createBindGroup(const BindGroupDesc& d) {
     };
     VkResult r = VK_ERROR_OUT_OF_POOL_MEMORY;
     if (large) {
-        ai.descriptorPool = newPool(1);
-        descPools.insert(descPools.begin(), ai.descriptorPool);  // the shared pool stays at the back
+        ai.descriptorPool = newPool(1);  // sized for this group: allocation cannot run out
+        g->ownsPool = true;
+        groupPools.insert(ai.descriptorPool);
         r = vkAllocateDescriptorSets(dev, &ai, &g->set);
     } else if (!descPools.empty()) {
         ai.descriptorPool = descPools.back();
         r = vkAllocateDescriptorSets(dev, &ai, &g->set);
     }
-    if (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL) {
+    if (!large && (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL)) {
         ai.descriptorPool = newPool(1024);
         descPools.push_back(ai.descriptorPool);
         r = vkAllocateDescriptorSets(dev, &ai, &g->set);
@@ -1441,6 +1487,12 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
     if (!ve || ve->stage != kStageVertex || (fs && (!fe || fe->stage != kStageFragment)) ||
         d.bindGroupLayouts.size() > kMaxBindGroups || d.vertexBuffers.size() > kMaxVertexBuffers) {
         errors.report("render pipeline '%s': entry points not found in their modules, or too many groups or buffers",
+                      d.label);
+        return nullptr;
+    }
+    if (d.depth.depthBiasClamp != 0.0f && !features_.f.depthBiasClamp) {
+        errors.report("render pipeline '%s': a depth-bias clamp needs the depthBiasClamp feature, which this device "
+                      "lacks (manifest)",
                       d.label);
         return nullptr;
     }
@@ -1987,6 +2039,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     }
     batches.push_back({e->id, e->queue, serial});
     for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
+    for (VkBuf* b : e->takenBack) b->sync.reacquiring = false;
     for (auto it = garbage.rbegin(); it != garbage.rend() && !it->serial; ++it) it->serial = serial;
     open = nullptr;
     delete e;
@@ -2037,17 +2090,13 @@ void VkDev::collect() {
 // Recording
 // ---------------------------------------------------------------------------------------------------------------------
 
-void VkEnc::barrier(const char* what) {
+bool VkEnc::barrier(const char* what) {
+    if (!admitUses(dev->errors, uses, stateOf, what, queue == 1)) return false;
     dev->tally([](SyncCounters& k) { ++k.passes; });
-    checkResourceUses(dev->errors, uses, stateOf, what);
-    for (const Use& u : uses)
-        if (u.buffer && queue == 1 && (u.buffer->desc.usage & kBufExport))
-            dev->errors.report("%s: exported buffer '%s' is used on the main queue only", what, u.buffer->desc.label);
     if (dev->oracle()) {
         oracleBarrier(what);
-        return;
+        return true;
     }
-    if (Texture* t = mergeUses(uses)) dev->errors.report("%s: texture '%s' is used in two states", what, t->desc.label);
     for (const Use& u : uses) {
         if (u.texture) static_cast<VkTex*>(u.texture)->encoderUse = id;
         if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback)) {
@@ -2060,6 +2109,7 @@ void VkEnc::barrier(const char* what) {
     uses.clear();
     mergeWaits(waits, derived.waits);
     dev->record(cmd, derived);
+    return true;
 }
 
 void VkEnc::oracleBarrier(const char* what) {
@@ -2126,7 +2176,11 @@ RenderPass* VkEnc::beginRenderPass(const RenderPassDesc& d) {
         return nullptr;
     }
     appendRenderPassUses(uses, d);
-    barrier(d.label);
+    if (!barrier(d.label)) {
+        rules.end();
+        return nullptr;
+    }
+    markTablesSynced(d.bindGroups, kStageVertex | kStageFragment);
     VkRenderingAttachmentInfo colors[8] = {};
     uint32_t w = 0, h = 0;
     for (size_t i = 0; i < d.color.size() && i < 8; ++i) {
@@ -2192,7 +2246,11 @@ ComputePass* VkEnc::beginComputePass(const ComputePassDesc& d) {
         return nullptr;
     }
     appendComputePassUses(uses, d);
-    barrier(d.label);
+    if (!barrier(d.label)) {
+        rules.end();
+        return nullptr;
+    }
+    markTablesSynced(d.bindGroups, kStageCompute);
     cp.pipe = nullptr;
     return &cp;
 }
@@ -2203,7 +2261,7 @@ void VkEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, u
         return;
     uses.push_back(copySourceUse(src));
     uses.push_back(copyDestinationUse(dst));
-    barrier("copyTextureToBuffer");
+    if (!barrier("copyTextureToBuffer")) return;
     auto* t = static_cast<VkTex*>(src);
     VkBufferImageCopy r{};
     r.bufferOffset = dstOffset;
@@ -2217,7 +2275,7 @@ void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t d
     if (!outsidePass("copyBufferToBuffer") || !checkCopyBufferToBuffer(errors(), src, so, dst, dso, size)) return;
     uses.push_back(copySourceUse(src));
     uses.push_back(copyDestinationUse(dst));
-    barrier("copyBufferToBuffer");
+    if (!barrier("copyBufferToBuffer")) return;
     const VkBufferCopy r{so, dso, size};
     vkCmdCopyBuffer(cmd, static_cast<VkBuf*>(src)->buffer, static_cast<VkBuf*>(dst)->buffer, 1, &r);
 }
@@ -2225,7 +2283,7 @@ void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t d
 void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
     if (!outsidePass("clearBuffer") || !checkClearBuffer(errors(), b, offset, size)) return;
     uses.push_back(clearUse(b));
-    barrier("clearBuffer");
+    if (!barrier("clearBuffer")) return;
     vkCmdFillBuffer(cmd, static_cast<VkBuf*>(b)->buffer, offset, size, 0);
 }
 
@@ -2235,8 +2293,8 @@ NativePass* VkEnc::beginNativePass(const NativePassDesc& d) {
         uses.clear();
         return nullptr;
     }
+    if (!barrier(d.label)) return nullptr;
     rules.beginNative(d);
-    barrier(d.label);
     np.enc = this;
     np.open = true;
     return &np;
@@ -2259,10 +2317,12 @@ void VkEnc::handOff(Buffer* b) {
         errors().report("handOff: buffer '%s' is not an exported buffer the renderer holds", b ? b->desc.label : "(null)");
         return;
     }
+    // The release waits for this queue's uses of it: the derived state's, or every earlier command (oracle mode keeps
+    // no derived state).
     const SyncLocal& L = x->sync.now.local[0];
     VkBufferMemoryBarrier2 r{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-    r.srcStageMask = vkStages(L.writeStages | L.readStages);
-    r.srcAccessMask = vkAccess(L.writeAccess);
+    r.srcStageMask = dev->oracle() ? kAllStages : vkStages(L.writeStages | L.readStages);
+    r.srcAccessMask = dev->oracle() ? VK_ACCESS_2_MEMORY_WRITE_BIT : vkAccess(L.writeAccess);
     r.srcQueueFamilyIndex = dev->queues[0].family;
     r.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
     r.buffer = x->buffer;
@@ -2303,6 +2363,8 @@ void VkEnc::takeBack(Buffer* b) {
     x->sync.now = SyncCore{};
     x->sync.held = false;
     x->sync.heldFrom = 0;
+    x->sync.reacquiring = true;  // until this encoder is submitted: an upload would run before the acquisition
+    takenBack.push_back(x);
 }
 void VkEnc::handOff(Texture* t) {
     errors().report("handOff: texture '%s': Vulkan hands off exported buffers only", t ? t->desc.label : "(null)");

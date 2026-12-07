@@ -11,8 +11,10 @@ rc=0
 if [ "$(uname -s)" = Darwin ]; then
   # Metal reads its validation switches when the process starts.
   MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert "$bin" --backend metal --out "$out" || rc=1
-  # The pipeline cache is off under Metal shader validation, so its case runs again without (no output files).
-  PALLADION_REQUIRE_PIPELINE_CACHE=1 "$bin" --backend metal --no-validation --gtest_filter='PipelineCache.*' || rc=1
+  # The pipeline cache is off under Metal shader validation (an archive of instrumented pipelines does not load
+  # again), so its case runs again under the debug layer alone: API validation on, shader validation off.
+  MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert PALLADION_REQUIRE_PIPELINE_CACHE=1 "$bin" --backend metal \
+    --api-validation-only --gtest_filter='PipelineCache.*' || rc=1
   # Root I6's fallback route to Metal: every module through SPIRV-Cross.
   MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert "$bin" --backend metal --spirv-cross \
     --out "$out" || rc=1

@@ -80,6 +80,8 @@ ParameterBlock<TableParams> gTable;
 [numthreads(64, 1, 1)]
 void csTable(uint3 t : SV_DispatchThreadID) {
     uint i = t.x;
-    float4 v = gTable.textures[i].SampleLevel(gTable.samplers[i & 1], float2(0.5, 0.5), 0.0);
-    gTable.out[i] = codes(v) + gTable.buffers[i % 3][0];
+    // Each invocation indexes its own element: the indices are non-uniform and marked so (rhi.h).
+    float4 v = gTable.textures[NonUniformResourceIndex(i)].SampleLevel(gTable.samplers[NonUniformResourceIndex(i & 1)],
+                                                                       float2(0.5, 0.5), 0.0);
+    gTable.out[i] = codes(v) + gTable.buffers[NonUniformResourceIndex(i % 3)][0];
 }

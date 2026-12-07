@@ -156,13 +156,16 @@ bool checkTextureDesc(Errors& err, const TextureDesc& d, const Caps& caps) {
 
 bool checkTextureViewDesc(Errors& err, const TextureBase& t, const TextureViewDesc& v) {
     const TextureDesc& d = t.desc;
+    const bool cube = v.arrayLayers == 6 && d.dimension == TextureDimension::Cube;  // only a Cube is cube-compatible
     const bool layersOk = v.dimension == TextureDimension::D2     ? v.arrayLayers == 1
-                          : v.dimension == TextureDimension::Cube ? v.arrayLayers == 6 && d.width == d.height
+                          : v.dimension == TextureDimension::Cube ? cube
                                                                   : v.arrayLayers >= 1;
-    if (t.root != &t || t.imported || v.mipLevels == 0 || v.baseMip + v.mipLevels > d.mipLevels || !layersOk ||
-        v.baseLayer + v.arrayLayers > d.arrayLayers || (d.sampleCount > 1 && v.dimension != TextureDimension::D2)) {
+    // Compared by subtraction: the sums could wrap.
+    if (t.root != &t || t.imported || v.mipLevels == 0 || v.baseMip >= d.mipLevels ||
+        v.mipLevels > d.mipLevels - v.baseMip || !layersOk || v.baseLayer >= d.arrayLayers ||
+        v.arrayLayers > d.arrayLayers - v.baseLayer || (d.sampleCount > 1 && v.dimension != TextureDimension::D2)) {
         err.report("texture view '%s' of '%s': mips %u+%u and layers %u+%u as %s do not fit the texture (a view is "
-                   "made of a texture, not of a view or an imported surface)",
+                   "made of a texture, not of a view or an imported surface; a cube view of a cube texture)",
                    v.label, d.label, v.baseMip, v.mipLevels, v.baseLayer, v.arrayLayers,
                    v.dimension == TextureDimension::D2 ? "2D" : v.dimension == TextureDimension::Cube ? "a cube" : "an array");
         return false;
@@ -263,7 +266,7 @@ bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g, uint32_t maxAr
                                    need == kBufUniform ? "uniform" : "storage");
                         return false;
                     }
-                    if (e->offset + e->size > e->buffer->desc.size || e->offset >= e->buffer->desc.size) {
+                    if (e->offset >= e->buffer->desc.size || e->size > e->buffer->desc.size - e->offset) {
                         err.report("bind group '%s': binding %u's range lies outside buffer '%s'", d.label, le.binding,
                                    e->buffer->desc.label);
                         return false;
@@ -305,6 +308,15 @@ bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g, uint32_t maxAr
                     }
                     break;
             }
+            // A table's resources are untracked, so nothing that can be handed off may be in one (rule 3 tracks it).
+            const bool handOffable =
+                (r.buffer && (r.buffer->desc.usage & kBufExport)) || (r.texture && rootOf(r.texture)->imported);
+            if (r.table && handOffable) {
+                err.report("bind group '%s': binding %u element %u is a resource that can be handed off (an exported "
+                           "buffer or an imported surface), which a resource table cannot hold",
+                           d.label, le.binding, el);
+                return false;
+            }
             g->resources.push_back(r);
         }
     }
@@ -335,7 +347,7 @@ bool checkCopyTextureToBuffer(Errors& err, Texture* src, Buffer* dst, uint64_t d
     }
     if (bytesPerRow % 256 || bytesPerRow % formatInfo(t.format).bytesPerTexel ||
         bytesPerRow < t.width * formatInfo(t.format).bytesPerTexel ||
-        dstOffset + uint64_t(bytesPerRow) * t.height > dst->desc.size) {
+        dstOffset > dst->desc.size || uint64_t(bytesPerRow) * t.height > dst->desc.size - dstOffset) {
         err.report("copyTextureToBuffer: rows of %u bytes from %llu do not fit texture '%s' into buffer '%s' "
                    "(a multiple of 256, at least a row)",
                    bytesPerRow, (unsigned long long)dstOffset, t.label, dst->desc.label);
@@ -359,7 +371,8 @@ bool checkCopyBufferToBuffer(Errors& err, Buffer* src, uint64_t so, Buffer* dst,
         err.report("copyBufferToBuffer: needs a copy-source and a copy-destination buffer");
         return false;
     }
-    if (so + size > src->desc.size || dso + size > dst->desc.size || (so | dso | size) % 4 || size == 0) {
+    if (so > src->desc.size || size > src->desc.size - so || dso > dst->desc.size || size > dst->desc.size - dso ||
+        (so | dso | size) % 4 || size == 0) {
         err.report("copyBufferToBuffer: range out of bounds or not a multiple of 4 ('%s' -> '%s')", src->desc.label,
                    dst->desc.label);
         return false;
@@ -372,7 +385,8 @@ bool checkCopyBufferToBuffer(Errors& err, Buffer* src, uint64_t so, Buffer* dst,
 }
 
 bool checkClearBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
-    if (!b || !(b->desc.usage & kBufCopyDst) || (offset | size) % 4 || offset + size > b->desc.size || size == 0) {
+    if (!b || !(b->desc.usage & kBufCopyDst) || (offset | size) % 4 || offset > b->desc.size ||
+        size > b->desc.size - offset || size == 0) {
         err.report("clearBuffer: needs a copy-destination buffer and an in-bounds range, multiples of 4");
         return false;
     }
@@ -380,7 +394,8 @@ bool checkClearBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
 }
 
 bool checkWriteBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
-    if (!b || !(b->desc.usage & kBufCopyDst) || offset + size > b->desc.size || (offset | size) % 4) {
+    if (!b || !(b->desc.usage & kBufCopyDst) || offset > b->desc.size || size > b->desc.size - offset ||
+        (offset | size) % 4) {
         err.report("writeBuffer: needs a copy-destination buffer and an in-bounds range, multiples of 4");
         return false;
     }
@@ -418,7 +433,6 @@ TextureState shaderState(const Texture* root) {
 void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderStages) {
     // A table's resources are used until the group has been declared for these stages once.
     const uint32_t tableStages = g.hasTable ? shaderStages & ~g.tableSynced : 0u;
-    g.tableSynced |= shaderStages;
     for (const GroupResource& r : g.resources) {
         const uint32_t stages = shaderUseStages(r.visibility & (r.table ? tableStages : ~0u) & shaderStages);
         if (!stages || (!r.texture && !r.buffer)) continue;
@@ -433,6 +447,10 @@ void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderS
                                                         : kAccShaderRead;
         out.push_back(u);
     }
+}
+
+void markTablesSynced(std::span<BindGroup* const> groups, uint32_t shaderStages) {
+    for (BindGroup* g : groups) static_cast<const GroupBase*>(g)->tableSynced |= shaderStages;
 }
 
 bool appendNativeUses(Errors& err, std::vector<Use>& out, const NativePassDesc& d, bool tileStage) {
@@ -540,12 +558,15 @@ Use uploadUse(Texture* t) {
             kAccTransferWrite};
 }
 
-bool checkResourceUses(Errors& err, std::span<const Use> merged, StateOf stateOf, const char* what) {
+bool checkResourceUses(Errors& err, std::span<const Use> merged, StateOf stateOf, const char* what, bool copyQueue) {
     bool ok = true;
     for (const Use& u : merged) {
         const SyncState& st = stateOf(u);
         const char* label = u.texture ? u.texture->desc.label : u.buffer->desc.label;
-        if (st.held) {
+        if (copyQueue && u.buffer && (u.buffer->desc.usage & kBufExport)) {
+            err.report("%s: exported buffer '%s' is used on the main queue only", what, label);
+            ok = false;
+        } else if (st.held) {
             err.report("%s: '%s' is handed off and not taken back", what, label);
             ok = false;
         } else if (st.table &&
@@ -557,9 +578,23 @@ bool checkResourceUses(Errors& err, std::span<const Use> merged, StateOf stateOf
     return ok;
 }
 
+bool admitUses(Errors& err, std::vector<Use>& uses, StateOf stateOf, const char* what, bool copyQueue) {
+    bool ok = true;
+    if (Texture* t = mergeUses(uses)) {
+        err.report("%s: texture '%s' is used in two states", what, t->desc.label);
+        ok = false;
+    }
+    if (!checkResourceUses(err, uses, stateOf, what, copyQueue)) ok = false;
+    if (!ok) uses.clear();
+    return ok;
+}
+
 bool checkUploadTarget(Errors& err, const SyncState& st, const char* label) {
-    if (st.held || st.table) {
-        err.report("upload into '%s', which is %s", label, st.held ? "handed off" : "in a resource table (read-only)");
+    if (st.held || st.table || st.reacquiring) {
+        err.report("upload into '%s', which is %s", label,
+                   st.held    ? "handed off"
+                   : st.table ? "in a resource table (read-only)"
+                              : "taken back by the open encoder (upload after submitting it)");
         return false;
     }
     return true;

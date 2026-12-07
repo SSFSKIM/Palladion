@@ -167,7 +167,8 @@ TEST_F(PipelineCache, PipelinesComeFromTheCacheAndFromWorkerThreadsWithTheSameFr
         recordObservation("pipeline_cache", "off under Metal shader validation");
         const char* req = std::getenv("PALLADION_REQUIRE_PIPELINE_CACHE");
         if (req && std::strcmp(req, "1") == 0) FAIL() << "the pipeline cache is off, and PALLADION_REQUIRE_PIPELINE_CACHE=1";
-        GTEST_SKIP() << "the pipeline cache is off under Metal shader validation (run_battery.sh runs this case without)";
+        GTEST_SKIP() << "the pipeline cache is off under Metal shader validation (run_battery.sh runs it again under "
+                        "the debug layer alone)";
     }
     std::string seen;
     for (const Round* r : {&cold, &warm, &mixed, &full})

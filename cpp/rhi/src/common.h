@@ -188,8 +188,11 @@ struct Use {
 
 // Uses of every resource a bind group lets the given shader stages touch (ShaderStage bits). Storage textures and
 // writable storage buffers are writes. A table's resources are used (read) only until the group has been declared
-// once for those stages: their earlier writes are waited for then, and they are not written later.
+// once for those stages: their earlier writes are waited for then, and they are not written later. Records nothing:
+// markTablesSynced does, once the pass is admitted.
 void appendGroupUses(std::vector<Use>&, const GroupBase&, uint32_t shaderStages);
+// The groups' tables have been declared for these stages (ShaderStage bits) by an admitted pass.
+void markTablesSynced(std::span<BindGroup* const>, uint32_t shaderStages);
 // A native pass's declaration as uses (false after an error: a texture used two ways, a stage this backend lacks).
 bool appendNativeUses(Errors&, std::vector<Use>&, const NativePassDesc&, bool tileStage);
 void appendRenderPassUses(std::vector<Use>&, const RenderPassDesc&);
@@ -243,6 +246,7 @@ struct SyncState {
     SyncCore now;
     bool table = false;        // in a resource table: from then on only shaders read it
     bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
+    bool reacquiring = false;  // taken back by the open encoder, which is not yet submitted
     SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
@@ -285,10 +289,16 @@ bool noLayouts(TextureState, TextureState);
 
 using StateOf = SyncState& (*)(const Use&);
 
-// The rules on a pass's merged uses that hold for resources, not for the pass: a handed-off resource is not used, and a
-// table's resource is only read by shaders. Reports each break; false if any.
-bool checkResourceUses(Errors&, std::span<const Use> merged, StateOf, const char* what);
-// An upload's target: not handed off, not in a table.
+// The rules on a pass's merged uses that hold for resources, not for the pass: a handed-off resource is not used, a
+// table's resource is only read by shaders, and an exported buffer is used on the main queue only (`copyQueue`: the
+// uses are on the copy queue). Reports each break; false if any.
+bool checkResourceUses(Errors&, std::span<const Use> merged, StateOf, const char* what, bool copyQueue);
+// Merges a pass's or copy's uses and checks them (a texture in one state, checkResourceUses). On a break, reports it,
+// clears `uses` and returns false: the backend then refuses the pass or copy before recording anything or changing
+// any synchronisation state.
+bool admitUses(Errors&, std::vector<Use>& uses, StateOf, const char* what, bool copyQueue);
+// An upload's target: not handed off, not in a table, and not taken back by the open encoder (the upload would run
+// before that encoder's take-back).
 bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 // Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
 void markTables(const GroupBase&, StateOf);

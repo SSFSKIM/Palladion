@@ -19,6 +19,10 @@ struct Run {
     bool validation = true;
     bool requireGpu = false;
     bool spirvCross = false;  // Metal through SPIRV-Cross (root I6's fallback route)
+    // Metal with the debug layer (API validation) and without shader validation, for the pipeline cache's case: an
+    // archive of shader-validated pipelines does not load again, so the cache is off under shader validation.
+    bool apiValidationOnly = false;
+    uint32_t consumerErrors = 0;  // validation errors of the hand-off case's own Vulkan consumer device
     std::string out;  // "": no files
     std::unique_ptr<Device> dev;
     std::map<std::string, uint64_t> gpuNs;
@@ -74,7 +78,7 @@ void writeManifest() {
     j += "  \"adapter\": " + jsonString(c.adapter) + ",\n";
     j += "  \"driver\": " + jsonString(c.driverVersion) + ",\n";
     j += std::string("  \"validation\": ") + (c.validation ? "true" : "false") + ",\n";
-    j += "  \"errors\": " + std::to_string(r.dev->errorCount()) + ",\n";
+    j += "  \"errors\": " + std::to_string(r.dev->errorCount() + r.consumerErrors) + ",\n";
     const SyncCounters k = r.dev->syncCounters();
     j += "  \"sync\": {\"passes\": " + std::to_string(k.passes) + ", \"barriers\": " + std::to_string(k.barriers) +
          ", \"full_barriers\": " + std::to_string(k.fullBarriers) +
@@ -115,6 +119,8 @@ void writeManifest() {
 }  // namespace
 
 Device* device() { return run().dev.get(); }
+bool validating() { return run().validation; }
+void recordConsumerErrors(uint32_t n) { run().consumerErrors += n; }
 
 std::unique_ptr<Device> makeDevice(DeviceOptions o) {
     o.validation = run().validation;
@@ -296,11 +302,35 @@ Sampler* Case::sampler(const SamplerDesc& sd) {
     return s;
 }
 
+void Case::identicalUnderOracle(const std::function<void(std::vector<uint8_t>&)>& body) {
+    std::vector<uint8_t> derived, oracle;
+    body(derived);
+    if (HasFatalFailure()) return;
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    std::unique_ptr<Device> od = makeDevice(o);
+    ASSERT_TRUE(od) << "the oracle's device";
+    Device* saved = dev_;
+    const size_t mark = cleanup_.size();
+    dev_ = od.get();
+    body(oracle);
+    while (cleanup_.size() > mark) {  // its objects go before it does
+        cleanup_.back()();
+        cleanup_.pop_back();
+    }
+    dev_ = saved;
+    EXPECT_EQ(od->errorCount(), 0u) << "errors on the oracle's device";
+    size_t first = 0;
+    while (first < derived.size() && first < oracle.size() && derived[first] == oracle[first]) ++first;
+    EXPECT_TRUE(derived == oracle) << "derived synchronisation differs from the oracle: " << derived.size() << " and "
+                                   << oracle.size() << " bytes, first difference at byte " << first;
+}
+
 SubmitSerial Case::submitTimed(CommandEncoder* enc, const std::string& name, uint32_t first) {
     const uint32_t last = enc->writeTimestamp();
     const SubmitSerial s = dev_->submit(enc);
     dev_->wait(s);
-    if (dev_->caps().timestamps && first != ~0u && last != ~0u) {
+    if (onRunDevice() && dev_->caps().timestamps && first != ~0u && last != ~0u) {
         std::vector<uint64_t> ts(last + 1);
         if (dev_->readTimestamps(s, ts)) recordGpuTime(name, ts[last] - ts[first]);
     }
@@ -339,18 +369,23 @@ int main(int argc, char** argv) {
             r.validation = false;
         } else if (a == "--spirv-cross") {
             r.spirvCross = true;
+        } else if (a == "--api-validation-only") {
+            r.apiValidationOnly = true;
+            r.validation = false;  // the device's validation option asks for shader validation too
         } else {
             std::fprintf(stderr, "unknown argument %s\n", a.c_str());
             return 2;
         }
     }
     if (!backendGiven) {
-        std::fprintf(stderr, "usage: %s --backend metal|vulkan [--out DIR] [--no-validation] [--spirv-cross]\n",
+        std::fprintf(stderr,
+                     "usage: %s --backend metal|vulkan [--out DIR] [--no-validation | --api-validation-only] "
+                     "[--spirv-cross]\n",
                      argv[0]);
         return 2;
     }
-    if (r.spirvCross && r.backend != Backend::Metal) {
-        std::fprintf(stderr, "--spirv-cross is a Metal route\n");
+    if ((r.spirvCross || r.apiValidationOnly) && r.backend != Backend::Metal) {
+        std::fprintf(stderr, "--spirv-cross and --api-validation-only are Metal's\n");
         return 2;
     }
     const char* req = std::getenv("PALLADION_REQUIRE_GPU");
@@ -361,13 +396,16 @@ int main(int argc, char** argv) {
     r.dev = createDevice(r.backend, o);
     if (r.dev) {
         const Caps& c = r.dev->caps();
+        std::string validation = c.validation ? "on" : "off";
+        for (auto& [k, v] : c.manifest)
+            if (k == "validation" && !c.validation) validation = v;  // Metal's debug layer alone: "api"
         std::printf("[battery] %s on %s (%s), validation %s\n", runName().c_str(), c.adapter.c_str(),
-                    c.driverVersion.c_str(), c.validation ? "on" : "off");
+                    c.driverVersion.c_str(), validation.c_str());
         std::string m;
         for (auto& [k, v] : c.manifest) m += (m.empty() ? "" : ", ") + k + "=" + v;
         std::printf("[battery] capability manifest: %s\n", m.c_str());
-        if (r.validation && !c.validation) {
-            std::fprintf(stderr, "[battery] validation was requested and is not active\n");
+        if ((r.validation && !c.validation) || (r.apiValidationOnly && validation != "api")) {
+            std::fprintf(stderr, "[battery] the requested validation is not active (%s)\n", validation.c_str());
             return 1;
         }
         if (!r.out.empty()) std::filesystem::create_directories(backendDir() + "/frames");
@@ -375,7 +413,7 @@ int main(int argc, char** argv) {
     const int rc = RUN_ALL_TESTS();
     int errors = 0;
     if (r.dev) {
-        errors = int(r.dev->errorCount());
+        errors = int(r.dev->errorCount() + r.consumerErrors);
         writeManifest();
         const SyncCounters k = r.dev->syncCounters();
         std::printf("[battery] %s: %llu passes and copies, %llu barriers (%llu full), %llu queue waits\n",

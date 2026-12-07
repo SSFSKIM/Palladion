@@ -14,7 +14,10 @@
 //     and the stages that touch it (NativePassDesc), and the backend derives its synchronisation the same way. An
 //     array binding is a resource table: its resources are read-only from the moment the group is created (any later
 //     write, upload included, is an error), the first pass that declares the group waits for their earlier writes,
-//     and no later use of them through the table is tracked.
+//     and no later use of them through the table is tracked. A table cannot hold what can be handed off (rule 3).
+//     A pass or copy whose declaration breaks a rule on its resources (one in two states, a handed-off resource, a
+//     table's resource written, an exported buffer on the copy queue) is refused: nothing is recorded, beginRenderPass,
+//     beginComputePass and beginNativePass return null, and the error is counted.
 //     The backends derive, per resource, only the dependencies a hazard needs (read after write, write after write,
 //     write after read, Vulkan layout changes), at the stages that touch it, and nothing where there is none; across
 //     the copy queue they derive the waits of one queue on the other the same way. Device::syncCounters shows what
@@ -30,7 +33,9 @@
 //     submission that handed it off: on Metal observed on the CPU (completed, notifyCompleted: VideoToolbox takes no
 //     GPU fence), on Vulkan by waiting on the exported timeline (exportTimeline) for that serial. The renderer takes it
 //     back only once the consumer has released it (the encoder returned that frame and let go of its input): the
-//     completion proves the producer finished, not that the consumer did.
+//     completion proves the producer finished, not that the consumer did. A handed-off resource cannot be destroyed
+//     (an error) until it has been taken back and that encoder submitted, and an upload into it (writeBuffer,
+//     writeTexture) is refused until then too: uploads run before the encoder that takes it back.
 //
 // Everything a pass writes (attachments stored, writable bindings, copy destinations) is visible to every later pass
 // and copy of the same device, and to the CPU through mapRead once the writing submission has completed.
@@ -41,7 +46,11 @@
 //    synchronisation, whatever mips and layers it selects: a pass that reads one mip and writes the next does so
 //    through storage bindings (a texture with storage usage is in one state for every shader access).
 //  * An attachment, a copy source and the target of writeTexture are one mip of one layer: a single-mip, single-layer
-//    texture or a view of one.
+//    texture or a view of one. A cube view is made of a Cube texture.
+//  * An index into an array binding that may differ between the invocations of one draw or dispatch is marked
+//    NonUniformResourceIndex(i) in Slang; both backends then index tables of textures, read-only storage buffers and
+//    samplers non-uniformly (Vulkan's descriptor-indexing features for them are required by the capability manifest;
+//    Metal argument buffers index freely).
 //  * Resources reach shaders only through bind groups, at most kMaxBindGroups per pipeline. A group's layout is
 //    generated from a Slang ParameterBlock (palladion/rhi/shader.h): the group index is the block's declaration order,
 //    a binding's number is its field index, every field is a resource (uniform data sits in a ConstantBuffer<T> field).
@@ -169,6 +178,11 @@ struct ExportedMemory {
     int fd = -1;
     uint64_t size = 0;       // of the allocation, at least the buffer's size
     bool dedicated = false;  // a dedicated allocation (CUDA_EXTERNAL_MEMORY_DEDICATED)
+    // For a Vulkan importer on the same physical device, which must match the exporter's: the VkBufferUsageFlags of
+    // the buffer (an importing dedicated buffer is created with them, the same size, exclusive sharing and the opaque
+    // fd handle type) and the allocation's memory type index.
+    uint32_t vulkanUsage = 0;
+    uint32_t memoryTypeIndex = 0;
 };
 
 struct BufferDesc {
@@ -336,6 +350,8 @@ struct DepthState {
     // Depth bias, added to each fragment's depth before the test and the write: constant * r + slopeScale * m, where m
     // is the primitive's largest depth slope in x or y and r the format's smallest step near the primitive's depth
     // (2^(e - 23) for Depth32Float, e the exponent of its largest depth), limited to clamp in size when clamp != 0.
+    // A nonzero clamp needs Vulkan's depthBiasClamp feature (manifest entry depthBiasClamp); without it the pipeline is
+    // refused.
     float depthBias = 0.0f, depthBiasSlopeScale = 0.0f, depthBiasClamp = 0.0f;
 };
 
@@ -580,7 +596,8 @@ struct DeviceOptions {
                              // in flight, and proved so by the battery
     // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed
     // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
-    // shader validation, whose instrumented pipelines do not archive.
+    // shader validation (MTL_SHADER_VALIDATION=1), whose instrumented pipelines do not archive; the debug layer alone
+    // (MTL_DEBUG_LAYER=1, manifest entry validation=api) keeps it.
     const char* pipelineCache = "";
     // Metal: shader modules use ShaderSource::mslSpirvCross (SPIR-V through SPIRV-Cross, root I6's fallback) instead of
     // Slang's own Metal output.
