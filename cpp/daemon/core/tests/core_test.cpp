@@ -100,6 +100,23 @@ TEST(BuildId, FollowsTheBytesOfTheFile) {
   EXPECT_EQ(pd::build_id_of_self(), pd::build_id_of_self());
 }
 
+TEST(BuildId, TheSidecarNamesTheRunningImageAndItsFile) {
+  TempDir dir;
+  const fs::path sidecar = dir.path() / "test.build-id";
+  pd::write_build_id_sidecar(sidecar);
+  std::ifstream in(sidecar);
+  std::string id;
+  std::uint64_t size = 0, mtime = 0, inode = 0;
+  in >> id >> size >> mtime >> inode;
+  const pd::SelfImage self = pd::self_image();
+  EXPECT_EQ(id, pd::to_hex(self.id));
+  EXPECT_EQ(size, self.size);
+  EXPECT_EQ(mtime, self.mtime_ns);
+  EXPECT_EQ(inode, self.inode);
+  EXPECT_GT(size, 0u);
+  EXPECT_FALSE(fs::exists(sidecar.native() + "." + std::to_string(::getpid()) + ".tmp"));
+}
+
 TEST(JobRegistry, RefusesDuplicatesAndListsNamesSorted) {
   pd::JobRegistry r;
   pd::register_builtin_jobs(r, false);
@@ -113,6 +130,7 @@ TEST(JobRegistry, RefusesDuplicatesAndListsNamesSorted) {
   EXPECT_NE(t.find("test.hang"), nullptr);
   EXPECT_NE(t.find("test.hold"), nullptr);
   EXPECT_NE(t.find("test.echo"), nullptr);
+  EXPECT_NE(t.find("test.pause_store"), nullptr);
 }
 
 TEST(JobRegistry, LinkedLibrariesRegisterThemselves) {

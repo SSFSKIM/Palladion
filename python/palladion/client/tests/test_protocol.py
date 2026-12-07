@@ -27,9 +27,27 @@ def test_frame_header_layout():
 
 
 def _body(frame: bytes) -> bytes:
-    length, kind = protocol.HEADER.unpack_from(frame)
+    length, kind = protocol.check_header(frame[:8])
     assert kind == protocol.MESSAGE and length == len(frame) - 8
     return frame[8:]
+
+
+def test_check_header_refuses_before_the_body():
+    assert protocol.check_header(struct.pack("<IB3x", 5, 1)) == (5, 1)
+    assert protocol.check_header(struct.pack("<IB3x", 9, 2), (protocol.RESOURCE, 9)) == (9, 2)
+    bad = {
+        "reserved": struct.pack("<IBBBB", 5, 1, 0, 1, 0),
+        "type": struct.pack("<IB3x", 5, 7),
+        "oversized message": struct.pack("<IB3x", protocol.MAX_MESSAGE + 1, 1),
+        "unannounced resource": struct.pack("<IB3x", 5, 2),
+    }
+    for why, header in bad.items():
+        with pytest.raises(ProtocolError):
+            protocol.check_header(header)
+    with pytest.raises(ProtocolError):  # a resource of another size than announced
+        protocol.check_header(struct.pack("<IB3x", 8, 2), (protocol.RESOURCE, 9))
+    with pytest.raises(ProtocolError):  # a message where the announced resource was due
+        protocol.check_header(struct.pack("<IB3x", 9, 1), (protocol.RESOURCE, 9))
 
 
 def test_submit_carries_roots_payload_and_resource_sizes():
@@ -65,13 +83,26 @@ def test_parse_reads_a_result():
     assert protocol.parse(_result(b"xyz")) == protocol.Result(3, w.JobStatus.Failed, "why", b"xyz", (4,))
 
 
-@pytest.mark.parametrize("cut", [0, 4, 8, 12, 20])
-def test_parse_turns_unreadable_bytes_into_protocol_errors(cut):
-    body = _result(b"xyz")
-    with pytest.raises(ProtocolError):
-        protocol.parse(body[:cut])
+def test_parse_turns_every_truncation_into_an_error_or_the_whole_message():
+    # Reads past the end raise; nothing is silently cut short.
+    body = _result(b"xyz" * 40)
+    whole = protocol.parse(body)
+    for cut in range(len(body)):
+        try:
+            got = protocol.parse(body[:cut])
+        except ProtocolError:
+            continue
+        assert got == whole, f"a prefix of {cut} bytes read as {got!r}"
     with pytest.raises(ProtocolError):
         protocol.parse(b"\xff\xff\xff\x7fPLDD" + bytes(16))
+
+
+def test_a_vector_that_runs_past_the_end_raises():
+    body = bytearray(_result(b"xyz"))
+    i = body.index(b"xyz") - 4  # the payload's length prefix
+    struct.pack_into("<I", body, i, 1 << 20)
+    with pytest.raises(ProtocolError, match="past the end"):
+        protocol.parse(bytes(body))
 
 
 def test_parse_refuses_a_foreign_identifier():

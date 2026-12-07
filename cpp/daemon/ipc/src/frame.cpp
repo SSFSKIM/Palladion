@@ -29,7 +29,7 @@ void FrameReader::feed(std::span<const std::uint8_t> bytes) {
   buf_.insert(buf_.end(), bytes.begin(), bytes.end());
 }
 
-FrameReader::Status FrameReader::next(Frame& out, std::string& error) {
+FrameReader::Status FrameReader::next(Frame& out, std::string& error, const HeaderCheck& check) {
   if (broken_) {
     error = "the stream already broke the framing";
     return Status::Malformed;
@@ -54,6 +54,13 @@ FrameReader::Status FrameReader::next(Frame& out, std::string& error) {
     error = "a message frame of " + std::to_string(length) + " bytes is over the limit of " +
             std::to_string(kMaxMessageBytes);
     return Status::Malformed;
+  }
+  if (check) {
+    if (std::string why = check(static_cast<FrameType>(type), length); !why.empty()) {
+      broken_ = true;
+      error = std::move(why);
+      return Status::Malformed;
+    }
   }
   if (buffered() - kHeaderSize < length) return Status::NeedMore;
   out.type = static_cast<FrameType>(type);

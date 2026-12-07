@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -27,6 +28,7 @@ namespace palladion::daemon::ipc {
 
 inline constexpr std::size_t kHeaderSize = 8;
 inline constexpr std::uint32_t kMaxMessageBytes = 64u << 20;
+inline constexpr std::uint64_t kMaxResourceBytes = 0xFFFFFFFFu;  // a frame's length field
 
 enum class FrameType : std::uint8_t { Message = 1, Resource = 2 };
 
@@ -45,9 +47,12 @@ struct Frame {
 class FrameReader {
  public:
   enum class Status { NeedMore, Frame, Malformed };
+  // Judges a well-formed header before any of its body is taken: returns an empty
+  // string to accept it, or why it is refused (the stream is then malformed).
+  using HeaderCheck = std::function<std::string(FrameType type, std::uint32_t length)>;
 
   void feed(std::span<const std::uint8_t> bytes);
-  Status next(Frame& out, std::string& error);
+  Status next(Frame& out, std::string& error, const HeaderCheck& check = {});
   // Bytes received but not yet returned as a frame.
   std::size_t buffered() const noexcept { return buf_.size() - pos_; }
 

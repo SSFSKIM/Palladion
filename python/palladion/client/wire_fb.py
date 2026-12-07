@@ -17,6 +17,7 @@ class JobStatus(object):
     UnknownJob = 2
     BadPayload = 3
     Internal = 4
+    Withdrawn = 5
 
 
 class Body(object):
@@ -29,6 +30,7 @@ class Body(object):
     Started = 6
     Result = 7
     ProtocolError = 8
+    Withdraw = 9
 
 
 class MeasureItem(object):
@@ -840,6 +842,46 @@ def SubmitStartResourcesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
 
 def SubmitEnd(builder):
+    return builder.EndObject()
+
+
+
+class Withdraw(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Withdraw()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWithdraw(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WithdrawBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x44\x44", size_prefixed=size_prefixed)
+
+    # Withdraw
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Withdraw
+    def Request(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
+def WithdrawStart(builder):
+    builder.StartObject(1)
+
+def WithdrawAddRequest(builder, request):
+    builder.PrependUint64Slot(0, request, 0)
+
+def WithdrawEnd(builder):
     return builder.EndObject()
 
 

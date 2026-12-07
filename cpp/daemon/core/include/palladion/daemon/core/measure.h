@@ -41,7 +41,8 @@ using CacheKey = std::array<std::uint8_t, 32>;
 // is never read by another build. An entry appears by rename of a finished temporary
 // file in the same directory, so a kill at any instant leaves either the whole entry
 // or none; an entry that does not verify or names another key is a miss and is
-// replaced. Temporary files a kill leaves behind (".<key>.<pid>.<n>.tmp") are never read.
+// replaced. Temporary files a kill leaves behind (".<key>.<random>.tmp", created
+// exclusively) are never read.
 class TypesetCache {
  public:
   TypesetCache(std::filesystem::path dir, std::string_view build_id_hex);
@@ -56,6 +57,12 @@ class TypesetCache {
   std::filesystem::path dir_;
   std::string build_id_;
 };
+
+// Test-only (palladiond --test-jobs installs one): called at each stage of every
+// TypesetCache::store, so a test can stop the daemon at a chosen point of publication.
+enum class StoreStage { BeforeWrite, Written, Renamed };
+using StoreHook = void (*)(StoreStage stage, const std::filesystem::path& entry);
+void set_store_hook(StoreHook hook) noexcept;
 
 // Measures through the library, `inputs.size()` items in one call; throws JobError if
 // the library refuses the batch as a whole.

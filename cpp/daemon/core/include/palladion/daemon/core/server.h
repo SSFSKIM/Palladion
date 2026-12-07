@@ -14,6 +14,11 @@ struct ServerOptions {
   const JobRegistry* jobs = nullptr;
   // When >= 0, "ready <pid>\n" is written here once the socket listens, and it is closed.
   int ready_fd = -1;
+  // When >= 0, a descriptor of the start lock (beside the socket) that the starter holds
+  // with flock; it is closed once the socket listens, which releases the lock if the
+  // starter has let go of it too. Starting thereby stays owned until the socket is
+  // published or this process dies.
+  int lock_fd = -1;
   // Exit after this long with no job queued or running; zero never.
   std::chrono::seconds idle_exit{3600};
 };

@@ -1,0 +1,74 @@
+// The life of a job inside palladiond (owner K3): the serial queue and the one worker
+// that runs it, apart from the sockets (server.cpp).
+//
+//   queued --admit--> running --finish--> handing off --handed_off()--> (next admit)
+//      \--withdraw()--> withdrawn (never runs)
+//
+// Admission and withdrawal take the same lock, so a request is either withdrawn or
+// admitted, never both. A finished job's Result must have begun to reach its client's
+// socket (or that client be gone) before the next job is admitted: the loop calls
+// handed_off() then. That
+// is what lets a client whose deadline has passed look at its socket first and kill only
+// when nothing is there: no other client's job can be running on its time (FD14).
+#pragma once
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "palladion/daemon/core/jobs.h"
+
+namespace palladion::daemon {
+
+struct QueuedJob {
+  std::uint64_t conn = 0;
+  std::uint64_t request = 0;
+  std::string name;
+  const JobRegistry::Job* job = nullptr;
+  Roots roots;
+  Bytes payload;
+  std::vector<Bytes> resources;
+};
+
+struct JobEvent {
+  bool started = false;  // else finished
+  std::uint64_t conn = 0;
+  std::uint64_t request = 0;
+  wire::JobStatus status = wire::JobStatus::Ok;
+  std::string message;
+  JobReply reply;
+};
+
+class JobQueue {
+ public:
+  // `wake` tells the loop that events are waiting; it is called from the worker.
+  JobQueue(std::string build_id, std::function<void()> wake);
+
+  // Loop thread.
+  std::uint32_t push(QueuedJob job);  // returns the number of jobs running or queued ahead
+  bool withdraw(std::uint64_t conn, std::uint64_t request);  // true: it was queued and never runs
+  void drop(std::uint64_t conn);      // a closed connection's queued jobs never run
+  void handed_off();                  // the finished job's Result is on its socket, or its client is gone
+  std::deque<JobEvent> take_events();
+  bool idle();                        // nothing queued, running or handing off
+  bool stop();                        // admit nothing more; true when no job is running
+
+  // Worker thread.
+  void work();
+
+ private:
+  enum class State { Idle, Running, HandingOff, Stopped };
+  const std::string build_id_;
+  const std::function<void()> wake_;
+  std::mutex m_;
+  std::condition_variable cv_;
+  std::deque<QueuedJob> queue_;
+  std::deque<JobEvent> events_;
+  State state_ = State::Idle;
+  bool stop_ = false;
+};
+
+}  // namespace palladion::daemon

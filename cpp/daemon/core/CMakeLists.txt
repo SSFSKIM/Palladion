@@ -5,7 +5,8 @@ find_package(blake3 CONFIG REQUIRED)
 find_program(PALLADION_PYTHON3 python3 REQUIRED)
 
 pld_library(pld_daemon_core
-  SOURCES src/build_id.cpp src/jobs.cpp src/measure.cpp src/builtin_jobs.cpp src/server.cpp
+  SOURCES src/build_id.cpp src/jobs.cpp src/measure.cpp src/builtin_jobs.cpp src/job_queue.cpp
+          src/server.cpp
   DEPS BLAKE3::blake3 pld_typeset
   PUBLIC_DEPS pld_daemon_ipc)
 
@@ -15,6 +16,12 @@ target_compile_options(palladiond PRIVATE -Wall -Wextra)
 # whole so no registration is dropped for want of a reference.
 target_link_libraries(palladiond PRIVATE pld_daemon_core "$<LINK_LIBRARY:WHOLE_ARCHIVE,pld_daemon_jobs>")
 set_target_properties(palladiond PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# The build-id sidecar beside the binary (build_id.h), so a client need not hash 70 MB
+# on every run; it is trusted only while the binary's size, mtime and inode match it.
+add_custom_command(TARGET palladiond POST_BUILD
+  COMMAND palladiond --write-build-id "$<TARGET_FILE:palladiond>.build-id"
+  COMMENT "palladiond build-id sidecar"
+  VERBATIM)
 
 pld_test(pld_daemon_core_test SOURCES tests/core_test.cpp DEPS pld_daemon_core pld_typeset BLAKE3::blake3)
 

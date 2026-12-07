@@ -47,12 +47,25 @@ table Roots {
 // Submit waits for this one's Result. `resources` gives the byte length of each
 // resource frame that follows this message, in order; the job is queued once the
 // last has arrived. Closing the connection withdraws a request still queued.
+//
+// A job may run more than once for one call: a client that loses the daemon before
+// its job's Started sends the request again. Every job's effects are therefore
+// content-addressed writes that appear by atomic rename (FD14), which makes a repeat
+// harmless.
 table Submit {
   request: uint64;   // echoed in Queued, Started and Result
   job: string;
   roots: Roots;
   payload: [ubyte];  // the job's own message, verified by the job's verifier before queuing
   resources: [uint64];
+}
+
+// Client to daemon: withdraw the request if it is still queued. The daemon decides
+// under the same lock that admits jobs to execution: a request still queued is
+// answered with Result{status: Withdrawn} and never runs; one already admitted is not
+// withdrawn, and its Started and Result follow as usual.
+table Withdraw {
+  request: uint64;
 }
 
 // Daemon to client: the request is queued; `ahead` jobs run or wait before it.
@@ -62,6 +75,9 @@ table Queued {
 }
 
 // Daemon to client: the job has started executing. A client's deadline runs from here.
+// The daemon admits a job only after the previous job's Result has begun to be written
+// to that client's socket, so a client whose deadline passes finds its answer waiting
+// there rather than another client's job running on its time.
 table Started {
   request: uint64;
 }
@@ -72,10 +88,11 @@ enum JobStatus : ubyte {
   UnknownJob,  // no job of that name is registered
   BadPayload,  // the payload failed the job's verifier
   Internal,    // the job threw something other than its failure; a daemon bug
+  Withdrawn,   // answered to Withdraw: the job never started and never will
 }
 
 // Daemon to client: the job's answer. `resources` gives the byte length of each
-// resource frame that follows, in order.
+// resource frame that follows, in order. The limits on frames are the same both ways.
 table Result {
   request: uint64;
   status: JobStatus;
@@ -89,7 +106,7 @@ table ProtocolError {
   message: string;
 }
 
-union Body { Hello, Welcome, Refused, Submit, Queued, Started, Result, ProtocolError }
+union Body { Hello, Welcome, Refused, Submit, Queued, Started, Result, ProtocolError, Withdraw }
 
 table Message {
   body: Body;

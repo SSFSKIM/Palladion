@@ -1,3 +1,6 @@
+// palladiond's socket loop (owner K3). The loop owns every socket: it accepts, reads and
+// verifies frames, answers handshakes, queues and withdraws requests, and writes
+// replies. Job lifecycle lives in JobQueue (job_queue.h), which runs on one worker.
 #include "palladion/daemon/core/server.h"
 
 #include <fcntl.h>
@@ -8,17 +11,15 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <deque>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <thread>
 
+#include "job_queue.h"
 #include "palladion/daemon/ipc/socket.h"
 
 namespace palladion::daemon {
@@ -50,25 +51,6 @@ void say(const char* fmt, auto... args) {
   std::fflush(stderr);
 }
 
-struct Job {
-  std::uint64_t conn = 0;
-  std::uint64_t request = 0;
-  std::string name;
-  const JobRegistry::Job* job = nullptr;
-  Roots roots;
-  Bytes payload;
-  std::vector<Bytes> resources;
-};
-
-struct Event {
-  bool started = false;  // else finished
-  std::uint64_t conn = 0;
-  std::uint64_t request = 0;
-  wire::JobStatus status = wire::JobStatus::Ok;
-  std::string message;
-  JobReply reply;
-};
-
 struct Pending {  // a Submit waiting for its resource frames
   std::uint64_t request = 0;
   std::string job;
@@ -81,25 +63,25 @@ struct Pending {  // a Submit waiting for its resource frames
 struct Conn {
   int fd = -1;
   bool greeted = false;
-  bool busy = false;     // a request is queued or running
-  bool closing = false;  // close once `out` is flushed; read nothing more
+  std::optional<std::uint64_t> request;  // queued or running, not yet answered
+  bool closing = false;  // after a protocol error or refusal: read nothing more, close once flushed
   ipc::FrameReader reader;
   Bytes out;
   std::size_t out_pos = 0;
+  std::uint64_t queued_total = 0;   // bytes ever put in `out`
+  std::uint64_t flushed_total = 0;  // bytes ever written to the socket
   std::optional<Pending> pending;
 };
 
 class Server {
  public:
-  explicit Server(const ServerOptions& o) : o_(o) {}
+  explicit Server(const ServerOptions& o) : o_(o), jobs_(o.build_id, [this] { wake(); }) {}
   int run();
 
  private:
-  // Worker thread.
-  void work();
-  // Loop thread.
   void accept_all();
   void read_conn(std::uint64_t id, Conn& c);
+  std::string check_header(const Conn& c, ipc::FrameType type, std::uint32_t length) const;
   void on_frame(std::uint64_t id, Conn& c, ipc::Frame& f);
   void on_message(std::uint64_t id, Conn& c, const wire::Message& m);
   void dispatch(std::uint64_t id, Conn& c, Pending p);
@@ -110,10 +92,12 @@ class Server {
   void protocol_error(std::uint64_t id, Conn& c, const std::string& why);
   void flush(Conn& c);
   void close_conn(std::uint64_t id);
+  void check_handoff();
   bool socket_is_ours() const;
   void wake();
 
   const ServerOptions& o_;
+  JobQueue jobs_;
   int listen_fd_ = -1;
   int wake_[2] = {-1, -1};
   int signal_[2] = {-1, -1};
@@ -125,13 +109,12 @@ class Server {
   Clock::time_point last_activity_ = Clock::now();
   bool stopping_ = false;
   std::optional<std::uint64_t> shutdown_conn_;
-
-  std::mutex m_;
-  std::condition_variable cv_;
-  std::deque<Job> queue_;
-  bool running_ = false;
-  bool stop_worker_ = false;
-  std::deque<Event> events_;
+  // The finished job whose Result must reach its socket before the next job is admitted.
+  struct Handoff {
+    std::uint64_t conn;
+    std::uint64_t until;  // the connection's flushed_total once the Result's first byte is written
+  };
+  std::optional<Handoff> handoff_;
 };
 
 void Server::wake() {
@@ -144,71 +127,42 @@ bool Server::socket_is_ours() const {
   return ::lstat(o_.socket.c_str(), &st) == 0 && st.st_dev == sock_dev_ && st.st_ino == sock_ino_;
 }
 
-void Server::work() {
-  for (;;) {
-    Job job;
-    {
-      std::unique_lock lock(m_);
-      cv_.wait(lock, [&] { return stop_worker_ || !queue_.empty(); });
-      if (stop_worker_) return;
-      job = std::move(queue_.front());
-      queue_.pop_front();
-      running_ = true;
-      Event started;
-      started.started = true;
-      started.conn = job.conn;
-      started.request = job.request;
-      events_.push_back(std::move(started));
-    }
-    wake();
-    Event done;
-    done.conn = job.conn;
-    done.request = job.request;
-    try {
-      const JobRequest request{job.name, job.roots, job.payload, job.resources, o_.build_id};
-      done.reply = job.job->run(request);
-    } catch (const JobError& e) {
-      done.status = wire::JobStatus::Failed;
-      done.message = e.what();
-    } catch (const std::exception& e) {
-      done.status = wire::JobStatus::Internal;
-      done.message = std::string("job ") + job.name + " threw: " + e.what();
-    } catch (...) {
-      done.status = wire::JobStatus::Internal;
-      done.message = "job " + job.name + " threw something that is not a std::exception";
-    }
-    const bool shutdown = done.status == wire::JobStatus::Ok && done.reply.shutdown;
-    {
-      std::lock_guard lock(m_);
-      events_.push_back(std::move(done));
-      running_ = false;
-      if (shutdown) stop_worker_ = true;
-    }
-    wake();
-    if (shutdown) return;
-  }
-}
-
 void Server::send(Conn& c, const flatbuffers::FlatBufferBuilder& fbb) {
   const auto frame = ipc::message_frame(fbb);
   c.out.insert(c.out.end(), frame.begin(), frame.end());
+  c.queued_total += frame.size();
 }
 
 void Server::send_result(Conn& c, std::uint64_t request, wire::JobStatus status, const std::string& message,
                          const JobReply* reply) {
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<std::uint64_t> sizes;
+  bool fits = true;
   if (reply) {
-    for (const Bytes& r : reply->resources) sizes.push_back(r.size());
+    for (const Bytes& r : reply->resources) {
+      sizes.push_back(r.size());
+      fits = fits && r.size() <= ipc::kMaxResourceBytes;
+    }
   }
-  const auto body = wire::CreateResultDirect(fbb, request, status, message.c_str(), reply ? &reply->payload : nullptr,
-                                             &sizes);
-  fbb.Finish(wire::CreateMessage(fbb, wire::Body::Result, body.Union()), wire::MessageIdentifier());
+  auto build = [&](wire::JobStatus st, const std::string& msg, const JobReply* rep) {
+    fbb.Clear();
+    const auto body = wire::CreateResultDirect(fbb, request, st, msg.c_str(), rep ? &rep->payload : nullptr,
+                                               rep ? &sizes : nullptr);
+    fbb.Finish(wire::CreateMessage(fbb, wire::Body::Result, body.Union()), wire::MessageIdentifier());
+  };
+  build(status, message, reply);
+  if (!fits || fbb.GetSize() > ipc::kMaxMessageBytes) {
+    // The same limits bind replies as requests: a job's answer that cannot be framed is
+    // a daemon bug, reported as such.
+    reply = nullptr;
+    build(wire::JobStatus::Internal, "the reply is larger than a frame can carry", nullptr);
+  }
   send(c, fbb);
   if (reply) {
     for (const Bytes& r : reply->resources) {
       const auto frame = ipc::encode_frame(ipc::FrameType::Resource, r);
       c.out.insert(c.out.end(), frame.begin(), frame.end());
+      c.queued_total += frame.size();
     }
   }
 }
@@ -239,17 +193,12 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
       return;
     }
   }
-  std::uint32_t ahead = 0;
-  {
-    std::lock_guard lock(m_);
-    ahead = static_cast<std::uint32_t>(queue_.size() + (running_ ? 1 : 0));
-    queue_.push_back(Job{id, p.request, std::move(p.job), job, std::move(p.roots), std::move(p.payload),
-                         std::move(p.resources)});
-  }
-  cv_.notify_one();
-  c.busy = true;
+  c.request = p.request;
+  const std::uint64_t request = p.request;
+  const std::uint32_t ahead = jobs_.push(QueuedJob{id, request, std::move(p.job), job, std::move(p.roots),
+                                                   std::move(p.payload), std::move(p.resources)});
   flatbuffers::FlatBufferBuilder fbb;
-  const auto body = wire::CreateQueued(fbb, p.request, ahead);
+  const auto body = wire::CreateQueued(fbb, request, ahead);
   fbb.Finish(wire::CreateMessage(fbb, wire::Body::Queued, body.Union()), wire::MessageIdentifier());
   send(c, fbb);
 }
@@ -260,34 +209,43 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
     if (!hello) return protocol_error(id, c, "the first message must be Hello");
     const std::string want_build = hello->build_id() ? hello->build_id()->str() : "";
     const std::string want_protocol = hello->protocol() ? hello->protocol()->str() : "";
+    const std::string protocol(ipc::protocol_id());
     flatbuffers::FlatBufferBuilder fbb;
-    if (want_build != o_.build_id || want_protocol != ipc::protocol_id()) {
+    if (want_build != o_.build_id || want_protocol != protocol) {
       const std::string reason = want_build != o_.build_id
           ? "the client expects build " + want_build + "; this daemon is build " + o_.build_id
-          : "the client speaks protocol " + want_protocol + "; this daemon speaks " + std::string(ipc::protocol_id());
+          : "the client speaks protocol " + want_protocol + "; this daemon speaks " + protocol;
       say("connection %llu refused: %s", static_cast<unsigned long long>(id), reason.c_str());
-      const auto body =
-          wire::CreateRefusedDirect(fbb, reason.c_str(), o_.build_id.c_str(), std::string(ipc::protocol_id()).c_str());
+      const auto body = wire::CreateRefusedDirect(fbb, reason.c_str(), o_.build_id.c_str(), protocol.c_str());
       fbb.Finish(wire::CreateMessage(fbb, wire::Body::Refused, body.Union()), wire::MessageIdentifier());
       send(c, fbb);
       c.closing = true;
       return;
     }
-    std::vector<flatbuffers::Offset<flatbuffers::String>> offsets;
-    for (const auto& n : o_.jobs->names()) offsets.push_back(fbb.CreateString(n));
-    const auto welcome = wire::CreateWelcomeDirect(fbb, o_.build_id.c_str(), std::string(ipc::protocol_id()).c_str(),
-                                                   static_cast<std::uint32_t>(::getpid()), &offsets);
+    std::vector<flatbuffers::Offset<flatbuffers::String>> names;
+    for (const auto& n : o_.jobs->names()) names.push_back(fbb.CreateString(n));
+    const auto welcome = wire::CreateWelcomeDirect(fbb, o_.build_id.c_str(), protocol.c_str(),
+                                                   static_cast<std::uint32_t>(::getpid()), &names);
     fbb.Finish(wire::CreateMessage(fbb, wire::Body::Welcome, welcome.Union()), wire::MessageIdentifier());
     send(c, fbb);
     c.greeted = true;
     return;
   }
+  if (const wire::Withdraw* w = m.body_as_Withdraw()) {
+    // Decided under the queue's lock: a request still queued never runs; one already
+    // admitted is not withdrawn and answers as usual.
+    if (c.request && *c.request == w->request() && jobs_.withdraw(id, w->request())) {
+      c.request.reset();
+      send_result(c, w->request(), wire::JobStatus::Withdrawn, "withdrawn before it started", nullptr);
+    }
+    return;
+  }
   const wire::Submit* submit = m.body_as_Submit();
   if (!submit) {
-    return protocol_error(id, c, std::string("a client may send only Submit after Hello, not ") +
+    return protocol_error(id, c, std::string("a client may send only Submit and Withdraw after Hello, not ") +
                                      wire::EnumNameBody(m.body_type()));
   }
-  if (c.busy || c.pending) return protocol_error(id, c, "a Submit while this connection's request is unanswered");
+  if (c.request) return protocol_error(id, c, "a Submit while this connection's request is unanswered");
   last_activity_ = Clock::now();
   Pending p;
   p.request = submit->request();
@@ -299,7 +257,7 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
   if (submit->payload()) p.payload.assign(submit->payload()->begin(), submit->payload()->end());
   if (submit->resources()) {
     for (std::uint64_t size : *submit->resources()) {
-      if (size > UINT32_MAX) return protocol_error(id, c, "a resource larger than a frame can carry");
+      if (size > ipc::kMaxResourceBytes) return protocol_error(id, c, "a resource larger than a frame can carry");
       p.sizes.push_back(size);
     }
   }
@@ -307,15 +265,23 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
   c.pending = std::move(p);
 }
 
-void Server::on_frame(std::uint64_t id, Conn& c, ipc::Frame& f) {
-  if (f.type == ipc::FrameType::Resource) {
-    if (!c.pending) return protocol_error(id, c, "a resource frame no message announced");
-    Pending& p = *c.pending;
-    const std::uint64_t want = p.sizes[p.resources.size()];
-    if (f.body.size() != want) {
-      return protocol_error(id, c, "a resource frame of " + std::to_string(f.body.size()) + " bytes where " +
-                                       std::to_string(want) + " were announced");
+std::string Server::check_header(const Conn& c, ipc::FrameType type, std::uint32_t length) const {
+  if (c.pending) {
+    const std::uint64_t want = c.pending->sizes[c.pending->resources.size()];
+    if (type != ipc::FrameType::Resource) return "a message where an announced resource frame was due";
+    if (length != want) {
+      return "a resource frame of " + std::to_string(length) + " bytes where " + std::to_string(want) +
+             " were announced";
     }
+    return {};
+  }
+  if (type == ipc::FrameType::Resource) return "a resource frame no message announced";
+  return {};
+}
+
+void Server::on_frame(std::uint64_t id, Conn& c, ipc::Frame& f) {
+  if (f.type == ipc::FrameType::Resource) {  // check_header() admitted it: it is announced and sized
+    Pending& p = *c.pending;
     p.resources.push_back(std::move(f.body));
     if (p.resources.size() == p.sizes.size()) {
       Pending done = std::move(*c.pending);
@@ -324,7 +290,6 @@ void Server::on_frame(std::uint64_t id, Conn& c, ipc::Frame& f) {
     }
     return;
   }
-  if (c.pending) return protocol_error(id, c, "a message where an announced resource frame was due");
   std::string error;
   const wire::Message* m = ipc::verify_message(f.body, error);
   if (!m) return protocol_error(id, c, error);
@@ -333,27 +298,26 @@ void Server::on_frame(std::uint64_t id, Conn& c, ipc::Frame& f) {
 
 void Server::read_conn(std::uint64_t id, Conn& c) {
   std::uint8_t buf[1 << 16];
-  for (;;) {
+  while (!c.closing) {
     const ssize_t n = ::read(c.fd, buf, sizeof buf);
     if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
     if (n <= 0) {
       close_conn(id);
       return;
     }
-    if (c.closing) continue;  // discard what follows a protocol error
     c.reader.feed(std::span(buf, static_cast<std::size_t>(n)));
     ipc::Frame f;
     std::string error;
-    for (;;) {
-      const auto status = c.reader.next(f, error);
+    const auto check = [&](ipc::FrameType type, std::uint32_t length) { return check_header(c, type, length); };
+    while (!c.closing) {
+      const auto status = c.reader.next(f, error, check);
       if (status == ipc::FrameReader::Status::NeedMore) break;
       if (status == ipc::FrameReader::Status::Malformed) {
         protocol_error(id, c, error);
         break;
       }
       on_frame(id, c, f);
-      if (c.closing) break;
     }
   }
 }
@@ -363,13 +327,15 @@ void Server::flush(Conn& c) {
     const ssize_t n = ::write(c.fd, c.out.data() + c.out_pos, c.out.size() - c.out_pos);
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-    if (n <= 0) {  // the peer is gone; the read side will see it
+    if (n <= 0) {  // the peer is gone: what is left can never be delivered
+      c.flushed_total += c.out.size() - c.out_pos;
       c.out.clear();
       c.out_pos = 0;
       c.closing = true;
       return;
     }
     c.out_pos += static_cast<std::size_t>(n);
+    c.flushed_total += static_cast<std::uint64_t>(n);
   }
   c.out.clear();
   c.out_pos = 0;
@@ -380,9 +346,17 @@ void Server::close_conn(std::uint64_t id) {
   if (it == conns_.end()) return;
   ::close(it->second.fd);
   conns_.erase(it);
-  // Withdraw what it still had queued; a running job finishes and its reply is dropped.
-  std::lock_guard lock(m_);
-  std::erase_if(queue_, [&](const Job& j) { return j.conn == id; });
+  jobs_.drop(id);  // what it still had queued never runs; a running job finishes unanswered
+  check_handoff();
+}
+
+void Server::check_handoff() {
+  if (!handoff_) return;
+  const auto it = conns_.find(handoff_->conn);
+  if (it == conns_.end() || it->second.flushed_total >= handoff_->until) {
+    handoff_.reset();
+    jobs_.handed_off();
+  }
 }
 
 void Server::accept_all() {
@@ -403,12 +377,7 @@ void Server::accept_all() {
 }
 
 void Server::handle_events() {
-  std::deque<Event> events;
-  {
-    std::lock_guard lock(m_);
-    events.swap(events_);
-  }
-  for (Event& e : events) {
+  for (JobEvent& e : jobs_.take_events()) {
     const auto it = conns_.find(e.conn);
     if (e.started) {
       if (it == conns_.end()) continue;
@@ -427,9 +396,18 @@ void Server::handle_events() {
       stopping_ = true;
       if (it != conns_.end()) shutdown_conn_ = e.conn;
     }
-    if (it == conns_.end()) continue;
-    it->second.busy = false;
+    if (it == conns_.end()) {
+      jobs_.handed_off();
+      continue;
+    }
+    it->second.request.reset();
+    // The next job is admitted once the first byte of this Result is on the socket: from
+    // then on the client sees its answer waiting (FD14's kill rule), and a client slow to
+    // read the rest of a large answer does not hold the queue.
+    handoff_ = Handoff{e.conn, it->second.queued_total + 1};
     send_result(it->second, e.request, e.status, e.message, e.status == wire::JobStatus::Ok ? &e.reply : nullptr);
+    flush(it->second);
+    check_handoff();
   }
 }
 
@@ -458,13 +436,16 @@ int Server::run() {
   ::signal(SIGTERM, on_signal);
   ::signal(SIGINT, on_signal);
 
-  std::thread worker([this] { work(); });
+  std::thread worker([this] { jobs_.work(); });
   say("serving build %s at %s", o_.build_id.c_str(), o_.socket.c_str());
   if (o_.ready_fd >= 0) {
     const std::string line = "ready " + std::to_string(::getpid()) + "\n";
     [[maybe_unused]] const ssize_t n = ::write(o_.ready_fd, line.data(), line.size());
     ::close(o_.ready_fd);
   }
+  // The start lock the starter handed over: holding it until now kept every other
+  // starter waiting while this daemon bound and began to listen.
+  if (o_.lock_fd >= 0) ::close(o_.lock_fd);
 
   const char* why = nullptr;
   bool listening = true;
@@ -476,7 +457,7 @@ int Server::run() {
     if (listening) fds.push_back({listen_fd_, POLLIN, 0});
     const std::size_t first_conn = fds.size();
     for (auto& [id, c] : conns_) {
-      short events = POLLIN;
+      short events = c.closing ? 0 : POLLIN;  // nothing more is read after a protocol error
       if (c.out_pos < c.out.size()) events |= POLLOUT;
       fds.push_back({c.fd, events, 0});
       ids.push_back(id);
@@ -502,13 +483,11 @@ int Server::run() {
       const std::uint64_t id = ids[i - first_conn];
       auto it = conns_.find(id);
       if (it == conns_.end()) continue;
-      if (fds[i].revents & (POLLIN | POLLHUP | POLLERR)) read_conn(id, it->second);
-      it = conns_.find(id);
-      if (it == conns_.end()) continue;
-      flush(it->second);
-      if (it->second.closing && it->second.out_pos >= it->second.out.size()) close_conn(id);
+      const short rev = fds[i].revents;
+      if (!it->second.closing && (rev & (POLLIN | POLLHUP | POLLERR))) read_conn(id, it->second);
+      else if (it->second.closing && (rev & (POLLHUP | POLLERR))) close_conn(id);
     }
-    // Replies queued by handle_events() go out without waiting for the next POLLOUT.
+    // Write what is waiting, close what is finished, and release the handoff.
     for (auto it = conns_.begin(); it != conns_.end();) {
       Conn& c = it->second;
       const std::uint64_t id = it->first;
@@ -516,6 +495,7 @@ int Server::run() {
       if (c.out_pos < c.out.size()) flush(c);
       if (c.closing && c.out_pos >= c.out.size()) close_conn(id);
     }
+    check_handoff();
 
     if (stopping_) {
       if (listening) {
@@ -536,12 +516,7 @@ int Server::run() {
       }
       continue;
     }
-    bool idle = false;
-    {
-      std::lock_guard lock(m_);
-      idle = queue_.empty() && !running_;
-    }
-    if (idle && o_.idle_exit.count() > 0 && Clock::now() - last_activity_ >= o_.idle_exit) {
+    if (o_.idle_exit.count() > 0 && jobs_.idle() && Clock::now() - last_activity_ >= o_.idle_exit) {
       why = "the idle limit";
       break;
     }
@@ -556,14 +531,7 @@ int Server::run() {
     if (socket_is_ours()) ::unlink(o_.socket.c_str());
     ::close(listen_fd_);
   }
-  bool joinable = false;
-  {
-    std::lock_guard lock(m_);
-    joinable = !running_;
-    stop_worker_ = true;
-  }
-  cv_.notify_one();
-  if (!joinable) {
+  if (!jobs_.stop()) {
     // A job is still running and cannot be interrupted (Typst has no cancellation).
     std::fflush(stderr);
     std::_Exit(0);

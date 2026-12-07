@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <system_error>
 
 #include "palladion/daemon/core/build_id.h"
@@ -53,6 +54,14 @@ MeasureValue read_result(const wire::MeasureResult& r) {
 }
 
 std::string_view view(const flatbuffers::String* s) { return s ? s->string_view() : std::string_view(); }
+
+std::atomic<StoreHook> g_store_hook{nullptr};
+
+std::string random_hex() {
+  thread_local std::mt19937_64 rng(std::random_device{}() ^ (static_cast<std::uint64_t>(::getpid()) << 32));
+  const std::uint64_t v = rng();
+  return to_hex(std::span(reinterpret_cast<const std::uint8_t*>(&v), sizeof v));
+}
 
 }  // namespace
 
@@ -103,33 +112,48 @@ void TypesetCache::store(const CacheKey& key, const MeasureValue& value) const {
   std::error_code ec;
   std::filesystem::create_directories(final_path.parent_path(), ec);
   if (ec) throw JobError("cannot create " + final_path.parent_path().native() + ": " + ec.message());
-  static std::atomic<std::uint64_t> counter{0};
-  const std::filesystem::path tmp = final_path.parent_path() /
-      ("." + final_path.filename().native() + "." + std::to_string(::getpid()) + "." +
-       std::to_string(counter.fetch_add(1)) + ".tmp");
-  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-  if (fd < 0) throw JobError("cannot write " + tmp.native() + ": " + std::strerror(errno));
+  const StoreHook hook = g_store_hook.load();
+  if (hook) hook(StoreStage::BeforeWrite, final_path);
+
+  // A fresh name each time, created exclusively: a temporary a killed daemon left (even
+  // one of an earlier process with this pid) is never reused or written through.
+  std::filesystem::path tmp;
+  int fd = -1;
+  for (int attempt = 0; fd < 0; ++attempt) {
+    tmp = final_path.parent_path() / ("." + final_path.filename().native() + "." + random_hex() + ".tmp");
+    fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0 && (errno != EEXIST || attempt == 8)) {
+      throw JobError("cannot create " + tmp.native() + ": " + std::strerror(errno));
+    }
+  }
   const std::uint8_t* p = fbb.GetBufferPointer();
   std::size_t left = fbb.GetSize();
-  while (left > 0) {
+  int error = 0;
+  while (left > 0 && error == 0) {
     const ssize_t n = ::write(fd, p, left);
     if (n < 0 && errno == EINTR) continue;
     if (n <= 0) {
-      const int e = errno;
-      ::close(fd);
-      ::unlink(tmp.c_str());
-      throw JobError("cannot write " + tmp.native() + ": " + std::strerror(e));
+      error = n < 0 ? errno : EIO;
+      break;
     }
     p += n;
     left -= static_cast<std::size_t>(n);
   }
-  ::close(fd);
+  if (::close(fd) != 0 && error == 0) error = errno;
+  if (error != 0) {
+    ::unlink(tmp.c_str());
+    throw JobError("cannot write " + tmp.native() + ": " + std::strerror(error));
+  }
+  if (hook) hook(StoreStage::Written, final_path);
   if (::rename(tmp.c_str(), final_path.c_str()) != 0) {
     const int e = errno;
     ::unlink(tmp.c_str());
     throw JobError("cannot rename " + tmp.native() + ": " + std::strerror(e));
   }
+  if (hook) hook(StoreStage::Renamed, final_path);
 }
+
+void set_store_hook(StoreHook hook) noexcept { g_store_hook.store(hook); }
 
 std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs) {
   std::vector<PldTsRequest> requests(inputs.size());

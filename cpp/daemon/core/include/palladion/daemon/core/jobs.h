@@ -5,9 +5,16 @@
 // on its worker thread in arrival order, and sends the function's reply (or its
 // failure) back to the client that submitted it. A job reads and writes only through
 // the roots its request carries: the daemon holds no project state between jobs, so
-// clients from different worktrees can share it (FD14). Anything it writes to disk
-// must be content-addressed and appear by atomic rename, because the daemon may be
-// killed at any instant.
+// clients from different worktrees can share it (FD14).
+//
+// A job may run again after a crash: a client that loses the daemon before its job's
+// Started sends the request again, and the job can have been part-way through when the
+// daemon died. Every effect of a job must therefore be content-addressed, written to a
+// temporary and published by atomic rename, so that running it twice, or half of it
+// and then all of it, leaves what running it once leaves.
+//
+// JobRequest::build_id is the engine build id (build_id.h): the BLAKE3-256 of the
+// running daemon's image, which FD6's render epoch hashes.
 //
 // Jobs of another library (K9's cpp/daemon/jobs/) register themselves: in one of its
 // source files, at namespace scope,
@@ -93,7 +100,8 @@ class JobRegistry {
 bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 
 // The daemon's own jobs: `measure` (measure.h) and `shutdown`; with `test_jobs`, also
-// the test-only jobs `test.echo`, `test.hold` and `test.hang` (palladiond --test-jobs).
+// the test-only jobs `test.echo`, `test.hold`, `test.hang` and `test.pause_store`
+// (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
 
 // Self-registration of linked job libraries (PALLADION_DAEMON_JOBS).

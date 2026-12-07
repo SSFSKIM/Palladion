@@ -2,10 +2,11 @@
 
 One `Client` talks to the daemon of one build. It finds the daemon at the socket path
 its build id names, starts it when nobody is listening there (under a lock beside the
-socket, so that two clients never start two), refuses a daemon of another build, and
-runs jobs with a deadline that counts from the moment the daemon announces the job
-started. When a job it owns passes its deadline, it kills the daemon, starts a new one
-and raises `DeadlineExceeded`; a client whose job is only queued never kills anything.
+socket, which the new daemon holds until it listens, so that two clients never start
+two), refuses a daemon of another build or another user, and runs jobs with a deadline
+that counts from the moment the daemon announces the job started. When a job it owns
+passes its deadline and its socket holds no answer, it kills the daemon, starts a new
+one and raises `DeadlineExceeded`; a client whose job is only queued never kills.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import re
 import select
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -77,31 +79,37 @@ def default_daemon() -> Path:
     return Path(env) if env else REPO / "build" / "release" / "bin" / "palladiond"
 
 
-_build_ids: dict[tuple, str] = {}
-
-
 def build_id_of(daemon: Path) -> str:
-    """The engine build id of a palladiond binary: BLAKE3-256 of its bytes, which the
-    binary computes (`palladiond --print-build-id`)."""
+    """The engine build id of a palladiond binary: BLAKE3-256 of its image. Read from the
+    sidecar the build writes beside it (`<binary>.build-id`: id, size, mtime_ns, inode)
+    while all three still match the file, else computed by the binary itself."""
     try:
         st = daemon.stat()
     except FileNotFoundError:
         raise DaemonError(f"no palladiond at {daemon}: build it (cmake --build --preset release) "
                           "or name one with $PALLADION_DAEMON") from None
-    memo = (str(daemon), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)  # this process only
-    if memo not in _build_ids:
-        out = subprocess.run([str(daemon), "--print-build-id"], capture_output=True, text=True, check=False)
-        build_id = out.stdout.strip()
-        if out.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", build_id):
-            raise DaemonError(f"{daemon} --print-build-id failed: {out.stderr.strip() or out.stdout.strip()}")
-        _build_ids[memo] = build_id
-    return _build_ids[memo]
+    try:
+        fields = daemon.with_name(daemon.name + ".build-id").read_text().split()
+        if len(fields) == 4 and [int(f) for f in fields[1:]] == [st.st_size, st.st_mtime_ns, st.st_ino] \
+                and re.fullmatch(r"[0-9a-f]{64}", fields[0]):
+            return fields[0]
+    except (OSError, ValueError):
+        pass
+    out = subprocess.run([str(daemon), "--print-build-id"], capture_output=True, text=True, check=False)
+    build_id = out.stdout.strip()
+    if out.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", build_id):
+        raise DaemonError(f"{daemon} --print-build-id failed: {out.stderr.strip() or out.stdout.strip()}")
+    return build_id
 
 
 def runtime_dir() -> Path:
     """$PALLADION_RUNTIME_DIR, else /tmp/palladion-<uid>: where daemons' sockets live."""
     env = os.environ.get("PALLADION_RUNTIME_DIR")
     return Path(env) if env else Path("/tmp") / f"palladion-{os.getuid()}"
+
+
+# sockaddr_un's path, less its terminating NUL.
+MAX_SOCKET_PATH = 103 if sys.platform == "darwin" else 107
 
 
 def socket_path(build_id: str, directory: Path | None = None) -> Path:
@@ -226,7 +234,7 @@ def decode_measure(payload: bytes) -> list[Measurement]:
         for i in range(reply.ResultsLength()):
             r = reply.Results(i)
             ink = r.Ink()
-            out.append(Measurement(r.Status(), (r.Message() or b"").decode("utf-8"), r.Width(), r.Height(),
+            out.append(Measurement(r.Status(), protocol._string(r._tab, 6), r.Width(), r.Height(),
                                    r.Depth(), (ink.X0(), ink.Y0(), ink.X1(), ink.Y1()) if ink else (0.0,) * 4))
         return out
     except Exception as e:  # noqa: BLE001 - any failure to read the buffer is a malformed reply
@@ -235,6 +243,17 @@ def decode_measure(payload: bytes) -> list[Measurement]:
 
 def _stderr_report(line: str) -> None:
     print(f"palladion: {line}", file=sys.stderr, flush=True)
+
+
+def _peer(sock: socket.socket) -> tuple[int, int]:
+    """(pid, uid) of the process at the other end of a connected Unix socket."""
+    if sys.platform == "darwin":
+        sol_local, local_peercred, local_peerpid = 0, 0x001, 0x002
+        pid = struct.unpack("<i", sock.getsockopt(sol_local, local_peerpid, 4))[0]
+        uid = struct.unpack_from("<II", sock.getsockopt(sol_local, local_peercred, 76))[1]  # xucred
+        return pid, uid
+    pid, uid, _gid = struct.unpack("<3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    return pid, uid
 
 
 @dataclass
@@ -263,7 +282,11 @@ class Client:
         self.daemon = Path(self.daemon).resolve()
         self.build_id = build_id_of(self.daemon)
         self.socket = Path(self.socket) if self.socket else socket_path(self.build_id)
-        self.pid: int | None = None          # the daemon's, from its Welcome
+        if len(os.fsencode(self.socket)) > MAX_SOCKET_PATH:
+            raise DaemonError(f"the socket path {self.socket} is {len(os.fsencode(self.socket))} bytes, over this "
+                              f"platform's limit of {MAX_SOCKET_PATH}: set PALLADION_RUNTIME_DIR to a shorter "
+                              "directory")
+        self.pid: int | None = None          # the daemon's: its Welcome's, checked against the socket's peer
         self.jobs: tuple[str, ...] = ()      # the jobs it serves
         self.started: list[int] = []         # pids of daemons this client started
         self._sock: socket.socket | None = None
@@ -273,13 +296,14 @@ class Client:
 
     def connect(self) -> Client:
         """Connects to the daemon, starting it if nobody listens. Idempotent."""
+        self._check_runtime_dir(create=False)
         for _ in range(5):
             if self._sock is not None:
                 return self
             sock = self._try_connect() or self._start()
-            if self._handshake(sock):
+            if sock is not None and self._handshake(sock):
                 return self
-            time.sleep(0.05)  # it died between accepting and answering; look again
+            time.sleep(0.05)  # it died between listening and answering; look again
         raise DaemonError(f"no daemon answered at {self.socket}; see {self._log_path()}")
 
     def close(self) -> None:
@@ -296,22 +320,41 @@ class Client:
     def _log_path(self) -> Path:
         return self.socket.with_name(self.socket.name + ".log")
 
+    def _check_runtime_dir(self, create: bool) -> None:
+        directory = self.socket.parent
+        if create:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            st = directory.stat()
+        except FileNotFoundError:
+            return  # nobody has started a daemon here yet
+        if st.st_uid != os.getuid():
+            raise DaemonError(f"the runtime directory {directory} belongs to uid {st.st_uid}, not to this user: a "
+                              "daemon there is not ours to use (set PALLADION_RUNTIME_DIR)")
+        if st.st_mode & 0o077:
+            raise DaemonError(f"the runtime directory {directory} has mode {st.st_mode & 0o777:o}; it must be 700, "
+                              "since other users could reach the sockets in it (chmod 700 it, or set "
+                              "PALLADION_RUNTIME_DIR)")
+
     def _try_connect(self) -> socket.socket | None:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             s.connect(str(self.socket))
-            return s
         except OSError as e:
             s.close()
             if e.errno in (errno.ENOENT, errno.ECONNREFUSED):
                 return None
             raise DaemonError(f"cannot connect to {self.socket}: {e}") from e
+        _pid, uid = _peer(s)
+        if uid != os.getuid():
+            s.close()
+            raise DaemonError(f"the daemon at {self.socket} runs as uid {uid}, not as this user")
+        return s
 
-    def _start(self) -> socket.socket:
-        directory = self.socket.parent
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if directory.stat().st_uid != os.getuid():
-            raise DaemonError(f"{directory} belongs to another user")
+    def _start(self) -> socket.socket | None:
+        """Starts a daemon unless another client did first. None when the new daemon
+        vanished right after saying it was ready, so the caller looks again."""
+        self._check_runtime_dir(create=True)
         with open(self.socket.with_name(self.socket.name + ".lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             sock = self._try_connect()
@@ -320,23 +363,24 @@ class Client:
             stale = os.path.lexists(self.socket)
             if stale:
                 os.unlink(self.socket)
-            pid = self._spawn()
-            sock = self._try_connect()
-            if sock is None:
-                raise DaemonError(f"palladiond pid {pid} said it was ready but {self.socket} refuses connections")
+            pid = self._spawn(lock.fileno())
             self.started.append(pid)
             found = f"found no daemon listening at {self.socket} (removed its stale socket); " if stale else ""
             self.report(f"{found}started palladiond pid {pid} (build {self.build_id[:16]}) at {self.socket}")
-            return sock
+            return self._try_connect()
 
-    def _spawn(self) -> int:
+    def _spawn(self, lock_fd: int) -> int:
+        """Starts `palladiond --detach` holding the start lock: the child keeps the locked
+        descriptor until its socket listens, so the lock passes to it and is released by
+        publication or by its death, not by this process giving up."""
         r, wfd = os.pipe()
         try:
             with open(self._log_path(), "ab") as log:
                 proc = subprocess.Popen(
                     [str(self.daemon), "--socket", str(self.socket), "--detach", "--ready-fd", str(wfd),
-                     *self.daemon_args],
-                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(wfd,), start_new_session=True)
+                     "--lock-fd", str(lock_fd), *self.daemon_args],
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(wfd, lock_fd),
+                    start_new_session=True)
             os.close(wfd)
             wfd = -1
             if proc.wait(timeout=self.start_timeout) != 0:
@@ -370,6 +414,7 @@ class Client:
         """True when connected; False when the daemon vanished mid-handshake."""
         self._sock = sock
         try:
+            peer_pid, _uid = _peer(sock)
             self._send(protocol.hello(self.build_id, f"python pid {os.getpid()}"))
             answer = self._recv_message(time.monotonic() + 30.0)
         except _Lost:
@@ -389,6 +434,10 @@ class Client:
             raise BuildMismatch(f"the daemon at {self.socket} is build {answer.build_id}, protocol "
                                 f"{answer.protocol}; this client wants build {self.build_id}, protocol "
                                 f"{protocol.protocol_id()}")
+        if answer.pid != peer_pid:
+            self.close()
+            raise DaemonError(f"the daemon at {self.socket} says it is pid {answer.pid}, but the socket's peer is "
+                              f"pid {peer_pid}")
         self.pid, self.jobs = answer.pid, answer.jobs
         return True
 
@@ -424,17 +473,19 @@ class Client:
             buf += chunk
         return bytes(buf)
 
-    def _recv_frame(self, end: float | None) -> tuple[int, bytes]:
-        length, kind = protocol.HEADER.unpack(self._recv_exact(protocol.HEADER.size, end))
-        if kind not in (protocol.MESSAGE, protocol.RESOURCE) or (kind == protocol.MESSAGE and length > protocol.MAX_MESSAGE):
-            raise ProtocolError(f"a frame of type {kind} and {length} bytes from the daemon")
-        return kind, self._recv_exact(length, end)
+    def _recv_frame(self, end: float | None, expect: tuple[int, int] | None = None) -> bytes:
+        """A frame's body; its header is checked (and must be `expect`, a resource of a
+        given size, when given, else a message) before the body is read."""
+        length, _kind = protocol.check_header(self._recv_exact(protocol.HEADER.size, end), expect)
+        return self._recv_exact(length, end)
 
     def _recv_message(self, end: float | None):
-        kind, body = self._recv_frame(end)
-        if kind != protocol.MESSAGE:
-            raise ProtocolError("a resource frame where a message was due")
-        return protocol.parse(body)
+        return protocol.parse(self._recv_frame(end))
+
+    def _answer_waiting(self) -> bool:
+        """Whether the daemon has written anything (an answer, or its end) to our socket."""
+        assert self._sock is not None
+        return bool(select.select([self._sock], [], [], 0)[0])
 
     # --------------------------------------------------------------------- jobs
 
@@ -443,10 +494,12 @@ class Client:
         """Runs a job and returns its reply.
 
         deadline       seconds from the daemon's announcement that the job started; past
-                       it this client kills the daemon, starts another and raises
-                       DeadlineExceeded. None waits for ever.
+                       it, unless its answer is already on the socket, this client kills
+                       the daemon, starts another and raises DeadlineExceeded. None waits
+                       for ever.
         queue_timeout  seconds the job may wait in the queue; past it the request is
-                       withdrawn (QueueTimeout) and nothing is killed. None waits for ever.
+                       withdrawn and QueueTimeout raised once the daemon confirms it never
+                       started (if it started meanwhile, it runs on under `deadline`).
         """
         resources = tuple(resources)
         roots = self.roots.wire()
@@ -464,7 +517,8 @@ class Client:
                 self.close()
                 raise
             except _Lost:
-                # Lost before the job started: it never ran, so it is safe to send again.
+                # Lost before the job started: sending it again is safe, since a job's
+                # effects are content-addressed (jobs.h).
                 self.close()
                 lost_while_queued += 1
                 if lost_while_queued > 3:
@@ -473,63 +527,80 @@ class Client:
                 self.report(f"palladiond pid {self.pid} went away while job {job} was queued; sending it again")
 
     def _await(self, job: str, request: int, deadline: float | None, queue_timeout: float | None) -> Reply:
+        """Waits for the job's answer. Raises _Lost only while the job has not started."""
         queued_until = time.monotonic() + queue_timeout if queue_timeout is not None else None
-        run_until: float | None = None
-        started = False
+        withdrawing = False
         while True:
             try:
-                msg = self._recv_message(run_until if started else queued_until)
-            except _Timeout:
-                if not started:
-                    self.close()  # closing the connection withdraws the queued request
-                    raise QueueTimeout(f"job {job} waited in the queue for {queue_timeout} s; withdrawn") from None
-                self._kill(f"job {job} passed its deadline of {deadline} s after it started")
-                raise DeadlineExceeded(f"job {job} passed its deadline of {deadline} s; palladiond pid "
-                                       f"{self.pid} replaces the one killed") from None
+                msg = self._recv_message(None if withdrawing else queued_until)
             except _Lost:
-                if not started:
+                if not withdrawing:
                     raise
-                dead = self.pid
-                self.close()
-                self.report(f"palladiond pid {dead} went away while running job {job}")
-                self.connect()
-                raise DaemonDied(f"palladiond pid {dead} went away while running job {job}; "
-                                 f"see {self._log_path()}") from None
+                self.close()  # it never started, and its client has given up on it
+                raise QueueTimeout(f"job {job} waited in the queue for {queue_timeout} s; the daemon went away "
+                                   "before it started") from None
+            except _Timeout:
+                self._send(protocol.withdraw(request))  # the daemon decides: Withdrawn, or Started
+                withdrawing = True
+                continue
             if isinstance(msg, protocol.Queued) and msg.request == request:
                 if self.progress:
                     self.progress("queued", msg.ahead)
                 continue
             if isinstance(msg, protocol.Started) and msg.request == request:
-                started = True
-                run_until = time.monotonic() + deadline if deadline is not None else None
+                started_at = time.monotonic()  # the deadline runs from here, whatever the callback does
                 if self.progress:
                     self.progress("started", 0)
-                continue
+                return self._await_started(job, request, deadline, started_at)
             if isinstance(msg, protocol.Result) and msg.request == request:
-                try:
-                    # The job is over: its resources arrive with no deadline.
-                    resources = tuple(self._recv_resource(size, None) for size in msg.resources)
-                except _Lost:
-                    self.close()
-                    raise DaemonDied(f"palladiond went away while sending job {job}'s reply") from None
-                if msg.status != w.JobStatus.Ok:
-                    raise JobFailed(job, msg.status, msg.message)
-                return Reply(msg.payload, resources)
-            if isinstance(msg, protocol.ErrorMessage):
-                self.close()
-                raise ProtocolError(f"the daemon refused job {job}'s request: {msg.message}")
-            self.close()
-            raise ProtocolError(f"unexpected {msg!r} while waiting for request {request}")
+                if msg.status == w.JobStatus.Withdrawn:
+                    raise QueueTimeout(f"job {job} waited in the queue for {queue_timeout} s; withdrawn before it "
+                                       "started")
+                return self._finish(job, msg, None)
+            self._unexpected(msg, request)
 
-    def _recv_resource(self, size: int, end: float | None) -> bytes:
-        kind, body = self._recv_frame(end)
-        if kind != protocol.RESOURCE or len(body) != size:
-            raise ProtocolError(f"expected a resource frame of {size} bytes")
-        return body
+    def _await_started(self, job: str, request: int, deadline: float | None, started_at: float) -> Reply:
+        run_until = started_at + deadline if deadline is not None else None
+        try:
+            while True:
+                try:
+                    msg = self._recv_message(run_until)
+                except _Timeout:
+                    if self._answer_waiting():
+                        # The answer (or the daemon's end) arrived as the deadline passed:
+                        # the job is over, and whatever runs now is not ours to kill.
+                        run_until = None
+                        continue
+                    self._kill(f"job {job} passed its deadline of {deadline} s after it started")
+                    raise DeadlineExceeded(f"job {job} passed its deadline of {deadline} s; palladiond pid "
+                                           f"{self.pid} replaces the one killed") from None
+                if isinstance(msg, protocol.Result) and msg.request == request:
+                    return self._finish(job, msg, run_until)
+                self._unexpected(msg, request)
+        except _Lost:
+            dead = self.pid
+            self.close()
+            self.report(f"palladiond pid {dead} went away while running job {job}")
+            self.connect()
+            raise DaemonDied(f"palladiond pid {dead} went away while running job {job}; see "
+                             f"{self._log_path()}") from None
+
+    def _finish(self, job: str, msg: protocol.Result, end: float | None) -> Reply:
+        # The job is over: its resources follow with no deadline of their own.
+        resources = tuple(self._recv_frame(None, (protocol.RESOURCE, size)) for size in msg.resources)
+        if msg.status != w.JobStatus.Ok:
+            raise JobFailed(job, msg.status, msg.message)
+        return Reply(msg.payload, resources)
+
+    def _unexpected(self, msg, request: int):
+        if isinstance(msg, protocol.ErrorMessage):
+            raise ProtocolError(f"the daemon refused request {request}: {msg.message}")
+        raise ProtocolError(f"unexpected {msg!r} while waiting for request {request}")
 
     def _kill(self, why: str) -> None:
         """Kills the daemon running this client's job, waits until it is gone, and starts
-        another. Only reached while the connection is open, so the pid is the daemon's."""
+        another. Reached only with the connection open and nothing on it, so the pid (the
+        Welcome's, matched to the socket's peer) is the daemon still running our job."""
         pid = self.pid
         self.report(f"killing palladiond pid {pid}: {why}")
         try:
@@ -539,7 +610,7 @@ class Client:
         try:
             while True:
                 self._recv_frame(time.monotonic() + 30.0)  # until the connection closes
-        except _Lost:
+        except (_Lost, ProtocolError):
             pass
         except _Timeout:
             raise DaemonError(f"palladiond pid {pid} still holds the connection 30 s after SIGKILL") from None
@@ -558,6 +629,6 @@ class Client:
         try:
             while True:
                 self._recv_frame(time.monotonic() + 30.0)
-        except (_Lost, _Timeout):
+        except (_Lost, _Timeout, ProtocolError):
             pass
         self.close()
