@@ -15,6 +15,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,17 @@ namespace palladion::eval {
 
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
+/// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
+/// duration (> 0) rounded up to the frame grid. Adds PACKAGE_INVALID naming the clip; true when
+/// none. That two clips do not overlap needs the solve: check_narration_overlap, after it.
+bool check_narrations(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// Refuses two narration clips whose solved spans (`solved`, parallel to Timing.intervals, in
+/// frames) overlap: mixing is not defined yet. NARRATION_OVERLAP names both and the frames.
+bool check_narration_overlap(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
+                             ir::Diagnostics& diagnostics);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the
