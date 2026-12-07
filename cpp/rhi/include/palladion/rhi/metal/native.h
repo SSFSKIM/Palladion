@@ -12,6 +12,9 @@
 //  * inside the pass, ordering between its own encoders is its own business.
 // What it creates and the GPU uses must be resident (makeResident) and released only after that use (releaseLater).
 // Errors it detects count towards Device::errorCount (reportError).
+// Autorelease pools: the native code's own pool covers its direct Metal calls, in its pass or outside it (creating its
+// pipelines), and its calls of the accessors here, which return their object autoreleased to a caller compiled
+// without ARC, as a Metal getter does. The backend's pools cover only the backend's own work.
 #pragma once
 #import <Metal/Metal.h>
 

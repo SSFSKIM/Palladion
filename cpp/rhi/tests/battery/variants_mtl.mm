@@ -87,24 +87,26 @@ public:
                                   {scene_.out, nullptr, Access::Write, kNativeTile}};
         NativePass* np = enc->beginNativePass({uses, "resolve tile"});
         if (!np) return;
-        MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
-        pd.colorAttachments[0].texture = samples_;
-        pd.colorAttachments[0].loadAction = MTLLoadActionClear;
-        pd.colorAttachments[0].storeAction = MTLStoreActionDontCare;
-        pd.colorAttachments[0].clearColor = MTLClearColorMake(32 / 255.0, 16 / 255.0, 8 / 255.0, 1.0);
-        pd.renderTargetWidth = pd.renderTargetHeight = kResolveSize;
-        pd.tileWidth = pd.tileHeight = kTile;
-        id<MTL4RenderCommandEncoder> re = [metal::commandBuffer(np) renderCommandEncoderWithDescriptor:pd];
-        if (!dropNativeBarrier) metal::beginEncoder(np, re);
-        [table_ setAddress:metal::bindGroupAddress(sceneGroup) atIndex:0];
-        [table_ setTexture:metal::texture(scene_.out).gpuResourceID atIndex:0];
-        [re setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageTile];
-        [re setViewport:(MTLViewport){0, 0, double(kResolveSize), double(kResolveSize), 0, 1}];
-        [re setRenderPipelineState:scene_pso_];
-        [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:scene_.vertexCount];
-        [re setRenderPipelineState:tile_pso_];
-        [re dispatchThreadsPerTile:MTLSizeMake(kTile, kTile, 1)];
-        [re endEncoding];
+        @autoreleasepool {  // the pass's own Metal calls (native.h)
+            MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
+            pd.colorAttachments[0].texture = samples_;
+            pd.colorAttachments[0].loadAction = MTLLoadActionClear;
+            pd.colorAttachments[0].storeAction = MTLStoreActionDontCare;
+            pd.colorAttachments[0].clearColor = MTLClearColorMake(32 / 255.0, 16 / 255.0, 8 / 255.0, 1.0);
+            pd.renderTargetWidth = pd.renderTargetHeight = kResolveSize;
+            pd.tileWidth = pd.tileHeight = kTile;
+            id<MTL4RenderCommandEncoder> re = [metal::commandBuffer(np) renderCommandEncoderWithDescriptor:pd];
+            if (!dropNativeBarrier) metal::beginEncoder(np, re);
+            [table_ setAddress:metal::bindGroupAddress(sceneGroup) atIndex:0];
+            [table_ setTexture:metal::texture(scene_.out).gpuResourceID atIndex:0];
+            [re setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageTile];
+            [re setViewport:(MTLViewport){0, 0, double(kResolveSize), double(kResolveSize), 0, 1}];
+            [re setRenderPipelineState:scene_pso_];
+            [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:scene_.vertexCount];
+            [re setRenderPipelineState:tile_pso_];
+            [re dispatchThreadsPerTile:MTLSizeMake(kTile, kTile, 1)];
+            [re endEncoding];
+        }
         np->end();
     }
 
@@ -120,19 +122,23 @@ private:
 
 std::unique_ptr<ResolveVariant> makeTileResolve(Device& d, const ResolveScene& s) {
     if (d.caps().backend != Backend::Metal || !d.caps().tileMemory) return nullptr;
-    auto v = std::make_unique<TileResolve>(d, s);
-    if (!v->ok()) return nullptr;
-    return v;
+    @autoreleasepool {  // the variant's own Metal calls (native.h)
+        auto v = std::make_unique<TileResolve>(d, s);
+        if (!v->ok()) return nullptr;
+        return v;
+    }
 }
 
 bool nativeCopyWithinMetal(CommandEncoder* enc, Buffer* b, uint64_t src, uint64_t dst, uint64_t size) {
     const NativeUse uses[] = {{nullptr, b, Access::Write, kNativeCopy}};
     NativePass* np = enc->beginNativePass({uses, "native copy within a buffer"});
     if (!np) return false;
-    id<MTL4ComputeCommandEncoder> ce = [metal::commandBuffer(np) computeCommandEncoder];
-    metal::beginEncoder(np, ce);
-    [ce copyFromBuffer:metal::buffer(b) sourceOffset:src toBuffer:metal::buffer(b) destinationOffset:dst size:size];
-    [ce endEncoding];
+    @autoreleasepool {  // the pass's own Metal calls (native.h)
+        id<MTL4ComputeCommandEncoder> ce = [metal::commandBuffer(np) computeCommandEncoder];
+        metal::beginEncoder(np, ce);
+        [ce copyFromBuffer:metal::buffer(b) sourceOffset:src toBuffer:metal::buffer(b) destinationOffset:dst size:size];
+        [ce endEncoding];
+    }
     np->end();
     return true;
 }
