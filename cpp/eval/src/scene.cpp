@@ -165,8 +165,18 @@ constexpr int kCurveDepth = 10;               // bisections of a segment at most
 
 /// A ParametricCurve sampled for display (FD11): its pieces between the
 /// discontinuities the interval evaluator finds (plot.h), each sampled uniformly and
-/// bisected where a midpoint leaves its chord by more than `tolerance` (local units),
-/// at most kCurveDepth times.
+/// bisected, at most kCurveDepth times, while a segment's midpoint leaves its chord
+/// by more than `tolerance` (local units) or the curve may make an excursion between
+/// its probes. An excursion is the interval evaluator's enclosure of the segment
+/// reaching beyond the box of its three probes (ends and midpoint) by more than the
+/// tolerance and more than that box's larger side: the probes of an oscillation
+/// that aliases sit in a box much smaller than its enclosure, while the enclosure of
+/// a smooth segment overshoots its probes' box by about that box's size at most. An
+/// oscillation whose probes already span most of its range is drawn as a band of
+/// chords, which is how it looks at the tolerance's scale.
+/// The path is incomplete when the break search ran out of budget or an excursion
+/// remains at the depth limit; a segment still off its chord there with no
+/// excursion (a steep run, as near a pole) is drawn as its chord.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds, std::span<const double> inputs,
                            double tolerance) {
   EvaluatedPath out;
@@ -178,27 +188,43 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   for (double v : inputs) input_box.push_back(Interval::point(v));
   const Interval none[1] = {};
   const PlotBreaks breaks = plot_breaks(program, t0, t1, Box{Interval::point(seconds), input_box, none});
+  if (breaks.truncated) out.complete = false;
 
   struct Sample {
     double t, xy[2];
   };
+  Interval range[1], enclosure[2];
+  auto excursion = [&](const Sample& a, const Sample& m, const Sample& b) {
+    range[0] = Interval::of(a.t, b.t);
+    program.evaluate(Box{Interval::point(seconds), input_box, range}, std::span<Interval>(enclosure, 2));
+    double excess = 0, size = 0;
+    for (int j = 0; j < 2; ++j) {
+      const Interval& e = enclosure[j];
+      if (e.empty() || e.may_jump || e.may_be_nan) return true;
+      const double lo = std::min({a.xy[j], m.xy[j], b.xy[j]}), hi = std::max({a.xy[j], m.xy[j], b.xy[j]});
+      excess = std::max({excess, e.hi - hi, lo - e.lo});
+      size = std::max(size, hi - lo);
+    }
+    return excess > tolerance && excess > size;
+  };
   PolylineWriter w{out};
   std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
-    if (depth < kCurveDepth) {
-      Sample m;
-      m.t = a.t + (b.t - a.t) * 0.5;
-      at(m.t, m.xy);
-      const double dx = b.xy[0] - a.xy[0], dy = b.xy[1] - a.xy[1];
-      const double ex = m.xy[0] - a.xy[0], ey = m.xy[1] - a.xy[1];
-      const double length = std::hypot(dx, dy);
-      // The midpoint's distance from the chord (from a when the chord is a point).
-      const double off = length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
-      if (!(off <= tolerance)) {
-        segment(a, m, depth + 1);
-        segment(m, b, depth + 1);
-        return;
-      }
+    Sample m;
+    m.t = a.t + (b.t - a.t) * 0.5;
+    at(m.t, m.xy);
+    const double dx = b.xy[0] - a.xy[0], dy = b.xy[1] - a.xy[1];
+    const double ex = m.xy[0] - a.xy[0], ey = m.xy[1] - a.xy[1];
+    const double length = std::hypot(dx, dy);
+    // The midpoint's distance from the chord (from a when the chord is a point).
+    const double off = length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
+    const bool split = depth < kCurveDepth;
+    const bool hidden = !(split && !(off <= tolerance)) && excursion(a, m, b);
+    if (split && (!(off <= tolerance) || hidden)) {
+      segment(a, m, depth + 1);
+      segment(m, b, depth + 1);
+      return;
     }
+    if (hidden) out.complete = false;
     w.point(b.xy[0], b.xy[1]);
   };
   for (const PlotPiece& piece : breaks.pieces) {
@@ -232,6 +258,12 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
 }
 
 // ------------------------------------------------------------------ preparation
+
+std::string plot_unresolved(const std::string& name) {
+  return name + ": its curve was not resolved within the sampling limits (more discontinuities than the break "
+                "search's budget, or an oscillation finer than the deepest bisection); narrow its parameter "
+                "range or smooth what it plots";
+}
 
 class Preparer {
  public:
@@ -606,6 +638,10 @@ bool Preparer::geometry(std::uint32_t i) {
           } else {
             auto path_points = std::make_shared<EvaluatedPath>(
                 sample_curve(*program, p.t_min, p.t_max, 0.0, e_.inputs, e_.curve_tolerance));
+            if (!path_points->complete) {
+              add(ir::code("PLOT_UNRESOLVED"), plot_unresolved(name), std::int32_t(i));
+              return false;
+            }
             p.local_bounds = path_bounds(*path_points);
             p.geometry = {NodeGeometry::Kind::Path, {}, std::move(path_points)};
           }

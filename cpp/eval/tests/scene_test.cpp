@@ -928,6 +928,69 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   EXPECT_LT(p.verbs.size(), 20000u);
 }
 
+TEST(SceneEvaluation, ATracedCurveFindsExcursionsBetweenItsProbes) {
+  // sin(256 pi t) on [0, 1] crosses zero at every uniform probe and every midpoint
+  // of the first bisection; the interval evaluator sees the excursions between them.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, sin(t * (256 * std::numbers::pi)), 0, 1);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  EXPECT_TRUE(p.complete);
+  double lo = 0, hi = 0;
+  for (std::size_t k = 1; k < p.points.size(); k += 2) {
+    lo = std::min(lo, p.points[k]);
+    hi = std::max(hi, p.points[k]);
+  }
+  EXPECT_GT(hi, 0.999);
+  EXPECT_LT(lo, -0.999);
+  // Within the tolerance at each chord's middle, as for any curve.
+  const double tolerance = 8 * 0x1p-16;
+  for (std::size_t k = 1; k < p.verbs.size(); ++k) {
+    const double x0 = p.points[2 * k - 2], y0 = p.points[2 * k - 1], x = p.points[2 * k], y = p.points[2 * k + 1];
+    const double xm = x0 + (x - x0) * 0.5, ym = std::sin(xm * (256 * std::numbers::pi));
+    EXPECT_LE(std::abs((x - x0) * (ym - y0) - (y - y0) * (xm - x0)) / std::hypot(x - x0, y - y0), tolerance)
+        << "between " << x0 << " and " << x;
+  }
+}
+
+TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
+  auto refusal = [](auto make, bool varies) {
+    Package s;
+    const E t = s.b.param(0);
+    const auto [x, y] = make(s, t);
+    s.curve(0, x, y, 0, 1);
+    auto b = build(s);
+    if (!b) return std::string("no build");
+    ir::Diagnostics d;
+    auto e = SceneEvaluator::create(*b->container, d);
+    if (varies) {
+      EXPECT_TRUE(e) << messages(d);
+      if (!e) return messages(d);
+      EXPECT_FALSE(e->evaluate(0).nodes[1].geometry.path->complete);
+      EXPECT_FALSE(e->snapshot(0, 1, d));
+    } else {
+      EXPECT_FALSE(e);
+    }
+    return messages(d);
+  };
+  // An oscillation every probe down to the deepest bisection meets at a zero (2^19
+  // periods; the probes are the multiples of 2^-16).
+  const double f = std::ldexp(std::numbers::pi, 20);
+  const std::string fast = refusal([f](Package&, E t) { return std::pair{t, sin(t * f)}; }, false);
+  EXPECT_NE(fast.find("PLOT_UNRESOLVED"), std::string::npos) << fast;
+  // The same, moving with time: refused by the snapshot.
+  const std::string moving =
+      refusal([f](Package& s, E t) { return std::pair{t, sin(t * f + s.b.time() * 0.0)}; }, true);
+  EXPECT_NE(moving.find("PLOT_UNRESOLVED"), std::string::npos) << moving;
+  // More jumps than the break search's budget resolves.
+  const std::string stairs = refusal([](Package&, E t) { return std::pair{t, floor(t * 1e5)}; }, false);
+  EXPECT_NE(stairs.find("PLOT_UNRESOLVED"), std::string::npos) << stairs;
+}
+
 TEST(SceneEvaluation, AnUnboundedSurfaceHasInfiniteBoundsNotNone) {
   // (u, 1/(u - 1/2), v) over u in [0, 1] has a pole: y is unbounded. The bounds keep
   // the finite axes finite and the unbounded one infinite, under the identity, a

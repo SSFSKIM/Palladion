@@ -63,3 +63,8 @@ fix = "Store a per-step value once when every step's value is bit-identical and 
 severity = "error"
 summary = "The package holds content that scene evaluation does not support yet: a reserved node kind, Curve3D content, scene-referred Screen 2D content, 2D content whose domain differs from its in-world card's, a 3D curve on a 2D embedding, or 3D content in a scene with no Camera."
 fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D node, display-referred on Screen; PlanarInWorld set on a group of another domain, which makes it a card of its own; a Camera node for any 3D content), or wait for the phase that adds the content."
+
+[PLOT_UNRESOLVED]
+severity = "error"
+summary = "A plotted curve was not resolved within the evaluator's sampling limits: more discontinuities than the break search's budget, or an oscillation finer than the deepest bisection between probes."
+fix = "Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces)."

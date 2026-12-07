@@ -61,7 +61,10 @@ class Realizer {
     }
   }
 
-  std::unique_ptr<S::FrameSnapshotT> run() {
+  /// The scene at each shutter step.
+  std::span<const EvaluatedScene> scenes() const { return scenes_; }
+
+  std::unique_ptr<S::FrameSnapshotT> run() const {
     auto s = std::make_unique<S::FrameSnapshotT>();
     s->tier1 = tier1();
     s->view = view(s->tier1->draws.empty() && s->tier1->cards.empty());
@@ -376,7 +379,19 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
     return std::nullopt;
   }
   const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
-  const auto snapshot = Realizer(*impl_, times).run();
+  const Realizer realizer(*impl_, times);
+  bool resolved = true;
+  for (const EvaluatedScene& sc : realizer.scenes())
+    for (std::size_t i = 0; i < sc.nodes.size(); ++i)
+      if (sc.nodes[i].geometry.path && !sc.nodes[i].geometry.path->complete && sc.nodes[i].visible) {
+        diagnostics.add(ir::code("PLOT_UNRESOLVED"),
+                        "frame " + std::to_string(frame) + ", node " + std::to_string(i) +
+                            ": its curve was not resolved within the sampling limits at t = " +
+                            std::to_string(sc.time) + " Flicks");
+        resolved = false;
+      }
+  if (!resolved) return std::nullopt;
+  const auto snapshot = realizer.run();
   flatbuffers::FlatBufferBuilder fbb(4096);
   fbb.ForceDefaults(true);
   fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
