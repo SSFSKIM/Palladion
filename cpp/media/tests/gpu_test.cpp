@@ -351,10 +351,14 @@ TEST_F(Encode, TheReadbackSinkIsLossless) {
         o.format = kLossless;
         o.output = g.out + "/readback-" + std::to_string(inFlight) + ".mkv";
         std::string why;
+        // The counters the hardware path is held to zero by see this path's reads (they are live).
+        const uint64_t mappedBefore = frameBytesReadOnCpu(), hostBefore = dev().syncCounters().hostBarriers;
         auto sink = createReadbackSink(dev(), o, &why);
         ASSERT_TRUE(sink) << why;
         ASSERT_TRUE(feed(dev(), *sink, inFlight, 0, &why)) << why;
         EXPECT_EQ(sink->stats().cpuFrameBytes, uint64_t(kFrames) * kW * kH * 3 / 2);
+        EXPECT_EQ(frameBytesReadOnCpu() - mappedBefore, uint64_t(kFrames) * kW * kH * 3 / 2);
+        if (dev().caps().backend == rhi::Backend::Vulkan) EXPECT_GE(dev().syncCounters().hostBarriers - hostBefore, kFrames);
         sink.reset();
         expectStream(o.output, kLossless, "ffv1");
         const Judged j = judge(sources(), decode(o.output), "lossless");
