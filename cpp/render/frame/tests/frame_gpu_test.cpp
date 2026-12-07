@@ -887,7 +887,8 @@ TEST_P(FrameGpuTest, ARefusedSubmitLeavesTheSlotRotationAsItWas) {
 
 // A capture must not throw; one that does loses its frame (frame.h): the pass it left open is ended,
 // the frame's encoder submitted, no backend error (TearDown), the slot consumed; at finish the ticket
-// ends. The renderer goes on with the next slot.
+// ends. What reaches the caller is FrameLost with the capture's exception nested, never a Refused,
+// also when the capture threw a Refused. The renderer goes on with the next slot.
 TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   struct CaptureFailed : std::runtime_error {
     CaptureFailed() : std::runtime_error("capture failed") {}
@@ -896,41 +897,68 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   const fr::CpuFrame want = render(*dev_, a);
   // Throws with a compute pass of its own open, after recording a copy.
   rhi::Buffer* scratch = dev_->createBuffer({256, rhi::kBufStorage | rhi::kBufCopyDst | rhi::kBufCopySrc, "test.scratch"});
-  auto throwing = [&](uint32_t at_call) {
+  auto throwing = [&](uint32_t at_call, bool refused) {
     auto calls = std::make_shared<uint32_t>(0);
     return fr::CaptureFn([=](rhi::CommandEncoder& e, const fr::StepCapture&) {
       if (++*calls < at_call) return;
       e.clearBuffer(scratch, 0, 256);
       rhi::ComputePass* c = e.beginComputePass({{}, "test.capture"});
       ASSERT_NE(c, nullptr);
+      if (refused) {
+        palladion::ir::Diagnostics d;
+        d.add(palladion::ir::code("FRAME_OVERLAY_INVALID"), "a capture's own refusal");
+        throw fr::Refused(std::move(d));
+      }
       throw CaptureFailed();
     });
   };
-  {  // at submit
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), options(2));
-    const fr::Ticket t0 = r.submit(input(a));
-    expect_same(r.read(r.finish(t0)), want, "before");
-    fr::FrameInput in = input(a);
-    in.capture = throwing(1);
-    EXPECT_THROW(r.submit(in), CaptureFailed);  // took slot 1
-    const fr::Ticket t2 = r.submit(input(a));
-    EXPECT_EQ(t2.slot, 0u) << "the lost frame's slot was not consumed";
-    const fr::Ticket t3 = r.submit(input(a));
-    EXPECT_EQ(t3.slot, 1u);
-    expect_same(r.read(r.finish(t2)), want, "slot 0 after");
-    expect_same(r.read(r.finish(t3)), want, "slot 1 after");
-  }
-  {  // at finish, in the re-render after an overflow
-    fr::FrameOptions o = options(1);
-    o.limits.initial_nodes = 1000;
-    o.limits.initial_store = 64;
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
-    fr::FrameInput in = input(a);
-    in.capture = throwing(2);
-    const fr::Ticket t = r.submit(in);
-    EXPECT_THROW(r.finish(t), CaptureFailed);
-    EXPECT_THROW(r.finish(t), std::logic_error);  // the ticket ended
-    expect_same(r.read(r.render(input(a))), want, "after");
+  // What the caller sees: FrameLost (not a Refused) with the capture's exception as its cause.
+  auto lost = [](auto&& call, bool refused) {
+    try {
+      call();
+      ADD_FAILURE() << "the capture's exception did not reach the caller";
+    } catch (const fr::Refused&) {
+      ADD_FAILURE() << "a lost frame surfaced as a refusal";
+    } catch (const fr::FrameLost& e) {
+      bool cause = false;
+      try {
+        std::rethrow_if_nested(e);
+      } catch (const fr::Refused&) {
+        cause = refused;
+      } catch (const CaptureFailed&) {
+        cause = !refused;
+      }
+      EXPECT_TRUE(cause) << "FrameLost does not carry the capture's exception";
+    }
+  };
+  for (const bool refused : {false, true}) {
+    SCOPED_TRACE(refused ? "the capture throws a Refused" : "the capture throws its own error");
+    {  // at submit
+      fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), options(2));
+      const fr::Ticket t0 = r.submit(input(a));
+      expect_same(r.read(r.finish(t0)), want, "before");
+      fr::FrameInput in = input(a);
+      in.capture = throwing(1, refused);
+      lost([&] { r.submit(in); }, refused);  // took slot 1
+      const fr::Ticket t2 = r.submit(input(a));
+      EXPECT_EQ(t2.slot, 0u) << "the lost frame's slot was not consumed";
+      const fr::Ticket t3 = r.submit(input(a));
+      EXPECT_EQ(t3.slot, 1u);
+      expect_same(r.read(r.finish(t2)), want, "slot 0 after");
+      expect_same(r.read(r.finish(t3)), want, "slot 1 after");
+    }
+    {  // at finish, in the re-render after an overflow
+      fr::FrameOptions o = options(1);
+      o.limits.initial_nodes = 1000;
+      o.limits.initial_store = 64;
+      fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
+      fr::FrameInput in = input(a);
+      in.capture = throwing(2, refused);
+      const fr::Ticket t = r.submit(in);
+      lost([&] { r.finish(t); }, refused);
+      EXPECT_THROW(r.finish(t), std::logic_error);  // the ticket ended
+      expect_same(r.read(r.render(input(a))), want, "after");
+    }
   }
   dev_->destroy(scratch);
 }

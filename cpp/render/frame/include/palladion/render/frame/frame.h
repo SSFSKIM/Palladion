@@ -40,8 +40,10 @@
 // supersede the earlier ones' results (they run after them and see the exact frame). The renderer
 // keeps the capture from submit until finish returns or throws, then drops it. A capture must not
 // throw. If it does, the frame is lost, not refused: the renderer ends the interface pass the capture
-// left open (not a native pass: a capture ends its own), submits the frame's encoder, and rethrows
-// from submit or finish with no pass or encoder open and no backend error. The frame's slot is
+// left open (not a native pass: a capture ends its own), submits the frame's encoder, and throws
+// FrameLost from submit or finish, with the capture's exception nested in it as its cause
+// (std::throw_with_nested; std::rethrow_if_nested reaches it), whatever its type (a Refused
+// included), with no pass or encoder open and no backend error. The frame's slot is
 // consumed (the rotation has moved on, no ticket is returned, or the ticket ended); its target,
 // entity buffer and Y5 hold nothing valid, neither this frame nor the slot's previous one.
 //
@@ -70,8 +72,9 @@
 //                    overlays, background and DisplayReferred draws renders under any view transform.
 //   at finish        TIER1_POOL_EXHAUSTED: the frame cannot be made exact within one storage binding;
 //                    TIER1_LAYERS_EXCEEDED: a pixel's transparency list is longer than 4096 fragments.
-// Every refusal at submit, and the std::logic_error for a slot whose frame is unfinished, comes
-// before the frame takes its slot (FRAME_OVERLAY_TOO_LARGE as Tier 0 records, before the slot is
+// Every refusal at submit (a Refused thrown by submit itself; a capture's never escapes as one, see
+// FrameLost), and the std::logic_error for a slot whose frame is unfinished, comes before the frame
+// takes its slot (FRAME_OVERLAY_TOO_LARGE as Tier 0 records, before the slot is
 // taken): the slot rotation is as it was, nothing is recorded and no encoder is open. A refusal at
 // finish ends that ticket. Any other exception once the slot is taken (a capture that throws, above;
 // a device failure) consumes the slot the same way, with the frame's encoder submitted.
@@ -81,6 +84,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include "palladion/render/tier0/gpu_resolve.h"
@@ -91,6 +95,12 @@
 namespace palladion::render::frame {
 
 using Refused = tier1::Refused;
+
+// A frame lost after it took its slot because its capture threw (header: the capture seam); the
+// capture's exception is nested in it (std::rethrow_if_nested). Never a Refused.
+struct FrameLost : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
 using ResourceFn = tier1::ResourceFn;
 
 // One shutter step as the capture seam sees it (header: Y10 through the capture seam).

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -343,7 +344,7 @@ struct FrameRenderer::Impl {
           s.capture(ce, StepCapture{k, s.stats.tier1 ? &tier1->y10() : nullptr, &s.y5});
         } catch (...) {
           ce.end_open();
-          throw;
+          std::throw_with_nested(FrameLost("FrameRenderer: the capture of shutter step " + std::to_string(k) + " threw; the frame is lost"));
         }
       }
     }
