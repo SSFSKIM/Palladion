@@ -116,7 +116,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
       dashes = curve::pattern_dashes(spline, *l, curve::DashPattern{ops.pattern, std::isfinite(offset) ? offset : 0});
     }
     curve::PathD drawn;
-    curve::draw_dashes(spline, dashes, span, drawn);
+    curve::draw_dashes(spline, dashes, span ? &*span : nullptr, drawn);
     out->verbs = std::move(drawn.verbs);
     out->points = std::move(drawn.points);
   } catch (const std::length_error&) {

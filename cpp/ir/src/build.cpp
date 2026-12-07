@@ -115,6 +115,14 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
+    // A glyph's item is bound by the build (C3 AD9): the wire leaves it unbound.
+    if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
+      for (std::uint32_t i = 0; i < nodes->size(); ++i)
+        if (const auto* g = nodes->Get(i)->kind_as_Glyph(); g && g->item() != 0xFFFFFFFFu) {
+          invalid(diagnostics, "node " + std::to_string(i) + ": the wire binds a glyph's item, which only the build "
+                                                             "writes (FD4)");
+          return std::nullopt;
+        }
   }
   std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
   bool refs_ok = true;
@@ -273,6 +281,7 @@ bool entity_stage(PackageBuild& build, Diagnostics&) {
     auto e = std::make_unique<schema::EntityT>();
     e->node = i;
     e->node_id = n.id;
+    if (const auto* g = n.kind.AsGlyph(); g && g->item != 0xFFFFFFFFu) e->sub_element = std::int32_t(g->item);  // C3 AD9
     if (n.provenance) e->provenance = std::make_unique<schema::ProvenanceT>(*n.provenance);
     pkg.entities.push_back(std::move(e));
   }
