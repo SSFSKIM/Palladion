@@ -77,23 +77,23 @@ def disassemble(spv: Path) -> str:
 def test_layouts_types_visibility_and_threads_come_from_reflection(tmp_path):
     out, cpp = compile_src(tmp_path, TWO_BLOCKS)
     # Group 0: the uniform is read by the vertex and compute entries, the draw table by the vertex entry only.
-    assert "{0, uint32_t(kStageVertex | kStageCompute), BindingType::UniformBuffer, false},  // u" in cpp
-    assert "{1, uint32_t(kStageVertex), BindingType::StorageBufferReadOnly, false},  // draws" in cpp
+    assert "{0, uint32_t(kStageVertex | kStageCompute), BindingType::UniformBuffer, false, TextureDimension::D2, 0},  // u" in cpp
+    assert "{1, uint32_t(kStageVertex), BindingType::StorageBufferReadOnly, false, TextureDimension::D2, 0},  // draws" in cpp
     # Group 1: field order is binding order; writable resources are writes; the multisampled texture is flagged.
-    assert "{0, uint32_t(kStageCompute), BindingType::Texture, true},  // color" in cpp
-    assert "{1, uint32_t(kStageCompute), BindingType::StorageTexture, false},  // image" in cpp
-    assert "{2, uint32_t(kStageFragment), BindingType::StorageBuffer, false},  // counts" in cpp
-    assert "{3, uint32_t(kStageFragment), BindingType::Texture, false},  // lut" in cpp
-    assert "{4, uint32_t(kStageFragment), BindingType::Sampler, false},  // lutSampler" in cpp
+    assert "{0, uint32_t(kStageCompute), BindingType::Texture, true, TextureDimension::D2, 0},  // color" in cpp
+    assert "{1, uint32_t(kStageCompute), BindingType::StorageTexture, false, TextureDimension::D2, 0},  // image" in cpp
+    assert "{2, uint32_t(kStageFragment), BindingType::StorageBuffer, false, TextureDimension::D2, 0},  // counts" in cpp
+    assert "{3, uint32_t(kStageFragment), BindingType::Texture, false, TextureDimension::D2, 0},  // lut" in cpp
+    assert "{4, uint32_t(kStageFragment), BindingType::Sampler, false, TextureDimension::D2, 0},  // lutSampler" in cpp
     assert '{"gFrame", "FrameParams", kGroup0}' in cpp and '{"gPass", "PassParams", kGroup1}' in cpp
     assert '{"csMain", kStageCompute, {8, 4, 1}, std::span<const ShaderBindingUse>(kUses2, 3)}' in cpp
     assert '{"vsMain", kStageVertex, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses0, 2)}' in cpp
     assert '{"fsMain", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 3)}' in cpp
     # Each entry point lists exactly the bindings it touches, with their kind (checked at pipeline creation).
     uses = re.search(r"const ShaderBindingUse kUses2\[\] = \{\n(.*?)\n\};", cpp, re.S).group(1)
-    assert uses.split("\n") == ["    {0, 0, BindingType::UniformBuffer, false},",
-                                 "    {1, 0, BindingType::Texture, true},",
-                                 "    {1, 1, BindingType::StorageTexture, false},"]
+    assert uses.split("\n") == ["    {0, 0, BindingType::UniformBuffer, false, TextureDimension::D2, 0},",
+                                 "    {1, 0, BindingType::Texture, true, TextureDimension::D2, 0},",
+                                 "    {1, 1, BindingType::StorageTexture, false, TextureDimension::D2, 0},"]
     # Both payloads are embedded, and the dependency file names the generated source and the module.
     assert "kSpirv[]" in cpp and "kMsl[]" in cpp and "[[fragment]]" in cpp
     assert (tmp_path / "dep.d").read_text().startswith(f"{out / 'mod.gen.cpp'}: ")
@@ -111,8 +111,11 @@ def test_a_regenerated_source_is_rewritten_only_when_it_changes(tmp_path):
 @pytest.mark.parametrize("decl, message", [
     ("struct P { float4 plain; Texture2D<float4> t; };\nParameterBlock<P> gP;", "must be a resource"),
     ("Texture2D<float4> gLoose;", "is not a ParameterBlock"),
-    ("struct P { Texture2D<float4> t[3]; };\nParameterBlock<P> gP;", "array bindings"),
-    ("struct P { TextureCube<float4> t; };\nParameterBlock<P> gP;", "not supported yet"),
+    ("struct P { RWTexture2D<float4> t[3]; };\nParameterBlock<P> gP;", "read-only resources"),
+    ("struct P { RWStructuredBuffer<uint> b[2]; };\nParameterBlock<P> gP;", "read-only resources"),
+    ("struct P { Texture2DMS<float4> t[2]; };\nParameterBlock<P> gP;", "read-only resources"),
+    ("struct P { TextureCubeArray<float4> t; };\nParameterBlock<P> gP;", "not supported"),
+    ("struct P { Texture3D<float4> t; };\nParameterBlock<P> gP;", "not supported"),
 ])
 def test_modules_that_break_the_binding_rules_are_refused(tmp_path, decl, message):
     body = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid cs(uint3 t : SV_DispatchThreadID) {}\n'
@@ -292,7 +295,7 @@ float4 fsRov(float4 pos : SV_Position) : SV_Target0 {
 
 def test_raster_order_group_patches_the_argument_buffer_member(tmp_path):
     out, cpp = compile_src(tmp_path, ROV)
-    assert "{1, uint32_t(kStageFragment), BindingType::StorageBuffer, false},  // rov" in cpp
+    assert "{1, uint32_t(kStageFragment), BindingType::StorageBuffer, false, TextureDimension::D2, 0},  // rov" in cpp
     msl = (out / "mod.metal").read_text()
     assert re.search(r"rov_\d+ \[\[raster_order_group\(0\)\]\];", msl)
     assert not re.search(r"plain_\d+ \[\[raster_order_group", msl)
@@ -318,3 +321,63 @@ def test_header_declares_every_module(tmp_path):
     text = out.read_text()
     assert "namespace a::b {" in text
     assert "const palladion::rhi::ShaderSource& one();" in text and "ShaderSource& two();" in text
+
+
+TABLES = """
+struct P {
+    Texture2DArray<float4> layers;
+    TextureCube<float4> sky;
+    Texture2D<float> shadow;
+    SamplerComparisonState shadowCmp;
+    SamplerState lin;
+    Texture2D<float4> table[4];
+    RWTexture2DArray<float4> outLayers;
+    StructuredBuffer<float4> bufs[2];
+    RWTexture2D<float4> image;
+};
+ParameterBlock<P> gP;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs(uint3 t : SV_DispatchThreadID) {
+    float2 uv = (float2(t.xy) + 0.5) / 16.0;
+    float4 a = gP.layers.SampleLevel(gP.lin, float3(uv, 1), 0);
+    float4 c = gP.sky.SampleLevel(gP.lin, float3(uv, 1), 2);
+    float s = gP.shadow.SampleCmpLevelZero(gP.shadowCmp, uv, 0.5);
+    float4 x = gP.table[t.x & 3].SampleLevel(gP.lin, uv, 0);
+    gP.image[t.xy] = a + c + s + x + gP.bufs[t.y & 1][0];
+    gP.outLayers[uint3(t.xy, 1)] = a;
+}
+"""
+
+
+def test_arrays_cubes_layers_and_resource_tables_come_from_reflection(tmp_path):
+    out, cpp = compile_src(tmp_path, TABLES)
+    want = [
+        "{0, uint32_t(kStageCompute), BindingType::Texture, false, TextureDimension::D2Array, 0},  // layers",
+        "{1, uint32_t(kStageCompute), BindingType::Texture, false, TextureDimension::Cube, 0},  // sky",
+        "{3, uint32_t(kStageCompute), BindingType::Sampler, false, TextureDimension::D2, 0},  // shadowCmp",
+        "{5, uint32_t(kStageCompute), BindingType::Texture, false, TextureDimension::D2, 4},  // table",
+        "{6, uint32_t(kStageCompute), BindingType::StorageTexture, false, TextureDimension::D2Array, 0},  // outLayers",
+        "{7, uint32_t(kStageCompute), BindingType::StorageBufferReadOnly, false, TextureDimension::D2, 2},  // bufs",
+        "{8, uint32_t(kStageCompute), BindingType::StorageTexture, false, TextureDimension::D2, 0},  // image",
+    ]
+    for line in want:
+        assert line in cpp
+    assert "    {0, 5, BindingType::Texture, false, TextureDimension::D2, 4}," in cpp
+
+
+def test_the_spirv_cross_route_writes_one_msl_per_entry_with_the_backends_argument_slots(tmp_path):
+    out, cpp = compile_src(tmp_path, TABLES + PDC.replace("ParameterBlock<P> gP;", "ParameterBlock<Q> gQ;")
+                           .replace("struct P {", "struct Q {").replace("gP.", "gQ."))
+    assert "std::span<const std::string_view>(kCross, 3)" in cpp
+    cross = re.search(r'const char kCross0\[\] =\n(.*?)\)pldmsl";\n', cpp, re.S).group(1)
+    # Argument-buffer ids are the backend's slots: the table of 4 at binding 5 takes slots 5-8, so binding 6 is
+    # slot 9 and binding 8 (after the buffer pair) is slot 12.
+    assert re.search(r"gP_table \[\[id\(5\)\]\]", cross)
+    assert re.search(r"gP_outLayers \[\[id\(9\)\]\]", cross)
+    assert re.search(r"gP_bufs \[\[id\(10\)\]\]", cross)
+    assert re.search(r"gP_image \[\[id\(12\)\]\]", cross)
+    # SPIRV-Cross writes post_depth_coverage from the patched SPIR-V, on the patched entry only.
+    cover = re.search(r'const char kCross1\[\] =\n(.*?)\)pldmsl";\n', cpp, re.S).group(1)
+    plain = re.search(r'const char kCross2\[\] =\n(.*?)\)pldmsl";\n', cpp, re.S).group(1)
+    assert "post_depth_coverage" in cover and "post_depth_coverage" not in plain

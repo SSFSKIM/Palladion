@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The RHI conformance battery on every backend this host has (gates K2.a, K2.b): one process per backend, each under its
+# The RHI conformance battery on every backend this host has (gates K2.a, K2.b, K2.c): one process per backend, each under its
 # validation, frames and manifests under <out>/<backend>/. Run from the checkout root inside tools/env.
 #   cpp/rhi/tests/battery/run_battery.sh <out> [build preset]
 set -euo pipefail
@@ -10,6 +10,9 @@ rc=0
 if [ "$(uname -s)" = Darwin ]; then
   # Metal reads its validation switches when the process starts.
   MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert "$bin" --backend metal --out "$out" || rc=1
+  # Root I6's fallback route to Metal: every module through SPIRV-Cross.
+  MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert "$bin" --backend metal --spirv-cross \
+    --out "$out" || rc=1
   # Vulkan on macOS is KosmicKrisp, the pre-flight driver (C1 FD2).
   VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD" "$bin" --backend vulkan --out "$out" || rc=1
 else

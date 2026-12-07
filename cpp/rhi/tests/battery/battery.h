@@ -3,7 +3,8 @@
 // (pld-compare dir), and a manifest (adapter, driver, GPU time per case, observed controls) to
 // <out>/<backend>/manifest.json.
 //
-//   pld_rhi_battery --backend metal|vulkan [--out DIR] [--no-validation] [gtest flags]
+//   pld_rhi_battery --backend metal|vulkan [--out DIR] [--no-validation] [--spirv-cross] [gtest flags]
+// (--spirv-cross: Metal with every module through SPIRV-Cross, root I6's fallback route; out under metal-spirv-cross/)
 //
 // Without a device the cases skip, unless PALLADION_REQUIRE_GPU=1.
 #pragma once

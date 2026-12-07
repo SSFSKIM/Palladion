@@ -2,12 +2,14 @@
 """pld_shaderc — compile one Slang module for both backends and generate its C++ (C1 FD7).
 
   pld_shaderc.py compile --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]...
-                 [--slangc PATH] [--spirv-val PATH] [--depfile PATH]
+                 [--slangc PATH] [--spirv-val PATH] [--spirv-cross PATH] [--depfile PATH]
   pld_shaderc.py header --out <file.h> --namespace <ns> <module name>...
 
 `compile` runs the pinned slangc on the whole module (every `[shader(...)]` entry point) twice:
   -target spirv -O2      the Vulkan payload, validated with spirv-val (Vulkan 1.3)
   -target metal -O2      Metal Shading Language, compiled at run time through MTL4Compiler
+and, for a module with a Metal target, root I6's fallback route to Metal: -target spirv -O0 -preserve-params, through
+SPIRV-Cross one entry point at a time (ShaderSource::mslSpirvCross)
 and writes <out-dir>/<name>.spv, <name>.metal, <name>.json (reflection) and <name>.gen.cpp, which defines
 `const palladion::rhi::ShaderSource& <ns>::<name>()` with both payloads, the entry points (stage, threads per group)
 and one bind-group layout per ParameterBlock, all taken from Slang's reflection and the SPIR-V itself.
@@ -15,8 +17,10 @@ and one bind-group layout per ParameterBlock, all taken from Slang's reflection 
 Rules the module must follow, checked here so a pass never meets them at run time (S3 section 6, Metal rule 6):
   * every global shader parameter is a ParameterBlock<S>; group g is the g-th block declared;
   * every field of S is a resource (ConstantBuffer<T>, [RW]StructuredBuffer<T>, [RW]ByteAddressBuffer,
-    Texture2D<T>, Texture2DMS<T>, RWTexture2D<T>, SamplerState): binding b is field b, and on Metal field b sits at
-    byte 8*b of the block's argument buffer, which the Metal backend relies on;
+    Texture2D<T>, Texture2DArray<T>, TextureCube<T>, Texture2DMS<T>, RWTexture2D<T>, RWTexture2DArray<T>,
+    SamplerState, SamplerComparisonState) or a fixed-size array of read-only ones (a resource table): binding b is
+    field b, and on Metal field b sits at byte 8 * (b + the extra elements of earlier arrays) of the block's
+    argument buffer, which the Metal backend relies on;
   * entry points are vertex, fragment or compute.
 A binding's visibility is the set of stages whose entry points in this module touch it (from the SPIR-V entry-point
 interfaces).
@@ -203,34 +207,49 @@ BINDING_TYPE = {
 }
 
 
-def field_binding_type(module: str, block: str, field: dict) -> tuple[str, bool]:
-    t = field["type"]
+def binding_of_type(where: str, t: dict) -> dict:
+    """{type, multisampled, dimension} of one resource (an element of an array binding included)."""
     kind = t.get("kind")
-    where = f"{module}: {block}.{field['name']}"
     if kind == "constantBuffer":
-        return "UniformBuffer", False
-    if kind == "samplerState":
-        if t.get("comparison"):
-            raise ShaderError(f"{where}: comparison samplers arrive with K2.c")
-        return "Sampler", False
+        return {"type": "UniformBuffer", "multisampled": False, "dimension": "D2"}
+    if kind == "samplerState":  # a comparison sampler too: comparison is a property of the Sampler bound
+        return {"type": "Sampler", "multisampled": False, "dimension": "D2"}
     if kind == "resource":
         shape, access = t.get("baseShape"), t.get("access", "read")
         writable = access != "read"  # readWrite, write, rasterOrdered, append, consume
         if shape in ("structuredBuffer", "byteAddressBuffer"):
-            return ("StorageBuffer" if writable else "StorageBufferReadOnly"), False
+            return {"type": "StorageBuffer" if writable else "StorageBufferReadOnly", "multisampled": False,
+                    "dimension": "D2"}
+        ms = bool(t.get("multisample"))
         if shape == "texture2D":
-            if t.get("array"):
-                raise ShaderError(f"{where}: texture arrays arrive with K2.c")
-            if writable:
-                if t.get("multisample"):
-                    raise ShaderError(f"{where}: a storage texture is single-sample")
-                return "StorageTexture", False
-            return "Texture", bool(t.get("multisample"))
-        raise ShaderError(f"{where}: resource shape {shape!r} is not supported yet (K2.c adds cubes, arrays, 3D)")
-    if kind == "array":
-        raise ShaderError(f"{where}: array bindings (resource tables) arrive with K2.c")
+            dim = "D2Array" if t.get("array") else "D2"
+            if ms and (writable or dim != "D2"):
+                raise ShaderError(f"{where}: a multisampled texture is a single-layer Texture2DMS")
+            return {"type": "StorageTexture" if writable else "Texture", "multisampled": ms, "dimension": dim}
+        if shape == "textureCube" and not t.get("array") and not writable:
+            return {"type": "Texture", "multisampled": False, "dimension": "Cube"}
+        raise ShaderError(f"{where}: resource shape {shape!r}{' array' if t.get('array') else ''}"
+                          f"{' (writable)' if writable else ''} is not supported (Texture2D, Texture2DArray, "
+                          f"TextureCube, Texture2DMS, RWTexture2D, RWTexture2DArray and buffers are)")
     raise ShaderError(f"{where}: a ParameterBlock field must be a resource; put uniform data in a ConstantBuffer<T> "
                       f"field (found {kind!r})")
+
+
+def field_binding(module: str, block: str, field: dict) -> dict:
+    """{type, multisampled, dimension, count} of a ParameterBlock field; count > 0 for an array binding (a resource
+    table of Texture, StorageBufferReadOnly or Sampler elements, C1 FD7 rule 1)."""
+    t = field["type"]
+    where = f"{module}: {block}.{field['name']}"
+    if t.get("kind") != "array":
+        return binding_of_type(where, t) | {"count": 0}
+    n = t.get("elementCount", 0)
+    if not n:
+        raise ShaderError(f"{where}: an array binding has a fixed element count")
+    b = binding_of_type(where, t["elementType"])
+    if b["type"] not in ("Texture", "StorageBufferReadOnly", "Sampler") or b["multisampled"]:
+        raise ShaderError(f"{where}: an array binding holds read-only resources (single-sample textures, read-only "
+                          f"structured buffers or samplers), not {b['type']}")
+    return b | {"count": n}
 
 
 def payload_type(t: dict) -> dict | None:
@@ -308,20 +327,26 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
                 raise ShaderError(f"{module}: ParameterBlock {name!r} is not at Metal buffer {g} ({mb})")
             mfields = {f["name"]: f for f in msl_params[name]["type"]["elementType"]["fields"]}
         entries = []
+        slot = 0  # the field's Metal argument-buffer slot: an array of n takes n
         for i, f in enumerate(elem.get("fields", [])):
-            btype, ms = field_binding_type(module, name, f)
+            fbind = field_binding(module, name, f)
             fb = f.get("binding", {})
             if fb.get("kind") != "descriptorTableSlot" or fb.get("index") != i:
                 raise ShaderError(f"{module}: {name}.{f['name']} has SPIR-V binding {fb}, expected {i}")
             if mfields is not None and payload_type(f["type"]) is not None:
                 check_payload_abi(module, f"{name}.{f['name']}", f["type"], mfields[f["name"]]["type"])
-            mfb = mfields.get(f["name"], {}).get("binding", {}) if mfields is not None else {"offset": 8 * i, "size": 8}
-            if mfb.get("offset") != 8 * i or mfb.get("size") != 8:
+            size = 8 * max(fbind["count"], 1)
+            mfb = mfields.get(f["name"], {}).get("binding", {}) if mfields is not None else {"offset": 8 * slot,
+                                                                                            "size": size}
+            if mfb.get("offset") != 8 * slot or mfb.get("size") != size:
                 raise ShaderError(f"{module}: {name}.{f['name']} sits at Metal argument-buffer offset "
-                                  f"{mfb.get('offset')} (size {mfb.get('size')}), expected {8 * i} (8)")
+                                  f"{mfb.get('offset')} (size {mfb.get('size')}), expected {8 * slot} ({size})")
             used = {e["stage"] for e in interface.values() if (g, i) in e["bindings"]}
             vis = [s for s in ("vertex", "fragment", "compute") if s in used]
-            entries.append({"binding": i, "name": f["name"], "type": btype, "multisampled": ms, "visibility": vis})
+            entries.append({"binding": i, "name": f["name"], "type": fbind["type"],
+                            "multisampled": fbind["multisampled"], "dimension": fbind["dimension"],
+                            "count": fbind["count"], "slot": slot, "visibility": vis})
+            slot += max(fbind["count"], 1)
         if not entries:
             raise ShaderError(f"{module}: ParameterBlock {name!r} has no fields")
         groups.append({"block": name, "type": elem.get("name", ""), "entries": entries})
@@ -345,7 +370,8 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
             if le is None:
                 raise ShaderError(f"{module}: entry point {e['name']!r} uses set {g} binding {b}, which no "
                                   f"ParameterBlock field declares")
-            uses.append({"group": g, "binding": b, "type": le["type"], "multisampled": le["multisampled"]})
+            uses.append({"group": g, "binding": b, "type": le["type"], "multisampled": le["multisampled"],
+                         "dimension": le["dimension"], "count": le["count"]})
         entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "uses": uses})
     if not entries:
         raise ShaderError(f"{module}: no [shader(...)] entry points")
@@ -354,7 +380,21 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
 
 # ----------------------------------------------------------------------------------------------- MSL patches
 
-def patch_msl(text: str, module: str, entry_patches: dict, binding_patches: dict, groups: list) -> str:
+def patch_msl(text: str, module: str, entry_patches: dict, binding_patches: dict, groups: list,
+              cross: bool = False) -> str:
+    """The MSL patches, on Slang's MSL. On SPIRV-Cross's MSL of one entry point (cross), they are checked instead:
+    SPIRV-Cross writes post_depth_coverage from the patched SPIR-V's execution mode, and a raster order group on
+    every resource an interlock section touches."""
+    if cross:
+        for entry, kinds in entry_patches.items():
+            if "post_depth_coverage" in kinds and "[[sample_mask, post_depth_coverage]]" not in text:
+                raise ShaderError(f"{module}: SPIRV-Cross's {entry} has no post_depth_coverage sample mask")
+        for (g, b), kinds in binding_patches.items():
+            member = f"{groups[g]['block']}_{groups[g]['entries'][b]['name']}"
+            if "raster_order_group" in kinds and member in text and not re.search(
+                    re.escape(member) + r" \[\[id\(\d+\), raster_order_group\(0\)\]\]", text):
+                raise ShaderError(f"{module}: SPIRV-Cross put {member} in no raster order group")
+        return text
     for entry, kinds in entry_patches.items():
         for kind in kinds:
             if kind != "post_depth_coverage":
@@ -446,17 +486,25 @@ def cpp_msl(text: str) -> str:
     return "\n".join(f'    R"{delim}({c}){delim}"' for c in chunks)
 
 
-def emit_cpp(name: str, namespace: str, spirv: bytes, msl: str, groups: list, entries: list, version: str) -> str:
+def emit_cpp(name: str, namespace: str, spirv: bytes, msl: str, groups: list, entries: list, version: str,
+             cross: list[str] | None = None) -> str:
     ns = namespace.replace(".", "::")
     out = [f"// Generated by tools/shaders/pld_shaderc.py from {name}.slang (Slang {version}). Do not edit.",
            '#include "palladion/rhi/shader.h"', "", "namespace {", "using namespace palladion::rhi;", ""]
     out.append(f"alignas(4) const uint8_t kSpirv[] = {{\n{cpp_bytes(spirv)}\n}};")
     out.append(f"const char kMsl[] =\n{cpp_msl(msl)};")
+    cross = cross or []
+    for i, t in enumerate(cross):
+        out.append(f"const char kCross{i}[] =\n{cpp_msl(t)};")
+    out.append("const std::string_view kCross[] = {")
+    out += [f"    std::string_view(kCross{i}, sizeof kCross{i} - 1)," for i in range(len(cross))] or ["    {}"]
+    out.append("};")
     for i, e in enumerate(entries):
         out.append(f"const ShaderBindingUse kUses{i}[] = {{")
         for u in e["uses"]:
             ms = "true" if u["multisampled"] else "false"
-            out.append(f"    {{{u['group']}, {u['binding']}, BindingType::{u['type']}, {ms}}},")
+            out.append(f"    {{{u['group']}, {u['binding']}, BindingType::{u['type']}, {ms}, "
+                       f"TextureDimension::{u['dimension']}, {u['count']}}},")
         if not e["uses"]:
             out.append("    {}")
         out.append("};")
@@ -471,7 +519,8 @@ def emit_cpp(name: str, namespace: str, spirv: bytes, msl: str, groups: list, en
         for e in grp["entries"]:
             vis = " | ".join(STAGE_BIT[s] for s in e["visibility"]) or "0"
             ms = "true" if e["multisampled"] else "false"
-            out.append(f"    {{{e['binding']}, uint32_t({vis}), BindingType::{e['type']}, {ms}}},  // {e['name']}")
+            out.append(f"    {{{e['binding']}, uint32_t({vis}), BindingType::{e['type']}, {ms}, "
+                       f"TextureDimension::{e['dimension']}, {e['count']}}},  // {e['name']}")
         out.append("};")
     out.append("const ShaderGroupLayout kGroups[] = {")
     for g, grp in enumerate(groups):
@@ -482,7 +531,8 @@ def emit_cpp(name: str, namespace: str, spirv: bytes, msl: str, groups: list, en
     out += ["}  // namespace", "", f"namespace {ns} {{", f"const ShaderSource& {name}() {{",
             "    static const ShaderSource source{",
             f'        "{name}", kSpirv, std::string_view(kMsl, sizeof kMsl - 1), kEntries,',
-            f"        std::span<const ShaderGroupLayout>(kGroups, {len(groups)}), \"{version}\"}};",
+            f"        std::span<const ShaderGroupLayout>(kGroups, {len(groups)}), \"{version}\",",
+            f"        std::span<const std::string_view>(kCross, {len(cross)})}};",
             "    return source;", "}", f"}}  // namespace {ns}", ""]
     return "\n".join(out)
 
@@ -542,8 +592,39 @@ def check_target_uses(module: str, entries: list, metal_groups: dict[str, set[in
                               "must not differ by target")
 
 
+CROSS_STAGE = {"vertex": "vert", "fragment": "frag", "compute": "comp"}
+CROSS_FLAGS = ["--msl", "--msl-version", "30200", "--msl-argument-buffers", "--msl-argument-buffer-tier", "1",
+               "--msl-force-active-argument-buffer-resources", "--msl-decoration-binding"]
+
+
+def cross_msl(module: str, spv: Path, entries: list, groups: list, spirv_cross: str, out_dir: Path) -> list[str]:
+    """Root I6's fallback route to Metal: SPIRV-Cross on the module's unoptimised SPIR-V, one MSL text per entry point.
+    Each ParameterBlock is the argument buffer of its group, as on the direct route (S3's flags); member ids are the
+    SPIR-V bindings (--msl-decoration-binding), rewritten here to the argument-buffer slots the backend writes (an
+    array binding of n takes n slots, so later fields move)."""
+    texts = []
+    with tempfile.TemporaryDirectory(prefix="cross.", dir=out_dir) as scratch:
+        for e in entries:
+            o = Path(scratch) / f"{e['name']}.metal"
+            run([spirv_cross, str(spv), *CROSS_FLAGS, "--entry", e["name"], "--stage", CROSS_STAGE[e["stage"]],
+                 "--output", str(o)], out_dir)
+            text = o.read_text()
+            for g, grp in enumerate(groups):
+                st = re.search(r"\nstruct spvDescriptorSetBuffer" + str(g) + r"\n\{\n(.*?)\n\};", text, re.S)
+                if not st:
+                    raise ShaderError(f"{module}: SPIRV-Cross wrote no argument buffer for group {g} ({e['name']})")
+                slots = {x["binding"]: x["slot"] for x in grp["entries"]}
+                body, n = re.subn(r"\[\[id\((\d+)\)", lambda m: f"[[id({slots[int(m.group(1))]})", st.group(1))
+                if n != len(slots):
+                    raise ShaderError(f"{module}: SPIRV-Cross's argument buffer of group {g} has {n} members, "
+                                      f"expected {len(slots)} ({e['name']})")
+                text = text[:st.start(1)] + body + text[st.end(1):]
+            texts.append(text)
+    return texts
+
+
 def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str], slangc: str, spirv_val: str,
-                   depfile: str | None) -> None:
+                   depfile: str | None, spirv_cross: str = "spirv-cross") -> None:
     name = src.stem
     if not re.match(r"^[a-z_][a-z0-9_]*$", name):
         raise ShaderError(f"{src.name}: a module's file stem is a C++ identifier in lower case")
@@ -580,8 +661,18 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
     msl_text = patch_msl(msl.read_text(), name, entry_patches, binding_patches, groups) if "metal" in targets else ""
     msl.write_text(msl_text)
+    cross = []
+    if "metal" in targets:
+        xspv = out_dir / f"{name}.cross.spv"
+        run([c for c in common if c != "-O2"] + ["-O0", "-preserve-params", "-target", "spirv", "-o", str(xspv)], base)
+        if entry_patches or binding_patches:
+            xw = patch_spirv(spirv_words(xspv.read_bytes()), entry_patches, binding_patches)
+            xspv.write_bytes(struct.pack(f"<{len(xw)}I", *xw))
+        cross = [patch_msl(t, name, {e: k for e, k in entry_patches.items() if e == entry["name"]}, binding_patches,
+                           groups, cross=True)
+                 for entry, t in zip(entries, cross_msl(name, xspv, entries, groups, spirv_cross, out_dir))]
     gen = out_dir / f"{name}.gen.cpp"
-    text = emit_cpp(name, namespace, spv.read_bytes(), msl_text, groups, entries, version)
+    text = emit_cpp(name, namespace, spv.read_bytes(), msl_text, groups, entries, version, cross)
     if not gen.exists() or gen.read_text() != text:
         gen.write_text(text)
     if depfile:
@@ -600,6 +691,7 @@ def main(argv: list[str]) -> int:
     c.add_argument("-I", dest="includes", action="append", default=[])
     c.add_argument("--slangc", default=os.environ.get("SLANGC", "slangc"))
     c.add_argument("--spirv-val", default=os.environ.get("SPIRV_VAL", "spirv-val"))
+    c.add_argument("--spirv-cross", default=os.environ.get("SPIRV_CROSS", "spirv-cross"))
     c.add_argument("--depfile")
     h = sub.add_parser("header")
     h.add_argument("--out", required=True, type=Path)
@@ -608,7 +700,7 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "compile":
-            compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile)
+            compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile, a.spirv_cross)
         else:
             text = emit_header(a.namespace, a.names)
             if not a.out.exists() or a.out.read_text() != text:

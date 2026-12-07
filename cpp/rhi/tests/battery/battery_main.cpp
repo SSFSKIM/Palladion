@@ -18,6 +18,7 @@ struct Run {
     Backend backend = Backend::Vulkan;
     bool validation = true;
     bool requireGpu = false;
+    bool spirvCross = false;  // Metal through SPIRV-Cross (root I6's fallback route)
     std::string out;  // "": no files
     std::unique_ptr<Device> dev;
     std::map<std::string, uint64_t> gpuNs;
@@ -29,7 +30,8 @@ Run& run() {
     return r;
 }
 
-std::string backendDir() { return run().out + "/" + backendName(run().backend); }
+std::string runName() { return std::string(backendName(run().backend)) + (run().spirvCross ? "-spirv-cross" : ""); }
+std::string backendDir() { return run().out + "/" + runName(); }
 
 std::string jsonString(const std::string& s) {
     std::string o = "\"";
@@ -67,6 +69,8 @@ void writeManifest() {
     const Caps& c = r.dev->caps();
     std::string j = "{\n";
     j += "  \"backend\": " + jsonString(backendName(r.backend)) + ",\n";
+    const char* route = r.backend != Backend::Metal ? "null" : c.spirvCrossMsl ? "\"spirv-cross\"" : "\"slang\"";
+    j += std::string("  \"msl_route\": ") + route + ",\n";
     j += "  \"adapter\": " + jsonString(c.adapter) + ",\n";
     j += "  \"driver\": " + jsonString(c.driverVersion) + ",\n";
     j += std::string("  \"validation\": ") + (c.validation ? "true" : "false") + ",\n";
@@ -79,6 +83,13 @@ void writeManifest() {
          ", \"layout_transitions\": " + std::to_string(k.layoutTransitions) +
          ", \"host_barriers\": " + std::to_string(k.hostBarriers) + ", \"queue_waits\": " + std::to_string(k.queueWaits) +
          ", \"staging_chunks\": " + std::to_string(k.stagingChunks) + "},\n";
+    j += "  \"capabilities\": {";
+    const char* csep = "\n";
+    for (auto& [k, v] : c.manifest) {
+        j += csep + std::string("    ") + jsonString(k) + ": " + jsonString(v);
+        csep = ",\n";
+    }
+    j += "\n  },\n";
     j += "  \"gpu_ns\": {";
     const char* sep = "\n";
     for (auto& [k, v] : r.gpuNs) {
@@ -107,6 +118,7 @@ Device* device() { return run().dev.get(); }
 
 std::unique_ptr<Device> makeDevice(DeviceOptions o) {
     o.validation = run().validation;
+    o.spirvCrossMsl = run().spirvCross;
     return createDevice(run().backend, o);
 }
 bool requireCopyQueue() {
@@ -291,6 +303,7 @@ bool NegativeDevice::create() {
     DeviceOptions o;
     o.validation = run().validation;
     o.onError = [this](const char* m) { messages.emplace_back(m); };
+    o.spirvCrossMsl = run().spirvCross;
     dev = createDevice(run().backend, o);
     return dev != nullptr;
 }
@@ -316,24 +329,35 @@ int main(int argc, char** argv) {
             r.out = argv[++i];
         } else if (a == "--no-validation") {
             r.validation = false;
+        } else if (a == "--spirv-cross") {
+            r.spirvCross = true;
         } else {
             std::fprintf(stderr, "unknown argument %s\n", a.c_str());
             return 2;
         }
     }
     if (!backendGiven) {
-        std::fprintf(stderr, "usage: %s --backend metal|vulkan [--out DIR] [--no-validation]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s --backend metal|vulkan [--out DIR] [--no-validation] [--spirv-cross]\n",
+                     argv[0]);
+        return 2;
+    }
+    if (r.spirvCross && r.backend != Backend::Metal) {
+        std::fprintf(stderr, "--spirv-cross is a Metal route\n");
         return 2;
     }
     const char* req = std::getenv("PALLADION_REQUIRE_GPU");
     r.requireGpu = req && std::strcmp(req, "1") == 0;
     DeviceOptions o;
     o.validation = r.validation;
+    o.spirvCrossMsl = r.spirvCross;
     r.dev = createDevice(r.backend, o);
     if (r.dev) {
         const Caps& c = r.dev->caps();
-        std::printf("[battery] %s on %s (%s), validation %s\n", backendName(r.backend), c.adapter.c_str(),
+        std::printf("[battery] %s on %s (%s), validation %s\n", runName().c_str(), c.adapter.c_str(),
                     c.driverVersion.c_str(), c.validation ? "on" : "off");
+        std::string m;
+        for (auto& [k, v] : c.manifest) m += (m.empty() ? "" : ", ") + k + "=" + v;
+        std::printf("[battery] capability manifest: %s\n", m.c_str());
         if (r.validation && !c.validation) {
             std::fprintf(stderr, "[battery] validation was requested and is not active\n");
             return 1;
@@ -347,13 +371,13 @@ int main(int argc, char** argv) {
         writeManifest();
         const SyncCounters k = r.dev->syncCounters();
         std::printf("[battery] %s: %llu passes and copies, %llu barriers (%llu full), %llu queue waits\n",
-                    backendName(r.backend), (unsigned long long)k.passes, (unsigned long long)k.barriers,
+                    runName().c_str(), (unsigned long long)k.passes, (unsigned long long)k.barriers,
                     (unsigned long long)k.fullBarriers, (unsigned long long)k.queueWaits);
         if (k.fullBarriers) {
             std::fprintf(stderr, "[battery] derived synchronisation recorded a full barrier\n");
             ++errors;
         }
-        std::printf("[battery] %s: %d backend errors\n", backendName(r.backend), errors);
+        std::printf("[battery] %s: %d backend errors\n", runName().c_str(), errors);
         r.dev.reset();
     }
     return rc != 0 || errors != 0 ? 1 : 0;
