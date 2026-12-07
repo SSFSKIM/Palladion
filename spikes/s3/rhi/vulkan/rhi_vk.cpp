@@ -11,11 +11,16 @@
 //  * command allocators: one VkCommandPool per encoder, recycled when its submission has completed.
 //  * completion: one timeline semaphore; SubmitSerial is its value.
 //  * uploads: staging buffers and a pre-pass command buffer submitted ahead of the encoder's.
+//  * video encode (DeviceOptions::exportMemory / videoEncode): kBufExport buffers are dedicated allocations exported as
+//    opaque fds; handOff/takeBack are queue-family ownership transfers to and from VK_QUEUE_FAMILY_EXTERNAL; the
+//    timeline is created exportable; the encode queue and the Vulkan Video encoder live in rhi_vk_video.cpp.
 #include "../rhi.h"
+#include "rhi_vk_internal.h"
 
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -115,6 +120,7 @@ struct VkBufferImpl : Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* mapped = nullptr;
+    uint64_t allocationSize = 0;
 };
 struct VkSamplerImpl : Sampler { VkSampler sampler = VK_NULL_HANDLE; };
 struct VkBindGroupLayoutImpl : BindGroupLayout { VkDescriptorSetLayout layout = VK_NULL_HANDLE; };
@@ -252,6 +258,9 @@ struct VkEncoderImpl final : CommandEncoder {
         fullBarrier();
     }
     void writeTimestamp(uint32_t index) override;
+    void ownership(Buffer* b, bool release);
+    void handOff(Buffer* b) override { ownership(b, true); }
+    void takeBack(Buffer* b) override { ownership(b, false); }
 };
 
 constexpr uint32_t kMaxTimestamps = 256;
@@ -268,7 +277,11 @@ public:
     VkPhysicalDeviceMemoryProperties memProps{};
     VkDescriptorPool descPool = VK_NULL_HANDLE;
     VkSemaphore timeline = VK_NULL_HANDLE;
-    SubmitSerial lastSerial = 0, completedSerial = 0;
+    SubmitSerial lastSerial = 0;
+    std::atomic<SubmitSerial> completedSerial{0};   // wait() may run on another thread than recording
+    bool exportOn = false, videoOn = false;
+    uint32_t encodeFamily = ~0u;
+    VkQueue encodeQueue = VK_NULL_HANDLE;
     VkQueryPool tsPool = VK_NULL_HANDLE;
     double tsPeriodNs = 1.0;
     bool hasMemoryBudget = false;
@@ -375,6 +388,37 @@ public:
         if (hasDExt("VK_KHR_portability_subset")) dext.push_back("VK_KHR_portability_subset");
         hasMemoryBudget = hasDExt(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         if (hasMemoryBudget) dext.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        exportOn = opt.exportMemory && hasDExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) && hasDExt(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+        if (opt.exportMemory && !exportOn) fprintf(stderr, "[vulkan] memory export requested but the fd extensions are missing\n");
+        if (exportOn) { dext.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME); dext.push_back(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME); }
+        bool encAV1 = false, encHEVC = false;
+        if (opt.videoEncode && hasDExt(VK_KHR_VIDEO_QUEUE_EXTENSION_NAME) && hasDExt(VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME)) {
+            uint32_t nq = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties2(phys, &nq, nullptr);
+            std::vector<VkQueueFamilyProperties2> qp(nq, {VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2});
+            std::vector<VkQueueFamilyVideoPropertiesKHR> vp(nq, {VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR});
+            for (uint32_t i = 0; i < nq; ++i) qp[i].pNext = &vp[i];
+            vkGetPhysicalDeviceQueueFamilyProperties2(phys, &nq, qp.data());
+            for (uint32_t i = 0; i < nq && encodeFamily == ~0u; ++i)
+                if (qp[i].queueFamilyProperties.queueFlags & VK_QUEUE_VIDEO_ENCODE_BIT_KHR) {
+                    encodeFamily = i;
+                    encHEVC = (vp[i].videoCodecOperations & VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR) && hasDExt(VK_KHR_VIDEO_ENCODE_H265_EXTENSION_NAME);
+                    encAV1 = (vp[i].videoCodecOperations & VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR) && hasDExt(VK_KHR_VIDEO_ENCODE_AV1_EXTENSION_NAME);
+                }
+            videoOn = encodeFamily != ~0u && (encHEVC || encAV1);
+        }
+        if (opt.videoEncode && !videoOn) fprintf(stderr, "[vulkan] video encode requested but no encode queue / extensions\n");
+        if (videoOn) {
+            dext.push_back(VK_KHR_VIDEO_QUEUE_EXTENSION_NAME);
+            dext.push_back(VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME);
+            if (encHEVC) dext.push_back(VK_KHR_VIDEO_ENCODE_H265_EXTENSION_NAME);
+            if (encAV1) dext.push_back(VK_KHR_VIDEO_ENCODE_AV1_EXTENSION_NAME);
+            if (hasDExt(VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME)) dext.push_back(VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME);
+        }
+        videoMaint1 = videoOn && hasDExt(VK_KHR_VIDEO_MAINTENANCE_1_EXTENSION_NAME);
+        caps_.memoryExport = exportOn;
+        caps_.videoEncodeHEVC = videoOn && encHEVC;
+        caps_.videoEncodeAV1 = videoOn && encAV1;
 
         // ---- features: the capability manifest of what the Tier-1 prototype needs
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -411,6 +455,10 @@ public:
         VkPhysicalDeviceFeatures2 e2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         e2.features.sampleRateShading = e2.features.independentBlend = e2.features.fragmentStoresAndAtomics = e2.features.shaderInt16 = VK_TRUE;
         e2.pNext = &e12;
+        VkPhysicalDeviceVideoEncodeAV1FeaturesKHR eav1{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_ENCODE_AV1_FEATURES_KHR};
+        VkPhysicalDeviceVideoMaintenance1FeaturesKHR evm1{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_MAINTENANCE_1_FEATURES_KHR};
+        if (caps_.videoEncodeAV1) { eav1.videoEncodeAV1 = VK_TRUE; eav1.pNext = e11.pNext; e11.pNext = &eav1; }
+        if (videoMaint1) { evm1.videoMaintenance1 = VK_TRUE; evm1.pNext = e11.pNext; e11.pNext = &evm1; }
 
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, nullptr);
         std::vector<VkQueueFamilyProperties> qf(n);
@@ -418,18 +466,22 @@ public:
         for (uint32_t i = 0; i < n; ++i)
             if ((qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) { queueFamily = i; break; }
         float prio = 1.0f;
-        VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-        qci.queueFamilyIndex = queueFamily;
-        qci.queueCount = 1;
-        qci.pQueuePriorities = &prio;
+        VkDeviceQueueCreateInfo qci[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}, {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}};
+        qci[0].queueFamilyIndex = queueFamily;
+        qci[0].queueCount = 1;
+        qci[0].pQueuePriorities = &prio;
+        qci[1].queueFamilyIndex = encodeFamily;
+        qci[1].queueCount = 1;
+        qci[1].pQueuePriorities = &prio;
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dci.pNext = &e2;
-        dci.queueCreateInfoCount = 1;
-        dci.pQueueCreateInfos = &qci;
+        dci.queueCreateInfoCount = videoOn ? 2 : 1;
+        dci.pQueueCreateInfos = qci;
         dci.enabledExtensionCount = uint32_t(dext.size());
         dci.ppEnabledExtensionNames = dext.data();
         VK_CHECK(vkCreateDevice(phys, &dci, nullptr, &dev));
         vkGetDeviceQueue(dev, queueFamily, 0, &queue);
+        if (videoOn) vkGetDeviceQueue(dev, encodeFamily, 0, &encodeQueue);
 
         // ---- shared objects
         VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048}, {VK_DESCRIPTOR_TYPE_SAMPLER, 256}};
@@ -442,6 +494,9 @@ public:
 
         VkSemaphoreTypeCreateInfo sti{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
         sti.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkExportSemaphoreCreateInfo esi{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
+        esi.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+        if (exportOn) sti.pNext = &esi;
         VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         sci.pNext = &sti;
         VK_CHECK(vkCreateSemaphore(dev, &sci, nullptr, &timeline));
@@ -555,16 +610,34 @@ public:
         return t;
     }
 
-    VkBufferImpl* makeBuffer(uint64_t size, VkBufferUsageFlags usage, bool hostVisible) {
+    VkBufferImpl* makeBuffer(uint64_t size, VkBufferUsageFlags usage, bool hostVisible, bool exported = false, bool videoSrc = false) {
         auto* b = new VkBufferImpl;
         VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         ci.size = size;
         ci.usage = usage;
+        VkExternalMemoryBufferCreateInfo ebi{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+        ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+        if (exported) ci.pNext = &ebi;
+        uint32_t families[2] = {queueFamily, encodeFamily};
+        if (videoSrc) {   // read by the encode queue's copy and written by the graphics queue: no ownership transfers
+            ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            ci.queueFamilyIndexCount = 2;
+            ci.pQueueFamilyIndices = families;
+        }
         VK_CHECK(vkCreateBuffer(dev, &ci, nullptr, &b->buffer));
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(dev, b->buffer, &mr);
         VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         ai.allocationSize = mr.size;
+        VkExportMemoryAllocateInfo emi{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+        VkMemoryDedicatedAllocateInfo dai{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        if (exported) {
+            emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+            dai.buffer = b->buffer;
+            emi.pNext = &dai;
+            ai.pNext = &emi;
+        }
+        b->allocationSize = mr.size;
         ai.memoryTypeIndex = hostVisible ? findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
                                          : findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
@@ -580,7 +653,9 @@ public:
         if (d.usage & kBufIndex) u |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
         if (d.usage & kBufUniform) u |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         if (d.usage & kBufStorage) u |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        auto* b = makeBuffer(d.size, u, (d.usage & kBufReadback) != 0);
+        bool exported = (d.usage & kBufExport) && exportOn, videoSrc = (d.usage & kBufVideoSrc) && videoOn;
+        if ((d.usage & kBufExport) && !exportOn) fprintf(stderr, "[vulkan] kBufExport needs DeviceOptions::exportMemory\n");
+        auto* b = makeBuffer(d.size, u, (d.usage & kBufReadback) != 0, exported, videoSrc);
         b->desc = d;
         stats.bufferBytes += d.size;
         stats.peakBufferBytes = std::max(stats.peakBufferBytes, stats.bufferBytes);
@@ -913,22 +988,24 @@ public:
     }
     SubmitSerial uploadSerial = 0;
 
+    // Any thread: only waits. Resources are recycled by collect(), on the recording thread (beginCommands).
     void wait(SubmitSerial s) override {
-        if (s > completedSerial) {
+        if (s > completedSerial.load()) {
             VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
             wi.semaphoreCount = 1;
             wi.pSemaphores = &timeline;
             wi.pValues = &s;
             VK_CHECK(vkWaitSemaphores(dev, &wi, UINT64_MAX));
-            completedSerial = s;
+            SubmitSerial c = completedSerial.load();
+            while (c < s && !completedSerial.compare_exchange_weak(c, s)) {}
         }
-        collect();
     }
 
     void collect() {
         uint64_t done = 0;
         vkGetSemaphoreCounterValue(dev, timeline, &done);
-        completedSerial = std::max(completedSerial, done);
+        SubmitSerial c = completedSerial.load();
+        while (c < done && !completedSerial.compare_exchange_weak(c, done)) {}
         while (!busyPools.empty() && busyPools.front().serial <= completedSerial) {
             freePools.push_back(busyPools.front().pool);
             busyPools.pop_front();
@@ -971,6 +1048,45 @@ public:
         return s;
     }
     uint32_t errorCount() override { return errors; }
+
+    bool videoMaint1 = false;
+    bool exportMemory(Buffer* b, ExportedMemory& out) override {
+        auto* x = static_cast<VkBufferImpl*>(b);
+        if (!exportOn || !(x->desc.usage & kBufExport)) return false;
+        VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+        gi.memory = x->memory;
+        gi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+        auto getFd = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR");
+        if (!getFd || getFd(dev, &gi, &out.fd) != VK_SUCCESS) return false;
+        out.size = x->allocationSize;
+        out.dedicated = true;
+        return true;
+    }
+    int exportTimeline() override {
+        if (!exportOn) return -1;
+        VkSemaphoreGetFdInfoKHR gi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
+        gi.semaphore = timeline;
+        gi.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+        auto getFd = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(dev, "vkGetSemaphoreFdKHR");
+        int fd = -1;
+        if (!getFd || getFd(dev, &gi, &fd) != VK_SUCCESS) return -1;
+        return fd;
+    }
+    static VkBuffer nativeBuffer(Buffer* b) { return static_cast<VkBufferImpl*>(b)->buffer; }
+    VideoEncoder* createVideoEncoder(const VideoEncoderDesc& d) override {
+        if (!videoOn) return nullptr;
+        vkx::VideoContext c;
+        c.instance = instance;
+        c.phys = phys;
+        c.dev = dev;
+        c.graphicsFamily = queueFamily;
+        c.encodeFamily = encodeFamily;
+        c.encodeQueue = encodeQueue;
+        c.timeline = timeline;
+        c.memProps = &memProps;
+        c.nativeBuffer = &VkDeviceImpl::nativeBuffer;
+        return vkx::createVideoEncoder(c, d);
+    }
 };
 
 RenderPass* VkEncoderImpl::beginRenderPass(const RenderPassDesc& d) {
@@ -1042,6 +1158,29 @@ void VkRenderPassImpl::end() {
     enc->fullBarrier();
 }
 void VkComputePassImpl::end() { enc->fullBarrier(); }
+
+// Queue-family ownership transfer of an exported buffer to / from the importing API (VK_KHR_external_memory, issue 4:
+// the special queue family VK_QUEUE_FAMILY_EXTERNAL carries the cache maintenance a hand-off between APIs needs).
+void VkEncoderImpl::ownership(Buffer* b, bool release) {
+    VkBufferMemoryBarrier2 bb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    if (release) {
+        bb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        bb.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        bb.srcQueueFamilyIndex = dev->queueFamily;
+        bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    } else {
+        bb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        bb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        bb.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        bb.dstQueueFamilyIndex = dev->queueFamily;
+    }
+    bb.buffer = static_cast<VkBufferImpl*>(b)->buffer;
+    bb.size = VK_WHOLE_SIZE;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.bufferMemoryBarrierCount = 1;
+    di.pBufferMemoryBarriers = &bb;
+    vkCmdPipelineBarrier2(cmd, &di);
+}
 
 void VkEncoderImpl::writeTimestamp(uint32_t index) {
     if (!dev->tsPool || index >= kMaxTimestamps) return;
