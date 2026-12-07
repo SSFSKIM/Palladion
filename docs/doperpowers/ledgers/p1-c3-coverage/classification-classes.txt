@@ -1,0 +1,298 @@
+# Classification of the pinned Manim CE release's classes and rate functions (C3's judgment).
+# One entry per line:  name | class | builder | counterpart | note
+#   class        same | better | general | excluded        (definitions: the table's header)
+#   builder      the Phase 1 child that builds the entry: C3, C2, C5, or two joined by "+"
+#   counterpart  the Palladion name (same, better), or the mechanism id (general); "-" when excluded
+#   note         better: the difference; general: how the mechanism expresses it; excluded: the reason
+# A name is qualified (module.Name) only where two modules define it.
+
+## mobjects
+# -- base types and grouping
+Mobject | general | C3 | group | the base of everything on screen; a bare Mobject used as a container is `Group`
+Group | same | C3 | Group |
+VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation
+VGroup | same | C3 | VGroup |
+VDict | same | C3 | VDict | a collection whose members are reached by key
+VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor
+CurvesAsSubmobjects | same | C3 | CurvesAsSubmobjects |
+DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves
+TipableVMobject | general | C3 | path | the shared tip behaviour of arcs and lines (`add_tip`, `pop_tips`, `tip`), on every open path
+Point | same | C3 | Point |
+PMobject | general | C2+C5 | points | a point cloud: one node drawing many dots from an array
+PGroup | general | C2+C5 | points | a group of point clouds
+PointCloudDot | general | C2+C5 | points | a disc of points
+Mobject1D | general | C2+C5 | points | a line of points
+Mobject2D | general | C2+C5 | points | a region of points
+ValueTracker | same | C3 | ValueTracker | a named scalar with a track; `tracker.value` is an expression, so what reads it follows it with no updater
+ComplexValueTracker | same | C3 | ComplexValueTracker |
+# -- frame
+ScreenRectangle | same | C3 | ScreenRectangle |
+FullScreenRectangle | same | C3 | FullScreenRectangle |
+# -- arcs
+Arc | same | C3 | Arc |
+ArcBetweenPoints | same | C3 | ArcBetweenPoints |
+TangentialArc | same | C3 | TangentialArc |
+Circle | same | C3 | Circle |
+Dot | same | C3 | Dot |
+AnnotationDot | same | C3 | AnnotationDot |
+LabeledDot | same | C3 | LabeledDot |
+Ellipse | same | C3 | Ellipse |
+AnnularSector | same | C3 | AnnularSector |
+Sector | same | C3 | Sector |
+Annulus | same | C3 | Annulus |
+CubicBezier | same | C3 | CubicBezier |
+CurvedArrow | same | C3 | CurvedArrow |
+CurvedDoubleArrow | same | C3 | CurvedDoubleArrow |
+ArcPolygon | same | C3 | ArcPolygon |
+ArcPolygonFromArcs | same | C3 | ArcPolygonFromArcs |
+# -- boolean operations
+Union | same | C2 | Union | the planar boolean of C2's curve kernel under Manim's name
+Difference | same | C2 | Difference |
+Intersection | same | C2 | Intersection |
+Exclusion | same | C2 | Exclusion |
+# -- labelled shapes
+Label | same | C3 | Label |
+LabeledLine | same | C3 | LabeledLine |
+LabeledArrow | same | C3 | LabeledArrow |
+LabeledPolygram | same | C3 | LabeledPolygram | the label sits at the pole of inaccessibility found by the same PolyLabel search with Manim's `precision` parameter and default
+# -- lines
+Line | same | C3 | Line |
+DashedLine | same | C3 | DashedLine |
+TangentLine | same | C3 | TangentLine |
+Elbow | same | C3 | Elbow |
+Arrow | same | C3 | Arrow |
+Vector | same | C3 | Vector |
+DoubleArrow | same | C3 | DoubleArrow |
+Angle | same | C3 | Angle |
+RightAngle | same | C3 | RightAngle |
+# -- polygons
+Polygram | same | C3 | Polygram |
+Polygon | same | C3 | Polygon |
+RegularPolygram | same | C3 | RegularPolygram |
+RegularPolygon | same | C3 | RegularPolygon |
+Star | same | C3 | Star |
+Triangle | same | C3 | Triangle |
+Rectangle | same | C3 | Rectangle |
+Square | same | C3 | Square |
+RoundedRectangle | same | C3 | RoundedRectangle |
+Cutout | same | C3 | Cutout |
+ConvexHull | same | C3 | ConvexHull |
+# -- shape matchers
+SurroundingRectangle | same | C3 | SurroundingRectangle | sized from its target's box; follows a target that moves
+BackgroundRectangle | same | C3 | BackgroundRectangle |
+Cross | same | C3 | Cross |
+Underline | same | C3 | Underline |
+# -- arrow tips
+ArrowTip | same | C3 | ArrowTip |
+ArrowTriangleTip | same | C3 | ArrowTriangleTip |
+ArrowTriangleFilledTip | same | C3 | ArrowTriangleFilledTip |
+ArrowCircleTip | same | C3 | ArrowCircleTip |
+ArrowCircleFilledTip | same | C3 | ArrowCircleFilledTip |
+ArrowSquareTip | same | C3 | ArrowSquareTip |
+ArrowSquareFilledTip | same | C3 | ArrowSquareFilledTip |
+StealthTip | same | C3 | StealthTip |
+# -- graphs
+GenericGraph | general | C3 | Graph | the shared base of `Graph` and `DiGraph`, not built by authors
+Graph | better | C3 | Graph | Manim's layouts by name (spring, circular, kamada_kawai, planar, random, shell, spectral, spiral, tree, partite) computed at build with no networkx at render, plus a layered layout with routed edges that Manim lacks
+DiGraph | better | C3 | DiGraph | as `Graph`; edges end at the node's outline and are routed around other nodes
+# -- coordinate systems and plots
+Axes | same | C3 | Axes |
+ThreeDAxes | same | C3+C5 | ThreeDAxes | coordinate logic with `Axes`; drawn through Tier 1
+NumberPlane | better | C3 | NumberPlane | the same picture at Manim's scale; its lines are generated for the view in float64, so the grid stays sharp and stable at 1,000x zoom where Manim's fixed lines run out
+ComplexPlane | better | C3 | ComplexPlane | as `NumberPlane`
+PolarPlane | same | C3 | PolarPlane |
+NumberLine | same | C3 | NumberLine |
+UnitInterval | same | C3 | UnitInterval |
+FunctionGraph | better | C3 | FunctionGraph | the same curve for a continuous function; a discontinuity breaks the curve (`tan x`, `1/x`, `floor x`) where Manim joins across it unless told each one, and sampling is certified against the function's derivative, not fixed steps
+ParametricFunction | better | C3 | ParametricFunction | as `FunctionGraph`; also under Palladion's own name `ParametricCurve`. A function that cannot be traced is sampled once at build
+ImplicitFunction | same | C3 | ImplicitFunction | the contour is found once at build
+BarChart | better | C3 | BarChart | the same default picture; ticks are chosen automatically, labels do not collide, and a change of values is a tween of the data
+SampleSpace | same | C3 | SampleSpace |
+# -- logo
+ManimBanner | general | C3 | compose | Manim's logo: a circle, a square, a triangle and letter outlines, with its `create` and `expand` animations. A scene that wants it draws those shapes and paths and animates them with `Create`, `Write` and the rest of this table; Palladion ships no other product's mark as a built-in
+# -- matrices and tables
+Matrix | same | C3 | Matrix |
+DecimalMatrix | same | C3 | DecimalMatrix |
+IntegerMatrix | same | C3 | IntegerMatrix |
+MobjectMatrix | same | C3 | MobjectMatrix |
+Table | same | C3 | Table |
+MathTable | same | C3 | MathTable |
+MobjectTable | same | C3 | MobjectTable |
+IntegerTable | same | C3 | IntegerTable |
+DecimalTable | same | C3 | DecimalTable |
+# -- braces
+Brace | same | C3 | Brace | follows a target that moves or resizes
+BraceLabel | same | C3 | BraceLabel |
+BraceText | same | C3 | BraceText |
+BraceBetweenPoints | same | C3 | BraceBetweenPoints |
+ArcBrace | same | C3 | ArcBrace |
+# -- SVG and images
+SVGMobject | same | C2 | SVGMobject | the file is read from the blob store; ids and groups of the source stay addressable
+VMobjectFromSVGPath | same | C2 | VMobjectFromSVGPath |
+ImageMobject | same | C2 | ImageMobject | colour-managed from the file's tags; read from the blob store by hash
+AbstractImageMobject | general | C2 | ImageMobject | the shared base of the image mobjects, not built by authors
+ImageMobjectFromCamera | general | C2+C4 | view | an inset view of the scene through a second camera (see cameras)
+# -- text
+Text | better | C2 | Text | set by the typesetting library from bundled faces, so it is the same on every machine; Manim's default font is whatever Pango finds on the render machine (`font=""`)
+MarkupText | better | C2 | MarkupText | as `Text`; the Pango markup subset that changes glyphs (bold, italic, colour, size, sub and superscript, underline, strikethrough, font)
+Paragraph | better | C2 | Paragraph | as `Text`, with line alignment
+Code | better | C2 | Code | as `Text` in a monospaced face, with Manim's rectangle or window background, line numbers and Pygments token colours computed at build
+# -- LaTeX
+MathTex | better | C3 | MathTex | typeset in process by the typesetting library in Computer Modern, within A3's layout bar of Manim's LaTeX; parts are addressed by term and syntax node, never by glyph index, so a changed equation does not shift what a selection means; `engine="tex"` opts into real TeX
+SingleStringMathTex | same | C3 | SingleStringMathTex | one `MathTex` part
+MathTexPart | general | C3 | MathTex | what `MathTex` selections return: a term, addressed by its syntax node
+Tex | better | C3 | Tex | as `MathTex`, in text mode
+Title | same | C3 | Title |
+BulletedList | same | C3 | BulletedList |
+# -- numbers
+DecimalNumber | same | C3 | DecimalNumber | driven by an expression, its digits follow the value on every frame with nothing re-typeset at render
+Integer | same | C3 | Integer |
+Variable | same | C3 | Variable |
+# -- vector fields
+VectorField | general | C3 | ArrowVectorField | the base of the two fields below, holding the function and its colour map; authors build those
+ArrowVectorField | same | C3 | ArrowVectorField | also under root I1's name `VectorField`; the function is traced, so the arrows follow a field that changes
+StreamLines | same | C3 | StreamLines | integrated once at build; `start_animation` becomes a looping reveal on the timeline
+# -- things that change with time
+TracedPath | same | C3 | TracedPath | the path of a point up to the frame's time, computed from the package for any frame, so a frame does not depend on the frames before it
+AnimatedBoundary | same | C3 | AnimatedBoundary |
+# -- 3D (drawn through Tier 1, with Manim's colours and defaults; root I1's second deliberate difference)
+ThreeDVMobject | general | C5 | embed | a 2D path placed in the world: any path node with a world embedding
+Surface | better | C3+C5 | Surface | also under root I1's name `ParametricSurface`; normals from the function's derivative, not from faces, and drawn lit through Tier 1 with Manim's checkerboard colours
+Sphere | better | C5 | Sphere | a lit surface with exact normals in Manim's colours
+Dot3D | better | C5 | Dot3D | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Cube | better | C5 | Cube | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Prism | better | C5 | Prism | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Cone | better | C5 | Cone | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Cylinder | better | C5 | Cylinder | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Line3D | better | C5 | Line3D | a lit tube
+Arrow3D | better | C5 | Arrow3D | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Torus | better | C5 | Torus | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Polyhedron | better | C5 | Polyhedron | faces lit through Tier 1; the vertex dots and edge lines of Manim's graph-based construction stay addressable
+Tetrahedron | better | C5 | Tetrahedron | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Octahedron | better | C5 | Octahedron | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Icosahedron | better | C5 | Icosahedron | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+Dodecahedron | better | C5 | Dodecahedron | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+ConvexHull3D | better | C5 | ConvexHull3D | lit through Tier 1 with a depth buffer, in Manim's colours and defaults, where Manim paints depth-sorted flat faces
+# -- OpenGL renderer: classes with no Cairo twin
+DotCloud | general | C2+C5 | points | the OpenGL renderer's point cloud
+TrueDot | general | C2+C5 | points | one point of it
+OpenGLPMobject | general | C2+C5 | points |
+OpenGLPGroup | general | C2+C5 | points |
+OpenGLPMPoint | general | C2+C5 | points |
+OpenGLSurface | better | C5 | Surface | the OpenGL renderer's parametric surface; `Surface` is the counterpart
+OpenGLSurfaceGroup | general | C5 | group | a group of surfaces
+OpenGLTexturedSurface | better | C5 | Surface | a surface with an image as its base colour, as a material texture
+OpenGLSurfaceMesh | better | C5 | Surface | the grid lines over a surface, as the surface's own mesh lines
+OpenGLCurvesAsSubmobjects | same | C3 | CurvesAsSubmobjects | the OpenGL renderer's twin
+OpenGLVectorizedPoint | same | C3 | VectorizedPoint | the OpenGL renderer's twin
+# every other OpenGL* class: the OpenGL renderer's twin of the class named without the prefix (rule in render.py)
+
+## animations
+# -- base and timing
+Animation | general | C3 | timeline | the base: an animation is a leaf of the timeline with a run time and a rate function. A subclass that overrides `interpolate_mobject` to mutate per frame becomes a traced expression of progress, or a bake
+Wait | same | C3 | Wait | a hold of a stated length, one second by default; `stop_condition` is refused, since a package has no frame-by-frame state: end an elastic `Hold()` at a cue
+Add | same | C3 | Add | appears at an instant
+AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and lengths are Manim's, exact in continuous time; members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+LaggedStart | same | C3 | LaggedStart | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+LaggedStartMap | same | C3 | LaggedStartMap | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+Succession | same | C3 | Succession | a `Sequential` of its members with the group's run time and rate function: each member starts from what the one before left, as in Manim, and hand-offs fall on frames
+ChangeSpeed | same | C3 | ChangeSpeed | a time remap of the animations it holds, computed at build; `add_updater` under it is a traced expression of the remapped time
+# -- creation
+ShowPartial | general | C3 | trim | the base of the reveals below: a path's visible range by Manim's proportion of curves
+Create | same | C3 | Create |
+Uncreate | same | C3 | Uncreate |
+DrawBorderThenFill | same | C3 | DrawBorderThenFill |
+Write | same | C3 | Write |
+Unwrite | same | C3 | Unwrite |
+SpiralIn | same | C3 | SpiralIn |
+ShowIncreasingSubsets | same | C3 | ShowIncreasingSubsets |
+ShowSubmobjectsOneByOne | same | C3 | ShowSubmobjectsOneByOne |
+AddTextLetterByLetter | same | C3 | AddTextLetterByLetter |
+RemoveTextLetterByLetter | same | C3 | RemoveTextLetterByLetter |
+AddTextWordByWord | better | C3 | AddTextWordByWord | reveals word by word, as its name says. The pinned release walks the text's letters instead (for a three-word text of 11 letters it plays 11 reveals with a pause after each, observed by running it), which its own docstring calls broken; neither corpus uses it
+TypeWithCursor | same | C3 | TypeWithCursor |
+UntypeWithCursor | same | C3 | UntypeWithCursor |
+# -- fading
+FadeIn | same | C3 | FadeIn |
+FadeOut | same | C3 | FadeOut |
+# -- growing
+GrowFromPoint | same | C3 | GrowFromPoint |
+GrowFromCenter | same | C3 | GrowFromCenter |
+GrowFromEdge | same | C3 | GrowFromEdge |
+GrowArrow | same | C3 | GrowArrow |
+SpinInFromNothing | same | C3 | SpinInFromNothing |
+# -- indication
+FocusOn | same | C3 | FocusOn |
+Indicate | same | C3 | Indicate |
+Flash | same | C3 | Flash |
+ShowPassingFlash | same | C3 | ShowPassingFlash |
+ShowPassingFlashWithThinningStrokeWidth | same | C3 | ShowPassingFlashWithThinningStrokeWidth |
+ApplyWave | same | C3 | ApplyWave |
+Wiggle | same | C3 | Wiggle |
+Circumscribe | same | C3 | Circumscribe |
+Blink | same | C3 | Blink |
+# -- movement
+Homotopy | same | C3 | Homotopy | the map `(x, y, z, t)` is traced and applied to control points as Manim applies it
+SmoothedVectorizedHomotopy | same | C3 | SmoothedVectorizedHomotopy |
+ComplexHomotopy | same | C3 | ComplexHomotopy |
+PhaseFlow | same | C3 | PhaseFlow | Manim advances the object by one Euler step per frame, so its result depends on the frame rate; the build takes the same steps at the scene's frame rate once and the package plays them back
+MoveAlongPath | same | C3 | MoveAlongPath |
+# -- numbers
+ChangingDecimal | same | C3 | ChangingDecimal |
+ChangeDecimalToValue | same | C3 | ChangeDecimalToValue |
+# -- rotation
+Rotating | same | C3 | Rotating |
+Rotate | same | C3 | Rotate |
+# -- specialized
+Broadcast | same | C3 | Broadcast |
+# -- transforms
+Transform | general | C3 | morph | the same picture as `ReplacementTransform`, with Manim's point correspondence. In Manim the first object stays, wearing the second's shape, which is the confusion root I1 names; here a node never becomes another, so `ReplacementTransform(a, b)` is the morph and `b` is what is on screen after it. `Transform` raises the diagnostic that says so
+ReplacementTransform | same | C3 | ReplacementTransform |
+TransformFromCopy | same | C3 | TransformFromCopy |
+ClockwiseTransform | same | C3 | ClockwiseTransform | with `ReplacementTransform`'s meaning for the handles
+CounterclockwiseTransform | same | C3 | CounterclockwiseTransform | with `ReplacementTransform`'s meaning for the handles
+MoveToTarget | general | C3 | tween | `mob.generate_target()`, edits to `mob.target`, then `MoveToTarget(mob)`: the edits are written once as `mob.animate.<...>`
+ApplyMethod | general | C3 | tween | `ApplyMethod(mob.shift, UP)` is `mob.animate.shift(UP)`
+ApplyPointwiseFunction | same | C3 | ApplyPointwiseFunction | the function is traced
+ApplyPointwiseFunctionToCenter | same | C3 | ApplyPointwiseFunctionToCenter |
+ApplyComplexFunction | same | C3 | ApplyComplexFunction |
+ApplyFunction | general | C3 | tween | a function that edits a copy of the object: the edits are written as `mob.animate.<...>`, or as a morph to the edited copy
+ApplyMatrix | same | C3 | ApplyMatrix | also under root I1's name `MatrixTransform`
+FadeToColor | same | C3 | FadeToColor |
+ScaleInPlace | same | C3 | ScaleInPlace |
+ShrinkToCenter | same | C3 | ShrinkToCenter |
+Restore | general | C3 | tween | `mob.save_state()` then `Restore(mob)`: a tween back to named values, `mob.animate.restore(state)`, where `state = mob.state()` is a value and not hidden history
+CyclicReplace | same | C3 | CyclicReplace |
+Swap | same | C3 | Swap |
+TransformAnimations | general | C3 | morph | undocumented in the pinned release and used in neither corpus. Read from its source: it morphs the object one animation is animating into the object another is animating while both run. Here that is a morph between the two nodes whose own animations run in parallel with it
+FadeTransform | same | C3 | FadeTransform |
+FadeTransformPieces | same | C3 | FadeTransformPieces |
+TransformMatchingAbstractBase | general | C3 | morph | the base of the two below, not built by authors
+TransformMatchingShapes | same | C3 | TransformMatchingShapes | pairs by Manim's key (points centred, scaled to unit height, rounded to three decimals) of each part as authored; a clip that turned, unevenly scaled or warped a part before the transform does not change its key here, where Manim hashes the points as they then are
+TransformMatchingTex | better | C3 | TransformMatchingTex | Manim's result where its string keys match; beyond it, terms are matched on the equations' syntax trees, so repeated terms, reordering, many-to-one and one-to-many (`x + x -> 2x`, `a(b + c) -> ab + ac`) resolve deterministically with no `key_map` and no isolated substrings
+# -- updaters as animations
+UpdateFromFunc | general | C3 | expr | a function run on the object every frame: the property it sets is written as an expression of what it reads
+UpdateFromAlphaFunc | general | C3 | expr | as `UpdateFromFunc`, with the animation's progress as an input of the expression
+MaintainPositionRelativeTo | general | C3 | layout | a placement relative to another node holds for the whole scene (continuous anchoring), with no animation to keep it
+
+## rate_functions
+linear | same | C3 | linear |
+smooth | same | C3 | smooth |
+smoothstep | same | C3 | smoothstep |
+smootherstep | same | C3 | smootherstep |
+smoothererstep | same | C3 | smoothererstep |
+rush_into | same | C3 | rush_into |
+rush_from | same | C3 | rush_from |
+slow_into | same | C3 | slow_into |
+double_smooth | same | C3 | double_smooth |
+there_and_back | same | C3 | there_and_back |
+there_and_back_with_pause | same | C3 | there_and_back_with_pause |
+running_start | same | C3 | running_start |
+not_quite_there | same | C3 | not_quite_there |
+wiggle | same | C3 | wiggle |
+squish_rate_func | same | C3 | squish_rate_func |
+lingering | same | C3 | lingering |
+exponential_decay | same | C3 | exponential_decay |
+unit_interval | excluded | - | - | a decorator Manim applies to its own rate functions to clamp their input; it is not a rate function and draws nothing
+zero | excluded | - | - | as `unit_interval`: a decorator, not a rate function
+# every ease_* function: same, by its formula (rule in render.py)

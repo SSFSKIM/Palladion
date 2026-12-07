@@ -1,0 +1,61 @@
+# Classification of the pinned Manim CE release's camera and scene classes and of each
+# public method or property they define (C3's judgment). Lines:
+#   Class | class | builder | counterpart | note                      the class itself
+#   Class: family | class | builder | counterpart | note | names...   its own methods, by family
+# Every own method of every camera and scene class is in exactly one family; render.py fails otherwise.
+
+## cameras
+Camera | general | C3 | camera | the 2D camera is a node of the scene with an orthographic frame; what Manim's `Camera` adds to that is its Cairo rasteriser
+Camera: background | same | C3 | Scene(background=) | the scene's one opaque background colour (root I4) | background_color background_opacity
+Camera: background-image | general | C2 | embed | a background image or a background computed per pixel is an image layer behind the scene's content | set_background init_background make_background_from_func set_background_from_func
+Camera: frame | general | C3 | camera | the frame's size is the camera node's; pixel sizes belong to the render preset | resize_frame_shape reset_pixel_shape is_in_frame
+Camera: raster | excluded | - | - | internals of the Cairo rasteriser, its pixel arrays and contexts, replaced by Palladion's renderer: none is a thing an author puts on screen | adjust_out_of_range_points adjusted_thickness apply_fill apply_stroke cache_cairo_context capture_mobject capture_mobjects convert_pixel_array display_image_mobject display_multiple_background_colored_vmobjects display_multiple_image_mobjects display_multiple_non_background_colored_vmobjects display_multiple_point_cloud_mobjects display_multiple_vectorized_mobjects display_point_cloud display_vectorized get_background_colored_vmobject_displayer get_cached_cairo_context get_cairo_context get_coords_of_all_pixels get_fill_rgbas get_image get_mobjects_to_display get_stroke_rgbas get_thickening_nudges on_screen_pixels overlay_PIL_image overlay_rgba_array points_to_pixel_coords points_to_subpixel_coords reset set_cairo_context_color set_cairo_context_path set_frame_to_background set_pixel_array thickened_coordinates transform_points_pre_display type_or_raise
+BackgroundColoredVMobjectDisplayer | general | C2 | embed | draws shapes filled with a background image: a shape that masks an image layer
+BackgroundColoredVMobjectDisplayer: raster | excluded | - | - | its pixel-array internals | display get_background_array reset_pixel_array resize_background_array resize_background_array_to_match
+MovingCamera | general | C3 | camera | a camera whose frame moves and scales: the camera node's centre and height have tracks, and `camera.frame` keeps its name as the handle for them
+MovingCamera: frame | general | C3 | camera | | frame_center frame_height frame_width
+MovingCamera: auto-zoom | same | C3 | auto_zoom | the frame that fits given nodes, as a tween | auto_zoom
+MovingCamera: raster | excluded | - | - | Cairo context caching and the renderer's query for what moves | cache_cairo_context capture_mobjects get_cached_cairo_context get_mobjects_indicating_movement
+MultiCamera | general | C2+C4 | view | several inset views of one scene; an inset does not show itself
+MultiCamera: views | general | C2+C4 | view | | add_image_mobject_from_camera
+MultiCamera: raster | excluded | - | - | pixel-buffer and capture internals of the Cairo camera, replaced by Palladion's renderer | capture_mobjects get_mobjects_indicating_movement reset update_sub_cameras
+MappingCamera | general | C3 | warp | every point of the scene passes through a function before it is drawn: a pointwise map over the scene's 2D content, traced. Used in neither corpus
+MappingCamera: raster | excluded | - | - | pixel-buffer and capture internals of the Cairo camera, replaced by Palladion's renderer | capture_mobjects points_to_pixel_coords
+OldMultiCamera | general | C2+C4 | view | the older form of several views side by side
+OldMultiCamera: raster | excluded | - | - | pixel-buffer and capture internals of the Cairo camera, replaced by Palladion's renderer | capture_mobjects init_background set_background set_pixel_array
+SplitScreenCamera | general | C2+C4 | view | two views side by side
+ThreeDCamera | general | C5 | camera | the 3D camera node: orientation (`phi`, `theta`, `gamma`), `zoom`, `focal_distance` and the frame centre are its properties with tracks; drawn through Tier 1 with a physical camera
+ThreeDCamera: orientation | general | C5 | camera | | frame_center get_focal_distance get_gamma get_phi get_theta get_zoom set_focal_distance set_gamma set_phi set_theta set_zoom get_value_trackers get_rotation_matrix generate_rotation_matrix reset_rotation_matrix project_point project_points
+ThreeDCamera: overlays | general | C5 | embed | fixed in frame is the `Screen` embedding; fixed orientation is a billboard in the world | add_fixed_in_frame_mobjects remove_fixed_in_frame_mobjects add_fixed_orientation_mobjects remove_fixed_orientation_mobjects
+ThreeDCamera: raster | excluded | - | - | depth sorting and the shading approximation of the Cairo 3D camera, which Tier 1's depth buffer and lighting replace (root I1's second deliberate difference) | capture_mobjects get_fill_rgbas get_stroke_rgbas get_mobjects_to_display modified_rgbas transform_points_pre_display
+OpenGLCamera | general | C5 | camera | the OpenGL renderer's camera: the same camera node
+OpenGLCamera: orientation | general | C5 | camera | | get_center get_focal_distance get_height get_position get_shape get_width increment_gamma increment_phi increment_theta rotate set_euler_angles set_gamma set_phi set_position set_theta to_default_state
+OpenGLCamera: raster | excluded | - | - | pixel-buffer and capture internals of the Cairo camera, replaced by Palladion's renderer | init_points interpolate refresh_rotation_matrix
+
+## scenes
+Scene | general | C3 | timeline | a scene is a value: its node tree, its timeline and its settings. Nothing in it runs through time in Python
+Scene: tree | same | C3 | same name | adding to the scene before it starts puts a node in the tree from the first frame; `Add` and `FadeOut` on the timeline do it at a time | add remove replace clear
+Scene: layers | same | C3 | same name | paint order as `z_index` | bring_to_back bring_to_front add_foreground_mobject add_foreground_mobjects remove_foreground_mobject remove_foreground_mobjects
+Scene: timeline | general | C3 | timeline | the timeline's groups and leaves, anchored to narration cues; no call has the shape of `play` (root I1) | play wait wait_until pause play_internal time get_run_time get_time_progression compile_animation_data compile_animations begin_animations add_mobjects_from_animations is_current_animation_frozen_frame validate_run_time
+Scene: marks | same | C3 | same name | sections, sounds and subcaptions as marks and assets on the timeline | next_section add_sound add_subcaption
+Scene: updaters | general | C3 | expr | scene-level per-frame Python: an expression of time | add_updater remove_updater update_mobjects update_self update_to_time update_meshes should_update_mobjects
+Scene: camera | general | C3 | camera | the scene's camera node | camera
+Scene: body | general | C3 | timeline | the script itself, ending in `palladion.run(scene)` | construct setup tear_down render
+Scene: introspection | excluded | - | - | queries of Manim's mutable mobject list by its renderer | get_attrs get_mobject_family_members get_moving_and_static_mobjects get_moving_mobjects get_restructured_mobject_list get_top_level_mobjects restructure_mobjects
+Scene: interactive | excluded | - | - | a live preview window's shell, key and mouse handlers: they drive a session and put nothing in a rendered video | check_interactive_embed_is_valid embed interact interactive_embed mouse_drag_orbit_controls mouse_scroll_orbit_controls on_key_press on_key_release on_mouse_drag on_mouse_motion on_mouse_press on_mouse_scroll set_key_function
+MovingCameraScene | general | C3 | camera | any scene: the camera node's frame moves when its properties are tweened
+MovingCameraScene: raster | excluded | - | - | the renderer's query for what moves | get_moving_mobjects
+ZoomedScene | general | C2 | view | an inset view of part of a 2D scene with its frame rectangle and display, and the pop-out animation
+ZoomedScene: zoom | general | C2 | view | | activate_zooming get_zoom_factor get_zoom_in_animation get_zoomed_display_pop_out_animation
+ZoomedScene: body | general | C3 | timeline | | setup
+ThreeDScene | general | C5 | camera | any scene with a perspective camera node and Tier-1 content
+ThreeDScene: camera | general | C5 | camera | orientation as properties of the camera node, tweened; ambient and illusion rotation as expressions of time | set_camera_orientation move_camera begin_ambient_camera_rotation stop_ambient_camera_rotation begin_3dillusion_camera_rotation stop_3dillusion_camera_rotation set_to_default_angled_camera_orientation
+ThreeDScene: overlays | general | C5 | embed | | add_fixed_in_frame_mobjects remove_fixed_in_frame_mobjects add_fixed_orientation_mobjects remove_fixed_orientation_mobjects
+ThreeDScene: raster | excluded | - | - | pixel-buffer and capture internals of the Cairo camera, replaced by Palladion's renderer | get_moving_mobjects
+SpecialThreeDScene | general | C5 | camera | a `ThreeDScene` with preset axes, sphere and camera position, as values an author passes
+SpecialThreeDScene: presets | general | C5 | camera | | get_axes get_default_camera_position get_sphere set_camera_to_default_position
+VectorScene | general | C3 | LinearTransformation | its helpers are methods of a plane node that holds the basis vectors and labels
+VectorScene: vectors | same | C3 | same name | on the plane node | add_axes add_plane add_vector coords_to_vector get_basis_vector_labels get_basis_vectors get_vector get_vector_label label_vector lock_in_faded_grid position_x_coordinate position_y_coordinate show_ghost_movement vector_to_coords write_vector_coordinates
+LinearTransformationScene | general | C3 | LinearTransformation | root I1's `MatrixTransform`: a plane with basis vectors and whatever is attached to it, moved by one matrix; `apply_matrix` and its kin are leaves of the timeline
+LinearTransformationScene: transforms | same | C3 | same name | on the plane node | add_background_mobject add_foreground_mobject add_moving_mobject add_special_mobjects add_title add_transformable_label add_transformable_mobject add_unit_square add_vector apply_function apply_inverse apply_inverse_transpose apply_matrix apply_nonlinear_transformation apply_transposed_matrix get_ghost_vectors get_matrix_transformation get_moving_mobject_movement get_piece_movement get_transformable_label_movement get_transposed_matrix_transformation get_unit_square get_vector_movement write_vector_coordinates
+LinearTransformationScene: body | general | C3 | timeline | | setup update_default_configs

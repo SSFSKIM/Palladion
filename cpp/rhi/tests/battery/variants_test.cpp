@@ -7,6 +7,7 @@
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 #include "variants.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +52,7 @@ private:
 
 #ifndef __APPLE__
 std::unique_ptr<ResolveVariant> makeTileResolve(Device&, const ResolveScene&) { return nullptr; }
+std::unique_ptr<TileWriter> makeTileWriter(Device&) { return nullptr; }
 #endif
 
 void renderSceneToSamples(CommandEncoder* enc, const ResolveScene& s, BindGroup* sceneGroup) {
@@ -111,8 +113,10 @@ std::vector<float> triangles() {
     return v;
 }
 
-// Renders kFrames frames of battery.resolve through `variant` on `d`, `slots` frames in flight.
-VariantFrames render(Device& d, std::string_view variant, uint32_t slots) {
+// Renders kFrames frames of battery.resolve through `variant` on `d`, `slots` frames in flight. With `delay`, each
+// frame's uniform upload is staged (behind a staged texture upload) after that many bytes of other uploads, so it lands
+// late in its submission.
+VariantFrames render(Device& d, std::string_view variant, uint32_t slots, uint64_t delay = 0) {
     VariantFrames run;
     std::vector<std::function<void()>> cleanup;
     auto keep = [&](auto* x) {
@@ -160,10 +164,20 @@ VariantFrames render(Device& d, std::string_view variant, uint32_t slots) {
     if (v) {
         run.frames.assign(kFrames, {});
         std::atomic<uint32_t> retired{0};
+        Buffer* bulk = delay ? keep(d.createBuffer({delay, kBufCopyDst, "delay"})) : nullptr;
+        // An upload of a texture of its own goes first: every backend stages it, so the uploads after it are staged
+        // too, whether or not the previous frame has completed (Metal writes shared memory directly otherwise).
+        Texture* staged = delay ? keep(d.createTexture({Format::RGBA8Unorm, 1, 1, 1, kTexCopyDst, "staged"})) : nullptr;
+        const std::vector<uint8_t> bulkBytes(delay, 0x5a);
         FrameSlots fs(d, slots);
         for (uint32_t f = 0; f < kFrames; ++f) {
             const uint32_t k = fs.acquire();
             const float u[4] = {float(f), 0, 0, 0};
+            if (bulk) {
+                static const uint8_t kTexel[4] = {};
+                d.writeTexture(staged, kTexel, 4);
+                d.writeBuffer(bulk, 0, bulkBytes.data(), delay);
+            }
             d.writeBuffer(slot[k].u, 0, u, 16);
             CommandEncoder* enc = d.beginCommands();
             v->record(enc, slot[k].g, slot[k].u);
@@ -224,39 +238,35 @@ TEST_F(Variants, ThePresetsNativeVariantMatchesItsOracleAndTheSharedVariant) {
     recordFrame("variant-resolve", kResolveSize, kResolveSize, derived.frames[4].data(), kRowBytes);
 }
 
-// The identity above has teeth: the tile variant without its derived barrier differs from oracle mode (the frames in
-// flight overwrite the resolved texture while earlier frames still copy it). The race shows only while the GPU runs
-// behind the CPU, which a run need not do (the frames are small), so the control renders again, up to kAttempts runs,
-// until one shows it. Eight runs that all match can still happen on scheduling alone: a failure here is a reason to
-// rerun before it is evidence that the derivation lost the barrier. The hand-off controls' ordering by program order
-// (handoff_test.cpp) does not apply: the race is between two submissions' passes on the GPU, and the completion
-// timeline, which advances only when a submission and every earlier one have completed, cannot show that one frame's
-// tile write ran while an earlier frame's copy still read.
+// The identity above has teeth: the tile variant without its derived barrier differs from oracle mode. The barrier
+// orders the pass after its frame's uniform upload (and after the previous frame's copy of the resolved texture); each
+// upload is staged behind 16 MiB of others, so without the barrier the pass reads the uniform before it lands. Without
+// that delay the race was lost on about one run in three on the mini (M2 Pro); with it, on none of 400. A run that
+// shows no wrong frame is tried again, up to kAttempts runs.
 TEST_F(Variants, ADroppedNativeBarrierIsCaught) {
     if (!dev().caps().tileMemory) GTEST_SKIP() << "no tile memory";
+    constexpr uint32_t kAttempts = 3;
+    constexpr uint64_t kDelay = 16ull << 20;
     DeviceOptions o;
     o.sync = SyncMode::Oracle;
     std::unique_ptr<Device> od = makeDevice(o);
     ASSERT_TRUE(od);
     const VariantFrames oracle = render(*od, "tile", 1);
     ASSERT_TRUE(oracle.ok);
-    constexpr uint32_t kAttempts = 8;
-    uint32_t differ = 0, attempts = 0;
-    bool rendered = true;
-    dropNativeBarrier = true;
-    while (differ == 0 && attempts < kAttempts) {
-        const VariantFrames dropped = render(dev(), "tile", 3);
-        ++attempts;
-        rendered = dropped.ok;
-        if (!rendered) break;
+    uint32_t differ = 0, attempt = 0;
+    while (!differ && attempt++ < kAttempts) {
+        dropNativeBarrier = true;
+        const VariantFrames dropped = render(dev(), "tile", 3, kDelay);
+        dropNativeBarrier = false;
+        ASSERT_TRUE(dropped.ok);
         for (uint32_t f = 0; f < kFrames; ++f) differ += dropped.frames[f] != oracle.frames[f];
     }
-    dropNativeBarrier = false;
-    ASSERT_TRUE(rendered);
-    recordObservation("variants.dropped_barrier_frames_wrong", std::to_string(differ) + " of " + std::to_string(kFrames) +
-                                                                   " (run " + std::to_string(attempts) + ")");
-    EXPECT_GT(differ, 0u) << "frames without the native pass's barrier matched oracle mode in " << attempts
-                          << " runs: the control saw nothing";
+    recordObservation("variants.dropped_barrier_frames_wrong", std::to_string(differ) + " of " +
+                                                                   std::to_string(kFrames) + " on run " +
+                                                                   std::to_string(std::min(attempt, kAttempts)));
+    EXPECT_GT(differ, 0u) << "in " << kAttempts
+                          << " runs, frames without the native pass's barrier matched oracle mode: the control saw "
+                             "nothing";
 }
 
 TEST(VariantRules, ANativePassDeclaresEveryUseOnce) {
