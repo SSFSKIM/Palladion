@@ -37,7 +37,11 @@ def main():
     doc += [r"\end{document}"]
     with tempfile.TemporaryDirectory() as d:
         open(os.path.join(d, "d.tex"), "w").write("\n".join(doc) + "\n")
-        out = subprocess.run(["latex", "-interaction=nonstopmode", "d.tex"], cwd=d, capture_output=True, text=True).stdout
+        run = subprocess.run(["latex", "-interaction=nonstopmode", "-halt-on-error", "d.tex"], cwd=d,
+                             capture_output=True, text=True)
+        if run.returncode:
+            sys.exit(f"gen_dots.py: latex failed ({run.returncode}):\n{run.stdout[-3000:]}{run.stderr}")
+        out = run.stdout
     decided = dict(re.findall(r"^DOTS (\S+) (.*)$", out, re.M))
     b = sorted(n for n, m in decided.items() if "\\dotsb@" in m)
     i = sorted(n for n, m in decided.items() if "\\dotsi" in m)
