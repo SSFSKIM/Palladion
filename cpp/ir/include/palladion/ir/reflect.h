@@ -23,6 +23,8 @@ void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& t
 /// The path of the first union in the table's tree whose tag names a member but whose
 /// value is absent ("composition.tracks[0].clips[2].content"), or empty when there is
 /// none. FlatBuffers' verifier accepts such a union; every reader would dereference it.
+/// It does not follow vectors of unions: neither schema has one, and a schema diff that
+/// adds one extends this walk in the same diff.
 std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table);
 
 }  // namespace palladion::ir
