@@ -411,8 +411,9 @@ fn script_glyphs_take_the_seven_and_five_point_widths() {
 
 #[test]
 fn operator_names_are_set_letter_by_letter_as_tex_sets_them() {
-    // \operator@font is cmr: in scripts cmr7's letters, wider than cmr10's scaled; cmr10's
-    // k-e kern (rule 14); amsopn.sty's \liminf is lim\,inf. Ink widths measured with latex:
+    // \operator@font is cmr: in scripts cmr7's letters, wider than cmr10's scaled; the
+    // roman font's kerns between letters (rule 14); amsopn.sty's \liminf is lim\,inf. Ink
+    // widths measured with latex:
     for (tex, w) in [
         (r"e^{\inf}", 1.366),
         (r"x_{\lim}", 1.623),
@@ -420,6 +421,11 @@ fn operator_names_are_set_letter_by_letter_as_tex_sets_them() {
         (r"\ker f", 2.027),
         (r"\limsup x", 3.722),
         (r"\liminf_{n} a_n", 3.895),
+        // the roman kerns of each size: cmr10's (Palladion Text's), cmr7's, cmr5's
+        (r"\operatorname{Tr} A", 1.882),
+        (r"x_{y_{\ker}}", 1.833),
+        (r"x_{y_{a\bmod b}}", 3.307),
+        (r"\operatorname{lcm}(a,b)", 3.603),
     ] {
         let got = ink_width(tex);
         assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");

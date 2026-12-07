@@ -81,8 +81,9 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   7 pt; cmsy5's 1.472241 of 5 pt): automatic spacing and `\,` `\;` `\!` alike.
 - `\bmod` is amsmath's: a binary "mod" with `\mkern5mu` and `\nonscript\mskip-\medmuskip`
   on each side.
-- Operator names are cmr letters, script variants in scripts, with cmr10's kerns
-  (`\ker`'s k–e) and amsopn's `lim\,inf`.
+- Operator names (and `\operatorname` of letters) are cmr letters, script variants in
+  scripts, with the kerns of the style's roman font (Palladion Text's, cmr7's, cmr5's;
+  `fonts/operator-kerns.tsv`) and amsopn's `lim\,inf`.
 - `\circ` is cmsy's ring at each size (0.389 em across at 10 pt, 0.301 em in a superscript).
 - Delimiters come in TeX's sizes: the text size (1.0 em), cmex10's 1.2, 1.8, 2.4 and 3.0 em,
   then the extensible recipe in whole repeats (3.6 em and 0.6 em steps for parentheses,

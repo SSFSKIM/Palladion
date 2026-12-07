@@ -2,7 +2,12 @@
 own metrics where classic LaTeX's output depends on them, renamed as the GUST Font License
 requests (README-PalladionMath.txt lists every change).
 
-usage: make_palladion_math.py NewCMMath-Regular.otf PalladionMath-Regular.otf PalladionMath-metrics.tsv
+usage: make_palladion_math.py NewCMMath-Regular.otf PalladionMath-Regular.otf PalladionMath-metrics.tsv \
+           operator-kerns.tsv
+
+Also writes operator-kerns.tsv, the letter pairs cmr7 and cmr5 kern, which the emitter puts
+between the letters of an operator name in script styles (at text size it takes Palladion
+Text's, which are cmr10's).
 
 The input is typst-assets 0.15.1's copy (sha256 below), the font S2 measured. Needs
 fontTools, and TeX Live's kpsewhich and tftopl for the TFM files (hashes below). Every number below is a metric of Computer Modern as TeX reads it: a TFM value
@@ -189,12 +194,34 @@ NAMES = {
 }
 
 
-def tfm(name):
-    """{position: (CHARWD, CHARHT, CHARDP, CHARIC)} of a TFM file, in its design size's em."""
+def tfm_path(name):
+    """The TFM file TeX Live has for `name`, checked against its pinned hash."""
     path = subprocess.run(["kpsewhich", name + ".tfm"], capture_output=True, text=True, check=True).stdout.strip()
     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
     if digest != TFM_SHA256[name]:
         sys.exit(f"make_palladion_math.py: {path} has sha256 {digest}, expected {TFM_SHA256[name]}")
+    return path
+
+
+def write_operator_kerns(path):
+    """cmr7's and cmr5's kerns between two ASCII letters (make_palladion_text.py's reading of
+    the lig/kern program), in 1/1000 em of the font's own size."""
+    from make_palladion_text import tfm_kerns
+
+    letter = lambda c: chr(c).isascii() and chr(c).isalpha()
+    with open(path, "w") as f:
+        f.write("# size (pt)\tleft\tright\tkern (1/1000 em): cmr7's and cmr5's kerns between letters,\n"
+                "# written by make_palladion_math.py\n")
+        for size in (7, 5):
+            kerns = tfm_kerns(tfm_path(f"cmr{size}"))
+            for (l, r), k in sorted(kerns.items()):
+                if letter(l) and letter(r):
+                    f.write(f"{size}\t{chr(l)}\t{chr(r)}\t{k}\n")
+
+
+def tfm(name):
+    """{position: (CHARWD, CHARHT, CHARDP, CHARIC)} of a TFM file, in its design size's em."""
+    path = tfm_path(name)
     pl = subprocess.run(["tftopl", path], capture_output=True, text=True, check=True).stdout
     out = {}
     for m in re.finditer(r"^\(CHARACTER (?:C (\S)|O ([0-7]+))\n((?:   .*\n)*)", pl, re.M):
@@ -426,7 +453,7 @@ def ring(font, wd, ht, dp, rule):
     return round(wd * 1000), draw
 
 
-def main(src, dst, record_path):
+def main(src, dst, record_path, kerns_path):
     digest = hashlib.sha256(open(src, "rb").read()).hexdigest()
     if digest != SOURCE_SHA256:
         sys.exit(f"make_palladion_math.py: {src} has sha256 {digest}, expected {SOURCE_SHA256}")
@@ -496,8 +523,9 @@ def main(src, dst, record_path):
     top.FullName = FAMILY + " Regular"
     top.FamilyName = FAMILY
     font.save(dst)
+    write_operator_kerns(kerns_path)
     print(f"{dst}: sha256 {hashlib.sha256(open(dst, 'rb').read()).hexdigest()}")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

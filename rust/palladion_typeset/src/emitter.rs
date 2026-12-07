@@ -1258,6 +1258,17 @@ impl Converter {
         if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, &args, spec)? {
             return Ok(());
         }
+        // \operatorname{letters}: set as the named operators are (amsopn.sty: the letters in
+        // \operator@font, spaces ignored); anything else in the argument keeps mitex's form
+        if matches!(self.mode, LaTeXMode::Math) && matches!(name, "operatorname" | "operatorname*") {
+            if let [arg] = &args.iter().filter(|a| a.kind() == LatexSyntaxKind::ClauseArgument).collect::<Vec<_>>()[..] {
+                if let Some(text) = operator_letters(arg) {
+                    let style = self.style(elem.text_range().start().into());
+                    write_op(f, &text, name.ends_with('*'), style)?;
+                    return Ok(());
+                }
+            }
+        }
         if !args.iter().any(|a| a.kind() == LatexSyntaxKind::ClauseArgument)
             && self.composite(f, name, elem.text_range().start().into())?
         {
@@ -1896,13 +1907,10 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
 
 /// A named operator as upright letters, each a glyph of the math font, so in scripts each
 /// takes its script variant (cmr7 and cmr5 in TeX) as a text run would not. A space is
-/// `\,`, as amsopn.sty spells `\liminf` (`lim\,inf`). Between letters, cmr10's kern (TeX's
-/// rule 14 kerns adjacent characters of one font in math too); the only pairs among
-/// [`typst_op`]'s names, from tftopl's LIGTABLE of cmr10.tfm. In scripts it scales with the
-/// size, within 0.003 em of the script's own font: cmr7's kern is 0.030755 of 7 pt, cmr5's
-/// 0.034723 of 5 pt.
+/// `\,`, as amsopn.sty spells `\liminf` (`lim\,inf`). Between letters, the kern of the
+/// roman font of the style (TeX's rule 14 kerns adjacent characters of one font in math
+/// too): [`roman_kern`].
 fn write_op(f: &mut impl Write, text: &str, limits: bool, style: Style) -> fmt::Result {
-    const KERNS: &[(char, char, f64)] = &[('c', 'h', -0.027779), ('k', 'e', -0.027779), ('o', 'd', 0.027779)];
     f.write_str("op(upright(")?;
     for (i, word) in text.split(' ').enumerate() {
         if i > 0 {
@@ -1910,7 +1918,7 @@ fn write_op(f: &mut impl Write, text: &str, limits: bool, style: Style) -> fmt::
         }
         let mut prev = None;
         for c in word.chars() {
-            if let Some(&(_, _, k)) = KERNS.iter().find(|&&(l, r, _)| prev == Some(l) && r == c) {
+            if let Some(k) = prev.and_then(|p| roman_kern(style, p, c)) {
                 write!(f, "#h({k}em) ")?;
             }
             write!(f, "{c} ")?;
@@ -1918,6 +1926,61 @@ fn write_op(f: &mut impl Write, text: &str, limits: bool, style: Style) -> fmt::
         }
     }
     write!(f, "), limits: #{limits}) ")
+}
+
+/// The kern between two letters in the roman font of `style`, in em of its size: at text
+/// size Palladion Text's (cmr10's), in scripts cmr7's and cmr5's (`tftopl`, written to
+/// `fonts/operator-kerns.tsv` by `make_palladion_math.py`).
+fn roman_kern(style: Style, l: char, r: char) -> Option<f64> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<(u8, char, char), f64>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut t = std::collections::HashMap::new();
+        let rows = |text: &'static str| text.lines().filter(|l| !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>());
+        for r in rows(include_str!("../fonts/PalladionText-kerns.tsv")) {
+            if let [ "Regular", l, rt, k] = r[..] {
+                if let (Some(a), Some(b)) = (single_letter(l), single_letter(rt)) {
+                    t.insert((10, a, b), k.parse::<f64>().unwrap() / 1000.0);
+                }
+            }
+        }
+        for r in rows(include_str!("../fonts/operator-kerns.tsv")) {
+            if let [size, l, rt, k] = r[..] {
+                if let (Some(a), Some(b)) = (single_letter(l), single_letter(rt)) {
+                    t.insert((size.parse().unwrap(), a, b), k.parse::<f64>().unwrap() / 1000.0);
+                }
+            }
+        }
+        t
+    });
+    let size = match style {
+        Style::D | Style::T => 10,
+        Style::S => 7,
+        Style::SS => 5,
+    };
+    table.get(&(size, l, r)).copied()
+}
+
+/// The letters of an argument made only of letters and spaces (a braced group or a single
+/// letter), or `None`.
+fn operator_letters(arg: &LatexSyntaxElem) -> Option<String> {
+    let node = arg.as_node()?;
+    let mut text = String::new();
+    for t in node.descendants_with_tokens().filter_map(|x| x.into_token()) {
+        match t.kind() {
+            LatexSyntaxKind::TokenLBrace | LatexSyntaxKind::TokenRBrace | LatexSyntaxKind::TokenWhiteSpace => {}
+            LatexSyntaxKind::TokenWord if t.text().chars().all(|c| c.is_ascii_alphabetic()) => text.push_str(t.text()),
+            _ => return None,
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+fn single_letter(s: &str) -> Option<char> {
+    let mut it = s.chars();
+    match (it.next(), it.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => Some(c),
+        _ => None,
+    }
 }
 
 /// Typst's predefined math operators (typst-library math/op.rs): name -> (text, limits).
