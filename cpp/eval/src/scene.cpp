@@ -167,11 +167,13 @@ constexpr int kCurveDepth = 10;               // bisections of a segment at most
 /// How far g strays from 0 over an interval of length h where g is 0 at both ends
 /// and its slope lies in the finite interval `slope`: below the tent
 /// min((t - a) hi, (b - t) (-lo)), whose peak is h hi (-lo) / (hi - lo) (0 when the
-/// slope keeps one sign: then g is 0 throughout).
+/// slope keeps one sign: then g is 0 throughout). Formed as h m / (1 + m / M), m and
+/// M the lesser and greater of hi and -lo, so tiny slopes do not underflow to 0.
 double tent(const Interval& slope, double h) {
   const double up = slope.hi, down = -slope.lo;
   if (!(up > 0 && down > 0)) return 0;
-  return h * (up * down / (up + down));
+  const double m = std::min(up, down), big = std::max(up, down);
+  return h * (m / (1 + m / big));
 }
 
 /// {k lo, k hi} ordered, for a finite interval and a finite k.

@@ -1327,6 +1327,24 @@ TEST(SceneEvaluation, AVerticalEndTangentIsCertifiedByTheValueBox) {
   }
 }
 
+TEST(SceneEvaluation, TheMeanValueBoundDoesNotUnderflow) {
+  // (1e-200 t, sin(128 pi 1e-200 t)) on [0, 1e200]: a sine of amplitude 1 over
+  // x in [0, 1], whose derivatives are of order 1e-200; their product must not round
+  // to zero and certify a flat line.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t * 1e-200, sin(t * 1e-200 * (128 * std::numbers::pi)), 0, 1e200);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  double hi = 0;
+  for (std::size_t k = 1; k < path->points.size(); k += 2) hi = std::max(hi, path->points[k]);
+  EXPECT_GT(hi, 0.999);
+  EXPECT_TRUE(path->complete);
+}
+
 TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
   // t from 1 down to -1, through a break at 0: the same pieces as ascending, in
   // reverse, each from its higher end.
