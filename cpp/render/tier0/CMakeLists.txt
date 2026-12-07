@@ -10,8 +10,8 @@ pld_library(pld_render_tier0_overlay SOURCES src/overlay.cpp PUBLIC_DEPS pld_ren
 pld_library(pld_render_tier0_gpu SOURCES src/gpu_resolve.cpp DEPS pld_tier0_shaders PUBLIC_DEPS pld_render_tier0 pld_rhi)
 pld_test(pld_render_tier0_test
   SOURCES tests/pattern_test.cpp tests/strips_test.cpp tests/determinism_test.cpp tests/thread_pool_test.cpp
-          tests/overlay_test.cpp
-  DEPS pld_render_tier0_overlay)
+          tests/overlay_test.cpp tests/y5_contract_test.cpp
+  DEPS pld_render_tier0_overlay pld_render_tier0_gpu)
 
 # The GPU resolve against the CPU mirror on every backend this host has, under the backend's
 # validation with zero errors (FD2), run by K0's gpu-smoke (`ctest -L gpu`). Without a device it

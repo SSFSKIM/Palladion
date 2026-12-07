@@ -160,9 +160,56 @@ TEST_P(GpuResolveTest, Y5FromASnapshotWithOneStepAndWithN) {
       for (size_t i = 0; i < size_t(640) * 360; ++i) covered += o.rgba[4 * i + 3] > 0;
       EXPECT_GT(covered, 10000u);
     }
+    for (int w = 0; w < 4; ++w) {  // the frame's corners: no draw touches them, four zero words
+      EXPECT_EQ(r.overlay[size_t(w)], 0u);
+      EXPECT_EQ(r.overlay[4 * (size_t(640) * 360 - 1) + size_t(w)], 0u);
+    }
     if (n == 3) {  // the steps differ, and each record holds its own step
       EXPECT_NE(std::memcmp(r.overlay.data(), r.overlay.data() + 640 * 360 * 4, 640 * 360 * 16), 0);
     }
+  }
+}
+
+TEST_P(GpuResolveTest, Y5HoldsItsStatedSampleOrderZeroPixelsAndEmptyForm) {
+  GpuResolve gpu(*dev_);
+  // Quarter squares that each hold one 3D sample position (y5_contract_test): b_i at index i.
+  Scene q(8, 5);
+  q.add(polygon({{2, 1}, {2.5f, 1}, {2.5f, 1.5f}, {2, 1.5f}}), {1, 1, 1, 0.5f});
+  q.add(polygon({{5.5f, 1}, {6, 1}, {6, 1.5f}, {5.5f, 1.5f}}), {1, 1, 1, 0.5f});
+  q.add(polygon({{2, 3.5f}, {2.5f, 3.5f}, {2.5f, 4}, {2, 4}}), {1, 1, 1, 0.5f});
+  q.add(polygon({{5.5f, 3.5f}, {6, 3.5f}, {6, 4}, {5.5f, 4}}), {1, 1, 1, 0.5f});
+  StripBuffer sb = strips(q.list, Mode::Hybrid64, 8);
+  const StripBuffer* steps[] = {&sb};
+  Readback r = run(*dev_, gpu, steps);
+  const int px[4][2] = {{2, 1}, {5, 1}, {2, 3}, {5, 3}};
+  for (int k = 0; k < 4; ++k) {
+    const uint32_t* rec = &r.overlay[4 * (size_t(px[k][1]) * 8 + size_t(px[k][0]))];
+    for (int i = 0; i < 4; ++i)
+      EXPECT_EQ(uint16_t(rec[2 + i / 2] >> (16 * (i % 2))), i == k ? 0x3800 : 0) << "draw " << k << " b_" << i;
+    EXPECT_EQ(r.entity[size_t(px[k][1]) * 8 + size_t(px[k][0])], k == 0 ? 1u : 0u) << "draw " << k;
+  }
+  for (size_t i : {size_t(0), size_t(7), size_t(39)})  // pixels no draw touches: four zero words
+    for (int w = 0; w < 4; ++w) EXPECT_EQ(r.overlay[4 * i + size_t(w)], 0u) << "pixel " << i;
+
+  // An empty overlay section (one step, no draws), and one whose only draw is invisible: no buffer.
+  for (float alpha : {1.f, 0.f}) {
+    SnapshotScene scene(16, 9);
+    auto& st = scene.step();
+    if (alpha == 0.f) st.draws.push_back(inline_draw(Outline().move(0, 0).line(1, 0).line(0, 1).close(), {1, 1, 1, 0}, 1, 1));
+    std::vector<uint8_t> buf = scene.pack();
+    ASSERT_TRUE(palladion::ir::validate_snapshot(buf, 1).items().empty());
+    OverlayLists lists;
+    overlay_lists(*flatbuffers::GetRoot<S::FrameSnapshot>(buf.data()), 64, 36,
+                  [&](const S::Hash256& h) { return scene.resource(h); }, kFlattenTolerance, lists);
+    ASSERT_EQ(lists.steps.size(), 1u);
+    StripBuffer e = strips(lists.steps[0], Mode::Hybrid64, 8);
+    const StripBuffer* es[] = {&e};
+    rhi::CommandEncoder* enc = dev_->beginCommands();
+    GpuOutput out = gpu.record(*enc, 0, es);
+    dev_->wait(dev_->submit(enc));
+    EXPECT_EQ(out.steps, 0u);
+    EXPECT_EQ(out.overlay, nullptr);
+    EXPECT_EQ(out.entity, nullptr);
   }
 }
 

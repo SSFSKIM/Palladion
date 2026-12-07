@@ -153,6 +153,9 @@ struct GpuResolve::Impl {
     for (const StripBuffer* sb : steps)
       if (uint32_t(sb->width) != W || uint32_t(sb->height) != H)
         throw std::invalid_argument("tier0: overlay steps of different frame sizes");
+    bool visible = false;
+    for (const StripBuffer* sb : steps) visible |= !sb->paints.empty();
+    if (!visible) return {nullptr, nullptr, W, H, 0};  // an empty overlay: no buffer (Y5)
     Slot& S = slots[slot];
 
     // Pack every step into the words and paints of the slot.

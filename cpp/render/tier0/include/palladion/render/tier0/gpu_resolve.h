@@ -1,24 +1,47 @@
 // Tier 0's GPU resolve through the RHI, and Tier 0's output: contract Y5 (C1 FD9), read by K6's
 // composite and later by C2 and C4.
 //
-// Y5, per frame of `width` x `height` pixels and `steps` overlay steps (one per entry of the
-// snapshot's OverlaySection.steps: 1 when the steps are equal, else the preset's shutter steps):
+// Y5. GpuResolve::record takes one strip buffer per step of the snapshot's OverlaySection, in step
+// order (1 when every step is equal, FD6, else the preset's n shutter steps), all of one output
+// size `width` x `height`, and returns GpuOutput:
 //
-//   overlay  a storage buffer of `steps * width * height` records of 16 bytes (uint4), step-major,
-//            then rows top to bottom, then pixels left to right: record (s * height + y) * width + x.
-//            Words 0-1: premultiplied colour and alpha in sRGB-encoded values as four IEEE halves,
-//            r | g << 16 and b | a << 16, rounded to nearest even. Words 2-3: b_s, the overlay's
-//            alpha at the four 3D sample positions in the order the sample pattern was given
-//            (the standard 4x positions of pattern.h), as halves, b0 | b1 << 16 and b2 | b3 << 16.
-//            Over a transparent base: a pixel no draw reaches is all zero.
-//   entity   when requested, a storage buffer of `width * height` uint32 in the same pixel order:
-//            FD5's index, the frontmost draw covering 3D sample position 0 with non-zero alpha at
-//            the first step, 0 for none.
+//   Empty. When no step has a visible draw (every strip buffer has no paint; an empty overlay
+//   section is one step with no draws), record records nothing and returns `steps` = 0 with both
+//   buffers null: the frame has no overlay, and the composite takes its a = 0 branch everywhere.
 //
-// Every record is written by each frame (no clear is needed). Two consecutive steps of a pixel
-// with equal words 0-3 have equal overlay state (ô, a, b_s), which K6's runs compare. b_s is
-// exactly the CPU mirror's (resolve.h) converted to half, and the entity equal; colour is within
-// one 8-bit code of it (FD15). The output does not depend on the wide-tile width.
+//   overlay  Otherwise one storage buffer holding every step: `steps * width * height` records of
+//            16 bytes (four uint32 words), so `steps * width * height * 16` bytes from offset 0 and
+//            no padding. Record (s * height + y) * width + x is step s, pixel (x, y): x left to
+//            right, y top to bottom (row 0 at the top), at output size. Step s of the n given is
+//            at byte offset s * width * height * 16.
+//              word 0: r | g << 16   premultiplied colour, sRGB-encoded (FD9)
+//              word 1: b | a << 16   a: the overlay's alpha
+//              word 2: b_0 | b_1 << 16
+//              word 3: b_2 | b_3 << 16
+//            each an IEEE binary16 in the low (bits 0-15) or high (bits 16-31) half of its word.
+//            b_i is the overlay's alpha at the device's 3D sample index i, whose positions in the
+//            pixel (x right, y down, in pixels) are the standard 4x positions of pattern.h:
+//            i = 0 (0.375, 0.125), 1 (0.875, 0.375), 2 (0.125, 0.625), 3 (0.625, 0.875).
+//            A pixel no draw touches is four zero words.
+//   entity   When requested (`entity` = true; FD5 renders it on request), one storage buffer of
+//            `width * height` uint32 in the same pixel order, from step 0: the entity index of the
+//            frontmost draw whose alpha is non-zero at sample position 0 (i = 0 above), 0 for none.
+//            Null when not requested.
+//
+// Rounding. A float becomes a half by one rule, to_half below (half.slang's f2h on the GPU):
+// IEEE binary16 rounded to nearest, ties to even, with subnormals, by integer arithmetic only.
+// The shader and the CPU mirror (resolve.h) compute b_s as 1 - prod(1 - a) with no sum of
+// products, so the GPU's b_s halves equal to_half of the mirror's floats exactly, and so do the
+// entity indices (FD15); colour is within one 8-bit code of the mirror. Nothing here depends on
+// the wide-tile width.
+//
+// Ownership. GpuResolve allocates the buffers, per slot, and owns them. The output of a record on
+// slot k holds that frame until the next record on slot k: with frames in flight
+// (palladion/rhi/frames.h) a frame reads its slot's output in its own submissions, declaring the
+// buffers as it binds them, and keeps nothing after it releases the slot.
+//
+// Memory. 16 bytes per pixel per step (about 133 MB a step at 3840 x 2160, 33 MB at 1920 x 1080)
+// and 4 bytes per pixel for the entity buffer when requested, per slot, plus the uploaded strips.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -31,7 +54,8 @@ namespace palladion::render::tier0 {
 
 inline constexpr uint32_t kY5RecordBytes = 16;
 
-// IEEE binary16 of `f`, rounded to nearest even: what the GPU writes for a float (half.slang).
+// IEEE binary16 of `f`, rounded to nearest, ties to even, subnormals kept: Y5's one rounding rule,
+// which the shader applies with the same integer code (half.slang's f2h).
 uint16_t to_half(float f);
 float from_half(uint16_t h);
 
@@ -52,9 +76,10 @@ struct Overlay;  // resolve.h
 MirrorDiff compare_with_mirror(const Overlay& mirror, const uint32_t* records, const uint32_t* entity);
 
 struct GpuOutput {
-  rhi::Buffer* overlay = nullptr;  // Y5 records, every step
-  rhi::Buffer* entity = nullptr;   // Y5 entity indices, the first step; null unless requested
-  uint32_t width = 0, height = 0, steps = 0;
+  rhi::Buffer* overlay = nullptr;  // Y5 records, every step; null when the overlay is empty
+  rhi::Buffer* entity = nullptr;   // Y5 entity indices, the first step; null unless requested and non-empty
+  uint32_t width = 0, height = 0;
+  uint32_t steps = 0;  // the steps given, or 0 when no step has a visible draw (nothing recorded)
 };
 
 // Uploads strip buffers and records their resolve. Resources are kept per slot (frames in flight,
@@ -67,14 +92,15 @@ class GpuResolve {
   GpuResolve(const GpuResolve&) = delete;
   GpuResolve& operator=(const GpuResolve&) = delete;
 
-  // Uploads `steps` (one strip buffer per overlay step, all of one frame size) into the slot's
-  // buffers and records their resolve into the open encoder `enc`, one compute pass. The output
-  // is the slot's and holds this frame until the slot's next record; record once per slot per
-  // encoder (the uploads land before the encoder's submission runs). Throws std::invalid_argument
-  // for no steps, steps of different sizes or a slot out of range, and std::length_error for a
-  // frame larger than the device's storage bindings.
-  // `entity`: also write the entity buffer (FD5 renders it on request; without it, GpuOutput::entity
-  // is null and the resolve writes 16 bytes a pixel instead of 20).
+  // Uploads `steps` (one strip buffer per overlay step, in step order, all of one frame size) into
+  // the slot's buffers and records their resolve into the open encoder `enc`, one compute pass;
+  // when no step has a visible draw, records nothing and returns steps = 0 and null buffers (Y5,
+  // above). The output is the slot's and holds this frame until the slot's next record; record
+  // once per slot per encoder (the uploads land before the encoder's submission runs). Throws
+  // std::invalid_argument for no steps, steps of different sizes or a slot out of range, and
+  // std::length_error for a frame larger than the device's storage bindings.
+  // `entity`: also write the entity buffer (FD5 renders it on request; without it the resolve
+  // writes 16 bytes a pixel instead of 20).
   GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps,
                    bool entity = true);
 

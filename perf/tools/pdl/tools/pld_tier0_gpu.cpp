@@ -223,6 +223,10 @@ Frame resolve_on_gpu(rhi::Device& dev, GpuResolve& gpu, const StripBuffer& sb) {
   rhi::CommandEncoder* enc = dev.beginCommands();
   const StripBuffer* steps[] = {&sb};
   GpuOutput out = gpu.record(*enc, 0, steps);
+  if (out.steps == 0) {  // an empty overlay (Y5): every record and entity zero
+    dev.wait(dev.submit(enc));
+    return {std::vector<uint32_t>(size_t(sb.width) * size_t(sb.height) * 4, 0u), std::vector<uint32_t>(size_t(sb.width) * size_t(sb.height), 0u)};
+  }
   uint64_t ob = uint64_t(out.width) * out.height * kY5RecordBytes, eb = uint64_t(out.width) * out.height * 4;
   rhi::Buffer* ro = dev.createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "check.overlay"});
   rhi::Buffer* re = dev.createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "check.entity"});
