@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -216,6 +217,7 @@ struct SceneEvaluator::Impl {
     std::mutex mutex;
     std::unique_ptr<EvaluatedScene> scene;
     std::vector<char> done;  // by position in `order`
+    std::set<const void*> complete;  // closures (ClipGraph::Plan::steps) already run whole
     std::uint32_t remaining = 0;
   };
   std::map<std::pair<std::int64_t, bool>, std::unique_ptr<SharedState>> shared;

@@ -202,7 +202,25 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
   };
   auto run = [&]() {
     out.steps = closure(std::move(seeds));
-    needs_of(*out.steps, out.leave, m, out.needs);
+    // A state the reader does not change (it leaves no reader out, or its reader,
+    // of positive length, starts then and is left out anyway): its needs are shared.
+    if (out.leave.self && !(c.end > c.start && c.start == out.leave.at)) {
+      needs_of(*out.steps, out.leave, m, out.needs);
+      return;
+    }
+    const auto key = std::make_tuple(static_cast<const void*>(out.steps.get()), out.leave.at, out.leave.steps);
+    {
+      std::lock_guard lock(closures_->mutex);
+      if (auto it = closures_->needs.find(key); it != closures_->needs.end()) {
+        out.needs.insert(out.needs.end(), it->second.begin(), it->second.end());
+        return;
+      }
+    }
+    std::vector<Memo> found;
+    needs_of(*out.steps, out.leave, m, found);
+    out.needs.insert(out.needs.end(), found.begin(), found.end());
+    std::lock_guard lock(closures_->mutex);
+    closures_->needs.emplace(key, std::move(found));
   };
   switch (m.kind) {
     case Memo::Kind::Start:  // state 2 at its start
@@ -506,7 +524,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
         st.done.assign(order.size(), 0);
       }
       const Activation independent{t, nullptr, plan.leave.steps};
-      if (plan.steps)
+      if (plan.steps && st.complete.insert(plan.steps.get()).second)
         for (std::uint32_t pos : *plan.steps) {
           const std::int32_t s = order_of[pos];
           if (s < 0 || st.done[std::size_t(s)]) continue;
@@ -517,6 +535,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
       if (--st.remaining == 0) {
         st.scene.reset();
         st.done = {};
+        st.complete.clear();
       }
       return;
     }

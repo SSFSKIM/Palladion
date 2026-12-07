@@ -37,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <tuple>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -127,6 +128,9 @@ class ClipGraph {
   struct Closures {
     std::mutex mutex;
     std::map<std::vector<std::uint32_t>, std::shared_ptr<const std::vector<std::uint32_t>>> by_seeds;
+    // What a closure needs in a state no reader changes, by (closure, instant, steps):
+    // the same for every clip starting at that instant (a lagged group's members).
+    std::map<std::tuple<const void*, std::int64_t, bool>, std::vector<Memo>> needs;
   };
   std::shared_ptr<Closures> closures_ = std::make_shared<Closures>();
 };
