@@ -18,8 +18,9 @@
 //!       Serves JSON lines {"id", "tex"} on stdin with one result line each on stdout.
 //!   pld-typeset-corpus items
 //!       Reads JSON lines {"id", "tex"} on stdin and writes, per line, the equation's ink as
-//!       the layout comparison against Manim's output reads it (layout/score_manim.py): each
-//!       item's ink box, origin, source range, node kind and font, and the syntax tree.
+//!       the layout comparisons read it (layout/score_manim.py, layout/score_lualatex.py):
+//!       the content box, each item's ink box, origin, advance, source range, node kind and
+//!       font, and the syntax tree.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -402,6 +403,27 @@ fn canon(file: &Path) -> i32 {
     0
 }
 
+/// The linked faces by PostScript name, for glyph advances (the same files as the
+/// library's allowlist, `FACES` in src/world.rs).
+fn face(postscript: &str) -> Option<ttf_parser::Face<'static>> {
+    static FACES: &[(&str, &[u8])] = &[
+        ("PalladionMath-Regular", include_bytes!("../../fonts/PalladionMath-Regular.otf")),
+        ("LMRoman10-Regular", include_bytes!(env!("PLD_LMROMAN10_REGULAR"))),
+        ("LMRoman10-Bold", include_bytes!(env!("PLD_LMROMAN10_BOLD"))),
+        ("LMRoman10-Italic", include_bytes!(env!("PLD_LMROMAN10_ITALIC"))),
+        ("LMRoman10-BoldItalic", include_bytes!(env!("PLD_LMROMAN10_BOLDITALIC"))),
+    ];
+    let (_, bytes) = FACES.iter().find(|(name, _)| *name == postscript)?;
+    ttf_parser::Face::parse(bytes, 0).ok()
+}
+
+/// Advance width in em of a glyph drawn through `t` (its x scale).
+fn advance(font: &str, glyph: u16, t: &[f64; 6]) -> Option<f64> {
+    let f = face(font)?;
+    let adv = f.glyph_hor_advance(ttf_parser::GlyphId(glyph))?;
+    Some(f64::from(adv) / f64::from(f.units_per_em()) * t[0].hypot(t[1]))
+}
+
 /// Ink of each equation read from stdin, one JSON line out per line in (see `items` above).
 /// Lengths in em, y up, origin at the left end of the first baseline.
 fn items() -> i32 {
@@ -432,6 +454,7 @@ fn items() -> i32 {
                             "kind": node.map(|n| n.kind),
                             "text": node.filter(|n| n.kind == "Char").and_then(|n| tex.get(n.start as usize..n.end as usize)),
                             "x": t[4],
+                            "adv": o.font.as_deref().zip(o.glyph).and_then(|(f, g)| advance(f, g, &t)),
                             "ink": ink,
                             "font": o.font.as_deref(),
                         }))

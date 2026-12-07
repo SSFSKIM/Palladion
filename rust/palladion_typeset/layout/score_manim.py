@@ -336,8 +336,9 @@ def score(sample, ours):
         check_groups(sv, registered, svg)
         tm = our_measure(t, s["groups"], centre=sv["base_how"] != "glyph")
         rec["base_how"] = sv["base_how"]
-        dw = abs(tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0
-        dh = abs(tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
+        sw = (tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0  # signed: ours wider is positive
+        sh = (tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
+        dw, dh = abs(sw), abs(sh)
         worst, missing, empty = 0.0, [], 0
         for g in registered:
             if g not in sv["groups"] and g not in tm["groups"]:
@@ -350,7 +351,7 @@ def score(sample, ours):
             worst = max(worst, math.hypot(a[0] - b[0], a[1] - b[1]))
         reasons = [n for n, bad in (("width", dw > TOL_SIZE), ("height", dh > TOL_SIZE),
                                     ("group-position", worst > TOL_POS), ("group-missing", bool(missing))) if bad]
-        rec.update(status="scored", dw=dw, dh=dh, worst_em=worst, missing=missing, empty_groups=empty, reasons=reasons,
+        rec.update(status="scored", dw=dw, dh=dh, sw=sw, sh=sh, worst_em=worst, missing=missing, empty_groups=empty, reasons=reasons,
                    passed=not reasons, fonts=sorted({i["font"] for i in t["items"] if i["font"]}))
         rows.append(rec)
     return rows
@@ -376,19 +377,42 @@ def summarize(population, rows):
         "baseline_from_glyph": sum(1 for r in sc if r.get("base_how") == "glyph"),
         "nonstandard_preamble": sum(1 for r in rows if set(r["pre"]) - {"english", "babel", "amsmath", "amssymb"}),
         "fonts_drawn": dict(collections.Counter(f for r in sc for f in r["fonts"])),
+        "failure_profile": profile(failed),
+    }
+
+
+TEXT_FACE = "LMRoman10-"  # the text face's PostScript names (src/world.rs, FACES)
+
+
+def profile(failed):
+    """What the measures say about the failures, without their strings: the direction of
+    each size failure, and the subgroups the failures fall in."""
+    sc = [r for r in failed if r["status"] == "scored"]
+    side = lambda v, pos, neg: pos if v > 0 else neg
+    return {
+        "width": dict(collections.Counter(side(r["sw"], "ours-wider", "ours-narrower") for r in sc if "width" in r["reasons"])),
+        "height": dict(collections.Counter(side(r["sh"], "ours-taller", "ours-shorter") for r in sc if "height" in r["reasons"])),
+        "position_em": dict(collections.Counter(
+            "0.15-0.25" if r["worst_em"] <= 0.25 else "0.25-0.5" if r["worst_em"] <= 0.5 else "over-0.5"
+            for r in sc if "group-position" in r["reasons"])),
+        "set_text": sum(1 for r in sc if any(f.startswith(TEXT_FACE) for f in r["fonts"])),
+        "multiline": sum(1 for r in failed if r["multiline"]),
+        "multi_group": sum(1 for r in failed if r["n_groups"] > 1),
+        "nonstandard_preamble": sum(1 for r in failed if set(r["pre"]) - {"english", "babel", "amsmath", "amssymb"}),
+        "baseline_fallback": sum(1 for r in sc if r.get("base_how") != "glyph"),
     }
 
 
 RUNS = os.path.expanduser("~/.local/share/palladion-k3")
 
 
-def make_run_dir(base=RUNS):
+def make_run_dir(base=RUNS, prefix="manim"):
     """A fresh private directory (0700) for one run's per-string results, created by
     this tool under `base`; an existing entry is never reused."""
     os.makedirs(base, mode=0o700, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     for n in range(100):
-        d = os.path.join(base, f"manim-{stamp}-{os.getpid()}-{n}")
+        d = os.path.join(base, f"{prefix}-{stamp}-{os.getpid()}-{n}")
         try:
             os.mkdir(d, 0o700)
             return d

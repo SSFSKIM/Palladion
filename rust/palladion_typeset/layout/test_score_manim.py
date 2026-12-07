@@ -63,6 +63,16 @@ def test_every_drawn_string_is_in_the_denominator(tmp_path):
     assert s["rate"] == 0.25
     assert s["production_failures"] == {"production-Compile": 1, "production-Glyph": 1}
     assert s["fail_reasons"]["width"] == 1
+    assert s["failure_profile"]["width"] == {"ours-narrower": 1}  # ours 1 em against 1.5 em
+    assert s["failure_profile"]["set_text"] == 0 and s["failure_profile"]["multi_group"] == 0
+
+
+def test_the_failure_profile_reads_only_measures(tmp_path):
+    rows = sm.score([drawn(tmp_path, "a", None, width_em=0.5), drawn(tmp_path, "b", None)],
+                    [ours(), dict(ours(), items=[dict(ours()["items"][0], ink=[0.0, 0.0, 1.0, 1.0],
+                                                      font="LMRoman10-Regular")])])
+    p = sm.summarize(2, rows)["failure_profile"]
+    assert p["width"] == {"ours-wider": 1} and p["height"] == {"ours-taller": 1} and p["set_text"] == 1
 
 
 @pytest.mark.parametrize("body", [
