@@ -9,6 +9,7 @@
 //   palladion lint   <package>
 //   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion blobs  <package>
+//   palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]
 //   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
@@ -20,6 +21,9 @@
 // the package names, looked up in the blob store. LIST is frames and ranges: 0,5,10-20.
 // Every command takes --blob-root DIR, the blob store (default: C6's, default_blob_root());
 // blob-root prints the root a command would send, and starts no daemon.
+// pick renders frame N with the entity buffer and prints, per output pixel X,Y (from the
+// top-left), what drew it: {"frame", "width", "height", "picked": [{"x", "y", "entity", "node",
+// "node_id", "type", "key", "sub_element", "file", "line"}]}; entity 0 (node -1) is background.
 //
 // Exit status: 0 done; 1 a job reported an error; 2 a usage error; 3 the daemon could not be
 // reached or lost the job (the message, the client's own, names the socket, the build id and
@@ -58,6 +62,7 @@ const char* kUsageText =
     "       palladion lint   <package>\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion blobs  <package>\n"
+    "       palladion pick   <package> --frame N --at X,Y [--at X,Y ...] [--preset NAME] [--size WxH]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n";
 
@@ -72,6 +77,8 @@ struct Args {
   std::uint32_t width = 0, height = 0;
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
+  std::int64_t frame = -1;
+  std::vector<std::uint32_t> at;  // x, y pairs
 };
 
 std::uint32_t positive(const std::string& s, const std::string& what) {
@@ -102,6 +109,26 @@ Args parse(int argc, char** argv) {
       a.height = positive(v.substr(x + 1), "--size");
     } else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
+    else if (s == "--frame") {
+      try {
+        a.frame = std::stoll(value());
+      } catch (...) {
+        throw Usage("--frame takes a frame number");
+      }
+    } else if (s == "--at") {
+      const std::string v = value();
+      const auto c = v.find(',');
+      try {
+        if (c == std::string::npos) throw 0;
+        std::size_t n1 = 0, n2 = 0;
+        const unsigned long x = std::stoul(v.substr(0, c), &n1), y = std::stoul(v.substr(c + 1), &n2);
+        if (n1 != c || n2 != v.size() - c - 1) throw 0;
+        a.at.push_back(std::uint32_t(x));
+        a.at.push_back(std::uint32_t(y));
+      } catch (...) {
+        throw Usage("--at takes a pixel X,Y, got " + v);
+      }
+    }
     else if (s == "--frames") a.frames = value();
     else if (s == "--no-reuse") a.reuse = false;
     else if (s == "--entity") a.entity = true;
@@ -123,7 +150,7 @@ Args parse(int argc, char** argv) {
     if (pos.size() != 2) throw Usage("palladion daemon takes start, stop or status");
     a.sub = pos[1];
   } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
-             a.command == "dump" || a.command == "blobs") {
+             a.command == "dump" || a.command == "blobs" || a.command == "pick") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
   } else {
@@ -355,6 +382,29 @@ int blobs(cli::Client& c, const Args& a) {
   return kOk;
 }
 
+int pick(cli::Client& c, const Args& a) {
+  if (a.frame < 0 || a.at.empty()) throw Usage("palladion pick takes --frame N and at least one --at X,Y");
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
+                                      a.frame, &a.at));
+  const cli::Reply reply = c.call("pick", bytes(b));
+  const auto* r = reply_as<W::PickReply>(reply);
+  if (!print_outcome(r->outcome())) return kError;
+  auto str = [](const flatbuffers::String* s) { return escape(s ? s->str() : std::string()); };
+  std::string o = "{\"frame\": " + std::to_string(a.frame) + ", \"width\": " + std::to_string(r->width()) +
+                  ", \"height\": " + std::to_string(r->height()) + ", \"picked\": [";
+  for (std::uint32_t i = 0; r->picked() && i < r->picked()->size(); ++i) {
+    const W::Picked* p = r->picked()->Get(i);
+    o += std::string(i ? ", " : "") + "{\"x\": " + std::to_string(p->x()) + ", \"y\": " + std::to_string(p->y()) +
+         ", \"entity\": " + std::to_string(p->entity()) + ", \"node\": " + std::to_string(p->node()) +
+         ", \"node_id\": " + str(p->node_id()) + ", \"type\": " + str(p->type()) + ", \"key\": " +
+         (p->key() ? str(p->key()) : "null") + ", \"sub_element\": " + std::to_string(p->sub_element()) +
+         ", \"file\": " + str(p->file()) + ", \"line\": " + std::to_string(p->line()) + "}";
+  }
+  std::printf("%s]}\n", o.c_str());
+  return kOk;
+}
+
 int daemon(cli::Client& c, const Args& a) {
   if (a.sub == "start") {
     c.connect();
@@ -406,6 +456,7 @@ int main(int argc, char** argv) {
     if (a.command == "lint") return lint(c, a);
     if (a.command == "dump") return dump(c, a);
     if (a.command == "blobs") return blobs(c, a);
+    if (a.command == "pick") return pick(c, a);
     return daemon(c, a);
   } catch (const Usage& u) {
     std::fprintf(stderr, "palladion: %s\n%s", u.what(), kUsageText);

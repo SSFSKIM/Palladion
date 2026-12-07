@@ -151,3 +151,35 @@ table BlobsReply {
   store: string;
   blobs: [BlobInfo];
 }
+
+// pick: the entity-id query (C1 FD5). Renders `frame` under `settings` with the entity buffer
+// and maps each point (an output pixel: x right, y down from the top-left) to what drew it
+// there: its entity, node, NodeId, type, key, sub-element and source line. Entity 0 is the
+// background: nothing drawn (node -1). Replay::Yes: it writes nothing.
+table PickRequest {
+  jobs_schema: string;
+  package: string;
+  settings: RenderSettings;
+  frame: long;
+  points: [uint];   // x, y pairs
+}
+table Picked {
+  x: uint;
+  y: uint;
+  entity: uint;
+  node: int = -1;
+  node_id: string;  // 16 hex digits
+  type: string;
+  key: string;
+  sub_element: int = -1;
+  file: string;
+  line: uint;
+}
+table PickReply {
+  outcome: Outcome;
+  width: uint;
+  height: uint;
+  picked: [Picked];
+  typeset_calls: ulong;
+  backend_errors: uint;
+}

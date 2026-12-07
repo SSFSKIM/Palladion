@@ -41,3 +41,8 @@ fix = "Move it into the frame (its translation, or its container's), hide it for
 severity = "error"
 summary = "A flex or grid container holds an item, or asks for an alignment, that the build's layout does not lay out yet (it lays out Text, Equation, Path with path data, and nested containers, each as a box with no baseline)."
 fix = "Put the item in a form the layout takes (or place it by its transform outside the container), or align the items start, center, end or stretch; the message names the node."
+
+[FLEX_WRAP_NO_WIDTH]
+severity = "warning"
+summary = "A flex container asks to wrap, but a flex container has no main-axis size in the IR: it sizes to its items, so nothing ever wraps."
+fix = "Drop wrap=True, or split the items into rows yourself (a column of row containers); wrapping at a width waits for a container width in the IR."

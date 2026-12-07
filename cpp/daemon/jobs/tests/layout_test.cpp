@@ -206,4 +206,16 @@ TEST(LayoutStage, RuntimeInputGapIsRefusedBeforeLayout) {
   EXPECT_NE(et::messages(d).find("spread"), std::string::npos) << et::messages(d);
 }
 
+TEST(LayoutStage, WrapWithoutAWidthIsAWarning) {
+  et::Package p;
+  const std::uint32_t row = flex(p, 0, et::constant({0}));
+  p.pkg->composition->nodes[row]->kind.AsFlexContainer()->wrap = true;
+  p.path(row, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  ASSERT_TRUE(build(p, d)) << et::messages(d);
+  ASSERT_TRUE(d.contains("FLEX_WRAP_NO_WIDTH")) << et::messages(d);
+  EXPECT_FALSE(d.has_errors());
+}
+
 }  // namespace

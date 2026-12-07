@@ -18,7 +18,8 @@
 //   padding, column_gap, row_gap) take a new value: they are Values that may depend on
 //   time (a runtime input cannot reach them: the validator refuses it at a baked sink), so
 //   the stage evaluates them at the start of every frame. Items' sizes do not change in
-//   K9.b. Every pose is solved in one counted call to the library. A pose's boxes step at
+//   K9.b. A flex container has no main-axis size in the IR, so it sizes to its items and
+//   `wrap` never wraps: the stage warns FLEX_WRAP_NO_WIDTH. Every pose is solved in one counted call to the library. A pose's boxes step at
 //   its frame; motion between poses is V8's declared span (C3 Z6), not this stage's. An
 //   item's box is written at a pose only where it differs from the item's previous one.
 #include <algorithm>
@@ -183,6 +184,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
                 "baseline; align the items \"end\" (or \"start\") instead");
         ok = false;
       }
+      if (c.wrap)
+        at_node(d, pkg, i, "wrap=True has no effect: the container has no width to wrap at, so it sizes to its items")
+            .code = &ir::code("FLEX_WRAP_NO_WIDTH");
       c.a = input(f->gap_type(), f->gap(), i);
       c.b = input(f->padding_type(), f->padding(), i);
     } else if (const S::GridContainer* g = n->kind_as_GridContainer()) {

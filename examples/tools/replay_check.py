@@ -10,7 +10,10 @@ native `palladion` binary in an environment with no Python on its path; and requ
   replay's: the reuse changes no pixel;
 - no call into the typesetting library while rendering or cutting the sheet (FD3's closure),
   and at least one while building a scene that typesets;
-- zero backend errors.
+- zero backend errors;
+- where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
+  node key it lists at each pixel, with the scene's file and a line, and nothing drawn where
+  it lists null.
 
     python3 examples/tools/replay_check.py --out DIR [SCENE_DIR ...]   # default: walking_skeleton
 
@@ -92,6 +95,21 @@ def check(scene: str, out: Path, runtime: Path) -> dict:
     keys = [f["render_key"] for f in a["frames"]] == [f["render_key"] for f in b["frames"]]
     if not keys:
         fail("the replay's render keys differ from the first run's")
+    picks = ROOT / "examples" / scene / "picks.json"
+    for want in json.loads(picks.read_text())["picks"] if picks.exists() else []:
+        x, y = want["at"]
+        p = subprocess.run([str(BIN / "palladion"), "pick", str(first / "scene.pldn"), "--frame", str(want["frame"]),
+                            "--at", f"{x},{y}"], cwd="/", env=bare, capture_output=True, text=True)
+        if p.returncode != 0:
+            fail(f"palladion pick exited {p.returncode}: {p.stderr.strip()[-2000:]}")
+            break
+        [got] = json.loads(p.stdout)["picked"]
+        result.setdefault("picks", []).append(got)
+        if want["key"] is None and got["entity"] != 0:
+            fail(f"frame {want['frame']} pixel {x},{y}: expected the background, got {got}")
+        elif want["key"] is not None and (got["key"] != want["key"] or not got["file"].endswith("scene.py")
+                                          or got["line"] <= 0):
+            fail(f"frame {want['frame']} pixel {x},{y}: expected {want['key']!r} at a line of scene.py, got {got}")
     result.update(frames=len(a["frames"]), rendered_first=sum(f["rendered"] for f in a["frames"]),
                   rendered_replay=sum(f["rendered"] for f in b["frames"]), device=a["device"])
     return result

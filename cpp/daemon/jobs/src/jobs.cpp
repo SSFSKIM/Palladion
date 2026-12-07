@@ -29,6 +29,7 @@ namespace W = palladion::daemon::jobs::wire;
 namespace dl = palladion::render::delegate;
 namespace fs = std::filesystem;
 namespace lint = palladion::daemon::lint;
+namespace S = palladion::schema;
 
 std::string_view jobs_schema_id() noexcept { return kJobsSchemaId; }
 
@@ -505,6 +506,98 @@ JobReply dump_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+// ------------------------------------------------------------------ pick
+
+JobReply pick_job(const JobRequest& q) {
+  const W::PickRequest& r = request<W::PickRequest>(q);
+  const std::uint64_t calls = typeset_calls();
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  if (!pkg) {
+    const auto oc = outcome(fbb, false, d);
+    W::PickReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
+  if (r.frame() < 0 || r.frame() >= pkg->frame_count())
+    throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
+                   std::to_string(pkg->frame_count() - 1) + ")");
+  if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
+  Gpu& g = gpu();
+  const std::uint32_t errors = backend_errors(g);
+  dl::RenderDelegate& delegate = delegate_for(g, r.settings(), d);
+  std::vector<std::uint32_t> entity;
+  std::uint32_t width = 0, height = 0;
+  try {
+    const std::int64_t frames[] = {r.frame()};
+    dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
+      width = f.pixels->width;
+      height = f.pixels->height;
+      entity = f.pixels->entity;
+    }, true, false);
+  } catch (const render::frame::Refused& e) {
+    throw JobError(std::string("the renderer refused a frame: ") + e.what());
+  } catch (const std::runtime_error& e) {
+    throw JobError(e.what());
+  }
+  const S::ScenePackage& sp = *pkg->container().package();
+  const auto* entities = sp.entities();
+  const auto* nodes = sp.composition() ? sp.composition()->nodes() : nullptr;
+  std::vector<flatbuffers::Offset<W::Picked>> picked;
+  for (std::uint32_t k = 0; k + 1 < r.points()->size(); k += 2) {
+    const std::uint32_t x = r.points()->Get(k), y = r.points()->Get(k + 1);
+    if (x >= width || y >= height)
+      throw JobError("point " + std::to_string(x) + "," + std::to_string(y) + " is outside the " +
+                     std::to_string(width) + "x" + std::to_string(height) + " output");
+    const std::uint32_t e = entity[std::size_t(y) * width + x];
+    flatbuffers::Offset<flatbuffers::String> id, type, key, file;
+    std::int32_t node = -1, sub = -1;
+    std::uint32_t line = 0;
+    if (e != 0 && entities && e < entities->size()) {
+      const S::Entity* en = entities->Get(e);
+      node = std::int32_t(en->node());
+      sub = en->sub_element();
+      char hex[24];
+      std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(en->node_id()));
+      id = fbb.CreateString(hex);
+      const S::Provenance* p = en->provenance();
+      if (nodes && en->node() < nodes->size()) {
+        const S::Node* n = nodes->Get(en->node());
+        if (n->type_name()) type = fbb.CreateString(n->type_name()->str());
+        if (n->key()) key = fbb.CreateString(n->key()->str());
+        if (!p) p = n->provenance();
+      }
+      if (p) {
+        if (p->file()) file = fbb.CreateString(p->file()->str());
+        line = p->line();
+      }
+    }
+    W::PickedBuilder b(fbb);
+    b.add_x(x);
+    b.add_y(y);
+    b.add_entity(e);
+    b.add_node(node);
+    b.add_sub_element(sub);
+    if (!id.IsNull()) b.add_node_id(id);
+    if (!type.IsNull()) b.add_type(type);
+    if (!key.IsNull()) b.add_key(key);
+    if (!file.IsNull()) b.add_file(file);
+    b.add_line(line);
+    picked.push_back(b.Finish());
+  }
+  const auto oc = outcome(fbb, true, d);
+  const auto v = fbb.CreateVector(picked);
+  W::PickReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_width(width);
+  b.add_height(height);
+  b.add_picked(v);
+  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_backend_errors(backend_errors(g) - errors);
+  return reply_of(fbb, b.Finish());
+}
+
 // ------------------------------------------------------------------ blobs
 
 JobReply blobs_job(const JobRequest& q) {
@@ -556,6 +649,7 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job);
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::Yes, dump_job);
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job);
+  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);
