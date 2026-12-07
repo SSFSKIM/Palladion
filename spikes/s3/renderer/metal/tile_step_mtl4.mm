@@ -13,7 +13,11 @@
 //    simply never reachable;
 //  * a fragment function runs its sample-independent part once per pixel and only what depends on the sample
 //    (framebuffer fetch, sample id, device writes) once per sample, so shading here is at pixel rate;
-//  * the debug layer checks dispatchThreadsPerTile against the tile size of the descriptor, which must be stated.
+//  * the debug layer checks dispatchThreadsPerTile against the tile size of the descriptor, which must be stated;
+//  * at 4x a 32x16 tile works up to 32 bytes per sample only: above that the pass is accepted and returns garbage
+//    or a command-buffer error, so the tile is 16x16 there;
+//  * one allocation counter for the whole overflow pool is a word every core of the GPU writes for every node,
+//    which is why the pool is striped by screen tile (tileStripe below).
 //
 // The shading language of this pass is MSL because Slang has none of: [[color(n)]] inputs, raster order groups,
 // imageblocks, tile kernels. What the MSL below computes about a fragment it gets from shaders/tile_shared.slang,
@@ -101,9 +105,9 @@ static inline bool tileSameKey(TileFrag a, TileFrag b) { return a.z == b.z && a.
 static inline TileFrag tileSlot(uint4 w) { TileFrag f; f.z = as_type<float>(w.x); f.key = w.y; f.rg = w.z; f.ba = w.w; return f; }
 static inline uint4 tileWords(TileFrag f) { return uint4(as_type<uint>(f.z), f.key, f.rg, f.ba); }
 // A sample's overflow list is a chain of blocks in device memory: word 0 = the next block, then TILE_BLOCK
-// fragments of four words. A block belongs to one sample and is reached only through that sample's head in the
-// tile, so nothing but the allocation counter is shared between samples. Block 0 is never allocated: a head of 0
-// means "no overflow".
+// fragments of four words (TILE_BLOCK = 1, the default, is a plain linked list). A block belongs to one sample and
+// is reached only through that sample's head in the tile, so nothing but the allocation counters is shared between
+// samples. The first block of a stripe is never allocated: a head of 0 means "no overflow".
 #define TILE_BLOCK_WORDS (1u + 4u * uint(TILE_BLOCK))
 static inline TileFrag tileBlockFrag(const device uint* block, uint i) {
     const device uint* p = block + 1u + i * 4u;
