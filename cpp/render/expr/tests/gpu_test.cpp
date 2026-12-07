@@ -1,1 +1,653 @@
-int main() { return 0; }
+// K8's GPU tests, one process per backend under the backend's validation, zero backend
+// errors required (FD2):
+//  * both evaluators within S5's registered tolerance on its 20 expressions, on every
+//    operation of the table, and on a 200-term epicycle curve written as a loop;
+//  * the pre-pass's streams drawn as given, derived synchronisation bit-identical to
+//    oracle mode, with frames in flight and a job with nothing to do;
+//  * the flagged fallbacks: no non-finite value in any output, a pole's normal, a cone
+//    point, a region outside the function's domain whose triangles draw nothing;
+//  * a kernel-preset recording waits for its kernel and never runs the interpreter; a
+//    constant-only edit compiles nothing; a KernelGeometry with two shutter steps.
+//
+//   pld_render_expr_gpu_test --backend metal|vulkan [--out DIR] [gtest flags]
+//
+// Without a device the tests skip, unless PALLADION_REQUIRE_GPU=1. Results (JSON lines)
+// go to DIR/<backend>/.
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+
+#include "check.h"
+#include "palladion/eval/expr_ops.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/testing/reference_exprs.h"
+#include "palladion/render/expr/abi.h"
+#include "palladion/render/expr/prepass.h"
+#include "palladion/rhi/shader.h"
+#include "palladion/shaders/pld_render_expr_test_shaders.h"
+
+namespace pe = palladion::eval;
+namespace rhi = palladion::rhi;
+namespace ct = palladion::render::expr::testing;
+using namespace palladion::render::expr;
+namespace kabi = palladion::render::expr::abi;
+
+namespace {
+
+struct Env {
+  rhi::Backend backend = rhi::Backend::Vulkan;
+  bool validation = true, require = false;
+  std::string out;
+  std::unique_ptr<rhi::Device> dev;
+};
+Env& env() {
+  static Env e;
+  return e;
+}
+
+void log_line(const std::string& file, const std::string& line) {
+  if (env().out.empty()) return;
+  const std::string dir = env().out + "/" + rhi::backendName(env().backend);
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir + "/" + file, std::ios::app) << line << "\n";
+}
+
+const char* name(Evaluator e) { return e == Evaluator::Tape ? "tape" : "kernel"; }
+
+std::unique_ptr<rhi::Device> make_device(rhi::SyncMode sync) {
+  rhi::DeviceOptions o;
+  o.validation = env().validation;
+  o.sync = sync;
+  return rhi::createDevice(env().backend, o);
+}
+
+class Gpu : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    dev_ = env().dev.get();
+    if (!dev_) {
+      if (env().require) FAIL() << "no " << rhi::backendName(env().backend) << " device, and PALLADION_REQUIRE_GPU=1";
+      GTEST_SKIP() << "no device";
+    }
+    errors_ = dev_->errorCount();
+  }
+  void TearDown() override {
+    if (dev_) EXPECT_EQ(dev_->errorCount(), errors_) << "backend errors in this test";
+  }
+  rhi::Device& dev() { return *dev_; }
+
+ private:
+  rhi::Device* dev_ = nullptr;
+  std::uint32_t errors_ = 0;
+};
+
+/// The words of a recording's output buffer, read back.
+std::vector<std::uint32_t> read_back(rhi::Device& dev, rhi::CommandEncoder* enc, const Outputs& o) {
+  rhi::Buffer* rb = dev.createBuffer({o.bytes(), rhi::kBufReadback | rhi::kBufCopyDst, "expr readback"});
+  enc->copyBufferToBuffer(o.buffer, 0, rb, 0, o.bytes());
+  dev.wait(dev.submit(enc));
+  std::vector<std::uint32_t> w(o.bytes() / 4);
+  std::memcpy(w.data(), dev.mapRead(rb), o.bytes());
+  dev.destroy(rb);
+  return w;
+}
+
+float f(std::uint32_t w) { return std::bit_cast<float>(w); }
+
+/// Evaluates `e` at its points on the GPU and judges it.
+ct::CheckResult run_check(rhi::Device& dev, Prepass& pp, const pe::testing::ReferenceExpr& e,
+                          const std::vector<std::array<double, 2>>& pts) {
+  std::string err;
+  auto s = pp.prepare(e.graph, e.outputs, e.params, err);
+  if (!s) {
+    ct::CheckResult r;
+    r.fail = 1;
+    r.first_fail = "prepare: " + err;
+    return r;
+  }
+  std::vector<float> uv;
+  for (const auto& p : pts) uv.insert(uv.end(), {static_cast<float>(p[0]), static_cast<float>(p[1])});
+  std::vector<float> leaves;
+  // The reference expressions' leaves are their Time nodes.
+  std::uint32_t times = 0;
+  for (const auto& n : e.graph.nodes) times += n.op == pe::ExprOp::Time || n.op == pe::ExprOp::RuntimeInput;
+  leaves.assign(times, static_cast<float>(e.time));
+  rhi::CommandEncoder* enc = dev.beginCommands();
+  const Outputs o = pp.record_points(*enc, *s, uv, leaves, e.kind == pe::testing::Kind::Surface);
+  const auto w = read_back(dev, enc, o);
+  std::vector<ct::GpuSample> g;
+  const std::size_t a = o.draw_offset(0) / 4, b = o.derivative_offset(0) / 4, fl = o.flags_offset(0) / 4;
+  for (std::size_t i = 0; i < pts.size(); ++i) {
+    float A[6], B[6];
+    for (int k = 0; k < 6; ++k) A[k] = f(w[a + 6 * i + k]), B[k] = f(w[b + 6 * i + k]);
+    g.push_back(ct::GpuSample::from_output(A, B, w[fl + i]));
+  }
+  return ct::check(e, pts, g);
+}
+
+class Evaluators : public Gpu, public ::testing::WithParamInterface<Evaluator> {};
+
+TEST_P(Evaluators, S5ReferenceExpressionsWithinTolerance) {
+  std::string err;
+  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  ASSERT_TRUE(pp) << err;
+  for (const auto& e : pe::testing::reference_expressions()) {
+    const auto r = run_check(dev(), *pp, e, pe::testing::sample_points(e));
+    EXPECT_TRUE(r.ok()) << name(GetParam()) << " " << e.id << " " << e.name << ": " << r.json();
+    log_line("correctness.jsonl", std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"expr\":\"" + e.id +
+                                      "\",\"result\":" + r.json() + "}");
+  }
+}
+
+TEST_P(Evaluators, Epicycle200TermsAsALoop) {
+  std::string err;
+  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  ASSERT_TRUE(pp) << err;
+  const auto e = pe::testing::epicycles(200);
+  const auto r = run_check(dev(), *pp, e, pe::testing::sample_points(e));
+  EXPECT_TRUE(r.ok()) << r.json();
+  log_line("correctness.jsonl",
+           std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"expr\":\"epicycle-200\",\"result\":" + r.json() + "}");
+}
+
+/// One plot per operation of the table (FD4), each where the op is defined and does
+/// something, judged like the 20.
+struct OpCase {
+  std::string id;
+  double u0, u1;
+  std::function<pe::E(pe::Builder&, pe::E)> f;
+};
+
+std::vector<OpCase> op_cases() {
+  using pe::E;
+  auto un = [](pe::ExprOp op, double u0, double u1) {
+    return OpCase{std::string(pe::op_row(op).name), u0, u1, [op](pe::Builder& b, E x) { return b.op(op, x); }};
+  };
+  std::vector<OpCase> c = {
+      {"Add", -2, 2, [](pe::Builder&, E x) { return x + pe::sin(x); }},
+      {"Sub", -2, 2, [](pe::Builder&, E x) { return x - pe::cos(x); }},
+      {"Mul", -2, 2, [](pe::Builder&, E x) { return x * pe::sin(3.0 * x); }},
+      {"Div", 0.2, 3, [](pe::Builder&, E x) { return pe::sin(x) / x; }},
+      {"Neg", -2, 2, [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Neg, x * x); }},
+      {"Pow", 0.1, 3, [](pe::Builder&, E x) { return pe::pow(x, 2.5 - x); }},
+      {"Pow-negative-base-odd", 0, 3, [](pe::Builder& b, E x) { return pe::pow(x - 1.5, b.constant(3)); }},
+      {"Pow-negative-base-even", 0, 3, [](pe::Builder& b, E x) { return pe::pow(x - 1.5, b.constant(2)); }},
+      un(pe::ExprOp::Sin, -6, 6),
+      un(pe::ExprOp::Cos, -6, 6),
+      un(pe::ExprOp::Tan, -1.4, 1.4),
+      un(pe::ExprOp::Asin, -0.98, 0.98),
+      un(pe::ExprOp::Acos, -0.98, 0.98),
+      un(pe::ExprOp::Atan, -4, 4),
+      {"Atan2", -1, 1, [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Atan2, pe::sin(3.0 * x), pe::cos(3.0 * x) + 0.5); }},
+      un(pe::ExprOp::Sinh, -3, 3),
+      un(pe::ExprOp::Cosh, -3, 3),
+      un(pe::ExprOp::Tanh, -3, 3),
+      un(pe::ExprOp::Exp, -3, 3),
+      un(pe::ExprOp::Log, 0.05, 4),
+      un(pe::ExprOp::Sqrt, 0.05, 4),
+      {"Abs", -1, 1, [](pe::Builder&, E x) { return pe::abs(x - 0.2) + 0.5 * x; }},
+      {"Floor", -1, 1, [](pe::Builder&, E x) { return pe::floor(3.0 * x) + x; }},
+      {"Ceil", -1, 1, [](pe::Builder& b, E x) { return b.op(pe::ExprOp::Ceil, 3.0 * x) + x; }},
+      {"Min", -1, 1, [](pe::Builder&, E x) { return pe::min(x, 0.3 - x * x); }},
+      {"Max", -2, 2, [](pe::Builder&, E x) { return pe::max(pe::sin(3.0 * x), pe::cos(2.0 * x)); }},
+      {"Lt", -1, 1, [](pe::Builder&, E x) { return pe::select(pe::lt(x, x * x - 0.2), pe::sin(x), pe::cos(x)); }},
+      {"Le", -1, 1, [](pe::Builder& b, E x) { return pe::select(b.op(pe::ExprOp::Le, x, b.constant(0.25)), x * x, -x); }},
+      {"Eq", -1, 1, [](pe::Builder& b, E x) { return pe::select(pe::eq(pe::floor(4.0 * x), b.constant(1)), x, -x); }},
+      {"Not", -1, 1, [](pe::Builder& b, E x) { return pe::select(b.op(pe::ExprOp::Not, pe::lt(x, b.constant(0.3))), x, x * x); }},
+      {"And", -1, 1,
+       [](pe::Builder& b, E x) {
+         return pe::select(b.op(pe::ExprOp::And, pe::lt(x, b.constant(0.5)), pe::lt(b.constant(-0.5), x)), x * x, x);
+       }},
+      {"Or", -1, 1,
+       [](pe::Builder& b, E x) {
+         return pe::select(b.op(pe::ExprOp::Or, pe::lt(x, b.constant(-0.5)), pe::lt(b.constant(0.5), x)), x * x, x);
+       }},
+      {"Select", -1, 1, [](pe::Builder& b, E x) { return pe::select(pe::lt(x, b.constant(0)), pe::exp(x), 1.0 + x); }},
+      {"Loop", -1, 1,
+       [](pe::Builder& b, E x) {
+         return b.loop(6, {b.constant(0), x}, [&](E k, std::span<const E> s) {
+           return std::vector<E>{s[0] + s[1] * (k + 1.0), s[1] * x};
+         })[0];
+       }},
+  };
+  return c;
+}
+
+pe::testing::ReferenceExpr op_expr(const OpCase& c) {
+  pe::testing::ReferenceExpr e;
+  e.id = c.id;
+  e.name = c.id;
+  e.kind = pe::testing::Kind::Plot;
+  e.u0 = c.u0, e.u1 = c.u1;
+  pe::Builder b;
+  const auto x = b.param(0);
+  const auto y = c.f(b, x);
+  e.outputs = {x.id, y.id, b.constant(0).id};
+  e.graph = std::move(b.graph);
+  // The window: the function's range over the samples.
+  std::string err;
+  const auto prog = pe::Program::compile(e.graph, e.outputs, 1, 0, err);
+  double lo = INFINITY, hi = -INFINITY;
+  for (const auto& p : pe::testing::grid_points(e)) {
+    double out[3];
+    prog->evaluate(pe::Point{0, {}, std::span<const double>(&p[0], 1)}, out);
+    if (std::isfinite(out[1])) lo = std::min(lo, out[1]), hi = std::max(hi, out[1]);
+  }
+  const double pad = std::max(1e-3, 0.05 * (hi - lo));
+  e.lo = {c.u0, lo - pad, -1};
+  e.hi = {c.u1, hi + pad, 1};
+  return e;
+}
+
+TEST_P(Evaluators, EveryOperationWithinTolerance) {
+  std::string err;
+  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  ASSERT_TRUE(pp) << err;
+  std::map<pe::ExprOp, bool> covered;
+  for (const OpCase& c : op_cases()) {
+    const auto e = op_expr(c);
+    for (const auto& n : e.graph.nodes) covered[n.op] = true;
+    const auto r = run_check(dev(), *pp, e, pe::testing::grid_points(e));
+    EXPECT_TRUE(r.ok()) << name(GetParam()) << " " << c.id << ": " << r.json();
+    log_line("operations.jsonl",
+             std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
+  }
+  for (const pe::OpRow& row : pe::op_table())
+    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput)
+      EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
+}
+
+INSTANTIATE_TEST_SUITE_P(Both, Evaluators, ::testing::Values(Evaluator::Tape, Evaluator::Kernel),
+                         [](const auto& i) { return std::string(name(i.param)); });
+
+// ------------------------------------------------------------------ surfaces drawn from the streams
+
+constexpr double kPi = 3.14159265358979323846;
+
+struct SurfaceDef {
+  pe::Graph graph;
+  std::array<std::uint32_t, 3> out{};
+  Grid grid;
+};
+
+/// r (sin v cos u, sin v sin u, cos v), r moving with time: a pole at v = 0, where
+/// dP/du is exactly zero. (At the f32 value of pi, sin v is -8.7e-8, not zero: the
+/// grid's last row lies just past the other pole, where the derivative normal is
+/// finite and, faithfully, flipped.)
+SurfaceDef sphere() {
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1);
+  const auto r = 1.0 + 0.1 * pe::sin(b.time());
+  SurfaceDef s{{}, {(r * pe::sin(v) * pe::cos(u)).id, (r * pe::sin(v) * pe::sin(u)).id, (r * pe::cos(v)).id}, {33, 17, 0, float(2 * kPi), 0, float(kPi)}};
+  s.graph = std::move(b.graph);
+  return s;
+}
+/// S5's ripple sin(3r - 2t) / (1 + r); the grid hits its cone point, the origin, where
+/// K1's rule (a zero tangent stays zero) gives sqrt's derivative 0, so the normal is +z, unflagged.
+SurfaceDef ripple() {
+  pe::Builder b;
+  const auto x = b.param(0), y = b.param(1);
+  const auto r = pe::sqrt(x * x + y * y);
+  SurfaceDef s{{}, {x.id, y.id, (pe::sin(3.0 * r - 2.0 * b.time()) / (1.0 + r)).id}, {21, 21, -1, 1, -1, 1}};
+  s.graph = std::move(b.graph);
+  return s;
+}
+/// A hemisphere sqrt(1 - x^2 - y^2) over [-1.2, 1.2]^2: NaN outside the unit disk.
+SurfaceDef hemisphere() {
+  pe::Builder b;
+  const auto x = b.param(0), y = b.param(1);
+  SurfaceDef s{{}, {x.id, y.id, pe::sqrt(1.0 - x * x - y * y + 0.0 * b.time()).id}, {25, 25, -1.2f, 1.2f, -1.2f, 1.2f}};
+  s.graph = std::move(b.graph);
+  return s;
+}
+
+/// (x, y, sqrt x) over [0, 1]^2: dP/dx is infinite along x = 0.
+SurfaceDef sqrt_edge() {
+  pe::Builder b;
+  const auto x = b.param(0), y = b.param(1);
+  SurfaceDef s{{}, {x.id, y.id, (pe::sqrt(x) + 0.0 * b.time()).id}, {9, 9, 0, 1, 0, 1}};
+  s.graph = std::move(b.graph);
+  return s;
+}
+
+constexpr std::uint32_t kImage = 256;
+
+struct Frame {
+  std::vector<std::uint32_t> words;  // the pre-pass's output buffer
+  std::vector<std::uint8_t> pixels;  // the draw
+  std::uint32_t cells = 0;
+};
+
+/// Records, for each surface: the pre-pass (encoder 1), a draw of its streams as given
+/// (encoder 2), and the readback (encoder 3); `frames` such frames in flight before
+/// anything is waited for.
+std::vector<Frame> render(rhi::Device& dev, Evaluator ev, const std::vector<SurfaceDef>& defs, int frames) {
+  std::string err;
+  auto pp = Prepass::create(dev, {ev}, err);
+  EXPECT_TRUE(pp) << err;
+  if (!pp) return {};
+  namespace ts = palladion::render::expr::test_shaders;
+  rhi::ShaderModule* m = rhi::createShaderModule(dev, ts::expr_draw());
+  const rhi::VertexAttribute attrs[] = {{0, rhi::VertexFormat::Float3, 0}, {1, rhi::VertexFormat::Float3, 12}};
+  const rhi::VertexBufferLayout vbl{kabi::kDrawStride, rhi::StepMode::Vertex, attrs};
+  rhi::ColorTargetState ct;
+  ct.format = rhi::Format::RGBA8Unorm;
+  rhi::RenderPipelineDesc rpd;
+  rpd.vertex = {m, "vsDraw"};
+  rpd.fragment = {m, "fsDraw"};
+  rpd.vertexBuffers = std::span(&vbl, 1);
+  rpd.colorTargets = std::span(&ct, 1);
+  rpd.label = "expr draw";
+  rhi::RenderPipeline* rp = dev.createRenderPipeline(rpd);
+  EXPECT_TRUE(rp);
+  std::vector<std::shared_ptr<Surface>> surfaces;
+  for (const SurfaceDef& d : defs) {
+    surfaces.push_back(pp->prepare(d.graph, d.out, 2, err));
+    EXPECT_TRUE(surfaces.back()) << err;
+  }
+  struct Pending {
+    rhi::Buffer *words, *pixels;
+    std::uint64_t bytes;
+    std::uint32_t cells;
+    rhi::Texture* target;
+  };
+  std::vector<Pending> pending;
+  rhi::SubmitSerial last = 0;
+  for (int fr = 0; fr < frames; ++fr)
+    for (std::size_t i = 0; i < defs.size(); ++i) {
+      const float t = 0.25f * static_cast<float>(fr);
+      rhi::CommandEncoder* e1 = dev.beginCommands();
+      const Outputs o = pp->record(*e1, *surfaces[i], defs[i].grid, std::span(&t, 1));
+      dev.submit(e1);
+      rhi::Texture* target = dev.createTexture({rhi::Format::RGBA8Unorm, kImage, kImage, 1,
+                                                rhi::kTexRenderAttachment | rhi::kTexCopySrc, "expr target"});
+      rhi::CommandEncoder* e2 = dev.beginCommands();
+      rhi::ColorAttachment ca;
+      ca.texture = target;
+      ca.clear[3] = 1.0;
+      rhi::Buffer* vb[] = {o.buffer};
+      rhi::RenderPassDesc rd;
+      rd.color = std::span(&ca, 1);
+      if (o.cells) rd.vertexBuffers = vb, rd.indexBuffers = vb;
+      rd.label = "expr draw";
+      rhi::RenderPass* pass = e2->beginRenderPass(rd);
+      if (o.cells) {
+        pass->setPipeline(rp);
+        pass->setVertexBuffer(0, o.buffer, o.draw_offset(0));
+        pass->setIndexBuffer(o.buffer, rhi::IndexType::Uint32, o.index_offset(0));
+        pass->drawIndexed(o.cells * kabi::kCellIndices);
+      }
+      pass->end();
+      dev.submit(e2);
+      rhi::CommandEncoder* e3 = dev.beginCommands();
+      const std::uint64_t bytes = std::max<std::uint64_t>(o.bytes(), 4);
+      rhi::Buffer* wb = dev.createBuffer({bytes, rhi::kBufReadback | rhi::kBufCopyDst, "expr words"});
+      rhi::Buffer* pb = dev.createBuffer({kImage * kImage * 4, rhi::kBufReadback | rhi::kBufCopyDst, "expr pixels"});
+      if (o.bytes()) e3->copyBufferToBuffer(o.buffer, 0, wb, 0, o.bytes());
+      e3->copyTextureToBuffer(target, pb, 0, kImage * 4);
+      last = dev.submit(e3);
+      pending.push_back({wb, pb, o.bytes(), o.cells, target});
+    }
+  dev.wait(last);
+  std::vector<Frame> out;
+  for (const Pending& p : pending) {
+    Frame f;
+    f.cells = p.cells;
+    f.words.resize(p.bytes / 4);
+    if (p.bytes) std::memcpy(f.words.data(), dev.mapRead(p.words), p.bytes);
+    const auto* px = static_cast<const std::uint8_t*>(dev.mapRead(p.pixels));
+    f.pixels.assign(px, px + kImage * kImage * 4);
+    dev.destroy(p.words);
+    dev.destroy(p.pixels);
+    dev.destroy(p.target);
+    out.push_back(std::move(f));
+  }
+  dev.destroy(rp);
+  dev.destroy(m);
+  return out;
+}
+
+class Streams : public Gpu, public ::testing::WithParamInterface<Evaluator> {};
+
+/// FD7's identity rule for the pre-pass: a surface drawn from the pre-pass's buffers
+/// under derived synchronisation is bit-identical to oracle mode, with three frames in
+/// flight, a job with nothing to do between them, and both readers in later encoders.
+TEST_P(Streams, DerivedSynchronisationMatchesOracle) {
+  SurfaceDef empty = sphere();
+  empty.grid.u = 0;  // count 0: no pass is recorded
+  const std::vector<SurfaceDef> defs = {sphere(), empty, ripple(), hemisphere()};
+  auto oracle = make_device(rhi::SyncMode::Oracle);
+  auto derived = make_device(rhi::SyncMode::Derived);
+  ASSERT_TRUE(oracle && derived);
+  const auto a = render(*oracle, GetParam(), defs, 1);
+  const auto b = render(*derived, GetParam(), defs, 3);
+  ASSERT_EQ(a.size(), defs.size());
+  ASSERT_EQ(b.size(), 3 * defs.size());
+  for (std::size_t i = 0; i < defs.size(); ++i) {
+    EXPECT_EQ(a[i].words, b[i].words) << "surface " << i << ": the pre-pass's buffer";
+    EXPECT_EQ(a[i].pixels, b[i].pixels) << "surface " << i << ": the draw";
+  }
+  // The frames differ (time moves), so stale data would show.
+  EXPECT_NE(b[0].words, b[defs.size()].words);
+  EXPECT_EQ(oracle->errorCount(), 0u);
+  EXPECT_EQ(derived->errorCount(), 0u);
+}
+
+/// No non-finite value in any output; every substitution flagged; fallback normals
+/// follow the winding; triangles with a flagged vertex draw nothing.
+TEST_P(Streams, FlaggedFallbacks) {
+  const std::vector<SurfaceDef> defs = {sphere(), ripple(), hemisphere(), sqrt_edge()};
+  const auto fr = render(dev(), GetParam(), defs, 1);
+  ASSERT_EQ(fr.size(), defs.size());
+  std::map<std::string, int> counts;
+  for (std::size_t s = 0; s < defs.size(); ++s) {
+    const Grid& g = defs[s].grid;
+    const std::uint32_t count = g.u * g.v, cells = (g.u - 1) * (g.v - 1);
+    const auto& w = fr[s].words;
+    for (std::size_t k = 0; k < 2 * count * 6; ++k) ASSERT_TRUE(std::isfinite(f(w[k]))) << "surface " << s << " word " << k;
+    const std::size_t F = 2 * count * 6, I = F + count;
+    auto flag = [&](std::uint32_t i) { return w[F + i]; };
+    for (std::uint32_t c = 0; c < cells; ++c) {
+      const std::uint32_t x = c % (g.u - 1), y = c / (g.u - 1), i00 = y * g.u + x;
+      const std::uint32_t tri[2][3] = {{i00, i00 + 1, i00 + g.u + 1}, {i00, i00 + g.u + 1, i00 + g.u}};
+      for (int t = 0; t < 2; ++t) {
+        const bool drop = (flag(tri[t][0]) | flag(tri[t][1]) | flag(tri[t][2])) & kabi::kFlagPosition;
+        for (int k = 0; k < 3; ++k)
+          EXPECT_EQ(w[I + 6 * c + 3 * t + k], drop ? i00 : tri[t][k]) << "surface " << s << " cell " << c;
+      }
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const std::uint32_t fl = flag(i);
+      for (std::uint32_t bit : {kabi::kFlagNormalFallback, kabi::kFlagDerivative, kabi::kFlagPosition, kabi::kFlagNormalUndetermined})
+        if (fl & bit) counts[std::to_string(s) + ":" + std::to_string(bit)]++;
+      const float n[3] = {f(w[6 * i + 3]), f(w[6 * i + 4]), f(w[6 * i + 5])};
+      const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+      if (fl & kabi::kFlagNormalUndetermined) EXPECT_EQ(len, 0.0f);
+      else EXPECT_NEAR(len, 1.0f, 1e-5) << "surface " << s << " sample " << i;
+    }
+    const std::string sum = "surface " + std::to_string(s) + " flags: fallback " +
+                            std::to_string(counts[std::to_string(s) + ":1"]) + ", derivative " +
+                            std::to_string(counts[std::to_string(s) + ":2"]) + ", position " +
+                            std::to_string(counts[std::to_string(s) + ":4"]) + ", undetermined " +
+                            std::to_string(counts[std::to_string(s) + ":8"]);
+    log_line("fallbacks.txt", std::string(name(GetParam())) + " " + sum);
+  }
+  // The sphere: the whole pole row falls back, to the pole's axis, the way its neighbours face.
+  {
+    const auto& w = fr[0].words;
+    const Grid& g = defs[0].grid;
+    // The far row falls back too where the GPU's sin(f32 pi) rounds to zero.
+    EXPECT_TRUE(counts["0:1"] == static_cast<int>(g.u) || counts["0:1"] == static_cast<int>(2 * g.u)) << counts["0:1"];
+    for (std::uint32_t x = 0; x < g.u; ++x) {
+      const std::uint32_t i = x, j = g.u + x;
+      EXPECT_EQ(w[2 * g.u * g.v * 6 + i], kabi::kFlagNormalFallback) << "pole sample " << x;
+      const float nz = f(w[6 * i + 5]);
+      EXPECT_GT(std::fabs(nz), 0.99f) << "pole sample " << x;
+      EXPECT_GT(nz * f(w[6 * j + 5]), 0.0f) << "pole sample " << x << ": against its neighbours' winding";
+    }
+  }
+  // The ripple: its cone point (the centre sample) is unflagged with normal +z; nothing is flagged.
+  {
+    const auto& w = fr[1].words;
+    const std::uint32_t c = 10 * 21 + 10, F = 2 * 21 * 21 * 6;
+    EXPECT_EQ(w[F + c], 0u);
+    EXPECT_EQ(f(w[6 * c + 5]), 1.0f);
+    EXPECT_EQ(counts["1:1"] + counts["1:2"] + counts["1:4"] + counts["1:8"], 0);
+  }
+  // sqrt's edge: the x = 0 column's derivative is not finite; its normals fall back to
+  // the ring's, which faces -x as the surface turns vertical there.
+  {
+    const auto& w = fr[3].words;
+    const Grid& g = defs[3].grid;
+    const std::uint32_t F = 2 * g.u * g.v * 6;
+    EXPECT_EQ(counts["3:2"], static_cast<int>(g.v));
+    for (std::uint32_t y = 0; y < g.v; ++y) {
+      const std::uint32_t i = y * g.u;
+      EXPECT_EQ(w[F + i], kabi::kFlagDerivative | kabi::kFlagNormalFallback) << "row " << y;
+      EXPECT_LT(f(w[6 * i + 3]), -0.5f) << "row " << y;
+      EXPECT_EQ(w[F + i + 1], 0u) << "row " << y;
+    }
+  }
+  // The hemisphere: samples outside the disk are flagged and their triangles draw
+  // nothing; the image's corners, outside the disk, keep the clear colour.
+  EXPECT_GT(counts["2:4"], 100);
+  for (std::uint32_t y : {2u, kImage - 3})
+    for (std::uint32_t x : {2u, kImage - 3}) {
+      const std::uint8_t* p = &fr[2].pixels[4 * (y * kImage + x)];
+      EXPECT_EQ(p[0] | p[1] | p[2], 0) << "a fragment at (" << x << ", " << y << ")";
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Both, Streams, ::testing::Values(Evaluator::Tape, Evaluator::Kernel),
+                         [](const auto& i) { return std::string(name(i.param)); });
+
+// ------------------------------------------------------------------ the kernel preset
+
+TEST_F(Gpu, KernelPresetWaitsAndNeverInterprets) {
+  std::string err;
+  auto pp = Prepass::create(dev(), {Evaluator::Kernel}, err);
+  ASSERT_TRUE(pp) << err;
+  const SurfaceDef d = sphere();
+  auto s = pp->prepare(d.graph, d.out, 2, err);
+  ASSERT_TRUE(s) << err;
+  // Until the recording thread has the pipeline, the surface is not ready, and recording it waits.
+  EXPECT_FALSE(pp->ready(*s));
+  const float t = 0;
+  rhi::CommandEncoder* enc = dev().beginCommands();
+  pp->record(*enc, *s, d.grid, std::span(&t, 1));
+  dev().wait(dev().submit(enc));
+  EXPECT_TRUE(pp->ready(*s));
+  const PrepassStats st = pp->stats();
+  EXPECT_EQ(st.compile_waits, 1u);
+  EXPECT_EQ(st.kernel_dispatches, 1u);
+  EXPECT_EQ(st.tape_dispatches, 0u);
+  EXPECT_EQ(st.kernels_compiled, 1u);
+}
+
+TEST_F(Gpu, ConstantOnlyEditCompilesNothing) {
+  std::string err;
+  auto pp = Prepass::create(dev(), {Evaluator::Kernel}, err);
+  ASSERT_TRUE(pp) << err;
+  auto make = [](double a, double k) {
+    pe::Builder b;
+    const auto u = b.param(0), v = b.param(1);
+    SurfaceDef s{{}, {(pe::cos(u) * a).id, (pe::sin(u) * a).id, (pe::sin(v * k) + b.time()).id}, {8, 8, 0, 1, 0, 1}};
+    s.graph = std::move(b.graph);
+    return s;
+  };
+  const float t = 0.5f;
+  auto z_at = [&](const SurfaceDef& d) {
+    auto s = pp->prepare(d.graph, d.out, 2, err);
+    EXPECT_TRUE(s) << err;
+    rhi::CommandEncoder* enc = dev().beginCommands();
+    const Outputs o = pp->record(*enc, *s, d.grid, std::span(&t, 1));
+    const auto w = read_back(dev(), enc, o);
+    return f(w[6 * 63 + 2]);  // sample (7, 7): u = v = 1
+  };
+  const float z1 = z_at(make(1.5, 3.0));
+  const auto before = pp->stats();
+  const float z2 = z_at(make(2.5, 7.0));
+  const auto after = pp->stats();
+  EXPECT_EQ(after.kernels_compiled, before.kernels_compiled);
+  EXPECT_EQ(after.kernel_reuses, before.kernel_reuses + 1);
+  EXPECT_EQ(after.compile_waits, before.compile_waits);
+  EXPECT_NEAR(z1, std::sin(3.0) + 0.5, 1e-5);
+  EXPECT_NEAR(z2, std::sin(7.0) + 0.5, 1e-5);
+}
+
+/// A KernelGeometry as a snapshot carries it: the graph checked against leaf_count, the
+/// leaves per shutter step (Time, then RuntimeInput in node order), one set of streams per step.
+TEST_P(Streams, KernelGeometryWithTwoShutterSteps) {
+  std::string err;
+  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  ASSERT_TRUE(pp) << err;
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1);
+  const auto z = b.time() + 2.0 * b.runtime_input(0) + u * v;
+  pe::Graph g = b.graph;
+  palladion::schema::KernelGeometryT kg;
+  kg.outputs = {u.id, v.id, z.id};
+  kg.leaf_count = 2;
+  kg.params = {1.0f, 10.0f, 2.0f, 20.0f};  // step 0: t = 1, r = 10; step 1: t = 2, r = 20
+  kg.u_samples = 3;
+  kg.v_samples = 2;
+  kg.domain = std::make_unique<palladion::schema::Vec4f>(0.f, 1.f, 0.f, 1.f);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(palladion::schema::KernelGeometry::Pack(fbb, &kg));
+  const auto* geo = flatbuffers::GetRoot<palladion::schema::KernelGeometry>(fbb.GetBufferPointer());
+  auto s = pp->prepare(g, *geo, err);
+  ASSERT_TRUE(s) << err;
+  rhi::CommandEncoder* enc = dev().beginCommands();
+  const Outputs o = pp->record(*enc, *s, *geo);
+  ASSERT_EQ(o.steps, 2u);
+  ASSERT_EQ(o.cells, 2u);
+  const auto w = read_back(dev(), enc, o);
+  for (std::uint32_t step = 0; step < 2; ++step) {
+    const std::size_t a = o.draw_offset(step) / 4;
+    for (std::uint32_t i = 0; i < 6; ++i) {
+      const float uu = 0.5f * float(i % 3), vv = float(i / 3);
+      EXPECT_FLOAT_EQ(f(w[a + 6 * i + 2]), (step + 1) * 21.0f + uu * vv) << "step " << step << " sample " << i;
+    }
+  }
+  kg.leaf_count = 3;
+  flatbuffers::FlatBufferBuilder bad;
+  bad.Finish(palladion::schema::KernelGeometry::Pack(bad, &kg));
+  EXPECT_FALSE(pp->prepare(g, *flatbuffers::GetRoot<palladion::schema::KernelGeometry>(bad.GetBufferPointer()), err));
+  EXPECT_NE(err.find("leaf_count"), std::string::npos) << err;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  Env& e = env();
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    if (a == "--backend" && i + 1 < argc) {
+      const std::string b = argv[++i];
+      e.backend = b == "metal" ? rhi::Backend::Metal : rhi::Backend::Vulkan;
+    } else if (a == "--out" && i + 1 < argc) {
+      e.out = argv[++i];
+    } else if (a == "--no-validation") {
+      e.validation = false;
+    }
+  }
+  const char* req = std::getenv("PALLADION_REQUIRE_GPU");
+  e.require = req && std::strcmp(req, "1") == 0;
+  e.dev = make_device(rhi::SyncMode::Derived);
+  const int rc = RUN_ALL_TESTS();
+  if (e.dev && e.dev->errorCount() != 0) {
+    std::fprintf(stderr, "%u backend errors\n", e.dev->errorCount());
+    return 1;
+  }
+  return rc;
+}

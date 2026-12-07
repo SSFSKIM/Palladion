@@ -28,6 +28,10 @@ inline constexpr double kClampMargin = 0.01;      // plots: positions clamped to
 /// S5's rule holds as registered (a GPU NaN where the CPU value is compared fails).
 struct GpuSample {
   std::array<float, 3> p{}, du{}, dv{}, n{};
+  /// The position was not finite: the stream holds 0 for each non-finite component
+  /// (abi.h), so neither which component nor its sign survives. The judge accepts it
+  /// where S5's would accept a GPU infinity of either sign in some component.
+  bool p_nonfinite = false;
   /// `a` and `b`: the sample's six words of streams A and B; `flags` its flag word.
   static GpuSample from_output(const float* a, const float* b, std::uint32_t flags);
 };

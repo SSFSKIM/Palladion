@@ -15,8 +15,9 @@ using eval::testing::ReferenceExpr;
 GpuSample GpuSample::from_output(const float* a, const float* b, std::uint32_t flags) {
   constexpr float nan = std::numeric_limits<float>::quiet_NaN();
   GpuSample s;
+  s.p_nonfinite = (flags & abi::kFlagPosition) != 0;
   for (int k = 0; k < 3; ++k) {
-    s.p[k] = (flags & abi::kFlagPosition) ? nan : a[k];
+    s.p[k] = a[k];
     s.n[k] = (flags & abi::kFlagNormalFallback) ? nan : a[3 + k];
     s.du[k] = (flags & abi::kFlagDerivative) ? nan : b[k];
     s.dv[k] = (flags & abi::kFlagDerivative) ? nan : b[3 + k];
@@ -68,6 +69,7 @@ Outcome judge(const ReferenceExpr& e, const Cpu& c, const GpuSample& g) {
     r.excl |= kExNanPos;
   } else {
     r.pos_checked = true;
+    bool explained = !g.p_nonfinite;  // some component may have been the non-finite one
     for (int k = 0; k < 3; ++k) {
       const double lo = e.lo[k] - kClampMargin * W[k], hi = e.hi[k] + kClampMargin * W[k];
       if (cp[k] < e.lo[k] || cp[k] > e.hi[k]) offscreen = true;
@@ -77,14 +79,27 @@ Outcome judge(const ReferenceExpr& e, const Cpu& c, const GpuSample& g) {
         r.pos_err = INFINITY;
         continue;
       }
-      const double err = std::fabs(std::clamp(gp[k], lo, hi) - std::clamp(cp[k], lo, hi)) / W[k];
+      const double c_k = std::clamp(cp[k], lo, hi);
+      double err = std::fabs(std::clamp(gp[k], lo, hi) - c_k) / W[k];
       const double tol = std::max(kPosTol, kErrK * c.e[k].v / W[k]);
       if (tol > kPosTol) r.wpos = true;
+      if (g.p_nonfinite) {
+        // Either the written value was this component's, or it stood for an infinity of
+        // unknown sign: S5 clamps an infinity to the window's edge, so both edges must pass.
+        const double inf_err = std::isfinite(cp[k]) ? std::max(hi - c_k, c_k - lo) / W[k] : 0.0;
+        if (inf_err <= tol) explained = true;
+        err = std::min(err, inf_err);
+      }
       r.pos_err = std::max(r.pos_err, err);
       if (!(err <= tol)) {
         r.pass = false;
         if (r.why.empty()) r.why = "position";
       }
+    }
+    if (!explained) {
+      r.pass = false;
+      r.pos_err = INFINITY;
+      if (r.why.empty()) r.why = "gpu non-finite position where every component is bounded";
     }
   }
   // ---- direction ----
