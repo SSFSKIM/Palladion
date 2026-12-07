@@ -13,6 +13,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <string>
 #include <vector>
 
 #include "palladion/rhi/rhi.h"
@@ -69,5 +71,9 @@ struct SyncTrace {
 // Sets the trace (null: none) for everything recorded from now on, while nothing records or submits. The device keeps
 // the pointer.
 void setSyncTrace(Device&, SyncTrace*);
+
+// The validation reports counted and not taken as errors so far, per pass label: in-pass reports on a resource the
+// pass named race-free (ComputePassDesc::raceFreeBuffers).
+std::map<std::string, uint32_t> exemptedReports(Device&);
 
 }  // namespace palladion::rhi::vulkan

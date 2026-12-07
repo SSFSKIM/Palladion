@@ -283,6 +283,7 @@ struct VkCPass final : ComputePass {
 
 struct VkEnc final : CommandEncoder {
     VkDev* dev = nullptr;
+    bool labelled = false;  // the open pass is inside its debug label (VkDev::beginPassLabel)
     uint64_t id = 0;      // also its batch (detail::derive)
     uint32_t queue = 0;   // where it runs: 0 main, 1 copy
     bool copyOnly = false;
@@ -355,6 +356,24 @@ public:
         VkPhysicalDeviceVulkan13Features f13;
     } features_{};
     PFN_vkSetDebugUtilsObjectNameEXT setObjectName = nullptr;
+    // Validation's in-pass exemption (RenderPassDesc::raceFreeBuffers): under synchronisation validation a pass that
+    // names resources is recorded inside a debug label "<label>#<ordinal>", unique on the device, and `raceFree` keeps
+    // the handles it named under that label (the last kRaceFreeKept passes'), for the message callback.
+    PFN_vkCmdBeginDebugUtilsLabelEXT beginLabel = nullptr;
+    PFN_vkCmdEndDebugUtilsLabelEXT endLabel = nullptr;
+    static constexpr size_t kRaceFreeKept = 4096;
+    std::mutex raceFreeMutex;
+    uint64_t passOrdinal = 0;
+    std::map<std::string, std::vector<uint64_t>> raceFree;
+    std::deque<std::string> raceFreeOrder;
+    std::map<std::string, uint32_t> exempted;  // per pass label: reports counted, not errors
+    // Opens a pass's label when it names resources (and validation can use it); whether it did.
+    bool beginPassLabel(VkCommandBuffer cmd, const char* label, std::span<Buffer* const> buffers,
+                        std::span<Texture* const> textures);
+    // Whether a validation report is exempt: its command buffer's one label is a pass's, the prior access lies in
+    // the same pass instance (the layer's prior_debug_region), and the report's one buffer or image is one that pass
+    // named. Counted under the pass's label when it is.
+    bool exemptReport(const VkDebugUtilsMessengerCallbackDataEXT& data);
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice dev = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memProps{};
@@ -494,8 +513,9 @@ public:
     static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
                                                     VkDebugUtilsMessageTypeFlagsEXT,
                                                     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
-        if (sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
-            static_cast<VkDev*>(user)->errors.report("vulkan validation: %s", data->pMessage);
+        auto* self = static_cast<VkDev*>(user);
+        if ((sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) && !self->exemptReport(*data))
+            self->errors.report("vulkan validation: %s", data->pMessage);
         return VK_FALSE;
     }
 
@@ -809,12 +829,14 @@ bool VkDev::init(const DeviceOptions& opt) {
     // Synchronisation validation ignores what shaders access through descriptors (since layer 1.3.290) unless its
     // shader-access heuristic is on, which takes a descriptor's whole range as accessed by every shader that uses it
     // (K2.e; C1's ruling: on wherever synchronisation validation is).
-    const VkBool32 heuristic = VK_TRUE;
-    VkLayerSettingEXT setting{"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic",
-                              VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &heuristic};
+    // Its message properties name the prior access's debug region, which the in-pass exemption reads (exemptReport).
+    const VkBool32 on = VK_TRUE;
+    const VkLayerSettingEXT settings[] = {
+        {"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+        {"VK_LAYER_KHRONOS_validation", "syncval_message_extra_properties", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on}};
     VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
-    ls.settingCount = 1;
-    ls.pSettings = &setting;
+    ls.settingCount = 2;
+    ls.pSettings = settings;
     VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
     mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
     mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
@@ -842,6 +864,13 @@ bool VkDev::init(const DeviceOptions& opt) {
         if (create) create(instance, &mi, nullptr, &messenger);
         setObjectName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
             vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectNameEXT"));
+        if (validation && messenger) {
+            beginLabel = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+                vkGetInstanceProcAddr(instance, "vkCmdBeginDebugUtilsLabelEXT"));
+            endLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+                vkGetInstanceProcAddr(instance, "vkCmdEndDebugUtilsLabelEXT"));
+            if (!beginLabel || !endLabel) beginLabel = nullptr, endLabel = nullptr;
+        }
     }
 
     vkEnumeratePhysicalDevices(instance, &n, nullptr);
@@ -1165,8 +1194,63 @@ bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysi
     return ok;
 }
 
+bool VkDev::beginPassLabel(VkCommandBuffer cmd, const char* label, std::span<Buffer* const> buffers,
+                           std::span<Texture* const> textures) {
+    if (!beginLabel || (buffers.empty() && textures.empty())) return false;
+    std::vector<uint64_t> handles;
+    for (Buffer* b : buffers) handles.push_back(uint64_t(static_cast<VkBuf*>(b)->buffer));
+    for (Texture* t : textures) handles.push_back(uint64_t(static_cast<VkTex*>(t)->image));
+    std::string name;
+    {
+        std::lock_guard lock(raceFreeMutex);
+        name = std::string(label ? label : "") + "#" + std::to_string(++passOrdinal);
+        raceFree[name] = std::move(handles);
+        raceFreeOrder.push_back(name);
+        if (raceFreeOrder.size() > kRaceFreeKept) {
+            raceFree.erase(raceFreeOrder.front());
+            raceFreeOrder.pop_front();
+        }
+    }
+    VkDebugUtilsLabelEXT l{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+    l.pLabelName = name.c_str();
+    beginLabel(cmd, &l);
+    return true;
+}
+
+bool VkDev::exemptReport(const VkDebugUtilsMessengerCallbackDataEXT& data) {
+    // Our labels never nest, and nothing else labels a pass: a report inside one has exactly that label.
+    if (!beginLabel || data.cmdBufLabelCount != 1 || !data.pMessage) return false;
+    const std::string current = data.pCmdBufLabels[0].pLabelName ? data.pCmdBufLabels[0].pLabelName : "";
+    static constexpr std::string_view kPrior = "prior_debug_region = ";
+    const std::string_view m = data.pMessage;
+    const size_t at = m.find(kPrior);
+    if (at == std::string_view::npos) return false;
+    const size_t from = at + kPrior.size(), to = m.find('\n', from);
+    if (m.substr(from, to == std::string_view::npos ? std::string_view::npos : to - from) != current) return false;
+    // The report's own resource: its one buffer or image (a report naming two is not exempt).
+    uint64_t object = 0;
+    for (uint32_t i = 0; i < data.objectCount; ++i) {
+        const VkDebugUtilsObjectNameInfoEXT& o = data.pObjects[i];
+        if (o.objectType != VK_OBJECT_TYPE_BUFFER && o.objectType != VK_OBJECT_TYPE_IMAGE) continue;
+        if (object) return false;
+        object = o.objectHandle;
+    }
+    std::lock_guard lock(raceFreeMutex);
+    auto it = raceFree.find(current);
+    if (!object || it == raceFree.end() || std::find(it->second.begin(), it->second.end(), object) == it->second.end())
+        return false;
+    ++exempted[current.substr(0, current.rfind('#'))];
+    return true;
+}
+
 VkDev::~VkDev() {
     if (dev) vkDeviceWaitIdle(dev);
+    if (!exempted.empty()) {
+        std::string counts;
+        for (auto& [label, n] : exempted) counts += (counts.empty() ? "" : ", ") + label + " " + std::to_string(n);
+        std::fprintf(stderr, "[rhi][vulkan] in-pass validation reports on resources the pass named race-free, counted "
+                             "and not errors: %s\n", counts.c_str());
+    }
     {
         std::lock_guard lock(notifyMutex);
         stopping = true;
@@ -2439,6 +2523,7 @@ RenderPass* VkEnc::beginRenderPass(const RenderPassDesc& d) {
     ri.colorAttachmentCount = uint32_t(std::min<size_t>(d.color.size(), 8));
     ri.pColorAttachments = colors;
     ri.pDepthAttachment = d.depth.texture ? &depth : nullptr;
+    labelled = dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures);
     vkCmdBeginRendering(cmd, &ri);
     rendering = true;
     rp.pipe = nullptr;
@@ -2464,6 +2549,7 @@ ComputePass* VkEnc::beginComputePass(const ComputePassDesc& d) {
     }
     markTablesSynced(d.bindGroups, kStageCompute);
     cp.pipe = nullptr;
+    labelled = dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures);
     return &cp;
 }
 
@@ -2649,6 +2735,7 @@ void VkRPass::end() {
         return;
     }
     vkCmdEndRendering(enc->cmd);
+    if (enc->labelled) enc->dev->endLabel(enc->cmd), enc->labelled = false;
     enc->rendering = false;
     enc->rules.end();
 }
@@ -2672,7 +2759,10 @@ void VkCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
     if (!enc->rules.dispatch(enc->errors())) return;
     vkCmdDispatch(enc->cmd, x, y, z);
 }
-void VkCPass::end() { enc->rules.end(); }
+void VkCPass::end() {
+    if (enc->labelled) enc->dev->endLabel(enc->cmd), enc->labelled = false;
+    enc->rules.end();
+}
 
 }  // namespace
 
@@ -2704,6 +2794,11 @@ void setSyncTrace(Device& d, SyncTrace* t) {
     std::lock_guard lock(x.traceMutex);
     x.trace = t;
     x.traced = x.barrierCommands = 0;
+}
+std::map<std::string, uint32_t> exemptedReports(Device& d) {
+    auto& x = static_cast<VkDev&>(d);
+    std::lock_guard lock(x.raceFreeMutex);
+    return x.exempted;
 }
 VkImageView imageView(Texture* t) { return static_cast<VkTex*>(t)->view; }
 VkImageSubresourceRange subresources(Texture* t) {

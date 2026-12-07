@@ -1289,6 +1289,91 @@ TEST_F(Differential, CopyQueueOnAndOffGiveTheSameBytes) {
                           (devs[1]->caps().copyQueue ? "on" : "absent") + " against off");
 }
 
+// Validation's in-pass exemption (ComputePassDesc::raceFreeBuffers), on Vulkan under validation: a pass whose two
+// dispatches write buffer A, recorded on a device whose derivation is as given. Each pass is {its label, the buffers
+// its dispatches write, the buffers it names race-free}. The errors and the reports exempted, per pass label.
+struct ExemptionRun {
+    std::vector<std::string> errors;
+    std::map<std::string, uint32_t> exempted;
+};
+struct ControlPass {
+    const char* label;
+    std::vector<int> writes;    // indices into the run's buffers, one dispatch each
+    std::vector<int> raceFree;  // named race-free
+};
+ExemptionRun exemptionRun(SyncMode mode, std::vector<ControlPass> passes) {
+    ExemptionRun out;
+    Errors errors;
+    std::unique_ptr<Device> d = deviceFor(mode, errors);
+    {
+        Rig rig(*d);
+        Buffer* buf[2] = {};
+        for (Buffer*& b : buf) b = d->createBuffer({kBytes, kBufStorage, "exemption control"});
+        Buffer* ub = d->createBuffer({16, kBufUniform | kBufCopyDst, "uniforms"});
+        const uint32_t up[4] = {1, 0, 1000, 0};
+        d->writeBuffer(ub, 0, up, 16);
+        const BindGroupEntry ue[] = {bindBuffer(0, ub)};
+        BindGroup* u = d->createBindGroup({rig.l[0], ue, "uniforms"});
+        BindGroup* dst[2] = {};
+        for (int i : {0, 1}) {
+            const BindGroupEntry e[] = {bindBuffer(0, buf[i])};
+            dst[i] = d->createBindGroup({rig.l[2], e, "target"});
+        }
+        CommandEncoder* enc = d->beginCommands();
+        for (const ControlPass& p : passes) {
+            std::vector<BindGroup*> gs{u};
+            std::vector<Buffer*> named;
+            for (int i : p.writes)
+                if (std::find(gs.begin(), gs.end(), dst[i]) == gs.end()) gs.push_back(dst[i]);
+            for (int i : p.raceFree) named.push_back(buf[i]);
+            ComputePassDesc cd{gs, p.label};
+            cd.raceFreeBuffers = named;
+            ComputePass* c = enc->beginComputePass(cd);
+            c->setPipeline(rig.write);
+            c->setBindGroup(0, u);
+            for (int i : p.writes) {
+                c->setBindGroup(2, dst[i]);
+                c->dispatch(kWords / 64);
+            }
+            c->end();
+        }
+        d->wait(d->submit(enc));
+        d->errorCount();
+        for (BindGroup* g : {u, dst[0], dst[1]}) d->destroy(g);
+        for (Buffer* b : {buf[0], buf[1], ub}) d->destroy(b);
+    }
+    out.errors = errors.since(0);
+    out.exempted = palladion::rhi::vulkan::exemptedReports(*d);
+    return out;
+}
+std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" : v.front().substr(0, 300); }
+
+// The exemption's controls: it takes only what a pass named, and only inside that pass.
+TEST_F(Differential, ValidationExemptsOnlyWhatAPassNamedRaceFreeInsideIt) {
+    if (dev().caps().backend != Backend::Vulkan) GTEST_SKIP() << "synchronisation validation is Vulkan's";
+    if (!validating()) GTEST_SKIP() << "the run does not validate";
+    // 1. Two dispatches of one pass write A, which it names: the report is counted, not an error.
+    const ExemptionRun named = exemptionRun(SyncMode::Derived, {{"names A", {0, 0}, {0}}});
+    EXPECT_TRUE(named.errors.empty()) << firstOf(named.errors);
+    EXPECT_EQ(named.exempted, (std::map<std::string, uint32_t>{{"names A", 1}}));
+    // 2. A missing barrier between two passes, the second naming A and writing it twice: the report across the passes
+    //    stays an error, whatever the second pass named; the one inside it is counted.
+    const ExemptionRun across =
+        exemptionRun(SyncMode::DropBarriers, {{"writes A", {0}, {}}, {"names A", {0, 0}, {0}}});
+    EXPECT_FALSE(across.errors.empty()) << "a hazard between two passes was exempted";
+    for (const std::string& e : across.errors)
+        EXPECT_NE(e.find("hazard detected"), std::string::npos) << e.substr(0, 300);
+    EXPECT_EQ(across.exempted, (std::map<std::string, uint32_t>{{"names A", 1}}));
+    // 3. A pass that names A and writes B twice: the report on B stays an error.
+    const ExemptionRun other = exemptionRun(SyncMode::Derived, {{"names A", {1, 1}, {0}}});
+    EXPECT_EQ(other.errors.size(), 1u) << firstOf(other.errors);
+    EXPECT_TRUE(other.exempted.empty());
+    recordObservation("sync-validation.exemption", "named " + std::to_string(named.errors.size()) +
+                                                        " errors; across " + std::to_string(across.errors.size()) +
+                                                        " errors; other " + std::to_string(other.errors.size()) +
+                                                        " errors");
+}
+
 // Synchronisation validation is on, and sees what shaders access through descriptors: its positive control
 // (syncValidationControl) reports, in the battery's own run, wherever the battery validates Vulkan.
 TEST_F(Differential, SyncValidationReportsAShaderHazardThroughADescriptor) {

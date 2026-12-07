@@ -410,10 +410,26 @@ struct RenderPassDesc {
     std::span<Buffer* const> vertexBuffers;  // every buffer the pass will pass to setVertexBuffer
     std::span<Buffer* const> indexBuffers;   // every buffer the pass will pass to setIndexBuffer
     const char* label = "";
+    // Resources that more than one of this pass's draws accesses, at least one of them writing, without a
+    // race: no location one draw writes is read or written by another draw of the pass, or the locations
+    // they share are touched only by atomic operations. Naming one is its author's statement of that, with the
+    // reason in a comment at the call site. It affects validation only: a synchronisation-validation report whose
+    // two accesses are of a named resource and inside this one pass is counted, not an error (Vulkan; the counts
+    // per pass are printed when the device is destroyed). Every other report stays an error. Empty by default.
+    std::span<Buffer* const> raceFreeBuffers{};
+    std::span<Texture* const> raceFreeTextures{};
 };
 struct ComputePassDesc {
     std::span<BindGroup* const> bindGroups;  // every group the pass will set
     const char* label = "";
+    // Resources that more than one of this pass's dispatches accesses, at least one of them writing, without a
+    // race: no location one dispatch writes is read or written by another dispatch of the pass, or the locations
+    // they share are touched only by atomic operations. Naming one is its author's statement of that, with the
+    // reason in a comment at the call site. It affects validation only: a synchronisation-validation report whose
+    // two accesses are of a named resource and inside this one pass is counted, not an error (Vulkan; the counts
+    // per pass are printed when the device is destroyed). Every other report stays an error. Empty by default.
+    std::span<Buffer* const> raceFreeBuffers{};
+    std::span<Texture* const> raceFreeTextures{};
 };
 
 // What a native pass touches, and where (FD7 rule 1 for code written against a backend's own API).
