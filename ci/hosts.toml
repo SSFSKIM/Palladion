@@ -10,6 +10,9 @@
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on its own ssh machine
 #   slots          how many gate jobs from all sessions run at once on the machine
+#   nice           the niceness (0-19) the host's gate jobs run at, everything they
+#                  start included, so they yield to other work on a shared machine;
+#                  a job entry with `timed = true` runs at normal priority
 #   min_free_gb    free space the machine's home disk needs before a run starts its
 #                  jobs there: a cold `release` plus `sanitize` build of one
 #                  checkout, with headroom (the run fails fast below it). Measured
@@ -25,6 +28,7 @@ ssh = "mini"
 status = "premerge (mac)"
 slots = 1
 min_free_gb = 15
+nice = 10
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"

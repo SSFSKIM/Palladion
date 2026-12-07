@@ -21,6 +21,8 @@ entry's keys:
   blobs     a manifest of blobs from the blob store the entry reads, under
             $PALLADION_GATE_BLOBS/<name> (optional; never on a hosted-runner
             host; see tools/lib/gate_blobs.py)
+  timed     true for a timed measurement: it runs at normal priority on a
+            host that sets `nice` (optional)
 
 A job's entries for one host form one node; nodes on one machine run one at a
 time in dependency order, machines run in parallel. A command sees
@@ -62,8 +64,8 @@ import gate_blobs
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs"}
-HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb"}
+ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
+HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "nice"}
 KEEP_RUNS_DAYS = 14
 
 
@@ -86,6 +88,7 @@ class Entry:
     source: str
     blobs: str | None = None  # the manifest's path
     manifest: list[dict] | None = None  # its blobs (read when the configuration comes from disk)
+    timed: bool = False  # a timed measurement: never niced
 
 
 @dataclass
@@ -117,6 +120,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         floor = spec.get("min_free_gb", 0)
         if type(floor) not in (int, float) or floor < 0:
             raise GateError(f"ci/hosts.toml: {h}: min_free_gb is a number of GB, not {floor!r}")
+        nice = spec.get("nice", 0)
+        if type(nice) is not int or not 0 <= nice <= 19:
+            raise GateError(f"ci/hosts.toml: {h}: nice is an integer from 0 to 19, not {nice!r}")
     entries: list[Entry] = []
     for path in sorted(k for k in sources if k.startswith("ci/jobs.d/")):
         try:
@@ -143,6 +149,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                     raise GateError(f"{path}: job {raw['name']!r}: consumes entries are {{job, hosts}}")
             entry = Entry(raw["name"], raw["run"], list(raw["hosts"]), list(raw.get("needs", [])),
                           consumes, list(raw.get("groups", [])), float(raw.get("timeout", 60)), path)
+            if type(raw.get("timed", False)) is not bool:
+                raise GateError(f"{path}: job {raw['name']!r}: timed is true or false")
+            entry.timed = raw.get("timed", False)
             if "blobs" in raw:
                 try:
                     entry.blobs = gate_blobs.check_path(raw["blobs"])
@@ -303,7 +312,18 @@ def write_status(d: Path, status: dict) -> None:
     os.replace(tmp, d / "status.json")
 
 
-def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log, run_id: str) -> tuple[str, str]:
+def job_command(root: Path, e: Entry, nice: int) -> list[str]:
+    """An entry's command. On a host that sets `nice` it runs at that niceness (or the
+    one it inherits, if higher), and everything it starts inherits it. Not yet the
+    compilers behind a cache miss: sccache's shared server runs them at the priority
+    it was started with. A timed entry is left at the priority it inherits."""
+    cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run]
+    here = os.nice(0)
+    return ["nice", "-n", str(nice - here), *cmd] if nice and not e.timed and here < nice else cmd
+
+
+def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log, run_id: str,
+                 nice: int = 0) -> tuple[str, str]:
     """Run the node's entries on this machine; return (status, reason)."""
     art = d / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
@@ -330,8 +350,12 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
         if i in blob_dirs:
             env["PALLADION_GATE_BLOBS"] = str(blob_dirs[i])
             log(f"=== blobs from {e.blobs}: {', '.join(b['name'] for b in e.manifest)}\n")
-        log(f"=== {job}@{host} [{e.source}] $ {e.run}\n")
-        proc = subprocess.Popen([str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run], cwd=root,
+        if e.timed and os.nice(0) > 0:
+            return "fail", f"a timed job runs at normal priority, and this gate runs at nice {os.nice(0)} ({e.source})"
+        cmd = job_command(root, e, nice)
+        niced = f" (nice {max(nice, os.nice(0))})" if nice and not e.timed else ""
+        log(f"=== {job}@{host} [{e.source}]{niced} $ {e.run}\n")
+        proc = subprocess.Popen(cmd, cwd=root,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         expired = threading.Event()
 
@@ -412,7 +436,8 @@ def cmd_exec(a) -> int:
         if a.expect_commit and synced_commit() != a.expect_commit:
             status, reason = "fail", "the checkout here is no longer the commit under test (another sync replaced it)"
         else:
-            status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id)
+            status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id,
+                                          int(cfg.hosts[a.host].get("nice", 0)))
             if a.expect_commit and synced_commit() != a.expect_commit:
                 status, reason = "fail", "the checkout here was replaced by another sync while the job ran"
         log(f"=== {status} {reason}\n")
@@ -448,7 +473,7 @@ class Machine:
         return ""
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
-                 slots: int) -> tuple[str, str]:
+                 slots: int, nice: int = 0) -> tuple[str, str]:
         if self.ssh is None:
             inputs = d / "inputs"
             for (j, h) in node.inputs:
@@ -458,7 +483,7 @@ class Machine:
                     link.symlink_to(node_dir(run_dir, h, j) / "artifacts")
             slot = take_slot(slots)
             try:
-                return execute_here(root, node.job, node.host, node.entries, d, log, run_id)
+                return execute_here(root, node.job, node.host, node.entries, d, log, run_id, nice)
             finally:
                 slot.close()
         wanted = self.blobs_wanted(node)
@@ -713,7 +738,8 @@ def cmd_run(a) -> int:
                         sys.stdout.write(s)
                 try:
                     status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log,
-                                                int(cfg.hosts[n.host].get("slots", 1)))
+                                                int(cfg.hosts[n.host].get("slots", 1)),
+                                                int(cfg.hosts[n.host].get("nice", 0)))
                 except Exception as e:  # a tool failure is a job failure, never a hang
                     status, reason = "fail", f"gate error: {e!r}"
                     log(reason + "\n")
