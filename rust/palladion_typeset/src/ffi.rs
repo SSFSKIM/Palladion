@@ -465,7 +465,7 @@ pub unsafe extern "C" fn pld_typeset(requests: *const PldTsRequest, count: usize
             })
             .collect();
         let kinds: Vec<u32> = reqs.iter().map(|r| r.kind).collect();
-        Box::into_raw(pack(&batch, &kinds))
+        Box::into_raw(crate::phases::timed(crate::phases::Phase::Pack, || pack(&batch, &kinds)))
     });
     match catch_unwind(run) {
         Ok(arena) => {

@@ -8,6 +8,7 @@ use typst::syntax::Span;
 use typst::visualize::{CurveItem, FixedStroke, Geometry, LineCap, LineJoin, Paint};
 
 use crate::outline::{self, GlyphKey, Path};
+use crate::phases::{Phase, timed};
 use crate::{ErrorKind, TsError};
 
 pub(crate) enum Ink {
@@ -65,7 +66,7 @@ pub(crate) fn rgba(paint: &Paint) -> u32 {
 pub(crate) fn collect(frame: &Frame, ts: Affine, to_out: &Output, out: &mut Vec<RawItem>) -> Result<(), TsError> {
     let out_affine = to_out.affine();
     let mut missing = Vec::new();
-    walk(frame, ts, &out_affine, out, &mut 0, &mut missing);
+    timed(Phase::Walk, || walk(frame, ts, &out_affine, out, &mut 0, &mut missing));
     if missing.is_empty() {
         return Ok(());
     }
@@ -96,7 +97,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                         missing.extend(t.text.get(g.range()).unwrap_or("\u{fffd}").chars());
                         continue;
                     }
-                    let (key, glyph) = outline::glyph(&t.font, g.id);
+                    let (key, glyph) = timed(Phase::Outline, || outline::glyph(&t.font, g.id));
                     if glyph.path.is_empty() {
                         continue;
                     }
@@ -124,7 +125,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                     }
                 }
                 if let Some(stroke) = &shape.stroke {
-                    let outline = stroke_outline(&path, stroke);
+                    let outline = timed(Phase::Stroke, || stroke_outline(&path, stroke));
                     push_shape(out, Path::from_kurbo(&outline, &m), rgba(&stroke.paint), *span);
                 }
             }

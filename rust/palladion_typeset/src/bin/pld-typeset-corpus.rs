@@ -10,7 +10,8 @@
 //!       when a bar fails.
 //!   pld-typeset-corpus latency PUBLIC_JSONL [--n N] [--repeat R]
 //!       Per-equation latency of unseen equations through the C interface, in process,
-//!       with the machine's load average before and after.
+//!       with the machine's load average before and after. Built with `--features
+//!       phases`, each run also reports the mean time per equation in each phase.
 //!   pld-typeset-corpus one TEX
 //!       Typesets one equation and prints its Typst markup and result (diagnostics).
 //!   pld-typeset-corpus worker
@@ -310,6 +311,7 @@ fn latency(public: &Path, n: usize, repeat: usize) -> i32 {
     let load_before = load_average();
     typeset_c(KNOWN_GOOD); // fonts, scope and prelude: what a warm daemon has
     let mut runs = Vec::new();
+    palladion_typeset::phases::take();
     for r in 0..repeat {
         let mut ms: Vec<f64> = Vec::with_capacity(sample.len());
         for tex in &sample {
@@ -319,8 +321,18 @@ fn latency(public: &Path, n: usize, repeat: usize) -> i32 {
             typeset_c(&tex);
             ms.push(t.elapsed().as_secs_f64() * 1e3);
         }
+        let mean_ms = ms.iter().sum::<f64>() / ms.len() as f64;
         ms.sort_by(f64::total_cmp);
-        runs.push(json!({"n": ms.len(), "p50_ms": pct(&ms, 50.0), "p90_ms": pct(&ms, 90.0), "p99_ms": pct(&ms, 99.0), "max_ms": ms[ms.len() - 1]}));
+        let mut run = json!({"n": ms.len(), "p50_ms": pct(&ms, 50.0), "p90_ms": pct(&ms, 90.0), "p99_ms": pct(&ms, 99.0), "max_ms": ms[ms.len() - 1], "mean_ms": mean_ms});
+        if let Some(t) = palladion_typeset::phases::take() {
+            let per: serde_json::Map<String, Value> = palladion_typeset::phases::NAMES
+                .iter()
+                .zip(t)
+                .map(|(n, ns)| (n.to_string(), json!(ns as f64 / 1e6 / ms.len() as f64)))
+                .collect();
+            run["mean_ms_by_phase"] = Value::Object(per);
+        }
+        runs.push(run);
     }
     let report = json!({
         "what": "per unseen equation, one-request batches through pld_typeset, warm library",

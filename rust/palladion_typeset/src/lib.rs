@@ -22,6 +22,8 @@ mod frame;
 mod layout;
 mod math;
 pub mod outline;
+#[doc(hidden)]
+pub mod phases;
 mod spec;
 mod syntax;
 mod texclass_table;
@@ -262,11 +264,11 @@ fn pool() -> &'static rayon::ThreadPool {
 pub const STACK_BYTES: usize = 256 << 20;
 
 fn run_one(req: &Request) -> Result<Partial, TsError> {
-    match req {
+    phases::timed(phases::Phase::Request, || match req {
         Request::Math(tex) => math::typeset(tex).map(Partial::Content),
         Request::Text(t) => text::typeset(t).map(Partial::Content),
         Request::Layout(nodes) => layout::solve(nodes).map(Partial::Layout),
-    }
+    })
 }
 
 fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
@@ -279,6 +281,10 @@ fn panic_message(p: Box<dyn std::any::Any + Send>) -> String {
 /// Typeset a batch. Requests run in parallel; the results, and the outline table they
 /// share, depend only on the requests (not on scheduling).
 pub fn typeset_batch(requests: &[Request]) -> Batch {
+    phases::timed(phases::Phase::Batch, || batch(requests))
+}
+
+fn batch(requests: &[Request]) -> Batch {
     let partials: Vec<Result<Partial, TsError>> = pool().install(|| {
         requests
             .par_iter()
@@ -291,7 +297,7 @@ pub fn typeset_batch(requests: &[Request]) -> Batch {
     });
     // Keep memoized layout from recent batches only, so a long-lived daemon's memory
     // stays bounded.
-    comemo::evict(10);
+    phases::timed(phases::Phase::Evict, || comemo::evict(10));
     assemble(partials)
 }
 
