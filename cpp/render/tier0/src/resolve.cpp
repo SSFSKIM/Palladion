@@ -15,11 +15,12 @@ namespace {
 constexpr int kWords = 2;  // u32 words per 64-sample mask
 constexpr float kInvSamples = 1.f / float(kSamples);
 constexpr float kInv255 = 1.f / 255.f;  // multiplied, never divided: GPU division is not exact
-constexpr float kInvFixedSamples = 1.f / float(kSamples * kFixedOne);  // 2^-20
+constexpr float kInvFixedOne = 1.f / float(kFixedOne);  // 2^-24
+static_assert(kSamples == 64);  // a fragment sum over 64 is a shift by 6
 
 int popc(const uint32_t* m) { return std::popcount(m[0]) + std::popcount(m[1]); }
 
-// A complex tile's fragments are integer, in kFixedOne units (strips.h), so every decision below
+// A complex tile's fragments are integer, in kFixedOne units (fixed.h), so every decision below
 // (exact-colour reuse, the nearest-colour merge, the lowest index among equals) and every fragment
 // colour is the same bit for bit in the shader. A simple tile's single colour is float.
 struct Pixel {
@@ -45,35 +46,6 @@ struct Pixel {
 void blend(float* dst, const float* c) {  // premultiplied source-over
   float k = 1 - c[3];
   for (int i = 0; i < 4; ++i) dst[i] = c[i] + k * dst[i];
-}
-
-// Premultiplied source-over in fixed point, rounded half up. Valid premultiplied inputs keep every
-// channel within [0, kFixedOne], so no product exceeds 2^28.
-void blend_fixed(uint32_t* out, const uint32_t* dst, const uint32_t* c) {
-  const uint32_t k = kFixedOne - c[3];
-  for (int i = 0; i < 4; ++i) out[i] = c[i] + ((k * dst[i] + kFixedOne / 2) >> kFixedBits);
-}
-
-// The sample-weighted mean of two colours, rounded half up: (a * na + b * nb) / (na + nb).
-void mean_fixed(uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb) {
-  const uint32_t n = na + nb;
-  for (int i = 0; i < 4; ++i) a[i] = (a[i] * na + b[i] * nb + n / 2) / n;
-}
-
-uint32_t distance_fixed(const uint32_t* a, const uint32_t* b) {  // squared, at most 4 * 2^28
-  uint32_t d = 0;
-  for (int i = 0; i < 4; ++i) {
-    uint32_t e = a[i] > b[i] ? a[i] - b[i] : b[i] - a[i];
-    d += e * e;
-  }
-  return d;
-}
-
-void fixed_of(const Paint& p, uint32_t* c) {
-  c[0] = p.fixed[0] & 0xFFFFu;
-  c[1] = p.fixed[0] >> 16;
-  c[2] = p.fixed[1] & 0xFFFFu;
-  c[3] = p.fixed[1] >> 16;
 }
 
 // Paint colour c on samples M (opaque: every covered sample becomes exactly c).
@@ -221,7 +193,7 @@ void resolve(const StripBuffer& fb, ThreadPool& pool, Overlay& out) {
               else blend(s.sc, cc);
             } else {
               uint32_t fx[4];
-              fixed_of(p, fx);
+              std::memcpy(fx, p.fixed, 16);
               if (op == kOpMask) {
                 apply_mask(s, M, fx, opaque);
               } else {  // coverage as a byte: (c * cov255) / 255, rounded half up
@@ -234,13 +206,13 @@ void resolve(const StripBuffer& fb, ThreadPool& pool, Overlay& out) {
           float acc[4] = {0, 0, 0, 0};
           if (simple) {
             std::memcpy(acc, s.sc, 16);
-          } else {  // an integer below 2^21, then an exact power-of-two scale
+          } else {  // the sum (at most 2^30) over 64, rounded half up: at most 2^24, so exact as a float
             uint32_t sum[4] = {0, 0, 0, 0};
             for (int f = 0; f < s.kf; ++f) {
               uint32_t n = uint32_t(popc(s.fm[f]));
               for (int k = 0; k < 4; ++k) sum[k] += n * s.fc[f][k];
             }
-            for (int k = 0; k < 4; ++k) acc[k] = float(sum[k]) * kInvFixedSamples;
+            for (int k = 0; k < 4; ++k) acc[k] = float((sum[k] + kSamples / 2) >> 6) * kInvFixedOne;
           }
           size_t o = size_t(py) * size_t(W) + size_t(px);
           std::memcpy(&out.rgba[4 * o], acc, 16);

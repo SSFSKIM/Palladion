@@ -8,7 +8,7 @@
 // it covers, and the pixel is the sample-weighted mean of its fragments, which is the exact
 // per-sample composite while no more than kFragments distinct fragments exist; beyond that the
 // fragment nearest in colour absorbs the new one (counted in `overflows`), the lowest index among
-// equally near ones. Fragment colours are fixed point (strips.h kFixedOne) with integer arithmetic
+// equally near ones. Fragment colours are fixed point (fixed.h, 2^-24) with integer arithmetic
 // throughout, so the GPU kernel, which follows the same steps, takes the same decisions and
 // computes the same fragment colours bit for bit; a simple tile's colour is float, within FD15's
 // one code.

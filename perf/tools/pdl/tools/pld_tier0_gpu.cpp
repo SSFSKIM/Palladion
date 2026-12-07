@@ -300,6 +300,9 @@ int cmd_check(const Args& a) {
               pixels += d.pixels;
               ok &= d.within_fd15();
               first = std::move(g);
+              // A frame with a value outside Y5's range (NaN, inf, beyond [0, 1]) has no artifact:
+              // its case fails and is counted, and tier0-xbackend then misses its frames.
+              if (d.invalid) continue;
               const std::string base = stem + "_f" + std::to_string(fr) + "_s" + fmt(scale) + "_" + ms;
               std::vector<uint8_t> rgba(size_t(o.width) * size_t(o.height) * 4), bs(rgba.size());
               for (size_t i = 0; i < size_t(o.width) * size_t(o.height); ++i)

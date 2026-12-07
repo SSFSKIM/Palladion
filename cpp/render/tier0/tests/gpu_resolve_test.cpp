@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -174,6 +175,24 @@ TEST_P(GpuResolveTest, FragmentDecisionsAndColoursAreTheMirrorsBitForBit) {
       }
 }
 
+TEST_P(GpuResolveTest, ATranslucentStackKeepsItsAlphaInComplexAndSimpleTiles) {
+  // 1024 draws at alpha 2^-16: 0.0155 by closed-form source-over, in a complex tile's fragments
+  // (pixel (3, 3), equal to the mirror's bit for bit) and a simple tile (pixel (16, 12)).
+  GpuResolve gpu(*dev_);
+  StripBuffer sb = strips(translucent_stack(0x1p-16f, 1024).list, Mode::Hybrid64, 8);
+  Overlay o = mirror(sb);
+  const StripBuffer* steps[] = {&sb};
+  Readback r = run(*dev_, gpu, steps);
+  EXPECT_TRUE(compare_with_mirror(o, r.overlay.data(), r.entity.data()).within_fd15());
+  const double want = 1 - std::pow(1 - 0x1p-16, 1024);
+  for (auto [x, y] : {std::pair{3, 3}, std::pair{16, 12}}) {
+    const size_t i = size_t(y) * 32 + size_t(x);
+    float alpha = from_half(uint16_t(r.overlay[4 * i + 1] >> 16));
+    EXPECT_NEAR(alpha, want, 1e-4) << x << "," << y;
+  }
+  EXPECT_EQ(uint16_t(r.overlay[4 * (3 * 32 + 3) + 1] >> 16), to_half(o.rgba[4 * (3 * 32 + 3) + 3]));
+}
+
 TEST_P(GpuResolveTest, RefusesStripsBuiltForAnotherSampleOrder) {
   // The standard positions in reverse order make a valid pattern, but b_i would not be sample i.
   std::vector<SamplePosition> rev(standard_4x().rbegin(), standard_4x().rend());
@@ -240,6 +259,20 @@ TEST_P(GpuResolveTest, RefusesAFrameLargerThanOneBindingWithItsSizes) {
   const StripBuffer* one[] = {&sb};  // one step fits, and the refusal left nothing behind
   Readback r = run(*dev_, gpu, one);
   EXPECT_TRUE(compare_with_mirror(mirror(sb), r.overlay.data(), r.entity.data()).within_fd15());
+}
+
+TEST_P(GpuResolveTest, NoBufferExceedsABindingLimitBelowTheMinimumAllocation) {
+  GpuResolve gpu(*dev_, 1, 192);  // below the 256-byte minimum a buffer would otherwise get
+  Scene s(2, 1);
+  s.add(polygon({{0.2f, 0.1f}, {1.7f, 0.3f}, {0.6f, 0.9f}}), {1, 0, 0, 0.5f});
+  StripBuffer sb = strips(s.list, Mode::Hybrid64, 8);
+  const StripBuffer* one[] = {&sb};
+  rhi::CommandEncoder* enc = dev_->beginCommands();
+  GpuOutput out = gpu.record(*enc, 0, one, true);
+  dev_->wait(dev_->submit(enc));
+  ASSERT_EQ(out.steps, 1u);
+  EXPECT_LE(out.overlay->desc.size, 192u);
+  EXPECT_LE(out.entity->desc.size, 192u);
 }
 
 TEST_P(GpuResolveTest, Y5FromASnapshotWithOneStepAndWithN) {

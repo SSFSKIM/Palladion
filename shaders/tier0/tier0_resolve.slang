@@ -44,9 +44,10 @@ struct Uniforms {
     uint pad0, pad1;
 };
 
-struct Paint {  // strips.h Paint: 32 bytes
-    uint flags, entity, r0, r1;  // r0, r1: the colour in fixed point (r | g << 16, b | a << 16)
+struct Paint {  // strips.h Paint: 48 bytes
+    uint flags, entity, r0, r1;
     float4 color;  // premultiplied, sRGB-encoded
+    uint4 fixed;   // the colour in fixed point (fixed.h), for a complex tile's fragments
 };
 
 struct Resolve {
@@ -85,24 +86,26 @@ struct Points {
     }
 };
 
-// Fixed point (strips.h kFixedOne = 2^14), integer arithmetic only: the mirror's fragment
-// decisions and colours, bit for bit (resolve.cpp blend_fixed, mean_fixed, distance_fixed).
-static const uint kFixedBits = 14;
-static const uint kFixedOne = 1u << kFixedBits;
-static const float kInvFixedSamples = 1.0 / 1048576.0;  // 2^-20: 64 samples of kFixedOne
+// Fixed point (fixed.h, kFixedOne = 2^24), uint32 arithmetic only: the mirror's fragment
+// decisions and colours, bit for bit (the same functions as fixed.h).
+static const uint kFixedOne = 1u << 24;
+static const float kInvFixedOne = 1.0 / 16777216.0;  // 2^-24
 
-uint4 fixedOf(Paint p) {
-    return uint4(p.r0 & 0xFFFFu, p.r0 >> 16, p.r1 & 0xFFFFu, p.r1 >> 16);
+uint mulFixed(uint a, uint b) {  // a * b / kFixedOne rounded half up, from 12-bit halves
+    uint ah = a >> 12, al = a & 0xFFFu, bh = b >> 12, bl = b & 0xFFFu;
+    uint low = al * bl + (1u << 23), mid = ah * bl + al * bh;
+    return ah * bh + ((mid + (low >> 12)) >> 12);
 }
 uint4 overFixed(uint4 dst, uint4 c) {
-    return c + (((kFixedOne - c.w) * dst + uint4(kFixedOne / 2u)) >> kFixedBits);
+    uint k = kFixedOne - c.w;
+    return c + uint4(mulFixed(k, dst.x), mulFixed(k, dst.y), mulFixed(k, dst.z), mulFixed(k, dst.w));
 }
 uint4 meanFixed(uint4 a, uint na, uint4 b, uint nb) {
     uint n = na + nb;
     return (a * na + b * nb + uint4(n / 2u)) / n;
 }
-uint distanceFixed(uint4 a, uint4 b) {
-    uint4 e = max(a, b) - min(a, b);
+uint distanceFixed(uint4 a, uint4 b) {  // squared differences at 2^-14
+    uint4 e = (max(a, b) - min(a, b)) >> 10;
     return e.x * e.x + e.y * e.y + e.z * e.z + e.w * e.w;
 }
 
@@ -186,10 +189,10 @@ struct Fragments {
         [ForceUnroll] for (uint f = 0; f < KF; f++) fc[f] = overFixed(fc[f], c);
     }
 
-    float4 mean() {  // an integer below 2^21, then an exact power-of-two scale
+    float4 mean() {  // the sum (at most 2^30) over 64, rounded half up: at most 2^24, exact as a float
         uint4 acc = uint4(0u);
         [ForceUnroll] for (uint f = 0; f < KF; f++) acc = acc + popc2(fm[f]) * fc[f];
-        return float4(acc) * kInvFixedSamples;
+        return float4((acc + uint4(32u)) >> 6) * kInvFixedOne;
     }
 };
 
@@ -272,9 +275,9 @@ struct Pixel<let COMPLEX : bool> {
             float4 cc = p.color * cv.cov;
             fc = (opaque && cv.cov >= 1.0) ? cc : over(fc, cc);
         } else if (op == kOpMask) {
-            F.applyMask(cv.M, fixedOf(p), opaque);
+            F.applyMask(cv.M, p.fixed, opaque);
         } else {  // coverage as a byte: (c * cov255) / 255, rounded half up
-            F.applyAll((fixedOf(p) * cv.cov255 + uint4(127u)) / 255u, opaque && cv.cov255 == 255u);
+            F.applyAll((p.fixed * cv.cov255 + uint4(127u)) / 255u, opaque && cv.cov255 == 255u);
         }
         P.update(p, cv.bits);
     }

@@ -11,6 +11,7 @@ usage: xbackend_check.py --compare PLD_COMPARE --inputs DIR --out FILE [--frames
   DIR holds mac/ and l4/, each a tier0-gpu artifacts directory (frames/, exact.tsv).
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from harness import FIXTURES, MODES, guard, run
 
 PROG = 'xbackend_check'
 HOSTS = ('mac', 'l4')
+DIGEST = re.compile(r'[0-9a-f]{64}')  # BLAKE3, lowercase hex
 
 
 def frames_of(spec):
@@ -45,7 +47,9 @@ def main(argv=None):
     rows = {}
     for host in HOSTS:
         d = a.inputs / host
-        have = {p.name for p in (d / 'frames').iterdir()} if (d / 'frames').is_dir() else set()
+        # Regular files only: a directory, link or other entry under an expected name does not count.
+        have = ({p.name for p in (d / 'frames').iterdir() if p.is_file() and not p.is_symlink()}
+                if (d / 'frames').is_dir() else set())
         missing, extra = sorted(want_files - have), sorted(have - want_files)
         if missing or extra:
             sys.stderr.write(f'{PROG}: {host}: {len(missing)} frames missing, {len(extra)} unexpected'
@@ -53,9 +57,14 @@ def main(argv=None):
             return 1
         tsv = d / 'exact.tsv'
         lines = tsv.read_text().splitlines() if tsv.is_file() else []
-        keys = [line.split('\t')[0] for line in lines]
+        fields = [line.split('\t') for line in lines]
+        keys = [f[0] for f in fields]
         if sorted(keys) != sorted(cases):
             sys.stderr.write(f'{PROG}: {host}: exact.tsv has {len(keys)} rows, not the {len(cases)} expected cases\n')
+            return 1
+        bad = sum(len(f) != 2 or not DIGEST.fullmatch(f[1]) for f in fields)
+        if bad:
+            sys.stderr.write(f'{PROG}: {host}: {bad} exact.tsv rows without one BLAKE3 digest\n')
             return 1
         rows[host] = sorted(lines)
     if rows['mac'] != rows['l4']:

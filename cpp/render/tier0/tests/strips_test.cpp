@@ -428,3 +428,63 @@ TEST(Strips, ASegmentFromInsideTheFrameToAFarPointKeepsItsInFramePosition) {
     expect_as_clipped(polygon({a, p, c}), polygon({a, on_edge(a, p, -12.0), on_edge(c, p, -12.0), c}), 1e-5f, "diagonal");
   }
 }
+
+namespace {
+
+// `poly` clipped to [x0, x1] x [y0, y1] in double (Sutherland-Hodgman), then made a path.
+Path clip_polygon(std::vector<std::array<double, 2>> poly, double x0, double y0, double x1, double y1) {
+  for (int side = 0; side < 4; ++side) {
+    auto in = [&](const std::array<double, 2>& p) {
+      return side == 0 ? p[0] >= x0 : side == 1 ? p[0] <= x1 : side == 2 ? p[1] >= y0 : p[1] <= y1;
+    };
+    auto cross = [&](const std::array<double, 2>& a, const std::array<double, 2>& b) {
+      const int k = side < 2 ? 0 : 1;
+      const double v = side == 0 ? x0 : side == 1 ? x1 : side == 2 ? y0 : y1;
+      const double t = (v - a[size_t(k)]) / (b[size_t(k)] - a[size_t(k)]);
+      return std::array<double, 2>{a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])};
+    };
+    std::vector<std::array<double, 2>> out;
+    for (size_t i = 0; i < poly.size(); ++i) {
+      const auto &a = poly[i], &b = poly[(i + 1) % poly.size()];
+      if (in(a)) out.push_back(a);
+      if (in(a) != in(b)) out.push_back(cross(a, b));
+    }
+    poly = out;
+  }
+  Path p;
+  for (size_t i = 0; i < poly.size(); ++i) {
+    Point q{float(poly[i][0]), float(poly[i][1])};
+    if (i == 0) p.move_to(q);
+    else p.line_to(q);
+  }
+  return p.close();
+}
+
+}  // namespace
+
+TEST(Strips, ATriangleWithEveryVertexFarAwayIsCoveredAsIfClipped) {
+  // Its x = y edge is exact in floats; only its evaluation could lose it. Double carries it to
+  // about 1e13 px out (strips.cpp, make_pieces).
+  for (double far : {1e9, 1e12}) {
+    std::vector<std::array<double, 2>> tri = {{-far, -far}, {far, far}, {far, -far}};
+    Path whole = polygon({{float(-far), float(-far)}, {float(far), float(far)}, {float(far), float(-far)}});
+    expect_as_clipped(whole, clip_polygon(tri, -4, -4, 68, 52), 1e-5f, "far triangle");
+  }
+}
+
+TEST(Strips, AFarEdgeTwoDrawsShareCoversEverySampleOnce) {
+  // Two triangles on either side of the far x = y edge, drawn in opposite directions along it, each
+  // at alpha 0.5: a sample covered twice would read 0.75 and one missed 0, so every pixel of the
+  // exact modes must read exactly 0.5.
+  for (float far : {1e9f, 1e30f}) {
+    Scene s(64, 48);
+    s.add(polygon({{-far, -far}, {far, far}, {far, -far}}), {1, 1, 1, 0.5f});
+    s.add(polygon({{far, far}, {-far, -far}, {-far, far}}), {1, 1, 1, 0.5f});
+    for (Mode m : {Mode::Hybrid64, Mode::Mask64}) {
+      Overlay o = render(s.list, m, 8);
+      int wrong = 0;
+      for (size_t i = 0; i < size_t(64) * 48; ++i) wrong += o.rgba[4 * i + 3] != 0.5f || o.alpha_at[4 * i] != 0.5f;
+      EXPECT_EQ(wrong, 0) << far << " " << mode_name(m);
+    }
+  }
+}

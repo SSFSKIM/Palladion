@@ -76,7 +76,7 @@ struct Piece {  // one segment inside one pixel row
   int j0, j1;   // pixel columns it touches
   int k0, k1, k40, k41;  // samples (64-pattern, 3D positions) in its half-open row span [la, lb)
   float la, lb, xa, xb;
-  float xt, base, slope;  // canonical edge: x of its endpoint nearer the row, row top minus that endpoint's y, dx/dy
+  float xt, slope;  // canonical edge: its x at the row's top (rebased in double), dx/dy
 };
 struct Delta {
   int col, r, dir, k0, k1, k40, k41;
@@ -227,30 +227,35 @@ struct StripBuilder::Impl {
       bool down = g.y1 > g.y0;
       float xt = down ? g.x0 : g.x1, yt = down ? g.y0 : g.y1;
       float xb = down ? g.x1 : g.x0, yb = down ? g.y1 : g.y0;
-      float slope = (xb - xt) / (yb - yt);
+      // The edge is rebased to each row in double, from its endpoint nearer the row: its x at the
+      // row's top, so an edge whose endpoints lie far outside the frame (a plot next to a pole,
+      // 1e9 px out) keeps its in-frame position, which float differences against those endpoints
+      // would cancel away. Exact for an edge with an endpoint in the frame at any distance, and
+      // within 1e-3 px for one with both endpoints up to 1e13 px out. Everything is computed from
+      // the canonical (top, bottom) order and the row, never the direction, so an edge two draws
+      // share gives both the same values and still partitions the samples.
+      const double dslope = (double(xb) - double(xt)) / (double(yb) - double(yt));
+      const float slope = float(dslope);
+      const double ymid = 0.5 * (double(yt) + double(yb));
       int rb = std::max(0, floor_clamped(yt, y0 - 1, y0 + 4) - y0);
       int re = std::min(3, -floor_clamped(-yb, -(y0 + 5), -(y0 - 1)) - 1 - y0);  // ceil(yb) - 1
       for (int r = rb; r <= re; ++r) {
         float py = float(y0 + r);
         float ya = std::max(yt, py), yb2 = std::min(yb, py + 1);
         if (!(ya < yb2)) continue;
-        // The edge is evaluated from its endpoint nearer this row: a segment from inside the frame to
-        // a far point (a plot next to a pole, 1e9 px out) keeps its in-frame position, which
-        // differences against the far endpoint would round away. The choice depends only on the
-        // segment and the row, never on its direction, so an edge two draws share stays canonical.
-        const bool from_top = py - yt <= yb - py;
-        const float ax = from_top ? xt : xb, ay = from_top ? yt : yb;
+        const bool from_top = double(py) <= ymid;
+        const double ax = from_top ? xt : xb, ay = from_top ? yt : yb;
+        auto x_at = [&](float y) { return float(ax + (double(y) - ay) * dslope); };
         Piece p;
         p.r = r;
         p.seg = *b;
         p.dir = down ? 1 : -1;
         p.la = ya - py;
         p.lb = yb2 - py;
-        p.xt = ax;
-        p.base = py - ay;
+        p.xt = x_at(py);
         p.slope = slope;
-        p.xa = ax + (ya - ay) * slope;
-        p.xb = ax + (yb2 - ay) * slope;
+        p.xa = x_at(ya);
+        p.xb = x_at(yb2);
         float mn = std::min(p.xa, p.xb), mx = std::max(p.xa, p.xb);
         p.j0 = floor_clamped(mn - 1e-2f, -1, WA + 1);
         p.j1 = floor_clamped(mx + 1e-2f, -1, WA + 1);
@@ -379,7 +384,7 @@ struct StripBuilder::Impl {
         for (size_t q = ti; q < te; ++q) {
           const Piece& p = s.pieces[size_t(s.pt[q].second)];
           if (p.k0 >= p.k1) continue;
-          for (int k = 0; k < kSamples; ++k) s.t[k] = (p.xt + (p.base + pat.sy[k]) * p.slope) - pat.sx[k];
+          for (int k = 0; k < kSamples; ++k) s.t[k] = (p.xt + pat.sy[k] * p.slope) - pat.sx[k];
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
           for (int j = ja; j <= jb; ++j) acc[p.r][j - xt].add(detail::lt_bits(s.t, float(j)) & rm, p.dir);
@@ -423,7 +428,7 @@ struct StripBuilder::Impl {
           float t4[4];
           bool has4 = p.k40 < p.k41;
           if (has4)
-            for (int k = 0; k < 4; ++k) t4[k] = (p.xt + (p.base + pat4.sy[k]) * p.slope) - pat4.sx[k];
+            for (int k = 0; k < 4; ++k) t4[k] = (p.xt + pat4.sy[k] * p.slope) - pat4.sx[k];
           uint64_t rm4 = range_mask(p.k40, p.k41);
           for (int j = ja; j <= jb; ++j) {
             acc[p.r][j - xt] += float(p.dir) * h * area_right(p.xa, p.xb, float(j));
@@ -564,10 +569,8 @@ struct StripBuilder::Impl {
       p.entity = d.entity;
       // One zero (-0 becomes +0), so colour equality is one rule wherever a paint is compared.
       for (int k = 0; k < 4; ++k) p.color[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
-      uint32_t q[4];  // v in [0, 1]: computed here once, so the GPU and the mirror read the same integers
-      for (int k = 0; k < 4; ++k) q[k] = uint32_t(p.color[k] * float(kFixedOne) + 0.5f);
-      p.fixed[0] = q[0] | q[1] << 16;
-      p.fixed[1] = q[2] | q[3] << 16;
+      // Computed here once, so the GPU and the mirror read the same integers.
+      for (int k = 0; k < 4; ++k) p.fixed[k] = to_fixed(p.color[k]);
       if (n_items >= items.size()) items.emplace_back();
       Item& it = items[n_items++];
       it.draw = &d;

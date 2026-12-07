@@ -93,7 +93,7 @@ struct StepUniforms {  // tier0_resolve.slang's Uniforms
   uint32_t sample_bits, out_base, pad0, pad1;
 };
 static_assert(sizeof(StepUniforms) == 64);
-static_assert(sizeof(Paint) == 32);
+static_assert(sizeof(Paint) == 48);
 
 }  // namespace
 
@@ -177,7 +177,7 @@ struct GpuResolve::Impl {
   // `b` holds at least `size` bytes; a buffer that grows is replaced (its groups with it). It grows
   // to a power of two, capped at `cap` (the binding limit; size <= cap), and is kept for the slot.
   void ensure(Slot& s, rhi::Buffer*& b, uint64_t size, uint64_t cap, uint32_t usage, const char* label) {
-    size = std::max<uint64_t>(size, 256);
+    size = std::max<uint64_t>(size, std::min<uint64_t>(256, cap));  // a small minimum, never past the cap
     if (b && b->desc.size >= size) return;
     if (b) dev.destroy(b);
     uint64_t grown = std::max(size, std::min(std::bit_ceil(size), cap));

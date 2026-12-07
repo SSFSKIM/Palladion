@@ -37,21 +37,20 @@ inline Scene tie_probe(int w, int h, uint64_t seed) {
 }
 
 // Exact-colour reuse after a translucent blend: an opaque paint whose colour is exactly the blend
-// of a translucent stripe over an opaque one (in fixed point, strips.h) joins that fragment, so
+// of a translucent stripe over an opaque one (in fixed point, fixed.h) joins that fragment, so
 // the two opaque stripes after it fit in the six fragments with no merge.
 inline Scene reuse_probe(int w, int h, uint64_t seed) {
   Scene s(w, h);
   Rng rng{seed};
-  auto q = [](float v) { return uint32_t(v * float(kFixedOne) + 0.5f); };  // strips.cpp's rule
   for (int py = 0; py < h; ++py)
     for (int px = 0; px < w; ++px) {
       const auto p = s.add(stripes(px, py, 0, 4), {rng.range(0, 1), rng.range(0, 1), rng.range(0, 1), 1}).color;
       const auto t = s.add(stripes(px, py, 2, 6), {rng.range(0, 1), rng.range(0, 1), rng.range(0, 1), rng.range(0.1, 0.9)}).color;
       std::array<float, 4> r{};
-      for (size_t k = 0; k < 4; ++k) {  // resolve.cpp's blend_fixed of t over p
-        uint32_t v = q(t[k]) + (((kFixedOne - q(t[3])) * q(p[k]) + kFixedOne / 2) >> kFixedBits);
-        r[k] = float(v) / float(kFixedOne);  // exact, and its fixed point is v again
-      }
+      uint32_t pf[4], tf[4], v[4];
+      for (size_t k = 0; k < 4; ++k) pf[k] = to_fixed(p[k]), tf[k] = to_fixed(t[k]);
+      blend_fixed(v, pf, tf);  // the mirror's blend of t over p (fixed.h)
+      for (size_t k = 0; k < 4; ++k) r[k] = float(v[k]) / float(kFixedOne);  // exact: to_fixed gives v again
       s.add(stripes(px, py, 6, 7), r);  // alpha 1: opaque
       s.add(stripes(px, py, 0, 1), {rng.range(0, 1), rng.range(0, 1), rng.range(0, 1), 1});
       s.add(stripes(px, py, 4, 5), {rng.range(0, 1), rng.range(0, 1), rng.range(0, 1), 1});
@@ -73,6 +72,19 @@ inline Scene zero_probe(int w, int h, float zero) {
       s.add(stripes(px, py, 4, 5), {0.1f, 0.9f, 0.5f, 1});
       s.add(stripes(px, py, 5, 6), {0.9f, 0.1f, 0.5f, 1});
     }
+  return s;
+}
+
+}  // namespace tier0_test
+
+namespace tier0_test {
+
+// n identical white rectangles at alpha a over [2.5, 29.5] x [2.5, 21.5] of a 32 x 24 frame: pixel
+// (3, 3) is fully covered in a complex 4 x 4 tile (the rectangles' corner is in it), pixel (16, 12)
+// in a simple one. Source-over gives each 1 - (1 - a)^n in alpha and in every colour channel.
+inline Scene translucent_stack(float a, int n) {
+  Scene s(32, 24);
+  for (int i = 0; i < n; ++i) s.add(polygon({{2.5f, 2.5f}, {29.5f, 2.5f}, {29.5f, 21.5f}, {2.5f, 21.5f}}), {1, 1, 1, a});
   return s;
 }
 
