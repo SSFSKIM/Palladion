@@ -1,0 +1,2168 @@
+{
+ "cases": [
+  {
+   "name": "scatter",
+   "results": [
+    {
+     "f64le": "pSxDHOvi9r86kst/SL/FPwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAJ8KGp1fK4r/VeOkmMQjwPwAAAAAAAAAA",
+     "shape": [
+      6,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "pSxDHOvi9r86kst/SL/FPwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAJ8KGp1fK4r/VeOkmMQjwPwAAAAAAAAAA",
+       "shape": [
+        6,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAGEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "pSxDHOvi9r86kst/SL/FPwAAAAAAAAAAJJf/kH778L/JVMGopE7YvwAAAAAAAAAARwN4CyQo5r9YObTIdr7tvwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAiEFg5dAi1z/5DLsC5F71vwAAAAAAAAAA5owo7Q2+8D/MNfJm+hLzvwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAZ/oSF217+j8cMgva0SXlvwAAAAAAAAAAYussjXJD+T/2TYc7BHvRvwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAHjhnRGlv7j+rPldbsb/gPwAAAAAAAAAAAW+BBMWP2T8wmSoYldTtPwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAlo3hxGoG07/azvdT46XzPwAAAAAAAAAA8oj3CY1N3L/Xo3A9CtfxPwAAAAAAAAAAJ8KGp1fK4r/VeOkmMQjwPwAAAAAAAAAAJ8KGp1fK4r/VeOkmMQjwPwAAAAAAAAAA3kkxLdfI67+hQog+MjDnPwAAAAAAAAAAyuhtWatj8r8wJ3teBKDcPwAAAAAAAAAApSxDHOvi9r86kst/SL/FPwAAAAAAAAAA",
+        "shape": [
+         24,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAOEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      1.5028,
+      0.1146,
+      0.0
+     ],
+     [
+      0.1939,
+      0.4895,
+      0.0
+     ],
+     [
+      -0.5872,
+      1.002,
+      0.0
+     ],
+     [
+      -0.934,
+      0.3234,
+      0.0
+     ],
+     [
+      -0.1523,
+      1.341,
+      0.0
+     ],
+     [
+      -0.4276,
+      -0.6593,
+      0.0
+     ],
+     [
+      -0.3234,
+      -1.4792,
+      0.0
+     ],
+     [
+      0.0373,
+      -0.9904,
+      0.0
+     ],
+     [
+      1.7313,
+      -1.0486,
+      0.0
+     ],
+     [
+      -1.4304,
+      0.1699,
+      0.0
+     ],
+     [
+      0.8792,
+      -0.9983,
+      0.0
+     ],
+     [
+      -0.7255,
+      -0.5657,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "disc of forty",
+   "results": [
+    {
+     "f64le": "eJyiI7n8AsCeXinLEMfKvwAAAAAAAAAAH4XrUbge/r9uowG8BRLyvwAAAAAAAAAADk+vlGWI8r8DCYofY24BwAAAAAAAAAAAl5APejar5j9zaJHtfD8BwAAAAAAAAAAARrbz/dR48z/+ZffkYSEBwAAAAAAAAAAAg8DKoUW2+j9IUPwYc9f8vwAAAAAAAAAAArwFEhQ//T+hZ7Pqc7X6vwAAAAAAAAAA4umVsgzxAEC/fR04Z0TJvwAAAAAAAAAAYTJVMCopAUD9h/Tb14HXPwAAAAAAAAAA1zTvOEVH+z/129eBc0b2PwAAAAAAAAAA5IOezarP5T9ApN++DhwCQAAAAAAAAAAA4C2QoPgx0r/Jdr6fGq8DQAAAAAAAAAAArthfdk8e9L9bQj7o2az9PwAAAAAAAAAAbxKDwMohAMD1udqK/WXyPwAAAAAAAAAA",
+     "shape": [
+      14,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "eJyiI7n8AsCeXinLEMfKvwAAAAAAAAAAH4XrUbge/r9uowG8BRLyvwAAAAAAAAAADk+vlGWI8r8DCYofY24BwAAAAAAAAAAAl5APejar5j9zaJHtfD8BwAAAAAAAAAAARrbz/dR48z/+ZffkYSEBwAAAAAAAAAAAg8DKoUW2+j9IUPwYc9f8vwAAAAAAAAAAArwFEhQ//T+hZ7Pqc7X6vwAAAAAAAAAA4umVsgzxAEC/fR04Z0TJvwAAAAAAAAAAYTJVMCopAUD9h/Tb14HXPwAAAAAAAAAA1zTvOEVH+z/129eBc0b2PwAAAAAAAAAA5IOezarP5T9ApN++DhwCQAAAAAAAAAAA4C2QoPgx0r/Jdr6fGq8DQAAAAAAAAAAArthfdk8e9L9bQj7o2az9PwAAAAAAAAAAbxKDwMohAMD1udqK/WXyPwAAAAAAAAAA",
+       "shape": [
+        14,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAALEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "eJyiI7n8AsCeXinLEMfKvwAAAAAAAAAAgP5oJZqtAcBkpzKfhoLgvwAAAAAAAAAAiGAvJ3teAMAf95oLSVPqvwAAAAAAAAAAH4XrUbge/r9uowG8BRLyvwAAAAAAAAAAH4XrUbge/r9uowG8BRLyvwAAAAAAAAAAGnPXEvJB+r+gHV2S8Kr3vwAAAAAAAAAAFGHD0ytl9r/Tl7ho20P9vwAAAAAAAAAADk+vlGWI8r8DCYofY24BwAAAAAAAAAAADk+vlGWI8r8DCYofY24BwAAAAAAAAAAA4eM5SHUn4b9+0+EOwV4BwAAAAAAAAAAA2LJWxwQPtj/4nTn+Hk8BwAAAAAAAAAAAl5APejar5j9zaJHtfD8BwAAAAAAAAAAAl5APejar5j9zaJHtfD8BwAAAAAAAAAAAlIRXpQcY7D+iZ7PqczUBwAAAAAAAAAAASLxPaGzC8D/QZtXnaisBwAAAAAAAAAAARrbz/dR48z/+ZffkYSEBwAAAAAAAAAAARrbz/dR48z/+ZffkYSEBwAAAAAAAAAAAsLmQNKXi9T+2pnnHKToAwAAAAAAAAAAAGr0ta3VM+D/azvdT46X+vwAAAAAAAAAAg8DKoUW2+j9IUPwYc9f8vwAAAAAAAAAAg8DKoUW2+j9IUPwYc9f8vwAAAAAAAAAArmnecYqO+z+8AuRecyH8vwAAAAAAAAAA2BLyQc9m/D8utcukc2v7vwAAAAAAAAAAArwFEhQ//T+hZ7Pqc7X6vwAAAAAAAAAAArwFEhQ//T+hZ7Pqc7X6vwAAAAAAAAAAmG4Sg8DK/j+qfyOU0dvyvwAAAAAAAAAAl5APejYrAEBiLyd7XgTmvwAAAAAAAAAA4umVsgzxAEC/fR04Z0TJvwAAAAAAAAAA4umVsgzxAEC/fR04Z0TJvwAAAAAAAAAAt6zVMcEDAUDQkl8s+cWCvwAAAAAAAAAAjG8VsXUWAUBmi5ESqOvGPwAAAAAAAAAAYTJVMCopAUD9h/Tb14HXPwAAAAAAAAAAYTJVMCopAUD9h/Tb14HXPwAAAAAAAAAAdP9rU0/5/z/4vzb1lK/mPwAAAAAAAAAAJpotRkqg/T/4nTn+Hs/wPwAAAAAAAAAA1zTvOEVH+z/129eBc0b2PwAAAAAAAAAA1zTvOEVH+z/129eBc0b2PwAAAAAAAAAAjI7k8h/S9T/Oqs/VVuz6PwAAAAAAAAAAP+jZrPpc8D+meccpOpL/PwAAAAAAAAAA5IOezarP5T9ApN++DhwCQAAAAAAAAAAA5IOezarP5T9ApN++DhwCQAAAAAAAAAAA5vVNhzsE1z8YldQJaKICQAAAAAAAAAAAGCD3mgtJoz/xhclUwSgDQAAAAAAAAAAA4C2QoPgx0r/Jdr6fGq8DQAAAAAAAAAAA4C2QoPgx0r/Jdr6fGq8DQAAAAAAAAAAAFPVvhDJ6479AWolmixECQAAAAAAAAAAAONOXuGjb7b+3PVQt/HMAQAAAAAAAAAAArthfdk8e9L9bQj7o2az9PwAAAAAAAAAArthfdk8e9L9bQj7o2az9PwAAAAAAAAAAaUeXJLwq+L+Pv8dzkOr5PwAAAAAAAAAAI7bO0ig3/L/CPFH/Rij2PwAAAAAAAAAAbxKDwMohAMD1udqK/WXyPwAAAAAAAAAAbxKDwMohAMD1udqK/WXyPwAAAAAAAAAAckA4jG8VAcAQMOBSu0zmPwAAAAAAAAAAdW7tVxQJAsDRsCtA7jXPPwAAAAAAAAAAeJyiI7n8AsCeXinLEMfKvwAAAAAAAAAA",
+        "shape": [
+         56,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAATEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      1.1409,
+      0.3723,
+      0.0
+     ],
+     [
+      -2.3734,
+      -0.2092,
+      0.0
+     ],
+     [
+      1.0389,
+      -2.0222,
+      0.0
+     ],
+     [
+      -1.3971,
+      1.3341,
+      0.0
+     ],
+     [
+      0.3645,
+      -1.316,
+      0.0
+     ],
+     [
+      -0.1897,
+      0.8161,
+      0.0
+     ],
+     [
+      0.5059,
+      0.5082,
+      0.0
+     ],
+     [
+      -0.8173,
+      0.0599,
+      0.0
+     ],
+     [
+      1.217,
+      -2.1413,
+      0.0
+     ],
+     [
+      -1.6688,
+      -0.6666,
+      0.0
+     ],
+     [
+      -0.476,
+      -1.5558,
+      0.0
+     ],
+     [
+      2.1451,
+      0.3673,
+      0.0
+     ],
+     [
+      1.8279,
+      -1.6693,
+      0.0
+     ],
+     [
+      1.6695,
+      -1.8026,
+      0.0
+     ],
+     [
+      0.2522,
+      -0.5217,
+      0.0
+     ],
+     [
+      -0.0685,
+      2.1322,
+      0.0
+     ],
+     [
+      -1.5492,
+      -0.0018,
+      0.0
+     ],
+     [
+      -0.2843,
+      2.4605,
+      0.0
+     ],
+     [
+      0.6816,
+      2.2637,
+      0.0
+     ],
+     [
+      -0.8469,
+      0.804,
+      0.0
+     ],
+     [
+      -0.9173,
+      1.9027,
+      0.0
+     ],
+     [
+      -1.1583,
+      -2.1789,
+      0.0
+     ],
+     [
+      1.3881,
+      0.5336,
+      0.0
+     ],
+     [
+      -1.8825,
+      -1.1294,
+      0.0
+     ],
+     [
+      -0.5242,
+      -0.7773,
+      0.0
+     ],
+     [
+      -1.7564,
+      -0.5793,
+      0.0
+     ],
+     [
+      0.6102,
+      1.4178,
+      0.0
+     ],
+     [
+      0.0756,
+      0.6058,
+      0.0
+     ],
+     [
+      2.1177,
+      -0.1974,
+      0.0
+     ],
+     [
+      -2.0165,
+      1.1499,
+      0.0
+     ],
+     [
+      -0.888,
+      -0.208,
+      0.0
+     ],
+     [
+      -1.2574,
+      1.8547,
+      0.0
+     ],
+     [
+      0.7084,
+      -2.156,
+      0.0
+     ],
+     [
+      -0.4291,
+      0.126,
+      0.0
+     ],
+     [
+      -1.4666,
+      -0.2351,
+      0.0
+     ],
+     [
+      0.6018,
+      -1.9216,
+      0.0
+     ],
+     [
+      -2.1372,
+      0.1341,
+      0.0
+     ],
+     [
+      -0.7594,
+      -0.4537,
+      0.0
+     ],
+     [
+      -1.0936,
+      -1.5957,
+      0.0
+     ],
+     [
+      1.7049,
+      1.3922,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "triangle",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAAD4PwAAAAAAAAAA",
+     "shape": [
+      3,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAAD4PwAAAAAAAAAA",
+       "shape": [
+        3,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV5T8AAAAAAAAAAAAAAAAAAAAAVVVVVVVV9T8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAq6qqqqqq+j8AAAAAAADgPwAAAAAAAAAAVlVVVVVV9T8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAAD4PwAAAAAAAAAAAAAAAAAA8D8AAAAAAAD4PwAAAAAAAAAAVlVVVVVV5T8AAAAAAADwPwAAAAAAAAAAVlVVVVVV1T8AAAAAAADgPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.5,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "collinear points on every edge",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+       "shape": [
+        4,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV5T8AAAAAAAAAAAAAAAAAAAAAVVVVVVVV9T8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBVVVVVVVXlPwAAAAAAAAAAAAAAAAAAAEBVVVVVVVX1PwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAVlVVVVVV9T8AAAAAAAAAQAAAAAAAAAAAVlVVVVVV5T8AAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAABWVVVVVVX1PwAAAAAAAAAAAAAAAAAAAABWVVVVVVXlPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      1.0,
+      0.0
+     ],
+     [
+      2.0,
+      2.0,
+      0.0
+     ],
+     [
+      1.0,
+      2.0,
+      0.0
+     ],
+     [
+      0.0,
+      2.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.7,
+      1.3,
+      0.0
+     ],
+     [
+      1.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.3,
+      0.5,
+      0.0
+     ],
+     [
+      1.6,
+      0.4,
+      0.0
+     ],
+     [
+      1.2,
+      1.7,
+      0.0
+     ],
+     [
+      0.5,
+      0.9,
+      0.0
+     ],
+     [
+      1.5,
+      1.1,
+      0.0
+     ],
+     [
+      0.4,
+      1.6,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "duplicate points",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAQAAAAAAAAAAA",
+     "shape": [
+      3,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAQAAAAAAAAAAA",
+       "shape": [
+        3,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV5T8AAAAAAAAAAAAAAAAAAAAAVVVVVVVV9T8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAq6qqqqqq+j9VVVVVVVXlPwAAAAAAAAAAVlVVVVVV9T9VVVVVVVX1PwAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAQAAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAQAAAAAAAAAAAVlVVVVVV5T9WVVVVVVX1PwAAAAAAAAAAVlVVVVVV1T9WVVVVVVXlPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      2.0,
+      0.0
+     ],
+     [
+      1.0,
+      0.5,
+      0.0
+     ],
+     [
+      1.0,
+      0.5,
+      0.0
+     ],
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.6,
+      0.3,
+      0.0
+     ],
+     [
+      1.2,
+      0.9,
+      0.0
+     ],
+     [
+      0.9,
+      1.1,
+      0.0
+     ],
+     [
+      1.4,
+      0.2,
+      0.0
+     ],
+     [
+      0.8,
+      0.6,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "ties at the extremes",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADgvwAAAAAAAAAAAAAAAAAAAEAAAAAAAADgvwAAAAAAAAAAAAAAAAAACEAAAAAAAAD4PwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIQAAAAAAAAAAA",
+     "shape": [
+      6,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADgvwAAAAAAAAAAAAAAAAAAAEAAAAAAAADgvwAAAAAAAAAAAAAAAAAACEAAAAAAAAD4PwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIQAAAAAAAAAAA",
+       "shape": [
+        6,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAGEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV1T9VVVVVVVXFvwAAAAAAAAAAVVVVVVVV5T9VVVVVVVXVvwAAAAAAAAAAAAAAAAAA8D8AAAAAAADgvwAAAAAAAAAAAAAAAAAA8D8AAAAAAADgvwAAAAAAAAAAVlVVVVVV9T8AAAAAAADgvwAAAAAAAAAAqqqqqqqq+j8AAAAAAADgvwAAAAAAAAAAAAAAAAAAAEAAAAAAAADgvwAAAAAAAAAAAAAAAAAAAEAAAAAAAADgvwAAAAAAAAAAq6qqqqqqAkBUVVVVVVXFPwAAAAAAAAAAVlVVVVVVBUCqqqqqqqrqPwAAAAAAAAAAAAAAAAAACEAAAAAAAAD4PwAAAAAAAAAAAAAAAAAACEAAAAAAAAD4PwAAAAAAAAAAVVVVVVVVBUAAAAAAAAAAQAAAAAAAAAAAqqqqqqqqAkAAAAAAAAAEQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAIQAAAAAAAAAAAVlVVVVVV9T8AAAAAAAAIQAAAAAAAAAAAVlVVVVVV5T8AAAAAAAAIQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         24,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAOEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      0.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      2.0,
+      0.0
+     ],
+     [
+      0.0,
+      3.0,
+      0.0
+     ],
+     [
+      1.0,
+      3.0,
+      0.0
+     ],
+     [
+      2.0,
+      3.0,
+      0.0
+     ],
+     [
+      3.0,
+      1.5,
+      0.0
+     ],
+     [
+      1.0,
+      -0.5,
+      0.0
+     ],
+     [
+      2.0,
+      -0.5,
+      0.0
+     ],
+     [
+      1.5,
+      1.2,
+      0.0
+     ],
+     [
+      0.8,
+      2.1,
+      0.0
+     ],
+     [
+      2.1,
+      0.4,
+      0.0
+     ],
+     [
+      1.1,
+      0.7,
+      0.0
+     ],
+     [
+      2.2,
+      2.2,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "points out of the plane",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAECamZmZmZnJPwAAAAAAAAAAMzMzMzMz+z9mZmZmZmb+PwAAAAAAAAAAmpmZmZmZuT8AAAAAAAD4PwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAECamZmZmZnJPwAAAAAAAAAAMzMzMzMz+z9mZmZmZmb+PwAAAAAAAAAAmpmZmZmZuT8AAAAAAAD4PwAAAAAAAAAA",
+       "shape": [
+        4,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV5T8RERERERGxPwAAAAAAAAAAVVVVVVVV9T8RERERERHBPwAAAAAAAAAAAAAAAAAAAECamZmZmZnJPwAAAAAAAAAAAAAAAAAAAECamZmZmZnJPwAAAAAAAAAAZ2ZmZmZm/j+IiIiIiIjoPwAAAAAAAAAAzczMzMzM/D9VVVVVVVX1PwAAAAAAAAAAMzMzMzMz+z9mZmZmZmb+PwAAAAAAAAAAMzMzMzMz+z9mZmZmZmb+PwAAAAAAAAAArKqqqqqq8j9FRERERET8PwAAAAAAAAAARURERERE5D8iIiIiIiL6PwAAAAAAAAAAmpmZmZmZuT8AAAAAAAD4PwAAAAAAAAAAmpmZmZmZuT8AAAAAAAD4PwAAAAAAAAAAEhERERERsT8AAAAAAADwPwAAAAAAAAAAEhERERERoT8AAAAAAADgPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      1.0
+     ],
+     [
+      2.0,
+      0.2,
+      -3.0
+     ],
+     [
+      1.7,
+      1.9,
+      0.5
+     ],
+     [
+      0.1,
+      1.5,
+      2.0
+     ],
+     [
+      1.0,
+      1.0,
+      9.0
+     ],
+     [
+      0.9,
+      0.4,
+      -1.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "a point within the tolerance of an edge",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+       "shape": [
+        4,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV5T8AAAAAAAAAAAAAAAAAAAAAVVVVVVVV9T8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBVVVVVVVXlPwAAAAAAAAAAAAAAAAAAAEBVVVVVVVX1PwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAVlVVVVVV9T8AAAAAAAAAQAAAAAAAAAAAVlVVVVVV5T8AAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAABWVVVVVVX1PwAAAAAAAAAAAAAAAAAAAABWVVVVVVXlPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      2.0,
+      0.0
+     ],
+     [
+      0.0,
+      2.0,
+      0.0
+     ],
+     [
+      1.0,
+      -1e-06,
+      0.0
+     ],
+     [
+      1.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.5,
+      0.4,
+      0.0
+     ],
+     [
+      1.5,
+      1.6,
+      0.0
+     ],
+     [
+      0.3,
+      1.7,
+      0.0
+     ],
+     [
+      1.7,
+      0.6,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "tolerance below that point's distance",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D+N7bWg98awvgAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+     "shape": [
+      5,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D+N7bWg98awvgAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+       "shape": [
+        5,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAFEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV1T8RkvKAn16WvgAAAAAAAAAAVVVVVVVV5T8RkvKAn16mvgAAAAAAAAAAAAAAAAAA8D+N7bWg98awvgAAAAAAAAAAAAAAAAAA8D+N7bWg98awvgAAAAAAAAAAVlVVVVVV9T8SkvKAn16mvgAAAAAAAAAAqqqqqqqq+j8SkvKAn16WvgAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBVVVVVVVXlPwAAAAAAAAAAAAAAAAAAAEBVVVVVVVX1PwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAVlVVVVVV9T8AAAAAAAAAQAAAAAAAAAAAVlVVVVVV5T8AAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAABWVVVVVVX1PwAAAAAAAAAAAAAAAAAAAABWVVVVVVXlPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         20,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAANEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      0.0,
+      0.0
+     ],
+     [
+      2.0,
+      2.0,
+      0.0
+     ],
+     [
+      0.0,
+      2.0,
+      0.0
+     ],
+     [
+      1.0,
+      -1e-06,
+      0.0
+     ],
+     [
+      1.0,
+      1.0,
+      0.0
+     ],
+     [
+      0.5,
+      0.4,
+      0.0
+     ],
+     [
+      1.5,
+      1.6,
+      0.0
+     ],
+     [
+      0.3,
+      1.7,
+      0.0
+     ],
+     [
+      1.7,
+      0.6,
+      0.0
+     ],
+     {
+      "tolerance": 1e-08
+     }
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "tolerance past a vertex",
+   "results": [
+    {
+     "f64le": "pSxDHOvi9r86kst/SL/FPwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAA",
+     "shape": [
+      5,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "pSxDHOvi9r86kst/SL/FPwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAA",
+       "shape": [
+        5,
+        3
+       ]
+      }
+     ]
+    },
+    "CCW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAFEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "pSxDHOvi9r86kst/SL/FPwAAAAAAAAAAJJf/kH778L/JVMGopE7YvwAAAAAAAAAARwN4CyQo5r9YObTIdr7tvwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAiEFg5dAi1z/5DLsC5F71vwAAAAAAAAAA5owo7Q2+8D/MNfJm+hLzvwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAbAn5oGez+z+eXinLEMfwvwAAAAAAAAAAZ/oSF217+j8cMgva0SXlvwAAAAAAAAAAYussjXJD+T/2TYc7BHvRvwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAHjhnRGlv7j+rPldbsb/gPwAAAAAAAAAAAW+BBMWP2T8wmSoYldTtPwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAgU4b6LSB4r+q7qSYlmvuPwAAAAAAAAAA82koyOIR8L+c6UtctO3hPwAAAAAAAAAApSxDHOvi9r86kst/SL/FPwAAAAAAAAAA",
+        "shape": [
+         20,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAANEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      1.5028,
+      0.1146,
+      0.0
+     ],
+     [
+      0.1939,
+      0.4895,
+      0.0
+     ],
+     [
+      -0.5872,
+      1.002,
+      0.0
+     ],
+     [
+      -0.934,
+      0.3234,
+      0.0
+     ],
+     [
+      -0.1523,
+      1.341,
+      0.0
+     ],
+     [
+      -0.4276,
+      -0.6593,
+      0.0
+     ],
+     [
+      -0.3234,
+      -1.4792,
+      0.0
+     ],
+     [
+      0.0373,
+      -0.9904,
+      0.0
+     ],
+     [
+      1.7313,
+      -1.0486,
+      0.0
+     ],
+     [
+      -1.4304,
+      0.1699,
+      0.0
+     ],
+     [
+      0.8792,
+      -0.9983,
+      0.0
+     ],
+     [
+      -0.7255,
+      -0.5657,
+      0.0
+     ],
+     {
+      "tolerance": 0.3
+     }
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "styled",
+   "results": [],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAAFEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "cHBwcHBw4D84ODg4ODjoP9rZ2dnZ2dk/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "mpmZmZmZ2T8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "F9nO91Pj7b+KsOHplbLUPwAAAAAAAAAA0tiEoftf57/WD8SMA8LRvwAAAAAAAAAAjNg6S6Pc4L8b6LSBThvsvwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAirDh6ZWy1L8m5IOezar3vwAAAAAAAAAAdAXIveZC0j/Sji5JeFXuvwAAAAAAAAAAud24sjGc7D+sqqqqqqravwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAXdxGA3gL+D8tIR/0bFa9PwAAAAAAAAAAHjhnRGlv7j+rPldbsb/gPwAAAAAAAAAAAW+BBMWP2T8wmSoYldTtPwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAdCSX/5B+w7/b+X5qvHT1PwAAAAAAAAAAlo3hxGoG07/azvdT46XzPwAAAAAAAAAA8oj3CY1N3L/Xo3A9CtfxPwAAAAAAAAAAJ8KGp1fK4r/VeOkmMQjwPwAAAAAAAAAAJ8KGp1fK4r/VeOkmMQjwPwAAAAAAAAAAIh/0bFZ95r/ek4eFWtPoPwAAAAAAAAAAHHxhMlUw6r8SNjy9UpbhPwAAAAAAAAAAF9nO91Pj7b+KsOHplbLUPwAAAAAAAAAA",
+        "shape": [
+         20,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "cHBwcHBw4D84ODg4ODjoP9rZ2dnZ2dk/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAAEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAANEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAEA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      1.5028,
+      0.1146,
+      0.0
+     ],
+     [
+      0.1939,
+      0.4895,
+      0.0
+     ],
+     [
+      -0.5872,
+      1.002,
+      0.0
+     ],
+     [
+      -0.934,
+      0.3234,
+      0.0
+     ],
+     [
+      -0.1523,
+      1.341,
+      0.0
+     ],
+     [
+      -0.4276,
+      -0.6593,
+      0.0
+     ],
+     [
+      -0.3234,
+      -1.4792,
+      0.0
+     ],
+     {
+      "color": "#83C167",
+      "fill_opacity": 0.4,
+      "stroke_width": 2,
+      "z_index": 2
+     }
+    ]
+   ]
+  },
+  {
+   "name": "of two points",
+   "raises": "ValueError",
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0,
+      0.0
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "all collinear",
+   "results": [
+    {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAAA",
+     "shape": [
+      3,
+      3
+     ]
+    },
+    {
+     "list": [
+      {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAAA",
+       "shape": [
+        3,
+        3
+       ]
+      }
+     ]
+    },
+    "CW"
+   ],
+   "shapes": {
+    "m": {
+     "list": [
+      {
+       "class": "ConvexHull",
+       "curves": {
+        "f64le": "AAAAAAAACEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVVVVVVVV1T9VVVVVVVXVPwAAAAAAAAAAVVVVVVVV5T9VVVVVVVXlPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAq6qqqqqq+j+rqqqqqqr6PwAAAAAAAAAAq6qqqqqqAkCrqqqqqqoCQAAAAAAAAAAAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAAAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "shape": [
+         12,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAKEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "m",
+     "ConvexHull",
+     [
+      0.0,
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0,
+      0.0
+     ],
+     [
+      2.0,
+      2.0,
+      0.0
+     ],
+     [
+      3.0,
+      3.0,
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "m",
+     "get_vertices",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_vertex_groups",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "m",
+     "get_direction",
+     [],
+     {}
+    ]
+   ]
+  }
+ ],
+ "generator": "tests/parity/generators/v4_convex_hull.py",
+ "manim": "0.20.1"
+}

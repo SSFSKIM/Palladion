@@ -6,6 +6,12 @@ starts at its first vertex and runs through each vertex back to the first, one c
 curve per side; `round_corners` replaces each corner by an `ArcBetweenPoints` and joins
 the arcs with straight curves. A `Rectangle`'s grid lines are keyed
 `child_key("grid_x<i>")` and `child_key("grid_y<i>")` (Z4).
+
+A `ConvexHull` is Manim's QuickHull (`_qhull.py`) walked into one vertex cycle, with
+two differences that make it reproducible, which Manim's is not: the hull starts from
+extreme points rather than a random draw, so a point on an edge is never a vertex, and
+the cycle runs counter-clockwise from its lexicographically smallest vertex, where
+Manim's start and direction follow per-process hash order (`_qhull.py`).
 """
 
 from __future__ import annotations
@@ -221,5 +227,30 @@ class Cutout(VMobject):
             self._append_points(mobject.force_direction(sub_direction).points)
 
 
+class ConvexHull(Polygram):
+    """The convex hull of `points` in the xy-plane (z is dropped), one vertex per extreme
+    point, counter-clockwise from the lexicographically smallest; a point within
+    `tolerance` of an edge is inside."""
+
+    def __init__(self, *points, tolerance: float = 1e-05, **kwargs) -> None:
+        from ._qhull import QuickHull, canonical_cycle
+
+        array = np.array(points)[:, :2]
+        hull = QuickHull(tolerance)
+        hull.build(array)
+        # Manim's walk: from one facet's two points, on through each next facet's other point.
+        facets = [f for f in dict.fromkeys(hull.facets) if f not in hull.removed]
+        facet = facets.pop(0)
+        subfacets = list(facet.subfacets)
+        while len(subfacets) <= len(facets):
+            sf = subfacets[-1]
+            (facet,) = [f for f in hull.neighbors[sf] if f != facet]
+            (sf,) = [s for s in facet.subfacets if s != sf]
+            subfacets.append(sf)
+        coordinates = canonical_cycle(np.vstack([sf.coordinates for sf in subfacets]))
+        vertices = np.hstack((coordinates, np.zeros((len(coordinates), 1))))
+        super().__init__(vertices, **kwargs)
+
+
 __all__ = ["Polygram", "Polygon", "RegularPolygram", "RegularPolygon", "Star", "Triangle", "Rectangle", "Square",
-           "RoundedRectangle", "Cutout"]
+           "RoundedRectangle", "Cutout", "ConvexHull"]
