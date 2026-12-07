@@ -260,8 +260,8 @@ Two sets, registered by `V10` before the first comparison of either. `A3`'s nume
 ### V4: Geometry vocabulary — `direct`
 
 - **Purpose:** Every `same` shape of the table built by `C3`: arcs, lines, polygons, tips, shape matchers, braces, labelled shapes, frame rectangles.
-- **Acceptance:** control points, curve counts and style defaults equal Manim's goldens over a registered sweep of constructor parameters, within 1e-9; each class also builds from expression parameters into an expression path; the coverage test of item 1 passes for its rows.
-- **Edges:** `blocked-by: V3`; `blocks: V10`. **Contracts:** consumes `Z4`. **Design inheritance:** `AD4`. **Required:** required. **Status:** `not-dispatched (blocked-by V3)`.
+- **Acceptance:** control points, curve counts and style defaults equal Manim's goldens over a registered sweep of constructor parameters, within 1e-9; each class also builds from expression parameters into an expression path, for every parameter that does not decide the construction's structure (a count, a choice of branch), and such a parameter given as an expression raises the guard of `AD3`; the shape matchers and `Brace` follow a target read live; the coverage test of item 1 passes for its rows. `BraceLabel` and `BraceText` are `V6`'s.
+- **Edges:** `blocked-by: V3` for constant geometry; `blocked-by: V1, V2, V3 (timeline)` for expression parameters, shapes that follow a target and `DashedLine`; `blocks: V7, V10`. **Contracts:** consumes `Z4`. **Design inheritance:** `AD4`. **Required:** required. **Status:** `not-dispatched (blocked-by V3)`.
 
 ### V5: Animation vocabulary — `spec`
 
@@ -354,11 +354,11 @@ V0 (landed) ─► V1 engine: values ─┐
 | `V1` | `spec` | 966033d | `docs/doperpowers/plans/2026-12-05-p1-c3-v1-engine-values.md` | dispatched | schema diff approved by the schema owner (ledger efee156) and by `C1` with five conditions on the head; #40 (the schema members) takes the version after the clip's; #43 (reads, trackers, ordered steps; 15de7d0) read by `C1`, lands after #40 and #42; captures and `ProgressClip` in progress; `K1.e` follows `C1`'s `K1.f` |
 | `V2` | `spec` | 966033d | `docs/doperpowers/plans/2026-12-05-p1-c3-v2-engine-paths.md` | dispatched | #39 (trim, dash, the shape key, spline) on trunk at 3847863; #42 (glyph nodes, 443b766) review-clean, lands after #40; path operations wait for #43; the morph's curve half in progress, its fixture set registered in `V2`'s report before the first run |
 | `V3` | `spec` | d70cd6f | `docs/doperpowers/plans/2026-12-05-p1-c3-v3-sdk-kernel.md` | dispatched | #36 (the `AD12` classes, 8085744) on trunk at daca0e5; the narration compile next in `C1`'s order now that `K9`'s clip is on trunk (3847863); the contract milestone in review |
-| `V4` | `direct` | — | — | not-dispatched | — |
+| `V4` | `direct` | — | brief held by the design session | not-dispatched | starts on `V3`'s contract milestone; a second milestone (expression parameters, shapes that follow a target, `DashedLine`) after #43, `V2`'s path operations and `V3`'s timeline |
 | `V5` | `spec` | — | — | not-dispatched | — |
 | `V6` | `spec` | — | — | not-dispatched | — |
 | `V7` | `spec` | — | — | not-dispatched | — |
-| `V8` | `spec` | — | — | not-dispatched | — |
+| `V8` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v8-layout.md` | not-dispatched | execution file written ahead, so `K9` can read what its layout stage will be asked for (a container's size, spans, items joining and leaving the flow); starts on `V3`'s contract milestone, its engine milestones after #43 |
 | `V9` | `direct` | — | — | not-dispatched | — |
 | `V10` | `spec` | — | — | not-dispatched | — |
 
