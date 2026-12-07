@@ -8,7 +8,7 @@ use typst_utils::OptionExt;
 use typst_library::diag::SourceResult;
 use typst_library::foundations::StyleChain;
 use typst_library::layout::{Abs, Axis, Corner, Em, Frame, Point, Size};
-use typst_library::math::EquationElem;
+use typst_library::math::{EquationElem, MathSize};
 use typst_library::math::ir::{MathProperties, PRIME_CHAR, PrimesItem, ScriptsItem};
 use typst_library::text::FontInstance;
 
@@ -98,13 +98,14 @@ fn layout_attachments(
 ) -> SourceResult<()> {
     let (font, size) = base.font(ctx, styles);
     let cramped = styles.get(EquationElem::cramped);
+    let math_size = styles.get(EquationElem::size);
 
     // Calculate the distance from the base's baseline to the superscripts' and
     // subscripts' baseline.
     let (tx_shift, bx_shift) = if [&tl, &tr, &bl, &br].iter().all(|e| e.is_none()) {
         (Abs::zero(), Abs::zero())
     } else {
-        compute_script_shifts(&font, size, cramped, &base, [&tl, &tr, &bl, &br])
+        compute_script_shifts(&font, size, math_size, cramped, &base, [&tl, &tr, &bl, &br])
     };
 
     // Calculate the distance from the base's baseline to the top attachment's
@@ -312,9 +313,59 @@ fn compute_limit_shifts(
     (t_shift, b_shift)
 }
 
-/// TeX's sub2 (cmsy10's \fontdimen17), the subscript's shift when a superscript is
-/// present (Palladion; see `compute_script_shifts`).
-const TEX_SUB2: Em = Em::new(0.247217);
+/// Palladion: the font dimensions TeX's rule 18 reads from a symbol font, in that
+/// font's em (`tftopl`: SUP1 SUP2 SUP3 SUB1 SUB2 SUPDROP SUBDROP).
+struct TexScriptParams {
+    sup1: f64,
+    sup2: f64,
+    sup3: f64,
+    sub1: f64,
+    sub2: f64,
+    sup_drop: f64,
+    sub_drop: f64,
+}
+
+/// Palladion: classic LaTeX's symbol fonts at 10 pt, by style: cmsy10 (display and
+/// text), cmsy7 (script), cmsy5 (scriptscript). OpenType's MATH table has one value per
+/// constant, scaled with the font; TeX's differ per size, and sub2 has no slot at all.
+const CMSY: [TexScriptParams; 3] = [
+    TexScriptParams {
+        sup1: 0.412892,
+        sup2: 0.362892,
+        sup3: 0.288889,
+        sub1: 0.15,
+        sub2: 0.247217,
+        sup_drop: 0.386108,
+        sub_drop: 0.05,
+    },
+    TexScriptParams {
+        sup1: 0.502543,
+        sup2: 0.431115,
+        sup3: 0.285714,
+        sub1: 0.142858,
+        sub2: 0.285714,
+        sup_drop: 0.353171,
+        sub_drop: 0.071428,
+    },
+    TexScriptParams {
+        sup1: 0.503555,
+        sup2: 0.403555,
+        sup3: 0.294446,
+        sub1: 0.2,
+        sub2: 0.4,
+        sup_drop: 0.494446,
+        sub_drop: 0.1,
+    },
+];
+
+/// Palladion: the index into `CMSY` of a style's symbol font.
+fn cmsy_level(size: MathSize) -> usize {
+    match size {
+        MathSize::Display | MathSize::Text => 0,
+        MathSize::Script => 1,
+        MathSize::ScriptScript => 2,
+    }
+}
 
 /// Calculate the distance from the base's baseline to each script's baseline.
 /// Returns two lengths, the first being the distance to the superscripts'
@@ -322,25 +373,42 @@ const TEX_SUB2: Em = Em::new(0.247217);
 fn compute_script_shifts(
     font: &FontInstance,
     font_size: Abs,
+    math_size: MathSize,
     cramped: bool,
     base: &MathFragment,
     [tl, tr, bl, br]: [&Option<MathFragment>; 4],
 ) -> (Abs, Abs) {
-    let sup_shift_up = (if cramped {
-        font.math().superscript_shift_up_cramped
+    // Palladion: TeX's rule 18 takes sup1/sup2/sup3, sub1 and sub2 from the symbol font
+    // of the nucleus's style, at that style's size (`font_size`), and sup_drop/sub_drop
+    // (18a) from the font of the scripts' style, at the scripts' size: one level smaller,
+    // scaled by the font's ScriptPercentScaleDown and ScriptScriptPercentScaleDown.
+    let level = cmsy_level(math_size);
+    let tex = &CMSY[level];
+    let scale = [
+        1.0,
+        font.math().script_percent_scale_down as f64 / 100.0,
+        font.math().script_script_percent_scale_down as f64 / 100.0,
+    ];
+    let script_level = (level + 1).min(2);
+    let script = &CMSY[script_level];
+    let to_script = scale[script_level] / scale[level];
+    let sup_shift_up = Em::new(if cramped {
+        tex.sup3
+    } else if math_size == MathSize::Display {
+        tex.sup1
     } else {
-        font.math().superscript_shift_up
+        tex.sup2
     })
     .at(font_size);
 
     let sup_bottom_min = font.math().superscript_bottom_min.at(font_size);
     let sup_bottom_max_with_sub =
         font.math().superscript_bottom_max_with_subscript.at(font_size);
-    let sup_drop_max = font.math().superscript_baseline_drop_max.at(font_size);
+    let sup_drop_max = Em::new(script.sup_drop * to_script).at(font_size);
     let gap_min = font.math().sub_superscript_gap_min.at(font_size);
-    let sub_shift_down = font.math().subscript_shift_down.at(font_size);
+    let sub_shift_down = Em::new(tex.sub1).at(font_size);
     let sub_top_max = font.math().subscript_top_max.at(font_size);
-    let sub_drop_min = font.math().subscript_baseline_drop_min.at(font_size);
+    let sub_drop_min = Em::new(script.sub_drop * to_script).at(font_size);
 
     let mut shift_up = Abs::zero();
     let mut shift_down = Abs::zero();
@@ -361,11 +429,10 @@ fn compute_script_shifts(
         // Palladion: TeX, The TeXbook Appendix G rule 18d. With a superscript, the
         // subscript sits at max(v, sub2), where v is the drop below a non-character
         // nucleus (rule 18a); the bounds sub1 and h(subscript) - 4/5 x-height are rule
-        // 18b's, for a subscript alone. sub2 is cmsy10's \fontdimen17 (tftopl: SUB2 R
-        // 0.247217); OpenType's MATH table has no such constant.
+        // 18b's, for a subscript alone. sub2 is \fontdimen17 of the style's symbol font.
         let descent = base.base_descent();
         shift_down = (if is_text_like { Abs::zero() } else { descent + sub_drop_min })
-            .max(TEX_SUB2.at(font_size));
+            .max(Em::new(tex.sub2).at(font_size));
     } else if bl.is_some() || br.is_some() {
         let descent = base.base_descent();
         shift_down = shift_down

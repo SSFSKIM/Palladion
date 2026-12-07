@@ -248,6 +248,32 @@ fn a_subscript_beside_a_superscript_drops_to_sub2() {
 }
 
 #[test]
+fn script_parameters_come_from_each_styles_symbol_font() {
+    // Rule 18 reads sup1/sup2/sup3, sub1 and sub2 from the symbol font of the nucleus's
+    // style (cmsy10, cmsy7 at 7 pt, cmsy5 at 5 pt) and sup_drop/sub_drop from the font of
+    // the script's style. latex, ink bottoms in em:
+    let low = |tex: &str, src: &str, n: usize| ink_of(&inks(tex), src)[n][1];
+    // a subscript beside a superscript in script style drops to cmsy7's sub2 (0.285714 at
+    // 7 pt), not cmsy10's: the inner y at 0.1104
+    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.003), "{}", low("Q+x^{x^2_y}", "y", 0));
+    // a superscript of a script-style nucleus rises by cmsy7's sup2 (0.431115): y at 0.6122
+    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.003), "{}", low("Q+x^{x^y}", "y", 0));
+    // a text-style superscript (a display fraction's numerator) rises by sup2, not sup1:
+    // latex puts the 2 0.3739 above the x's bottom
+    let v = inks(r"\frac{x^2}{y}");
+    let d = ink_of(&v, "2")[0][1] - ink_of(&v, "x")[0][1];
+    assert!(near(d, 0.3739, 0.003), "{d}");
+    // a superscript on a tall nucleus sits sup_drop below its top, sup_drop being cmsy7's
+    // (0.353171 at 7 pt = 0.2472 em): latex puts the 2's bottom 0.2472 under the
+    // delimiter's top
+    let v = inks(r"\left(\frac{1}{2}\right)^2");
+    let top = v.iter().filter(|(s, _)| s.ends_with(')')).map(|(_, i)| i[3]).fold(f64::MIN, f64::max);
+    let sup = ink_of(&v, "2").iter().map(|i| i[1]).fold(f64::MIN, f64::max);
+    let d = top - sup;
+    assert!(near(d, 0.2472, 0.003), "{d}");
+}
+
+#[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
     // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,
@@ -287,6 +313,15 @@ fn left_right_delimiters_come_in_texs_sizes() {
         let h = delim(&format!(r"\left\{{{body}\right\}}"), r"\{");
         assert!(near(h, size, 0.01), "brace {body}: {h}");
     }
+    // Past about 5 em the second bound, 2δ - \delimitershortfall (5 pt), decides, for
+    // \left and for amsmath's fenced environments alike. latex: five aligned rows in
+    // \left(..\right) take 7.2 em parentheses (0.901 * 2δ alone allows 6.6), and six cases
+    // rows an 8.4 em brace (7.8 by the first bound).
+    let h = delim(r"\left(\begin{aligned}1\\2\\3\\4\\5\end{aligned}\right)", "(");
+    assert!(near(h, 7.2, 0.01), "{h}");
+    let cases = r"\begin{cases}1&a\\2&b\\3&c\\4&d\\5&e\\6&f\end{cases}";
+    let h = delim(cases, cases);
+    assert!(near(h, 8.4, 0.01), "{h}");
     // `|` is cmsy10's (1.0 em), then whole repeats of cmex10's 0.6 em rule ('014)
     let h = delim(&format!(r"\left|{three}\right."), "|");
     assert!(near(h, 3.6, 0.01), "{h}");
@@ -663,9 +698,22 @@ const KERNS: &str = include_str!("../fonts/PalladionText-kerns.tsv");
 
 #[test]
 fn palladion_text_kerns_exactly_as_computer_modern() {
-    // Every pair of the TFM programs is kerned by its value, and no other pair of letters,
-    // digits and TeX's punctuation and quotes is kerned at all (Latin Modern's own kerns,
-    // e.g. e-V, are gone). Ligatures (ff, fi, fl) are one glyph and not pairs.
+    // Every pair of the TFM programs is kerned by its value, except exactly the two of
+    // OT1 '040 (the stroke \l and \L overlay on l and L, which has no glyph of its own:
+    // Latin Modern's precomposed ł and Ł keep their own advances), and no other pair of
+    // letters, digits and TeX's punctuation and quotes is kerned at all (Latin Modern's own
+    // kerns, e.g. e-V, are gone). Ligatures (ff, fi, fl) are one glyph and not pairs.
+    for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
+        let mut omitted: Vec<(&str, &str)> = KERNS
+            .lines()
+            .filter_map(|l| l.strip_prefix("#omitted\t"))
+            .map(|l| l.split('\t').collect::<Vec<_>>())
+            .filter(|f| f[0] == style)
+            .map(|f| (f[1], f[2]))
+            .collect();
+        omitted.sort();
+        assert_eq!(omitted, [("040", "114"), ("040", "154")], "{style}: only '040 before L and l is left out");
+    }
     let mut table: std::collections::HashMap<(&str, String, String), f32> = Default::default();
     for line in KERNS.lines().filter(|l| !l.starts_with('#')) {
         let f: Vec<&str> = line.split('\t').collect();
@@ -699,6 +747,31 @@ fn palladion_text_kerns_exactly_as_computer_modern() {
             kerned += usize::from(kern.abs() > 1e-4);
         }
         assert_eq!((kerned, seen), (pairs_in(&table, style), pairs_in(&table, style)), "{style}: every pair seen");
+    }
+}
+
+#[test]
+fn palladion_text_names_no_latin_modern() {
+    // GUST's licence asks that a derived font be renamed: outside the copyright (0) and
+    // licence (13, 14) notices, no name record of the committed text faces names its
+    // source, on either platform.
+    for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
+        let path = format!("{}/fonts/PalladionText-{style}.otf", env!("CARGO_MANIFEST_DIR"));
+        let bytes = std::fs::read(&path).unwrap();
+        let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
+        let mut checked = 0;
+        for name in face.names() {
+            if matches!(name.name_id, 0 | 13 | 14) {
+                continue;
+            }
+            // Mac Roman records are ASCII here; ttf-parser decodes only Unicode ones
+            let text = name.to_string().unwrap_or_else(|| String::from_utf8_lossy(name.name).into_owned());
+            for source in ["LM Roman", "LMRoman", "Latin Modern"] {
+                assert!(!text.contains(source), "{style}: name {} is {text:?}", name.name_id);
+            }
+            checked += 1;
+        }
+        assert!(checked >= 10, "{style}: {checked} records");
     }
 }
 

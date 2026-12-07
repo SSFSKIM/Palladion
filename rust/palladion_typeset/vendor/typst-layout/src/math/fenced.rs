@@ -1,7 +1,9 @@
 use typst_library::diag::SourceResult;
 use typst_library::foundations::StyleChain;
-use typst_library::layout::{Abs, Axis};
+use typst_library::layout::{Abs, Axis, Em};
 use typst_library::math::ir::{FencedItem, MathItem, MathProperties};
+use typst_library::math::{DELIM_SHORT_FALL, EquationElem, MathSize};
+use typst_library::text::TextElem;
 
 use super::MathContext;
 use super::fragment::MathFragment;
@@ -27,6 +29,7 @@ pub fn layout_fenced(
             relative_to_from_fragments(&body, ctx, body_styles, item.balanced);
         (relative_to, Some(body))
     };
+    let relative_to = tex_delimiter_rule(relative_to, ctx, styles);
 
     // Set stretch info for stretched mid items.
     let mut has_mid_stretched = false;
@@ -61,6 +64,26 @@ pub fn layout_fenced(
     }
 
     Ok(())
+}
+
+/// Palladion: TeX's rule 19 (The TeXbook, Appendix G; tex.web §762). A `\left`,
+/// `\middle` or `\right` delimiter covers at least max(⌊δ/500⌋·f, 2δ - l), δ being the
+/// body's larger extent from the axis (`relative_to` is 2δ), f = \delimiterfactor (901)
+/// and l = \delimitershortfall (5 pt, a fixed length: half the em of the equation's
+/// text size whatever the style). Typst sizes a delimiter to `size` of `relative_to` less
+/// DELIM_SHORT_FALL, so the target returned here, under the default `size` of 100%, leaves
+/// exactly TeX's requirement; a fixed `size` (the \big family) ignores it.
+fn tex_delimiter_rule(relative_to: Abs, ctx: &MathContext, styles: StyleChain) -> Abs {
+    let size = styles.resolve(TextElem::size);
+    let scale = match styles.get(EquationElem::size) {
+        MathSize::Display | MathSize::Text => 1.0,
+        MathSize::Script => ctx.font().math().script_percent_scale_down as f64 / 100.0,
+        MathSize::ScriptScript => {
+            ctx.font().math().script_script_percent_scale_down as f64 / 100.0
+        }
+    };
+    let shortfall = Em::new(0.5).at(size / scale);
+    (relative_to * 0.901).max(relative_to - shortfall) + DELIM_SHORT_FALL.at(size)
 }
 
 fn relative_to_from_sizing(

@@ -1,4 +1,7 @@
 # style	left	right	kern (1/1000 em), written by make_palladion_text.py
+# '#omitted' rows: TFM pairs not written (style, octal OT1 codes, kern), those of '040
+#omitted	Regular	040	114	-319
+#omitted	Regular	040	154	-278
 Regular	ff	!	78
 Regular	ff	’	78
 Regular	ff	)	78
@@ -178,6 +181,8 @@ Regular	y	.	-83
 Regular	y	a	-28
 Regular	y	e	-28
 Regular	y	o	-28
+#omitted	Bold	040	114	-378
+#omitted	Bold	040	154	-319
 Bold	ff	!	109
 Bold	ff	’	109
 Bold	ff	)	109
@@ -357,6 +362,8 @@ Bold	y	.	-96
 Bold	y	a	-32
 Bold	y	e	-32
 Bold	y	o	-32
+#omitted	Italic	040	114	-321
+#omitted	Italic	040	154	-256
 Italic	ff	!	104
 Italic	ff	’	104
 Italic	ff	)	104
@@ -535,6 +542,8 @@ Italic	r	g	-51
 Italic	r	o	-51
 Italic	r	q	-51
 Italic	w	l	51
+#omitted	BoldItalic	040	114	-384
+#omitted	BoldItalic	040	154	-297
 BoldItalic	ff	!	107
 BoldItalic	ff	’	107
 BoldItalic	ff	)	107

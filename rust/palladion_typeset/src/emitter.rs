@@ -568,12 +568,9 @@ impl Converter {
         let name = &name[1..];
         let args = name_and_args[1..].to_owned();
         if name == "left" {
-            // TeX's delimiter rule: the delimiter covers at least \delimiterfactor (901/1000)
-            // of twice the body's extent about the axis. Typst sizes lr's delimiters to
-            // `size` of that extent less a short fall of 0.1em, so 90.1% + 0.1em leaves
-            // exactly TeX's requirement. (TeX's second bound, 2δ - \delimitershortfall,
-            // only wins for bodies taller than about 5 em.)
-            f.write_str("pldnlr(size: #(90.1% + 0.1em), ")?;
+            // lr at its default size takes TeX's delimiter rule (rule 19; the vendored
+            // typst-layout's fenced.rs), as amsmath's fenced environments do below.
+            f.write_str("pldnlr(")?;
         }
         for arg in args {
             match arg {
@@ -1398,7 +1395,7 @@ impl Converter {
             } else if let Some((left, _)) = fence {
                 // amsmath's delimited matrices and cases are \left…\right around the
                 // body, so their delimiters take TeX's sizes from the body as \left's do
-                write!(f, "pldnlr(size: #(90.1% + 0.1em), {left} ")?;
+                write!(f, "pldnlr({left} ")?;
                 f.write_str(if matches!(env_kind, LaTeXEnv::Cases) { "cases(delim: #none, " } else { "mat(delim: #none, " })?;
             } else {
                 // environment name

@@ -2,7 +2,7 @@
 kerning of Computer Modern's own text fonts (cmr10, cmbx10, cmti10, cmbxti10), the fonts
 classic LaTeX sets text in, renamed as the GUST Font License requests
 (README-PalladionText.txt). Also writes PalladionText-kerns.tsv, the pairs it wrote, which
-the library's tests shape one by one.
+the library's tests shape one by one, and those it left out.
 
 usage: make_palladion_text.py [LATIN_MODERN_DIR] [OUT_DIR]
 
@@ -38,6 +38,8 @@ FACES = {
 }
 STYLE_NAMES = {"Regular": "Regular", "Bold": "Bold", "Italic": "Italic", "BoldItalic": "Bold Italic"}
 FAMILY = "Palladion Text"
+NOTICES = {0, 13, 14}  # name records: copyright, licence, licence URL
+SOURCE_NAMES = ("LM Roman", "LMRoman", "Latin Modern")
 
 # OT1 positions that kern in these fonts, to Unicode text (ff is the ligature f+f)
 OT1 = {0o013: "ff", 0o041: "!", 0o047: "’", 0o051: ")", 0o054: ",", 0o056: ".", 0o077: "?", 0o135: "]"}
@@ -103,7 +105,11 @@ def build(lm_dir, out_dir, style, tsv):
     if sha256(tfm) != tfm_sha:
         sys.exit(f"make_palladion_text.py: {tfm} has sha256 {sha256(tfm)}, expected {tfm_sha}")
     font = TTFont(path, recalcTimestamp=False)
-    kerns = {(l, r): v for (l, r), v in tfm_kerns(tfm).items() if not {l, r} & UNMAPPED}
+    program = tfm_kerns(tfm)
+    kerns = {(l, r): v for (l, r), v in program.items() if not {l, r} & UNMAPPED}
+    for (l, r), v in sorted(program.items()):
+        if {l, r} & UNMAPPED:
+            tsv.append(f"#omitted\t{style}\t{l:03o}\t{r:03o}\t{v}")
 
     builder = PairPosBuilder(font, None)
     for (l, r), v in sorted(kerns.items()):
@@ -120,18 +126,25 @@ def build(lm_dir, out_dir, style, tsv):
     gpos.prune_lookups()
 
     postscript = f"PalladionText-{style}"
+    full = f"{FAMILY} {STYLE_NAMES[style]}"
     names = {
         1: FAMILY,
-        3: f"{postscript};2.004;derived from LMRoman10-{style}",
-        4: f"{FAMILY} {STYLE_NAMES[style]}",
+        2: STYLE_NAMES[style],
+        3: f"{postscript};2.004",
+        4: full,
         5: "Version 2.004; Palladion: Computer Modern's kerns",
         6: postscript,
         16: FAMILY,
         17: STYLE_NAMES[style],
+        18: full,
     }
     for record in list(font["name"].names):
         if record.nameID in names:
             font["name"].setName(names[record.nameID], record.nameID, record.platformID, record.platEncID, record.langID)
+    # Every identity-bearing record is renamed; only the notices may name the source.
+    for record in font["name"].names:
+        if record.nameID not in NOTICES and any(n in record.toUnicode() for n in SOURCE_NAMES):
+            sys.exit(f"make_palladion_text.py: {style} name {record.nameID} is {record.toUnicode()!r}")
     cff = font["CFF "].cff
     cff.fontNames = [postscript]
     top = cff.topDictIndex[0]
@@ -145,7 +158,8 @@ def build(lm_dir, out_dir, style, tsv):
 def main(argv):
     lm_dir = argv[0] if argv else os.environ.get("PALLADION_LATIN_MODERN") or sys.exit(__doc__)
     out_dir = argv[1] if len(argv) > 1 else os.path.dirname(os.path.abspath(__file__))
-    tsv = ["# style\tleft\tright\tkern (1/1000 em), written by make_palladion_text.py"]
+    tsv = ["# style\tleft\tright\tkern (1/1000 em), written by make_palladion_text.py",
+           "# '#omitted' rows: TFM pairs not written (style, octal OT1 codes, kern), those of '040"]
     for style in FACES:
         build(lm_dir, out_dir, style, tsv)
     with open(os.path.join(out_dir, "PalladionText-kerns.tsv"), "w", encoding="utf-8") as f:

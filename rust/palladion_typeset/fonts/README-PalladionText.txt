@@ -28,10 +28,15 @@ Changes (the only ones; make_palladion_text.py makes them reproducibly):
      PalladionText-kerns.tsv lists every pair written.
   2. The fonts are renamed, as the GUST Font License requests: family
      "Palladion Text", PostScript names PalladionText-Regular, -Bold, -Italic,
-     -BoldItalic, file names PalladionText-*.otf (name table records 1, 3-6,
-     16, 17 and the CFF names). The copyright notice (name record 0) is
-     unchanged.
+     -BoldItalic, file names PalladionText-*.otf (name table records 1-6,
+     16-18, on both platforms, and the CFF names). The copyright notice (name
+     record 0) is unchanged; no other record names Latin Modern.
 Glyph outlines, metrics and every other table are untouched.
+
+The kerns are read from Computer Modern's TFM files, which Knuth distributes
+under his terms (CTAN's "knuth" licence): they may be freely used and copied
+for any purpose, and a changed file must take a new name. The TFM files are
+neither changed nor included here; only their kern values are.
 
 These files are not Latin Modern and must not be presented as it. Its authors
 provide no support for this derived version.
