@@ -866,17 +866,27 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
     mark(e, "final");
     {
         ColorAttachment ca[1];
-        ca[0].texture = final_;
+        ca[0].texture = intoTarget_ ? intoTarget_ : final_;
         ca[0].load = LoadOp::DontCare;
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "final";
         RenderPass* p = e->beginRenderPass(rp);
-        p->setPipeline(pFinal_);
+        p->setPipeline(intoTarget_ ? finalPipeline(intoTarget_->desc.format) : pFinal_);
         p->setBindGroup(0, slots_[0].scene);
         p->setBindGroup(1, gFinal_);
         p->draw(3);
         p->end();
+    }
+    if (intoTarget_) {
+        if (*intoAfter_) {
+            mark(e, "handoff");
+            (*intoAfter_)(e);
+        }
+        intoSerial_ = submitAndTime(e, false);
+        opt_.abufBands = stats.abufBands;
+        stats.wallMs = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+        return dev_->errorCount() == 0;
     }
     mark(e, "readback");
     e->copyTextureToBuffer(final_, finalRead_, 0, finalRowBytes_);
@@ -923,6 +933,35 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
     opt_.abufBands = stats.abufBands;   // the band count a frame needed is where the next frame starts
     stats.wallMs = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
     return dev_->errorCount() == 0;
+}
+
+RenderPipeline* Renderer::finalPipeline(Format f) {
+    if (f == Format::RGBA8Unorm) return pFinal_;
+    RenderPipeline*& p = finalPipes_[f];
+    if (!p) {
+        BindGroupLayout* layouts[] = {lScene_, lFinal_};
+        ColorTargetState target[] = {{f}};
+        RenderPipelineDesc d;
+        d.vertex = lib_->get("vsFsq", kStageVertex);
+        d.fragment = lib_->get("fsFinal", kStageFragment);
+        d.bindGroupLayouts = layouts;
+        d.colorTargets = target;
+        d.label = "fsFinal";
+        p = dev_->createRenderPipeline(d);
+        if (!p) ok_ = false;
+    }
+    return p;
+}
+
+SubmitSerial Renderer::renderFrameInto(uint32_t frame, Texture* target, const std::function<void(CommandEncoder*)>& after, FrameStats& stats) {
+    FrameOutput unused;
+    intoTarget_ = target;
+    intoAfter_ = &after;
+    intoSerial_ = 0;
+    bool fine = renderFrame(frame, unused, stats);
+    intoTarget_ = nullptr;
+    intoAfter_ = nullptr;
+    return fine && ok_ ? intoSerial_ : 0;
 }
 
 } // namespace s3

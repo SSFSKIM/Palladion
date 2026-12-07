@@ -22,6 +22,9 @@
 //    pipeline does not name its depth format; they are stored in the RHI pipeline and applied by setPipeline.
 //  * compute: threads-per-threadgroup is a dispatch argument, not shader state (ComputePipelineDesc carries it).
 //  * blits live on the compute encoder (copies, fills); there is no blit encoder.
+//  * external images (enc-mac): a texture over an IOSurface plane is an ordinary MTLAllocation: it joins the residency
+//    set and the pass-boundary barriers like any texture, its storage is shared, and Metal 4 command buffers do not retain
+//    it (the RHI texture does). Completion callbacks come from an MTLSharedEventListener on the submission event.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -59,6 +62,10 @@ MTLPixelFormat toMtl(Format f) {
         case Format::RG32Float: return MTLPixelFormatRG32Float;
         case Format::RGBA32Float: return MTLPixelFormatRGBA32Float;
         case Format::Depth32Float: return MTLPixelFormatDepth32Float;
+        case Format::BGRA8Unorm: return MTLPixelFormatBGRA8Unorm;
+        case Format::RG8Unorm: return MTLPixelFormatRG8Unorm;
+        case Format::R16Unorm: return MTLPixelFormatR16Unorm;
+        case Format::RG16Unorm: return MTLPixelFormatRG16Unorm;
         default: return MTLPixelFormatInvalid;
     }
 }
@@ -211,6 +218,7 @@ public:
     id<MTLResidencySet> residency;
     bool residencyDirty = false;
     id<MTLSharedEvent> event;
+    MTLSharedEventListener* listener = nil;
     id<MTL4CounterHeap> tsHeap;
     double tsNsPerTick = 1.0;
     id<MTLBuffer> bindArena;
@@ -231,7 +239,7 @@ public:
     std::vector<Upload> uploads;
     id<MTL4CommandBuffer> uploadCmd;
 
-    explicit MtlDeviceImpl(const DeviceOptions&) {
+    explicit MtlDeviceImpl(const DeviceOptions& opt) {
         device = MTLCreateSystemDefaultDevice();
         if (!device || ![device supportsFamily:MTLGPUFamilyMetal4]) { fprintf(stderr, "[metal4] this device does not support Metal 4\n"); abort(); }
         NSError* err = nil;
@@ -267,7 +275,7 @@ public:
 
         caps_.backend = "metal4";
         caps_.adapter = std::string(device.name.UTF8String) + (getenv("MTL_DEBUG_LAYER") ? " +MTL_DEBUG_LAYER" : "") + (getenv("MTL_SHADER_VALIDATION") ? " +MTL_SHADER_VALIDATION" : "");
-        caps_.timestamps = tsHeap != nil;
+        caps_.timestamps = tsHeap != nil && opt.timestamps;
         caps_.float32Blend = true;       // Apple GPUs blend 32-bit float targets
         caps_.rg32FloatMsaa = true;
         caps_.maxStorageBufferBindingSize = device.maxBufferLength;
@@ -316,6 +324,30 @@ public:
         t->bytes = uint64_t(d.width) * d.height * d.sampleCount * formatInfo(d.format).bytesPerTexel;
         stats.textureBytes += t->bytes;
         stats.peakTextureBytes = std::max(stats.peakTextureBytes, stats.textureBytes);
+        return t;
+    }
+
+    Texture* importTexture(const TextureDesc& d, const ExternalImage& x) override {
+        if (!x.handle || d.sampleCount != 1) return nullptr;
+        auto* t = new MtlTextureImpl;
+        t->desc = d;
+        MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:toMtl(d.format) width:d.width height:d.height mipmapped:NO];
+        MTLTextureUsage u = 0;
+        if (d.usage & kTexRenderAttachment) u |= MTLTextureUsageRenderTarget;
+        if (d.usage & (kTexSampled | kTexCopySrc)) u |= MTLTextureUsageShaderRead;
+        if (d.usage & kTexStorage) u |= MTLTextureUsageShaderWrite;
+        td.usage = u;
+        td.storageMode = MTLStorageModeShared;   // IOSurface memory is CPU-visible; Apple GPUs render into it directly
+        t->tex = [device newTextureWithDescriptor:td iosurface:(IOSurfaceRef)x.handle plane:x.plane];
+        if (!t->tex) {
+            fprintf(stderr, "[metal4] import of '%s' (plane %u, %s %ux%u) failed\n", d.label, x.plane, formatInfo(d.format).name, d.width, d.height);
+            delete t;
+            errors++;
+            return nullptr;
+        }
+        t->tex.label = [NSString stringWithUTF8String:d.label];
+        track(t->tex);
+        t->bytes = 0;   // the memory belongs to the image's owner
         return t;
     }
 
@@ -592,6 +624,11 @@ public:
             completedSerial = std::max<SubmitSerial>(completedSerial, event.signaledValue);
         }
         collect();
+    }
+
+    void notifyCompleted(SubmitSerial s, std::function<void()> fn) override {
+        if (!listener) listener = [[MTLSharedEventListener alloc] initWithDispatchQueue:dispatch_queue_create("rhi.metal4.completion", DISPATCH_QUEUE_SERIAL)];
+        [event notifyListener:listener atValue:s block:^(id<MTLSharedEvent>, uint64_t) { fn(); }];
     }
 
     void collect() {

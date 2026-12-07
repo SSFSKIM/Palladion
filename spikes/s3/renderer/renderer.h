@@ -72,6 +72,11 @@ public:
     bool ok() const { return ok_; }
     // Renders one frame of the list. Returns false on a backend error.
     bool renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats);
+    // Zero-copy encode (enc-mac): renders the frame's shutter steps and records the final pass into `target`, a
+    // single-sample RGBA8Unorm, BGRA8Unorm or RGBA16Float texture of the frame size (an encoder surface or the input of a
+    // conversion pass), followed by whatever `after` records, in one submission. Nothing is read back. Waits for that
+    // submission only when GPU timing is on. Returns its serial, 0 on a backend error.
+    rhi::SubmitSerial renderFrameInto(uint32_t frame, rhi::Texture* target, const std::function<void(rhi::CommandEncoder*)>& after, FrameStats& stats);
     const RenderOptions& options() const { return opt_; }
 
 private:
@@ -103,6 +108,11 @@ private:
     void encodeABuffer(rhi::CommandEncoder* e, StepSlot& s, uint32_t bands, bool perPixel);
     void encodeResolveAndComposite(rhi::CommandEncoder* e, StepSlot& s);
     uint32_t readU32(rhi::Buffer* readback, uint32_t index);
+    rhi::RenderPipeline* finalPipeline(rhi::Format f);
+    rhi::Texture* intoTarget_ = nullptr;
+    const std::function<void(rhi::CommandEncoder*)>* intoAfter_ = nullptr;
+    rhi::SubmitSerial intoSerial_ = 0;
+    std::map<rhi::Format, rhi::RenderPipeline*> finalPipes_;
 
     rhi::Device* dev_;
     app::ShaderLib* lib_;
