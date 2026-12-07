@@ -592,7 +592,19 @@ fn collect(
                 let Some(n) = c.as_node() else { continue };
                 // amsmath's delimited matrices and cases are emitted as `lr`
                 atoms.push(if delimited_env(&env_name(n)) { Atom::lr(start) } else { Atom::plain(start, TC::Ord) });
-                list(n, style, d, sym_char);
+                // amsmath's environments set their cells in \hbox{$…$} with an explicit
+                // style (text, display for the aligned family), so at text size even in a
+                // script: the emitter sets them there
+                let name = env_name(n);
+                let cells = match name.trim().trim_end_matches('*') {
+                    "aligned" | "alignedat" | "gathered" | "split" => Style::D,
+                    "smallmatrix" => Style::S,
+                    _ => Style::T,
+                };
+                if style.script() && cells != Style::S {
+                    d.style.insert(start, style);
+                }
+                list(n, if style.script() { cells } else { style }, d, sym_char);
             }
             _ => {
                 if let El::Node(n) = &c {

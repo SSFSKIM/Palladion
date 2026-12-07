@@ -544,6 +544,20 @@ fn an_operator_before_an_inner_atom_takes_a_thin_space() {
 }
 
 #[test]
+fn environments_keep_the_text_size_in_scripts() {
+    // amsmath sets an environment's cells in \hbox{$…$} with \textstyle (\displaystyle for
+    // the aligned family), so in a script a matrix keeps the text size, struts included.
+    // Ink widths and heights measured with latex:
+    for (tex, w, h) in [
+        (r"x^{\begin{matrix}a&b\end{matrix}}", 2.486, 1.173),
+        (r"e^{\begin{aligned}a&=b\end{aligned}}", 2.697, 1.173),
+    ] {
+        let (gw, gh) = (ink_width(tex), ink_height(tex));
+        assert!(near(gw, w, 0.003) && near(gh, h, 0.003), "{tex}: {gw} x {gh}, latex {w} x {h}");
+    }
+}
+
+#[test]
 fn matrix_rows_carry_the_array_strut() {
     // amsmath's matrices are arrays: each row at least \@arstrut (8.4 pt up, 3.6 pt down)
     // and rows abut, so delimiters take TeX's sizes. Ink heights measured with latex:

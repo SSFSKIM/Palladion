@@ -485,7 +485,22 @@ impl Converter {
                 }
             }
             ItemEnv => {
+                // amsmath's environments keep the text size in a script (texspace): their cells
+                // are in text style whatever the context. Typst sets a matrix's cells one style
+                // below the matrix's, so the environment is set in display style.
+                // (smallmatrix, \scriptstyle in any context, keeps its own form.)
+                let script = matches!(self.mode, LaTeXMode::Math)
+                    && self.style(elem.text_range().start().into()) != Style::T
+                    && !EnvItem::cast(elem.as_node().unwrap().clone())
+                        .and_then(|e| e.name_tok())
+                        .is_some_and(|t| t.text().trim() == "smallmatrix");
+                if script {
+                    f.write_str("display(")?;
+                }
                 self.convert_env(f, elem, spec)?;
+                if script {
+                    f.write_str(") ")?;
+                }
             }
             ItemTypstCode => {
                 write!(f, "{}", elem.as_node().unwrap().text())?;
