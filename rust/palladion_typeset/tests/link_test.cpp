@@ -157,6 +157,52 @@ TEST(TypesetC, LayoutTreeWithLeaves) {
   pld_typeset_free(out);
 }
 
+// A text leaf with horizontal padding wraps at its content box in the size pass as in
+// the final setting, so its auto height holds its content, in flex and in grid.
+TEST(TypesetC, PaddedTextLeafBoxHoldsItsContent) {
+  for (const char* root : {"display: flex; align-items: flex-start", "display: grid"}) {
+    PldTsRequest leaf = text("the rate at which a sum of two odd but real terms can grow or end");
+    const PldTsLayoutNode nodes[2] = {
+        {PLD_TS_NONE, str(root), nullptr},
+        {0, str("width: 8em; padding: 0em 2em"), &leaf},
+    };
+    PldTsRequest req{};
+    req.kind = PLD_TS_LAYOUT;
+    req.nodes = nodes;
+    req.node_count = 2;
+    PldTsResults* out = nullptr;
+    ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+    const PldTsResult& r = out->results[0];
+    ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
+    const PldTsLayoutBox& b = r.boxes[1];
+    ASSERT_NE(b.content, nullptr);
+    EXPECT_NEAR(b.width, 8.0f, 1e-4) << root;
+    EXPECT_LE(b.content->width, 4.0f + 1e-3) << root;
+    EXPECT_GT(b.content->height + b.content->depth, 2.0f) << root << ": the text wraps to several lines";
+    EXPECT_GE(b.height + 1e-3f, b.content->height + b.content->depth) << root << ": the box holds its content";
+    pld_typeset_free(out);
+  }
+}
+
+// A unitless 0 is a length where CSS takes a length.
+TEST(TypesetC, UnitlessZeroIsALength) {
+  PldTsRequest leaf = text("x");
+  const PldTsLayoutNode nodes[2] = {
+      {PLD_TS_NONE, str("display: flex; padding: 0 2em; gap: 0"), nullptr},
+      {0, str("margin: 0; flex-grow: 0; flex-basis: 0"), &leaf},
+  };
+  PldTsRequest req{};
+  req.kind = PLD_TS_LAYOUT;
+  req.nodes = nodes;
+  req.node_count = 2;
+  PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset(&req, 1, &out), PLD_TS_OK);
+  const PldTsResult& r = out->results[0];
+  ASSERT_EQ(r.status, PLD_TS_OK) << view(r.message);
+  EXPECT_NEAR(r.boxes[1].left, 2.0f, 1e-4);
+  pld_typeset_free(out);
+}
+
 // Several layouts and math requests in one batch: every leaf's content, in every
 // result, is readable and consistent (the arena's pointers into its own buffers).
 TEST(TypesetC, EveryLeafOfEveryLayoutIsReadable) {

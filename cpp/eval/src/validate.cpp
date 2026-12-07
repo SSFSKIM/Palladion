@@ -1,12 +1,17 @@
 #include "palladion/eval/validate.h"
 
+#include <algorithm>
+#include <limits>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/reads.h"
+#include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::eval {
@@ -263,22 +268,50 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   bool ok = true;
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  if (comp->reads() && comp->reads()->size())
-    ok = unimplemented(d, "Composition.reads: a read of another node is not evaluated yet (C3 V1, M2)") && ok;
-  if (const auto* g = comp->expr(); g && g->nodes())
-    for (std::uint32_t i = 0; i < g->nodes()->size(); ++i)
-      if (g->nodes()->Get(i)->op() == schema::ExprOp::Read) {
-        ok = unimplemented(d, "expression node " + std::to_string(i) +
-                                  ": a Read leaf is not evaluated yet (C3 V1, M2)") && ok;
+  if (const auto* reads = comp->reads())
+    for (std::uint32_t r = 0; r < reads->size(); ++r)
+      if (reads->Get(r)->captured()) {
+        ok = unimplemented(d, "Composition.reads[" + std::to_string(r) +
+                                  "]: a captured read is not evaluated yet (C3 V1, M3)") && ok;
         break;
       }
-  if (const auto* nodes = comp->nodes())
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (nodes->Get(i)->kind_type() == schema::NodeKind::Tracker) {
-        ok = unimplemented(d, "node " + std::to_string(i) + ": a Tracker is not evaluated yet (C3 V1, M2)") && ok;
-        break;
+  // A spring's bake evaluates its track's values without the scene: a read on a
+  // track that holds a spring waits for the bake order (C3 V1, M4).
+  if (const auto* tracks = comp->tracks(); tracks && comp->reads() && comp->reads()->size()) {
+    const Graph graph = from_schema(comp->expr());
+    for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+      const schema::Track& tr = *tracks->Get(t);
+      bool spring = false;
+      std::vector<std::uint32_t> roots;
+      auto add = [&](schema::Value type, const void* v) {
+        if (type == schema::Value::ExprRef && static_cast<const schema::ExprRef*>(v)->outputs())
+          for (std::uint32_t o : *static_cast<const schema::ExprRef*>(v)->outputs()) roots.push_back(o);
+      };
+      for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
+        const schema::Clip& clip = *tr.clips()->Get(c);
+        if (const auto* sp = clip.content_as_Spring()) {
+          spring = true;
+          add(sp->target_type(), sp->target());
+        } else if (const auto* tw = clip.content_as_Tween()) {
+          add(tw->from_type(), tw->from());
+          add(tw->to_type(), tw->to());
+          if (tw->rate() != kNone) roots.push_back(tw->rate());
+        } else if (const auto* ec = clip.content_as_ExprClip(); ec && ec->value() && ec->value()->outputs()) {
+          for (std::uint32_t o : *ec->value()->outputs()) roots.push_back(o);
+        }
       }
-  ok = refuse_property(pkg, schema::PropertyId::Value, "C3 V1, M2", d) && ok;
+      if (const auto* nodes = comp->nodes(); nodes && tr.node() < nodes->size())
+        if (const auto* props = nodes->Get(tr.node())->properties())
+          for (const schema::Property* p : *props)
+            if (p->id() == tr.property()) add(p->value_type(), p->value());
+      roots.erase(std::remove_if(roots.begin(), roots.end(), [&](std::uint32_t o) { return o >= graph.nodes.size(); }),
+                  roots.end());
+      if (spring && !reads_of(graph, roots).empty())
+        ok = unimplemented(d, "track " + std::to_string(t) +
+                                  ": a spring on a track whose values read another node is not baked yet (C3 V1, M4)") &&
+             ok;
+    }
+  }
   ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
   ok = refuse_property(pkg, schema::PropertyId::Geometry, "C3 V1, M3", d) && ok;
   each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
@@ -367,11 +400,16 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const Graph graph = from_schema(comp->expr());
   const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;
-  const std::vector<NodeFacts> facts = validate(graph, inputs, error);
-  if (facts.empty() && !graph.nodes.empty()) {
+  const std::vector<NodeFacts> own = validate(graph, inputs, error);
+  if (own.empty() && !graph.nodes.empty()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
   }
+  // Binding times through reads (reads.h), and the order they need: a cycle of
+  // reads is EXPR_READ_CYCLE.
+  const auto through = facts_through_reads(pkg, graph, own, diagnostics);
+  if (!through || !read_graph(pkg, graph, diagnostics)) return false;
+  const std::vector<NodeFacts>& facts = *through;
   bool ok = true;
   Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
@@ -393,11 +431,22 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
         std::string input = "a runtime input";
         if (slot && pkg.runtime_inputs() && pkg.runtime_inputs()->Get(*slot)->name())
           input = "runtime input '" + pkg.runtime_inputs()->Get(*slot)->name()->str() + "'";
+        else if (!slot && f.has_read)
+          input = "a runtime input, through what it reads of another node";
         ir::Diagnostic& d = diagnostics.add(
             ir::code("RUNTIME_INPUT_IN_BAKED_SINK"),
             ctx.sink + " is baked at build, but its value (" + ctx.path.substr(1) + ") depends on " + input +
                 (f.has_time ? " and on time" : "") +
                 ". Make it independent of the runtime input, or drive a property evaluated at run time.");
+        locate(d, pkg, ctx);
+        ok = false;
+        return;
+      }
+      if (!ctx.sink.empty() && f.has_read) {  // the bake that reads the scene: C3 V1, M4
+        ir::Diagnostic& d = diagnostics.add(
+            ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+            ctx.sink + " is baked at build, and its value (" + ctx.path.substr(1) +
+                ") reads another node, which a bake does not evaluate yet (C3 V1, M4)");
         locate(d, pkg, ctx);
         ok = false;
         return;
@@ -436,6 +485,107 @@ std::vector<std::string> baked_sink_fields() {
     for (const reflection::Field* f : *o->fields())
       if (ir::has_attribute(*f, "baked_sink")) out.push_back(std::string(short_name(*o)) + "." + f->name()->str());
   return out;
+}
+
+// ---------------------------------------------------------------- narrations (C1 K9)
+
+bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->narrations() : nullptr;
+  if (clips == nullptr || clips->size() == 0) return true;
+  const auto* blobs = pkg.blobs();
+  const auto* timing = comp->timing();
+  const auto* intervals = timing ? timing->intervals() : nullptr;
+  const std::uint32_t count = intervals ? intervals->size() : 0;
+  // The intervals under the root.
+  std::vector<char> under(count, 0);
+  if (timing && timing->root() < count) {
+    std::vector<std::uint32_t> stack{timing->root()};
+    while (!stack.empty()) {
+      const std::uint32_t i = stack.back();
+      stack.pop_back();
+      if (i >= count || under[i]) continue;
+      under[i] = 1;
+      if (const auto* c = intervals->Get(i)->children())
+        for (const std::uint32_t k : *c) stack.push_back(k);
+    }
+  }
+  const std::int64_t num = pkg.frame_rate() ? pkg.frame_rate()->num() : 0;
+  const std::int64_t den = pkg.frame_rate() ? pkg.frame_rate()->den() : 0;
+  bool ok = true;
+  for (std::uint32_t k = 0; k < clips->size(); ++k) {
+    const schema::NarrationClip* c = clips->Get(k);
+    const std::string name = "narration clip " + std::to_string(k) + (c->key() ? " \"" + c->key()->str() + "\"" : "");
+    auto fail = [&](const std::string& why) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"), name + ": " + why);
+      ok = false;
+    };
+    if (!blobs || c->blob() >= blobs->size()) {
+      fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
+    } else if (!blobs->Get(c->blob())->role() || blobs->Get(c->blob())->role()->string_view() != "narration") {
+      fail("its blob's role is not \"narration\"");
+    }
+    if (c->duration() <= 0) {
+      fail("its duration is not positive");
+      continue;
+    }
+    if (c->interval() >= count || !under[c->interval()]) {
+      fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
+      continue;
+    }
+    const schema::Interval* iv = intervals->Get(c->interval());
+    if (iv->group() != schema::IntervalGroup::Leaf) fail("its interval is not a leaf");
+    if (num > 0 && den > 0) {
+      const std::int64_t frame = kFlicksPerSecond * den / num;  // whole: the frame rate's check
+      if (c->duration() > std::numeric_limits<std::int64_t>::max() - frame) {
+        fail("its duration rounded up to the frame grid is not representable");
+        continue;
+      }
+      const std::int64_t rounded = (c->duration() + frame - 1) / frame * frame;
+      if (iv->min() != rounded || iv->preferred() != rounded || iv->max() != rounded)
+        fail("its interval's min, preferred and max must all be its duration rounded up to the frame grid (" +
+             std::to_string(rounded) + " Flicks)");
+    }
+  }
+  return ok;
+}
+
+bool check_narration_overlap(const schema::ScenePackage& pkg, std::span<const schema::SolvedInterval> solved,
+                             ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->narrations() : nullptr;
+  if (clips == nullptr || clips->size() < 2) return true;
+  auto name = [&](std::uint32_t k) {
+    const schema::NarrationClip* c = clips->Get(k);
+    return "narration " + std::to_string(k) + (c->key() ? " \"" + c->key()->str() + "\"" : std::string());
+  };
+  // In order of solved start, each clip against the one that plays latest so far: O(n log n),
+  // and one diagnostic per clip that starts while another still plays.
+  std::vector<std::uint32_t> order;
+  for (std::uint32_t k = 0; k < clips->size(); ++k)
+    if (clips->Get(k)->interval() < solved.size()) order.push_back(k);  // else check_narrations refused it
+  auto span = [&](std::uint32_t k) -> const schema::SolvedInterval& { return solved[clips->Get(k)->interval()]; };
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::uint32_t a, std::uint32_t b) { return span(a).start() < span(b).start(); });
+  bool ok = true;
+  for (std::size_t i = 1, latest = 0; i < order.size(); ++i) {
+    const std::uint32_t a = order[latest], b = order[i];
+    const std::int64_t from = span(b).start(), to = std::min(span(a).end(), span(b).end());
+    if (from < to) {
+      ir::Diagnostic& d = diagnostics.add(ir::code("NARRATION_OVERLAP"), name(std::min(a, b)) + " and " +
+                                                                            name(std::max(a, b)) +
+                                                                            " both play from frame " +
+                                                                            std::to_string(from) + " to frame " +
+                                                                            std::to_string(to - 1));
+      if (const schema::Provenance* p = comp->timing()->intervals()->Get(clips->Get(b)->interval())->provenance()) {
+        if (p->file()) d.file = p->file()->str();
+        d.line = p->line();
+      }
+      ok = false;
+    }
+    if (span(b).end() > span(a).end()) latest = i;
+  }
+  return ok;
 }
 
 }  // namespace palladion::eval

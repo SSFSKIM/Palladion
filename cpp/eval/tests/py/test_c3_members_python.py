@@ -274,7 +274,7 @@ def one(member: str) -> Scene:
 
 
 @pytest.mark.parametrize("member,named", [
-    ("Read", "Read"), ("Tracker", "Tracker"), ("value", "value"), ("stroke_scale", "stroke_scale"),
+    ("stroke_scale", "stroke_scale"),
     ("ProgressClip", "ProgressClip"), ("ExprPath", "ExprPath"), ("join", "join"), ("WarpClip", "WarpClip"),
     ("Morph", "Morph"), ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"),
 ])
@@ -285,9 +285,46 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
     assert "PACKAGE_INVALID" not in out, out
 
 
-@pytest.mark.parametrize("member", ["dash", "trim_start"])
-def test_the_build_accepts_each_member_v2_evaluates(tmp_path: FsPath, member: str) -> None:
+
+
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "dash", "trim_start"])
+def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
     p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
     assert p.returncode == 0, p.stdout + p.stderr
+
+
+def keys_of(tmp: FsPath, scene: Scene, name: str) -> list[str]:
+    wire, pkg = tmp / f"{name}.wire", tmp / f"{name}.pldn"
+    scene.write_wire(wire)
+    b = subprocess.run([PLD_IR, "build", str(wire), "-o", str(pkg)], capture_output=True, text=True)
+    assert b.returncode == 0, b.stdout + b.stderr
+    k = subprocess.run([PLD_IR, "keys", str(pkg)], capture_output=True, text=True)
+    assert k.returncode == 0, k.stderr
+    import json
+    return [json.loads(line)["frame_key"] for line in k.stdout.splitlines()]
+
+
+def test_a_tracker_drives_a_node_through_a_read_without_python(tmp_path: FsPath) -> None:
+    # ValueTracker(0) -> 3 driving x = 2 * value renders as a direct tween of x to 6:
+    # the package replays in pld-ir, with no Python, frame for frame.
+    def make(read: bool) -> Scene:
+        s = Scene(fps=30)
+        lead, b, tail = s.beat(0.2), s.beat(1), s.beat(0.2)
+        s.timeline = s.seq(lead, b, tail)
+        a = Path(*SQUARE, key="a")
+        a.stroke_width = 0.04
+        if read:
+            t = Tracker(key="t")
+            s.add(t, a)
+            t.tween("value", to=(3.0, 0.0), during=b)
+            a.translation = (t.read("value") * 2.0, 0.0, 0.0)
+        else:
+            s.add(a)
+            a.tween("translation", to=(6.0, 0.0, 0.0), during=b)
+        return s
+
+    via_read, direct = keys_of(tmp_path, make(True), "read"), keys_of(tmp_path, make(False), "direct")
+    assert via_read == direct
+    assert len(set(via_read)) > 20  # it moves

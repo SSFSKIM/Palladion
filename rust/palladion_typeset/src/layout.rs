@@ -100,13 +100,16 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                 if error.is_some() {
                     return Size::ZERO;
                 }
+                // Text wraps at the content box, in this size pass as in the final setting
+                // below: `avail` is already the content box (taffy subtracts padding and
+                // border from a known or styled width), while `known` is the border box.
                 let wrap = match leaf {
                     Leaf::Math(_) => None,
-                    Leaf::Text(_) => known.width.or(match avail.width {
+                    Leaf::Text(_) => match avail.width {
                         AvailableSpace::Definite(w) => Some(w),
                         AvailableSpace::MinContent => Some(0.0),
                         AvailableSpace::MaxContent => None,
-                    }),
+                    },
                 };
                 let key = (ctx.index, wrap.map(f32::to_bits));
                 if !measured.contains_key(&key) {

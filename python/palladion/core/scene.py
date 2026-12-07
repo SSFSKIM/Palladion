@@ -8,6 +8,7 @@ baked result are the build's.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import struct
@@ -55,6 +56,9 @@ class Scene:
         self._inputs: list[tuple[str, float, float, float, str]] = []
         self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
+        self._compiling = False
+        self._broken: str | None = None  # why a failed compiling() left the scene unusable
+        self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
 
     @property
     def frame_rate(self) -> Fraction:
@@ -84,19 +88,55 @@ class Scene:
         if not isinstance(sha256, str) or not _DIGEST.match(sha256):
             raise ValueError(f"a blob is named by its 64-hex-digit SHA-256 digest, not {sha256!r}; "
                              "a package never holds a URL")
-        self._blobs[bytes.fromhex(sha256)] = (int(size), role)
+        digest = bytes.fromhex(sha256)
+        if not role and digest in self._blobs:
+            role = self._blobs[digest][1]  # a role already given (a narration's) is kept
+        self._blobs[digest] = (int(size), role)
+
+    def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
+                  label: str = "", site=None) -> T.Interval:
+        """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
+        (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
+        audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
+        rounded up to the frame grid; place it like any interval. Pin a word at
+        `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
+        `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
+        site = T.site_of(site)  # checked before anything changes
+        duration = duration_flicks
+        if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
+            raise ValueError(f"a narration's duration_flicks is a positive whole number of Flicks, got {duration!r}")
+        held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
+        if held is not None and held[1] not in ("", "narration"):
+            raise ValueError(f"blob {sha256} is already named with role {held[1]!r}, not narration")
+        self.blob(sha256, size=size, role="narration")
+        f = self.frame
+        length = -(-duration // f) * f
+        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f, site=site)
+        self._intervals.append(iv)
+        self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
+        return iv
+
+    def frame_offset(self, offset_flicks: int) -> T.Flicks:
+        """`offset_flicks` (Flicks) rounded to the nearest whole frame, ties to the later frame,
+        as `Flicks`: how a word's offset into a narration becomes a bound the frame grid can
+        hold. Being `Flicks`, it passes to `constrain` as it is (a plain int there is seconds)."""
+        f = self.frame
+        return T.Flicks((2 * int(offset_flicks) + f) // (2 * f) * f)
 
     # -- time ------------------------------------------------------------------
-    def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "") -> T.Interval:
+    def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "",
+             site=None) -> T.Interval:
         """An interval of `duration` seconds. Fixed when that is a whole number of
         frames; otherwise free between the frames either side of it, preferring the
         exact duration. `min`/`max` replace either bound (hard, exact). `weight` is
         what a second off the preferred duration costs, relative to other beats."""
-        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame)
+        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame,
+                             site=site)
         self._intervals.append(iv)
         return iv
 
-    def _group(self, kind: int, items, label: str) -> T.Interval:
+    def _group(self, kind: int, items, label: str, site) -> T.Interval:
+        site = T.site_of(site)  # checked before anything changes
         if len({id(it) for it in items}) != len(items):
             raise ValueError("an interval appears twice in one group")
         for it in items:
@@ -107,37 +147,139 @@ class Scene:
         for it in items:
             self._grouped.add(id(it))
         # A group's own duration has no preference: its children's set it (weight 0).
-        iv = T.make_interval(None, weight=0.0, label=label, group=kind, children=items)
+        iv = T.make_interval(None, weight=0.0, label=label, group=kind, children=items, site=site)
         self._intervals.append(iv)
         return iv
 
-    def seq(self, *items: T.Interval, label: str = "") -> T.Interval:
+    def seq(self, *items: T.Interval, label: str = "", site=None) -> T.Interval:
         """Runs `items` back to back. The sequence ends with the last, or later if a
         constraint holds it, and only when none of `items` can stretch to meet it."""
-        return self._group(T.SEQUENTIAL, items, label)
+        return self._group(T.SEQUENTIAL, items, label, site)
 
-    def par(self, *items: T.Interval, label: str = "") -> T.Interval:
+    def par(self, *items: T.Interval, label: str = "", site=None) -> T.Interval:
         """Starts `items` together. The group ends with the item of the latest preferred
         end (the first such), which stretches before the group holds; the others
         finish when they finish."""
-        return self._group(T.PARALLEL, items, label)
+        return self._group(T.PARALLEL, items, label, site)
 
-    def cue(self, name: str, time) -> T.Cue:
-        c = T.Cue(name, T.to_flicks(time))
+    def cue(self, name: str, time, *, site=None) -> T.Cue:
+        c = T.Cue(name, T.to_flicks(time), T.site_of(site))
         self._cues.append(c)
         return c
 
-    def constrain(self, a, b, *, lo=None, hi=None, label: str = "") -> T.Constraint:
+    def constrain(self, a, b, *, lo=None, hi=None, label: str = "", site=None) -> T.Constraint:
         """Requires `b - a` in [lo, hi] (seconds or Flicks; None is unbounded)."""
         pa, pb = (x.point if isinstance(x, T.Cue) else x for x in (a, b))
         c = T.Constraint(pa, pb, T.INT64_MIN if lo is None else T.to_flicks(lo),
-                         T.INT64_MAX if hi is None else T.to_flicks(hi), label, call_site())
+                         T.INT64_MAX if hi is None else T.to_flicks(hi), label, T.site_of(site))
         self._constraints.append(c)
         return c
+
+    # -- transactions ------------------------------------------------------------
+    # The scene's own state a compile may change, restored by `compiling()`; the rest
+    # of its attributes are fixed at construction (tests enumerate both).
+    _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
+                 "_inputs", "_blobs", "_narrations")
+    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
+
+    @contextlib.contextmanager
+    def compiling(self, also=()):
+        """A transaction over the scene: when the block raises, the scene and every node
+        in its tree are as they were before it (nodes it attached are detached again),
+        and the exception propagates. `also` names nodes outside the tree the block may
+        change or attach (a timeline's own nodes): they and their subtrees are restored
+        the same way. Not re-entrant. If restoring itself fails, the scene is unusable:
+        `to_wire()` raises, naming that failure. Costs nothing unless used; on entry it
+        copies each node's state once."""
+        if self._compiling:
+            raise RuntimeError("Scene.compiling() is not re-entrant")
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
+        self._compiling = True
+        try:
+            saved = self._save(also)
+            try:
+                yield self
+            except BaseException as failure:
+                try:
+                    self._restore(saved)
+                except Exception as e:  # noqa: BLE001 - recorded, then the original propagates
+                    self._broken = (f"restoring it after {type(failure).__name__} in compiling() failed: "
+                                    f"{type(e).__name__}: {e}")
+                raise
+        finally:
+            self._compiling = False
+
+    @staticmethod
+    def _copied(v):
+        """A container or array copied, nested ones inside tuples included (Surface.mesh)."""
+        if isinstance(v, (list, set, dict, np.ndarray)):
+            return v.copy()
+        if isinstance(v, tuple) and any(isinstance(x, (list, set, dict, np.ndarray, tuple)) for x in v):
+            return tuple(Scene._copied(x) for x in v)
+        return v
+
+    def _save(self, also=()):
+        also = list(also)
+        scene = {}
+        for name in self._RESTORED:
+            v = getattr(self, name)
+            scene[name] = v.copy() if isinstance(v, (list, set, dict)) else v
+        # The scene's intervals, constraints and cues, and every clip, keep their identity
+        # (clips and constraints name intervals by it) and get their fields back.
+        records = [x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)]
+        nodes = []
+        seen = set()
+        stack = [self.root, *also]
+        while stack:
+            n = stack.pop()
+            if not isinstance(n, N.Node):
+                raise TypeError(f"compiling(also=...) takes nodes, not {type(n).__name__}")
+            if id(n) in seen:
+                continue
+            seen.add(id(n))
+            state = dict(vars(n))
+            for k, v in state.items():
+                state[k] = self._copied(v)
+            nodes.append((n, state))
+            records.extend(n._clips)
+            stack.extend(n.children)
+        fields = []
+        for x in records:
+            state = dict(vars(x))
+            for k, v in state.items():
+                state[k] = self._copied(v)
+            fields.append((x, state))
+        return scene, nodes, fields, list(also)
+
+    def _restore(self, saved) -> None:
+        scene, nodes, fields, also = saved
+        before = {id(n) for n, _ in nodes}
+        stack, walked = [self.root, *also], set()
+        while stack:  # nodes the block attached go back to having no parent
+            n = stack.pop()
+            if id(n) in walked:
+                continue
+            walked.add(id(n))
+            stack.extend(n.children)
+            if id(n) not in before and n.parent is not None and id(n.parent) in before:
+                n.parent = None
+        for n, state in nodes:
+            d = vars(n)
+            d.clear()
+            d.update(state)
+        for x, state in fields:
+            d = vars(x)
+            d.clear()
+            d.update(state)
+        for name, v in scene.items():
+            setattr(self, name, v)
 
     # -- output ------------------------------------------------------------------
     def to_wire(self) -> bytes:
         """The wire container for `pld-ir`."""
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
         return _Emitter(self).emit()
 
     def write_wire(self, path) -> None:
@@ -486,6 +628,20 @@ class _Emitter:
             fb.CueAddTime(b, c.time)
             cue_offsets.append(fb.CueEnd(b))
 
+        digests = sorted(s._blobs)
+        clip_offsets = []
+        for digest, iv, duration, key in s._narrations:
+            if id(iv) not in self.interval_index:
+                raise ValueError("a narration's interval is not one of this scene's")
+            k_off = self.string(key) if key else None
+            fb.NarrationClipStart(b)
+            fb.NarrationClipAddBlob(b, digests.index(digest))
+            fb.NarrationClipAddInterval(b, self.interval_index[id(iv)])
+            fb.NarrationClipAddDuration(b, duration)
+            if k_off is not None:
+                fb.NarrationClipAddKey(b, k_off)
+            clip_offsets.append(fb.NarrationClipEnd(b))
+
         expr = self.expr_graph()  # after every value has been indexed
         reads = []
         for r in self.graph.reads:
@@ -502,6 +658,7 @@ class _Emitter:
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
         cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
+        clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
         fb.CompositionAddExpr(b, expr)
@@ -510,6 +667,8 @@ class _Emitter:
         fb.CompositionAddCues(b, cues_vec)
         fb.CompositionAddBackground(b, fb.CreateVec3(b, *s.background))
         fb.CompositionAddFrameSize(b, fb.CreateVec2(b, *s.frame_size))
+        if clips_vec is not None:
+            fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
         composition = fb.CompositionEnd(b)
 

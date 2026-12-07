@@ -1,0 +1,57 @@
+// The `measure` job's messages (C1 FD3, FD14; owner K3): intrinsic sizes of equations
+// and text for the builder's float escape (root I1), answered through the typesetting
+// library (contract Y6) and cached by content under the cache root's typeset/.
+
+namespace palladion.daemon.wire;
+
+enum MeasureKind : ubyte {
+  Math = 1,  // source is a LaTeX math body, set in display style as Manim's MathTex
+  Text = 2,  // source is UTF-8 text
+}
+
+table MeasureItem {
+  kind: MeasureKind = Math;
+  source: string;
+  font: string;       // text: a bundled family; empty is the default text family
+  weight: uint16;     // text: CSS weight 100-900; 0 is 400
+  italic: bool;       // text
+  wrap_width: float;  // text: wrap width in em; 0 sets the text on one line
+}
+
+table MeasureRequest {
+  items: [MeasureItem];
+}
+
+// Bounds of the ink: x0, y0, x1, y1 in em, y up from the first baseline; zeros when
+// nothing is drawn.
+struct Ink {
+  x0: float;
+  y0: float;
+  x1: float;
+  y1: float;
+}
+
+// One item's measurement: the library's status (PLD_TS_* of palladion_typeset.h, 0 is
+// success) and message, and on success its box in em of the 10 pt base size: width,
+// height above and depth below the first baseline.
+table MeasureResult {
+  status: int32;
+  message: string;
+  width: float;
+  height: float;
+  depth: float;
+  ink: Ink;
+}
+
+// The payload of the job's Result: one result per item, in item order.
+table MeasureReply {
+  results: [MeasureResult];
+}
+
+// One entry of <cache root>/typeset/: the key it was stored under and its result.
+table TypesetCacheEntry {
+  key: [ubyte];
+  result: MeasureResult;
+}
+
+root_type MeasureRequest;
