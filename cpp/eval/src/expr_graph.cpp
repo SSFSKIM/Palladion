@@ -1,0 +1,272 @@
+#include "palladion/eval/expr_graph.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+
+#include <flatbuffers/flatbuffers.h>
+
+namespace palladion::eval {
+
+std::vector<std::uint32_t> ExprNode::operands() const {
+  if (!args.empty()) return args;
+  std::vector<std::uint32_t> out;
+  for (std::uint32_t o : {a, b, c})
+    if (o != kNone) out.push_back(o);
+  return out;
+}
+
+Graph from_schema(const schema::ExprGraph* graph) {
+  Graph g;
+  if (graph == nullptr || graph->nodes() == nullptr) return g;
+  g.nodes.reserve(graph->nodes()->size());
+  for (const schema::ExprNode* n : *graph->nodes()) {
+    ExprNode e;
+    e.op = n->op();
+    e.type = n->type();
+    e.a = n->a();
+    e.b = n->b();
+    e.c = n->c();
+    e.value = n->value();
+    e.index = n->index();
+    if (n->args()) e.args.assign(n->args()->begin(), n->args()->end());
+    g.nodes.push_back(std::move(e));
+  }
+  return g;
+}
+
+std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph) {
+  auto out = std::make_unique<schema::ExprGraphT>();
+  for (const ExprNode& n : graph.nodes) {
+    auto t = std::make_unique<schema::ExprNodeT>();
+    t->op = n.op;
+    t->type = n.type;
+    t->a = n.a;
+    t->b = n.b;
+    t->c = n.c;
+    t->value = n.value;
+    t->index = n.index;
+    t->args = n.args;
+    out->nodes.push_back(std::move(t));
+  }
+  return out;
+}
+
+std::vector<std::uint8_t> serialize(const Graph& graph) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  auto t = to_schema(graph);
+  fbb.Finish(schema::ExprGraph::Pack(fbb, t.get()));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+namespace {
+
+bool is_scalar_type(ExprType t) { return t == ExprType::F64 || t == ExprType::Bool; }
+
+bool operand_fits(Operand want, const ExprNode& operand) {
+  switch (want) {
+    case Operand::F64: return operand.type == ExprType::F64;
+    case Operand::Bool: return operand.type == ExprType::Bool;
+    case Operand::Any: return is_scalar_type(operand.type);
+    case Operand::Tuple: return operand.op == ExprOp::Loop && operand.type == ExprType::Tuple;
+  }
+  return false;
+}
+
+std::string at(std::uint32_t i, const ExprNode& n) {
+  const char* name = schema::EnumNameExprOp(n.op);
+  return "expression node " + std::to_string(i) + " (" + (name && *name ? name : "unknown op") + ")";
+}
+
+}  // namespace
+
+std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, std::string& error) {
+  const auto& nodes = graph.nodes;
+  std::vector<NodeFacts> facts(nodes.size());
+  auto fail = [&](std::uint32_t i, const std::string& what) {
+    error = at(i, nodes[i]) + ": " + what;
+    return std::vector<NodeFacts>{};
+  };
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const ExprNode& n = nodes[i];
+    const OpRow* row = find_op(static_cast<std::uint32_t>(n.op));
+    if (row == nullptr) return fail(i, "unknown op " + std::to_string(int(n.op)));
+    NodeFacts& f = facts[i];
+    if (row->flags & kVariadic) {
+      if (n.a != kNone || n.b != kNone || n.c != kNone) return fail(i, "a loop lists its operands in args");
+      if (n.args.empty() || n.args.size() % 2 != 0) return fail(i, "a loop has m initial values and m updates, m >= 1");
+      if (n.type != ExprType::Tuple) return fail(i, "a loop's type is Tuple");
+      if (n.index >= (1u << 24)) return fail(i, "the trip count is 2^24 or more (f32 counts below 2^24 exactly)");
+      f.states = static_cast<std::uint32_t>(n.args.size() / 2);
+    } else {
+      if (!n.args.empty()) return fail(i, "only a loop has args");
+      const std::uint32_t slots[3] = {n.a, n.b, n.c};
+      for (std::uint32_t k = 0; k < 3; ++k)
+        if ((k < row->arity) != (slots[k] != kNone))
+          return fail(i, "takes " + std::to_string(row->arity) + " operand(s) in a, b, c");
+    }
+    const std::vector<std::uint32_t> ops = n.operands();
+    for (std::uint32_t o : ops)
+      if (o >= i) return fail(i, "an operand does not precede it (topological order)");
+
+    // Types.
+    if (row->flags & kVariadic) {
+      for (std::uint32_t j = 0; j < f.states; ++j) {
+        const ExprType t0 = nodes[n.args[j]].type, t1 = nodes[n.args[f.states + j]].type;
+        if (!is_scalar_type(t0) || t0 != t1)
+          return fail(i, "state " + std::to_string(j) + "'s initial value and update differ in type or are not scalars");
+      }
+    } else {
+      for (std::uint32_t k = 0; k < row->arity; ++k)
+        if (!operand_fits(row->operands[k], nodes[ops[k]])) return fail(i, "operand " + std::to_string(k) + " has the wrong type");
+      switch (n.op) {
+        case ExprOp::Const:
+          if (!is_scalar_type(n.type)) return fail(i, "a constant is F64 or Bool");
+          if (n.type == ExprType::Bool && n.value != 0 && n.value != 1) return fail(i, "a Bool constant is 0 or 1");
+          break;
+        case ExprOp::Select:
+          if (nodes[n.b].type != nodes[n.c].type || n.type != nodes[n.b].type)
+            return fail(i, "both branches and the result have one type");
+          break;
+        case ExprOp::LoopState:
+          if (!is_scalar_type(n.type)) return fail(i, "a loop state is F64 or Bool");
+          break;
+        case ExprOp::LoopResult: {
+          const NodeFacts& loop = facts[n.a];
+          if (n.index >= loop.states) return fail(i, "reads a state the loop does not have");
+          if (n.type != nodes[nodes[n.a].args[n.index]].type) return fail(i, "its type is not the state's");
+          break;
+        }
+        default:
+          if (row->result == Operand::F64 && n.type != ExprType::F64) return fail(i, "the result is F64");
+          if (row->result == Operand::Bool && n.type != ExprType::Bool) return fail(i, "the result is Bool");
+      }
+    }
+    if (n.op == ExprOp::RuntimeInput && n.index >= input_count)
+      return fail(i, "runtime-input slot " + std::to_string(n.index) + " is not declared");
+
+    // Facts.
+    f.has_time = n.op == ExprOp::Time;
+    f.has_runtime_input = n.op == ExprOp::RuntimeInput;
+    f.params = n.op == ExprOp::Param ? n.index + 1 : 0;
+    for (std::uint32_t o : ops) {
+      f.has_time |= facts[o].has_time;
+      f.has_runtime_input |= facts[o].has_runtime_input;
+      f.params = std::max(f.params, facts[o].params);
+    }
+    if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) {
+      f.free = true;
+    } else if (n.op == ExprOp::Loop) {
+      for (std::uint32_t j = 0; j < f.states; ++j) f.free |= facts[n.args[j]].free;
+    } else {
+      for (std::uint32_t o : ops) f.free |= facts[o].free;
+    }
+  }
+
+  // Every LoopState names a state of each loop whose body holds it, with its type.
+  std::vector<std::uint32_t> mark(nodes.size(), kNone), stack;
+  for (std::uint32_t l = 0; l < nodes.size(); ++l) {
+    if (nodes[l].op != ExprOp::Loop) continue;
+    const std::uint32_t m = facts[l].states;
+    stack.assign(nodes[l].args.begin() + m, nodes[l].args.end());
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (!facts[x].free || mark[x] == l) continue;
+      mark[x] = l;
+      const ExprNode& n = nodes[x];
+      if (n.op == ExprOp::LoopState) {
+        if (n.index >= m) return fail(x, "reads state " + std::to_string(n.index) + " of a loop with " + std::to_string(m));
+        if (n.type != nodes[nodes[l].args[n.index]].type) return fail(x, "its type is not the loop state's");
+      }
+      if (n.op == ExprOp::Loop)
+        stack.insert(stack.end(), n.args.begin(), n.args.begin() + facts[x].states);
+      else
+        for (std::uint32_t o : n.operands()) stack.push_back(o);
+    }
+  }
+  return facts;
+}
+
+// ------------------------------------------------------------------ Builder
+
+Builder::E Builder::add(ExprNode n) {
+  const std::uint64_t bits = n.op == ExprOp::Const ? std::bit_cast<std::uint64_t>(n.value) : 0;
+  auto key = std::make_tuple(int(n.op), int(n.type), n.a, n.b, n.c, bits, n.index, n.args);
+  auto it = memo_.find(key);
+  if (it != memo_.end()) return {this, it->second};
+  graph.nodes.push_back(std::move(n));
+  const auto id = static_cast<std::uint32_t>(graph.nodes.size() - 1);
+  memo_.emplace(std::move(key), id);
+  return {this, id};
+}
+
+Builder::E Builder::constant(double v) { return add({.op = ExprOp::Const, .value = v}); }
+Builder::E Builder::boolean(bool v) {
+  return add({.op = ExprOp::Const, .type = ExprType::Bool, .value = v ? 1.0 : 0.0});
+}
+Builder::E Builder::time() { return add({.op = ExprOp::Time}); }
+Builder::E Builder::param(std::uint32_t i) { return add({.op = ExprOp::Param, .index = i}); }
+Builder::E Builder::runtime_input(std::uint32_t slot) { return add({.op = ExprOp::RuntimeInput, .index = slot}); }
+
+Builder::E Builder::op(ExprOp op, E a) {
+  const OpRow& row = op_row(op);
+  return add({.op = op, .type = row.result == Operand::Bool ? ExprType::Bool : ExprType::F64, .a = a.id});
+}
+Builder::E Builder::op(ExprOp op, E a, E b) {
+  const OpRow& row = op_row(op);
+  return add({.op = op, .type = row.result == Operand::Bool ? ExprType::Bool : ExprType::F64, .a = a.id, .b = b.id});
+}
+Builder::E Builder::op(ExprOp op, E a, E b, E c) {
+  const ExprType t = op == ExprOp::Select ? type_of(b.id) : ExprType::F64;
+  return add({.op = op, .type = t, .a = a.id, .b = b.id, .c = c.id});
+}
+
+std::vector<Builder::E> Builder::loop(std::uint32_t count, std::vector<E> init,
+                                      const std::function<std::vector<E>(E, std::span<const E>)>& body) {
+  std::vector<E> states;
+  for (std::uint32_t j = 0; j < init.size(); ++j)
+    states.push_back(add({.op = ExprOp::LoopState, .type = type_of(init[j].id), .index = j}));
+  const E k = add({.op = ExprOp::LoopIndex});
+  std::vector<E> next = body(k, states);
+  ExprNode loop{.op = ExprOp::Loop, .type = ExprType::Tuple, .index = count};
+  for (E e : init) loop.args.push_back(e.id);
+  for (E e : next) loop.args.push_back(e.id);
+  const E l = add(std::move(loop));
+  std::vector<E> out;
+  for (std::uint32_t j = 0; j < init.size(); ++j)
+    out.push_back(add({.op = ExprOp::LoopResult, .type = type_of(init[j].id), .a = l.id, .index = j}));
+  return out;
+}
+
+E operator+(E a, E b) { return a.b->op(ExprOp::Add, a, b); }
+E operator-(E a, E b) { return a.b->op(ExprOp::Sub, a, b); }
+E operator*(E a, E b) { return a.b->op(ExprOp::Mul, a, b); }
+E operator/(E a, E b) { return a.b->op(ExprOp::Div, a, b); }
+E operator-(E a) { return a.b->op(ExprOp::Neg, a); }
+E operator+(E a, double k) { return a + a.b->constant(k); }
+E operator+(double k, E a) { return a.b->constant(k) + a; }
+E operator-(E a, double k) { return a - a.b->constant(k); }
+E operator-(double k, E a) { return a.b->constant(k) - a; }
+E operator*(E a, double k) { return a * a.b->constant(k); }
+E operator*(double k, E a) { return a.b->constant(k) * a; }
+E operator/(E a, double k) { return a / a.b->constant(k); }
+E operator/(double k, E a) { return a.b->constant(k) / a; }
+E pow(E a, E b) { return a.b->op(ExprOp::Pow, a, b); }
+E sin(E a) { return a.b->op(ExprOp::Sin, a); }
+E cos(E a) { return a.b->op(ExprOp::Cos, a); }
+E tan(E a) { return a.b->op(ExprOp::Tan, a); }
+E exp(E a) { return a.b->op(ExprOp::Exp, a); }
+E log(E a) { return a.b->op(ExprOp::Log, a); }
+E sqrt(E a) { return a.b->op(ExprOp::Sqrt, a); }
+E abs(E a) { return a.b->op(ExprOp::Abs, a); }
+E floor(E a) { return a.b->op(ExprOp::Floor, a); }
+E min(E a, E b) { return a.b->op(ExprOp::Min, a, b); }
+E max(E a, E b) { return a.b->op(ExprOp::Max, a, b); }
+E lt(E a, E b) { return a.b->op(ExprOp::Lt, a, b); }
+E eq(E a, E b) { return a.b->op(ExprOp::Eq, a, b); }
+E select(E c, E a, E b) { return c.b->op(ExprOp::Select, c, a, b); }
+
+}  // namespace palladion::eval

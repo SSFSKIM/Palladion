@@ -4,6 +4,7 @@
 #include <cstring>
 #include <numeric>
 
+#include "palladion/eval/validate.h"
 #include "palladion/ir/node_id.h"
 #include "palladion/ir/reflect.h"
 
@@ -119,6 +120,8 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   fbb.ForceDefaults(true);
   fbb.Finish(schema::ScenePackage::Pack(fbb, pkg.get()), schema::ScenePackageIdentifier());
   std::span<const std::uint8_t> packed(fbb.GetBufferPointer(), fbb.GetSize());
+  // Expressions and binding times, on the packed IR so diagnostics carry node ids.
+  if (!eval::validate_expressions(*schema::GetScenePackage(packed.data()), diagnostics)) return std::nullopt;
 
   BuiltPackage out;
   out.ir_hash = canonical_hash(*schema::GetScenePackage(packed.data()));

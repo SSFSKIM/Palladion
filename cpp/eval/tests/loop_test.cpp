@@ -1,0 +1,199 @@
+// Loop nodes (FD4: bounded loops with a constant trip count, never unrolled): a loop
+// evaluates bit for bit as its unrolled form in every evaluator, nests, carries
+// several states of either type, and is validated.
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/testing/reference_exprs.h"
+
+namespace palladion::eval {
+namespace {
+
+using testing::ReferenceExpr;
+
+std::uint64_t bits(double v) { return std::bit_cast<std::uint64_t>(v); }
+
+Program compile(const Graph& g, std::span<const std::uint32_t> outputs, std::uint32_t params) {
+  std::string error;
+  auto p = Program::compile(g, outputs, params, 0, error);
+  EXPECT_TRUE(p) << error;
+  return std::move(*p);
+}
+
+void expect_identical(const ReferenceExpr& loop, const ReferenceExpr& unrolled) {
+  ASSERT_LT(loop.graph.nodes.size(), unrolled.graph.nodes.size()) << loop.id << " is not smaller as a loop";
+  const Program a = compile(loop.graph, loop.outputs, loop.params);
+  const Program b = compile(unrolled.graph, unrolled.outputs, unrolled.params);
+  std::vector<Dual> da(3), db(3);
+  std::vector<Err> ea(3), eb(3);
+  std::vector<Interval> ia(3), ib(3);
+  for (const auto& s : testing::sample_points(loop)) {
+    const Point pt{loop.time, {}, std::span<const double>(s.data(), loop.params)};
+    a.bound(pt, da, ea);
+    b.bound(pt, db, eb);
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_EQ(bits(da[k].v), bits(db[k].v)) << loop.id << " at " << s[0];
+      for (int t = 0; t < kTangents; ++t)
+        EXPECT_EQ(bits(da[k].d[t]), bits(db[k].d[t])) << loop.id << " tangent " << t << " at " << s[0];
+      // The f32 bounds differ: the loop computes its coefficients from k in f32,
+      // where the unrolled form rounds each once as a constant (evaluator_test
+      // checks the loop's own bound).
+    }
+    const Interval box[1] = {Interval::of(s[0], s[0] + 0.01)};
+    a.evaluate(Box{Interval::point(loop.time), {}, box}, ia);
+    b.evaluate(Box{Interval::point(loop.time), {}, box}, ib);
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_EQ(bits(ia[k].lo), bits(ib[k].lo)) << loop.id;
+      EXPECT_EQ(bits(ia[k].hi), bits(ib[k].hi)) << loop.id;
+    }
+  }
+}
+
+TEST(Loops, TheS5SumsEvaluateAsTheirUnrolledForms) {
+  const auto loops = testing::reference_expressions(true), unrolled = testing::reference_expressions(false);
+  int compared = 0;
+  for (std::size_t i = 0; i < loops.size(); ++i) {
+    if (!loops[i].tagged("loop")) continue;
+    expect_identical(loops[i], unrolled[i]);
+    ++compared;
+  }
+  EXPECT_EQ(compared, 2);  // E09, E15
+}
+
+TEST(Loops, TwoHundredTermEpicyclesAreOneLoop) {
+  const ReferenceExpr loop = testing::epicycles(200), unrolled = testing::epicycles(200, false);
+  EXPECT_LT(loop.graph.nodes.size(), 40u);
+  EXPECT_GT(unrolled.graph.nodes.size(), 2000u);
+  expect_identical(loop, unrolled);
+}
+
+TEST(Loops, NestedLoopsAndStatesOfBothTypes) {
+  // sum_{i<4} sum_{j<5} (i + 1) * x^j, with the inner loop carrying i as a state,
+  // and a Bool state that records whether any partial sum passed a threshold.
+  Builder b;
+  const E x = b.param(0);
+  const auto outer = b.loop(4, {b.constant(0), b.boolean(false)}, [&](E i, std::span<const E> s) -> std::vector<E> {
+    const auto inner = b.loop(5, {b.constant(0), b.constant(1), i + 1.0}, [&](E, std::span<const E> t) -> std::vector<E> {
+      return {t[0] + t[2] * t[1], t[1] * x, t[2]};
+    });
+    const E sum = s[0] + inner[0];
+    return {sum, b.op(ExprOp::Or, s[1], lt(b.constant(20), sum))};
+  });
+  const std::uint32_t outputs[2] = {outer[0].id, outer[1].id};
+  const Program p = compile(b.graph, outputs, 1);
+  for (double xv : {-1.5, 0.0, 0.5, 2.0}) {
+    double want = 0;
+    bool passed = false;
+    for (int i = 0; i < 4; ++i) {
+      double inner = 0, power = 1;
+      for (int j = 0; j < 5; ++j) {
+        inner = inner + (i + 1.0) * power;
+        power = power * xv;
+      }
+      want = want + inner;
+      passed = passed || 20 < want;
+    }
+    std::vector<double> v(2);
+    const double at[1] = {xv};
+    p.evaluate(Point{0, {}, at}, v);
+    EXPECT_EQ(bits(v[0]), bits(want)) << xv;
+    EXPECT_EQ(v[1], passed ? 1.0 : 0.0) << xv;
+    // d/dx = sum_i (i + 1) sum_j j x^(j-1)
+    std::vector<Dual> d(2);
+    p.evaluate(Point{0, {}, at}, d);
+    double dwant = 0;
+    for (int i = 0; i < 4; ++i)
+      for (int j = 1; j < 5; ++j) dwant += (i + 1.0) * j * std::pow(xv, j - 1);
+    EXPECT_NEAR(d[0].d[0], dwant, 1e-12 * std::max(1.0, std::fabs(dwant))) << xv;
+  }
+}
+
+TEST(Loops, ZeroIterationsYieldTheInitialValues) {
+  Builder b;
+  const E x = b.param(0);
+  const auto out = b.loop(0, {x * 2.0}, [&](E k, std::span<const E> s) -> std::vector<E> { return {s[0] + k}; });
+  const std::uint32_t outputs[1] = {out[0].id};
+  const Program p = compile(b.graph, outputs, 1);
+  std::vector<double> v(1);
+  const double at[1] = {3.0};
+  p.evaluate(Point{0, {}, at}, v);
+  EXPECT_EQ(v[0], 6.0);
+}
+
+TEST(Loops, IntervalsIterateTheStates) {
+  // x_{k+1} = x_k / 2 + k from x_0 in [0, 1]: four iterations.
+  Builder b;
+  const auto out = b.loop(4, {b.param(0)}, [&](E k, std::span<const E> s) -> std::vector<E> { return {s[0] / 2.0 + k}; });
+  const std::uint32_t outputs[1] = {out[0].id};
+  const Program p = compile(b.graph, outputs, 1);
+  std::vector<Interval> iv(1);
+  const Interval box[1] = {Interval::of(0, 1)};
+  p.evaluate(Box{Interval::point(0), {}, box}, iv);
+  auto run = [](double x) {
+    for (int k = 0; k < 4; ++k) x = x / 2 + k;
+    return x;
+  };
+  EXPECT_EQ(iv[0].lo, run(0));
+  EXPECT_EQ(iv[0].hi, run(1));
+  EXPECT_FALSE(iv[0].may_jump);
+}
+
+std::string compile_error(const Graph& g, std::uint32_t output, std::uint32_t params = 1) {
+  std::string error;
+  const std::uint32_t outputs[1] = {output};
+  auto p = Program::compile(g, outputs, params, 0, error);
+  return p ? "" : error;
+}
+
+TEST(Loops, InvalidLoopsAreRefused) {
+  {
+    Builder b;
+    const E k = b.op(ExprOp::Sin, b.param(0)) + b.loop(1, {b.constant(0)}, [](E k, std::span<const E>) -> std::vector<E> { return {k}; })[0];
+    EXPECT_EQ(compile_error(b.graph, k.id), "");
+  }
+  {
+    Builder b;
+    std::uint32_t index_id = kNone;
+    b.loop(2, {b.constant(0)}, [&](E k, std::span<const E> s) -> std::vector<E> {
+      index_id = k.id;
+      return {s[0] + k};
+    });
+    const E outside = E{&b, index_id} + 1.0;
+    EXPECT_NE(compile_error(b.graph, outside.id).find("loop variable outside its loop"), std::string::npos);
+  }
+  {
+    Graph g;  // LoopState 1 of a one-state loop
+    g.nodes.push_back({.op = ExprOp::Const});
+    g.nodes.push_back({.op = ExprOp::LoopState, .index = 1});
+    g.nodes.push_back({.op = ExprOp::Loop, .type = ExprType::Tuple, .index = 3, .args = {0, 1}});
+    g.nodes.push_back({.op = ExprOp::LoopResult, .a = 2, .index = 0});
+    EXPECT_NE(compile_error(g, 3).find("reads state 1 of a loop with 1"), std::string::npos) << compile_error(g, 3);
+  }
+  {
+    Graph g;  // an F64 initial value with a Bool update
+    g.nodes.push_back({.op = ExprOp::Const});
+    g.nodes.push_back({.op = ExprOp::Const, .type = ExprType::Bool, .value = 1});
+    g.nodes.push_back({.op = ExprOp::Loop, .type = ExprType::Tuple, .index = 3, .args = {0, 1}});
+    g.nodes.push_back({.op = ExprOp::LoopResult, .a = 2, .index = 0});
+    EXPECT_NE(compile_error(g, 3).find("differ in type"), std::string::npos) << compile_error(g, 3);
+  }
+  {
+    Graph g;  // 2^24 iterations
+    g.nodes.push_back({.op = ExprOp::Const});
+    g.nodes.push_back({.op = ExprOp::Loop, .type = ExprType::Tuple, .index = 1u << 24, .args = {0, 0}});
+    g.nodes.push_back({.op = ExprOp::LoopResult, .a = 1, .index = 0});
+    EXPECT_NE(compile_error(g, 2).find("2^24"), std::string::npos) << compile_error(g, 2);
+  }
+  {
+    Graph g;  // a loop read directly instead of through LoopResult
+    g.nodes.push_back({.op = ExprOp::Const});
+    g.nodes.push_back({.op = ExprOp::Loop, .type = ExprType::Tuple, .index = 2, .args = {0, 0}});
+    EXPECT_NE(compile_error(g, 1).find("LoopResult"), std::string::npos) << compile_error(g, 1);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval
