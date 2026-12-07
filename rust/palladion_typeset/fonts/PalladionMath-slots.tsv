@@ -1,0 +1,61 @@
+# Palladion Math: the positions of cmr, cmmi and cmsy that change 6 does not correct
+# (make_palladion_math.py, SLOTS). Columns: TFM family, octal position, reason.
+cmr	013	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	014	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	015	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	016	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	017	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	020	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	021	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	022	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	023	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	024	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	025	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	026	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	027	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	030	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	031	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	032	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	033	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	034	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	035	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	036	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	037	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	040	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	042	residue: mitex sets the ASCII character, another glyph than cmr's closing quote
+cmr	047	the quote is \prime through its math code "8000 (change 2)
+cmr	052	its math code points to another font's character (fontmath.ltx), corrected there
+cmr	054	its math code points to another font's character (fontmath.ltx), corrected there
+cmr	055	its math code points to another font's character (fontmath.ltx), corrected there
+cmr	056	its math code points to another font's character (fontmath.ltx), corrected there
+cmr	057	its math code points to another font's character (fontmath.ltx), corrected there
+cmr	074	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	076	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	134	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	136	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	137	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	140	residue: mitex sets the ASCII character, another glyph than cmr's opening quote
+cmr	173	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	174	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	175	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmr	176	a math accent: placed from the MATH table's accent glyph, not this slot
+cmr	177	a text character: no math code of fontmath.ltx or plain.tex reaches it
+cmmi	054	residue: \lhook, a piece of \hookrightarrow; no Unicode character
+cmmi	055	residue: \rhook, a piece of \hookleftarrow; no Unicode character
+cmmi	060	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	061	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	062	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	063	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	064	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	065	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	066	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	067	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	070	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	071	old-style digit: reached only by \oldstylenums, which the library does not set
+cmmi	176	a math accent: placed from the MATH table's accent glyph, not this slot
+cmmi	177	a math accent: placed from the MATH table's accent glyph, not this slot
+cmsy	016	\circ: change 3 (cmsy's ring at each size)
+cmsy	060	\prime: change 2 (cmsy7's and cmsy5's widths)
+cmsy	066	\not: the library sets a negated relation as its Unicode character
+cmsy	067	residue: \mapstochar, a piece of \mapsto; no Unicode character
+cmsy	163	residue: mitex sets \smallint as \int's character, the cmex integral

@@ -17,6 +17,7 @@ parameter of Knuth's METAFONT sources. The output is reproducible (no timestamp 
 import copy
 import hashlib
 import math
+import os
 import re
 import subprocess
 import sys
@@ -132,16 +133,19 @@ CMEX_ITALICS = {"integral": 0o122, "integral.v1": 0o132, "contourintegral": 0o11
 # no variant at a size gets one, its 10 pt outline at that size centred in the TFM's
 # advance (the metric is exact, the outline is not the 7 pt or 5 pt design), added to the
 # `ssty` alternates with the base glyph's stretch constructions and accent attachment.
-# Glyphs that are another design than Computer Modern's keep their metrics (OTHER_DESIGN:
-# their 10 pt ink is 11-71% wider or narrower than latex draws the cmsy character, and
-# most would overrun their neighbours if centred in its advance); the prime keeps change
-# 2's. TFM_CHARS maps a position to the character the library sets for it.
+# Glyphs that are another design than Computer Modern's (OTHER_DESIGN: their 10 pt ink is
+# 11-71% wider or narrower than latex draws the cmsy character) take the metrics all the
+# same, the outline centred as for a made variant: the metric is exact, the outline is not
+# cmsy's. TFM_CHARS maps a position to the character the library sets for it; SLOTS gives
+# the reason each other position of the three fonts is not corrected here, and the
+# generator refuses a position with neither (PalladionMath-slots.tsv records them).
 TFM_CHARS = {
     "cmr": {0o000: 0x0393, 0o001: 0x0394, 0o002: 0x0398, 0o003: 0x039B, 0o004: 0x039E,
             0o005: 0x03A0, 0o006: 0x03A3, 0o007: 0x03A5, 0o010: 0x03A6, 0o011: 0x03A8,
             0o012: 0x03A9, 0o041: 0x0021, 0o050: 0x0028, 0o051: 0x0029, 0o053: 0x002B,
             **{0o060 + i: 0x0030 + i for i in range(10)}, 0o072: 0x003A, 0o073: 0x003B,
             0o075: 0x003D, 0o077: 0x003F, **{0o101 + i: 0x0041 + i for i in range(26)},
+            0o043: 0x0023, 0o044: 0x0024, 0o045: 0x0025, 0o046: 0x0026, 0o100: 0x0040,
             0o133: 0x005B, 0o135: 0x005D, **{0o141 + i: 0x0061 + i for i in range(26)}},
     "cmmi": {**CMMI, 0o050: 0x21BC, 0o051: 0x21BD, 0o052: 0x21C0, 0o053: 0x21C1, 0o056: 0x25B9,
              0o057: 0x25C3, 0o072: 0x002E, 0o073: 0x002C, 0o074: 0x003C, 0o075: 0x002F,
@@ -168,15 +172,38 @@ TFM_CHARS = {
              0o136: 0x2227, 0o137: 0x2228, 0o140: 0x22A2, 0o141: 0x22A3, 0o142: 0x230A,
              0o143: 0x230B, 0o144: 0x2308, 0o145: 0x2309, 0o146: 0x007B, 0o147: 0x007D,
              0o150: 0x27E8, 0o151: 0x27E9, 0o152: 0x007C, 0o153: 0x2016, 0o154: 0x2195,
-             0o155: 0x21D5, 0o156: 0x005C, 0o157: 0x2240, 0o161: 0x2210, 0o162: 0x2207,
+             0o155: 0x21D5, 0o156: 0x005C, 0o157: 0x2240, 0o160: 0x221A, 0o161: 0x2210, 0o162: 0x2207,
              0o164: 0x2294, 0o165: 0x2293, 0o166: 0x2291, 0o167: 0x2292, 0o170: 0x00A7,
              0o171: 0x2020, 0o172: 0x2021, 0o173: 0x00B6, 0o174: 0x2663, 0o175: 0x25C7,
              0o176: 0x2661, 0o177: 0x2660},
 }
 SUFFIXES = (".st", ".sts")
-# \emptyset \Re \Im \bigtriangleup \bigtriangledown \amalg \diamondsuit (\surd is set as a
-# radical and \smallint as an integral, neither from cmsy)
+# \emptyset \Re \Im \bigtriangleup \bigtriangledown \amalg \diamondsuit
 OTHER_DESIGN = {("cmsy", p) for p in (0o073, 0o074, 0o075, 0o064, 0o065, 0o161, 0o175)}
+_TEXT = "a text character: no math code of fontmath.ltx or plain.tex reaches it"
+_ELSEWHERE = "its math code points to another font's character (fontmath.ltx), corrected there"
+_ACCENT = "a math accent: placed from the MATH table's accent glyph, not this slot"
+SLOTS = {
+    "cmr": {**{p: _TEXT for p in (0o013, 0o014, 0o015, 0o016, 0o017, 0o020, 0o021, 0o031, 0o032,
+                                  0o033, 0o034, 0o035, 0o036, 0o037, 0o040, 0o074, 0o076,
+                                  0o134, 0o173, 0o174, 0o175, 0o177)},
+            **{p: _ACCENT for p in (0o022, 0o023, 0o024, 0o025, 0o026, 0o027, 0o030, 0o136,
+                                    0o137, 0o176)},
+            **{p: _ELSEWHERE for p in (0o052, 0o054, 0o055, 0o056, 0o057)},
+            0o047: "the quote is \\prime through its math code \"8000 (change 2)",
+            0o042: "residue: mitex sets the ASCII character, another glyph than cmr's closing quote",
+            0o140: "residue: mitex sets the ASCII character, another glyph than cmr's opening quote"},
+    "cmmi": {**{p: "old-style digit: reached only by \\oldstylenums, which the library does not set"
+                for p in range(0o060, 0o072)},
+             0o054: "residue: \\lhook, a piece of \\hookrightarrow; no Unicode character",
+             0o055: "residue: \\rhook, a piece of \\hookleftarrow; no Unicode character",
+             0o176: _ACCENT, 0o177: _ACCENT},
+    "cmsy": {0o016: "\\circ: change 3 (cmsy's ring at each size)",
+             0o060: "\\prime: change 2 (cmsy7's and cmsy5's widths)",
+             0o066: "\\not: the library sets a negated relation as its Unicode character",
+             0o067: "residue: \\mapstochar, a piece of \\mapsto; no Unicode character",
+             0o163: "residue: mitex sets \\smallint as \\int's character, the cmex integral"},
+}
 
 FAMILY = "Palladion Math"
 POSTSCRIPT = "PalladionMath-Regular"
@@ -316,9 +343,6 @@ def script_metrics(font, ssty):
         metrics = [tfm(family + size) for _, size in SIZES]
         for position, code in sorted(chars.items()):
             base = cmap[code]
-            if (family, position) in OTHER_DESIGN:
-                rows.append((base, family, position, "all", "-", "-", "kept: another design", "-", "-"))
-                continue
             for level, (suffix, size) in enumerate(SIZES):
                 wd, _, _, ic = metrics[level][position]
                 advance, correction = round(wd * 1000), round(ic * 1000)
@@ -342,7 +366,8 @@ def script_metrics(font, ssty):
                 italics[glyph] = correction
                 was = 0 if made else before.get(glyph, 0)
                 if made or old != advance or was != correction:
-                    rows.append((glyph, family, position, size, old, advance, "new" if made else "", was, correction))
+                    note = "new" if made else "another design" if (family, position) in OTHER_DESIGN else ""
+                    rows.append((glyph, family, position, size, old, advance, note, was, correction))
     return italics, rows
 
 
@@ -453,6 +478,21 @@ def ring(font, wd, ht, dp, rule):
     return round(wd * 1000), draw
 
 
+def write_slots(path):
+    """Every position of cmr10, cmmi10 and cmsy10 that change 6 does not correct, with why;
+    a position with neither a character nor a reason stops the generator."""
+    with open(path, "w") as f:
+        f.write("# Palladion Math: the positions of cmr, cmmi and cmsy that change 6 does not correct\n"
+                "# (make_palladion_math.py, SLOTS). Columns: TFM family, octal position, reason.\n")
+        for family in TFM_CHARS:
+            for position in sorted(tfm(family + "10")):
+                if position in TFM_CHARS[family]:
+                    continue
+                if position not in SLOTS[family]:
+                    sys.exit(f"make_palladion_math.py: {family} '{position:03o} has no character and no reason")
+                f.write(f"{family}\t{position:03o}\t{SLOTS[family][position]}\n")
+
+
 def main(src, dst, record_path, kerns_path):
     digest = hashlib.sha256(open(src, "rb").read()).hexdigest()
     if digest != SOURCE_SHA256:
@@ -524,6 +564,7 @@ def main(src, dst, record_path, kerns_path):
     top.FamilyName = FAMILY
     font.save(dst)
     write_operator_kerns(kerns_path)
+    write_slots(os.path.join(os.path.dirname(os.path.abspath(record_path)), "PalladionMath-slots.tsv"))
     print(f"{dst}: sha256 {hashlib.sha256(open(dst, 'rb').read()).hexdigest()}")
 
 

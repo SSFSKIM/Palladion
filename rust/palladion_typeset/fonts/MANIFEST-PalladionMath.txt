@@ -9,5 +9,6 @@ LPPL-1.3c.txt                  the LaTeX Project Public License, version 1.3c
 make_palladion_math.py         the script that derives the font from the original
 PalladionMath-metrics.tsv      the record of the advances and italic corrections taken
                                from Computer Modern's TFM files (change 6)
+PalladionMath-slots.tsv        the positions of cmr, cmmi and cmsy change 6 leaves, with why
 operator-kerns.tsv             cmr7's and cmr5's kerns between letters, which the library
                                puts between the letters of operator names in scripts

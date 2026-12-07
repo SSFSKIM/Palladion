@@ -396,6 +396,12 @@ fn script_glyphs_take_the_seven_and_five_point_widths() {
     // that font's width, not its 10 pt glyph's scaled. Ink widths measured with latex:
     for (tex, w) in [
         (r"p_{1\to 2\to 3}", 3.287),
+        // cmsy's advance for a glyph of another design, centred: the neighbours sit as in TeX
+        (r"a\emptyset b", 1.404),
+        (r"a\amalg b", 2.098),
+        (r"x^{\Im z}", 1.489),
+        // the radical in a script is cmsy7's
+        (r"x^{\sqrt{y}}", 1.630),
         (r"e^{-2k}", 1.840),
         (r"2^{n+1}", 1.889),
         (r"x^{a=b}", 1.920),

@@ -6,6 +6,8 @@ Delta.st	cmr	001	7	939	938		0	0
 Sigma.st	cmr	006	7	816	815		0	0
 Phi.st	cmr	010	7	816	815		0	0
 Omega.st	cmr	012	7	816	815		0	0
+numbersign.st	cmr	043	7	939	938		0	0
+percent.st	cmr	045	7	939	938		0	0
 parenleft.st	cmr	050	7	389	446	new	0	0
 parenleft.sts	cmr	050	5	389	542	new	0	0
 parenright.st	cmr	051	7	389	446	new	0	0
@@ -389,8 +391,12 @@ element.st	cmsy	062	7	667	770	new	0	0
 element.sts	cmsy	062	5	667	944	new	0	0
 suchthat.st	cmsy	063	7	667	770	new	0	0
 suchthat.sts	cmsy	063	5	667	944	new	0	0
-uni25B3	cmsy	064	all	-	-	kept: another design	-	-
-uni25BD	cmsy	065	all	-	-	kept: another design	-	-
+uni25B3	cmsy	064	10	968	889	another design	0	0
+uni25B3.st	cmsy	064	7	889	1016	new	0	0
+uni25B3.sts	cmsy	064	5	889	1222	new	0	0
+uni25BD	cmsy	065	10	968	889	another design	0	0
+uni25BD.st	cmsy	065	7	889	1016	new	0	0
+uni25BD.sts	cmsy	065	5	889	1222	new	0	0
 universal	cmsy	070	10	666	556		0	0
 universal.st	cmsy	070	7	556	647	new	0	0
 universal.sts	cmsy	070	5	556	806	new	0	0
@@ -398,9 +404,15 @@ existential.st	cmsy	071	7	556	647	new	0	0
 existential.sts	cmsy	071	5	556	806	new	0	0
 logicalnot.st	cmsy	072	7	667	770	new	0	0
 logicalnot.sts	cmsy	072	5	667	944	new	0	0
-emptyset	cmsy	073	all	-	-	kept: another design	-	-
-uni211C	cmsy	074	all	-	-	kept: another design	-	-
-uni2111	cmsy	075	all	-	-	kept: another design	-	-
+emptyset	cmsy	073	10	778	500	another design	0	0
+emptyset.st	cmsy	073	7	500	585	new	0	0
+emptyset.sts	cmsy	073	5	500	736	new	0	0
+uni211C	cmsy	074	10	828	722	another design	26	0
+uni211C.st	cmsy	074	7	948	831	another design	0	0
+uni211C.sts	cmsy	074	5	1187	1014	another design	0	0
+uni2111	cmsy	075	10	554	722	another design	7	0
+uni2111.st	cmsy	075	7	662	831	another design	0	0
+uni2111.sts	cmsy	075	5	858	1014	another design	0	0
 uni22A4.st	cmsy	076	7	778	893	new	0	0
 uni22A4.sts	cmsy	076	5	778	1083	new	0	0
 uni22A5.st	cmsy	077	7	778	893	new	0	0
@@ -509,7 +521,11 @@ backslash.sts	cmsy	156	5	500	736	new	0	0
 uni2240	cmsy	157	10	280	278		0	0
 uni2240.st	cmsy	157	7	278	339	new	0	0
 uni2240.sts	cmsy	157	5	278	458	new	0	0
-uni2210	cmsy	161	all	-	-	kept: another design	-	-
+radical.st	cmsy	160	7	833	938	new	0	0
+radical.sts	cmsy	160	5	833	1097	new	0	0
+uni2210	cmsy	161	10	944	750	another design	0	0
+uni2210.st	cmsy	161	7	750	859	new	0	0
+uni2210.sts	cmsy	161	5	750	1036	new	0	0
 uni2294.st	cmsy	164	7	667	770	new	0	0
 uni2294.sts	cmsy	164	5	667	944	new	0	0
 uni2293.st	cmsy	165	7	667	770	new	0	0
@@ -520,7 +536,9 @@ uni2292.st	cmsy	167	7	778	893	new	0	0
 uni2292.sts	cmsy	167	5	778	1083	new	0	0
 club.st	cmsy	174	7	778	893	new	0	0
 club.sts	cmsy	174	5	778	1083	new	0	0
-uni25C7	cmsy	175	all	-	-	kept: another design	-	-
+uni25C7	cmsy	175	10	1025	778	another design	0	0
+uni25C7.st	cmsy	175	7	778	893	new	0	0
+uni25C7.sts	cmsy	175	5	778	1083	new	0	0
 heartsuitwhite.st	cmsy	176	7	778	893	new	0	0
 heartsuitwhite.sts	cmsy	176	5	778	1083	new	0	0
 spade.st	cmsy	177	7	778	893	new	0	0

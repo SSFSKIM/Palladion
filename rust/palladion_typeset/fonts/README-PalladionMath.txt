@@ -58,42 +58,49 @@ METAFONT sources.
      their scripts sit where it puts them.
   6. The characters classic LaTeX sets from cmr, cmmi and cmsy (digits,
      upright Greek and Latin, punctuation, relations, binary operators,
-     arrows, delimiters, calligraphic letters: every position fontmath.ltx
-     gives a math command) take, at each style size, the width and italic
-     correction of the TFM TeX loads there: cmr10/cmmi10/cmsy10 for text and
-     display, cmr7/cmmi7/cmsy7 for scripts, cmr5/cmmi5/cmsy5 for second-level
+     arrows, delimiters, calligraphic letters, the radical, \# \$ \% \&
+     and @: every position a math code of fontmath.ltx or plain.tex
+     reaches) take, at each style size, the width and italic correction
+     of the TFM TeX loads there: cmr10/cmmi10/cmsy10 for text and display,
+     cmr7/cmmi7/cmsy7 for scripts, cmr5/cmmi5/cmsy5 for second-level
      scripts. The 7 and 5 pt fonts are wider in proportion than the 10 pt
      ones, while New Computer Modern scales its 10 pt glyph where it has no
      script variant and gives some variants the 10 pt advance.
-       - 107 advances corrected (51 of script variants, 41 of second-level
-         variants, 15 at 10 pt), each outline centred in its new advance;
-       - 176 script variants added, two for each of 88 characters that had
+       - 120 advances corrected (55 of script variants, 43 of second-level
+         variants, 22 at 10 pt), each outline centred in its new advance;
+       - 188 script variants added, two for each of 94 characters that had
          none: the 10 pt outline at script scale, centred in the TFM's
          advance (the metric is exact, the outline is not the 7 or 5 pt
          design), entered in the ssty alternates with the stretch
-         constructions and top accent attachment of the base glyph. The 88:
+         constructions and top accent attachment of the base glyph. The 94:
          approxequal arrowboth arrowdblboth arrowdbldown arrowdblleft
          arrowdblright arrowdblup arrowdown arrowleft arrowright arrowup
          arrowupdn backslash bar braceleft braceright bracketleft
-         bracketright bullet club dblverticalbar element equal equivalence
-         existential greater greaterequal greatermuch heartsuitwhite
-         intersection less lessequal lessmuch logicaland logicalnot logicalor
-         musicflatsign musicsharpsign parenleft parenright periodcentered
-         propersubset propersuperset reflexsubset reflexsuperset similar
-         similar_equal spade suchthat uni2196 uni2197 uni2198 uni2199 uni21BC
-         uni21BD uni21C0 uni21C1 uni21D5 uni2240 uni224D uni227A uni227B
-         uni228E uni2291 uni2292 uni2293 uni2294 uni22A2 uni22A3 uni22A4
-         uni22A5 uni2308 uni2309 uni230A uni230B uni2322 uni2323 uni25B9
-         uni25C3 uni25EF uni266E uni27E8 uni27E9 uni2AAF uni2AB0 union
-         universal weierstrass;
+         bracketright bullet club dblverticalbar element emptyset equal
+         equivalence existential greater greaterequal greatermuch
+         heartsuitwhite intersection less lessequal lessmuch logicaland
+         logicalnot logicalor musicflatsign musicsharpsign parenleft
+         parenright periodcentered propersubset propersuperset radical
+         reflexsubset reflexsuperset similar similar_equal spade suchthat
+         uni2196 uni2197 uni2198 uni2199 uni21BC uni21BD uni21C0 uni21C1
+         uni21D5 uni2210 uni2240 uni224D uni227A uni227B uni228E uni2291
+         uni2292 uni2293 uni2294 uni22A2 uni22A3 uni22A4 uni22A5 uni2308
+         uni2309 uni230A uni230B uni2322 uni2323 uni25B3 uni25B9 uni25BD
+         uni25C3 uni25C7 uni25EF uni266E uni27E8 uni27E9 uni2AAF uni2AB0
+         union universal weierstrass;
        - italic corrections set to CHARIC where they differed (the digit 7
          and most upright letters carried one that cmr does not have).
+     Seven characters are another design than Computer Modern's
+     (\emptyset, \Re, \Im, \bigtriangleup, \bigtriangledown, \amalg,
+     \diamondsuit: their ink at 10 pt is 11-71% wider or narrower than
+     cmsy's); they take the metrics all the same, the outline centred, so
+     their neighbours sit where TeX puts them while the ink does not match.
      PalladionMath-metrics.tsv lists every glyph changed here, with its TFM
      position, old and new advance and italic correction (the italic
-     letters of change 5 among them). Seven characters are another design
-     than Computer Modern's (\emptyset, \Re, \Im, \bigtriangleup,
-     \bigtriangledown, \amalg, \diamondsuit: their ink at 10 pt is 11-71%
-     wider or narrower than cmsy's) and keep their metrics.
+     letters of change 5 among them). PalladionMath-slots.tsv lists every
+     other position of cmr, cmmi and cmsy with the reason it is not
+     corrected (a text character, a math accent, a position whose math
+     code points elsewhere, one of changes 2 and 3, or residue).
   7. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
