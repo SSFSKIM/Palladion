@@ -45,7 +45,7 @@ When `K3` is on trunk, C++ can hand the Rust library a batch of LaTeX equations,
 
 ## Acceptance & Verification
 
-The gates `K3.a`–`K3.c` in the composite, with jobs in `ci/jobs.d/k3.toml`. Each milestone is reviewed before a consumer builds on it and lands through `tools/land`. The branch ends with `doperpowers:review-code` at `high` over `K3`'s base to its head, limited to `K3`'s paths.
+The gates `K3.a`–`K3.c` in the composite, with jobs in `ci/jobs.d/k3.toml`. Each milestone is reviewed before a consumer builds on it and lands as a pull request through `tools/land`. The branch ends with `doperpowers:review-code` at `high` over `K3`'s base to its head, limited to `K3`'s paths.
 
 ## Outcomes & Retrospective
 

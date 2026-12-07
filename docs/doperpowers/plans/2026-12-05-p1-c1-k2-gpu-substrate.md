@@ -43,7 +43,7 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
 
 ## Acceptance & Verification
 
-The gates `K2.a`–`K2.c` in the composite, demonstrated by `tools/gate run rhi-battery xbackend` with jobs in `ci/jobs.d/k2.toml`. Each milestone is reviewed before a consumer builds on it and lands through `tools/land`. The branch ends with `doperpowers:review-code` at `high` over `K2`'s base to its head, limited to `K2`'s paths.
+The gates `K2.a`–`K2.c` in the composite, demonstrated by `tools/gate run rhi-battery xbackend` with jobs in `ci/jobs.d/k2.toml`. Each milestone is reviewed before a consumer builds on it and lands as a pull request through `tools/land`. The branch ends with `doperpowers:review-code` at `high` over `K2`'s base to its head, limited to `K2`'s paths.
 
 ## Outcomes & Retrospective
 
