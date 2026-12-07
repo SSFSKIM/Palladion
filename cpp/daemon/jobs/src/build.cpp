@@ -206,6 +206,64 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   return true;
 }
 
+// ------------------------------------------------------------------ blobs
+
+std::filesystem::path blob_path(const std::filesystem::path& root, const std::string& id) {
+  const std::string hex = id.substr(id.find(':') + 1);
+  return root / "sha256" / hex.substr(0, 2) / hex;
+}
+
+std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std::filesystem::path& root) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::vector<BlobEntry> out;
+  const auto* blobs = package.blobs();
+  if (!blobs) return out;
+  for (const auto* b : *blobs) {
+    BlobEntry e;
+    e.id = "sha256:";
+    for (const std::uint8_t x : *b->digest()->bytes()) {
+      e.id += kHex[x >> 4];
+      e.id += kHex[x & 15];
+    }
+    e.size = b->size();
+    if (b->role()) e.role = b->role()->str();
+    if (!root.empty()) {
+      std::error_code ec;
+      const std::filesystem::path p = blob_path(root, e.id);
+      if (std::filesystem::is_regular_file(p, ec)) {
+        e.present = true;
+        e.stored = std::filesystem::file_size(p, ec);
+      }
+    }
+    out.push_back(std::move(e));
+  }
+  return out;
+}
+
+bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d) {
+  bool ok = true;
+  for (const BlobEntry& e : list_blobs(build.view(), root)) {
+    const std::string what = e.id + (e.role.empty() ? "" : " (" + e.role + ")");
+    if (root.empty()) {
+      d.add(ir::code("LOCK_BLOB_MISSING"), "the package names blob " + what +
+                                                 " and the build was given no blob root: the client sends one "
+                                                 "(--blob-root, else $PALLADION_BLOB_ROOT, else "
+                                                 "$PALLADION_HOME/blobs, C6's rule)");
+      ok = false;
+    } else if (!e.present) {
+      d.add(ir::code("LOCK_BLOB_MISSING"),
+            "the package names blob " + what + ", which is not in the blob store at " + root.string());
+      ok = false;
+    } else if (e.size != 0 && e.stored != e.size) {
+      d.add(ir::code("LOCK_BLOB_MISMATCH"), "blob " + what + " is " + std::to_string(e.stored) +
+                                                " bytes in the store at " + root.string() + ", and the package says " +
+                                                std::to_string(e.size));
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& d,
                                               const BuildOptions& options) {
   std::optional<ir::PackageBuild> build = ir::PackageBuild::from_wire(wire, d);
@@ -215,6 +273,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!ir::solve_stage(*build, d)) return std::nullopt;
   if (!ir::resolve_stage(*build, d)) return std::nullopt;
   if (!ir::bake_stage(*build, d, options.threads)) return std::nullopt;
+  if (!blob_stage(*build, options.blob_root, d)) return std::nullopt;
   if (!ir::entity_stage(*build, d)) return std::nullopt;
   return build->finish(d);
 }

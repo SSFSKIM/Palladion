@@ -39,11 +39,17 @@ struct DaemonError : std::runtime_error {
   explicit DaemonError(const std::string& m) : DaemonError(Kind::General, m) {}
 };
 
+/// The blob store's root by C6's rule (palladion_materializer.blobstore.local.blob_root):
+/// $PALLADION_BLOB_ROOT, else $PALLADION_HOME/blobs, with PALLADION_HOME defaulting to
+/// ${XDG_DATA_HOME:-$HOME/.local/share}/palladion.
+fs::path default_blob_root();
+
 struct Roots {
   fs::path project, cache, blobs, output;
-  /// The project root and its cache root by FD14 ($PALLADION_CACHE_DIR, else
-  /// <project>/.palladion-cache), with `output`; every path made absolute.
-  static Roots for_project(const fs::path& project, const fs::path& output = {});
+  /// The project root, its cache root by FD14 ($PALLADION_CACHE_DIR, else
+  /// <project>/.palladion-cache), the blob store `blobs` (default_blob_root() when empty) and
+  /// `output`; every path made absolute.
+  static Roots for_project(const fs::path& project, const fs::path& output = {}, const fs::path& blobs = {});
 };
 
 struct ClientOptions {

@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -199,6 +201,7 @@ JobReply build_job(const JobRequest& q) {
   ir::Diagnostics d;
   BuildOptions o;
   o.threads = r.threads();
+  o.blob_root = q.roots.blobs;
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
   flatbuffers::FlatBufferBuilder fbb;
   if (!built) {
@@ -491,6 +494,45 @@ JobReply dump_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+// ------------------------------------------------------------------ blobs
+
+JobReply blobs_job(const JobRequest& q) {
+  const W::BlobsRequest& r = request<W::BlobsRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::optional<ir::Container> c;
+  std::vector<std::uint8_t> bytes;
+  {
+    const fs::path path = resolve(q, r.package(), "package");
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw JobError("cannot read the package " + path.string());
+    bytes.assign(std::istreambuf_iterator<char>(in), {});
+    c = ir::parse_container(bytes, ir::Verify::Structure, d);
+  }
+  std::vector<flatbuffers::Offset<W::BlobInfo>> infos;
+  if (c) {
+    for (const BlobEntry& e : list_blobs(*c->package(), q.roots.blobs)) {
+      const auto id = fbb.CreateString(e.id);
+      const auto role = fbb.CreateString(e.role);
+      W::BlobInfoBuilder b(fbb);
+      b.add_id(id);
+      b.add_size(e.size);
+      b.add_role(role);
+      b.add_present(e.present);
+      b.add_stored(e.stored);
+      infos.push_back(b.Finish());
+    }
+  }
+  const auto oc = outcome(fbb, c.has_value(), d);
+  const auto store = fbb.CreateString(q.roots.blobs.string());
+  const auto v = fbb.CreateVector(infos);
+  W::BlobsReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_store(store);
+  b.add_blobs(v);
+  return reply_of(fbb, b.Finish());
+}
+
 void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 
 }  // namespace
@@ -502,6 +544,7 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
   registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job);
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::Yes, dump_job);
+  registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);

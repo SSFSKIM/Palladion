@@ -8,13 +8,18 @@
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
 //   palladion dump   <package> [--out FILE] [--frames LIST]
+//   palladion blobs  <package>
+//   palladion blob-root
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // keys prints {"render_epoch", "preset_key", "frames": [{"frame": <descriptor>, "frame_key",
 // "render_key"}]} and renders nothing; FILE holds a JSON array of frame descriptors
 // {"v": 1, "frame": <index on the package's frame grid>} (fields are added, never changed).
-// LIST is frames and ranges: 0,5,10-20.
+// blobs prints {"store", "blobs": [{"id", "size", "role", "present", "stored"}]}: every blob
+// the package names, looked up in the blob store. LIST is frames and ranges: 0,5,10-20.
+// Every command takes --blob-root DIR, the blob store (default: C6's, default_blob_root());
+// blob-root prints the root a command would send, and starts no daemon.
 //
 // Exit status: 0 done; 1 a job reported an error; 2 a usage error; 3 the daemon could not be
 // reached or lost the job (the message, the client's own, names the socket, the build id and
@@ -52,6 +57,8 @@ const char* kUsageText =
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
+    "       palladion blobs  <package>\n"
+    "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n";
 
 struct Usage : std::runtime_error {
@@ -60,7 +67,7 @@ struct Usage : std::runtime_error {
 
 struct Args {
   std::string command, sub;
-  fs::path package, out, frames_file;
+  fs::path package, out, frames_file, blob_root;
   std::string preset = "preview", frames;
   std::uint32_t width = 0, height = 0;
   bool reuse = true, entity = false, preset_given = false;
@@ -94,6 +101,7 @@ Args parse(int argc, char** argv) {
       a.width = positive(v.substr(0, x), "--size");
       a.height = positive(v.substr(x + 1), "--size");
     } else if (s == "--out") a.out = value();
+    else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frames") a.frames = value();
     else if (s == "--no-reuse") a.reuse = false;
     else if (s == "--entity") a.entity = true;
@@ -109,11 +117,13 @@ Args parse(int argc, char** argv) {
   }
   if (pos.empty()) throw Usage("");
   a.command = pos[0];
-  if (a.command == "daemon") {
+  if (a.command == "blob-root") {
+    if (pos.size() != 1) throw Usage("palladion blob-root takes no argument");
+  } else if (a.command == "daemon") {
     if (pos.size() != 2) throw Usage("palladion daemon takes start, stop or status");
     a.sub = pos[1];
   } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
-             a.command == "dump") {
+             a.command == "dump" || a.command == "blobs") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
   } else {
@@ -226,6 +236,9 @@ const T* reply_as(const cli::Reply& r) {
   if (!v.VerifyBuffer<T>(nullptr)) throw cli::DaemonError("the daemon's reply does not verify");
   return flatbuffers::GetRoot<T>(r.payload.data());
 }
+// The reply must outlive the table read from it.
+template <class T>
+const T* reply_as(const cli::Reply&&) = delete;
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const Args& a) {
   return W::CreateRenderSettingsDirect(b, a.preset.c_str(), a.width, a.height);
@@ -266,7 +279,8 @@ int sheet(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
                                        out.c_str()));
-  const auto* r = reply_as<W::SheetReply>(c.call("sheet", bytes(b)));
+  const cli::Reply reply = c.call("sheet", bytes(b));
+  const auto* r = reply_as<W::SheetReply>(reply);
   const bool ok = print_outcome(r->outcome());
   if (ok) std::printf("%s\n", out.c_str());
   return ok && r->backend_errors() == 0 ? kOk : kError;
@@ -303,7 +317,8 @@ int keys(cli::Client& c, const Args& a) {
 int lint(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateLintRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str()));
-  const auto* r = reply_as<W::LintReply>(c.call("lint", bytes(b)));
+  const cli::Reply reply = c.call("lint", bytes(b));
+  const auto* r = reply_as<W::LintReply>(reply);
   const bool ok = print_outcome(r->outcome());
   std::printf("lint: %u error(s), %u warning(s)\n", r->errors(), r->warnings());
   return ok ? kOk : kError;
@@ -315,10 +330,29 @@ int dump(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateDumpRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), out.c_str(),
                                       &frames));
-  const auto* r = reply_as<W::DumpReply>(c.call("dump", bytes(b)));
+  const cli::Reply reply = c.call("dump", bytes(b));
+  const auto* r = reply_as<W::DumpReply>(reply);
   const bool ok = print_outcome(r->outcome());
   if (ok) std::printf("%s\n", out.c_str());
   return ok ? kOk : kError;
+}
+
+int blobs(cli::Client& c, const Args& a) {
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateBlobsRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str()));
+  const cli::Reply reply = c.call("blobs", bytes(b));
+  const auto* r = reply_as<W::BlobsReply>(reply);
+  if (!print_outcome(r->outcome())) return kError;
+  std::string o = "{\"store\": " + escape(r->store()->str()) + ", \"blobs\": [";
+  for (std::uint32_t i = 0; r->blobs() && i < r->blobs()->size(); ++i) {
+    const W::BlobInfo* x = r->blobs()->Get(i);
+    o += std::string(i ? ", " : "") + "{\"id\": " + escape(x->id()->str()) + ", \"size\": " +
+         std::to_string(x->size()) + ", \"role\": " + escape(x->role() ? x->role()->str() : "") +
+         ", \"present\": " + (x->present() ? "true" : "false") + ", \"stored\": " + std::to_string(x->stored()) +
+         "}";
+  }
+  std::printf("%s]}\n", o.c_str());
+  return kOk;
 }
 
 int daemon(cli::Client& c, const Args& a) {
@@ -357,15 +391,21 @@ int main(int argc, char** argv) {
     std::fputs(kUsageText, stderr);
     return kUsage;
   }
+  if (a.command == "blob-root") {
+    std::printf("%s\n", cli::Roots::for_project(".", {}, a.blob_root).blobs.c_str());
+    return kOk;
+  }
   try {
     cli::ClientOptions o;
-    if (!a.package.empty()) o.roots = cli::Roots::for_project(project_of(a.package), a.package.parent_path());
+    if (!a.package.empty())
+      o.roots = cli::Roots::for_project(project_of(a.package), a.package.parent_path(), a.blob_root);
     cli::Client c(o);
     if (a.command == "render") return render(c, a);
     if (a.command == "sheet") return sheet(c, a);
     if (a.command == "keys") return keys(c, a);
     if (a.command == "lint") return lint(c, a);
     if (a.command == "dump") return dump(c, a);
+    if (a.command == "blobs") return blobs(c, a);
     return daemon(c, a);
   } catch (const Usage& u) {
     std::fprintf(stderr, "palladion: %s\n%s", u.what(), kUsageText);

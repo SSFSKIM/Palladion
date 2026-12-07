@@ -3,6 +3,11 @@
 // source line, and the call counter FD3's closure is shown by.
 #include <gtest/gtest.h>
 
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
+
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
@@ -104,6 +109,81 @@ TEST(BuildJob, SceneWithoutTextMakesNoCall) {
   const std::uint64_t before = jobs::typeset_calls();
   EXPECT_TRUE(build(p, d)) << et::messages(d);
   EXPECT_EQ(jobs::typeset_calls(), before);
+}
+
+// A blob named by digest `fill` repeated, of `size` bytes, with a role.
+void name_blob(et::Package& p, std::uint8_t fill, std::uint64_t size, std::string role) {
+  std::array<std::uint8_t, 32> bytes;
+  bytes.fill(fill);
+  auto b = std::make_unique<S::BlobT>();
+  b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+  b->size = size;
+  b->role = std::move(role);
+  p.pkg->blobs.push_back(std::move(b));
+}
+
+struct Store {
+  std::filesystem::path root =
+      std::filesystem::temp_directory_path() / ("k9-blobs-" + std::to_string(::getpid()));
+  Store() { std::filesystem::remove_all(root); }
+  ~Store() { std::filesystem::remove_all(root); }
+  void put(std::uint8_t fill, std::size_t size) {
+    std::string id(64, '0');
+    for (std::size_t i = 0; i < 64; ++i) id[i] = "0123456789abcdef"[(i % 2 ? fill & 15 : fill >> 4)];
+    const auto p = jobs::blob_path(root, "sha256:" + id);
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << std::string(size, 'x');
+  }
+};
+
+et::Package with_blobs() {
+  et::Package p;
+  p.path(0, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  name_blob(p, 0x1a, 5, "narration");
+  name_blob(p, 0x2b, 0, "");
+  return p;
+}
+
+TEST(BlobStage, PresentBlobsBuildAndAreListed) {
+  Store s;
+  s.put(0x1a, 5);
+  s.put(0x2b, 3);  // the package states no size: any size is accepted
+  et::Package p = with_blobs();
+  ir::Diagnostics d;
+  auto built = jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root});
+  ASSERT_TRUE(built) << et::messages(d);
+  ir::Diagnostics dd;
+  auto c = ir::parse_container(built->file, ir::Verify::Structure, dd);
+  ASSERT_TRUE(c) << et::messages(dd);
+  const auto list = jobs::list_blobs(*c->package(), s.root);
+  ASSERT_EQ(list.size(), 2u);
+  EXPECT_EQ(list[0].id, "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a");
+  EXPECT_EQ(list[0].role, "narration");
+  EXPECT_EQ(list[0].size, 5u);
+  EXPECT_TRUE(list[0].present && list[1].present);
+  EXPECT_EQ(list[1].stored, 3u);
+  // Listed with no store, nothing is present.
+  EXPECT_FALSE(jobs::list_blobs(*c->package(), {})[0].present);
+}
+
+TEST(BlobStage, MissingAndMismatchedBlobsStopTheBuild) {
+  Store s;
+  s.put(0x1a, 4);  // the package says 5
+  et::Package p = with_blobs();
+  ir::Diagnostics d;
+  EXPECT_FALSE(jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root}));
+  ASSERT_TRUE(d.contains("LOCK_BLOB_MISMATCH")) << et::messages(d);
+  ASSERT_TRUE(d.contains("LOCK_BLOB_MISSING")) << et::messages(d);
+  for (const ir::Diagnostic& x : d.items()) {
+    if (x.code->code == std::string_view("LOCK_BLOB_MISMATCH"))
+      EXPECT_NE(x.message.find("(narration)"), std::string::npos) << x.message;
+    else
+      EXPECT_NE(x.message.find("2b2b"), std::string::npos) << x.message;
+  }
+  ir::Diagnostics none;
+  EXPECT_FALSE(jobs::build_package(p.wire(), none));
+  EXPECT_NE(et::messages(none).find("no blob root"), std::string::npos) << et::messages(none);
 }
 
 }  // namespace

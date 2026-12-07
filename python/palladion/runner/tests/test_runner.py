@@ -40,6 +40,7 @@ def scene(source: str) -> Scene:
     return s
 
 
+_palladion = default_daemon().with_name("palladion")
 needs_daemon = pytest.mark.skipif(not default_daemon().exists(), reason="no palladiond built")
 
 
@@ -74,3 +75,47 @@ def test_build_error_names_the_line(tmp_path, runtime, capsys):
     [d] = build["diagnostics"]
     assert d["code"] == "TYPESET_GLYPH" and d["file"].endswith("test_runner.py") and d["line"] > 0
     assert "TYPESET_GLYPH" in capsys.readouterr().err
+
+
+@needs_daemon
+def test_build_checks_blobs_in_the_store(tmp_path, runtime, monkeypatch):
+    from palladion_materializer.blobstore import BlobStore
+    store = BlobStore(tmp_path / "blobs")
+    blob = store.put_bytes(b"narration bytes")
+    s = scene(r"a^2")
+    s.blob(blob.removeprefix("sha256:"), size=len(b"narration bytes"), role="narration")
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(store.root)], script=tmp_path / "probe.py") \
+        == runner.EXIT_OK
+    # The native CLI lists exactly the blobs the package names, found in the store.
+    import subprocess
+    listed = json.loads(subprocess.run(
+        [str(_palladion), "blobs", str(out / "probe.pldn"), "--blob-root", str(store.root)],
+        capture_output=True, text=True, check=True).stdout)
+    assert listed["blobs"] == [{"id": blob, "size": 15, "role": "narration", "present": True, "stored": 15}]
+    # With the default root (C6's rule) pointed at an empty store, the build stops on the blob.
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "empty"))
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    [build] = json.loads((out / "report.json").read_text())["jobs"]
+    [d] = build["diagnostics"]
+    assert d["code"] == "LOCK_BLOB_MISSING" and "(narration)" in d["message"] and "empty" in d["message"]
+
+
+
+@pytest.mark.skipif(not _palladion.exists(), reason="no palladion built")
+@pytest.mark.parametrize("flag,env", [
+    ("/x/flag", {"PALLADION_BLOB_ROOT": "/x/env", "PALLADION_HOME": "/x/home"}),
+    (None, {"PALLADION_BLOB_ROOT": "/x/env", "PALLADION_HOME": "/x/home"}),
+    (None, {"PALLADION_HOME": "/x/home", "XDG_DATA_HOME": "/x/xdg"}),
+    (None, {"XDG_DATA_HOME": "/x/xdg"}),
+    (None, {}),
+])
+def test_cli_blob_root_follows_c6s_rule(flag, env):
+    """The native CLI's port of C6's blob-root rule gives what palladion_materializer's gives
+    (whose last branch reads this process's home, so the CLI is given the same one)."""
+    import subprocess
+    from palladion_materializer.blobstore import blob_root
+    full = {"PATH": os.environ.get("PATH", ""), "HOME": os.path.expanduser("~"), **env}
+    argv = [str(_palladion), "blob-root"] + (["--blob-root", flag] if flag else [])
+    printed = subprocess.run(argv, env=full, capture_output=True, text=True, check=True).stdout.strip()
+    assert Path(printed) == blob_root(flag, env=full)

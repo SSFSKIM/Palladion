@@ -4,7 +4,7 @@ A scene script ends in `palladion.run(scene)`. It reads the standard flags, hand
 wire form to the daemon's `build` job, and asks for the artifacts the flags name:
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--all] [--preset NAME]
-                     [--size WxH] [--out DIR] [--no-cache]
+                     [--size WxH] [--out DIR] [--no-cache] [--blob-root DIR]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -73,6 +73,9 @@ def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write no frame cache")
+    p.add_argument("--blob-root", default=None,
+                   help="the blob store the build checks the package's blobs in (default: C6's, "
+                        "$PALLADION_BLOB_ROOT, else $PALLADION_HOME/blobs)")
     return p.parse_args(argv)
 
 
@@ -109,12 +112,15 @@ class Runner:
     out: Path
     stem: str
     project: Path
+    blob_root: Path | None = None
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
 
     def connect(self) -> Client:
         if self.client is None:
-            self.client = Client(roots=Roots.for_project(self.project, output=self.out),
+            from palladion_materializer.blobstore import blob_root  # C6's rule for the store's root
+            self.client = Client(roots=Roots.for_project(self.project, output=self.out,
+                                                         blobs=blob_root(self.blob_root)),
                                  report=self._client_line).connect()
         return self.client
 
@@ -261,7 +267,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_sheet = flags.sheet or flags.all
     want_render = flags.render or flags.all
     size = _size(flags.size)
-    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent))
+    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=flags.blob_root)
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK
     try:

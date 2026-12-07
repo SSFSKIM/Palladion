@@ -7,10 +7,13 @@
 //   solve_stage, resolve_stage                         K1
 //   (layout of key poses: K9.b)
 //   bake_stage                                         K1
-//   (blob check: K9.b)
+//   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
 #pragma once
 #include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
 #include <optional>
 #include <span>
 
@@ -31,8 +34,31 @@ std::uint64_t typeset_calls();
 /// source line, with the library's message. The one writer of `baked.typeset`.
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
+/// One blob a package names (its `blobs` table), and what the blob store holds for it.
+struct BlobEntry {
+  std::string id;           // "sha256:<64 hex>", as C6 names blobs
+  std::uint64_t size = 0;   // as the package states it; 0 is a size not stated
+  std::string role;         // the package's non-semantic label ("narration", ...)
+  bool present = false;     // a file at its store path
+  std::uint64_t stored = 0; // the stored file's size, when present
+};
+
+/// The store path of a blob: `<root>/sha256/<2 hex>/<64 hex>` (C6's local layout).
+std::filesystem::path blob_path(const std::filesystem::path& root, const std::string& id);
+
+/// Every blob the package names, in its table's (digest) order, looked up in the store
+/// at `root` (none present when `root` is empty).
+std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std::filesystem::path& root);
+
+/// Checks that every blob the package names is in the store at `root`, with the size the
+/// package states: existence and size, as C6 has a build check them (the digest is checked
+/// when a blob enters the store). A blob that is absent is LOCK_BLOB_MISSING and one of
+/// another size LOCK_BLOB_MISMATCH, C6's codes, each naming the blob, its role and the store.
+bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& diagnostics);
+
 struct BuildOptions {
   unsigned threads = 0;
+  std::filesystem::path blob_root;  // the request's blobs root (C6's store); empty: none given
 };
 
 /// Every stage, in FD3's order, from the wire to the package.

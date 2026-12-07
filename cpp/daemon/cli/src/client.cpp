@@ -114,12 +114,25 @@ const char* status_name(wire::JobStatus s) { return wire::EnumNameJobStatus(s); 
 
 // ------------------------------------------------------------------ free functions
 
-Roots Roots::for_project(const fs::path& project, const fs::path& output) {
+fs::path default_blob_root() {
+  auto env = [](const char* name) -> std::string {
+    const char* v = std::getenv(name);
+    return v ? v : "";
+  };
+  if (const std::string b = env("PALLADION_BLOB_ROOT"); !b.empty()) return b;
+  if (const std::string h = env("PALLADION_HOME"); !h.empty()) return fs::path(h) / "blobs";
+  std::string data = env("XDG_DATA_HOME");
+  if (data.empty()) data = (fs::path(env("HOME")) / ".local" / "share").string();
+  return fs::path(data) / "palladion" / "blobs";
+}
+
+Roots Roots::for_project(const fs::path& project, const fs::path& output, const fs::path& blobs) {
   Roots r;
   r.project = fs::absolute(project).lexically_normal();
   const char* c = std::getenv("PALLADION_CACHE_DIR");
   r.cache = c && *c ? fs::absolute(c).lexically_normal() : r.project / ".palladion-cache";
   if (!output.empty()) r.output = fs::absolute(output).lexically_normal();
+  r.blobs = fs::absolute(blobs.empty() ? default_blob_root() : blobs).lexically_normal();
   return r;
 }
 

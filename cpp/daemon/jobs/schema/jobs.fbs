@@ -131,3 +131,23 @@ table DumpReply {
   out: string;
   frames: [long];
 }
+
+// blobs: every blob the package names (its `blobs` table, in digest order), each looked up in
+// the request's blobs root (C6's store layout); no device. `store` is that root, empty when the
+// request gave none (then nothing is present). Replay::Yes: it writes nothing.
+table BlobsRequest {
+  jobs_schema: string;
+  package: string;
+}
+table BlobInfo {
+  id: string;       // "sha256:<64 hex>"
+  size: ulong;      // as the package states it; 0: not stated
+  role: string;
+  present: bool;
+  stored: ulong;    // the stored file's size, when present
+}
+table BlobsReply {
+  outcome: Outcome;
+  store: string;
+  blobs: [BlobInfo];
+}

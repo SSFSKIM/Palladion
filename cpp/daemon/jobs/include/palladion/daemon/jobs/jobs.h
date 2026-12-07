@@ -1,6 +1,6 @@
-// palladiond's jobs that K9 registers (C1 FD14, contract Y8 extended): build, render, sheet and
-// keys, with the payloads of schema/jobs.fbs. Each registers through PALLADION_DAEMON_JOBS, so
-// linking this library into palladiond is all it takes; register_jobs lets a test drive the
+// palladiond's jobs that K9 registers (C1 FD14, contract Y8 extended): build, render, sheet, keys,
+// lint, dump and blobs, with the payloads of schema/jobs.fbs. Each registers through
+// PALLADION_DAEMON_JOBS, so linking this library into palladiond is all it takes; register_jobs lets a test drive the
 // same functions in process.
 //
 // The GPU device is the daemon's, created on the first job that needs it (render, sheet, keys)
