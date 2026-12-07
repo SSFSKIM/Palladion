@@ -37,9 +37,10 @@ class Scene:
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
-        if rate <= 0:
-            raise ValueError("the frame rate is positive")
-        self.frame_rate = rate
+        if not 1 <= rate <= 1000:
+            raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
+        self._frame = T.frame_flicks(rate)  # Flicks per frame
+        self._frame_rate = rate
         bg = N.coerce(background, 3, "Scene.background")
         if not all(isinstance(c, float) for c in bg):
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
@@ -54,6 +55,17 @@ class Scene:
         self._inputs: list[tuple[str, float, float, float, str]] = []
         self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
+
+    @property
+    def frame_rate(self) -> Fraction:
+        """Frames per second, fixed for the scene's lifetime: its beats' windows are
+        whole frames at this rate."""
+        return self._frame_rate
+
+    @property
+    def frame(self) -> int:
+        """Flicks per frame."""
+        return self._frame
 
     # -- content ---------------------------------------------------------------
     def add(self, *nodes: N.Node) -> Scene:
@@ -76,8 +88,11 @@ class Scene:
 
     # -- time ------------------------------------------------------------------
     def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "") -> T.Interval:
-        """An interval of `duration` seconds (fixed unless `min`/`max` widen it)."""
-        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label)
+        """An interval of `duration` seconds. Fixed when that is a whole number of
+        frames; otherwise free between the frames either side of it, preferring the
+        exact duration. `min`/`max` replace either bound (hard, exact). `weight` is
+        what a second off the preferred duration costs, relative to other beats."""
+        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame)
         self._intervals.append(iv)
         return iv
 
@@ -97,11 +112,14 @@ class Scene:
         return iv
 
     def seq(self, *items: T.Interval, label: str = "") -> T.Interval:
-        """Runs `items` back to back."""
+        """Runs `items` back to back. The sequence ends with the last, or later if a
+        constraint holds it, and only when none of `items` can stretch to meet it."""
         return self._group(T.SEQUENTIAL, items, label)
 
     def par(self, *items: T.Interval, label: str = "") -> T.Interval:
-        """Starts `items` together; ends with the last."""
+        """Starts `items` together. The group ends with the item of the latest preferred
+        end (the first such), which stretches before the group holds; the others
+        finish when they finish."""
         return self._group(T.PARALLEL, items, label)
 
     def cue(self, name: str, time) -> T.Cue:
