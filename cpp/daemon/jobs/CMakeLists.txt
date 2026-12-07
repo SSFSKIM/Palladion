@@ -1,8 +1,8 @@
-# cpp/daemon/jobs/ — owner K9 (C1 FD2, FD3, FD14): the build job's stages (pld_daemon_build:
-# K1's stages with the typeset and blob stages among them, no daemon needed) and palladiond's jobs
+# cpp/daemon/jobs/ — owner K9 (C1 FD2, FD3, FD14): the build job's stages (pld_daemon_build: K1's
+# stages with the typeset and blob stages among them, no daemon needed) and palladiond's jobs
 # (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, registered through
-# PALLADION_DAEMON_JOBS and linked whole into palladiond by cpp/daemon/core). The Python runner's generated module
-# (python/palladion/runner/jobs_fb.py) comes from the same schema.
+# PALLADION_DAEMON_JOBS and linked whole into palladiond by cpp/daemon/core). The Python runner's
+# generated module (python/palladion/runner/jobs_fb.py) comes from the same schema.
 find_package(flatbuffers CONFIG REQUIRED)
 
 pld_library(pld_daemon_build SOURCES src/build.cpp DEPS pld_typeset PUBLIC_DEPS pld_ir_build pld_ir)
