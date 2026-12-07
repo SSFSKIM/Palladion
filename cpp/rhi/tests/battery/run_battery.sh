@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The RHI conformance battery on every backend this host has (gates K2.a, K2.b, K2.c): one process per backend, each under its
-# validation, frames and manifests under <out>/<backend>/. Run from the checkout root inside tools/env.
+# The RHI conformance battery on every backend this host has (gates K2.a, K2.b, K2.c): one process per backend (and per
+# Metal shader route), each under its validation, frames and manifests under <out>/<backend>/. Run from the checkout
+# root inside tools/env.
 #   cpp/rhi/tests/battery/run_battery.sh <out> [build preset]
 set -euo pipefail
 out="${1:?usage: run_battery.sh <out> [preset]}"

@@ -53,7 +53,7 @@ static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
 constexpr uint64_t kBindArenaBytes = 4ull << 20;
 constexpr uint64_t kStagingChunk = 4ull << 20;
 constexpr NSUInteger kTimestampsPerHeap = 64;
-// Every stage a pass, copy or (from K2.c) native pass can write from.
+// Every stage a pass, copy or native pass can write from (a native pass's tile kernel included).
 constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
 
 MTLPixelFormat toMtl(Format f) {

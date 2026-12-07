@@ -548,7 +548,8 @@ bool checkResourceUses(Errors& err, std::span<const Use> merged, StateOf stateOf
         if (st.held) {
             err.report("%s: '%s' is handed off and not taken back", what, label);
             ok = false;
-        } else if (st.table && (u.write || (u.texture && u.state != TextureState::Sampled && u.state != TextureState::Storage))) {
+        } else if (st.table &&
+                   (u.write || (u.texture && u.state != TextureState::Sampled && u.state != TextureState::Storage))) {
             err.report("%s: '%s' is in a resource table, so shaders only read it", what, label);
             ok = false;
         }
@@ -806,7 +807,8 @@ void PassRules::beginRender(Errors& err, const RenderPassDesc& d) {
         if (!c.texture) err.report("pass '%s': a colour attachment without a texture", label_);
         attachment(c.texture, "colour attachment");
         if (c.resolveTarget &&
-            (c.resolveTarget->desc.sampleCount != 1 || !static_cast<TextureBase*>(c.resolveTarget)->single() || !c.texture || c.texture->desc.sampleCount == 1 ||
+            (c.resolveTarget->desc.sampleCount != 1 || !static_cast<TextureBase*>(c.resolveTarget)->single() ||
+             !c.texture || c.texture->desc.sampleCount == 1 ||
              c.resolveTarget->desc.format != c.texture->desc.format || c.resolveTarget->desc.width != c.texture->desc.width ||
              c.resolveTarget->desc.height != c.texture->desc.height || formatInfo(c.texture->desc.format).integer))
             err.report("pass '%s': a resolve target needs a multisampled non-integer source of its format and size",
