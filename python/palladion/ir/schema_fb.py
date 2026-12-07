@@ -6118,8 +6118,9 @@ def InWorldCardEnd(builder):
 
 
 
-# The Tier-1 section. A frame whose section is absent, or has no draws and no
-# cards, runs no 3D pass: that choice comes from the snapshot, never from a flag.
+# The Tier-1 section, always present. A frame whose section has no draws and no
+# cards (its empty form: header) runs no 3D pass: that choice comes from the
+# snapshot, never from a flag.
 class Tier1Section(object):
     __slots__ = ['_tab']
 

@@ -215,7 +215,9 @@ TEST(ValidateSnapshot, NEqualEntriesAreRefused) {
   s.overlay = {0.5f, 0.5f, 0.5f};
   EXPECT_EQ(paths(s, 3), (Paths{"view.steps", "tier1.draws[0].model", "tier1.draws[1].model",
                                 "tier1.draws[1].geometry.params", "tier1.cards[0].plane", "overlay.steps"}));
-  EXPECT_NE(errors(s, 3)[0].find("3 bit-identical entries"), std::string::npos) << errors(s, 3)[0];
+  const std::vector<std::string> messages = errors(s, 3);
+  ASSERT_FALSE(messages.empty());
+  EXPECT_NE(messages[0].find("3 bit-identical entries"), std::string::npos) << messages[0];
 }
 
 TEST(ValidateSnapshot, KernelWithoutLeavesHoldsNoParams) {
@@ -239,14 +241,23 @@ TEST(ValidateSnapshot, AbsentSectionsAreRefused) {
   }
 }
 
+/// The view an empty Tier-1 section comes with: zero exposure, one sentinel camera.
+void sentinel_view(S::FrameSnapshotT& f) {
+  f.view->exposure_ev100 = 0;
+  f.view->steps.clear();
+  auto c = std::make_unique<S::CameraStepT>();
+  c->view_from_world = std::make_unique<S::Mat4f>(translation(0));  // identity
+  f.view->steps.push_back(std::move(c));
+}
+
 TEST(ValidateSnapshot, EmptySectionsHaveOneForm) {
   S::FrameSnapshotT f = snapshot(Shape{});
   f.tier1 = std::make_unique<S::Tier1SectionT>();
   f.tier1->environment = std::make_unique<S::Vec3f>();
   f.overlay->steps.clear();
   f.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
-  EXPECT_EQ(paths(pack(f), 4), Paths{"view.exposure_ev100"});  // nothing to expose
-  f.view->exposure_ev100 = 0;
+  EXPECT_EQ(paths(pack(f), 4), (Paths{"view.exposure_ev100", "view.steps[0]"}));  // nothing to expose or view
+  sentinel_view(f);
   EXPECT_EQ(paths(pack(f), 4), Paths{});  // the empty forms
   f.overlay->steps.clear();
   EXPECT_EQ(paths(pack(f), 4), Paths{"overlay.steps"});  // zero steps
@@ -255,15 +266,137 @@ TEST(ValidateSnapshot, EmptySectionsHaveOneForm) {
   S::FrameSnapshotT lit = snapshot(Shape{});  // lights and environment light nothing here
   lit.tier1->draws.clear();
   lit.tier1->cards.clear();
-  lit.view->exposure_ev100 = 0;
+  sentinel_view(lit);
   EXPECT_EQ(paths(pack(lit), 4), (Paths{"tier1.environment", "tier1.lights"}));
   lit.tier1->environment = std::make_unique<S::Vec3f>(-0.0f, 0, 0);  // zero is +0 bits
   lit.tier1->lights.clear();
   EXPECT_EQ(paths(pack(lit), 4), Paths{"tier1.environment"});
 
-  S::FrameSnapshotT card_only = snapshot(Shape{});  // a card keeps the lights, environment and exposure
+  S::FrameSnapshotT card_only = snapshot(Shape{});  // a card keeps the lights, environment, exposure, camera
   card_only.tier1->draws.clear();
   EXPECT_EQ(paths(pack(card_only), 4), Paths{});
+}
+
+TEST(ValidateSnapshot, EmptyTier1HoldsTheSentinelCamera) {
+  auto empty = [] {
+    S::FrameSnapshotT f = snapshot(Shape{});
+    f.tier1->draws.clear();
+    f.tier1->cards.clear();
+    f.tier1->lights.clear();
+    f.tier1->environment = std::make_unique<S::Vec3f>();
+    sentinel_view(f);
+    return f;
+  };
+  ASSERT_EQ(paths(pack(empty()), 4), Paths{});
+  using Edit = void (*)(S::CameraStepT&);
+  const std::vector<Edit> edits = {
+      [](S::CameraStepT& c) { c.view_from_world = std::make_unique<S::Mat4f>(translation(1)); },
+      [](S::CameraStepT& c) { c.view_from_world = std::make_unique<S::Mat4f>(); },  // zero matrix
+      [](S::CameraStepT& c) { c.view_from_world.reset(); },
+      [](S::CameraStepT& c) { c.projection = S::Projection::Orthographic; },
+      [](S::CameraStepT& c) { c.vertical_fov = 0.8f; },
+      [](S::CameraStepT& c) { c.ortho_height = 1; },
+      [](S::CameraStepT& c) { c.near = 0.1f; },
+      [](S::CameraStepT& c) { c.far = -0.0f; },
+  };
+  for (std::size_t i = 0; i < edits.size(); ++i) {
+    S::FrameSnapshotT f = empty();
+    edits[i](*f.view->steps[0]);
+    EXPECT_EQ(paths(pack(f), 4), Paths{"view.steps[0]"}) << "edit " << i;
+  }
+  for (std::size_t steps : {0u, 2u, 4u}) {  // exactly one step, whatever n is
+    S::FrameSnapshotT f = empty();
+    f.view->steps.clear();
+    for (std::size_t i = 0; i < steps; ++i) {
+      f.view->steps.push_back(std::make_unique<S::CameraStepT>());
+      f.view->steps.back()->view_from_world = std::make_unique<S::Mat4f>(translation(float(i)));
+    }
+    EXPECT_EQ(paths(pack(f), 4), Paths{"view.steps"}) << steps;
+  }
+}
+
+/// Sets a scalar of a table in our own packed buffer (every default is stored).
+void set_byte(const void* table, flatbuffers::voffset_t field, std::uint8_t value) {
+  auto* t = const_cast<flatbuffers::Table*>(reinterpret_cast<const flatbuffers::Table*>(table));
+  ASSERT_TRUE(t->SetField<std::uint8_t>(field, value, 0));
+}
+
+/// Each union, with no member, with a member this validator does not know (with or
+/// without a value), and with a known member but no value, is refused under its path.
+/// The object API cannot pack the last two, so the type byte is set in the buffer.
+TEST(ValidateSnapshot, UnionsHoldAKnownMemberWithItsValue) {
+  using Root = const S::FrameSnapshot&;
+  using Clear = void (*)(S::FrameSnapshotT&);  // packs the union empty, so a tag set after has no value
+  struct Case {
+    std::string path;
+    Clear clear;  // null: keep the value
+    std::uint8_t tag;
+    const void* (*table)(Root);
+    flatbuffers::voffset_t type_field;
+  };
+  const auto tier1_draw = [](Root r) -> const void* { return r.tier1()->draws()->Get(0); };
+  const auto card_draw = [](Root r) -> const void* { return r.tier1()->cards()->Get(0)->draws()->Get(0); };
+  const auto overlay_draw = [](Root r) -> const void* { return r.overlay()->steps()->Get(0)->draws()->Get(0); };
+  const Clear tier1_geometry = [](S::FrameSnapshotT& f) { f.tier1->draws[0]->geometry.Reset(); };
+  const Clear card_geometry = [](S::FrameSnapshotT& f) { f.tier1->cards[0]->draws[0]->geometry.Reset(); };
+  const Clear overlay_geometry = [](S::FrameSnapshotT& f) { f.overlay->steps[0]->draws[0]->geometry.Reset(); };
+  const Clear overlay_paint = [](S::FrameSnapshotT& f) { f.overlay->steps[0]->draws[0]->paint.Reset(); };
+  const flatbuffers::voffset_t t1 = S::Tier1Draw::VT_GEOMETRY_TYPE, g2 = S::Draw2D::VT_GEOMETRY_TYPE,
+                               p2 = S::Draw2D::VT_PAINT_TYPE;
+  const auto mesh = std::uint8_t(S::Tier1Geometry::MeshGeometry), kernel = std::uint8_t(S::Tier1Geometry::KernelGeometry),
+             path = std::uint8_t(S::Geometry2D::PathGeometry), inline_path = std::uint8_t(S::Geometry2D::InlinePath),
+             solid = std::uint8_t(S::Paint2D::SolidPaint);
+  const std::vector<Case> cases = {
+      {"tier1.draws[0].geometry", tier1_geometry, 0, tier1_draw, t1},       // no member
+      {"tier1.draws[0].geometry", nullptr, 9, tier1_draw, t1},              // unknown member over a value
+      {"tier1.draws[0].geometry", tier1_geometry, 9, tier1_draw, t1},       // unknown member, no value
+      {"tier1.draws[0].geometry", tier1_geometry, mesh, tier1_draw, t1},    // known member, no value
+      {"tier1.draws[0].geometry", tier1_geometry, kernel, tier1_draw, t1},
+      {"tier1.cards[0].draws[0].geometry", card_geometry, 0, card_draw, g2},
+      {"tier1.cards[0].draws[0].geometry", nullptr, 9, card_draw, g2},
+      {"tier1.cards[0].draws[0].geometry", card_geometry, inline_path, card_draw, g2},
+      {"overlay.steps[0].draws[0].geometry", overlay_geometry, path, overlay_draw, g2},
+      {"overlay.steps[0].draws[0].paint", overlay_paint, 0, overlay_draw, p2},
+      {"overlay.steps[0].draws[0].paint", nullptr, 9, overlay_draw, p2},
+      {"overlay.steps[0].draws[0].paint", overlay_paint, solid, overlay_draw, p2},
+  };
+  for (const Case& c : cases) {
+    S::FrameSnapshotT f = snapshot(Shape{});
+    if (c.clear != nullptr) c.clear(f);
+    std::vector<std::uint8_t> buffer = pack(f);
+    set_byte(c.table(*flatbuffers::GetRoot<S::FrameSnapshot>(buffer.data())), c.type_field, c.tag);
+    flatbuffers::Verifier verifier(buffer.data(), buffer.size());
+    ASSERT_TRUE(verifier.VerifyBuffer<S::FrameSnapshot>(nullptr)) << c.path;  // the verifier lets each through
+    EXPECT_EQ(paths(buffer, 4), Paths{c.path}) << "tag " << int(c.tag);
+  }
+}
+
+/// Each enum outside its listed values, and a bool stored as 2, is refused.
+TEST(ValidateSnapshot, EnumsAndBoolsHoldListedValues) {
+  using Edit = void (*)(S::FrameSnapshotT&);
+  const std::vector<std::pair<std::string, Edit>> cases = {
+      {"view.steps[0].projection", [](S::FrameSnapshotT& f) { f.view->steps[0]->projection = static_cast<S::Projection>(2); }},
+      {"tier1.draws[0].domain", [](S::FrameSnapshotT& f) { f.tier1->draws[0]->domain = static_cast<S::RadiometricDomain>(3); }},
+      {"tier1.cards[0].domain", [](S::FrameSnapshotT& f) { f.tier1->cards[0]->domain = static_cast<S::RadiometricDomain>(3); }},
+      {"tier1.cards[0].draws[0].fill_rule", [](S::FrameSnapshotT& f) { f.tier1->cards[0]->draws[0]->fill_rule = static_cast<S::FillRule>(2); }},
+      {"tier1.cards[0].draws[0].stroke.join", [](S::FrameSnapshotT& f) { f.tier1->cards[0]->draws[0]->stroke->join = static_cast<S::LineJoin>(3); }},
+      {"tier1.cards[0].draws[0].stroke.cap", [](S::FrameSnapshotT& f) { f.tier1->cards[0]->draws[0]->stroke->cap = static_cast<S::LineCap>(3); }},
+      {"overlay.steps[0].draws[0].fill_rule", [](S::FrameSnapshotT& f) { f.overlay->steps[0]->draws[0]->fill_rule = static_cast<S::FillRule>(7); }},
+  };
+  for (const auto& [path, edit] : cases) {
+    S::FrameSnapshotT f = snapshot(Shape{});
+    edit(f);
+    EXPECT_EQ(paths(pack(f), 4), Paths{path});
+  }
+  for (const auto& [path, field] : std::vector<std::pair<std::string, flatbuffers::voffset_t>>{
+           {"tier1.draws[1].translucent", S::Tier1Draw::VT_TRANSLUCENT},
+           {"tier1.draws[1].double_sided", S::Tier1Draw::VT_DOUBLE_SIDED}}) {
+    std::vector<std::uint8_t> buffer = build(Shape{});  // every default stored, so the field is there to set
+    const S::Tier1Draw* draw = flatbuffers::GetRoot<S::FrameSnapshot>(buffer.data())->tier1()->draws()->Get(1);
+    auto* table = const_cast<flatbuffers::Table*>(reinterpret_cast<const flatbuffers::Table*>(draw));  // our own buffer
+    ASSERT_TRUE(table->SetField<std::uint8_t>(field, 2, 0)) << path;
+    EXPECT_EQ(paths(buffer, 4), Paths{path});
+  }
 }
 
 TEST(ValidateSnapshot, ValuesAFrameCannotShowHoldOneValue) {

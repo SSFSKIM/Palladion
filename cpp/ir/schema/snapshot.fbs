@@ -18,8 +18,11 @@
 //
 // Required fields (binding, same reason): the three sections are always present.
 // An empty Tier-1 section is present with no lights, draws or cards and a zero
-// environment (lights and environment light nothing without draws or cards); an
-// empty overlay is present with one step and no draws. Every struct, sub-table and
+// environment (lights and environment light nothing without draws or cards), and
+// the view then holds a zero exposure_ev100 and one sentinel camera step: an
+// identity view_from_world (a zero matrix would be malformed), Perspective, and
+// zero for every other field, since no camera is observable. An empty overlay is
+// present with one step and no draws. Every struct, sub-table and
 // union field below is required too, except Draw2D.stroke, whose absence means a
 // fill: an absent field would encode the same pixels as some present value. Absent
 // scalars, strings and vectors need no rule: the canonical encoding already reads
@@ -27,11 +30,13 @@
 // the FlatBuffers verifier would then refuse the buffer before the validator could
 // name the field.
 //
-// Values a frame cannot show hold one value too (zero is +0.0): with an empty Tier-1
-// section, view.exposure_ev100 is zero; a camera step's unused parameter
-// (ortho_height when perspective, vertical_fov when orthographic) is zero; a
-// stroke's miter_limit is its default unless its join is Miter. No radiometric
-// domain is Inherit: a snapshot holds resolved values.
+// Values a frame cannot show hold one value too (zero is +0.0): a camera step's
+// unused parameter (ortho_height when perspective, vertical_fov when orthographic)
+// is zero; a stroke's miter_limit is its default unless its join is Miter. No
+// radiometric domain is Inherit: a snapshot holds resolved values. A bool is stored
+// as 0 or 1. Every enum holds one of its listed values and every union one of its
+// listed members with its value: a value or member appended to the schema is refused
+// until `validate_snapshot` learns it.
 //
 // `validate_snapshot` (palladion/ir/snapshot.h) refuses any other form.
 //
@@ -171,8 +176,9 @@ table InWorldCard {
   draws:[Draw2D] (id: 3);       // paint order; a glyph's sub-id is its position here
 }
 
-/// The Tier-1 section. A frame whose section is absent, or has no draws and no
-/// cards, runs no 3D pass: that choice comes from the snapshot, never from a flag.
+/// The Tier-1 section, always present. A frame whose section has no draws and no
+/// cards (its empty form: header) runs no 3D pass: that choice comes from the
+/// snapshot, never from a flag.
 table Tier1Section {
   lights:[DirectionalLight] (id: 0);
   environment:Vec3f (id: 1);    // constant environment radiance, scene-linear

@@ -1,6 +1,7 @@
 #include "palladion/ir/snapshot.h"
 
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -78,9 +79,49 @@ struct Checker {
     return b == 0;
   }
 
+  /// An enum field: one of the values this validator knows, given explicitly, so a
+  /// value appended to the schema is refused until the validator learns it.
+  template <class E>
+  bool one_of(const std::string& path, E value, std::initializer_list<E> known) {
+    for (E k : known)
+      if (value == k) return true;
+    fail(path, std::to_string(static_cast<unsigned>(value)) + ", not a value a snapshot holds");
+    return false;
+  }
+
+  /// A required union field: a member this validator knows, with its value.
+  /// Returns whether both hold, so the caller may read the member.
+  template <class E>
+  bool member(const std::string& path, E type, const void* value, std::initializer_list<E> known) {
+    if (type == E::NONE) {
+      fail(path, "absent; the field is required (one frame has one encoding)");
+      return false;
+    }
+    bool is_known = false;
+    for (E k : known) is_known = is_known || type == k;
+    if (!is_known) {
+      fail(path, "member " + std::to_string(static_cast<unsigned>(type)) + " is not one a snapshot holds");
+      return false;
+    }
+    if (value == nullptr) {
+      fail(path, "member " + std::to_string(static_cast<unsigned>(type)) + " has no value");
+      return false;
+    }
+    return true;
+  }
+
+  /// A bool field stored as 0 or 1: any other byte reads as true but hashes apart.
+  template <class T>
+  void boolean(const std::string& path, const T& table, flatbuffers::voffset_t field) {
+    const auto stored = reinterpret_cast<const flatbuffers::Table&>(table).GetField<std::uint8_t>(field, 0);
+    if (stored > 1) fail(path, "stored as " + std::to_string(stored) + "; a bool is stored as 0 or 1");
+  }
+
   void domain(const std::string& path, S::RadiometricDomain d) {
     if (d == S::RadiometricDomain::Inherit)
       fail(path, "Inherit; a snapshot holds the resolved domain (DisplayReferred or SceneReferred)");
+    else
+      one_of(path, d, {S::RadiometricDomain::DisplayReferred, S::RadiometricDomain::SceneReferred});
   }
 
   /// A field every snapshot carries: absent, it would encode the same pixels as
@@ -91,15 +132,19 @@ struct Checker {
   }
 
   void draw2d(const std::string& path, const S::Draw2D& d) {
-    if (d.geometry_type() == S::Geometry2D::NONE)
-      fail(path + ".geometry", "absent; the field is required (one frame has one encoding)");
-    if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) present(path + ".geometry.path", g->path());
+    if (member(path + ".geometry", d.geometry_type(), d.geometry(),
+               {S::Geometry2D::PathGeometry, S::Geometry2D::InlinePath}))
+      if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) present(path + ".geometry.path", g->path());
     present(path + ".transform", d.transform());
-    if (d.paint_type() == S::Paint2D::NONE)
-      fail(path + ".paint", "absent; the field is required (one frame has one encoding)");
-    if (const S::SolidPaint* p = d.paint_as_SolidPaint()) present(path + ".paint.color", p->color());
-    if (const S::Stroke* st = d.stroke(); st != nullptr && st->join() != S::LineJoin::Miter && st->miter_limit() != 4.0f)
-      fail(path + ".stroke.miter_limit", "set with a join that is not Miter; it holds its default, 4");
+    one_of(path + ".fill_rule", d.fill_rule(), {S::FillRule::NonZero, S::FillRule::EvenOdd});
+    if (member(path + ".paint", d.paint_type(), d.paint(), {S::Paint2D::SolidPaint}))
+      present(path + ".paint.color", d.paint_as_SolidPaint()->color());
+    if (const S::Stroke* st = d.stroke()) {
+      one_of(path + ".stroke.join", st->join(), {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel});
+      one_of(path + ".stroke.cap", st->cap(), {S::LineCap::Butt, S::LineCap::Round, S::LineCap::Square});
+      if (st->join() != S::LineJoin::Miter && st->miter_limit() != 4.0f)
+        fail(path + ".stroke.miter_limit", "set with a join that is not Miter; it holds its default, 4");
+    }
   }
 
   void draws2d(const std::string& path, const flatbuffers::Vector<flatbuffers::Offset<S::Draw2D>>* v) {
@@ -107,23 +152,48 @@ struct Checker {
     for (flatbuffers::uoffset_t i = 0; i < v->size(); ++i) draw2d(path + "[" + std::to_string(i) + "]", *v->Get(i));
   }
 
-  void view(const S::ViewSection& v) {
-    present("view.background", v.background());
-    present("view.frame_size", v.frame_size());
-    tables<S::CameraStep>("view.steps", v.steps());
-    if (const auto* steps = v.steps())
-      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
-        const S::CameraStep& c = *steps->Get(i);
-        const std::string at = "view.steps[" + std::to_string(i) + "]";
-        present(at + ".view_from_world", c.view_from_world());
-        const bool perspective = c.projection() == S::Projection::Perspective;
-        if (!zero_bits(perspective ? c.ortho_height() : c.vertical_fov()))
-          fail(at + (perspective ? ".ortho_height" : ".vertical_fov"),
-               "set on a camera that does not use it; it holds zero");
-      }
+  /// The camera of a frame with an empty Tier-1 section, which nothing observes:
+  /// an identity view_from_world, Perspective, and zero for every other field.
+  static bool sentinel_camera(const S::CameraStep& c) {
+    static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    return c.view_from_world() != nullptr && std::memcmp(c.view_from_world(), kIdentity, sizeof kIdentity) == 0 &&
+           c.projection() == S::Projection::Perspective && zero_bits(c.vertical_fov()) &&
+           zero_bits(c.ortho_height()) && zero_bits(c.near()) && zero_bits(c.far());
   }
 
-  void tier1(const S::Tier1Section& t, const S::ViewSection* v) {
+  /// `tier1_empty`: the Tier-1 section is present with no draws and no cards, so
+  /// neither the camera nor the exposure shows in the frame.
+  void view(const S::ViewSection& v, bool tier1_empty) {
+    present("view.background", v.background());
+    present("view.frame_size", v.frame_size());
+    const auto* steps = v.steps();
+    if (tier1_empty) {
+      if (!zero_bits(v.exposure_ev100()))
+        fail("view.exposure_ev100", "not zero with an empty Tier-1 section, which it cannot expose; it holds zero");
+      const std::size_t length = steps == nullptr ? 0 : steps->size();
+      if (length != 1)
+        fail("view.steps", std::to_string(length) + " entries with an empty Tier-1 section; it holds one sentinel "
+                           "camera step (identity view_from_world, Perspective, every other field zero)");
+      else if (!sentinel_camera(*steps->Get(0)))
+        fail("view.steps[0]", "not the sentinel camera an empty Tier-1 section holds (identity view_from_world, "
+                              "Perspective, every other field zero)");
+      return;
+    }
+    tables<S::CameraStep>("view.steps", steps);
+    if (steps == nullptr) return;
+    for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
+      const S::CameraStep& c = *steps->Get(i);
+      const std::string at = "view.steps[" + std::to_string(i) + "]";
+      present(at + ".view_from_world", c.view_from_world());
+      if (!one_of(at + ".projection", c.projection(), {S::Projection::Perspective, S::Projection::Orthographic}))
+        continue;
+      const bool perspective = c.projection() == S::Projection::Perspective;
+      if (!zero_bits(perspective ? c.ortho_height() : c.vertical_fov()))
+        fail(at + (perspective ? ".ortho_height" : ".vertical_fov"), "set on a camera that does not use it; it holds zero");
+    }
+  }
+
+  void tier1(const S::Tier1Section& t) {
     const bool has_lights = t.lights() != nullptr && t.lights()->size() != 0;
     const bool has_draws = t.draws() != nullptr && t.draws()->size() != 0;
     const bool has_cards = t.cards() != nullptr && t.cards()->size() != 0;
@@ -135,8 +205,6 @@ struct Checker {
     }
     if (has_lights && !has_draws && !has_cards)
       fail("tier1.lights", "lights in a section with no draws and no cards; the empty Tier-1 section has no lights");
-    if (v != nullptr && !has_draws && !has_cards && !zero_bits(v->exposure_ev100()))
-      fail("view.exposure_ev100", "not zero with an empty Tier-1 section, which it cannot expose; it holds zero");
     if (has_lights)
       for (flatbuffers::uoffset_t i = 0; i < t.lights()->size(); ++i) {
         const std::string at = "tier1.lights[" + std::to_string(i) + "]";
@@ -148,15 +216,18 @@ struct Checker {
         const S::Tier1Draw& d = *t.draws()->Get(i);
         const std::string at = "tier1.draws[" + std::to_string(i) + "]";
         matrices(at + ".model", d.model());
-        if (d.geometry_type() == S::Tier1Geometry::NONE)
-          fail(at + ".geometry", "absent; the field is required (one frame has one encoding)");
-        if (const S::MeshGeometry* m = d.geometry_as_MeshGeometry()) present(at + ".geometry.mesh", m->mesh());
-        if (const S::KernelGeometry* k = d.geometry_as_KernelGeometry()) {
-          present(at + ".geometry.kernel", k->kernel());
-          present(at + ".geometry.domain", k->domain());
-          kernel_params(at + ".geometry.params", *k);
+        if (member(at + ".geometry", d.geometry_type(), d.geometry(),
+                   {S::Tier1Geometry::MeshGeometry, S::Tier1Geometry::KernelGeometry})) {
+          if (const S::MeshGeometry* m = d.geometry_as_MeshGeometry()) present(at + ".geometry.mesh", m->mesh());
+          if (const S::KernelGeometry* k = d.geometry_as_KernelGeometry()) {
+            present(at + ".geometry.kernel", k->kernel());
+            present(at + ".geometry.domain", k->domain());
+            kernel_params(at + ".geometry.params", *k);
+          }
         }
         domain(at + ".domain", d.domain());
+        boolean(at + ".translucent", d, S::Tier1Draw::VT_TRANSLUCENT);
+        boolean(at + ".double_sided", d, S::Tier1Draw::VT_DOUBLE_SIDED);
         if (const S::Material* m = d.material(); present(at + ".material", m)) {
           present(at + ".material.base_color", m->base_color());
           present(at + ".material.emission", m->emission());
@@ -188,8 +259,11 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
     return out;
   }
   Checker c{out, shutter_steps};
-  if (c.present("view", snapshot.view())) c.view(*snapshot.view());
-  if (c.present("tier1", snapshot.tier1())) c.tier1(*snapshot.tier1(), snapshot.view());
+  const S::Tier1Section* t = snapshot.tier1();
+  const bool tier1_empty = t != nullptr && (t->draws() == nullptr || t->draws()->size() == 0) &&
+                           (t->cards() == nullptr || t->cards()->size() == 0);
+  if (c.present("view", snapshot.view())) c.view(*snapshot.view(), tier1_empty);
+  if (c.present("tier1", t)) c.tier1(*t);
   if (c.present("overlay", snapshot.overlay())) c.overlay(*snapshot.overlay());
   return out;
 }
