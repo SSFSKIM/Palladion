@@ -1,0 +1,610 @@
+"""Stage 1 of tools/bootstrap: build packages, publish the install for this lock.
+
+Layout under $PALLADION_DEPS/<platform>/:
+  pkgs/<name>-<version>-<recipe hash>/   one package, immutable once `.complete`
+  <lock hash>/                           one install (a view): env.sh, env.cmake,
+                                         manifest.json, bin/ links; published by rename
+  cache/                                 compiler cache, shared by every install
+  tools/                                 the uv and Python that run this script
+
+A package is built in place under the bootstrap lock and becomes usable when its
+`.complete` marker exists; only a view refers to packages, and a view is published
+by atomic rename after every package it names is complete. So a published install
+never changes, and an interrupted bootstrap leaves nothing anyone uses.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import fnmatch
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PLATFORMS = ("macos-arm64", "linux-x86_64")
+KNOWN_KEYS = {
+    "name", "version", "kind", "platforms", "url", "sha256", "strip", "subdir", "exclude",
+    "bin", "path", "prefix_path", "env", "env_prepend", "args", "extra_args", "source_subdir",
+    "after", "python", "packages", "prefix_dirs", *PLATFORMS,
+}
+
+
+def log(msg: str) -> None:
+    print(f"bootstrap: {msg}", file=sys.stderr, flush=True)
+
+
+def run(cmd, **kw) -> None:
+    log("$ " + " ".join(str(c) for c in cmd))
+    subprocess.run([str(c) for c in cmd], check=True, **kw)
+
+
+def env_tool(arg: str) -> str:
+    return subprocess.run([str(ROOT / "tools" / "env"), arg], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+# ------------------------------------------------------------------ the lock
+
+def lock_bytes(root: Path) -> list[tuple[str, bytes]]:
+    """The lock as one snapshot: deps.lock, then deps.d/*.lock in byte order."""
+    out = [("deps.lock", (root / "deps.lock").read_bytes())]
+    d = root / "deps.d"
+    if d.is_dir():
+        for name in sorted((p.name for p in d.iterdir() if p.name.endswith(".lock")), key=str.encode):
+            out.append((f"deps.d/{name}", (d / name).read_bytes()))
+    return out
+
+
+def lock_hash_of(files: list[tuple[str, bytes]]) -> str:
+    """The same digest tools/env computes (its lock_hash), over this snapshot's bytes."""
+    h = hashlib.sha256()
+    for name, data in files:
+        h.update(name.encode() + b"\0" + data)
+    return h.hexdigest()[:16]
+
+
+def load_lock(files: list[tuple[str, bytes]]) -> dict:
+    """deps.lock plus deps.d/*.lock: system lists are unioned, deps concatenated."""
+    system: dict[str, dict[str, list]] = {}
+    deps: list[dict] = []
+    seen: dict[str, str] = {}
+    for f, data in files:
+        data = tomllib.loads(data.decode())
+        if data.get("schema", 1) != 1:
+            raise SystemExit(f"{f}: unknown schema {data.get('schema')}")
+        for plat, tbl in data.get("system", {}).items():
+            if plat not in PLATFORMS:
+                raise SystemExit(f"{f}: unknown platform {plat!r} in [system]")
+            dst = system.setdefault(plat, {})
+            for k, v in tbl.items():
+                dst.setdefault(k, [])
+                dst[k] += [x for x in v if x not in dst[k]]
+        for dep in data.get("dep", []):
+            name = dep.get("name")
+            if not name:
+                raise SystemExit(f"{f}: a [[dep]] without a name")
+            if name in seen:
+                raise SystemExit(f"{f}: dependency {name!r} is already defined in {seen[name]}")
+            unknown = set(dep) - KNOWN_KEYS
+            for plat in PLATFORMS:
+                unknown |= set(dep.get(plat, {})) - KNOWN_KEYS
+            if unknown:
+                raise SystemExit(f"{f}: dependency {name!r} has unknown keys {sorted(unknown)}")
+            seen[name] = f
+            deps.append(dep)
+    return {"system": system, "deps": deps}
+
+
+def resolve(dep: dict, platform: str) -> dict | None:
+    if "platforms" in dep and platform not in dep["platforms"]:
+        return None
+    out = {k: v for k, v in dep.items() if k not in PLATFORMS}
+    out.update(dep.get(platform, {}))
+    out.pop("platforms", None)
+    return out
+
+
+def recipe_hashes(deps: list[dict], platform: str) -> dict[str, str]:
+    """A recipe's hash covers its own table and the hashes of what it builds against."""
+    by_name = {d["name"]: d for d in deps}
+    hashes: dict[str, str] = {}
+    for d in deps:  # lock order: a dependency precedes what builds against it
+        inputs = [*d.get("after", [])] + ([d["python"]] if "python" in d else [])
+        for i in inputs:
+            if i not in hashes:
+                raise SystemExit(f"dependency {d['name']!r} needs {i!r}, which must come earlier in the lock")
+        blob = json.dumps({"platform": platform, "recipe": d,
+                           "inputs": {i: hashes[i] for i in inputs}}, sort_keys=True)
+        hashes[d["name"]] = hashlib.sha256(blob.encode()).hexdigest()[:16]
+    assert set(hashes) == set(by_name)
+    return hashes
+
+
+# ------------------------------------------------------------------ helpers
+
+class Ctx:
+    def __init__(self, deps_root: Path, platform: str, jobs: int):
+        self.deps_root = deps_root
+        self.platform = platform
+        self.base = deps_root / platform
+        self.pkgs = self.base / "pkgs"
+        self.cache = self.base / "cache"
+        self.downloads = deps_root / "downloads"
+        self.jobs = jobs
+        self.pkg_dirs: dict[str, Path] = {}
+        self.specs: dict[str, dict] = {}
+
+    def template(self, s: str, prefix: Path) -> str:
+        s = s.replace("{prefix}", str(prefix)).replace("{cache}", str(self.cache))
+        for name, p in self.pkg_dirs.items():
+            s = s.replace("{dep:%s}" % name, str(p))
+        return s
+
+    def build_env(self, dep: dict) -> dict:
+        """Environment for building `dep`. Every package built so far lends its programs
+        (build tools); only the packages `dep` names in `after` are visible as libraries,
+        so a recipe's hash covers everything its output can link."""
+        env = dict(os.environ)
+        bins = []
+        for name, p in self.pkg_dirs.items():
+            spec = self.specs[name]
+            # Programs of build tools (prefix_path = false) and of declared inputs only:
+            # CMake also searches <dir>/.. of every PATH entry for packages.
+            if spec.get("prefix_path", True) and name not in dep.get("after", []):
+                continue
+            dirs = {p / "bin"} | {(p / b).parent for b in spec.get("bin", [])}
+            bins += [str(x) for x in sorted(dirs) if x.is_dir()]
+        pcs, prefixes = [], []
+        for name in dep.get("after", []):
+            p = self.pkg_dirs[name]
+            for pd in self.specs[name].get("prefix_dirs", ["."]):
+                q = p / pd
+                prefixes.append(str(q))
+                for sub in ("lib/pkgconfig", "share/pkgconfig"):
+                    if (q / sub).is_dir():
+                        pcs.append(str(q / sub))
+        if self.platform == "macos-arm64":
+            bins.append("/opt/homebrew/bin")
+        env["PATH"] = os.pathsep.join(bins + [env.get("PATH", "")])
+        env["PKG_CONFIG_PATH"] = os.pathsep.join(pcs)
+        env["CMAKE_PREFIX_PATH"] = os.pathsep.join(prefixes)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if self.platform == "linux-x86_64":
+            env["CC"], env["CXX"] = "clang-20", "clang++-20"
+        else:
+            env["CC"], env["CXX"] = "clang", "clang++"
+        return env
+
+
+def sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(ctx: Ctx, url: str, sha: str) -> Path:
+    ctx.downloads.mkdir(parents=True, exist_ok=True)
+    dst = ctx.downloads / f"{sha[:16]}-{url.rsplit('/', 1)[-1]}"
+    if dst.exists() and sha256_file(dst) == sha:
+        return dst
+    tmp = dst.with_name(dst.name + f".part{os.getpid()}")
+    run(["curl", "-fsSL", "--retry", "3", "-o", tmp, url])
+    got = sha256_file(tmp)
+    if got != sha:
+        tmp.unlink()
+        raise SystemExit(f"{url}: sha256 {got}, lock says {sha}")
+    os.replace(tmp, dst)
+    return dst
+
+
+def extract(archive: Path, dest: Path, strip: int = 0, subdir: str = "") -> Path:
+    """Unpack into a scratch directory next to dest; return the tree's root."""
+    scratch = Path(tempfile.mkdtemp(prefix=".x-", dir=dest.parent))
+    if archive.name.endswith(".zip") and shutil.which("unzip"):
+        run(["unzip", "-q", archive, "-d", scratch])
+    else:
+        run(["tar", "-xf", archive, "-C", scratch])
+    root = scratch
+    for _ in range(strip):
+        entries = [e for e in root.iterdir() if e.name not in (".", "..")]
+        if len(entries) != 1 or not entries[0].is_dir():
+            raise SystemExit(f"{archive}: cannot strip a level from {root}")
+        root = entries[0]
+    if subdir:
+        root = root / subdir
+    return root
+
+
+def excluder(patterns: list[str], top: Path):
+    def ignore(d, names):
+        rel = os.path.relpath(d, top)
+        out = []
+        for n in names:
+            r = n if rel == "." else f"{rel}/{n}"
+            if any(fnmatch.fnmatch(r, pat) for pat in patterns):
+                out.append(n)
+        return out
+    return ignore
+
+
+def place(tree: Path, prefix: Path, exclude: list[str]) -> None:
+    shutil.copytree(tree, prefix, symlinks=True, ignore=excluder(exclude, tree), dirs_exist_ok=True)
+
+
+# Each recipe builds in a scratch directory of its own (`work`, unique per attempt)
+# and returns the finished tree, which main() publishes by renaming it to the
+# package's final path. Recipes that bake absolute paths configure for the final
+# path and install with DESTDIR into the scratch directory.
+
+def staged(work: Path, prefix: Path) -> Path:
+    """Where `DESTDIR=<work>/dest` puts files installed for `prefix`."""
+    return work / "dest" / prefix.relative_to(prefix.anchor)
+
+
+def build_archive(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    arc = download(ctx, dep["url"], dep["sha256"])
+    src = extract(arc, work / "src", dep.get("strip", 0), dep.get("subdir", ""))
+    tree = work / "tree"
+    place(src, tree, dep.get("exclude", []))
+    return tree
+
+
+def build_lunarg_macos(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    arc = download(ctx, dep["url"], dep["sha256"])
+    unz = work / "zip"
+    unz.mkdir(parents=True)
+    run(["ditto", "-x", "-k", arc, unz])
+    apps = list(unz.glob("*.app"))
+    if len(apps) != 1:
+        raise SystemExit(f"{arc}: expected one installer app, found {apps}")
+    exe = next((apps[0] / "Contents" / "MacOS").iterdir())
+    sdk = work / "sdk"
+    run([exe, "--root", sdk, "--accept-licenses", "--default-answer",
+         "--confirm-command", "install", "com.lunarg.vulkan.core"])
+    tree = work / "tree"
+    place(sdk / "macOS", tree, dep.get("exclude", []))
+    return tree
+
+
+def build_cmake(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    arc = download(ctx, dep["url"], dep["sha256"])
+    src = extract(arc, work / "src", dep.get("strip", 1))
+    if dep.get("source_subdir"):
+        src = src / dep["source_subdir"]
+    env = ctx.build_env(dep)
+    b = work / "build"
+    run(["cmake", "-S", src, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+         f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_INSTALL_LIBDIR=lib",
+         f"-DCMAKE_C_COMPILER={env['CC']}", f"-DCMAKE_CXX_COMPILER={env['CXX']}",
+         *[ctx.template(a, prefix) for a in dep.get("args", [])]], env=env)
+    run(["cmake", "--build", b, "--parallel", str(ctx.jobs)], env=env)
+    run(["cmake", "--install", b], env={**env, "DESTDIR": str(work / "dest")})
+    return staged(work, prefix)
+
+
+def build_configure(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    arc = download(ctx, dep["url"], dep["sha256"])
+    src = extract(arc, work / "src", dep.get("strip", 1))
+    env = ctx.build_env(dep)
+    b = work / "build"
+    b.mkdir(parents=True)
+    args = [ctx.template(a, prefix) for a in dep.get("args", []) + dep.get("extra_args", [])]
+    run([src / "configure", *args], cwd=b, env=env)
+    run(["make", f"-j{ctx.jobs}"], cwd=b, env=env)
+    run(["make", "install", f"DESTDIR={work / 'dest'}"], cwd=b, env=env)
+    return staged(work, prefix)
+
+
+def build_make(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    arc = download(ctx, dep["url"], dep["sha256"])
+    src = extract(arc, work / "src", dep.get("strip", 1))
+    run(["make", *[ctx.template(a, prefix) for a in dep.get("args", [])], f"DESTDIR={work / 'dest'}"],
+        cwd=src, env=ctx.build_env(dep))
+    return staged(work, prefix)
+
+
+def build_python(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    uv = os.environ["PALLADION_UV"]
+    tree = work / "tree"
+    inst = tree / "inst"
+    run([uv, "python", "install", "--no-bin", "--install-dir", inst, dep["version"]],
+        env={**os.environ, "UV_PYTHON_INSTALL_DIR": str(inst)})
+    exes = sorted(inst.glob(f"cpython-{dep['version']}-*/bin/python3"))
+    if len(exes) != 1:
+        raise SystemExit(f"python: expected one interpreter under {inst}, found {exes}")
+    (tree / "bin").mkdir()
+    (tree / "bin" / "python3").symlink_to(os.path.relpath(exes[0], tree / "bin"))  # relocatable
+    return tree
+
+
+def build_venv(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    uv = os.environ["PALLADION_UV"]
+    py = ctx.pkg_dirs[dep["python"]] / "bin" / "python3"
+    tree = work / "tree"
+    run([uv, "venv", "--quiet", "--relocatable", "--python", py.resolve(), tree])
+    run([uv, "pip", "install", "--quiet", "--python", tree / "bin" / "python3", *dep.get("packages", [])])
+    return tree
+
+
+RECIPES = {
+    "archive": build_archive, "lunarg-macos": build_lunarg_macos, "cmake": build_cmake,
+    "configure": build_configure, "make": build_make, "python": build_python, "venv": build_venv,
+}
+
+
+# ------------------------------------------------------------------ system prerequisites
+
+def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
+    req = system.get(ctx.platform, {})
+    found: list[tuple[str, str]] = []
+    if ctx.platform == "macos-arm64":
+        if subprocess.run(["xcrun", "--find", "clang++"], capture_output=True).returncode:
+            raise SystemExit("Xcode (or its command line tools) is required: xcode-select --install")
+        for f in req.get("brew", []):
+            r = subprocess.run(["brew", "list", "--versions", f], capture_output=True, text=True)
+            if r.returncode and not dry:
+                run(["brew", "install", f])
+                r = subprocess.run(["brew", "list", "--versions", f], capture_output=True, text=True)
+            found.append((f"brew:{f}", r.stdout.split()[-1] if r.stdout.strip() else "missing"))
+        return found
+
+    def missing_pkgs():
+        out = []
+        for p in req.get("apt", []):
+            r = subprocess.run(["dpkg-query", "-W", "-f=${Status} ${Version}", p], capture_output=True, text=True)
+            if "install ok installed" not in r.stdout:
+                out.append(p)
+        return out
+
+    miss = missing_pkgs()
+    if miss and not dry:
+        sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
+        run([*sudo, "apt-get", "update", "-q"])
+        if subprocess.run([*sudo, "apt-get", "install", "-y", "-q", *miss]).returncode:
+            for src in req.get("apt_sources", []):
+                if "ppa" in src:
+                    run([*sudo, "add-apt-repository", "-y", f"ppa:{src['ppa']}"])
+                else:
+                    key = subprocess.run(["curl", "-fsSL", src["key"]], check=True, capture_output=True).stdout
+                    run([*sudo, "tee", f"/etc/apt/trusted.gpg.d/{src['name']}.asc"], input=key, stdout=subprocess.DEVNULL)
+                    run([*sudo, "tee", f"/etc/apt/sources.list.d/{src['name']}.list"],
+                        input=(src["list"] + "\n").encode(), stdout=subprocess.DEVNULL)
+            run([*sudo, "apt-get", "update", "-q"])
+            run([*sudo, "apt-get", "install", "-y", "-q", *miss])
+    for p in req.get("apt", []):
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
+        found.append((f"apt:{p}", r.stdout.strip() or "missing"))
+    return found
+
+
+# ------------------------------------------------------------------ the install view
+
+def write_view(ctx: Ctx, deps: list[dict], hashes: dict, lock_hash: str, dest: Path) -> None:
+    stage = Path(tempfile.mkdtemp(prefix=f".staging-{lock_hash}-", dir=ctx.base))
+    (stage / "bin").mkdir()
+    path_dirs, prefixes, pcs = [str(dest / "bin")], [], []
+    env: dict[str, str] = {}
+    prepend: dict[str, list[str]] = {}
+    for d in deps:
+        p = ctx.pkg_dirs[d["name"]]
+        for b in d.get("bin", []):
+            link = stage / "bin" / Path(b).name
+            if link.exists() or link.is_symlink():
+                raise SystemExit(f"two dependencies provide bin/{link.name}")
+            if not (p / b).exists():
+                raise SystemExit(f"{d['name']}: bin entry {b} does not exist in {p}")
+            link.symlink_to(p / b)
+        path_dirs += [str(p / x) for x in d.get("path", [])]
+        for pd in d.get("prefix_dirs", ["."]):
+            q = (p / pd).resolve() if pd != "." else p
+            if d.get("prefix_path", True):
+                prefixes.append(str(q))
+            for sub in ("lib/pkgconfig", "share/pkgconfig"):
+                if (q / sub).is_dir():
+                    pcs.append(str(q / sub))
+        for k, v in d.get("env", {}).items():
+            env[k] = ctx.template(v, p)
+        for k, v in d.get("env_prepend", {}).items():
+            prepend.setdefault(k, []).append(ctx.template(v, p))
+
+    def q(s: str) -> str:
+        return "'" + s.replace("'", "'\\''") + "'"
+
+    sh = ["# Generated by tools/bootstrap; immutable. Sourced by tools/env.",
+          f"export PATH={q(':'.join(path_dirs))}\":$PATH\"",
+          f"export CMAKE_PREFIX_PATH={q(':'.join(prefixes))}",
+          f"export PKG_CONFIG_PATH={q(':'.join(pcs))}"]
+    sh += [f"export {k}={q(v)}" for k, v in sorted(env.items())]
+    sh += [f"export {k}={q(':'.join(v))}\"${{{k}:+:${k}}}\"" for k, v in sorted(prepend.items())]
+    (stage / "env.sh").write_text("\n".join(sh) + "\n")
+
+    def cq(s: str) -> str:
+        return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    cm = ["# Generated by tools/bootstrap; immutable. Included by cmake/toolchain.cmake.",
+          f"set(PALLADION_PREFIXES {cq(';'.join(prefixes))})",
+          f"set(ENV{{PKG_CONFIG_PATH}} {cq(':'.join(pcs))})",
+          f"set(PALLADION_INSTALL_BIN {cq(str(dest / 'bin'))})"]
+    cm += [f"set(ENV{{{k}}} {cq(v)})" for k, v in sorted(env.items())]
+    cm += [f"set(PALLADION_ENV_{k} {cq(v)})" for k, v in sorted(env.items())]
+    (stage / "env.cmake").write_text("\n".join(cm) + "\n")
+
+    manifest = {"lock_hash": lock_hash, "platform": ctx.platform, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "packages": [{"name": d["name"], "version": d["version"], "kind": d["kind"],
+                              "recipe": hashes[d["name"]], "dir": str(ctx.pkg_dirs[d["name"]])} for d in deps]}
+    (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    os.rename(stage, dest)
+
+
+# ------------------------------------------------------------------ inventory and gc
+
+def dir_size(p: Path) -> int:
+    total = 0
+    for dp, dns, fns in os.walk(p):
+        for n in fns:
+            try:
+                st = os.lstat(os.path.join(dp, n))
+                total += st.st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def gb(n: int) -> str:
+    return f"{n / 1e9:.2f} GB"
+
+
+def live_lock_hashes() -> set[str]:
+    """Lock hashes of every checkout on this machine that a build may use."""
+    roots: set[Path] = set()
+    r = subprocess.run(["git", "-C", str(ROOT), "worktree", "list", "--porcelain"], capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        if line.startswith("worktree "):
+            roots.add(Path(line[9:]))
+    home = Path.home()
+    for pat in ("c1/*", "actions-runner-work/*/*/*"):  # tools/on checkouts, CI runner checkouts
+        roots |= {p for p in home.glob(pat) if p.is_dir()}
+    roots |= {Path(p) for p in os.environ.get("PALLADION_GC_EXTRA_ROOTS", "").split(":") if p}
+    out = set()
+    for root in roots:
+        env = root / "tools" / "env"
+        if env.is_file() and (root / "deps.lock").is_file():
+            r = subprocess.run([str(env), "--lock-hash"], capture_output=True, text=True)
+            if r.returncode == 0:
+                out.add(r.stdout.strip())
+    return out
+
+
+def inventory(ctx: Ctx, gc: bool) -> None:
+    live = live_lock_hashes()
+    views = sorted(p for p in ctx.base.iterdir() if p.is_dir() and (p / "manifest.json").is_file()) if ctx.base.is_dir() else []
+    keep_pkgs: set[str] = set()
+    print(f"installs under {ctx.base}:")
+    for v in views:
+        m = json.loads((v / "manifest.json").read_text())
+        pk = [Path(p["dir"]) for p in m["packages"]]
+        size = sum(dir_size(p) for p in pk if p.exists())
+        state = "live" if v.name in live else "unreferenced"
+        print(f"  {v.name}  {state:12}  {len(pk)} packages, {gb(size)}  ({m['created']})")
+        if v.name in live:
+            keep_pkgs |= {p.name for p in pk}
+    print(f"packages under {ctx.pkgs}:")
+    pkgs = sorted(p for p in ctx.pkgs.iterdir() if p.is_dir() and not p.name.startswith(".")) if ctx.pkgs.is_dir() else []
+    removable = []
+    for p in pkgs:
+        s = dir_size(p)
+        state = "live" if p.name in keep_pkgs else "unreferenced"
+        print(f"  {p.name:55} {state:12} {gb(s)}")
+        if state != "live":
+            removable.append(p)
+    if not gc:
+        return
+    for v in views:
+        if v.name not in live:
+            log(f"removing install {v}")
+            shutil.rmtree(v)
+    for p in removable:
+        log(f"removing package {p}")
+        shutil.rmtree(p)
+
+
+# ------------------------------------------------------------------ main
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="tools/bootstrap", description=__doc__.splitlines()[0])
+    ap.add_argument("--dry-run", action="store_true", help="print what would be built and stop")
+    ap.add_argument("--jobs", type=int, default=0, help="build parallelism (default: half the CPUs on macOS, all on Linux)")
+    ap.add_argument("--list", action="store_true", help="list installs and packages with sizes and whether a current checkout uses them")
+    ap.add_argument("--gc", action="store_true", help="remove installs and packages no current checkout's lock refers to")
+    a = ap.parse_args()
+
+    platform = env_tool("--platform")
+    deps_root = Path(os.environ.get("PALLADION_DEPS") or Path.home() / ".local/share/palladion-deps")
+    ncpu = os.cpu_count() or 4
+    jobs = a.jobs or (max(2, ncpu // 2) if platform == "macos-arm64" else ncpu)
+    ctx = Ctx(deps_root, platform, jobs)
+
+    if a.list or a.gc:
+        ctx.base.mkdir(parents=True, exist_ok=True)
+        with open(ctx.base / ".bootstrap.lock", "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            inventory(ctx, a.gc)
+        return 0
+
+    snapshot = lock_bytes(ROOT)
+    lock = load_lock(snapshot)
+    lock_hash = lock_hash_of(snapshot)
+    if env_tool("--lock-hash") != lock_hash:
+        raise SystemExit("bootstrap: the lock changed while it was read, or tools/env hashes it differently; run again")
+    dest = ctx.base / lock_hash
+    deps = [r for r in (resolve(d, platform) for d in lock["deps"]) if r is not None]
+    hashes = recipe_hashes(deps, platform)
+
+    if dest.is_dir():
+        print_versions(dest, "present")
+        return 0
+    if a.dry_run:
+        for d in deps:
+            p = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
+            print(f"{d['name']:18} {d['version']:12} {'reuse' if p.is_dir() else 'build'}  {p}")
+        return 0
+
+    ctx.base.mkdir(parents=True, exist_ok=True)
+    with open(ctx.base / ".bootstrap.lock", "w") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("waiting for another bootstrap on this machine")
+            fcntl.flock(lk, fcntl.LOCK_EX)
+        if dest.is_dir():
+            print_versions(dest, "present")
+            return 0
+        system = ensure_system(ctx, lock["system"], dry=False)
+        (ctx.pkgs / ".build").mkdir(parents=True, exist_ok=True)
+        built = {}
+        for d in deps:
+            prefix = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
+            ctx.specs[d["name"]] = d
+            if prefix.is_dir() and not (prefix / "recipe.json").is_file():
+                shutil.rmtree(prefix)  # left half-built by a bootstrap that built in place
+            if not prefix.is_dir():  # a package exists only once published, complete
+                t0 = time.time()
+                log(f"building {d['name']} {d['version']} ({d['kind']}) for {prefix}")
+                work = Path(tempfile.mkdtemp(prefix=f"{prefix.name}.", dir=ctx.pkgs / ".build"))
+                try:
+                    tree = RECIPES[d["kind"]](ctx, d, prefix, work)
+                    (tree / "recipe.json").write_text(json.dumps(d, indent=2, sort_keys=True) + "\n")
+                    os.rename(tree, prefix)
+                finally:
+                    shutil.rmtree(work, ignore_errors=True)
+                built[d["name"]] = time.time() - t0
+            ctx.pkg_dirs[d["name"]] = prefix
+        write_view(ctx, deps, hashes, lock_hash, dest)
+        for name, secs in built.items():
+            log(f"built {name} in {secs:.0f} s")
+        for k, v in system:
+            print(f"{k:24} {v}")
+        print_versions(dest, "published")
+    return 0
+
+
+def print_versions(dest: Path, state: str) -> None:
+    m = json.loads((dest / "manifest.json").read_text())
+    print(f"install {dest} ({state})")
+    for p in m["packages"]:
+        print(f"  {p['name']:18} {p['version']:12} {p['kind']:13} {p['recipe']}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
