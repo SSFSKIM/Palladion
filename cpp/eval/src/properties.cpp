@@ -64,7 +64,10 @@ std::array<double, 4> unit_quaternion(std::array<double, 4> q) {
 }
 
 std::array<double, 4> compose_rotations(const std::array<double, 4>& base, const std::array<double, 4>& offset) {
-  const std::array<double, 4> p = unit_quaternion(base), q = unit_quaternion(offset);
+  const std::array<double, 4> q = unit_quaternion(offset);
+  // The identity (either sign) changes nothing, not even the base's last bits.
+  if (q[0] == 0 && q[1] == 0 && q[2] == 0 && std::abs(q[3]) == 1) return base;
+  const std::array<double, 4> p = unit_quaternion(base);
   return unit_quaternion({p[3] * q[0] + p[0] * q[3] + p[1] * q[2] - p[2] * q[1],
                           p[3] * q[1] - p[0] * q[2] + p[1] * q[3] + p[2] * q[0],
                           p[3] * q[2] + p[0] * q[1] - p[1] * q[0] + p[2] * q[3],

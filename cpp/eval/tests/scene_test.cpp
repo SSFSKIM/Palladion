@@ -329,6 +329,26 @@ TEST(SceneEvaluation, AdditiveRotationsComposeOntoTheValueBeneath) {
   EXPECT_NEAR(w[6], 1, 1e-12);
 }
 
+TEST(SceneEvaluation, AnIdentityAdditiveRotationChangesNoBit) {
+  // An off-unit base under an identity offset: the rotation, and so the key, are
+  // those of the base alone.
+  auto run = [](bool with_clip) {
+    Package s;
+    const auto a = s.frames(10, "a");
+    s.t().root = a;
+    const auto n = s.path(0, unit_square());
+    s.base(n, P::Rotation, constant({-0.54, 0.89, 0.8, -0.94}));
+    if (with_clip) s.tween(n, P::Rotation, a, constant({0, 0, 0, 1}), constant({0, 0, 0, 1}), S::ClipMode::Additive);
+    auto b = build(s);
+    auto e = evaluator(*b);
+    return std::pair{e->evaluate(e->grid().frame_start(3)).nodes[n][P::Rotation], key_of(*e, 3)};
+  };
+  const auto [q0, k0] = run(false);
+  const auto [q1, k1] = run(true);
+  for (int j = 0; j < 4; ++j) EXPECT_EQ(std::bit_cast<std::uint64_t>(q0[j]), std::bit_cast<std::uint64_t>(q1[j]));
+  EXPECT_EQ(k0, k1);
+}
+
 TEST(SceneEvaluation, TracksFollowRootI3OnSolvedSpans) {
   Beat f(3);
   auto b = build(f.s);
