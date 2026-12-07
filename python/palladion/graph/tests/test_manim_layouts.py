@@ -18,6 +18,10 @@ from palladion.graph import LAYOUTS, graph_layout
 GOLDEN = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "graph_layouts.json").read_text())
 CASES = GOLDEN["cases"]
 TOL = 1e-9
+# networkx computes `shell` in single precision, and numpy's float32 cosine and sine differ by
+# one unit in the last place between hosts (measured: 1.19e-7 on one coordinate of a wheel, the
+# Mac that made the golden against the Linux reference machine). Two such units at a radius of 3.
+TOL_SINGLE = 1e-6
 
 
 def _arg(v):
@@ -55,7 +59,7 @@ def test_positions_equal_manims(case):
     got = graph_layout(vertices, edges, case["layout"], directed=case["directed"], **_kwargs(case))
     assert list(got) == vertices
     positions = np.array([got[v] for v in vertices])
-    np.testing.assert_allclose(positions, _expected(case), rtol=0, atol=TOL)
+    np.testing.assert_allclose(positions, _expected(case), rtol=0, atol=TOL_SINGLE if case["layout"] == "shell" else TOL)
 
 
 def test_a_layout_with_no_seed_is_the_layout_of_seed_0():

@@ -19,8 +19,3 @@ from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
 
 __all__ = ["Scene", "Sequential", "Parallel", "Wait", "Hold", "FadeIn", "SpringTo", "Mobject", "VMobject", "Group",
            "VGroup", "InWorld", "MathTex", "Text", "Flex", "Grid", "Axes", "ParametricSurface", *_rate, *_theme]
-
-# V8: graph layouts (Manim's by name, and the layered layout with routed edges).
-from palladion.graph import graph_layout, layered_layout  # noqa: E402
-
-__all__ += ["graph_layout", "layered_layout"]

@@ -19,6 +19,9 @@ default 50 iterations (2.3e-3 at 200). So `kamada_kawai` is registered only on g
 where the two hosts agreed to 1e-12, `spectral` only where the second and third
 Laplacian eigenvalues are simple, and `spring` at its default iterations with a seed.
 And `planar` and `partite` are registered only on integer vertices (see `PLANAR`).
+`shell` is computed by networkx in single precision, where numpy's cosine and sine
+differ by a unit in the last place between hosts (1.19e-7 on one coordinate), so its
+cases are compared to 1e-6; every other case to 1e-9.
 Two runs of this script write the same bytes; a difference means a case depends on
 the process and does not belong here.
 """
