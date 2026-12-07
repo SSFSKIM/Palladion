@@ -75,20 +75,33 @@ def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write no frame cache")
     p.add_argument("--blob-root", default=None,
-                   help="the blob store the build checks the package's blobs in (default: C6's, "
-                        "$PALLADION_BLOB_ROOT, else $PALLADION_HOME/blobs)")
-    return p.parse_args(argv)
+                   help="the blob store the build checks the package's blobs in (default: the "
+                        "scene's blob_store when it sets one, else C6's rule: $PALLADION_BLOB_ROOT, "
+                        "else $PALLADION_HOME/blobs)")
+    flags = p.parse_args(argv)
+    try:
+        _size(flags.size)
+    except ValueError as e:
+        p.error(str(e))  # the usage status, before anything is written
+    return flags
+
+
+# The native CLI's bound on a dimension (cpp/daemon/cli `positive`), inside the uint32 that
+# RenderSettings carries.
+SIZE_LIMIT = 1 << 20
 
 
 def _size(text: str | None) -> tuple[int, int]:
+    """`--size WxH` as (W, H), each a decimal in [1, SIZE_LIMIT); (0, 0) when not given.
+    ValueError otherwise."""
     if not text:
         return 0, 0
-    try:
-        w, h = (int(v) for v in text.lower().split("x"))
-    except ValueError:
-        raise SystemExit(f"--size takes WxH, got {text!r}") from None
-    if w <= 0 or h <= 0:
-        raise SystemExit(f"--size takes a positive WxH, got {text!r}")
+    parts = text.lower().split("x")
+    if len(parts) != 2 or not all(v.isascii() and v.isdigit() for v in parts):
+        raise ValueError(f"--size takes WxH, got {text!r}")
+    w, h = (int(v) for v in parts)
+    if not (0 < w < SIZE_LIMIT and 0 < h < SIZE_LIMIT):
+        raise ValueError(f"--size takes each of W and H from 1 to {SIZE_LIMIT - 1}, got {text!r}")
     return w, h
 
 
@@ -290,7 +303,12 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_render = flags.render or flags.all
     size = _size(flags.size)
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
-    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=flags.blob_root,
+    # The store the build checks blobs in: --blob-root, else the one the scene selected (the
+    # timeline scene's `blob_store`, read unforced so an unset one imports nothing), the store
+    # its narrations' bindings were read from; else C6's default rule.
+    store = getattr(scene, "_blob_store", None)
+    blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
+    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(getattr(core, "_blobs", None)))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK

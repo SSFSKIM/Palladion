@@ -27,8 +27,23 @@ def test_generated_module_matches_the_schema():
 def test_flags():
     f = runner.main_flags(["--all", "--preset", "master-1080p", "--size", "640x360", "--out", "x"])
     assert f.all and f.preset == "master-1080p" and runner._size(f.size) == (640, 360)
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError):
         runner._size("640")
+    assert runner._size(f"{runner.SIZE_LIMIT - 1}x1") == (runner.SIZE_LIMIT - 1, 1)
+
+
+@pytest.mark.parametrize("size", ["0x360", "640x0", "4294967296x360", f"{1 << 20}x360", "640x+360", "640",
+                                  "640x360x2", "-640x360"])
+def test_a_bad_size_is_a_usage_error_before_anything_is_written(tmp_path, capsys, size):
+    """RenderSettings carries uint32 dimensions; the bound is the native CLI's (below 2^20)."""
+    with pytest.raises(SystemExit) as e:
+        runner.main_flags(["--size", size])
+    assert e.value.code == runner.EXIT_USAGE
+    assert "--size" in capsys.readouterr().err
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as e:
+        runner.run(scene("a"), ["--size", size, "--out", str(out)], script=tmp_path / "probe.py")
+    assert e.value.code == runner.EXIT_USAGE and not out.exists()
 
 
 def scene(source: str) -> Scene:
@@ -99,6 +114,28 @@ def test_build_checks_blobs_in_the_store(tmp_path, runtime, monkeypatch):
     [build] = json.loads((out / "report.json").read_text())["jobs"]
     [d] = build["diagnostics"]
     assert d["code"] == "LOCK_BLOB_MISSING" and "(narration)" in d["message"] and "empty" in d["message"]
+
+
+@needs_daemon
+def test_build_checks_blobs_in_the_scenes_store(tmp_path, runtime, monkeypatch):
+    """A timeline scene's `blob_store` (the store its narrations are bound against) is the one the
+    build checks, unless --blob-root names another."""
+    from palladion.timeline import Scene as TimelineScene
+    from palladion_materializer.blobstore import BlobStore
+    store = BlobStore(tmp_path / "blobs")
+    blob = store.put_bytes(b"narration bytes")
+    s = TimelineScene(fps=30)
+    s.blob_store = store
+    s.core.blob(blob.removeprefix("sha256:"), size=len(b"narration bytes"), role="narration")
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "empty"))  # C6's default: not the scene's
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_OK
+    # An explicit --blob-root wins over the scene's store.
+    assert runner.run(s, ["--out", str(out), "--blob-root", str(tmp_path / "other")],
+                      script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    [build] = json.loads((out / "report.json").read_text())["jobs"]
+    [d] = build["diagnostics"]
+    assert d["code"] == "LOCK_BLOB_MISSING" and "other" in d["message"]
 
 
 
