@@ -115,13 +115,14 @@ fn fractions_and_binomials_are_ordinary() {
 #[test]
 fn padded_relations_carry_amsmath_spacing() {
     // amsmath: \iff is \;\Longleftrightarrow\; — a thick space plus \; on each side.
+    // The arrow is two pieces (\Leftarrow\joinrel\Rightarrow): a, ⇐, ⇒, b.
     let c = math(r"a \iff b");
-    let (a, iff, b) = (&c.items[0], &c.items[1], &c.items[2]);
-    let gap_before = iff.transform[4] - a.transform[4];
-    let gap_after = b.transform[4] - iff.transform[4];
+    let (a, l, r, b) = (&c.items[0], &c.items[1], &c.items[2], &c.items[3]);
+    let gap_before = l.transform[4] - a.transform[4];
+    let gap_after = b.transform[4] - r.transform[4];
     let plain = math(r"a \Longleftrightarrow b");
     let p_before = plain.items[1].transform[4] - plain.items[0].transform[4];
-    let p_after = plain.items[2].transform[4] - plain.items[1].transform[4];
+    let p_after = plain.items[3].transform[4] - plain.items[2].transform[4];
     assert!(close(gap_before - p_before, 5.0 / 18.0, 0.01), "{gap_before} {p_before}");
     assert!(close(gap_after - p_after, 5.0 / 18.0, 0.01), "{gap_after} {p_after}");
 }
@@ -271,6 +272,429 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     let sup = ink_of(&v, "2").iter().map(|i| i[1]).fold(f64::MIN, f64::max);
     let d = top - sup;
     assert!(near(d, 0.2472, 0.003), "{d}");
+}
+
+/// Each drawn item: its source text and its origin's x, in em.
+fn origins(tex: &str) -> Vec<(String, f64)> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .map(|it| {
+            let (s, e) = it.source;
+            (tex.get(s as usize..e as usize).unwrap_or("").to_string(), f64::from(it.transform[4]))
+        })
+        .collect()
+}
+
+#[test]
+fn scripts_follow_the_italic_correction() {
+    // TeX's rules 17 and 18: a subscript starts at the character's width w, a superscript
+    // at w + δ (its italic correction, cmmi's CHARIC); an integral's scripts likewise
+    // (cmex10). Origins measured with latex, in em from the nucleus's origin, in order:
+    // each source text and where it starts.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        ("V_1^2", &[("1", 0.5833), ("2", 0.8056)]),
+        ("f_1^2", &[("1", 0.4896), ("2", 0.5972)]),
+        ("j^2", &[("2", 0.4691)]),
+        // New Computer Modern gave c an italic correction of 0.025; cmmi10 has none
+        ("cd", &[("d", 0.4328)]),
+        (r"\Upsilon_3", &[("3", 0.7778)]),
+        (r"\phi_1^2", &[("1", 0.5958), ("2", 0.5958)]),
+        (r"\int_0^1 x", &[("0", 0.5556), ("1", 1.0), ("x", 1.6153)]),
+        (r"\textstyle\int_0^1 x", &[("0", 0.4722), ("1", 0.6667), ("x", 1.2819)]),
+        (r"\scriptstyle T_1^2", &[("1", 0.4723), ("2", 0.58)]),
+        // with a subscript the nucleus counts w, not w + δ: what follows a narrow subscript
+        // starts before the character's full advance
+        (r"V_{1\!\!\!}y", &[("1", 0.5833), ("y", 0.6222)]),
+        ("V_1y", &[("1", 0.5833), ("y", 1.0319)]),
+        ("V^2y", &[("2", 0.8056), ("y", 1.2542)]),
+        // amsmath's italic capital Greek (cmmi '000-'012) and the dotless i and j
+        (r"\varGamma_1^2y", &[("2", 0.7542), ("1", 0.6153), ("y", 1.2028)]),
+        (r"\varDelta_1^2y", &[("2", 0.8333), ("1", 0.8333), ("y", 1.2819)]),
+        (r"\varTheta_1^2y", &[("2", 0.7906), ("1", 0.7628), ("y", 1.2392)]),
+        (r"\varLambda_1^2y", &[("2", 0.6944), ("1", 0.6944), ("y", 1.1431)]),
+        (r"\varXi_1^2y", &[("2", 0.8181), ("1", 0.7424), ("y", 1.2667)]),
+        (r"\varPi_1^2y", &[("2", 0.9125), ("1", 0.8313), ("y", 1.3611)]),
+        (r"\varSigma_1^2y", &[("2", 0.8375), ("1", 0.7799), ("y", 1.2861)]),
+        (r"\varUpsilon_1^2y", &[("2", 0.7222), ("1", 0.5833), ("y", 1.1708)]),
+        (r"\varPhi_1^2y", &[("2", 0.6667), ("1", 0.6667), ("y", 1.1153)]),
+        (r"\varPsi_1^2y", &[("2", 0.7222), ("1", 0.6122), ("y", 1.1708)]),
+        (r"\varOmega_1^2y", &[("2", 0.8226), ("1", 0.7724), ("y", 1.2712)]),
+        (r"\imath_1^2y", &[("2", 0.3225), ("1", 0.3225), ("y", 0.7711)]),
+        (r"\jmath_1^2y", &[("2", 0.384), ("1", 0.384), ("y", 0.8326)]),
+    ];
+    for (tex, want) in cases {
+        let v = origins(tex);
+        // one glyph for the nucleus and one for each script or following character
+        assert_eq!(v.len(), want.len() + 1, "{tex}: {v:?}");
+        for (src, x) in want.iter() {
+            let got = v.iter().find(|(s, _)| s == src).map(|(_, x)| *x);
+            assert!(got.is_some_and(|g| near(g, *x, 0.002)), "{tex}: {src} at {got:?}, latex {x}");
+        }
+    }
+}
+
+fn ink_width(tex: &str) -> f64 {
+    let v = inks(tex);
+    v.iter().map(|(_, i)| i[2]).fold(f64::MIN, f64::max) - v.iter().map(|(_, i)| i[0]).fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn text_is_one_box_set_in_text_mode() {
+    // LaTeX's \text is an \hbox, one ordinary atom: inside, a comma is text punctuation
+    // and spaces (its edges included) are word spaces; outside, math ignores spaces. Ink
+    // widths measured with latex:
+    for (tex, w) in [
+        (r"1+\text{yes, no}", 4.610),
+        (r"1+\text{yes,no}", 4.276),
+        (r"\alpha \text{ yes} 1", 2.694),
+        (r"\alpha \text{yes } 1", 2.694),
+        (r"\text{kg} / 2", 1.949),
+        (r"a \text{ and } b", 3.181),
+        (r"\text{if $x>0$ then } y", 6.390),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
+fn ellipses_are_three_punctuation_dots_in_an_inner_atom() {
+    // LaTeX's \cdots and \ldots are \mathinner{\cdotp\cdotp\cdotp} (fontmath.ltx), and
+    // amsmath's \dots picks between them by the next token and adds \, or \! (amsmath.sty).
+    // Ink widths measured with latex:
+    for (tex, w) in [
+        (r"2\cdots k", 2.458),
+        (r"2\ldots k", 2.458),
+        (r"x+\dots+y", 4.644),
+        (r"a_1,\dots,a_n", 4.149),
+        (r"2\cdots,k", 3.069),
+        (r"\int\dots\int", 3.220),
+        (r"\left(a\cdots\right)", 2.607),
+        (r"a=\dots=b", 4.737),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+    // every dot is attributed to the command
+    let v = inks(r"a\cdots b");
+    assert_eq!(ink_of(&v, r"\cdots").len(), 3, "{v:?}");
+    // amsmath's \dots looks at the next token as \mdots@@ does: centred dots (on the axis,
+    // their centre about 0.25 em above the baseline) or baseline dots (about 0.05 em), as
+    // latex sets them
+    for (tex, centred) in [
+        (r"a\dots\boldsymbol{+}b", true),
+        (r"a\dots\boldsymbol{x}b", false),
+        (r"a\dots\le b", true),
+        (r"a\dots\neq b", false),
+        (r"a\dots\bmod b", false),
+        (r"a\dots\mathbin{x}b", false),
+        (r"a\dots+b", true),
+        (r"a\dots\implies b", true),
+    ] {
+        let v = inks(tex);
+        let dots = ink_of(&v, r"\dots");
+        assert_eq!(dots.len(), 3, "{tex}: {v:?}");
+        let mid = dots.iter().map(|i| ((i[1] + i[3]) / 2.0).abs()).fold(0.0, f64::max);
+        assert_eq!(mid > 0.15, centred, "{tex}: dots' centre {mid} em from the baseline");
+    }
+}
+
+#[test]
+fn long_arrows_are_joined_relations() {
+    // fontmath.ltx builds each long arrow from two relations -3mu apart (\joinrel): \relbar
+    // (a minus) or \Relbar (an equals sign) and the short arrow; amsmath's \iff and
+    // \implies pad the double form with \;. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"a\Longleftarrow b", 3.070),
+        (r"p\longleftarrow q", 3.154),
+        (r"k\iff 2", 3.891),
+        (r"k\implies 2", 3.668),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+    let v = inks(r"k\iff 2");
+    assert_eq!(ink_of(&v, r"\iff").len(), 2, "{v:?}");
+}
+
+#[test]
+fn fractions_take_the_null_delimiter_space() {
+    // Rule 15e: a fraction sits between null delimiters, \nulldelimiterspace (1.2 pt) wide
+    // in every style. Ink widths measured with latex:
+    for (tex, w) in [(r"a\frac{b}{c}d", 1.677), (r"a\tfrac{3}{5}b", 1.542), (r"x^{\frac{1}{2}}y", 1.663)] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
+fn script_glyphs_take_the_seven_and_five_point_widths() {
+    // In scripts TeX loads cmr7, cmmi7 and cmsy7 (cmr5… one level down), wider in
+    // proportion than the 10 pt fonts: an arrow, a relation, a digit or a parenthesis takes
+    // that font's width, not its 10 pt glyph's scaled. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"p_{1\to 2\to 3}", 3.287),
+        // cmsy's advance for a glyph of another design, centred: the neighbours sit as in TeX
+        (r"a\emptyset b", 1.404),
+        (r"a\amalg b", 2.098),
+        // \amalg (cmsy) and \coprod (cmex) are different characters
+        (r"\textstyle a\coprod_{i} x", 2.626),
+        (r"x^{\Im z}", 1.489),
+        // the radical in a script is cmsy7's
+        (r"x^{\sqrt{y}}", 1.630),
+        // a large operator in a script is cmex7's (amsmath's <-8>cmex7)
+        (r"x_{\sum_{i}a_i}", 2.491),
+        (r"x^{\int_0^1 f}", 2.031),
+        (r"x^{\bigoplus y}", 1.954),
+        (r"x^{y^{\sum z}}", 2.003),
+        (r"e^{-2k}", 1.840),
+        (r"2^{n+1}", 1.889),
+        (r"x^{a=b}", 1.920),
+        (r"x^{|a|}", 1.350),
+        (r"a^{2\cdot 3}", 1.485),
+        (r"y_{2\cdots m}", 2.248),
+        (r"e^{2^{-k}}", 1.694),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
+fn operator_names_are_set_letter_by_letter_as_tex_sets_them() {
+    // \operator@font is cmr: in scripts cmr7's letters, wider than cmr10's scaled; the
+    // roman font's kerns between letters (rule 14); amsopn.sty's \liminf is lim\,inf. Ink
+    // widths measured with latex:
+    for (tex, w) in [
+        (r"e^{\inf}", 1.366),
+        (r"x_{\lim}", 1.623),
+        (r"a_{\Pr}", 1.311),
+        (r"\ker f", 2.027),
+        (r"\limsup x", 3.722),
+        (r"\liminf_{n} a_n", 3.895),
+        // the roman kerns of each size: cmr10's (Palladion Text's), cmr7's, cmr5's
+        (r"\operatorname{Tr} A", 1.882),
+        (r"x_{y_{\ker}}", 1.833),
+        (r"x_{y_{a\bmod b}}", 3.307),
+        (r"\operatorname{lcm}(a,b)", 3.603),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+    // \operatorname's letters are typed: each glyph is attributed to its own letter, a
+    // named operator's to the command
+    for (tex, want) in [(r"\operatorname{Hom} V", &["H", "o", "m", "V"][..]), (r"\operatorname{a b}", &["a", "b"]), (r"\sup t", &[r"\sup", r"\sup", r"\sup", "t"])] {
+        let c = math(tex);
+        let got: Vec<&str> = (0..c.items.len()).map(|i| source(tex, &c, i)).collect();
+        assert_eq!(got, want, "{tex}");
+    }
+}
+
+#[test]
+fn math_spacing_in_scripts_takes_the_script_fonts_quad() {
+    // 18 mu is the quad of the symbol font of the current size (The TeXbook, ch. 18):
+    // cmsy7's is 1.170641 of its 7 pt, cmsy5's 1.472241 of its 5 pt. Automatic spacing and
+    // \, \; \! and \joinrel's -3mu alike. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"x^{\sin\theta}", 2.022),
+        (r"e^{\log n}", 2.051),
+        (r"x^{a\;b}", 1.534),
+        (r"x^{a\!b}", 1.169),
+        (r"x^{y^{a\,b}}", 1.765),
+        (r"x^{y^{\sin\theta}}", 2.249),
+        (r"y^{s\iff t}", 3.054),
+        (r"x_{\liminf}", 2.735),
+        (r"y^{s\longleftarrow t}", 2.426),
+        (r"x^{\frac{\sin x}{2}}", 2.032),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
+fn bmod_is_spaced_as_amsmath_defines_it() {
+    // amsmath: \nonscript\mskip-\medmuskip\mkern5mu\mathbin{mod}\penalty900\mkern5mu
+    // \nonscript\mskip-\medmuskip: 5 mu each side in every style. Ink widths measured
+    // with latex:
+    for (tex, w) in [
+        (r"a \bmod b", 3.376),
+        (r"x^{a \bmod b}", 3.280),
+        (r"\bmod b", 2.355),
+        (r"a\bmod b = c", 5.153),
+        // between binary atoms \bmod is ordinary (rule 5), the + after it binary
+        (r"x+\bmod+y", 5.505),
+        // a + or - after an explicit space is binary when TeX's rules make it so
+        (r"a\,+b", 2.293),
+        (r"2\!-1", 1.925),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+    // a character whose class is forced keeps its source
+    for (tex, op) in [(r"a\,+b", "+"), (r"p\;-\;q", "-")] {
+        let v = inks(tex);
+        assert_eq!(ink_of(&v, op).len(), 1, "{tex}: {v:?}");
+    }
+}
+
+fn ink_height(tex: &str) -> f64 {
+    let v = inks(tex);
+    v.iter().map(|(_, i)| i[3]).fold(f64::MIN, f64::max) - v.iter().map(|(_, i)| i[1]).fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn script_delimiters_try_the_text_size_before_large_variants() {
+    // var_delimiter (tex.web 707-708) tries the small character at the current size, then
+    // at text size, before cmex's chain: around a script fraction latex sets cmr10's
+    // parenthesis (1 em, dvitype), centred on the script's axis; a small enough body keeps
+    // cmr7's. Ink widths and heights measured with latex:
+    for (tex, w, h) in [
+        (r"x^{\left(\frac{a}{b}\right)}", 1.848, 1.119),
+        (r"e^{\left[\frac{a}{b}\right]}", 1.484, 1.119),
+        (r"x^{\left|\frac{a}{b}\right|}", 1.607, 1.119),
+        (r"x^{\sqrt{\frac{a}{b}}}", 2.003, 1.119),
+        (r"x^{\left(a\right)}", 1.520, 0.949),
+    ] {
+        let (gw, gh) = (ink_width(tex), ink_height(tex));
+        assert!(near(gw, w, 0.01) && near(gh, h, 0.006), "{tex}: {gw} x {gh}, latex {w} x {h}");
+    }
+}
+
+#[test]
+fn the_big_family_keeps_the_text_size_in_scripts() {
+    // amsmath measures \big and its kin in \hbox{$…$}, text style: in a script the
+    // delimiter is the text size's (cmex10's 1.2 em for \big). Ink heights measured with
+    // latex:
+    for (tex, h) in [
+        (r"x^{\bigl(a\bigr)}", 1.319),
+        (r"x^{\Bigl(a\Bigr)}", 1.919),
+        (r"x_{y^{\bigl[a\bigr]}}", 1.516),
+        (r"x^{\biggl\{a\biggr\}}", 2.519),
+    ] {
+        let got = ink_height(tex);
+        assert!(near(got, h, 0.01), "{tex}: {got}, latex {h}");
+    }
+}
+
+#[test]
+fn an_operator_before_an_inner_atom_takes_a_thin_space() {
+    // Appendix G's spacing table: Op followed by Inner is a thin space (not in scripts).
+    // Typst sees \left…\right as an opening delimiter and puts nothing after an operator.
+    // Ink widths measured with latex:
+    for (tex, w) in [(r"\sum\left(x\right)", 2.805), (r"\lim\left(x\right)", 2.772)] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
+fn every_symbol_takes_its_tfm_width_at_each_size() {
+    // Every command and character LaTeX sets from cmr, cmmi or cmsy (tests/command-slots.tsv,
+    // gen/gen_command_slots.py) reaches the glyph Palladion Math corrected for its position:
+    // one glyph, attributed to it, with the TFM's advance at 10 pt and in both script sizes.
+    let rows: Vec<Vec<&str>> =
+        include_str!("command-slots.tsv").lines().filter(|l| !l.starts_with('#')).map(|l| l.split('\t').collect()).collect();
+    assert!(rows.len() > 200, "{} rows", rows.len());
+    let mut cases = Vec::new();
+    for r in &rows {
+        let key = r[0];
+        for (k, (pre, post, size)) in [("", "", 1.0), ("x^{", "}", 0.7), ("x^{y^{", "}}", 0.5)].into_iter().enumerate() {
+            if let Ok(want) = r[3 + k].parse::<f64>() {
+                cases.push((format!("{pre}{key}{post}"), pre.len(), key.len(), want / 1000.0 * size));
+            }
+        }
+    }
+    let reqs: Vec<Request> = cases.iter().map(|(tex, ..)| Request::Math(tex.as_str())).collect();
+    let b = typeset_batch(&reqs);
+    let mut bad = Vec::new();
+    for ((tex, at, len, want), res) in cases.iter().zip(&b.results) {
+        let Ok(Output::Content(c)) = res else {
+            bad.push(format!("{tex}: {res:?}"));
+            continue;
+        };
+        let mine: Vec<f64> =
+            c.items.iter().filter(|i| i.source == (*at as u32, (at + len) as u32)).map(|i| f64::from(i.advance)).collect();
+        if mine.len() != 1 || !near(mine[0], *want, 0.0015) {
+            bad.push(format!("{tex}: {mine:?}, TFM {want:.4}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {}:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+#[test]
+fn a_scripted_bar_is_an_ordinary_atom() {
+    // TeX's | and \| are ordinary atoms, scripted or not; Typst would take a bar as a fence
+    // and space it as one. Origins measured with latex:
+    for (tex, xs) in [
+        (r"|x|^2", &[0.0, 0.2778, 0.8493, 1.1271][..]),
+        (r"\vert x\vert", &[0.0, 0.2778, 0.8493]),
+        (r"\|v\|^2", &[0.0, 0.5, 1.0206, 1.5206]),
+    ] {
+        let got: Vec<f64> = origins(tex).iter().map(|(_, x)| *x).collect();
+        assert!(got.len() == xs.len() && got.iter().zip(xs).all(|(g, x)| near(*g, *x, 0.002)), "{tex}: {got:?}, latex {xs:?}");
+    }
+}
+
+#[test]
+fn a_typed_asterisk_is_cmsys_operator_in_texs_class() {
+    // fontmath.ltx: `*` is cmsy '003, a binary operator that rule 5 makes ordinary at a list's
+    // ends and after another operator. Origins measured with latex; each `*` keeps its source.
+    for (tex, xs) in [(r"*a*b*", &[0.0, 0.5, 1.2508, 1.973, 2.4022][..]), (r"a+*b", &[0.0, 0.7508, 1.7508, 2.2508]), (r"p=*q", &[0.0, 0.7809, 1.8364, 2.3365])] {
+        let o = origins(tex);
+        let got: Vec<f64> = o.iter().map(|(_, x)| *x).collect();
+        assert!(got.len() == xs.len() && got.iter().zip(xs).all(|(g, x)| near(*g, *x, 0.002)), "{tex}: {got:?}, latex {xs:?}");
+        assert_eq!(o.iter().filter(|(s, _)| s == "*").count(), tex.matches('*').count(), "{tex}: {o:?}");
+    }
+}
+
+#[test]
+fn style_commands_set_the_style_of_what_follows() {
+    // \displaystyle, \textstyle, \scriptstyle and \scriptscriptstyle select the style the
+    // rest of the group is spaced in, math units included. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"\scriptscriptstyle p\;q", 0.848),
+        (r"\scriptstyle m\bmod n", 3.111),
+        (r"k^{\textstyle a\,b}", 1.607),
+        (r"x^{\displaystyle a+b}", 2.708),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
+fn environments_keep_the_text_size_in_scripts() {
+    // amsmath sets an environment's cells in \hbox{$…$} with \textstyle (\displaystyle for
+    // the aligned family), so in a script or a text-style context a matrix keeps the text
+    // size, struts included, and its cells' contents are spaced in their own style. Ink
+    // widths and heights measured with latex:
+    for (tex, w, h) in [
+        (r"x^{\begin{matrix}a&b\end{matrix}}", 2.486, 1.173),
+        (r"e^{\begin{aligned}a&=b\end{aligned}}", 2.697, 1.173),
+        (r"\frac{\begin{matrix}a&b\end{matrix}}{2}", 1.958, 2.130),
+        (r"\textstyle\begin{matrix}a\\b\end{matrix}", 0.458, 1.653),
+        (r"\begin{matrix}\frac{a\,b}{2}\end{matrix}", 0.922, 1.224),
+    ] {
+        let (gw, gh) = (ink_width(tex), ink_height(tex));
+        assert!(near(gw, w, 0.003) && near(gh, h, 0.003), "{tex}: {gw} x {gh}, latex {w} x {h}");
+    }
+}
+
+#[test]
+fn matrix_rows_carry_the_array_strut() {
+    // amsmath's matrices are arrays: each row at least \@arstrut (8.4 pt up, 3.6 pt down)
+    // and rows abut, so delimiters take TeX's sizes. Ink heights measured with latex:
+    for (tex, h) in [
+        (r"\max\begin{Bmatrix}u\end{Bmatrix}", 1.199),
+        (r"\left[\begin{matrix}a\\b\\c\\d\end{matrix}\right]", 4.798),
+        (r"\begin{pmatrix}a\\b\\c\\d\\e\\f\end{pmatrix}", 7.198),
+    ] {
+        let got = ink_height(tex);
+        assert!(near(got, h, 0.004), "{tex}: {got}, latex {h}");
+    }
 }
 
 #[test]
@@ -773,6 +1197,27 @@ fn palladion_text_names_no_latin_modern() {
         }
         assert!(checked >= 10, "{style}: {checked} records");
     }
+}
+
+#[test]
+fn palladion_math_names_no_new_computer_modern() {
+    // The same for the math face: outside the copyright (0) and trademark (7) notices, no
+    // name record names its source.
+    let path = format!("{}/fonts/PalladionMath-Regular.otf", env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(&path).unwrap();
+    let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
+    let mut checked = 0;
+    for name in face.names() {
+        if matches!(name.name_id, 0 | 7) {
+            continue;
+        }
+        let text = name.to_string().unwrap_or_else(|| String::from_utf8_lossy(name.name).into_owned());
+        for source in ["New Computer Modern", "NewComputerModern", "NewCM", "Computer Modern"] {
+            assert!(!text.contains(source), "name {} is {text:?}", name.name_id);
+        }
+        checked += 1;
+    }
+    assert!(checked >= 8, "{checked} records");
 }
 
 fn pairs_in(table: &std::collections::HashMap<(&str, String, String), f32>, style: &str) -> usize {

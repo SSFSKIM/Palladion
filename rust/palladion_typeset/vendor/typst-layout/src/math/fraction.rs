@@ -1,6 +1,6 @@
 use typst_library::diag::SourceResult;
 use typst_library::foundations::{Resolve, StyleChain};
-use typst_library::layout::{Abs, Axis, Frame, FrameItem, Point, Size};
+use typst_library::layout::{Abs, Axis, Em, Frame, FrameItem, Point, Size};
 use typst_library::math::MathSize;
 use typst_library::math::ir::{FractionItem, MathProperties, SkewedFractionItem};
 use typst_library::text::TextElem;
@@ -53,7 +53,16 @@ pub fn layout_fraction(
             (shift_down + (axis - thickness / 2.0) - denom.ascent()).max(denom_min);
 
         let line_width = num.width().max(denom.width());
-        let width = line_width + 2.0 * item.padding.at(size);
+        // Palladion: TeX's rule 15e flanks a fraction with its delimiters, null ones being
+        // \nulldelimiterspace wide (plain.tex 1.2 pt, a fixed length: 0.12 em of the
+        // equation's text size whatever the style). Typst padded 0.1 em of the
+        // fraction's own size.
+        let text_scale = match math_size {
+            MathSize::Display | MathSize::Text => 1.0,
+            MathSize::Script => constants.script_percent_scale_down as f64 / 100.0,
+            MathSize::ScriptScript => constants.script_script_percent_scale_down as f64 / 100.0,
+        };
+        let width = line_width + 2.0 * Em::new(0.12).at(size / text_scale);
         let height = num.height() + num_gap + thickness + denom_gap + denom.height();
         let size = Size::new(width, height);
         let num_pos = Point::with_x((width - num.width()) / 2.0);

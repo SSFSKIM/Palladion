@@ -25,7 +25,7 @@ use typst_library::math::ir::{
     BoxItem, ExternalItem, MathComponent, MathItem, MathKind, MathProperties, MathmlItem,
     resolve_equation,
 };
-use typst_library::math::{EquationElem, families};
+use typst_library::math::{EquationElem, MathSize, families};
 use typst_library::model::ParElem;
 use typst_library::routines::Arenas;
 use typst_library::text::{
@@ -494,7 +494,7 @@ fn layout_realized(
         && !props.align_form_infix
         && !lspace.is_zero()
     {
-        let width = lspace.at(styles.resolve(TextElem::size));
+        let width = lspace.at(styles.resolve(TextElem::size)) * mu_scale(props.size);
         ctx.push(MathFragment::Space(width));
     }
 
@@ -543,11 +543,23 @@ fn layout_realized(
     if let Some(rspace) = props.rspace
         && !rspace.is_zero()
     {
-        let width = rspace.at(styles.resolve(TextElem::size));
+        let width = rspace.at(styles.resolve(TextElem::size)) * mu_scale(props.size);
         ctx.push(MathFragment::Space(width));
     }
 
     Ok(())
+}
+
+/// Palladion: TeX's math unit is 1/18 of the quad of the symbol font of the current size
+/// (The TeXbook, ch. 18), so its class spacing scales with that quad: cmsy7's is 1.170641
+/// of its 7 pt and cmsy5's 1.472241 of its 5 pt (`tftopl`), where Typst's spacing is in
+/// ems of the script size itself.
+pub(crate) fn mu_scale(size: MathSize) -> f64 {
+    match size {
+        MathSize::Display | MathSize::Text => 1.0,
+        MathSize::Script => 1.170641,
+        MathSize::ScriptScript => 1.472241,
+    }
 }
 
 /// Ignore a MathML HTML element during paged export.

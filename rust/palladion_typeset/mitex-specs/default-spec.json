@@ -752,7 +752,7 @@
    "kind": "sym"
   },
   "amalg": {
-   "alias": "product.co",
+   "alias": "\u2a3f",
    "kind": "alias-sym"
   },
   "angle": {
@@ -2469,7 +2469,8 @@
    "kind": "alias-sym"
   },
   "lVert": {
-   "kind": "sym"
+   "alias": "bar.v.double",
+   "kind": "alias-sym"
   },
   "label": {
    "alias": "mitexlabel",
@@ -2514,7 +2515,7 @@
    "kind": "alias-sym"
   },
   "lceil": {
-   "alias": "\u2308",
+   "alias": "ceil.l",
    "kind": "alias-sym"
   },
   "lcm": {
@@ -2617,7 +2618,7 @@
    "kind": "alias-sym"
   },
   "lfloor": {
-   "alias": "\u230a",
+   "alias": "floor.l",
    "kind": "alias-sym"
   },
   "lg": {
@@ -2754,7 +2755,8 @@
    "kind": "alias-sym"
   },
   "lvert": {
-   "kind": "sym"
+   "alias": "bar.v",
+   "kind": "alias-sym"
   },
   "makeatletter": {
    "alias": "",
@@ -2842,6 +2844,10 @@
    },
    "kind": "cmd"
   },
+  "mathdollar": {
+   "alias": "dollar",
+   "kind": "alias-sym"
+  },
   "mathellipsis": {
    "alias": "...",
    "kind": "alias-sym"
@@ -2923,6 +2929,10 @@
    },
    "kind": "cmd"
   },
+  "mathparagraph": {
+   "alias": "pilcrow",
+   "kind": "alias-sym"
+  },
   "mathpunct": {
    "alias": null,
    "args": {
@@ -2977,6 +2987,10 @@
     }
    },
    "kind": "cmd"
+  },
+  "mathsection": {
+   "alias": "section",
+   "kind": "alias-sym"
   },
   "mathsf": {
    "alias": "sans",
@@ -3034,7 +3048,7 @@
    "kind": "alias-sym"
   },
   "mid": {
-   "alias": "divides",
+   "alias": "bar.v",
    "kind": "alias-sym"
   },
   "middle": {
@@ -3580,7 +3594,7 @@
    "kind": "alias-sym"
   },
   "parallel": {
-   "alias": "parallel",
+   "alias": "bar.v.double",
    "kind": "alias-sym"
   },
   "partial": {
@@ -3588,7 +3602,7 @@
    "kind": "alias-sym"
   },
   "perp": {
-   "alias": "perp",
+   "alias": "bot",
    "kind": "alias-sym"
   },
   "phantom": {
@@ -3766,7 +3780,8 @@
    "kind": "alias-sym"
   },
   "rVert": {
-   "kind": "sym"
+   "alias": "bar.v.double",
+   "kind": "alias-sym"
   },
   "raisebox": {
    "alias": null,
@@ -3814,7 +3829,7 @@
    "kind": "env"
   },
   "rceil": {
-   "alias": "\u2309",
+   "alias": "ceil.r",
    "kind": "alias-sym"
   },
   "real": {
@@ -3853,7 +3868,7 @@
    "kind": "alias-sym"
   },
   "rfloor": {
-   "alias": "\u230b",
+   "alias": "floor.r",
    "kind": "alias-sym"
   },
   "rgroup": {
@@ -3932,7 +3947,8 @@
    "kind": "alias-sym"
   },
   "rvert": {
-   "kind": "sym"
+   "alias": "bar.v",
+   "kind": "alias-sym"
   },
   "scriptscriptstyle": {
    "alias": "mitexsscript",
@@ -3984,7 +4000,7 @@
    "kind": "cmd"
   },
   "setminus": {
-   "alias": "without",
+   "alias": "backslash",
    "kind": "alias-sym"
   },
   "sf": {
@@ -4851,40 +4867,59 @@
    "kind": "alias-sym"
   },
   "varDelta": {
-   "kind": "sym"
+   "alias": "\ud835\udee5",
+   "kind": "alias-sym"
   },
   "varGamma": {
-   "kind": "sym"
+   "alias": "\ud835\udee4",
+   "kind": "alias-sym"
   },
   "varLambda": {
-   "kind": "sym"
+   "alias": "\ud835\udeec",
+   "kind": "alias-sym"
   },
   "varOmega": {
-   "kind": "sym"
+   "alias": "\ud835\udefa",
+   "kind": "alias-sym"
   },
   "varPhi": {
-   "kind": "sym"
+   "alias": "\ud835\udef7",
+   "kind": "alias-sym"
   },
   "varPi": {
-   "kind": "sym"
+   "alias": "\ud835\udef1",
+   "kind": "alias-sym"
   },
   "varPsi": {
-   "kind": "sym"
+   "alias": "\ud835\udef9",
+   "kind": "alias-sym"
   },
   "varSigma": {
-   "kind": "sym"
+   "alias": "\ud835\udef4",
+   "kind": "alias-sym"
   },
   "varTheta": {
-   "kind": "sym"
+   "alias": "\ud835\udee9",
+   "kind": "alias-sym"
   },
   "varUpsilon": {
-   "kind": "sym"
+   "alias": "\ud835\udef6",
+   "kind": "alias-sym"
   },
   "varXi": {
-   "kind": "sym"
+   "alias": "\ud835\udeef",
+   "kind": "alias-sym"
   },
   "varbeta": {
    "alias": "beta.alt",
+   "kind": "alias-sym"
+  },
+  "varbigtriangledown": {
+   "alias": "triangle.stroked.b",
+   "kind": "alias-sym"
+  },
+  "varbigtriangleup": {
+   "alias": "triangle.stroked.t",
    "kind": "alias-sym"
   },
   "varepsilon": {
@@ -4983,7 +5018,7 @@
    "kind": "alias-sym"
   },
   "vert": {
-   "alias": "|",
+   "alias": "bar.v",
    "kind": "alias-sym"
   },
   "vline": {

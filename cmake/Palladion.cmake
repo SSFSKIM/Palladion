@@ -77,12 +77,19 @@ set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
 # dependencies in another checkout and a later change here unbuilt. Hits come from
 # the same checkout (a fresh build directory, a branch switched back, CI's fixed
 # workspace path).
+# Compiles reach sccache through cmake/sccache-launch, which sends a niced gate
+# job's compiles to a niced server of their own.
 set(PALLADION_SCCACHE "${PALLADION_INSTALL_BIN}/sccache")
+if(EXISTS "${PALLADION_SCCACHE}")
+  set(_pld_sccache_bin "${PALLADION_SCCACHE}")
+  set(PALLADION_SCCACHE "${CMAKE_CURRENT_LIST_DIR}/sccache-launch")
+endif()
 set(_pld_cache_size "${PALLADION_ENV_SCCACHE_CACHE_SIZE}")
 if(DEFINED ENV{PALLADION_SCCACHE_CACHE_SIZE})  # CI's smaller cache
   set(_pld_cache_size "$ENV{PALLADION_SCCACHE_CACHE_SIZE}")
 endif()
 set(_pld_sccache_env
+  "PALLADION_SCCACHE_BIN=${_pld_sccache_bin}"
   "SCCACHE_DIR=${PALLADION_ENV_SCCACHE_DIR}"
   "SCCACHE_SERVER_PORT=${PALLADION_ENV_SCCACHE_SERVER_PORT}"
   "SCCACHE_CACHE_SIZE=${_pld_cache_size}"

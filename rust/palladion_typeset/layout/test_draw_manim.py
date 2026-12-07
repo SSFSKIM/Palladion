@@ -75,6 +75,25 @@ def test_the_k3d_holdout_excludes_both_draws(monkeypatch):
         dm.k3d_holdout(pop, s2)
 
 
+def test_the_k3e_holdout_excludes_the_600(monkeypatch):
+    pop = [{"tex": f"s{i}", "rep": "", "groups": [], "pre": []} for i in range(2000)]
+    s2 = dm.draw(pop, dm.S2_SEED)
+    first = dm.draw(pop, dm.HOLDOUT_SEED, exclude=s2)
+    second = dm.draw(pop, dm.K3D_SEED, exclude=s2 + first)
+    monkeypatch.setattr(dm, "HOLDOUT_IDENTITY", dm.identity(first))
+    monkeypatch.setattr(dm, "K3D_IDENTITY", dm.identity(second))
+    hold, pool, gone = dm.k3e_holdout(pop, s2)
+    assert pool == 1400 and len(hold) == 1000 and len(gone) == 600
+    assert not {r["tex"] for r in hold} & gone
+    assert hold == random.Random(dm.K3E_SEED).sample([r for r in pop if r not in s2 + first + second], 1000)
+    # either earlier holdout failing to redraw to its identity draws nothing
+    for name in ("HOLDOUT_IDENTITY", "K3D_IDENTITY"):
+        with monkeypatch.context() as m:
+            m.setattr(dm, name, "0" * 64)
+            with pytest.raises(SystemExit, match="redraw"):
+                dm.k3e_holdout(pop, s2)
+
+
 def test_without_the_owner_data_it_skips_loudly(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(dm, "REF", str(tmp_path / "nowhere"))
     with pytest.raises(SystemExit) as e:

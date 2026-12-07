@@ -321,9 +321,9 @@ def write_status(d: Path, status: dict) -> None:
 
 def job_command(root: Path, e: Entry, nice: int) -> list[str]:
     """An entry's command. On a host that sets `nice` it runs at that niceness (or the
-    one it inherits, if higher), and everything it starts inherits it. Not yet the
-    compilers behind a cache miss: sccache's shared server runs them at the priority
-    it was started with. A timed entry is left at the priority it inherits."""
+    one it inherits, if higher), and everything it starts inherits it (the compilers
+    of a cache miss too: cmake/sccache-launch). A timed entry is left at the
+    priority it inherits."""
     cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run]
     here = os.nice(0)
     return ["nice", "-n", str(nice - here), *cmd] if nice and not e.timed and here < nice else cmd
@@ -362,6 +362,12 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
         cmd = job_command(root, e, nice)
         niced = f" (nice {max(nice, os.nice(0))})" if nice and not e.timed else ""
         log(f"=== {job}@{host} [{e.source}]{niced} $ {e.run}\n")
+        # The compilers too: cmake/sccache-launch sends the compiles of a niced entry to a
+        # server only niced jobs start.
+        if not e.timed and max(nice, os.nice(0)) > 0:  # niced by the host or by whoever runs the gate
+            env["PALLADION_SCCACHE_NICE"] = str(min(max(nice, os.nice(0)), 19))
+        else:
+            env.pop("PALLADION_SCCACHE_NICE", None)
         proc = subprocess.Popen(cmd, cwd=root,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         expired = threading.Event()
@@ -414,7 +420,8 @@ def start_slot(spec: dict, entries: list[Entry], say):
     """A gate slot on this machine, taken outside the machine's quiet time
     (tools/lib/gate_quiet.py): wait out the lines in force, take a slot (which may
     wait for other runs), and look again holding it. Raises OSError when the quiet
-    file exists but cannot be read."""
+    file exists but cannot be read, gate_quiet.Unplaced when it holds a line that
+    cannot be placed in time."""
     path = spec.get("quiet_file")
     nice = admission_nice(spec, entries)
     now = lambda: datetime.now(timezone.utc)  # noqa: E731
@@ -424,10 +431,7 @@ def start_slot(spec: dict, entries: list[Entry], say):
         slot = take_slot(int(spec.get("slots", 1)))
         if not path:
             return slot
-        windows, problems = gate_quiet.parse(gate_quiet.read(path))
-        for p in problems:
-            say(f"quiet file: ignoring {p}")
-        if gate_quiet.blocking(windows, now(), nice) is None:
+        if gate_quiet.blocking(gate_quiet.placed(gate_quiet.read(path)), now(), nice) is None:
             return slot
         slot.close()
 
@@ -469,6 +473,11 @@ def cmd_exec(a) -> int:
         log(ARRIVED)
         try:
             slot = start_slot(cfg.hosts[a.host], entries, lambda s: log(f"=== quiet: {s}\n"))
+        except gate_quiet.Unplaced as e:
+            reason = str(e)
+            log(f"=== quiet: {reason}\n=== fail {reason}\n")  # the first reaches the client's screen
+            write_status(d, {"job": a.job, "host": a.host, "status": "fail", "reason": reason, "seconds": 0})
+            return 1
         except OSError as e:
             reason = f"could not read the quiet file: {e}"
             log(f"=== fail {reason}\n")
