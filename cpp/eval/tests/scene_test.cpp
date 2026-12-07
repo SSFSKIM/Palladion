@@ -892,6 +892,26 @@ TEST(SceneEvaluation, UnsupportedContentIsNamed) {
     EXPECT_NE(messages(d).find("wire form"), std::string::npos);
   }
   {
+    // A package parsed at Verify::Structure is verified in full at creation: a
+    // resource changed without its digest is refused, since keys name it by digest.
+    Package s;
+    s.path(0, unit_square());
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    std::vector<std::uint8_t> file = b->file;
+    file[b->container->resources[0].offset + b->container->resources[0].size - 1] ^= 0x01;
+    ir::Diagnostics d;
+    auto c = ir::parse_container(file, ir::Verify::Structure, d);
+    ASSERT_TRUE(c);
+    EXPECT_FALSE(SceneEvaluator::create(*c, d));
+    EXPECT_NE(messages(d).find("do not match its hash"), std::string::npos) << messages(d);
+    // Untouched, the same Structure-level container evaluates.
+    ir::Diagnostics ok;
+    auto c2 = ir::parse_container(b->file, ir::Verify::Structure, ok);
+    ASSERT_TRUE(c2);
+    EXPECT_TRUE(SceneEvaluator::create(*c2, ok)) << messages(ok);
+  }
+  {
     // A snapshot under zero shutter steps is refused, not built.
     Package s;
     auto b = build(s);

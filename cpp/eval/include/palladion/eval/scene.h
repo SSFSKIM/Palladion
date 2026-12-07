@@ -111,8 +111,10 @@ struct EvaluatedScene {
 
 class SceneEvaluator {
  public:
-  /// Prepares a built package: checks every index and resource evaluation reads,
-  /// compiles its expressions and computes what does not change with time. `inputs`
+  /// Prepares a built package: verifies it in full unless `package.verified` says
+  /// parse_container already did (every resource against its digest, and the package
+  /// hash), checks every index and resource evaluation reads, compiles its
+  /// expressions and computes what does not change with time. `inputs`
   /// holds a value per runtime-input slot; empty takes each slot's default. Adds
   /// PACKAGE_INVALID, or EVAL_UNSUPPORTED for content evaluation does not support yet,
   /// and returns nothing on error. `package` and its bytes must outlive the evaluator.

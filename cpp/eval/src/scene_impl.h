@@ -93,7 +93,8 @@ struct NodePrep {
 };
 
 struct SceneEvaluator::Impl {
-  const ir::Container* container = nullptr;
+  const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
+  ir::Container verified;
   const S::ScenePackage* pkg = nullptr;
   FrameGrid grid{1, 1};
   std::int64_t duration = 0;

@@ -998,7 +998,15 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
                                                      std::span<const double> inputs) {
   auto impl = std::make_unique<Impl>();
   impl->container = &package;
-  impl->pkg = package.package();
+  // Keys name resources by digest, so the bytes evaluated must be the bytes named:
+  // a package not yet verified in full is verified here, once.
+  if (package.verified != ir::Verify::Full && package.built()) {
+    auto full = ir::parse_container(package.file, ir::Verify::Full, diagnostics);
+    if (!full) return std::nullopt;
+    impl->verified = std::move(*full);
+    impl->container = &impl->verified;
+  }
+  impl->pkg = impl->container->package();
   if (!Preparer(*impl, diagnostics).run(inputs)) return std::nullopt;
   return SceneEvaluator(std::move(impl));
 }
