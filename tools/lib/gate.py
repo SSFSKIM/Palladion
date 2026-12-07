@@ -114,6 +114,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
     for h, spec in hosts.items():
         if not NAME_RE.match(h) or set(spec) - HOST_KEYS:
             raise GateError(f"ci/hosts.toml: bad host {h!r} or keys {sorted(set(spec) - HOST_KEYS)}")
+        floor = spec.get("min_free_gb", 0)
+        if type(floor) not in (int, float) or floor < 0:
+            raise GateError(f"ci/hosts.toml: {h}: min_free_gb is a number of GB, not {floor!r}")
     entries: list[Entry] = []
     for path in sorted(k for k in sources if k.startswith("ci/jobs.d/")):
         try:
@@ -432,10 +435,10 @@ class Machine:
 
     def space_problem(self, need_gb: float, host: str) -> str:
         """Why the machine's home disk is too full for this run's jobs, or ""."""
-        if self.ssh is None:
-            free = shutil.disk_usage(Path.home()).free
+        if self.ssh is None:  # the volume the checkout, and so its build directories, live on
+            free = shutil.disk_usage(ROOT).free
         else:
-            r = bounded([*SSH, self.ssh, 'df -Pk "$HOME" | tail -1'], 120)
+            r = bounded([*SSH, self.ssh, 'mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1'], 120)
             try:
                 free = int(r.stdout.split()[3]) * 1024
             except (IndexError, ValueError):
@@ -669,7 +672,10 @@ def cmd_run(a) -> int:
     def worker(mkey: str, m: Machine) -> None:
         mine_all = [nodes[k] for k in order if machine_of[k] == mkey and nodes[k].status == "pending"]
         need = max((float(cfg.hosts[n.host].get("min_free_gb", 0)) for n in mine_all), default=0)
-        why = m.space_problem(need, mine_all[0].host) if mine_all and need else ""
+        try:
+            why = m.space_problem(need, mine_all[0].host) if mine_all and need else ""
+        except Exception as e:  # a probe that cannot run fails the machine's jobs, never strands them
+            why = f"could not check the free space on {mine_all[0].host}'s machine: {e!r}"
         if why:  # fail fast: a build that dies of a full disk half-way reads as a defect of the change
             with cv:
                 for n in mine_all:

@@ -18,13 +18,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SYSTEM = ("/usr/", "/Library/", "/Applications/", "/System/", "/opt/", "/Volumes/")
+# Toolchain and SDK locations; anything else outside the checkout is foreign.
+SYSTEM = ("/usr/", "/System/", "/Library/Developer/", "/Applications/Xcode", "/opt/homebrew/")
 
 
 def allowed_roots() -> list[str]:
     deps = os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
-    home = Path.home()
-    return [str(Path(deps).resolve()) + "/", str(home / ".rustup") + "/", str(home / ".cargo") + "/", *SYSTEM]
+    cargo = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
+    rustup = os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")
+    return [os.path.realpath(deps) + "/", os.path.realpath(cargo) + "/registry/", os.path.realpath(cargo) + "/git/",
+            os.path.realpath(rustup) + "/", *SYSTEM]
 
 
 def ninja_deps(build: Path) -> dict[str, list[str]]:
@@ -46,12 +49,16 @@ def ninja_deps(build: Path) -> dict[str, list[str]]:
             target = line.split(":", 1)[0]
             deps[target] = []
         elif target is not None:
-            deps[target].append(line.strip())
+            p = line.strip()
+            deps[target].append(p if os.path.isabs(p) else str(build / p))
     return deps
 
 
-def dep_info(build: Path) -> dict[str, list[str]]:
-    """rustc's make-syntax dep-info files under the Cargo target directory."""
+def dep_info(build: Path, crate_dirs: list[Path]) -> dict[str, list[str]]:
+    """rustc's make-syntax dep-info files under the Cargo target directory. rustc
+    writes a path as Cargo passed it: relative ones are relative to the crate's
+    directory, which this file cannot tell, so each is resolved against every
+    crate directory of the checkout and kept as its worst case."""
     deps: dict[str, list[str]] = {}
     cargo = build / "cargo"
     if not cargo.is_dir():
@@ -62,46 +69,59 @@ def dep_info(build: Path) -> dict[str, list[str]]:
         for line in f.read_text(errors="replace").splitlines():
             if ":" not in line or line.startswith("#"):
                 continue
-            head, _, rest = line.partition(": ")
-            items = rest.replace("\\ ", "\0").split()
-            deps.setdefault(str(f), []).extend(i.replace("\0", " ") for i in items)
+            _, _, rest = line.partition(": ")
+            for item in rest.replace("\\ ", "\0").split():
+                item = item.replace("\0", " ")
+                if os.path.isabs(item):
+                    deps.setdefault(str(f), []).append(item)
+                else:
+                    deps.setdefault(str(f), []).extend(str(c / item) for c in crate_dirs or [build])
     return deps
 
 
-def nested_checkout(path: Path, root: Path) -> bool:
-    d = path.parent
-    while d != root and root in d.parents:
-        if (d / ".git").exists():
-            return True
-        d = d.parent
-    return False
+class Tree:
+    """Containment by filesystem identity: an ancestor is the root when it is the
+    same directory (device and inode), whatever its spelling (case on APFS, links)."""
 
+    def __init__(self, root: Path):
+        st = os.stat(root)
+        self.root = (st.st_dev, st.st_ino)
+        self.cache: dict[str, str] = {}  # directory -> "in" | "out" | "nested"
 
-_dirs: dict[str, str] = {}
-
-
-def real(p: Path) -> Path:
-    """The path with its directory's links resolved (/var is /private/var on macOS)."""
-    d, name = os.path.split(os.path.normpath(p))
-    if d not in _dirs:
-        _dirs[d] = os.path.realpath(d)
-    return Path(_dirs[d]) / name
+    def where(self, d: str) -> str:
+        if d in self.cache:
+            return self.cache[d]
+        try:
+            st = os.stat(d)
+            ident = (st.st_dev, st.st_ino)
+        except OSError:
+            ident = None
+        parent = os.path.dirname(d)
+        if ident == self.root:
+            r = "in"
+        elif parent == d:
+            r = "out"
+        else:
+            r = self.where(parent)
+            if r == "in" and os.path.exists(os.path.join(d, ".git")):
+                r = "nested"  # a checkout inside this one (.claude/worktrees/*)
+        self.cache[d] = r
+        return r
 
 
 def foreign(root: Path, build: Path) -> list[tuple[str, str]]:
     root, build = root.resolve(), build.resolve()
     ok = allowed_roots()
+    tree = Tree(root)
+    crate_dirs = sorted({p.parent for p in root.rglob("Cargo.toml") if build not in p.parents
+                         and "target" not in p.parts and "vendor" not in p.relative_to(root).parts})
     bad = []
-    for target, paths in {**ninja_deps(build), **dep_info(build)}.items():
+    for target, paths in {**ninja_deps(build), **dep_info(build, crate_dirs)}.items():
         for p in paths:
-            q = real(Path(p) if os.path.isabs(p) else build / p)
-            s = str(q)
-            if q == root or root in q.parents:
-                if not nested_checkout(q, root):
-                    continue
-            elif build in q.parents or any(s.startswith(a) for a in ok):
+            q = os.path.realpath(p)  # through any link, to the file itself
+            if tree.where(os.path.dirname(q)) == "in" or any(q.startswith(a) for a in ok):
                 continue
-            bad.append((target, s))
+            bad.append((target, q))
     return bad
 
 
@@ -119,8 +139,7 @@ def main(argv: list[str]) -> int:
             print(f"  {t}: {p}", file=sys.stderr)
         print("Remove the build directory and build again.", file=sys.stderr)
         return 1
-    n = sum(len(v) for v in ninja_deps(build).values()) + sum(len(v) for v in dep_info(build).values())
-    print(f"check_build_deps: {n} recorded dependencies in {build}, all in this checkout or the toolchain")
+    print(f"check_build_deps: every recorded dependency in {build} is in this checkout or the toolchain")
     return 0
 
 

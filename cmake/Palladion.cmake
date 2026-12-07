@@ -26,10 +26,11 @@ add_compile_options(
 
 # The build epoch. Raise it when objects or cache entries made earlier cannot be
 # trusted (2: depfiles that named other checkouts). It is part of every C/C++
-# compile command, so every existing build directory recompiles all of its objects
-# in place on its next build and every compiler-cache entry made before misses; and
-# a build directory's Cargo target directory from another epoch is removed here,
-# at configure, which every build reaches first because this file changed.
+# and Rust compile command, so every existing build directory recompiles all of
+# its objects in place on its next build and every compiler-cache entry made
+# before misses; and a build directory's Cargo target directory from another
+# epoch is removed here, at configure, which every build reaches first because
+# this file changed.
 set(PALLADION_BUILD_EPOCH 2)
 add_compile_definitions("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:PALLADION_BUILD_EPOCH=${PALLADION_BUILD_EPOCH}>")
 set(_pld_epoch_stamp "${CMAKE_BINARY_DIR}/cargo/.pld-build-epoch")
@@ -84,7 +85,14 @@ endif()
 set(_pld_sccache_env
   "SCCACHE_DIR=${PALLADION_ENV_SCCACHE_DIR}"
   "SCCACHE_SERVER_PORT=${PALLADION_ENV_SCCACHE_SERVER_PORT}"
-  "SCCACHE_CACHE_SIZE=${_pld_cache_size}")
+  "SCCACHE_CACHE_SIZE=${_pld_cache_size}"
+  # Empty, not absent: a server already running falls back to the setting it was
+  # started with.
+  "SCCACHE_BASEDIRS="
+  # The epoch in every Rust compile's arguments, so in its cache key: every Cargo
+  # command in a build passes this list (pld_rust_staticlib, and a child's own
+  # Cargo targets beside it), so they agree and do not rebuild each other's output.
+  "CARGO_ENCODED_RUSTFLAGS=--cfg=pld_build_epoch_${PALLADION_BUILD_EPOCH}")
 if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
   foreach(lang C CXX OBJC OBJCXX)
     set(CMAKE_${lang}_COMPILER_LAUNCHER "${CMAKE_COMMAND};-E;env;${_pld_sccache_env};${PALLADION_SCCACHE}")

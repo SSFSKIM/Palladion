@@ -44,7 +44,7 @@ def install_ready() -> bool:
         and shutil.which("cargo") is not None
 
 
-pytestmark = pytest.mark.skipif(not install_ready(), reason="needs the dependency install (sccache) and cargo")
+needs_install = pytest.mark.skipif(not install_ready(), reason="needs the dependency install (sccache) and cargo")
 
 
 def checkout(d: Path) -> Path:
@@ -71,6 +71,7 @@ def build(d: Path) -> str:
     return subprocess.run([b / "t"], capture_output=True, text=True, check=True).stdout.strip()
 
 
+@needs_install
 def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path):
     a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
     assert build(a) == "1 1"
@@ -80,3 +81,37 @@ def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path):
     assert build(b) == "2 2"
     for d in (a, b):
         assert check_build_deps.foreign(d, d / "build") == [], d
+
+
+def depfile(root: Path, *paths: str) -> Path:
+    d = root / "build/cargo/release/deps"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "x.d").write_text("out: " + " ".join(p.replace(" ", "\\ ") for p in paths) + "\n")
+    return root / "build"
+
+
+def test_the_checker_names_what_lies_in_another_checkout(tmp_path):
+    root, other = tmp_path / "wt", tmp_path / "other"
+    (root / "crate/src").mkdir(parents=True)
+    (root / "crate/Cargo.toml").write_text("")
+    (root / "crate/src/a b.rs").write_text("")
+    (other / "src").mkdir(parents=True)
+    (other / "src/v.rs").write_text("")
+    (root / "crate/src/link.rs").symlink_to(other / "src/v.rs")  # a link out of the checkout
+    (root / ".claude/worktrees/k1/src").mkdir(parents=True)
+    (root / ".claude/worktrees/k1/.git").write_text("gitdir: elsewhere\n")  # a checkout nested inside
+    (root / ".claude/worktrees/k1/src/n.rs").write_text("")
+    build = depfile(root, str(root / "crate/src/a b.rs"), "src/a b.rs", str(root / "crate/src/link.rs"),
+                    str(root / ".claude/worktrees/k1/src/n.rs"), "../../other/src/v.rs", "/usr/include/stdio.h")
+    bad = sorted(p for _, p in check_build_deps.foreign(root, build))
+    real_other = os.path.realpath(other / "src/v.rs")
+    assert bad == sorted([real_other, real_other, os.path.realpath(root / ".claude/worktrees/k1/src/n.rs")]), bad
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="a case-insensitive volume")
+def test_the_checker_accepts_this_checkout_under_another_spelling(tmp_path):
+    root = tmp_path / "wt"
+    (root / "crate/src").mkdir(parents=True)
+    (root / "crate/src/lib.rs").write_text("")
+    build = depfile(root, str(tmp_path / "WT/crate/src/lib.rs"))
+    assert check_build_deps.foreign(root, build) == []
