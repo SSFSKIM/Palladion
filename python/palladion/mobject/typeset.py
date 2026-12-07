@@ -29,6 +29,7 @@ from palladion.ir import schema_fb as fb
 
 from .frame import frame_of
 from .handle import Mobject
+from .vector import VectorFamily
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,7 @@ def using_measure_provider(provider: MeasureProvider):
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 
 
-class Typeset(Mobject):
+class Typeset(VectorFamily, Mobject):
     """The base of `MathTex` and `Text` while each is one node (until V2's glyph nodes)."""
 
     _BOUNDARY_ANCHORS = True

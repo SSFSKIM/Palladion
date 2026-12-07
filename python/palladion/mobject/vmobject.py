@@ -41,6 +41,7 @@ from . import manim_math as mm
 from .frame import add, affine_vector, linear_of
 from .handle import Mobject
 from .placement import _stack
+from .vector import VectorFamily
 from .values import as_point, fold, point, split_constant
 
 V = fb.PathVerb
@@ -54,13 +55,12 @@ def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
             & (np.abs(p0[:, 1] - p1[:, 1]) <= atol + rtol * np.abs(p1[:, 1])))
 
 
-class VMobject(Mobject):
+class VMobject(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
+    _PATH = True
     n_points_per_cubic_curve = 4
     tolerance_for_point_equality = 1e-6
-    pre_function_handle_to_anchor_scale_factor = 0.01
-    make_smooth_after_applying_functions = False
 
     def __init__(self, fill_color=None, fill_opacity=0.0, stroke_color=None, stroke_opacity=1.0,
                  stroke_width=C.DEFAULT_STROKE_WIDTH, *, color=WHITE, z_index=0, key: str | None = None):
@@ -263,11 +263,6 @@ class VMobject(Mobject):
         self._T = tuple(T)
         self._lower_to_node()
 
-    def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None) -> VMobject:
-        if scale_stroke:
-            self.set_stroke(width=abs(scale_factor) * self.get_stroke_width())
-        return super().scale(scale_factor, about_point=about_point, about_edge=about_edge)
-
     def _repeat_points(self, count: int) -> None:
         self._set_points(np.concatenate([self._points] * count))
 
@@ -387,31 +382,21 @@ class VMobject(Mobject):
         self.make_smooth()
         return self
 
-    def change_anchor_mode(self, mode: str) -> VMobject:
-        assert mode in ["jagged", "smooth"], 'mode must be either "jagged" or "smooth"'
-        for submob in self.family_members_with_points():
-            subpaths = submob._subpaths_local()
-            new = []
-            for subpath in subpaths:
-                anchors = np.append(subpath[::4], subpath[-1:], 0)
-                if mode == "smooth":
-                    h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors)
-                else:
-                    a1, a2 = anchors[:-1], anchors[1:]
-                    h1 = mm.interpolate(a1, a2, 1.0 / 3)
-                    h2 = mm.interpolate(a1, a2, 2.0 / 3)
-                new_subpath = np.array(subpath)
-                new_subpath[1::4] = h1
-                new_subpath[2::4] = h2
-                new.append(new_subpath)
-            submob._set_points(np.concatenate(new) if new else np.zeros((0, 3)))
-        return self
-
-    def make_smooth(self) -> VMobject:
-        return self.change_anchor_mode("smooth")
-
-    def make_jagged(self) -> VMobject:
-        return self.change_anchor_mode("jagged")
+    def _change_anchor_mode_own(self, mode: str) -> None:
+        new = []
+        for subpath in self._subpaths_local():
+            anchors = np.append(subpath[::4], subpath[-1:], 0)
+            if mode == "smooth":
+                h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors)
+            else:
+                a1, a2 = anchors[:-1], anchors[1:]
+                h1 = mm.interpolate(a1, a2, 1.0 / 3)
+                h2 = mm.interpolate(a1, a2, 2.0 / 3)
+            new_subpath = np.array(subpath)
+            new_subpath[1::4] = h1
+            new_subpath[2::4] = h2
+            new.append(new_subpath)
+        self._set_points(np.concatenate(new) if new else np.zeros((0, 3)))
 
     def add_subpath(self, points) -> VMobject:
         assert len(points) % 4 == 0
@@ -424,36 +409,11 @@ class VMobject(Mobject):
             self._points = self._points[:-1]
         self._append_points(vectorized_mobject._points)
 
-    def scale_handle_to_anchor_distances(self, factor: float) -> VMobject:
-        for submob in self.family_members_with_points():
-            if len(submob._points) < 4:
-                continue
-            a1, h1, h2, a2 = [submob._points[i::4] for i in range(4)]
-            submob.set_anchors_and_handles(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2)
-        return self
-
-    def apply_function(self, function, *, about_point=None, about_edge=None) -> VMobject:
-        if any(m._T != _NONE3 for m in self.family_members_with_points()):
-            raise TypeError("apply_function maps the points through a Python function, which cannot move a "
-                            "path whose position is an expression: a warp does (C3 AD8)")
-        factor = self.pre_function_handle_to_anchor_scale_factor
-        self.scale_handle_to_anchor_distances(factor)
-        if about_point is None and about_edge is None:
-            about_point = C.ORIGIN
-        self.apply_points_function_about_point(lambda points: np.apply_along_axis(function, 1, points), about_point,
-                                               about_edge)
-        self.scale_handle_to_anchor_distances(1.0 / factor)
-        if self.make_smooth_after_applying_functions:
-            self.make_smooth()
-        return self
-
-    def apply_complex_function(self, function, *, about_point=None, about_edge=None) -> VMobject:
-        def R3_func(point):
-            x, y, z = point
-            xy_complex = function(complex(x, y))
-            return [xy_complex.real, xy_complex.imag, z]
-
-        return self.apply_function(R3_func, about_point=about_point, about_edge=about_edge)
+    def _scale_handles_own(self, factor: float) -> None:
+        if len(self._points) < 4:
+            return
+        a1, h1, h2, a2 = [self._points[i::4] for i in range(4)]
+        self.set_anchors_and_handles(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2)
 
     # -- reading points (Manim's names) -------------------------------------------------
     def consider_points_equals(self, p0, p1) -> bool:

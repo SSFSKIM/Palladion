@@ -179,3 +179,16 @@ def test_the_nodes_transform_is_the_state_an_edit_starts_from(boxes) -> None:
     eq.scale(3, about_point=eq.get_center())
     assert np.allclose(eq.node.scale, (6, 6, 6))
     assert eq.font_size == pytest.approx(48 * 6)
+
+
+def test_an_edit_of_control_points_that_would_reach_glyphs_is_refused_before_anything_changes(boxes) -> None:
+    path = VMobject().set_points_as_corners([ORIGIN, RIGHT, UP])
+    before = path.points.copy()
+    eq = MathTex("a+b")
+    for edit in (lambda: eq.make_smooth(), lambda: VGroup(path, eq).make_smooth(),
+                 lambda: VGroup(path, eq).apply_function(lambda p: p * 2)):
+        with pytest.raises(TypeError, match="has none of its own"):
+            edit()
+    assert np.array_equal(path.points, before)
+    VGroup(path, eq).scale(2, scale_stroke=True)  # what a VMobject does to its family reaches both
+    assert path.get_stroke_width() == 8 and eq.get_stroke_width() == 8

@@ -4,19 +4,12 @@ AD4 among the shapes; with them the `path`, `style`, `group` and `copy` families
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/placement.py
 
-Each case is a small program both sides interpret: `steps` build shapes and groups
-from points and call methods on them; `results` holds the value of every `get` step
-in order, and `points` each named path's control points at the end. A step is one of
-
-    ["new", name, "VMobject" | "VGroup" | "Group", *member_refs, {kwargs}]
-    ["do", name, method, [args], {kwargs}]            # result discarded
-    ["get", name, method_or_attribute, [args], {kwargs}]   # result recorded
-    ["let", new_name, name, method, [args], {kwargs}]  # new_name = name.method(...)
-
-An argument `"$x"` is the object named x; a list of three numbers is a point (a numpy
-array); `{"color": "#RRGGBB"}` is a colour. A recorded result is an array of numbers
-(a point, an array of points, a number), `{"rgb": ...}` (a colour's encoded RGB),
-`{"list": [...]}` (a list of results), a dict of results, a string or a boolean.
+Each case is a small program both sides interpret with `tests/parity/programs.py`
+(whose docstring defines the steps): `results` holds the value of every `get` step in
+order, and `points` each named path's control points at the end. A recorded result is
+an array of numbers (a point, an array of points, a number), `{"rgb": ...}` (a
+colour's encoded RGB), `{"list": [...]}` (a list of results), `{"none": true}`, a dict
+of results, a string or a boolean.
 """
 
 from __future__ import annotations
@@ -26,11 +19,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np  # noqa: E402
 
 import manim  # noqa: E402
 from _golden import f64, write  # noqa: E402
+from programs import run as run_program  # noqa: E402
 
 PI = math.pi
 UP, DOWN, LEFT, RIGHT, OUT = [0, 1, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, 1]
@@ -67,12 +62,15 @@ READS = [
     ["get_x"], ["get_y"], ["get_z"], ["get_x", [LEFT]], ["get_y", [UP]], ["get_zenith"], ["get_nadir"],
     ["length_over_dim", [0]], ["get_center_of_mass"], ["get_boundary_point", [UR]], ["get_all_points"],
     ["get_points_defining_boundary"], ["get_num_points"], ["has_points"], ["get_width"], ["get_height"],
+    ["get_depth"], ["get_coord", [1, UP]], ["get_extremum_along_dim", [], {"dim": 0, "key": -1}],
+    ["has_no_points"], ["get_boundary_point", [DL]],
 ]
 PATH_READS = READS + [
     ["get_start"], ["get_end"], ["get_midpoint"], ["point_from_proportion", [0.3]], ["point_from_proportion", [1.0]],
     ["get_arc_length"], ["get_anchors"], ["get_start_anchors"], ["get_end_anchors"], ["get_num_curves"],
     ["get_cubic_bezier_tuples"], ["get_subpaths"], ["is_closed"], ["get_direction"], ["get_last_point"],
-    ["has_new_path_started"], ["get_anchors_and_handles"],
+    ["has_new_path_started"], ["get_anchors_and_handles"], ["get_start_and_end"], ["get_nth_curve_points", [0]],
+    ["get_points_defining_boundary"],
 ]
 
 
@@ -87,6 +85,8 @@ CASES = [
     ("reads of a smooth closed path", ring() + reads("r", PATH_READS)),
     ("a VGroup reduces anchors, a Group every point", penta() + bowed() + [
         ["new", "vg", "VGroup", "$p", "$b"], ["new", "g", "Group", "$p", "$b"]] + reads("vg") + reads("g")),
+    ("the bowed cubic alone, in a VGroup and in a Group", bowed() + [
+        ["new", "vg", "VGroup", "$b"], ["new", "g", "Group", "$b"]] + reads("b") + reads("vg") + reads("g")),
     ("nested groups", penta() + bowed() + wave() + [
         ["new", "inner", "VGroup", "$b", "$w"], ["new", "outer", "VGroup", "$p", "$inner"],
         ["new", "mixed", "Group", "$inner", "$p"]] + reads("outer") + reads("mixed")),
@@ -118,7 +118,9 @@ CASES = [
         ["do", "p", "set_x", [1.2]], ["do", "p", "set_y", [-0.4], {"direction": UP}], ["do", "p", "set_z", [0.5]],
         ["do", "b", "match_x", ["$p"]], ["do", "b", "match_y", ["$p"], {"direction": DOWN}],
         ["do", "b", "match_width", ["$p"]], ["get", "b", "width"], ["do", "b", "match_height", ["$p"]],
-        ["get", "b", "height"]] + reads("p") + reads("b")),
+        ["get", "b", "height"], ["do", "b", "set_coord", [0.7, 2], {"direction": OUT}], ["do", "p", "match_z", ["$b"]],
+        ["do", "p", "match_coord", ["$b", 0, LEFT]], ["do", "b", "match_depth", ["$p"]],
+        ["do", "p", "stretch_about_point", [1.3, 1, [0.5, 0.5, 0.0]]]] + reads("p") + reads("b")),
     ("scale", penta() + bowed() + [
         ["do", "p", "scale", [1.7]], ["get", "p", "get_center"], ["do", "p", "scale", [0.6], {"about_edge": UL}],
         ["get", "p", "get_corner", [UL]], ["do", "b", "scale", [-1.3], {"about_point": [1.0, 2.0, 0.0]}],
@@ -147,6 +149,16 @@ CASES = [
         ["get", "b", "get_start"], ["get", "b", "get_end"],
         ["do", "w", "put_start_and_end_on", [[0.0, 0.0, 0.0], [0.0, 0.0, 2.0]]]]
         + reads("p") + reads("b") + reads("w")),
+    ("a VGroup does what a VMobject does to its family", penta() + bowed() + wave() + [
+        ["do", "b", "set_stroke", [], {"width": 7}], ["new", "vg", "VGroup", "$p", "$b"], ["new", "outer", "VGroup", "$vg", "$w"],
+        ["do", "vg", "scale", [2.0], {"scale_stroke": True}], ["get", "p", "get_stroke_width"],
+        ["get", "b", "get_stroke_width"], ["get", "vg", "get_stroke_width"],
+        ["do", "outer", "scale", [-0.5], {"scale_stroke": True, "about_edge": UR}], ["get", "w", "get_stroke_width"],
+        ["do", "vg", "make_smooth", []], ["do", "outer", "rotate", [0.4]], ["get", "w", "get_sheen_direction"],
+        ["do", "outer", "scale_handle_to_anchor_distances", [0.5]], ["do", "vg", "make_jagged", []],
+        ["do", "outer", "apply_function", [{"function": "bend"}]], ["do", "p", "apply_complex_function", [{"complex": "square"}]],
+        ["do", "w", "apply_function", [{"function": "bend"}], {"about_point": [1.0, 1.0, 0.0]}]]
+        + reads("outer") + reads("p", PATH_READS)),
     ("arrange", penta() + bowed() + wave() + ring() + [
         ["new", "row", "VGroup", "$p", "$b", "$w"], ["do", "row", "arrange", []], ["get", "row", "get_center"],
         ["do", "row", "arrange", [DOWN], {"aligned_edge": LEFT, "buff": 0.4}],
@@ -217,27 +229,25 @@ CASES = [
         ["get", "w", "get_stroke_width"], ["do", "vg", "set_z_index", [3]], ["get", "r", "z_index"],
         ["do", "vg", "set_opacity", [0.8]], ["get", "r", "get_fill_opacity"], ["get", "vg", "get_color"],
         ["do", "r", "set_color_by_gradient", [{"color": "#FC6255"}, {"color": "#58C4DD"}]], ["get", "r", "get_color"],
-        ["do", "vg", "set_style", [], {"fill_opacity": 0.25, "stroke_width": 2}], ["get", "w", "get_style", [True]]]),
+        ["do", "vg", "set_style", [], {"fill_opacity": 0.25, "stroke_width": 2}], ["get", "w", "get_style", [True]],
+        ["get", "w", "get_style"], ["do", "b", "rotate", [0.7]], ["get", "b", "get_style"],
+        ["do", "r", "set_stroke", [{"color": "#000000"}], {"opacity": 0}], ["get", "r", "get_style"],
+        ["do", "p", "match_style", ["$b"]], ["get", "p", "get_style"], ["get", "p", "color"], ["get", "p", "fill_color"],
+        ["get", "p", "stroke_color"], ["get", "p", "fill_opacity"], ["get", "p", "stroke_opacity"],
+        ["get", "p", "stroke_width"], ["get", "p", "get_fill_colors"], ["get", "p", "get_stroke_colors"],
+        ["get", "p", "get_fill_opacities"], ["get", "p", "get_stroke_opacities"],
+        ["do", "w", "set", [], {"stroke_width": 3.5}], ["get", "w", "get_stroke_width"],
+        ["do", "vg", "set_sheen_direction", [[1.0, 0.5, 0.0]]], ["get", "r", "get_sheen_direction"],
+        ["get", "w", "get_gradient_start_and_end_points"],
+        ["do", "vg", "set_submobject_colors_by_gradient", [{"color": "#FFFF00"}, {"color": "#9A72AC"}]],
+        ["get", "b", "get_color"], ["do", "vg", "set_background_stroke", [], {"color": {"color": "#FC6255"}, "width": 0}],
+        ["get", "b", "get_style"]]),
 ]
 
 
-def arg(v, objs):
-    if isinstance(v, str) and v.startswith("$"):
-        return objs[v[1:]]
-    if isinstance(v, dict) and set(v) == {"color"}:
-        return manim.ManimColor(v["color"])
-    if isinstance(v, list):
-        if v and all(isinstance(x, (int, float)) for x in v) and len(v) == 3:
-            return np.array(v, dtype=float)
-        if v and all(isinstance(x, list) for x in v):
-            return np.array(v, dtype=float)
-        return [arg(x, objs) for x in v]
-    if isinstance(v, dict):
-        return {k: tuple(x) if k == "buff" and isinstance(x, list) else arg(x, objs) for k, x in v.items()}
-    return v
-
-
 def record(v):
+    if v is None:
+        return {"none": True}
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
     if isinstance(v, str):
@@ -254,25 +264,8 @@ def record(v):
 
 
 def run(steps):
-    objs, results = {}, []
-    for step in steps:
-        op = step[0]
-        if op == "new":
-            name, cls, *rest = step[1:]
-            kwargs = rest.pop() if rest and isinstance(rest[-1], dict) else {}
-            objs[name] = getattr(manim, cls)(*[arg(r, objs) for r in rest], **arg(kwargs, objs))
-            continue
-        if op == "let":
-            new, name, method, args, *kw = step[1:]
-            objs[new] = getattr(objs[name], method)(*arg(args, objs), **arg(kw[0] if kw else {}, objs))
-            continue
-        name, method, *rest = step[1:]
-        args = rest[0] if rest else None
-        kwargs = rest[1] if len(rest) > 1 else {}
-        target = getattr(objs[name], method)
-        value = target(*arg(args or [], objs), **arg(kwargs, objs)) if callable(target) else target
-        if op == "get":
-            results.append(record(value))
+    results = []
+    objs = run_program(steps, manim, manim.ManimColor, lambda step, v: results.append(record(v)))
     points = {n: f64(o.points) for n, o in objs.items() if type(o) is manim.VMobject}
     return results, points
 

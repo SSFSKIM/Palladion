@@ -7,7 +7,8 @@ box over the family, one about-point for all). Ported from `manim/mobject/mobjec
 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file). As in Manim, a `VGroup`
 places by the anchors of its family and a `Group` by every point (AD4), and a
 `VGroup` holds only what Manim calls a `VMobject` (paths, typeset text, other
-`VGroup`s).
+`VGroup`s). Like Manim's, a `VGroup` has the operations a `VMobject` applies to its
+family (`vector.py`): `scale(..., scale_stroke=True)`, `make_smooth`, ...
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .handle import Mobject
+from .vector import VectorFamily
 
 
 class Group(Mobject):
@@ -33,7 +35,7 @@ class Group(Mobject):
         return f"{type(self).__name__}({', '.join(repr(m) for m in self.submobjects)})"
 
 
-class VGroup(Group):
+class VGroup(VectorFamily, Group):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _VECTOR_MEMBERS = True

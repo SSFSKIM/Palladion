@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from palladion.theme.colors import Color, WHITE
+from palladion.theme.colors import BLACK, WHITE, Color
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
@@ -54,10 +54,18 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
 def _paint_color(c) -> Color:
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
         if len(c) == 1:
-            return _color(c[0])
+            return BLACK if c[0] is None else _color(c[0])
         raise NotImplementedError("a gradient of colours across one shape is not drawn by the package yet: "
                                   "colour its parts, or use set_color_by_gradient on a group")
     return _color(c)
+
+
+def _or_none(color: Color, opacity):
+    """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
+    transparent reads as no colour."""
+    if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
+        return None
+    return color
 
 
 def _pending(what: str, who: str):
@@ -70,6 +78,10 @@ class StyleMixin:
                        "stroke_opacity": 1.0}
         self._z_index = 0
         self.sheen_direction = np.array((-1.0, 1.0, 0.0))
+        # Manim's background stroke: kept so styles match and round-trip; one of width
+        # other than 0 is not drawn by the package yet.
+        self._background = {"color": BLACK, "width": 0.0, "opacity": 1.0}
+        self.background_image = None
 
     def _paints(self) -> bool:
         node = self.node
@@ -105,13 +117,19 @@ class StyleMixin:
         return self
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
-        if background:
-            if width is not None and width != 0:
-                _pending("a background stroke", "C2's stroke layers")
-            return self
+        if background and width is not None and width != 0:
+            _pending("a background stroke", "C2's stroke layers")
         if family:
             for s in self.submobjects:
                 s.set_stroke(color, width, opacity, background, family)
+        if background:
+            if color is not None:
+                self._background["color"] = _paint_color(color)
+            if width is not None:
+                self._background["width"] = float(width)
+            if opacity is not None:
+                self._background["opacity"] = opacity
+            return self
         if color is not None:
             self._set_paint("stroke_color", color)
         if width is not None:
@@ -147,11 +165,19 @@ class StyleMixin:
             ret["fill_color"] = self.get_fill_colors()
             ret["fill_opacity"] = self.get_fill_opacities()
             ret["stroke_color"] = self.get_stroke_colors()
+            ret["background_stroke_color"] = self.get_stroke_colors(background=True)
+            ret["background_stroke_width"] = self.get_stroke_width(background=True)
+            ret["background_stroke_opacity"] = self.get_stroke_opacity(background=True)
+            ret["sheen_factor"] = self.get_sheen_factor()
+            ret["sheen_direction"] = self.get_sheen_direction()
+            ret["background_image"] = self.get_background_image()
         return ret
 
+    def get_background_image(self):
+        return self.background_image
+
     def match_style(self, vmobject, family: bool = True):
-        style = vmobject.get_style(simple=True)
-        self.set_style(**style, family=False)
+        self.set_style(**vmobject.get_style(), family=False)
         if family:
             submobs1, submobs2 = self.submobjects, vmobject.submobjects
             if len(submobs1) == 0:
@@ -170,12 +196,14 @@ class StyleMixin:
     def set_opacity(self, opacity, family: bool = True):
         self.set_fill(opacity=opacity, family=family)
         self.set_stroke(opacity=opacity, family=family)
+        self.set_stroke(opacity=opacity, family=family, background=True)
         return self
 
     def fade(self, darkness: float = 0.5, family: bool = True):
         factor = 1.0 - darkness
         self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
+        self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:
             for s in self.submobjects:
                 s.fade(darkness, family)
@@ -246,34 +274,35 @@ class StyleMixin:
 
     # -- getters ---------------------------------------------------------------------------
     def get_fill_color(self) -> Color:
-        return self._get_paint("fill_color")
+        return self.get_fill_colors()[0]
 
     def get_fill_opacity(self):
         return self._get_paint("fill_opacity")
 
     def get_fill_colors(self) -> list:
-        return [self.get_fill_color()]
+        return [_or_none(self._get_paint("fill_color"), self.get_fill_opacity())]
 
     def get_fill_opacities(self) -> np.ndarray:
         return np.array([self.get_fill_opacity()])
 
     def get_stroke_color(self, background: bool = False) -> Color:
-        return self._get_paint("stroke_color")
+        return self.get_stroke_colors(background)[0]
 
     def get_stroke_width(self, background: bool = False):
         if background:
-            return 0.0
+            return max(0.0, self._background["width"])
         w = self._get_paint("stroke_width")
         return max(0.0, w) if isinstance(w, float) else w
 
     def get_stroke_opacity(self, background: bool = False):
-        return self._get_paint("stroke_opacity")
+        return self._background["opacity"] if background else self._get_paint("stroke_opacity")
 
     def get_stroke_colors(self, background: bool = False) -> list:
-        return [self.get_stroke_color()]
+        color = self._background["color"] if background else self._get_paint("stroke_color")
+        return [_or_none(color, self.get_stroke_opacity(background))]
 
     def get_stroke_opacities(self, background: bool = False) -> np.ndarray:
-        return np.array([self.get_stroke_opacity()])
+        return np.array([self.get_stroke_opacity(background)])
 
     def get_color(self) -> Color:
         if np.all(np.array([float(self.get_fill_opacity())]) == 0):
