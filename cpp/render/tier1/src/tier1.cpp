@@ -252,8 +252,11 @@ struct Tier1Pass::Impl {
   uint64_t limit;
   bool metal;
 
-  ShaderModule* module = nullptr;
-  BindGroupLayout* layouts[3] = {};
+  // One module per pass (shaders/tier1/tier1_scene.slang says why), each with the scene as group 0.
+  ShaderModule *opaque_module = nullptr, *build_module = nullptr, *resolve_module = nullptr;
+  BindGroupLayout* opaque_layouts[1] = {};
+  BindGroupLayout* build_layouts[2] = {};
+  BindGroupLayout* resolve_layouts[2] = {};
   RenderPipeline* opaque[3] = {};  // by CullMode
   RenderPipeline* build[3] = {};
   ComputePipeline* resolve = nullptr;
@@ -308,11 +311,16 @@ struct Tier1Pass::Impl {
   ~Impl() { destroy_all(); }
 
   void create_pipelines() {
-    const ShaderSource& src = shaders::tier1();
-    module = createShaderModule(dev, src);
-    if (!module) throw std::runtime_error("Tier1Pass: the device refused the shader module");
-    for (uint32_t g = 0; g < 3; ++g)
-      if (!(layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("Tier1Pass: bind-group layout");
+    auto module = [&](const ShaderSource& src, BindGroupLayout** layouts, uint32_t groups) {
+      ShaderModule* m = createShaderModule(dev, src);
+      if (!m) throw std::runtime_error(std::string("Tier1Pass: the device refused the shader module ") + src.name);
+      for (uint32_t g = 0; g < groups; ++g)
+        if (!(layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("Tier1Pass: bind-group layout");
+      return m;
+    };
+    opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
+    build_module = module(shaders::tier1_build(), build_layouts, 2);
+    resolve_module = module(shaders::tier1_resolve(), resolve_layouts, 2);
     static const VertexAttribute attrs[] = {{0, VertexFormat::Float3, 0}, {1, VertexFormat::Float3, 12}};
     const VertexBufferLayout vl[] = {{24, StepMode::Vertex, attrs}};
     const CullMode culls[3] = {CullMode::None, CullMode::Front, CullMode::Back};
@@ -321,9 +329,9 @@ struct Tier1Pass::Impl {
       ct[0].format = Format::RGBA16Float;
       ct[1].format = Format::R32Uint;
       RenderPipelineDesc o;
-      o.vertex = {module, "vsMesh"};
-      o.fragment = {module, "fsOpaque"};
-      o.bindGroupLayouts = layouts;
+      o.vertex = {opaque_module, "vsMesh"};
+      o.fragment = {opaque_module, "fsOpaque"};
+      o.bindGroupLayouts = opaque_layouts;
       o.vertexBuffers = vl;
       o.colorTargets = ct;
       o.depth = {Format::Depth32Float, CompareOp::GreaterEqual, true};
@@ -332,15 +340,17 @@ struct Tier1Pass::Impl {
       o.label = "tier1.opaque";
       if (!(opaque[int(culls[c])] = dev.createRenderPipeline(o))) throw std::runtime_error("Tier1Pass: opaque pipeline");
       RenderPipelineDesc b = o;
-      b.fragment = {module, metal ? "fsBuildGated" : "fsBuild"};
+      b.vertex = {build_module, "vsMesh"};
+      b.fragment = {build_module, metal ? "fsBuildGated" : "fsBuild"};
+      b.bindGroupLayouts = build_layouts;
       b.colorTargets = {};
       b.depth = {Format::Depth32Float, CompareOp::Always, false};
       b.label = "tier1.abuf_px_cs.build";
       if (!(build[int(culls[c])] = dev.createRenderPipeline(b))) throw std::runtime_error("Tier1Pass: build pipeline");
     }
     ComputePipelineDesc r;
-    r.compute = {module, "csResolve"};
-    r.bindGroupLayouts = layouts;
+    r.compute = {resolve_module, "csResolve"};
+    r.bindGroupLayouts = resolve_layouts;
     r.label = "tier1.abuf_px_cs.resolve";
     if (!(resolve = dev.createComputePipeline(r))) throw std::runtime_error("Tier1Pass: resolve pipeline");
   }
@@ -408,9 +418,10 @@ struct Tier1Pass::Impl {
     for (RenderPipeline* p : build)
       if (p) dev.destroy(p);
     if (resolve) dev.destroy(resolve);
-    for (BindGroupLayout* l : layouts)
+    for (BindGroupLayout* l : {opaque_layouts[0], build_layouts[0], build_layouts[1], resolve_layouts[0], resolve_layouts[1]})
       if (l) dev.destroy(l);
-    if (module) dev.destroy(module);
+    for (ShaderModule* m : {opaque_module, build_module, resolve_module})
+      if (m) dev.destroy(m);
   }
 
   // A buffer of at least `size` bytes, replaced (the old one released once its submissions complete).
@@ -668,15 +679,16 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
   const uint32_t bands = S.bands;
   if (bands != I.bands) throw std::logic_error("Tier1Pass::record: the pools changed since begin");
 
-  auto scene_group = [&](uint32_t band) {
+  // The scene (group 0) of one band, made from the layout of the module that will read it.
+  auto scene_group = [&](uint32_t band, BindGroupLayout* layout) {
     const BindGroupEntry e[2] = {{0, S.uniforms, (uint64_t(step) * bands + band) * kUniformStride, sizeof(StepUniforms)},
                                  {1, S.draws, S.draws_step_bytes * step, S.draws_step_bytes}};
-    BindGroup* g = I.dev.createBindGroup({I.layouts[0], e, "tier1.scene"});
+    BindGroup* g = I.dev.createBindGroup({layout, e, "tier1.scene"});
     if (!g) throw std::runtime_error("Tier1Pass: scene bind group");
     S.groups.push_back(g);
     return g;
   };
-  BindGroup* scene0 = scene_group(0);
+  BindGroup* scene0 = scene_group(0, I.opaque_layouts[0]);
 
   auto draw_list = [&](RenderPass* rp, const std::vector<uint32_t>& list, RenderPipeline* const* pipes, BindGroup* g) {
     RenderPipeline* bound = nullptr;
@@ -718,7 +730,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
   BindGroup* build_group = nullptr;
   {
     const BindGroupEntry e[4] = {{0, nullptr, 0, 0, I.depth}, {1, I.heads}, {2, I.build_counter}, {3, I.nodes}};
-    build_group = I.dev.createBindGroup({I.layouts[1], e, "tier1.build"});
+    build_group = I.dev.createBindGroup({I.build_layouts[1], e, "tier1.build"});
     if (!build_group) throw std::runtime_error("Tier1Pass: build bind group");
     S.groups.push_back(build_group);
   }
@@ -728,14 +740,14 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
                                   {3, I.heads}, {4, I.nodes}, {5, S.entities}, {6, I.resolve_counters}, {7, I.store},
                                   {8, nullptr, 0, 0, I.y10.ow}, {9, nullptr, 0, 0, I.y10.s}, {10, nullptr, 0, 0, I.y10.edge},
                                   {11, nullptr, 0, 0, I.y10.entity}, {12, nullptr, 0, 0, I.y10.depth}};
-    resolve_group = I.dev.createBindGroup({I.layouts[2], e, "tier1.resolve"});
+    resolve_group = I.dev.createBindGroup({I.resolve_layouts[1], e, "tier1.resolve"});
     if (!resolve_group) throw std::runtime_error("Tier1Pass: resolve bind group");
     S.groups.push_back(resolve_group);
   }
   for (uint32_t b = 0; b < bands; ++b) {
     const uint32_t y0 = uint32_t(uint64_t(I.height) * b / bands), y1 = uint32_t(uint64_t(I.height) * (b + 1) / bands);
-    BindGroup* scene = b == 0 ? scene0 : scene_group(b);
     if (!p.translucent.empty()) {
+      BindGroup* scene = scene_group(b, I.build_layouts[0]);
       enc.clearBuffer(I.build_counter, 0, 16);
       RenderPassDesc rp;
       rp.depth.texture = I.depth;
@@ -766,12 +778,13 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
       enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 4);
       S.rb.words.push_back(Impl::Readback::Nodes);
     }
+    BindGroup* scene = scene_group(b, I.resolve_layouts[0]);
     BindGroup* groups[] = {scene, resolve_group};
     ComputePass* c = enc.beginComputePass({groups, "tier1.abuf_px_cs.resolve"});
     if (!c) throw std::runtime_error("Tier1Pass: the resolve pass was refused");
     c->setPipeline(I.resolve);
     c->setBindGroup(0, scene);
-    c->setBindGroup(2, resolve_group);
+    c->setBindGroup(1, resolve_group);
     c->dispatch((I.width + 7) / 8, y1 - y0, 1);
     c->end();
   }

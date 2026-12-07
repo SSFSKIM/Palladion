@@ -80,8 +80,10 @@ struct FrameRenderer::Impl {
   std::unique_ptr<tier1::Tier1Pass> tier1;  // made by the first frame with Tier-1 content
   FrameSlots frame_slots;
 
-  ShaderModule* module = nullptr;
-  BindGroupLayout* layouts[2] = {};
+  // Two modules (shaders/frame/composite_common.slang): without and with the 3D pass's group.
+  ShaderModule *module2d = nullptr, *module3d = nullptr;
+  BindGroupLayout* layouts2d[1] = {};
+  BindGroupLayout* layouts3d[2] = {};
   ComputePipeline* composite2d = nullptr;
   ComputePipeline* composite3d = nullptr;
   Buffer* dummy_ro = nullptr;
@@ -140,16 +142,19 @@ struct FrameRenderer::Impl {
       refuse(ir::code("FRAME_SAMPLES_UNSUPPORTED"), "samples_3d " + std::to_string(settings.samples_3d) + ": the frame pipeline renders 4x");
     slot.resize(slots_of(p, o));
     try {
-      const ShaderSource& src = shaders::composite();
-      if (!(module = createShaderModule(dev, src))) throw std::runtime_error("FrameRenderer: the device refused the composite module");
+      if (!(module2d = createShaderModule(dev, shaders::composite_2d())) || !(module3d = createShaderModule(dev, shaders::composite_3d())))
+        throw std::runtime_error("FrameRenderer: the device refused a composite module");
+      if (!(layouts2d[0] = createBindGroupLayout(dev, shaders::composite_2d(), 0)))
+        throw std::runtime_error("FrameRenderer: composite layout");
       for (uint32_t g = 0; g < 2; ++g)
-        if (!(layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("FrameRenderer: composite layout");
+        if (!(layouts3d[g] = createBindGroupLayout(dev, shaders::composite_3d(), g))) throw std::runtime_error("FrameRenderer: composite layout");
       ComputePipelineDesc c;
-      c.bindGroupLayouts = layouts;
-      c.compute = {module, "csComposite2D"};
+      c.bindGroupLayouts = layouts2d;
+      c.compute = {module2d, "csComposite2D"};
       c.label = "frame.composite2d";
       if (!(composite2d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
-      c.compute = {module, "csComposite3D"};
+      c.bindGroupLayouts = layouts3d;
+      c.compute = {module3d, "csComposite3D"};
       c.label = "frame.composite3d";
       if (!(composite3d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
       dummy_ro = buffer(16, kBufStorage, "frame.dummy");
@@ -197,9 +202,10 @@ struct FrameRenderer::Impl {
       if (b) dev.destroy(b);
     if (composite2d) dev.destroy(composite2d);
     if (composite3d) dev.destroy(composite3d);
-    for (BindGroupLayout* l : layouts)
+    for (BindGroupLayout* l : {layouts2d[0], layouts3d[0], layouts3d[1]})
       if (l) dev.destroy(l);
-    if (module) dev.destroy(module);
+    for (ShaderModule* m : {module2d, module3d})
+      if (m) dev.destroy(m);
   }
 
   // The composite of shutter step k into the slot's target (and, at step 0, its entity buffer).
@@ -215,7 +221,7 @@ struct FrameRenderer::Impl {
         {5, frame_out ? frame_out : dummy_rw[2]},
         {6, nullptr, 0, 0, s.target},
         {7, s.entity_requested ? s.entity : dummy_rw[3]}};
-    BindGroup* g0 = dev.createBindGroup({layouts[0], e0, "frame.composite"});
+    BindGroup* g0 = dev.createBindGroup({three_d ? layouts3d[0] : layouts2d[0], e0, "frame.composite"});
     if (!g0) throw std::runtime_error("FrameRenderer: composite bind group");
     s.groups.push_back(g0);
     BindGroup* g1 = nullptr;
@@ -223,7 +229,7 @@ struct FrameRenderer::Impl {
       const tier1::Resolved3D& y10 = tier1->y10();
       const BindGroupEntry e1[5] = {{0, nullptr, 0, 0, y10.ow}, {1, nullptr, 0, 0, y10.s}, {2, nullptr, 0, 0, y10.edge},
                                     {3, nullptr, 0, 0, y10.entity}, {4, y10.store}};
-      g1 = dev.createBindGroup({layouts[1], e1, "frame.backdrop"});
+      g1 = dev.createBindGroup({layouts3d[1], e1, "frame.backdrop"});
       if (!g1) throw std::runtime_error("FrameRenderer: backdrop bind group");
       s.groups.push_back(g1);
     }

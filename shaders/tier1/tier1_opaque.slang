@@ -1,0 +1,39 @@
+// Tier 1's shared path (C1 FD10, gate K6.a): the opaque forward pass at 4x with reversed Z, the
+// per-pixel A-buffer build, and its list resolve fused with the per-step 3D resolve in one compute
+// pass (the variant `abuf_px_cs`: S3's `abufpix+cs+nc`, spike/s3 at 516e22b, findings F3). The
+// output is contract Y10 (palladion/render/tier1/tier1.h).
+//
+// A 3D sample s of a pixel resolves front to back with one transmittance T over every layer (root
+// I4): a DisplayReferred layer adds T x its premultiplied display-linear colour to O; a
+// SceneReferred layer adds T x its premultiplied radiance to S and T x its alpha to W; the opaque
+// surface ends the stack the same way with alpha 1; where nothing opaque is drawn the background,
+// display-referred, adds T x its colour to O. So o_s = O, a_s = 1 - W and (1 - a_s) L_s = S in root
+// I4's terms: the background is never light, and scene content over it is tone-mapped on its own
+// coverage (FD10's reading). Radiance is pre-exposed: every scene-referred value here is radiance
+// in nits times 1 / (1.2 x 2^EV100), scaled on the CPU, so halves hold it and the composite's view
+// transform takes it as is.
+//
+// Every value a target or the unresolved-sample store keeps is rounded to half here (half16.slang,
+// nearest even), so no store rounds it again and the arithmetic is the same on every device and
+// in any later variant that keeps the values in registers.
+//
+// This module: the opaque pass.
+#include "tier1_geometry.slang"
+
+// ---- opaque pass ------------------------------------------------------------------------------
+
+struct OpaqueOut {
+    float4 color : SV_Target0;  // rgba16f
+    uint draw : SV_Target1;     // r32uint
+};
+
+[shader("fragment")]
+OpaqueOut fsOpaque(VSOut i, bool front : SV_IsFrontFace) {
+    DrawRec d = gScene.draws[i.draw];
+    OpaqueOut o;
+    if ((d.meta.x & kFlagDisplay) != 0) o.color = float4(roundHalf3(d.base.rgb), 0.0);
+    else o.color = float4(roundHalf3(sceneRadiance(d, i.world, i.nrm, front)), 1.0);
+    o.draw = i.draw + 1u;
+    return o;
+}
+
