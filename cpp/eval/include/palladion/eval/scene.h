@@ -58,7 +58,9 @@ using Mat4 = std::array<double, 16>;
 
 inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;
 
-/// An axis-aligned box in world coordinates (frame units for Screen content).
+/// An axis-aligned box in world coordinates (frame units for Screen content). Empty
+/// only when there is no geometry; an extent is infinite where the geometry is
+/// unbounded (a surface through a pole).
 struct Bounds {
   std::array<double, 3> min{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
                             std::numeric_limits<double>::infinity()};

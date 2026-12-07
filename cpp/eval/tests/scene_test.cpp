@@ -848,6 +848,41 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   EXPECT_LT(p.verbs.size(), 20000u);
 }
 
+TEST(SceneEvaluation, AnUnboundedSurfaceHasInfiniteBoundsNotNone) {
+  // (u, 1/(u - 1/2), v) over u in [0, 1] has a pole: y is unbounded. The bounds keep
+  // the finite axes finite and the unbounded one infinite, under the identity, a
+  // half turn about Z, and a scale that flattens y (an infinite extent times a zero
+  // weight is no extent); none is empty.
+  Package s;
+  s.camera();
+  const E u = s.b.param(0), v = s.b.param(1);
+  const auto flat = s.surface(0, u, 1.0 / (u - 0.5), v);
+  const auto turn = s.group();
+  s.base(turn, P::Rotation, constant({0, 0, 1, 0}));
+  s.base(turn, P::Translation, constant({0, 0, 3}));
+  const auto turned = s.surface(turn, u, 1.0 / (u - 0.5), v);
+  const auto squash = s.group();
+  s.base(squash, P::Scale, constant({2, 0, 1}));
+  const auto squashed = s.surface(squash, u, 1.0 / (u - 0.5), v);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const double inf = std::numeric_limits<double>::infinity();
+  auto expect = [&](std::uint32_t n, std::array<double, 6> want) {
+    const Bounds& x = sc.nodes[n].bounds;
+    ASSERT_FALSE(x.empty()) << n;
+    for (int j = 0; j < 3; ++j) {
+      EXPECT_EQ(x.min[j], want[2 * j]) << n << " axis " << j;
+      EXPECT_EQ(x.max[j], want[2 * j + 1]) << n << " axis " << j;
+    }
+  };
+  expect(flat, {0, 1, -inf, inf, 0, 2});
+  expect(turned, {-1, 0, -inf, inf, 3, 5});
+  expect(squashed, {0, 2, 0, 0, 0, 2});
+}
+
 TEST(SceneEvaluation, AKernelIsTheSurfacesSubgraphByHash) {
   Package s;
   s.camera();

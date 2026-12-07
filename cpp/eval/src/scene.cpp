@@ -102,22 +102,27 @@ Mat4 local_transform(const EvaluatedNode& n) {
   return m;
 }
 
-void include(Bounds& b, const Mat4& m, double x, double y, double z) {
-  const double p[3] = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13],
-                       m[2] * x + m[6] * y + m[10] * z + m[14]};
-  for (int i = 0; i < 3; ++i) {
-    b.min[i] = std::min(b.min[i], p[i]);
-    b.max[i] = std::max(b.max[i], p[i]);
-  }
-}
-
-/// A local box's world bounds: its corners, transformed.
+/// A local box's world bounds, axis by axis: each world axis sums the local extents
+/// its matrix row weighs, skipping zero weights, so an infinite extent (unbounded
+/// geometry) stays infinite where it reaches and makes no NaN where it does not.
 Bounds world_bounds(const Bounds& local, const Mat4& m) {
   Bounds out;
   if (local.empty()) return out;
-  for (int k = 0; k < 8; ++k)
-    include(out, m, (k & 1) ? local.max[0] : local.min[0], (k & 2) ? local.max[1] : local.min[1],
-            (k & 4) ? local.max[2] : local.min[2]);
+  for (int j = 0; j < 3; ++j) {
+    double lo = 0, hi = 0;
+    for (int k = 0; k < 3; ++k) {
+      const double c = m[k * 4 + j];
+      if (c > 0) {
+        lo = lo + c * local.min[k];
+        hi = hi + c * local.max[k];
+      } else if (c < 0) {
+        lo = lo + c * local.max[k];
+        hi = hi + c * local.min[k];
+      }
+    }
+    out.min[j] = lo + m[12 + j];
+    out.max[j] = hi + m[12 + j];
+  }
   return out;
 }
 
