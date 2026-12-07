@@ -209,10 +209,17 @@ BindGroup* Renderer::csBandGroup(uint32_t slot, uint32_t firstRow) {
         BindGroupEntry e[1];
         e[0].binding = 0; e[0].buffer = b;
         csBandRows_.push_back(b);
+        csBandRowValue_.push_back(~0u);
         gCsBand_.push_back(newBindGroup({lCsBand_, e, "abuf cs band"}));
     }
-    const uint32_t rows[4] = {firstRow, 0, 0, 0};
-    dev_->writeBuffer(csBandRows_[slot], 0, rows, 16);
+    // integ: written only when the band's row changes. Every upload costs a staging allocation in the Vulkan backend,
+    // which bounds the pipelined path's CPU side (spikes/s3/notes/integ.md); the uploads order themselves before the next
+    // submission, so a rewrite stays correct with frames in flight.
+    if (csBandRowValue_[slot] != firstRow) {
+        const uint32_t rows[4] = {firstRow, 0, 0, 0};
+        dev_->writeBuffer(csBandRows_[slot], 0, rows, 16);
+        csBandRowValue_[slot] = firstRow;
+    }
     return gCsBand_[slot];
 }
 

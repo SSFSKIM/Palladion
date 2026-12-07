@@ -187,6 +187,7 @@ private:
     rhi::BindGroup *gAResC_ = nullptr, *gCs_ = nullptr;
     std::vector<rhi::BindGroup*> gCsBand_;   // per band slot: its first row
     std::vector<rhi::Buffer*> csBandRows_;
+    std::vector<uint32_t> csBandRowValue_;   // what each band slot's buffer holds
     rhi::BindGroup* csBandGroup(uint32_t slot, uint32_t firstRow);
     rhi::BindGroup* csTargetsGroup(rhi::Texture* entity);
     void encodeResolve3D(rhi::CommandEncoder* e, StepSlot& s);
