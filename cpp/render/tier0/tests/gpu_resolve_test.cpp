@@ -366,6 +366,49 @@ TEST_P(GpuResolveTest, WithoutTheEntityBufferTheRecordsAreTheSame) {
   EXPECT_EQ(without.overlay, with.overlay);
 }
 
+TEST_P(GpuResolveTest, WithoutTheEntityBufferNoPassDeclaresItAtOneStepAndAtThree) {
+  // Each record without the entity buffer is the first on a device of its own: Metal keeps a compute
+  // binding set by an earlier pass on the same device, which would hide a pass that declares the
+  // entity binding without one set. Both kernels run (simple and complex wide tiles), and the records
+  // equal the mirror and those written beside the entity buffer.
+  std::deque<Scene> scenes;
+  for (int k = 0; k < 3; ++k) scenes.push_back(busy_scene(float(k) * 2.5f));
+  std::vector<StripBuffer> sbs;
+  for (const Scene& s : scenes) {
+    sbs.push_back(strips(s.list, Mode::Hybrid64, 8));
+    ASSERT_FALSE(sbs.back().simple.empty());
+    ASSERT_FALSE(sbs.back().complex.empty());
+  }
+  for (size_t n : {size_t(1), size_t(3)}) {
+    std::vector<const StripBuffer*> steps;
+    for (size_t k = 0; k < n; ++k) steps.push_back(&sbs[k]);
+    Readback without, with;
+    {
+      auto dev = device(GetParam());
+      ASSERT_TRUE(dev);
+      GpuResolve gpu(*dev);
+      without = run(*dev, gpu, steps, false);
+      EXPECT_EQ(dev->errorCount(), 0u) << n << " steps";
+    }
+    {
+      auto dev = device(GetParam());
+      ASSERT_TRUE(dev);
+      GpuResolve gpu(*dev);
+      with = run(*dev, gpu, steps, true);
+      EXPECT_EQ(dev->errorCount(), 0u) << n << " steps";
+    }
+    EXPECT_TRUE(without.entity.empty());
+    EXPECT_EQ(without.overlay, with.overlay) << n << " steps";
+    const size_t px = size_t(sbs[0].width) * size_t(sbs[0].height);
+    ASSERT_EQ(without.overlay.size(), n * px * 4);
+    for (size_t k = 0; k < n; ++k) {
+      MirrorDiff d = compare_with_mirror(mirror(sbs[k]), without.overlay.data() + k * px * 4, nullptr);
+      EXPECT_TRUE(d.within_fd15()) << n << " steps, step " << k << ": max " << d.max_code << " codes, " << d.bs_mismatch
+                                   << " b_s mismatches";
+    }
+  }
+}
+
 TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
   // Frames through three slots under derived synchronisation, against the same frames one at a
   // time on an oracle device. Frame sizes change on the way, so slots regrow, and every "nothing to

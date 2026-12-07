@@ -1,7 +1,8 @@
 // Tier 0's GPU resolve (gpu_resolve.h): per slot, one words buffer holding every step's tiles,
 // commands, data and wide-tile lists, one paints buffer, one uniform record per step, and Y5's
-// two outputs. Two dispatches per step (shaders/tier0/tier0_resolve.slang): the single-fragment
-// kernel over the simple wide tiles, the fragment kernel over the rest.
+// two outputs. Two dispatches per step (shaders/tier0/tier0_resolve_common.slang): the single-fragment
+// kernel over the simple wide tiles, the fragment kernel over the rest; from tier0_resolve, or from
+// tier0_resolve_entity at the first step of a frame that requests the entity buffer.
 #include "palladion/render/tier0/gpu_resolve.h"
 
 #include <algorithm>
@@ -86,7 +87,7 @@ namespace {
 constexpr uint64_t kUniformStride = 256;  // a multiple of every device's uniform offset alignment
 constexpr uint32_t kGroupThreads = 256;
 
-struct StepUniforms {  // tier0_resolve.slang's Uniforms
+struct StepUniforms {  // tier0_resolve_common.slang's Uniforms
   uint32_t tiles_x, wide_w, width, height;
   uint32_t tile_base, cmd_base, data_base, paint_base;
   uint32_t simple_base, simple_n, complex_base, complex_n;
@@ -100,11 +101,14 @@ static_assert(sizeof(Paint) == 48);
 struct GpuResolve::Impl {
   rhi::Device& dev;
   rhi::ShaderModule* module = nullptr;
-  rhi::BindGroupLayout* layout = nullptr;
+  rhi::BindGroupLayout* layout = nullptr;  // group 0, which both modules declare from one struct
   rhi::ComputePipeline* simple = nullptr;
   rhi::ComputePipeline* complex = nullptr;
-  // The `_entity` entry points, over group 0 and group 1 (the entity buffer): only a pass that writes
-  // the entity buffer declares it (a declared write a pass does not perform is not allowed).
+  // tier0_resolve_entity's entry points, over group 0 and group 1 (the entity buffer): only a pass that
+  // writes the entity buffer declares it (a declared write a pass does not perform is not allowed), and
+  // only that module's code declares it (Slang's Metal output gives every entry point every block of
+  // its module).
+  rhi::ShaderModule* entity_module = nullptr;
   rhi::BindGroupLayout* entity_layout = nullptr;
   rhi::ComputePipeline* simple_entity = nullptr;
   rhi::ComputePipeline* complex_entity = nullptr;
@@ -133,16 +137,21 @@ struct GpuResolve::Impl {
 
   void create() {
     const rhi::ShaderSource& src = shaders::tier0_resolve();
+    const rhi::ShaderSource& esrc = shaders::tier0_resolve_entity();
     module = rhi::createShaderModule(dev, src);
+    entity_module = rhi::createShaderModule(dev, esrc);
     layout = rhi::createBindGroupLayout(dev, src, 0);
-    entity_layout = rhi::createBindGroupLayout(dev, src, 1);
-    if (!module || !layout || !entity_layout) throw std::runtime_error("tier0: the device refused the resolve module");
+    entity_layout = rhi::createBindGroupLayout(dev, esrc, 1);
+    if (!module || !entity_module || !layout || !entity_layout)
+      throw std::runtime_error("tier0: the device refused the resolve modules");
     rhi::BindGroupLayout* layouts[] = {layout};
     rhi::BindGroupLayout* both[] = {layout, entity_layout};
     simple = dev.createComputePipeline({{module, "resolve_simple"}, layouts, "tier0.resolve_simple"});
     complex = dev.createComputePipeline({{module, "resolve_complex"}, layouts, "tier0.resolve_complex"});
-    simple_entity = dev.createComputePipeline({{module, "resolve_simple_entity"}, both, "tier0.resolve_simple_entity"});
-    complex_entity = dev.createComputePipeline({{module, "resolve_complex_entity"}, both, "tier0.resolve_complex_entity"});
+    simple_entity =
+        dev.createComputePipeline({{entity_module, "resolve_simple_entity"}, both, "tier0.resolve_simple_entity"});
+    complex_entity =
+        dev.createComputePipeline({{entity_module, "resolve_complex_entity"}, both, "tier0.resolve_complex_entity"});
     if (!simple || !complex || !simple_entity || !complex_entity)
       throw std::runtime_error("tier0: the device refused the resolve pipelines");
   }
@@ -158,6 +167,7 @@ struct GpuResolve::Impl {
     if (layout) dev.destroy(layout);
     if (entity_layout) dev.destroy(entity_layout);
     if (module) dev.destroy(module);
+    if (entity_module) dev.destroy(entity_module);
   }
 
   void drop_groups(Slot& s) {
