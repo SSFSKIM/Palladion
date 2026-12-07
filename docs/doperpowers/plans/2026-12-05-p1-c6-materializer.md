@@ -29,7 +29,7 @@ Terms used below. **Asset id:** the stable name of one request slot in a scene (
 - **C6-D1 — Speech is not tiered and enters the lockfile on delivery.** Root `I5` puts tiers, go-ahead and approval on generation requests; root `I2` names speech (step 2) apart from image and video generation (step 8), and step 3 cannot run until speech is locked. A delivered speech asset is locked at once under the attempt cap and the ledger, with `approval.by = "policy:speech-auto"`. Every lock entry therefore carries an approval record naming its blob, and requiring a named approver on narration is one policy switch.
 - **C6-D2 — Any named identity may give a go-ahead or approve.** The records are an audit trail and a deliberate separate act, not a trust boundary (owner's ruling on isolation, 2026-12-06; decided by the composite's session in the owner's place, 2026-12-07). The CLI requires `--by`, and approval requires the asset hash typed out.
 - **C6-D3 — Acknowledgement and approval.** Root `I5` acknowledges a paid completion only after its blob is durable locally and remotely and its lockfile entry is durable, and admits a result to the lockfile only through an approval record. A delivered, unapproved image or video therefore stays an open journal row (state `DELIVERED`): its blob is durable in both places, and a receipt object in the remote names it, so the paid result is findable even if this host's disk dies before approval. The row closes when the lock entry is durable, or on an explicit reject that records who.
-- **C6-D4 — The attempt cap counts per `(project, scene, asset id, tier)`** across prompt edits. It is declared with the request (default: draft 10, final 3, speech 10) and is not part of request identity. A final-tier go-ahead binds to the exact request hash, so an edited prompt needs a new one.
+- **C6-D4 — The attempt cap counts per `(project, scene, asset id, tier)`** across prompt edits. It is declared with the request (default: draft 10, final 3, speech 10) and is not part of request identity. A final-tier go-ahead binds to the request hash and the effective final rendition (`C6-D6`), so an edited prompt or a higher resolution needs a new one.
 
 ### C6-D5. Package and boundaries (binding)
 
@@ -101,6 +101,7 @@ The builder writes one manifest per build, as a build artifact (not committed). 
   - *Why the tier is outside:* a draft is a cheaper rendering of the same request (root `I5`).
   - *Why source content is outside:* a conditioning frame's descriptor may change with no change of pixels (a beat shifted by whole frames), and root `I5` gives conditioning content its own two-step check (`C6-D10`) instead of immediate staleness.
   - *Why cue markers are outside:* the builder strips them before it writes `text`, so moving a cue never re-synthesizes.
+- **Submission identity:** `submission_hash` is the same hash over `{"request_hash", "tier", "rendition", "inputs"}`, where `rendition` is the effective parameters of the tier after defaults and `inputs` is the list of frozen conditioning blob ids actually sent (`C6-D10`). It answers "is this the same provider call": two worktrees whose conditioning frames differ visibly have one `request_hash` and two `submission_hash`es. A go-ahead binds to `{"request_hash", "rendition"}` without `inputs`, so a re-render that leaves the frame visibly unchanged does not void it.
 - Validation happens before any reservation and rejects what the provider would reject (`S4`): `last_frame` without `first_frame`; frames together with references; a reference video on a model that has none; a duration outside whole seconds 2–30; `eleven_v3` without forced alignment requested.
 
 ### C6-D7. Lockfile — `palladion.lock/1` (binding; consumed by `C1`, `C3`, `C7`, `C9`, `C10`)
@@ -123,6 +124,7 @@ A speech entry (audio and word timestamps locked as one asset):
 {
   "kind": "speech",
   "tier": "final",
+  "rendition": {"output_format": "pcm_24000"},
   "request_hash": "sha256:…",
   "request": {"kind": "speech", "spec": {"…": "the identity object, verbatim"}, "conditioning": []},
   "blob": "sha256:…",
@@ -143,7 +145,7 @@ A speech entry (audio and word timestamps locked as one asset):
     "client_request_id": "pldn-b661c6702d944beca1aeab84e79cd978",
     "provider_ids": {"request-id": "…", "history-item-id": "…"},
     "cost": {"amount": "882", "unit": "credits"},
-    "delivered_at": "2026-12-07T09:59:58Z", "generated_request_hash": "sha256:…"
+    "delivered_at": "2026-12-07T09:59:58Z", "generated_request_hash": "sha256:…", "generated_rendition": {"output_format": "pcm_24000"}
   }
 }
 ```
@@ -158,6 +160,7 @@ A video entry differs in `media`, and adds `conditioning` and a real approval an
 {
   "kind": "video",
   "tier": "final",
+  "rendition": {"resolution": "1080p"},
   "request_hash": "sha256:…",
   "request": {"kind": "video", "spec": {"…": "…"}, "conditioning": [{"role": "first_frame", "kind": "render"}, {"role": "last_frame", "kind": "render"}]},
   "blob": "sha256:…",
@@ -174,13 +177,13 @@ A video entry differs in `media`, and adds `conditioning` and a real approval an
   ],
   "approval": {"by": "owner", "at": "…", "blob": "sha256:…"},
   "go_ahead": {"by": "owner", "at": "…", "request_hash": "sha256:…"},
-  "provenance": {"provider": "openrouter", "account": "…", "attempt": 2, "client_request_id": "pldn-…", "provider_ids": {"job": "gen-vid-…"}, "cost": {"amount": "0.60", "unit": "USD"}, "delivered_at": "…", "generated_request_hash": "sha256:…"}
+  "provenance": {"provider": "openrouter", "account": "…", "attempt": 2, "client_request_id": "pldn-…", "provider_ids": {"job": "gen-vid-…"}, "cost": {"amount": "0.60", "unit": "USD"}, "delivered_at": "…", "generated_request_hash": "sha256:…", "generated_rendition": {"resolution": "1080p"}}
 }
 ```
 
 - **Delivered bytes are never rewritten.** `blob` is exactly what the provider returned, so the hash an approver names is the hash of what was delivered. What `S4` found the files do not say about themselves (BT.601 limited-range pixels with no tags; alpha 254 standing for opaque in transparent PNGs, recorded as `media.alpha = {"mode": "straight", "snap_at": 254}`) is recorded in `media`, measured at ingest, and applied by `C7` and `C2` on decode.
-- `request` and `request_hash` are the pin: what the entry is checked against. `provenance.generated_request_hash` is what the provider was actually asked, and never changes. They differ only after an accept (`C6-D10`).
-- `conditioning[i].key` is the fast key (the render key of a `render` source, the blob id of a `blob` or `asset` source); `conditioning[i].blob` is the frozen conditioning blob, a PNG of exactly the pixels the comparison uses.
+- `request`, `request_hash`, `rendition` and `conditioning` are the pin: what the entry is checked against. `provenance.generated_request_hash` and `provenance.generated_rendition` are what the provider was actually asked, and never change. Pin and provenance differ only after an accept (`C6-D10`).
+- `conditioning[i].key` is the fast key (the render key of a `render` source, the blob id of a `blob` or `asset` source). `conditioning[i].blob` is the frozen input: for an image input, a PNG of exactly the pixels sent at the final rendition's size, with its `width` and `height`; for a `reference_video`, the video blob itself, with no `width` or `height`.
 - An import entry is `{"blob", "size", "media_type", "by", "at", "source_name"}`.
 - A reader honours an entry only if `approval.blob == blob` and the blob exists locally and matches its hash; otherwise the entry is rejected with `LOCK_BLOB_MISSING` or `LOCK_BLOB_MISMATCH` (it hydrates first when a remote is configured). The digest is checked when a blob enters the store, by `lock verify`, and by the daemon when it closes a package; a build between those checks existence and size, since a blob enters only by verified rename.
 
@@ -191,7 +194,7 @@ A video entry differs in `media`, and adds `conditioning` and a real approval an
 - **Digests and keys:** a blob reference anywhere (IR, package, lockfile) is the SHA-256 of the bytes, so the store's layout never enters a frame or render key. The daemon checks the existence and digest of every blob a package names when it closes the package, not on each read. Engine-internal keys (BLAKE3-256, `C1`) never enter this store; a render key is an opaque string here.
 - **Remote layout:** object key `sha256/<64 hex>` in the bucket; receipts under `receipts/<project>/<scene>/<asset id>/<client_request_id>.json`. The remote is an S3 endpoint (R2 in production: `https://<account>.r2.cloudflarestorage.com`, region `auto`, bucket `palladion-blobs`) or a directory with the same key layout (tests, air-gapped transfer). *Why S3 keys and not a Worker binding:* the Decision Record's presigned URLs for reference-video conditioning need SigV4, the stock client gives multipart and checksums, and CI runs the same client against a local S3 fake.
 - **Operations:** `put(path|bytes) → id`, `get(id) → path`, `verify(id)`, `push(ids)`, `hydrate(ids)`, `presign(id, ttl)`. `push` is complete for a blob only when the remote reports an object of the same size whose SHA-256 the remote verified on upload or a read-back confirms. `hydrate` verifies the hash before the rename.
-- **Closure:** `closure export <dir>` writes the blobs a lockfile (and, from M4, a `.pldn`) names, in the local layout, plus `MANIFEST.sha256` in `shasum -a 256 -c` format, so a machine with no Python verifies it. `closure push` sends the same set to the remote, for render nodes that hydrate.
+- **Closure:** the blobs a render reads. From M4 that is exactly the blob references of a `.pldn`, which include in-project files the build put into the store with no import entry; before a package exists it is each lock entry's `blob` and every import. `closure export <dir>` writes that set in the local layout plus `MANIFEST.sha256` in `shasum -a 256 -c` format, so a machine with no Python verifies it. `closure push` sends the same set to the remote, for render nodes that hydrate. Frozen conditioning inputs and alignment blobs are pushed when they are made and hydrated on demand; a render does not read them.
 - **Imports:** `import <file> [--as <name>]` puts the file, pushes it, and writes `imports/<name>.json`. `resolve_asset(path, project_root, lock)` is the one function the SDK calls for a file reference: a path inside the project is put into the local store and returned by hash; a path outside it resolves only through an import entry and otherwise raises `ASSET_NOT_IMPORTED` at build time.
 
 ### C6-D9. Ledger and attempt state machine (binding)
@@ -201,7 +204,7 @@ One SQLite database, WAL mode, every transition its own `BEGIN IMMEDIATE` transa
 | State | Entered when | Next |
 |---|---|---|
 | `RESERVED` | the reserving transaction commits | `SUBMITTING`; abandoned if a restart finds it here (no call was made; it does not count) |
-| `SUBMITTING` | committed immediately before the provider call is sent | `SUBMITTED`, `FETCHED`, `FAILED`, `UNKNOWN_PENDING_RECONCILE` |
+| `SUBMITTING` | committed immediately before the provider call is sent (a restart cannot tell this from "sent and accepted", so it is an unknown outcome) | `SUBMITTED`, `FETCHED`, `FAILED`, `UNKNOWN_PENDING_RECONCILE` |
 | `SUBMITTED` | the provider's job id is stored (asynchronous providers) | `FETCHED`, `FAILED` |
 | `UNKNOWN_PENDING_RECONCILE` | the reply was lost, timed out or `5xx`, or a restart finds `SUBMITTING` with no journaled reply | `SUBMITTED` or `FAILED` by recovery through the client id; otherwise only by `resolve` with `--by` |
 | `FETCHED` | the result is in the local blob store and the row names its hash | `DELIVERED` |
@@ -211,20 +214,24 @@ One SQLite database, WAL mode, every transition its own `BEGIN IMMEDIATE` transa
 | `FAILED` | the provider reported failure, or a reply proved nothing was created (terminal; reservation released) | — |
 | `LOST` | a person resolved an unknown outcome as charged and unrecoverable (terminal; cost recorded) | — |
 
-**Reservation** is the linearization point of "at most one provider call". In one transaction, for `(project, scene, asset, tier)`:
+**Reservation** is the linearization point of "at most one provider call". In one transaction, for `(project, scene, asset, tier)` and a `submission_hash`, the first rule that applies decides:
 
 1. any attempt of the asset in `UNKNOWN_PENDING_RECONCILE` → refuse (`UNKNOWN_PENDING_RECONCILE`);
-2. an attempt of this asset and tier in `RESERVED`–`FETCHED`: same `request_hash` → return that attempt (the caller waits on it; no new call); different → refuse (`ATTEMPT_IN_FLIGHT`);
-3. attempts of this asset and tier that reached `SUBMITTING`, counted with the `attempt` ordinal of the asset's lock entry as a floor, ≥ cap → refuse (`ATTEMPT_CAP_EXCEEDED`);
-4. `image` or `video` at `final` with no go-ahead record for this `request_hash` → refuse (`GO_AHEAD_REQUIRED`);
-5. otherwise insert `RESERVED` with a fresh `client_request_id` (`pldn-<32 hex>`) and the reserve estimate.
+2. an attempt of this asset and tier in `RESERVED`–`FETCHED`: same `submission_hash` → return that attempt (the caller waits on it; no new call); different → refuse (`ATTEMPT_IN_FLIGHT`);
+3. unless the caller asked explicitly for a new take (`--regenerate`): an attempt with this `submission_hash` in `LOCKED` → return it for adoption (its recorded entry is written into this checkout's lock directory; no call); one in `DELIVERED` → return it as a candidate awaiting approval (no call). *Why:* an ordinary rerun, or a second worktree that has not merged the first one's lock entry yet, must not buy the same thing again;
+4. attempts of this asset and tier that reached `SUBMITTING` ≥ cap → refuse (`ATTEMPT_CAP_EXCEEDED`). When this checkout's lock entry for the asset is of this same tier, its `provenance.attempt` is a floor on the count, so an empty ledger does not restart it; an entry of another tier is no floor;
+5. `image` or `video` at `final` with no go-ahead record for this `request_hash` and rendition → refuse (`GO_AHEAD_REQUIRED`);
+6. otherwise insert `RESERVED` with a fresh `client_request_id` (`pldn-<32 hex>`), the reserve estimate, and the lock directory the invocation runs against.
+
+An image or video whose bound entry is `STALE_CONDITIONING` is never passed to reservation by a plain run: it needs `--regenerate` or `accept` (`C6-D10`).
 
 **Rules that hold in every state:**
 
 - **No automatic resubmission.** Only a reply that proves the provider created nothing (a `4xx` at submit, a connection that never opened) moves an attempt to `FAILED`. Everything else unknown stays unknown.
 - **The reply is journaled before it is interpreted.** A synchronous provider's reply body is flushed to `journal/<attempt id>` before any parsing, and a restart that finds `SUBMITTING` with a complete journaled reply continues to `FETCHED`. That narrows loss on providers with no recovery path to a reply that never reached this process.
 - **Resume is free.** Every invocation first walks open rows forward (poll, fetch, push, receipt, lock entry for approved rows) and makes no provider call that can charge.
-- **Lock entries have one writer.** The only code path that writes `assets/<id>.json` takes an attempt in `DELIVERED` and an approval record whose `blob` equals the attempt's blob (`APPROVAL_HASH_MISMATCH` otherwise).
+- **Lock entries have one writer.** The only code path that writes `assets/<id>.json` takes an attempt in `DELIVERED` (or, for adoption, `LOCKED`) and an approval record whose `blob` equals the attempt's blob (`APPROVAL_HASH_MISMATCH` otherwise).
+- **A lock write is journaled as an intent before the file is touched:** the absolute path of the target lock directory (the checkout the approving or reserving invocation ran against), the digest of the entry to write, and the digest of the entry file it expects to replace (or its absence). Replay recognises an already-written entry by its digest and commits `LOCKED`; replaces only the expected predecessor; and when the target is missing or holds anything else, leaves the row pending (`LOCK_WRITE_PENDING`) until `approve` is rerun against a named checkout. *Why:* the ledger is shared by worktrees, so a restart in another checkout must neither write the entry there nor overwrite a binding that diverged.
 - **Approval and go-ahead records** are ledger rows (`by`, `at`, and the blob or the request hash they bind) and are copied into the lock entry they lead to.
 - **One host per provider account** is the supported arrangement (root `I5`); the ledger does not claim pay-once across two hosts.
 - **Provider concurrency** (ElevenLabs allows two requests in flight on this plan) is enforced in the reserving transaction per account, because parallel worktrees share the account.
@@ -240,12 +247,13 @@ One SQLite database, WAL mode, every transition its own `BEGIN IMMEDIATE` transa
 ### C6-D10. Tiers, binding status, conditioning staleness (binding)
 
 - **Tiers:** on Wan 3.0 the draft is 480p and the final 720p or 1080p; on images the draft is `quality: low` and the final the declared quality. A draft never predicts the final's pixels (`S4`), so approval is always of a delivered blob. Draft candidates need approval to be bound like any other; a draft-tier entry bound where the manifest wants `final` is reported as `DRAFT_ASSET_BOUND`.
-- **Binding status**, computed by one function the SDK and the CLI share, never stored: `PLACEHOLDER` (no entry), `LOCKED`, `STALE_CONDITIONING` (the entry is still bound and the build continues), or rejected (`LOCK_BLOB_*`).
-- **Staleness** (root `I5`), for a lock entry against the current manifest:
-  1. `request_hash` differs → `STALE_CONDITIONING` at once.
+- **Binding status**, computed by one function the SDK and the CLI share, never stored: `PLACEHOLDER` (an image or video with no entry), `UNBOUND` (a speech request with no entry answering its `request_hash`), `LOCKED`, `STALE_CONDITIONING` (the entry is still bound and the build continues), or rejected (`LOCK_BLOB_*`).
+- **Speech has no stale state.** A speech entry is bound only to the exact `request_hash` it was synthesized for, because its words index that text; an edited utterance is `UNBOUND` and step 2 synthesizes it under the cap. `accept` refuses speech.
+- **Staleness** (root `I5`), for an image or video lock entry against the current manifest:
+  1. `request_hash` differs, or the entry's tier is the wanted tier and its `rendition` differs from the effective one (a parameter change) → `STALE_CONDITIONING` at once.
   2. Otherwise, per conditioning input: the current fast key equals `conditioning[i].key` → fresh, with no rendering.
-  3. Otherwise the current pixels are obtained (the daemon renders the frame; a blob is decoded) and compared with the frozen blob by the perceptual comparison of root `I5`. Visibly unchanged → fresh, and the equivalence is remembered locally so the next build takes the fast path; the lock entry is not touched. Visibly changed, or not an image → `STALE_CONDITIONING`.
-- **Exits, each explicit:** regenerate under the tier rules; or `accept <asset> --by`, which freezes the current conditioning frames (durable locally and remotely first), rewrites the entry's `request`, `request_hash` and `conditioning` to the current ones, and adds `{"by", "at", "from_request_hash"}` to the entry's `accepted` list. Accept changes neither `blob`, `approval` nor `provenance`, and creates no attempt.
+  3. Otherwise the current pixels are obtained (the daemon renders the frame; a blob is decoded) and compared with the frozen blob by the perceptual comparison of root `I5`. Visibly unchanged → fresh, and the equivalence is remembered locally so the next build takes the fast path; the lock entry is not touched. Visibly changed → `STALE_CONDITIONING`. A `reference_video` has no perceptual path: a different blob id is stale.
+- **Exits, each explicit:** regenerate under the tier rules; or `accept <asset> --by`, which freezes the current conditioning frames (durable locally and remotely first), rewrites the entry's `request`, `request_hash`, `rendition` and `conditioning` to the current ones, and adds `{"by", "at", "from_request_hash"}` to the entry's `accepted` list. Accept changes neither `blob`, `approval` nor `provenance`, and creates no attempt.
 - **None of this spends:** the staleness check and accept have no code path to an adapter.
 - **Perceptual comparison:** tile-wise PSNR on the 8-bit display-encoded frame. Its thresholds are fixed by fixtures that this child commits: identical frames and a uniform one-code-value shift (48.13 dB) must pass; a small displaced object and a visible regional colour change must fail. `C9` compares frames across hosts with the same root-`I5` mechanism and should share these fixtures.
 - **Conditioning frames** are frozen at the final rendition's size and scaled down by the adapter for a draft; the bytes sent are recorded on the attempt. The conditioning modes are those `S4` found: text only; first frame; first and last frame; one or two reference images; a reference video (Wan 3.0; the adapter presigns the blob's remote URL, since the provider fetches only `https://`); and up to sixteen reference images on the image models.
@@ -272,11 +280,12 @@ A Cloudflare Worker `palladion-relay` in the owner's account with its own R2 buc
 
 - `client_id` matches `^pldn-[0-9a-f]{32}$`; bodies are capped; deliveries per id are capped.
 - **A video attempt registers its client id before it submits**, and is refused with `RELAY_UNAVAILABLE` when registration fails. *Why:* the relay is the only recovery path OpenRouter video has (`S4`), so it is proved reachable and writable before money is spent, and an unexpected id stores nothing.
+- **What the relay guarantees, and its bound:** it keeps the job id, so a lost reply is recoverable for as long as OpenRouter serves the result. `S4` measured that as 24 hours after completion (the stored copy) and did not measure what follows. A materializer host that returns within that window loses nothing; beyond it the outcome is a known charge with a job id and possibly no bytes, resolved as `LOST`. Closing that bound means the relay itself fetching the result into R2 on the callback, which puts the provider key in a Worker secret; that is raised to the composite's session as parent impact and built in M3 only if ruled in.
 - The read token lives in `~/.config/claude-secrets/PALLADION_RELAY_TOKEN` and as a Worker secret.
 
 ### Diagnostic codes this child adds
 
-`SPEECH_REQUEST_DRIFT`, `STALE_CONDITIONING`, `UNKNOWN_PENDING_RECONCILE`, `ATTEMPT_CAP_EXCEEDED`, `ATTEMPT_IN_FLIGHT`, `GO_AHEAD_REQUIRED`, `APPROVAL_HASH_MISMATCH`, `LOCK_BLOB_MISSING`, `LOCK_BLOB_MISMATCH`, `ASSET_NOT_IMPORTED`, `RELAY_UNAVAILABLE`, `UNTRUSTED_WORD_TIMESTAMPS`, `DRAFT_ASSET_BOUND`, `CONDITIONING_UNSUPPORTED`, `MANIFEST_INVALID`, `LOCK_INVALID`.
+`SPEECH_REQUEST_DRIFT`, `STALE_CONDITIONING`, `UNKNOWN_PENDING_RECONCILE`, `ATTEMPT_CAP_EXCEEDED`, `ATTEMPT_IN_FLIGHT`, `GO_AHEAD_REQUIRED`, `APPROVAL_HASH_MISMATCH`, `LOCK_BLOB_MISSING`, `LOCK_BLOB_MISMATCH`, `ASSET_NOT_IMPORTED`, `RELAY_UNAVAILABLE`, `LOCK_WRITE_PENDING`, `UNTRUSTED_WORD_TIMESTAMPS`, `DRAFT_ASSET_BOUND`, `CONDITIONING_UNSUPPORTED`, `MANIFEST_INVALID`, `LOCK_INVALID`.
 
 ### Architectural notes and pitfalls (advisory, provisional)
 
@@ -338,7 +347,11 @@ One command runs everything that needs no network: `cd python/palladion_material
 - A request beyond the cap is refused with no call. A final-tier request with no go-ahead, or with a go-ahead for another request hash, is refused with no call.
 - A delivered asset with no approval leaves the lock directory unchanged; an approval naming another hash is refused; one naming the right hash produces the entry.
 - A dropped reply ends in `UNKNOWN_PENDING_RECONCILE`, and further runs make no call for that asset.
-- With the process killed at each transition of `C6-D9` in turn, on the recoverable mock, a restart ends with the asset delivered and exactly one charge. This includes a kill immediately before and immediately after the commit of `LOCKED`. On the non-recoverable mock, a kill after the reply is journaled loses nothing.
+- On the recoverable mock, with the process killed at each point after the provider accepted the call, a restart ends with the asset delivered and exactly one charge. This includes a kill before the job id is stored, and kills immediately before and immediately after the commit of `LOCKED`. A kill after `SUBMITTING` commits and before the call is sent ends in `UNKNOWN_PENDING_RECONCILE` with no call in the mock's log, and stays there across runs until `resolve`. On the non-recoverable mock, a kill after the reply is journaled loses nothing.
+- A plain rerun while a candidate awaits approval makes no call and reports the candidate; `--regenerate` makes exactly one more, under the cap.
+- A second checkout of the same project and scene, lacking the first one's lock entry, adopts it with no call, and the two entry files are byte-identical.
+- A kill between the lock entry write and the commit of `LOCKED`, followed by a run from a different checkout, leaves that checkout's lock directory untouched and commits `LOCKED` from the first checkout's file. When the first checkout's entry has been replaced by another binding, the row stays `LOCK_WRITE_PENDING`.
+- A draft entry's attempt ordinal does not count against the final tier's cap.
 - With the remote failing, an attempt never passes `FETCHED` and the lock directory is unchanged; when the remote returns, a run completes it with no provider call.
 - A second build with a changed speech request fails with `SPEECH_REQUEST_DRIFT` naming the asset (ports faked here; real in M4).
 - Two project directories with the same `project` and `scene` share attempt counts through the one ledger, which is not inside either.
@@ -348,16 +361,16 @@ One command runs everything that needs no network: `cd python/palladion_material
 
 **Blob store (M2; real remote in M3)**
 - Put, get, verify, push and hydrate round-trip against the directory remote and a local S3 server. A flipped byte in a local blob fails `verify` and makes its lock entry `LOCK_BLOB_MISMATCH`; a missing blob is hydrated, or is `LOCK_BLOB_MISSING` with no remote. A path outside the project with no import entry raises `ASSET_NOT_IMPORTED`.
-- **`A4`, blob-closure half:** `closure export` of the fixture scene, copied to the M2 Pro (`ssh mini`) into an empty directory, passes `shasum -a 256 -c MANIFEST.sha256` there with no Python and no project checkout, and holds exactly the blobs the lockfile names. The render on the second machine is `C7`'s and `C9`'s.
+- **`A4`, blob-closure half (transport, M2):** `closure export` of the fixture scene, copied to the M2 Pro (`ssh mini`) into an empty directory, passes `shasum -a 256 -c MANIFEST.sha256` there with no Python and no project checkout. That the set is complete is proved in M4 against a real package; the render on the second machine is `C7`'s and `C9`'s.
 - (M3, needs `t75`) the same round trip against `palladion-blobs`; a presigned URL fetched by `curl` from outside; and one reference-video request that the provider accepts with a presigned URL of a pushed blob.
 
 **Conditioning and plates (M2)**
-- With a fake frame source over PNG fixtures: an unrelated edit (same render keys) and a render-epoch change with identical pixels both report the asset fresh; a visibly different frame under a new render key, a changed input blob that changes the frame, and a prompt edit each report `STALE_CONDITIONING`; `accept` re-pins and the next check is fresh. The mock's call log is empty throughout.
+- With a fake frame source over PNG fixtures: an unrelated edit (same render keys) and a render-epoch change with identical pixels both report the asset fresh; a visibly different frame under a new render key, a changed input blob that changes the frame, a prompt edit, and a changed final resolution each report `STALE_CONDITIONING`; `accept` re-pins and the next check is fresh; a plain run on a stale asset makes no call; `accept` on a speech asset is refused; a go-ahead given at 720p does not release a 1080p final. The mock's call log is empty throughout.
 - The comparison passes its must-pass fixtures and fails its must-fail fixtures.
 - An unmaterialized generation request resolves to a plate that decodes as a PNG of the declared aspect, identically on two runs, with no ledger row.
 
 **Adapters, relay and speech (M3; real calls)**
-- Speech: one real utterance is locked as audio, alignment and words in one entry; its last word's `t1` is within 5 ms of the audio's length.
+- Speech: one real utterance is locked as audio, alignment and words in one entry; the end of the last alignment character is within 5 ms of the audio's length (`S4` measured 1 ms), and every word's `t0`, `t1` lies inside the audio.
 - Image: a draft and, after a go-ahead, a final are delivered, approved by hash and locked; `media` records what ingest measured.
 - Video: a 480p draft conditioned on first and last frames is delivered and locked with its frozen frames; the ingest check finds 30 × duration frames.
 - **Recovery through the relay:** a real video submit whose reply is discarded unread, through the production code path, ends `LOCKED` after a restart with one charge on OpenRouter's side.
@@ -369,6 +382,7 @@ One command runs everything that needs no network: `cd python/palladion_material
 **Orchestration (M4)**
 - For an example scene on `C1`'s trunk, one command runs the eight steps in order and ends with a lock directory, a closed package and a rendered clip in which the narration and a cue are present; a run log shows the order.
 - Editing the narration text between the two builds of one run fails with `SPEECH_REQUEST_DRIFT`.
+- **`A4`, blob-closure half (completeness):** the example scene reads at least one in-project file that has no import entry. The closure exported from its `.pldn`, used alone as the blob root (an empty store otherwise, no remote configured), satisfies every blob reference of the package under the daemon's own check.
 - The package's CI job runs the no-network suite.
 
 **Verification call:** one buildability review of this document by `doperpowers:adversarial-reviewer`; whole-branch `doperpowers:review-code` at `high` before the branch closes (the composite's Verification section).
