@@ -307,14 +307,20 @@ struct Atom {
     space: Option<f64>,
     /// For the padding spaces of a padded relation: which side of which relation.
     pad: Option<Pad>,
+    /// An Inner atom emitted as Typst's `lr`, which Typst spaces as an opening delimiter
+    /// on its left and a closing one on its right.
+    lr: bool,
 }
 
 impl Atom {
     fn plain(key: u32, tc: TC) -> Self {
-        Atom { key, tc, typst: None, fence: false, vary: false, space: None, pad: None }
+        Atom { key, tc, typst: None, fence: false, vary: false, space: None, pad: None, lr: false }
     }
     fn space(key: u32, w: f64, pad: Option<Pad>) -> Self {
-        Atom { key, tc: TC::Ord, typst: None, fence: false, vary: false, space: Some(w), pad }
+        Atom { key, tc: TC::Ord, typst: None, fence: false, vary: false, space: Some(w), pad, lr: false }
+    }
+    fn lr(key: u32) -> Self {
+        Atom { lr: true, ..Atom::plain(key, TC::Inner) }
     }
 }
 
@@ -377,6 +383,8 @@ fn push_command(atoms: &mut Vec<Atom>, start: u32, name: &str, has_args: bool, p
         vary: false,
         space: None,
         pad: None,
+        // braket's sized \Bra, \Ket and \Braket are emitted as `lr`
+        lr: matches!(name, "Bra" | "Ket" | "Braket"),
     });
     if after != 0.0 {
         atoms.push(Atom::space(start, after, Some(Pad::After(start))));
@@ -415,6 +423,7 @@ fn collect(
                         vary: matches!(default_math_class(minus), Some(MathClass::Vary)),
                         space: None,
                         pad: None,
+                        lr: false,
                     });
                 }
             }
@@ -483,7 +492,7 @@ fn collect(
                 }
             }
             K::ItemLR => {
-                atoms.push(Atom::plain(start, TC::Inner));
+                atoms.push(Atom::lr(start));
                 if let Some(n) = c.as_node() {
                     list(n, script, d, sym_char);
                 }
@@ -496,8 +505,8 @@ fn collect(
             }
             K::ItemEnv => {
                 let Some(n) = c.as_node() else { continue };
-                let tc = if delimited_env(&env_name(n)) { TC::Inner } else { TC::Ord };
-                atoms.push(Atom::plain(start, tc));
+                // amsmath's delimited matrices and cases are emitted as `lr`
+                atoms.push(if delimited_env(&env_name(n)) { Atom::lr(start) } else { Atom::plain(start, TC::Ord) });
                 list(n, script, d, sym_char);
             }
             _ => {
@@ -556,7 +565,10 @@ fn apply(atoms: &mut [Atom], script: bool, d: &mut Decisions) {
             continue; // explicit spaces between them already carry TeX's spacing
         }
         let tex = tex_space(l, r, script);
-        if tex != tex_space(ord(l), ord(r), script) {
+        // Typst puts no space between a large operator and an opening delimiter, which is
+        // how it sees an `lr`; TeX spaces Op and Inner thinly (Appendix G's table)
+        let typst = if l == Op && atoms[w[1]].lr { 0.0 } else { tex_space(ord(l), ord(r), script) };
+        if tex != typst {
             d.gap.insert(atoms[w[1]].key, tex);
         }
     }

@@ -390,6 +390,17 @@ fn fractions_take_the_null_delimiter_space() {
 }
 
 #[test]
+fn an_operator_before_an_inner_atom_takes_a_thin_space() {
+    // Appendix G's spacing table: Op followed by Inner is a thin space (not in scripts).
+    // Typst sees \left…\right as an opening delimiter and puts nothing after an operator.
+    // Ink widths measured with latex:
+    for (tex, w) in [(r"\sum\left(x\right)", 2.805), (r"\lim\left(x\right)", 2.772)] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
     // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,
