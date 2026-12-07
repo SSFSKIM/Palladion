@@ -25,6 +25,12 @@ namespace {
 using P = S::PropertyId;
 using V = S::PathVerb;
 
+/// A vector's length; an empty vector is stored absent.
+template <class V>
+std::size_t count(const V* v) {
+  return v ? v->size() : 0;
+}
+
 double prop(const EvaluatedScene& s, std::uint32_t node, P p, int k = 0) { return s.nodes[node][p][std::size_t(k)]; }
 
 // ------------------------------------------------------------------ evaluation
@@ -267,7 +273,7 @@ TEST(FrameSnapshot, OneEncodingForPathsStrokesAndSteps) {
     ASSERT_EQ(snap.overlay()->steps()->size(), 1u);
     ASSERT_EQ(snap.view()->steps()->size(), 1u);
     EXPECT_EQ(snap.view()->exposure_ev100(), 0.0f);
-    EXPECT_EQ(snap.tier1()->draws()->size(), 0u);
+    EXPECT_EQ(count(snap.tier1()->draws()), 0u);
     const auto& draws = *snap.overlay()->steps()->Get(0)->draws();
     ASSERT_EQ(draws.size(), 3u);  // the shape's fill and stroke, the plot's stroke
     // The fill keeps the path's rule; the stroke holds NonZero; a package path goes out
@@ -326,7 +332,7 @@ TEST(FrameSnapshot, EachPerStepVectorCollapsesOnItsOwn) {
   const auto* k1 = draws.Get(1)->geometry_as_KernelGeometry();
   ASSERT_TRUE(k0 && k1);
   EXPECT_EQ(k0->leaf_count(), 0u);
-  EXPECT_TRUE(k0->params() == nullptr || k0->params()->size() == 0);
+  EXPECT_EQ(count(k0->params()), 0u);
   EXPECT_EQ(k1->leaf_count(), 1u);
   ASSERT_EQ(k1->params()->size(), 2u);
   const auto times = e->step_times(5, 2);
@@ -360,8 +366,8 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   ASSERT_TRUE(e);
   const auto bytes = snapshot_of(*e, 0);
   const auto& snap = root(bytes);
-  EXPECT_EQ(snap.tier1()->draws()->size(), 0u);
-  EXPECT_EQ(snap.tier1()->lights()->size(), 0u);
+  EXPECT_EQ(count(snap.tier1()->draws()), 0u);
+  EXPECT_EQ(count(snap.tier1()->lights()), 0u);
   EXPECT_EQ(snap.tier1()->environment()->x(), 0.0f);
   EXPECT_EQ(snap.view()->exposure_ev100(), 0.0f);
   ASSERT_EQ(snap.view()->steps()->size(), 1u);
@@ -398,7 +404,7 @@ TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
   EXPECT_EQ(model.Get(12), 0.0f);
   EXPECT_EQ(model.Get(13), 1.0f);
   EXPECT_EQ(model.Get(14), 0.0f);
-  ASSERT_EQ(snap2.tier1()->lights()->size(), 1u);
+  ASSERT_EQ(count(snap2.tier1()->lights()), 1u);
   // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
   EXPECT_NEAR(snap2.tier1()->lights()->Get(0)->direction()->y(), -1.0f, 1e-6);
   EXPECT_EQ(snap2.tier1()->environment()->x(), 1.0f);
@@ -442,7 +448,7 @@ TEST(FrameSnapshot, PlanarInWorldContentLiesOnItsCard) {
   ASSERT_TRUE(e);
   const auto bytes = snapshot_of(*e, 0);
   const auto& snap = root(bytes);
-  ASSERT_EQ(snap.tier1()->cards()->size(), 1u);
+  ASSERT_EQ(count(snap.tier1()->cards()), 1u);
   const S::InWorldCard& cd = *snap.tier1()->cards()->Get(0);
   EXPECT_EQ(cd.entity(), card + 1);
   EXPECT_EQ(cd.domain(), S::RadiometricDomain::DisplayReferred);

@@ -263,7 +263,7 @@ class Realizer {
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
-        return std::memcmp(s.data(), slices[0].data(), s.size() * sizeof(float)) == 0;
+        return s.empty() || std::memcmp(s.data(), slices[0].data(), s.size() * sizeof(float)) == 0;
       });
       for (std::size_t s = 0; s < (held ? 1 : slices.size()); ++s)
         g.params.insert(g.params.end(), slices[s].begin(), slices[s].end());
