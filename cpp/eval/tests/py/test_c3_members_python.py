@@ -45,7 +45,7 @@ def every_member() -> tuple[Scene, dict]:
     s.timeline = s.seq(b1, b2)
     morph = Morph(a, curve, during=b2, path_arc=1.5, rule="topology", key="m")
     s.add(tracker, Group(a, curve, key="g"), eq, morph)
-    tracker.animate("value", to=(3.0, 0.0), during=b1)
+    tracker.tween("value", to=(3.0, 0.0), during=b1)
     # A scale by 2 of the current value about the group's captured centre x.
     centre = a.read_box("anchor", 0, captured=True)
     a.progress("scale", lambda p, x, y, z: (x * (1 + p), y + centre, z), during=b2)
@@ -160,8 +160,18 @@ def test_every_member_round_trips_through_the_wire() -> None:
     pc.Init(c.Content().Bytes, c.Content().Pos)
     outs = [pc.Value().Outputs(i) for i in range(pc.Value().OutputsLength())]
     assert [params(o) for o in outs] == [{0, 1}, {2}, {3}]
-    assert any(graph.Nodes(i).Op() == fb.ExprOp.Read and comp.Reads(graph.Nodes(i).Index()).Captured()
-               for i in range(graph.NodesLength()))
+
+    def reads_from(i):
+        out, stack = set(), [i]
+        while stack:
+            n = graph.Nodes(stack.pop())
+            if n.Op() == fb.ExprOp.Read:
+                r = comp.Reads(n.Index())
+                out.add((r.Node(), r.Channel(), r.Component(), r.Captured()))
+            stack.extend(o for o in (n.A(), n.B(), n.C()) if o != 0xFFFFFFFF)
+        return out
+
+    assert reads_from(outs[1]) == {(at["a"], fb.ReadChannel.AnchorBox, 0, True)}
     wc = fb.WarpClip()
     c = clip_of(at["e"], fb.PropertyId.Geometry)
     wc.Init(c.Content().Bytes, c.Content().Pos)
@@ -272,4 +282,6 @@ def one(member: str) -> Scene:
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))
     assert "SCHEMA_MEMBER_UNIMPLEMENTED" in out and named in out, out
+    # A well-formed member is refused only as not evaluated yet, never as malformed.
+    assert "PACKAGE_INVALID" not in out, out
 

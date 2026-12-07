@@ -134,6 +134,7 @@ struct SceneEvaluator::Impl {
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
+  std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
 
   EvaluatedScene evaluate(std::int64_t t) const;
 };

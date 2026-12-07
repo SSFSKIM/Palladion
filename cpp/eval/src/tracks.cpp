@@ -202,6 +202,10 @@ bool Resolver::check_structure() {
       if (cl.mode() != S::ClipMode::Absolute && cl.mode() != S::ClipMode::Additive)
         return invalid(t, c, "unknown clip mode");
       if (cl.blend() != S::ClipBlend::None) return invalid(t, c, "unknown blend mode");
+      if (cl.content() == nullptr) {  // a tag without its table
+        ok = invalid(t, c, "the clip has no content") && ok;
+        continue;
+      }
       switch (cl.content_type()) {
         case S::ClipContent::Tween: {
           const S::Tween& tw = *cl.content_as_Tween();
