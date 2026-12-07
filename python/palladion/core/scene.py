@@ -58,6 +58,7 @@ class Scene:
         self._blobs: dict[bytes, tuple[int, str]] = {}
         self._compiling = False
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
+        self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
 
     @property
     def frame_rate(self) -> Fraction:
@@ -87,7 +88,39 @@ class Scene:
         if not isinstance(sha256, str) or not _DIGEST.match(sha256):
             raise ValueError(f"a blob is named by its 64-hex-digit SHA-256 digest, not {sha256!r}; "
                              "a package never holds a URL")
-        self._blobs[bytes.fromhex(sha256)] = (int(size), role)
+        digest = bytes.fromhex(sha256)
+        if not role and digest in self._blobs:
+            role = self._blobs[digest][1]  # a role already given (a narration's) is kept
+        self._blobs[digest] = (int(size), role)
+
+    def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
+                  label: str = "") -> T.Interval:
+        """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
+        (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
+        audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
+        rounded up to the frame grid; place it like any interval. Pin a word at
+        `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
+        `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
+        duration = duration_flicks
+        if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
+            raise ValueError(f"a narration's duration_flicks is a positive whole number of Flicks, got {duration!r}")
+        held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
+        if held is not None and held[1] not in ("", "narration"):
+            raise ValueError(f"blob {sha256} is already named with role {held[1]!r}, not narration")
+        self.blob(sha256, size=size, role="narration")
+        f = self.frame
+        length = -(-duration // f) * f
+        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f)
+        self._intervals.append(iv)
+        self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
+        return iv
+
+    def frame_offset(self, offset_flicks: int) -> T.Flicks:
+        """`offset_flicks` (Flicks) rounded to the nearest whole frame, ties to the later frame,
+        as `Flicks`: how a word's offset into a narration becomes a bound the frame grid can
+        hold. Being `Flicks`, it passes to `constrain` as it is (a plain int there is seconds)."""
+        f = self.frame
+        return T.Flicks((2 * int(offset_flicks) + f) // (2 * f) * f)
 
     # -- time ------------------------------------------------------------------
     def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "",
@@ -594,6 +627,20 @@ class _Emitter:
             fb.CueAddTime(b, c.time)
             cue_offsets.append(fb.CueEnd(b))
 
+        digests = sorted(s._blobs)
+        clip_offsets = []
+        for digest, iv, duration, key in s._narrations:
+            if id(iv) not in self.interval_index:
+                raise ValueError("a narration's interval is not one of this scene's")
+            k_off = self.string(key) if key else None
+            fb.NarrationClipStart(b)
+            fb.NarrationClipAddBlob(b, digests.index(digest))
+            fb.NarrationClipAddInterval(b, self.interval_index[id(iv)])
+            fb.NarrationClipAddDuration(b, duration)
+            if k_off is not None:
+                fb.NarrationClipAddKey(b, k_off)
+            clip_offsets.append(fb.NarrationClipEnd(b))
+
         expr = self.expr_graph()  # after every value has been indexed
         reads = []
         for r in self.graph.reads:
@@ -610,6 +657,7 @@ class _Emitter:
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
         cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
+        clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
         fb.CompositionAddExpr(b, expr)
@@ -618,6 +666,8 @@ class _Emitter:
         fb.CompositionAddCues(b, cues_vec)
         fb.CompositionAddBackground(b, fb.CreateVec3(b, *s.background))
         fb.CompositionAddFrameSize(b, fb.CreateVec2(b, *s.frame_size))
+        if clips_vec is not None:
+            fb.CompositionAddNarrations(b, clips_vec)
         fb.CompositionAddReads(b, reads_vec)
         composition = fb.CompositionEnd(b)
 

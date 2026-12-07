@@ -9,6 +9,8 @@ When `V2` is on trunk, the path operations Manim's animations stand on exist in 
 ## Progress
 
 - [ ] M1 — trim, dash and the shape key in `cpp/curve`; then trim and dash wired through the evaluator on `V1`'s schema.
+  - [x] (2026-12-07) The curve half: `spline` (float64 curves, Manim's partial arithmetic, arc length), `trim`, `dash`, `shape_key`, with goldens of Manim 0.20.1 under `tests/parity`; reviewed at `high` and fixed. Its own pull request.
+  - [ ] The evaluator half (`path_ops`), on `V1`'s first milestone; built and tested on a branch over `V1`'s head, waiting for `V1`'s call-site change (the node and a tracked flag) and its CMake lines.
 - [ ] M2 — glyph nodes (its own pull request, slotted by `C1` around `K9.b`).
 - [ ] M3 — warp and morph, on `V1`'s reads, captures and expression paths; whole-branch review at `high`.
 
@@ -25,12 +27,14 @@ When `V2` is on trunk, the path operations Manim's animations stand on exist in 
 ### M2 — glyph nodes
 
 - **Goal and observable result:** `V2`'s Glyph nodes acceptance: a typeset node that declares glyph children renders pixel-equal to the same node without them (CPU mirror, both forms) with `sub_element` per glyph; items bound to declared nodes by key, a mismatch refused as `GLYPH_STRUCTURE_STALE`; re-wrapped text keeping its nodes where the keys are unchanged and refused as `GLYPH_REFLOW` where they change; node ids derived under the typeset node's key; builder, build and Tier-0 cost on a `W-math`-sized scene reported.
+- **Acceptance added by the schema owner** (at its approval of `V1`'s diff): the build refuses a wire form whose `Glyph.item` is not 0xFFFFFFFF, as for any field only the build writes, with its test. Until this milestone the member is refused only by `V1`'s blanket `SCHEMA_MEMBER_UNIMPLEMENTED`.
 - **Interfaces it exposes:** the binding as a pure function over plain arrays (declared keys, typeset items, the outline table) that the build's typesetting stage calls; `K9` wires typesetting into the build, so until `K9.b` is on trunk the function is exercised on output of the typesetting library's own tool.
 - **Binding for this milestone:** it is its own pull request and reaches trunk either before `K9.b` takes its fixture evidence or after `K9.b` has landed, never between; `C1` says which when the slot is asked. Report it for its slot as soon as it is review-clean.
 
 ### M3 — warp and morph
 
 - **Goal and observable result:** `V2`'s Warp and morph acceptance: a warp as a clip on geometry, equal to Manim's `Homotopy` goldens on a glyph's outline, with the binding times of `AD8` shown on the two-tracker fixture and a shifted node carrying its warped shape; aligned morph arrays equal to Manim's `align_points` goldens on the registered pairs; the opt-in topology-aware rule with no self-intersection at any sampled progress on the fixture set; morphs baked in dependency order, the refusals each by its code.
+- **Acceptance added by the schema owner** (at its approval of `V1`'s diff): a runtime input that reaches a morph's source or target geometry or style at the interval's edges is `RUNTIME_INPUT_IN_BAKED_SINK` (root `I1`), including through an `ExprPath` endpoint, which may carry runtime inputs itself, with its test. Until this milestone the member is refused only by `V1`'s blanket `SCHEMA_MEMBER_UNIMPLEMENTED`.
 - **Interfaces it consumes:** `Z2` from `V1`: captures before activation, the read graph, expression paths with verbs kept.
 
 ## Notes and pitfalls (advisory, provisional)

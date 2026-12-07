@@ -3279,7 +3279,8 @@ def ConstraintEnd(builder):
 
 
 
-# A narration cue at a constant time (Flicks), mapped to the nearest frame.
+# A cue at a constant time (Flicks) from the scene's start, mapped to the nearest frame. A
+# narration's words are pinned by constraints from its NarrationClip's leaf instead.
 class Cue(object):
     __slots__ = ['_tab']
 
@@ -3938,6 +3939,82 @@ def TrackEnd(builder):
 
 
 
+# A narration's audio on the timeline (C1 FD3; C3 AD12 `Narration`): blob `blob` (an index
+# into ScenePackage.blobs, role "narration") plays from the solved start of `interval`, a
+# Leaf under Timing.root whose min, preferred and max are `duration` rounded up to the frame
+# grid. A pin at a word is a Constraint from that leaf's start, its offset rounded to the
+# nearest whole frame (ties to the later); words are not in the package. The muxer and the
+# web player read it; rendering does not. Two narrations may not overlap (mixing is undefined).
+class NarrationClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = NarrationClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsNarrationClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def NarrationClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # NarrationClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # NarrationClip
+    def Blob(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # NarrationClip
+    def Interval(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # NarrationClip
+    def Duration(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # NarrationClip
+    def Key(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def NarrationClipStart(builder):
+    builder.StartObject(4)
+
+def NarrationClipAddBlob(builder, blob):
+    builder.PrependUint32Slot(0, blob, 0)
+
+def NarrationClipAddInterval(builder, interval):
+    builder.PrependUint32Slot(1, interval, 0)
+
+def NarrationClipAddDuration(builder, duration):
+    builder.PrependInt64Slot(2, duration, 0)
+
+def NarrationClipAddKey(builder, key):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
+
+def NarrationClipEnd(builder):
+    return builder.EndObject()
+
+
+
 class Composition(object):
     __slots__ = ['_tab']
 
@@ -4075,10 +4152,34 @@ class Composition(object):
             return obj
         return None
 
+    # Composition
+    def Narrations(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = NarrationClip()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def NarrationsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def NarrationsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        return o == 0
+
     # What the scene's Read leaves read (C3 AD6), by their `index`.
     # Composition
     def Reads(self, j):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
         if o != 0:
             x = self._tab.Vector(o)
             x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
@@ -4090,18 +4191,18 @@ class Composition(object):
 
     # Composition
     def ReadsLength(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
         if o != 0:
             return self._tab.VectorLen(o)
         return 0
 
     # Composition
     def ReadsIsNone(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
         return o == 0
 
 def CompositionStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -4133,8 +4234,14 @@ def CompositionAddBackground(builder, background):
 def CompositionAddFrameSize(builder, frameSize):
     builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(frameSize), 0)
 
+def CompositionAddNarrations(builder, narrations):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(narrations), 0)
+
+def CompositionStartNarrationsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
 def CompositionAddReads(builder, reads):
-    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(reads), 0)
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(reads), 0)
 
 def CompositionStartReadsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
