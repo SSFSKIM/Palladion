@@ -1813,6 +1813,8 @@ TEST_P(FrameGpuTest, ProfilingIsOptInAndReadsTheRecordingsOwnTimestamps) {
   };
   const fr::FrameOutput out = r.render(in);
   EXPECT_GT(out.stats.gpu_ns, 0u);
+  EXPECT_GT(out.stats.composite_gpu_ns, 0u);
+  EXPECT_LE(out.stats.composite_gpu_ns, out.stats.gpu_ns);
 }
 
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and

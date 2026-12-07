@@ -204,6 +204,7 @@ struct FrameRenderer::Impl {
     std::array<float, 3> background{};
     uint32_t view_id = 0;
     uint32_t ts_first = ~0u, ts_last = ~0u;  // the last recording's timestamps (FrameOptions::profile)
+    std::vector<std::pair<uint32_t, uint32_t>> ts_composite;  // and around each of its composite passes
   };
   std::vector<Slot> slot;
   uint32_t next_slot = 0;  // the slot FrameSlots::acquire hands out next (its rotation, frames.h)
@@ -356,6 +357,7 @@ struct FrameRenderer::Impl {
       s.groups.push_back(g1);
     }
     BindGroup* both[] = {g0, g1};
+    const uint32_t before = profile ? enc.writeTimestamp() : ~0u;
     ComputePass* c = enc.beginComputePass({std::span<BindGroup* const>(both, three_d ? 2 : 1), "frame.composite"});
     if (!c) throw std::runtime_error("FrameRenderer: the composite pass was refused");
     c->setPipeline(comp.pipeline);
@@ -363,6 +365,7 @@ struct FrameRenderer::Impl {
     if (three_d) c->setBindGroup(1, g1);
     c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
     c->end();
+    if (profile) s.ts_composite.emplace_back(before, enc.writeTimestamp());
   }
 
   void write_uniforms(Slot& s) {
@@ -389,6 +392,7 @@ struct FrameRenderer::Impl {
   void record_frame(CommandEncoder& enc, uint32_t index, Slot& s) {
     for (BindGroup* g : s.groups) dev.destroy(g);
     s.groups.clear();
+    s.ts_composite.clear();
     if (s.stats.tier1) tier1->begin(index, *s.prepared);
     for (uint32_t k = 0; k < steps; ++k) {
       if (s.stats.tier1 && k < s.stats.steps_3d) tier1->record(enc, index, *s.prepared, k);
@@ -570,7 +574,11 @@ FrameOutput FrameRenderer::finish(Ticket t) {
   if (I.profile && s.ts_first != ~0u && s.ts_last != ~0u) {
     // By the indices the recording's own writes returned: a capture may write timestamps between them.
     std::vector<uint64_t> ns(size_t(s.ts_last) + 1, 0);
-    if (I.dev.readTimestamps(s.serial, ns)) s.stats.gpu_ns = ns[s.ts_last] - ns[s.ts_first];
+    if (I.dev.readTimestamps(s.serial, ns)) {
+      s.stats.gpu_ns = ns[s.ts_last] - ns[s.ts_first];
+      for (const auto& [a, b] : s.ts_composite)
+        if (a < ns.size() && b < ns.size()) s.stats.composite_gpu_ns += ns[b] - ns[a];
+    }
   }
   if (I.tier1) s.stats.tier1_bytes = I.tier1->device_bytes();
   FrameOutput o;

@@ -7,10 +7,12 @@
 //                                               one frame rendered N times at its own size and preset
 //   pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]   one opaque quad over the whole
 //                                               frame, scene-referred (the view runs at every pixel) or
-//                                               display-referred (no view runs): the view's cost is the difference
+//                                               display-referred (no view runs). A view's cost: the composite's
+//                                               time on `--flat scene` under it, less under test:reinhard-w4
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
-// frame from the frame pipeline's own timestamps (median and 90th percentile), the CPU time of
+// frame from the frame pipeline's own timestamps (median and 90th percentile) and of its composite
+// passes alone (FrameStats::composite_gpu_ns: median and minimum), the CPU time of
 // submit (median), the A-buffer's peak demand and the load average. Before the timed pass every
 // frame is rendered once (pipelines, caches, pools at their size). Validation is off unless asked:
 // a timed run under validation measures the validator.
@@ -235,12 +237,13 @@ int main(int argc, char** argv) try {
   const rhi::SyncCounters sync1 = dev->syncCounters();
   auto per_frame = [&](uint64_t a1, uint64_t a0) { return double(a1 - a0) / a.frames; };
 
-  std::vector<double> gpu, cpu;
+  std::vector<double> gpu, cpu, comp;
   uint64_t renders = 0, nodes = 0, unresolved = 0;
   uint32_t layers = 0, bands = 0;
   uint64_t tier1_bytes = 0;
   for (const fr::FrameStats& s : stats) {
     if (s.gpu_ns) gpu.push_back(double(s.gpu_ns) * 1e-6);
+    if (s.composite_gpu_ns) comp.push_back(double(s.composite_gpu_ns) * 1e-6);
     cpu.push_back(double(s.cpu_submit_ns) * 1e-6);
     renders += s.renders;
     nodes = std::max(nodes, s.nodes);
@@ -255,6 +258,7 @@ int main(int argc, char** argv) try {
       "{\"workload\": \"%s\", \"backend\": \"%s\", \"view\": \"%s\", \"transparency\": \"%s\", \"sync\": \"%s\", \"slots\": %u, \"width\": %u, "
       "\"height\": %u, \"frames\": %u, \"steps\": %u, \"entity\": %s, \"validation\": %s, \"fps\": %.2f, \"ms_per_frame\": %.3f, "
       "\"gpu_ms_median\": %.3f, \"gpu_ms_p90\": %.3f, \"gpu_ms_min\": %.3f, \"gpu_ms_max\": %.3f, "
+      "\"composite_ms_median\": %.4f, \"composite_ms_min\": %.4f, "
       "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
       "\"triangles\": %llu, \"build_s\": %.2f, \"warm_s\": %.2f, \"backend_messages\": %llu, \"load\": %s}\n",
@@ -262,7 +266,8 @@ int main(int argc, char** argv) try {
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
       a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames, median(gpu),
       percentile(gpu, 0.9), gpu.empty() ? 0.0 : *std::min_element(gpu.begin(), gpu.end()),
-      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()), per_frame(sync1.barriers, sync0.barriers),
+      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()), median(comp),
+      comp.empty() ? 0.0 : *std::min_element(comp.begin(), comp.end()), per_frame(sync1.barriers, sync0.barriers),
       per_frame(sync1.layoutTransitions, sync0.layoutTransitions), median(cpu), (unsigned long long)renders, (unsigned long long)nodes, (unsigned long long)unresolved, layers,
       bands, double(tier1_bytes) / (1024.0 * 1024.0), sm.draws, sm.cards, sm.glyphs, (unsigned long long)(sm.triangles_opaque + sm.triangles_translucent), build_s, warm_s,
       (unsigned long long)dev->errorCount(), load_average().c_str());

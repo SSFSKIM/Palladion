@@ -137,6 +137,8 @@ struct FrameStats {
   std::uint64_t gpu_ns = 0;        // GPU time of the last recording, its first command to its last: only with
                                    // FrameOptions::profile on a device whose timestamps bracket work (rhi
                                    // Caps::timestamps), else 0
+  std::uint64_t composite_gpu_ns = 0;  // of that, the composite passes' GPU time, each step's pass between
+                                       // timestamps of its own (the same conditions), summed over the steps
   std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)
 };
 
