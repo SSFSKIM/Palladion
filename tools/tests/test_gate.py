@@ -306,6 +306,18 @@ def test_nice_is_a_niceness_and_timed_a_boolean(repo):
     assert "timed is true or false" in gate(repo, "list").stderr
 
 
+def test_the_compile_launcher_keeps_environment_names_that_are_not_shell_identifiers():
+    """Cargo passes rustc CARGO_BIN_EXE_<binary>, and a binary's name may hold a hyphen. A
+    launcher run by dash drops such a variable, and env!() then fails the compile."""
+    name = "CARGO_BIN_EXE_pld-some-tool"
+    for nice in ({}, {"PALLADION_SCCACHE_NICE": "10"}):
+        env = {"PATH": os.environ["PATH"], "SCCACHE_DIR": "/c", "SCCACHE_SERVER_PORT": "4271",
+               "PALLADION_SCCACHE_BIN": "/usr/bin/env", name: "/some/where", **nice}
+        r = subprocess.run([str(REPO / "cmake/sccache-launch")], env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert f"{name}=/some/where" in r.stdout.splitlines()
+
+
 def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp_path):
     write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
     probe = 'env SCCACHE_DIR=/c SCCACHE_SERVER_PORT=4271 PALLADION_SCCACHE_BIN=/usr/bin/env {} sh -c ' \
