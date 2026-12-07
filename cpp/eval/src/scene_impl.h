@@ -36,6 +36,10 @@ struct ValueSource {
 
 /// A clip's start and end values, computed once when first asked: for a clip whose
 /// values read another node, which only the evaluator can take at its instants.
+/// Computing them never re-enters this flag: end_of runs only steps strictly before
+/// the clip's own in the order, and its predecessor clips on the same track, and
+/// read_graph (reads.cpp) refuses at creation, as EXPR_READ_CYCLE, any reads that
+/// would make a step wait on itself, so every such chain ends.
 struct LazyEnds {
   std::once_flag once;
   Vec4 start{}, end{};

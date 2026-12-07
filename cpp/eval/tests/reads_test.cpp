@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <numbers>
+#include <thread>
 
 #include "palladion/eval/reads.h"
 #include "palladion/eval/validate.h"
@@ -236,6 +237,51 @@ TEST(Reads, WorldAndBoxReadsSeeTheAncestorsLayoutOrigin) {
   // is 1, the row's points box's max x is 4 + 1.
   EXPECT_DOUBLE_EQ(sc.nodes[b].world[13], 1);
   EXPECT_DOUBLE_EQ(sc.nodes[b].world[14], 5);
+}
+
+TEST(Reads, ReadDependentClipEndsGiveTheSameFramesInAnyOrder) {
+  // A clip whose end reads a tracker (computed at first use, LazyEnds), a from_current
+  // tween after it and a spring-free chain: snapshots forward, in reverse, from two
+  // evaluators and from several threads on one evaluator are the same bytes.
+  Package s;
+  const auto t = tracker(s);
+  const auto a = s.frames(12), b = s.frames(12), c = s.frames(12);
+  s.t().root = s.seq({a, b, c});
+  s.base(t, P::Value, constant({0, 0}));
+  s.tween(t, P::Value, a, from_current(), constant({3, 0}));
+  const auto n = s.path(0, unit_square());
+  s.tween(n, P::Translation, b, from_current(),
+          expr({(read(s, t, C::Property, 0, P::Value) * 2.0).id, s.b.constant(1).id, s.b.constant(0).id}));
+  s.tween(n, P::Translation, c, from_current(), constant({0, 0, 0}));
+  s.tween(n, P::Opacity, c, expr({(read(s, t, C::Property, 0, P::Value) / 6.0).id}), constant({0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const std::int64_t frames = 40;
+  for (std::uint32_t steps : {1u, 3u}) {
+    auto forward = evaluator(*built), backward = evaluator(*built), other = evaluator(*built),
+         shared = evaluator(*built);
+    ASSERT_TRUE(forward && backward && other && shared);
+    std::vector<std::vector<std::uint8_t>> want(frames), back(frames), from_other(frames), threaded(frames);
+    for (std::int64_t f = 0; f < frames; ++f) want[std::size_t(f)] = snapshot_of(*forward, f, steps);
+    for (std::int64_t f = frames; f-- > 0;) back[std::size_t(f)] = snapshot_of(*backward, f, steps);
+    for (std::int64_t f : {30, 5, 20, 39, 0, 13}) from_other[std::size_t(f)] = snapshot_of(*other, f, steps);
+    std::vector<std::thread> pool;
+    for (int k = 0; k < 4; ++k)
+      pool.emplace_back([&, k] {
+        for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
+          ir::Diagnostics d;
+          if (auto bytes = shared->snapshot(f, steps, d)) threaded[std::size_t(f)] = std::move(*bytes);
+        }
+      });
+    for (auto& th : pool) th.join();
+    for (std::int64_t f = 0; f < frames; ++f) {
+      EXPECT_EQ(back[std::size_t(f)], want[std::size_t(f)]) << f << ", " << steps << " steps";
+      EXPECT_EQ(threaded[std::size_t(f)], want[std::size_t(f)]) << f << ", " << steps << " steps";
+      if (!from_other[std::size_t(f)].empty()) EXPECT_EQ(from_other[std::size_t(f)], want[std::size_t(f)]) << f;
+    }
+    // The read end lands: at the end of b the square is at x = 2 * 3.
+    EXPECT_DOUBLE_EQ(forward->evaluate(24 * s.frame).nodes[n].world[12], 6);
+  }
 }
 
 TEST(Reads, ABeatShiftedByWholeFramesKeepsItsKeys) {
