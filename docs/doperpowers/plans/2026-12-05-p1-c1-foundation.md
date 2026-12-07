@@ -23,6 +23,7 @@ Terms used below. **Fixture:** the scene `examples/foundation_seams/` of `G4`. *
 - [x] (2026-12-07) `K4.a` on trunk (pull requests #3 and #5, merges 0ce0b56 and 9d10600): the exact-area reference, bit-identical to `S1`'s, `pld-compare` with `FD15`'s rows as named profiles, the OpenColorIO check and the four fixtures. `K5` dispatched from 9d10600.
 - [x] (2026-12-07) `K1.a` on trunk (pull request #6, merge 05cdae9): the schema at version 3, read twice and accepted by the schema owner, with the canonical hash, the `.pldn` container, `NodeId`s, the diagnostics registry, the Python core, `pld-ir` and the snapshot validator. `K4` resumed for `K4.b`.
 - [x] (2026-12-07) `K2.a` on trunk (pull request #8, merge 27f3d4e): the RHI interface, the shader toolchain, both backends and the conformance battery, with `rhi-battery` and `rhi-xbackend` in `premerge`. The Phase 1 composite's session ruled that no GPL font is linked into the engine either (ledger rule, 028f9cb; `FD2`, `FD13`).
+- [x] (2026-12-07) `K4.b` on trunk (pull request #9, merge 1f3e2c7): the closed-form runner with `S3`'s fixtures recomputed from `FD10`, its registry, and the conventions `K6` renders to (`tests/reference/closedform/`). `K4` is complete.
 - [ ] `K1`–`K5` on trunk (`G2`, `G3`, `G5` tooling).
 - [ ] `K6`–`K8` on trunk.
 - [ ] `K9` on trunk (`G4`, `G6`).
@@ -325,7 +326,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** consumes `Y3`.
 - **Design inheritance:** root `I4` (reference strategy); `S1` section 3; `FD15`.
 - **Required:** required.
-- **Status:** `in-flight` (dispatched 2026-12-07 from 4ecea4c).
+- **Status:** `done` (0ce0b56, 9d10600, 1f3e2c7).
 
 ### K5: Tier 0 — `spec`
 
@@ -349,7 +350,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** owns `Y10`; registers variants under `Y4`; consumes `Y3`, `Y5`, `Y6`.
 - **Design inheritance:** `FD8`, `FD10`; root `I4`; `S3` sections 3, 7 and F1, F3, F4.
 - **Required:** required.
-- **Status:** `not-dispatched (blocked-by K4.b, K5.b)`.
+- **Status:** `not-dispatched (blocked-by K5.b)`.
 
 ### K7: Media — `direct`
 
@@ -465,9 +466,9 @@ C6 M1 (external) ─► K9.b
 | `K1` | `spec` | `4ecea4c` | `docs/doperpowers/plans/2026-12-05-p1-c1-k1-ir-eval.md`; branch `c1/k1-ir-eval`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k1-report.md` | in-flight: `K1.a` done (05cdae9) | after `K1.a` a schema change goes through this document's writer to the schema owner before its pull request lands |
 | `K2` | `spec` | `4ecea4c` | `docs/doperpowers/plans/2026-12-05-p1-c1-k2-gpu-substrate.md`; branch `c1/k2-gpu-substrate`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k2-report.md` | in-flight: `K2.a` done (27f3d4e) | — |
 | `K3` | `spec` | `4ecea4c` | `docs/doperpowers/plans/2026-12-05-p1-c1-k3-typeset-daemon.md`; branch `c1/k3-typeset-daemon`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k3-report.md` | in-flight | — |
-| `K4` | `direct` | `4ecea4c` | this document, `K4`; branches `c1/k4-reference`, `c1/k4-fcoverage`; pull requests #3, #5; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k4-report.md` | in-flight: `K4.a` done (0ce0b56, 9d10600) | `K4.b` in flight from 05cdae9, on a new branch; its pull request removes the per-target sanitizer exception `K4.a` left on the Mac |
+| `K4` | `direct` | `4ecea4c` | this document, `K4`; branches `c1/k4-reference`, `c1/k4-fcoverage`, `c1/k4-runner`; pull requests #3, #5, #9; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k4-report.md` | done (0ce0b56, 9d10600, 1f3e2c7) | `K4.b` is pull request #9 from branch `c1/k4-runner`; the registry's contract is `tests/reference/closedform/include/palladion/reference/closedform.h`; a fixture fixes the preset's settings and the renderer under test supplies the variant lists |
 | `K5` | `spec` | `9d10600` | `docs/doperpowers/plans/2026-12-05-p1-c1-k5-tier0.md`; branch `c1/k5-tier0`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k5-report.md` | in-flight | `K5.b`'s dependencies (`K1.a`, `K2.a`) are on trunk |
-| `K6` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k6-tier1-frame.md` | not-dispatched | execution file written; waits for `K4.b` and `K5.b` |
+| `K6` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k6-tier1-frame.md` | not-dispatched | execution file written; waits for `K5.b` |
 | `K7` | `direct` | — | this document, `K7` | not-dispatched | — |
 | `K8` | `direct` | — | this document, `K8` | not-dispatched | — |
 | `K9` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k9-integration.md` | not-dispatched | — |
