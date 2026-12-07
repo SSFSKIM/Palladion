@@ -202,6 +202,22 @@ fn near(a: f64, b: f64, tol: f64) -> bool {
 }
 
 #[test]
+fn a_subscript_beside_a_superscript_drops_to_sub2() {
+    // Appendix G rule 18d: with a superscript, the subscript's shift is max(v, sub2) with
+    // sub2 = 0.247217 em (cmsy10 \fontdimen17). latex: x^2_y puts y's ink at -0.390; alone
+    // (rule 18b, sub1 = 0.15) at -0.293.
+    let y = |tex: &str| ink_of(&inks(tex), "y")[0][1];
+    assert!(near(y("x^2_y"), -0.390, 0.003), "{}", y("x^2_y"));
+    assert!(near(y("x_y^2"), -0.390, 0.003), "{}", y("x_y^2"));
+    assert!(near(y("x_y"), -0.293, 0.003), "{}", y("x_y"));
+    // Rule 18e: scripts closer than 4 rule thicknesses move apart, the subscript first.
+    // latex: P^{(k)}_{(j)} puts the subscript's parenthesis at -0.515.
+    let v = inks("P^{(k)}_{(j)}");
+    let lows: Vec<f64> = ink_of(&v, "(").iter().map(|i| i[1]).collect();
+    assert!(lows.iter().any(|&l| near(l, -0.515, 0.005)), "{lows:?}");
+}
+
+#[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
     // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,
@@ -216,6 +232,37 @@ fn circ_is_cmsys_ring() {
     let v = inks(r"90^\circ");
     let r = ink_of(&v, r"\circ")[0];
     assert!(near(r[2] - r[0], 0.3014, 0.002) && near(r[3], 0.738, 0.003), "{r:?}");
+}
+
+#[test]
+fn left_right_delimiters_come_in_texs_sizes() {
+    // TeX takes the first of the small delimiter (1.0 em), cmex10's chain (1.2, 1.8, 2.4,
+    // 3.0 em) and its extensible recipe (3.6 em, then 0.6 em steps) that covers
+    // max(0.901 * 2δ, 2δ - 0.5em). latex: 1.8 around a/b, 2.4 around a two-level fraction,
+    // 3.6 around a three-level one (New Computer Modern's in-between sizes gave 1.795 and
+    // 2.09 for the first two).
+    let delim = |tex: &str, src: &str| {
+        let v = inks(tex);
+        let d = ink_of(&v, src);
+        assert!(!d.is_empty(), "{tex}: {v:?}");
+        let (lo, hi) = d.iter().fold((f64::MAX, f64::MIN), |(l, h), i| (l.min(i[1]), h.max(i[3])));
+        hi - lo
+    };
+    let one = r"\frac{a}{b}";
+    let two = r"\frac{\frac{a}{b}}{\frac{c}{d}}";
+    let three = r"\frac{\frac{\frac{a}{b}}{c}}{\frac{d}{\frac{e}{f}}}";
+    for (body, size) in [(one, 1.8), (two, 2.4), (three, 3.6)] {
+        let h = delim(&format!(r"\left({body}\right)"), "(");
+        assert!(near(h, size, 0.01), "{body}: {h}");
+        let h = delim(&format!(r"\left\{{{body}\right\}}"), r"\{");
+        assert!(near(h, size, 0.01), "brace {body}: {h}");
+    }
+    // `|` is cmsy10's (1.0 em), then whole repeats of cmex10's 0.6 em rule ('014)
+    let h = delim(&format!(r"\left|{three}\right."), "|");
+    assert!(near(h, 3.6, 0.01), "{h}");
+    // ⟨ has no extensible recipe: its largest size, 3.0 em
+    let h = delim(&format!(r"\left\langle{three}\right."), r"\langle");
+    assert!(near(h, 3.0, 0.01), "{h}");
 }
 
 #[test]

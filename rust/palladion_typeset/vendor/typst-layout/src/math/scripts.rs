@@ -7,7 +7,7 @@ use typst_utils::OptionExt;
 
 use typst_library::diag::SourceResult;
 use typst_library::foundations::StyleChain;
-use typst_library::layout::{Abs, Axis, Corner, Frame, Point, Size};
+use typst_library::layout::{Abs, Axis, Corner, Em, Frame, Point, Size};
 use typst_library::math::EquationElem;
 use typst_library::math::ir::{MathProperties, PRIME_CHAR, PrimesItem, ScriptsItem};
 use typst_library::text::FontInstance;
@@ -312,6 +312,10 @@ fn compute_limit_shifts(
     (t_shift, b_shift)
 }
 
+/// TeX's sub2 (cmsy10's \fontdimen17), the subscript's shift when a superscript is
+/// present (Palladion; see `compute_script_shifts`).
+const TEX_SUB2: Em = Em::new(0.247217);
+
 /// Calculate the distance from the base's baseline to each script's baseline.
 /// Returns two lengths, the first being the distance to the superscripts'
 /// baseline and the second being the distance to the subscripts' baseline.
@@ -341,6 +345,8 @@ fn compute_script_shifts(
     let mut shift_up = Abs::zero();
     let mut shift_down = Abs::zero();
     let is_text_like = base.is_text_like();
+    // Palladion: TeX's rule for a subscript beside a superscript (below).
+    let with_sup = (tl.is_some() && bl.is_some()) || (tr.is_some() && br.is_some());
 
     if tl.is_some() || tr.is_some() {
         let ascent = base.base_ascent();
@@ -351,7 +357,16 @@ fn compute_script_shifts(
             .max(sup_bottom_min + measure!(tr, descent));
     }
 
-    if bl.is_some() || br.is_some() {
+    if with_sup {
+        // Palladion: TeX, The TeXbook Appendix G rule 18d. With a superscript, the
+        // subscript sits at max(v, sub2), where v is the drop below a non-character
+        // nucleus (rule 18a); the bounds sub1 and h(subscript) - 4/5 x-height are rule
+        // 18b's, for a subscript alone. sub2 is cmsy10's \fontdimen17 (tftopl: SUB2 R
+        // 0.247217); OpenType's MATH table has no such constant.
+        let descent = base.base_descent();
+        shift_down = (if is_text_like { Abs::zero() } else { descent + sub_drop_min })
+            .max(TEX_SUB2.at(font_size));
+    } else if bl.is_some() || br.is_some() {
         let descent = base.base_descent();
         shift_down = shift_down
             .max(sub_shift_down)
@@ -362,19 +377,19 @@ fn compute_script_shifts(
 
     for (sup, sub) in [(tl, bl), (tr, br)] {
         if let (Some(sup), Some(sub)) = (&sup, &sub) {
+            // Palladion: TeX's rule 18e. If the gap (u - d(sup)) - (h(sub) - v) is under
+            // 4 rule thicknesses (SubSuperscriptGapMin), the subscript alone moves down
+            // to close it; then, if the superscript's bottom is below 4/5 of the x-height
+            // (SuperscriptBottomMaxWithSubscript), both move up by the difference.
             let sup_bottom = shift_up - sup.descent();
-            let sub_top = sub.ascent() - shift_down;
-            let gap = sup_bottom - sub_top;
-            if gap >= gap_min {
-                continue;
+            if sup_bottom - (sub.ascent() - shift_down) < gap_min {
+                shift_down = gap_min - sup_bottom + sub.ascent();
+                let psi = sup_bottom_max_with_sub - sup_bottom;
+                if psi > Abs::zero() {
+                    shift_up += psi;
+                    shift_down -= psi;
+                }
             }
-
-            let increase = gap_min - gap;
-            let sup_only =
-                (sup_bottom_max_with_sub - sup_bottom).clamp(Abs::zero(), increase);
-            let rest = (increase - sup_only) / 2.0;
-            shift_up += sup_only + rest;
-            shift_down += rest;
         }
     }
 

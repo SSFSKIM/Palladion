@@ -306,6 +306,18 @@ impl GlyphFragment {
         let min_overlap = min_connector_overlap(&self.item.font)
             .unwrap_or_default()
             .at(self.item.size);
+        // Palladion: a delimiter TeX builds from cmex10's extensible recipe comes in TeX's
+        // sizes (The TeXbook Appendix G rule 19 through var_delimiter, tex.web section
+        // 713): its fixed pieces, then whole repeats of its extender, the first such size
+        // that covers the requirement (the short target).
+        let target = match tex_extensible(&self.item.text) {
+            Some((fixed, step)) if axis == Axis::Y => {
+                let (fixed, step) = (fixed.at(self.item.size), step.at(self.item.size));
+                let repeats = ((short_target - fixed) / step - 1e-6).ceil().max(0.0);
+                fixed + step * repeats
+            }
+            _ => target,
+        };
         assemble(engine, self, assembly, min_overlap, target, axis);
     }
 
@@ -561,6 +573,23 @@ fn glyph_construction(
             Axis::Y => variants.vertical_constructions,
         })?
         .get(id)
+}
+
+/// Palladion: the extensible recipes of cmex10 (tftopl's VARCHAR entries, with each
+/// piece's CHARHT + CHARDP), as the fixed pieces' total height and the height one step
+/// adds, in em. Parentheses and brackets: top and bottom 1.8 em ('060-'065, '100, '101),
+/// repeat 0.6 em ('102, '103, '066, '067). Braces: top and bottom 0.9 em, middle 1.8 em,
+/// repeat 0.3 em ('076) on both sides of the middle. Floors and ceilings: one 1.8 em end
+/// piece and the 0.6 em repeat. `|` and `\|`: the 0.6 em repeat alone ('014, '015).
+/// Angle brackets have no recipe: their largest size (3 em) is the last.
+fn tex_extensible(text: &str) -> Option<(Em, Em)> {
+    let fixed = match text {
+        "(" | ")" | "[" | "]" | "{" | "}" => 3.6,
+        "⌊" | "⌋" | "⌈" | "⌉" => 1.8,
+        "|" | "∣" | "‖" | "∥" => 0.0,
+        _ => return None,
+    };
+    Some((Em::new(fixed), Em::new(0.6)))
 }
 
 /// Assemble a glyph from parts.
