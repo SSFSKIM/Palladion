@@ -1,0 +1,7 @@
+# Diagnostic codes of C1.K9 (integration). One file per child (C1 FD5, contract Y2); the C++
+# and Python tables are generated from this directory.
+
+[NARRATION_OVERLAP]
+severity = "error"
+summary = "Two narrations play at once: their solved spans overlap, and mixing two narrations is not defined yet."
+fix = "Sequence the narrations (one after the other), or shorten what holds one of them over the other; the message names both and the frames they share."
