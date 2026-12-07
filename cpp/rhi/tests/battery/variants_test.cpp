@@ -114,7 +114,8 @@ std::vector<float> triangles() {
 }
 
 // Renders kFrames frames of battery.resolve through `variant` on `d`, `slots` frames in flight. With `delay`, each
-// frame's uniform upload is staged behind that many bytes of other uploads, so it lands late in its submission.
+// frame's uniform upload is staged (behind a staged texture upload) after that many bytes of other uploads, so it lands
+// late in its submission.
 VariantFrames render(Device& d, std::string_view variant, uint32_t slots, uint64_t delay = 0) {
     VariantFrames run;
     std::vector<std::function<void()>> cleanup;
@@ -164,12 +165,19 @@ VariantFrames render(Device& d, std::string_view variant, uint32_t slots, uint64
         run.frames.assign(kFrames, {});
         std::atomic<uint32_t> retired{0};
         Buffer* bulk = delay ? keep(d.createBuffer({delay, kBufCopyDst, "delay"})) : nullptr;
+        // An upload of a texture of its own goes first: every backend stages it, so the uploads after it are staged
+        // too, whether or not the previous frame has completed (Metal writes shared memory directly otherwise).
+        Texture* staged = delay ? keep(d.createTexture({Format::RGBA8Unorm, 1, 1, 1, kTexCopyDst, "staged"})) : nullptr;
         const std::vector<uint8_t> bulkBytes(delay, 0x5a);
         FrameSlots fs(d, slots);
         for (uint32_t f = 0; f < kFrames; ++f) {
             const uint32_t k = fs.acquire();
             const float u[4] = {float(f), 0, 0, 0};
-            if (bulk) d.writeBuffer(bulk, 0, bulkBytes.data(), delay);
+            if (bulk) {
+                static const uint8_t kTexel[4] = {};
+                d.writeTexture(staged, kTexel, 4);
+                d.writeBuffer(bulk, 0, bulkBytes.data(), delay);
+            }
             d.writeBuffer(slot[k].u, 0, u, 16);
             CommandEncoder* enc = d.beginCommands();
             v->record(enc, slot[k].g, slot[k].u);
