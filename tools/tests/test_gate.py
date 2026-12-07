@@ -269,3 +269,34 @@ def test_a_free_space_floor_that_is_not_a_number_is_refused(repo):
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
     r = gate(repo, "list")
     assert r.returncode != 0 and "min_free_gb is a number" in r.stderr
+
+
+def test_a_host_that_sets_nice_runs_its_jobs_niced_and_a_timed_job_at_normal_priority(repo, tmp_path):
+    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "work"
+        hosts = ["a", "b"]
+        run = 'sh -c "ps -o nice= -p \\$\\$" > "$PALLADION_ARTIFACTS/nice.txt"'
+        [[job]]
+        name = "bench"
+        hosts = ["a"]
+        timed = true
+        run = 'sh -c "ps -o nice= -p \\$\\$" > "$PALLADION_ARTIFACTS/nice.txt"'
+    """)
+    r, status, rd = run(repo, tmp_path, "work", "bench")
+    assert set(status.values()) == {"pass"}, r.stdout + r.stderr
+    base = os.nice(0)
+    seen = {(h, j): int((rd / h / j / "artifacts/nice.txt").read_text()) for h, j in
+            (("a", "work"), ("b", "work"), ("a", "bench"))}
+    # a grandchild of the job inherits it; the timed job and the other host's are at ours
+    assert seen == {("a", "work"): min(base + 10, 19), ("b", "work"): base, ("a", "bench"): base}
+    assert "(nice 10)" in (rd / "a/work/log.txt").read_text()
+
+
+def test_nice_is_a_niceness_and_timed_a_boolean(repo):
+    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 25'))
+    assert "nice is an integer from 0 to 19" in gate(repo, "list").stderr
+    write(repo, "ci/hosts.toml", HOSTS)
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimed = "yes"\n')
+    assert "timed is true or false" in gate(repo, "list").stderr
