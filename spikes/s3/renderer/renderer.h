@@ -62,6 +62,8 @@ struct FrameOutput {
     std::vector<uint32_t> entity;          // width*height entity ids (from the last step rendered)
     std::vector<float> ow, s;              // keepFloat: width*height*4 each
     std::vector<uint32_t> edge;            // keepFloat: per pixel 0 = samples equal, else 1 + index in the unresolved store
+    std::vector<uint32_t> s1;              // keepFloat with an S1 overlay: S1's resolve output, 3 words per pixel
+    std::vector<uint32_t> edgeSamples;     // keepFloat: the unresolved store of the last step, 16 words per stored pixel (first 400,000 pixels)
 };
 
 class Renderer {
@@ -139,7 +141,7 @@ private:
     rhi::BindGroupLayout* lScreenS1_ = nullptr;
     rhi::BindGroup* gScreenS1_ = nullptr;
     rhi::ComputePipeline* pScreenS1_ = nullptr;
-    rhi::Buffer* edgeRead_ = nullptr;
+    rhi::Buffer *edgeRead_ = nullptr, *edgeStoreRead_ = nullptr, *s1Read_ = nullptr;
 
     std::vector<Phase> phases_;
     uint32_t tsNext_ = 0;

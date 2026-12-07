@@ -143,6 +143,8 @@ int cmdRender(int argc, char** argv) {
                     writeBin(base + ".entity", out.entity.data(), out.entity.size() * 4);
                     if (o.keepFloat) {
                         writeBin(base + ".edge", out.edge.data(), out.edge.size() * 4);
+                        writeBin(base + ".edgesamples", out.edgeSamples.data(), out.edgeSamples.size() * 4);
+                        if (!out.s1.empty()) writeBin(base + ".s1out", out.s1.data(), out.s1.size() * 4);
                         writeBin(base + ".ow", out.ow.data(), out.ow.size() * 4);
                         writeBin(base + ".s", out.s.data(), out.s.size() * 4);
                     }

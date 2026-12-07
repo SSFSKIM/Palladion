@@ -173,7 +173,7 @@ void Renderer::createTargets() {
     const uint64_t pixels = uint64_t(W) * H;
     edgeCapacity_ = uint32_t(std::min<uint64_t>(uint64_t(double(pixels) * opt_.edgeFraction), maxBind / 64));
     edgeCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "edge counter"});
-    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * 64, kBufStorage, "unresolved samples"});
+    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * 64, kBufStorage | kBufCopySrc, "unresolved samples"});
     accumOW_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum O,W"});
     accumS_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum S"});
     countResult_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "max count"});
@@ -187,6 +187,7 @@ void Renderer::createTargets() {
         floatRead_[0] = newBuffer({uint64_t(floatRowBytes_) * H, kBufReadback | kBufCopyDst, "O,W readback"});
         floatRead_[1] = newBuffer({uint64_t(floatRowBytes_) * H, kBufReadback | kBufCopyDst, "S readback"});
         edgeRead_ = newBuffer({uint64_t(entityRowBytes_) * H, kBufReadback | kBufCopyDst, "edge readback"});
+        edgeStoreRead_ = newBuffer({uint64_t(std::min(edgeCapacity_, 400000u)) * 64, kBufReadback | kBufCopyDst, "edge store readback"});
     }
     if (t == Technique::ABufSample || t == Technique::ABufPixel) {
         const uint32_t nodeBytes = t == Technique::ABufSample ? 20 : 32;
@@ -368,6 +369,7 @@ void Renderer::createPipelines() {
         lScreenS1_ = dev_->createBindGroupLayout({e, "screen s1"});
         gScreenS1_ = group(lScreenS1_, {T(0, resOW_), T(1, resS_), T(2, resEdge_), B(3, edgeSamples_), B(4, s1_->output()), B(5, accumOW_), B(6, accumS_)}, "screen s1");
         pScreenS1_ = compute("csScreenCompositeS1", {lScene_, lScreenS1_});
+        if (opt_.keepFloat) s1Read_ = newBuffer({s1_->output()->desc.size, kBufReadback | kBufCopyDst, "s1 output readback"});
     }
     if (lib_->missing()) ok_ = false;
 }
@@ -885,6 +887,8 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         e->copyTextureToBuffer(resOW_, floatRead_[0], 0, floatRowBytes_);
         e->copyTextureToBuffer(resS_, floatRead_[1], 0, floatRowBytes_);
         e->copyTextureToBuffer(resEdge_, edgeRead_, 0, entityRowBytes_);
+        e->copyBufferToBuffer(edgeSamples_, 0, edgeStoreRead_, 0, edgeStoreRead_->desc.size);
+        if (s1Read_) e->copyBufferToBuffer(s1_->output(), 0, s1Read_, 0, s1Read_->desc.size);
     }
     submitAndTime(e, true);
 
@@ -905,6 +909,16 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
     for (uint32_t y = 0; y < H; ++y) memcpy(&out.entity[size_t(y) * W], ep + size_t(y) * entityRowBytes_, size_t(W) * 4);
     dev_->unmap(entityRead_);
     if (opt_.keepFloat) {
+        out.edgeSamples.resize(size_t(std::min<uint32_t>(stats.edgePixels, uint32_t(edgeStoreRead_->desc.size / 64))) * 16);
+        if (!out.edgeSamples.empty()) {
+            memcpy(out.edgeSamples.data(), dev_->mapRead(edgeStoreRead_), out.edgeSamples.size() * 4);
+            dev_->unmap(edgeStoreRead_);
+        }
+        if (s1Read_) {
+            out.s1.resize(size_t(W) * H * 3);
+            memcpy(out.s1.data(), dev_->mapRead(s1Read_), out.s1.size() * 4);
+            dev_->unmap(s1Read_);
+        }
         out.edge.resize(size_t(W) * H);
         const uint8_t* gp = static_cast<const uint8_t*>(dev_->mapRead(edgeRead_));
         for (uint32_t y = 0; y < H; ++y) memcpy(&out.edge[size_t(y) * W], gp + size_t(y) * entityRowBytes_, size_t(W) * 4);

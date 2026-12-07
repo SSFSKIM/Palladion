@@ -16,7 +16,9 @@ bool loadS1Capture(const std::string& path, S1Capture& c, std::string* err) {
     uint32_t h[16];
     memcpy(h, d.data() + 8, sizeof h);
     const uint32_t version = h[0], mode = h[3], samples = h[4], nTargets = h[7], nOrder = h[8], cmdsWords = h[9], dataWords = h[10], nPaints = h[11], rampsWords = h[12];
-    if (version != 2 || mode != 0 || samples != 64 || h[5] != 2) return fail("only version-2 64-sample mask captures are supported");
+    // mode 0 = 64-sample masks everywhere, 1 = hybrid (masks where two draws or a clip meet, analytic coverage elsewhere):
+    // the same resolve shader and output contract serve both.
+    if (version != 2 || mode > 1 || samples != 64 || h[5] != 2) return fail("only version-2 64-sample mask or hybrid captures are supported");
     if (nTargets != 1 || nOrder != 1) return fail("only root-only captures are supported");
     c.width = h[1]; c.height = h[2]; c.msaaBits = h[6];
     memcpy(c.background, d.data() + 72, 16);

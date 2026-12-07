@@ -35,7 +35,8 @@ def main():
     open(os.path.join(shader_dir, 'half.slang'), 'w').write(show(repo, 'half.slang'))
     os.makedirs(data_dir, exist_ok=True)
     from PIL import Image
-    for cap in ('W-math-f60-1080p-mask64', 'F-mask-f2-1080p-mask64'):
+    # hybrid64 is S1's verdict (64-sample masks only where edges of two draws or a clip meet); mask64 stays for comparison
+    for cap in ('W-math-f60-1080p-hybrid64', 'F-mask-f2-1080p-hybrid64', 'W-math-f60-1080p-mask64', 'F-mask-f2-1080p-mask64'):
         open(os.path.join(data_dir, cap + '.s1cap'), 'wb').write(show(repo, cap + '.s1cap', True))
         for suffix in ('expected', 'expected-b4'):
             im = Image.open(io.BytesIO(show(repo, f'{cap}.{suffix}.png', True))).convert('RGBA')
