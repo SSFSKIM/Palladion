@@ -1,0 +1,258 @@
+"""palladion.runner — the run entry point (C1 FD14; owner K9).
+
+A scene script ends in `palladion.run(scene)`. It reads the standard flags, hands the scene's
+wire form to the daemon's `build` job, and asks for the artifacts the flags name:
+
+    python3 scene.py [--build] [--sheet] [--render] [--all] [--preset NAME] [--size WxH]
+                     [--out DIR] [--no-cache]
+
+`--build` is implied by every other flag and is the default. Python talks to the daemon and
+computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
+after the build starts from the `.pldn` and needs no Python (`palladion render` does the same
+from the package alone).
+
+What a run leaves in `--out` (default `<script stem>.out/` beside the script):
+
+    <stem>.pldn        the closed package
+    <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
+    frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
+    report.json        each job's result, diagnostics, timings, and the client's report lines
+
+Exit status: 0 done; 1 the build or a job reported an error; 2 a usage error; 3 the daemon
+could not be reached or lost the job (its message names the socket, the build id and what
+recovers it).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import flatbuffers
+
+from palladion.client import Client, DaemonError, Roots
+from palladion.client.verify import VerifyError, parse_schema, verify
+
+from . import jobs_fb as J
+
+SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
+EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON = 0, 1, 2, 3
+
+__all__ = ["run", "Runner", "main_flags", "EXIT_OK", "EXIT_ERROR", "EXIT_USAGE", "EXIT_DAEMON"]
+
+
+def _schema_id() -> str:
+    return hashlib.sha256(SCHEMA.read_bytes()).hexdigest()
+
+
+_SCHEMA = None
+
+
+def _check(buf: bytes, root: str) -> None:
+    global _SCHEMA
+    if _SCHEMA is None:
+        _SCHEMA = parse_schema(SCHEMA.read_text())
+    verify(buf, root, _SCHEMA)
+
+
+def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog=Path(sys.argv[0]).name, description="Build and render this scene.")
+    for flag, what in (("--build", "write the package (the default)"), ("--sheet", "a contact sheet"),
+                       ("--render", "raw frames"), ("--all", "every artifact")):
+        p.add_argument(flag, action="store_true", help=what)
+    p.add_argument("--preset", default="preview", help="render preset (default preview)")
+    p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
+    p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
+    p.add_argument("--no-cache", action="store_true", help="read and write no frame cache")
+    return p.parse_args(argv)
+
+
+def _size(text: str | None) -> tuple[int, int]:
+    if not text:
+        return 0, 0
+    try:
+        w, h = (int(v) for v in text.lower().split("x"))
+    except ValueError:
+        raise SystemExit(f"--size takes WxH, got {text!r}") from None
+    if w <= 0 or h <= 0:
+        raise SystemExit(f"--size takes a positive WxH, got {text!r}")
+    return w, h
+
+
+def _project_root(start: Path) -> Path:
+    for d in (start, *start.parents):
+        if (d / ".git").exists():
+            return d
+    return start
+
+
+def _diagnostic_line(d: dict) -> str:
+    where = f"{d['file']}:{d['line']}: " if d.get("file") else ""
+    fix = f" ({d['fix']})" if d.get("fix") else ""
+    return f"{where}{d.get('severity', 'error')} {d['code']}: {d['message']}{fix}"
+
+
+@dataclass
+class Runner:
+    """One run's client and report. `client` is K3's Python client; every restart, replay and
+    kill it reports is kept in the report."""
+
+    out: Path
+    stem: str
+    project: Path
+    report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
+    client: Client | None = None
+
+    def connect(self) -> Client:
+        if self.client is None:
+            self.client = Client(roots=Roots.for_project(self.project, output=self.out),
+                                 report=self._client_line).connect()
+        return self.client
+
+    def _client_line(self, line: str) -> None:
+        self.report["client"].append(line)
+        print(f"palladion: {line}", file=sys.stderr)
+
+    def _job(self, job: str, payload: bytes, resources=(), reply_root: str = "") -> tuple[object, float]:
+        c = self.connect()
+        t0 = time.perf_counter()
+        reply = c.call(job, payload, resources)
+        dt = time.perf_counter() - t0
+        _check(reply.payload, reply_root)
+        return reply.payload, dt
+
+    def _record(self, job: str, seconds: float, outcome, extra: dict) -> list[dict]:
+        diags = [json.loads(outcome.Diagnostics(i)) for i in range(outcome.DiagnosticsLength())] if outcome else []
+        self.report["jobs"].append({"job": job, "ok": bool(outcome and outcome.Ok()), "seconds": round(seconds, 4),
+                                    "diagnostics": diags, **extra})
+        for d in diags:
+            print(_diagnostic_line(d), file=sys.stderr)
+        return diags
+
+    # ---------------------------------------------------------------- jobs
+
+    def build(self, wire: bytes, package: Path) -> bool:
+        b = flatbuffers.Builder(256)
+        sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
+        J.BuildRequestStart(b)
+        J.BuildRequestAddJobsSchema(b, sid)
+        J.BuildRequestAddPackage(b, pkg)
+        b.Finish(J.BuildRequestEnd(b))
+        payload, dt = self._job("build", bytes(b.Output()), [wire], "BuildReply")
+        r = J.BuildReply.GetRootAs(payload, 0)
+        o = r.Outcome()
+        extra = {}
+        if o and o.Ok():
+            extra = {"package": r.Package().decode(), "package_hash": r.PackageHash().decode(),
+                     "ir_hash": r.IrHash().decode(), "frames": r.Frames(), "rate": [r.RateNum(), r.RateDen()]}
+        extra["typeset_calls"] = r.TypesetCalls()
+        self._record("build", dt, o, extra)
+        return bool(o and o.Ok())
+
+    def _settings(self, b: flatbuffers.Builder, preset: str, size: tuple[int, int]) -> int:
+        name = b.CreateString(preset)
+        J.RenderSettingsStart(b)
+        J.RenderSettingsAddPreset(b, name)
+        J.RenderSettingsAddWidth(b, size[0])
+        J.RenderSettingsAddHeight(b, size[1])
+        return J.RenderSettingsEnd(b)
+
+    def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
+               entity: bool = False) -> bool:
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        st = self._settings(b, preset, size)
+        J.RenderRequestStart(b)
+        J.RenderRequestAddJobsSchema(b, sid)
+        J.RenderRequestAddPackage(b, pkg)
+        J.RenderRequestAddSettings(b, st)
+        J.RenderRequestAddOut(b, o)
+        J.RenderRequestAddReuse(b, reuse)
+        J.RenderRequestAddEntity(b, entity)
+        b.Finish(J.RenderRequestEnd(b))
+        payload, dt = self._job("render", bytes(b.Output()), (), "RenderReply")
+        r = J.RenderReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("render", dt, oc, {
+            "frames": r.Frames(), "rendered": r.Rendered(), "reused": r.Reused(), "size": [r.Width(), r.Height()],
+            "render_epoch": (r.RenderEpoch() or b"").decode(), "preset_key": (r.PresetKey() or b"").decode(),
+            "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
+            "backend_errors": r.BackendErrors()})
+        return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int]) -> bool:
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        st = self._settings(b, preset, size)
+        J.SheetRequestStart(b)
+        J.SheetRequestAddJobsSchema(b, sid)
+        J.SheetRequestAddPackage(b, pkg)
+        J.SheetRequestAddSettings(b, st)
+        J.SheetRequestAddOut(b, o)
+        J.SheetRequestAddCells(b, 12)
+        J.SheetRequestAddColumns(b, 4)
+        J.SheetRequestAddCellWidth(b, 480)
+        b.Finish(J.SheetRequestEnd(b))
+        payload, dt = self._job("sheet", bytes(b.Output()), (), "SheetReply")
+        r = J.SheetReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("sheet", dt, oc, {"out": (r.Out() or b"").decode(),
+                                       "frames": [r.Frames(i) for i in range(r.FramesLength())],
+                                       "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors()})
+        return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def write_report(self) -> None:
+        self.out.mkdir(parents=True, exist_ok=True)
+        tmp = self.out / "report.json.tmp"
+        tmp.write_text(json.dumps(self.report, indent=2) + "\n")
+        os.replace(tmp, self.out / "report.json")
+
+
+def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
+    """Builds `scene` through the daemon and makes the artifacts the command line asks for;
+    exits the process with the run's status (returns it when `argv` is given, for tests)."""
+    flags = main_flags(argv)
+    script_path = Path(script or sys.argv[0] or "scene.py").resolve()
+    stem = script_path.stem
+    out = Path(flags.out).resolve() if flags.out else script_path.with_name(f"{stem}.out")
+    want_sheet = flags.sheet or flags.all
+    want_render = flags.render or flags.all
+    size = _size(flags.size)
+    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent))
+    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
+    status = EXIT_OK
+    try:
+        t0 = time.perf_counter()
+        wire = scene.to_wire()
+        runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
+        out.mkdir(parents=True, exist_ok=True)
+        package = out / f"{stem}.pldn"
+        if not runner.build(wire, package):
+            status = EXIT_ERROR
+        else:
+            if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size):
+                status = EXIT_ERROR
+            if want_render and not runner.render(package, out, flags.preset, size):
+                status = EXIT_ERROR
+    except DaemonError as e:
+        print(f"palladion: {e}", file=sys.stderr)
+        runner.report["daemon_error"] = str(e)
+        status = EXIT_DAEMON
+    except VerifyError as e:
+        print(f"palladion: the daemon's reply does not verify: {e}", file=sys.stderr)
+        status = EXIT_DAEMON
+    finally:
+        if runner.client is not None:
+            runner.client.close()
+    runner.report["status"] = status
+    runner.write_report()
+    print(f"palladion: {'done' if status == EXIT_OK else 'failed'}: {out}", file=sys.stderr)
+    if argv is not None:
+        return status
+    sys.exit(status)

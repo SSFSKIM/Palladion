@@ -1,1 +1,458 @@
-// palladiond's jobs (K9): registered in later commits.
+#include "palladion/daemon/jobs/jobs.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/daemon/jobs/build.h"
+#include "palladion/daemon/jobs/schema_id.h"
+#include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/keys.h"
+#include "palladion/render/delegate/delegate.h"
+#include "png.h"
+
+namespace palladion::daemon::jobs {
+
+namespace W = palladion::daemon::jobs::wire;
+namespace dl = palladion::render::delegate;
+namespace fs = std::filesystem;
+
+std::string_view jobs_schema_id() noexcept { return kJobsSchemaId; }
+
+namespace {
+
+// ------------------------------------------------------------------ the daemon's GPU
+
+struct Gpu {
+  std::atomic<std::uint32_t> errors{0};
+  std::unique_ptr<rhi::Device> device;
+  // Renderers by preset key: each holds its compiled pipelines and frame slots.
+  std::map<std::string, std::unique_ptr<dl::RenderDelegate>> delegates;
+};
+
+bool env_on(const char* name) {
+  const char* v = std::getenv(name);
+  return v && std::string(v) == "1";
+}
+
+Gpu& gpu() {
+  static Gpu g;
+  if (!g.device) {
+#ifdef __APPLE__
+    const rhi::Backend backend = rhi::Backend::Metal;
+    const bool validation = env_on("MTL_DEBUG_LAYER");
+#else
+    const rhi::Backend backend = rhi::Backend::Vulkan;
+    const bool validation = env_on("PALLADION_GPU_VALIDATION");
+#endif
+    rhi::DeviceOptions o;
+    o.validation = validation;
+    o.onError = [](const char* m) {
+      if (g.errors.fetch_add(1) < 20) std::fprintf(stderr, "palladiond: backend error: %s\n", m);
+    };
+    g.device = rhi::createDevice(backend, o);
+    if (!g.device) throw JobError(std::string("no ") + rhi::backendName(backend) + " device on this host");
+  }
+  return g;
+}
+
+std::uint32_t backend_errors(Gpu& g) { return std::max(g.errors.load(), g.device->errorCount()); }
+
+dl::RenderDelegate& delegate_for(Gpu& g, const W::RenderSettings* s, ir::Diagnostics& d) {
+  const std::string name = s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
+  const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
+  std::string error;
+  std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
+  if (!preset) throw JobError("preset " + name + ": " + error);
+  const std::string key = preset->key.hex();
+  auto it = g.delegates.find(key);
+  if (it == g.delegates.end()) {
+    render::frame::FrameOptions o;
+    it = g.delegates.emplace(key, std::make_unique<dl::RenderDelegate>(*g.device, std::move(*preset), o)).first;
+  }
+  (void)d;
+  return *it->second;
+}
+
+// ------------------------------------------------------------------ requests and replies
+
+template <class T>
+const T& request(const JobRequest& q) {
+  const T& r = *flatbuffers::GetRoot<T>(q.payload.data());
+  const std::string_view id = r.jobs_schema() ? r.jobs_schema()->string_view() : std::string_view();
+  if (id != jobs_schema_id())
+    throw JobError("the request was written for jobs schema " + std::string(id.empty() ? "(none)" : id) +
+                   "; this daemon reads " + std::string(jobs_schema_id()) +
+                   ": the client's source tree and the daemon come from different builds");
+  return r;
+}
+
+fs::path resolve(const JobRequest& q, const flatbuffers::String* p, const char* what) {
+  if (p == nullptr || p->size() == 0) throw JobError(std::string("the request names no ") + what);
+  fs::path path(p->str());
+  if (path.is_relative()) {
+    if (q.roots.output.empty()) throw JobError(std::string(what) + " is relative and the request has no output root");
+    path = q.roots.output / path;
+  }
+  return path;
+}
+
+std::vector<std::string> json_of(const ir::Diagnostics& d) {
+  std::vector<std::string> out;
+  for (const ir::Diagnostic& x : d.items()) out.push_back(x.to_json());
+  return out;
+}
+
+flatbuffers::Offset<W::Outcome> outcome(flatbuffers::FlatBufferBuilder& fbb, bool ok, const ir::Diagnostics& d) {
+  const std::vector<std::string> j = json_of(d);
+  return W::CreateOutcome(fbb, ok, fbb.CreateVectorOfStrings(j));
+}
+
+template <class T>
+JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> root) {
+  fbb.Finish(root);
+  JobReply r;
+  r.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  return r;
+}
+
+void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
+  std::string error;
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  if (!ir::write_file_atomic(path, bytes, error)) throw JobError("writing " + path.string() + ": " + error);
+}
+
+void write(const fs::path& path, const std::string& text) {
+  write(path, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+}
+
+std::string json_escape(std::string_view s) {
+  std::string o = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') o += '\\', o += c;
+    else if (static_cast<unsigned char>(c) < 0x20) {
+      char b[8];
+      std::snprintf(b, sizeof b, "\\u%04x", c);
+      o += b;
+    } else o += c;
+  }
+  return o + "\"";
+}
+
+std::vector<std::int64_t> frames_of(const flatbuffers::Vector<std::int64_t>* v, const dl::PackageFrames& pkg) {
+  std::vector<std::int64_t> out;
+  if (v && v->size()) {
+    for (std::int64_t f : *v) {
+      if (f < 0 || f >= pkg.frame_count())
+        throw JobError("frame " + std::to_string(f) + " is outside the scene's " + std::to_string(pkg.frame_count()) +
+                       " frames");
+      out.push_back(f);
+    }
+  } else {
+    for (std::int64_t f = 0; f < pkg.frame_count(); ++f) out.push_back(f);
+  }
+  return out;
+}
+
+std::string device_name(const rhi::Device& dev) {
+  return std::string(rhi::backendName(dev.caps().backend)) + " " + dev.caps().adapter;
+}
+
+std::string frame_name(std::int64_t f) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%06lld", static_cast<long long>(f));
+  return b;
+}
+
+ir::Hash build_id(const JobRequest& q) {
+  std::optional<ir::Hash> h = ir::Hash::from_hex(q.build_id);
+  if (!h) throw JobError("the daemon's build id is not 64 hex digits");
+  return *h;
+}
+
+// ------------------------------------------------------------------ build
+
+JobReply build_job(const JobRequest& q) {
+  const W::BuildRequest& r = request<W::BuildRequest>(q);
+  if (q.resources.size() != 1) throw JobError("build takes the wire container as its one resource");
+  const fs::path out = resolve(q, r.package(), "package");
+  const std::uint64_t calls = typeset_calls();
+  ir::Diagnostics d;
+  BuildOptions o;
+  o.threads = r.threads();
+  std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
+  flatbuffers::FlatBufferBuilder fbb;
+  if (!built) {
+    const auto oc = outcome(fbb, false, d);
+    W::BuildReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_typeset_calls(typeset_calls() - calls);
+    return reply_of(fbb, b.Finish());
+  }
+  write(out, built->file);
+  std::int64_t frames = 0, num = 0, den = 1;
+  {
+    ir::Diagnostics dd;
+    std::optional<ir::Container> c = ir::parse_container(built->file, ir::Verify::Structure, dd);
+    if (c && c->package()->frame_rate()) {
+      num = c->package()->frame_rate()->num();
+      den = c->package()->frame_rate()->den();
+    }
+    if (const auto* b = c ? c->package()->baked() : nullptr; b && b->solved() && c->package()->composition() &&
+                                                              c->package()->composition()->timing()) {
+      const std::uint32_t root = c->package()->composition()->timing()->root();
+      if (root < b->solved()->size()) frames = b->solved()->Get(root)->end();
+    }
+  }
+  const auto oc = outcome(fbb, true, d);
+  const auto path = fbb.CreateString(out.string());
+  const auto ph = fbb.CreateString(built->package_hash.hex());
+  const auto ih = fbb.CreateString(built->ir_hash.hex());
+  W::BuildReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_package(path);
+  b.add_package_hash(ph);
+  b.add_ir_hash(ih);
+  b.add_frames(frames);
+  b.add_rate_num(num);
+  b.add_rate_den(den);
+  b.add_typeset_calls(typeset_calls() - calls);
+  return reply_of(fbb, b.Finish());
+}
+
+// The package of a render-side request, or the outcome that says why there is none.
+std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const flatbuffers::String* p, ir::Diagnostics& d) {
+  return dl::PackageFrames::open(resolve(q, p, "package"), d);
+}
+
+// ------------------------------------------------------------------ render
+
+JobReply render_job(const JobRequest& q) {
+  const W::RenderRequest& r = request<W::RenderRequest>(q);
+  const std::uint64_t calls = typeset_calls();
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  if (!pkg) {
+    const auto oc = outcome(fbb, false, d);
+    W::RenderReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
+  const fs::path out = resolve(q, r.out(), "output directory");
+  Gpu& g = gpu();
+  const std::uint32_t errors = backend_errors(g);
+  dl::RenderDelegate& delegate = delegate_for(g, r.settings(), d);
+  const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
+  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
+
+  std::string manifest;
+  std::uint32_t width = 0, height = 0;
+  dl::RenderStats stats;
+  try {
+    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
+      width = f.pixels->width;
+      height = f.pixels->height;
+      const std::string name = frame_name(f.frame);
+      write(out / "frames" / (name + ".rgba"), f.pixels->rgba8);
+      if (r.entity())
+        write(out / "frames" / (name + ".entity"),
+              std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(f.pixels->entity.data()),
+                                            f.pixels->entity.size() * 4));
+      if (!manifest.empty()) manifest += ",\n";
+      manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
+                  ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" +
+                  ir::render_key(f.frame_key, delegate.preset().key, epoch).hex() + "\", \"blake3\": \"" +
+                  ir::blake3(f.pixels->rgba8).hex() + "\", \"rendered\": " + (f.rendered ? "true" : "false") + "}";
+    }, r.entity(), r.reuse());
+  } catch (const render::frame::Refused& e) {
+    throw JobError(std::string("the renderer refused a frame: ") + e.what());
+  } catch (const std::runtime_error& e) {
+    throw JobError(e.what());
+  }
+  write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
+                                 std::to_string(width) + ",\n  \"height\": " + std::to_string(height) +
+                                 ",\n  \"preset_key\": \"" + delegate.preset().key.hex() + "\",\n  \"render_epoch\": \"" +
+                                 epoch.hex() + "\",\n  \"device\": " + json_escape(device_name(*g.device)) +
+                                 ",\n  \"frames\": [\n" + manifest + "\n  ]\n}\n");
+  const auto oc = outcome(fbb, true, d);
+  const auto ep = fbb.CreateString(epoch.hex());
+  const auto pk = fbb.CreateString(delegate.preset().key.hex());
+  const auto dev = fbb.CreateString(device_name(*g.device));
+  W::RenderReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_frames(stats.frames);
+  b.add_rendered(stats.rendered);
+  b.add_reused(stats.reused);
+  b.add_width(width);
+  b.add_height(height);
+  b.add_render_epoch(ep);
+  b.add_preset_key(pk);
+  b.add_device(dev);
+  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_backend_errors(backend_errors(g) - errors);
+  return reply_of(fbb, b.Finish());
+}
+
+// ------------------------------------------------------------------ sheet
+
+// The cell's pixels: the frame box-filtered down to cw x ch (sRGB-encoded values averaged as
+// they are stored; a review artifact).
+void downscale(const render::frame::CpuFrame& f, std::uint32_t cw, std::uint32_t ch, std::vector<std::uint8_t>& sheet,
+               std::uint32_t sheet_w, std::uint32_t x0, std::uint32_t y0) {
+  for (std::uint32_t y = 0; y < ch; ++y) {
+    const std::uint32_t sy0 = std::uint32_t(std::uint64_t(y) * f.height / ch);
+    const std::uint32_t sy1 = std::max(sy0 + 1, std::uint32_t(std::uint64_t(y + 1) * f.height / ch));
+    for (std::uint32_t x = 0; x < cw; ++x) {
+      const std::uint32_t sx0 = std::uint32_t(std::uint64_t(x) * f.width / cw);
+      const std::uint32_t sx1 = std::max(sx0 + 1, std::uint32_t(std::uint64_t(x + 1) * f.width / cw));
+      std::uint32_t acc[3] = {0, 0, 0}, n = 0;
+      for (std::uint32_t sy = sy0; sy < sy1; ++sy)
+        for (std::uint32_t sx = sx0; sx < sx1; ++sx, ++n)
+          for (int c = 0; c < 3; ++c) acc[c] += f.rgba8[(std::size_t(sy) * f.width + sx) * 4 + c];
+      std::uint8_t* dst = &sheet[(std::size_t(y0 + y) * sheet_w + x0 + x) * 3];
+      for (int c = 0; c < 3; ++c) dst[c] = std::uint8_t((acc[c] + n / 2) / n);
+    }
+  }
+}
+
+JobReply sheet_job(const JobRequest& q) {
+  const W::SheetRequest& r = request<W::SheetRequest>(q);
+  const std::uint64_t calls = typeset_calls();
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  if (!pkg) {
+    const auto oc = outcome(fbb, false, d);
+    W::SheetReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
+  const fs::path out = resolve(q, r.out(), "sheet");
+  const std::uint32_t cells = std::max(1u, r.cells()), columns = std::max(1u, std::min(r.columns(), cells));
+  const std::uint32_t rows = (cells + columns - 1) / columns, cw = std::max(8u, r.cell_width());
+  const std::int64_t n = pkg->frame_count();
+  std::vector<std::int64_t> frames;
+  for (std::uint32_t k = 0; k < cells; ++k)
+    frames.push_back(cells == 1 || n <= 1 ? 0 : std::int64_t(std::llround(double(k) * double(n - 1) / double(cells - 1))));
+
+  Gpu& g = gpu();
+  const std::uint32_t errors = backend_errors(g);
+  dl::RenderDelegate& delegate = delegate_for(g, r.settings(), d);
+  const auto& settings = *delegate.preset().table.settings;
+  const std::uint32_t ch = std::max(1u, std::uint32_t(std::llround(double(cw) * settings.output_height / settings.output_width)));
+  const std::uint32_t gap = 4, sw = columns * cw + (columns + 1) * gap, sh = rows * ch + (rows + 1) * gap;
+  std::vector<std::uint8_t> sheet(std::size_t(sw) * sh * 3, 48);
+  std::uint32_t index = 0;
+  try {
+    dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
+      const std::uint32_t col = index % columns, row = index / columns;
+      downscale(*f.pixels, cw, ch, sheet, sw, gap + col * (cw + gap), gap + row * (ch + gap));
+      ++index;
+    }, false, true);
+  } catch (const render::frame::Refused& e) {
+    throw JobError(std::string("the renderer refused a frame: ") + e.what());
+  } catch (const std::runtime_error& e) {
+    throw JobError(e.what());
+  }
+  write(out, encode_png(sheet, sw, sh, 3));
+  std::string cells_json;
+  const auto& grid = pkg->evaluator().grid();
+  for (std::uint32_t k = 0; k < cells; ++k) {
+    if (k) cells_json += ",\n";
+    char t[64];
+    std::snprintf(t, sizeof t, "%.4f", eval::FrameGrid::seconds(grid.frame_start(frames[k])));
+    cells_json += "    {\"cell\": " + std::to_string(k) + ", \"frame\": " + std::to_string(frames[k]) +
+                  ", \"seconds\": " + t + "}";
+  }
+  write(fs::path(out.string() + ".json"), "{\n  \"format\": \"palladion.sheet/0\",\n  \"columns\": " +
+                                              std::to_string(columns) + ",\n  \"cells\": [\n" + cells_json + "\n  ]\n}\n");
+  const auto oc = outcome(fbb, true, d);
+  const auto o = fbb.CreateString(out.string());
+  const auto fv = fbb.CreateVector(frames);
+  W::SheetReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_out(o);
+  b.add_frames(fv);
+  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_backend_errors(backend_errors(g) - errors);
+  return reply_of(fbb, b.Finish());
+}
+
+// ------------------------------------------------------------------ keys
+
+JobReply keys_job(const JobRequest& q) {
+  const W::KeysRequest& r = request<W::KeysRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  if (!pkg) {
+    const auto oc = outcome(fbb, false, d);
+    W::KeysReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
+  Gpu& g = gpu();
+  // The preset is resolved for this device without building a renderer: keys render nothing.
+  const W::RenderSettings* s = r.settings();
+  const std::string name = s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
+  std::string error;
+  std::optional<rhi::ResolvedPreset> preset =
+      dl::resolve_builtin(name, g.device->caps(), s ? s->width() : 0, s ? s->height() : 0, &error);
+  if (!preset) throw JobError("preset " + name + ": " + error);
+  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
+  const std::uint32_t steps = preset->table.settings ? std::max(1u, preset->table.settings->shutter_steps) : 1u;
+  const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
+  std::vector<std::string> fk, rk;
+  for (std::int64_t f : frames) {
+    std::optional<std::vector<std::uint8_t>> snap = pkg->snapshot(f, steps, d);
+    if (!snap) {
+      const auto oc = outcome(fbb, false, d);
+      W::KeysReplyBuilder b(fbb);
+      b.add_outcome(oc);
+      return reply_of(fbb, b.Finish());
+    }
+    const ir::Hash k = *ir::frame_key(*snap);
+    fk.push_back(k.hex());
+    rk.push_back(ir::render_key(k, preset->key, epoch).hex());
+  }
+  const auto oc = outcome(fbb, true, d);
+  const auto ep = fbb.CreateString(epoch.hex());
+  const auto pk = fbb.CreateString(preset->key.hex());
+  const auto fv = fbb.CreateVector(frames);
+  const auto fkv = fbb.CreateVectorOfStrings(fk);
+  const auto rkv = fbb.CreateVectorOfStrings(rk);
+  W::KeysReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_render_epoch(ep);
+  b.add_preset_key(pk);
+  b.add_frames(fv);
+  b.add_frame_keys(fkv);
+  b.add_render_keys(rkv);
+  return reply_of(fbb, b.Finish());
+}
+
+void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
+
+}  // namespace
+
+void register_jobs(JobRegistry& registry) {
+  registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job);
+  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job);
+  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, sheet_job);
+  registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
+}
+
+PALLADION_DAEMON_JOBS(register_k9_jobs);
+
+}  // namespace palladion::daemon::jobs

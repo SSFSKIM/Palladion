@@ -3,3 +3,10 @@
 Importable from the source tree with no build step: tools/env puts `python/` and
 `python/palladion_materializer/src` on PYTHONPATH.
 """
+
+
+def run(scene, argv=None, **kw):
+    """Builds and renders `scene` from a script's command line (palladion.runner.run)."""
+    from palladion.runner import run as _run
+
+    return _run(scene, argv, **kw)
