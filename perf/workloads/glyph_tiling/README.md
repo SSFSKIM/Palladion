@@ -34,11 +34,11 @@ These are timings in milliseconds on `palladion-l4`, a release build. "Build" is
 
 | Date, commit, load (1 min) | Scene | Package | Build | Evaluator | Frame | Python |
 |---|---|---|---|---|---|---|
-| 2026-12-07, V2 `47aea45`, 3.3 | 715 whole | 0.38 MB | 19 | 10 | 1.3 / 0.1 / 8.8 / 49 | 2.5 + 30 |
+| 2026-12-07, V2 glyph branch before the index, 3.3 | 715 whole | 0.38 MB | 19 | 10 | 1.3 / 0.1 / 8.8 / 49 | 2.5 + 30 |
 | | 715 glyph | 4.2 MB | 141 | 95 | 25.6 / 1.4 / 8.1 / 47 | 32 + 240 |
 | | 7143 whole | 3.7 MB | 161 | 136 | 8.0 / 0.5 / 34 / 42 | 30 + 385 |
 | | 7143 glyph | 42 MB | 1797 | 2197 | 363 / 17 / refused¹ | 987 + 3352 |
-| 2026-12-07, V2 `1ebbe8b` (typeset index built once), 8.6 | 715 whole | 0.38 MB | 15 | 8.5 | 1.2 / 0.1 / 8.1 / 41 | |
+| 2026-12-07, V2 `d46a760` (typeset index built once), 8.6 | 715 whole | 0.38 MB | 15 | 8.5 | 1.2 / 0.1 / 8.1 / 41 | |
 | | 715 glyph | 4.2 MB | 135 | 75 | 21.7 / 0.9 / 7.1 / 37 | |
 | | 7143 whole | 3.7 MB | 161 | 83 | 8.9 / 0.5 / 35 / 42 | |
 | | 7143 glyph | 42 MB | 1627 | 881 | 271 / 16 / refused¹ | |
