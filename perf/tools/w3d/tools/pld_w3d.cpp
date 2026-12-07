@@ -209,9 +209,12 @@ int main(int argc, char** argv) try {
   const auto t_warm = clock::now();
   pass(!a.png.empty());
   const double warm_s = seconds(t_warm);
+  const rhi::SyncCounters sync0 = dev->syncCounters();
   const auto t_run = clock::now();
   pass(false);
   const double run_s = seconds(t_run);
+  const rhi::SyncCounters sync1 = dev->syncCounters();
+  auto per_frame = [&](uint64_t a1, uint64_t a0) { return double(a1 - a0) / a.frames; };
 
   std::vector<double> gpu, cpu;
   uint64_t renders = 0, nodes = 0, unresolved = 0;
@@ -232,13 +235,16 @@ int main(int argc, char** argv) try {
   std::printf(
       "{\"workload\": \"%s\", \"backend\": \"%s\", \"view\": \"%s\", \"transparency\": \"%s\", \"sync\": \"%s\", \"slots\": %u, \"width\": %u, "
       "\"height\": %u, \"frames\": %u, \"steps\": %u, \"entity\": %s, \"validation\": %s, \"fps\": %.2f, \"ms_per_frame\": %.3f, "
-      "\"gpu_ms_median\": %.3f, \"gpu_ms_p90\": %.3f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
+      "\"gpu_ms_median\": %.3f, \"gpu_ms_p90\": %.3f, \"gpu_ms_min\": %.3f, \"gpu_ms_max\": %.3f, "
+      "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
       "\"triangles\": %llu, \"build_s\": %.2f, \"warm_s\": %.2f, \"backend_messages\": %llu, \"load\": %s}\n",
       a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
       a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames, median(gpu),
-      percentile(gpu, 0.9), median(cpu), (unsigned long long)renders, (unsigned long long)nodes, (unsigned long long)unresolved, layers,
+      percentile(gpu, 0.9), gpu.empty() ? 0.0 : *std::min_element(gpu.begin(), gpu.end()),
+      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()), per_frame(sync1.barriers, sync0.barriers),
+      per_frame(sync1.layoutTransitions, sync0.layoutTransitions), median(cpu), (unsigned long long)renders, (unsigned long long)nodes, (unsigned long long)unresolved, layers,
       bands, double(tier1_bytes) / (1024.0 * 1024.0), sm.draws, sm.cards, sm.glyphs, (unsigned long long)(sm.triangles_opaque + sm.triangles_translucent), build_s, warm_s,
       (unsigned long long)dev->errorCount(), load_average().c_str());
   return dev->errorCount() ? 1 : 0;
