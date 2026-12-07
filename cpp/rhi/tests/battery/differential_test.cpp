@@ -31,7 +31,7 @@ constexpr uint64_t kBytes = uint64_t(kWords) * 4;
 constexpr uint32_t kRowBytes = kSide * 4;
 constexpr uint32_t kCellVertices = 256 * 6;     // the cell grid's draw
 constexpr uint32_t kFixedSeeds = 24;
-constexpr uint32_t kSlowSpin = 1000000;  // a slow producer's iterations per word: milliseconds of work
+constexpr uint32_t kSlowSpin = 250000;  // a slow producer's iterations per word: milliseconds of work
 
 // splitmix64: the same recordings on every standard library.
 struct Rng {
