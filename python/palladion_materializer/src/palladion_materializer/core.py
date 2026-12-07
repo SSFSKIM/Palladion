@@ -11,6 +11,7 @@ writes is journaled in the ledger first and goes through ``lockwrite.write_entry
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -28,14 +29,17 @@ from .adapters.base import (
     Input,
     NotCreated,
     Running,
+    UNUSABLE,
+    Unusable,
     View,
 )
-from .adapters.mock import MockAdapter
+from .adapters.registry import default_adapters
 from .blobstore.local import BlobStore
 from .blobstore.resolve import source_key
 from .blobstore.remote import RemoteError, hydrate, open_remote, push, receipt_key
 from .codes import (
     APPROVAL_HASH_MISMATCH,
+    ATTEMPT_CAP_EXCEEDED,
     LOCK_WRITE_PENDING,
     STALE_CONDITIONING,
     UNKNOWN_PENDING_RECONCILE,
@@ -58,7 +62,20 @@ from . import ledger as L
 from .plates import Plate, plate
 
 DEFAULT_CAP = {"speech": 10, "draft": 10, "final": 3}
+# Proven non-creations do not count against the cap (C6-D9 rule 4); what bounds them is
+# the invocation: after this many for one (asset, tier), it reserves that one no more.
+NOT_CREATED_PER_INVOCATION = 1
 SPEECH_APPROVER = "policy:speech-auto"
+_DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
+
+
+class _Note(str):
+    """A step's note that carries a diagnostic code for the outcome."""
+
+    def __new__(cls, text: str, code: str | None):
+        obj = super().__new__(cls, text)
+        obj.code = code
+        return obj
 
 
 class UsageError(Exception):
@@ -157,7 +174,7 @@ class Materializer:
         else:
             self.ledger = L.Ledger(self.home)
         if adapters is None:
-            adapters = [MockAdapter(self.store, account_label=self.config.account_label("mock") or "mock:local")]
+            adapters = default_adapters(self.config, self.store, self.remote)
         self.adapters: dict[tuple[str, str], Adapter] = {}
         self.models = {}
         for a in adapters:  # registered by (provider, model): two adapters may share a provider
@@ -170,6 +187,7 @@ class Materializer:
         self.journal_dir = self.home / "journal"
         self.wait_s = wait_s
         self.poll_interval = poll_interval
+        self._not_created: dict[tuple[str, str, str, str], int] = {}
 
     def close(self) -> None:
         self.ledger.close()
@@ -209,6 +227,13 @@ class Materializer:
     def _view(self, row: L.Row) -> View:
         return View(Call.from_json(row.call), row.provider_ids, self._read_journal(row.id), row.submitted_at)
 
+    def _others(self, row: L.Row) -> tuple[View, ...]:
+        """Other attempts on the row's provider account that may have made a call (for recovery)."""
+        rows = self.ledger.find("provider = ? AND account = ? AND id != ? AND submitted_at IS NOT NULL",
+                                (row.provider, row.account, row.id))
+        return tuple(View(Call.from_json(r.call), r.provider_ids, None, r.submitted_at) for r in rows
+                     if not (r.state == L.FAILED and r.not_created))
+
     # --- driving one attempt ------------------------------------------------------
 
     def _outcome(self, row: L.Row, note: str = "") -> Outcome:
@@ -232,6 +257,9 @@ class Materializer:
     def _drive(self, attempt_id: int, *, wait: bool, submit: bool = False) -> Outcome:
         """Drive a row forward. ``submit``: this invocation just reserved it, and only it may send it."""
         deadline = time.monotonic() + (self.wait_s if wait else 0)
+        # A provider's job still at work is waited on up to its longest processing time.
+        model = self.models.get(tuple(self.ledger.get(attempt_id).data[k] for k in ("provider", "model")))
+        job_deadline = max(deadline, time.monotonic() + (model.max_processing_s or 0)) if wait and model else deadline
         note = ""
         waited = False
         while True:
@@ -245,7 +273,7 @@ class Materializer:
                 time.sleep(self.poll_interval)
                 continue
             try:
-                more, note = self._step(row, deadline, submit)
+                more, note = self._step(row, deadline, submit, job_deadline)
             except Exception as e:  # noqa: BLE001 - transient: park the row, report it, go on
                 self._park(attempt_id, f"{type(e).__name__}: {e}")
                 o = self._outcome(self.ledger.get(attempt_id))
@@ -257,7 +285,10 @@ class Materializer:
                 raise
             if not more:
                 self.ledger.release(attempt_id)
-                return self._outcome(self.ledger.get(attempt_id), note)
+                o = self._outcome(self.ledger.get(attempt_id), note)
+                if getattr(note, "code", None):
+                    o.code = note.code
+                return o
 
     def _park(self, attempt_id: int, why: str) -> None:
         """Release a row after a failed step. A row still ``RESERVED`` was never sent and never
@@ -270,7 +301,7 @@ class Materializer:
                 pass
         self.ledger.release(attempt_id)
 
-    def _step(self, row: L.Row, deadline: float, submit: bool = False) -> tuple[bool, str]:
+    def _step(self, row: L.Row, deadline: float, submit: bool = False, job_deadline: float | None = None) -> tuple[bool, str]:
         """One forward step of a row this process holds; ``(continue?, note)``."""
         s = row.state
         if s in L.TERMINAL:
@@ -289,7 +320,7 @@ class Materializer:
             if not submit:  # never sent by a walk or a waiter: only the reserving invocation sends
                 self.ledger.transition(row.id, L.RESERVED, L.ABANDONED, note="left unsent by its reserving invocation")
                 return False, ""
-            return self._submit(row, adapter), ""
+            return self._submit(row, adapter)
         if s == L.SUBMITTING:
             return self._interpret(row, adapter)
         if s == L.SUBMITTED:
@@ -298,20 +329,31 @@ class Materializer:
                 self.ledger.transition(row.id, L.SUBMITTED, L.FAILED, note=res.reason)
                 return False, res.reason
             if isinstance(res, Running):
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= (job_deadline or deadline):
                     return False, "the provider's job is still running; rerun to continue"
-                time.sleep(self.poll_interval)
+                time.sleep(max(self.poll_interval, self.models[(row.provider, row.model)].poll_interval_s or 0))
                 return True, ""
             if isinstance(res, Ambiguous):  # a stored job no longer answers as one: leave it for recovery
                 self.ledger.transition(row.id, L.SUBMITTED, L.UNKNOWN, note=res.reason)
                 return True, ""
             return self._fetch(row, adapter, res.provider_ids)
         if s == L.UNKNOWN:
-            rec = adapter.recover(self._view(row))
+            if UNUSABLE in row.provider_ids:  # a charged delivery ruled unusable: only a person closes it
+                return False, "the delivery cannot be used; resolve --charged-lost --cost with what was charged"
+            rec = adapter.recover(replace(self._view(row), others=self._others(row)))
             if isinstance(rec, Found):
                 ids = {**row.provider_ids, **rec.provider_ids}
                 if ids != row.provider_ids:
-                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids, note="recovered by client request id")
+                    check = None
+                    if rec.rival is not None:  # a searched match: no rival may have appeared since the search began
+                        def check(fresh: L.Row, rival=rec.rival) -> None:
+                            if any(rival(o) for o in self._others(fresh)):
+                                raise L.StateConflict("another attempt sent since could have made the found result")
+                    try:
+                        self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids,
+                                               note="recovered by client request id", check=check)
+                    except L.StateConflict as e:  # the binding transaction says it is, or may be, another attempt's
+                        return False, f"recovery found a result another attempt holds or may have made ({e}); left to a person"
                     return True, ""
                 # Recovery names the job already stored, the one that stopped answering: that is
                 # progress only if it answers now. The row keeps its job id (in M3 the relay
@@ -324,26 +366,29 @@ class Materializer:
                 time.sleep(self.poll_interval)
                 return True, ""
             if isinstance(rec, NotCreated):
-                self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}")
+                self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, note=f"recovery proved nothing was created: {rec}", not_created=1)
                 return False, ""
             return False, ""
         raise AssertionError(s)
 
-    def _submit(self, row: L.Row, adapter: Adapter) -> bool:
+    def _submit(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
         row = self.ledger.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())
         call = Call.from_json(row.call)
         try:
             reply = adapter.submit(call)
         except NotCreated as e:
-            self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=str(e))
-            return False
+            note = f"{e.code}: {e}" if e.code else str(e)
+            self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=note, not_created=1)
+            key = (row.project, row.scene, row.asset, row.tier)
+            self._not_created[key] = self._not_created.get(key, 0) + 1
+            return False, _Note(note, e.code)
         except Exception as e:  # noqa: BLE001 - anything else is an unknown outcome; never resubmitted
             self.ledger.transition(row.id, L.SUBMITTING, L.UNKNOWN, note=f"{type(e).__name__}: {e}")
-            return True  # try recovery by client request id at once
+            return True, ""  # try recovery by client request id at once
         # The reply is journaled before anything interprets it.
         write_atomic(self._journal(row.id), reply, 0o600, durable_from=self.home)
         faults.point("journal:after-write")
-        return True
+        return True, ""
 
     def _interpret(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
         view = self._view(row)
@@ -365,7 +410,13 @@ class Materializer:
     def _fetch(self, row: L.Row, adapter: Adapter, provider_ids: Mapping[str, str]) -> tuple[bool, str]:
         ids = {**row.provider_ids, **provider_ids}
         view = View(Call.from_json(row.call), ids, self._read_journal(row.id), row.submitted_at)
-        d = adapter.fetch(view)  # a failure parks the row as a retryable error: fetching never charges
+        try:
+            d = adapter.fetch(view)  # a failure parks the row as a retryable error: fetching never charges
+        except Unusable as e:  # permanent: never retried; a person rules on the charge
+            self.ledger.transition(row.id, (L.SUBMITTING, L.SUBMITTED), L.UNKNOWN,
+                                   provider_ids={**ids, UNUSABLE: "permanent"}, note=f"unusable delivery: {e}")
+            return False, _Note(f"the delivery cannot be used ({e}); resolve --charged-lost --cost with what was charged",
+                                UNKNOWN_PENDING_RECONCILE)
         blob = self.store.put_bytes(d.data) if d.data is not None else self.store.put_file(d.path)
         speech = None
         if d.alignment is not None:
@@ -393,7 +444,9 @@ class Materializer:
             "speech": row.speech, "inputs": [i.as_json() for i in call.inputs],
         }
         try:
-            push(self.store, self.remote, dict.fromkeys(ids))
+            # The blobs this push created, as opposed to found present: the remote is shared, so
+            # only these could ever be called this delivery's own.
+            receipt["uploaded"] = [i for i in dict.fromkeys(ids) if self.remote.push_blob(i, self.store.get(i))]
             faults.point("push:after")
             self.remote.put_object(receipt_key(row.project, row.scene, row.asset, row.client_request_id), dump_bytes(receipt))
             faults.point("receipt:after")
@@ -565,6 +618,13 @@ class Materializer:
             return Outcome(rid, "skipped", message=f"no adapter for {spec['provider']} {spec['model']} here", tier=tier)
         if adapter.account_label is None:
             raise ConfigError(f'no account label for {spec["provider"]}: set "accounts" in {self.home / "config.json"}')
+        if kind == "speech" and (spec.get("timestamps") == "forced_alignment" or not model.capabilities.provider_timestamps):
+            from .align.lexicon import unspeakable  # standard library only
+
+            bad = unspeakable(spec["text"])
+            if bad:  # forced alignment would have to invent their timing: refused before anything is reserved
+                return Outcome(rid, "refused", message=f"forced alignment cannot time {', '.join(map(repr, bad[:5]))}; "
+                               "nothing reserved", tier=tier)
         model_caps = model.capabilities
         rendition = caps.effective_rendition(model_caps, request, tier)
         try:
@@ -632,6 +692,11 @@ class Materializer:
         if isinstance(prepared, Outcome):
             return prepared
         r, _adapter = prepared
+        refused = self._not_created.get((project, scene, r.asset, r.tier), 0)
+        if refused >= NOT_CREATED_PER_INVOCATION:
+            return Outcome(r.asset, "refused", ATTEMPT_CAP_EXCEEDED,
+                           f"{r.asset} ({r.tier}): {refused} proven non-creation(s) in this invocation; rerun to try again",
+                           tier=r.tier)
         deadline = time.monotonic() + self.wait_s
         while True:
             faults.point("reserve:before")
@@ -772,25 +837,64 @@ class Materializer:
             self.ledger.release(row.id)
         return self._outcome(self.ledger.get(row.id))
 
-    def resolve(self, asset: str, outcome: str, by: str, note: str, *, client_request_id: str | None = None) -> Outcome:
-        """A person's ruling on an unknown outcome: ``not-created`` (FAILED) or ``charged-lost`` (LOST)."""
+    def resolve(self, asset: str, outcome: str, by: str, note: str, *, client_request_id: str | None = None,
+                cost: str | None = None) -> Outcome:
+        """A person's ruling on an unknown outcome: ``not-created`` (FAILED) or ``charged-lost`` (LOST).
+
+        ``charged-lost`` needs ``cost``, what the provider charged in the attempt's unit (read
+        off the account): an estimate is never booked as spend.
+        """
+        if outcome == "charged-lost" and cost is None:
+            raise UsageError("--charged-lost needs --cost: the amount the provider charged, in the attempt's unit")
+        if cost is not None and (outcome != "charged-lost" or not _DECIMAL.match(cost)):
+            raise UsageError("--cost is a non-negative decimal (\"0.015245\") and goes with --charged-lost")
         rows = [r for r in self.ledger.find("asset = ? AND state = ?", (asset, L.UNKNOWN))
                 if client_request_id in (None, r.client_request_id)]
         if len(rows) != 1:
             raise UsageError(f"{asset}: {len(rows)} attempts with an unknown outcome match; name one with --attempt")
-        row = rows[0]
-        if self.ledger.claim(row.id, self._journal_complete) is None:
-            return self._outcome(row, "another process holds this attempt; try again")
+        row = self.ledger.claim(rows[0].id, self._journal_complete)  # decide on the row as claimed, not the lookup
+        if row is None:
+            return self._outcome(rows[0], "another process holds this attempt; try again")
+        if row.state != L.UNKNOWN:
+            self.ledger.release(row.id)
+            return self._outcome(row, "no longer unknown; nothing resolved")
         rec = {"by": by, "at": L.now(), "outcome": outcome, "note": note}
+
+        def created_nothing(fresh: L.Row) -> None:  # checked again inside the transition's transaction
+            if UNUSABLE in fresh.provider_ids:
+                raise UsageError(f"{asset}: the provider delivered this attempt's result (unusable); it was charged: "
+                                 "--charged-lost --cost")
+
         if outcome == "not-created":
-            row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec)
+            try:
+                row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec,
+                                             not_created=1, check=created_nothing)
+            except UsageError:
+                self.ledger.release(row.id)
+                raise
         elif outcome == "charged-lost":
             row = self.ledger.transition(row.id, L.UNKNOWN, L.LOST, release=True, by=by, note=note, resolution=rec,
-                                         cost_amount=row.estimate_amount, cost_unit=row.estimate_unit)
+                                         cost_amount=cost, cost_unit=row.estimate_unit)
         else:
             self.ledger.release(row.id)
             raise UsageError(f"unknown resolution {outcome!r}")
         return self._outcome(row)
+
+    def settle_lost(self, client_request_id: str, cost: str, by: str, note: str) -> L.Row:
+        """Set the measured charge of a ``LOST`` attempt (one booked at an estimate, or corrected later).
+
+        The row stays ``LOST``; the change is an event naming who made it, the amount it
+        replaced and why.
+        """
+        if not _DECIMAL.match(cost):
+            raise UsageError("--cost is a non-negative decimal (\"0.015245\")")
+        rows = self.ledger.find("client_request_id = ?", (client_request_id,))
+        if not rows:
+            raise UsageError(f"no attempt {client_request_id} in this ledger")
+        try:
+            return self.ledger.settle_lost(rows[0].id, cost, by, note)
+        except L.StateConflict as e:
+            raise UsageError(str(e)) from None
 
     def accept(self, manifest: Mapping[str, Any], asset: str, by: str, lock_dir: str | os.PathLike[str]) -> Outcome:
         """Re-pin a stale image or video entry to the current conditioning; no attempt, no spend."""

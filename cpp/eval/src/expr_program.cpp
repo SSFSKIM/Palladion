@@ -1,0 +1,346 @@
+#include "palladion/eval/expr_program.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <utility>
+
+namespace palladion::eval {
+
+std::optional<Program> Program::compile(const Graph& graph, std::span<const std::uint32_t> outputs,
+                                        std::uint32_t param_count, std::uint32_t input_count, std::string& error) {
+  const auto& src = graph.nodes;
+  // The live subgraph: what the outputs reach, in source order.
+  std::vector<char> live(src.size(), 0);
+  std::vector<std::uint32_t> stack;
+  for (std::uint32_t o : outputs) {
+    if (o >= src.size()) {
+      error = "output " + std::to_string(o) + " is not a node of the graph";
+      return std::nullopt;
+    }
+    stack.push_back(o);
+  }
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (live[x]) continue;
+    live[x] = 1;
+    // The shape first: what the remapping below follows must be in range and the
+    // op's own (a malformed node may carry both a, b, c and args).
+    if (std::string e = shape_error(src[x], x); !e.empty()) {
+      error = e;
+      return std::nullopt;
+    }
+    for (std::uint32_t o : src[x].operands()) stack.push_back(o);
+  }
+  std::vector<std::uint32_t> to_live(src.size(), kNone), from_live;
+  Graph sub;
+  for (std::uint32_t i = 0; i < src.size(); ++i) {
+    if (!live[i]) continue;
+    to_live[i] = static_cast<std::uint32_t>(from_live.size());
+    from_live.push_back(i);
+    ExprNode n = src[i];
+    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+      if (*o != kNone) *o = to_live[*o];
+    for (std::uint32_t& o : n.args) o = to_live[o];
+    sub.nodes.push_back(std::move(n));
+  }
+  std::vector<NodeFacts> facts = validate(sub, input_count, error);
+  if (facts.empty() && !sub.nodes.empty()) {
+    // Name the node by its index in the caller's graph.
+    for (std::size_t i = 0; i < from_live.size(); ++i) {
+      const std::string local = "expression node " + std::to_string(i) + " ";
+      if (error.starts_with(local)) {
+        error = "expression node " + std::to_string(from_live[i]) + error.substr(local.size() - 1);
+        break;
+      }
+    }
+    return std::nullopt;
+  }
+
+  Program p;
+  p.param_count_ = param_count;
+  p.input_count_ = input_count;
+  for (std::uint32_t i = 0; i < sub.nodes.size(); ++i) {
+    const ExprNode& n = sub.nodes[i];
+    if (n.op == ExprOp::Param && n.index >= param_count) {
+      error = "expression node " + std::to_string(from_live[i]) + " reads Param " + std::to_string(n.index) +
+              ", but its consumer has " + std::to_string(param_count) + " parameter(s)";
+      return std::nullopt;
+    }
+    Node c{n.op, n.type, facts[i].free, from_live[i], static_cast<std::uint32_t>(p.operands_.size()), 0,
+           n.value, n.index, facts[i].states, kNone};
+    for (std::uint32_t o : n.operands()) p.operands_.push_back(o);
+    c.count = static_cast<std::uint32_t>(p.operands_.size()) - c.first;
+    if (n.op == ExprOp::Loop) c.body = p.loops_++;
+    p.nodes_.push_back(c);
+    if (!c.free) p.top_.push_back(i);
+  }
+  for (std::uint32_t o : outputs) {
+    const std::uint32_t l = to_live[o];
+    if (p.nodes_[l].free) {
+      error = "expression node " + std::to_string(o) + " depends on a loop variable outside its loop";
+      return std::nullopt;
+    }
+    if (p.nodes_[l].type == ExprType::Tuple) {
+      error = "expression node " + std::to_string(o) + " is a loop; its values are read with LoopResult";
+      return std::nullopt;
+    }
+    p.outputs_.push_back(l);
+  }
+  // Each loop's body: the free nodes its updates reach, its nested loops' updates excluded.
+  p.bodies_.resize(p.loops_);
+  std::vector<std::uint32_t> mark(p.nodes_.size(), kNone);
+  for (std::uint32_t l = 0; l < p.nodes_.size(); ++l) {
+    const Node& loop = p.nodes_[l];
+    if (loop.op != ExprOp::Loop) continue;
+    std::vector<std::uint32_t>& body = p.bodies_[loop.body];
+    stack.assign(p.operands_.begin() + loop.first + loop.states, p.operands_.begin() + loop.first + loop.count);
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (!p.nodes_[x].free || mark[x] == l) continue;
+      mark[x] = l;
+      body.push_back(x);
+      const Node& n = p.nodes_[x];
+      const std::uint32_t reach = n.op == ExprOp::Loop ? n.states : n.count;
+      for (std::uint32_t k = 0; k < reach; ++k) stack.push_back(p.operands_[n.first + k]);
+    }
+    std::sort(body.begin(), body.end());
+  }
+  return p;
+}
+
+// ------------------------------------------------------------------ evaluation
+
+namespace {
+
+struct ValueD {
+  using T = double;
+};
+struct DualD {
+  using T = Dual;
+};
+struct IntervalD {
+  using T = Interval;
+};
+struct BoundD {
+  struct T {
+    Dual v;
+    Err e;
+  };
+};
+
+}  // namespace
+
+/// One evaluation call in domain D.
+template <class D>
+struct Run {
+  using T = typename D::T;
+  using Node = Program::Node;
+
+  const Program& p;
+  const Point* point = nullptr;
+  const Box* box = nullptr;
+  Decisions* decisions = nullptr;
+  std::vector<T> main;
+  std::vector<std::vector<T>> scratch, results;
+  std::vector<std::uint32_t> occurrence;
+
+  struct Frame {
+    std::vector<T>* slots;
+    double k;
+    const T* states;
+  };
+
+  Run(const Program& program) : p(program), main(program.nodes_.size()), scratch(program.loops_), results(program.loops_) {}
+
+  T& slot(std::uint32_t i, const Frame& f) { return p.nodes_[i].free ? (*f.slots)[i] : main[i]; }
+
+  void top() {
+    Frame f{&main, 0, nullptr};
+    for (std::uint32_t i : p.top_) node(i, f);
+  }
+
+  void loop(std::uint32_t i, const Frame& f) {
+    const Node& n = p.nodes_[i];
+    const std::uint32_t m = n.states;
+    std::vector<T> states(m), next(m);
+    for (std::uint32_t j = 0; j < m; ++j) states[j] = slot(p.operands_[n.first + j], f);
+    std::vector<T>& sc = scratch[n.body];
+    if (sc.empty()) sc.resize(p.nodes_.size());
+    const OpRow& row = op_row(ExprOp::Loop);
+    for (std::uint32_t k = 0; k < n.index; ++k) {
+      Frame g{&sc, static_cast<double>(k), states.data()};
+      for (std::uint32_t b : p.bodies_[n.body]) node(b, g);
+      for (std::uint32_t j = 0; j < m; ++j) next[j] = carry(row, slot(p.operands_[n.first + m + j], g));
+      std::swap(states, next);
+    }
+    results[n.body] = std::move(states);
+  }
+
+  void node(std::uint32_t i, const Frame& f) {
+    const Node& n = p.nodes_[i];
+    const OpRow& row = op_row(n.op);
+    T& out = slot(i, f);
+    switch (n.op) {
+      case ExprOp::Loop: loop(i, f); return;
+      case ExprOp::LoopResult: {
+        const Node& l = p.nodes_[p.operands_[n.first]];
+        out = carry(row, results[l.body][n.index]);
+        return;
+      }
+      case ExprOp::LoopState: out = carry(row, f.states[n.index]); return;
+      default: break;
+    }
+    OpContext ctx{n.value, n.index, -1};
+    if (row.flags & kLeaf) {
+      out = leaf(n, row, ctx, f);
+      return;
+    }
+    T x[3];
+    for (std::uint32_t k = 0; k < n.count; ++k) x[k] = slot(p.operands_[n.first + k], f);
+    if ((row.flags & kDecision) && decisions != nullptr) ctx.side = decide(n, row, x);
+    out = apply(row, x, ctx);
+  }
+
+  int decide(const Node& n, const OpRow& row, const T* x) {
+    if constexpr (std::is_same_v<D, DualD> || std::is_same_v<D, BoundD>) {
+      if (occurrence.empty()) occurrence.assign(p.nodes_.size(), 0);
+      const DecisionRef ref{n.graph_index, occurrence[&n - p.nodes_.data()]++};
+      double v[3];
+      for (std::uint32_t k = 0; k < n.count; ++k) v[k] = value_of(x[k]);
+      const Decision d = row.decide(v);
+      int side = -1;
+      for (const ForcedDecision& fd : decisions->forced)
+        if (fd.at == ref) side = fd.side;
+      if (decisions->near_margin > 0 && d.margin <= decisions->near_margin)
+        decisions->near.push_back({ref, d.margin, side >= 0 ? side : d.side});
+      return side;
+    }
+    return -1;
+  }
+
+  /// No finite bound where a bound is not a finite number (inf, or NaN from an
+  /// indeterminate product), where the f64 value or a tangent is infinite, or where
+  /// the reach of the value or of a tangent leaves f32's range (an f32 overflow).
+  static Err finish(Err e, const Dual& r) {
+    auto escapes = [](double v, double err) {
+      return !std::isfinite(err) || std::isinf(v) || (std::isfinite(v) && std::fabs(v) + err > FLT_MAX);
+    };
+    e.unbounded |= escapes(r.v, e.v);
+    for (int i = 0; i < kTangents; ++i) e.unbounded |= escapes(r.d[i], e.d[i]);
+    if (e.unbounded) {
+      e.v = INFINITY;
+      e.d.fill(INFINITY);
+    }
+    return e;
+  }
+
+  static double value_of(const T& x) {
+    if constexpr (std::is_same_v<D, DualD>) return x.v;
+    else if constexpr (std::is_same_v<D, BoundD>) return x.v.v;
+    else return 0;
+  }
+
+  T carry(const OpRow& row, const T& s) {
+    const OpContext ctx;
+    if constexpr (std::is_same_v<D, ValueD>) return row.value(&s, ctx);
+    else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&s, ctx);
+    else if constexpr (std::is_same_v<D, IntervalD>) return row.interval(&s, ctx);
+    else return T{row.derivative(&s.v, ctx), row.f32_bound(&s.v, &s.e, s.v, ctx)};
+  }
+
+  T apply(const OpRow& row, const T* x, const OpContext& ctx) {
+    if constexpr (std::is_same_v<D, ValueD>) {
+      return row.value(x, ctx);
+    } else if constexpr (std::is_same_v<D, DualD>) {
+      return row.derivative(x, ctx);
+    } else if constexpr (std::is_same_v<D, IntervalD>) {
+      Interval r = row.interval(x, ctx);
+      if (r.is_point() && !r.may_be_nan) r.may_jump = false;  // constant over the box
+      return r;
+    } else {
+      Dual xd[3];
+      Err xe[3];
+      for (int k = 0; k < 3; ++k) {
+        xd[k] = x[k].v;
+        xe[k] = x[k].e;
+      }
+      const Dual r = row.derivative(xd, ctx);
+      Err e = row.f32_bound(xd, xe, r, ctx);
+      // An operand with no finite bound leaves none here (Select's rule decides its own).
+      if (row.op != ExprOp::Select)
+        for (int k = 0; k < 3; ++k) e.unbounded |= xe[k].unbounded;
+      return T{r, finish(e, r)};
+    }
+  }
+
+  /// A leaf's binding, then its rule.
+  T leaf(const Node& n, const OpRow& row, const OpContext& ctx, const Frame& f) {
+    if constexpr (std::is_same_v<D, IntervalD>) {
+      Interval b;
+      switch (n.op) {
+        case ExprOp::Const: b = Interval::point(n.value); break;
+        case ExprOp::Time: b = box->time; break;
+        case ExprOp::RuntimeInput: b = box->inputs[n.index]; break;
+        case ExprOp::Param: b = box->params[n.index]; break;
+        default: b = Interval::point(f.k); break;  // LoopIndex
+      }
+      return row.interval(&b, ctx);
+    } else {
+      Dual b;
+      switch (n.op) {
+        case ExprOp::Const: b.v = n.value; break;
+        case ExprOp::Time: b.v = point->time; break;
+        case ExprOp::RuntimeInput: b.v = point->inputs[n.index]; break;
+        case ExprOp::Param:
+          b.v = point->params[n.index];
+          if (n.index < kTangents) b.d[n.index] = 1;
+          break;
+        default: b.v = f.k; break;  // LoopIndex
+      }
+      if constexpr (std::is_same_v<D, ValueD>) return row.value(&b.v, ctx);
+      else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&b, ctx);
+      else {
+        const Dual v = row.derivative(&b, ctx);
+        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v)};
+      }
+    }
+  }
+};
+
+void Program::evaluate(const Point& pt, std::span<double> out) const {
+  Run<ValueD> r(*this);
+  r.point = &pt;
+  r.top();
+  for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];
+}
+
+void Program::evaluate(const Point& pt, std::span<Dual> out, Decisions* decisions) const {
+  Run<DualD> r(*this);
+  r.point = &pt;
+  r.decisions = decisions;
+  r.top();
+  for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];
+}
+
+void Program::evaluate(const Box& b, std::span<Interval> out) const {
+  Run<IntervalD> r(*this);
+  r.box = &b;
+  r.top();
+  for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];
+}
+
+void Program::bound(const Point& pt, std::span<Dual> values, std::span<Err> errors, Decisions* decisions) const {
+  Run<BoundD> r(*this);
+  r.point = &pt;
+  r.decisions = decisions;
+  r.top();
+  for (std::size_t i = 0; i < outputs_.size(); ++i) {
+    values[i] = r.main[outputs_[i]].v;
+    errors[i] = r.main[outputs_[i]].e;
+  }
+}
+
+}  // namespace palladion::eval

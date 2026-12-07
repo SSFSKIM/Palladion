@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -82,10 +84,68 @@ def test_push_repairs_a_remote_object_that_does_not_match(tmp_path, remote):
         (remote.root / key).write_bytes(b"y" * 1000)
     else:
         remote.client.put_object(Bucket=remote.bucket, Key=key, Body=b"y" * 1000)
-    push(a, remote, [blob])
+    assert remote.push_blob(blob, a.get(blob)) is False  # repaired, but the key was not this push's to create
     b = BlobStore(tmp_path / "b")
     hydrate(b, remote, [blob])
     assert b.verify(blob)
+
+
+def test_push_blob_reports_whether_its_own_put_created_the_object(tmp_path, remote, monkeypatch):
+    """Created means created at the put itself: an object another writer stored between the
+    presence check and the put is reported as already present (and left as it was)."""
+    a = BlobStore(tmp_path / "a")
+    mine, theirs = a.put_bytes(os.urandom(5000)), a.put_bytes(os.urandom(5000))
+    assert remote.push_blob(mine, a.get(mine)) is True
+    assert remote.push_blob(mine, a.get(mine)) is False  # present: confirmed, not re-created
+    other = BlobStore(tmp_path / "other")
+    other.put_bytes(a.get(theirs).read_bytes())
+    if isinstance(remote, DirectoryRemote):
+        real_copy = shutil.copyfileobj
+
+        def race(src, dst, *args):  # the other writer lands while this push writes its temporary file
+            monkeypatch.setattr(shutil, "copyfileobj", real_copy)
+            DirectoryRemote(remote.root).push_blob(theirs, other.get(theirs))
+            return real_copy(src, dst, *args)
+
+        monkeypatch.setattr(shutil, "copyfileobj", race)
+    else:
+        real_confirmed = remote._confirmed
+        seen = []
+
+        def race(key, size, digest):  # absent at the check; the other writer lands before the put
+            if not seen:
+                seen.append(key)
+                remote.client.put_object(Bucket=remote.bucket, Key=key, Body=other.get(theirs).read_bytes())
+                return False
+            return real_confirmed(key, size, digest)
+
+        monkeypatch.setattr(remote, "_confirmed", race)
+    assert remote.push_blob(theirs, a.get(theirs)) is False
+    assert remote.has_blob(theirs) == 5000
+
+
+def test_without_hard_links_a_directory_push_never_claims_creation(tmp_path, monkeypatch):
+    """Where links are unsupported the publish is a replacing rename: a writer landing between
+    any check and the rename would be overwritten unseen, so the push does not claim the object."""
+    remote = DirectoryRemote(tmp_path / "remote")
+    a, other = BlobStore(tmp_path / "a"), BlobStore(tmp_path / "other")
+    blob = a.put_bytes(os.urandom(5000))
+    other.put_bytes(a.get(blob).read_bytes())
+
+    real_replace = os.replace
+
+    def no_links(src, dst):  # as on exFAT
+        raise OSError(errno.EPERM, "links unsupported")
+
+    def replace(src, dst):  # the other writer publishes just before this push's rename
+        monkeypatch.undo()
+        DirectoryRemote(remote.root).push_blob(blob, other.get(blob))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "link", no_links)
+    monkeypatch.setattr(os, "replace", replace)
+    assert remote.push_blob(blob, a.get(blob)) is False
+    assert remote.has_blob(blob) == 5000
 
 
 def test_presign_is_fetchable(tmp_path, s3_remote):
@@ -292,3 +352,7 @@ def test_speech_and_image_through_an_s3_remote(tmp_path, s3_remote):
         assert remote.has_blob(blob) == store.get(blob).stat().st_size
     receipts = remote.client.list_objects_v2(Bucket=remote.bucket, Prefix="receipts/demo/riemann/")["Contents"]
     assert len(receipts) == 2
+    # Each receipt names the blobs its delivery's push created (here every one: the remote began empty).
+    for o in receipts:
+        r = json.loads(remote.get_object(o["Key"]))
+        assert set(r["uploaded"]) == {r["blob"]} | ({r["speech"]["alignment_blob"]} if r["speech"] else set())

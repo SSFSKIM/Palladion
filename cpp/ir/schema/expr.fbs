@@ -4,6 +4,18 @@
 // than its user's) and hash-consed: no two nodes are equal. Binding-time flags
 // (has_time, has_runtime_input) are computed by the validator, never stored.
 //
+// Bounded loops (FD4: a loop node with a constant trip count, never unrolled).
+// `Loop` holds m states: `args` lists their m initial values, then their m updates.
+// Iteration k = 0, 1, ..., n-1 evaluates every update with `LoopIndex` = k and
+// `LoopState j` = state j at the iteration's start, then replaces all states at
+// once; `LoopResult(a = the loop, index = j)` is state j after the last iteration
+// (its initial value when n = 0). A loop's body is what its updates reach through
+// operands that depends on a loop leaf; a nested loop's updates belong to it, its
+// initial values to the enclosing body. A loop leaf always means the innermost loop
+// whose body holds it, so a body that needs an enclosing loop's value carries it
+// as a state of its own. A node that depends on no loop leaf is evaluated once,
+// outside every loop; a loop leaf outside every body is an error.
+//
 // ExprOp ids are stable and append-only: K1's operation table (value, derivative,
 // interval and f32-bound rules per op, contract Y7) and K8's lowering table key on them.
 
@@ -27,11 +39,18 @@ enum ExprOp : ushort {
   Abs = 23, Floor = 24, Ceil = 25, Min = 26, Max = 27,
   // Comparisons and logic (Bool results); Select(cond, if_true, if_false).
   Lt = 28, Le = 29, Eq = 30, Not = 31, And = 32, Or = 33, Select = 34,
+  // Bounded loops (above).
+  LoopIndex = 35,    // the iteration number k, as F64
+  LoopState = 36,    // `index` = j
+  Loop = 37,         // `index` = trip count n; `args` = m initial values, then m updates; type Tuple
+  LoopResult = 38,   // `a` = a Loop; `index` = j
 }
 
-enum ExprType : ubyte { F64 = 0, Bool = 1 }
+/// Tuple is a Loop's type: several values that only LoopResult reads.
+enum ExprType : ubyte { F64 = 0, Bool = 1, Tuple = 2 }
 
-/// Operand slots that an op does not use hold `none`.
+/// Operand slots that an op does not use hold `none`. Ops with up to three
+/// operands use `a`, `b`, `c`; a Loop lists its operands in `args` instead.
 table ExprNode {
   op:ExprOp (id: 0);
   type:ExprType (id: 1);
@@ -39,7 +58,8 @@ table ExprNode {
   b:uint = 4294967295 (id: 3);
   c:uint = 4294967295 (id: 4);
   value:double (id: 5);   // Const only
-  index:uint (id: 6);     // RuntimeInput, Param
+  index:uint (id: 6);     // RuntimeInput, Param, LoopState, Loop, LoopResult
+  args:[uint] (id: 7);    // Loop only
 }
 
 /// Also the root of an expression-kernel resource named by a FrameSnapshot.

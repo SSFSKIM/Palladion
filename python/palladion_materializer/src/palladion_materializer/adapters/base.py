@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
 from ..formats.capabilities import ModelCapabilities
 
@@ -53,8 +53,9 @@ class ModelSpec:
     asynchronous: bool  # a job id first, the result later (SUBMITTED in between)
     max_in_flight: int | None = None  # per account, enforced at reservation
     # The longest the provider takes to finish a call: an unknown outcome keeps its
-    # concurrency slot this long after it was sent.
+    # concurrency slot this long after it was sent, and a run waits this long on a job.
     max_processing_s: int | None = None
+    poll_interval_s: float | None = None  # how often a running job is polled (the provider's pace)
 
 
 @dataclass(frozen=True)
@@ -122,6 +123,10 @@ class View:
     provider_ids: Mapping[str, str]
     journal: bytes | None  # the submit reply as received, if one was
     submitted_at: str | None = None  # when SUBMITTING was committed (UTC ISO-8601): recovery by time window
+    # For ``recover`` only: the other attempts on this provider account that may have made a
+    # call (reached SUBMITTING, not proven uncreated), so a provider-side match already bound
+    # to, or possibly made by, another attempt is not taken for this one's.
+    others: tuple["View", ...] = ()
 
 
 @dataclass(frozen=True)
@@ -148,6 +153,11 @@ class Ambiguous:
 @dataclass(frozen=True)
 class Found:
     provider_ids: Mapping[str, str]
+    # A match found by search, not anchored to this attempt's own reply: what makes another
+    # attempt a rival claimant of the same result (its call and send time could have made it).
+    # The core re-checks the ledger's current attempts against it inside the transaction that
+    # binds the ids, and refuses the binding if one is a rival. ``None``: anchored (no check).
+    rival: Callable[["View"], bool] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -166,7 +176,27 @@ class Delivery:
 
 
 class NotCreated(Exception):
-    """Proof that the provider created nothing for this call."""
+    """Proof that the provider created nothing for this call.
+
+    ``code`` names a diagnostic for the outcome (``RELAY_UNAVAILABLE`` when the relay
+    could not register the call, so nothing was sent).
+    """
+
+    def __init__(self, message: str = "", code: str | None = None):
+        super().__init__(message)
+        self.code = code
+
+
+class Unusable(Exception):
+    """A result the provider made and charged that can never be used (raised by ``fetch``).
+
+    Unlike a transient failure it is not retried: the core moves the attempt to
+    ``UNKNOWN_PENDING_RECONCILE`` with ``provider_ids[UNUSABLE]`` set, recovery is not
+    tried again, and only a person's ``resolve --charged-lost --cost`` closes it.
+    """
+
+
+UNUSABLE = "unusable"  # provider_ids marker of an attempt whose delivery was ruled unusable
 
 
 class OutcomeUnknown(Exception):
