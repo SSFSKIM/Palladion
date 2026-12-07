@@ -34,9 +34,12 @@ groups = ["xbackend", "premerge"]
 # K2.d's on-demand fuzz (no group: `tools/gate run rhi-fuzz`): the battery's
 # differential generator beyond its fixed seeds, derived synchronisation
 # against the oracle on every capture, on every backend of the host under its
-# validation, as rhi-battery runs them. Seeds 25..1024 by default;
-# PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS move the
-# window. A failure names its seed and recording.
+# validation, as rhi-battery runs them. Seeds 25..1024 by default. A failure
+# names its seed and recording. The gate does not carry the environment to
+# its hosts, so another window runs on the host itself, from the checkout
+# root of a build there:
+#   tools/on <host> 'GTEST_FILTER="Differential.*" PALLADION_DIFFERENTIAL_FIRST_SEED=<first> PALLADION_DIFFERENTIAL_SEEDS=<count> tools/env cpp/rhi/tests/battery/run_battery.sh <out>'
+# (tools/on passes the command line as it is written).
 name = "rhi-fuzz"
 hosts = ["mac", "l4"]
 needs = ["build"]

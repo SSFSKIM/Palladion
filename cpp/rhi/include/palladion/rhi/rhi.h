@@ -603,9 +603,8 @@ struct DeviceOptions {
     // Receives each error's message (also counted by errorCount), on any thread. Unset: the first 50 go to stderr.
     std::function<void(const char* message)> onError;
     SyncMode sync = SyncMode::Derived;
-    // A copy queue where the device has one (Caps::copyQueue). Off by default, and experimental until K2.d: two known
-    // cross-queue holes in the derivation (a declared write dropping a copy-queue wait, an upload prepended ahead of a
-    // copy-queue write; disabled tests DISABLED_K2d_* in tests/sync_test.cpp) can be reached by opting in.
+    // A copy queue where the device has one (Caps::copyQueue). Off by default (an opt-in, by C1's ruling, until the
+    // checker that judges its synchronisation has been re-reviewed).
     bool copyQueue = false;
     // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed
     // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
