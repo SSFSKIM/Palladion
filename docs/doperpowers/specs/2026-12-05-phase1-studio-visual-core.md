@@ -304,7 +304,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - Mathematics scenes join `examples/` as trunk becomes able to render them.
 - **Edges:** `blocked-by: C1` (may dispatch when `G2` is on trunk); `blocks: C10`. Its coverage acceptance closes when the entries it routes to `C2` and `C5` have landed there.
 - **Contracts:** root `I1`, `I2`, `I3`, `I5`.
-- **Design inheritance:** root `I1`; `S2` verdict; `A1`, `A5`.
+- **Design inheritance:** root `I1`; `S2` verdict; `A1`, `A5`. From `C1`'s `K1.c` (advisory, 2026-12-07): a beat's length in frames depends only on the beat and its constraints (an interval's bounds are honoured to within one frame, outward; relative constraints are exact), so an upstream edit moves later beats by whole frames and they keep their frame keys, and an unanchored chain of beats of fractional frame length drifts by up to half a frame per beat (five `beat(0.1)` at 24 fps take 10 frames). A timing idiom that must reach a nominal end pins it with a cue or a pinned total; hard offsets from a sequence's start round inward and can be infeasible. Manim CE runs each `play` for `ceil(run_time · fps)` frames (`np.arange(0, run_time, 1/fps)` in 0.20.1), so Manim drifts upward on fractional run times too, and frame-index parity with Manim holds only where run times are whole frames: parity scenes register their frames there.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`. Its grain is settled at dispatch against the coverage table: a `plan`, or a decomposing run if the table trips the split signals.
 
