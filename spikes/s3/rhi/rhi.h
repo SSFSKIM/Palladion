@@ -12,12 +12,15 @@
 //    is visible to every later pass. Backends synchronise at pass boundaries; there is no barrier API.
 //  * Resources reach shaders only through immutable bind groups, at most four per pipeline. There are no
 //    dynamic offsets and no push constants; per-draw data is indexed with a per-instance vertex attribute.
+//    (Draws workstream, behind caps: push constants per draw, and array bindings used as resource tables.)
 //  * Clip space is x right, y up, z in [0,1]; framebuffer origin is top-left; front faces are CCW by default.
 //  * Buffer<->texture copies state bytesPerRow, a multiple of 256.
 //  * Sample counts are 1 or 4. A multisampled texture can be an attachment and a textureLoad source, nothing else.
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <span>
 #include <string>
@@ -91,6 +94,7 @@ class Sampler  { public: virtual ~Sampler() = default; };
 // Binding: at most four groups; layouts carry what core WebGPU validates and the native APIs ignore.
 // ---------------------------------------------------------------------------------------------------------
 constexpr uint32_t kMaxBindGroups = 4;
+constexpr uint32_t kPushConstantSlot = kMaxBindGroups;   // Metal argument-table buffer slot of the push block (see RenderPipelineDesc)
 
 enum class BindingType {
     UniformBuffer,
@@ -108,6 +112,12 @@ struct BindGroupLayoutEntry {
     BindingType type = BindingType::UniformBuffer;
     TextureSampleType sampleType = TextureSampleType::Float;  // Texture only
     bool multisampled = false;                                // Texture only
+    // Resource table (draws workstream): count > 1 makes the binding an array of `count` resources, Slang
+    // `Texture2D t[count]` (a sized array: Slang's Metal target emits an unsized one as a flexible array member,
+    // which the Metal compiler rejects). Elements the shader never reads may stay unwritten (partially bound).
+    // On Metal the elements occupy consecutive argument-buffer slots, so later fields of the same ParameterBlock
+    // move by count - 1 slots; keep the array the block's last field. Needs count <= caps().maxBindingArrayCount.
+    uint32_t count = 1;
 };
 struct BindGroupLayoutDesc { std::span<const BindGroupLayoutEntry> entries; const char* label = ""; };
 class BindGroupLayout { public: virtual ~BindGroupLayout() = default; std::vector<BindGroupLayoutEntry> entries; };
@@ -117,6 +127,7 @@ struct BindGroupEntry {
     Buffer* buffer = nullptr; uint64_t offset = 0; uint64_t size = 0;   // size 0 = whole buffer
     Texture* texture = nullptr;
     Sampler* sampler = nullptr;
+    uint32_t arrayElement = 0;       // element of an array binding (BindGroupLayoutEntry::count > 1)
 };
 struct BindGroupDesc { BindGroupLayout* layout = nullptr; std::span<const BindGroupEntry> entries; const char* label = ""; };
 class BindGroup { public: virtual ~BindGroup() = default; };
@@ -165,6 +176,12 @@ struct RenderPipelineDesc {
     CullMode cullMode = CullMode::None;
     uint32_t sampleCount = 1;
     const char* label = "";
+    // Push constants (draws workstream): bytes of the pipeline's push block, visible to the vertex and fragment
+    // stages and set per draw with RenderPass::setPushConstants. Declared in Slang as
+    // `[[vk::push_constant]] ConstantBuffer<T> name : register(b4, space4)` (b4 = kPushConstantSlot: Slang then emits
+    // [[buffer(4)]] on Metal and a PushConstant block on SPIR-V; plain register(b4) would claim space 0 and move every
+    // ParameterBlock up one set on SPIR-V). 0 = none; <= caps().maxPushConstantBytes.
+    uint32_t pushConstantBytes = 0;
 };
 class RenderPipeline { public: virtual ~RenderPipeline() = default; };
 
@@ -218,6 +235,13 @@ public:
     virtual void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0) = 0;
     virtual void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t baseVertex = 0, uint32_t firstInstance = 0) = 0;
     virtual void end() = 0;
+    // Push constants (draws workstream): replaces the bound pipeline's push block (offset 0, `bytes` <=
+    // RenderPipelineDesc::pushConstantBytes) for the draws that follow. Only when caps().maxPushConstantBytes > 0.
+    virtual void setPushConstants(const void* data, uint32_t bytes) {
+        (void)data; (void)bytes;
+        fprintf(stderr, "[rhi] setPushConstants is not supported by this backend (caps().maxPushConstantBytes == 0)\n");
+        abort();
+    }
 };
 
 class ComputePass {
@@ -254,6 +278,8 @@ struct Caps {
     bool rg32FloatMsaa = false; // RG32Float as a 4x multisampled attachment (never on core WebGPU)
     uint64_t maxStorageBufferBindingSize = 0;
     uint32_t maxColorAttachmentBytesPerSample = 0;  // 0 = unlimited (native)
+    uint32_t maxPushConstantBytes = 0;   // 0 = no push constants (RenderPass::setPushConstants unsupported)
+    uint32_t maxBindingArrayCount = 0;   // largest BindGroupLayoutEntry::count; 0 = no array bindings
 };
 
 struct MemoryStats {
@@ -309,6 +335,7 @@ public:
 struct DeviceOptions {
     bool validation = true;     // Vulkan: Khronos validation + synchronization validation when the layer is present
     const char* adapterHint = "";  // Vulkan: substring of the wanted device name ("" = first discrete, else first)
+    bool bindingArrays = false;    // Vulkan: enable the descriptor-indexing features array bindings need (caps().maxBindingArrayCount)
 };
 
 // Each backend translation unit defines one of these; a build links the ones its platform has.

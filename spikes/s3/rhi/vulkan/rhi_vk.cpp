@@ -118,7 +118,7 @@ struct VkBufferImpl : Buffer {
 };
 struct VkSamplerImpl : Sampler { VkSampler sampler = VK_NULL_HANDLE; };
 struct VkBindGroupLayoutImpl : BindGroupLayout { VkDescriptorSetLayout layout = VK_NULL_HANDLE; };
-struct VkBindGroupImpl : BindGroup { VkDescriptorSet set = VK_NULL_HANDLE; };
+struct VkBindGroupImpl : BindGroup { VkDescriptorSet set = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; };
 struct VkShaderModuleImpl : ShaderModule { VkShaderModule module = VK_NULL_HANDLE; std::string entry; ShaderStage stage; };
 struct VkRenderPipelineImpl : RenderPipeline { VkPipeline pipeline = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; };
 struct VkComputePipelineImpl : ComputePipeline { VkPipeline pipeline = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; };
@@ -160,6 +160,9 @@ struct VkRenderPassImpl final : RenderPass {
     }
     void drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t baseVertex, uint32_t firstInstance) override {
         vkCmdDrawIndexed(cmd, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
+    }
+    void setPushConstants(const void* data, uint32_t bytes) override {   // draws workstream
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, bytes, data);
     }
     void end() override;
 };
@@ -412,6 +415,32 @@ public:
         e2.features.sampleRateShading = e2.features.independentBlend = e2.features.fragmentStoresAndAtomics = e2.features.shaderInt16 = VK_TRUE;
         e2.pNext = &e12;
 
+        // ---- draws workstream: array bindings (descriptor indexing), enabled only when DeviceOptions::bindingArrays.
+        // A binding with BindGroupLayoutEntry::count > 1 is a sized descriptor array indexed by a dynamically uniform
+        // value (shaderSampledImageArrayDynamicIndexing) and partially bound (descriptorBindingPartiallyBound).
+        bool bindingArrays = opt.bindingArrays && f12.descriptorBindingPartiallyBound && f2.features.shaderSampledImageArrayDynamicIndexing;
+        if (opt.bindingArrays && !bindingArrays) fprintf(stderr, "[vulkan] binding arrays requested but descriptorBindingPartiallyBound / shaderSampledImageArrayDynamicIndexing is missing\n");
+        if (bindingArrays) {
+            e12.descriptorBindingPartiallyBound = VK_TRUE;
+            e2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+        }
+        if (getenv("S3_VK_MANIFEST")) {
+            VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+            VkPhysicalDeviceProperties2 pp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            pp2.pNext = &p12;
+            vkGetPhysicalDeviceProperties2(phys, &pp2);
+            fprintf(stderr, "[vulkan][manifest] draws: maxPushConstantsSize=%u descriptorIndexing=%d runtimeDescriptorArray=%d partiallyBound=%d variableCount=%d "
+                            "sampledImageUpdateAfterBind=%d sampledImageArrayDynamicIndexing=%d sampledImageArrayNonUniformIndexing=%d(native %d) maxPerStageDescriptorSampledImages=%u "
+                            "maxDescriptorSetSampledImages=%u maxPerStageDescriptorUpdateAfterBindSampledImages=%u maxDescriptorSetUpdateAfterBindSampledImages=%u "
+                            "maxBoundDescriptorSets=%u minUniformBufferOffsetAlignment=%llu\n",
+                    props.limits.maxPushConstantsSize, f12.descriptorIndexing, f12.runtimeDescriptorArray, f12.descriptorBindingPartiallyBound, f12.descriptorBindingVariableDescriptorCount,
+                    f12.descriptorBindingSampledImageUpdateAfterBind, f2.features.shaderSampledImageArrayDynamicIndexing, f12.shaderSampledImageArrayNonUniformIndexing,
+                    p12.shaderSampledImageArrayNonUniformIndexingNative, props.limits.maxPerStageDescriptorSampledImages, props.limits.maxDescriptorSetSampledImages,
+                    p12.maxPerStageDescriptorUpdateAfterBindSampledImages, p12.maxDescriptorSetUpdateAfterBindSampledImages, props.limits.maxBoundDescriptorSets,
+                    (unsigned long long)props.limits.minUniformBufferOffsetAlignment);
+        }
+        // ---- end draws workstream
+
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, nullptr);
         std::vector<VkQueueFamilyProperties> qf(n);
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, qf.data());
@@ -483,6 +512,8 @@ public:
         caps_.rg32FloatMsaa = msaa4(VK_FORMAT_R32G32_SFLOAT);
         caps_.maxStorageBufferBindingSize = props.limits.maxStorageBufferRange;
         caps_.maxColorAttachmentBytesPerSample = 0;
+        caps_.maxPushConstantBytes = props.limits.maxPushConstantsSize;   // draws workstream
+        caps_.maxBindingArrayCount = bindingArrays ? std::min(props.limits.maxPerStageDescriptorSampledImages, props.limits.maxDescriptorSetSampledImages) : 0;
         if (getenv("S3_VK_MANIFEST")) {
             struct F { const char* name; VkFormat f; bool color; };
             F fs[] = {{"rgba16float", VK_FORMAT_R16G16B16A16_SFLOAT, true}, {"rg16uint", VK_FORMAT_R16G16_UINT, true}, {"rgba8uint", VK_FORMAT_R8G8B8A8_UINT, true},
@@ -622,8 +653,18 @@ public:
         auto* l = new VkBindGroupLayoutImpl;
         l->entries.assign(d.entries.begin(), d.entries.end());
         std::vector<VkDescriptorSetLayoutBinding> bs;
-        for (auto& e : d.entries) bs.push_back({e.binding, descType(e.type), 1, stageFlags(e.visibility), nullptr});
+        std::vector<VkDescriptorBindingFlags> flags;   // draws workstream: array bindings are partially bound
+        bool anyArray = false;
+        for (auto& e : d.entries) {
+            bs.push_back({e.binding, descType(e.type), e.count, stageFlags(e.visibility), nullptr});
+            flags.push_back(e.count > 1 ? VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT : 0);
+            anyArray |= e.count > 1;
+        }
+        VkDescriptorSetLayoutBindingFlagsCreateInfo fi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+        fi.bindingCount = uint32_t(flags.size());
+        fi.pBindingFlags = flags.data();
         VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        if (anyArray) ci.pNext = &fi;
         ci.bindingCount = uint32_t(bs.size());
         ci.pBindings = bs.data();
         VK_CHECK(vkCreateDescriptorSetLayout(dev, &ci, nullptr, &l->layout));
@@ -637,7 +678,13 @@ public:
         ai.descriptorPool = descPool;
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = &l->layout;
-        VK_CHECK(vkAllocateDescriptorSets(dev, &ai, &g->set));
+        g->pool = descPool;
+        VkResult ar = vkAllocateDescriptorSets(dev, &ai, &g->set);
+        if (ar == VK_ERROR_OUT_OF_POOL_MEMORY || ar == VK_ERROR_FRAGMENTED_POOL) {   // draws workstream: grow by another pool
+            g->pool = ai.descriptorPool = growPool(l->entries);
+            ar = vkAllocateDescriptorSets(dev, &ai, &g->set);
+        }
+        VK_CHECK(ar);
         std::vector<VkWriteDescriptorSet> writes(d.entries.size());
         std::vector<VkDescriptorBufferInfo> bi(d.entries.size());
         std::vector<VkDescriptorImageInfo> ii(d.entries.size());
@@ -650,6 +697,7 @@ public:
             w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             w.dstSet = g->set;
             w.dstBinding = e.binding;
+            w.dstArrayElement = e.arrayElement;
             w.descriptorCount = 1;
             w.descriptorType = descType(le->type);
             if (e.buffer) {
@@ -679,12 +727,37 @@ public:
         return m;
     }
 
-    VkPipelineLayout makeLayout(std::span<BindGroupLayout* const> ls) {
+    // draws workstream: when the descriptor pool runs out, bind groups come from further pools, each sized for at
+    // least 16384 sets and for the layout that did not fit (a resource table can hold 10^5 descriptors).
+    VkDescriptorPool growPool(const std::vector<BindGroupLayoutEntry>& entries) {
+        uint32_t need[4] = {};
+        for (auto& e : entries) {
+            VkDescriptorType t = descType(e.type);
+            need[t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? 0 : t == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ? 1 : t == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ? 2 : 3] += e.count;
+        }
+        const uint32_t kSets = 16384;
+        VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, std::max(kSets, need[0])}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, std::max(kSets, need[1])},
+                                        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(kSets, need[2])}, {VK_DESCRIPTOR_TYPE_SAMPLER, std::max(kSets, need[3])}};
+        VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        dpi.maxSets = kSets;
+        dpi.poolSizeCount = 4;
+        dpi.pPoolSizes = sizes;
+        VK_CHECK(vkCreateDescriptorPool(dev, &dpi, nullptr, &descPool));
+        return descPool;
+    }
+
+    VkPipelineLayout makeLayout(std::span<BindGroupLayout* const> ls, uint32_t pushConstantBytes = 0) {
         std::vector<VkDescriptorSetLayout> sl;
         for (auto* l : ls) sl.push_back(static_cast<VkBindGroupLayoutImpl*>(l)->layout);
         VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         ci.setLayoutCount = uint32_t(sl.size());
         ci.pSetLayouts = sl.data();
+        VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, pushConstantBytes};   // draws workstream
+        if (pushConstantBytes) {
+            ci.pushConstantRangeCount = 1;
+            ci.pPushConstantRanges = &pcr;
+        }
         VkPipelineLayout pl;
         VK_CHECK(vkCreatePipelineLayout(dev, &ci, nullptr, &pl));
         return pl;
@@ -692,7 +765,7 @@ public:
 
     RenderPipeline* createRenderPipeline(const RenderPipelineDesc& d) override {
         auto* p = new VkRenderPipelineImpl;
-        p->layout = makeLayout(d.bindGroupLayouts);
+        p->layout = makeLayout(d.bindGroupLayouts, d.pushConstantBytes);
         auto* vs = static_cast<VkShaderModuleImpl*>(d.vertex);
         auto* fs = static_cast<VkShaderModuleImpl*>(d.fragment);
         VkPipelineShaderStageCreateInfo stages[2] = {};
@@ -808,7 +881,7 @@ public:
         // Descriptor sets may still be referenced by pending commands; the spike frees them only when idle.
         wait(lastSerial);
         auto* x = static_cast<VkBindGroupImpl*>(g);
-        vkFreeDescriptorSets(dev, descPool, 1, &x->set);
+        vkFreeDescriptorSets(dev, x->pool, 1, &x->set);
         delete x;
     }
 

@@ -42,6 +42,13 @@ namespace {
 constexpr NSUInteger kVertexSlotBase = 20;     // argument-table buffer slots 20.. hold vertex buffers; 0..3 hold bind groups
 constexpr NSUInteger kMaxTimestamps = 256;
 constexpr uint64_t kBindArenaBytes = 4u << 20;
+// draws workstream: push constants. Metal 4 encoders have no setBytes; the push block is copied into a shared
+// chunk owned by the encoder (recycled by SubmitSerial) and its GPU address goes into argument-table slot
+// kPushConstantSlot, which Metal snapshots with the draw. 16-byte alignment: Apple's feature-set tables give a 4-byte
+// minimum constant-buffer offset alignment for Apple7+; 16 keeps float4 members naturally aligned.
+constexpr uint64_t kPushChunkBytes = 4u << 20;
+constexpr uint64_t kPushAlign = 16;
+constexpr uint32_t kMaxPushBytes = 4096;   // Apple's setBytes limit, kept as the interface's bound (the ring has none)
 
 MTLPixelFormat toMtl(Format f) {
     switch (f) {
@@ -89,7 +96,7 @@ MTLBlendOperation toMtl(BlendOp o) { return o == BlendOp::Add ? MTLBlendOperatio
 struct MtlTextureImpl : Texture { id<MTLTexture> tex; uint64_t bytes = 0; };
 struct MtlBufferImpl : Buffer { id<MTLBuffer> buf; };
 struct MtlSamplerImpl : Sampler { id<MTLSamplerState> sampler; };
-struct MtlBindGroupLayoutImpl : BindGroupLayout { uint32_t slotCount = 0; };
+struct MtlBindGroupLayoutImpl : BindGroupLayout { uint32_t slotCount = 0; std::vector<uint32_t> slotOf; };   // slotOf[binding]: first argument-buffer slot
 struct MtlBindGroupImpl : BindGroup { MTLGPUAddress address = 0; uint64_t arenaOffset = 0; uint32_t slotCount = 0; };
 struct MtlShaderModuleImpl : ShaderModule { id<MTLLibrary> library; NSString* entry; };
 struct MtlRenderPipelineImpl : RenderPipeline {
@@ -101,6 +108,7 @@ struct MtlComputePipelineImpl : ComputePipeline { id<MTLComputePipelineState> st
 
 class MtlDeviceImpl;
 struct MtlEncoderImpl;
+struct MtlPushChunk { id<MTLBuffer> buf; uint8_t* cpu = nullptr; MTLGPUAddress gpu = 0; };
 
 struct MtlRenderPassImpl final : RenderPass {
     MtlEncoderImpl* enc = nullptr;
@@ -144,6 +152,7 @@ struct MtlRenderPassImpl final : RenderPass {
                        baseVertex:baseVertex
                      baseInstance:firstInstance];
     }
+    void setPushConstants(const void* data, uint32_t bytes) override;   // draws workstream
     void end() override;
 };
 
@@ -169,6 +178,9 @@ struct MtlEncoderImpl final : CommandEncoder {
     MtlRenderPassImpl rp;
     MtlComputePassImpl cp;
     bool timestampsInvalidated = false;
+    std::vector<MtlPushChunk> pushChunks;   // draws workstream: push-constant storage written by this encoder
+    uint64_t pushUsed = kPushChunkBytes;
+    MTLGPUAddress pushData(const void* data, uint32_t bytes);
 
     RenderPass* beginRenderPass(const RenderPassDesc& d) override;
     ComputePass* beginComputePass(const char* label) override;
@@ -227,6 +239,22 @@ public:
     std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
     struct Garbage { SubmitSerial serial; id<MTLAllocation> resource; };
     std::deque<Garbage> garbage;
+    std::vector<MtlPushChunk> freePushChunks;                       // draws workstream
+    std::deque<std::pair<MtlPushChunk, SubmitSerial>> busyPushChunks;
+    MtlPushChunk takePushChunk() {
+        if (!freePushChunks.empty()) {
+            MtlPushChunk c = freePushChunks.back();
+            freePushChunks.pop_back();
+            return c;
+        }
+        MtlPushChunk c;
+        c.buf = [device newBufferWithLength:kPushChunkBytes options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+        c.buf.label = @"rhi push constants";
+        c.cpu = static_cast<uint8_t*>(c.buf.contents);
+        c.gpu = c.buf.gpuAddress;
+        track(c.buf);
+        return c;
+    }
     struct Upload { id<MTLBuffer> staging; id<MTLBuffer> dst; uint64_t offset, size; };
     std::vector<Upload> uploads;
     id<MTL4CommandBuffer> uploadCmd;
@@ -272,6 +300,10 @@ public:
         caps_.rg32FloatMsaa = true;
         caps_.maxStorageBufferBindingSize = device.maxBufferLength;
         caps_.maxColorAttachmentBytesPerSample = 0;
+        caps_.maxPushConstantBytes = kMaxPushBytes;   // draws workstream
+        // Apple's feature-set tables: 1M textures per stage from an argument buffer (Apple6+); the bind-group arena
+        // (kBindArenaBytes / 8 slots, shared by every bind group) is the tighter bound here.
+        caps_.maxBindingArrayCount = device.argumentBuffersSupport == MTLArgumentBuffersTier2 ? uint32_t(kBindArenaBytes / 8 / 2) : 0;
         if (getenv("S3_MTL_MANIFEST")) {
             MTLSamplePosition pos[4];
             [device getDefaultSamplePositions:pos count:4];
@@ -280,6 +312,9 @@ public:
             fprintf(stderr, "[metal4][manifest] Apple GPU family: apple7=%d apple8=%d apple9=%d metal4=%d; maxBufferLength=%llu; timestampFrequency=%llu Hz\n",
                     [device supportsFamily:MTLGPUFamilyApple7], [device supportsFamily:MTLGPUFamilyApple8], [device supportsFamily:MTLGPUFamilyApple9],
                     [device supportsFamily:MTLGPUFamilyMetal4], (unsigned long long)device.maxBufferLength, (unsigned long long)freq);
+            fprintf(stderr, "[metal4][manifest] draws: argumentBuffersSupport=tier%d maxArgumentBufferSamplerCount=%lu push constants: ring chunks of %llu bytes, slot %u\n",
+                    device.argumentBuffersSupport == MTLArgumentBuffersTier2 ? 2 : 1, (unsigned long)device.maxArgumentBufferSamplerCount,
+                    (unsigned long long)kPushChunkBytes, kPushConstantSlot);
         }
     }
 
@@ -347,7 +382,17 @@ public:
     BindGroupLayout* createBindGroupLayout(const BindGroupLayoutDesc& d) override {
         auto* l = new MtlBindGroupLayoutImpl;
         l->entries.assign(d.entries.begin(), d.entries.end());
-        for (auto& e : d.entries) l->slotCount = std::max(l->slotCount, e.binding + 1);
+        // A binding's slot is its field index plus the extra slots of the array bindings before it (Slang lays an
+        // array of N resources out as N consecutive 8-byte slots of the argument-buffer struct).
+        uint32_t maxBinding = 0;
+        for (auto& e : d.entries) maxBinding = std::max(maxBinding, e.binding);
+        l->slotOf.assign(maxBinding + 1, 0);
+        for (auto& e : d.entries) {
+            uint32_t extra = 0;
+            for (auto& f : d.entries) if (f.binding < e.binding) extra += f.count - 1;
+            l->slotOf[e.binding] = e.binding + extra;
+            l->slotCount = std::max(l->slotCount, e.binding + extra + e.count);
+        }
         return l;
     }
 
@@ -370,10 +415,12 @@ public:
             if (bindArenaUsed > kBindArenaBytes) { fprintf(stderr, "[metal4] bind-group arena exhausted\n"); abort(); }
         }
         uint64_t* slots = reinterpret_cast<uint64_t*>(static_cast<uint8_t*>(bindArena.contents) + g->arenaOffset);
+        if (l->slotCount > 1 && d.entries.size() < l->slotCount) memset(slots, 0, uint64_t(l->slotCount) * 8);   // partially bound tables
         for (auto& e : d.entries) {
-            if (e.buffer) slots[e.binding] = static_cast<MtlBufferImpl*>(e.buffer)->buf.gpuAddress + e.offset;
-            else if (e.texture) slots[e.binding] = static_cast<MtlTextureImpl*>(e.texture)->tex.gpuResourceID._impl;
-            else slots[e.binding] = static_cast<MtlSamplerImpl*>(e.sampler)->sampler.gpuResourceID._impl;
+            uint64_t& slot = slots[l->slotOf[e.binding] + e.arrayElement];
+            if (e.buffer) slot = static_cast<MtlBufferImpl*>(e.buffer)->buf.gpuAddress + e.offset;
+            else if (e.texture) slot = static_cast<MtlTextureImpl*>(e.texture)->tex.gpuResourceID._impl;
+            else slot = static_cast<MtlSamplerImpl*>(e.sampler)->sampler.gpuResourceID._impl;
         }
         g->address = bindArena.gpuAddress + g->arenaOffset;
         return g;
@@ -581,6 +628,7 @@ public:
         [queue signalEvent:event value:serial];
         busyAllocators.push_back({e->allocator, serial});
         if (uploadAllocator) busyAllocators.push_back({uploadAllocator, serial});
+        for (auto& c : e->pushChunks) busyPushChunks.push_back({c, serial});
         freeCommandBuffers.push_back(e->cmd);   // a Metal 4 command buffer is reusable as soon as it is committed
         delete e;
         return serial;
@@ -599,6 +647,10 @@ public:
         while (!busyAllocators.empty() && busyAllocators.front().serial <= completedSerial) {
             freeAllocators.push_back(busyAllocators.front().allocator);
             busyAllocators.pop_front();
+        }
+        while (!busyPushChunks.empty() && busyPushChunks.front().second <= completedSerial) {
+            freePushChunks.push_back(busyPushChunks.front().first);
+            busyPushChunks.pop_front();
         }
         while (!garbage.empty() && garbage.front().serial <= completedSerial) {
             [residency removeAllocation:garbage.front().resource];
@@ -664,6 +716,19 @@ RenderPass* MtlEncoderImpl::beginRenderPass(const RenderPassDesc& d) {
     [rp.re setArgumentTable:rp.table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
     return &rp;
 }
+MTLGPUAddress MtlEncoderImpl::pushData(const void* data, uint32_t bytes) {
+    pushUsed = (pushUsed + kPushAlign - 1) & ~(kPushAlign - 1);
+    if (pushUsed + bytes > kPushChunkBytes) {
+        pushChunks.push_back(dev->takePushChunk());
+        pushUsed = 0;
+    }
+    const MtlPushChunk& c = pushChunks.back();
+    memcpy(c.cpu + pushUsed, data, bytes);
+    MTLGPUAddress a = c.gpu + pushUsed;
+    pushUsed += bytes;
+    return a;
+}
+void MtlRenderPassImpl::setPushConstants(const void* data, uint32_t bytes) { [table setAddress:enc->pushData(data, bytes) atIndex:kPushConstantSlot]; }
 void MtlRenderPassImpl::end() {
     [re endEncoding];
     re = nil;
