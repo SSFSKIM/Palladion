@@ -1,0 +1,69 @@
+// Palladion schema: shared types and the two schema attributes (C1 FD4, contract Y1).
+//
+// Conventions every table in this directory follows (FD4, binding):
+// - Field ids are explicit and contiguous from zero. A union field takes two ids:
+//   its hidden `<name>_type` field is id N-1, the value id N.
+// - Every builder forces defaults, so every scalar is stored and -0.0 survives.
+//   Scene scalars are float64; nothing narrows before FrameSnapshot.
+// - Fields, enum values and union members are only ever appended. A package is
+//   rebuilt across schema versions, never migrated (ScenePackage.schema_version).
+// - The canonical hash (cpp/ir: canonical_hash) covers every field of every table
+//   except those marked `non_semantic`, by exact bit pattern, tagging tables by type
+//   and fields by id, and telling an absent sub-table from an empty one. An absent
+//   string or vector means the same as an empty one (object APIs lose the
+//   difference), so no field gives that difference meaning.
+// - A struct is hashed whole: its type name, then every member in declaration
+//   order by exact bits (padding excluded). Struct members carry no attribute
+//   (`non_semantic`, `baked_sink` and `id` are for table fields; a test enforces it).
+
+namespace palladion.schema;
+
+/// Excluded from the canonical hash: provenance, labels, builder version, tuning
+/// proven output-neutral. Changing such a field changes no key.
+attribute "non_semantic";
+
+/// A field whose value is baked at build: it rejects any value that depends on a
+/// RuntimeInput (RUNTIME_INPUT_IN_BAKED_SINK). The binding-time validator walks
+/// values to sinks by this attribute, so a new sink needs no validator code.
+attribute "baked_sink";
+
+/// A 256-bit engine hash (BLAKE3-256): resource addresses, keys.
+struct Hash256 { bytes:[ubyte:32]; }
+
+enum BlobHashAlgorithm : ubyte { Sha256 = 0 }
+
+/// An external blob, named as C6's blob store names it (SHA-256), with its algorithm.
+struct BlobDigest { algorithm:BlobHashAlgorithm; bytes:[ubyte:32]; }
+
+/// An exact rational, e.g. a frame rate of 24000/1001.
+struct Rational { num:long; den:long; }
+
+struct Vec2 { x:double; y:double; }
+struct Vec3 { x:double; y:double; z:double; }
+
+struct Vec2f { x:float; y:float; }
+struct Vec3f { x:float; y:float; z:float; }
+struct Vec4f { x:float; y:float; z:float; w:float; }
+/// Column-major 4x4, acting on column vectors.
+struct Mat4f { m:[float:16]; }
+/// A 2D affine map [a b c d e f]: x' = a x + c y + e, y' = b x + d y + f.
+struct Affine2f { m:[float:6]; }
+
+/// A resource of the package: an index into ScenePackage.resources. A built
+/// package sorts that table by hash, so indices are canonical and the hash of the
+/// table covers every resource's bytes.
+struct ResourceRef { index:uint; }
+
+/// Where an author wrote something (file:line), for diagnostics. Never semantic.
+table Provenance {
+  file:string (id: 0);
+  line:uint (id: 1);
+}
+
+/// Path verbs, shared by PathData resources and inline snapshot paths.
+enum PathVerb : ubyte { MoveTo = 0, LineTo = 1, QuadTo = 2, CubicTo = 3, Close = 4 }
+
+enum FillRule : ubyte { NonZero = 0, EvenOdd = 1 }
+
+/// How a node's colour values are interpreted (root I4).
+enum RadiometricDomain : ubyte { Inherit = 0, DisplayReferred = 1, SceneReferred = 2 }

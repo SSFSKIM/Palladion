@@ -16,6 +16,7 @@ Automated AI-studio 2D/3D/math/generative-media animation engine: agents write d
 ## Traps
 
 - The repository is public: no session approves a fork's workflow run (the fork controls its own copy of the workflow), and nothing posted or uploaded names the owner's machines beyond the aliases `mini` and `palladion-l4`.
+- Nothing derived from the owner's videos, and no GPL-licensed font or data derived from one (in New Computer Modern: `NewCM10-Regular`, Typst's default text face; `NewCMUncial`; the Devanagari faces), is committed or pushed, or linked into the engine: the repository's licence is undecided and the owner's material stays private. Spike branches stay local because some hold such captures. A GUST-licensed font, patched or as derived data, is committed with its licence text and a notice of what changed, and a patched font is renamed.
 - Code reaches `main` only through `tools/land`; every writer to `main`, documents included, holds `.git/palladion-land.lock` while it commits and pushes (`.doperpowers/repo-facts.md`).
 
 ## Core Invariants

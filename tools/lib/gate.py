@@ -3,6 +3,7 @@
   tools/gate list [--json]
   tools/gate run <job|group>... [--host h1,h2] [--as h1,h2] [--run-dir DIR]
                  [--post] [--resume] [--skip-consumers] [--no-remote]
+  tools/gate blobs run <manifest> '<command>' | add <manifest> <name> <file>
   tools/gate ci-workflow [--check]
 
 Jobs live in ci/jobs.d/*.toml as `[[job]]` entries; several files may add
@@ -17,11 +18,16 @@ entry's keys:
             hosts, under $PALLADION_GATE_INPUTS/<job>/<host>/  (optional)
   groups    groups the job belongs to, e.g. "premerge", "xbackend" (optional)
   timeout   minutes, per entry (default 60)
+  blobs     a manifest of blobs from the blob store the entry reads, under
+            $PALLADION_GATE_BLOBS/<name> (optional; never on a hosted-runner
+            host; see tools/lib/gate_blobs.py)
 
 A job's entries for one host form one node; nodes on one machine run one at a
 time in dependency order, machines run in parallel. A command sees
 $PALLADION_ARTIFACTS (its output directory), $PALLADION_GATE_HOST,
-$PALLADION_GATE_JOB and, when it consumes, $PALLADION_GATE_INPUTS. Logs and
+$PALLADION_GATE_JOB, when it consumes $PALLADION_GATE_INPUTS, and when it names
+a blob manifest $PALLADION_GATE_BLOBS (the blobs are in that host's store, sent
+from this machine's when missing, size and hash checked there). Logs and
 artifacts land in a run directory outside the repository
 (~/.local/share/palladion-gate/runs/<id>/<host>/<job>/). Remote hosts are reached
 through tools/on, which syncs the worktree first; on each machine, gate jobs
@@ -51,10 +57,12 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import gate_blobs
+
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout"}
+ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs"}
 HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots"}
 KEEP_RUNS_DAYS = 14
 
@@ -76,6 +84,8 @@ class Entry:
     groups: list[str]
     timeout: float
     source: str
+    blobs: str | None = None  # the manifest's path
+    manifest: list[dict] | None = None  # its blobs (read when the configuration comes from disk)
 
 
 @dataclass
@@ -93,7 +103,9 @@ class Config:
 
 
 def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
-    """Read ci/hosts.toml and ci/jobs.d/*.toml (or `sources`: path -> text, for land)."""
+    """Read ci/hosts.toml and ci/jobs.d/*.toml (or `sources`: path -> text, for land,
+    which leaves blob manifests unread)."""
+    from_disk = sources is None
     if sources is None:
         sources = {"ci/hosts.toml": (root / "ci/hosts.toml").read_text()}
         for p in sorted((root / "ci/jobs.d").glob("*.toml")):
@@ -126,8 +138,20 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             for c in consumes:
                 if set(c) != {"job", "hosts"}:
                     raise GateError(f"{path}: job {raw['name']!r}: consumes entries are {{job, hosts}}")
-            entries.append(Entry(raw["name"], raw["run"], list(raw["hosts"]), list(raw.get("needs", [])),
-                                 consumes, list(raw.get("groups", [])), float(raw.get("timeout", 60)), path))
+            entry = Entry(raw["name"], raw["run"], list(raw["hosts"]), list(raw.get("needs", [])),
+                          consumes, list(raw.get("groups", [])), float(raw.get("timeout", 60)), path)
+            if "blobs" in raw:
+                try:
+                    entry.blobs = gate_blobs.check_path(raw["blobs"])
+                    if from_disk:
+                        entry.manifest = gate_blobs.load_manifest(root, entry.blobs)
+                except gate_blobs.BlobError as e:
+                    raise GateError(f"{path}: job {raw['name']!r}: {e}")
+                hosted = [h for h in raw["hosts"] if hosts[h].get("ci")]
+                if hosted:
+                    raise GateError(f"{path}: job {raw['name']!r} reads blobs, so it never runs on the hosted "
+                                    f"runner, and {', '.join(hosted)} is that runner's host")
+            entries.append(entry)
     cfg = Config(hosts, entries)
     for e in entries:
         cfg.jobs.setdefault(e.name, []).append(e)
@@ -285,7 +309,24 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
                 "PALLADION_GATE_RUN_ID": run_id})
     if (d / "inputs").is_dir():
         env["PALLADION_GATE_INPUTS"] = str(d / "inputs")
-    for e in entries:
+    blob_dirs: dict[int, Path] = {}
+    if any(e.blobs for e in entries):
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            return "fail", "a job that reads blobs never runs on the hosted runner"
+        try:
+            store = gate_blobs.local_store(root)
+            for i, e in enumerate(entries):
+                if e.blobs:
+                    blob_dirs[i] = gate_blobs.prepare(store, root, e.blobs, e.manifest, d / "blobs" / str(i),
+                                                      f"{host}'s blob store")
+        except gate_blobs.BlobError as err:
+            log(f"=== {err}\n")
+            return "fail", str(err)
+    for i, e in enumerate(entries):
+        env.pop("PALLADION_GATE_BLOBS", None)
+        if i in blob_dirs:
+            env["PALLADION_GATE_BLOBS"] = str(blob_dirs[i])
+            log(f"=== blobs from {e.blobs}: {', '.join(b['name'] for b in e.manifest)}\n")
         log(f"=== {job}@{host} [{e.source}] $ {e.run}\n")
         proc = subprocess.Popen([str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run], cwd=root,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
@@ -387,6 +428,7 @@ class Machine:
         self.ssh = ssh
         self.commit = commit  # sync this commit's files instead of the working tree
         self.synced = False
+        self.blobs_there: set[str] = set()  # blobs this run found or put in the machine's store
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
                  slots: int) -> tuple[str, str]:
@@ -402,6 +444,15 @@ class Machine:
                 return execute_here(root, node.job, node.host, node.entries, d, log, run_id)
             finally:
                 slot.close()
+        wanted = self.blobs_wanted(node)
+        if wanted:  # before any network action: a blob this machine cannot supply fails the job here
+            store = gate_blobs.local_store(root)
+            missing = [f"{name} ({b}, named by {rel}) {why}" for b, (name, size, rel) in wanted.items()
+                       if (why := gate_blobs.problem(store, b, size, digest=False))]
+            if missing:
+                msg = f"blobs not usable in this machine's store ({store.root}), so nothing was sent: " + "; ".join(missing)
+                log(msg + "\n")
+                return "fail", msg
         on = [str(root / "tools/on"), node.host]
         if not self.synced:
             sync = ["--commit", self.commit] if self.commit else []
@@ -410,6 +461,9 @@ class Machine:
             if r.returncode:
                 return "fail", f"could not sync to {self.ssh}"
             self.synced = True
+        why = self.send_blobs(root, wanted, on, log)
+        if why:
+            return "fail", why
         remote = f".local/share/palladion-gate/runs/{run_id}/{node.host}/{node.job}"
         for (j, h) in node.inputs:
             src = node_dir(run_dir, h, j) / "artifacts"
@@ -448,15 +502,56 @@ class Machine:
             return "fail", f"could not fetch the artifacts from {self.ssh}"
         return "pass", ""
 
+    @staticmethod
+    def blobs_wanted(node: Node) -> dict[str, tuple[str, int, str]]:
+        wanted: dict[str, tuple[str, int, str]] = {}
+        for e in node.entries:
+            for b in e.manifest or []:
+                wanted.setdefault(b["blob"], (b["name"], b["size"], e.blobs))
+        return wanted
+
+    def send_blobs(self, root: Path, wanted: dict, on: list[str], log) -> str:
+        """Put the node's blobs in the machine's store; the reason it could not, or ""."""
+        todo = [b for b in wanted if b not in self.blobs_there]
+        if not todo:
+            return ""
+        store = gate_blobs.local_store(root)
+        for attempt in range(4):
+            r = bounded([*on, "--no-sync", "tools/gate blobs status " + " ".join(f"{b}:{wanted[b][1]}" for b in todo)],
+                        TRANSFER_TIMEOUT)
+            line = next((x for x in r.stdout.splitlines() if x.startswith("gate-blobs: ")), None)
+            if r.returncode or line is None:
+                log(r.stdout + r.stderr)
+                return f"could not read {self.ssh}'s blob store"
+            have = json.loads(line[len("gate-blobs: "):])["blobs"]
+            need = [b for b in todo if have[b]["problem"]]
+            if not need:
+                self.blobs_there.update(todo)
+                return ""
+            if attempt == 3:
+                break
+            for b in need:
+                name, size, _ = wanted[b]
+                offset = have[b]["partial"] if have[b]["partial"] <= size else 0
+                log(f"=== blobs: sending {name} ({b}) to {self.ssh}: {size - offset} bytes"
+                    f"{f', resuming after {offset}' if offset else ''} ({have[b]['problem']} there)\n")
+                with open(store.path(b), "rb") as f:
+                    f.seek(offset)
+                    r = bounded([*on, "--no-sync", f"tools/gate blobs receive {b} {size} {offset}"],
+                                TRANSFER_TIMEOUT + size / 1e6, stdin=f)
+                log(r.stdout + r.stderr)
+        return "could not deliver blobs to " + self.ssh + ": " + ", ".join(wanted[b][0] for b in need)
+
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30",
        "-o", "ServerAliveCountMax=4"]
 TRANSFER_TIMEOUT = 30 * 60
 
 
-def bounded(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
+def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedProcess:
     """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies."""
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
     try:
         out, err = p.communicate(timeout=timeout)
         return subprocess.CompletedProcess(cmd, p.returncode, out, err)
@@ -677,6 +772,8 @@ def cmd_list(a) -> int:
                 extra.append("needs " + ",".join(e.needs))
             if e.consumes:
                 extra.append("consumes " + ",".join(f"{c['job']}@{'+'.join(c['hosts'])}" for c in e.consumes))
+            if e.blobs:
+                extra.append(f"blobs {e.blobs}")
             print(f"  {j:16} [{','.join(e.hosts)}] {e.source}  {'; '.join(extra)}")
             print(f"  {'':16}   $ {e.run}")
     return 0
@@ -807,6 +904,33 @@ def cmd_ci_workflow(a) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ blobs
+
+def cmd_blobs(a) -> int:
+    try:
+        if a.blobs_cmd == "run":
+            return gate_blobs.run_with(ROOT, a.manifest, a.command)
+        if a.blobs_cmd == "add":
+            entry = gate_blobs.add(ROOT, a.manifest, a.name, Path(a.file))
+            print(json.dumps(entry))
+            return 0
+        store = gate_blobs.local_store(ROOT)
+        if a.blobs_cmd == "status":
+            items = []
+            for it in a.items:
+                blob, _, size = it.rpartition(":")
+                gate_blobs.hex_of(blob)
+                items.append((blob, int(size)))
+            print("gate-blobs: " + json.dumps(gate_blobs.status(store, items)))
+            return 0
+        rc, msg = gate_blobs.receive(store, a.blob, a.size, a.offset, sys.stdin.buffer)
+        print(f"gate-blobs: {a.blob}: {msg}")
+        return rc
+    except gate_blobs.BlobError as e:
+        print(f"tools/gate blobs: {e}", file=sys.stderr)
+        return 1
+
+
 # ------------------------------------------------------------------ main
 
 def main(argv=None) -> int:
@@ -836,6 +960,23 @@ def main(argv=None) -> int:
     p.add_argument("--group", action="append")
     p.add_argument("--expect-commit")
     p.set_defaults(fn=cmd_exec)
+    p = sub.add_parser("blobs", help="blobs from the blob store that jobs read (tools/lib/gate_blobs.py)")
+    bsub = p.add_subparsers(dest="blobs_cmd", required=True)
+    q = bsub.add_parser("run", help="run a job's command here with the manifest's blobs from this machine's store "
+                                    "at $PALLADION_GATE_BLOBS, as the gate would")
+    q.add_argument("manifest")
+    q.add_argument("command", help="a bash command line, run from the repository root inside tools/env")
+    q = bsub.add_parser("add", help="put a file in this machine's blob store and write its manifest entry")
+    q.add_argument("manifest")
+    q.add_argument("name")
+    q.add_argument("file")
+    q = bsub.add_parser("status", help=argparse.SUPPRESS)
+    q.add_argument("items", nargs="+")
+    q = bsub.add_parser("receive", help=argparse.SUPPRESS)
+    q.add_argument("blob")
+    q.add_argument("size", type=int)
+    q.add_argument("offset", type=int)
+    p.set_defaults(fn=cmd_blobs)
     p = sub.add_parser("ci-workflow", help=f"write {WORKFLOW} from ci/hosts.toml")
     p.add_argument("--check", action="store_true", help="fail if the committed file differs")
     p.set_defaults(fn=cmd_ci_workflow)

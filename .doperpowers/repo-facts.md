@@ -27,6 +27,17 @@ requirements and never relaxes a plan.
   `python/palladion_materializer/src` on `PYTHONPATH`.
 - Build: `tools/env cmake --preset release && tools/env cmake --build --preset release`.
   The sanitizer build is the `sanitize` preset (address and undefined-behaviour).
+  Under it, ASan's container-overflow detection stays on for our code.
+  - On macOS, libc++ marks a `std::vector`'s unused capacity for ASan only in code built with
+    ASan.
+  - If a test links a C++ library built without ASan, and that library grows a container whose
+    instantiation the test also uses, ASan reports a `heap-buffer-overflow` that is not one.
+  - For this reason the preset compiles GoogleTest from source in the build itself
+    (`googletest-src` in `deps.lock`), with the build's own compiler and sanitizer flags.
+  - If your test links another such library that hands containers to our code, ask the C1
+    session to build it the same way. Do not turn the detection off.
+  - Only while you wait for that may you scope `ASAN_OPTIONS=detect_container_overflow=0` to
+    that one test on Apple, with the reason in a comment.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
@@ -53,6 +64,23 @@ requirements and never relaxes a plan.
   `["xbackend"]`. A cross-host comparison is a job on `cross` with
   `consumes = [{ job = "<job>", hosts = ["mac", "l4"] }]`. It reads
   `$PALLADION_GATE_INPUTS/<job>/<host>/`.
+- Test data that is never committed lives in the blob store, and the gate delivers it:
+  - Declare it in a committed manifest:
+    `tools/gate blobs add ci/blobs/<child>.json <name> <file>` stores the file in this Mac's
+    store and writes the entry `{"name", "blob": "sha256:…", "size"}`.
+  - The job entry names the manifest with `blobs = "ci/blobs/<child>.json"` and reads
+    `$PALLADION_GATE_BLOBS/<name>`.
+  - Before the job runs, the gate puts each blob into the host's store over ssh, resuming
+    an interrupted copy, and checks its size and hash there.
+  - A blob missing from this Mac's store fails the job before anything is sent.
+  - Such a job lists only owner hosts (`mac`, `mini`, `l4`, `cross`), never `linux`:
+    the hosted runner refuses it.
+  - Outside the gate, run the same command with
+    `tools/gate blobs run ci/blobs/<child>.json '<command>'`. Nothing runs if a blob is missing
+    or does not hash to its id.
+  - Blob bytes never go into a log, an artifact or a commit.
+  - If premerge's `gate-blobs-selftest` reports its blob missing, regenerate it with
+    `tools/lib/py tools/lib/gate_blob_selftest.py put`.
 - Fixed job names (`FD2`): `build`, `build-sanitize`, `unit`, `unit-sanitize`, `rhi-battery`,
   `typeset-corpus`, `reference`, `examples`, `replay`, `encode-check`.
   Fixed groups: `premerge` and `xbackend`.

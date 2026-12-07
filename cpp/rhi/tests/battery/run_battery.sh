@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The RHI conformance battery on every backend this host has (gate K2.a): one process per backend, each under its
+# validation, frames and manifests under <out>/<backend>/. Run from the checkout root inside tools/env.
+#   cpp/rhi/tests/battery/run_battery.sh <out> [build preset]
+set -euo pipefail
+out="${1:?usage: run_battery.sh <out> [preset]}"
+bin="build/${2:-release}/cpp/rhi/tests/battery/pld_rhi_battery"
+export PALLADION_REQUIRE_GPU=1
+rc=0
+if [ "$(uname -s)" = Darwin ]; then
+  # Metal reads its validation switches when the process starts.
+  MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert "$bin" --backend metal --out "$out" || rc=1
+  # Vulkan on macOS is KosmicKrisp, the pre-flight driver (C1 FD2).
+  VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD" "$bin" --backend vulkan --out "$out" || rc=1
+else
+  "$bin" --backend vulkan --out "$out" || rc=1
+fi
+exit "$rc"
