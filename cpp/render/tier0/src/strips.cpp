@@ -245,7 +245,7 @@ struct StripBuilder::Impl {
       Item& it = items[size_t(i)];
       it.segs.clear();
       it.bb = curve::Bounds{};
-      curve::flatten(*it.draw->path, it.draw->transform, curve::kDeviceTolerance, it.segs, &it.bb);
+      curve::flatten(*it.draw->path, it.draw->transform, cfg.tolerance, it.segs, &it.bb);
     });
   }
 
@@ -615,6 +615,8 @@ struct StripBuilder::Impl {
       throw std::invalid_argument("wide-tile width must be 8, 16, 32 or 64");
     if (c.mode != Mode::Hybrid64 && c.mode != Mode::Analytic && c.mode != Mode::Mask64)
       throw std::invalid_argument("unknown strip mode");
+    if (!(c.tolerance > 0 && c.tolerance <= curve::kMaxDeviceTolerance))
+      throw std::invalid_argument("flattening tolerance must be in (0, 0.1] px");
     const SamplePattern& sp = c.pattern ? *c.pattern : standard_pattern();
     set_pattern(sp);
     double t0 = now_ms();

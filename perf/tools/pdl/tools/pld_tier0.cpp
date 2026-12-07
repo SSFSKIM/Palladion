@@ -26,7 +26,7 @@ namespace {
 
 const char* kUsage = R"(usage:
   pld-tier0 render FILE.pdl --out PREFIX [--frames LIST] [--scales LIST] [--mode M]
-                   [--wide W] [--threads N] [--overlay] [--repeat K]
+                   [--wide W] [--threads N] [--overlay] [--repeat K] [--tolerance PX]
       writes PREFIX_f<frame>_s<scale>.f32: the frame composited over the list's background,
       premultiplied RGBA float32 in sRGB-encoded values (pld-exact's format); with --overlay
       also .overlay.f32 (over a transparent base), .bs.f32 (alpha at the four 3D sample
@@ -150,6 +150,7 @@ struct Args {
   std::vector<std::string> files;
   std::string out, frames, scales = "1", mode = "hybrid64", modes = "hybrid64,analytic,mask64", widths, threads;
   int wide = 64, repeat = 1;
+  float tolerance = kFlattenTolerance;
   bool overlay = false;
 };
 
@@ -169,7 +170,7 @@ int cmd_render(const Args& a) {
       std::vector<double> t_strips, t_resolve;
       for (int k = 0; k < std::max(1, a.repeat); ++k) {
         double t0 = now_ms();
-        builder.build(dl, {mode, a.wide, nullptr}, sb);
+        builder.build(dl, {mode, a.wide, nullptr, a.tolerance}, sb);
         double t1 = now_ms();
         resolve(sb, pool, o);
         t_strips.push_back(t1 - t0);
@@ -246,7 +247,7 @@ int cmd_hashes(const Args& a) {
             for (size_t ti = 0; ti < pools.size(); ++ti) {
               StripBuffer sb;
               Overlay o;
-              builders[ti]->build(dl, {m, w, nullptr}, sb);
+              builders[ti]->build(dl, {m, w, nullptr, a.tolerance}, sb);
               resolve(sb, *pools[ti], o);
               std::string hs = hash_strips(sb), ho = hash_overlay(o);
               std::fprintf(out, "%s\t%u\t%s\t%s\t%d\t%d\t%s\t%s\n", name.c_str(), fr, fmt_scale(scale).c_str(), mode_name(m), w,
@@ -294,6 +295,7 @@ int main(int argc, char** argv) {
       else if (s == "--widths") a.widths = next();
       else if (s == "--threads") a.threads = next();
       else if (s == "--repeat") a.repeat = std::stoi(next());
+      else if (s == "--tolerance") a.tolerance = std::stof(next());
       else if (s == "--overlay") a.overlay = true;
       else if (!s.empty() && s[0] == '-') throw std::runtime_error("unknown option " + s);
       else a.files.push_back(s);

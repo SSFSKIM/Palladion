@@ -1,7 +1,7 @@
 // The strip buffer: what Tier 0's CPU stage hands its resolve (C1 K5, FD9; internal to Tier 0,
 // read by the CPU mirror here and by the GPU resolve in M2), and the builder that writes it.
 //
-// Mechanism (S1's winner, `hybrid64`): paths are flattened within 0.1 px and cut into 4-pixel
+// Mechanism (S1's winner, `hybrid64`): paths are flattened within 0.05 px and cut into 4-pixel
 // strip rows; each row is swept in 4 x 4 tiles. A tile where edges of two or more draws meet
 // gets a 64-sample coverage mask per pixel for each draw with an edge there (MASK); a tile with
 // one draw's edges gets that draw's analytic area coverage plus its point coverage at the 3D
@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "palladion/curve/flatten.h"
 #include "palladion/render/tier0/display_list.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/render/tier0/thread_pool.h"
@@ -43,6 +44,12 @@ const char* mode_name(Mode m);  // "hybrid64", "analytic", "mask64"
 
 inline constexpr int kTileRows = 4;  // a wide tile and a strip row are 4 pixels tall
 inline constexpr uint32_t kMaxPaints = 1u << 16;
+
+// Tier 0's flattening tolerance, device pixels: half of FD9's bound. A chord lies on one side of
+// its curve, so coverage error grows with the tolerance (on F-coverage at 4K, per-pixel maxima of
+// 0.121 at 0.1 px, 0.086 at 0.075 and 0.058 at 0.05, against FD15's 0.12; strip time on that
+// fixture moved within noise). See the K5 M1 report.
+inline constexpr float kFlattenTolerance = 0.05f;
 
 enum Op : uint32_t { kOpFill = 1, kOpMask = 2, kOpAlpha = 3 };
 inline uint32_t command_word(uint32_t op, uint32_t x0, uint32_t x1, uint32_t paint) {
@@ -82,6 +89,7 @@ struct Config {
   Mode mode = Mode::Hybrid64;
   int wide_w = 64;                         // 8, 16, 32 or 64: a per-backend tuning value
   const SamplePattern* pattern = nullptr;  // 4 3D sample positions; null: standard_pattern()
+  float tolerance = kFlattenTolerance;  // flattening, device pixels: at most 0.1 (FD9)
 };
 
 // Builds strip buffers; keeps its scratch between frames. One build at a time.

@@ -182,6 +182,7 @@ TEST(Strips, RefusesWhatItCannotDraw) {
   EXPECT_THROW(b.build(s.list, {}, sb), std::invalid_argument);
   d.transform.e = 0;
   EXPECT_THROW(b.build(s.list, {Mode::Hybrid64, 12, nullptr}, sb), std::invalid_argument);
+  EXPECT_THROW(b.build(s.list, {Mode::Hybrid64, 64, nullptr, 0.2f}, sb), std::invalid_argument);  // FD9's bound
   d.path = nullptr;
   EXPECT_THROW(b.build(s.list, {}, sb), std::invalid_argument);
 }

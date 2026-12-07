@@ -13,9 +13,10 @@
 
 namespace palladion::curve {
 
-// Tier 0's flattening tolerance in device pixels (FD9; S1 section 3 found flattening, not
-// sampling, sets the coverage error at this value, so it is never loosened for speed).
-inline constexpr float kDeviceTolerance = 0.1f;
+// The loosest flattening tolerance a renderer may use, in device pixels (FD9: A3's
+// single-pixel floor depends on it; S1 section 3 found flattening, not sampling, sets the
+// coverage error, so it is never loosened for speed).
+inline constexpr float kMaxDeviceTolerance = 0.1f;
 
 struct Segment {
   float x0, y0, x1, y1;
