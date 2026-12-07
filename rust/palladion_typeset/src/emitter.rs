@@ -1026,6 +1026,14 @@ impl Converter {
             f.write_str(") ")?;
             return Ok(true);
         }
+        if name == "bmod" {
+            // amsmath's \bmod: "mod" in \operator@font as a binary atom; its kerns and
+            // skips are texspace's pads
+            f.write_str("pldnclass(\"binary\", ")?;
+            write_op(f, "mod", false, self.style(key))?;
+            f.write_str(") ")?;
+            return Ok(true);
+        }
         if let Some(pieces) = long_arrow(name) {
             f.write_str("pldnclass(\"relation\", ")?;
             for (i, c) in pieces.chars().enumerate() {

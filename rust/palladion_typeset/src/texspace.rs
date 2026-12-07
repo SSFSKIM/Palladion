@@ -438,7 +438,16 @@ fn push_command(
     }
     let ch = if has_args { None } else { sym_char(name) };
     let fence = ch.map(|x| matches!(default_math_class(x), Some(MathClass::Fence))).unwrap_or(false);
-    let (before, after) = if !has_args && padded_relation(name) { (5.0 / 18.0 * style.mu(), 5.0 / 18.0 * style.mu()) } else { pad };
+    let (before, after) = if !has_args && padded_relation(name) {
+        (5.0 / 18.0 * style.mu(), 5.0 / 18.0 * style.mu())
+    } else if !has_args && name == "bmod" {
+        // amsmath: \nonscript\mskip-\medmuskip\mkern5mu\mathbin{mod}\penalty900
+        // \mkern5mu\nonscript\mskip-\medmuskip (\nonscript drops the skip in scripts)
+        let w = if style.script() { 5.0 } else { 1.0 } / 18.0 * style.mu();
+        (w, w)
+    } else {
+        pad
+    };
     if before != 0.0 {
         atoms.push(Atom::space(start, before, Some(Pad::Before(start))));
     }

@@ -449,6 +449,17 @@ fn math_spacing_in_scripts_takes_the_script_fonts_quad() {
 }
 
 #[test]
+fn bmod_is_spaced_as_amsmath_defines_it() {
+    // amsmath: \nonscript\mskip-\medmuskip\mkern5mu\mathbin{mod}\penalty900\mkern5mu
+    // \nonscript\mskip-\medmuskip: 5 mu each side in every style. Ink widths measured
+    // with latex:
+    for (tex, w) in [(r"a \bmod b", 3.376), (r"x^{a \bmod b}", 3.280), (r"\bmod b", 2.355), (r"a\bmod b = c", 5.153)] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
 fn an_operator_before_an_inner_atom_takes_a_thin_space() {
     // Appendix G's spacing table: Op followed by Inner is a thin space (not in scripts).
     // Typst sees \left…\right as an opening delimiter and puts nothing after an operator.
