@@ -23,6 +23,22 @@ foreach(tool pld_exact:pld_reference pld_compare:pld_reference pld_ocio_check:pl
   set_target_properties(${exe} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_pld_ref_bin}")
 endforeach()
 
+# The closed-form fixture runner (K4.b): K1's schema and snapshot validator, OpenColorIO for
+# the tone maps of OpenColorIO views. Fixtures live in OBJECT libraries, so a runner binary
+# keeps every registration it links (closedform/include/palladion/reference/closedform.h).
+pld_library(pld_closedform
+  SOURCES closedform/src/closedform.cpp closedform/src/cli.cpp closedform/src/kit.cpp
+  DEPS OpenColorIO::OpenColorIO PUBLIC_DEPS pld_ir)
+target_include_directories(pld_closedform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/closedform/include")
+add_library(pld_closedform_s3 OBJECT closedform/fixtures/s3.cpp)
+target_compile_options(pld_closedform_s3 PRIVATE -Wall -Wextra)
+target_link_libraries(pld_closedform_s3 PUBLIC pld_closedform)
+add_executable(pld-closedform tools/pld_closedform.cpp)
+target_compile_options(pld-closedform PRIVATE -Wall -Wextra)
+target_link_libraries(pld-closedform PRIVATE pld_closedform_s3)
+set_target_properties(pld-closedform PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_pld_ref_bin}")
+pld_test(pld_closedform_test SOURCES closedform/tests/closedform_test.cpp DEPS pld_closedform_s3 LABELS reference)
+
 find_program(PLD_PYTHON3 python3 REQUIRED)
 set(_pld_ref_fixtures "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
 add_test(NAME pld_reference_generate
@@ -34,14 +50,6 @@ pld_test(pld_reference_test
   DEPS pld_reference_ocio LABELS reference)
 set_tests_properties(pld_reference_test PROPERTIES FIXTURES_REQUIRED pld_ref_fixtures
   ENVIRONMENT "PLD_FIXTURE_DIR=${_pld_ref_fixtures}")
-if(PALLADION_SANITIZE AND APPLE)
-  # libc++ annotates vectors for ASan only in instrumented code, and the installed GoogleTest is
-  # not instrumented: when its registration grows a vector<int> through this binary's
-  # instrumented growth path, ASan reports a false overflow (seen on the Mac only; libstdc++
-  # does not annotate by default). Container-overflow detection is off for this binary alone.
-  set_tests_properties(pld_reference_test PROPERTIES
-    ENVIRONMENT_MODIFICATION "ASAN_OPTIONS=string_append::detect_container_overflow=0")
-endif()
 
 # The fixture generators (Python): byte-identical output on every host, and the end-to-end
 # path generator -> pld-exact -> pld-compare.
