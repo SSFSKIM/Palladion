@@ -26,6 +26,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace palladion::rhi::detail {
@@ -1107,39 +1108,76 @@ TEST(SyncModel, AWriteAfterATransitionFromUndefinedStillNeedsTheWriteBeforeIt) {
 // ---- The sweep ------------------------------------------------------------------------------------------------------
 
 struct Outcome {
+    sc::Program recorded;
     std::vector<sc::Violation> violations;
     std::set<int> uploadPasses;
     std::string program;
 };
 Outcome judge(const Config& c, uint32_t seed) {
     Recording r(c, seed);
-    const sc::Program p = r.run();
-    return {sc::check(p), r.uploadPasses, sc::describe(p)};
+    sc::Program p = r.run();
+    std::vector<sc::Violation> v = sc::check(p);
+    std::string d = sc::describe(p);
+    return {std::move(p), std::move(v), r.uploadPasses, std::move(d)};
+}
+
+// A transition finding of the shape the model's V2b leaves open (the V2b paragraph, task-4 report): the earlier end is
+// a layout transition T1, and another transition of the same image follows it on that queue before the later end. The
+// two transitions order each other only, so the later use is ordered after T1 only through work that ran after T1 in
+// its second scope, which the derivation does not see. Every other finding is direct: the one layout change before the
+// later use did not order it, which its barrier's scope always can (the widening).
+bool throughALaterTransition(const sc::Program& p, const sc::Violation& v) {
+    if (!v.earlier.transition) return false;
+    const std::pair<int, int> from{v.earlier.event, v.earlier.command}, to{v.later.event, v.later.command};
+    for (int e = v.earlier.event; e <= v.later.event; ++e) {
+        const sc::Event& ev = p.events[size_t(e)];
+        if (ev.kind != sc::Event::Submit || ev.submission.queue != v.earlier.queue) continue;
+        const auto& cmds = ev.submission.commands;
+        for (int c = 0; c < int(cmds.size()); ++c) {
+            const std::pair<int, int> at{e, c};
+            const sc::Command& x = cmds[size_t(c)];
+            if (x.kind == sc::Command::Sync && x.barrier.image == v.earlier.resource && from < at && at < to)
+                return true;
+        }
+    }
+    return false;
 }
 
 const Config kVulkan{sc::Api::Vulkan, false}, kVulkanCopy{sc::Api::Vulkan, true}, kMetal{sc::Api::Metal, false};
-const Config kConfigs[] = {kVulkan, kVulkanCopy, kMetal};
 const char* nameOf(const Config& c) {
     return c.api == sc::Api::Metal ? "metal" : c.copyQueue ? "vulkan-copy-queue" : "vulkan";
 }
 constexpr uint32_t kSeeds = 3000;
 
 TEST(SyncCheck, EveryHazardOfTheDerivationIsOrdered) {
-    for (const Config& c : kConfigs) {
+    // The V2b-class findings, pinned per configuration: more of them is a regression, fewer lowers the pin.
+    struct Pin {
+        Config config;
+        int findings;
+    };
+    const Pin pins[] = {{kVulkan, 466}, {kVulkanCopy, 424}, {kMetal, 0}};
+    for (const Pin& pin : pins) {
+        const Config& c = pin.config;
         int transitions = 0, programs = 0;
+        std::string found;  // every finding, by seed and endpoints, for a failure message
         for (uint32_t seed = 1; seed <= kSeeds; ++seed) {
             const Outcome o = judge(c, seed);
             int t = 0;
             for (const sc::Violation& v : o.violations) {
-                t += v.cls == sc::Violation::Transition;
-                ASSERT_NE(v.cls, sc::Violation::Hazard) << nameOf(c) << " seed " << seed << ": " << v.what << "\n"
-                                                        << o.program;
+                const bool v2b = v.cls == sc::Violation::Transition && throughALaterTransition(o.recorded, v);
+                t += v2b;
+                found += "seed " + std::to_string(seed) + ": " + v.what + "\n";
+                ASSERT_TRUE(v2b) << nameOf(c) << " seed " << seed << ", a direct finding: " << v.what << "\n"
+                                 << o.program;
             }
             transitions += t;
             programs += t > 0;
         }
         ::testing::Test::RecordProperty(std::string(nameOf(c)) + "_transition_findings", transitions);
         ::testing::Test::RecordProperty(std::string(nameOf(c)) + "_programs_with_transition_findings", programs);
+        EXPECT_LE(transitions, pin.findings) << nameOf(c) << ": more findings through a later transition than pinned:\n"
+                                             << found;
+        EXPECT_GE(transitions, pin.findings) << nameOf(c) << ": fewer findings than pinned; lower the pin";
     }
 }
 
