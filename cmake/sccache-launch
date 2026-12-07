@@ -1,6 +1,10 @@
-#!/bin/sh
+#!/bin/bash
 # The compiler cache in front of every C, C++, Objective-C++ and Rust compile
 # (cmake/Palladion.cmake): runs "$PALLADION_SCCACHE_BIN" "$@".
+#
+# bash, not sh: where sh is dash (Ubuntu) it drops every environment variable
+# whose name is not a shell identifier, and Cargo passes rustc such names
+# (CARGO_BIN_EXE_<name-with-hyphens>, which env!() reads in an integration test).
 #
 # sccache's server runs the compilers of cache misses, at the niceness it was
 # started with. A niced gate job exports PALLADION_SCCACHE_NICE=<n> (1-19), and
