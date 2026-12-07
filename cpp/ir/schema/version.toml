@@ -2,5 +2,5 @@
 # across versions, never migrated. Bump `version` with any change to the schema
 # files, and set `fingerprint` to what the failing test `SchemaVersion.Fingerprint`
 # prints: the BLAKE3-256 of the binary schema flatc builds from them.
-version = 5
-fingerprint = "f10bfcfd782d53ff58a66e02641cf86a1445de42c56c325b3da2576f6fea655b"
+version = 6
+fingerprint = "d1b79270389e8b4b1796051bd23ffea765924595dbeaa6a62b217d6229553e9d"

@@ -173,8 +173,7 @@ table SolidPaint { color:Vec4f (id: 0); }
 /// Paints are an extensible union: gradients (C2) are appended members.
 union Paint2D { SolidPaint }
 
-enum LineJoin : ubyte { Miter = 0, Round = 1, Bevel = 2 }
-enum LineCap : ubyte { Butt = 0, Round = 1, Square = 2 }
+// LineJoin and LineCap are common.fbs's: a package's Path2D names them too.
 
 /// A stroke, expanded to a fill by Tier 0; `width` in frame units after the transform.
 table Stroke {

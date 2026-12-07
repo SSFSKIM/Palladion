@@ -12,6 +12,9 @@
 
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/morph_bake.h"
+#include "palladion/eval/path_ops.h"
 #include "palladion/eval/scene.h"
 
 namespace palladion::eval {
@@ -96,13 +99,22 @@ struct NodePrep {
   bool surface_varies = false;
   KernelInfo kernel;
 
+  // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
+  // (glyph_nodes.h); `glyph` is set for a Glyph node.
+  PathOpsPrep ops;
+  bool morph = false;
+  MorphPrep morph_prep;
+  bool glyph = false;
+  GlyphPrep glyph_prep;
+
   S::FillRule fill_rule = S::FillRule::NonZero;
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
 
   bool draws_2d() const {
-    return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation;
+    return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
+           kind == S::NodeKind::Glyph;
   }
 };
 

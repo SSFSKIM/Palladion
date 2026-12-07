@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion.core.properties import UNSET
-from palladion.expr import Expr, call_site, lift, trace
+from palladion.expr import Expr, call_site, lift, read, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -126,16 +126,39 @@ class Tracked:
     def __int__(self): self._raise("int()")
 
 
+@dataclass(frozen=True)
+class ReadTarget:
+    """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
+    channel ("property", "world", "anchor_box", "points_box"), the property id for
+    the property channel, a component, and whether it is captured at the start of
+    the clip whose expression holds it."""
+
+    node: object
+    channel: str
+    property: int
+    component: int
+    captured: bool
+
+    def __repr__(self) -> str:
+        what = self.channel if self.channel != "property" else f"property {self.property}"
+        return (f"{type(self.node).__name__}.{what}[{self.component}]" + (" captured" if self.captured else ""))
+
+
+READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.World,
+                 "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox}
+
+
 @dataclass(eq=False)
 class Clip:
     prop: Prop
     interval: object  # timing.Interval
-    kind: str  # "tween" | "expr" | "spring"
+    kind: str  # "tween" | "expr" | "spring" | "progress" | "warp"
     start: object = None
     end: object = None
     rate: Expr | None = None
     expr: tuple = ()
     spring: tuple = ()
+    smooth_handles: bool = False  # warp
     additive: bool = False
     site: tuple = ("<unknown>", 0)
 
@@ -154,6 +177,7 @@ class Node:
     opacity = Prop(P.Opacity, 1)
     visible = Prop(P.Visible, 1)
     z_index = Prop(P.ZIndex, 1)
+    stroke_scale = Prop(P.StrokeScale, 1)
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -224,6 +248,43 @@ class Node:
         self._clips.append(clip)
         return clip
 
+    # -- reads (C3 AD6) ----------------------------------------------------------
+    def read(self, prop: str, component: int = 0, *, captured: bool = False) -> Expr:
+        """Component `component` of `prop` as the engine evaluates it, every track
+        applied; captured, at the start of the clip whose expression holds it."""
+        p = self._prop(prop)
+        if not 0 <= component < p.components:
+            raise ValueError(f"{prop} has {p.components} component(s)")
+        return read(ReadTarget(self, "property", p.pid, int(component), bool(captured)))
+
+    def read_world(self, element: int, *, captured: bool = False) -> Expr:
+        """Element `element` (0-15, column-major) of the node's world transform."""
+        if not 0 <= element < 16:
+            raise ValueError("a world transform has 16 elements")
+        return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured)))
+
+    def read_box(self, which: str, component: int, *, captured: bool = False) -> Expr:
+        """Component (0-2 min x, y, z; 3-5 max) of the box over the anchors
+        (`which="anchor"`) or every control point (`"points"`) of the node and its
+        descendants, in world coordinates."""
+        if which not in ("anchor", "points") or not 0 <= component < 6:
+            raise ValueError('read_box("anchor" | "points", component 0-5)')
+        return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured)))
+
+    # -- clips of progress and of the state at the start (C3 AD7) ---------------
+    def progress(self, prop: str, fn: Callable, *, during) -> Clip:
+        """Drives `prop` over `during` by `fn(p, *current)`: p the clip's linear
+        progress in [0, 1], `current` the components of the property's current value
+        on the absolute layer (what FROM_CURRENT gives). Reads in it marked
+        captured are taken at the clip's start. Traced, never stored."""
+        p = self._prop(prop)
+        out = trace(fn, 1 + p.components)
+        if len(out) != p.components:
+            raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
+        clip = Clip(p, during, "progress", expr=out, site=call_site())
+        self._clips.append(clip)
+        return clip
+
     def spring(self, prop: str, *, target, during, stiffness: float, damping: float, mass: float = 1.0) -> Clip:
         """Follows `target` with spring dynamics over `during`: a stateful domain,
         baked at build. `target` may vary with time, never with a runtime input."""
@@ -247,43 +308,114 @@ class _Shape(Node):
 
 
 FILL_RULES = {"nonzero": fb.FillRule.NonZero, "evenodd": fb.FillRule.EvenOdd}
+JOINS = {"miter": fb.LineJoin.Miter, "round": fb.LineJoin.Round, "bevel": fb.LineJoin.Bevel}
+CAPS = {"butt": fb.LineCap.Butt, "round": fb.LineCap.Round, "square": fb.LineCap.Square}
+TRIM_MODES = {"proportion": fb.TrimMode.Proportion, "arc_length": fb.TrimMode.ArcLength}
 
 
-class Path(_Shape):
+@dataclass(frozen=True)
+class Dash:
+    """A dash pattern (package.fbs Dash): with `pattern` empty, Manim's
+    DashedVMobject (`count` dashes, `ratio` of each period dashed, equal arc lengths
+    when `equal_lengths`); else on and off lengths in turn, in local units."""
+
+    count: int = 15
+    ratio: float = 0.5
+    equal_lengths: bool = True
+    pattern: tuple[float, ...] = ()
+
+
+class _Path2D(_Shape):
+    """What every Path2D source shares: the stroke's join, cap and miter limit, the
+    visible range (TrimStart, TrimEnd, measured by `trim_mode`), a dash pattern,
+    and warps of its geometry (C3 AD6, AD8)."""
+
+    KIND = fb.NodeKind.Path2D
+    trim_start = Prop(P.TrimStart, 1)
+    trim_end = Prop(P.TrimEnd, 1)
+    dash_offset = Prop(P.DashOffset, 1)
+    geometry = Prop(P.Geometry, 0)
+
+    def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
+                 miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
+        super().__init__(*children, **kw)
+        self.fill_rule = FILL_RULES[fill_rule]
+        self.join, self.cap, self.miter_limit = JOINS[join], CAPS[cap], float(miter_limit)
+        self.trim_mode = TRIM_MODES[trim_mode]
+        if dash is not None and not isinstance(dash, Dash):
+            raise TypeError("dash= is a Dash")
+        self.dash = dash
+
+    def warp(self, fn: Callable, *, during, smooth_handles: bool = False) -> Clip:
+        """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
+        clip's linear progress, (x, y) the point captured at the clip's start in the
+        coordinates of the node's embedding (C3 AD8). Traced, never stored."""
+        out = trace(fn, 3)
+        if len(out) != 2:
+            raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
+        clip = Clip(type(self).geometry, during, "warp", expr=out, smooth_handles=bool(smooth_handles),
+                    site=call_site())
+        self._clips.append(clip)
+        return clip
+
+
+class Path(_Path2D):
     """A static 2D path: verbs (PathVerb values) and points (n x 2, local units).
     The arrays travel as a resource of the package, not inside the IR."""
 
-    KIND = fb.NodeKind.Path2D
-
-    def __init__(self, verbs, points, *children: Node, fill_rule: str = "nonzero", **kw):
+    def __init__(self, verbs, points, *children: Node, **kw):
         super().__init__(*children, **kw)
         self.verbs = _array(verbs, np.uint8, "verbs")
         self.points = _array(points, np.float64, "points").reshape(-1)
         if self.points.size % 2:
             raise ValueError("points are (x, y) pairs")
-        self.fill_rule = FILL_RULES[fill_rule]
 
 
-class ParametricCurve(_Shape):
+class ExprPath(_Path2D):
+    """A 2D path whose control points are expressions (C3 AD6): verbs (PathVerb
+    values, a resource) and points, (x, y) per point, each a number or an Expr.
+    Evaluated per frame; realized once when nothing in it varies."""
+
+    def __init__(self, verbs, points, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.verbs = _array(verbs, np.uint8, "verbs")
+        pts = [tuple(p) for p in points]
+        if any(len(p) != 2 for p in pts):
+            raise ValueError("points are (x, y) pairs")
+        self.points = tuple(lift(c) for p in pts for c in p)
+
+
+class Morph(_Path2D):
+    """A morph (C3 AD8) from `source`'s geometry and style at the start of `during`
+    to `target`'s at its end, aligned at build by `rule` ("manim" or "topology");
+    `morph_progress` interpolates them, along an arc of `path_arc` radians."""
+
+    morph_progress = Prop(P.MorphProgress, 1)
+
+    def __init__(self, source: Node, target: Node, *children: Node, during, path_arc: float = 0.0,
+                 rule: str = "manim", **kw):
+        super().__init__(*children, **kw)
+        if not isinstance(source, Node) or not isinstance(target, Node):
+            raise TypeError("a morph's source and target are nodes")
+        self.source, self.target, self.during = source, target, during
+        self.path_arc = float(path_arc)
+        self.rule = {"manim": fb.MorphRule.Manim, "topology": fb.MorphRule.Topology}[rule]
+
+
+class ParametricCurve(_Path2D):
     """A curve traced to ExprIR: `fn(t) -> (x, y)` or `(x, y, z)` over `t_range`."""
 
-    KIND = fb.NodeKind.Path2D
-
-    def __init__(self, fn: Callable, t_range: tuple[float, float], *children: Node,
-                 fill_rule: str = "nonzero", **kw):
+    def __init__(self, fn: Callable, t_range: tuple[float, float], *children: Node, **kw):
         super().__init__(*children, **kw)
         self.components = trace(fn)
         if len(self.components) not in (2, 3):
             raise ValueError("a curve has 2 or 3 components")
         self.t_range = (float(t_range[0]), float(t_range[1]))
-        self.fill_rule = FILL_RULES[fill_rule]
 
 
-class SampledCurve(_Shape):
+class SampledCurve(_Path2D):
     """y = fn(x) for a function that cannot be traced: sampled here, in Python, at
     build time, into a resource (root I2 closure); `fn` itself is not kept."""
-
-    KIND = fb.NodeKind.Path2D
 
     def __init__(self, fn: Callable, x_range: tuple[float, float], samples: int, *children: Node, **kw):
         super().__init__(*children, **kw)
@@ -317,6 +449,29 @@ class Equation(_Shape):
         super().__init__(*children, **kw)
         self.source, self.style = _text(source), style
         self.engine = {"typst": fb.TexEngine.Typst, "tex": fb.TexEngine.Tex}[engine]
+
+
+class Glyph(_Shape):
+    """A typeset item of its parent Text or Equation as a node (C3 AD9), declared by
+    the item's key: its source byte range in the parent's source (None: unknown)
+    and its ordinal among items sharing that range."""
+
+    KIND = fb.NodeKind.Glyph
+    UNKNOWN = 0xFFFFFFFF
+
+    def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.source_range = ((self.UNKNOWN, self.UNKNOWN) if source_range is None
+                             else (int(source_range[0]), int(source_range[1])))
+        self.ordinal = int(ordinal)
+
+
+class Tracker(Node):
+    """A value tracker (C3 AD6): no geometry, one property `value` (the second
+    component a complex value's imaginary part), which other expressions read."""
+
+    KIND = fb.NodeKind.Tracker
+    value = Prop(P.Value, 2)
 
 
 class Flex(Node):
@@ -409,5 +564,6 @@ def _text(source) -> str:
     return source
 
 
-__all__ = ["Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle", "Flex",
-           "Grid", "Surface", "Camera", "Light", "FROM_CURRENT", "Clip", "Prop"]
+__all__ = ["Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
+           "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "Surface", "Camera", "Light", "FROM_CURRENT",
+           "Clip", "Prop", "ReadTarget"]

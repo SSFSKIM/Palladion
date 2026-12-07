@@ -1,0 +1,215 @@
+"""C3's schema members (C3 AD6-AD9, schema version after 5): the core SDK writes each
+one into the wire form and reads back what it wrote, and `pld-ir build` refuses
+each, by SCHEMA_MEMBER_UNIMPLEMENTED naming it, until the engine evaluates it.
+
+Run by ctest (`pld_eval_python`), which passes the built `pld-ir` in PALLADION_PLD_IR.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path as FsPath
+
+import pytest
+
+from palladion.core import (Dash, Equation, ExprPath, Glyph, Group, Morph, Path, Scene, TextStyle, Tracker)
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+
+PLD_IR = os.environ.get("PALLADION_PLD_IR", "")
+if not PLD_IR:
+    pytest.fail("PALLADION_PLD_IR is not set: this test runs under ctest (pld_eval_python)", pytrace=False)
+
+V = fb.PathVerb
+SQUARE = ([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [[0, 0], [1, 0], [1, 1], [0, 1]])
+
+
+def package(scene: Scene):
+    c = container.read(scene.to_wire())
+    return fb.ScenePackage.GetRootAs(c.ir, 0), c
+
+
+def every_member() -> tuple[Scene, dict]:
+    """A scene that uses every member once."""
+    s = Scene(fps=30)
+    k = s.runtime_input("k", 0.5)
+    tracker = Tracker(key="t")
+    a = Path(*SQUARE, key="a", join="round", cap="square", miter_limit=10.0, trim_mode="arc_length",
+             dash=Dash(count=7, ratio=0.25, equal_lengths=False, pattern=(0.1, 0.2)))
+    a.stroke_scale = 2.0
+    a.trim_start, a.trim_end, a.dash_offset = 0.25, 0.75, 0.5
+    curve = ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (tracker.read("value"), 1), (2, k), (3, 0)], key="e")
+    eq = Equation("x+y", Glyph((0, 1), key="x"), Glyph(None, 2, key="u"), style=TextStyle(font_size=0.5))
+    b1, b2 = s.beat(1), s.beat(1)
+    s.timeline = s.seq(b1, b2)
+    morph = Morph(a, curve, during=b2, path_arc=1.5, rule="topology", key="m")
+    s.add(tracker, Group(a, curve, key="g"), eq, morph)
+    tracker.animate("value", to=(3.0, 0.0), during=b1)
+    # A scale by 2 of the current value about the group's captured centre x.
+    centre = a.read_box("anchor", 0, captured=True)
+    a.progress("scale", lambda p, x, y, z: (x * (1 + p), y + 0 * centre, z), during=b2)
+    a.translation = (curve.read_world(12), tracker.read("value", 1), 0.0)
+    curve.warp(lambda p, x, y: (x + p * y, y), during=b2, smooth_handles=True)
+    morph.morph_progress = 0.0
+    return s, {"tracker": tracker, "a": a, "curve": curve, "eq": eq, "morph": morph}
+
+
+def nodes_by_key(comp) -> dict:
+    return {comp.Nodes(i).Key().decode(): i for i in range(comp.NodesLength()) if comp.Nodes(i).Key()}
+
+
+def test_every_member_round_trips_through_the_wire() -> None:
+    s, _ = every_member()
+    pkg, c = package(s)
+    comp = pkg.Composition()
+    at = nodes_by_key(comp)
+
+    # The tracker: its kind, and its Value written by a tween.
+    assert comp.Nodes(at["t"]).KindType() == fb.NodeKind.Tracker
+
+    # The path's stroke, trim and dash fields, and its new properties.
+    a = comp.Nodes(at["a"])
+    p = fb.Path2D()
+    p.Init(a.Kind().Bytes, a.Kind().Pos)
+    assert (p.Join(), p.Cap(), p.MiterLimit(), p.TrimMode()) == (
+        fb.LineJoin.Round, fb.LineCap.Square, 10.0, fb.TrimMode.ArcLength)
+    d = p.Dash()
+    assert (d.Count(), d.Ratio(), d.EqualLengths(), list(d.PatternAsNumpy())) == (7, 0.25, False, [0.1, 0.2])
+    ids = {a.Properties(i).Id() for i in range(a.PropertiesLength())}
+    assert {fb.PropertyId.StrokeScale, fb.PropertyId.TrimStart, fb.PropertyId.TrimEnd,
+            fb.PropertyId.DashOffset} <= ids
+
+    # The expression path: verbs as a resource, two outputs per point.
+    e = comp.Nodes(at["e"])
+    p.Init(e.Kind().Bytes, e.Kind().Pos)
+    assert p.SourceType() == fb.PathSource.ExprPath
+    src = fb.ExprPath()
+    src.Init(p.Source().Bytes, p.Source().Pos)
+    verbs = fb.PathVerbs.GetRootAs(c.resources[src.Verbs().Index()][1], 0)
+    assert list(verbs.VerbsAsNumpy()) == [V.MoveTo, V.CubicTo]
+    assert src.Points().OutputsLength() == 8
+
+    # The morph: its ends, span, arc and rule.
+    m = comp.Nodes(at["m"])
+    p.Init(m.Kind().Bytes, m.Kind().Pos)
+    assert p.SourceType() == fb.PathSource.Morph
+    mo = fb.Morph()
+    mo.Init(p.Source().Bytes, p.Source().Pos)
+    assert (mo.Source(), mo.Target(), mo.PathArc(), mo.Rule()) == (at["a"], at["e"], 1.5, fb.MorphRule.Topology)
+    assert mo.Interval() == 1
+
+    # Glyphs: their keys, the unknown range, the unbound item.
+    for key, want in (("x", (0, 1, 0)), ("u", (0xFFFFFFFF, 0xFFFFFFFF, 2))):
+        n = comp.Nodes(at[key])
+        assert n.KindType() == fb.NodeKind.Glyph
+        assert comp.Nodes(n.Parent()).KindType() == fb.NodeKind.Equation
+        g = fb.Glyph()
+        g.Init(n.Kind().Bytes, n.Kind().Pos)
+        assert (g.SourceStart(), g.SourceEnd(), g.Ordinal(), g.Item()) == (*want, 0xFFFFFFFF)
+
+    # Reads: one entry per distinct target, each Read leaf naming its own.
+    reads = [comp.Reads(i) for i in range(comp.ReadsLength())]
+    got = {(r.Node(), r.Channel(), r.Property(), r.Component(), r.Captured()) for r in reads}
+    assert got == {
+        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 0, False),
+        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 1, False),
+        (at["a"], fb.ReadChannel.AnchorBox, fb.PropertyId.Translation, 0, True),
+        (at["e"], fb.ReadChannel.World, fb.PropertyId.Translation, 12, False),
+    }
+    graph = comp.Expr()
+    leaves = [graph.Nodes(i).Index() for i in range(graph.NodesLength()) if graph.Nodes(i).Op() == fb.ExprOp.Read]
+    assert sorted(leaves) == list(range(len(reads)))
+
+    # Clips: a progress clip with its expression, a warp on Geometry.
+    kinds = {}
+    for t in range(comp.TracksLength()):
+        tr = comp.Tracks(t)
+        kinds[(tr.Node(), tr.Property())] = [tr.Clips(i).ContentType() for i in range(tr.ClipsLength())]
+    assert kinds[(at["a"], fb.PropertyId.Scale)] == [fb.ClipContent.ProgressClip]
+    assert kinds[(at["e"], fb.PropertyId.Geometry)] == [fb.ClipContent.WarpClip]
+    assert kinds[(at["t"], fb.PropertyId.Value)] == [fb.ClipContent.Tween]
+
+
+def test_a_plain_path_keeps_todays_stroke() -> None:
+    s = Scene(fps=30)
+    s.add(Path(*SQUARE, key="a"))
+    pkg, _ = package(s)
+    n = pkg.Composition().Nodes(1)
+    p = fb.Path2D()
+    p.Init(n.Kind().Bytes, n.Kind().Pos)
+    assert (p.Join(), p.Cap(), p.MiterLimit(), p.TrimMode(), p.Dash()) == (
+        fb.LineJoin.Miter, fb.LineCap.Butt, 4.0, fb.TrimMode.Proportion, None)
+    assert pkg.Composition().ReadsLength() == 0
+
+
+def test_a_read_is_never_concrete_in_python() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+        float(Tracker().read("value"))
+
+
+def build_fails(tmp: FsPath, scene: Scene) -> str:
+    wire = tmp / "s.wire"
+    scene.write_wire(wire)
+    p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode != 0, "the build accepted a member the engine does not evaluate"
+    return p.stdout + p.stderr
+
+
+def one(member: str) -> Scene:
+    """A scene that uses one member."""
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.timeline = b
+    if member == "Read":
+        t = Tracker()
+        a = Path(*SQUARE)
+        a.opacity = t.read("value") * 0 + 1
+        s.add(t, a)
+    elif member == "Tracker":
+        s.add(Tracker())
+    elif member == "value":
+        g = Group()
+        g._props[fb.PropertyId.Value] = (1.0, 0.0)
+        s.add(g)
+    elif member == "stroke_scale":
+        g = Group()
+        g.stroke_scale = 2.0
+        s.add(g)
+    elif member == "ProgressClip":
+        a = Path(*SQUARE)
+        a.progress("opacity", lambda p, o: (o * p,), during=b)
+        s.add(a)
+    elif member == "ExprPath":
+        s.add(ExprPath([V.MoveTo, V.LineTo], [(0, 0), (1, 1)]))
+    elif member == "join":
+        s.add(Path(*SQUARE, join="round"))
+    elif member == "dash":
+        s.add(Path(*SQUARE, dash=Dash()))
+    elif member == "trim_start":
+        a = Path(*SQUARE)
+        a.trim_start = 0.5
+        s.add(a)
+    elif member == "WarpClip":
+        a = Path(*SQUARE)
+        a.warp(lambda p, x, y: (x, y + p), during=b)
+        s.add(a)
+    elif member == "Morph":
+        a, z = Path(*SQUARE), Path(*SQUARE)
+        s.add(a, z, Morph(a, z, during=b))
+    elif member == "Glyph":
+        s.add(Equation("x", Glyph((0, 1))))
+    return s
+
+
+@pytest.mark.parametrize("member,named", [
+    ("Read", "Read"), ("Tracker", "Tracker"), ("value", "value"), ("stroke_scale", "stroke_scale"),
+    ("ProgressClip", "ProgressClip"), ("ExprPath", "ExprPath"), ("join", "join"), ("dash", "dash"),
+    ("trim_start", "trim_start"), ("WarpClip", "WarpClip"), ("Morph", "Morph"), ("Glyph", "Glyph"),
+])
+def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
+    out = build_fails(tmp_path, one(member))
+    assert "SCHEMA_MEMBER_UNIMPLEMENTED" in out and named in out, out
+
