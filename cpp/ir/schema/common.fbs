@@ -24,7 +24,10 @@ attribute "non_semantic";
 
 /// A field whose value is baked at build: it rejects any value that depends on a
 /// RuntimeInput (RUNTIME_INPUT_IN_BAKED_SINK). The binding-time validator walks
-/// values to sinks by this attribute, so a new sink needs no validator code.
+/// values to sinks by this attribute, so a new sink needs no validator code: it
+/// checks every expression the field's value names, each ExprRef inside a table or
+/// union field (a Value, or any table that holds expressions as ExprRefs) and the
+/// node of a field that names ExprGraph nodes directly (a ParametricCurve coordinate).
 attribute "baked_sink";
 
 /// A 256-bit engine hash (BLAKE3-256): resource addresses, keys.

@@ -45,6 +45,16 @@ requirements and never relaxes a plan.
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
 - All C, C++ and Objective-C++ code compiles with `-ffp-contract=off -fno-fast-math` (root `I3`).
+- The compiler cache (sccache) is shared by every checkout on a machine. Its keys include the
+  checkout's path, so it serves hits only to the checkout that stored them. A new worktree's
+  first build on a host is therefore cold.
+  - An incremental build trusts the dependencies each compile recorded.
+  - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
+    build/<preset>`, which fails if any recorded dependency lies in another checkout.
+  - Run that check on a build directory you suspect.
+  - `PALLADION_BUILD_EPOCH` in `cmake/Palladion.cmake`, when raised, makes every build directory
+    recompile everything on its next build and makes older cache entries miss. Nobody needs to
+    delete build directories by hand.
 - Linux builds and CPU tests run on the L4: `tools/on l4 '<command line>'`. It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
@@ -56,9 +66,16 @@ requirements and never relaxes a plan.
 - Hosts (`ci/hosts.toml`):
   - `mac`: the mini over ssh.
   - `mini`: the same machine, for runs that must happen there.
+  - The mini stays logged in at its console as a standing state (a locked screen is fine).
+    After a reboot, someone logs back in.
+  - If `gpu-smoke` reports no Metal device, the mini is logged out. A session does not touch the
+    mini's login settings; it reports it.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
   - `l4`: the L4's GPU.
   - `cross`: comparisons over other hosts' artifacts, on the L4.
+  - Before a run starts jobs on a machine, the gate checks its free disk against
+    `min_free_gb`. A machine below it fails at once with `host <h> has N GB free, needs M`.
+    Free space there before running again.
 - Jobs are `[[job]]` entries in your own `ci/jobs.d/<child>.toml`. Several files may add
   entries to one job name. Group membership is set with `groups = ["premerge"]` or
   `["xbackend"]`. A cross-host comparison is a job on `cross` with
