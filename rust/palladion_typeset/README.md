@@ -62,7 +62,8 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
 - `tools/gate blobs run ci/blobs/k3.json 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl OUT'`
   — the `typeset-corpus` job outside the gate; `pld-typeset-corpus latency FILE` for the
   per-equation latency, `one 'TEX'` to see an equation's Typst and items.
-- `python3 layout/score_manim.py SAMPLE_JSON OUT_DIR --bin .../pld-typeset-corpus` — the
-  layout figure against Manim (OUT_DIR outside the repository).
+- `python3 layout/score_manim.py SAMPLE_JSON --bin .../pld-typeset-corpus [--rows]` — the
+  layout figure against Manim, printed as aggregates; `--rows` also writes per-string
+  results into a fresh private directory under `~/.local/share/palladion-k3/`.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
   `fonts/make_palladion_math.py` and `gen/gen_texclass.py` regenerate their outputs.

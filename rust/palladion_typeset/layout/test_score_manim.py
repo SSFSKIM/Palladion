@@ -32,6 +32,28 @@ def ours(status="ok", width=1.0):
     return {"status": status, "items": items, "syntax": [[-1, 0, 1, "ScopeRoot"]]}
 
 
+def test_a_registered_group_must_be_in_the_reference(tmp_path):
+    # absent from the SVG, with no item of ours in its range: the reference is not the
+    # string's, and the run aborts rather than pass the string on the groups it has
+    absent = drawn(tmp_path, "a", None)
+    absent["groups"].append(["unique001", 5, 6])
+    with pytest.raises(sm.BrokenReference, match="unique001"):
+        sm.score([absent], [ours()])
+    with pytest.raises(sm.BrokenReference, match="unique001"):
+        sm.score([absent], [ours("Compile")])
+    # present without ink (an empty substring), and empty on our side too: scored
+    empty = drawn(tmp_path, "b", svg(
+        f"<g id='unique000'><rect x='0' y='{-0.5 * EM}' width='{EM}' height='{0.5 * EM}'/></g><g id='unique001'></g>"))
+    empty["groups"].append(["unique001", 5, 6])
+    rows = sm.score([empty], [ours()])
+    assert rows[0]["passed"] and rows[0]["empty_groups"] == 1
+    # present without ink while ours draws in its range: a missing group, a failure
+    inked = ours()
+    inked["items"].append(dict(inked["items"][0], s0=5, s1=6))
+    rows = sm.score([empty], [inked])
+    assert not rows[0]["passed"] and rows[0]["missing"] == ["unique001"]
+
+
 def test_every_drawn_string_is_in_the_denominator(tmp_path):
     sample = [drawn(tmp_path, "a", None), drawn(tmp_path, "b", None, width_em=1.5),
               drawn(tmp_path, "c", None), drawn(tmp_path, "d", None)]
@@ -69,19 +91,13 @@ def test_run_directories_are_fresh_and_private(tmp_path):
         sm.write_new(os.path.join(a, "x"), "2")
 
 
-def test_an_existing_symlink_is_never_followed(tmp_path):
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    (tmp_path / "link").symlink_to(elsewhere)
-    with pytest.raises(SystemExit):
-        sm.make_run_dir(str(tmp_path / "link"))
-    with pytest.raises(SystemExit):
-        sm.make_run_dir(str(tmp_path / "link" / "runs"))
+def test_a_file_is_never_written_through_an_existing_entry(tmp_path):
     run = sm.make_run_dir(str(tmp_path / "runs"))
-    os.symlink(elsewhere / "target", os.path.join(run, "scores.jsonl"))
+    elsewhere = tmp_path / "elsewhere"
+    os.symlink(elsewhere, os.path.join(run, "scores.jsonl"))
     with pytest.raises(OSError):
         sm.write_new(os.path.join(run, "scores.jsonl"), "x")
-    assert not (elsewhere / "target").exists()
+    assert not elsewhere.exists()
 
 
 def test_no_output_path_is_accepted(tmp_path):

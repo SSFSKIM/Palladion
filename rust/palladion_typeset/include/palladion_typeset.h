@@ -59,7 +59,8 @@ extern "C" {
 /* Bumped on any change to this file's types or semantics.
  *   3: added PLD_TS_ERR_GLYPH; the default text family is Latin Modern Roman (10 pt
  *      design, with its bold and italic) and text inside equations (\text and its kin)
- *      is set in it. Every version-2 type and value is unchanged. */
+ *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
+ *      box could be larger than the ink). Every version-2 type is unchanged. */
 #define PLD_TS_ABI_VERSION 3u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
@@ -155,7 +156,8 @@ typedef struct PldTsSyntaxNode {
 } PldTsSyntaxNode;
 
 /* Typeset content: its box (width, height above and depth below the first baseline),
- * the bounds of its ink (x0, y0, x1, y1; zeros when nothing is drawn), its items in
+ * the exact bounds of its ink (x0, y0, x1, y1: the extrema of the drawn outlines, not
+ * their control points; zeros when nothing is drawn), its items in
  * drawing order, and (math) its syntax tree. */
 typedef struct PldTsContent {
   float width;

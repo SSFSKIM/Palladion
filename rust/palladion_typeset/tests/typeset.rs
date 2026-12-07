@@ -572,4 +572,55 @@ fn text_mode_quotes_and_dashes_are_texs_ligatures() {
     assert_eq!(c.items.len(), 3);
     assert_eq!(source(tex, &c, 2), "''");
     assert_eq!(c.syntax[c.items[2].node as usize].kind, "TokenApostrophe");
+    // mitex nests a quote pair after a letter as primes of two attachments; the pair's
+    // node still nests in its parent, and so does every other node with a known range
+    for tex in [r"\text{a''}", r"\text{a ``b'' c}", r"\text{it's ``x''}", "x''"] {
+        let c = math(tex);
+        for (i, n) in c.syntax.iter().enumerate().skip(1) {
+            let p = &c.syntax[n.parent as usize];
+            if n.start != NONE && p.start != NONE {
+                assert!(p.start <= n.start && n.end <= p.end, "{tex}: node {i} {n:?} outside its parent {p:?}");
+            }
+        }
+        if tex.contains("text") {
+            let pair = c.syntax.iter().find(|n| n.kind == "TokenApostrophe" && &tex[n.start as usize..n.end as usize] == "''");
+            assert!(pair.is_some(), "{tex}: {:?}", c.syntax);
+        }
+    }
+}
+
+/// The exact bounds of a placed outline, independently through kurbo's `BezPath`.
+fn kurbo_bounds(p: &palladion_typeset::Path, m: [f32; 6]) -> kurbo::Rect {
+    use kurbo::Shape;
+    let mut bp = kurbo::BezPath::new();
+    let pt = |i: usize| kurbo::Point::new(f64::from(p.points[2 * i]), f64::from(p.points[2 * i + 1]));
+    let mut k = 0;
+    for &v in &p.verbs {
+        match v {
+            0 => { bp.move_to(pt(k)); k += 1; }
+            1 => { bp.line_to(pt(k)); k += 1; }
+            2 => { bp.quad_to(pt(k), pt(k + 1)); k += 2; }
+            3 => { bp.curve_to(pt(k), pt(k + 1), pt(k + 2)); k += 3; }
+            _ => bp.close_path(),
+        }
+    }
+    (kurbo::Affine::new(m.map(f64::from)) * bp).bounding_box()
+}
+
+#[test]
+fn ink_is_the_exact_extent_of_the_drawn_outlines() {
+    for req in [Request::Math("O"), Request::Math(r"\mathcal{O} + F"), Request::Text(text_req("O"))] {
+        let b = typeset_batch(&[req.clone()]);
+        let Ok(Output::Content(c)) = &b.results[0] else { panic!("{req:?}") };
+        let r = c
+            .items
+            .iter()
+            .map(|it| kurbo_bounds(&b.outlines[it.outline as usize].path, it.transform))
+            .reduce(|a, b| a.union(b))
+            .unwrap();
+        let want = [r.x0, r.y0, r.x1, r.y1];
+        for (got, want) in c.ink.iter().zip(want) {
+            assert!((f64::from(*got) - want).abs() < 1e-5, "{req:?}: ink {:?}, exact {want:?}", c.ink);
+        }
+    }
 }

@@ -135,7 +135,8 @@ pub struct Content {
     pub height: f32,
     /// Extent below the first baseline.
     pub depth: f32,
-    /// x0, y0, x1, y1 of the drawn outlines; zeros when nothing is drawn.
+    /// x0, y0, x1, y1 of the drawn ink, exact (curve extrema, not control points); zeros
+    /// when nothing is drawn.
     pub ink: [f32; 4],
     pub items: Vec<Item>,
     /// The LaTeX syntax tree (math only), pre-order.

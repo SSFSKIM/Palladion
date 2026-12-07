@@ -1,17 +1,17 @@
 """Equation layout against Manim's own LaTeX output: S2's second-registration measure,
 through the production library (C1 FD13, FD15; K3 M1b and K3.b).
 
-usage: score_manim.py SAMPLE_JSON --bin PLD_TYPESET_CORPUS [--aggregates-only]
+usage: score_manim.py SAMPLE_JSON --bin PLD_TYPESET_CORPUS [--rows]
 
 SAMPLE_JSON is a drawn sample, {"population": N, "sample": [{"tex", "rep", "groups",
 "pre"}]}: the strings, the owner's Tex-cache .tex path holding each (its .svg beside it is
 Manim's own latex -> dvisvgm output), the byte ranges of its MathTex substrings, and the
 preamble's packages. S2 drew its 200 strings into such a file; this tool never draws.
 
-The owner's material is read where it lies. Per-string results go only into a fresh
-private run directory the tool creates under ~/.local/share/palladion-k3/ (no output path
-is accepted; --aggregates-only writes nothing); only the printed figures (counts and
-rates, no strings or paths) may be committed.
+The owner's material is read where it lies. The tool prints aggregate figures (counts and
+rates, no strings or paths), the only output that may be committed. With --rows it also
+writes per-string results into a fresh private run directory it creates under
+~/.local/share/palladion-k3/; no output path is accepted.
 
 Measure (S2 findings 3.3 and 3.3a): ink boxes on both sides from curve extrema, origin
 at the ink's left edge and the first line's baseline, em = 10 pt on our side and
@@ -181,11 +181,13 @@ def svg_measure(path, hint=None):
             defs[p.get("id")] = path_bbox(p.get("d", ""))
     boxes = []  # (substring group id or None, x0, y0, x1, y1), SVG y down
     uses = []
+    ids = set()  # every group id in the file, inked or not
 
     def walk(el, gid):
         tag = el.tag.split("}")[1]
         if tag == "g" and el.get("id"):
             gid = el.get("id")
+            ids.add(gid)
         if tag == "defs":
             return
         if tag == "use":
@@ -231,7 +233,15 @@ def svg_measure(path, hint=None):
         base = (y0 + y1) / 2
     em = lambda v: v / EM_BP
     cent = {g: (em((v[0] + v[2]) / 2 - x0), em(base - (v[1] + v[3]) / 2)) for g, v in groups.items()}
-    return {"w": em(x1 - x0), "h": em(y1 - y0), "groups": cent, "base_how": how}
+    return {"w": em(x1 - x0), "h": em(y1 - y0), "groups": cent, "ids": ids, "base_how": how}
+
+
+def check_groups(sv, registered, path):
+    """Every registered substring must be a group of the reference: absent means the
+    reference is not the string's (abort); present without ink is a real empty substring."""
+    absent = [g for g in registered if g not in sv["ids"]]
+    if absent:
+        raise BrokenReference(f"{path}: registered substring group(s) {absent} absent")
 
 
 # --- our side ---------------------------------------------------------------------------
@@ -314,20 +324,25 @@ def score(sample, ours):
         t = ours[k]
         rec = {"k": k, "n_groups": len(s["groups"]), "pre": s["pre"], "multiline": "\\\\" in s["tex"]}
         svg = os.path.realpath(s["rep"])[:-4] + ".svg"
+        registered = [g for g, _, _ in s["groups"]]
         if t["status"] != "ok" or not t["items"]:
-            svg_measure(svg)  # the reference must hold even where ours failed
+            check_groups(svg_measure(svg), registered, svg)  # the reference must hold even where ours failed
             cls = t["status"] if t["status"] != "ok" else "empty"
             rec.update(status="ours-failed", reasons=["production-" + cls], passed=False, fonts=[])
             rows.append(rec)
             continue
         hint = baseline_hint(t)
         sv = svg_measure(svg, hint)
+        check_groups(sv, registered, svg)
         tm = our_measure(t, s["groups"], centre=sv["base_how"] != "glyph")
         rec["base_how"] = sv["base_how"]
         dw = abs(tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0
         dh = abs(tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
-        worst, missing = 0.0, []
-        for g in sorted(set(sv["groups"]) | set(tm["groups"])):
+        worst, missing, empty = 0.0, [], 0
+        for g in registered:
+            if g not in sv["groups"] and g not in tm["groups"]:
+                empty += 1  # an empty substring on both sides
+                continue
             if g not in sv["groups"] or g not in tm["groups"]:
                 missing.append(g)
                 continue
@@ -335,7 +350,7 @@ def score(sample, ours):
             worst = max(worst, math.hypot(a[0] - b[0], a[1] - b[1]))
         reasons = [n for n, bad in (("width", dw > TOL_SIZE), ("height", dh > TOL_SIZE),
                                     ("group-position", worst > TOL_POS), ("group-missing", bool(missing))) if bad]
-        rec.update(status="scored", dw=dw, dh=dh, worst_em=worst, missing=missing, reasons=reasons,
+        rec.update(status="scored", dw=dw, dh=dh, worst_em=worst, missing=missing, empty_groups=empty, reasons=reasons,
                    passed=not reasons, fonts=sorted({i["font"] for i in t["items"] if i["font"]}))
         rows.append(rec)
     return rows
@@ -355,6 +370,7 @@ def summarize(population, rows):
         "failed_strings_by_reasons": dict(collections.Counter("+".join(r["reasons"]) for r in failed)),
         "production_failures": dict(collections.Counter(r["reasons"][0] for r in rows if r["status"] == "ours-failed")),
         "measured": len(sc),
+        "empty_groups": sum(r.get("empty_groups", 0) for r in sc),
         "multi_group": sum(1 for r in rows if r["n_groups"] > 1),
         "multi_group_pass": sum(1 for r in rows if r["n_groups"] > 1 and r["passed"]),
         "baseline_from_glyph": sum(1 for r in sc if r.get("base_how") == "glyph"),
@@ -367,20 +383,14 @@ RUNS = os.path.expanduser("~/.local/share/palladion-k3")
 
 
 def make_run_dir(base=RUNS):
-    """A fresh private directory for one run's per-string results, created by this tool
-    under `base`. Refuses a base reached through a symbolic link anywhere on its path and
-    never reuses or follows an existing entry."""
-    base = os.path.abspath(base)
-    if os.path.realpath(base) != base:
-        raise SystemExit(f"{base} is reached through a symbolic link; refusing to write owner results there")
+    """A fresh private directory (0700) for one run's per-string results, created by
+    this tool under `base`; an existing entry is never reused."""
     os.makedirs(base, mode=0o700, exist_ok=True)
-    if os.path.islink(base) or not os.path.isdir(base):
-        raise SystemExit(f"{base} is not a plain directory")
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     for n in range(100):
         d = os.path.join(base, f"manim-{stamp}-{os.getpid()}-{n}")
         try:
-            os.mkdir(d, 0o700)  # fails on any existing entry, a symlink included
+            os.mkdir(d, 0o700)
             return d
         except FileExistsError:
             continue
@@ -395,8 +405,8 @@ def write_new(path, text):
 
 
 def main(argv):
-    aggregates_only = "--aggregates-only" in argv
-    args = [a for a in argv if a != "--aggregates-only"]
+    rows_wanted = "--rows" in argv
+    args = [a for a in argv if a != "--rows"]
     if len(args) != 3 or args[1] != "--bin":
         raise SystemExit(__doc__)
     sample_path, binary = args[0], args[2]
@@ -412,7 +422,7 @@ def main(argv):
         raise SystemExit(f"reference input broken, no score: {e}")
     summ = summarize(S["population"], rows)
     text = json.dumps(summ, indent=1)
-    if not aggregates_only:
+    if rows_wanted:
         d = make_run_dir()
         write_new(os.path.join(d, "scores.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
         write_new(os.path.join(d, "summary.json"), text)

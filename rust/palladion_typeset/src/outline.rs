@@ -35,78 +35,52 @@ impl Path {
         self.verbs.is_empty()
     }
 
-    /// The exact bounds (x0, y0, x1, y1) of the path mapped through the affine
-    /// `m` = (a b c d e f): x' = a x + c y + e, y' = b x + d y + f. Curves are bounded by
-    /// their extrema, not their control points (an affine map of a Bézier curve is the
-    /// curve of the mapped control points). `None` for a path with no points.
+    /// The exact bounds (x0, y0, x1, y1) of the path's ink mapped through the affine
+    /// `m` = (a b c d e f): x' = a x + c y + e, y' = b x + d y + f. Each segment is mapped
+    /// (an affine map of a Bézier curve is the curve of its mapped control points) and
+    /// bounded by its extrema with kurbo, not by its control points; nothing is
+    /// allocated. `None` for a path with no points.
     pub fn bounds_through(&self, m: [f64; 6]) -> Option<[f64; 4]> {
-        let map = |i: usize| {
-            let (x, y) = (f64::from(self.points[2 * i]), f64::from(self.points[2 * i + 1]));
-            [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
-        };
-        let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-        let mut add = |p: [f64; 2]| b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
-        let (mut k, mut cur) = (0usize, [0.0f64; 2]);
+        use kurbo::{CubicBez, Line, ParamCurveExtrema, PathSeg, QuadBez};
+        let a = kurbo::Affine::new(m);
+        let pt = |i: usize| a * kurbo::Point::new(f64::from(self.points[2 * i]), f64::from(self.points[2 * i + 1]));
+        let mut b: Option<kurbo::Rect> = None;
+        let mut add = |r: kurbo::Rect| b = Some(b.map_or(r, |b| b.union(r)));
+        let (mut k, mut cur, mut start) = (0usize, kurbo::Point::ZERO, kurbo::Point::ZERO);
         for &v in &self.verbs {
-            let n = match v {
-                MOVE | LINE => 1,
-                QUAD => 2,
-                CUBIC => 3,
-                _ => 0,
-            };
-            let pts: Vec<[f64; 2]> = (k..k + n).map(map).collect();
-            k += n;
-            match v {
-                MOVE | LINE => add(pts[0]),
+            let seg = match v {
+                MOVE => {
+                    (cur, start) = (pt(k), pt(k));
+                    k += 1;
+                    add(kurbo::Rect::from_points(cur, cur));
+                    continue;
+                }
+                LINE => {
+                    k += 1;
+                    PathSeg::Line(Line::new(cur, pt(k - 1)))
+                }
                 QUAD => {
-                    let (p0, p1, p2) = (cur, pts[0], pts[1]);
-                    add(p2);
-                    for ax in 0..2 {
-                        let d = p0[ax] - 2.0 * p1[ax] + p2[ax];
-                        if d != 0.0 {
-                            let t = (p0[ax] - p1[ax]) / d;
-                            if t > 0.0 && t < 1.0 {
-                                let u = 1.0 - t;
-                                add(std::array::from_fn(|i| u * u * p0[i] + 2.0 * u * t * p1[i] + t * t * p2[i]));
-                            }
-                        }
-                    }
+                    k += 2;
+                    PathSeg::Quad(QuadBez::new(cur, pt(k - 2), pt(k - 1)))
                 }
                 CUBIC => {
-                    let (p0, p1, p2, p3) = (cur, pts[0], pts[1], pts[2]);
-                    add(p3);
-                    for ax in 0..2 {
-                        // derivative / 3 = a t^2 + b t + c
-                        let a = -p0[ax] + 3.0 * p1[ax] - 3.0 * p2[ax] + p3[ax];
-                        let bq = 2.0 * (p0[ax] - 2.0 * p1[ax] + p2[ax]);
-                        let c = p1[ax] - p0[ax];
-                        let mut ts = Vec::new();
-                        if a.abs() < 1e-12 {
-                            if bq.abs() > 1e-12 {
-                                ts.push(-c / bq);
-                            }
-                        } else {
-                            let disc = bq * bq - 4.0 * a * c;
-                            if disc >= 0.0 {
-                                let r = disc.sqrt();
-                                ts.extend([(-bq + r) / (2.0 * a), (-bq - r) / (2.0 * a)]);
-                            }
-                        }
-                        for t in ts.into_iter().filter(|t| *t > 0.0 && *t < 1.0) {
-                            let u = 1.0 - t;
-                            add(std::array::from_fn(|i| {
-                                u * u * u * p0[i] + 3.0 * u * u * t * p1[i] + 3.0 * u * t * t * p2[i] + t * t * t * p3[i]
-                            }));
-                        }
-                    }
+                    k += 3;
+                    PathSeg::Cubic(CubicBez::new(cur, pt(k - 3), pt(k - 2), pt(k - 1)))
                 }
-                _ => {}
-            }
-            if let Some(last) = pts.last() {
-                cur = *last;
-            }
+                // the closing line ends at the subpath's start, already bounded
+                _ => {
+                    cur = start;
+                    continue;
+                }
+            };
+            add(seg.bounding_box());
+            cur = match seg {
+                PathSeg::Line(l) => l.p1,
+                PathSeg::Quad(q) => q.p2,
+                PathSeg::Cubic(c) => c.p3,
+            };
         }
-        b[0].is_finite().then_some(b)
+        b.map(|r| [r.x0, r.y0, r.x1, r.y1])
     }
 
     /// The path of a kurbo shape in some coordinate system, mapped through `m`.
@@ -225,5 +199,9 @@ mod tests {
         let cubic = Path { verbs: vec![MOVE, CUBIC], points: vec![0.0, 0.0, 0.0, 4.0, 3.0, 4.0, 3.0, 0.0], bounds: [0.0, 0.0, 3.0, 4.0] };
         assert!(close(cubic.bounds_through([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).unwrap(), [0.0, 0.0, 3.0, 3.0]));
         assert_eq!(Path::default().bounds_through([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]), None);
+        // after CLOSE the pen is back at the subpath's start: a line drawn without a new
+        // MOVE starts there, not at the last point before the close
+        let closed = Path { verbs: vec![MOVE, LINE, LINE, CLOSE, LINE], points: vec![0.0, 0.0, 4.0, 0.0, 4.0, 1.0, -1.0, 0.5], bounds: [0.0; 4] };
+        assert!(close(closed.bounds_through([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).unwrap(), [-1.0, 0.0, 4.0, 1.0]));
     }
 }

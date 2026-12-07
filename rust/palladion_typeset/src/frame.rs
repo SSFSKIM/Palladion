@@ -223,18 +223,7 @@ fn stroke_outline(path: &BezPath, stroke: &FixedStroke) -> BezPath {
     kurbo::stroke(path.elements().iter().copied(), &style, &StrokeOpts::default(), 1e-3)
 }
 
-/// Ink bounds (em, y up) of an item: its outline's bounds through its transform.
+/// Ink bounds (em, y up) of an item: the exact extrema of its outline placed by `m`.
 pub(crate) fn item_bounds(path: &Path, m: &[f64; 6]) -> Option<[f64; 4]> {
-    if path.is_empty() {
-        return None;
-    }
-    let [x0, y0, x1, y1] = path.bounds.map(f64::from);
-    let a = Affine::new(*m);
-    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-    for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
-        let p = a * kurbo::Point::new(x, y);
-        b = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
-    }
-    Some(b)
+    path.bounds_through(*m)
 }
-

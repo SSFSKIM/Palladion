@@ -85,6 +85,8 @@ struct Builder<'a> {
     /// tokens, as the emitter wrote one character for them.
     ligatures: &'a [(u32, u32)],
     tree: Tree,
+    /// Each node's CST range, by node id.
+    csts: Vec<(u32, u32)>,
 }
 
 impl Builder<'_> {
@@ -92,6 +94,7 @@ impl Builder<'_> {
         let id = self.tree.nodes.len() as u32;
         self.tree.nodes.push(SyntaxNodeOut { parent, start: src.0, end: src.1.max(src.0), kind });
         self.tree.index.insert((cst.0, cst.1, kind), id);
+        self.csts.push(cst);
         id
     }
 
@@ -147,10 +150,21 @@ impl Builder<'_> {
             El::Token(t) if t.kind() == K::TokenApostrophe && self.ligatures.iter().any(|l| l.0 < cst.0 && l.1 == cst.1) => {
                 // the second apostrophe of a ligature: the first one's node holds it
             }
-            El::Token(t) => {
-                let cst = self.ligatures.iter().find(|l| l.0 == cst.0).copied().unwrap_or(cst);
-                self.push(parent, cst, self.src(cst), kind_name(t.kind()));
-            }
+            El::Token(t) => match self.ligatures.iter().find(|l| l.0 == cst.0).copied() {
+                // The ligature's node spans both apostrophes, so it hangs from the nearest
+                // node that holds both: mitex nests the second one as a prime of an
+                // attachment that the first one's parent does not reach.
+                Some(lig) => {
+                    let mut at = parent;
+                    while at != NONE && !(self.csts[at as usize].0 <= lig.0 && lig.1 <= self.csts[at as usize].1) {
+                        at = self.tree.nodes[at as usize].parent;
+                    }
+                    self.push(at, lig, self.src(lig), kind_name(t.kind()));
+                }
+                None => {
+                    self.push(parent, cst, self.src(cst), kind_name(t.kind()));
+                }
+            },
             El::Node(n) if n.kind() == K::ItemAttachComponent => self.attach(n, parent, cst),
             El::Node(n) => {
                 let me = self.push(parent, cst, self.src(cst), kind_name(n.kind()));
@@ -204,7 +218,7 @@ impl Builder<'_> {
 
 /// Build the node table of a parsed equation (pre-order: parents precede children).
 pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, ligatures: &[(u32, u32)], source_len: u32) -> Tree {
-    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new() } };
+    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new() }, csts: Vec::new() };
     b.element(&El::Node(root.clone()), NONE);
     // the root holds the whole source, whatever order macros put its pieces in
     if let Some(r) = b.tree.nodes.first_mut() {
