@@ -1698,6 +1698,7 @@ void MtlCPass::setBindGroup(uint32_t index, BindGroup* g) {
 }
 void MtlCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
     if (!enc->rules.dispatch(enc->errors())) return;
+    if (!x || !y || !z) return;  // nothing to run: Vulkan records a no-op, Metal refuses the call
     [ce dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:pipe->threads];
 }
 void MtlCPass::end() {

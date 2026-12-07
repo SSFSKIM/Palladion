@@ -476,6 +476,7 @@ public:
     virtual ~ComputePass() = default;
     virtual void setPipeline(ComputePipeline*) = 0;
     virtual void setBindGroup(uint32_t index, BindGroup*) = 0;
+    // A dispatch of zero groups records nothing (it is still checked against the pass's rules).
     virtual void dispatch(uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1) = 0;
     virtual void end() = 0;
 };
