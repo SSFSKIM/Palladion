@@ -232,8 +232,8 @@ Wiggle | same | C3 | Wiggle |
 Circumscribe | same | C3 | Circumscribe |
 Blink | same | C3 | Blink |
 # -- movement
-Homotopy | same | C3 | Homotopy | the map `(x, y, z, t)` is traced and applied to control points as Manim applies it
-SmoothedVectorizedHomotopy | same | C3 | SmoothedVectorizedHomotopy |
+Homotopy | same | C3 | Homotopy | the map `(x, y, z, t)` is traced and applied as Manim applies it: anchors go through the map, and each handle is carried with its anchor (pulled to 0.01 of its distance, mapped, pushed back), so tangents survive
+SmoothedVectorizedHomotopy | better | C3 | SmoothedVectorizedHomotopy | the pinned release raises `NameError` at this animation's first frame (its module imports `VMobject` for type checking only); the counterpart does what the class is written to do, the homotopy followed by Manim's smoothing of the handles at every frame
 ComplexHomotopy | same | C3 | ComplexHomotopy |
 PhaseFlow | same | C3 | PhaseFlow | Manim advances the object by one Euler step per frame, so its result depends on the frame rate; the build takes the same steps at the scene's frame rate once and the package plays them back
 MoveAlongPath | same | C3 | MoveAlongPath |
