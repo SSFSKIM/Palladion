@@ -1,0 +1,222 @@
+#include "palladion/daemon/jobs/build.h"
+
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion_typeset.h"
+
+namespace palladion::daemon::jobs {
+
+namespace S = palladion::schema;
+
+namespace {
+
+std::atomic<std::uint64_t> g_typeset_calls{0};
+
+// The one place this process calls into the typesetting library from a build.
+std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
+  g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
+  return pld_typeset(requests, count, out);
+}
+
+struct Arena {
+  PldTsResults* r = nullptr;
+  ~Arena() { pld_typeset_free(r); }
+};
+
+const ir::DiagnosticCode& code_of(std::int32_t status) {
+  switch (status) {
+    case PLD_TS_ERR_CONVERT: return ir::code("TYPESET_CONVERT");
+    case PLD_TS_ERR_COMPILE: return ir::code("TYPESET_COMPILE");
+    case PLD_TS_ERR_LIMIT: return ir::code("TYPESET_LIMIT");
+    case PLD_TS_ERR_GLYPH: return ir::code("TYPESET_GLYPH");
+    case PLD_TS_ERR_INTERNAL: return ir::code("TYPESET_INTERNAL");
+    default: return ir::code("TYPESET_INVALID");
+  }
+}
+
+const char* status_name(std::int32_t status) {
+  switch (status) {
+    case PLD_TS_ERR_INVALID: return "PLD_TS_ERR_INVALID";
+    case PLD_TS_ERR_CONVERT: return "PLD_TS_ERR_CONVERT";
+    case PLD_TS_ERR_COMPILE: return "PLD_TS_ERR_COMPILE";
+    case PLD_TS_ERR_LIMIT: return "PLD_TS_ERR_LIMIT";
+    case PLD_TS_ERR_GLYPH: return "PLD_TS_ERR_GLYPH";
+    case PLD_TS_ERR_INTERNAL: return "PLD_TS_ERR_INTERNAL";
+    default: return "PLD_TS_ERR";
+  }
+}
+
+// What one Text or Equation node asks of the library, copied out of the package (object()
+// invalidates the view the strings point into).
+struct Job {
+  std::uint32_t node = 0;
+  std::uint64_t node_id = 0;
+  std::string file;
+  std::uint32_t line = 0;
+  std::string type_name;
+  bool math = false;
+  std::string source, font;
+  std::uint32_t weight = 400;
+  bool italic = false;
+  double size = 1;  // frame units per em
+  bool tex_engine = false;
+};
+
+ir::Diagnostic& note(ir::Diagnostics& d, const ir::DiagnosticCode& c, const Job& j, std::string message) {
+  ir::Diagnostic& x = d.add(c, j.type_name + " (node " + std::to_string(j.node) + "): " + std::move(message));
+  x.node_id = j.node_id;
+  x.file = j.file;
+  x.line = j.line;
+  return x;
+}
+
+// One node's outlines in frame units: each item's outline through its transform (em, y up),
+// scaled by the font size.
+std::vector<std::uint8_t> outlines(const PldTsResults& arena, const PldTsContent& content, double size) {
+  std::vector<std::uint8_t> verbs;
+  std::vector<double> points;
+  for (std::size_t i = 0; i < content.item_count; ++i) {
+    const PldTsItem& item = content.items[i];
+    if (item.outline >= arena.outline_count) continue;
+    const PldTsOutline& o = arena.outlines[item.outline];
+    const float* t = item.transform;
+    for (std::uint32_t v = 0; v < o.verb_count; ++v) verbs.push_back(arena.verbs[o.first_verb + v]);
+    for (std::uint32_t p = 0; p < o.point_count; ++p) {
+      const double x = arena.points[2 * (o.first_point + p)];
+      const double y = arena.points[2 * (o.first_point + p) + 1];
+      points.push_back(size * (double(t[0]) * x + double(t[2]) * y + double(t[4])));
+      points.push_back(size * (double(t[1]) * x + double(t[3]) * y + double(t[5])));
+    }
+  }
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::CreatePathDataDirect(fbb, &verbs, &points));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+}  // namespace
+
+std::uint64_t typeset_calls() { return g_typeset_calls.load(std::memory_order_relaxed); }
+
+bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
+  std::vector<Job> jobs;
+  {
+    const S::ScenePackage& pkg = build.view();
+    const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+    if (nodes == nullptr) return true;
+    for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+      const S::Node* n = nodes->Get(i);
+      const S::TextStyle* style = nullptr;
+      Job j;
+      if (const S::Equation* e = n->kind_as_Equation()) {
+        j.math = true;
+        j.source = e->source() ? e->source()->str() : "";
+        style = e->style();
+        j.tex_engine = e->engine() == S::TexEngine::Tex;
+      } else if (const S::Text* t = n->kind_as_Text()) {
+        j.source = t->source() ? t->source()->str() : "";
+        style = t->style();
+      } else {
+        continue;
+      }
+      j.node = i;
+      j.node_id = n->id();
+      j.type_name = n->type_name() ? n->type_name()->str() : "node";
+      if (const S::Provenance* p = n->provenance()) {
+        j.file = p->file() ? p->file()->str() : "";
+        j.line = p->line();
+      }
+      if (style) {
+        j.font = style->font_family() ? style->font_family()->str() : "";
+        j.weight = style->weight();
+        j.italic = style->italic();
+        j.size = style->font_size();
+      }
+      jobs.push_back(std::move(j));
+    }
+  }
+  if (jobs.empty()) return true;
+
+  bool ok = true;
+  std::vector<PldTsRequest> requests;
+  std::vector<std::size_t> sent;  // index into jobs, per request
+  for (std::size_t k = 0; k < jobs.size(); ++k) {
+    const Job& j = jobs[k];
+    if (j.tex_engine) {
+      note(diagnostics, ir::code("TYPESET_INVALID"), j,
+           "engine=\"tex\" (external TeX, root I1's opt-in) is not built in Phase 1's foundation; use the default "
+           "engine");
+      ok = false;
+      continue;
+    }
+    if (!(j.size > 0) || !std::isfinite(j.size)) {
+      note(diagnostics, ir::code("TYPESET_INVALID"), j, "font_size must be a positive number of frame units");
+      ok = false;
+      continue;
+    }
+    PldTsRequest r{};
+    r.kind = j.math ? PLD_TS_MATH : PLD_TS_TEXT;
+    r.flags = (!j.math && j.italic) ? PLD_TS_TEXT_ITALIC : 0;
+    r.source = {j.source.data(), j.source.size()};
+    if (!j.math) {
+      r.font = {j.font.data(), j.font.size()};
+      r.weight = j.weight;
+    }
+    requests.push_back(r);
+    sent.push_back(k);
+  }
+  if (!ok) return false;
+
+  Arena arena;
+  const std::int32_t status = typeset(requests.data(), requests.size(), &arena.r);
+  if (status != PLD_TS_OK || arena.r == nullptr || arena.r->result_count != requests.size()) {
+    diagnostics.add(ir::code("TYPESET_INTERNAL"),
+                    std::string("the typesetting batch failed (") + status_name(status) + ")");
+    return false;
+  }
+
+  std::vector<std::unique_ptr<S::TypesetResultT>> results;
+  for (std::size_t q = 0; q < requests.size(); ++q) {
+    const Job& j = jobs[sent[q]];
+    const PldTsResult& r = arena.r->results[q];
+    if (r.status != PLD_TS_OK) {
+      note(diagnostics, code_of(r.status), j,
+           std::string(status_name(r.status)) + ": " + std::string(r.message.ptr ? r.message.ptr : "", r.message.len));
+      ok = false;
+      continue;
+    }
+    auto t = std::make_unique<S::TypesetResultT>();
+    t->node = j.node;
+    t->outlines = std::make_unique<S::ResourceRef>(build.add_resource(outlines(*arena.r, r.content, j.size)));
+    t->width = j.size * double(r.content.width);
+    t->height = j.size * double(r.content.height);
+    t->depth = j.size * double(r.content.depth);
+    results.push_back(std::move(t));
+  }
+  if (!ok) return false;
+  S::ScenePackageT& pkg = build.object();
+  if (!pkg.baked) pkg.baked = std::make_unique<S::BakedT>();
+  pkg.baked->typeset = std::move(results);
+  return true;
+}
+
+std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& d,
+                                              const BuildOptions& options) {
+  std::optional<ir::PackageBuild> build = ir::PackageBuild::from_wire(wire, d);
+  if (!build) return std::nullopt;
+  if (!ir::validate_stage(*build, d)) return std::nullopt;
+  if (!typeset_stage(*build, d)) return std::nullopt;
+  if (!ir::solve_stage(*build, d)) return std::nullopt;
+  if (!ir::resolve_stage(*build, d)) return std::nullopt;
+  if (!ir::bake_stage(*build, d, options.threads)) return std::nullopt;
+  if (!ir::entity_stage(*build, d)) return std::nullopt;
+  return build->finish(d);
+}
+
+}  // namespace palladion::daemon::jobs

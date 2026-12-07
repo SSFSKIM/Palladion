@@ -1,0 +1,33 @@
+# Diagnostic codes of C1.K9 (integration: the build job's typesetting stage, the daemon's
+# jobs, lint). One file per child (C1 FD5, contract Y2); the C++ and Python tables are
+# generated from this directory.
+
+[TYPESET_INVALID]
+severity = "error"
+summary = "The typesetting library refused the request as malformed (bad UTF-8, an unknown text family or weight, an engine it does not run)."
+fix = "Correct the text, its style or its engine; the message names what the library refused."
+
+[TYPESET_CONVERT]
+severity = "error"
+summary = "The equation's LaTeX uses a command or construct the converter does not understand."
+fix = "Rewrite the named part with commands the typesetter supports, or set it as text."
+
+[TYPESET_COMPILE]
+severity = "error"
+summary = "The layout engine rejected the converted equation."
+fix = "Simplify the equation around the construct the message names."
+
+[TYPESET_LIMIT]
+severity = "error"
+summary = "The text or equation is over a typesetting limit: 64 KiB of source, nesting depth, or the macro expansion budget."
+fix = "Split it into several nodes, or reduce its nesting or macro use."
+
+[TYPESET_GLYPH]
+severity = "error"
+summary = "The text holds a character no linked font has a glyph for (the text face covers Latin scripts only)."
+fix = "Remove or replace the characters the message names."
+
+[TYPESET_INTERNAL]
+severity = "error"
+summary = "The typesetting library failed with a bug it caught; the daemon stays usable."
+fix = "Report the source string with the message; meanwhile rewrite the equation around it."

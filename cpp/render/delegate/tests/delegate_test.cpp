@@ -1,7 +1,76 @@
-#include "palladion/render/delegate/delegate.h"
-
+// The delegate's CPU side: the render epoch's inputs, built-in preset names, the package side's
+// refusals and its frames.
 #include <gtest/gtest.h>
 
-static_assert(__cplusplus >= 202302L, "Palladion builds as C++23");
+#include "palladion/render/delegate/delegate.h"
+#include "skeleton_package.h"
 
-TEST(RenderDelegateStub, Links) { EXPECT_EQ(palladion::render::delegate::module_name(), "delegate"); }
+namespace dl = palladion::render::delegate;
+namespace rhi = palladion::rhi;
+namespace ir = palladion::ir;
+
+namespace {
+
+rhi::Caps caps(rhi::Backend b, std::string adapter, std::string driver) {
+  rhi::Caps c;
+  c.backend = b;
+  c.adapter = std::move(adapter);
+  c.driverVersion = std::move(driver);
+  return c;
+}
+
+TEST(Delegate, RenderEpochNamesBuildAndDevice) {
+  ir::Hash a, b;
+  a.bytes[0] = 1;
+  b.bytes[0] = 2;
+  const rhi::Caps m = caps(rhi::Backend::Metal, "GPU", "1");
+  EXPECT_EQ(dl::render_epoch(a, m), dl::render_epoch(a, m));
+  EXPECT_NE(dl::render_epoch(a, m), dl::render_epoch(b, m));
+  EXPECT_NE(dl::render_epoch(a, m), dl::render_epoch(a, caps(rhi::Backend::Vulkan, "GPU", "1")));
+  EXPECT_NE(dl::render_epoch(a, m), dl::render_epoch(a, caps(rhi::Backend::Metal, "GPU2", "1")));
+  EXPECT_NE(dl::render_epoch(a, m), dl::render_epoch(a, caps(rhi::Backend::Metal, "GPU", "2")));
+  EXPECT_FALSE(dl::shader_pack_hash().is_zero());
+  EXPECT_FALSE(dl::colour_config_hash().is_zero());
+}
+
+TEST(Delegate, UnknownPresetIsNamed) {
+  std::string error;
+  EXPECT_FALSE(dl::resolve_builtin("no-such-preset", caps(rhi::Backend::Metal, "GPU", "1"), 0, 0, &error));
+  EXPECT_NE(error.find("preview"), std::string::npos) << error;
+}
+
+TEST(Delegate, PackageSideRefusesWhatIsNotABuiltPackage) {
+  ir::Diagnostics d;
+  EXPECT_EQ(dl::PackageFrames::open(std::vector<std::uint8_t>{1, 2, 3}, d), nullptr);
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+}
+
+TEST(Delegate, PackageSideGivesSnapshotsAndTheirResources) {
+  ir::Diagnostics d;
+  auto pkg = dl::PackageFrames::open(dl::test::skeleton_package(), d);
+  ASSERT_NE(pkg, nullptr) << dl::test::et::messages(d);
+  EXPECT_EQ(pkg->frame_count(), 16);
+  auto s0 = pkg->snapshot(0, 1, d);
+  ASSERT_TRUE(s0);
+  // Holds keep their keys; motion changes them.
+  auto key = [&](std::int64_t f) { return *ir::frame_key(*pkg->snapshot(f, 1, d)); };
+  EXPECT_NE(key(0), key(3));
+  EXPECT_EQ(key(6), key(7));
+  EXPECT_EQ(key(6), key(11));
+  EXPECT_NE(key(11), key(13));
+  // Every path the overlay names resolves.
+  const auto& snap = *flatbuffers::GetRoot<palladion::schema::FrameSnapshot>(s0->data());
+  ASSERT_TRUE(snap.overlay() && snap.overlay()->steps() && snap.overlay()->steps()->size() == 1);
+  std::size_t named = 0;
+  for (const auto* draw : *snap.overlay()->steps()->Get(0)->draws()) {
+    if (const auto* g = draw->geometry_as_PathGeometry()) {
+      ir::Hash h;
+      std::copy(g->path()->bytes()->begin(), g->path()->bytes()->end(), h.bytes.begin());
+      EXPECT_FALSE(pkg->resource(h).empty());
+      ++named;
+    }
+  }
+  EXPECT_GT(named, 0u);
+}
+
+}  // namespace

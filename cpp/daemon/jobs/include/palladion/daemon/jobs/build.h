@@ -1,0 +1,42 @@
+// The build job's stages (C1 FD3; gate K9.a): K1's build stages as library calls
+// (palladion/ir/build.h), with the stages that are not K1's put in the places its header
+// marks. The build computes nothing of its own beyond them.
+//
+//   from_wire, validate_stage                          K1
+//   typeset_stage                                      here: Y6 through pld_typeset
+//   solve_stage, resolve_stage                         K1
+//   (layout of key poses: K9.b)
+//   bake_stage                                         K1
+//   (blob check: K9.b)
+//   entity_stage, finish                               K1
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+
+#include "palladion/ir/build.h"
+#include "palladion/ir/diagnostics.h"
+
+namespace palladion::daemon::jobs {
+
+/// Calls this process has made into the typesetting library (pld_typeset) from the build's
+/// stages. Rendering and replay make none (FD3's closure): a closed package carries its
+/// glyph outlines, so a render that moved this counter would have broken the closure.
+std::uint64_t typeset_calls();
+
+/// Typesets every Text and Equation node in one batch and writes `baked.typeset`: per node
+/// its outlines as one PathData resource in frame units (the library's em times the style's
+/// font_size, y up, origin at the first baseline) and its box (width, height, depth) in
+/// frame units. A request the library refuses is a TYPESET_* error naming the node and its
+/// source line, with the library's message. The one writer of `baked.typeset`.
+bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+
+struct BuildOptions {
+  unsigned threads = 0;
+};
+
+/// Every stage, in FD3's order, from the wire to the package.
+std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& diagnostics,
+                                              const BuildOptions& options = {});
+
+}  // namespace palladion::daemon::jobs
