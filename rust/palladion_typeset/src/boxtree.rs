@@ -1,12 +1,8 @@
-//! The tree taffy lays out: `taffy::TaffyTree`'s own dispatch (taffy 0.16.1's `TaffyView`,
-//! without rounding), rebuilt on taffy's low-level traits so that one hook can be added.
-//!
-//! The hook: a container whose first baseline the library reports from a sized box that
-//! states one (Y6 version 5, `PLD_TS_NODE_BASELINE`) is aligned by that same baseline in
-//! its parent, instead of by CSS's choice of item (the first baseline-aligned item of the
-//! first line, else the first item, synthesized from its bottom edge). Every other node
-//! is laid out exactly as `TaffyTree` lays it out, so a request that states no baseline
-//! gets version 4's layout.
+//! The tree taffy lays out: the same layout as `taffy::TaffyTree` (taffy 0.16.1's
+//! `TaffyView` dispatch, without rounding), with each node's first baseline readable
+//! after layout. `TaffyTree` keeps a node's position and size but drops the first
+//! baseline its layout computed, which Y6 reports for every container (version 5): this
+//! tree records it from each full layout pass, cached or not, and changes nothing else.
 //!
 //! Notice. This file is adapted from taffy 0.16.1 (MIT; the licence is
 //! `boxtree-taffy-LICENSE.txt`, beside this file, from the v0.16.1 tag): `Tree`'s trait
@@ -14,7 +10,8 @@
 //! `src/tree/taffy_tree.rs`, with the structure of `examples/custom_tree_vec.rs`. What
 //! changed: nodes are a `Vec` indexed by the request's node order instead of a slot map;
 //! the measure function takes a node index; there is no rounding and no final layout
-//! (the unrounded layout is the result); and the hook above. It mirrors that version:
+//! (the unrounded layout is the result); and each node's first baseline is recorded. It
+//! mirrors that version:
 //! when the taffy pin moves, re-read it against the new `TaffyView` (the test
 //! `mirrors_the_pinned_taffy` fails until then).
 use taffy::prelude::*;
@@ -28,9 +25,6 @@ use taffy::{
 pub(crate) struct Node {
     pub style: Style,
     pub children: Vec<NodeId>,
-    /// For a container whose first baseline comes from a stated one: the child (index)
-    /// it takes its first baseline from.
-    pub baseline_from: Option<usize>,
     cache: Cache,
     layout: Layout,
     hoisted: Vec<NodeId>,
@@ -44,7 +38,6 @@ impl Node {
         Node {
             style,
             children: Vec::new(),
-            baseline_from: None,
             cache: Cache::new(),
             layout: Layout::new(),
             hoisted: Vec::new(),
@@ -70,7 +63,8 @@ impl<M: FnMut(LayoutInput, usize, &Style) -> LayoutOutput> Tree<M> {
         &self.nodes[i].layout
     }
 
-    /// The first baseline a node was last aligned by, in its border box.
+    /// The first baseline of a node's latest full layout, in its border box (`None`: its
+    /// layout computed none).
     pub fn first_baseline(&self, i: usize) -> Option<f32> {
         self.nodes[i].last_baseline
     }
@@ -83,7 +77,7 @@ impl<M: FnMut(LayoutInput, usize, &Style) -> LayoutOutput> Tree<M> {
         &mut self.nodes[usize::from(id)]
     }
 
-    /// `TaffyView::compute_child_layout`, with the hook.
+    /// `TaffyView::compute_child_layout`, recording the first baseline of a full layout.
     fn child_layout(&mut self, id: NodeId, inputs: LayoutInput, block_ctx: Option<&mut BlockContext<'_>>) -> LayoutOutput {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return compute_hidden_layout(self, id);
@@ -101,11 +95,6 @@ impl<M: FnMut(LayoutInput, usize, &Style) -> LayoutOutput> Tree<M> {
             };
             if inputs.run_mode == RunMode::PerformLayout {
                 compute_oof_layout(tree, id, &mut output);
-                // The hook: the child's first baseline where the child was just placed.
-                if let Some(k) = tree.nodes[i].baseline_from {
-                    let child = &tree.nodes[k];
-                    output.baselines.first = child.last_baseline.map(|b| child.layout.location.y + b);
-                }
             }
             output
         });
@@ -280,8 +269,8 @@ impl<M: FnMut(LayoutInput, usize, &Style) -> LayoutOutput> taffy::LayoutGridCont
 
 #[cfg(test)]
 mod tests {
-    //! The mirror against taffy itself: the pin it mirrors, and layouts without a stated
-    //! baseline laid out through this tree and through `TaffyTree`, compared exactly.
+    //! The mirror against taffy itself: the pin it mirrors, and layouts laid out through
+    //! this tree and through `TaffyTree`, compared exactly.
     use super::*;
     use crate::css;
 
@@ -297,7 +286,9 @@ mod tests {
     }
 
     /// A childless node's measure, the same for both trees: a run of 1.5-em words that
-    /// wraps to its available width, with a first baseline on two nodes of three.
+    /// wraps to its available width, with a first baseline on two nodes of three. The
+    /// library states a sized box's baseline through this function on either tree, so the
+    /// values include what a stated baseline may be: negative, or past the box's height.
     fn synth(inputs: LayoutInput, i: usize, style: &Style) -> LayoutOutput {
         let max = 1.5 * (1 + i % 4) as f32;
         let mut out = taffy::compute_leaf_layout(inputs, style, |_, _| 0.0, |known, avail| {
@@ -309,7 +300,7 @@ mod tests {
             Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or((max / w).ceil() * 1.2) }
         });
         if i % 3 != 0 {
-            out.baselines.first = Some(0.9 + 0.25 * (i % 2) as f32);
+            out.baselines.first = Some([0.9, -0.5, 1.15, 3.0, 6.25][i % 5]);
         }
         out
     }

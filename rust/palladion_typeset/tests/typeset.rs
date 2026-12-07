@@ -1642,10 +1642,17 @@ fn a_scaled_leaf_at_the_ends_of_its_own_em() {
     assert_eq!(bits(b[1].content.as_ref().unwrap(), &o), bits(&times(&alone[0], s), &o));
 }
 
+/// Where a box's first baseline puts it in its parent's line: its reported baseline, or,
+/// when it reports none, its bottom edge (as CSS synthesizes one).
+fn baseline_line(b: &LayoutBox) -> f32 {
+    b.top + if b.baseline.is_nan() { b.height } else { b.baseline }
+}
+
 #[test]
-fn a_nested_container_aligns_by_the_baseline_it_reports() {
-    // an inner row whose first child has no baseline and whose second states 3 em: the
-    // inner row reports 3 em, and its outer row aligns it there, in flex and in grid
+fn a_container_reports_the_baseline_its_layout_aligns_it_by() {
+    // an inner row whose first child has no baseline and whose second states 3 em: CSS
+    // takes the first item, synthesized from its bottom edge, so the row reports 1 em and
+    // its outer row aligns it there, in flex and in grid
     for outer in ["display: flex; align-items: baseline", "display: grid; grid-template-columns: auto auto; align-items: baseline"] {
         let b = layout(vec![
             node(None, outer, None),
@@ -1654,9 +1661,9 @@ fn a_nested_container_aligns_by_the_baseline_it_reports() {
             sized(1, "width: 1em; height: 4em", Some(3.0)),
             node(Some(0), "", Some(text("Ruler"))),
         ]);
-        assert!(close(b[1].baseline, 3.0, 1e-6), "{outer}: {:?}", b[1]);
-        assert!(close(b[1].top + b[1].baseline, b[4].top + b[4].baseline, 1e-4), "{outer}: {b:?}");
-        // two levels down
+        assert_eq!(b[1].baseline, 1.0, "{outer}: {:?}", b[1]);
+        assert!(close(baseline_line(&b[1]), baseline_line(&b[4]), 1e-4), "{outer}: {b:?}");
+        // two levels down, through padding: the stated box is the inner row's first item
         let d = layout(vec![
             node(None, outer, None),
             node(Some(0), "display: flex", None),
@@ -1665,7 +1672,148 @@ fn a_nested_container_aligns_by_the_baseline_it_reports() {
             node(Some(0), "", Some(text("Ruler"))),
         ]);
         assert!(close(d[1].baseline, 3.0, 1e-6), "{outer}: {:?}", d[1]);
-        assert!(close(d[1].top + d[1].baseline, d[4].top + d[4].baseline, 1e-4), "{outer}: {d:?}");
+        assert!(close(baseline_line(&d[1]), baseline_line(&d[4]), 1e-4), "{outer}: {d:?}");
+    }
+}
+
+#[test]
+fn an_absolutely_positioned_child_gives_its_container_no_baseline() {
+    // the reviewer's probe: an absolute child stating 3 em at top: 1em comes first, and
+    // the row's baseline is its in-flow text's
+    let b = layout(vec![
+        node(None, "display: flex; align-items: baseline", None),
+        sized(0, "width: 0.5em; height: 1em", Some(0.5)),
+        node(Some(0), "display: flex; position: relative", None),
+        sized(2, "position: absolute; top: 1em; left: 0em; width: 1em; height: 4em", Some(3.0)),
+        node(Some(2), "", Some(text("Ax"))),
+    ]);
+    assert!(close(b[2].baseline, b[4].top + b[4].baseline - b[2].top, 1e-6), "{b:?}");
+    assert!(close(baseline_line(&b[2]), baseline_line(&b[1]), 1e-4), "{b:?}");
+    // with only an absolute child, a row computes no baseline
+    let n = layout(vec![node(None, "display: flex; position: relative", None), sized(0, "position: absolute; top: 1em; width: 1em; height: 1em", Some(3.0))]);
+    assert!(n[0].baseline.is_nan(), "{n:?}");
+}
+
+#[test]
+fn grid_aligns_a_wrapping_row_by_its_min_content_baseline() {
+    // Y6's stated residue: grid measures a baseline-aligned item's baseline at min-content
+    // width. An inner row that wraps there (two 4-em items, each alone on a line) but not
+    // at its 10-em column puts its first baseline elsewhere at the two widths, so the grid
+    // aligns it by a baseline other than the one it reports.
+    let b = layout(vec![
+        node(None, "display: grid; grid-template-columns: 10em auto; align-items: baseline", None),
+        node(Some(0), "display: flex; flex-wrap: wrap; align-items: baseline", None),
+        sized(1, "width: 4em; height: 1em", None),
+        sized(1, "width: 4em; height: 4em", Some(3.0)),
+        sized(0, "width: 0.5em; height: 1em", Some(0.5)),
+    ]);
+    // at 10 em one line: the box with no baseline sits 2 em down, level with 3 em
+    assert!(close(b[1].width, 10.0, 1e-6) && close(b[1].baseline, 3.0, 1e-6), "{b:?}");
+    assert!(close(b[2].top, b[1].top + 2.0, 1e-6), "{b:?}");
+    // the grid aligned it by its min-content baseline instead (1 em: the first line holds
+    // the box with no baseline alone)
+    assert!(close(baseline_line(&b[4]), b[1].top + 1.0, 1e-4), "{b:?}");
+}
+
+/// Trees for the baseline property: a parent aligned on baselines holding a reference box
+/// and generated containers, nested, with wrapping rows, absolute children, stated and
+/// unstated baselines and short text leaves. Every style is written for this test.
+struct BaselineTree {
+    styles: Vec<String>,
+    parent: Vec<Option<usize>>,
+    leaf: Vec<Option<&'static str>>,
+    baseline: Vec<Option<f32>>,
+}
+
+impl BaselineTree {
+    fn push(&mut self, parent: Option<usize>, style: String, leaf: Option<&'static str>, baseline: Option<f32>) -> usize {
+        self.styles.push(style);
+        self.parent.push(parent);
+        self.leaf.push(leaf);
+        self.baseline.push(baseline);
+        self.styles.len() - 1
+    }
+
+    fn nodes(&self) -> Vec<LayoutNode<'_>> {
+        (0..self.styles.len())
+            .map(|i| LayoutNode { baseline: self.baseline[i], ..node(self.parent[i], &self.styles[i], self.leaf[i].map(text)) })
+            .collect()
+    }
+}
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn em(&mut self, lo: u64, hi: u64) -> f32 {
+        (lo + self.below(hi - lo + 1)) as f32 * 0.25
+    }
+}
+
+/// A container under `parent`; `wraps`: whether its first baseline may depend on its width.
+fn gen_container(t: &mut BaselineTree, r: &mut Lcg, parent: usize, depth: u32, wraps: bool) {
+    let mut style = match r.below(if wraps { 6 } else { 5 }) {
+        0 => "display: flex".to_string(),
+        1 => "display: flex; flex-direction: column".to_string(),
+        2 => "display: grid; grid-template-columns: 2em 2em".to_string(),
+        3 => "display: block".to_string(),
+        4 => "display: flex; flex-direction: row-reverse".to_string(),
+        _ => format!("display: flex; flex-wrap: wrap; width: {}em", r.em(8, 20)),
+    };
+    for extra in ["align-items: baseline", "padding: 0.25em", "position: relative", "gap: 0.25em"] {
+        if r.below(3) == 0 {
+            style.push_str("; ");
+            style.push_str(extra);
+        }
+    }
+    let me = t.push(Some(parent), style, None, None);
+    for _ in 0..(1 + r.below(4)) {
+        match r.below(10) {
+            0..=3 => {
+                let stated = (r.below(5) < 3).then(|| r.em(0, 16) - 0.5);
+                t.push(Some(me), format!("width: {}em; height: {}em", r.em(2, 12), r.em(2, 16)), None, stated);
+            }
+            4 => {
+                let style = "position: absolute; top: 1em; left: 0em; width: 1em; height: 4em".to_string();
+                t.push(Some(me), style, None, Some(3.0));
+            }
+            5 if wraps => {
+                t.push(Some(me), String::new(), Some(["Ax", "Rule", "ab cd"][r.below(3) as usize]), None);
+            }
+            _ if depth < 3 => gen_container(t, r, me, depth + 1, wraps),
+            _ => {
+                t.push(Some(me), "width: 1em; height: 1em".to_string(), None, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn every_container_reports_the_baseline_it_is_aligned_by() {
+    let mut r = Lcg(20261207);
+    for n in 0..200 {
+        // under a flex row aligned on baselines: every case; under a grid row: containers
+        // whose first baseline does not depend on their width (no wrapping, no text)
+        let grid = n % 2 == 1;
+        let mut t = BaselineTree { styles: vec![], parent: vec![], leaf: vec![], baseline: vec![] };
+        let root = if grid { "display: grid; grid-template-columns: auto auto auto auto; align-items: baseline" } else { "display: flex; align-items: baseline" };
+        t.push(None, root.to_string(), None, None);
+        let reference = t.push(Some(0), "width: 0.5em; height: 1em".to_string(), None, Some(0.5));
+        let start = t.styles.len();
+        for _ in 0..(1 + r.below(3)) {
+            gen_container(&mut t, &mut r, 0, 1, !grid);
+        }
+        let b = layout(t.nodes());
+        let line = baseline_line(&b[reference]);
+        for c in (start..t.styles.len()).filter(|&c| t.parent[c] == Some(0)) {
+            assert!(close(baseline_line(&b[c]), line, 1e-4), "tree {n}, node {c}: {:?}\n{:?}\n{b:?}", t.styles, t.baseline);
+        }
     }
 }
 

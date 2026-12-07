@@ -2,8 +2,7 @@
 //! the library (S2 section 8). Rounding is off, and each leaf reports its first baseline,
 //! which taffy's own leaf layout drops (C1 FD13), as does a sized box that states one.
 //! A leaf with a scale is set at the base em and magnified (Y6, version 5). The tree is
-//! taffy's own, rebuilt in `boxtree` so that a container is aligned by a stated baseline
-//! it reports.
+//! `boxtree`, taffy's own layout with each container's first baseline readable after it.
 use std::collections::HashMap;
 
 use taffy::prelude::*;
@@ -120,27 +119,6 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
         t.children = children[i].iter().map(|&k| NodeId::from(k)).collect();
         tnodes.push(t);
     }
-    // Where each visible node's reported first baseline comes from: its own (a leaf, a
-    // stated one) or its first child's that has one. A container whose chain ends at a
-    // stated baseline is aligned by it (`boxtree`).
-    let mut stated: Vec<Option<bool>> = vec![None; nodes.len()];
-    for i in (0..nodes.len()).rev() {
-        if hidden[i] {
-            continue;
-        }
-        stated[i] = if nodes[i].leaf.is_some() {
-            Some(false)
-        } else if nodes[i].baseline.is_some() {
-            Some(true)
-        } else {
-            let first = children[i].iter().copied().find(|&k| stated[k].is_some());
-            if let Some(k) = first.filter(|&k| stated[k] == Some(true)) {
-                tnodes[i].baseline_from = Some(k);
-            }
-            first.and_then(|k| stated[k])
-        };
-    }
-
     // Measured leaves, by node and wrap width; the first error stops the layout.
     let mut measured: HashMap<Key, Typeset> = HashMap::new();
     let mut error: Option<TsError> = None;
@@ -148,7 +126,6 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
         w if w.tag() == taffy::CompactLength::LENGTH_TAG => AvailableSpace::Definite(w.value()),
         _ => AvailableSpace::MaxContent,
     };
-    let by_stated: Vec<bool> = tnodes.iter().map(|t| t.baseline_from.is_some()).collect();
     let mut tree = Tree {
         nodes: tnodes,
         measure: |inputs: LayoutInput, index: usize, style: &taffy::Style| -> LayoutOutput {
@@ -257,15 +234,11 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
         };
         out.push((b, ts));
     }
-    // A container's first baseline is that of its first child that has one; when that
-    // comes from a stated baseline, it is exactly the one the container was aligned by.
-    for i in (0..nodes.len()).rev() {
-        if nodes[i].leaf.is_none() && !hidden[i] {
-            if let (true, Some(b)) = (by_stated[i], aligned[i]) {
-                out[i].0.baseline = b;
-            } else if let Some(&k) = children[i].iter().find(|&&k| !out[k].0.baseline.is_nan()) {
-                out[i].0.baseline = out[k].0.top + out[k].0.baseline - out[i].0.top;
-            }
+    // A container's first baseline is the one taffy computed for its final layout, by
+    // CSS's rule (Y6); NaN when it computed none.
+    for i in 0..nodes.len() {
+        if !children[i].is_empty() && !hidden[i] {
+            out[i].0.baseline = aligned[i].unwrap_or(f32::NAN);
         }
     }
     Ok(out)

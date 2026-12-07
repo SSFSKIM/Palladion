@@ -63,8 +63,13 @@ extern "C" {
  *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
  *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
  *      A node whose flags are 0 means what a version-4 node meant, and a request that
- *      sets no flag returns what version 4 returned, byte for byte. Every other
- *      version-4 type is unchanged.
+ *      sets no flag returns what version 4 returned, byte for byte, with one exception:
+ *      a container's PldTsLayoutBox.baseline is now the first baseline the layout
+ *      computes for it (CSS's rule, stated at PldTsLayoutBox), where version 4 took
+ *      that of its first child with one. The two differ when CSS's rule picks another
+ *      item (a first item with no baseline, an absolutely positioned first child, the
+ *      startmost line of a wrap-reverse row) or finds none. Every other version-4 type
+ *      is unchanged.
  *   4: the text family is "Palladion Text", Latin Modern Roman 10 renamed with Computer
  *      Modern's kerns; "Latin Modern Roman" no longer names a family. Every version-3
  *      type is unchanged.
@@ -178,8 +183,8 @@ typedef struct PldTsRequest {
  *   - Any finite value is accepted: a negative one lies above the box, one past its
  *     height below it.
  *   - Flex and grid baseline alignment (align-items, align-self: baseline) use it as
- *     they use a leaf's; its box reports it; a container takes it when this is its first
- *     child with a baseline.
+ *     they use a leaf's; its box reports it; a container reports it when CSS's rule
+ *     (PldTsLayoutBox) picks this box.
  *   - A non-finite value, or the flag on a leaf or on a node with children, is
  *     PLD_TS_ERR_INVALID.
  *   - Without the flag a sized box has no baseline and its box's is NaN, as in version
@@ -231,9 +236,23 @@ typedef struct PldTsContent {
 } PldTsContent;
 
 /* A solved layout node, in the request's node order. A leaf's content origin sits at
- * (content_left, top + baseline). baseline is the first baseline below top, NaN when
- * the node holds no text and states none (PLD_TS_NODE_BASELINE); a container's is its
- * first child's that has one. */
+ * (content_left, top + baseline).
+ *
+ * baseline is the node's first baseline, below top. A leaf's is its content's first
+ * baseline; a sized box's is the one it states (PLD_TS_NODE_BASELINE). A container's is
+ * the first baseline taffy computes for the container's final layout, which is the one
+ * a flex parent aligns it by. CSS's rule: a flex container reads its startmost line
+ * (the last under wrap-reverse), and in a row takes that line's first item aligned on
+ * baselines, else its first item, and in a column its first item (its last under
+ * column-reverse); a grid takes the first item of its first row, preferring the first
+ * there aligned on baselines; a block takes its first in-flow child that has a baseline.
+ * Absolutely positioned and hidden children take no part. An item with no baseline
+ * gives the bottom of its border box. baseline is NaN for a hidden node, for a leaf-less
+ * childless node that states none, and for a container whose layout computes none (one
+ * with no in-flow child, or a block none of whose in-flow children has a baseline).
+ * Grid aligns an item by its first baseline at min-content width, which can differ from
+ * the one reported here when the item's first baseline depends on its width (an inner
+ * row that wraps). */
 typedef struct PldTsLayoutBox {
   float left;
   float top;

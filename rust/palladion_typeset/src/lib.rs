@@ -163,8 +163,9 @@ pub struct LayoutBox {
     /// Left edge of the content box (inside padding and border): a leaf's content origin
     /// sits at (`content_left`, `top + baseline`).
     pub content_left: f32,
-    /// The first baseline below `top`; NaN when the node contains no text and states
-    /// no baseline.
+    /// The first baseline below `top`: a leaf's content's, a sized box's stated one, a
+    /// container's as its layout computed it (CSS's rule, Y6's `PldTsLayoutBox`); NaN
+    /// when there is none.
     pub baseline: f32,
     /// A leaf's content, typeset at the leaf's solved width.
     pub content: Option<Content>,
