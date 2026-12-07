@@ -23,7 +23,7 @@ target_compile_options(pld_rhi PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=
 pld_test(pld_rhi_rules_test SOURCES tests/rules_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_rules_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 # Derived synchronisation, without a GPU.
-pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp DEPS pld_rhi)
+pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp tests/sync_model.cpp tests/sync_check_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_sync_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 add_subdirectory(tests/battery)
