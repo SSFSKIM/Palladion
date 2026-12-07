@@ -89,18 +89,19 @@ inline std::vector<Polygon> contours_of(std::span<const double> manim_xy, double
   return out;
 }
 
-// Whether the closed segments ab and cd share a point, by the signs of cross products.
+// Whether the closed segments ab and cd share a point. The turns are exact
+// (palladion::curve::orientation, itself checked against integer arithmetic in morph_test.cpp),
+// so a contact is found whatever the rounding of a cross product would make of it.
 inline bool segments_meet(const std::array<double, 2>& a, const std::array<double, 2>& b,
                           const std::array<double, 2>& c, const std::array<double, 2>& d) {
-  auto cross = [](const std::array<double, 2>& o, const std::array<double, 2>& p, const std::array<double, 2>& q) {
-    return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
-  };
+  using palladion::curve::orientation;
   auto within = [](const std::array<double, 2>& p, const std::array<double, 2>& q, const std::array<double, 2>& r) {
     return std::min(p[0], q[0]) <= r[0] && r[0] <= std::max(p[0], q[0]) && std::min(p[1], q[1]) <= r[1] &&
            r[1] <= std::max(p[1], q[1]);
   };
-  const double d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d);
-  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  const int d1 = orientation(c.data(), d.data(), a.data()), d2 = orientation(c.data(), d.data(), b.data());
+  const int d3 = orientation(a.data(), b.data(), c.data()), d4 = orientation(a.data(), b.data(), d.data());
+  if (d1 * d2 < 0 && d3 * d4 < 0) return true;
   return (d1 == 0 && within(c, d, a)) || (d2 == 0 && within(c, d, b)) || (d3 == 0 && within(a, b, c)) ||
          (d4 == 0 && within(a, b, d));
 }

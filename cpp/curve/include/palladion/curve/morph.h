@@ -40,6 +40,12 @@ Aligned align(std::span<const double> source, std::span<const double> target, Mo
 // for each coordinate, which is the source at 0 and the target at 1 exactly.
 std::vector<double> morph_points(const Aligned& aligned, double t);
 
+// The turn a -> b -> c of three points (x, y each): +1 counter-clockwise, -1 clockwise, 0 when
+// they lie on one line. Exact: the sign is that of the determinant in real arithmetic, by a
+// floating-point filter and, where that cannot tell, error-free products and an exact sum. It
+// holds while no product of two coordinates overflows or falls below the normal range.
+int orientation(const double* a, const double* b, const double* c);
+
 // The path Manim's renderer draws for points in its layout (Camera.set_cairo_context_path): a
 // move wherever a curve does not start at the previous curve's end, a cubic per curve, and a
 // close on a subpath whose first and last points are equal; equal is within atol 1e-6 and rtol

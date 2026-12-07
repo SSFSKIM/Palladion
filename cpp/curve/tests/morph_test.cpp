@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -315,4 +316,163 @@ TEST(MorphTopology, AnyPairKeepsBothShapes) {
       EXPECT_NEAR(ob.area, b.area, 1e-9);
       EXPECT_NEAR(ob.length, b.length, 1e-9);
     }
+}
+
+namespace {
+
+std::vector<double> polyline_points(std::initializer_list<std::array<double, 2>> corners) {
+  std::vector<double> p;
+  const std::array<double, 2>* a = nullptr;
+  for (const auto& b : corners) {
+    if (a)
+      p.insert(p.end(), {(*a)[0], (*a)[1], (2 * (*a)[0] + b[0]) / 3, (2 * (*a)[1] + b[1]) / 3, ((*a)[0] + 2 * b[0]) / 3,
+                         ((*a)[1] + 2 * b[1]) / 3, b[0], b[1]});
+    a = &b;
+  }
+  return p;
+}
+
+// The winding number of a shape's fill at a point: every contour counted as the renderer fills
+// it, an open one closed by a line back to its start.
+int winding_at(const std::vector<double>& points, double x, double y) {
+  int w = 0;
+  for (const auto& c : morph_check::contours_of(points)) {
+    const std::size_t n = c.v.size();
+    for (std::size_t i = 0; i < n; ++i) {
+      const auto& a = c.v[i];
+      const auto& b = c.v[(i + 1) % n];
+      if (a[1] == b[1] || y < std::min(a[1], b[1]) || y >= std::max(a[1], b[1])) continue;
+      if (a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) < x) w += b[1] > a[1] ? 1 : -1;
+    }
+  }
+  return w;
+}
+
+}  // namespace
+
+// Reversing the target's winding reverses every contour that takes part in its fill, an open
+// one too: a clockwise open triangle inside a counter-clockwise square is a hole, and stays one.
+TEST(MorphTopology, ReversalKeepsTheFill) {
+  const auto source = square_points(0, 0, 2, true);  // clockwise
+  const auto target = joined({square_points(0, 0, 2), polyline_points({{-1, -1}, {0, 1}, {1, -1}})});
+  ASSERT_NE(winding_at(target, 1.5, 1.5), 0);
+  ASSERT_EQ(winding_at(target, 0, -0.5), 0);  // inside the triangle
+  const Aligned out = align(source, target, MorphRule::Topology);
+  EXPECT_NE(winding_at(out.target, 1.5, 1.5), 0);
+  EXPECT_EQ(winding_at(out.target, 0, -0.5), 0);
+  EXPECT_NE(winding_at(out.source, 1.5, 1.5), 0);
+  EXPECT_NE(winding_at(out.source, 0, -0.5), 0);
+  // A stroke that encloses nothing is free to keep its direction: a line beside the squares
+  // still runs left to right at both ends, so it does not shrink to a point on the way.
+  const auto line = polyline_points({{-1, 5}, {1, 5}}), moved = polyline_points({{-1, 6}, {1, 6}});
+  const Aligned with_line = align(joined({source, line}), joined({square_points(0, 0, 2), moved}), MorphRule::Topology);
+  const auto half = morph_points(with_line, 0.5);
+  double longest = 0;
+  for (std::size_t k = 0; k + 8 <= half.size(); k += 8)
+    if (half[k + 1] > 5.25) longest = std::max(longest, std::fabs(half[k + 6] - half[k]));
+  EXPECT_NEAR(longest, 2.0, 1e-12);
+}
+
+// An open contour's polygon reaches its last point: a contour with no partner is checked against
+// all of the line it would cross. Here a line grows beside one that sweeps past, and at the
+// rule's own progress steps the two do not meet. (The registered check ignores a straight open
+// contour, which has no area, so the segments are tested directly.)
+TEST(MorphTopology, OpenContoursAreCheckedToTheirEnd) {
+  const auto source = polyline_points({{-3, 5}, {-2, -3}});
+  const auto target = joined({polyline_points({{-5, 1}, {-2, 1}}), polyline_points({{-2, 2}, {0, -2}})});
+  const Aligned out = align(source, target, MorphRule::Topology);
+  ASSERT_EQ(out.source.size(), 16u);
+  for (int k = 1; k < 16; ++k) {
+    const auto p = morph_points(out, k / 16.0);
+    EXPECT_FALSE(morph_check::segments_meet({p[0], p[1]}, {p[6], p[7]}, {p[8], p[9]}, {p[14], p[15]}))
+        << "at t = " << k << "/16";
+  }
+}
+
+// Far from the origin, where Manim's tolerance for equal points is wide, and on a path long
+// beside one of its curves, every curve that draws something is kept.
+TEST(MorphTopology, KeepsShortCurves) {
+  for (const auto& path :
+       {polyline_points({{99998, 0}, {100000, 0}, {100000.5, 0}}), polyline_points({{0, 0}, {1e9, 0}, {1e9, 0.5}})}) {
+    const Aligned out = align(path, path, MorphRule::Topology);
+    for (const auto* side : {&out.source, &out.target}) {
+      ASSERT_GE(side->size(), 8u);
+      EXPECT_EQ((*side)[side->size() - 2], path[path.size() - 2]);
+      EXPECT_EQ(side->back(), path.back());
+      EXPECT_NEAR(measure(*side).length, measure(path).length, 1e-6);
+    }
+  }
+}
+
+// The turn of three points against integer arithmetic: points on a lattice, collinear by
+// construction or one step off, scaled by powers of two.
+TEST(MorphCheck, OrientationIsExact) {
+  std::uint64_t state = 0x9e3779b97f4a7c15ull;
+  auto next = [&](std::int64_t range) {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return std::int64_t((state >> 20) % std::uint64_t(2 * range + 1)) - range;
+  };
+  int collinear = 0;
+  for (int trial = 0; trial < 200000; ++trial) {
+    const std::int64_t range = trial % 2 ? (std::int64_t(1) << 20) : (std::int64_t(1) << 50);
+    const std::int64_t ax = next(range), ay = next(range), dx = next(range >> 8), dy = next(range >> 8), k = next(100);
+    const std::int64_t bx = ax + dx, by = ay + dy;
+    const std::int64_t cx = ax + k * dx + (trial % 3 == 1 ? next(1) : 0),
+                       cy = ay + k * dy + (trial % 3 == 2 ? next(1) : 0);
+    const __int128 det = __int128(bx - ax) * (cy - ay) - __int128(by - ay) * (cx - ax);
+    const int want = det > 0 ? 1 : det < 0 ? -1 : 0;
+    collinear += want == 0;
+    const double scale = std::ldexp(1.0, int(trial % 7) * 9 - 60);
+    const double a[2] = {double(ax) * scale, double(ay) * scale}, b[2] = {double(bx) * scale, double(by) * scale};
+    const double c[2] = {double(cx) * scale, double(cy) * scale};
+    ASSERT_EQ(orientation(a, b, c), want) << "trial " << trial;
+    ASSERT_EQ(orientation(b, a, c), -want) << "trial " << trial;
+    ASSERT_EQ(orientation(c, a, b), want) << "trial " << trial;
+  }
+  EXPECT_GT(collinear, 50000);
+}
+
+// The contact test is exact: a point on a segment's line is found there whatever the rounding
+// of the cross product.
+TEST(MorphCheck, ExactContacts) {
+  const double e = std::ldexp(1.0, -52);
+  EXPECT_TRUE(morph_check::segments_meet({1, 5}, {-0.25, -1.25}, {e, 5 * e}, {e, -1}));
+  EXPECT_TRUE(morph_check::segments_meet({e, 5 * e}, {e, -1}, {1, 5}, {-0.25, -1.25}));
+  // And a point one unit in the last place above the line is not on it.
+  EXPECT_FALSE(morph_check::segments_meet({1, 5}, {-0.25, -1.25}, {e, 5 * e + std::ldexp(1.0, -102)}, {e, 1}));
+}
+
+// Alignment is near linear in the count of curves: a hundred thousand segments a side, which a
+// scan from the start for every cut took some eight seconds over.
+TEST(MorphTopology, LongContoursAlignInLinearTime) {
+  std::vector<double> a, b;
+  const int n = 100000;
+  for (int i = 0; i < n; ++i) {
+    const double x0 = i * 1e-3, x1 = (i + 1) * 1e-3, y0 = (i % 2) * 1e-3, y1 = ((i + 1) % 2) * 1e-3;
+    a.insert(a.end(), {x0, y0, (2 * x0 + x1) / 3, (2 * y0 + y1) / 3, (x0 + 2 * x1) / 3, (y0 + 2 * y1) / 3, x1, y1});
+    b.insert(b.end(), {x0, 5 + 2 * y0, (2 * x0 + x1) / 3, 5 + 2 * (2 * y0 + y1) / 3, (x0 + 2 * x1) / 3,
+                       5 + 2 * (y0 + 2 * y1) / 3, x1, 5 + 2 * y1});
+  }
+  const auto begin = std::chrono::steady_clock::now();
+  const Aligned out = align(a, b, MorphRule::Topology);
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+  EXPECT_GE(out.source.size(), a.size());
+  EXPECT_LT(seconds, 2.0);
+  std::printf("two contours of %d segments aligned in %.3f s\n", n, seconds);
+}
+
+// Manim computes its subdivision matrix in int32 and overflows from 1291 parts of one curve;
+// the port does not, so a line cut in 1291 still ends where it ends.
+TEST(Morph, ManimRuleBeyondManimsOverflow) {
+  const auto line = polyline_points({{1, 0}, {2, 0}});
+  std::vector<double> many;
+  for (int i = 0; i < 1291; ++i) many.insert(many.end(), {double(i), 3, i + 1 / 3.0, 3, i + 2 / 3.0, 3, i + 1.0, 3});
+  const Aligned out = align(line, many, MorphRule::Manim);
+  ASSERT_EQ(out.source.size(), many.size());
+  EXPECT_EQ(out.source[0], 1);
+  EXPECT_NEAR(out.source[out.source.size() - 2], 2, 1e-12);
+  for (std::size_t k = 0; k + 8 <= out.source.size(); k += 8) {
+    EXPECT_NEAR(out.source[k], 1 + double(k / 8) / 1291, 1e-12);
+    EXPECT_NEAR(out.source[k + 6], 1 + double(k / 8 + 1) / 1291, 1e-12);
+  }
 }

@@ -19,8 +19,10 @@ What was ported into cpp/curve, and where:
   manim.utils.bezier.interpolate; the subpath and close rule of
   Camera.set_cairo_context_path. Changed: points are x and y only; a shape with no points is
   given its null curve at the origin directly; the matrix product is summed in a fixed order.
-  The topology-aware rule in the same file is not Manim's; it uses Manim's subpaths, its
-  dropping of useless end points and its null subpath for a contour with no partner.
+  Changed too: the subdivision matrix's integers and bezier_remap's index product are computed
+  in full width, where Manim's are numpy int32 and overflow from 1291 parts of one curve.
+  The topology-aware rule in the same file is not Manim's; it uses Manim's subpaths and its
+  null subpath for a contour with no partner.
 - warp.cpp: the handle rule of VMobject.apply_function (scale_handle_to_anchor_distances by
   pre_function_handle_to_anchor_scale_factor before the map and by its inverse after),
   VMobject.change_anchor_mode("smooth") (make_smooth), and manim.utils.bezier's
