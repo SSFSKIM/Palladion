@@ -69,7 +69,7 @@ struct Pool {
     ~Pool() { objc_autoreleasePoolPop(token); }
 };
 // A pool that spans a pass, from its begin to its end (two calls): it covers the calls recording into the pass, which
-// take none of their own (the debug layer autoreleases in draws and dispatches).
+// take none of their own (Metal's validation layers autorelease in draws and dispatches).
 struct PassPool {
     void* token = nullptr;
     void open() { token = objc_autoreleasePoolPush(); }

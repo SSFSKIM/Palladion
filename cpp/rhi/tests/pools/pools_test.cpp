@@ -7,7 +7,7 @@
 //  * No missing pool: NoThreadMissesAPool runs FramesDoNotGrow again in child processes with OBJC_DEBUG_MISSING_POOLS=YES
 //    (read when the Objective-C runtime starts, so it is set before the child execs), which makes the runtime report
 //    every object autoreleased with no pool in place, on any thread; any report fails. Once as the renderer runs, once
-//    under the debug layer (MTL_DEBUG_LAYER=1), which autoreleases inside draws and dispatches. Not under shader
+//    under the debug layer (MTL_DEBUG_LAYER=1), which autoreleases inside draws. Not under shader
 //    validation: its layer autoreleases with no pool in place on Metal's completion thread, in its own commit-feedback
 //    block, beyond any code of the backend's.
 //  * No growth: FramesDoNotGrow compares malloc's bytes in use across every zone (malloc_zone_statistics) after 500
