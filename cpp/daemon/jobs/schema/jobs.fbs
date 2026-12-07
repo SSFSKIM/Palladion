@@ -12,6 +12,9 @@
 // BuildReply.package_hash reports it (the container header's): the job refuses with
 // PACKAGE_CHANGED a file that holds another package, so what a replayed or queued job does
 // is fixed by its request (Y8), not by what the path holds when it runs.
+// A reply-only job (lint, pick, blobs) describes the package file as it is when read:
+// `package_hash` pins what frames depend on, and provenance (file, line) and blob roles lie
+// outside it.
 namespace palladion.daemon.jobs.wire;
 
 // What renders: a built-in preset (K2.c) resolved for the daemon's device, its output size
