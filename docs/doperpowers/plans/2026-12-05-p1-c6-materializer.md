@@ -80,6 +80,16 @@ The builder writes one manifest per build, as a build artifact (not committed). 
       ]
     },
     {
+      "id": "gen/nebula-sketch",
+      "kind": "image",
+      "tier": "draft",
+      "spec": {
+        "provider": "openrouter", "model": "openai/gpt-image-2.6-flare",
+        "prompt": "Rough sketch of a nebula, flat vector shapes, no text.", "aspect": [16, 9], "background": "opaque"
+      },
+      "conditioning": []
+    },
+    {
       "id": "gen/nebula",
       "kind": "image",
       "tier": "final",
@@ -94,7 +104,7 @@ The builder writes one manifest per build, as a build artifact (not committed). 
 }
 ```
 
-- **`id`** matches `^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`, at most 200 characters, unique in the scene, stable across builds. *Why the grammar:* the id is a path inside the lockfile directory, a CLI argument and a remote key, and macOS file systems fold case.
+- **`id`** matches `^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`, at most 200 characters, unique in the scene, stable across builds. No segment ends in `.json`: the id is a path, and `x.json` is an entry file's own name, so `gen/x` and `gen/x.json/y` would need one path to be both a file and a directory. *Why the grammar:* the id is a path inside the lockfile directory, a CLI argument and a remote key, and macOS file systems fold case.
 - **`kind`**: `speech`, `image`, `video`. **`tier`**: `draft` or `final`, on `image` and `video` only: the tier the script wants bound now. **`renditions`**: the per-tier provider parameters (resolution on Wan 3.0, `quality` on images); omitted ones take the adapter's defaults (480p / 1080p; `low` / `high`).
 - **`spec`** is what the asset depicts or says. **`conditioning`** lists inputs in order: `role` is `first_frame`, `last_frame`, `reference` or `reference_video`; `source.kind` is `render` (a frame the daemon renders; `frame` is a descriptor owned by `C1` and opaque here), `blob` (`{"kind": "blob", "blob": "sha256:…"}`) or `asset` (the bound output of another request in the scene, which orders generation as a DAG).
 - **Request identity:** `request_hash = "sha256:" + sha256(canonical(identity))`, where `identity = {"kind", "spec", "conditioning": [{"role", "kind"} …]}` and `canonical` is `json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)` encoded as UTF-8. Only the library computes it; it is stored wherever it is needed. `tier`, `renditions`, `attempt_cap`, `origin` and the content of conditioning sources are outside identity.
