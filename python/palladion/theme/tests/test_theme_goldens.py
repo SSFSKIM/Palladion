@@ -51,3 +51,18 @@ def test_placement_reads_the_current_theme() -> None:
         T.set_theme(previous)
     sq.to_edge(T.UP, buff=0)
     assert sq.get_top()[1] == 4.0
+
+
+def test_new_paths_collections_and_scenes_read_the_current_theme() -> None:
+    from palladion.mobject import VGroup, VMobject
+    from palladion.timeline import Scene
+
+    previous = T.set_theme(T.Theme(frame_height=6.0, color=T.RED, stroke_width=2.0, background=T.WHITE))
+    try:
+        p, g, s = VMobject(), VGroup(), Scene()
+        assert p.get_stroke_color() == T.RED and p.get_stroke_width() == 2.0 and g.get_stroke_width() == 2.0
+        assert s.core.frame_size[1] == 6.0 and s.core.frame_size[0] == 6.0 * 16 / 9
+        assert VMobject(color=T.BLUE, stroke_width=5).get_stroke_width() == 5  # what a path is told wins
+    finally:
+        T.set_theme(previous)
+    assert VMobject().get_stroke_color() == T.WHITE and Scene().core.frame_size[1] == 8.0

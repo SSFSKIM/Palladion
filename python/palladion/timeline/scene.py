@@ -1,9 +1,9 @@
 """The scene: its content, its narration and its timeline tree, compiled to the core
 scene when it is handed over (C3 AD5, AD12; owner V3).
 
-`Scene(fps, background=BLACK, frame_height=8.0, aspect=16/9)` lowers to the core
-scene (`scene.core`). `scene.add(*mobjects)` puts handles' nodes on screen from frame 0;
-`scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
+`Scene(fps, background=BLACK, frame_height=8.0, aspect=16/9)` (the current theme's,
+when not given) lowers to the core scene (`scene.core`). `scene.add(*mobjects)` puts
+handles' nodes on screen from frame 0; `scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
 the core's intervals, groups, constraints, cues and clips, emits the wire, and leaves
 the scene as it was, so it can be emitted again. The solve stays the build's.
 """
@@ -19,7 +19,8 @@ from palladion.core import Node
 from palladion.core import Scene as CoreScene
 from palladion.core import timing as T
 from palladion.expr import call_site
-from palladion.theme.colors import BLACK, color
+from palladion.theme.colors import color
+from palladion.theme.default import current_theme
 
 from .animation import Animation, Item, Parallel, Sequential, TimePoint
 
@@ -27,8 +28,14 @@ INT64_MAX = T.INT64_MAX
 
 
 class Scene:
-    def __init__(self, fps=60, *, background=BLACK, frame_height: float = 8.0, aspect=Fraction(16, 9),
+    def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None):
+        """`background`, `frame_height` and `aspect` not given are the current theme's
+        (in the default theme BLACK, 8.0 and 16:9), the frame placement reads."""
+        theme = current_theme()
+        background = theme.background if background is None else background
+        frame_height = theme.frame_height if frame_height is None else frame_height
+        aspect = Fraction(theme.pixel_width, theme.pixel_height) if aspect is None else aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key)
         self.timeline: Item | None = None

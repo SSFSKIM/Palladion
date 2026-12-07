@@ -35,7 +35,8 @@ import numpy as np
 from palladion.core import Path
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
-from palladion.theme.colors import BLACK, WHITE
+from palladion.theme.colors import BLACK
+from palladion.theme.default import current_theme
 
 from . import manim_math as mm
 from .frame import add, affine_vector, linear_of
@@ -62,11 +63,17 @@ class VMobject(VectorFamily, Mobject):
     n_points_per_cubic_curve = 4
     tolerance_for_point_equality = 1e-6
 
-    def __init__(self, fill_color=None, fill_opacity=0.0, stroke_color=None, stroke_opacity=1.0,
-                 stroke_width=C.DEFAULT_STROKE_WIDTH, *, color=WHITE, z_index=0, key: str | None = None):
+    def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
+                 stroke_width=None, *, color=None, z_index=0, key: str | None = None):
+        """Paint not given is the current theme's (Manim's defaults in the default theme:
+        white, no fill, strokes of width 4 at full opacity)."""
+        theme = current_theme()
         Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
         self._pts = np.zeros((0, 3))
-        self.set_color(color, family=False)
+        fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
+        stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
+        stroke_width = theme.stroke_width if stroke_width is None else stroke_width
+        self.set_color(theme.color if color is None else color, family=False)
         self.set_fill(fill_color, fill_opacity, family=False)
         self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
         if z_index:

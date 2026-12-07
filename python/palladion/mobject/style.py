@@ -3,7 +3,8 @@
 Ported from `manim/mobject/mobject.py` and `manim/mobject/types/vectorized_mobject.py`
 of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file): which
 members a setter reaches (`family=True` reaches the submobjects first), the defaults
-(white paint, no fill, strokes of width 4), `get_color` (the stroke's colour while
+(the current theme's paint: in the default theme Manim's white, no fill, strokes of
+width 4), `get_color` (the stroke's colour while
 the fill is transparent), `fade`, `fade_to` and the gradient across a family, with
 colour arithmetic in encoded sRGB.
 
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from palladion.theme.colors import BLACK, WHITE, Color
+from palladion.theme.colors import BLACK, Color
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
@@ -74,8 +75,11 @@ def _pending(what: str, who: str):
 
 class StyleMixin:
     def _style_init(self) -> None:
-        self._style = {"fill_color": WHITE, "fill_opacity": 0.0, "stroke_color": WHITE, "stroke_width": 4.0,
-                       "stroke_opacity": 1.0}
+        from palladion.theme.default import current_theme
+
+        t = current_theme()
+        self._style = {"fill_color": t.color, "fill_opacity": t.fill_opacity, "stroke_color": t.color,
+                       "stroke_width": t.stroke_width, "stroke_opacity": t.stroke_opacity}
         self._z_index = 0
         self.sheen_direction = np.array((-1.0, 1.0, 0.0))
         # Manim's background stroke: kept so styles match and round-trip; one of width

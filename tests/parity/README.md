@@ -14,6 +14,10 @@ repository or of any test.
   `~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/<name>.py`.
   `generators/_golden.py` writes the file (`f64`, `write`) and refuses another
   Manim version. Copy `rate_functions.py` for a new one.
+- A golden of method calls is a list of **programs**, run on both sides by one
+  interpreter, `programs.py` (numpy only): the generator injects Manim's classes,
+  colour and recorder, the test Palladion's. Its docstring defines the steps; extend
+  it rather than writing a second decoder.
 - Inputs are composed for the mechanism under test, never taken from the owner's
   material. Keep a file under about 1 MB; a larger one is a gate blob
   (`tools/gate blobs add`, `.doperpowers/repo-facts.md`).

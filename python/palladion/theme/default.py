@@ -3,10 +3,17 @@
 A `Theme` is plain values. `DEFAULT_THEME` is Manim's at its default configuration:
 a black background; a frame 8 units high at 16:9, its width computed as Manim's
 `config` computes it (from 1920 by 1080 pixels); white paint with no fill and strokes
-of width 4 (`w · 0.01` units, AD4); text at size 48; Cairo's stroke defaults as
-Manim leaves them (miter joins limited at 10, butt caps; the stroke fields reach
-the package with V1's schema). Placement reads the frame from `current_theme()`
-(`to_edge`, `to_corner`), as Manim reads its `config`.
+of width 4 (`w · 0.01` units, AD4); Cairo's stroke defaults as Manim leaves them
+(miter joins limited at 10, butt caps; recorded for V1's stroke fields, which no
+class reads yet).
+
+The current theme is one source, as Manim's `config` is: placement reads its frame
+(`to_edge`, `to_corner`, `align_on_border`), a new path and a new collection take
+its paint when not told theirs, and a `Scene` not told its background, frame height
+or aspect takes the theme's. Set it before building the objects it should reach. A
+`Scene` given another frame explicitly renders that frame while placement still
+reads the theme's: set a theme with that frame instead. `MathTex` and `Text` take
+their sizes and colours from their constructors (AD12).
 """
 
 from __future__ import annotations
@@ -26,7 +33,6 @@ class Theme:
     fill_opacity: float = 0.0
     stroke_width: float = 4.0
     stroke_opacity: float = 1.0
-    font_size: float = 48.0
     line_join: str = "miter"
     miter_limit: float = 10.0
     line_cap: str = "butt"
@@ -53,7 +59,8 @@ def current_theme() -> Theme:
 
 
 def set_theme(theme: Theme) -> Theme:
-    """Makes `theme` the one placement and new shapes read; returns the previous one."""
+    """Makes `theme` the one placement, new paths and collections, and new scenes read;
+    returns the previous one. Objects already built keep what they took."""
     global _current
     if not isinstance(theme, Theme):
         raise TypeError(f"set_theme takes a Theme, not {type(theme).__name__}")
