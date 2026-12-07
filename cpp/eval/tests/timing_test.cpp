@@ -295,6 +295,123 @@ TEST(TimingSolve, AParallelGroupEndsWithItsLastChildUnlessHeld) {
   EXPECT_EQ(spans(*s), (Spans{{0, 3}, {0, 5}, {0, 10}, {10, 12}, {0, 12}}));
 }
 
+// ---------------------------------------------------------------- holds: stretch first, then hold
+
+using Span = std::pair<std::int64_t, std::int64_t>;
+
+/// `group` followed by a fixed two-frame beat, whose start is pinned to `pin` frames
+/// unless `pin` is negative; the solved spans.
+Spans solve_then(Timeline& tl, std::uint32_t group, std::int64_t pin) {
+  const auto c = tl.fixed(2 * tl.frame);
+  tl.t().root = tl.seq({group, c});
+  if (pin >= 0) tl.constrain(cue_at(tl.cue("pin", pin * tl.frame)), start(c), 0, 0);
+  ir::Diagnostics d;
+  const auto s = tl.solve(d);
+  EXPECT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+  return s ? spans(*s) : Spans{};
+}
+
+TEST(TimingHold, APinnedSuccessorStretchesTheNamedChildAndNotItsShorterSibling) {
+  for (double weight : {1.0 / 65536, 1.0, 256.0}) {  // stretch first, whatever the weight
+    Timeline tl(10);
+    const auto a = tl.elastic(3 * tl.frame, "a"), b = tl.elastic(5 * tl.frame, "b", weight);
+    const auto p = tl.par({a, b});
+    const Spans s = solve_then(tl, p, 10);
+    EXPECT_EQ(s[a], (Span{0, 3})) << weight;
+    EXPECT_EQ(s[b], (Span{0, 10})) << weight;
+    EXPECT_EQ(s[p], (Span{0, 10})) << weight;
+  }
+  // A sequence stretches whichever of its children can, before it holds.
+  Timeline tl(10);
+  const auto a = tl.elastic(3 * tl.frame, "a", 1.0 / 65536), b = tl.fixed(2 * tl.frame, "b");
+  const auto q = tl.seq({a, b});
+  const Spans s = solve_then(tl, q, 10);
+  EXPECT_EQ(s[a], (Span{0, 8}));
+  EXPECT_EQ(s[b], (Span{8, 10}));
+  EXPECT_EQ(s[q], (Span{0, 10}));
+}
+
+TEST(TimingHold, WithoutAPinElasticSiblingsKeepTheirPreferredLengths) {
+  Timeline tl(10);
+  const auto a = tl.elastic(3 * tl.frame), b = tl.elastic(5 * tl.frame);
+  const auto p = tl.par({a, b});
+  const Spans s = solve_then(tl, p, -1);
+  EXPECT_EQ(s, (Spans{{0, 3}, {0, 5}, {0, 5}, {5, 7}, {0, 7}}));
+}
+
+TEST(TimingHold, AGroupOfOneChildBehavesAsTheChildAlone) {
+  for (std::int64_t pin : {-1, 6}) {
+    Timeline alone(10);
+    const auto x = alone.elastic(3 * alone.frame);
+    const Spans want = solve_then(alone, x, pin);
+    for (bool parallel : {false, true}) {
+      Timeline tl(10);
+      const auto y = tl.elastic(3 * tl.frame);
+      const auto g = parallel ? tl.par({y}) : tl.seq({y});
+      const Spans s = solve_then(tl, g, pin);
+      EXPECT_EQ(s[y], want[x]) << pin << parallel;
+      EXPECT_EQ(s[g], want[x]) << pin << parallel;
+      EXPECT_EQ(s.back(), want.back()) << pin << parallel;
+    }
+  }
+}
+
+TEST(TimingHold, AGroupHoldsWhenNoChildCanStretch) {
+  {  // a fixed child, then a pin
+    Timeline tl(10);
+    const auto a = tl.fixed(3 * tl.frame);
+    const auto q = tl.seq({a});
+    const Spans s = solve_then(tl, q, 6);
+    EXPECT_EQ(s[a], (Span{0, 3}));
+    EXPECT_EQ(s[q], (Span{0, 6}));
+  }
+  {  // a fixed named child: its elastic shorter sibling is not pulled; the group holds
+    Timeline tl(10);
+    const auto a = tl.elastic(3 * tl.frame), b = tl.fixed(5 * tl.frame);
+    const auto p = tl.par({a, b});
+    const Spans s = solve_then(tl, p, 8);
+    EXPECT_EQ(s[a], (Span{0, 3}));
+    EXPECT_EQ(s[b], (Span{0, 5}));
+    EXPECT_EQ(s[p], (Span{0, 8}));
+  }
+}
+
+TEST(TimingHold, ASiblingHeldLaterThanTheNamedChildPullsIt) {
+  // a must end at frame 7 or later; the group ends with a, and its named child b
+  // (the longer preferred), being elastic, stretches to the group's end.
+  for (bool b_elastic : {true, false}) {
+    Timeline tl(10);
+    const auto a = tl.elastic(3 * tl.frame), b = b_elastic ? tl.elastic(5 * tl.frame) : tl.fixed(5 * tl.frame);
+    const auto p = tl.par({a, b});
+    tl.constrain(scene_start(), end(a), 7 * tl.frame, kUnboundedHi);
+    const Spans s = solve_then(tl, p, -1);
+    EXPECT_EQ(s[a], (Span{0, 7}));
+    EXPECT_EQ(s[b], (b_elastic ? Span{0, 7} : Span{0, 5}));
+    EXPECT_EQ(s[p], (Span{0, 7}));
+  }
+}
+
+TEST(TimingHold, NestedGroupsHoldAtTheOuterLevel) {
+  for (bool parallel : {false, true}) {
+    Timeline tl(10);
+    const auto a = tl.fixed(3 * tl.frame);
+    const auto inner = parallel ? tl.par({a}) : tl.seq({a});
+    const auto outer = parallel ? tl.par({inner}) : tl.seq({inner});
+    const Spans s = solve_then(tl, outer, 6);
+    EXPECT_EQ(s[inner], (Span{0, 3})) << parallel;
+    EXPECT_EQ(s[outer], (Span{0, 6})) << parallel;
+  }
+}
+
+TEST(TimingHold, AParallelTieNamesTheFirstChild) {
+  Timeline tl(10);
+  const auto a = tl.elastic(4 * tl.frame), b = tl.elastic(4 * tl.frame);
+  const auto p = tl.par({a, b});
+  const Spans s = solve_then(tl, p, 6);
+  EXPECT_EQ(s[a], (Span{0, 6}));
+  EXPECT_EQ(s[b], (Span{0, 4}));
+}
+
 TEST(TimingSolve, ACueMapsToTheNearestFrame) {
   Timeline tl(10);
   const auto a = tl.elastic(tl.frame), b = tl.fixed(tl.frame);
@@ -409,7 +526,7 @@ TEST(TimingSolve, AnUnboundedConstraintOnAFarCueIsInert) {
 /// Every point of [0, h]^n with x[0] = 0, by brute force: the optimal value and the
 /// componentwise least optimum.
 struct Brute {
-  Int128 best = -1;
+  timing::Cost best;
   std::vector<std::int64_t> least;
   bool any = false;
 };
@@ -419,7 +536,7 @@ Brute brute(const timing::Problem& p, std::int64_t h) {
   std::function<void(std::uint32_t)> rec = [&](std::uint32_t v) {
     if (v == p.variables) {
       if (!timing::feasible(p, x)) return;
-      const Int128 f = timing::objective(p, x);
+      const timing::Cost f = timing::objective(p, x);
       if (!out.any || f < out.best) {
         out.any = true;
         out.best = f;
@@ -464,6 +581,9 @@ TEST(TimingOptimize, MatchesExhaustiveSearch) {
       t.target = Int128(std::int64_t(rng() % (2 * h * p.scale + 1)) - h * p.scale);
       p.terms.push_back(t);
     }
+    const int holds = int(rng() % 3);  // within [0, h]^n, so bounded below
+    for (int k = 0; k < holds; ++k)
+      p.holds.push_back({std::uint32_t(rng() % p.variables), std::uint32_t(rng() % p.variables)});
     const Brute b = brute(p, h);
     const auto start = timing::earliest(p);
     ASSERT_EQ(b.any, start.has_value()) << "trial " << trial;
@@ -480,7 +600,8 @@ TEST(TimingOptimize, MatchesExhaustiveSearch) {
 // ---------------------------------------------------------------- packages: brute force and input order
 
 /// A random timing tree of 2-4 leaves under one root, with constraints, at 10 fps,
-/// bounded to `h` frames by a constraint on the root.
+/// bounded to `h` frames by a constraint on the root (which half the time also
+/// holds the root open).
 void random_timeline(Timeline& tl, std::mt19937_64& rng, std::int64_t h) {
   const std::int64_t f = tl.frame;
   auto flicks = [&](std::int64_t lo_halves, std::int64_t hi_halves) {  // a multiple of half a frame, sometimes off grid
@@ -506,7 +627,8 @@ void random_timeline(Timeline& tl, std::mt19937_64& rng, std::int64_t h) {
     pool.push_back(rng() % 2 ? tl.seq(children) : tl.par(children));
   }
   tl.t().root = pool[0];
-  tl.constrain(scene_start(), end(pool[0]), kUnboundedLo, h * f);
+  // Bounded to h frames, and half the time held open to a random length.
+  tl.constrain(scene_start(), end(pool[0]), rng() % 2 ? kUnboundedLo : flicks(0, 2 * h), h * f);
   const std::uint32_t n = std::uint32_t(tl.t().intervals.size());
   if (rng() % 2) tl.cue("c", flicks(0, 2 * h));
   const int constraints = int(rng() % 3);
@@ -553,7 +675,7 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
         reqs.push_back({at, st(c), 0, 0});
         at = en(c);
       }
-      reqs.push_back({at, en(i), 0, 0});
+      reqs.push_back({at, en(i), 0, iv.children.empty() ? 0 : kBig});
     } else if (iv.group == S::IntervalGroup::Parallel) {
       for (std::uint32_t c : iv.children) {
         reqs.push_back({st(i), st(c), 0, 0});
@@ -590,18 +712,43 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
   std::vector<std::vector<const Req*>> check(order.size());
   for (const Req& rq : reqs)
     check[std::max(rq.a == cue_anchor ? 0 : position[rq.a], rq.b == cue_anchor ? 0 : position[rq.b])].push_back(&rq);
+  // The child each group holds to: the last of a sequence; the parallel child with
+  // the latest preferred end (a group's: summed, or the longest), the first such.
+  std::function<std::int64_t(std::uint32_t)> preferred = [&](std::uint32_t i) -> std::int64_t {
+    const S::IntervalT& iv = *t.intervals[i];
+    std::int64_t sum = 0, longest = 0;
+    for (std::uint32_t c : iv.children) {
+      sum += preferred(c);
+      longest = std::max(longest, preferred(c));
+    }
+    if (iv.children.empty()) return iv.preferred;
+    return iv.group == S::IntervalGroup::Sequential ? sum : longest;
+  };
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> holds;  // (group, child)
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::IntervalT& iv = *t.intervals[i];
+    if (iv.children.empty()) continue;
+    std::uint32_t named = iv.children.back();
+    if (iv.group == S::IntervalGroup::Parallel) {
+      named = iv.children[0];
+      for (std::uint32_t c : iv.children)
+        if (preferred(c) > preferred(named)) named = c;
+    }
+    holds.emplace_back(i, named);
+  }
   std::vector<std::int64_t> x(cue_anchor + 1, 0);
   x[cue_anchor] = cue_frame;
   bool any = false;
-  Int128 best = 0;
+  timing::Cost best;
   std::vector<std::int64_t> least;
   std::function<void(std::uint32_t)> rec = [&](std::uint32_t k) {
     if (k == order.size()) {
-      Int128 f = 0;
+      timing::Cost f;  // the total hold first, then the weighted deviations
+      for (auto [g, c] : holds) f.hold += x[en(g)] - x[en(c)];
       for (std::uint32_t i = 0; i < n; ++i) {
         const S::IntervalT& iv = *t.intervals[i];
         const Int128 dev = Int128(x[en(i)] - x[st(i)]) * q - Int128(iv.preferred) * r;
-        f += Int128(std::llround(iv.weight * 65536.0)) * dev * dev;
+        f.stretch += Int128(std::llround(iv.weight * 65536.0)) * dev * dev;
       }
       if (!any || f < best) {
         any = true;
@@ -635,7 +782,7 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
 
 TEST(TimingSolve, PackagesMatchExhaustiveSearch) {
   std::mt19937_64 rng(7);
-  int solved = 0, refused = 0;
+  int solved = 0, refused = 0, holds = 0, pulls = 0;
   for (int trial = 0; trial < 2000; ++trial) {
     Timeline tl(10);
     const std::int64_t h = 6;
@@ -647,6 +794,20 @@ TEST(TimingSolve, PackagesMatchExhaustiveSearch) {
     if (s) {
       ++solved;
       ASSERT_EQ(spans(*s), *b) << "trial " << trial;
+      bool held = false, stretched = false;  // a group ends after its last child; a parallel child is pulled
+      for (std::uint32_t i = 0; i < tl.t().intervals.size(); ++i) {
+        const S::IntervalT& iv = *tl.t().intervals[i];
+        std::int64_t last = s->intervals[i].start();
+        for (std::uint32_t c : iv.children) last = std::max(last, s->intervals[c].end());
+        held = held || (!iv.children.empty() && s->intervals[i].end() > last);
+        if (iv.group == S::IntervalGroup::Parallel)
+          for (std::uint32_t c : iv.children)
+            stretched = stretched || (s->intervals[c].end() == s->intervals[i].end() &&
+                                      (s->intervals[c].end() - s->intervals[c].start()) * tl.frame >
+                                          tl.t().intervals[c]->preferred + tl.frame);
+      }
+      holds += held;
+      pulls += stretched;
     } else {
       ++refused;
       ASSERT_EQ(d.items().size(), 1u);
@@ -655,6 +816,8 @@ TEST(TimingSolve, PackagesMatchExhaustiveSearch) {
   }
   EXPECT_GT(solved, 800);
   EXPECT_GT(refused, 100);
+  EXPECT_GT(holds, 50) << "trials where a group holds";
+  EXPECT_GT(pulls, 50) << "trials where a parallel child stretches to its group's end";
 }
 
 TEST(TimingSolve, InvariantUnderInputOrder) {
@@ -665,8 +828,9 @@ TEST(TimingSolve, InvariantUnderInputOrder) {
     random_timeline(tl, rng, 6);
     ir::Diagnostics d1;
     const auto s1 = tl.solve(d1);
-    // Permute the intervals (renumbering every reference), the constraints and each
-    // parallel group's children.
+    // Permute the intervals (renumbering every reference) and the constraints. A
+    // group's children keep their order: a sequence's is its meaning, and a parallel
+    // group's breaks a tie for the child it holds to.
     S::TimingT& t = tl.t();
     const std::uint32_t n = std::uint32_t(t.intervals.size());
     std::vector<std::uint32_t> perm(n);  // new index of old interval i
@@ -675,8 +839,6 @@ TEST(TimingSolve, InvariantUnderInputOrder) {
     std::vector<std::unique_ptr<S::IntervalT>> moved(n);
     for (std::uint32_t i = 0; i < n; ++i) {
       for (std::uint32_t& c : t.intervals[i]->children) c = perm[c];
-      if (t.intervals[i]->group == S::IntervalGroup::Parallel)
-        std::shuffle(t.intervals[i]->children.begin(), t.intervals[i]->children.end(), rng);
       moved[perm[i]] = std::move(t.intervals[i]);
     }
     t.intervals = std::move(moved);

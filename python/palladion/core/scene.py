@@ -101,11 +101,14 @@ class Scene:
         return iv
 
     def seq(self, *items: T.Interval, label: str = "") -> T.Interval:
-        """Runs `items` back to back."""
+        """Runs `items` back to back. The sequence ends with the last, or later if a
+        constraint holds it, and only when none of `items` can stretch to meet it."""
         return self._group(T.SEQUENTIAL, items, label)
 
     def par(self, *items: T.Interval, label: str = "") -> T.Interval:
-        """Starts `items` together; ends with the last."""
+        """Starts `items` together. The group ends with the item of the latest preferred
+        end (the first such), which stretches before the group holds; the others
+        finish when they finish."""
         return self._group(T.PARALLEL, items, label)
 
     def cue(self, name: str, time) -> T.Cue:

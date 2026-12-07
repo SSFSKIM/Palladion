@@ -2,7 +2,11 @@
 // optimum by steepest descent with exact minimum cuts.
 //
 // The objective is a sum of convex functions of differences x[e] - x[s] under
-// difference bounds: an L-natural-convex function on Z^n. Such a function is
+// difference bounds: an L-natural-convex function on Z^n. It has two ranks, the
+// holds (linear) before the terms (quadratic), and every cost below is a pair
+// compared lexicographically. The lexicographic objective has the minimisers of
+// M * hold + terms for every large enough M, an L-natural-convex function, so all
+// that follows holds for it; and min-cut/max-flow needs only an ordered group. Such a function is
 // minimal at x exactly when no move of a set X of variables by +1 or by -1 lowers
 // it (Murota's optimality criterion), and the best such move is a minimum s-t cut,
 // because the change a move makes is a submodular pairwise function of which
@@ -24,22 +28,31 @@ namespace palladion::eval::timing {
 namespace {
 
 constexpr Int128 kInf = Int128(1) << 124;
+const Cost kInfinite{kInf, 0};
 
-/// Dinic's maximum flow, iterative, with 128-bit capacities.
+Cost operator+(Cost a, Cost b) { return {a.hold + b.hold, a.stretch + b.stretch}; }
+Cost operator-(Cost a, Cost b) { return {a.hold - b.hold, a.stretch - b.stretch}; }
+Cost operator-(Cost a) { return {-a.hold, -a.stretch}; }
+Cost& operator+=(Cost& a, Cost b) { return a = a + b; }
+Cost& operator-=(Cost& a, Cost b) { return a = a - b; }
+bool positive(Cost a) { return Cost{} < a; }
+bool negative(Cost a) { return a < Cost{}; }
+
+/// Dinic's maximum flow, iterative, with two-rank capacities.
 class MaxFlow {
  public:
   explicit MaxFlow(std::uint32_t n) : head_(n, kNil), level_(n), cursor_(n) {}
 
-  void arc(std::uint32_t u, std::uint32_t v, Int128 cap) {
-    if (u == v || cap <= 0) return;
+  void arc(std::uint32_t u, std::uint32_t v, Cost cap) {
+    if (u == v || !positive(cap)) return;
     arcs_.push_back({v, head_[u], cap});
     head_[u] = std::uint32_t(arcs_.size() - 1);
-    arcs_.push_back({u, head_[v], 0});
+    arcs_.push_back({u, head_[v], Cost{}});
     head_[v] = std::uint32_t(arcs_.size() - 1);
   }
 
-  Int128 run(std::uint32_t s, std::uint32_t t) {
-    Int128 flow = 0;
+  Cost run(std::uint32_t s, std::uint32_t t) {
+    Cost flow;
     std::vector<std::uint32_t> path;  // arcs from s
     while (levels(s, t)) {
       for (std::size_t v = 0; v < head_.size(); ++v) cursor_[v] = head_[v];
@@ -47,7 +60,7 @@ class MaxFlow {
       path.clear();
       while (true) {
         if (u == t) {
-          Int128 push = kInf;
+          Cost push = kInfinite;
           for (std::uint32_t a : path) push = std::min(push, arcs_[a].cap);
           for (std::uint32_t a : path) {
             arcs_[a].cap -= push;
@@ -56,13 +69,13 @@ class MaxFlow {
           flow += push;
           // Retreat to the tail of the first saturated arc.
           std::size_t keep = 0;
-          while (keep < path.size() && arcs_[path[keep]].cap > 0) ++keep;
+          while (keep < path.size() && positive(arcs_[path[keep]].cap)) ++keep;
           path.resize(keep);
           u = path.empty() ? s : arcs_[path.back()].to;
           continue;
         }
         std::uint32_t& a = cursor_[u];
-        while (a != kNil && !(arcs_[a].cap > 0 && level_[arcs_[a].to] == level_[u] + 1)) a = arcs_[a].next;
+        while (a != kNil && !(positive(arcs_[a].cap) && level_[arcs_[a].to] == level_[u] + 1)) a = arcs_[a].next;
         if (a != kNil) {
           path.push_back(a);
           u = arcs_[a].to;
@@ -88,7 +101,7 @@ class MaxFlow {
       const std::uint32_t u = stack.back();
       stack.pop_back();
       for (std::uint32_t a = head_[u]; a != kNil; a = arcs_[a].next)
-        if (arcs_[a].cap > 0 && !seen[arcs_[a].to]) {
+        if (positive(arcs_[a].cap) && !seen[arcs_[a].to]) {
           seen[arcs_[a].to] = 1;
           stack.push_back(arcs_[a].to);
         }
@@ -105,7 +118,7 @@ class MaxFlow {
       // u reaches v through arc u->v with residual capacity: arc (v->u)'s twin.
       for (std::uint32_t a = head_[v]; a != kNil; a = arcs_[a].next) {
         const std::uint32_t u = arcs_[a].to;
-        if (arcs_[a ^ 1].cap > 0 && !reaches[u]) {
+        if (positive(arcs_[a ^ 1].cap) && !reaches[u]) {
           reaches[u] = 1;
           stack.push_back(u);
         }
@@ -119,7 +132,7 @@ class MaxFlow {
   static constexpr std::uint32_t kNil = std::numeric_limits<std::uint32_t>::max();
   struct Arc {
     std::uint32_t to, next;
-    Int128 cap;
+    Cost cap;
   };
 
   bool levels(std::uint32_t s, std::uint32_t t) {
@@ -128,7 +141,7 @@ class MaxFlow {
     level_[s] = 0;
     for (std::size_t i = 0; i < queue.size(); ++i)
       for (std::uint32_t a = head_[queue[i]]; a != kNil; a = arcs_[a].next)
-        if (arcs_[a].cap > 0 && level_[arcs_[a].to] < 0) {
+        if (positive(arcs_[a].cap) && level_[arcs_[a].to] < 0) {
           level_[arcs_[a].to] = level_[queue[i]] + 1;
           queue.push_back(arcs_[a].to);
         }
@@ -153,7 +166,7 @@ Marginals marginals(const Problem& p, const Term& t, std::span<const std::int64_
 }
 
 struct Move {
-  Int128 cost = 0;        // scale^-1 times the change of the objective for one step
+  Cost cost;              // the change of the objective for one step (terms: scale^-1 times)
   std::vector<char> set;  // per variable
   bool empty = true;
 };
@@ -162,27 +175,32 @@ struct Move {
 Move best_move(const Problem& p, std::span<const std::int64_t> x, int eps, std::int64_t alpha, bool maximal) {
   const std::uint32_t n = p.variables, s = n, t = n + 1;
   MaxFlow flow(n + 2);
-  std::vector<Int128> unary(n, 0);
+  std::vector<Cost> unary(n);
   for (const Term& term : p.terms) {
     if (term.start == term.end || term.weight == 0) continue;
     const Marginals m = marginals(p, term, x, eps, alpha);
     // theta(in_start, in_end) = start*m.start + end*(-m.start) + (m.end + m.start)*[!start, end].
-    unary[term.start] += m.start;
-    unary[term.end] -= m.start;
-    flow.arc(term.end, term.start, m.end + m.start);
+    unary[term.start].stretch += m.start;
+    unary[term.end].stretch -= m.start;
+    flow.arc(term.end, term.start, Cost{0, m.end + m.start});
+  }
+  for (const Hold& h : p.holds) {  // linear: moving the end alone adds eps * alpha, the start alone removes it
+    if (h.start == h.end) continue;
+    unary[h.end].hold += Int128(eps) * alpha;
+    unary[h.start].hold -= Int128(eps) * alpha;
   }
   for (const Bound& b : p.bounds) {
     if (b.a == b.b || b.c - (x[b.b] - x[b.a]) >= alpha) continue;  // room for the step: no constraint
     if (eps > 0)
-      flow.arc(b.b, b.a, kInf);  // b up without a
+      flow.arc(b.b, b.a, kInfinite);  // b up without a
     else
-      flow.arc(b.a, b.b, kInf);  // a down without b
+      flow.arc(b.a, b.b, kInfinite);  // a down without b
   }
-  flow.arc(0, t, kInf);  // variable 0 never moves
-  Int128 constant = 0;
+  flow.arc(0, t, kInfinite);  // variable 0 never moves
+  Cost constant;
   for (std::uint32_t v = 0; v < n; ++v) {
-    if (unary[v] > 0) flow.arc(v, t, unary[v]);
-    if (unary[v] < 0) {
+    if (positive(unary[v])) flow.arc(v, t, unary[v]);
+    if (negative(unary[v])) {
       flow.arc(s, v, -unary[v]);
       constant += unary[v];
     }
@@ -206,7 +224,8 @@ Int128 room(const Problem& p, std::span<const std::int64_t> x, const std::vector
   return r;
 }
 
-/// scale^-1 times how much each further step of alpha adds to a move's marginal cost.
+/// scale^-1 times how much each further step of alpha adds to a move's marginal cost
+/// (the terms' rank: the holds' is linear).
 Int128 curvature(const Problem& p, const std::vector<char>& in, std::int64_t alpha) {
   Int128 b = 0;
   for (const Term& t : p.terms)
@@ -227,22 +246,27 @@ void descend(const Problem& p, std::vector<std::int64_t>& x, std::int64_t alpha)
     // starts from the earliest feasible point.
     int eps = +1;
     Move m = best_move(p, x, eps, alpha, false);
-    if (m.cost >= 0) m = best_move(p, x, eps = -1, alpha, false);
-    if (m.cost >= 0) return;
+    if (!negative(m.cost)) m = best_move(p, x, eps = -1, alpha, false);
+    if (!negative(m.cost)) return;
     const Int128 limit = room(p, x, m.set, eps, alpha);
+    if (m.cost.hold < 0) {  // every step lowers the hold, so the move goes as far as the bounds let it
+      apply(x, m.set, eps, limit * alpha);  // finite: a hold is bounded below
+      continue;
+    }
     const Int128 b = curvature(p, m.set, alpha);  // > 0, since the move lowers a weighted term
-    const Int128 best = (-m.cost + b - 1) / b;  // the fewest steps after which the cost stops falling
+    const Int128 best = (-m.cost.stretch + b - 1) / b;  // the fewest steps after which the cost stops falling
     apply(x, m.set, eps, std::min(best, limit) * alpha);
   }
 }
 
 }  // namespace
 
-Int128 objective(const Problem& p, std::span<const std::int64_t> x) {
-  Int128 sum = 0;
+Cost objective(const Problem& p, std::span<const std::int64_t> x) {
+  Cost sum;
+  for (const Hold& h : p.holds) sum.hold += x[h.end] - x[h.start];
   for (const Term& t : p.terms) {
     const Int128 dev = Int128(x[t.end] - x[t.start]) * p.scale - t.target;
-    sum += Int128(t.weight) * dev * dev;
+    sum.stretch += Int128(t.weight) * dev * dev;
   }
   return sum;
 }

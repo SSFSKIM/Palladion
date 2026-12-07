@@ -35,7 +35,7 @@ constexpr Int128 kInf = Int128(1) << 124;
 enum class Why : std::uint8_t {
   IntervalMin,    // an interval lasts at least its min (or 0)
   IntervalMax,    // ... at most its max
-  ParallelEnd,    // a parallel group ends at or after a child (index: the child)
+  GroupEnd,       // a group ends at or after a child (index: the child)
   AfterStart,     // an interval's start is at or after the scene start
   CueAt,          // a cue sits at its frame (both directions)
   ConstraintLo,   // t_b - t_a >= lo
@@ -49,7 +49,7 @@ struct Arc {
   std::int64_t frames;
   Why why;
   std::uint32_t index;  // the interval, cue or constraint
-  std::uint32_t group = 0;  // ParallelEnd: the group
+  std::uint32_t group = 0;  // GroupEnd: the group
 };
 
 struct UnionFind {
@@ -108,6 +108,9 @@ class Solver {
   bool check();
   std::optional<std::uint32_t> anchor(const S::TimeAnchor& a, bool bounded, const S::Constraint& c);
   void build();
+  /// Per group with children, the child it holds to: a Sequential group's last; a
+  /// Parallel group's with the latest preferred end, the first such in order.
+  std::vector<std::int64_t> named_children() const;
   /// Sorts the arcs by what they say, not by where their tables list them, so the
   /// cycle a conflict reports, and the requirement it points at, do not depend on
   /// input order (the solution never does).
@@ -253,7 +256,7 @@ void Solver::build() {
         uf.unite(at, start_of(c));
         at = end_of(c);
       }
-      uf.unite(at, end_of(i));
+      if (ch->size() == 0) uf.unite(start_of(i), end_of(i));  // an empty sequence lasts nothing
     } else if (iv.group() == S::IntervalGroup::Parallel) {
       for (std::uint32_t c : *ch) uf.unite(start_of(i), start_of(c));
     }
@@ -278,8 +281,11 @@ void Solver::build() {
     if (iv.max() != kMaxFlicks)
       add(start_of(i), end_of(i), Int128(iv.max()) * r_, grid_.frames_floor(iv.max()), Why::IntervalMax, i);
     add(start_of(i), 0, 0, 0, Why::AfterStart, i);
-    if (iv.group() == S::IntervalGroup::Parallel && iv.children())
-      for (std::uint32_t c : *iv.children()) add(end_of(i), end_of(c), 0, 0, Why::ParallelEnd, c, i);
+    const auto* ch = iv.children();
+    if (iv.group() == S::IntervalGroup::Parallel && ch)
+      for (std::uint32_t c : *ch) add(end_of(i), end_of(c), 0, 0, Why::GroupEnd, c, i);
+    if (iv.group() == S::IntervalGroup::Sequential && ch && ch->size())
+      add(end_of(i), end_of(ch->Get(ch->size() - 1)), 0, 0, Why::GroupEnd, ch->Get(ch->size() - 1), i);
   }
   if (const auto* cs = timing()->constraints())
     for (std::uint32_t k = 0; k < cs->size(); ++k) {
@@ -309,6 +315,50 @@ void Solver::build() {
     if (w == 0 || var_[start_of(i)] == var_[end_of(i)]) continue;
     problem_.terms.push_back({var_[start_of(i)], var_[end_of(i)], w, Int128(iv.preferred()) * r_});
   }
+  const std::vector<std::int64_t> named = named_children();
+  for (std::uint32_t i = 0; i < n; ++i)
+    if (named[i] >= 0 && var_[end_of(std::uint32_t(named[i]))] != var_[end_of(i)])
+      problem_.holds.push_back({var_[end_of(std::uint32_t(named[i]))], var_[end_of(i)]});
+}
+
+std::vector<std::int64_t> Solver::named_children() const {
+  const std::uint32_t n = interval_count();
+  // Preferred lengths, children before parents (check() made the groups a forest).
+  std::vector<std::int64_t> parent(n, -1);
+  for (std::uint32_t i = 0; i < n; ++i)
+    if (const auto* ch = interval(i).children())
+      for (std::uint32_t c : *ch) parent[c] = i;
+  std::vector<std::uint32_t> order, stack;
+  for (std::uint32_t i = 0; i < n; ++i)
+    if (parent[i] < 0) stack.push_back(i);
+  while (!stack.empty()) {  // parents first; reversed below
+    const std::uint32_t i = stack.back();
+    stack.pop_back();
+    order.push_back(i);
+    if (const auto* ch = interval(i).children())
+      for (std::uint32_t c : *ch) stack.push_back(c);
+  }
+  std::vector<Int128> length(n, 0);
+  std::vector<std::int64_t> named(n, -1);
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    const S::Interval& iv = interval(*it);
+    const auto* ch = iv.children();
+    if (iv.group() == S::IntervalGroup::Leaf || !ch || ch->size() == 0) {
+      length[*it] = iv.preferred();
+      continue;
+    }
+    if (iv.group() == S::IntervalGroup::Sequential) {
+      for (std::uint32_t c : *ch) length[*it] += length[c];
+      named[*it] = ch->Get(ch->size() - 1);
+    } else {
+      std::int64_t best = -1;
+      for (std::uint32_t c : *ch)
+        if (best < 0 || length[c] > length[std::uint32_t(best)]) best = c;
+      named[*it] = best;
+      length[*it] = length[std::uint32_t(best)];
+    }
+  }
+  return named;
 }
 
 void Solver::canonical_order() {
@@ -362,7 +412,7 @@ void Solver::canonical_order() {
       case Why::ConstraintLo:
       case Why::ConstraintHi: first = constraint_rank[arc.index]; break;
       case Why::CueAt: first = cue_rank[arc.index]; second = arc.a == 0 ? 0u : 1u; break;  // from, to the start
-      case Why::ParallelEnd: first = interval_rank[arc.group]; second = interval_rank[arc.index]; break;
+      case Why::GroupEnd: first = interval_rank[arc.group]; second = interval_rank[arc.index]; break;
       default: first = interval_rank[arc.index]; break;
     }
     return std::make_tuple(int(arc.why), first, second);
@@ -431,8 +481,9 @@ std::string Solver::describe(const Arc& arc) const {
                           : name_interval(arc.index) + " ends no earlier than it starts";
     }
     case Why::IntervalMax: return name_interval(arc.index) + " lasts at most " + seconds(interval(arc.index).max());
-    case Why::ParallelEnd:
-      return "parallel group " + name_interval(arc.group) + " ends no earlier than its child " + name_interval(arc.index);
+    case Why::GroupEnd:
+      return (interval(arc.group).group() == S::IntervalGroup::Parallel ? "parallel group " : "sequential group ") +
+             name_interval(arc.group) + " ends no earlier than its child " + name_interval(arc.index);
     case Why::AfterStart: return name_interval(arc.index) + " starts at or after the scene start";
     case Why::CueAt: {
       const auto* c = pkg_.composition()->cues()->Get(arc.index);
@@ -460,7 +511,7 @@ const S::Provenance* Solver::provenance(const Arc& arc, std::int32_t& node) cons
     case Why::ConstraintHi: return timing()->constraints()->Get(arc.index)->provenance();
     case Why::CueAt: return nullptr;
     default: {
-      const S::Interval& iv = interval(arc.why == Why::ParallelEnd ? arc.group : arc.index);
+      const S::Interval& iv = interval(arc.why == Why::GroupEnd ? arc.group : arc.index);
       node = iv.node();
       return iv.provenance();
     }

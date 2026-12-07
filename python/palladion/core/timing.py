@@ -2,8 +2,9 @@
 
 Durations given as numbers are seconds and become whole Flicks (1/705,600,000 s);
 `Flicks(n)` is exact. Intervals carry (min, preferred, max); a Sequential group runs
-its children back to back, a Parallel group starts them together and ends with the
-last. A constraint `b - a in [lo, hi]` relates any two time points. The solve that
+its children back to back, a Parallel group starts them together. A group ends with
+its last child (Parallel: the child of the latest preferred end), or later if a
+constraint holds it, after every child that can has stretched. A constraint `b - a in [lo, hi]` relates any two time points. The solve that
 places all of it on the frame grid runs at build (K1.c), never in Python.
 
 Every bound on the wire is hard: the solve meets it exactly between frames and

@@ -3,18 +3,28 @@
 // carries solved times and nothing downstream solves (FD3).
 //
 // The problem. Each interval has a start and an end; the scene start is 0. A
-// Sequential group's children run back to back from its start and it ends with the
-// last; a Parallel group starts its children with itself and ends at or after each
-// of them (at the last child's end unless a requirement holds it later, the gap a
-// hold). Every time is at or after the scene start, every interval ends no earlier
-// than it starts, the root interval starts at the scene start, and a cue sits at the
-// frame nearest its time.
+// Sequential group runs its children back to back from its start; a Parallel group
+// starts them together. A group ends at or after each child's end: at its named
+// child's end (a Sequential group's last child; a Parallel group's child with the
+// latest preferred end, the first such in order), or later where a requirement
+// holds it, the gap being its hold. A child's preferred end is its preferred
+// duration (a group's: its children's, summed for Sequential, the longest for
+// Parallel). Every time is at or after the scene start, every interval ends no
+// earlier than it starts, the root interval starts at the scene start, and a cue
+// sits at the frame nearest its time.
 //   - Every bound is hard and exact: a constraint t_b - t_a in [lo, hi] and an
 //     interval's [min, max] hold exactly in continuous time and round inward on the
 //     grid (ceil lo, floor hi frames).
-//   - Minimised: sum over intervals of weight * (duration - preferred)^2, durations
-//     in whole frames and `preferred` exact in frames, each weight exactly as stored:
-//     0, or a whole number of 1/65536 up to 256 (other weights are refused).
+//   - Minimised, in two ranks: first the total hold, in frames, over every group;
+//     then, among the placements with the least total hold, the sum over intervals
+//     of weight * (duration - preferred)^2, durations in whole frames and
+//     `preferred` exact in frames, each weight exactly as stored: 0, or a whole
+//     number of 1/65536 up to 256 (other weights are refused). So children stretch
+//     before a group holds, whatever their weights: a group holds only when no
+//     child can stretch to meet what holds it. Shorter siblings of a Parallel
+//     group's named child finish early; when a requirement keeps a sibling later
+//     than the named child, the group ends with that sibling and the named child,
+//     if it can stretch, stretches to the group's end.
 //   - Consequence (stated behaviour): each duration is chosen on its own, so a chain
 //     of beats of fractional length that nothing anchors drifts from its nominal
 //     time by up to half a frame per beat (the SDK's beat(d) spans the whole frames
@@ -25,7 +35,8 @@
 //   - Ties: the result is the earliest optimal placement, the optimum every time of
 //     which is as early as any optimum allows. It exists and is unique because the
 //     optimal set of this problem is closed under taking the earlier of two optima
-//     time by time (it is L-natural-convex). Deciding ties one time at a time in
+//     time by time (it is L-natural-convex). Where nested groups could hold
+//     equally, the inner one ends as early as it can, so the outermost holds. Deciding ties one time at a time in
 //     ascending NodeId order, each as early as it can be, gives exactly this result,
 //     and so does any other order: the answer depends on the timing alone, never on
 //     input order or ids.
@@ -83,15 +94,32 @@ struct Term {
   Int128 target = 0;
 };
 
+/// x[end] - x[start] frames of a group's hold, ranked before every Term. The
+/// bounds must keep it bounded below (a group ends at or after its named child).
+struct Hold {
+  std::uint32_t start = 0, end = 0;
+};
+
 struct Problem {
   std::uint32_t variables = 1;  // variable 0 is fixed at 0
   std::vector<Bound> bounds;
   std::vector<Term> terms;
+  std::vector<Hold> holds;
   std::int64_t scale = 1;
 };
 
-/// scale^2 times the cost of `x` (exact for the small instances tests enumerate).
-Int128 objective(const Problem& problem, std::span<const std::int64_t> x);
+/// A cost in two ranks, compared lexicographically: the total hold, then the terms.
+struct Cost {
+  Int128 hold = 0, stretch = 0;
+  friend bool operator==(const Cost&, const Cost&) = default;
+  friend bool operator<(const Cost& a, const Cost& b) {
+    return a.hold != b.hold ? a.hold < b.hold : a.stretch < b.stretch;
+  }
+};
+
+/// The cost of `x`: its total hold, and scale^2 times its terms' cost (exact for the
+/// small instances tests enumerate).
+Cost objective(const Problem& problem, std::span<const std::int64_t> x);
 bool feasible(const Problem& problem, std::span<const std::int64_t> x);
 
 /// The earliest optimum, from a feasible point with x[0] = 0.
