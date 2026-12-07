@@ -6,12 +6,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TextRequest};
 
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5;
 
 pub const PLD_TS_MATH: u32 = 1;
 pub const PLD_TS_TEXT: u32 = 2;
 pub const PLD_TS_LAYOUT: u32 = 3;
 pub const PLD_TS_TEXT_ITALIC: u32 = 1;
+pub const PLD_TS_NODE_SCALE: u32 = 1;
+pub const PLD_TS_NODE_BASELINE: u32 = 2;
 pub const PLD_TS_ITEM_RULE: u32 = 1;
 
 pub const PLD_TS_OK: i32 = 0;
@@ -46,6 +48,9 @@ pub struct PldTsLayoutNode {
     pub parent: u32,
     pub style: PldTsStr,
     pub leaf: *const PldTsRequest,
+    pub flags: u32,
+    pub scale: f32,
+    pub baseline: f32,
 }
 
 #[repr(C)]
@@ -422,7 +427,14 @@ unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
                     })
                 };
                 let parent = if n.parent == crate::NONE { None } else { Some(n.parent as usize) };
-                out.push(LayoutNode { parent, style, leaf });
+                // the values are read only under their flags; `layout` checks them
+                let unknown = n.flags & !(PLD_TS_NODE_SCALE | PLD_TS_NODE_BASELINE);
+                if unknown != 0 {
+                    return Err(format!("node {i}: unknown flags {unknown:#x}"));
+                }
+                let scale = (n.flags & PLD_TS_NODE_SCALE != 0).then_some(n.scale);
+                let baseline = (n.flags & PLD_TS_NODE_BASELINE != 0).then_some(n.baseline);
+                out.push(LayoutNode { parent, style, leaf, scale, baseline });
             }
             Ok(Request::Layout(out))
         }
