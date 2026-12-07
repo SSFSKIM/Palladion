@@ -253,9 +253,9 @@ float orientation(bool surface) {
 }
 
 // Pass 2: the fallback normals and the index stream. It reads the flag words and positions the evaluation pass
-// wrote and writes only each sample's normal and each cell's indices, words no other thread of this pass reads, so
-// it has no race. Every thread writes its normal (re-writing it where it is not replaced), so the pass performs the
-// write it declares whenever it runs (the Metal backend's derived synchronisation needs that).
+// wrote and writes only flagged samples' normals and each cell's indices, words no other thread of this pass reads,
+// so it has no race. Thread 0 always writes its normal (re-writing it where it is not replaced), so the pass
+// performs the write it declares whenever it runs (the Metal backend's derived synchronisation needs that).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFixup(uint3 gid : SV_DispatchThreadID) {
@@ -270,41 +270,43 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
     uint f = gExpr.job[kJobOutF] + step * count;
     uint flags = gExpr.outw[f + i];
     uint o = a + 6u * i;
-    float3 n = float3(asfloat(gExpr.outw[o + 3u]), asfloat(gExpr.outw[o + 4u]), asfloat(gExpr.outw[o + 5u]));
-
-    if ((flags & kFlagNormalFallback) != 0u) {
-        float3 P = positionAt(a, i);
-        float3 sum = float3(0.0);
-        if (grid && surface && gv > 1u) {
-            // The ring of eight neighbours, counter-clockwise in the grid's (x, y) from +x.
-            int2 ring[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1), int2(-1, 0), int2(-1, -1), int2(0, -1),
-                             int2(1, -1) };
-            for (uint k = 0; k < 8u; ++k) {
-                int2 p = int2(int(x), int(y)) + ring[k];
-                int2 q = int2(int(x), int(y)) + ring[(k + 1u) & 7u];
-                bool okp = p.x >= 0 && p.y >= 0 && p.x < int(gu) && p.y < int(gv);
-                bool okq = q.x >= 0 && q.y >= 0 && q.x < int(gu) && q.y < int(gv);
-                if (!okp || !okq) continue;
-                uint jp = uint(p.y) * gu + uint(p.x), jq = uint(q.y) * gu + uint(q.x);
-                if (((gExpr.outw[f + jp] | gExpr.outw[f + jq]) & kFlagPosition) != 0u) continue;
-                sum += cross(positionAt(a, jp) - P, positionAt(a, jq) - P);
+    bool fallback = (flags & kFlagNormalFallback) != 0u;
+    if (fallback || i == 0u) {
+        float3 n = float3(asfloat(gExpr.outw[o + 3u]), asfloat(gExpr.outw[o + 4u]), asfloat(gExpr.outw[o + 5u]));
+        if (fallback) {
+            float3 P = positionAt(a, i);
+            float3 sum = float3(0.0);
+            if (grid && surface && gv > 1u) {
+                // The ring of eight neighbours, counter-clockwise in the grid's (x, y) from +x.
+                int2 ring[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1), int2(-1, 0), int2(-1, -1), int2(0, -1),
+                                 int2(1, -1) };
+                for (uint k = 0; k < 8u; ++k) {
+                    int2 p = int2(int(x), int(y)) + ring[k];
+                    int2 q = int2(int(x), int(y)) + ring[(k + 1u) & 7u];
+                    bool okp = p.x >= 0 && p.y >= 0 && p.x < int(gu) && p.y < int(gv);
+                    bool okq = q.x >= 0 && q.y >= 0 && q.x < int(gu) && q.y < int(gv);
+                    if (!okp || !okq) continue;
+                    uint jp = uint(p.y) * gu + uint(p.x), jq = uint(q.y) * gu + uint(q.x);
+                    if (((gExpr.outw[f + jp] | gExpr.outw[f + jq]) & kFlagPosition) != 0u) continue;
+                    sum += cross(positionAt(a, jp) - P, positionAt(a, jq) - P);
+                }
+            } else if (grid && !surface && gu > 1u) {
+                // A curve: from the previous sample to the next, either end standing in at the ends.
+                uint lo = x > 0u ? i - 1u : i, hi = x + 1u < gu ? i + 1u : i;
+                bool ok = ((gExpr.outw[f + lo] | gExpr.outw[f + hi]) & kFlagPosition) == 0u;
+                sum = ok ? positionAt(a, hi) - positionAt(a, lo) : float3(0.0);
             }
-        } else if (grid && !surface && gu > 1u) {
-            // A curve: from the previous sample to the next, either end standing in at the ends.
-            uint lo = x > 0u ? i - 1u : i, hi = x + 1u < gu ? i + 1u : i;
-            bool ok = ((gExpr.outw[f + lo] | gExpr.outw[f + hi]) & kFlagPosition) == 0u;
-            sum = ok ? positionAt(a, hi) - positionAt(a, lo) : float3(0.0);
+            sum *= orientation(surface);
+            float m = max(abs(sum.x), max(abs(sum.y), abs(sum.z)));
+            bool ok = (flags & kFlagPosition) == 0u && finite_(sum.x) && finite_(sum.y) && finite_(sum.z) && 0.0 < m;
+            n = sum / (ok ? m : 1.0);
+            float len = sqrt(n.x * n.x + (n.y * n.y + n.z * n.z));
+            n = ok ? n / len : float3(0.0);  // zero: undetermined, which pass 3 flags
         }
-        sum *= orientation(surface);
-        float m = max(abs(sum.x), max(abs(sum.y), abs(sum.z)));
-        bool ok = (flags & kFlagPosition) == 0u && finite_(sum.x) && finite_(sum.y) && finite_(sum.z) && 0.0 < m;
-        n = sum / (ok ? m : 1.0);
-        float len = sqrt(n.x * n.x + (n.y * n.y + n.z * n.z));
-        n = ok ? n / len : float3(0.0);  // zero: undetermined, which pass 3 flags
+        gExpr.outw[o + 3u] = asuint(n.x);
+        gExpr.outw[o + 4u] = asuint(n.y);
+        gExpr.outw[o + 5u] = asuint(n.z);
     }
-    gExpr.outw[o + 3u] = asuint(n.x);
-    gExpr.outw[o + 4u] = asuint(n.y);
-    gExpr.outw[o + 5u] = asuint(n.z);
 
     // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.
     if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv) {
@@ -336,7 +338,7 @@ void exprFlags(uint3 gid : SV_DispatchThreadID) {
     uint f = gExpr.job[kJobOutF] + step * count;
     uint o = gExpr.job[kJobOutA] + step * count * 6u + 6u * i;
     uint flags = gExpr.outw[f + i];
-    bool zero = (gExpr.outw[o + 3u] | gExpr.outw[o + 4u] | gExpr.outw[o + 5u]) == 0u;
-    if ((flags & kFlagNormalFallback) != 0u && zero) flags |= kFlagNormalUndetermined;
+    if ((flags & kFlagNormalFallback) != 0u && (gExpr.outw[o + 3u] | gExpr.outw[o + 4u] | gExpr.outw[o + 5u]) == 0u)
+        flags |= kFlagNormalUndetermined;
     gExpr.outw[f + i] = flags;
 }
