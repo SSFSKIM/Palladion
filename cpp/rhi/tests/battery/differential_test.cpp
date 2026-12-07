@@ -220,10 +220,12 @@ Script generate(uint32_t seed) {
                      step(Op::BulkCopy), copyStep(x, y), step(Op::Submit), step(Op::Begin), step(reader, x),
                      step(Op::Submit)};
                 break;
-            case 6:  // a slow write of the table's buffer, then the table declared by a pass that runs nothing; the
-                     // submission completed (or not), then a read through the table in the next
+            case 6:  // a slow write of the table's buffer, then a read through the table that runs, or that declares
+                     // it and runs nothing; the submission completed (or not), then another read in the next, through
+                     // the same table (each reader writes a capture of its own)
                 tableMade = true;
-                p = {step(Op::Begin), slowWrite(kTableData), withWork(step(Op::TableRead, kTableData), Work::Empty),
+                p = {step(Op::Begin), slowWrite(kTableData),
+                     withWork(step(Op::TableRead, kTableData), r.chance(50) ? Work::Empty : Work::Runs),
                      step(Op::Submit)};
                 if (r.chance(50)) p.push_back(waitFor(0));
                 p.insert(p.end(), {step(Op::Begin), step(Op::TableRead, kTableData), step(Op::Submit)});
@@ -375,20 +377,16 @@ public:
         for (auto& [k, v] : d.caps().manifest)
             if (k == "vertexPipelineStoresAndAtomics") vertexStores = v == "yes";
         if (vertexStores) vertexWrite = render("vsWrite", "fsWord", 0);
-        // The resource table of resources.slang (group 3), read by csTable, as hazard_test.cpp's.
-        for (uint32_t g = 0; g < 4; ++g) lt[g] = keep(createBindGroupLayout(d, sh::resources(), g));
-        tableMod = keep(createShaderModule(d, sh::resources()));
+        // differential_table.slang's reader: the table in group 0, each reader's result in group 1.
+        for (uint32_t g = 0; g < 2; ++g) lt[g] = keep(createBindGroupLayout(d, sh::differential_table(), g));
+        tableMod = keep(createShaderModule(d, sh::differential_table()));
         if (tableMod) {
             ComputePipelineDesc cd;
-            cd.compute = {tableMod, "csTable"};
+            cd.compute = {tableMod, "csTableRead"};
             cd.bindGroupLayouts = lt;
-            cd.label = "csTable";
+            cd.label = "csTableRead";
             readTable = keep(d.createComputePipeline(cd));
         }
-        tableTexel = keep(d.createTexture({Format::RGBA8Unorm, 1, 1, 1, kTexSampled | kTexCopyDst, "table texel"}));
-        tableSampler = keep(d.createSampler({}));
-        static const uint8_t kTexel[4] = {1, 2, 3, 4};
-        if (tableTexel) d.writeTexture(tableTexel, kTexel, 4);
         tile = makeTileWriter(d);
     }
     ~Rig() {
@@ -398,17 +396,18 @@ public:
     bool ok() const {
         return l[0] && l[1] && l[2] && l[3] && mod && write && read && readImage && writeFull && writeNone &&
                wordFull && wordNone && cells && attribute && fragmentData && fragmentImage && depthFull && depthNone &&
-               (!vertexStores || vertexWrite) && readTable && tableTexel && tableSampler &&
+               (!vertexStores || vertexWrite) && lt[0] && lt[1] && readTable &&
                (!d.caps().tileMemory || tile);
     }
-    // The table over `data` (every buffer element) writing `out`, as resources.slang's gTable.
-    BindGroup* table(Buffer* data, Buffer* out) {
+    // The read-only table over `data` (every element), and a reader's result group over `out`.
+    BindGroup* table(Buffer* data) {
         std::vector<BindGroupEntry> e;
-        for (uint32_t i = 0; i < 256; ++i) e.push_back(bindTexture(0, tableTexel)), e.back().arrayElement = i;
-        for (uint32_t i = 0; i < 3; ++i) e.push_back(bindBuffer(1, data)), e.back().arrayElement = i;
-        for (uint32_t i = 0; i < 2; ++i) e.push_back(bindSampler(2, tableSampler)), e.back().arrayElement = i;
-        e.push_back(bindBuffer(3, out));
-        return d.createBindGroup({lt[3], e, "table"});
+        for (uint32_t i = 0; i < 3; ++i) e.push_back(bindBuffer(0, data)), e.back().arrayElement = i;
+        return d.createBindGroup({lt[0], e, "table"});
+    }
+    BindGroup* result(Buffer* out) {
+        const BindGroupEntry e[] = {bindBuffer(0, out)};
+        return d.createBindGroup({lt[1], e, "table result"});
     }
     BindGroupLayout* l[4] = {};
     ShaderModule* mod = nullptr;
@@ -417,11 +416,9 @@ public:
                    *cells = nullptr, *attribute = nullptr, *fragmentData = nullptr, *fragmentImage = nullptr,
                    *depthFull = nullptr, *depthNone = nullptr, *vertexWrite = nullptr;
     bool vertexStores = false;
-    BindGroupLayout* lt[4] = {};
+    BindGroupLayout* lt[2] = {};
     ShaderModule* tableMod = nullptr;
     ComputePipeline* readTable = nullptr;
-    Texture* tableTexel = nullptr;
-    Sampler* tableSampler = nullptr;
     std::unique_ptr<TileWriter> tile;  // Metal with tile memory
 
 private:
@@ -589,9 +586,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
     Texture* depth = keep(d.createTexture({Format::Depth32Float, kSide, kSide, 1,
                                            kTexRenderAttachment | kTexCopySrc, "differential depth"}));
     Owned owned(d, seed * 7 + 6);
-    // The table's output (cleared at setup: a table read writes its first 1024 words) and its group, made at the first
-    // table read, after the writes recorded before it.
-    Buffer* tableOut = keep(d.createBuffer({kBytes, kBufStorage | kBufCopySrc | kBufCopyDst, "table out"}));
+    // The table's group, made at the first table read (after the writes recorded before it) and bound by every one.
     BindGroup* tableGroup = nullptr;
     // Per step: its uniforms, its bind groups, its capture or scratch target.
     struct Prepared {
@@ -660,9 +655,10 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
             default: break;
         }
     }
-    {  // the setup has landed: uploads, the depth texture and the table's output cleared
+    {  // the setup has landed: uploads, the depth texture and the table readers' captures cleared (one may run nothing)
         CommandEncoder* enc = d.beginCommands();
-        enc->clearBuffer(tableOut, 0, kBytes);
+        for (size_t i = 0; i < script.size(); ++i)
+            if (script[i].op == Op::TableRead) enc->clearBuffer(prep[i].capture, 0, kBytes);
         RenderPassDesc rp;
         rp.depth.texture = depth;
         rp.label = "clear depth";
@@ -809,16 +805,17 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed) {
             case Op::CopyRead: enc->copyBufferToBuffer(buf[st.res], 0, p.capture, 0, kBytes); break;
             case Op::CopyReadImage: enc->copyTextureToBuffer(tex, p.capture, 0, kRowBytes); break;
             case Op::CopyReadDepth: enc->copyTextureToBuffer(depth, p.capture, 0, kRowBytes); break;
-            case Op::TableRead: {
-                if (!tableGroup) tableGroup = keep(rig.table(buf[kTableData], tableOut));
-                BindGroup* gs[] = {tableGroup};
+            case Op::TableRead: {  // into its capture, through a result group of its own
+                if (!tableGroup) tableGroup = keep(rig.table(buf[kTableData]));
+                BindGroup* result = keep(rig.result(p.capture));
+                BindGroup* gs[] = {tableGroup, result};
                 if (ComputePass* c = enc->beginComputePass({gs, "table read"})) {
                     c->setPipeline(rig.readTable);
-                    c->setBindGroup(3, tableGroup);
-                    c->dispatch(st.work == Work::Runs ? 4 : 0);
+                    c->setBindGroup(0, tableGroup);
+                    c->setBindGroup(1, result);
+                    c->dispatch(st.work == Work::Runs ? kWords / 64 : 0);
                     c->end();
                 }
-                enc->copyBufferToBuffer(tableOut, 0, p.capture, 0, kBytes);
                 break;
             }
             case Op::NativeEmpty: {
@@ -1046,13 +1043,14 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
 }
 
 // Each known hole, reinstated, on the fixed seeds: a seed shows it with a capture off the oracle's, on a run that read
-// every output back and reported no error, or with a synchronisation-validation diagnostic (Vulkan's "hazard detected"
-// messages). Other errors are recorded apart and witness nothing. Required where the hardware shows it (K2.d's
-// measurements): on Metal (Apple M1 Max, M2 Pro), a declared write that replaces and the late upload; on the L4, the
-// own write that masks the copy queue's. Elsewhere what the run saw is recorded. Not seen on that hardware: the second
-// reader and completion's visibility (Apple GPUs order and keep coherent what the header does not promise); on the L4
-// the late upload, the dropped copy-queue wait and the declared write that replaces (its driver orders them;
-// validation, which chains through stage masks, flags the last only on the odd seed).
+// every output back and reported no error, or with synchronisation-validation diagnostics (Vulkan's "hazard detected"
+// messages) and no other error. A run that read back less, or reported any other error, witnesses nothing and is
+// counted apart. Required where the hardware shows it (K2.d's measurements): on Metal (Apple M1 Max, M2 Pro), a
+// declared write that replaces and the late upload; on the L4, the own write that masks the copy queue's. Elsewhere
+// what the run saw is recorded. Not seen on that hardware: the second reader and completion's visibility (Apple GPUs
+// order and keep coherent what the header does not promise); on the L4 the late upload, the dropped copy-queue wait
+// and the declared write that replaces (its driver orders them; validation, which chains through stage masks, flags
+// the last only on the odd seed).
 class DifferentialMutations : public Case, public ::testing::WithParamInterface<SyncMode> {
 public:
     static void TearDownTestSuite() { oracle().reset(); }
@@ -1081,18 +1079,23 @@ TEST_P(DifferentialMutations, AreSeen) {
         const Outcome got = run(rig, generate(seed), seed);
         md->errorCount();  // drains the command buffers' feedback into `errors`
         const std::vector<std::string> e = errors.since(before);
-        const bool hazard = std::any_of(e.begin(), e.end(), [](const std::string& m) {
+        const Outcome want = oracleOutcome(seed);
+        // A run witnesses nothing unless both outcomes are complete and every error it reported is a hazard
+        // diagnostic; then it shows the hole by its bytes (no error) or by its diagnostics.
+        const bool hazardsOnly = std::all_of(e.begin(), e.end(), [](const std::string& m) {
             return m.find("hazard detected") != std::string::npos;
         });
-        const Outcome want = oracleOutcome(seed);
-        const bool differs = got.complete && e.empty() && want.complete && got.words != want.words;
-        const bool other = !got.complete || (!e.empty() && !hazard);
-        if (other && firstOther.empty())
-            firstOther = "seed " + std::to_string(seed) + ": " + (e.empty() ? "incomplete" : e.front().substr(0, 300));
-        failed += other;
-        if (!differs && !hazard) continue;
+        if (!got.complete || !want.complete || !hazardsOnly) {
+            if (firstOther.empty())
+                firstOther = "seed " + std::to_string(seed) + ": " +
+                             (!got.complete || !want.complete ? "incomplete" : "an error: " + e.front().substr(0, 300));
+            ++failed;
+            continue;
+        }
+        const bool differs = e.empty() && got.words != want.words;
+        if (!differs && e.empty()) continue;
         wrong += differs;
-        diagnosed += hazard && !differs;
+        diagnosed += !differs;
         if (wrong + diagnosed <= 10)
             seeds += (seeds.empty() ? "" : " ") + std::to_string(seed) + (differs ? "" : "v");
     }
