@@ -122,8 +122,6 @@ def test_cli_blob_root_follows_c6s_rule(flag, env):
 
 
 @needs_daemon
-@pytest.mark.xfail(reason="C3's V3 imports palladion_materializer at `import palladion`; its lazy import is pending",
-                   strict=False)
 def test_a_scene_that_requests_nothing_builds_with_python_alone(tmp_path, runtime):
     """The walking skeleton builds with only `python/` on the path (the script puts it there;
     -I drops PYTHONPATH): a scene with no request, lock directory or blob never imports the
