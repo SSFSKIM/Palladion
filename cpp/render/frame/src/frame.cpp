@@ -418,9 +418,8 @@ uint32_t FrameRenderer::height() const { return impl_->height; }
 Ticket FrameRenderer::submit(const FrameInput& in) {
   Impl& I = *impl_;
   const auto started = std::chrono::steady_clock::now();
-  // Everything that can refuse the frame runs before it takes a slot, and nothing it recorded
-  // stays open: the slot is the one FrameSlots hands out next, taken only once Tier 0 accepted the
-  // frame (its size limits are checked as it records).
+  // Everything that can refuse the frame runs before it records anything or takes a slot: the slot
+  // is the one FrameSlots hands out next, taken once the frame is recorded.
   const uint32_t index = I.next_slot;
   Impl::Slot& s = I.slot[index];
   if (!s.finished) throw std::logic_error("FrameRenderer::submit: the frame on this slot was not finished");
@@ -475,21 +474,24 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     refuse(ir::code("FRAME_OVERLAY_INVALID"), e.what());
   }
 
+  // Every limit is checked before anything is recorded (the pre-pass's jobs in prepare, above), so a
+  // refused frame records nothing and leaves the slot, its Y5 included, as the last frame left it.
+  try {
+    I.overlay.check(strip_ptrs, in.entity);
+  } catch (const tier0::Y5TooLarge& e) {
+    refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
+  }
+
   // As acquire() would: the slot's last frame has completed before Tier 0 uploads into its buffers.
   if (const SubmitSerial last = I.frame_slots.serial(index)) I.dev.wait(last);
   CommandEncoder* enc = I.dev.beginCommands();
   const uint32_t ts_first = I.profile ? enc->writeTimestamp() : ~0u;
   tier0::GpuOutput y5;
   try {
-    // The pre-pass first: it may refuse a KernelGeometry, and it writes only the frame's own
-    // surfaces, so a refused frame leaves the slot (its Y5 included) as the last frame left it.
     if (prepared) I.tier1->prepass(*enc, *prepared);
     y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
-  } catch (const tier0::Y5TooLarge& e) {
-    I.dev.submit(enc);  // empty: Tier 0 records nothing for a frame it refuses
-    refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
   } catch (...) {
-    I.dev.submit(enc);
+    I.dev.submit(enc);  // only a device that fails to create a resource throws here
     throw;
   }
 

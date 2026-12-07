@@ -1712,9 +1712,11 @@ TEST_P(FrameGpuTest, ACardPathWithoutAResourceCallbackIsRefused) {
   expect_same(r.read(r.render(input(b))), render(*dev_, b), "after the refusal");
 }
 
-// A frame refused for a KernelGeometry job the pre-pass will not run leaves the slot as the last
-// frame left it: its Y5 (the overlay's records, in the slot's buffers) still the finished frame's.
-TEST_P(FrameGpuTest, ARefusedKernelJobLeavesTheSlotsOverlayAsItWas) {
+// A refused frame records nothing (every limit is checked before the first command): the device's
+// passes and the slot's Y5 (the overlay's records, in the slot's buffers) stay as the last frame left
+// them, whichever limit refuses it: a KernelGeometry job the pre-pass will not run, a valid job then an
+// overlay over Tier 0's binding, or a valid job then an oversized one.
+TEST_P(FrameGpuTest, ARefusedFrameRecordsNothingAndLeavesTheSlotsOverlayAsItWas) {
   namespace pe = palladion::eval;
   pe::Builder gb;
   const auto u = gb.param(0), v = gb.param(1);
@@ -1722,39 +1724,60 @@ TEST_P(FrameGpuTest, ARefusedKernelJobLeavesTheSlotsOverlayAsItWas) {
   const std::vector<uint32_t> outs = {u.id, v.id, z.id};
   const std::vector<uint8_t> graph_bytes = pe::serialize(gb.graph);
   const Hash kernel = palladion::ir::blake3(graph_bytes);
-  auto built = [&](uint32_t grid_u, uint32_t grid_v, const kit::PixelRect& rect) {
+  // One KernelGeometry draw a grid; `rects` overlay rectangles: one large, or one a pixel.
+  auto built = [&](const std::vector<std::pair<uint32_t, uint32_t>>& grids, uint32_t rects) {
     kit::Scene sc(64, 64, 1);
-    sc.draw(sc.quad_mesh({0, 0, 1, 1}, 5.0), 3, S::RadiometricDomain::DisplayReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
-    sc.overlay_rect(0, rect, {0.9, 0.2, 0.1}, 0.7, 11);
+    for (size_t j = 0; j < grids.size(); ++j)
+      sc.draw(sc.quad_mesh({0, 0, 1, 1}, 5.0 + double(j)), 3, S::RadiometricDomain::DisplayReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
+    if (rects == 1) sc.overlay_rect(0, {4, 4, 30, 30}, {0.9, 0.2, 0.1}, 0.7, 11);
+    for (uint32_t i = 0; rects > 1 && i < rects; ++i) {
+      const double x = i % 64, y = (i / 64) % 64;
+      sc.overlay_rect(0, {x + 0.25, y + 0.25, x + 0.75, y + 0.75}, {0.1, 0.2, 0.9}, 0.5, 12 + i);
+    }
     cf::Built b;
     sc.finish(b, "test:reinhard-w4", 4);
     S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
-    S::KernelGeometryT k;
-    k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
-    k.outputs = outs;
-    k.leaf_count = 0;
-    k.u_samples = grid_u;
-    k.v_samples = grid_v;
-    k.domain = std::make_unique<S::Vec4f>(-20.0f, 20.0f, -20.0f, 20.0f);
-    t.tier1->draws[0]->geometry.Set(std::move(k));
+    for (size_t j = 0; j < grids.size(); ++j) {
+      S::KernelGeometryT k;
+      k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
+      k.outputs = outs;
+      k.leaf_count = 0;
+      k.u_samples = grids[j].first;
+      k.v_samples = grids[j].second;
+      k.domain = std::make_unique<S::Vec4f>(-20.0f, 20.0f, -20.0f, 20.0f);
+      t.tier1->draws[j]->geometry.Set(std::move(k));
+    }
     b.resources[kernel] = graph_bytes;
     b.snapshot = pack(t);
     return b;
   };
-  const cf::Built a = built(8, 8, {4, 4, 30, 30});
-  const cf::Built oversized = built(2049, 2048, {34, 34, 60, 60});  // over abi.h's samples a step
-  fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), options(1));
+  const std::pair<uint32_t, uint32_t> fine{8, 8}, oversized{2049, 2048};  // the latter over abi.h's samples a step
+  const cf::Built a = built({fine}, 1);
+  fr::FrameOptions o = options(1);
+  o.overlay_binding_limit = uint64_t(64) * 64 * 16;  // a's Y5 fits; 4096 rectangles' paints do not
+  fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), o);
   const fr::FrameOutput out = r.render(input(a));
   ASSERT_NE(out.overlay.overlay, nullptr);
   const uint64_t bytes = uint64_t(64) * 64 * 16;
   const std::vector<uint32_t> before = read_buffer(*dev_, out.overlay.overlay, bytes);
-  try {
-    r.submit(input(oversized));
-    ADD_FAILURE() << "not refused";
-  } catch (const fr::Refused& e) {
-    EXPECT_TRUE(e.diagnostics.contains("TIER1_KERNEL_GEOMETRY_INVALID")) << e.what();
+  const struct {
+    const char* name;
+    cf::Built frame;
+    const char* code;
+  } refused[] = {{"an oversized job", built({oversized}, 1), "TIER1_KERNEL_GEOMETRY_INVALID"},
+                 {"a job, then an oversized overlay", built({fine}, 4096), "FRAME_OVERLAY_TOO_LARGE"},
+                 {"a job, then an oversized one", built({fine, oversized}, 1), "TIER1_KERNEL_GEOMETRY_INVALID"}};
+  for (const auto& c : refused) {
+    const uint64_t passes = dev_->syncCounters().passes;
+    try {
+      r.submit(input(c.frame));
+      ADD_FAILURE() << c.name << ": not refused";
+    } catch (const fr::Refused& e) {
+      EXPECT_TRUE(e.diagnostics.contains(c.code)) << c.name << ": " << e.what();
+    }
+    EXPECT_EQ(dev_->syncCounters().passes, passes) << c.name << ": the refused frame recorded passes";
+    EXPECT_EQ(read_buffer(*dev_, out.overlay.overlay, bytes), before) << c.name << ": the slot's Y5 changed under a refused frame";
   }
-  EXPECT_EQ(read_buffer(*dev_, out.overlay.overlay, bytes), before) << "the slot's Y5 changed under a refused frame";
 }
 
 // Profiling (FrameStats::gpu_ns) is opt-in. Off, nothing is read, so a frame finished after more

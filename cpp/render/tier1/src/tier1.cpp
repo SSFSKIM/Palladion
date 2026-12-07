@@ -851,6 +851,11 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   }
   p->mesh_buffers = p->vertex_buffers.size();
   p->outputs.resize(p->kernels.size());
+  // Every pre-pass job is checked before any is recorded, so a frame refused for one records none
+  // (prepass then refuses only what the device itself fails to create).
+  for (const Prepared::KernelDraw& kd : p->kernels)
+    if (std::string why = I.prepass->check(*kd.surface, kd.grid, kd.leaves); !why.empty())
+      refuse(ir::code("TIER1_KERNEL_GEOMETRY_INVALID"), "tier1.draws[" + std::to_string(kd.draw) + "]: the pre-pass refuses it: " + why);
 
   // The cameras of the 3D steps, which the cards' glyph quads are padded by.
   std::vector<M4> Vs(p->steps3d), PVs(p->steps3d);

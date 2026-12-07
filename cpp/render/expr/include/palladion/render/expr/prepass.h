@@ -117,6 +117,13 @@ class Prepass {
   /// Whether the surface's evaluator is ready to record without waiting.
   bool ready(const Surface& surface) const;
 
+  /// Why record would refuse the job (Outputs::error), or empty: every limit record checks, and,
+  /// under Kernel, a rejected kernel (it waits for the compile, as record would). Records
+  /// nothing, so a caller can check every job before recording any.
+  std::string check(const Surface& surface, const Grid& grid, std::span<const float> leaves) const;
+  /// The same for a KernelGeometry (its grid and leaves).
+  std::string check(const Surface& surface, const schema::KernelGeometry& geometry) const;
+
   /// Records the evaluation and fix-up passes over the grid for every step of `leaves`
   /// (KernelGeometry.params' encoding: leaf_count values, or leaf_count x steps). A grid
   /// or job of a size abi.h refuses records nothing and returns Outputs with no buffer
