@@ -16,9 +16,10 @@ environment with no Python on the path and no Python variables; and require
   node key it lists at each pixel, with the scene's file and a line, and nothing drawn where
   it lists null.
 
-    python3 examples/tools/replay_check.py --out DIR [SCENE_DIR ...]   # default: walking_skeleton
+    python3 examples/tools/replay_check.py --out DIR [SCENE ...]   # default: walking_skeleton
 
-Writes DIR/replay.json; exit 0 when every scene passes.
+A SCENE is a directory of `examples/` holding a scene.py, given by its name or by a relative
+path; its artifacts go to DIR/<name>. Writes DIR/replay.json; exit 0 when every scene passes.
 """
 
 from __future__ import annotations
@@ -53,6 +54,20 @@ def daemon(env: dict[str, str], *args: str) -> subprocess.CompletedProcess:
 def pid(env: dict[str, str]) -> int | None:
     m = re.search(r"^running: palladiond pid (\d+)", daemon(env, "status").stdout)
     return int(m.group(1)) if m else None
+
+
+def scene_name(arg: str) -> str:
+    """The name of the example SCENE names, or ValueError. Only a directory of `examples/` is
+    accepted, given by name or relative path: the artifact directory, which the check empties
+    first, is built from this name and never from the argument."""
+    p = Path(arg)
+    if p.is_absolute():
+        raise ValueError(f"{arg}: name a scene of examples/ by its name or a relative path, not an absolute path")
+    examples = (ROOT / "examples").resolve()
+    d = (examples / p if len(p.parts) == 1 else Path.cwd() / p).resolve()
+    if d.parent != examples or d.name == "tools" or not (d / "scene.py").is_file():
+        raise ValueError(f"{arg}: not a scene directory of examples/ (one holding a scene.py)")
+    return d.name
 
 
 def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
@@ -150,6 +165,10 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("scenes", nargs="*", default=["walking_skeleton"])
     args = ap.parse_args()
+    try:
+        scenes = [scene_name(s) for s in args.scenes]
+    except ValueError as e:
+        ap.error(str(e))
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     results = []
@@ -159,7 +178,7 @@ def main() -> int:
         no_python = Path(rt) / "bin"  # the replay's PATH: nothing on it
         no_python.mkdir()
         try:
-            for scene in args.scenes:
+            for scene in scenes:
                 results.append(check(scene, out, runtime, no_python))
         finally:
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env={**os.environ,
