@@ -73,6 +73,10 @@ std::vector<double> to_manim(const PathD& path) {
 std::vector<double> without_slivers(const std::vector<double>& p) {
   std::vector<double> out;
   for (std::size_t o = 0; o + 8 <= p.size(); o += 8) {
+    if (!std::all_of(p.begin() + std::ptrdiff_t(o), p.begin() + std::ptrdiff_t(o + 8), [](double v) { return std::isfinite(v); })) {
+      out.insert(out.end(), p.begin() + std::ptrdiff_t(o), p.begin() + std::ptrdiff_t(o + 8));  // kept, so it fails
+      continue;
+    }
     double extent = 0;
     for (int k = 1; k < 4; ++k) extent = std::max({extent, std::fabs(p[o + 2 * k] - p[o]), std::fabs(p[o + 2 * k + 1] - p[o + 1])});
     if (extent >= 1e-9) out.insert(out.end(), p.begin() + std::ptrdiff_t(o), p.begin() + std::ptrdiff_t(o + 8));

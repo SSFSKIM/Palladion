@@ -254,6 +254,42 @@ TEST(ArcLength, JointsSnapByTheirOwnDistance) {
   EXPECT_EQ(zl.at(zs, 1 - 1e-14).index, zl.at(zs, 1).index);
 }
 
+TEST(ArcLength, SnappingStaysInsideAndBesideItsJoint) {
+  // A unit line then a zero-length one: just short of the end is the end, inside the array.
+  const PathD p = polyline({{0, 0}, {1, 0}, {1, 0}});
+  const Spline s = Spline::of(p);
+  const ArcLengths l(s);
+  const CurvePos end = l.at(s, std::nextafter(1.0, 0.0));
+  EXPECT_EQ(end.index, 1u);
+  EXPECT_EQ(end.t, 1.0);
+  // A long curve before short ones swallows none of them.
+  PathD q = polyline({{0, 0}, {1e12, 0}});
+  const PathD two = polyline({{0, 5}, {1, 5}, {2, 5}});
+  q.verbs.insert(q.verbs.end(), two.verbs.begin(), two.verbs.end());
+  q.points.insert(q.points.end(), two.points.begin(), two.points.end());
+  const Spline qs = Spline::of(q);
+  const ArcLengths ql(qs);
+  EXPECT_EQ(ql.at(qs, 1e12).index, 1u);
+  EXPECT_NEAR(ql.at(qs, 1e12 + 0.5).t, 0.5, 1e-3);
+}
+
+TEST(Dash, ClosingByCloseAndSeamsWhereGeometryMeets) {
+  // A square closed by its Close verb is closed for Manim's pattern.
+  EXPECT_TRUE(is_closed(Spline::of(polyline({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, true))));
+  // A trailing move back to the start makes Manim's test true, but the dash across the start
+  // stays two pieces: the geometry does not meet there.
+  PathD open = polyline({{0, 0}, {4, 0}});
+  open.verbs.push_back(std::uint8_t(Verb::Move));
+  open.points.insert(open.points.end(), {0, 0});
+  EXPECT_EQ(count(dash(open, ManimDash{2, 0.5, 0.75, false}), Verb::Move), 3);
+  // Seam spans with zero-length dots beside them: the painted spans are joined.
+  const PathD rect = polyline({{0, 0}, {1, 0}, {1, 0.5}, {0, 0.5}}, true);  // perimeter 3
+  // Dots at 0 and 2, and [2, 3] joined to [0, 1] through the start.
+  EXPECT_EQ(count(dash(rect, DashPattern{{0, 0, 1, 1}, 0}), Verb::Move), 3);
+  // A zero-length contour that starts in a dash is a dot.
+  EXPECT_EQ(count(dash(polyline({{3, 3}, {3, 3}}), DashPattern{{1, 1}, 0}), Verb::Move), 1);
+}
+
 TEST(Dash, ZeroLengthDashesAreDotsAtTheEndsToo) {
   const PathD p = polyline({{0, 0}, {3, 0}});
   const PathD out = dash(p, DashPattern{{0, 1}, 0});

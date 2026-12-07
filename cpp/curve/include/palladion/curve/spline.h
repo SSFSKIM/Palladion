@@ -71,7 +71,8 @@ class Spline {
 
   const std::vector<Curve>& curves() const { return curves_; }
   const std::vector<Subpath>& subpaths() const { return subpaths_; }
-  // The path's first and last points as given (a trailing move included; a Close adds none).
+  // The path's first point, and its last in drawing order: a trailing move's, or the start a
+  // Close returns to.
   std::array<double, 2> first_point() const { return first_; }
   std::array<double, 2> last_point() const { return last_; }
   std::size_t size() const { return curves_.size(); }
@@ -101,11 +102,17 @@ struct ArcLengths {
   double total() const { return cumulative.back(); }
   // The position at arc length `s` from the start: (0, 0) for s <= 0, (N - 1, 1) at or beyond
   // the end, else on the first curve whose span [start, end) holds s, at the parameter whose
-  // length from the curve's start is the remainder. Requires at least one curve.
+  // length from the curve's start is the remainder; a length within 1e-12 of the shorter curve
+  // beside a joint is the joint. Requires at least one curve.
   CurvePos at(const Spline& spline, double s) const;
   // The arc length from the path's start to `pos`.
   double to(const Spline& spline, CurvePos pos) const;
 };
+
+// The position at arc length `s` within the curves [first, first + lengths.size()), given their
+// lengths and running sum (lengths.size() + 1 entries from 0), by ArcLengths::at's rule.
+CurvePos at_length_in(const Spline& spline, std::span<const double> cumulative, std::span<const double> lengths,
+                      std::uint32_t first, double s);
 
 // Manim's partial_bezier_points: the part of the curve with parameter in [a, b] (0 <= a <= b <=
 // 1), by its portion matrix for degrees 1 to 3; a == 1 gives the end point repeated, b == 0 the
