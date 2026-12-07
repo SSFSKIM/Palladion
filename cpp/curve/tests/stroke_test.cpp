@@ -166,16 +166,45 @@ struct Curve {  // a quadratic or cubic in double precision
     tx /= l;
     ty /= l;
   }
-  // Distance to the true stroke with butt caps, r wide each side: the union of the normal
-  // segments [B(t) - r N(t), B(t) + r N(t)], densely sampled.
-  double outside_by(double x, double y, double r) const {
-    double best = 1e30, cx, cy, tx, ty;
-    for (int i = 0; i <= 20000; ++i) {
-      at(i / 20000.0, cx, cy, tx, ty);
-      double u = std::clamp((x - cx) * -ty + (y - cy) * tx, -r, r);  // along the normal (-ty, tx)
-      best = std::min(best, std::hypot(cx - ty * u - x, cy + tx * u - y));
+};
+
+// The true stroke of a curve with butt caps, r wide each side: the union of the normal segments
+// [B(t) - r N(t), B(t) + r N(t)], sampled where the normal turns by at most 0.002 and the curve
+// moves by at most 0.005 between samples (bisecting in t), so that a point between two sampled
+// segments lies within kSlack of one: the measured distance overstates the true one by at most
+// that, near cusps included, where the normal sweeps half a turn in a tiny stretch of t.
+constexpr double kSlack = 0.006;
+struct TrueStroke {
+  double r;
+  std::vector<double> x, y, tx, ty;
+  TrueStroke(const Curve& c, double radius) : r(radius) {
+    add(c, 0);
+    for (int i = 0; i < 256; ++i) refine(c, i / 256.0, (i + 1) / 256.0, 0);
+  }
+  double outside_by(double px, double py) const {  // distance from the true stroke
+    double best = 1e30;
+    for (size_t i = 0; i < x.size(); ++i) {
+      double u = std::clamp((px - x[i]) * -ty[i] + (py - y[i]) * tx[i], -r, r);  // along N = (-ty, tx)
+      double dx = x[i] - ty[i] * u - px, dy = y[i] + tx[i] * u - py;
+      best = std::min(best, dx * dx + dy * dy);
     }
-    return best;
+    return std::sqrt(best);
+  }
+
+ private:
+  void add(const Curve& c, double t) {
+    double a, b, u, v;
+    c.at(t, a, b, u, v);
+    x.push_back(a), y.push_back(b), tx.push_back(u), ty.push_back(v);
+  }
+  void refine(const Curve& c, double t0, double t1, int depth) {  // samples (t0, t1]
+    double a, b, u, v;
+    c.at(t1, a, b, u, v);
+    size_t k = x.size() - 1;
+    bool fine = std::hypot(a - x[k], b - y[k]) <= 0.005 && u * tx[k] + v * ty[k] >= std::cos(0.002);
+    if (fine || depth >= 40) return add(c, t1);
+    refine(c, t0, 0.5 * (t0 + t1), depth + 1);
+    refine(c, 0.5 * (t0 + t1), t1, depth + 1);
   }
 };
 
@@ -193,6 +222,7 @@ TEST(Stroke, AWideCurvedStrokeFollowsTheTrueStroke) {
     if (c.q.size() == 3) p.quad_to(c.q[1], c.q[2]);
     else p.cubic_to(c.q[1], c.q[2], c.q[3]);
     Path s = stroke(p, style(float(2 * r), Cap::Butt, Join::Miter), tol);
+    const TrueStroke truth(c, r);
     for (int i = 1; i < 200; ++i) {  // the ends lie on the caps, checked below
       double t = i / 200.0, x, y, tx, ty;
       c.at(t, x, y, tx, ty);
@@ -201,7 +231,7 @@ TEST(Stroke, AWideCurvedStrokeFollowsTheTrueStroke) {
         double ix = x + side * (r - e) * nx, iy = y + side * (r - e) * ny;
         EXPECT_NE(curve_test::winding_at(s, ix, iy), 0) << "inside, t " << t << " side " << side;
         double ox = x + side * (r + e) * nx, oy = y + side * (r + e) * ny;
-        if (c.outside_by(ox, oy, r) > tol)  // not within the tolerance of another part
+        if (truth.outside_by(ox, oy) > tol + kSlack)  // not within the tolerance of another part
           EXPECT_EQ(curve_test::winding_at(s, ox, oy), 0) << "outside, t " << t << " side " << side;
       }
     }
@@ -213,7 +243,7 @@ TEST(Stroke, AWideCurvedStrokeFollowsTheTrueStroke) {
         double u = k / 10.0 * (r - e);
         double bx = x - ty * u, by = y + tx * u;
         double ox = bx + out * e * tx, oy = by + out * e * ty;
-        if (c.outside_by(ox, oy, r) > tol) EXPECT_EQ(curve_test::winding_at(s, ox, oy), 0) << "beyond the cap at " << t;
+        if (truth.outside_by(ox, oy) > tol + kSlack) EXPECT_EQ(curve_test::winding_at(s, ox, oy), 0) << "beyond the cap at " << t;
         EXPECT_NE(curve_test::winding_at(s, bx - out * e * tx, by - out * e * ty), 0) << "within the cap at " << t;
       }
     }
@@ -232,4 +262,70 @@ TEST(Stroke, AMiterBetweenACurveAndALineUsesTheTrueTangent) {
   double dx = mx - 20, dy = my, l = std::hypot(dx, dy);
   EXPECT_NE(curve_test::winding_at(s, 20 + dx * (1 - tol / l), dy * (1 - tol / l)), 0);
   EXPECT_EQ(curve_test::winding_at(s, 20 + dx * (1 + tol / l), dy * (1 + tol / l)), 0);
+}
+
+TEST(Stroke, TightTurnsNearAnEndStayWithinTheTrueStroke) {
+  // Where a curve turns tighter than the stroke's radius close to a butt cap, the normals of
+  // its first stretch sweep behind the cap line; the true stroke there is only what they sweep.
+  // The outline's edges stay within tol of the true stroke, every point farther than tol from it
+  // is outside, and every point on a normal within r - tol of the curve is inside unless it lies
+  // within tol of the true stroke's edge (near the cusp of the inner offset the true stroke is
+  // thinner than that around its normals).
+  const float tol = 0.05f;
+  const double e = tol * 1.01;
+  std::vector<std::pair<Curve, double>> cases = {
+      {Curve{{{8, 5}, {8, 6.5f}, {18, 5}}}, 2},  // the review's probe
+      {Curve{{{0, 0}, {0.2f, 1}, {6, 0.5f}}}, 3},
+      {Curve{{{0, 0}, {0, 2}, {1, 2}, {5, -3}}}, 2.5},
+      {Curve{{{0, 0}, {4, 0}, {4, 0.6f}, {0, 0.8f}}}, 1.5},  // a hairpin
+  };
+  uint64_t seed = 5;
+  auto rnd = [&seed](double lo, double hi) {
+    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+    return lo + (hi - lo) * double(seed >> 11) * 0x1.0p-53;
+  };
+  for (int k = 0; k < 6; ++k) {  // random curves whose first control leg is short
+    Point a{float(rnd(0, 2)), float(rnd(0, 2))};
+    Point b{a.x + float(rnd(-0.6, 0.6)), a.y + float(rnd(-0.6, 0.6))};
+    Point c{float(rnd(-6, 6)), float(rnd(-6, 6))};
+    if (k % 2) cases.push_back({Curve{{a, b, c}}, rnd(0.5, 3)});
+    else cases.push_back({Curve{{a, b, c, {float(rnd(-6, 6)), float(rnd(-6, 6))}}}, rnd(0.5, 3)});
+  }
+  for (size_t ci = 0; ci < cases.size(); ++ci) {
+    const Curve& c = cases[ci].first;
+    const double r = cases[ci].second;
+    Path p;
+    p.move_to(c.q[0]);
+    if (c.q.size() == 3) p.quad_to(c.q[1], c.q[2]);
+    else p.cubic_to(c.q[1], c.q[2], c.q[3]);
+    Path s = stroke(p, style(float(2 * r), Cap::Butt, Join::Miter), tol);
+    const TrueStroke truth(c, r);
+    const auto& pts = s.points();
+    double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+    for (size_t i = 0; i < pts.size(); ++i) {  // along every edge of the outline
+      Point a = pts[i], b = pts[(i + 1) % pts.size()];
+      x0 = std::min<double>(x0, a.x), x1 = std::max<double>(x1, a.x), y0 = std::min<double>(y0, a.y),
+      y1 = std::max<double>(y1, a.y);
+      for (int k = 0; k < 8; ++k) {
+        double t = k / 8.0, x = a.x + t * (b.x - a.x), y = a.y + t * (b.y - a.y);
+        ASSERT_LE(truth.outside_by(x, y), tol + kSlack) << "case " << ci << " outline point " << x << "," << y;
+      }
+    }
+    for (double y = y0 - 0.5; y <= y1 + 0.5; y += 0.1237)
+      for (double x = x0 - 0.5; x <= x1 + 0.5; x += 0.1237)
+        if (truth.outside_by(x, y) > tol + kSlack)
+          ASSERT_EQ(curve_test::winding_at(s, x, y), 0) << "case " << ci << " point " << x << "," << y;
+    for (int i = 0; i < 400; ++i) {
+      double t = (i + 0.371) / 400.0, x, y, tx, ty;  // off the flattener's samples, whose normals are edges
+      c.at(t, x, y, tx, ty);
+      for (double side : {-1.0, 1.0}) {
+        double px = x - side * ty * (r - e), py = y + side * tx * (r - e);
+        bool deep = true;
+        for (int d = 0; d < 8 && deep; ++d)
+          deep = truth.outside_by(px + e * std::cos(d * kPi / 4), py + e * std::sin(d * kPi / 4)) < 1e-3;
+        if (deep)
+          ASSERT_NE(curve_test::winding_at(s, px, py), 0) << "case " << ci << " t " << t << " side " << side;
+      }
+    }
+  }
 }

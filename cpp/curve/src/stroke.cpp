@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "flatten_internal.h"
+#include "palladion/curve/flatten.h"
 
 namespace palladion::curve {
 namespace {
@@ -23,25 +23,28 @@ V2 rot_ccw(V2 a) { return {-a.y, a.x}; }  // the left normal of a direction
 V2 rot_cw(V2 a) { return {a.y, -a.x}; }
 V2 v2(Point p) { return {p.x, p.y}; }
 
-// A subpath flattened in its own units. smooth[i]: the join at vertex i is round whatever the
-// style (inside a curve, or where two pieces meet with one tangent). t_in[i], t_out[i]: the
-// true unit tangents arriving at and leaving vertex i where a verb ends or begins there (zero
-// inside a curve); caps and verb joins are built on them, not on the chords, and a round
-// transition joins each chord to its tangent.
+// A subpath flattened in its own units. t_in[i], t_out[i]: the true unit tangents of the path
+// arriving at and leaving vertex i (equal inside a curve but at a cusp; a line's direction
+// along it); offsets, caps and joins are built on them, never on chords. smooth[i]: the join at
+// vertex i is round whatever the style (inside a curve, or where two pieces meet with one
+// tangent).
 struct Poly {
   std::vector<V2> p, t_in, t_out;
   std::vector<uint8_t> smooth;
   bool closed = false;
   bool drawn = false;  // a verb other than a move occurred (a lone move draws nothing)
-  void push(V2 q, bool s) {
+  // A repeated point merges into the previous vertex: it keeps that vertex's arriving tangent
+  // and takes the new one's leaving tangent.
+  void push(V2 q, bool s, V2 tin, V2 tout) {
     if (!p.empty() && p.back().x == q.x && p.back().y == q.y) {
       smooth.back() = smooth.back() && s;
+      t_out.back() = tout;
       return;
     }
     p.push_back(q);
     smooth.push_back(s);
-    t_in.push_back({});
-    t_out.push_back({});
+    t_in.push_back(tin);
+    t_out.push_back(tout);
   }
 };
 
@@ -63,18 +66,120 @@ V2 end_tangent(const Point* cp, int n) {
   return {};
 }
 
-std::vector<Poly> polylines(const Path& path, float tolerance) {
+// A point of a flattened curve with the curve's true unit tangents there.
+struct Sample {
+  V2 p, t_in, t_out;
+};
+
+// Flattening for a stroke. The centreline chords stay within `tol` (the uniform-step bound of
+// curve_steps, in double), and each piece is first split (de Casteljau at 1/2) until its tangent
+// turns by at most theta, where r (1 - cos(theta / 2)) <= tol. The outline joins the points
+// B + r N at the samples, N the true normal: between two samples the true offset B(t) + r N(t)
+// lies within the centreline's chord error plus r (1 - cos(theta / 2)) of that chord, so within
+// 2 tol. The tangent of a piece lies in the cone of its control vectors (the hodograph's control
+// points), so the turn is bounded by the angles between consecutive ones: theta for a
+// quadratic's one pair, theta / 2 for each of a cubic's two. Only IEEE operations and sqrt, so
+// every host flattens alike.
+class CurveFlattener {
+ public:
+  CurveFlattener(double r, double tol) : tol_(tol) {
+    double c = r > tol ? 1 - tol / r : 0;  // cos(theta / 2)
+    cos_half_ = c;
+    cos_full_ = 2 * c * c - 1;
+  }
+  // Appends the samples after cp[0] of the curve; the last one is at cp[n - 1] exactly.
+  void flatten(const Point* cp, int n, std::vector<Sample>& out) const {
+    V2 q[4];
+    for (int k = 0; k < n; ++k) q[k] = v2(cp[k]);
+    piece(q, n, 0, out);
+    out.back().p = q[n - 1];
+  }
+
+ private:
+  bool turns_too_far(const V2* q, int n) const {
+    V2 v[3];
+    int m = 0;
+    for (int k = 1; k < n; ++k) {
+      V2 d = q[k] - q[k - 1];
+      if (d.x != 0 || d.y != 0) v[m++] = d;
+    }
+    double c = n == 3 ? cos_full_ : cos_half_;
+    for (int k = 0; k + 1 < m; ++k)
+      if (dot(v[k], v[k + 1]) < c * std::sqrt(dot(v[k], v[k])) * std::sqrt(dot(v[k + 1], v[k + 1]))) return true;
+    return false;
+  }
+  double steps(const V2* q, int n) const {  // as curve_steps
+    V2 a = q[0] - q[1] * 2.0 + q[2];
+    if (n == 3) return std::ceil(std::sqrt(std::sqrt(dot(a, a)) * 0.25 / tol_));
+    V2 b = q[1] - q[2] * 2.0 + q[3];
+    return std::ceil(std::sqrt(std::sqrt(std::max(dot(a, a), dot(b, b))) * 0.75 / tol_));
+  }
+  // The tangents at parameter t: the derivative's direction, or where it vanishes (a cusp, or an
+  // end whose control point coincides with it) the second derivative's: the curve arrives along
+  // -B'' and leaves along +B''.
+  static Sample sample(const V2* q, int n, double t) {
+    double u = 1 - t;
+    Sample s;
+    V2 d, dd;
+    if (n == 3) {
+      s.p = q[0] * (u * u) + q[1] * (2 * u * t) + q[2] * (t * t);
+      d = (q[1] - q[0]) * u + (q[2] - q[1]) * t;
+      dd = q[0] - q[1] * 2.0 + q[2];
+    } else {
+      s.p = q[0] * (u * u * u) + q[1] * (3 * u * u * t) + q[2] * (3 * u * t * t) + q[3] * (t * t * t);
+      d = (q[1] - q[0]) * (u * u) + (q[2] - q[1]) * (2 * u * t) + (q[3] - q[2]) * (t * t);
+      dd = (q[0] - q[1] * 2.0 + q[2]) * u + (q[1] - q[2] * 2.0 + q[3]) * t;
+    }
+    if (dot(d, d) > 0) {
+      s.t_in = s.t_out = unit(d);
+    } else if (dot(dd, dd) > 0) {
+      s.t_out = unit(dd);
+      s.t_in = s.t_out * -1.0;
+    } else {
+      s.t_in = s.t_out = unit(q[n - 1] - q[0]);
+    }
+    return s;
+  }
+  void piece(const V2* q, int n, int depth, std::vector<Sample>& out) const {
+    double k = steps(q, n);
+    // A cusp turns by half a turn at a point: the depth bound stops its splitting there.
+    if (depth < 40 && (turns_too_far(q, n) || !(k <= kMaxCurveSteps))) {
+      V2 a[4], b[4];
+      auto mid = [](V2 u, V2 w) { return (u + w) * 0.5; };
+      if (n == 3) {
+        V2 m01 = mid(q[0], q[1]), m12 = mid(q[1], q[2]), c = mid(m01, m12);
+        a[0] = q[0], a[1] = m01, a[2] = c;
+        b[0] = c, b[1] = m12, b[2] = q[2];
+      } else {
+        V2 m01 = mid(q[0], q[1]), m12 = mid(q[1], q[2]), m23 = mid(q[2], q[3]);
+        V2 m012 = mid(m01, m12), m123 = mid(m12, m23), c = mid(m012, m123);
+        a[0] = q[0], a[1] = m01, a[2] = m012, a[3] = c;
+        b[0] = c, b[1] = m123, b[2] = m23, b[3] = q[3];
+      }
+      piece(a, n, depth + 1, out);
+      piece(b, n, depth + 1, out);
+      return;
+    }
+    int m = k >= 1 && k <= kMaxCurveSteps ? int(k) : 1;
+    if (out.size() + size_t(m) > (size_t(1) << 22)) throw std::length_error("stroke: a curve needs more than 2^22 segments");
+    for (int i = 1; i <= m; ++i) out.push_back(sample(q, n, double(i) / m));
+  }
+
+  double tol_, cos_half_, cos_full_;
+};
+
+std::vector<Poly> polylines(const Path& path, const CurveFlattener& flattener) {
   std::vector<Poly> out;
   const Point* pts = path.points().data();
   Point start{}, cur{};
   V2 t_in{}, t_first{};  // tangent arriving at the last vertex; leaving the first one
   bool has_in = false;
-  std::vector<Point> buf;
+  std::vector<Sample> buf;
   Poly* poly = nullptr;
   auto begin = [&](Point p) {
     out.emplace_back();
     poly = &out.back();
-    poly->push(v2(p), false);
+    poly->push(v2(p), false, {}, {});
     start = cur = p;
     has_in = false;
   };
@@ -84,15 +189,13 @@ std::vector<Poly> polylines(const Path& path, float tolerance) {
     if (has_in) poly->smooth.back() = same_tangent(t_in, ts);
     else t_first = ts;
     poly->t_out.back() = ts;
-    if (n == 2) {
-      poly->push(v2(cp[1]), false);
-    } else {
-      detail::flatten_curve(cp, n, tolerance, nullptr, buf);
-      for (size_t i = 1; i + 1 < buf.size(); ++i) poly->push(v2(buf[i]), true);
-      poly->push(v2(cp[n - 1]), false);
-    }
     t_in = end_tangent(cp, n);
-    poly->t_in.back() = t_in;
+    if (n > 2) {
+      buf.clear();
+      flattener.flatten(cp, n, buf);
+      for (size_t i = 0; i + 1 < buf.size(); ++i) poly->push(buf[i].p, true, buf[i].t_in, buf[i].t_out);
+    }
+    poly->push(v2(cp[n - 1]), false, t_in, {});
     has_in = true;
     cur = cp[n - 1];
   };
@@ -194,53 +297,70 @@ class Outline {
     pts_.clear();
   }
 
-  // The left offset of a polyline with its joins; an open one starts on its true start tangent
-  // and ends with the cap on its true end tangent.
+  V2 offset(V2 p, V2 t) const { return p + rot_ccw(t) * r_; }
+  static bool same_dir(V2 a, V2 b) { return a.x == b.x && a.y == b.y; }
+  // Whether step s (vertex s to the next) is straight: its true tangents are its direction.
+  static bool straight(const Poly& poly, size_t s) {
+    V2 d = direction(poly, s);
+    return same_dir(poly.t_out[s], d) && same_dir(poly.t_in[(s + 1) % poly.p.size()], d);
+  }
+
+  // The left offset of a polyline with its joins, every point at a true normal; an open one
+  // starts at its start's normal and ends with the cap on its end tangent.
   void side(const Poly& poly) {
     size_t n = poly.p.size(), m = poly.closed ? n : n - 1;
-    if (!poly.closed) {
-      V2 t = poly.t_out[0], d = direction(poly, 0);
-      emit(poly.p[0] + rot_ccw(t) * r_);
-      if (cross(t, d) > 0 && cap_corner(poly.p[0], t, d)) emit(cap_corner_);
-      else transition(poly.p[0], t, d, Join::Round);
+    if (poly.closed) {
+      emit(offset(poly.p[0], poly.t_in[0]));
+      vertex(poly, 0, m);
+    } else {
+      emit(offset(poly.p[0], poly.t_out[0]));
     }
-    for (size_t j = poly.closed ? 0 : 1; j < (poly.closed ? m : n - 1); ++j) {
-      size_t in = (j + m - 1) % m;
-      V2 d0 = direction(poly, in), d1 = direction(poly, j);
-      emit(poly.p[j] + rot_ccw(d0) * r_);
-      if (poly.smooth[j]) {
-        join(poly.p[j], d0, length(poly, in), d1, length(poly, j), Join::Round);
-      } else if (same_dir(d0, poly.t_in[j]) && same_dir(d1, poly.t_out[j])) {
-        join(poly.p[j], d0, length(poly, in), d1, length(poly, j), join_);  // lines meet here
-      } else {  // a curve ends or begins here: chord, true tangent, style, true tangent, chord
-        transition(poly.p[j], d0, poly.t_in[j], Join::Round);
-        transition(poly.p[j], poly.t_in[j], poly.t_out[j], join_);
-        transition(poly.p[j], poly.t_out[j], d1, Join::Round);
-      }
+    for (size_t s = 0; s < m; ++s) {
+      size_t k = (s + 1) % n;
+      step(poly, s, k, !(poly.closed && k == 0));
+      if (k != 0 && (poly.closed || k != n - 1)) vertex(poly, k, m);
     }
-    if (!poly.closed) {
-      V2 d = direction(poly, n - 2), t = poly.t_in[n - 1];
-      if (cross(d, t) > 0 && cap_corner(poly.p[n - 1], t, d)) {
-        emit(cap_corner_);
-      } else {
-        emit(poly.p[n - 1] + rot_ccw(d) * r_);
-        transition(poly.p[n - 1], d, t, Join::Round);
-      }
-      cap(poly.p[n - 1], t);
-    }
+    if (!poly.closed) cap(poly.p[n - 1], poly.t_in[n - 1]);
   }
-  static bool same_dir(V2 a, V2 b) { return a.x == b.x && a.y == b.y; }
 
-  // On the inner side of an open end, where the end chord (direction d) turns away from the true
-  // end tangent t, the chord's offset meets the cap line {p + u n(t)} at u = r / cos: the outline
-  // turns there, so nothing pokes past the cap (a route through p would, by about r sin). The
-  // corner lies r (1 / cos - 1) outside the true stroke, at most the flattening tolerance times
-  // r / (radius of curvature) for a chord within it; past 60 degrees the route through p is used.
-  bool cap_corner(V2 p, V2 t, V2 d) {
-    double k = dot(t, d);
-    if (k < 0.5) return false;
-    cap_corner_ = p + rot_ccw(t) * (r_ / k);
+  // From the offset at the start of step s (vertex s, already emitted) to that at its end
+  // (vertex k). Each step stands for the region its two half normals sweep. Where they cross
+  // at X (the inner side, turning tighter than r), that region is two triangles, one at the
+  // centre line and one beyond X: the walk a, X, b, a, X, b winds both as every other part of
+  // the outline does (a lone a -> b would wind the far one backwards).
+  void step(const Poly& poly, size_t s, size_t k, bool to_end) {
+    V2 p = poly.p[s], q = poly.p[k], a = offset(p, poly.t_out[s]), b = offset(q, poly.t_in[k]);
+    V2 x;
+    if (crossing(p, a, q, b, x)) {
+      emit(x);
+      emit(b);
+      emit(a);
+      emit(x);
+    }
+    if (to_end) emit(b);  // a closed side's last step ends where the side began
+  }
+  // Whether segments p-a and q-b cross at a point x inside both.
+  static bool crossing(V2 p, V2 a, V2 q, V2 b, V2& x) {
+    V2 u = a - p, v = b - q;
+    double d = cross(u, v);
+    if (d == 0) return false;
+    double s = cross(q - p, v) / d, t = cross(q - p, u) / d;
+    if (!(s > 0 && s < 1 && t > 0 && t < 1)) return false;
+    x = p + u * s;
     return true;
+  }
+
+  // The join at vertex k (after the offset of its arriving tangent; ends at that of its leaving
+  // one). Between two straight steps it may be cut short (join()); elsewhere it turns on the
+  // true tangents, round inside a curve.
+  void vertex(const Poly& poly, size_t k, size_t m) {
+    V2 u = poly.t_in[k], v = poly.t_out[k];
+    if (same_dir(u, v)) return;
+    size_t in = (k + m - 1) % m;
+    if (!poly.smooth[k] && straight(poly, in) && straight(poly, k))
+      join(poly.p[k], u, length(poly, in), v, length(poly, k), join_);
+    else
+      transition(poly.p[k], u, v, poly.smooth[k] ? Join::Round : join_);
   }
 
   // The join at p from direction d0 to d1 between two segments of the given lengths, after the
@@ -327,7 +447,6 @@ class Outline {
   Join join_;
   Cap cap_;
   double limit2_;
-  V2 cap_corner_;
   std::vector<V2> pts_;
 };
 
@@ -339,7 +458,7 @@ Path stroke(const Path& path, const StrokeStyle& style, float tolerance) {
   Path out;
   if (style.width == 0) return out;
   Outline o(style, 0.5 * double(tolerance));
-  for (const Poly& poly : polylines(path, 0.5f * tolerance))
+  for (const Poly& poly : polylines(path, CurveFlattener(0.5 * double(style.width), 0.5 * double(tolerance))))
     if (poly.drawn) o.subpath(poly, out);
   return out;
 }
