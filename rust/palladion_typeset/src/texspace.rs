@@ -58,12 +58,116 @@ pub(crate) struct Decisions {
     pub class: HashMap<u32, &'static str>,
     /// CST offset of an explicit space -> total width in em.
     pub space: HashMap<u32, f64>,
-    /// CST offset of a padded relation (`\iff`) -> total widths in em before and after.
-    pub pad: HashMap<u32, (f64, f64)>,
+    /// CST offset of an atom with explicit spaces of its own on either side (amsmath's
+    /// `\iff`, the `\dots` family) -> their total widths in em, before and after.
+    pub pad: HashMap<u32, (Option<f64>, Option<f64>)>,
     /// CST offset of an atom -> the space to put before it, where TeX spaces an Inner
     /// atom from its neighbour and Typst, which has no Inner class, would not.
     pub gap: HashMap<u32, f64>,
+    /// CST offset of an ellipsis command -> how LaTeX composes it.
+    pub dots: HashMap<u32, Dots>,
 }
+
+/// An ellipsis as LaTeX composes it: `\mathinner` of three punctuation dots (plain.tex's
+/// `\cdots`, LaTeX's `\mathellipsis`; fontmath.ltx), a thin space after each of the first
+/// two (TeX's Punct-Punct space, none in script styles), and the explicit spaces amsmath's
+/// `\dots` family adds around it (amsmath.sty, `\mdots@@`, `\extrap@`, `\dotsi`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Dots {
+    /// `\cdotp` (cmsy '001, U+22C5) or `\ldotp` (cmmi '072, the period).
+    pub dot: char,
+    /// The space after each of the first two dots, in em.
+    pub inner: f64,
+}
+
+/// The token after a command, as amsmath's `\dots` looks at it (`\FN@`: spaces skipped).
+enum Next {
+    Char(char),
+    Cmd(String),
+    Dollar,
+    Other,
+}
+
+fn next_token(c: &El) -> Next {
+    let mut sib = c.next_sibling_or_token();
+    while let Some(e) = sib {
+        if !matches!(e.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::ItemBlockComment) {
+            let first = match &e {
+                El::Token(t) => Some(t.clone()),
+                El::Node(n) => n
+                    .descendants_with_tokens()
+                    .filter_map(|x| x.into_token())
+                    .find(|t| !matches!(t.kind(), K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment)),
+            };
+            let Some(t) = first else { return Next::Other };
+            return match t.kind() {
+                K::TokenCommandSym | K::ClauseCommandName => {
+                    Next::Cmd(t.text().trim_start_matches('\\').trim_end().to_string())
+                }
+                K::TokenDollar => Next::Dollar,
+                K::TokenLBrace => Next::Other,
+                _ => t.text().chars().next().map(Next::Char).unwrap_or(Next::Other),
+            };
+        }
+        sib = e.next_sibling_or_token();
+    }
+    Next::Other
+}
+
+/// The ellipsis LaTeX makes of `name` before `next` (amsmath's definitions), with the
+/// explicit spaces before (`\dotsi`'s `\!`) and after it (amsmath's `\,`), in em.
+fn dots(name: &str, next: &Next, script: bool, sym_char: &dyn Fn(&str) -> Option<char>) -> Option<(Dots, f64, f64)> {
+    const THIN: f64 = 3.0 / 18.0;
+    const CDOTP: char = '\u{22C5}';
+    const LDOTP: char = '.';
+    // \extra@: a right delimiter or the end of the formula follows
+    let extra = match next {
+        Next::Char(')' | ']') | Next::Dollar => true,
+        Next::Cmd(c) => matches!(
+            c.as_str(),
+            "rbrack" | "}" | "rbrace" | "rangle" | "rceil" | "rfloor" | "rgroup" | "rmoustache" | "right"
+                | "bigr" | "biggr" | "Bigr" | "Biggr"
+        ),
+        _ => false,
+    };
+    let punct = matches!(next, Next::Char(',' | ';' | '.'));
+    let make = |dot, before, after: bool| (Dots { dot, inner: if script { 0.0 } else { THIN } }, before, if after { THIN } else { 0.0 });
+    Some(match name {
+        "ldots" | "mathellipsis" => make(LDOTP, 0.0, false),
+        // amsmath: \cdots is \extrap@\@cdots, and \dotsb and \dotsm are \cdots
+        "cdots" | "dotsb" | "dotsm" => make(CDOTP, 0.0, punct || extra),
+        "dotsi" => make(CDOTP, -THIN, false),
+        "dotso" => make(LDOTP, 0.0, punct || extra),
+        "dotsc" => make(LDOTP, 0.0, matches!(next, Next::Char(';' | '.')) || extra),
+        "dots" => {
+            let bin = match next {
+                Next::Char(c) => matches!(c, '+' | '=' | '<' | '>' | '-' | '*' | ':'),
+                Next::Cmd(c) => {
+                    c == "not"
+                        || DOTSB.contains(&c.as_str())
+                        || matches!(cmd_class(c, sym_char(c)), TC::Bin | TC::Rel)
+                }
+                _ => false,
+            };
+            match next {
+                Next::Char(',') => make(LDOTP, 0.0, false),
+                Next::Cmd(c) if DOTSI.contains(&c.as_str()) => make(CDOTP, -THIN, false),
+                _ if bin => make(CDOTP, 0.0, false),
+                _ => make(LDOTP, 0.0, extra),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// amsmath's commands marked `\DOTSB` and `\DOTSI` for `\dots`.
+const DOTSB: &[&str] = &[
+    "coprod", "bigvee", "bigwedge", "biguplus", "bigcap", "bigcup", "prod", "sum", "bigotimes", "bigoplus",
+    "bigodot", "bigsqcup", "implies", "impliedby", "And", "longrightarrow", "Longrightarrow", "longleftarrow",
+    "Longleftarrow", "longleftrightarrow", "Longleftrightarrow", "mapsto", "longmapsto", "hookrightarrow",
+    "hookleftarrow", "iff", "doteq",
+];
+const DOTSI: &[&str] = &["int", "oint", "iint", "iiint", "iiiint", "idotsint"];
 
 /// TeX inter-atom spacing in em (TeXbook p. 170).
 fn tex_space(l: TC, r: TC, script: bool) -> f64 {
@@ -253,16 +357,17 @@ fn list(node: &SyntaxNode, script: bool, d: &mut Decisions, sym_char: &dyn Fn(&s
     }
 }
 
-fn push_command(atoms: &mut Vec<Atom>, start: u32, name: &str, has_args: bool, sym_char: &dyn Fn(&str) -> Option<char>) {
+/// A command's atom, with the explicit spaces it carries before and after (`pad`).
+fn push_command(atoms: &mut Vec<Atom>, start: u32, name: &str, has_args: bool, pad: (f64, f64), sym_char: &dyn Fn(&str) -> Option<char>) {
     if let Some(w) = explicit_space(name).filter(|_| !has_args) {
         atoms.push(Atom::space(start, w, None));
         return;
     }
     let ch = if has_args { None } else { sym_char(name) };
     let fence = ch.map(|x| matches!(default_math_class(x), Some(MathClass::Fence))).unwrap_or(false);
-    let padded = !has_args && padded_relation(name);
-    if padded {
-        atoms.push(Atom::space(start, 5.0 / 18.0, Some(Pad::Before(start))));
+    let (before, after) = if !has_args && padded_relation(name) { (5.0 / 18.0, 5.0 / 18.0) } else { pad };
+    if before != 0.0 {
+        atoms.push(Atom::space(start, before, Some(Pad::Before(start))));
     }
     atoms.push(Atom {
         key: start,
@@ -273,8 +378,8 @@ fn push_command(atoms: &mut Vec<Atom>, start: u32, name: &str, has_args: bool, s
         space: None,
         pad: None,
     });
-    if padded {
-        atoms.push(Atom::space(start, 5.0 / 18.0, Some(Pad::After(start))));
+    if after != 0.0 {
+        atoms.push(Atom::space(start, after, Some(Pad::After(start))));
     }
 }
 
@@ -320,13 +425,25 @@ fn collect(
             K::TokenCommandSym => {
                 let Some(t) = c.as_token() else { continue };
                 let name = t.text().trim_start_matches('\\').to_string();
-                push_command(atoms, start, &name, false, sym_char);
+                let mut pad = (0.0, 0.0);
+                if let Some((x, before, after)) = dots(&name, &next_token(&c), script, sym_char) {
+                    d.dots.insert(start, x);
+                    pad = (before, after);
+                }
+                push_command(atoms, start, &name, false, pad, sym_char);
             }
             K::ItemCmd => {
                 let Some(n) = c.as_node() else { continue };
                 let name = cmd_name(n).unwrap_or_default();
                 let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
-                push_command(atoms, start, &name, has_args, sym_char);
+                let mut pad = (0.0, 0.0);
+                if !has_args {
+                    if let Some((x, before, after)) = dots(&name, &next_token(&c), script, sym_char) {
+                        d.dots.insert(start, x);
+                        pad = (before, after);
+                    }
+                }
+                push_command(atoms, start, &name, has_args, pad, sym_char);
                 // The argument of the \big family is the delimiter itself, which must keep
                 // the class Typst scales; every other argument is a list of its own.
                 if !big_delimiter(&name) {
@@ -463,8 +580,8 @@ fn apply(atoms: &mut [Atom], script: bool, d: &mut Decisions) {
         for (n, j) in (run_start..k).enumerate() {
             let w = atoms[j].space.unwrap_or(0.0) + if n == 0 { auto } else { 0.0 };
             match atoms[j].pad {
-                Some(Pad::Before(key)) => d.pad.entry(key).or_insert((0.0, 0.0)).0 = w,
-                Some(Pad::After(key)) => d.pad.entry(key).or_insert((0.0, 0.0)).1 = w,
+                Some(Pad::Before(key)) => d.pad.entry(key).or_default().0 = Some(w),
+                Some(Pad::After(key)) => d.pad.entry(key).or_default().1 = Some(w),
                 None => {
                     d.space.insert(atoms[j].key, w);
                 }

@@ -732,6 +732,9 @@ impl Converter {
             .ok_or_else(|| format!("unknown command: \\{}", name))?;
         // typst alias name
         let typst_name = cmd_shape.alias.as_deref().unwrap_or(name);
+        if self.composite(f, elem.text_range().start().into())? {
+            return Ok(());
+        }
         // S2: Typst's predefined operators are detached content; emit them as `op(...)`
         // calls so their glyphs carry a span in the equation file.
         if matches!(self.mode, LaTeXMode::Math) {
@@ -988,15 +991,45 @@ impl Converter {
         Ok(())
     }
 
-    /// amsmath's `\;` padding of `\iff`-style relations: the space before the atom, as
-    /// `texspace` sized it (explicit plus TeX's automatic spacing); returns the space after.
+    /// Symbols LaTeX composes from several characters, emitted as it composes them, every
+    /// piece written here so that it keeps the command's span: the ellipses (`texspace`'s
+    /// `Dots`). Returns Ok(true) when handled.
+    fn composite(&mut self, f: &mut Out, key: u32) -> Result<bool, ConvertError> {
+        if !matches!(self.mode, LaTeXMode::Math) {
+            return Ok(false);
+        }
+        let h = |f: &mut Out, w: f64| if w != 0.0 { write!(f, "#h({w:.6}em) ") } else { Ok(()) };
+        let piece = |f: &mut Out, c: char| {
+            let c = if c == '.' { "\\.".to_string() } else { c.to_string() };
+            write!(f, "pldnclass(\"normal\", {c} #none)")
+        };
+        if let Some(d) = self.tex.dots.get(&key).copied() {
+            f.write_str("pldnclass(\"normal\", ")?;
+            for i in 0..3 {
+                if i > 0 {
+                    write!(f, " ")?;
+                    h(f, d.inner)?;
+                }
+                piece(f, d.dot)?;
+            }
+            f.write_str(") ")?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// An atom's own explicit spaces (amsmath's `\;` around `\iff`, the `\dots` family's
+    /// `\!` and `\,`): the space before it, as `texspace` sized it (explicit plus TeX's
+    /// automatic spacing); returns the space after.
     fn pad_before(&mut self, f: &mut Out, key: u32) -> Result<Option<f64>, ConvertError> {
         if !matches!(self.mode, LaTeXMode::Math) {
             return Ok(None);
         }
         let Some(&(before, after)) = self.tex.pad.get(&key) else { return Ok(None) };
-        write!(f, "#h({before:.6}em) ")?;
-        Ok(Some(after))
+        if let Some(before) = before {
+            write!(f, "#h({before:.6}em) ")?;
+        }
+        Ok(after)
     }
 
     fn pad_after(&mut self, f: &mut Out, after: Option<f64>) -> Result<(), ConvertError> {
@@ -1187,6 +1220,11 @@ impl Converter {
             .collect::<Vec<_>>();
 
         if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, &args, spec)? {
+            return Ok(());
+        }
+        if !args.iter().any(|a| a.kind() == LatexSyntaxKind::ClauseArgument)
+            && self.composite(f, elem.text_range().start().into())?
+        {
             return Ok(());
         }
 

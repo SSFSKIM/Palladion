@@ -338,6 +338,29 @@ fn text_is_one_box_set_in_text_mode() {
 }
 
 #[test]
+fn ellipses_are_three_punctuation_dots_in_an_inner_atom() {
+    // LaTeX's \cdots and \ldots are \mathinner{\cdotp\cdotp\cdotp} (fontmath.ltx), and
+    // amsmath's \dots picks between them by the next token and adds \, or \! (amsmath.sty).
+    // Ink widths measured with latex:
+    for (tex, w) in [
+        (r"2\cdots k", 2.458),
+        (r"2\ldots k", 2.458),
+        (r"x+\dots+y", 4.644),
+        (r"a_1,\dots,a_n", 4.149),
+        (r"2\cdots,k", 3.069),
+        (r"\int\dots\int", 3.220),
+        (r"\left(a\cdots\right)", 2.607),
+        (r"a=\dots=b", 4.737),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+    // every dot is attributed to the command
+    let v = inks(r"a\cdots b");
+    assert_eq!(ink_of(&v, r"\cdots").len(), 3, "{v:?}");
+}
+
+#[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
     // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,
