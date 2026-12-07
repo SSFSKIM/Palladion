@@ -13,6 +13,9 @@
 #   nice           the niceness (0-19) the host's gate jobs run at, everything they
 #                  start included, so they yield to other work on a shared machine;
 #                  a job entry with `timed = true` runs at normal priority
+#   quiet_file     a file on the machine whose lines are its quiet times: while one
+#                  is in force no gate job starts there (tools/lib/gate_quiet.py);
+#                  the machine's CI coordinator writes it, the gate only reads it
 #   min_free_gb    free space the machine's home disk needs before a run starts its
 #                  jobs there: a cold `release` plus `sanitize` build of one
 #                  checkout, with headroom (the run fails fast below it). Measured
@@ -28,6 +31,7 @@ ssh = "mini"
 status = "premerge (mac)"
 slots = 1
 min_free_gb = 15
+quiet_file = "~/.local/state/ci-quiet"
 nice = 10
 
 [host.mini]
@@ -36,6 +40,7 @@ ssh = "mini"
 status = "premerge (mac)"
 slots = 1
 min_free_gb = 15
+quiet_file = "~/.local/state/ci-quiet"
 
 [host.linux]
 description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
