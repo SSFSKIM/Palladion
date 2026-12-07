@@ -603,26 +603,52 @@ def check_target_uses(module: str, entries: list, metal_groups: dict[str, set[in
                               "must not differ by target")
 
 
+# The start of an entry function's signature, up to the opening parenthesis of its parameter list: a stage, then
+# attributes (`[[early_fragment_tests]]`, possibly with arguments) and type words, none of them a parenthesis, then the
+# function's name. Slang writes the stage as an attribute (`[[fragment]] pixelOutput_0 fsMain(`), SPIRV-Cross as a
+# keyword after other attributes (`[[ early_fragment_tests ]] fragment fsMain_out fsMain(`).
+SLANG_ENTRY_RE = re.compile(r"^\[\[(?:vertex|fragment|kernel)\]\](?:\s*\[\[[^\]\n]*\]\]|[^()\[\]{};])*?\b(\w+)\(", re.M)
+CROSS_ENTRY_RE = re.compile(r"^(?:\[\[[^\]\n]*\]\]\s*)*(?:vertex|fragment|kernel)\s"
+                            r"(?:\s*\[\[[^\]\n]*\]\]|[^()\[\]{};])*?\b(\w+)\(", re.M)
+
+
+def parameter_list(text: str, open_paren: int) -> str:
+    """The text between the parenthesis at `open_paren` and the one that closes it."""
+    depth = 0
+    for i in range(open_paren, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[open_paren + 1:i]
+    raise ShaderError("unbalanced parentheses in MSL")
+
+
 def metal_declared_groups(module: str, text: str, entry: str, groups: list, cross: bool = False) -> set[int]:
     """The ParameterBlock groups entry function `entry` of Metal text `text` takes: its `[[buffer(g)]]` parameters on
     Slang's route, its `spvDescriptorSetBuffer<g>` parameters on SPIRV-Cross's (cross). Group g is Metal buffer g on
-    both; a buffer parameter that is no ParameterBlock's is refused, since nothing would bind it."""
-    if cross:  # `[[ early_fragment_tests ]] fragment fsMain_out fsMain(...)`
-        sig = re.search(r"^(?:\[\[[^\]\n]*\]\]\s*)*(?:vertex|fragment|kernel)\b[^\n{;]*?\b" + re.escape(entry)
-                        + r"\((.*?)\)\s*\{", text, re.M | re.S)
-    else:  # `[[fragment]] pixelOutput_0 fsMain(...)`, other attributes and a line break possibly between
-        sig = re.search(r"^\[\[(?:vertex|fragment|kernel)\]\][^{;]*?\b" + re.escape(entry) + r"\((.*?)\)\s*\{", text,
-                        re.M | re.S)
-    if not sig:
-        raise ShaderError(f"{module}: {'SPIRV-Cross' if cross else 'Slang'}'s MSL has no entry function {entry!r}")
-    params = sig.group(1)
+    both; a buffer parameter that is no ParameterBlock's is refused, since nothing would bind it.
+
+    Slang keeps the entry point's name. SPIRV-Cross's text holds one entry function, which it renames `_<entry>` when
+    the name is reserved in MSL (`buffer`); any other name is refused."""
+    route = "SPIRV-Cross" if cross else "Slang"
+    sigs = list((CROSS_ENTRY_RE if cross else SLANG_ENTRY_RE).finditer(text))
+    if cross:
+        if len(sigs) != 1:
+            raise ShaderError(f"{module}: SPIRV-Cross's MSL of {entry!r} has no entry function, or several")
+        if sigs[0].group(1) not in (entry, f"_{entry}"):
+            raise ShaderError(f"{module}: SPIRV-Cross named entry point {entry!r}'s function {sigs[0].group(1)!r}")
+        sig = sigs[0]
+    else:
+        sig = next((m for m in sigs if m.group(1) == entry), None)
+        if sig is None:
+            raise ShaderError(f"{module}: Slang's MSL has no entry function {entry!r}")
+    params = parameter_list(text, sig.end() - 1)
     declared = set()
     for m in re.finditer(r"\[\[buffer\((\d+)\)\]\]", params):
         b = int(m.group(1))
         arg = params[params.rfind(",", 0, m.start()) + 1:m.start()]
         block = re.search(r"\bspvDescriptorSetBuffer(\d+)\s*&", arg) if cross else True
         if b >= len(groups) or not block or (cross and int(block.group(1)) != b):
-            raise ShaderError(f"{module}: {entry}'s Metal code ({'SPIRV-Cross' if cross else 'Slang'}) takes Metal "
+            raise ShaderError(f"{module}: {entry}'s Metal code ({route}) takes Metal "
                               f"buffer {b} ({arg.strip()}), which is no ParameterBlock's argument buffer")
         declared.add(b)
     return declared

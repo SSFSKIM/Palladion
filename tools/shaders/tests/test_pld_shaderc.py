@@ -138,6 +138,29 @@ pixelOutput_0 fsOne(float4 pos_0 [[position]], B_0 constant* gB_1 [[buffer(1)]])
         shaderc.metal_declared_groups("m", slang_text, "fsTwo", groups)
 
 
+ATTRIBUTE_NAMED = """
+struct A { RWStructuredBuffer<uint> a; };
+ParameterBlock<A> gA;
+[shader("compute")][numthreads(1, 1, 1)] void csUse(uint3 t : SV_DispatchThreadID) { gA.a[0] = 1u; }
+[shader("fragment")] float4 buffer(float4 pos : SV_Position) : SV_Target0 { return float4(1.0); }
+"""
+
+
+def test_an_entry_named_like_an_attribute_is_read_from_its_own_signature(tmp_path):
+    # `buffer` also appears inside csUse's parameter list as `[[buffer(0)]]`: the entry function is the identifier
+    # before a signature's parameter list, never a token inside one. SPIRV-Cross names the function `_buffer`.
+    out, cpp = compile_src(tmp_path, ATTRIBUTE_NAMED)
+    assert '{"buffer", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 0), 0x1u}' in cpp
+    cross = re.search(r'const char kCross1\[\] =\n(.*?)\)pldmsl";\n', cpp, re.S).group(1)
+    assert " _buffer(" in cross
+    assert shaderc.metal_declared_groups("mod", cross, "buffer", [{"block": "gA"}], cross=True) == {0}
+    # A SPIRV-Cross text whose one entry function bears another name, or that has none, is refused.
+    with pytest.raises(shaderc.ShaderError, match="SPIRV-Cross named entry point 'fsTwo''s function '_buffer'"):
+        shaderc.metal_declared_groups("mod", cross, "fsTwo", [{"block": "gA"}], cross=True)
+    with pytest.raises(shaderc.ShaderError, match="no entry function"):
+        shaderc.metal_declared_groups("mod", "struct S {};\n", "buffer", [{"block": "gA"}], cross=True)
+
+
 ONE_UNUSED = """
 struct S { StructuredBuffer<float4> pos; };
 struct B { RWStructuredBuffer<uint> out; };
