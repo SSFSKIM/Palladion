@@ -9,7 +9,9 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
 
 #include "palladion/eval/glyph_nodes.h"
@@ -18,8 +20,7 @@
 #include "palladion/render/tier0/resolve.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/render/tier0/thread_pool.h"
-#include "palladion_typeset.h"
-#include "scene_build.h"
+#include "glyph_tiling.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -68,159 +69,7 @@ TEST(GlyphBinding, AMismatchIsStaleOrAReflow) {
   }
 }
 
-// ------------------------------------------------------------------ the typeset stand-in
-
-struct Typeset {
-  PldTsResults* out = nullptr;
-  explicit Typeset(const std::string& tex) {
-    PldTsRequest r{};
-    r.kind = PLD_TS_MATH;
-    r.source = {tex.data(), tex.size()};
-    EXPECT_EQ(pld_typeset(&r, 1, &out), PLD_TS_OK);
-    EXPECT_EQ(out->results[0].status, PLD_TS_OK);
-  }
-  ~Typeset() { pld_typeset_free(out); }
-  const PldTsContent& content() const { return out->results[0].content; }
-  std::vector<std::array<std::uint32_t, 2>> ranges() const {
-    std::vector<std::array<std::uint32_t, 2>> r;
-    for (std::size_t i = 0; i < content().item_count; ++i)
-      r.push_back({content().items[i].source_start, content().items[i].source_end});
-    return r;
-  }
-};
-
-constexpr double kEm = 0.5;  // frame units per em in these scenes
-
-// The item's placement in frame units: kEm times the library's outline-to-content map.
-std::array<double, 6> placement(const PldTsItem& it) {
-  std::array<double, 6> m;
-  for (int k = 0; k < 6; ++k) m[std::size_t(k)] = kEm * double(it.transform[k]);
-  return m;
-}
-
-std::vector<std::uint8_t> outline_data(const PldTsResults& r, std::uint32_t o, const std::array<double, 6>* m) {
-  const PldTsOutline& ol = r.outlines[o];
-  std::vector<S::PathVerb> verbs;
-  std::vector<double> pts;
-  for (std::uint32_t v = 0; v < ol.verb_count; ++v) verbs.push_back(S::PathVerb(r.verbs[ol.first_verb + v]));
-  for (std::uint32_t k = 0; k < ol.point_count; ++k) {
-    const double x = r.points[2 * (ol.first_point + k)], y = r.points[2 * (ol.first_point + k) + 1];
-    if (m) {
-      pts.push_back((*m)[0] * x + (*m)[2] * y + (*m)[4]);
-      pts.push_back((*m)[1] * x + (*m)[3] * y + (*m)[5]);
-    } else {
-      pts.push_back(x);
-      pts.push_back(y);
-    }
-  }
-  return path_data(verbs, pts);
-}
-
-// What K9's typeset stage writes for one equation node: its outlines as one path in frame units,
-// and, when it declares glyphs, its items (one outline resource per outline of the batch) bound
-// to its Glyph children by key.
-bool typeset_stage(ir::PackageBuild& b, std::uint32_t node, const Typeset& ts, ir::Diagnostics& d) {
-  const PldTsResults& r = *ts.out;
-  const PldTsContent& c = ts.content();
-  auto result = std::make_unique<S::TypesetResultT>();
-  result->node = node;
-  std::vector<S::PathVerb> verbs;
-  std::vector<double> pts;
-  for (std::size_t i = 0; i < c.item_count; ++i) {
-    const auto m = placement(c.items[i]);
-    const auto bytes = outline_data(r, c.items[i].outline, &m);
-    const auto* data = flatbuffers::GetRoot<S::PathData>(bytes.data());
-    for (std::uint8_t v : *data->verbs()) verbs.push_back(S::PathVerb(v));
-    pts.insert(pts.end(), data->points()->begin(), data->points()->end());
-  }
-  result->outlines = std::make_unique<S::ResourceRef>(b.add_resource(path_data(verbs, pts)));
-  result->width = kEm * c.width;
-  result->height = kEm * c.height;
-  result->depth = kEm * c.depth;
-  // The Glyph children, in node order, and their keys.
-  auto& nodes = b.object().composition->nodes;
-  std::vector<std::uint32_t> glyphs;
-  std::vector<GlyphKey> declared;
-  for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (nodes[i]->parent == std::int32_t(node))
-      if (const auto* g = nodes[i]->kind.AsGlyph()) {
-        glyphs.push_back(i);
-        declared.push_back({g->source_start, g->source_end, g->ordinal});
-      }
-  if (!glyphs.empty()) {
-    const auto keys = item_keys(ts.ranges());
-    const auto bound = bind_glyphs(declared, keys, GlyphBinding::Declared, "Equation", d);
-    if (!bound) return false;
-    std::map<std::uint32_t, std::uint32_t> resource_of;  // outline -> resource
-    for (std::size_t i = 0; i < c.item_count; ++i) {
-      const PldTsItem& it = c.items[i];
-      auto [slot, fresh] = resource_of.try_emplace(it.outline, 0);
-      if (fresh) slot->second = b.add_resource(outline_data(r, it.outline, nullptr));
-      const auto m = placement(it);
-      result->items.emplace_back(S::ResourceRef(slot->second), flatbuffers::span<const double, 6>(m.data(), 6),
-                                 it.source_start, it.source_end, keys[i].ordinal, it.flags);
-    }
-    for (std::size_t k = 0; k < glyphs.size(); ++k) nodes[glyphs[k]]->kind.AsGlyph()->item = (*bound)[k];
-  }
-  if (!b.object().baked) b.object().baked = std::make_unique<S::BakedT>();
-  b.object().baked->typeset.push_back(std::move(result));
-  return true;
-}
-
-std::unique_ptr<Built> build_typeset(Package& s, std::vector<std::uint32_t> nodes, const Typeset& ts,
-                                     ir::Diagnostics& d) {
-  auto pb = ir::PackageBuild::from_wire(s.wire(), d);
-  if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
-      !ir::bake_stage(*pb, d))
-    return nullptr;
-  for (auto node : nodes)
-    if (!typeset_stage(*pb, node, ts, d)) return nullptr;
-  if (!ir::entity_stage(*pb, d)) return nullptr;
-  auto built = pb->finish(d);
-  if (!built) return nullptr;
-  auto out = std::make_unique<Built>();
-  out->file = std::move(built->file);
-  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
-  return out->container ? std::move(out) : nullptr;
-}
-
-void style(Package& s, std::uint32_t n) {
-  s.base(n, P::FillColor, constant({0.9, 0.8, 0.2}));
-  s.base(n, P::FillOpacity, constant({1}));
-  s.base(n, P::StrokeWidth, constant({0}));
-}
-
-// An Equation node at (x, y), with a Glyph child per item when `glyphs`.
-std::uint32_t equation(Package& s, const std::string& tex, const Typeset& ts, bool glyphs, std::string key,
-                       std::array<double, 2> at = {-2, 0}) {
-  S::EquationT eq;
-  eq.source = tex;
-  eq.style = std::make_unique<S::TextStyleT>();
-  eq.style->font_size = kEm;
-  S::NodeKindUnion k;
-  k.Set(std::move(eq));
-  const auto e = s.add(std::move(k), 0, "MathTex");
-  s.pkg->composition->nodes[e]->key = std::move(key);
-  s.base(e, P::Translation, constant({at[0], at[1], 0}));
-  style(s, e);
-  if (glyphs) {
-    const auto keys = item_keys(ts.ranges());
-    for (const GlyphKey& gk : keys) {
-      S::GlyphT g;
-      g.source_start = gk.start;
-      g.source_end = gk.end;
-      g.ordinal = gk.ordinal;
-      S::NodeKindUnion gu;
-      gu.Set(std::move(g));
-      const auto n = s.add(std::move(gu), e, "Glyph");
-      s.pkg->composition->nodes[n]->key = "g" + std::to_string(gk.start) + "_" + std::to_string(gk.end) + "_" +
-                                          std::to_string(gk.ordinal);
-      style(s, n);
-    }
-  }
-  return e;
-}
-
+// The typeset stand-in and the scenes are glyph_tiling's.
 render::tier0::Overlay render(const Built& b, const SceneEvaluator& e, int w, int h,
                               render::tier0::Mode mode = render::tier0::Mode::Hybrid64) {
   const auto bytes = snapshot_of(e, 0);
@@ -245,7 +94,7 @@ render::tier0::Overlay render(const Built& b, const SceneEvaluator& e, int w, in
   return o;
 }
 
-const std::string kTex = "x^2 + \\frac{a_1}{b} = \\sum_{k=1}^{n} k";
+const std::string& kTex = kTilingTex;
 
 struct Forms {
   std::unique_ptr<Built> whole, split;
@@ -339,6 +188,24 @@ TEST(GlyphNodes, AScenePixelEqualWhenOneEquationSwitchesForm) {
   }
 }
 
+// Of the pixels that differ between the forms, the fewest glyph boxes (padded by a 4 px tile)
+// any one lies in: 2 or more means every difference is where items overlap.
+std::size_t fewest_items_at_a_difference(const Forms& f, render::tier0::Mode mode) {
+  const auto sc = f.es->evaluate(0);
+  std::size_t fewest = 99;
+  for (const auto& p : differing(f, mode)) {
+    const double fx = (p[0] + 0.5 - kW / 2.0) * 8.0 / kH, fy = (kH / 2.0 - p[1] - 0.5) * 8.0 / kH;
+    const double pad = 4 * 8.0 / kH;
+    std::size_t boxes = 0;
+    for (std::uint32_t n = f.node + 1; n < sc.nodes.size(); ++n) {
+      const auto& bb = sc.nodes[n].bounds;
+      boxes += fx >= bb.min[0] - pad && fx <= bb.max[0] + pad && fy >= bb.min[1] - pad && fy <= bb.max[1] + pad;
+    }
+    fewest = std::min(fewest, boxes);
+  }
+  return fewest;
+}
+
 TEST(GlyphNodes, OverlappingItemsDifferOnlyWhereTheyOverlap) {
   // A radical and its bar overlap where they join: drawn as two nodes they composite as two
   // paints, drawn as one path their union is filled once, and the tiles they share are resolved
@@ -347,21 +214,8 @@ TEST(GlyphNodes, OverlappingItemsDifferOnlyWhereTheyOverlap) {
   Typeset ts(tex);
   const Forms f = forms(tex, ts);
   ASSERT_TRUE(f.ew && f.es);
-  const auto sc = f.es->evaluate(0);
-  for (auto mode : kModes) {
-    std::size_t worst_boxes = 99;
-    for (const auto& p : differing(f, mode)) {
-      const double fx = (p[0] + 0.5 - kW / 2.0) * 8.0 / kH, fy = (kH / 2.0 - p[1] - 0.5) * 8.0 / kH;
-      const double pad = 4 * 8.0 / kH;
-      std::size_t boxes = 0;
-      for (std::uint32_t n = f.node + 1; n < sc.nodes.size(); ++n) {
-        const auto& bb = sc.nodes[n].bounds;
-        boxes += fx >= bb.min[0] - pad && fx <= bb.max[0] + pad && fy >= bb.min[1] - pad && fy <= bb.max[1] + pad;
-      }
-      worst_boxes = std::min(worst_boxes, boxes);
-    }
-    EXPECT_GE(worst_boxes, 2u) << render::tier0::mode_name(mode) << ": a pixel inside one item differs";
-  }
+  for (auto mode : kModes)
+    EXPECT_GE(fewest_items_at_a_difference(f, mode), 2u) << render::tier0::mode_name(mode) << ": a pixel inside one item differs";
 }
 
 TEST(GlyphNodes, AGlyphIsANodeThatMoves) {
@@ -400,13 +254,133 @@ TEST(GlyphNodes, AnEditToOneEquationMovesNoOtherNodeId) {
     const auto e2 = equation(s, kTex, a, true, "second", {-2, -1});
     ir::Diagnostics d;
     auto pb = ir::PackageBuild::from_wire(s.wire(), d);
-    EXPECT_TRUE(pb && typeset_stage(*pb, e1, first, d) && typeset_stage(*pb, e2, a, d)) << messages(d);
+    EXPECT_TRUE(pb);
+    const auto children = glyph_children(*pb);
+    EXPECT_TRUE(typeset_stage(*pb, e1, first, children[e1], d) && typeset_stage(*pb, e2, a, children[e2], d))
+        << messages(d);
     std::vector<std::uint64_t> out;
     for (const auto& n : pb->object().composition->nodes)
       if (n->parent == std::int32_t(e2) || &n == &pb->object().composition->nodes[e2]) out.push_back(n->id);
     return out;
   };
   EXPECT_EQ(ids(a), ids(edited));
+}
+
+TEST(GlyphNodes, ReWrappedTextKeepsItsGlyphsAtTheirNewPlaces) {
+  // Text typeset at two widths: its glyphs, declared from the wide setting, bind to the narrow
+  // one by key, some move to a later line, and the glyph form draws the narrow whole form.
+  const std::string text = "the quick brown fox jumps over the lazy dog";
+  Typeset wide(text, PLD_TS_TEXT, 40), narrow(text, PLD_TS_TEXT, 8);
+  const auto kw = item_keys(wide.ranges()), kn = item_keys(narrow.ranges());
+  ir::Diagnostics d;
+  const auto bound = bind_glyphs(kw, kn, GlyphBinding::Rewrapped, "Text", d);
+  ASSERT_TRUE(bound) << messages(d);
+  std::size_t moved = 0;
+  for (std::size_t k = 0; k < kw.size(); ++k)
+    moved += std::fabs(narrow.content().items[(*bound)[k]].transform[5] - wide.content().items[k].transform[5]) > 0.5;
+  EXPECT_GT(moved, 0u) << "no glyph moved to another line";
+  Forms f;
+  Package whole, split;
+  const auto nw = equation(whole, text, narrow, false, "t");
+  f.node = equation(split, text, wide, true, "t");
+  f.whole = build_typeset(whole, {nw}, narrow, d);
+  f.split = build_typeset(split, {f.node}, narrow, d);
+  ASSERT_TRUE(f.whole && f.split) << messages(d);
+  f.ew = evaluator(*f.whole);
+  f.es = evaluator(*f.split);
+  ASSERT_TRUE(f.ew && f.es);
+  // Away from where neighbouring items share a tile, the forms differ on a few edge pixels by at
+  // most one of 64 coverage samples: a glyph's placement is composed into its node's transform,
+  // the whole form's applied to its points at build, and the two round differently at text's
+  // placements (at the equations' above they happen to agree exactly).
+  for (auto mode : kModes) {
+    const auto a = render(*f.whole, *f.ew, kW, kH, mode), b = render(*f.split, *f.es, kW, kH, mode);
+    const auto sc = f.es->evaluate(0);
+    std::size_t inked = 0, alone = 0;
+    float worst = 0;
+    for (std::size_t i = 0; i < a.rgba.size(); i += 4) {
+      inked += a.rgba[i + 3] > 0;
+      if (a.rgba[i + 3] == b.rgba[i + 3]) continue;
+      const int x = int((i / 4) % kW), y = int((i / 4) / kW);
+      const double fx = (x + 0.5 - kW / 2.0) * 8.0 / kH, fy = (kH / 2.0 - y - 0.5) * 8.0 / kH, pad = 4 * 8.0 / kH;
+      std::size_t boxes = 0;
+      for (std::uint32_t n = f.node + 1; n < sc.nodes.size(); ++n) {
+        const auto& bb = sc.nodes[n].bounds;
+        boxes += fx >= bb.min[0] - pad && fx <= bb.max[0] + pad && fy >= bb.min[1] - pad && fy <= bb.max[1] + pad;
+      }
+      if (boxes >= 2) continue;
+      ++alone;
+      worst = std::max(worst, std::fabs(a.rgba[i + 3] - b.rgba[i + 3]));
+    }
+    EXPECT_GT(inked, 500u);
+    EXPECT_LE(worst, 1.0f / 64 + 1e-6f) << render::tier0::mode_name(mode);
+    EXPECT_LE(alone * 200, inked) << render::tier0::mode_name(mode) << ": " << alone << " pixels of one item differ";
+    std::printf("%s: %zu of %zu inked pixels of one item differ, by at most %.5f\n", render::tier0::mode_name(mode),
+                alone, inked, double(worst));
+  }
+}
+
+// An item rebuilt with another outline or ordinal (TypesetItem is a struct without mutators).
+S::TypesetItem remade(const S::TypesetItem& it, std::uint32_t outline, std::uint32_t ordinal) {
+  std::array<double, 6> m;
+  for (int k = 0; k < 6; ++k) m[std::size_t(k)] = it.transform()->Get(k);
+  return S::TypesetItem(S::ResourceRef(outline), flatbuffers::span<const double, 6>(m.data(), 6), it.source_start(),
+                        it.source_end(), ordinal, it.flags());
+}
+
+// A built package's binding is checked against the keys it binds; the messages of the refusal of
+// a package tampered with after typesetting (empty: accepted).
+std::string refusal(const std::function<void(ir::PackageBuild&, std::uint32_t)>& tamper) {
+  Typeset ts(kTex);
+  Package s;
+  const auto e = equation(s, kTex, ts, true, "eq");
+  ir::Diagnostics d;
+  auto b = build_typeset(s, {e}, ts, d, [&](ir::PackageBuild& pb) { tamper(pb, e); });
+  if (b && SceneEvaluator::create(*b->container, d)) return {};
+  return messages(d).empty() ? "refused" : messages(d);
+}
+
+TEST(GlyphNodes, ABuiltBindingIsCheckedAgainstItsKeys) {
+  EXPECT_EQ(refusal([](ir::PackageBuild&, std::uint32_t) {}), "");
+  // Two glyphs' items swapped: each names an item, once, but not the item of its key.
+  EXPECT_NE(refusal([](ir::PackageBuild& pb, std::uint32_t e) {
+              auto& n = pb.object().composition->nodes;
+              std::swap(n[e + 1]->kind.AsGlyph()->item, n[e + 2]->kind.AsGlyph()->item);
+            }).find("not the item of its declared key"),
+            std::string::npos);
+  // An item whose ordinal does not count its range's items in order.
+  EXPECT_NE(refusal([](ir::PackageBuild& pb, std::uint32_t) {
+              auto& it = pb.object().baked->typeset.back()->items[1];
+              it = remade(it, it.outline().index(), 5);
+            }).find("ordinal"),
+            std::string::npos);
+  // A second typeset result for the node.
+  EXPECT_NE(refusal([](ir::PackageBuild& pb, std::uint32_t e) {
+              auto& results = pb.object().baked->typeset;
+              auto again = std::make_unique<S::TypesetResultT>();
+              again->node = e;
+              again->outlines = std::make_unique<S::ResourceRef>(*results.back()->outlines);
+              again->items = results.back()->items;
+              results.push_back(std::move(again));
+            }).find("more than one typeset result"),
+            std::string::npos);
+  // An item outline whose verbs and points disagree.
+  EXPECT_NE(refusal([](ir::PackageBuild& pb, std::uint32_t) {
+              const auto bad = pb.add_resource(path_data({S::PathVerb::MoveTo, S::PathVerb::CubicTo}, {0, 0, 1, 1}));
+              auto& it = pb.object().baked->typeset.back()->items[0];
+              it = remade(it, bad, it.ordinal());
+            }).find("outline"),
+            std::string::npos);
+}
+
+TEST(GlyphNodes, ABuildThatTypesetsNoItemsRefusesItsGlyphs) {
+  Typeset ts(kTex);
+  Package s;
+  equation(s, kTex, ts, true, "eq");
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  EXPECT_TRUE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+  EXPECT_FALSE(d.contains("PACKAGE_INVALID")) << messages(d);
 }
 
 TEST(GlyphNodes, TheWireLeavesAGlyphsItemUnbound) {
@@ -434,20 +408,10 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
   const char* env = std::getenv("PLD_GLYPH_EQUATIONS");
   const int count = env ? std::atoi(env) : 300;
   Typeset ts(kTex);
-  const int cols = int(std::ceil(std::sqrt(count * 16.0 / 9.0)));
-  const int rows = (count + cols - 1) / cols;
-  const double cell = std::min(8.0 * 16 / 9 / cols, 8.0 / rows);
-  const double scale = cell / (kEm * ts.content().width * 1.1);
   auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
   for (bool glyphs : {false, true}) {
     Package s;
-    std::vector<std::uint32_t> eqs;
-    for (int i = 0; i < count; ++i) {
-      const double x = -8.0 * 16 / 18 + cell * (i % cols), y = 4 - cell * (i / cols + 0.5);
-      const auto e = equation(s, kTex, ts, glyphs, "eq" + std::to_string(i), {x, y});
-      s.base(e, P::Scale, constant({scale, scale, 1}));
-      eqs.push_back(e);
-    }
+    const auto eqs = tile(s, ts, count, glyphs);
     const auto t0 = Clock::now();
     const auto wire = s.wire();
     const auto t1 = Clock::now();
@@ -457,7 +421,8 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
                 ir::bake_stage(*pb, d))
         << messages(d);
     const auto ta = Clock::now();
-    for (auto e : eqs) ASSERT_TRUE(typeset_stage(*pb, e, ts, d)) << messages(d);  // the stand-in, timed apart
+    const auto children = glyph_children(*pb);
+    for (auto e : eqs) ASSERT_TRUE(typeset_stage(*pb, e, ts, children[e], d)) << messages(d);  // timed apart
     const auto tb = Clock::now();
     ASSERT_TRUE(ir::entity_stage(*pb, d));
     auto built = pb->finish(d);
@@ -523,6 +488,30 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
         median(frame[1]), median(frame[2]), median(frame[3]));
     if (!refused.empty()) std::printf("  Tier 0 refused the frame: %s\n", refused.c_str());
   }
+}
+
+// The workload perf/workloads/glyph_tiling/ measures: the tiling at 715 and 7143 equations
+// (about 1e4 and 1e5 glyphs), whole form and glyph form, written as built packages to the
+// directory PLD_GLYPH_WRITE names (glyph_tiling_<equations>_<form>.pldn).
+TEST(GlyphTiling, DISABLED_WritePackages) {
+  const char* dir = std::getenv("PLD_GLYPH_WRITE");
+  ASSERT_TRUE(dir) << "PLD_GLYPH_WRITE names the directory the packages are written to";
+  Typeset ts(kTex);
+  for (int count : {715, 7143})
+    for (bool glyphs : {false, true}) {
+      Package s;
+      const auto eqs = tile(s, ts, count, glyphs);
+      ir::Diagnostics d;
+      const auto b = build_typeset(s, eqs, ts, d);
+      ASSERT_TRUE(b) << messages(d);
+      const std::string path = std::string(dir) + "/glyph_tiling_" + std::to_string(count) + "_" +
+                               (glyphs ? "glyph" : "whole") + ".pldn";
+      std::FILE* f = std::fopen(path.c_str(), "wb");
+      ASSERT_TRUE(f) << path;
+      ASSERT_EQ(std::fwrite(b->file.data(), 1, b->file.size(), f), b->file.size());
+      std::fclose(f);
+      std::printf("%s: %zu bytes\n", path.c_str(), b->file.size());
+    }
 }
 
 }  // namespace
