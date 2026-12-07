@@ -624,3 +624,23 @@ fn ink_is_the_exact_extent_of_the_drawn_outlines() {
         }
     }
 }
+
+#[test]
+fn glyph_advances_are_shaped() {
+    // Latin Modern kerns A–V (as cmr10 does); a glyph's advance is the shaped one, the
+    // distance to the next glyph's origin in its run, not the font's nominal advance
+    let kerned = math(r"\text{AV}");
+    let plain = math(r"\text{AA}");
+    let adv = |c: &Content, i: usize| c.items[i].advance;
+    let x = |c: &Content, i: usize| c.items[i].transform[4];
+    assert!(close(adv(&kerned, 0), x(&kerned, 1) - x(&kerned, 0), 1e-5), "{:?}", kerned.items);
+    assert!(close(adv(&plain, 0), 0.75, 1e-4), "nominal A: {}", adv(&plain, 0));
+    assert!(close(adv(&kerned, 0), 0.75 - 0.111, 2e-3), "kerned A: {}", adv(&kerned, 0));
+    // scripts scale it; rules have none
+    let s = math(r"x^{\text{AA}}");
+    assert!(close(s.items[1].advance, s.items[2].transform[4] - s.items[1].transform[4], 1e-5));
+    assert!(s.items[1].advance < 0.75 && s.items[1].advance > 0.5);
+    let f = math(r"\frac{1}{2}");
+    assert!(f.items.iter().filter(|i| i.rule).all(|i| i.advance == 0.0));
+    assert!(f.items.iter().filter(|i| !i.rule).all(|i| i.advance > 0.0));
+}

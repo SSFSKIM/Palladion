@@ -66,7 +66,8 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   per-equation latency, `one 'TEX'` to see an equation's Typst and items.
 - `python3 layout/score_manim.py SAMPLE_JSON --bin .../pld-typeset-corpus [--rows]` — the
   layout figure against Manim, printed as aggregates; `--rows` also writes per-string
-  results into a fresh private directory under `~/.local/share/palladion-k3/`.
+  results into a fresh private directory under `~/.local/share/palladion-k3/`. Exits 77
+  (skipped) without the sample or the owner's Tex cache it names.
 - `python3 layout/score_lualatex.py SAMPLE_JSONL --bin .../pld-typeset-corpus [--rows]` —
   the same against LuaLaTeX with `unicode-math` (needs TeX Live), over a sample file
   `S2` drew; exits 77 (skipped) without `lualatex`.

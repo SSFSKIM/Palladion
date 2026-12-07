@@ -511,7 +511,7 @@ mod tests {
             depth: 0.5,
             ink: [0.0, 0.0, 1.0, 1.0],
             items: (0..n)
-                .map(|i| Item { outline: i % 2, rule: i % 2 == 1, transform: [1.0, 0.0, 0.0, 1.0, i as f32, 0.0], rgba: 255, node: 0, source: (0, 1) })
+                .map(|i| Item { outline: i % 2, rule: i % 2 == 1, transform: [1.0, 0.0, 0.0, 1.0, i as f32, 0.0], rgba: 255, node: 0, source: (0, 1), advance: 0.0 })
                 .collect(),
             syntax: vec![SyntaxNode { parent: crate::NONE, start: 0, end: 1, kind: "ScopeRoot" }],
         }

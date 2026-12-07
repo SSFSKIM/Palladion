@@ -119,3 +119,33 @@ def test_no_output_path_is_accepted(tmp_path):
     with pytest.raises(SystemExit):
         sm.main([str(sample), "--bin", "/bin/true", str(sibling)])
     assert not sibling.exists()
+
+
+def test_without_the_owner_data_it_skips_loudly(tmp_path, capsys):
+    # no sample file
+    with pytest.raises(SystemExit) as e:
+        sm.main([str(tmp_path / "absent.json"), "--bin", "/bin/false"])
+    assert e.value.code == sm.SKIPPED and "SKIPPED" in capsys.readouterr().err
+    # a sample whose references are all absent (the owner's Tex cache is elsewhere)
+    gone = [{"tex": "x", "rep": str(tmp_path / f"cache/{n}.tex"), "groups": [], "pre": []} for n in "ab"]
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"population": 2, "sample": gone}))
+    with pytest.raises(SystemExit) as e:
+        sm.main([str(sample), "--bin", "/bin/false"])
+    assert e.value.code == sm.SKIPPED and "SKIPPED" in capsys.readouterr().err
+
+
+def test_partial_owner_data_is_still_broken(tmp_path):
+    # one reference present, one missing: the run aborts with no score, it does not skip
+    present = drawn(tmp_path, "a", None)
+    absent = dict(present, rep=str(tmp_path / "gone.tex"))
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"population": 2, "sample": [present, absent]}))
+    out = tmp_path / "items.jsonl"  # what the library would print for the two strings
+    out.write_text("".join(json.dumps(dict(ours(), id=k)) + "\n" for k in range(2)))
+    binary = tmp_path / "items.sh"
+    binary.write_text(f"#!/bin/sh\ncat >/dev/null\ncat '{out}'\n")
+    binary.chmod(0o755)
+    with pytest.raises(SystemExit) as e:
+        sm.main([str(sample), "--bin", str(binary)])
+    assert e.value.code != sm.SKIPPED and "reference input broken" in str(e.value.code)

@@ -12,7 +12,8 @@ Reference (S2 findings 3.1, 3.3a): LuaLaTeX with unicode-math, New Computer Mode
 aligned[t]. Top-level terms are the root's children in the library's syntax tree that
 produce ink, a text run split into its characters; on the LaTeX side a term's membership is
 a LuaTeX attribute set before it and read back from the final node list (measure.lua). A
-glyph's box is its advance width by its ink height and depth, a rule's its ink; a term's
+glyph's box is its shaped advance (kerning included, as S2's x_advance) by its ink height
+and depth, a rule's its ink; a term's
 centre is the centre of its boxes, in em from the left end of the baseline. A string passes
 when the box width and the total height are within 5% of LaTeX's and every term's centre is
 within 0.15 em of its LaTeX position. A string LaTeX cannot typeset counts against neither

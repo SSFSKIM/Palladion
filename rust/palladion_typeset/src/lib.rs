@@ -123,6 +123,9 @@ pub struct Item {
     pub node: u32,
     /// Provenance: byte range in the request's source, or (`NONE`, `NONE`).
     pub source: (u32, u32),
+    /// A glyph's shaped advance in em (kerning included); 0 for a rule. Rust-side only,
+    /// for the layout measures: not part of the C interface.
+    pub advance: f32,
 }
 
 /// Typeset content. Lengths in em; the origin is the left end of the first baseline,
@@ -236,6 +239,7 @@ impl Typeset {
             rgba: item.rgba,
             node,
             source: source.unwrap_or((NONE, NONE)),
+            advance: item.advance as f32,
         });
     }
 }
