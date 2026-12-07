@@ -14,8 +14,9 @@
 // partition its samples exactly.
 //
 // Layout. The frame is cut into wide tiles of `wide_w` x 4 pixels (wide_w is 8, 16, 32 or 64),
-// row-major. `tiles` holds 3 words per wide tile: index of its first command in `commands`
-// (in commands), command count, and the base in `data` its commands' offsets are relative to.
+// row-major. `tiles` holds 4 words per wide tile: index of its first command in `commands`
+// (in commands), command count, the base in `data` its commands' offsets are relative to, and
+// its complex 4 x 4 tiles (bit k: the k-th from the left holds edges of two or more draws).
 // A command is 2 words, in paint order:
 //   word 0: op (bits 0-3) | x0 (bits 4-9) | x1 inclusive (bits 10-15) | paint (bits 16-31);
 //           columns x0..x1 of the wide tile, all four rows
@@ -26,9 +27,12 @@
 //           the coverage bits at the 3D sample positions (row r in bits 4r..4r+3, bit 4r+i for
 //           position i)
 // Ops 4 and above, and paint kinds other than solid, are left free for C2 (clips, gradients,
-// images). A wide tile is `complex` when one of its 4 x 4 tiles holds edges of two or more
-// draws, which needs per-sample fragments to resolve; every other tile is `simple`, where each
-// pixel has at most one partially covering command and the coverage composites as an alpha.
+// images). A 4 x 4 tile that holds edges of two or more draws is complex: its pixels resolve
+// with per-sample fragments. In every other 4 x 4 tile each pixel has at most one partially
+// covering command, and its coverage composites as an alpha. A pixel's arithmetic depends on its
+// own 4 x 4 tile only, so the wide-tile width changes no output bit (a standing test); a wide
+// tile is listed in `complex` when one of its 4 x 4 tiles is, else in `simple`, so the GPU
+// dispatches the single-fragment kernel where it can.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -45,6 +49,7 @@ enum class Mode : uint8_t { Hybrid64 = 0, Analytic = 1, Mask64 = 2 };
 const char* mode_name(Mode m);  // "hybrid64", "analytic", "mask64"
 
 inline constexpr int kTileRows = 4;  // a wide tile and a strip row are 4 pixels tall
+inline constexpr int kTileWords = 4;  // words per wide tile in StripBuffer::tiles
 inline constexpr uint32_t kMaxPaints = 1u << 16;
 
 // Tier 0's flattening tolerance, device pixels: half of FD9's bound. A chord lies on one side of

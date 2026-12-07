@@ -14,6 +14,7 @@ namespace {
 
 constexpr int kWords = 2;  // u32 words per 64-sample mask
 constexpr float kInvSamples = 1.f / float(kSamples);
+constexpr float kInv255 = 1.f / 255.f;  // multiplied, never divided: GPU division is not exact
 
 int popc(const uint32_t* m) { return std::popcount(m[0]) + std::popcount(m[1]); }
 
@@ -21,7 +22,7 @@ struct Pixel {
   int kf = 1;
   uint32_t fm[kFragments][kWords];
   float fc[kFragments][4];
-  float b[4];
+  float t[4];  // transmittance at each 3D sample position: b_s = 1 - t
   uint32_t entity;
   uint64_t overflows = 0;
 
@@ -30,7 +31,7 @@ struct Pixel {
     std::memset(fm, 0, sizeof fm);
     std::memset(fc, 0, sizeof fc);
     fm[0][0] = fm[0][1] = ~0u;  // every sample in fragment 0, transparent
-    std::memset(b, 0, sizeof b);
+    for (float& v : t) v = 1;
     entity = 0;
   }
 };
@@ -121,11 +122,13 @@ void apply_all(Pixel& s, const float* c, bool opaque) {  // full coverage
   for (int f = 0; f < s.kf; ++f) blend(s.fc[f], c);
 }
 
-// The point samples at the 3D positions in `bits` take the paint's alpha.
+// The point samples at the 3D positions in `bits` take the paint's alpha. Transmittance is a
+// product of (1 - a), each step a subtraction and a multiplication with no sum of products a
+// compiler could fuse, so every IEEE device computes the same bits (FD15: b_s identical).
 void point_update(Pixel& s, const Paint& p, unsigned bits) {
   float a = p.color[3];
   for (int k = 0; k < 4; ++k)
-    if ((bits >> k) & 1) s.b[k] = a + (1 - a) * s.b[k];
+    if ((bits >> k) & 1) s.t[k] = s.t[k] * (1 - a);
   if ((bits & 1) && a > 0) s.entity = p.entity;
 }
 
@@ -140,19 +143,18 @@ void resolve(const StripBuffer& fb, ThreadPool& pool, Overlay& out) {
   out.entity.assign(size_t(W) * size_t(H), 0);
   int sb[4];
   for (int k = 0; k < 4; ++k) sb[k] = int((fb.sample_bits >> (8 * k)) & 255);
-  std::vector<uint8_t> complex(size_t(fb.tiles_x) * size_t(fb.tiles_y), 0);
-  for (uint32_t t : fb.complex) complex[t] = 1;
   std::vector<uint64_t> overflows(size_t(pool.size()), 0);
   pool.parallel_for(fb.tiles_y, [&](int ty, int tid) {
     Pixel s;
     for (int tx = 0; tx < fb.tiles_x; ++tx) {
       size_t tile = size_t(ty) * size_t(fb.tiles_x) + size_t(tx);
-      const bool simple = !complex[tile];
-      uint32_t first = fb.tiles[3 * tile], count = fb.tiles[3 * tile + 1], dbase = fb.tiles[3 * tile + 2];
+      const uint32_t* tw = &fb.tiles[size_t(kTileWords) * tile];
+      uint32_t first = tw[0], count = tw[1], dbase = tw[2], complex4 = tw[3];
       for (int ly = 0; ly < kTileRows; ++ly)
         for (int lx = 0; lx < ww; ++lx) {
           int px = tx * ww + lx, py = ty * kTileRows + ly;
           if (px >= W || py >= H) continue;
+          const bool simple = !((complex4 >> (lx / 4)) & 1);
           s.reset(simple ? 1 : kFragments);
           for (uint32_t ci = first; ci < first + count; ++ci) {
             uint32_t w0 = fb.commands[2 * ci], off = fb.commands[2 * ci + 1];
@@ -172,7 +174,7 @@ void resolve(const StripBuffer& fb, ThreadPool& pool, Overlay& out) {
               cov = float(popc(M)) * kInvSamples;
             } else if (op == kOpAlpha) {
               uint32_t aw = fb.data[dbase + off + col * 2], bw = fb.data[dbase + off + col * 2 + 1];
-              cov = float((aw >> (8 * ly)) & 255) / 255.f;
+              cov = float((aw >> (8 * ly)) & 255) * kInv255;
               bits = (bw >> (4 * ly)) & 15;
             }
             if (simple) {
@@ -201,7 +203,7 @@ void resolve(const StripBuffer& fb, ThreadPool& pool, Overlay& out) {
           }
           size_t o = size_t(py) * size_t(W) + size_t(px);
           std::memcpy(&out.rgba[4 * o], acc, 16);
-          std::memcpy(&out.alpha_at[4 * o], s.b, 16);
+          for (int k = 0; k < 4; ++k) out.alpha_at[4 * o + size_t(k)] = 1 - s.t[k];
           out.entity[o] = s.entity;
         }
     }

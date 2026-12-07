@@ -91,7 +91,7 @@ struct RowOut {
   struct Entry {
     int wt;
     uint32_t start, count;  // in commands, within this row
-    bool complex;
+    uint32_t complex;       // bit k: its k-th 4 x 4 tile holds edges of two or more draws
   };
   std::vector<uint32_t> cmds, data;
   std::vector<Entry> entries;
@@ -521,9 +521,9 @@ struct StripBuilder::Impl {
     for (int w = 0; w < ntw; ++w) {
       auto& v = s.wt_cmds[size_t(w)];
       if (v.empty()) continue;
-      bool cx = false;
+      uint32_t cx = 0;
       if (cfg.mode != Mode::Analytic)
-        for (int k = t4_per_wt * w; k < t4_per_wt * (w + 1); ++k) cx |= s.counts[size_t(k)] >= 2;
+        for (int k = 0; k < t4_per_wt; ++k) cx |= uint32_t(s.counts[size_t(t4_per_wt * w + k)] >= 2) << k;
       ro.entries.push_back({w, uint32_t(ro.cmds.size() / 2), uint32_t(v.size() / 2), cx});
       ro.cmds.insert(ro.cmds.end(), v.begin(), v.end());
     }
@@ -612,7 +612,7 @@ struct StripBuilder::Impl {
     }
     o.commands.resize(cb);
     o.data.resize(db);
-    o.tiles.assign(size_t(o.tiles_x) * size_t(o.tiles_y) * 3, 0);
+    o.tiles.assign(size_t(o.tiles_x) * size_t(o.tiles_y) * kTileWords, 0);
     std::vector<uint8_t> complex(size_t(o.tiles_x) * size_t(o.tiles_y), 0);
     pool.parallel_for(nrows, [&](int R, int) {
       const RowOut& r = rows[size_t(R)];
@@ -620,10 +620,11 @@ struct StripBuilder::Impl {
       std::copy(r.data.begin(), r.data.end(), o.data.begin() + r.data_base);
       for (const auto& e : r.entries) {
         size_t tile = size_t(R) * size_t(o.tiles_x) + size_t(e.wt);
-        o.tiles[3 * tile] = r.cmd_base / 2 + e.start;
-        o.tiles[3 * tile + 1] = e.count;
-        o.tiles[3 * tile + 2] = r.data_base;
-        complex[tile] = e.complex;
+        o.tiles[kTileWords * tile] = r.cmd_base / 2 + e.start;
+        o.tiles[kTileWords * tile + 1] = e.count;
+        o.tiles[kTileWords * tile + 2] = r.data_base;
+        o.tiles[kTileWords * tile + 3] = e.complex;
+        complex[tile] = e.complex != 0;
       }
     });
     o.simple.clear();

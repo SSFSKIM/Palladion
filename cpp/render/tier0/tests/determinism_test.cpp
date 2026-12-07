@@ -75,3 +75,29 @@ TEST(Determinism, ABuilderReusedAcrossFramesWritesWhatAFreshOneWrites) {
   fresh.build(b.list, {Mode::Mask64, 32, nullptr}, y);
   EXPECT_TRUE(x.same_content(y));
 }
+
+// Wide-tile width is a tuning value outside the preset key (FD8) only if it changes no output
+// bit: a pixel's arithmetic depends on its own 4 x 4 tile, never on its wide tile's neighbours.
+// The GPU half is `pld-tier0-gpu check` (every width against every other, bit for bit).
+TEST(Determinism, AcrossWideTileWidths) {
+  Scene s = busy_scene();
+  for (Mode m : {Mode::Hybrid64, Mode::Analytic, Mode::Mask64}) {
+    StripBuffer ref;
+    Overlay ref_o = render(s.list, m, 8, 8, &ref);
+    if (m != Mode::Analytic) EXPECT_GT(ref_o.overflows, 0u) << mode_name(m);
+    for (int ww : {16, 32, 64}) {
+      StripBuffer sb;
+      Overlay o = render(s.list, m, ww, 8, &sb);
+      EXPECT_TRUE(same_overlay(o, ref_o)) << mode_name(m) << " width " << ww;
+      // The complex 4 x 4 tiles are the same set at every width.
+      for (int ty = 0; ty < sb.tiles_y; ++ty)
+        for (int x4 = 0; x4 < sb.tiles_x * ww / 4; ++x4) {
+          auto bit = [&](const StripBuffer& b, int w) {
+            return (b.tiles[size_t(kTileWords) * (size_t(ty) * size_t(b.tiles_x) + size_t(x4 * 4 / w)) + 3] >>
+                    (x4 % (w / 4))) & 1;
+          };
+          if (x4 * 4 < ref.tiles_x * 8) ASSERT_EQ(bit(sb, ww), bit(ref, 8)) << mode_name(m) << " width " << ww;
+        }
+    }
+  }
+}
