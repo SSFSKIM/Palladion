@@ -23,6 +23,32 @@ marked `Palladion:` in the source.
   thicknesses), the subscript alone moves down to close the gap, and if the superscript's
   bottom is then below `SuperscriptBottomMaxWithSubscript` (4/5 of the x-height), both
   move up by the difference. Typst moved the superscript first and split the rest.
+- **`src/math/scripts.rs`: the italic correction and `\scriptspace` (rules 17 and 18;
+  tex.web §752, §749, §756).** A character nucleus carries its italic correction δ into
+  its width only when no subscript follows, and an operator whose scripts are not limits
+  drops δ when a subscript is present; the subscript then starts at the character's width
+  w and the superscript at w + δ. Typst's glyph advance is w + δ in every case and it
+  placed a subscript by the MATH table's cut-in kerns (`MathKernInfo`) less δ, which set
+  subscripts up to 0.18 em left of TeX's over the italic alphabet; the patch places the
+  subscript at the base's width less δ and the superscript at the base's width, and
+  applies no cut-in kerns to post-scripts, TeX having none. With a subscript the box
+  counts the nucleus as w, so it ends at the end of the subscript even when that is short
+  of w + δ, where Typst's box never ended before the base's full advance. δ itself is cmmi's and cmex10's
+  CHARIC in Palladion Math (`../../fonts/README-PalladionMath.txt`). Every script box is
+  followed by plain.tex's `\scriptspace`, 0.5 pt whatever the style, where Typst took the
+  MATH table's `SpaceAfterScript` scaled with the nucleus.
+- **`src/math/fraction.rs`: `\nulldelimiterspace` (rule 15e).** TeX flanks a fraction with
+  its delimiters, a null delimiter being `\nulldelimiterspace` wide (plain.tex's 1.2 pt, a
+  fixed length whatever the style); Typst padded each side by 0.1 em of the fraction's own
+  size. A fraction with a rule now takes 0.12 em of the equation's text size on each side;
+  `binom`, whose delimiters are drawn, keeps Typst's padding.
+- **`src/math/mod.rs`, `src/math/run.rs`: the math unit in script styles (The TeXbook,
+  ch. 18).** TeX's class spacing is in mu, 1/18 of the quad of the symbol font of the
+  current size: cmsy7's quad is 1.170641 of its 7 pt and cmsy5's 1.472241 of its 5 pt
+  (`tftopl`), so a thin space in a script is 1.37 pt where Typst's, 1/6 em of the script
+  size, was 1.17 pt. `mu_scale` scales an item's `lspace` and `rspace` by the style's
+  factor; the emitter's explicit math-unit spaces take the same factor
+  (`../../src/texspace.rs`).
 - **`src/math/fenced.rs`: `\left`/`\middle`/`\right` sizes (rule 19).** The delimiters
   cover at least `max(0.901 * 2δ, 2δ - 5pt)` (`\delimiterfactor`, `\delimitershortfall`,
   the latter a fixed length whatever the style); Typst's `lr` took `size` of 2δ. The
@@ -35,5 +61,12 @@ marked `Palladion:` in the source.
   with each recipe's heights from `tftopl cmex10.tfm`). Typst stretched the assembly to the
   target exactly. The discrete sizes below the recipe are the font's variant lists, which
   Palladion Math restricts to TeX's chain (`../../fonts/make_palladion_math.py`).
+
+- **`src/math/fragment/glyph.rs`: a delimiter's small character at larger sizes first
+  (tex.web §707–708).** In a script TeX tries the small character at the current size and
+  then at each larger size up to text size before any large variant, so a parenthesis that
+  cmr7's does not cover is cmr10's (1 em) rather than cmex's next size at the script's
+  scale. Typst went from the script glyph straight to the variants. The text-size glyph is
+  centred on the current style's axis.
 
 These apply whatever math font is set; Palladion Math is the only one the library links.

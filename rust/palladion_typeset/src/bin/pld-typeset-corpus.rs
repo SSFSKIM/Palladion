@@ -436,6 +436,8 @@ fn items() -> i32 {
                             "adv": (!it.rule).then_some(it.advance),
                             "ink": ink,
                             "font": o.font.as_deref(),
+                            "gid": o.glyph,
+                            "scale": t[0],
                         }))
                     })
                     .collect();

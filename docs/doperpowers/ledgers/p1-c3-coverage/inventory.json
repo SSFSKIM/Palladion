@@ -1,0 +1,6906 @@
+{
+ "classes": [
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/animation.py",
+   "lag_ratio": "0.0",
+   "line": 641,
+   "module": "manim.animation.animation",
+   "name": "Add",
+   "opengl": false,
+   "params": [
+    "run_time"
+   ],
+   "rate_func": "smooth",
+   "run_time": "0.0",
+   "top_level": true
+  },
+  {
+   "bases": [],
+   "category": "animation",
+   "file": "manim/animation/animation.py",
+   "lag_ratio": "0.0",
+   "line": 30,
+   "module": "manim.animation.animation",
+   "name": "Animation",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "lag_ratio",
+    "run_time",
+    "rate_func",
+    "reverse_rate_function",
+    "name",
+    "remover",
+    "suspend_mobject_updating",
+    "introducer",
+    "_on_finish",
+    "use_override"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/animation.py",
+   "lag_ratio": "0.0",
+   "line": 584,
+   "module": "manim.animation.animation",
+   "name": "Wait",
+   "opengl": false,
+   "params": [
+    "run_time",
+    "stop_condition",
+    "frozen_frame",
+    "rate_func"
+   ],
+   "rate_func": "linear",
+   "run_time": "1",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/animation/changing.py",
+   "line": 24,
+   "module": "manim.animation.changing",
+   "name": "AnimatedBoundary",
+   "opengl": false,
+   "params": [
+    "vmobject",
+    "colors",
+    "max_stroke_width",
+    "cycle_rate",
+    "back_and_forth",
+    "draw_rate_func",
+    "fade_rate_func"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/animation/changing.py",
+   "line": 105,
+   "module": "manim.animation.changing",
+   "name": "TracedPath",
+   "opengl": false,
+   "params": [
+    "traced_point_func",
+    "stroke_width",
+    "stroke_color",
+    "dissipating_time"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/composition.py",
+   "lag_ratio": "0",
+   "line": 30,
+   "module": "manim.animation.composition",
+   "name": "AnimationGroup",
+   "opengl": false,
+   "params": [
+    "group",
+    "run_time",
+    "rate_func",
+    "lag_ratio"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AnimationGroup"
+   ],
+   "category": "animation",
+   "file": "manim/animation/composition.py",
+   "lag_ratio": "0.05",
+   "line": 297,
+   "module": "manim.animation.composition",
+   "name": "LaggedStart",
+   "opengl": false,
+   "params": [
+    "lag_ratio"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "LaggedStart"
+   ],
+   "category": "animation",
+   "file": "manim/animation/composition.py",
+   "lag_ratio": "0.05",
+   "line": 351,
+   "module": "manim.animation.composition",
+   "name": "LaggedStartMap",
+   "opengl": false,
+   "params": [
+    "animation_class",
+    "mobject",
+    "arg_creator",
+    "run_time",
+    "lag_ratio"
+   ],
+   "rate_func": "linear",
+   "run_time": "2",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AnimationGroup"
+   ],
+   "category": "animation",
+   "file": "manim/animation/composition.py",
+   "lag_ratio": "1",
+   "line": 198,
+   "module": "manim.animation.composition",
+   "name": "Succession",
+   "opengl": false,
+   "params": [
+    "lag_ratio"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ShowIncreasingSubsets"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 544,
+   "module": "manim.animation.creation",
+   "name": "AddTextLetterByLetter",
+   "opengl": false,
+   "params": [
+    "text",
+    "suspend_mobject_updating",
+    "int_func",
+    "rate_func",
+    "time_per_char",
+    "run_time",
+    "reverse_rate_function",
+    "introducer"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Succession"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "1",
+   "line": 654,
+   "module": "manim.animation.creation",
+   "name": "AddTextWordByWord",
+   "opengl": false,
+   "params": [
+    "text_mobject",
+    "run_time",
+    "time_per_char"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ShowPartial"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "1.0",
+   "line": 140,
+   "module": "manim.animation.creation",
+   "name": "Create",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "lag_ratio",
+    "introducer"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 213,
+   "module": "manim.animation.creation",
+   "name": "DrawBorderThenFill",
+   "opengl": false,
+   "params": [
+    "vmobject",
+    "run_time",
+    "rate_func",
+    "stroke_width",
+    "stroke_color",
+    "introducer"
+   ],
+   "rate_func": "double_smooth",
+   "run_time": "2",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AddTextLetterByLetter"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 592,
+   "module": "manim.animation.creation",
+   "name": "RemoveTextLetterByLetter",
+   "opengl": false,
+   "params": [
+    "text",
+    "suspend_mobject_updating",
+    "int_func",
+    "rate_func",
+    "time_per_char",
+    "run_time",
+    "reverse_rate_function",
+    "introducer",
+    "remover"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 492,
+   "module": "manim.animation.creation",
+   "name": "ShowIncreasingSubsets",
+   "opengl": false,
+   "params": [
+    "group",
+    "suspend_mobject_updating",
+    "int_func",
+    "reverse_rate_function"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 102,
+   "module": "manim.animation.creation",
+   "name": "ShowPartial",
+   "opengl": false,
+   "params": [
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ShowIncreasingSubsets"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 633,
+   "module": "manim.animation.creation",
+   "name": "ShowSubmobjectsOneByOne",
+   "opengl": false,
+   "params": [
+    "group",
+    "int_func"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 423,
+   "module": "manim.animation.creation",
+   "name": "SpiralIn",
+   "opengl": false,
+   "params": [
+    "shapes",
+    "scale_factor",
+    "fade_in_fraction"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AddTextLetterByLetter"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 678,
+   "module": "manim.animation.creation",
+   "name": "TypeWithCursor",
+   "opengl": false,
+   "params": [
+    "text",
+    "cursor",
+    "buff",
+    "keep_cursor_y",
+    "leave_cursor_on",
+    "time_per_char",
+    "reverse_rate_function",
+    "introducer"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Create"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "1.0",
+   "line": 180,
+   "module": "manim.animation.creation",
+   "name": "Uncreate",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "reverse_rate_function",
+    "remover"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "TypeWithCursor"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 788,
+   "module": "manim.animation.creation",
+   "name": "UntypeWithCursor",
+   "opengl": false,
+   "params": [
+    "text",
+    "cursor",
+    "time_per_char",
+    "reverse_rate_function",
+    "introducer",
+    "remover"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Write"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 371,
+   "module": "manim.animation.creation",
+   "name": "Unwrite",
+   "opengl": false,
+   "params": [
+    "vmobject",
+    "rate_func",
+    "reverse"
+   ],
+   "rate_func": "linear",
+   "run_time": "2",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "DrawBorderThenFill"
+   ],
+   "category": "animation",
+   "file": "manim/animation/creation.py",
+   "lag_ratio": "0.0",
+   "line": 291,
+   "module": "manim.animation.creation",
+   "name": "Write",
+   "opengl": false,
+   "params": [
+    "vmobject",
+    "rate_func",
+    "reverse"
+   ],
+   "rate_func": "linear",
+   "run_time": "2",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "_Fade"
+   ],
+   "category": "animation",
+   "file": "manim/animation/fading.py",
+   "lag_ratio": "0.0",
+   "line": 98,
+   "module": "manim.animation.fading",
+   "name": "FadeIn",
+   "opengl": false,
+   "params": [],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "_Fade"
+   ],
+   "category": "animation",
+   "file": "manim/animation/fading.py",
+   "lag_ratio": "0.0",
+   "line": 146,
+   "module": "manim.animation.fading",
+   "name": "FadeOut",
+   "opengl": false,
+   "params": [],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "GrowFromPoint"
+   ],
+   "category": "animation",
+   "file": "manim/animation/growing.py",
+   "lag_ratio": "0.0",
+   "line": 176,
+   "module": "manim.animation.growing",
+   "name": "GrowArrow",
+   "opengl": false,
+   "params": [
+    "arrow",
+    "point_color"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "GrowFromPoint"
+   ],
+   "category": "animation",
+   "file": "manim/animation/growing.py",
+   "lag_ratio": "0.0",
+   "line": 102,
+   "module": "manim.animation.growing",
+   "name": "GrowFromCenter",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "point_color"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "GrowFromPoint"
+   ],
+   "category": "animation",
+   "file": "manim/animation/growing.py",
+   "lag_ratio": "0.0",
+   "line": 136,
+   "module": "manim.animation.growing",
+   "name": "GrowFromEdge",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "edge",
+    "point_color"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/growing.py",
+   "lag_ratio": "0.0",
+   "line": 49,
+   "module": "manim.animation.growing",
+   "name": "GrowFromPoint",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "point",
+    "point_color"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "GrowFromCenter"
+   ],
+   "category": "animation",
+   "file": "manim/animation/growing.py",
+   "lag_ratio": "0.0",
+   "line": 214,
+   "module": "manim.animation.growing",
+   "name": "SpinInFromNothing",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "angle",
+    "point_color"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Homotopy"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "0.0",
+   "line": 358,
+   "module": "manim.animation.indication",
+   "name": "ApplyWave",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "direction",
+    "amplitude",
+    "wave_func",
+    "time_width",
+    "ripples",
+    "run_time"
+   ],
+   "rate_func": "smooth",
+   "run_time": "2",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Succession"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "1",
+   "line": 668,
+   "module": "manim.animation.indication",
+   "name": "Blink",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "time_on",
+    "time_off",
+    "blinks",
+    "hide_at_end"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Succession"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "1",
+   "line": 571,
+   "module": "manim.animation.indication",
+   "name": "Circumscribe",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "shape",
+    "fade_in",
+    "fade_out",
+    "time_width",
+    "buff",
+    "color",
+    "run_time",
+    "stroke_width"
+   ],
+   "rate_func": "linear",
+   "run_time": "1",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AnimationGroup"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "0",
+   "line": 171,
+   "module": "manim.animation.indication",
+   "name": "Flash",
+   "opengl": false,
+   "params": [
+    "point",
+    "line_length",
+    "num_lines",
+    "flash_radius",
+    "line_stroke_width",
+    "color",
+    "time_width",
+    "run_time"
+   ],
+   "rate_func": "linear",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "0.0",
+   "line": 72,
+   "module": "manim.animation.indication",
+   "name": "FocusOn",
+   "opengl": false,
+   "params": [
+    "focus_point",
+    "opacity",
+    "color",
+    "run_time"
+   ],
+   "rate_func": "smooth",
+   "run_time": "2",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "0.0",
+   "line": 125,
+   "module": "manim.animation.indication",
+   "name": "Indicate",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "scale_factor",
+    "color",
+    "rate_func"
+   ],
+   "rate_func": "there_and_back",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ShowPartial"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "0.0",
+   "line": 274,
+   "module": "manim.animation.indication",
+   "name": "ShowPassingFlash",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "time_width"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AnimationGroup"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "0",
+   "line": 328,
+   "module": "manim.animation.indication",
+   "name": "ShowPassingFlashWithThinningStrokeWidth",
+   "opengl": false,
+   "params": [
+    "vmobject",
+    "n_segments",
+    "time_width",
+    "remover"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/indication.py",
+   "lag_ratio": "0.0",
+   "line": 488,
+   "module": "manim.animation.indication",
+   "name": "Wiggle",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "scale_value",
+    "rotation_angle",
+    "n_wiggles",
+    "scale_about_point",
+    "rotate_about_point",
+    "run_time"
+   ],
+   "rate_func": "smooth",
+   "run_time": "2",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Homotopy"
+   ],
+   "category": "animation",
+   "file": "manim/animation/movement.py",
+   "lag_ratio": "0.0",
+   "line": 124,
+   "module": "manim.animation.movement",
+   "name": "ComplexHomotopy",
+   "opengl": false,
+   "params": [
+    "complex_homotopy",
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "3",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/movement.py",
+   "lag_ratio": "0.0",
+   "line": 31,
+   "module": "manim.animation.movement",
+   "name": "Homotopy",
+   "opengl": false,
+   "params": [
+    "homotopy",
+    "mobject",
+    "run_time",
+    "apply_function_kwargs"
+   ],
+   "rate_func": "smooth",
+   "run_time": "3",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/movement.py",
+   "lag_ratio": "0.0",
+   "line": 173,
+   "module": "manim.animation.movement",
+   "name": "MoveAlongPath",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "path",
+    "suspend_mobject_updating"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/movement.py",
+   "lag_ratio": "0.0",
+   "line": 145,
+   "module": "manim.animation.movement",
+   "name": "PhaseFlow",
+   "opengl": false,
+   "params": [
+    "function",
+    "mobject",
+    "virtual_time",
+    "suspend_mobject_updating",
+    "rate_func"
+   ],
+   "rate_func": "linear",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Homotopy"
+   ],
+   "category": "animation",
+   "file": "manim/animation/movement.py",
+   "lag_ratio": "0.0",
+   "line": 111,
+   "module": "manim.animation.movement",
+   "name": "SmoothedVectorizedHomotopy",
+   "opengl": false,
+   "params": [],
+   "rate_func": "smooth",
+   "run_time": "3",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ChangingDecimal"
+   ],
+   "category": "animation",
+   "file": "manim/animation/numbers.py",
+   "lag_ratio": "0.0",
+   "line": 74,
+   "module": "manim.animation.numbers",
+   "name": "ChangeDecimalToValue",
+   "opengl": false,
+   "params": [
+    "decimal_mob",
+    "target_number"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/numbers.py",
+   "lag_ratio": "0.0",
+   "line": 17,
+   "module": "manim.animation.numbers",
+   "name": "ChangingDecimal",
+   "opengl": false,
+   "params": [
+    "decimal_mob",
+    "number_update_func",
+    "suspend_mobject_updating"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/rotation.py",
+   "lag_ratio": "0.0",
+   "line": 115,
+   "module": "manim.animation.rotation",
+   "name": "Rotate",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "angle",
+    "axis",
+    "about_point",
+    "about_edge"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/rotation.py",
+   "lag_ratio": "0.0",
+   "line": 21,
+   "module": "manim.animation.rotation",
+   "name": "Rotating",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "angle",
+    "axis",
+    "about_point",
+    "about_edge",
+    "run_time",
+    "rate_func"
+   ],
+   "rate_func": "linear",
+   "run_time": "5",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "LaggedStart"
+   ],
+   "category": "animation",
+   "file": "manim/animation/specialized.py",
+   "lag_ratio": "0.2",
+   "line": 15,
+   "module": "manim.animation.specialized",
+   "name": "Broadcast",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "focal_point",
+    "n_mobs",
+    "initial_opacity",
+    "final_opacity",
+    "initial_width",
+    "remover",
+    "lag_ratio",
+    "run_time"
+   ],
+   "rate_func": "linear",
+   "run_time": "3",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/speedmodifier.py",
+   "lag_ratio": "0.0",
+   "line": 23,
+   "module": "manim.animation.speedmodifier",
+   "name": "ChangeSpeed",
+   "opengl": false,
+   "params": [
+    "anim",
+    "speedinfo",
+    "rate_func",
+    "affects_speed_updaters"
+   ],
+   "rate_func": "None",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ApplyMethod"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 688,
+   "module": "manim.animation.transform",
+   "name": "ApplyComplexFunction",
+   "opengl": false,
+   "params": [
+    "function",
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 623,
+   "module": "manim.animation.transform",
+   "name": "ApplyFunction",
+   "opengl": false,
+   "params": [
+    "function",
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ApplyPointwiseFunction"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 637,
+   "module": "manim.animation.transform",
+   "name": "ApplyMatrix",
+   "opengl": false,
+   "params": [
+    "matrix",
+    "mobject",
+    "about_point"
+   ],
+   "rate_func": "smooth",
+   "run_time": "3.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 453,
+   "module": "manim.animation.transform",
+   "name": "ApplyMethod",
+   "opengl": false,
+   "params": [
+    "method"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ApplyMethod"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 502,
+   "module": "manim.animation.transform",
+   "name": "ApplyPointwiseFunction",
+   "opengl": false,
+   "params": [
+    "function",
+    "mobject",
+    "run_time"
+   ],
+   "rate_func": "smooth",
+   "run_time": "3.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ApplyPointwiseFunction"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 533,
+   "module": "manim.animation.transform",
+   "name": "ApplyPointwiseFunctionToCenter",
+   "opengl": false,
+   "params": [
+    "function",
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "3.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 316,
+   "module": "manim.animation.transform",
+   "name": "ClockwiseTransform",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject",
+    "path_arc"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 356,
+   "module": "manim.animation.transform",
+   "name": "CounterclockwiseTransform",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject",
+    "path_arc"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 703,
+   "module": "manim.animation.transform",
+   "name": "CyclicReplace",
+   "opengl": false,
+   "params": [
+    "path_arc"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ApplyMethod"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 543,
+   "module": "manim.animation.transform",
+   "name": "FadeToColor",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "color"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 794,
+   "module": "manim.animation.transform",
+   "name": "FadeTransform",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject",
+    "stretch",
+    "dim_to_match"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "FadeTransform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 894,
+   "module": "manim.animation.transform",
+   "name": "FadeTransformPieces",
+   "opengl": false,
+   "params": [],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 405,
+   "module": "manim.animation.transform",
+   "name": "MoveToTarget",
+   "opengl": false,
+   "params": [
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 252,
+   "module": "manim.animation.transform",
+   "name": "ReplacementTransform",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ApplyMethod"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 597,
+   "module": "manim.animation.transform",
+   "name": "Restore",
+   "opengl": false,
+   "params": [
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ApplyMethod"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 561,
+   "module": "manim.animation.transform",
+   "name": "ScaleInPlace",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "scale_factor"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ScaleInPlace"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 579,
+   "module": "manim.animation.transform",
+   "name": "ShrinkToCenter",
+   "opengl": false,
+   "params": [
+    "mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "CyclicReplace"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 749,
+   "module": "manim.animation.transform",
+   "name": "Swap",
+   "opengl": false,
+   "params": [],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 57,
+   "module": "manim.animation.transform",
+   "name": "Transform",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject",
+    "path_func",
+    "path_arc",
+    "path_arc_axis",
+    "path_arc_centers",
+    "replace_mobject_with_target_in_scene"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 754,
+   "module": "manim.animation.transform",
+   "name": "TransformAnimations",
+   "opengl": false,
+   "params": [
+    "start_anim",
+    "end_anim",
+    "rate_func"
+   ],
+   "rate_func": "result",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Transform"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform.py",
+   "lag_ratio": "0.0",
+   "line": 306,
+   "module": "manim.animation.transform",
+   "name": "TransformFromCopy",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AnimationGroup"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform_matching_parts.py",
+   "lag_ratio": "0",
+   "line": 26,
+   "module": "manim.animation.transform_matching_parts",
+   "name": "TransformMatchingAbstractBase",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject",
+    "transform_mismatches",
+    "fade_transform_mismatches",
+    "key_map"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": false
+  },
+  {
+   "bases": [
+    "TransformMatchingAbstractBase"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform_matching_parts.py",
+   "lag_ratio": "0",
+   "line": 172,
+   "module": "manim.animation.transform_matching_parts",
+   "name": "TransformMatchingShapes",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject",
+    "transform_mismatches",
+    "fade_transform_mismatches",
+    "key_map"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "TransformMatchingAbstractBase"
+   ],
+   "category": "animation",
+   "file": "manim/animation/transform_matching_parts.py",
+   "lag_ratio": "0",
+   "line": 234,
+   "module": "manim.animation.transform_matching_parts",
+   "name": "TransformMatchingTex",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "target_mobject",
+    "transform_mismatches",
+    "fade_transform_mismatches",
+    "key_map"
+   ],
+   "rate_func": "linear",
+   "run_time": "None",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/updaters/update.py",
+   "lag_ratio": "0.0",
+   "line": 46,
+   "module": "manim.animation.updaters.update",
+   "name": "MaintainPositionRelativeTo",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "tracked_mobject"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "UpdateFromFunc"
+   ],
+   "category": "animation",
+   "file": "manim/animation/updaters/update.py",
+   "lag_ratio": "0.0",
+   "line": 41,
+   "module": "manim.animation.updaters.update",
+   "name": "UpdateFromAlphaFunc",
+   "opengl": false,
+   "params": [],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Animation"
+   ],
+   "category": "animation",
+   "file": "manim/animation/updaters/update.py",
+   "lag_ratio": "0.0",
+   "line": 18,
+   "module": "manim.animation.updaters.update",
+   "name": "UpdateFromFunc",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "update_function",
+    "suspend_mobject_updating"
+   ],
+   "rate_func": "smooth",
+   "run_time": "1.0",
+   "top_level": true
+  },
+  {
+   "bases": [],
+   "category": "camera",
+   "file": "manim/camera/camera.py",
+   "line": 1336,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 1437,
+     "name": "display"
+    },
+    {
+     "kind": "method",
+     "line": 1406,
+     "name": "get_background_array"
+    },
+    {
+     "kind": "method",
+     "line": 1352,
+     "name": "reset_pixel_array"
+    },
+    {
+     "kind": "method",
+     "line": 1355,
+     "name": "resize_background_array"
+    },
+    {
+     "kind": "method",
+     "line": 1385,
+     "name": "resize_background_array_to_match"
+    }
+   ],
+   "module": "manim.camera.camera",
+   "name": "BackgroundColoredVMobjectDisplayer",
+   "opengl": false,
+   "params": [
+    "camera"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [],
+   "category": "camera",
+   "file": "manim/camera/camera.py",
+   "line": 61,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 1138,
+     "name": "adjust_out_of_range_points"
+    },
+    {
+     "kind": "method",
+     "line": 1239,
+     "name": "adjusted_thickness"
+    },
+    {
+     "kind": "method",
+     "line": 765,
+     "name": "apply_fill"
+    },
+    {
+     "kind": "method",
+     "line": 784,
+     "name": "apply_stroke"
+    },
+    {
+     "kind": "property",
+     "line": 168,
+     "name": "background_color"
+    },
+    {
+     "kind": "property",
+     "line": 177,
+     "name": "background_opacity"
+    },
+    {
+     "kind": "method",
+     "line": 579,
+     "name": "cache_cairo_context"
+    },
+    {
+     "kind": "method",
+     "line": 512,
+     "name": "capture_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 528,
+     "name": "capture_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 322,
+     "name": "convert_pixel_array"
+    },
+    {
+     "kind": "method",
+     "line": 997,
+     "name": "display_image_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 879,
+     "name": "display_multiple_background_colored_vmobjects"
+    },
+    {
+     "kind": "method",
+     "line": 980,
+     "name": "display_multiple_image_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 660,
+     "name": "display_multiple_non_background_colored_vmobjects"
+    },
+    {
+     "kind": "method",
+     "line": 906,
+     "name": "display_multiple_point_cloud_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 636,
+     "name": "display_multiple_vectorized_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 927,
+     "name": "display_point_cloud"
+    },
+    {
+     "kind": "method",
+     "line": 677,
+     "name": "display_vectorized"
+    },
+    {
+     "kind": "method",
+     "line": 861,
+     "name": "get_background_colored_vmobject_displayer"
+    },
+    {
+     "kind": "method",
+     "line": 563,
+     "name": "get_cached_cairo_context"
+    },
+    {
+     "kind": "method",
+     "line": 591,
+     "name": "get_cairo_context"
+    },
+    {
+     "kind": "method",
+     "line": 1300,
+     "name": "get_coords_of_all_pixels"
+    },
+    {
+     "kind": "method",
+     "line": 846,
+     "name": "get_fill_rgbas"
+    },
+    {
+     "kind": "method",
+     "line": 301,
+     "name": "get_image"
+    },
+    {
+     "kind": "method",
+     "line": 448,
+     "name": "get_mobjects_to_display"
+    },
+    {
+     "kind": "method",
+     "line": 825,
+     "name": "get_stroke_rgbas"
+    },
+    {
+     "kind": "method",
+     "line": 1259,
+     "name": "get_thickening_nudges"
+    },
+    {
+     "kind": "method",
+     "line": 275,
+     "name": "init_background"
+    },
+    {
+     "kind": "method",
+     "line": 485,
+     "name": "is_in_frame"
+    },
+    {
+     "kind": "method",
+     "line": 389,
+     "name": "make_background_from_func"
+    },
+    {
+     "kind": "method",
+     "line": 1215,
+     "name": "on_screen_pixels"
+    },
+    {
+     "kind": "method",
+     "line": 1123,
+     "name": "overlay_PIL_image"
+    },
+    {
+     "kind": "method",
+     "line": 1109,
+     "name": "overlay_rgba_array"
+    },
+    {
+     "kind": "method",
+     "line": 1208,
+     "name": "points_to_pixel_coords"
+    },
+    {
+     "kind": "method",
+     "line": 1182,
+     "name": "points_to_subpixel_coords"
+    },
+    {
+     "kind": "method",
+     "line": 431,
+     "name": "reset"
+    },
+    {
+     "kind": "method",
+     "line": 233,
+     "name": "reset_pixel_shape"
+    },
+    {
+     "kind": "method",
+     "line": 250,
+     "name": "resize_frame_shape"
+    },
+    {
+     "kind": "method",
+     "line": 373,
+     "name": "set_background"
+    },
+    {
+     "kind": "method",
+     "line": 415,
+     "name": "set_background_from_func"
+    },
+    {
+     "kind": "method",
+     "line": 732,
+     "name": "set_cairo_context_color"
+    },
+    {
+     "kind": "method",
+     "line": 698,
+     "name": "set_cairo_context_path"
+    },
+    {
+     "kind": "method",
+     "line": 443,
+     "name": "set_frame_to_background"
+    },
+    {
+     "kind": "method",
+     "line": 349,
+     "name": "set_pixel_array"
+    },
+    {
+     "kind": "method",
+     "line": 1276,
+     "name": "thickened_coordinates"
+    },
+    {
+     "kind": "method",
+     "line": 1167,
+     "name": "transform_points_pre_display"
+    },
+    {
+     "kind": "method",
+     "line": 186,
+     "name": "type_or_raise"
+    }
+   ],
+   "module": "manim.camera.camera",
+   "name": "Camera",
+   "opengl": false,
+   "params": [
+    "background_image",
+    "frame_center",
+    "image_mode",
+    "n_channels",
+    "pixel_array_dtype",
+    "cairo_line_width_multiple",
+    "use_z_index",
+    "background",
+    "pixel_height",
+    "pixel_width",
+    "frame_height",
+    "frame_width",
+    "frame_rate",
+    "background_color",
+    "background_opacity"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Camera"
+   ],
+   "category": "camera",
+   "file": "manim/camera/mapping_camera.py",
+   "line": 19,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 51,
+     "name": "capture_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 44,
+     "name": "points_to_pixel_coords"
+    }
+   ],
+   "module": "manim.camera.mapping_camera",
+   "name": "MappingCamera",
+   "opengl": false,
+   "params": [
+    "mapping_func",
+    "min_num_curves",
+    "allow_object_intrusion"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Camera"
+   ],
+   "category": "camera",
+   "file": "manim/camera/mapping_camera.py",
+   "line": 83,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 108,
+     "name": "capture_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 138,
+     "name": "init_background"
+    },
+    {
+     "kind": "method",
+     "line": 117,
+     "name": "set_background"
+    },
+    {
+     "kind": "method",
+     "line": 127,
+     "name": "set_pixel_array"
+    }
+   ],
+   "module": "manim.camera.mapping_camera",
+   "name": "OldMultiCamera",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "OldMultiCamera"
+   ],
+   "category": "camera",
+   "file": "manim/camera/mapping_camera.py",
+   "line": 148,
+   "methods": [],
+   "module": "manim.camera.mapping_camera",
+   "name": "SplitScreenCamera",
+   "opengl": false,
+   "params": [
+    "left_camera",
+    "right_camera"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Camera"
+   ],
+   "category": "camera",
+   "file": "manim/camera/moving_camera.py",
+   "line": 27,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 169,
+     "name": "auto_zoom"
+    },
+    {
+     "kind": "method",
+     "line": 141,
+     "name": "cache_cairo_context"
+    },
+    {
+     "kind": "method",
+     "line": 129,
+     "name": "capture_mobjects"
+    },
+    {
+     "kind": "property",
+     "line": 105,
+     "name": "frame_center"
+    },
+    {
+     "kind": "property",
+     "line": 61,
+     "name": "frame_height"
+    },
+    {
+     "kind": "property",
+     "line": 83,
+     "name": "frame_width"
+    },
+    {
+     "kind": "method",
+     "line": 134,
+     "name": "get_cached_cairo_context"
+    },
+    {
+     "kind": "method",
+     "line": 159,
+     "name": "get_mobjects_indicating_movement"
+    }
+   ],
+   "module": "manim.camera.moving_camera",
+   "name": "MovingCamera",
+   "opengl": false,
+   "params": [
+    "frame",
+    "fixed_dimension",
+    "default_frame_stroke_color",
+    "default_frame_stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "MovingCamera"
+   ],
+   "category": "camera",
+   "file": "manim/camera/multi_camera.py",
+   "line": 18,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 45,
+     "name": "add_image_mobject_from_camera"
+    },
+    {
+     "kind": "method",
+     "line": 88,
+     "name": "capture_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 97,
+     "name": "get_mobjects_indicating_movement"
+    },
+    {
+     "kind": "method",
+     "line": 75,
+     "name": "reset"
+    },
+    {
+     "kind": "method",
+     "line": 62,
+     "name": "update_sub_cameras"
+    }
+   ],
+   "module": "manim.camera.multi_camera",
+   "name": "MultiCamera",
+   "opengl": false,
+   "params": [
+    "image_mobjects_from_cameras",
+    "allow_cameras_to_capture_their_own_display"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Camera"
+   ],
+   "category": "camera",
+   "file": "manim/camera/three_d_camera.py",
+   "line": 39,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 417,
+     "name": "add_fixed_in_frame_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 377,
+     "name": "add_fixed_orientation_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 92,
+     "name": "capture_mobjects"
+    },
+    {
+     "kind": "property",
+     "line": 84,
+     "name": "frame_center"
+    },
+    {
+     "kind": "method",
+     "line": 284,
+     "name": "generate_rotation_matrix"
+    },
+    {
+     "kind": "method",
+     "line": 146,
+     "name": "get_fill_rgbas"
+    },
+    {
+     "kind": "method",
+     "line": 187,
+     "name": "get_focal_distance"
+    },
+    {
+     "kind": "method",
+     "line": 197,
+     "name": "get_gamma"
+    },
+    {
+     "kind": "method",
+     "line": 151,
+     "name": "get_mobjects_to_display"
+    },
+    {
+     "kind": "method",
+     "line": 167,
+     "name": "get_phi"
+    },
+    {
+     "kind": "method",
+     "line": 274,
+     "name": "get_rotation_matrix"
+    },
+    {
+     "kind": "method",
+     "line": 139,
+     "name": "get_stroke_rgbas"
+    },
+    {
+     "kind": "method",
+     "line": 177,
+     "name": "get_theta"
+    },
+    {
+     "kind": "method",
+     "line": 96,
+     "name": "get_value_trackers"
+    },
+    {
+     "kind": "method",
+     "line": 208,
+     "name": "get_zoom"
+    },
+    {
+     "kind": "method",
+     "line": 113,
+     "name": "modified_rgbas"
+    },
+    {
+     "kind": "method",
+     "line": 342,
+     "name": "project_point"
+    },
+    {
+     "kind": "method",
+     "line": 305,
+     "name": "project_points"
+    },
+    {
+     "kind": "method",
+     "line": 447,
+     "name": "remove_fixed_in_frame_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 433,
+     "name": "remove_fixed_orientation_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 268,
+     "name": "reset_rotation_matrix"
+    },
+    {
+     "kind": "method",
+     "line": 238,
+     "name": "set_focal_distance"
+    },
+    {
+     "kind": "method",
+     "line": 248,
+     "name": "set_gamma"
+    },
+    {
+     "kind": "method",
+     "line": 218,
+     "name": "set_phi"
+    },
+    {
+     "kind": "method",
+     "line": 228,
+     "name": "set_theta"
+    },
+    {
+     "kind": "method",
+     "line": 258,
+     "name": "set_zoom"
+    },
+    {
+     "kind": "method",
+     "line": 358,
+     "name": "transform_points_pre_display"
+    }
+   ],
+   "module": "manim.camera.three_d_camera",
+   "name": "ThreeDCamera",
+   "opengl": false,
+   "params": [
+    "focal_distance",
+    "shading_factor",
+    "default_distance",
+    "light_source_start_point",
+    "should_apply_shading",
+    "exponential_projection",
+    "phi",
+    "theta",
+    "gamma",
+    "zoom"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ScreenRectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/frame.py",
+   "line": 38,
+   "module": "manim.mobject.frame",
+   "name": "FullScreenRectangle",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Rectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/frame.py",
+   "line": 18,
+   "module": "manim.mobject.frame",
+   "name": "ScreenRectangle",
+   "opengl": false,
+   "params": [
+    "aspect_ratio",
+    "height"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Dot"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 824,
+   "module": "manim.mobject.geometry.arc",
+   "name": "AnnotationDot",
+   "opengl": false,
+   "params": [
+    "radius",
+    "stroke_width",
+    "stroke_color",
+    "fill_color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Arc"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 933,
+   "module": "manim.mobject.geometry.arc",
+   "name": "AnnularSector",
+   "opengl": false,
+   "params": [
+    "inner_radius",
+    "outer_radius",
+    "angle",
+    "start_angle",
+    "fill_opacity",
+    "stroke_width",
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Circle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 1042,
+   "module": "manim.mobject.geometry.arc",
+   "name": "Annulus",
+   "opengl": false,
+   "params": [
+    "inner_radius",
+    "outer_radius",
+    "fill_opacity",
+    "stroke_width",
+    "color",
+    "mark_paths_closed"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "TipableVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 305,
+   "module": "manim.mobject.geometry.arc",
+   "name": "Arc",
+   "opengl": false,
+   "params": [
+    "radius",
+    "start_angle",
+    "angle",
+    "num_components",
+    "arc_center"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Arc"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 444,
+   "module": "manim.mobject.geometry.arc",
+   "name": "ArcBetweenPoints",
+   "opengl": false,
+   "params": [
+    "start",
+    "end",
+    "angle",
+    "radius"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 1131,
+   "module": "manim.mobject.geometry.arc",
+   "name": "ArcPolygon",
+   "opengl": false,
+   "params": [
+    "angle",
+    "radius",
+    "arc_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 1252,
+   "module": "manim.mobject.geometry.arc",
+   "name": "ArcPolygonFromArcs",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Arc"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 619,
+   "module": "manim.mobject.geometry.arc",
+   "name": "Circle",
+   "opengl": false,
+   "params": [
+    "radius",
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 1096,
+   "module": "manim.mobject.geometry.arc",
+   "name": "CubicBezier",
+   "opengl": false,
+   "params": [
+    "start_anchor",
+    "start_handle",
+    "end_handle",
+    "end_anchor"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArcBetweenPoints"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 595,
+   "module": "manim.mobject.geometry.arc",
+   "name": "CurvedArrow",
+   "opengl": false,
+   "params": [
+    "start_point",
+    "end_point"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "CurvedArrow"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 606,
+   "module": "manim.mobject.geometry.arc",
+   "name": "CurvedDoubleArrow",
+   "opengl": false,
+   "params": [
+    "start_point",
+    "end_point"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Circle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 774,
+   "module": "manim.mobject.geometry.arc",
+   "name": "Dot",
+   "opengl": false,
+   "params": [
+    "point",
+    "radius",
+    "stroke_width",
+    "fill_opacity",
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Circle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 902,
+   "module": "manim.mobject.geometry.arc",
+   "name": "Ellipse",
+   "opengl": false,
+   "params": [
+    "width",
+    "height"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Dot"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 844,
+   "module": "manim.mobject.geometry.arc",
+   "name": "LabeledDot",
+   "opengl": false,
+   "params": [
+    "label",
+    "radius",
+    "buff"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AnnularSector"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 1021,
+   "module": "manim.mobject.geometry.arc",
+   "name": "Sector",
+   "opengl": false,
+   "params": [
+    "radius"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArcBetweenPoints"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 503,
+   "module": "manim.mobject.geometry.arc",
+   "name": "TangentialArc",
+   "opengl": false,
+   "params": [
+    "line1",
+    "line2",
+    "radius",
+    "corner"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/arc.py",
+   "line": 82,
+   "module": "manim.mobject.geometry.arc",
+   "name": "TipableVMobject",
+   "opengl": false,
+   "params": [
+    "tip_length",
+    "normal_vector",
+    "tip_style"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "_BooleanOps"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/boolean_ops.py",
+   "line": 193,
+   "module": "manim.mobject.geometry.boolean_ops",
+   "name": "Difference",
+   "opengl": false,
+   "params": [
+    "subject",
+    "clip"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "_BooleanOps"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/boolean_ops.py",
+   "line": 286,
+   "module": "manim.mobject.geometry.boolean_ops",
+   "name": "Exclusion",
+   "opengl": false,
+   "params": [
+    "subject",
+    "clip"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "_BooleanOps"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/boolean_ops.py",
+   "line": 231,
+   "module": "manim.mobject.geometry.boolean_ops",
+   "name": "Intersection",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "_BooleanOps"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/boolean_ops.py",
+   "line": 150,
+   "module": "manim.mobject.geometry.boolean_ops",
+   "name": "Union",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/labeled.py",
+   "line": 28,
+   "module": "manim.mobject.geometry.labeled",
+   "name": "Label",
+   "opengl": false,
+   "params": [
+    "label",
+    "label_config",
+    "box_config",
+    "frame_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "LabeledLine",
+    "Arrow"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/labeled.py",
+   "line": 185,
+   "module": "manim.mobject.geometry.labeled",
+   "name": "LabeledArrow",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Line"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/labeled.py",
+   "line": 115,
+   "module": "manim.mobject.geometry.labeled",
+   "name": "LabeledLine",
+   "opengl": false,
+   "params": [
+    "label",
+    "label_position",
+    "label_config",
+    "box_config",
+    "frame_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polygram"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/labeled.py",
+   "line": 227,
+   "module": "manim.mobject.geometry.labeled",
+   "name": "LabeledPolygram",
+   "opengl": false,
+   "params": [
+    "label",
+    "precision",
+    "label_config",
+    "box_config",
+    "frame_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 866,
+   "module": "manim.mobject.geometry.line",
+   "name": "Angle",
+   "opengl": false,
+   "params": [
+    "line1",
+    "line2",
+    "radius",
+    "quadrant",
+    "other_angle",
+    "dot",
+    "dot_radius",
+    "dot_distance",
+    "dot_color",
+    "elbow"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Line"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 499,
+   "module": "manim.mobject.geometry.line",
+   "name": "Arrow",
+   "opengl": false,
+   "params": [
+    "stroke_width",
+    "buff",
+    "max_tip_length_to_length_ratio",
+    "max_stroke_width_to_length_ratio"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Line"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 278,
+   "module": "manim.mobject.geometry.line",
+   "name": "DashedLine",
+   "opengl": false,
+   "params": [
+    "dash_length",
+    "dashed_ratio"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Arrow"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 813,
+   "module": "manim.mobject.geometry.line",
+   "name": "DoubleArrow",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 461,
+   "module": "manim.mobject.geometry.line",
+   "name": "Elbow",
+   "opengl": false,
+   "params": [
+    "width",
+    "angle"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "TipableVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 65,
+   "module": "manim.mobject.geometry.line",
+   "name": "Line",
+   "opengl": false,
+   "params": [
+    "start",
+    "end",
+    "buff",
+    "path_arc"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Angle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 1166,
+   "module": "manim.mobject.geometry.line",
+   "name": "RightAngle",
+   "opengl": false,
+   "params": [
+    "line1",
+    "line2",
+    "length"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Line"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 409,
+   "module": "manim.mobject.geometry.line",
+   "name": "TangentLine",
+   "opengl": false,
+   "params": [
+    "vmob",
+    "alpha",
+    "length",
+    "d_alpha"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Arrow"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/line.py",
+   "line": 708,
+   "module": "manim.mobject.geometry.line",
+   "name": "Vector",
+   "opengl": false,
+   "params": [
+    "direction",
+    "buff"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polygram"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 793,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "ConvexHull",
+   "opengl": false,
+   "params": [
+    "tolerance"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 746,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "Cutout",
+   "opengl": false,
+   "params": [
+    "main_shape"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polygram"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 302,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "Polygon",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 48,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "Polygram",
+   "opengl": false,
+   "params": [
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polygon"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 586,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "Rectangle",
+   "opengl": false,
+   "params": [
+    "color",
+    "height",
+    "width",
+    "grid_xstep",
+    "grid_ystep",
+    "mark_paths_closed",
+    "close_new_points"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "RegularPolygram"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 427,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "RegularPolygon",
+   "opengl": false,
+   "params": [
+    "n"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polygram"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 336,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "RegularPolygram",
+   "opengl": false,
+   "params": [
+    "num_vertices",
+    "density",
+    "radius",
+    "start_angle"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Rectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 716,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "RoundedRectangle",
+   "opengl": false,
+   "params": [
+    "corner_radius"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Rectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 681,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "Square",
+   "opengl": false,
+   "params": [
+    "side_length"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polygon"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 456,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "Star",
+   "opengl": false,
+   "params": [
+    "n",
+    "outer_radius",
+    "inner_radius",
+    "density",
+    "start_angle"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "RegularPolygon"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/polygram.py",
+   "line": 561,
+   "module": "manim.mobject.geometry.polygram",
+   "name": "Triangle",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "SurroundingRectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/shape_matchers.py",
+   "line": 83,
+   "module": "manim.mobject.geometry.shape_matchers",
+   "name": "BackgroundRectangle",
+   "opengl": false,
+   "params": [
+    "color",
+    "stroke_width",
+    "stroke_opacity",
+    "fill_opacity",
+    "buff"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/shape_matchers.py",
+   "line": 153,
+   "module": "manim.mobject.geometry.shape_matchers",
+   "name": "Cross",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "stroke_color",
+    "stroke_width",
+    "scale_factor"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "RoundedRectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/shape_matchers.py",
+   "line": 26,
+   "module": "manim.mobject.geometry.shape_matchers",
+   "name": "SurroundingRectangle",
+   "opengl": false,
+   "params": [
+    "color",
+    "buff",
+    "corner_radius"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Line"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/shape_matchers.py",
+   "line": 195,
+   "module": "manim.mobject.geometry.shape_matchers",
+   "name": "Underline",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "buff"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArrowCircleTip"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 304,
+   "module": "manim.mobject.geometry.tips",
+   "name": "ArrowCircleFilledTip",
+   "opengl": false,
+   "params": [
+    "fill_opacity",
+    "stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArrowTip",
+    "Circle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 285,
+   "module": "manim.mobject.geometry.tips",
+   "name": "ArrowCircleTip",
+   "opengl": false,
+   "params": [
+    "fill_opacity",
+    "stroke_width",
+    "length",
+    "start_angle"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArrowSquareTip"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 336,
+   "module": "manim.mobject.geometry.tips",
+   "name": "ArrowSquareFilledTip",
+   "opengl": false,
+   "params": [
+    "fill_opacity",
+    "stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArrowTip",
+    "Square"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 313,
+   "module": "manim.mobject.geometry.tips",
+   "name": "ArrowSquareTip",
+   "opengl": false,
+   "params": [
+    "fill_opacity",
+    "stroke_width",
+    "length",
+    "start_angle"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 31,
+   "module": "manim.mobject.geometry.tips",
+   "name": "ArrowTip",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArrowTriangleTip"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 273,
+   "module": "manim.mobject.geometry.tips",
+   "name": "ArrowTriangleFilledTip",
+   "opengl": false,
+   "params": [
+    "fill_opacity",
+    "stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArrowTip",
+    "Triangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 248,
+   "module": "manim.mobject.geometry.tips",
+   "name": "ArrowTriangleTip",
+   "opengl": false,
+   "params": [
+    "fill_opacity",
+    "stroke_width",
+    "length",
+    "width",
+    "start_angle"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ArrowTip"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/geometry/tips.py",
+   "line": 205,
+   "module": "manim.mobject.geometry.tips",
+   "name": "StealthTip",
+   "opengl": false,
+   "params": [
+    "fill_opacity",
+    "stroke_width",
+    "length",
+    "start_angle"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "GenericGraph"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graph.py",
+   "line": 1566,
+   "module": "manim.mobject.graph",
+   "name": "DiGraph",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graph.py",
+   "line": 479,
+   "module": "manim.mobject.graph",
+   "name": "GenericGraph",
+   "opengl": false,
+   "params": [
+    "vertices",
+    "edges",
+    "labels",
+    "label_fill_color",
+    "layout",
+    "layout_scale",
+    "layout_config",
+    "vertex_type",
+    "vertex_config",
+    "vertex_mobjects",
+    "edge_type",
+    "partitions",
+    "root_vertex",
+    "edge_config"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "GenericGraph"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graph.py",
+   "line": 1252,
+   "module": "manim.mobject.graph",
+   "name": "Graph",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup",
+    "CoordinateSystem"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/coordinate_systems.py",
+   "line": 1876,
+   "module": "manim.mobject.graphing.coordinate_systems",
+   "name": "Axes",
+   "opengl": false,
+   "params": [
+    "x_range",
+    "y_range",
+    "x_length",
+    "y_length",
+    "axis_config",
+    "x_axis_config",
+    "y_axis_config",
+    "tips"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "NumberPlane"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/coordinate_systems.py",
+   "line": 3379,
+   "module": "manim.mobject.graphing.coordinate_systems",
+   "name": "ComplexPlane",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Axes"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/coordinate_systems.py",
+   "line": 2694,
+   "module": "manim.mobject.graphing.coordinate_systems",
+   "name": "NumberPlane",
+   "opengl": false,
+   "params": [
+    "x_range",
+    "y_range",
+    "x_length",
+    "y_length",
+    "background_line_style",
+    "faded_line_style",
+    "faded_line_ratio",
+    "make_smooth_after_applying_functions"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Axes"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/coordinate_systems.py",
+   "line": 2958,
+   "module": "manim.mobject.graphing.coordinate_systems",
+   "name": "PolarPlane",
+   "opengl": false,
+   "params": [
+    "radius_max",
+    "size",
+    "radius_step",
+    "azimuth_step",
+    "azimuth_units",
+    "azimuth_compact_fraction",
+    "azimuth_offset",
+    "azimuth_direction",
+    "azimuth_label_buff",
+    "azimuth_label_font_size",
+    "radius_config",
+    "background_line_style",
+    "faded_line_style",
+    "faded_line_ratio",
+    "make_smooth_after_applying_functions"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Axes"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/coordinate_systems.py",
+   "line": 2413,
+   "module": "manim.mobject.graphing.coordinate_systems",
+   "name": "ThreeDAxes",
+   "opengl": false,
+   "params": [
+    "x_range",
+    "y_range",
+    "z_range",
+    "x_length",
+    "y_length",
+    "z_length",
+    "z_axis_config",
+    "z_normal",
+    "num_axis_pieces",
+    "light_source",
+    "depth",
+    "gloss"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ParametricFunction"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/functions.py",
+   "line": 187,
+   "module": "manim.mobject.graphing.functions",
+   "name": "FunctionGraph",
+   "opengl": false,
+   "params": [
+    "function",
+    "x_range",
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/functions.py",
+   "line": 240,
+   "module": "manim.mobject.graphing.functions",
+   "name": "ImplicitFunction",
+   "opengl": false,
+   "params": [
+    "func",
+    "x_range",
+    "y_range",
+    "min_depth",
+    "max_quads",
+    "use_smoothing"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/functions.py",
+   "line": 28,
+   "module": "manim.mobject.graphing.functions",
+   "name": "ParametricFunction",
+   "opengl": false,
+   "params": [
+    "function",
+    "t_range",
+    "scaling",
+    "dt",
+    "discontinuities",
+    "use_smoothing",
+    "use_vectorized"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Line"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/number_line.py",
+   "line": 35,
+   "module": "manim.mobject.graphing.number_line",
+   "name": "NumberLine",
+   "opengl": false,
+   "params": [
+    "x_range",
+    "length",
+    "unit_size",
+    "include_ticks",
+    "tick_size",
+    "numbers_with_elongated_ticks",
+    "longer_tick_multiple",
+    "exclude_origin_tick",
+    "rotation",
+    "stroke_width",
+    "include_tip",
+    "tip_width",
+    "tip_height",
+    "tip_shape",
+    "include_numbers",
+    "font_size",
+    "label_direction",
+    "label_constructor",
+    "scaling",
+    "line_to_number_buff",
+    "decimal_number_config",
+    "numbers_to_exclude",
+    "numbers_to_include"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "NumberLine"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/number_line.py",
+   "line": 678,
+   "module": "manim.mobject.graphing.number_line",
+   "name": "UnitInterval",
+   "opengl": false,
+   "params": [
+    "unit_size",
+    "numbers_with_elongated_ticks",
+    "decimal_number_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Axes"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/probability.py",
+   "line": 220,
+   "module": "manim.mobject.graphing.probability",
+   "name": "BarChart",
+   "opengl": false,
+   "params": [
+    "values",
+    "bar_names",
+    "y_range",
+    "x_length",
+    "y_length",
+    "bar_colors",
+    "bar_width",
+    "bar_fill_opacity",
+    "bar_stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Rectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/graphing/probability.py",
+   "line": 37,
+   "module": "manim.mobject.graphing.probability",
+   "name": "SampleSpace",
+   "opengl": false,
+   "params": [
+    "height",
+    "width",
+    "fill_color",
+    "fill_opacity",
+    "stroke_width",
+    "stroke_color",
+    "default_label_scale_val"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/logo.py",
+   "line": 107,
+   "module": "manim.mobject.logo",
+   "name": "ManimBanner",
+   "opengl": false,
+   "params": [
+    "dark_theme"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Matrix"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/matrix.py",
+   "line": 465,
+   "module": "manim.mobject.matrix",
+   "name": "DecimalMatrix",
+   "opengl": false,
+   "params": [
+    "matrix",
+    "element_to_mobject",
+    "element_to_mobject_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Matrix"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/matrix.py",
+   "line": 511,
+   "module": "manim.mobject.matrix",
+   "name": "IntegerMatrix",
+   "opengl": false,
+   "params": [
+    "matrix",
+    "element_to_mobject"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/matrix.py",
+   "line": 75,
+   "module": "manim.mobject.matrix",
+   "name": "Matrix",
+   "opengl": false,
+   "params": [
+    "matrix",
+    "v_buff",
+    "h_buff",
+    "bracket_h_buff",
+    "bracket_v_buff",
+    "add_background_rectangles_to_entries",
+    "include_background_rectangle",
+    "element_to_mobject",
+    "element_to_mobject_config",
+    "element_alignment_corner",
+    "left_bracket",
+    "right_bracket",
+    "stretch_brackets",
+    "bracket_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Matrix"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/matrix.py",
+   "line": 548,
+   "module": "manim.mobject.matrix",
+   "name": "MobjectMatrix",
+   "opengl": false,
+   "params": [
+    "matrix",
+    "element_to_mobject"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Mobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/mobject.py",
+   "line": 3300,
+   "module": "manim.mobject.mobject",
+   "name": "Group",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [],
+   "category": "mobject",
+   "file": "manim/mobject/mobject.py",
+   "line": 66,
+   "module": "manim.mobject.mobject",
+   "name": "Mobject",
+   "opengl": false,
+   "params": [
+    "color",
+    "name",
+    "dim",
+    "target",
+    "z_index"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "OpenGLPMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/dot_cloud.py",
+   "line": 15,
+   "module": "manim.mobject.opengl.dot_cloud",
+   "name": "DotCloud",
+   "opengl": true,
+   "params": [
+    "color",
+    "stroke_width",
+    "radius",
+    "density"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "DotCloud"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/dot_cloud.py",
+   "line": 52,
+   "module": "manim.mobject.opengl.dot_cloud",
+   "name": "TrueDot",
+   "opengl": true,
+   "params": [
+    "center",
+    "stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "OpenGLArc"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 400,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLAnnularSector",
+   "opengl": true,
+   "params": [
+    "inner_radius",
+    "outer_radius",
+    "angle",
+    "start_angle",
+    "fill_opacity",
+    "stroke_width",
+    "color"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLCircle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 445,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLAnnulus",
+   "opengl": true,
+   "params": [
+    "inner_radius",
+    "outer_radius",
+    "fill_opacity",
+    "stroke_width",
+    "color",
+    "mark_paths_closed"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLTipableVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 240,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLArc",
+   "opengl": true,
+   "params": [
+    "start_angle",
+    "angle",
+    "radius",
+    "n_components",
+    "arc_center"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLArc"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 323,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLArcBetweenPoints",
+   "opengl": true,
+   "params": [
+    "start",
+    "end",
+    "angle"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLLine"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 661,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLArrow",
+   "opengl": true,
+   "params": [
+    "start",
+    "end",
+    "path_arc",
+    "fill_color",
+    "fill_opacity",
+    "stroke_width",
+    "buff",
+    "thickness",
+    "tip_width_ratio",
+    "tip_angle",
+    "max_tip_length_to_length_ratio",
+    "max_width_to_length_ratio"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLTriangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 893,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLArrowTip",
+   "opengl": true,
+   "params": [
+    "fill_opacity",
+    "fill_color",
+    "stroke_width",
+    "width",
+    "length",
+    "angle"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLArc"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 349,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLCircle",
+   "opengl": true,
+   "params": [
+    "color"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 814,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLCubicBezier",
+   "opengl": true,
+   "params": [
+    "a0",
+    "h0",
+    "h1",
+    "a1"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLArcBetweenPoints"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 337,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLCurvedArrow",
+   "opengl": true,
+   "params": [
+    "start_point",
+    "end_point"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLCurvedArrow"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 343,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLCurvedDoubleArrow",
+   "opengl": true,
+   "params": [
+    "start_point",
+    "end_point"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLLine"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 588,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLDashedLine",
+   "opengl": true,
+   "params": [
+    "dash_length",
+    "dashed_ratio"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLCircle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 373,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLDot",
+   "opengl": true,
+   "params": [
+    "point",
+    "radius",
+    "stroke_width",
+    "fill_opacity",
+    "color"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLArrow"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 808,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLDoubleArrow",
+   "opengl": true,
+   "params": [],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 652,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLElbow",
+   "opengl": true,
+   "params": [
+    "width",
+    "angle"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLCircle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 393,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLEllipse",
+   "opengl": true,
+   "params": [
+    "width",
+    "height"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLTipableVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 473,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLLine",
+   "opengl": true,
+   "params": [
+    "start",
+    "end",
+    "buff",
+    "path_arc"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 827,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLPolygon",
+   "opengl": true,
+   "params": [],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLPolygon"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 931,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLRectangle",
+   "opengl": true,
+   "params": [
+    "color",
+    "width",
+    "height"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLPolygon"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 875,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLRegularPolygon",
+   "opengl": true,
+   "params": [
+    "n",
+    "start_angle"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLRectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 952,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLRoundedRectangle",
+   "opengl": true,
+   "params": [
+    "corner_radius"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLAnnularSector"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 440,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLSector",
+   "opengl": true,
+   "params": [
+    "outer_radius",
+    "inner_radius"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLRectangle"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 945,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLSquare",
+   "opengl": true,
+   "params": [
+    "side_length"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLLine"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 634,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLTangentLine",
+   "opengl": true,
+   "params": [
+    "vmob",
+    "alpha",
+    "length",
+    "d_alpha"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 69,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLTipableVMobject",
+   "opengl": true,
+   "params": [
+    "tip_length",
+    "normal_vector",
+    "tip_config"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLRegularPolygon"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 888,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLTriangle",
+   "opengl": true,
+   "params": [],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLArrow"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_geometry.py",
+   "line": 795,
+   "module": "manim.mobject.opengl.opengl_geometry",
+   "name": "OpenGLVector",
+   "opengl": true,
+   "params": [
+    "direction",
+    "buff"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLTexturedSurface"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_image_mobject.py",
+   "line": 23,
+   "module": "manim.mobject.opengl.opengl_image_mobject",
+   "name": "OpenGLImageMobject",
+   "opengl": true,
+   "params": [
+    "filename_or_array",
+    "width",
+    "height",
+    "image_mode",
+    "resampling_algorithm",
+    "opacity",
+    "gloss",
+    "shadow"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_mobject.py",
+   "line": 3012,
+   "module": "manim.mobject.opengl.opengl_mobject",
+   "name": "OpenGLGroup",
+   "opengl": true,
+   "params": [],
+   "top_level": false
+  },
+  {
+   "bases": [],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_mobject.py",
+   "line": 115,
+   "module": "manim.mobject.opengl.opengl_mobject",
+   "name": "OpenGLMobject",
+   "opengl": true,
+   "params": [
+    "color",
+    "opacity",
+    "dim",
+    "gloss",
+    "shadow",
+    "render_primitive",
+    "texture_paths",
+    "depth_test",
+    "is_fixed_in_frame",
+    "is_fixed_orientation",
+    "listen_to_events",
+    "model_matrix",
+    "should_render",
+    "name"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_mobject.py",
+   "line": 3018,
+   "module": "manim.mobject.opengl.opengl_mobject",
+   "name": "OpenGLPoint",
+   "opengl": true,
+   "params": [
+    "location",
+    "artificial_width",
+    "artificial_height"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLPMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_point_cloud_mobject.py",
+   "line": 190,
+   "module": "manim.mobject.opengl.opengl_point_cloud_mobject",
+   "name": "OpenGLPGroup",
+   "opengl": true,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "OpenGLPMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_point_cloud_mobject.py",
+   "line": 203,
+   "module": "manim.mobject.opengl.opengl_point_cloud_mobject",
+   "name": "OpenGLPMPoint",
+   "opengl": true,
+   "params": [
+    "location",
+    "stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "OpenGLMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_point_cloud_mobject.py",
+   "line": 37,
+   "module": "manim.mobject.opengl.opengl_point_cloud_mobject",
+   "name": "OpenGLPMobject",
+   "opengl": true,
+   "params": [
+    "stroke_width",
+    "color",
+    "render_primitive"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "OpenGLMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_surface.py",
+   "line": 28,
+   "module": "manim.mobject.opengl.opengl_surface",
+   "name": "OpenGLSurface",
+   "opengl": true,
+   "params": [
+    "uv_func",
+    "u_range",
+    "v_range",
+    "resolution",
+    "axes",
+    "color",
+    "colorscale",
+    "colorscale_axis",
+    "opacity",
+    "gloss",
+    "shadow",
+    "prefered_creation_axis",
+    "epsilon",
+    "render_primitive",
+    "depth_test",
+    "shader_folder"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLSurface"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_surface.py",
+   "line": 356,
+   "module": "manim.mobject.opengl.opengl_surface",
+   "name": "OpenGLSurfaceGroup",
+   "opengl": true,
+   "params": [
+    "resolution"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLSurface"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_surface.py",
+   "line": 366,
+   "module": "manim.mobject.opengl.opengl_surface",
+   "name": "OpenGLTexturedSurface",
+   "opengl": true,
+   "params": [
+    "uv_surface",
+    "image_file",
+    "dark_image_file",
+    "image_mode",
+    "shader_folder"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_three_dimensions.py",
+   "line": 13,
+   "module": "manim.mobject.opengl.opengl_three_dimensions",
+   "name": "OpenGLSurfaceMesh",
+   "opengl": true,
+   "params": [
+    "uv_surface",
+    "resolution",
+    "stroke_width",
+    "normal_nudge",
+    "depth_test",
+    "flat_stroke"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_vectorized_mobject.py",
+   "line": 1816,
+   "module": "manim.mobject.opengl.opengl_vectorized_mobject",
+   "name": "OpenGLCurvesAsSubmobjects",
+   "opengl": true,
+   "params": [
+    "vmobject"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_vectorized_mobject.py",
+   "line": 1842,
+   "module": "manim.mobject.opengl.opengl_vectorized_mobject",
+   "name": "OpenGLDashedVMobject",
+   "opengl": true,
+   "params": [
+    "vmobject",
+    "num_dashes",
+    "dashed_ratio",
+    "color"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_vectorized_mobject.py",
+   "line": 1618,
+   "module": "manim.mobject.opengl.opengl_vectorized_mobject",
+   "name": "OpenGLVGroup",
+   "opengl": true,
+   "params": [],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_vectorized_mobject.py",
+   "line": 67,
+   "module": "manim.mobject.opengl.opengl_vectorized_mobject",
+   "name": "OpenGLVMobject",
+   "opengl": true,
+   "params": [
+    "fill_color",
+    "fill_opacity",
+    "stroke_color",
+    "stroke_opacity",
+    "stroke_width",
+    "draw_stroke_behind_fill",
+    "pre_function_handle_to_anchor_scale_factor",
+    "make_smooth_after_applying_functions",
+    "background_image_file",
+    "tolerance_for_point_equality",
+    "n_points_per_curve",
+    "long_lines",
+    "should_subdivide_sharp_curves",
+    "should_remove_null_curves",
+    "joint_type",
+    "flat_stroke",
+    "render_primitive",
+    "triangulation_locked"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "OpenGLPoint",
+    "OpenGLVMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/opengl/opengl_vectorized_mobject.py",
+   "line": 1796,
+   "module": "manim.mobject.opengl.opengl_vectorized_mobject",
+   "name": "OpenGLVectorizedPoint",
+   "opengl": true,
+   "params": [
+    "location",
+    "color",
+    "fill_opacity",
+    "stroke_width",
+    "artificial_width",
+    "artificial_height"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "Brace"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/svg/brace.py",
+   "line": 387,
+   "module": "manim.mobject.svg.brace",
+   "name": "ArcBrace",
+   "opengl": false,
+   "params": [
+    "arc",
+    "direction"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobjectFromSVGPath"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/svg/brace.py",
+   "line": 34,
+   "module": "manim.mobject.svg.brace",
+   "name": "Brace",
+   "opengl": false,
+   "params": [
+    "mobject",
+    "direction",
+    "buff",
+    "sharpness",
+    "stroke_width",
+    "fill_opacity",
+    "background_stroke_width",
+    "background_stroke_color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Brace"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/svg/brace.py",
+   "line": 342,
+   "module": "manim.mobject.svg.brace",
+   "name": "BraceBetweenPoints",
+   "opengl": false,
+   "params": [
+    "point_1",
+    "point_2",
+    "direction"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/svg/brace.py",
+   "line": 207,
+   "module": "manim.mobject.svg.brace",
+   "name": "BraceLabel",
+   "opengl": false,
+   "params": [
+    "obj",
+    "text",
+    "brace_direction",
+    "label_constructor",
+    "font_size",
+    "buff",
+    "brace_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "BraceLabel"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/svg/brace.py",
+   "line": 287,
+   "module": "manim.mobject.svg.brace",
+   "name": "BraceText",
+   "opengl": false,
+   "params": [
+    "obj",
+    "text",
+    "label_constructor"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/svg/svg_mobject.py",
+   "line": 36,
+   "module": "manim.mobject.svg.svg_mobject",
+   "name": "SVGMobject",
+   "opengl": false,
+   "params": [
+    "file_name",
+    "should_center",
+    "height",
+    "width",
+    "color",
+    "opacity",
+    "fill_color",
+    "fill_opacity",
+    "stroke_color",
+    "stroke_opacity",
+    "stroke_width",
+    "svg_default",
+    "path_string_config",
+    "use_svg_cache"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/svg/svg_mobject.py",
+   "line": 500,
+   "module": "manim.mobject.svg.svg_mobject",
+   "name": "VMobjectFromSVGPath",
+   "opengl": false,
+   "params": [
+    "path_obj",
+    "long_lines",
+    "should_subdivide_sharp_curves",
+    "should_remove_null_curves"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Table"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/table.py",
+   "line": 1121,
+   "module": "manim.mobject.table",
+   "name": "DecimalTable",
+   "opengl": false,
+   "params": [
+    "table",
+    "element_to_mobject",
+    "element_to_mobject_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Table"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/table.py",
+   "line": 1072,
+   "module": "manim.mobject.table",
+   "name": "IntegerTable",
+   "opengl": false,
+   "params": [
+    "table",
+    "element_to_mobject"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Table"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/table.py",
+   "line": 975,
+   "module": "manim.mobject.table",
+   "name": "MathTable",
+   "opengl": false,
+   "params": [
+    "table",
+    "element_to_mobject"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Table"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/table.py",
+   "line": 1022,
+   "module": "manim.mobject.table",
+   "name": "MobjectTable",
+   "opengl": false,
+   "params": [
+    "table",
+    "element_to_mobject"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/table.py",
+   "line": 86,
+   "module": "manim.mobject.table",
+   "name": "Table",
+   "opengl": false,
+   "params": [
+    "table",
+    "row_labels",
+    "col_labels",
+    "top_left_entry",
+    "v_buff",
+    "h_buff",
+    "include_outer_lines",
+    "add_background_rectangles_to_entries",
+    "entries_background_color",
+    "include_background_rectangle",
+    "background_rectangle_color",
+    "element_to_mobject",
+    "element_to_mobject_config",
+    "arrange_in_grid_config",
+    "line_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/code_mobject.py",
+   "line": 28,
+   "module": "manim.mobject.text.code_mobject",
+   "name": "Code",
+   "opengl": false,
+   "params": [
+    "code_file",
+    "code_string",
+    "language",
+    "formatter_style",
+    "tab_width",
+    "add_line_numbers",
+    "line_numbers_from",
+    "background",
+    "background_config",
+    "paragraph_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/numbers.py",
+   "line": 23,
+   "module": "manim.mobject.text.numbers",
+   "name": "DecimalNumber",
+   "opengl": false,
+   "params": [
+    "number",
+    "num_decimal_places",
+    "mob_class",
+    "include_sign",
+    "group_with_commas",
+    "digit_buff_per_font_unit",
+    "show_ellipsis",
+    "unit",
+    "unit_buff_per_font_unit",
+    "include_background_rectangle",
+    "edge_to_fix",
+    "font_size",
+    "stroke_width",
+    "fill_opacity"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "DecimalNumber"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/numbers.py",
+   "line": 318,
+   "module": "manim.mobject.text.numbers",
+   "name": "Integer",
+   "opengl": false,
+   "params": [
+    "number",
+    "num_decimal_places"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/numbers.py",
+   "line": 344,
+   "module": "manim.mobject.text.numbers",
+   "name": "Variable",
+   "opengl": false,
+   "params": [
+    "var",
+    "label",
+    "var_type",
+    "num_decimal_places"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Tex"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/tex_mobject.py",
+   "line": 639,
+   "module": "manim.mobject.text.tex_mobject",
+   "name": "BulletedList",
+   "opengl": false,
+   "params": [
+    "buff",
+    "dot_scale_factor",
+    "tex_environment"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "SingleStringMathTex"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/tex_mobject.py",
+   "line": 227,
+   "module": "manim.mobject.text.tex_mobject",
+   "name": "MathTex",
+   "opengl": false,
+   "params": [
+    "arg_separator",
+    "substrings_to_isolate",
+    "tex_to_color_map",
+    "tex_environment"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/tex_mobject.py",
+   "line": 600,
+   "module": "manim.mobject.text.tex_mobject",
+   "name": "MathTexPart",
+   "opengl": false,
+   "params": [],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "SVGMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/tex_mobject.py",
+   "line": 46,
+   "module": "manim.mobject.text.tex_mobject",
+   "name": "SingleStringMathTex",
+   "opengl": false,
+   "params": [
+    "tex_string",
+    "stroke_width",
+    "should_center",
+    "height",
+    "organize_left_to_right",
+    "tex_environment",
+    "tex_template",
+    "font_size",
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "MathTex"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/tex_mobject.py",
+   "line": 607,
+   "module": "manim.mobject.text.tex_mobject",
+   "name": "Tex",
+   "opengl": false,
+   "params": [
+    "arg_separator",
+    "tex_environment"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Tex"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/tex_mobject.py",
+   "line": 699,
+   "module": "manim.mobject.text.tex_mobject",
+   "name": "Title",
+   "opengl": false,
+   "params": [
+    "include_underline",
+    "match_underline_width_to_text",
+    "underline_buff"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "SVGMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/text_mobject.py",
+   "line": 838,
+   "module": "manim.mobject.text.text_mobject",
+   "name": "MarkupText",
+   "opengl": false,
+   "params": [
+    "text",
+    "fill_opacity",
+    "stroke_width",
+    "color",
+    "font_size",
+    "line_spacing",
+    "font",
+    "slant",
+    "weight",
+    "justify",
+    "gradient",
+    "tab_width",
+    "height",
+    "width",
+    "should_center",
+    "disable_ligatures",
+    "warn_missing_font"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/text_mobject.py",
+   "line": 114,
+   "module": "manim.mobject.text.text_mobject",
+   "name": "Paragraph",
+   "opengl": false,
+   "params": [
+    "line_spacing",
+    "alignment"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "SVGMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/text/text_mobject.py",
+   "line": 299,
+   "module": "manim.mobject.text.text_mobject",
+   "name": "Text",
+   "opengl": false,
+   "params": [
+    "text",
+    "fill_opacity",
+    "stroke_width",
+    "color",
+    "font_size",
+    "line_spacing",
+    "font",
+    "slant",
+    "weight",
+    "t2c",
+    "t2f",
+    "t2g",
+    "t2s",
+    "t2w",
+    "gradient",
+    "tab_width",
+    "warn_missing_font",
+    "height",
+    "width",
+    "should_center",
+    "disable_ligatures",
+    "use_svg_cache"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polyhedron"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/polyhedra.py",
+   "line": 374,
+   "module": "manim.mobject.three_d.polyhedra",
+   "name": "ConvexHull3D",
+   "opengl": false,
+   "params": [
+    "tolerance"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polyhedron"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/polyhedra.py",
+   "line": 308,
+   "module": "manim.mobject.three_d.polyhedra",
+   "name": "Dodecahedron",
+   "opengl": false,
+   "params": [
+    "edge_length"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polyhedron"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/polyhedra.py",
+   "line": 243,
+   "module": "manim.mobject.three_d.polyhedra",
+   "name": "Icosahedron",
+   "opengl": false,
+   "params": [
+    "edge_length"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polyhedron"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/polyhedra.py",
+   "line": 197,
+   "module": "manim.mobject.three_d.polyhedra",
+   "name": "Octahedron",
+   "opengl": false,
+   "params": [
+    "edge_length"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/polyhedra.py",
+   "line": 30,
+   "module": "manim.mobject.three_d.polyhedra",
+   "name": "Polyhedron",
+   "opengl": false,
+   "params": [
+    "vertex_coords",
+    "faces_list",
+    "faces_config",
+    "graph_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Polyhedron"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/polyhedra.py",
+   "line": 162,
+   "module": "manim.mobject.three_d.polyhedra",
+   "name": "Tetrahedron",
+   "opengl": false,
+   "params": [
+    "edge_length"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Line3D"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 1151,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Arrow3D",
+   "opengl": false,
+   "params": [
+    "start",
+    "end",
+    "thickness",
+    "height",
+    "base_radius",
+    "color",
+    "resolution"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Surface"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 585,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Cone",
+   "opengl": false,
+   "params": [
+    "base_radius",
+    "height",
+    "direction",
+    "show_base",
+    "v_range",
+    "u_min",
+    "checkerboard_colors"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 483,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Cube",
+   "opengl": false,
+   "params": [
+    "side_length",
+    "fill_opacity",
+    "fill_color",
+    "stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Surface"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 753,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Cylinder",
+   "opengl": false,
+   "params": [
+    "radius",
+    "height",
+    "direction",
+    "v_range",
+    "show_ends",
+    "resolution"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Sphere"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 439,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Dot3D",
+   "opengl": false,
+   "params": [
+    "point",
+    "radius",
+    "color",
+    "resolution"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Cylinder"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 913,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Line3D",
+   "opengl": false,
+   "params": [
+    "start",
+    "end",
+    "thickness",
+    "color",
+    "resolution"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Cube"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 547,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Prism",
+   "opengl": false,
+   "params": [
+    "dimensions"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Surface"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 353,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Sphere",
+   "opengl": false,
+   "params": [
+    "center",
+    "radius",
+    "resolution",
+    "u_range",
+    "v_range"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 61,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Surface",
+   "opengl": false,
+   "params": [
+    "func",
+    "u_range",
+    "v_range",
+    "resolution",
+    "surface_piece_config",
+    "fill_color",
+    "fill_opacity",
+    "checkerboard_colors",
+    "stroke_color",
+    "stroke_width",
+    "should_make_jagged",
+    "pre_function_handle_to_anchor_scale_factor"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 49,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "ThreeDVMobject",
+   "opengl": false,
+   "params": [
+    "shade_in_3d"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Surface"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/three_d/three_dimensions.py",
+   "line": 1230,
+   "module": "manim.mobject.three_d.three_dimensions",
+   "name": "Torus",
+   "opengl": false,
+   "params": [
+    "major_radius",
+    "minor_radius",
+    "u_range",
+    "v_range",
+    "resolution"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Mobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/image_mobject.py",
+   "line": 42,
+   "module": "manim.mobject.types.image_mobject",
+   "name": "AbstractImageMobject",
+   "opengl": false,
+   "params": [
+    "scale_to_resolution",
+    "pixel_array_dtype",
+    "resampling_algorithm"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "AbstractImageMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/image_mobject.py",
+   "line": 133,
+   "module": "manim.mobject.types.image_mobject",
+   "name": "ImageMobject",
+   "opengl": false,
+   "params": [
+    "filename_or_array",
+    "scale_to_resolution",
+    "invert",
+    "image_mode"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "AbstractImageMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/image_mobject.py",
+   "line": 315,
+   "module": "manim.mobject.types.image_mobject",
+   "name": "ImageMobjectFromCamera",
+   "opengl": false,
+   "params": [
+    "camera",
+    "default_display_frame_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "PMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/point_cloud_mobject.py",
+   "line": 252,
+   "module": "manim.mobject.types.point_cloud_mobject",
+   "name": "Mobject1D",
+   "opengl": false,
+   "params": [
+    "density"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "PMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/point_cloud_mobject.py",
+   "line": 276,
+   "module": "manim.mobject.types.point_cloud_mobject",
+   "name": "Mobject2D",
+   "opengl": false,
+   "params": [
+    "density"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "PMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/point_cloud_mobject.py",
+   "line": 283,
+   "module": "manim.mobject.types.point_cloud_mobject",
+   "name": "PGroup",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Mobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/point_cloud_mobject.py",
+   "line": 47,
+   "module": "manim.mobject.types.point_cloud_mobject",
+   "name": "PMobject",
+   "opengl": false,
+   "params": [
+    "stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "PMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/point_cloud_mobject.py",
+   "line": 393,
+   "module": "manim.mobject.types.point_cloud_mobject",
+   "name": "Point",
+   "opengl": false,
+   "params": [
+    "location",
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Mobject1D"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/point_cloud_mobject.py",
+   "line": 324,
+   "module": "manim.mobject.types.point_cloud_mobject",
+   "name": "PointCloudDot",
+   "opengl": false,
+   "params": [
+    "center",
+    "radius",
+    "stroke_width",
+    "density",
+    "color"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/vectorized_mobject.py",
+   "line": 2682,
+   "module": "manim.mobject.types.vectorized_mobject",
+   "name": "CurvesAsSubmobjects",
+   "opengl": false,
+   "params": [
+    "vmobject"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/vectorized_mobject.py",
+   "line": 2772,
+   "module": "manim.mobject.types.vectorized_mobject",
+   "name": "DashedVMobject",
+   "opengl": false,
+   "params": [
+    "vmobject",
+    "num_dashes",
+    "dashed_ratio",
+    "dash_offset",
+    "color",
+    "equal_lengths"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/vectorized_mobject.py",
+   "line": 2307,
+   "module": "manim.mobject.types.vectorized_mobject",
+   "name": "VDict",
+   "opengl": false,
+   "params": [
+    "mapping_or_iterable",
+    "show_keys"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/vectorized_mobject.py",
+   "line": 2081,
+   "module": "manim.mobject.types.vectorized_mobject",
+   "name": "VGroup",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Mobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/vectorized_mobject.py",
+   "line": 80,
+   "module": "manim.mobject.types.vectorized_mobject",
+   "name": "VMobject",
+   "opengl": false,
+   "params": [
+    "fill_color",
+    "fill_opacity",
+    "stroke_color",
+    "stroke_opacity",
+    "stroke_width",
+    "background_stroke_color",
+    "background_stroke_opacity",
+    "background_stroke_width",
+    "sheen_factor",
+    "joint_type",
+    "sheen_direction",
+    "close_new_points",
+    "pre_function_handle_to_anchor_scale_factor",
+    "make_smooth_after_applying_functions",
+    "background_image",
+    "shade_in_3d",
+    "tolerance_for_point_equality",
+    "n_points_per_cubic_curve",
+    "cap_style"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VMobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/types/vectorized_mobject.py",
+   "line": 2644,
+   "module": "manim.mobject.types.vectorized_mobject",
+   "name": "VectorizedPoint",
+   "opengl": false,
+   "params": [
+    "location",
+    "color",
+    "fill_opacity",
+    "stroke_width",
+    "artificial_width",
+    "artificial_height"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ValueTracker"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/value_tracker.py",
+   "line": 207,
+   "module": "manim.mobject.value_tracker",
+   "name": "ComplexValueTracker",
+   "opengl": false,
+   "params": [],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Mobject"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/value_tracker.py",
+   "line": 21,
+   "module": "manim.mobject.value_tracker",
+   "name": "ValueTracker",
+   "opengl": false,
+   "params": [
+    "value"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VectorField"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/vector_field.py",
+   "line": 469,
+   "module": "manim.mobject.vector_field",
+   "name": "ArrowVectorField",
+   "opengl": false,
+   "params": [
+    "func",
+    "color",
+    "color_scheme",
+    "min_color_scheme_value",
+    "max_color_scheme_value",
+    "colors",
+    "x_range",
+    "y_range",
+    "z_range",
+    "three_dimensions",
+    "length_func",
+    "opacity",
+    "vector_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VectorField"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/vector_field.py",
+   "line": 648,
+   "module": "manim.mobject.vector_field",
+   "name": "StreamLines",
+   "opengl": false,
+   "params": [
+    "func",
+    "color",
+    "color_scheme",
+    "min_color_scheme_value",
+    "max_color_scheme_value",
+    "colors",
+    "x_range",
+    "y_range",
+    "z_range",
+    "three_dimensions",
+    "noise_factor",
+    "n_repeats",
+    "dt",
+    "virtual_time",
+    "max_anchors_per_line",
+    "padding",
+    "stroke_width",
+    "opacity"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VGroup"
+   ],
+   "category": "mobject",
+   "file": "manim/mobject/vector_field.py",
+   "line": 58,
+   "module": "manim.mobject.vector_field",
+   "name": "VectorField",
+   "opengl": false,
+   "params": [
+    "func",
+    "color",
+    "color_scheme",
+    "min_color_scheme_value",
+    "max_color_scheme_value",
+    "colors"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "OpenGLMobject"
+   ],
+   "category": "camera",
+   "file": "manim/renderer/opengl_renderer.py",
+   "line": 68,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 412,
+     "name": "get_center"
+    },
+    {
+     "kind": "method",
+     "line": 436,
+     "name": "get_focal_distance"
+    },
+    {
+     "kind": "method",
+     "line": 429,
+     "name": "get_height"
+    },
+    {
+     "kind": "method",
+     "line": 193,
+     "name": "get_position"
+    },
+    {
+     "kind": "method",
+     "line": 408,
+     "name": "get_shape"
+    },
+    {
+     "kind": "method",
+     "line": 423,
+     "name": "get_width"
+    },
+    {
+     "kind": "method",
+     "line": 395,
+     "name": "increment_gamma"
+    },
+    {
+     "kind": "method",
+     "line": 380,
+     "name": "increment_phi"
+    },
+    {
+     "kind": "method",
+     "line": 367,
+     "name": "increment_theta"
+    },
+    {
+     "kind": "method",
+     "line": 211,
+     "name": "init_points"
+    },
+    {
+     "kind": "method",
+     "line": 440,
+     "name": "interpolate"
+    },
+    {
+     "kind": "method",
+     "line": 229,
+     "name": "refresh_rotation_matrix"
+    },
+    {
+     "kind": "method",
+     "line": 242,
+     "name": "rotate"
+    },
+    {
+     "kind": "method",
+     "line": 285,
+     "name": "set_euler_angles"
+    },
+    {
+     "kind": "method",
+     "line": 355,
+     "name": "set_gamma"
+    },
+    {
+     "kind": "method",
+     "line": 343,
+     "name": "set_phi"
+    },
+    {
+     "kind": "method",
+     "line": 197,
+     "name": "set_position"
+    },
+    {
+     "kind": "method",
+     "line": 331,
+     "name": "set_theta"
+    },
+    {
+     "kind": "method",
+     "line": 218,
+     "name": "to_default_state"
+    }
+   ],
+   "module": "manim.renderer.opengl_renderer",
+   "name": "OpenGLCamera",
+   "opengl": true,
+   "params": [
+    "frame_shape",
+    "center_point",
+    "euler_angles",
+    "focal_distance",
+    "light_source_position",
+    "orthographic",
+    "minimum_polar_angle",
+    "maximum_polar_angle",
+    "model_matrix"
+   ],
+   "top_level": false
+  },
+  {
+   "bases": [
+    "Scene"
+   ],
+   "category": "scene",
+   "file": "manim/scene/moving_camera_scene.py",
+   "line": 104,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 123,
+     "name": "get_moving_mobjects"
+    }
+   ],
+   "module": "manim.scene.moving_camera_scene",
+   "name": "MovingCameraScene",
+   "opengl": false,
+   "params": [
+    "camera_class"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [],
+   "category": "scene",
+   "file": "manim/scene/scene.py",
+   "line": 139,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 479,
+     "name": "add"
+    },
+    {
+     "kind": "method",
+     "line": 780,
+     "name": "add_foreground_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 761,
+     "name": "add_foreground_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 523,
+     "name": "add_mobjects_from_animations"
+    },
+    {
+     "kind": "method",
+     "line": 1747,
+     "name": "add_sound"
+    },
+    {
+     "kind": "method",
+     "line": 1699,
+     "name": "add_subcaption"
+    },
+    {
+     "kind": "method",
+     "line": 633,
+     "name": "add_updater"
+    },
+    {
+     "kind": "method",
+     "line": 1327,
+     "name": "begin_animations"
+    },
+    {
+     "kind": "method",
+     "line": 851,
+     "name": "bring_to_back"
+    },
+    {
+     "kind": "method",
+     "line": 832,
+     "name": "bring_to_front"
+    },
+    {
+     "kind": "property",
+     "line": 226,
+     "name": "camera"
+    },
+    {
+     "kind": "method",
+     "line": 1386,
+     "name": "check_interactive_embed_is_valid"
+    },
+    {
+     "kind": "method",
+     "line": 871,
+     "name": "clear"
+    },
+    {
+     "kind": "method",
+     "line": 1279,
+     "name": "compile_animation_data"
+    },
+    {
+     "kind": "method",
+     "line": 955,
+     "name": "compile_animations"
+    },
+    {
+     "kind": "method",
+     "line": 307,
+     "name": "construct"
+    },
+    {
+     "kind": "method",
+     "line": 1575,
+     "name": "embed"
+    },
+    {
+     "kind": "method",
+     "line": 355,
+     "name": "get_attrs"
+    },
+    {
+     "kind": "method",
+     "line": 455,
+     "name": "get_mobject_family_members"
+    },
+    {
+     "kind": "method",
+     "line": 935,
+     "name": "get_moving_and_static_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 887,
+     "name": "get_moving_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 722,
+     "name": "get_restructured_mobject_list"
+    },
+    {
+     "kind": "method",
+     "line": 1128,
+     "name": "get_run_time"
+    },
+    {
+     "kind": "method",
+     "line": 1051,
+     "name": "get_time_progression"
+    },
+    {
+     "kind": "method",
+     "line": 436,
+     "name": "get_top_level_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 1496,
+     "name": "interact"
+    },
+    {
+     "kind": "method",
+     "line": 1412,
+     "name": "interactive_embed"
+    },
+    {
+     "kind": "method",
+     "line": 1342,
+     "name": "is_current_animation_frozen_frame"
+    },
+    {
+     "kind": "method",
+     "line": 1863,
+     "name": "mouse_drag_orbit_controls"
+    },
+    {
+     "kind": "method",
+     "line": 1854,
+     "name": "mouse_scroll_orbit_controls"
+    },
+    {
+     "kind": "method",
+     "line": 340,
+     "name": "next_section"
+    },
+    {
+     "kind": "method",
+     "line": 1813,
+     "name": "on_key_press"
+    },
+    {
+     "kind": "method",
+     "line": 1830,
+     "name": "on_key_release"
+    },
+    {
+     "kind": "method",
+     "line": 1833,
+     "name": "on_mouse_drag"
+    },
+    {
+     "kind": "method",
+     "line": 1794,
+     "name": "on_mouse_motion"
+    },
+    {
+     "kind": "method",
+     "line": 1946,
+     "name": "on_mouse_press"
+    },
+    {
+     "kind": "method",
+     "line": 1806,
+     "name": "on_mouse_scroll"
+    },
+    {
+     "kind": "method",
+     "line": 1245,
+     "name": "pause"
+    },
+    {
+     "kind": "method",
+     "line": 1147,
+     "name": "play"
+    },
+    {
+     "kind": "method",
+     "line": 1351,
+     "name": "play_internal"
+    },
+    {
+     "kind": "method",
+     "line": 535,
+     "name": "remove"
+    },
+    {
+     "kind": "method",
+     "line": 815,
+     "name": "remove_foreground_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 797,
+     "name": "remove_foreground_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 664,
+     "name": "remove_updater"
+    },
+    {
+     "kind": "method",
+     "line": 248,
+     "name": "render"
+    },
+    {
+     "kind": "method",
+     "line": 573,
+     "name": "replace"
+    },
+    {
+     "kind": "method",
+     "line": 679,
+     "name": "restructure_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 1943,
+     "name": "set_key_function"
+    },
+    {
+     "kind": "method",
+     "line": 291,
+     "name": "setup"
+    },
+    {
+     "kind": "method",
+     "line": 407,
+     "name": "should_update_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 299,
+     "name": "tear_down"
+    },
+    {
+     "kind": "property",
+     "line": 230,
+     "name": "time"
+    },
+    {
+     "kind": "method",
+     "line": 383,
+     "name": "update_meshes"
+    },
+    {
+     "kind": "method",
+     "line": 371,
+     "name": "update_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 388,
+     "name": "update_self"
+    },
+    {
+     "kind": "method",
+     "line": 1687,
+     "name": "update_to_time"
+    },
+    {
+     "kind": "method",
+     "line": 1099,
+     "name": "validate_run_time"
+    },
+    {
+     "kind": "method",
+     "line": 1209,
+     "name": "wait"
+    },
+    {
+     "kind": "method",
+     "line": 1263,
+     "name": "wait_until"
+    }
+   ],
+   "module": "manim.scene.scene",
+   "name": "Scene",
+   "opengl": false,
+   "params": [
+    "renderer",
+    "camera_class",
+    "always_update_mobjects",
+    "random_seed",
+    "skip_animations"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "ThreeDScene"
+   ],
+   "category": "scene",
+   "file": "manim/scene/three_d_scene.py",
+   "line": 437,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 490,
+     "name": "get_axes"
+    },
+    {
+     "kind": "method",
+     "line": 531,
+     "name": "get_default_camera_position"
+    },
+    {
+     "kind": "method",
+     "line": 514,
+     "name": "get_sphere"
+    },
+    {
+     "kind": "method",
+     "line": 542,
+     "name": "set_camera_to_default_position"
+    }
+   ],
+   "module": "manim.scene.three_d_scene",
+   "name": "SpecialThreeDScene",
+   "opengl": false,
+   "params": [
+    "cut_axes_at_radius",
+    "camera_config",
+    "three_d_axes_config",
+    "sphere_config",
+    "default_angled_camera_position",
+    "low_quality_config"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Scene"
+   ],
+   "category": "scene",
+   "file": "manim/scene/three_d_scene.py",
+   "line": 31,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 357,
+     "name": "add_fixed_in_frame_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 330,
+     "name": "add_fixed_orientation_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 158,
+     "name": "begin_3dillusion_camera_rotation"
+    },
+    {
+     "kind": "method",
+     "line": 102,
+     "name": "begin_ambient_camera_rotation"
+    },
+    {
+     "kind": "method",
+     "line": 312,
+     "name": "get_moving_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 211,
+     "name": "move_camera"
+    },
+    {
+     "kind": "method",
+     "line": 399,
+     "name": "remove_fixed_in_frame_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 379,
+     "name": "remove_fixed_orientation_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 55,
+     "name": "set_camera_orientation"
+    },
+    {
+     "kind": "method",
+     "line": 419,
+     "name": "set_to_default_angled_camera_orientation"
+    },
+    {
+     "kind": "method",
+     "line": 204,
+     "name": "stop_3dillusion_camera_rotation"
+    },
+    {
+     "kind": "method",
+     "line": 140,
+     "name": "stop_ambient_camera_rotation"
+    }
+   ],
+   "module": "manim.scene.three_d_scene",
+   "name": "ThreeDScene",
+   "opengl": false,
+   "params": [
+    "camera_class",
+    "ambient_camera_rotation",
+    "default_angled_camera_orientation_kwargs"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "VectorScene"
+   ],
+   "category": "scene",
+   "file": "manim/scene/vector_space_scene.py",
+   "line": 584,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 743,
+     "name": "add_background_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 757,
+     "name": "add_foreground_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 781,
+     "name": "add_moving_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 721,
+     "name": "add_special_mobjects"
+    },
+    {
+     "kind": "method",
+     "line": 981,
+     "name": "add_title"
+    },
+    {
+     "kind": "method",
+     "line": 932,
+     "name": "add_transformable_label"
+    },
+    {
+     "kind": "method",
+     "line": 769,
+     "name": "add_transformable_mobject"
+    },
+    {
+     "kind": "method",
+     "line": 845,
+     "name": "add_unit_square"
+    },
+    {
+     "kind": "method",
+     "line": 875,
+     "name": "add_vector"
+    },
+    {
+     "kind": "method",
+     "line": 1243,
+     "name": "apply_function"
+    },
+    {
+     "kind": "method",
+     "line": 1169,
+     "name": "apply_inverse"
+    },
+    {
+     "kind": "method",
+     "line": 1207,
+     "name": "apply_inverse_transpose"
+    },
+    {
+     "kind": "method",
+     "line": 1154,
+     "name": "apply_matrix"
+    },
+    {
+     "kind": "method",
+     "line": 1225,
+     "name": "apply_nonlinear_transformation"
+    },
+    {
+     "kind": "method",
+     "line": 1184,
+     "name": "apply_transposed_matrix"
+    },
+    {
+     "kind": "method",
+     "line": 802,
+     "name": "get_ghost_vectors"
+    },
+    {
+     "kind": "method",
+     "line": 1018,
+     "name": "get_matrix_transformation"
+    },
+    {
+     "kind": "method",
+     "line": 1082,
+     "name": "get_moving_mobject_movement"
+    },
+    {
+     "kind": "method",
+     "line": 1054,
+     "name": "get_piece_movement"
+    },
+    {
+     "kind": "method",
+     "line": 1133,
+     "name": "get_transformable_label_movement"
+    },
+    {
+     "kind": "method",
+     "line": 1032,
+     "name": "get_transposed_matrix_transformation"
+    },
+    {
+     "kind": "method",
+     "line": 809,
+     "name": "get_unit_square"
+    },
+    {
+     "kind": "method",
+     "line": 1108,
+     "name": "get_vector_movement"
+    },
+    {
+     "kind": "method",
+     "line": 691,
+     "name": "setup"
+    },
+    {
+     "kind": "method",
+     "line": 680,
+     "name": "update_default_configs"
+    },
+    {
+     "kind": "method",
+     "line": 909,
+     "name": "write_vector_coordinates"
+    }
+   ],
+   "module": "manim.scene.vector_space_scene",
+   "name": "LinearTransformationScene",
+   "opengl": false,
+   "params": [
+    "include_background_plane",
+    "include_foreground_plane",
+    "background_plane_kwargs",
+    "foreground_plane_kwargs",
+    "show_coordinates",
+    "show_basis_vectors",
+    "basis_vector_stroke_width",
+    "i_hat_color",
+    "j_hat_color",
+    "leave_ghost_vectors"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "Scene"
+   ],
+   "category": "scene",
+   "file": "manim/scene/vector_space_scene.py",
+   "line": 71,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 98,
+     "name": "add_axes"
+    },
+    {
+     "kind": "method",
+     "line": 76,
+     "name": "add_plane"
+    },
+    {
+     "kind": "method",
+     "line": 172,
+     "name": "add_vector"
+    },
+    {
+     "kind": "method",
+     "line": 415,
+     "name": "coords_to_vector"
+    },
+    {
+     "kind": "method",
+     "line": 268,
+     "name": "get_basis_vector_labels"
+    },
+    {
+     "kind": "method",
+     "line": 236,
+     "name": "get_basis_vectors"
+    },
+    {
+     "kind": "method",
+     "line": 147,
+     "name": "get_vector"
+    },
+    {
+     "kind": "method",
+     "line": 297,
+     "name": "get_vector_label"
+    },
+    {
+     "kind": "method",
+     "line": 363,
+     "name": "label_vector"
+    },
+    {
+     "kind": "method",
+     "line": 119,
+     "name": "lock_in_faded_grid"
+    },
+    {
+     "kind": "method",
+     "line": 395,
+     "name": "position_x_coordinate"
+    },
+    {
+     "kind": "method",
+     "line": 405,
+     "name": "position_y_coordinate"
+    },
+    {
+     "kind": "method",
+     "line": 544,
+     "name": "show_ghost_movement"
+    },
+    {
+     "kind": "method",
+     "line": 481,
+     "name": "vector_to_coords"
+    },
+    {
+     "kind": "method",
+     "line": 214,
+     "name": "write_vector_coordinates"
+    }
+   ],
+   "module": "manim.scene.vector_space_scene",
+   "name": "VectorScene",
+   "opengl": false,
+   "params": [
+    "basis_vector_stroke_width"
+   ],
+   "top_level": true
+  },
+  {
+   "bases": [
+    "MovingCameraScene"
+   ],
+   "category": "scene",
+   "file": "manim/scene/zoomed_scene.py",
+   "line": 70,
+   "methods": [
+    {
+     "kind": "method",
+     "line": 139,
+     "name": "activate_zooming"
+    },
+    {
+     "kind": "method",
+     "line": 200,
+     "name": "get_zoom_factor"
+    },
+    {
+     "kind": "method",
+     "line": 158,
+     "name": "get_zoom_in_animation"
+    },
+    {
+     "kind": "method",
+     "line": 186,
+     "name": "get_zoomed_display_pop_out_animation"
+    },
+    {
+     "kind": "method",
+     "line": 110,
+     "name": "setup"
+    }
+   ],
+   "module": "manim.scene.zoomed_scene",
+   "name": "ZoomedScene",
+   "opengl": false,
+   "params": [
+    "camera_class",
+    "zoomed_display_height",
+    "zoomed_display_width",
+    "zoomed_display_center",
+    "zoomed_display_corner",
+    "zoomed_display_corner_buff",
+    "zoomed_camera_config",
+    "zoomed_camera_image_mobject_config",
+    "zoomed_camera_frame_starting_position",
+    "zoom_factor",
+    "image_frame_stroke_width",
+    "zoom_activated"
+   ],
+   "top_level": true
+  }
+ ],
+ "manim_version": "0.20.1",
+ "modules_failed": {
+  "manim.utils.docbuild.autoaliasattr_directive": "ModuleNotFoundError: No module named 'docutils'",
+  "manim.utils.docbuild.autocolor_directive": "ModuleNotFoundError: No module named 'docutils'",
+  "manim.utils.docbuild.manim_directive": "ModuleNotFoundError: No module named 'jinja2'",
+  "manim.utils.testing.frames_comparison": "ModuleNotFoundError: No module named 'pytest'"
+ },
+ "modules_imported": 143,
+ "rate_functions": [
+  {
+   "line": 207,
+   "name": "double_smooth",
+   "params": [
+    "t"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 436,
+   "name": "ease_in_back",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 500,
+   "name": "ease_in_bounce",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 417,
+   "name": "ease_in_circ",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 350,
+   "name": "ease_in_cubic",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 461,
+   "name": "ease_in_elastic",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 395,
+   "name": "ease_in_expo",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 450,
+   "name": "ease_in_out_back",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 520,
+   "name": "ease_in_out_bounce",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 427,
+   "name": "ease_in_out_circ",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 360,
+   "name": "ease_in_out_cubic",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 485,
+   "name": "ease_in_out_elastic",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 405,
+   "name": "ease_in_out_expo",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 345,
+   "name": "ease_in_out_quad",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 375,
+   "name": "ease_in_out_quart",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 390,
+   "name": "ease_in_out_quint",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 329,
+   "name": "ease_in_out_sine",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 335,
+   "name": "ease_in_quad",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 365,
+   "name": "ease_in_quart",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 380,
+   "name": "ease_in_quint",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 317,
+   "name": "ease_in_sine",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 443,
+   "name": "ease_out_back",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 505,
+   "name": "ease_out_bounce",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 422,
+   "name": "ease_out_circ",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 355,
+   "name": "ease_out_cubic",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 473,
+   "name": "ease_out_elastic",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 400,
+   "name": "ease_out_expo",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 340,
+   "name": "ease_out_quad",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 370,
+   "name": "ease_out_quart",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 385,
+   "name": "ease_out_quint",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 323,
+   "name": "ease_out_sine",
+   "params": [
+    "t"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 309,
+   "name": "exponential_decay",
+   "params": [
+    "t",
+    "half_life"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 150,
+   "name": "linear",
+   "params": [
+    "t"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 300,
+   "name": "lingering",
+   "params": [
+    "t"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 258,
+   "name": "not_quite_there",
+   "params": [
+    "func",
+    "proportion"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 232,
+   "name": "running_start",
+   "params": [
+    "t",
+    "pull_factor"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 196,
+   "name": "rush_from",
+   "params": [
+    "t",
+    "inflection"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 191,
+   "name": "rush_into",
+   "params": [
+    "t",
+    "inflection"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 201,
+   "name": "slow_into",
+   "params": [
+    "t"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 155,
+   "name": "smooth",
+   "params": [
+    "t",
+    "inflection"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 182,
+   "name": "smoothererstep",
+   "params": [
+    "t"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 173,
+   "name": "smootherstep",
+   "params": [
+    "t"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 164,
+   "name": "smoothstep",
+   "params": [
+    "t"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 274,
+   "name": "squish_rate_func",
+   "params": [
+    "func",
+    "a",
+    "b"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 215,
+   "name": "there_and_back",
+   "params": [
+    "t",
+    "inflection"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 221,
+   "name": "there_and_back_with_pause",
+   "params": [
+    "t",
+    "pause_ratio"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 124,
+   "name": "unit_interval",
+   "params": [
+    "function"
+   ],
+   "top_level": false
+  },
+  {
+   "line": 268,
+   "name": "wiggle",
+   "params": [
+    "t",
+    "wiggles"
+   ],
+   "top_level": true
+  },
+  {
+   "line": 139,
+   "name": "zero",
+   "params": [
+    "function"
+   ],
+   "top_level": false
+  }
+ ],
+ "wheel_record_sha256": "68faa8c32b7752d1c43f6f4958021ab03d66d121e9776cd9d26d7f3681022144"
+}

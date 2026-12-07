@@ -81,7 +81,8 @@ requirements and never relaxes a plan.
     any line in force, re-reading while it waits.
   - By hand (`tools/on mini …`), read that file first
     (`ssh mini 'date -u +%FT%RZ; cat ~/.local/state/ci-quiet'`) and start nothing while a line is in
-    force, unless every such line carries `niced-ok` and you run under `nice -n 10`.
+    force, unless every such line carries `niced-ok` and you run under
+    `PALLADION_SCCACHE_NICE=10 nice -n 10 …` (the variable sends compiles to a niced sccache server).
   - `l4`: the L4's GPU.
   - `cross`: comparisons over other hosts' artifacts, on the L4.
   - Before a run starts jobs on a machine, the gate checks its free disk against

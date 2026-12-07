@@ -1,0 +1,229 @@
+{
+ "note": "The public corpus of S2 (docs/doperpowers/ledgers/2026-12-05-p1-s2-findings.md): repositories and the commits it read.",
+ "repos": [
+  {
+   "repo": "ManimCommunity/manim",
+   "sha": "637c86fd63af247eee6adde55fb9280a8e2ac422"
+  },
+  {
+   "repo": "3b1b/videos",
+   "sha": "31f8ffe785e860477a6051fde983c02c7d165bc2"
+  },
+  {
+   "repo": "3b1b/manim",
+   "sha": "fafa083a4fb274bba9cabde0b6e2f50ba6da0622"
+  },
+  {
+   "repo": "xiaoxiae/videos",
+   "sha": "f65794b0dfc81b225364ea776feac8326599cdaa"
+  },
+  {
+   "repo": "helblazer811/ManimML",
+   "sha": "5e8f7cb69f23919f9ec7e880fb22c1ca2f841c08"
+  },
+  {
+   "repo": "Matheart/manim-physics",
+   "sha": "d37580e07ac67d06c8dfbb78804b8a0256d1502b"
+  },
+  {
+   "repo": "jeertmans/manim-slides",
+   "sha": "c887676b9a4e6021f43e854bfc07e2a202e8031a"
+  },
+  {
+   "repo": "jeertmans/manim-tutorial",
+   "sha": "1ef4022f88d8f227b79ca38f3d2dab73bac48cad"
+  },
+  {
+   "repo": "behackl/manim-with-ease",
+   "sha": "fb1d66dd770d3035c37b7c3eca2caea0a76304d4"
+  },
+  {
+   "repo": "leekunhwee/manimce",
+   "sha": "8ca02e17450bd032196f352b6cbaba55de276f4d"
+  },
+  {
+   "repo": "manforowicz/Manim-Videos",
+   "sha": "9966fcea13dc4dd081715929a25a0fd53ba10907"
+  },
+  {
+   "repo": "ec175/spectrometry_public",
+   "sha": "4044372cd4c0e685b7e2c5b49af4f0c217a9648f"
+  },
+  {
+   "repo": "vivek3141/videos",
+   "sha": "e05b97a560c678e0936d8ad934f658006ce54520"
+  },
+  {
+   "repo": "vivek3141/dl-visualization",
+   "sha": "ab7f5dca5e8dfffd5cc1ab443dbed93a2af73901"
+  },
+  {
+   "repo": "TIGER-AI-Lab/TheoremExplainAgent",
+   "sha": "e9ece5db7756b6ded8a812eceeb936cfd02aae21"
+  },
+  {
+   "repo": "AmitSubhash/3brown1blue",
+   "sha": "fd9bf9c69ac33519acc00dc7faa21bd14b241e54"
+  },
+  {
+   "repo": "nipunramk/Reducible",
+   "sha": "88f4f8f7da11443b4e995bf0c71683c55e2cf17b"
+  },
+  {
+   "repo": "brianamedee/Manim-Tutorials-2021",
+   "sha": "a6ee54703416b1bb6cedc1fa7249a65c1f4f268e"
+  },
+  {
+   "repo": "abhijithmuthyala/manim-projects",
+   "sha": "366eb3cbd945c446e3d5e3176a663832e2aab2d2"
+  },
+  {
+   "repo": "TannerGilbert/Manim-Examples",
+   "sha": "5539b0adbdfd39e8ecb92049ec773e50a6765491"
+  },
+  {
+   "repo": "cobanov/manim_examples",
+   "sha": "785ed2ffeab10625afcd53811403dde084eadff0"
+  },
+  {
+   "repo": "igreat/animations",
+   "sha": "c1776be5d2a184d56c2569064f8b7c95ab90a80a"
+  },
+  {
+   "repo": "wchen777/visualizing-polya-vector-fields",
+   "sha": "51e9226b4f6b557569d8fd6c7e8dce60b16d0a1e"
+  },
+  {
+   "repo": "mvermeeren/SoME2-Wakes",
+   "sha": "ee15a055a57e1e5442dceecde06820b4347b8158"
+  },
+  {
+   "repo": "kadsendino/some4",
+   "sha": "858e4020b3bf63da944f0fb81aad14573ae591cf"
+  },
+  {
+   "repo": "gavinkao98/Calculus_handout",
+   "sha": "021b78cade59fcace9d63f15a1e346a37a713cb8"
+  },
+  {
+   "repo": "sjchem/youtube-manim",
+   "sha": "5a8e0b0b3f8ac3c12aa83c2b1f0fdddbafba1c27"
+  },
+  {
+   "repo": "roigecode/manim-videos",
+   "sha": "b2a7f91fd931020bddb346e1fa6f1d328dc1d5ef"
+  },
+  {
+   "repo": "AAAFTEEE/ManimProjectByAFTE",
+   "sha": "cec3a7e2d418c611742c658c04d83712e553a9f1"
+  },
+  {
+   "repo": "VectorZhouu/manimce-Community-Edition-",
+   "sha": "674603efaba863c790dd78d412797704ae09a7cb"
+  },
+  {
+   "repo": "rainbowyuyu/Wisdom_Computing_Perspective",
+   "sha": "848ba630a6761048add19835512a7bc50872fd6c"
+  },
+  {
+   "repo": "NeutronStar233/Neutrons",
+   "sha": "48bbb4c54061ead66f77017b27dce2ebe55049c9"
+  },
+  {
+   "repo": "Huzaifa3049/math_explainer_videos",
+   "sha": "49883e1b837fa81c17ff5217cd155f0bcb8806f7"
+  },
+  {
+   "repo": "shlomi-perles/dastimator",
+   "sha": "05a6114f696a732b97858b4cefe4936545f9d283"
+  },
+  {
+   "repo": "abhigyanh/utsf-public",
+   "sha": "20ec2a81afb5d59c74e677f4a480f340b80dcc18"
+  },
+  {
+   "repo": "sotpotatis/numerical-analysis-videos",
+   "sha": "f5e692428a5a1b2e82b5fe34622f3e232b6c8615"
+  },
+  {
+   "repo": "QuiMatematica/videos",
+   "sha": "8a044ab1db4c5293a28f6a7b0e9e58782a345ba4"
+  },
+  {
+   "repo": "tiagovercosa/yt_videos",
+   "sha": "512f072b45805623c78d7b3021c5c1736a9ca4d0"
+  },
+  {
+   "repo": "rajatvd/floating-point",
+   "sha": "9236a86bfed62028451d41312da458abd53de96c"
+  },
+  {
+   "repo": "Remyuu/manim_video_FFT",
+   "sha": "77e9467b8bef22db7574a74d2e87a35ce560ee26"
+  },
+  {
+   "repo": "xiong-ZH-zq/Complex-Analysis-Visualization",
+   "sha": "d6ebabbda89b6605c1fcc17280b1a8a1c3ce13ff"
+  },
+  {
+   "repo": "thomasnield/3mds-lib",
+   "sha": "cf8b9211e08e16bab7fb15f0c7699bb752ad9d42"
+  },
+  {
+   "repo": "sutanuchaudhuri/physics-through-anim",
+   "sha": "b7188bbe18701ed26e7108757817bc91a0aa5072"
+  },
+  {
+   "repo": "Elonisme/LSTM_Manim",
+   "sha": "259ba7a944be4c6691c15064f47ebf6ae80cf510"
+  },
+  {
+   "repo": "animathica/calcanim",
+   "sha": "5a6709b6794c2875ca20f0bc0277f1080ef8fe86"
+  },
+  {
+   "repo": "rpw199912j/matsci_animation",
+   "sha": "cd613853a40cdee73f9cdff7bdf23a02451bb1ef"
+  },
+  {
+   "repo": "maksyche/useful-theory",
+   "sha": "d5d355fb33e8914529ac88763a1114cd3d134585"
+  },
+  {
+   "repo": "pavelzw/7circles",
+   "sha": "444cce8405da9677e27af3208e7a0df1fb4281d8"
+  },
+  {
+   "repo": "princend/manim",
+   "sha": "6850a77d9826b8f131b8e010016e5bdb8cd74d3e"
+  },
+  {
+   "repo": "macromogic/myanim",
+   "sha": "3f60230a690331ba2249e036dac6232ca73c0399"
+  },
+  {
+   "repo": "markitwecode/3Claude1Cam",
+   "sha": "ee4312364bc9484a6e4cc49c30ff2ea1462af05c"
+  },
+  {
+   "repo": "Poietra/studio-lab",
+   "sha": "a9fbefa397d920ee100f1217b1ca283265d17746"
+  },
+  {
+   "repo": "xiaoku0o0/manim_GD",
+   "sha": "6dbcd6a80ee340287b930457d72465dad25e6e69"
+  },
+  {
+   "repo": "mCodingLLC/VideosSampleCode",
+   "sha": "4cd26933ededb6716f9cdf954365dd1a6f169344"
+  },
+  {
+   "repo": "Dicklesworthstone/jeffs_math_explainer_videos",
+   "sha": "d334c11b25910e67b26825ec61836c374c07a3b0"
+  },
+  {
+   "repo": "HarleyCoops/Math-to-Manim",
+   "sha": "19b58e91ed76433d18b169d71ba1dbb2573bc6e5"
+  }
+ ]
+}

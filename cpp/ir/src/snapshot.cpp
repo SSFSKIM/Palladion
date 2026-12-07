@@ -255,7 +255,15 @@ struct Checker {
         boolean(at + ".double_sided", d, S::Tier1Draw::VT_DOUBLE_SIDED);
         if (const S::Material* m = d.material(); present(at + ".material", m)) {
           present(at + ".material.base_color", m->base_color());
-          present(at + ".material.emission", m->emission());
+          const bool emission = present(at + ".material.emission", m->emission());
+          if (d.domain() == S::RadiometricDomain::DisplayReferred) {  // drawn unlit
+            const char* unlit = "set on a display-referred draw, which renders unlit; it holds zero";
+            if (!zero_bits(m->metalness())) fail(at + ".material.metalness", unlit);
+            if (!zero_bits(m->roughness())) fail(at + ".material.roughness", unlit);
+            if (emission && !(zero_bits(m->emission()->x()) && zero_bits(m->emission()->y()) &&
+                              zero_bits(m->emission()->z())))
+              fail(at + ".material.emission", unlit);
+          }
         }
       }
     if (has_cards)

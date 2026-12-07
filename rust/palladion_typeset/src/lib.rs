@@ -26,6 +26,7 @@ pub mod outline;
 pub mod phases;
 mod spec;
 mod syntax;
+mod dots_table;
 mod texclass_table;
 mod texspace;
 mod text;
