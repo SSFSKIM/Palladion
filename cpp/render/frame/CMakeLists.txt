@@ -29,7 +29,7 @@ target_link_libraries(pld_closedform_k6 PUBLIC pld_closedform)
 pld_library(pld_render_frame_testing SOURCES testing/closedform_render.cpp PUBLIC_DEPS pld_render_frame pld_closedform)
 target_include_directories(pld_render_frame_testing PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")
 
-pld_test(pld_render_frame_test SOURCES tests/frame_test.cpp DEPS pld_render_frame pld_closedform_k6 pld_closedform_s3)
+pld_test(pld_render_frame_test SOURCES tests/frame_test.cpp DEPS pld_render_frame pld_frame_shaders pld_closedform_k6 pld_closedform_s3)
 
 # Every closed-form fixture and the standing checks (derived synchronisation against oracle mode,
 # frames in flight, pool overflow, the float64 recomputation, entity fields kept out of colour) on

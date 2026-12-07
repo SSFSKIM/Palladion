@@ -798,17 +798,40 @@ TEST_P(FrameGpuTest, ATwoDOnlyFrameEqualsTheSameOverlayBesideThreeDContent) {
 
 // A frame without the entity buffer (FrameInput::entity = false, the default) declares no entity
 // binding in any pass, at 1 and at 3 shutter steps, and its colour is the frame's with the buffer.
-// Each frame without it renders first on a device of its own: Metal keeps a compute binding set by
-// an earlier pass on the same device, which would hide a pass that declares a binding nobody set.
+// Each frame renders on a device of its own, the one without the buffer on a device that has drawn
+// nothing before: Metal keeps one compute argument table per device, so a binding set by an earlier
+// pass would hide a pass that declares one nobody set. Without the buffer the frame records no more
+// synchronisation of any kind than with it (no pass declares a write it does not make: the
+// composite's variants, composite_common.slang); the deltas are printed for the record.
+static rhi::SyncCounters operator-(const rhi::SyncCounters& a, const rhi::SyncCounters& b) {
+  return {a.passes - b.passes,
+          a.barriers - b.barriers,
+          a.fullBarriers - b.fullBarriers,
+          a.memoryDependencies - b.memoryDependencies,
+          a.executionDependencies - b.executionDependencies,
+          a.layoutTransitions - b.layoutTransitions,
+          a.hostBarriers - b.hostBarriers,
+          a.queueWaits - b.queueWaits,
+          a.stagingChunks - b.stagingChunks};
+}
+
+static std::string counters_text(const rhi::SyncCounters& c) {
+  return "passes " + std::to_string(c.passes) + " barriers " + std::to_string(c.barriers) + " memory " +
+         std::to_string(c.memoryDependencies) + " execution " + std::to_string(c.executionDependencies) + " layout " +
+         std::to_string(c.layoutTransitions) + " host " + std::to_string(c.hostBarriers);
+}
+
 static void expect_no_entity_binding(rhi::Backend backend, bool with_3d) {
   for (uint32_t n : {1u, 3u}) {
     const cf::Built b = shutter_frame(157, 93, n, with_3d);
     const std::string what = std::string(with_3d ? "with Tier-1 content" : "2D-only") + ", " + std::to_string(n) + " steps";
     fr::CpuFrame without, with;
+    rhi::SyncCounters sync_without, sync_with;
     {
       auto dev = device(backend);
       ASSERT_TRUE(dev) << what;
       fr::FrameRenderer r(*dev, resolve(b.preset, dev->caps()), options());
+      const rhi::SyncCounters before = dev->syncCounters();
       const fr::FrameOutput out = r.render(input(b, false));
       EXPECT_EQ(out.stats.tier1, with_3d) << what;
       EXPECT_EQ(out.stats.steps, n) << what;
@@ -816,18 +839,30 @@ static void expect_no_entity_binding(rhi::Backend backend, bool with_3d) {
       EXPECT_EQ(out.entity, nullptr) << what;
       EXPECT_EQ(out.overlay.entity, nullptr) << what;
       without = r.read(out);
+      sync_without = dev->syncCounters() - before;
       EXPECT_EQ(dev->errorCount(), 0u) << what;
     }
     {
       auto dev = device(backend);
       ASSERT_TRUE(dev) << what;
       fr::FrameRenderer r(*dev, resolve(b.preset, dev->caps()), options());
+      const rhi::SyncCounters before = dev->syncCounters();
       with = r.read(r.render(input(b, true)));
+      sync_with = dev->syncCounters() - before;
       EXPECT_EQ(dev->errorCount(), 0u) << what;
     }
     EXPECT_TRUE(without.entity.empty()) << what;
     EXPECT_FALSE(with.entity.empty()) << what;
     EXPECT_EQ(without.rgba8, with.rgba8) << what << ": colour differs with the entity buffer";
+    EXPECT_LE(sync_without.passes, sync_with.passes) << what;
+    EXPECT_LE(sync_without.barriers, sync_with.barriers) << what;
+    EXPECT_LE(sync_without.memoryDependencies, sync_with.memoryDependencies) << what;
+    EXPECT_LE(sync_without.executionDependencies, sync_with.executionDependencies) << what;
+    EXPECT_LE(sync_without.layoutTransitions, sync_with.layoutTransitions) << what;
+    EXPECT_LE(sync_without.hostBarriers, sync_with.hostBarriers) << what;
+    EXPECT_LE(sync_without.queueWaits, sync_with.queueWaits) << what;
+    std::printf("[ sync ] %s, %s: without the entity buffer %s; with it %s\n", g_transparency.c_str(), what.c_str(),
+                counters_text(sync_without).c_str(), counters_text(sync_with).c_str());
   }
 }
 

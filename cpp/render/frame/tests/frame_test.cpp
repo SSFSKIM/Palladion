@@ -9,6 +9,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/shaders/pld_frame_shaders.h"
 
 namespace cf = palladion::reference::closedform;
 namespace fr = palladion::render::frame;
@@ -47,6 +48,46 @@ TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
   EXPECT_EQ(fr::reinhard_w4(2.0), 0.75);
   EXPECT_EQ(fr::reinhard_w4(0.0), 0.0);
   EXPECT_EQ(fr::reinhard_w4(100.0), 1.0);
+}
+
+// A writable binding is a write (rhi.h rule 1), so each composite variant declares exactly what its
+// kind of step writes: the target at a frame's only or last step, the run buffers before the last,
+// the entity buffer at a first step that writes it; the 3D pass's group (Y10) is read only. And
+// each declares only what its entry point uses (no binding visible to no stage).
+TEST(CompositeVariants, EachDeclaresExactlyTheWritesOfItsStep) {
+  namespace sh = palladion::render::frame::shaders;
+  using palladion::rhi::BindingType;
+  using palladion::rhi::ShaderSource;
+  struct Want {
+    const ShaderSource& (*src)();
+    uint32_t textures, buffers;
+  };
+  for (const Want& w : std::initializer_list<Want>{{sh::composite_2d_one, 1, 0},
+                                                   {sh::composite_2d_one_entity, 1, 1},
+                                                   {sh::composite_2d_run, 0, 3},
+                                                   {sh::composite_2d_run_entity, 0, 4},
+                                                   {sh::composite_2d_last, 1, 0},
+                                                   {sh::composite_3d_one, 1, 0},
+                                                   {sh::composite_3d_one_entity, 1, 1},
+                                                   {sh::composite_3d_run, 0, 3},
+                                                   {sh::composite_3d_run_entity, 0, 4},
+                                                   {sh::composite_3d_last, 1, 0}}) {
+    const ShaderSource& m = w.src();
+    const bool three_d = std::string(m.name).starts_with("composite_3d");
+    ASSERT_EQ(m.groups.size(), three_d ? 2u : 1u) << m.name;
+    uint32_t textures = 0, buffers = 0;
+    for (const auto& g : m.groups)
+      for (const auto& e : g.entries) EXPECT_NE(e.visibility, 0u) << m.name << " " << g.block << " binding " << e.binding;
+    for (const auto& e : m.groups[0].entries) {
+      textures += e.type == BindingType::StorageTexture;
+      buffers += e.type == BindingType::StorageBuffer;
+    }
+    EXPECT_EQ(textures, w.textures) << m.name;
+    EXPECT_EQ(buffers, w.buffers) << m.name;
+    if (three_d)
+      for (const auto& e : m.groups[1].entries)
+        EXPECT_TRUE(e.type != BindingType::StorageTexture && e.type != BindingType::StorageBuffer) << m.name << " Y10 binding " << e.binding;
+  }
 }
 
 TEST(Diagnostics, EveryCodeTheFramePipelineRaisesIsRegistered) {

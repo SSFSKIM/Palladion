@@ -30,7 +30,17 @@ using namespace palladion::rhi;
 namespace {
 
 constexpr uint64_t kUniformStride = 256;
-constexpr uint32_t kFlagRuns = 1, kFlagEntity = 2, kFlagOverlayEntity = 4;
+constexpr uint32_t kFlagRuns = 1, kFlagOverlayEntity = 4;
+
+// The composite's variants, one per kind of step (composite_common.slang's COMPOSITE_STEP and
+// COMPOSITE_ENTITY), so that each pipeline declares exactly what its step writes.
+enum StepKind : uint32_t { kOne, kOneEntity, kRun, kRunEntity, kLast, kStepKinds };
+using SourceFn = const ShaderSource& (*)();
+constexpr SourceFn kCompositeSources[2][kStepKinds] = {
+    {shaders::composite_2d_one, shaders::composite_2d_one_entity, shaders::composite_2d_run, shaders::composite_2d_run_entity,
+     shaders::composite_2d_last},
+    {shaders::composite_3d_one, shaders::composite_3d_one_entity, shaders::composite_3d_run, shaders::composite_3d_run_entity,
+     shaders::composite_3d_last}};
 
 struct CompositeUniforms {  // composite_common.slang
   uint32_t size[4];
@@ -162,14 +172,14 @@ struct FrameRenderer::Impl {
   std::unique_ptr<tier1::Tier1Pass> tier1;  // made by the first frame with Tier-1 content
   FrameSlots frame_slots;
 
-  // Two modules (shaders/frame/composite_common.slang): without and with the 3D pass's group.
-  ShaderModule *module2d = nullptr, *module3d = nullptr;
-  BindGroupLayout* layouts2d[1] = {};
-  BindGroupLayout* layouts3d[2] = {};
-  ComputePipeline* composite2d = nullptr;
-  ComputePipeline* composite3d = nullptr;
-  Buffer* dummy_ro = nullptr;
-  Buffer* dummy_rw[4] = {};
+  // The composite's variants, [with Tier-1 content][StepKind], each made by the first step that uses it.
+  struct Composite {
+    ShaderModule* module = nullptr;
+    BindGroupLayout* layouts[2] = {};  // group 0; group 1 (Y10) with Tier-1 content
+    ComputePipeline* pipeline = nullptr;
+  };
+  Composite composites[2][kStepKinds];
+  Buffer* dummy_ro = nullptr;  // Y5's buffers when Tier 0 drew nothing (read only)
   Buffer* view_tables = nullptr;  // the OpenColorIO views' tables, written once
   Buffer *run_ow = nullptr, *run_s = nullptr, *frame_out = nullptr;  // shutter steps > 1
   Buffer *read_rgba = nullptr, *read_entity = nullptr;
@@ -227,25 +237,9 @@ struct FrameRenderer::Impl {
       refuse(ir::code("FRAME_SAMPLES_UNSUPPORTED"), "samples_3d " + std::to_string(settings.samples_3d) + ": the frame pipeline renders 4x");
     slot.resize(slots_of(p, o));
     try {
-      if (!(module2d = createShaderModule(dev, shaders::composite_2d())) || !(module3d = createShaderModule(dev, shaders::composite_3d())))
-        throw std::runtime_error("FrameRenderer: the device refused a composite module");
-      if (!(layouts2d[0] = createBindGroupLayout(dev, shaders::composite_2d(), 0)))
-        throw std::runtime_error("FrameRenderer: composite layout");
-      for (uint32_t g = 0; g < 2; ++g)
-        if (!(layouts3d[g] = createBindGroupLayout(dev, shaders::composite_3d(), g))) throw std::runtime_error("FrameRenderer: composite layout");
-      ComputePipelineDesc c;
-      c.bindGroupLayouts = layouts2d;
-      c.compute = {module2d, "csComposite2D"};
-      c.label = "frame.composite2d";
-      if (!(composite2d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
-      c.bindGroupLayouts = layouts3d;
-      c.compute = {module3d, "csComposite3D"};
-      c.label = "frame.composite3d";
-      if (!(composite3d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
       dummy_ro = buffer(16, kBufStorage, "frame.dummy");
       view_tables = buffer(detail::kOcio.table_floats * 4, kBufStorage | kBufCopyDst, "frame.view_tables");
       if (detail::kOcio.table_floats) dev.writeBuffer(view_tables, 0, detail::kOcio.table, detail::kOcio.table_floats * 4);
-      for (Buffer*& b : dummy_rw) b = buffer(16, kBufStorage, "frame.dummy.rw");
       if (steps > 1) {
         const uint64_t bytes = uint64_t(width) * height * 16;
         run_ow = buffer(bytes, kBufStorage, "frame.run.ow");
@@ -285,46 +279,83 @@ struct FrameRenderer::Impl {
       if (s.entity) dev.destroy(s.entity);
       if (s.uniforms) dev.destroy(s.uniforms);
     }
-    for (Buffer* b : {dummy_ro, dummy_rw[0], dummy_rw[1], dummy_rw[2], dummy_rw[3], view_tables, run_ow, run_s, frame_out, read_rgba, read_entity})
+    for (Buffer* b : {dummy_ro, view_tables, run_ow, run_s, frame_out, read_rgba, read_entity})
       if (b) dev.destroy(b);
-    if (composite2d) dev.destroy(composite2d);
-    if (composite3d) dev.destroy(composite3d);
-    for (BindGroupLayout* l : {layouts2d[0], layouts3d[0], layouts3d[1]})
-      if (l) dev.destroy(l);
-    for (ShaderModule* m : {module2d, module3d})
-      if (m) dev.destroy(m);
+    for (auto& row : composites)
+      for (Composite& c : row) {
+        if (c.pipeline) dev.destroy(c.pipeline);
+        for (BindGroupLayout* l : c.layouts)
+          if (l) dev.destroy(l);
+        if (c.module) dev.destroy(c.module);
+      }
+  }
+
+  StepKind step_kind(uint32_t k, bool entity) const {
+    if (steps == 1) return entity ? kOneEntity : kOne;
+    if (k + 1 == steps) return kLast;
+    return k == 0 && entity ? kRunEntity : kRun;
+  }
+
+  Composite& composite_of(bool three_d, StepKind kind) {
+    Composite& c = composites[three_d][kind];
+    if (c.pipeline) return c;
+    const ShaderSource& src = kCompositeSources[three_d][kind]();
+    if (!c.module && !(c.module = createShaderModule(dev, src))) throw std::runtime_error("FrameRenderer: the device refused a composite module");
+    const uint32_t groups = three_d ? 2 : 1;
+    for (uint32_t g = 0; g < groups; ++g)
+      if (!c.layouts[g] && !(c.layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("FrameRenderer: composite layout");
+    ComputePipelineDesc d;
+    d.bindGroupLayouts = std::span<BindGroupLayout* const>(c.layouts, groups);
+    d.compute = {c.module, three_d ? "csComposite3D" : "csComposite2D"};
+    d.label = src.name;
+    if (!(c.pipeline = dev.createComputePipeline(d))) throw std::runtime_error("FrameRenderer: composite pipeline");
+    return c;
   }
 
   // The composite of shutter step k into the slot's target (and, at step 0, its entity buffer).
   void composite(CommandEncoder& enc, Slot& s, uint32_t k) {
     const bool three_d = s.stats.tier1;
     const tier0::GpuOutput& y5 = s.y5;
-    const BindGroupEntry e0[9] = {
-        {0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)},
-        {1, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? uint64_t(y5.steps) * width * height * 16 : 0},
-        {2, y5.entity ? y5.entity : dummy_ro, 0, y5.entity ? uint64_t(width) * height * 4 : 0},
-        {3, run_ow ? run_ow : dummy_rw[0]},
-        {4, run_s ? run_s : dummy_rw[1]},
-        {5, frame_out ? frame_out : dummy_rw[2]},
-        {6, nullptr, 0, 0, s.target},
-        {7, s.entity_requested ? s.entity : dummy_rw[3]},
-        {8, view_tables}};
-    BindGroup* g0 = dev.createBindGroup({three_d ? layouts3d[0] : layouts2d[0], e0, "frame.composite"});
+    const StepKind kind = step_kind(k, s.entity_requested);
+    Composite& comp = composite_of(three_d, kind);
+    // CompositeParams' fields in order: those a variant lacks are not bound (composite_common.slang).
+    BindGroupEntry e0[9];
+    uint32_t n = 0;
+    auto add = [&](BindGroupEntry e) {
+      e.binding = n;
+      e0[n++] = e;
+    };
+    add({0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)});
+    add({0, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? uint64_t(y5.steps) * width * height * 16 : 0});
+    if (three_d) add({0, view_tables});
+    if (kind != kRun && kind != kRunEntity) add({0, nullptr, 0, 0, s.target});
+    if (kind == kRun || kind == kRunEntity || kind == kLast) {
+      add({0, run_ow});
+      add({0, run_s});
+      add({0, frame_out});
+    }
+    const bool entity = kind == kOneEntity || kind == kRunEntity;
+    if (entity) {
+      add({0, y5.entity ? y5.entity : dummy_ro, 0, y5.entity ? uint64_t(width) * height * 4 : 0});
+      add({0, s.entity});
+    }
+    BindGroup* g0 = dev.createBindGroup({comp.layouts[0], std::span<const BindGroupEntry>(e0, n), "frame.composite"});
     if (!g0) throw std::runtime_error("FrameRenderer: composite bind group");
     s.groups.push_back(g0);
     BindGroup* g1 = nullptr;
     if (three_d) {
       const tier1::Resolved3D& y10 = tier1->y10();
+      // BackdropParams' fields in order, the entity texture in an entity variant only (composite_3d.slang).
       const BindGroupEntry e1[5] = {{0, nullptr, 0, 0, y10.ow}, {1, nullptr, 0, 0, y10.s}, {2, nullptr, 0, 0, y10.edge},
-                                    {3, nullptr, 0, 0, y10.entity}, {4, y10.store}};
-      g1 = dev.createBindGroup({layouts3d[1], e1, "frame.backdrop"});
+                                    {3, y10.store}, {4, nullptr, 0, 0, y10.entity}};
+      g1 = dev.createBindGroup({comp.layouts[1], std::span<const BindGroupEntry>(e1, entity ? 5 : 4), "frame.backdrop"});
       if (!g1) throw std::runtime_error("FrameRenderer: backdrop bind group");
       s.groups.push_back(g1);
     }
     BindGroup* both[] = {g0, g1};
     ComputePass* c = enc.beginComputePass({std::span<BindGroup* const>(both, three_d ? 2 : 1), "frame.composite"});
     if (!c) throw std::runtime_error("FrameRenderer: the composite pass was refused");
-    c->setPipeline(three_d ? composite3d : composite2d);
+    c->setPipeline(comp.pipeline);
     c->setBindGroup(0, g0);
     if (three_d) c->setBindGroup(1, g1);
     c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
@@ -343,8 +374,7 @@ struct FrameRenderer::Impl {
       u.overlay[0] = ov;
       u.overlay[1] = ov == steps ? k : 0;
       u.overlay[2] = ov == steps && k > 0 ? k - 1 : 0;
-      u.overlay[3] = (ov == steps && steps > 1 ? kFlagRuns : 0u) | (s.entity_requested ? kFlagEntity : 0u) |
-                     (s.y5.entity ? kFlagOverlayEntity : 0u);
+      u.overlay[3] = (ov == steps && steps > 1 ? kFlagRuns : 0u) | (s.y5.entity ? kFlagOverlayEntity : 0u);
       for (int c = 0; c < 3; ++c) u.background[c] = s.background[size_t(c)];
       u.view[0] = s.view_id;
       std::memcpy(&bytes[k * kUniformStride], &u, sizeof u);
