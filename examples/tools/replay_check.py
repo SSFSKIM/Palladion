@@ -1,15 +1,16 @@
 """The `replay` gate job's check (C1 FD15's same-host rows, G4, G6; owner K9).
 
 For each scene: run its script through a daemon the client starts itself, in a private
-runtime directory, with the backend's validation on; then render the package again with the
-native `palladion` binary in an environment with no Python on its path; and require
+runtime directory, with the backend's validation on; stop that daemon; then render the package
+again with the native `palladion` binary, which starts a daemon of its own, both processes in an
+environment with no Python on the path and no Python variables; and require
 
 - the replay's raw frames bit-identical to the first run's, every frame rendered in the
   replay (no reuse) so the path under test ran;
 - the first run's frames, with runs of equal frame keys rendered once, bit-identical to the
   replay's: the reuse changes no pixel;
-- no call into the typesetting library while rendering or cutting the sheet (FD3's closure),
-  and at least one while building a scene that typesets;
+- no call into the typesetting library while rendering or cutting the sheet, in the first run
+  or the replay (FD3's closure), and at least one while building a scene that typesets;
 - zero backend errors;
 - where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
   node key it lists at each pixel, with the scene's file and a line, and nothing drawn where
@@ -25,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,7 +46,16 @@ def validation_env() -> dict[str, str]:
     return env
 
 
-def check(scene: str, out: Path, runtime: Path) -> dict:
+def daemon(env: dict[str, str], *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([str(BIN / "palladion"), "daemon", *args], cwd="/", env=env, capture_output=True, text=True)
+
+
+def pid(env: dict[str, str]) -> int | None:
+    m = re.search(r"^running: palladiond pid (\d+)", daemon(env, "status").stdout)
+    return int(m.group(1)) if m else None
+
+
+def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
     result: dict = {"scene": scene, "failures": []}
     fail = result["failures"].append
     first, replay = out / scene / "run", out / scene / "replay"
@@ -69,9 +80,16 @@ def check(scene: str, out: Path, runtime: Path) -> dict:
     if jobs["build"]["typeset_calls"] < 1:
         fail("the build made no call into the typesetting library: the counter is not counting")
 
-    # The replay: the native binary, no Python on PATH, no Python variables.
+    # The replay: the native binary and a daemon it starts, with no Python on PATH (an empty
+    # directory: python3 lives in /usr/bin on macOS) and no Python variables. The first run's
+    # daemon, started from Python's environment, is stopped first.
     bare = {k: v for k, v in env.items() if not k.startswith("PYTHON") and k not in ("VIRTUAL_ENV", "PATH")}
-    bare["PATH"] = "/usr/bin:/bin"
+    bare["PATH"] = str(no_python)
+    first_pid = pid(bare)
+    stop = daemon(bare, "stop")
+    if stop.returncode != 0 or pid(bare) is not None:
+        fail(f"the first run's daemon did not stop: {stop.stderr.strip()[-2000:]}")
+        return result
     q = subprocess.run([str(BIN / "palladion"), "render", str(first / "scene.pldn"), "--out", str(replay),
                         "--no-reuse"], cwd="/", env=bare, capture_output=True, text=True)
     result["replay_status"] = q.returncode
@@ -79,6 +97,18 @@ def check(scene: str, out: Path, runtime: Path) -> dict:
     if q.returncode != 0:
         fail(f"palladion render exited {q.returncode}: {q.stderr.strip()[-2000:]}")
         return result
+    replay_pid = pid(bare)
+    if replay_pid is None or replay_pid == first_pid:
+        fail(f"the replay did not run in a daemon of its own (first run's pid {first_pid}, replay's {replay_pid})")
+    m = re.search(r"typeset calls (\d+), backend errors (\d+)", q.stdout)
+    if not m:
+        fail(f"palladion render did not report its typeset calls: {q.stdout.strip()}")
+    else:
+        result["replay_typeset_calls"] = int(m.group(1))
+        if int(m.group(1)) != 0:
+            fail(f"the replay called the typesetting library {m.group(1)} times")
+        if int(m.group(2)) != 0:
+            fail(f"the replay reported {m.group(2)} backend errors")
     a = json.loads((first / "frames.json").read_text())
     b = json.loads((replay / "frames.json").read_text())
     if [f["frame"] for f in a["frames"]] != [f["frame"] for f in b["frames"]]:
@@ -126,9 +156,11 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pldrt-", dir="/tmp") as rt:
         runtime = Path(rt) / "rt"
         runtime.mkdir(mode=0o700)
+        no_python = Path(rt) / "bin"  # the replay's PATH: nothing on it
+        no_python.mkdir()
         try:
             for scene in args.scenes:
-                results.append(check(scene, out, runtime))
+                results.append(check(scene, out, runtime, no_python))
         finally:
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env={**os.environ,
                            "PALLADION_RUNTIME_DIR": str(runtime)}, capture_output=True)
