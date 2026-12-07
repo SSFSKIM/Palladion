@@ -12,6 +12,7 @@ use crate::emitter::{self, ConvertFailure, SpanRec};
 use crate::frame::{self, Output, RawItem};
 use crate::syntax::{self, NONE};
 use crate::world::{self, EM_PT, EqWorld, MATH_FAMILY, TEXT_FAMILY};
+use crate::phases::{Phase, timed};
 use crate::{ErrorKind, TsError, Typeset};
 
 /// Inputs longer than this are refused (the longest real equation in S2's 32,046-string
@@ -58,7 +59,7 @@ pub(crate) fn raw_box(typst_math: &str) -> Result<([f32; 3], Vec<(f32, f32)>), T
     let (eq, eq_pos) = find_eq_frame(&doc.pages()[0].frame);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw);
+    frame::collect(&doc.pages()[0].frame, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
     let b = [eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT];
     Ok((b.map(|v| v as f32), raw.iter().map(|r| (r.transform[4] as f32, r.transform[5] as f32)).collect()))
 }
@@ -70,7 +71,7 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
             format!("input is {} bytes; the limit is {MAX_SOURCE_BYTES}", tex.len()),
         ));
     }
-    let conv = emitter::convert(tex).map_err(|e| match e {
+    let conv = timed(Phase::Convert, || emitter::convert(tex)).map_err(|e| match e {
         ConvertFailure::Limit(mitex_parser::ParseLimit::MacroBudget) => TsError::new(
             ErrorKind::Limit,
             format!(
@@ -90,30 +91,32 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         ),
         ConvertFailure::Convert(msg) => TsError::new(ErrorKind::Convert, msg),
     })?;
-    let tree = syntax::build(&conv.tree, &conv.offsets, tex.len() as u32);
+    let tree = timed(Phase::Convert, || syntax::build(&conv.tree, &conv.offsets, &conv.ligatures, tex.len() as u32));
     let (doc, off) = equation_doc(&conv.typst);
     let sh = world::shared();
     let w = sh.world(doc);
-    let doc = compile(&w)?;
+    let doc = timed(Phase::Compile, || compile(&w))?;
     let page = &doc.pages()[0].frame;
     let (eq, eq_pos) = find_eq_frame(page);
     let origin = Point::new(eq_pos.x, eq_pos.y + eq.baseline());
     let mut raw = Vec::new();
-    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw);
+    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
 
-    let spans = span_table(&w);
-    let index = MapIndex::new(&conv.map);
-    let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
-    for item in raw {
-        let node = resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind));
-        let src = node.map(|n| {
-            let n = &tree.nodes[n as usize];
-            (n.start, n.end)
-        });
-        ts.push(item, node.unwrap_or(NONE), src);
-    }
-    ts.content.syntax = tree.nodes;
-    Ok(ts)
+    Ok(timed(Phase::Provenance, || {
+        let spans = span_table(&w);
+        let index = MapIndex::new(&conv.map);
+        let mut ts = Typeset::new(eq.width().to_pt() / EM_PT, eq.baseline().to_pt() / EM_PT, (eq.height() - eq.baseline()).to_pt() / EM_PT);
+        for item in raw {
+            let node = resolve(&w, &item, off, &index, &spans).and_then(|r| tree.lookup(r.l0, r.l1, &r.kind));
+            let src = node.map(|n| {
+                let n = &tree.nodes[n as usize];
+                (n.start, n.end)
+            });
+            ts.push(item, node.unwrap_or(NONE), src);
+        }
+        ts.content.syntax = tree.nodes;
+        ts
+    }))
 }
 
 /// The equation's frame: the first group on the page (the box holding the equation).
