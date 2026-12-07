@@ -60,26 +60,31 @@ struct Readback {
   std::vector<uint32_t> overlay, entity;
 };
 
-Readback run(rhi::Device& dev, palladion::render::tier0::GpuResolve& gpu, std::span<const StripBuffer* const> steps) {
+// The entity buffer is read only when requested; otherwise Readback::entity stays empty.
+Readback run(rhi::Device& dev, palladion::render::tier0::GpuResolve& gpu, std::span<const StripBuffer* const> steps,
+             bool entity = true) {
   rhi::CommandEncoder* enc = dev.beginCommands();
-  GpuOutput out = gpu.record(*enc, 0, steps);
+  GpuOutput out = gpu.record(*enc, 0, steps, entity);
   if (out.steps == 0) {  // an empty overlay: nothing recorded, nothing to read
     dev.wait(dev.submit(enc));
     return {};
   }
+  EXPECT_EQ(out.entity != nullptr, entity);
   uint64_t ob = uint64_t(out.steps) * out.width * out.height * kY5RecordBytes, eb = uint64_t(out.width) * out.height * 4;
   rhi::Buffer* ro = dev.createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
-  rhi::Buffer* re = dev.createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"});
+  rhi::Buffer* re = entity ? dev.createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"}) : nullptr;
   enc->copyBufferToBuffer(out.overlay, 0, ro, 0, ob);
-  enc->copyBufferToBuffer(out.entity, 0, re, 0, eb);
+  if (re) enc->copyBufferToBuffer(out.entity, 0, re, 0, eb);
   dev.wait(dev.submit(enc));
   Readback r;
   r.overlay.resize(ob / 4);
-  r.entity.resize(eb / 4);
   std::memcpy(r.overlay.data(), dev.mapRead(ro), ob);
-  std::memcpy(r.entity.data(), dev.mapRead(re), eb);
   dev.destroy(ro);
-  dev.destroy(re);
+  if (re) {
+    r.entity.resize(eb / 4);
+    std::memcpy(r.entity.data(), dev.mapRead(re), eb);
+    dev.destroy(re);
+  }
   return r;
 }
 
@@ -222,18 +227,11 @@ TEST_P(GpuResolveTest, WithoutTheEntityBufferTheRecordsAreTheSame) {
   Scene s = busy_scene();
   StripBuffer sb = strips(s.list, Mode::Hybrid64, 32);
   const StripBuffer* steps[] = {&sb};
-  Readback with = run(*dev_, gpu, steps);
-  rhi::CommandEncoder* enc = dev_->beginCommands();
-  GpuOutput out = gpu.record(*enc, 0, steps, false);
-  EXPECT_EQ(out.entity, nullptr);
-  uint64_t ob = uint64_t(out.width) * out.height * kY5RecordBytes;
-  rhi::Buffer* ro = dev_->createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
-  enc->copyBufferToBuffer(out.overlay, 0, ro, 0, ob);
-  dev_->wait(dev_->submit(enc));
-  std::vector<uint32_t> without(ob / 4);
-  std::memcpy(without.data(), dev_->mapRead(ro), ob);
-  dev_->destroy(ro);
-  EXPECT_EQ(without, with.overlay);
+  Readback with = run(*dev_, gpu, steps, true);
+  Readback without = run(*dev_, gpu, steps, false);  // the default: no entity buffer, none bound
+  EXPECT_FALSE(with.entity.empty());
+  EXPECT_TRUE(without.entity.empty());
+  EXPECT_EQ(without.overlay, with.overlay);
 }
 
 TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
@@ -261,14 +259,17 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
     }
   }
   const size_t nf = sbs.size();
+  // Entity requested on every other frame: a slot alternates between binding the entity buffer and
+  // not, and an unrequested frame's pass declares no entity write.
+  auto entity_of = [](size_t f) { return f % 2 == 0; };
   std::vector<Readback> want;
   {
     auto oracle = device(GetParam(), rhi::SyncMode::Oracle);
     ASSERT_TRUE(oracle);
     GpuResolve gpu(*oracle);
-    for (const StripBuffer& sb : sbs) {
-      const StripBuffer* steps[] = {&sb};
-      want.push_back(run(*oracle, gpu, steps));
+    for (size_t f = 0; f < nf; ++f) {
+      const StripBuffer* steps[] = {&sbs[f]};
+      want.push_back(run(*oracle, gpu, steps, entity_of(f)));
     }
     EXPECT_EQ(oracle->errorCount(), 0u);
   }
@@ -280,30 +281,37 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
     uint32_t slot = slots.acquire();
     const StripBuffer* steps[] = {&sbs[f]};
     rhi::CommandEncoder* enc = dev_->beginCommands();
-    GpuOutput out = gpu.record(*enc, slot, steps);
+    const bool ent = entity_of(f);
+    GpuOutput out = gpu.record(*enc, slot, steps, ent);
     if (out.steps == 0) {  // an empty overlay records nothing
       slots.release(slot, dev_->submit(enc));
       continue;
     }
-    uint64_t ob = uint64_t(out.width) * out.height * kY5RecordBytes, eb = uint64_t(out.width) * out.height * 4;
-    if (ro[slot]) dev_->destroy(ro[slot]), dev_->destroy(re[slot]);
+    EXPECT_EQ(out.entity != nullptr, ent) << "frame " << f;
+    uint64_t ob = uint64_t(out.width) * out.height * kY5RecordBytes, eb = ent ? uint64_t(out.width) * out.height * 4 : 0;
+    if (ro[slot]) dev_->destroy(ro[slot]);
+    if (re[slot]) dev_->destroy(re[slot]);
     ro[slot] = dev_->createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
-    re[slot] = dev_->createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"});
+    re[slot] = ent ? dev_->createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"}) : nullptr;
     enc->copyBufferToBuffer(out.overlay, 0, ro[slot], 0, ob);
-    enc->copyBufferToBuffer(out.entity, 0, re[slot], 0, eb);
+    if (ent) enc->copyBufferToBuffer(out.entity, 0, re[slot], 0, eb);
     const void* po = dev_->mapRead(ro[slot]);
-    const void* pe = dev_->mapRead(re[slot]);
+    const void* pe = ent ? dev_->mapRead(re[slot]) : nullptr;
     Readback* dst = &got[f];
     slots.release(slot, dev_->submit(enc), [dst, po, pe, ob, eb] {
       dst->overlay.resize(ob / 4);
-      dst->entity.resize(eb / 4);
       std::memcpy(dst->overlay.data(), po, ob);
-      std::memcpy(dst->entity.data(), pe, eb);
+      if (pe) {
+        dst->entity.resize(eb / 4);
+        std::memcpy(dst->entity.data(), pe, eb);
+      }
     });
   }
   slots.drain();
-  for (rhi::Buffer* b : ro) dev_->destroy(b);
-  for (rhi::Buffer* b : re) dev_->destroy(b);
+  for (rhi::Buffer* b : ro)
+    if (b) dev_->destroy(b);
+  for (rhi::Buffer* b : re)
+    if (b) dev_->destroy(b);
   for (size_t f = 0; f < nf; ++f) {
     EXPECT_EQ(got[f].overlay, want[f].overlay) << "frame " << f;
     EXPECT_EQ(got[f].entity, want[f].entity) << "frame " << f;

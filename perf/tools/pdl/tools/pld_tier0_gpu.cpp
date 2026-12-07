@@ -172,10 +172,23 @@ std::string blake3_hex(const void* a, size_t na, const void* b, size_t nb) {
   return s;
 }
 
-// The reader's own message names the path when the file cannot be opened; this names no path.
-perf::pdl::File read_input(const std::string& path) {
-  if (!fs::is_regular_file(path)) throw std::runtime_error("an input is not a readable file");
-  return perf::pdl::read(path);
+// Inputs are named by position, never by path (a job's output is public; perf::pdl::read's own
+// message names the path). Parse errors name only byte offsets and record indices.
+perf::pdl::File read_input(const std::string& path, size_t index) {
+  const std::string which = "input " + std::to_string(index + 1);
+  std::vector<uint8_t> bytes;
+  std::FILE* fp = fs::is_regular_file(path) ? std::fopen(path.c_str(), "rb") : nullptr;
+  if (!fp) throw std::runtime_error(which + " is not a readable file");
+  uint8_t tmp[1 << 16];
+  for (size_t k; (k = std::fread(tmp, 1, sizeof tmp, fp)) > 0;) bytes.insert(bytes.end(), tmp, tmp + k);
+  const bool bad = std::ferror(fp);
+  std::fclose(fp);
+  if (bad) throw std::runtime_error(which + " cannot be read");
+  try {
+    return perf::pdl::parse(bytes);
+  } catch (const std::exception& e) {
+    throw std::runtime_error(which + ": " + e.what());
+  }
 }
 
 struct Args {
@@ -222,7 +235,7 @@ struct Frame {
 Frame resolve_on_gpu(rhi::Device& dev, GpuResolve& gpu, const StripBuffer& sb) {
   rhi::CommandEncoder* enc = dev.beginCommands();
   const StripBuffer* steps[] = {&sb};
-  GpuOutput out = gpu.record(*enc, 0, steps);
+  GpuOutput out = gpu.record(*enc, 0, steps, true);  // the check compares entity (FD15)
   if (out.steps == 0) {  // an empty overlay (Y5): every record and entity zero
     dev.wait(dev.submit(enc));
     return {std::vector<uint32_t>(size_t(sb.width) * size_t(sb.height) * 4, 0u), std::vector<uint32_t>(size_t(sb.width) * size_t(sb.height), 0u)};
@@ -246,6 +259,8 @@ Frame resolve_on_gpu(rhi::Device& dev, GpuResolve& gpu, const StripBuffer& sb) {
 
 int cmd_check(const Args& a) {
   if (a.files.empty() || a.out.empty()) throw std::runtime_error("check needs FILE.pdl... and --out");
+  std::vector<perf::pdl::File> inputs;  // read before any device work: a bad input stops at once
+  for (size_t i = 0; i < a.files.size(); ++i) inputs.push_back(read_input(a.files[i], i));
   auto dev = make_device(a, true);
   GpuResolve gpu(*dev);
   ThreadPool pool(a.threads);
@@ -257,9 +272,9 @@ int cmd_check(const Args& a) {
   for (const auto& w : split(a.widths)) widths.push_back(std::stoi(w));
   uint64_t cases = 0, failed = 0, width_diffs = 0, bs_mismatch = 0, entity_mismatch = 0, over_one = 0, pixels = 0;
   int max_code = 0;
-  for (const std::string& file_name : a.files) {
-    perf::pdl::File file = read_input(file_name);
-    const std::string stem = fs::path(file_name).stem().string();
+  for (size_t fi = 0; fi < a.files.size(); ++fi) {
+    const perf::pdl::File& file = inputs[fi];
+    const std::string stem = fs::path(a.files[fi]).stem().string();
     for (const auto& s : split(a.scales)) {
       float scale = std::stof(s);
       for (uint32_t fr : parse_frames(a.frames, file.frame_count)) {
@@ -326,9 +341,9 @@ int cmd_check(const Args& a) {
 
 int cmd_replay(const Args& a) {
   if (a.files.size() != 1) throw std::runtime_error("replay needs one FILE.pdl");
+  perf::pdl::File file = read_input(a.files[0], 0);
   auto dev = make_device(a, false);
   if (!dev->caps().timestamps) throw std::runtime_error("the device has no timestamps that bracket work");
-  perf::pdl::File file = read_input(a.files[0]);
   const std::vector<uint32_t> frames = parse_frames(a.frames, file.frame_count);
   ThreadPool pool(a.threads);
   StripBuilder builder(pool);
@@ -457,7 +472,7 @@ int main(int argc, char** argv) {
     if (cmd == "replay") return cmd_replay(a);
     throw std::runtime_error("unknown command " + cmd);
   } catch (const std::exception& e) {
-    // Messages name no path: the tool's own, and the reader's past read_input's check.
+    // Messages name no path: the tool's own, and read_input's, which names inputs by position.
     std::fprintf(stderr, "pld-tier0-gpu: stopped (%s)\n", e.what());
     return 2;
   }

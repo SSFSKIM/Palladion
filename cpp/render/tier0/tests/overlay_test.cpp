@@ -45,28 +45,21 @@ TEST(Overlay, FrameUnitsMapToPixelsFromTheCentreWithYUp) {
   EXPECT_EQ(o.entity[size_t(100) * 320 + 100], 7u);
 }
 
-TEST(Overlay, AStrokeIsTheNonZeroFillOfItsOutlineWhateverItsFillRule) {
+TEST(Overlay, AStrokeIsTheNonZeroFillOfItsOutline) {
   // The width is in frame units after the draw's transform: a transform that scales by 3 does not
   // widen the line. A horizontal line at y = 0 of width 0.5 covers rows 85..94 at 20 px per unit.
-  auto line = [](S::FillRule rule) {
-    SnapshotScene s(16, 9);
-    auto d = inline_draw(Outline().move(-1, 0).line(1, 0).line(-0.5f, 0), {1, 1, 1, 1}, 1, 2);  // doubles back
-    d->transform = affine2f(3, 0, 0, 3, 0, 0);
-    d->stroke = std::make_unique<S::StrokeT>();
-    d->stroke->width = 0.5f;
-    d->fill_rule = rule;
-    s.step().draws.push_back(std::move(d));
-    return s;
-  };
-  SnapshotScene nz = line(S::FillRule::NonZero), eo = line(S::FillRule::EvenOdd);
-  ASSERT_TRUE(palladion::ir::validate_snapshot(eo.pack(), 1).items().empty());
-  OverlayLists a = lists_of(nz, 320, 180), b = lists_of(eo, 320, 180);
-  ThreadPool pool(2);
-  StripBuilder builder(pool);
-  StripBuffer sa, sb;
-  builder.build(a.steps[0], {}, sa);
-  builder.build(b.steps[0], {}, sb);
-  EXPECT_TRUE(sa.same_content(sb));
+  // A stroked draw holds NonZero (the schema's ruling; K1's validator refuses EvenOdd on one).
+  SnapshotScene line(16, 9);
+  auto d = inline_draw(Outline().move(-1, 0).line(1, 0).line(-0.5f, 0), {1, 1, 1, 1}, 1, 2);  // doubles back
+  d->transform = affine2f(3, 0, 0, 3, 0, 0);
+  d->stroke = std::make_unique<S::StrokeT>();
+  d->stroke->width = 0.5f;
+  d->fill_rule = S::FillRule::NonZero;
+  line.step().draws.push_back(std::move(d));
+  ASSERT_TRUE(palladion::ir::validate_snapshot(line.pack(), 1).items().empty());
+  OverlayLists a = lists_of(line, 320, 180);
+  ASSERT_EQ(a.steps[0].draws.size(), 1u);
+  EXPECT_EQ(a.steps[0].draws[0].rule, FillRule::NonZero);
   Overlay o = resolved(a.steps[0]);
   for (int y = 80; y < 100; ++y) EXPECT_EQ(px(o, 160, y)[3], y >= 85 && y < 95 ? 1.f : 0.f) << y;
   // the doubled-back stretch is covered once, not cancelled

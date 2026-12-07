@@ -80,7 +80,7 @@ struct StepUniforms {  // tier0_resolve.slang's Uniforms
   uint32_t tiles_x, wide_w, width, height;
   uint32_t tile_base, cmd_base, data_base, paint_base;
   uint32_t simple_base, simple_n, complex_base, complex_n;
-  uint32_t sample_bits, out_base, write_entity, pad;
+  uint32_t sample_bits, out_base, pad0, pad1;
 };
 static_assert(sizeof(StepUniforms) == 64);
 static_assert(sizeof(Paint) == 32);
@@ -93,10 +93,16 @@ struct GpuResolve::Impl {
   rhi::BindGroupLayout* layout = nullptr;
   rhi::ComputePipeline* simple = nullptr;
   rhi::ComputePipeline* complex = nullptr;
+  // The `_entity` entry points, over group 0 and group 1 (the entity buffer): only a pass that writes
+  // the entity buffer declares it (a declared write a pass does not perform is not allowed).
+  rhi::BindGroupLayout* entity_layout = nullptr;
+  rhi::ComputePipeline* simple_entity = nullptr;
+  rhi::ComputePipeline* complex_entity = nullptr;
 
   struct Slot {
     rhi::Buffer *words = nullptr, *paints = nullptr, *uniforms = nullptr, *overlay = nullptr, *entity = nullptr;
     std::vector<rhi::BindGroup*> groups;  // per step, over the buffers above
+    rhi::BindGroup* entity_group = nullptr;  // over `entity`
     std::vector<uint32_t> words_host;
     std::vector<Paint> paints_host;
     std::vector<uint8_t> uniforms_host;
@@ -107,24 +113,34 @@ struct GpuResolve::Impl {
     const rhi::ShaderSource& src = shaders::tier0_resolve();
     module = rhi::createShaderModule(dev, src);
     layout = rhi::createBindGroupLayout(dev, src, 0);
-    if (!module || !layout) throw std::runtime_error("tier0: the device refused the resolve module");
+    entity_layout = rhi::createBindGroupLayout(dev, src, 1);
+    if (!module || !layout || !entity_layout) throw std::runtime_error("tier0: the device refused the resolve module");
     rhi::BindGroupLayout* layouts[] = {layout};
+    rhi::BindGroupLayout* both[] = {layout, entity_layout};
     simple = dev.createComputePipeline({{module, "resolve_simple"}, layouts, "tier0.resolve_simple"});
     complex = dev.createComputePipeline({{module, "resolve_complex"}, layouts, "tier0.resolve_complex"});
-    if (!simple || !complex) throw std::runtime_error("tier0: the device refused the resolve pipelines");
+    simple_entity = dev.createComputePipeline({{module, "resolve_simple_entity"}, both, "tier0.resolve_simple_entity"});
+    complex_entity = dev.createComputePipeline({{module, "resolve_complex_entity"}, both, "tier0.resolve_complex_entity"});
+    if (!simple || !complex || !simple_entity || !complex_entity)
+      throw std::runtime_error("tier0: the device refused the resolve pipelines");
   }
 
   ~Impl() {
     for (Slot& s : slots) release(s, true);
     if (simple) dev.destroy(simple);
     if (complex) dev.destroy(complex);
+    if (simple_entity) dev.destroy(simple_entity);
+    if (complex_entity) dev.destroy(complex_entity);
     if (layout) dev.destroy(layout);
+    if (entity_layout) dev.destroy(entity_layout);
     if (module) dev.destroy(module);
   }
 
   void drop_groups(Slot& s) {
     for (rhi::BindGroup* g : s.groups) dev.destroy(g);
     s.groups.clear();
+    if (s.entity_group) dev.destroy(s.entity_group);
+    s.entity_group = nullptr;
   }
 
   void release(Slot& s, bool all) {
@@ -134,12 +150,13 @@ struct GpuResolve::Impl {
       if (b) dev.destroy(b);
   }
 
-  // `b` holds at least `size` bytes; a buffer that grows is replaced (its groups with it).
-  void ensure(Slot& s, rhi::Buffer*& b, uint64_t size, uint32_t usage, const char* label) {
+  // `b` holds at least `size` bytes; a buffer that grows is replaced (its groups with it). It grows
+  // to a power of two, capped at `cap` (the binding limit; size <= cap), and is kept for the slot.
+  void ensure(Slot& s, rhi::Buffer*& b, uint64_t size, uint64_t cap, uint32_t usage, const char* label) {
     size = std::max<uint64_t>(size, 256);
     if (b && b->desc.size >= size) return;
     if (b) dev.destroy(b);
-    uint64_t grown = std::bit_ceil(size);
+    uint64_t grown = std::max(size, std::min(std::bit_ceil(size), cap));
     b = dev.createBuffer({grown, usage, label});
     if (!b) throw std::runtime_error(std::string("tier0: cannot allocate ") + label);
     drop_groups(s);
@@ -187,42 +204,52 @@ struct GpuResolve::Impl {
       S.paints_host.insert(S.paints_host.end(), sb.paints.begin(), sb.paints.end());
       u.sample_bits = sb.sample_bits;
       u.out_base = i * W * H;
-      u.write_entity = entity && i == 0;
       std::memcpy(&S.uniforms_host[size_t(kUniformStride) * i], &u, sizeof u);
     }
     const uint64_t words_bytes = S.words_host.size() * 4, paints_bytes = S.paints_host.size() * sizeof(Paint);
-    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = entity ? uint64_t(W) * H * 4 : 4;
+    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = uint64_t(W) * H * 4;
     if (words_bytes > limit || paints_bytes > limit || overlay_bytes > limit)
       throw std::length_error("tier0: the frame exceeds the device's storage binding size");
 
     using namespace rhi;
-    ensure(S, S.words, words_bytes, kBufStorage | kBufCopyDst, "tier0.words");
-    ensure(S, S.paints, paints_bytes, kBufStorage | kBufCopyDst, "tier0.paints");
-    ensure(S, S.uniforms, S.uniforms_host.size(), kBufUniform | kBufCopyDst, "tier0.uniforms");
-    ensure(S, S.overlay, overlay_bytes, kBufStorage | kBufCopySrc, "tier0.overlay");
-    ensure(S, S.entity, entity_bytes, kBufStorage | kBufCopySrc, "tier0.entity");
+    ensure(S, S.words, words_bytes, limit, kBufStorage | kBufCopyDst, "tier0.words");
+    ensure(S, S.paints, paints_bytes, limit, kBufStorage | kBufCopyDst, "tier0.paints");
+    ensure(S, S.uniforms, S.uniforms_host.size(), UINT64_MAX, kBufUniform | kBufCopyDst, "tier0.uniforms");
+    ensure(S, S.overlay, overlay_bytes, limit, kBufStorage | kBufCopySrc, "tier0.overlay");
+    if (entity) ensure(S, S.entity, entity_bytes, limit, kBufStorage | kBufCopySrc, "tier0.entity");
     dev.writeBuffer(S.words, 0, S.words_host.data(), words_bytes);
     if (paints_bytes) dev.writeBuffer(S.paints, 0, S.paints_host.data(), paints_bytes);
     dev.writeBuffer(S.uniforms, 0, S.uniforms_host.data(), S.uniforms_host.size());
 
     while (S.groups.size() < n) {
       uint64_t off = kUniformStride * S.groups.size();
-      BindGroupEntry e[5] = {
-          {0, S.uniforms, off, sizeof(StepUniforms)}, {1, S.words}, {2, S.paints}, {3, S.overlay}, {4, S.entity}};
+      BindGroupEntry e[4] = {{0, S.uniforms, off, sizeof(StepUniforms)}, {1, S.words}, {2, S.paints}, {3, S.overlay}};
       BindGroup* g = dev.createBindGroup({layout, e, "tier0.resolve"});
       if (!g) throw std::runtime_error("tier0: cannot create the resolve's bind group");
       S.groups.push_back(g);
     }
+    if (entity && !S.entity_group) {
+      BindGroupEntry e[1] = {{0, S.entity}};
+      S.entity_group = dev.createBindGroup({entity_layout, e, "tier0.entity"});
+      if (!S.entity_group) throw std::runtime_error("tier0: cannot create the entity's bind group");
+    }
 
-    ComputePass* pass = enc.beginComputePass({std::span<BindGroup* const>(S.groups.data(), n), "tier0.resolve"});
+    // The pass declares the entity group only when it writes the entity buffer (step 0's dispatches);
+    // every wide tile is in one of the two lists, so a declared resource is always written.
+    std::vector<BindGroup*> declared(S.groups.begin(), S.groups.begin() + n);
+    if (entity) declared.push_back(S.entity_group);
+    ComputePass* pass = enc.beginComputePass({declared, "tier0.resolve"});
     for (uint32_t i = 0; i < n; ++i) {
       const StripBuffer& sb = *steps[i];
+      const bool ent = entity && i == 0;
       const uint32_t tpg = kGroupThreads / (uint32_t(sb.wide_w) * kTileRows);  // wide tiles per group
-      for (auto [pipe, count] : {std::pair{simple, sb.simple.size()}, std::pair{complex, sb.complex.size()}}) {
+      for (auto [pipe, count] : {std::pair{ent ? simple_entity : simple, sb.simple.size()},
+                                 std::pair{ent ? complex_entity : complex, sb.complex.size()}}) {
         if (!count) continue;
         uint32_t groups = uint32_t((count + tpg - 1) / tpg);
         pass->setPipeline(pipe);
         pass->setBindGroup(0, S.groups[i]);
+        if (ent) pass->setBindGroup(1, S.entity_group);
         pass->dispatch(std::min(groups, 65535u), (groups + 65534u) / 65535u, 1);
       }
     }

@@ -3,7 +3,8 @@
 // resolve (spike/s1 at 5197ba0, shaders/resolve.slang) to C1's scope: solid paints, no layers,
 // clips, gradients or images, a transparent base, and the entity index of FD5.
 //
-// Two entry points: `resolve_simple` over the wide tiles with no complex 4 x 4 tile, where each
+// Two entry points (and their `_entity` forms, which also write FD5's entity buffer in group 1):
+// `resolve_simple` over the wide tiles with no complex 4 x 4 tile, where each
 // pixel has at most one partially covering command and coverage composites as an alpha, and
 // `resolve_complex` over the rest, where the pixels of complex 4 x 4 tiles keep up to KF
 // fragments (a sample set with one premultiplied colour each) and the others take the simple
@@ -14,8 +15,8 @@
 // paints are staged in group memory a chunk at a time (S1: the L4 prefers it there).
 //
 // Output (Y5, palladion/render/tier0/gpu_resolve.h): per pixel a uint4 of halves, premultiplied
-// colour and alpha (sRGB-encoded), then the alpha at the four 3D sample positions; and, when asked,
-// the entity index. Halves are packed with integer code (half.slang), so SPIR-V needs no 16-bit
+// colour and alpha (sRGB-encoded), then the alpha at the four 3D sample positions; and, from the
+// `_entity` entry points, the entity index. Halves are packed with integer code (half.slang), so SPIR-V needs no 16-bit
 // capability, and rounded to nearest even, which an RGBA16Float store would not do.
 //
 // Arithmetic that the mirror must match bit for bit (FD15: b_s and entity identical) has no sum of
@@ -39,8 +40,7 @@ struct Uniforms {
     uint simple_base, simple_n, complex_base, complex_n;  // wide-tile lists, in words
     uint sample_bits;                                     // byte k: the mask bit of 3D sample position k
     uint out_base;                                        // this step's first record in `overlay`
-    uint write_entity;                                    // 1: this step writes `entity` (the first step)
-    uint pad;
+    uint pad0, pad1;
 };
 
 struct Paint {  // strips.h Paint: 32 bytes
@@ -53,9 +53,15 @@ struct Resolve {
     StructuredBuffer<uint> words;  // tiles, commands, data and the two lists of every step
     StructuredBuffer<Paint> paints;
     RWStructuredBuffer<uint4> overlay;
-    RWStructuredBuffer<uint> entity;
 };
 ParameterBlock<Resolve> gR;
+
+// Group 1, bound only by the `_entity` entry points: FD5's entity buffer, written on request and at
+// the first step only, so a pass that does not write it does not declare it.
+struct EntityOut {
+    RWStructuredBuffer<uint> entity;
+};
+ParameterBlock<EntityOut> gE;
 
 groupshared uint sh_cmd[2 * kChunk];
 groupshared Paint sh_paint[kChunk];
@@ -193,14 +199,14 @@ Site site(uint3 gid, uint lid, uint listBase, uint listN) {
     return s;
 }
 
-void store(Site s, float4 c, Points p) {
+void store<let ENTITY : bool>(Site s, float4 c, Points p) {
     Uniforms U = gR.u;
     if (s.px >= U.width || s.py >= U.height) return;
     uint i = s.py * U.width + s.px;
     float4 b = float4(1.0) - p.t;
     gR.overlay[U.out_base + i] = uint4(f2h(c.x) | (f2h(c.y) << 16), f2h(c.z) | (f2h(c.w) << 16),
                                        f2h(b.x) | (f2h(b.y) << 16), f2h(b.z) | (f2h(b.w) << 16));
-    if (U.write_entity != 0u) gR.entity[i] = p.entity;
+    if (ENTITY) gE.entity[i] = p.entity;
 }
 
 // One command's coverage of this pixel: cov in [0, 1], the 3D sample bits, and for a mask the
@@ -256,7 +262,7 @@ struct Pixel<let COMPLEX : bool> {
 };
 
 // The commands of the pixel's wide tile, in paint order.
-void resolveTile<let COMPLEX : bool>(uint3 gid, uint lid, uint listBase, uint listN) {
+void resolveTile<let COMPLEX : bool, let ENTITY : bool>(uint3 gid, uint lid, uint listBase, uint listN) {
     Uniforms U = gR.u;
     Site s = site(gid, lid, listBase, listN);
     uint start = 0u, count = 0u;
@@ -297,17 +303,29 @@ void resolveTile<let COMPLEX : bool>(uint3 gid, uint lid, uint listBase, uint li
         }
     }
     if (s.tile == ~0u) return;
-    store(s, px.frag ? px.F.mean() : px.fc, px.P);
+    store<ENTITY>(s, px.frag ? px.F.mean() : px.fc, px.P);
 }
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void resolve_simple(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
-    resolveTile<false>(gid, lid, gR.u.simple_base, gR.u.simple_n);
+    resolveTile<false, false>(gid, lid, gR.u.simple_base, gR.u.simple_n);
 }
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void resolve_complex(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
-    resolveTile<true>(gid, lid, gR.u.complex_base, gR.u.complex_n);
+    resolveTile<true, false>(gid, lid, gR.u.complex_base, gR.u.complex_n);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void resolve_simple_entity(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+    resolveTile<false, true>(gid, lid, gR.u.simple_base, gR.u.simple_n);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void resolve_complex_entity(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+    resolveTile<true, true>(gid, lid, gR.u.complex_base, gR.u.complex_n);
 }

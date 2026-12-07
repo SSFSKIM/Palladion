@@ -31,9 +31,17 @@ namespace palladion::render::tier0 {
 // need only live until overlay_lists returns.
 using PathResource = std::function<std::span<const uint8_t>(const schema::Hash256&)>;
 
+// Move-only: `steps` point into `paths`, so a copy's lists would borrow the original's paths. A
+// move keeps them valid (a deque's elements stay where they are when the deque moves).
 struct OverlayLists {
   std::deque<curve::Path> paths;  // the paths the lists borrow
   std::vector<DisplayList> steps;  // one per OverlaySection step, in order
+
+  OverlayLists() = default;
+  OverlayLists(const OverlayLists&) = delete;
+  OverlayLists& operator=(const OverlayLists&) = delete;
+  OverlayLists(OverlayLists&&) = default;
+  OverlayLists& operator=(OverlayLists&&) = default;
 };
 
 // Fills `out` from `snapshot`'s overlay section for a frame of width x height pixels. Strokes are

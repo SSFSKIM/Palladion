@@ -32,3 +32,7 @@ add_executable(pld-tier0-gpu tools/pld_tier0_gpu.cpp)
 target_compile_options(pld-tier0-gpu PRIVATE -Wall -Wextra)
 target_link_libraries(pld-tier0-gpu PRIVATE pld_perf_pdl pld_render_tier0_gpu BLAKE3::blake3 ZLIB::ZLIB)
 set_target_properties(pld-tier0-gpu PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME pld_tier0_gpu_inputs
+  COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tier0_gpu_inputs.py"
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(pld_tier0_gpu_inputs PROPERTIES ENVIRONMENT "PLD_TIER0_GPU=$<TARGET_FILE:pld-tier0-gpu>")

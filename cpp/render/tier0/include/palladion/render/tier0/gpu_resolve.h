@@ -10,8 +10,9 @@
 //   buffers null: the frame has no overlay, and the composite takes its a = 0 branch everywhere.
 //
 //   overlay  Otherwise one storage buffer holding every step: `steps * width * height` records of
-//            16 bytes (four uint32 words), so `steps * width * height * 16` bytes from offset 0 and
-//            no padding. Record (s * height + y) * width + x is step s, pixel (x, y): x left to
+//            16 bytes (four uint32 words), so Y5's bytes are the first `steps * width * height * 16`
+//            from offset 0, with no padding. The buffer itself may be longer (the slot keeps its
+//            capacity across frames, Memory below): bytes past Y5's are unspecified. Record (s * height + y) * width + x is step s, pixel (x, y): x left to
 //            right, y top to bottom (row 0 at the top), at output size. Step s of the n given is
 //            at byte offset s * width * height * 16.
 //              word 0: r | g << 16   premultiplied colour, sRGB-encoded (FD9)
@@ -19,14 +20,18 @@
 //              word 2: b_0 | b_1 << 16
 //              word 3: b_2 | b_3 << 16
 //            each an IEEE binary16 in the low (bits 0-15) or high (bits 16-31) half of its word.
-//            b_i is the overlay's alpha at the device's 3D sample index i, whose positions in the
+//            b_i is the overlay's alpha at the device's 3D sample index i: with t = 1 and, for each
+//            visible draw covering that sample position in paint order, t = t * (1 - a) in float32
+//            (a: the draw's alpha with its opacity folded in), b_i = 1 - t, exactly in that form on
+//            the GPU and in the CPU mirror. The positions in the
 //            pixel (x right, y down, in pixels) are the standard 4x positions of pattern.h:
 //            i = 0 (0.375, 0.125), 1 (0.875, 0.375), 2 (0.125, 0.625), 3 (0.625, 0.875).
 //            A pixel no draw touches is four zero words.
-//   entity   When requested (`entity` = true; FD5 renders it on request), one storage buffer of
-//            `width * height` uint32 in the same pixel order, from step 0: the entity index of the
-//            frontmost draw whose alpha is non-zero at sample position 0 (i = 0 above), 0 for none.
-//            Null when not requested.
+//   entity   Only when requested (`entity` = true; FD5 renders it on request), one storage buffer
+//            of `width * height` uint32 (Y5's bytes the first `width * height * 4`) in the same pixel
+//            order, from step 0: the entity index of the frontmost draw whose alpha is non-zero at
+//            sample position 0 (i = 0 above), 0 for none. Null when not requested, and then no pass
+//            declares it.
 //
 // Rounding. A float becomes a half by one rule, to_half below (half.slang's f2h on the GPU):
 // IEEE binary16 rounded to nearest, ties to even, with subnormals, by integer arithmetic only.
@@ -40,8 +45,10 @@
 // (palladion/rhi/frames.h) a frame reads its slot's output in its own submissions, declaring the
 // buffers as it binds them, and keeps nothing after it releases the slot.
 //
-// Memory. 16 bytes per pixel per step (about 133 MB a step at 3840 x 2160, 33 MB at 1920 x 1080)
-// and 4 bytes per pixel for the entity buffer when requested, per slot, plus the uploaded strips.
+// Memory. Y5 is 16 bytes per pixel per step (about 133 MB a step at 3840 x 2160, 33 MB at 1920 x
+// 1080) and 4 bytes per pixel for the entity buffer when requested. Each slot retains its buffers
+// (and the uploaded strips) at the largest size its frames needed, rounded up to a power of two
+// and capped at the device's storage binding limit.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -102,7 +109,7 @@ class GpuResolve {
   // `entity`: also write the entity buffer (FD5 renders it on request; without it the resolve
   // writes 16 bytes a pixel instead of 20).
   GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps,
-                   bool entity = true);
+                   bool entity = false);
 
   uint32_t slots() const;
 
