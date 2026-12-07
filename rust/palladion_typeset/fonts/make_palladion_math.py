@@ -84,6 +84,7 @@ TFM_SHA256 = {
     "cmmi7": "ce55681703aae565f17286d800ea9780223132589bdbaeda1751b869aba26a38",
     "cmmi5": "8839e40838381a0a3c976bdd5becf72afd60bde5a965c3d9b985c3479c6cf75e",
     "cmex10": "0890bccea1dd4d27f001ac30e86c63af35bc803e0557c35aafb1903c8d208e92",
+    "cmex7": "373172fe340e4aede5129b89d65f576bfb1fe6932bd55c38f60bcaa84f3d1188",
     "cmr10": "87f2d8981927644cbecaf3d639e96e348ea4e7be49d8804468bd8ba9ff3f5244",
     "cmr7": "28f9f4d237bdae4babef4a59d90f17686a09d6f9df0b2c3c23b2ba15f20eee82",
     "cmr5": "581be818f67bd11a1792d05e129abe3ea30c5cbdfce3bed8da7c5fb50f5ba95b",
@@ -177,6 +178,16 @@ TFM_CHARS = {
              0o171: 0x2020, 0o172: 0x2021, 0o173: 0x00B6, 0o174: 0x2663, 0o175: 0x25C7,
              0o176: 0x2661, 0o177: 0x2660},
 }
+# 7. The large operators in text size (cmex '106-'127, '140: \bigsqcup \oint \bigodot
+# \bigoplus \bigotimes \sum \prod \int \bigcup \bigcap \biguplus \bigwedge \bigvee
+# \coprod) take, in scripts, cmex7's metrics: amsmath declares cmex at sizes below 8 pt
+# as cmex7 (`<-8>cmex7`, scaled to 5 pt one level down), which is wider in proportion
+# than cmex10 (\sum 1.2004 em of its size against 1.0556). Their glyphs are extended
+# shapes, whose advance Typst takes to include the italic correction, so the advance is
+# CHARWD + CHARIC; the outline is centred (cmex10's design at script scale).
+CMEX_OPS = {0o106: 0x2A06, 0o110: 0x222E, 0o112: 0x2A00, 0o114: 0x2A01, 0o116: 0x2A02,
+            0o120: 0x2211, 0o121: 0x220F, 0o122: 0x222B, 0o123: 0x22C3, 0o124: 0x22C2,
+            0o125: 0x2A04, 0o126: 0x22C0, 0o127: 0x22C1, 0o140: 0x2210}
 SUFFIXES = (".st", ".sts")
 # \emptyset \Re \Im \bigtriangleup \bigtriangledown \amalg \diamondsuit
 OTHER_DESIGN = {("cmsy", p) for p in (0o073, 0o074, 0o075, 0o064, 0o065, 0o161, 0o175)}
@@ -339,12 +350,15 @@ def script_metrics(font, ssty):
     before = {g: r.Value for g, r in zip(corrections.Coverage.glyphs, corrections.ItalicsCorrection)}
     italics, rows, done = {}, [], {}
     cmap = font.getBestCmap()
-    for family, chars in TFM_CHARS.items():
-        metrics = [tfm(family + size) for _, size in SIZES]
+    fonts = [(family, chars, [tfm(family + size) for _, size in SIZES], 0) for family, chars in TFM_CHARS.items()]
+    fonts.append(("cmex", CMEX_OPS, [tfm("cmex10"), tfm("cmex7"), tfm("cmex7")], 1))
+    for family, chars, metrics, first in fonts:
         for position, code in sorted(chars.items()):
             base = cmap[code]
-            for level, (suffix, size) in enumerate(SIZES):
+            for level, (suffix, size) in list(enumerate(SIZES))[first:]:
                 wd, _, _, ic = metrics[level][position]
+                if family == "cmex":
+                    wd += ic  # an extended shape's advance includes its italic correction
                 advance, correction = round(wd * 1000), round(ic * 1000)
                 glyph = base if level == 0 else ssty.get(base, (None, None))[level - 1]
                 made = glyph is None
@@ -542,7 +556,7 @@ def main(src, dst, record_path, kerns_path):
     sort_math(font)
     set_italics(font, italics)
     with open(record_path, "w") as f:
-        f.write("# Palladion Math: the advances and italic corrections change 6 sets from the TFM files\n"
+        f.write("# Palladion Math: the advances and italic corrections changes 6 and 7 set from the TFM files\n"
                 "# (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,\n"
                 "# octal position, size (pt), old advance, new advance, 'new' for a variant made from\n"
                 "# the 10 pt outline, old italic correction, new italic correction; 1/1000 em.\n")

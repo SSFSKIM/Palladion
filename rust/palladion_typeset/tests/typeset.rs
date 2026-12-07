@@ -444,6 +444,11 @@ fn script_glyphs_take_the_seven_and_five_point_widths() {
         (r"x^{\Im z}", 1.489),
         // the radical in a script is cmsy7's
         (r"x^{\sqrt{y}}", 1.630),
+        // a large operator in a script is cmex7's (amsmath's <-8>cmex7)
+        (r"x_{\sum_{i}a_i}", 2.491),
+        (r"x^{\int_0^1 f}", 2.031),
+        (r"x^{\bigoplus y}", 1.954),
+        (r"x^{y^{\sum z}}", 2.003),
         (r"e^{-2k}", 1.840),
         (r"2^{n+1}", 1.889),
         (r"x^{a=b}", 1.920),

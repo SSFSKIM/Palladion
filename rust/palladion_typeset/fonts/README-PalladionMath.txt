@@ -101,7 +101,17 @@ METAFONT sources.
      other position of cmr, cmmi and cmsy with the reason it is not
      corrected (a text character, a math accent, a position whose math
      code points elsewhere, one of changes 2 and 3, or residue).
-  7. The font is renamed, as the GUST Font License requests: family
+  7. The large operators of text size (\sum \prod \coprod \int \oint
+     \bigcup \bigcap \biguplus \bigsqcup \bigwedge \bigvee \bigodot
+     \bigoplus \bigotimes) take, in scripts, the width and italic
+     correction of cmex7, which amsmath loads below 8 pt (scaled to 5 pt
+     one level down) and which is wider in proportion than cmex10 (\sum
+     1.2004 em of its size against 1.0556). 28 script variants are added,
+     the 10 pt outline at script scale centred in cmex7's advance (CHARWD
+     plus CHARIC: Typst takes an extended shape's advance to include its
+     italic correction); PalladionMath-metrics.tsv lists them (family
+     cmex). The metric is exact, the outline is not cmex7's design.
+  8. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
      names; none of them names the original or its source, which the

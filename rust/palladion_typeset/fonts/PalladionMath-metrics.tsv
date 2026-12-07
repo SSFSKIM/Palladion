@@ -1,4 +1,4 @@
-# Palladion Math: the advances and italic corrections change 6 sets from the TFM files
+# Palladion Math: the advances and italic corrections changes 6 and 7 set from the TFM files
 # (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,
 # octal position, size (pt), old advance, new advance, 'new' for a variant made from
 # the 10 pt outline, old italic correction, new italic correction; 1/1000 em.
@@ -542,3 +542,31 @@ heartsuitwhite.st	cmsy	176	7	778	893	new	0	0
 heartsuitwhite.sts	cmsy	176	5	778	1083	new	0	0
 spade.st	cmsy	177	7	778	893	new	0	0
 spade.sts	cmsy	177	5	778	1083	new	0	0
+uni2A06.st	cmex	106	7	833	954	new	0	0
+uni2A06.sts	cmex	106	5	833	954	new	0	0
+contourintegral.st	cmex	110	7	665	770	new	0	215
+contourintegral.sts	cmex	110	5	665	770	new	0	215
+uni2A00.st	cmex	112	7	1111	1262	new	0	0
+uni2A00.sts	cmex	112	5	1111	1262	new	0	0
+uni2A01.st	cmex	114	7	1111	1262	new	0	0
+uni2A01.sts	cmex	114	5	1111	1262	new	0	0
+uni2A02.st	cmex	116	7	1111	1262	new	0	0
+uni2A02.sts	cmex	116	5	1111	1262	new	0	0
+summation.st	cmex	120	7	1056	1200	new	0	0
+summation.sts	cmex	120	5	1056	1200	new	0	0
+product.st	cmex	121	7	944	1077	new	0	0
+product.sts	cmex	121	5	944	1077	new	0	0
+integral.st	cmex	122	7	665	770	new	0	215
+integral.sts	cmex	122	5	665	770	new	0	215
+uni22C3.st	cmex	123	7	833	954	new	0	0
+uni22C3.sts	cmex	123	5	833	954	new	0	0
+uni22C2.st	cmex	124	7	833	954	new	0	0
+uni22C2.sts	cmex	124	5	833	954	new	0	0
+uni2A04.st	cmex	125	7	833	954	new	0	0
+uni2A04.sts	cmex	125	5	833	954	new	0	0
+uni22C0.st	cmex	126	7	833	954	new	0	0
+uni22C0.sts	cmex	126	5	833	954	new	0	0
+uni22C1.st	cmex	127	7	833	954	new	0	0
+uni22C1.sts	cmex	127	5	833	954	new	0	0
+uni2210.st	cmex	140	7	944	1077	new	0	0
+uni2210.sts	cmex	140	5	944	1077	new	0	0
