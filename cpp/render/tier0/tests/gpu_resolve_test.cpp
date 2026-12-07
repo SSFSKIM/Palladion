@@ -63,6 +63,10 @@ struct Readback {
 Readback run(rhi::Device& dev, palladion::render::tier0::GpuResolve& gpu, std::span<const StripBuffer* const> steps) {
   rhi::CommandEncoder* enc = dev.beginCommands();
   GpuOutput out = gpu.record(*enc, 0, steps);
+  if (out.steps == 0) {  // an empty overlay: nothing recorded, nothing to read
+    dev.wait(dev.submit(enc));
+    return {};
+  }
   uint64_t ob = uint64_t(out.steps) * out.width * out.height * kY5RecordBytes, eb = uint64_t(out.width) * out.height * 4;
   rhi::Buffer* ro = dev.createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
   rhi::Buffer* re = dev.createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"});
@@ -233,16 +237,30 @@ TEST_P(GpuResolveTest, WithoutTheEntityBufferTheRecordsAreTheSame) {
 }
 
 TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
-  // Six different frames through three slots under derived synchronisation, against the same
-  // frames one at a time on an oracle device; frame sizes change on the way, so slots regrow.
+  // Frames through three slots under derived synchronisation, against the same frames one at a
+  // time on an oracle device. Frame sizes change on the way, so slots regrow, and every "nothing to
+  // do" path sits between non-empty frames: a frame with no complex wide tile (analytic), one with
+  // no simple wide tile (a single wide tile where two draws meet), and empty overlays.
   std::deque<Scene> scenes;  // a Scene's draws point into it: never copied
   for (int f = 0; f < 6; ++f) scenes.push_back(busy_scene(float(f) * 3.5f));
+  Scene& tiny = scenes.emplace_back(8, 4);
+  tiny.add(polygon({{0.3f, 0.2f}, {7.6f, 1.1f}, {1.2f, 3.7f}}), {1, 0.5f, 0, 0.7f});
+  tiny.add(polygon({{6.9f, 0.4f}, {7.8f, 3.9f}, {0.4f, 2.8f}}), {0, 0.4f, 1, 0.6f});
+  Scene& empty = scenes.emplace_back(333, 190);
   std::vector<StripBuffer> sbs;
   for (int f = 0; f < 6; ++f) {
     DisplayList l = scenes[size_t(f)].list;
     if (f >= 3) l.width = 333, l.height = 190;
-    sbs.push_back(strips(l, f % 2 ? Mode::Mask64 : Mode::Hybrid64, f % 3 ? 8 : 64));
+    sbs.push_back(strips(l, f == 1 ? Mode::Analytic : f % 2 ? Mode::Mask64 : Mode::Hybrid64, f % 3 ? 8 : 64));
+    if (f == 1) EXPECT_TRUE(sbs.back().complex.empty());
+    if (f == 2 || f == 4) sbs.push_back(strips(empty.list, Mode::Hybrid64, 8));
+    if (f == 3) {
+      sbs.push_back(strips(tiny.list, Mode::Hybrid64, 8));
+      EXPECT_TRUE(sbs.back().simple.empty());
+      EXPECT_FALSE(sbs.back().complex.empty());
+    }
   }
+  const size_t nf = sbs.size();
   std::vector<Readback> want;
   {
     auto oracle = device(GetParam(), rhi::SyncMode::Oracle);
@@ -257,12 +275,16 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
   GpuResolve gpu(*dev_, 3);
   rhi::FrameSlots slots(*dev_, 3);
   std::vector<rhi::Buffer*> ro(3), re(3);
-  std::vector<Readback> got(6);
-  for (int f = 0; f < 6; ++f) {
+  std::vector<Readback> got(nf);
+  for (size_t f = 0; f < nf; ++f) {
     uint32_t slot = slots.acquire();
-    const StripBuffer* steps[] = {&sbs[size_t(f)]};
+    const StripBuffer* steps[] = {&sbs[f]};
     rhi::CommandEncoder* enc = dev_->beginCommands();
     GpuOutput out = gpu.record(*enc, slot, steps);
+    if (out.steps == 0) {  // an empty overlay records nothing
+      slots.release(slot, dev_->submit(enc));
+      continue;
+    }
     uint64_t ob = uint64_t(out.width) * out.height * kY5RecordBytes, eb = uint64_t(out.width) * out.height * 4;
     if (ro[slot]) dev_->destroy(ro[slot]), dev_->destroy(re[slot]);
     ro[slot] = dev_->createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
@@ -271,7 +293,7 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
     enc->copyBufferToBuffer(out.entity, 0, re[slot], 0, eb);
     const void* po = dev_->mapRead(ro[slot]);
     const void* pe = dev_->mapRead(re[slot]);
-    Readback* dst = &got[size_t(f)];
+    Readback* dst = &got[f];
     slots.release(slot, dev_->submit(enc), [dst, po, pe, ob, eb] {
       dst->overlay.resize(ob / 4);
       dst->entity.resize(eb / 4);
@@ -282,9 +304,10 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
   slots.drain();
   for (rhi::Buffer* b : ro) dev_->destroy(b);
   for (rhi::Buffer* b : re) dev_->destroy(b);
-  for (int f = 0; f < 6; ++f) {
-    EXPECT_EQ(got[size_t(f)].overlay, want[size_t(f)].overlay) << "frame " << f;
-    EXPECT_EQ(got[size_t(f)].entity, want[size_t(f)].entity) << "frame " << f;
+  for (size_t f = 0; f < nf; ++f) {
+    EXPECT_EQ(got[f].overlay, want[f].overlay) << "frame " << f;
+    EXPECT_EQ(got[f].entity, want[f].entity) << "frame " << f;
+    EXPECT_EQ(got[f].overlay.empty(), sbs[f].paints.empty()) << "frame " << f;
   }
   EXPECT_EQ(dev_->syncCounters().fullBarriers, 0u);
 }
