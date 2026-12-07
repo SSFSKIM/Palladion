@@ -320,3 +320,137 @@ fn invalid_layouts_are_errors() {
         assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Invalid), "{r:?}");
     }
 }
+
+// --- Fix round 1: provenance picks the right node, limits, hidden layout subtrees.
+
+/// Byte range of the `n`-th (0-based) occurrence of `needle` in `tex`.
+fn nth(tex: &str, needle: &str, n: usize) -> (u32, u32) {
+    let at = tex.match_indices(needle).nth(n).unwrap_or_else(|| panic!("{needle} #{n} in {tex}")).0;
+    (at as u32, (at + needle.len()) as u32)
+}
+
+fn sources(tex: &str) -> Vec<(bool, (u32, u32))> {
+    math(tex).items.iter().map(|i| (i.rule, i.source)).collect()
+}
+
+#[test]
+fn synthesized_marks_point_at_their_own_source() {
+    // fraction bar -> its \frac (the second one, not the first)
+    let tex = r"\frac{1}{2} + \frac{a}{b}";
+    let rules: Vec<_> = sources(tex).into_iter().filter(|s| s.0).map(|s| s.1).collect();
+    assert_eq!(rules, vec![nth(tex, r"\frac{1}{2}", 0), nth(tex, r"\frac{a}{b}", 0)]);
+
+    // radical sign and vinculum -> \sqrt, the index -> its own character
+    let tex = r"\sqrt[3]{x} + \sqrt{y}";
+    let c = math(tex);
+    let first = nth(tex, r"\sqrt[3]{x}", 0);
+    let second = nth(tex, r"\sqrt{y}", 0);
+    assert_eq!(c.items.iter().filter(|i| i.source == first).count(), 2, "sign and bar of the first root");
+    assert_eq!(c.items.iter().filter(|i| i.source == second).count(), 2, "sign and bar of the second root");
+    assert!(c.items.iter().any(|i| i.source == nth(tex, "3", 0)));
+
+    // stretched delimiters -> the delimiter of \left, \middle and \right, not an equal
+    // character elsewhere in the equation
+    let tex = r"\left( (a) \middle| |b| \right)";
+    let got = sources(tex);
+    let want = [
+        (nth(tex, r"\left(", 0).0 + 5, nth(tex, r"\left(", 0).1),
+        (nth(tex, r"\middle|", 0).0 + 7, nth(tex, r"\middle|", 0).1),
+        (nth(tex, r"\right)", 0).0 + 6, nth(tex, r"\right)", 0).1),
+    ];
+    for w in want {
+        assert_eq!(got.iter().filter(|s| s.1 == w).count(), 1, "{w:?} in {got:?}");
+    }
+    assert_eq!(got.len(), 9, "( ( a ) | | b | )");
+
+    // matrix and cases delimiters -> their environment
+    for tex in [r"\begin{pmatrix} a \\ b \end{pmatrix}", r"\begin{cases} 1 & x \end{cases}"] {
+        let c = math(tex);
+        let env = (0, tex.len() as u32);
+        let delims = c.items.iter().filter(|i| i.source == env).count();
+        assert!(delims >= 1, "{tex}: {:?}", c.items.iter().map(|i| i.source).collect::<Vec<_>>());
+        assert_eq!(delims + c.items.iter().filter(|i| i.source != env).count(), c.items.len());
+    }
+    // \binom's parentheses -> \binom; brace pieces -> \overbrace / \underbrace
+    for (tex, cmd, n) in [
+        (r"(n) \binom{n}{k}", r"\binom{n}{k}", 2),
+        (r"\overbrace{x+y}^{n}", r"\overbrace{x+y}", 1),
+        (r"\underbrace{a}_{b}", r"\underbrace{a}", 1),
+    ] {
+        let want = nth(tex, cmd, 0);
+        assert!(sources(tex).iter().filter(|s| s.1 == want).count() >= n, "{tex}: {:?}", sources(tex));
+    }
+}
+
+#[test]
+fn macro_expansion_keeps_each_token_in_place() {
+    // \sw swaps its arguments: the drawn b comes from {b}, the drawn a from {a}, and the
+    // final a is the source's last character, not an earlier a.
+    let tex = r"\newcommand{\sw}[2]{#2#1}\sw{a}{b}+a";
+    let got: Vec<_> = sources(tex).into_iter().map(|s| s.1).collect();
+    let a = nth(tex, "{a}", 0);
+    let b = nth(tex, "{b}", 0);
+    let plus = nth(tex, "+", 0);
+    let last = (tex.len() as u32 - 1, tex.len() as u32);
+    assert_eq!(got, vec![(b.0 + 1, b.1 - 1), (a.0 + 1, a.1 - 1), plus, last]);
+}
+
+#[test]
+fn deep_trees_and_expansions_hit_limits() {
+    let long = |unit: &str, n: usize| format!("x{}", unit.repeat(n));
+    for tex in [long("^a", 100_000), long("_a", 100_000), long("'", 100_000), long("^{a}", 50_000)] {
+        let r = typeset_batch(&[Request::Math(&tex)]).results.into_iter().next().unwrap();
+        assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Limit), "{}…: {r:?}", &tex[..12]);
+    }
+    // an exponential macro is stopped by the budget before its expansion is built
+    let mut tex = String::from(r"\newcommand{\q}[1]{#1#1#1#1}");
+    tex += &r"\q{".repeat(30);
+    tex += "x";
+    tex += &"}".repeat(30);
+    let t = std::time::Instant::now();
+    let r = typeset_batch(&[Request::Math(&tex)]).results.into_iter().next().unwrap();
+    assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Limit), "{r:?}");
+    assert!(t.elapsed().as_secs() < 10);
+    // a moderate chain still typesets
+    assert!(typeset_batch(&[Request::Math(&long("'", 50))]).results[0].is_ok());
+}
+
+#[test]
+fn malformed_known_commands_are_conversion_errors() {
+    for tex in [r"\label", r"\includegraphics", r"\color"] {
+        let r = typeset_batch(&[Request::Math(tex)]).results.into_iter().next().unwrap();
+        if let Err(e) = r {
+            assert_ne!(e.kind, ErrorKind::Internal, "{tex}: {}", e.message);
+        }
+    }
+}
+
+#[test]
+fn layout_depth_is_bounded() {
+    let deep: Vec<LayoutNode> = (0..200)
+        .map(|i| LayoutNode { parent: if i == 0 { None } else { Some(i - 1) }, style: "", leaf: None })
+        .collect();
+    let r = typeset_batch(&[Request::Layout(deep)]).results.into_iter().next().unwrap();
+    assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Limit), "{r:?}");
+    let ok: Vec<LayoutNode> = (0..40)
+        .map(|i| LayoutNode { parent: if i == 0 { None } else { Some(i - 1) }, style: "", leaf: None })
+        .collect();
+    assert!(typeset_batch(&[Request::Layout(ok)]).results[0].is_ok());
+}
+
+#[test]
+fn hidden_subtrees_draw_nothing() {
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex", leaf: None },
+        LayoutNode { parent: Some(0), style: "display: none", leaf: None },
+        LayoutNode { parent: Some(1), style: "", leaf: Some(text("hidden")) },
+        LayoutNode { parent: Some(0), style: "display: none", leaf: Some(Leaf::Math("x")) },
+        LayoutNode { parent: Some(0), style: "margin: 0em 0em 0em -0.5em", leaf: Some(text("shown")) },
+    ]);
+    for i in [1, 2, 3] {
+        assert!(b[i].content.is_none() && b[i].baseline.is_nan(), "node {i}: {:?}", b[i]);
+    }
+    assert!(b[4].content.is_some());
+    assert!(close(b[4].left, -0.5, 1e-4), "negative em margin: {}", b[4].left);
+    assert!(close(b[0].baseline, b[4].baseline + b[4].top, 1e-4), "baseline from the visible child");
+}

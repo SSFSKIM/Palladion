@@ -14,7 +14,8 @@ use typst::{Library, LibraryExt, World};
 /// parameters, renamed (fonts/README-PalladionMath.txt).
 const MATH_FONT: &[u8] = include_bytes!("../fonts/PalladionMath-Regular.otf");
 pub(crate) const MATH_FAMILY: &str = "Palladion Math";
-/// The text family when a request names none.
+/// The text family when a request names none. The one definition of the default face
+/// (with `font_set` below, the one definition of the linked fonts).
 pub(crate) const TEXT_FAMILY: &str = "New Computer Modern";
 /// Every request is typeset at this size, so 1 em = 10 pt (Manim's reference size).
 pub(crate) const EM_PT: f64 = 10.0;
@@ -37,6 +38,19 @@ const NATIVE: &[&str] = &[
     "frac", "sqrt", "root", "display", "inline", "limits", "overbrace", "underbrace",
     "overbracket", "underbracket", "lr", "class", "stretch",
 ];
+
+/// Every font the library links and resolves families against: the one definition of
+/// the font set. Typst's bundled faces (from the typst-assets crate, through Cargo; never
+/// copied into the repository) minus its copies of New Computer Modern Math, plus
+/// Palladion Math: the math font is the bundled one, and nothing may fall back to the
+/// other math weights silently.
+fn font_set() -> Vec<Font> {
+    typst_assets::fonts()
+        .flat_map(|data| Font::iter(Bytes::new(data)))
+        .filter(|f| f.info().family != "New Computer Modern Math")
+        .chain(Font::iter(Bytes::new(MATH_FONT)))
+        .collect()
+}
 
 pub(crate) struct Shared {
     library: LazyHash<Library>,
@@ -62,13 +76,7 @@ pub(crate) fn shared() -> &'static Shared {
 
 impl Shared {
     fn new() -> Self {
-        // Typst's own copies of New Computer Modern Math are left out: the math font is
-        // the bundled one, and nothing may fall back to the other weights silently.
-        let fonts: Vec<Font> = typst_assets::fonts()
-            .flat_map(|data| Font::iter(Bytes::new(data)))
-            .filter(|f| f.info().family != "New Computer Modern Math")
-            .chain(Font::iter(Bytes::new(MATH_FONT)))
-            .collect();
+        let fonts = font_set();
         let book = FontBook::from_fonts(&fonts);
         let mut files = HashMap::new();
         for (p, text) in SPEC_FILES {

@@ -182,6 +182,12 @@ impl From<String> for ConvertError {
     }
 }
 
+impl From<&str> for ConvertError {
+    fn from(e: &str) -> Self {
+        Self::Str(e.to_owned())
+    }
+}
+
 impl Converter {
     fn convert(
         &mut self,
@@ -728,14 +734,10 @@ impl Converter {
         f: &mut Out,
         cmd: &CmdItem,
     ) -> Result<(), ConvertError> {
-        let arg = cmd
-            .arguments()
-            .next()
-            .expect("\\label command must have one argument");
+        let arg = cmd.arguments().next().ok_or("\\label needs an argument")?;
         // remove { and } then trim
         let label = arg.text().to_string();
-        let label = &label[1..(label.len() - 1)];
-        let label = label.trim();
+        let label = unbrace(&label).trim();
         match self.env {
             LaTeXEnv::None | LaTeXEnv::Itemize | LaTeXEnv::Enumerate => {
                 if matches!(self.mode, LaTeXMode::Text) {
@@ -757,31 +759,20 @@ impl Converter {
         f: &mut Out,
         cmd: &CmdItem,
     ) -> Result<(), ConvertError> {
-        let opt_arg = cmd.arguments().find(|arg| {
-            matches!(
-                arg.first_child().unwrap().kind(),
-                LatexSyntaxKind::ItemBracket
-            )
-        });
+        let first_kind = |arg: &SyntaxNode| arg.first_child().map(|c| c.kind());
+        let opt_arg = cmd.arguments().find(|arg| first_kind(arg) == Some(LatexSyntaxKind::ItemBracket));
         let arg = cmd
             .arguments()
-            .find(|arg| {
-                matches!(
-                    arg.first_child().unwrap().kind(),
-                    LatexSyntaxKind::ItemCurly
-                )
-            })
-            .expect("\\includegraphics command must have one argument");
+            .find(|arg| first_kind(arg) == Some(LatexSyntaxKind::ItemCurly))
+            .ok_or("\\includegraphics needs an argument")?;
         // remove { and } then trim
         let body = arg.text().to_string();
-        let body = &body[1..(body.len() - 1)];
-        let body = body.trim();
+        let body = unbrace(&body).trim();
         f.write_str("#image(")?;
         // optional arguments
         if let Some(opt_arg) = opt_arg {
             let arg_text = opt_arg.text().to_string();
-            let arg_text = &arg_text[1..(arg_text.len() - 1)];
-            let arg_text = arg_text.trim();
+            let arg_text = unbrace(&arg_text).trim();
             // example: \includegraphics[width=0.5\textwidth, height=3cm,
             // angle=45]{example-image} split by comma and convert
             // to key-value pairs
@@ -843,7 +834,7 @@ impl Converter {
 
         // Parse arguments: (model, color, body)
         let (model, color, body) = if cmd_name == "\\color" {
-            let root = cmd.arguments().next().expect("greedy cmd has args");
+            let root = cmd.arguments().next().ok_or("\\color needs an argument")?;
             let mut iter = root.children_with_tokens().peekable();
 
             // Skip trivia
@@ -984,12 +975,16 @@ impl Converter {
             // Typst casts a lone symbol argument to a Symbol without a span; a trailing
             // `#none` keeps it content, so its glyph stays attributed.
             f.buf.push_str(if lone_symbol(&body) { " #none) " } else { ") " });
+            // Records are pushed as their elements end, so those that start at or after
+            // `at` are a suffix of the map: shift only that suffix (each wrap costs the
+            // atom's own records, not the whole equation's).
             let shift = prefix.len() as u32;
-            for r in f.map.iter_mut() {
-                if r.t0 as usize >= at {
-                    r.t0 += shift;
-                    r.t1 += shift;
+            for r in f.map.iter_mut().rev() {
+                if (r.t0 as usize) < at {
+                    break;
                 }
+                r.t0 += shift;
+                r.t1 += shift;
             }
         }
     }
@@ -1188,8 +1183,12 @@ impl Converter {
                 keep += 1; // keep the space that ends an escape such as Typst's `\ ` linebreak
             }
             f.buf.truncate(keep);
-            for r in f.map.iter_mut() {
-                r.t1 = r.t1.min(keep as u32);
+            // record ends never decrease in push order: only a suffix reaches past `keep`
+            for r in f.map.iter_mut().rev() {
+                if r.t1 as usize <= keep {
+                    break;
+                }
+                r.t1 = keep as u32;
                 r.t0 = r.t0.min(r.t1);
             }
             self.after_text = true;
@@ -1216,9 +1215,8 @@ impl Converter {
             // there is only one arg in greedy
             let args = args
                 .first()
-                .unwrap()
-                .as_node()
-                .unwrap()
+                .and_then(|a| a.as_node())
+                .ok_or_else(|| format!("\\{name} needs its argument"))?
                 .children_with_tokens()
                 .collect::<Vec<_>>();
             let mut cnt = 0;
@@ -1279,11 +1277,7 @@ impl Converter {
         spec: &CommandSpec,
     ) -> Result<(), ConvertError> {
         let env = EnvItem::cast(elem.as_node().unwrap().clone()).unwrap();
-        let name = env
-            .name_tok()
-            .expect("environment name must be non-empty")
-            .text()
-            .to_string();
+        let name = env.name_tok().ok_or("an environment needs a name")?.text().to_string();
         let name = name.trim();
         let args = env.arguments();
 
@@ -1480,10 +1474,7 @@ impl Converter {
                 // remove prefix \
                 let name = &name[1..];
                 if name == "caption" {
-                    let arg = cmd
-                        .arguments()
-                        .next()
-                        .expect("\\caption command must have one argument");
+                    let arg = cmd.arguments().next().ok_or("\\caption needs an argument")?;
                     caption = Some(arg);
                 }
             }
@@ -1526,14 +1517,10 @@ impl Converter {
         typst_name: &str,
     ) -> Result<(), ConvertError> {
         let env = EnvItem::cast(elem.as_node().unwrap().clone()).unwrap();
-        let arg = env
-            .arguments()
-            .next()
-            .expect("tabular environment must have one argument");
+        let arg = env.arguments().next().ok_or("tabular needs a column specification")?;
         let arg = arg.text().to_string();
         // remove { and } then trim
-        let arg = &arg[1..(arg.len() - 1)];
-        let arg = arg.trim();
+        let arg = unbrace(&arg).trim();
         // split arg to get alignments and vertical lines
         let mut alignments: Vec<char> = vec![];
         let mut vlines: Vec<usize> = vec![];
@@ -1670,6 +1657,13 @@ fn typst_sym_char(name: &str) -> Option<&'static str> {
     Some(c)
 }
 
+/// An argument's text without its delimiters (`{x}`, `[x]`); malformed input such as a
+/// one-character argument yields what is left rather than panicking.
+fn unbrace(s: &str) -> &str {
+    let s = s.strip_prefix(['{', '[']).unwrap_or(s);
+    s.strip_suffix(['}', ']']).unwrap_or(s)
+}
+
 /// A body that Typst would read as one symbol: an identifier, a shorthand or an escape.
 fn lone_symbol(body: &str) -> bool {
     !body.is_empty() && !body.contains(|c: char| c.is_whitespace() || "()[]\"#,".contains(c)) || (body.starts_with('\\') && body.chars().count() == 2)
@@ -1719,47 +1713,48 @@ fn typst_op(name: &str) -> Option<(&'static str, bool)> {
     OPS.iter().find(|o| o.0 == name).map(|o| (o.1, o.2))
 }
 
-/// Map from mitex CST offsets to offsets in the original LaTeX. mitex's lexer is not
-/// offset-faithful: a `\\begin{env}` / `\\end{env}` token carries only `env` as its text, and
-/// macro expansion splices tokens from definitions. Tokens are aligned to the input in order.
+/// Map from mitex CST offsets to offsets in the original LaTeX, from the parser's record
+/// of where each token was read (`TokenOrigin`). mitex's lexer is not offset-faithful:
+/// a `\\begin{env}` / `\\end{env}` token carries only `env` as its text (it is widened to the
+/// whole `\\begin{env}` here), and macro expansion splices in tokens of the macro's
+/// definition and its arguments, which keep their own places in the input. Tokens of
+/// built-in macros, which are not in the input, get an empty range where the last placed
+/// token ended.
 pub struct OffsetMap {
     toks: Vec<(u32, u32, u32, u32)>, // cst_start, cst_end, orig_start, orig_end
 }
 
 impl OffsetMap {
-    pub fn new(input: &str, root: &SyntaxNode) -> Self {
-        let mut toks = Vec::new();
-        let mut cur = 0usize;
-        for e in root.descendants_with_tokens() {
-            let Some(t) = e.as_token() else { continue };
-            let text = t.text();
-            let r = t.text_range();
-            let (cs, ce): (u32, u32) = (r.start().into(), r.end().into());
-            if text.is_empty() {
+    pub fn new(input: &str, root: &SyntaxNode, origins: &[mitex_parser::TokenOrigin]) -> Self {
+        let env_names: std::collections::HashSet<u32> = root
+            .descendants_with_tokens()
+            .filter_map(|e| {
+                let t = e.as_token()?;
+                let pk = t.parent().map(|p| p.kind());
+                (matches!(pk, Some(LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd))
+                    && t.kind() == LatexSyntaxKind::TokenCommandSym)
+                    .then(|| t.text_range().start().into())
+            })
+            .collect();
+        let mut toks = Vec::with_capacity(origins.len());
+        let mut last = 0u32;
+        for o in origins {
+            if o.len == 0 {
                 continue;
             }
-            let parent_kind = t.parent().map(|p| p.kind());
-            let env = matches!(parent_kind, Some(LatexSyntaxKind::ItemBegin) | Some(LatexSyntaxKind::ItemEnd))
-                && t.kind() == LatexSyntaxKind::TokenCommandSym;
-            let (os, oe) = if env {
-                let kw = if parent_kind == Some(LatexSyntaxKind::ItemBegin) { "\\begin" } else { "\\end" };
-                match input[cur..].find(kw) {
-                    Some(p) => {
-                        let st = cur + p;
-                        let close = input[st..].find('}').map(|q| st + q + 1).unwrap_or(st + kw.len());
-                        (st, close)
-                    }
-                    None => (cur, cur),
+            let (cs, ce) = (o.cst, o.cst + o.len);
+            let (os, oe) = match o.input {
+                Some(os) if env_names.contains(&cs) => {
+                    let (a, b) = (os as usize, (os + o.len) as usize);
+                    let st = input[..a].rfind('\\').unwrap_or(a);
+                    let en = input[b..].find('}').map_or(b, |q| b + q + 1);
+                    (st as u32, en as u32)
                 }
-            } else if input[cur..].starts_with(text) {
-                (cur, cur + text.len())
-            } else if let Some(p) = input[cur..].find(text) {
-                (cur + p, cur + p + text.len())
-            } else {
-                (cur, cur) // macro-generated: no source position
+                Some(os) => (os, os + o.len),
+                None => (last, last),
             };
-            toks.push((cs, ce, os as u32, oe as u32));
-            cur = oe;
+            last = oe;
+            toks.push((cs, ce, os, oe));
         }
         OffsetMap { toks }
     }
@@ -1831,8 +1826,8 @@ fn sym_char(name: &str) -> Option<char> {
 /// source map, under the parser's hardening limits.
 pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
     let spec = crate::spec::spec();
-    let node = mitex_parser::parse_limited(input, spec.clone()).map_err(ConvertFailure::Limit)?;
-    let offsets = OffsetMap::new(input, &node);
+    let (node, origins) = mitex_parser::parse_limited(input, spec.clone()).map_err(ConvertFailure::Limit)?;
+    let offsets = OffsetMap::new(input, &node, &origins);
     let mut ctx = Converter::new(LaTeXMode::Math);
     ctx.tex = crate::texspace::analyze(&node, &sym_char);
     let mut out = Out::default();

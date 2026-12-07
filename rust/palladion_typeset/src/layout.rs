@@ -27,16 +27,30 @@ fn invalid(msg: impl Into<String>) -> TsError {
     TsError::new(ErrorKind::Invalid, msg)
 }
 
+/// Taffy lays a tree out recursively, one stack frame chain per level: deeper trees are
+/// refused (a layout this deep is not a layout an author means).
+pub const MAX_LAYOUT_DEPTH: usize = 64;
+
 pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Typeset>)>, TsError> {
     if nodes.is_empty() {
         return Err(invalid("a layout needs a root node"));
     }
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    let mut depth: Vec<usize> = vec![0; nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
         match (i, n.parent) {
             (0, None) => {}
             (0, Some(_)) => return Err(invalid("node 0 is the root and has no parent")),
-            (_, Some(p)) if p < i => children[p].push(i),
+            (_, Some(p)) if p < i => {
+                children[p].push(i);
+                depth[i] = depth[p] + 1;
+                if depth[i] > MAX_LAYOUT_DEPTH {
+                    return Err(TsError::new(
+                        ErrorKind::Limit,
+                        format!("node {i} is {} levels deep; the limit is {MAX_LAYOUT_DEPTH}", depth[i]),
+                    ));
+                }
+            }
             (_, _) => return Err(invalid(format!("node {i} must name an earlier node as its parent"))),
         }
     }
@@ -48,8 +62,11 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
     let mut tree: TaffyTree<Ctx> = TaffyTree::new();
     tree.disable_rounding();
     let mut ids: Vec<NodeId> = Vec::with_capacity(nodes.len());
+    // `display: none` hides a node and everything under it: no content, no baseline.
+    let mut hidden: Vec<bool> = vec![false; nodes.len()];
     for (i, n) in nodes.iter().enumerate() {
         let style = css::style(n.style).map_err(|e| invalid(format!("node {i}: {e}")))?;
+        hidden[i] = style.display == taffy::Display::None || n.parent.is_some_and(|p| hidden[p]);
         let id = if n.leaf.is_some() {
             tree.new_leaf_with_context(style, Ctx { index: i })
         } else {
@@ -138,7 +155,7 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
             content: None,
         };
         let ts = match &n.leaf {
-            Some(leaf) => {
+            Some(leaf) if !hidden[i] => {
                 let wrap = match leaf {
                     Leaf::Math(_) => None,
                     Leaf::Text(_) => Some(l.content_box_width()),
@@ -151,13 +168,13 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
                 b.baseline = l.padding.top + l.border.top + ts.content.height;
                 Some(ts)
             }
-            None => None,
+            _ => None,
         };
         out.push((b, ts));
     }
     // A container's first baseline is that of its first child that has one.
     for i in (0..nodes.len()).rev() {
-        if nodes[i].leaf.is_none() {
+        if nodes[i].leaf.is_none() && !hidden[i] {
             if let Some(&k) = children[i].iter().find(|&&k| !out[k].0.baseline.is_nan()) {
                 out[i].0.baseline = out[k].0.top + out[k].0.baseline - out[i].0.top;
             }

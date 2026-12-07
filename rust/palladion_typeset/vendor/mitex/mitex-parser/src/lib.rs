@@ -26,8 +26,8 @@ pub use spec::*;
 use syntax::SyntaxNode;
 
 use parser::Parser;
-pub use parser::{ParseLimit, MAX_DEPTH};
-pub use mitex_lexer::{MAX_EXPANDED_TOKENS, MAX_MACRO_EXPANSIONS};
+pub use parser::{ParseLimit, TokenOrigin, MAX_DEPTH, MAX_TREE_DEPTH};
+pub use mitex_lexer::{MAX_EXPANDED_BYTES, MAX_EXPANDED_TOKENS, MAX_MACRO_EXPANSIONS};
 
 /// Parse the input text with the given command specification
 /// and return the untyped syntax tree
@@ -39,8 +39,9 @@ pub fn parse(input: &str, spec: CommandSpec) -> SyntaxNode {
 
 /// Palladion: parse like [`parse`], refusing an input whose macro expansion runs out
 /// of its budget or that nests deeper than [`MAX_DEPTH`]
-pub fn parse_limited(input: &str, spec: CommandSpec) -> Result<SyntaxNode, ParseLimit> {
-    Parser::new_macro(input, spec).parse_limited().map(SyntaxNode::new_root)
+/// Palladion: also returns where each token of the tree came from, in tree order.
+pub fn parse_limited(input: &str, spec: CommandSpec) -> Result<(SyntaxNode, Vec<TokenOrigin>), ParseLimit> {
+    Parser::new_macro(input, spec).parse_limited().map(|(g, o)| (SyntaxNode::new_root(g), o))
 }
 
 /// It is only for internal testing

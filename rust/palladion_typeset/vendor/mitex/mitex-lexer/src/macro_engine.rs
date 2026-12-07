@@ -372,6 +372,8 @@ pub struct MacroEngine<'a> {
     expansions: usize,
     /// Palladion: tokens produced by macro expansion so far
     expanded_tokens: usize,
+    /// Palladion: bytes of those tokens' text
+    expanded_bytes: usize,
     /// Palladion: set once a budget runs out; the rest of the input is then dropped
     budget_exceeded: bool,
 }
@@ -381,6 +383,8 @@ pub struct MacroEngine<'a> {
 pub const MAX_MACRO_EXPANSIONS: usize = 100_000;
 /// Palladion: most tokens macro expansion may produce for one input.
 pub const MAX_EXPANDED_TOKENS: usize = 4_000_000;
+/// Palladion: most source bytes those tokens may span (what later passes copy).
+pub const MAX_EXPANDED_BYTES: usize = 16 << 20;
 
 impl<'a> TokenStream<'a> for MacroEngine<'a> {
     fn bump(&mut self, ctx: &mut StreamContext<'a>) {
@@ -406,6 +410,7 @@ impl<'a> MacroEngine<'a> {
             scanned_tokens: Vec::new(),
             expansions: 0,
             expanded_tokens: 0,
+            expanded_bytes: 0,
             budget_exceeded: false,
         }
     }
@@ -415,12 +420,38 @@ impl<'a> MacroEngine<'a> {
         self.budget_exceeded
     }
 
-    /// Palladion: count one expansion of `produced` tokens; on exceeding a budget,
-    /// emit an error token and drop the rest of the input so the parser ends.
-    fn charge(&mut self, ctx: &mut StreamContext<'a>, produced: usize) -> bool {
+    /// Palladion: an upper bound on what `expand_tokens(args, tokens)` produces, in
+    /// tokens and bytes, computed without building it.
+    fn expansion_size(args: &[Vec<Tok<'a>>], tokens: &[Tok<'a>]) -> (usize, usize) {
+        let (mut n, mut bytes) = (0usize, 0usize);
+        for e in tokens {
+            match e.0 {
+                Token::MacroArg(num) => {
+                    if let Some(arg) = (num as usize).checked_sub(1).and_then(|k| args.get(k)) {
+                        n = n.saturating_add(arg.len());
+                        bytes = bytes.saturating_add(arg.iter().map(|t| t.1.len()).sum());
+                    }
+                }
+                _ => {
+                    n = n.saturating_add(1);
+                    bytes = bytes.saturating_add(e.1.len());
+                }
+            }
+        }
+        (n, bytes)
+    }
+
+    /// Palladion: count one expansion of `(tokens, bytes)`, before it is built; on
+    /// exceeding a budget, emit an error token and drop the rest of the input so the
+    /// parser ends.
+    fn charge(&mut self, ctx: &mut StreamContext<'a>, (tokens, bytes): (usize, usize)) -> bool {
         self.expansions += 1;
-        self.expanded_tokens += produced;
-        if self.expansions <= MAX_MACRO_EXPANSIONS && self.expanded_tokens <= MAX_EXPANDED_TOKENS {
+        self.expanded_tokens = self.expanded_tokens.saturating_add(tokens);
+        self.expanded_bytes = self.expanded_bytes.saturating_add(bytes);
+        if self.expansions <= MAX_MACRO_EXPANSIONS
+            && self.expanded_tokens <= MAX_EXPANDED_TOKENS
+            && self.expanded_bytes <= MAX_EXPANDED_BYTES
+        {
             return true;
         }
         self.budget_exceeded = true;
@@ -594,7 +625,7 @@ impl<'a> MacroEngine<'a> {
         is_env: bool,
     ) -> Option<()> {
         // No such macro
-        let Some(m) = self.macros.get(name) else {
+        let Some(m) = self.macros.get(name).cloned() else {
             ctx.push_outer(token);
             ctx.next_token();
             return None;
@@ -612,7 +643,7 @@ impl<'a> MacroEngine<'a> {
         use DeclareMacro::*;
         match m {
             Macro::Declare(CmdOrEnv(c)) => {
-                let (name, action, m) = Self::identify_macro_update(ctx, c)?;
+                let (name, action, m) = Self::identify_macro_update(ctx, &c)?;
 
                 // todo: improve performance
                 match action {
@@ -678,11 +709,12 @@ impl<'a> MacroEngine<'a> {
 
                 // Read arguments according to the macro definition
                 let args = Self::read_macro_args(ctx, cmd.num_args, cmd.opt.clone())?;
-                // Expand tokens by arguments
-                let expanded = Self::expand_tokens(&args, &cmd.def);
-                if !self.charge(ctx, expanded.len()) {
+                // Palladion: charge the expansion's size before building it
+                if !self.charge(ctx, Self::expansion_size(&args, &cmd.def)) {
                     return None;
                 }
+                // Expand tokens by arguments
+                let expanded = Self::expand_tokens(&args, &cmd.def);
 
                 // Push the reversed tokens to inner stream
                 ctx.extend_inner(expanded.into_iter().rev());
@@ -700,11 +732,14 @@ impl<'a> MacroEngine<'a> {
                 // Read arguments according to the macro definition
                 let args = Self::read_macro_args(ctx, env.num_args, env.opt.clone())?;
                 let body = Self::read_env_body(ctx, &env.name)?;
-                let expanded_begin = Self::expand_tokens(&args, &env.begin_def);
-                let expanded_end = Self::expand_tokens(&args, &env.end_def);
-                if !self.charge(ctx, expanded_begin.len() + body.len() + expanded_end.len()) {
+                // Palladion: charge the expansion's size before building it
+                let (b, e) = (Self::expansion_size(&args, &env.begin_def), Self::expansion_size(&args, &env.end_def));
+                let body_size: (usize, usize) = (body.len(), body.iter().map(|t| t.1.len()).sum());
+                if !self.charge(ctx, (b.0 + body_size.0 + e.0, b.1 + body_size.1 + e.1)) {
                     return None;
                 }
+                let expanded_begin = Self::expand_tokens(&args, &env.begin_def);
+                let expanded_end = Self::expand_tokens(&args, &env.end_def);
 
                 ctx.extend_inner(
                     expanded_end

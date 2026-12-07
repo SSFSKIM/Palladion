@@ -4,7 +4,7 @@
 use std::ffi::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::{Batch, Content, ErrorKind, LayoutBox, LayoutNode, Leaf, Output, Request, TextRequest};
+use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TextRequest};
 
 pub const ABI_VERSION: u32 = 2;
 
@@ -123,8 +123,11 @@ pub struct PldTsResults {
     pub point_count: usize,
 }
 
-/// The arena: the header C sees first, then every buffer it points into. Buffers are
-/// filled completely before any pointer into them is taken, and never move afterwards.
+/// The arena: the header C sees first, then every buffer it points into. Each buffer
+/// is complete before the first pointer into it is taken, and is never touched again
+/// (not even read through a reference) once a pointer into it exists: `pack` builds the
+/// buffers in dependency order (strings, items, syntax, outlines, contents, boxes,
+/// results) and derives every pointer from the finished buffer's base pointer.
 #[repr(C)]
 struct Arena {
     header: PldTsResults,
@@ -154,16 +157,23 @@ fn null_content() -> PldTsContent {
     }
 }
 
-/// Offsets into the arena's buffers, resolved to pointers once every buffer is full.
+/// A range of a buffer, resolved to a pointer once the buffer is final.
 #[derive(Clone, Copy, Default)]
 struct Span {
     start: usize,
     len: usize,
 }
 
-struct ContentSpans {
-    items: Span,
-    syntax: Span,
+impl Span {
+    /// A pointer into a finished buffer, from its base pointer; null for an empty range.
+    fn at<T>(self, base: *const T) -> *const T {
+        // SAFETY: `start + len` never exceeds the buffer the base pointer came from.
+        if self.len == 0 { std::ptr::null() } else { unsafe { base.add(self.start) } }
+    }
+
+    fn str(self, base: *const u8) -> PldTsStr {
+        if self.len == 0 { EMPTY } else { PldTsStr { ptr: self.at(base).cast(), len: self.len } }
+    }
 }
 
 fn status(kind: ErrorKind) -> i32 {
@@ -176,101 +186,84 @@ fn status(kind: ErrorKind) -> i32 {
     }
 }
 
-impl Arena {
+/// A content before pointers: its box and the ranges of its items and syntax nodes.
+struct ContentRec<'a> {
+    c: &'a Content,
+    items: Span,
+    syntax: Span,
+}
+
+/// A result before pointers.
+struct ResultRec {
+    status: i32,
+    kind: u32,
+    message: Span,
+    /// Index into the contents, for math and text.
+    content: Option<usize>,
+    /// Range of the boxes, for layouts.
+    boxes: Span,
+}
+
+/// Pass 1's index-only form of the arena.
+#[derive(Default)]
+struct Plan<'a> {
+    strings: Vec<u8>,
+    items: Vec<PldTsItem>,
+    /// Syntax nodes with their kind as a range of `strings`.
+    syntax: Vec<(PldTsSyntaxNode, Span)>,
+    contents: Vec<ContentRec<'a>>,
+    /// Boxes with their leaf's index into `contents`.
+    boxes: Vec<(PldTsLayoutBox, Option<usize>)>,
+    results: Vec<ResultRec>,
+}
+
+impl<'a> Plan<'a> {
     fn string(&mut self, s: &str) -> Span {
         let start = self.strings.len();
         self.strings.extend_from_slice(s.as_bytes());
         Span { start, len: s.len() }
     }
 
-    fn content(&mut self, c: &Content, kinds: &mut Vec<Span>) -> ContentSpans {
+    fn content(&mut self, c: &'a Content) -> usize {
         let items = Span { start: self.items.len(), len: c.items.len() };
-        for it in &c.items {
-            self.items.push(PldTsItem {
-                outline: it.outline,
-                flags: if it.rule { PLD_TS_ITEM_RULE } else { 0 },
-                transform: it.transform,
-                rgba: it.rgba,
-                node: it.node,
-                source_start: it.source.0,
-                source_end: it.source.1,
-            });
-        }
+        self.items.extend(c.items.iter().map(|it| PldTsItem {
+            outline: it.outline,
+            flags: if it.rule { PLD_TS_ITEM_RULE } else { 0 },
+            transform: it.transform,
+            rgba: it.rgba,
+            node: it.node,
+            source_start: it.source.0,
+            source_end: it.source.1,
+        }));
         let syntax = Span { start: self.syntax.len(), len: c.syntax.len() };
         for n in &c.syntax {
-            let k = self.string(n.kind);
-            kinds.push(k);
-            self.syntax.push(PldTsSyntaxNode { parent: n.parent, source_start: n.start, source_end: n.end, kind: EMPTY });
+            let kind = self.string(n.kind);
+            self.syntax.push((PldTsSyntaxNode { parent: n.parent, source_start: n.start, source_end: n.end, kind: EMPTY }, kind));
         }
-        ContentSpans { items, syntax }
-    }
-
-    fn content_header(&self, c: &Content, s: &ContentSpans) -> PldTsContent {
-        PldTsContent {
-            width: c.width,
-            height: c.height,
-            depth: c.depth,
-            ink: c.ink,
-            items: ptr(&self.items, s.items),
-            item_count: s.items.len,
-            syntax: ptr(&self.syntax, s.syntax),
-            syntax_count: s.syntax.len,
-        }
+        self.contents.push(ContentRec { c, items, syntax });
+        self.contents.len() - 1
     }
 }
 
-fn ptr<T>(v: &[T], s: Span) -> *const T {
-    if s.len == 0 { std::ptr::null() } else { v[s.start..].as_ptr() }
-}
-
-fn str_at(strings: &[u8], s: Span) -> PldTsStr {
-    if s.len == 0 { EMPTY } else { PldTsStr { ptr: strings[s.start..].as_ptr().cast(), len: s.len } }
-}
-
-/// Pack a batch into one arena.
-fn pack(batch: &Batch) -> Box<Arena> {
-    let mut a = Box::new(Arena {
-        header: PldTsResults {
-            abi_version: ABI_VERSION,
-            results: std::ptr::null(),
-            result_count: 0,
-            outlines: std::ptr::null(),
-            outline_count: 0,
-            verbs: std::ptr::null(),
-            verb_count: 0,
-            points: std::ptr::null(),
-            point_count: 0,
-        },
-        results: Vec::new(),
-        contents: Vec::new(),
-        boxes: Vec::new(),
-        items: Vec::new(),
-        syntax: Vec::new(),
-        outlines: Vec::new(),
-        verbs: Vec::new(),
-        points: Vec::new(),
-        strings: Vec::new(),
-    });
-    // Pass 1: fill every buffer, remembering offsets.
-    let mut kinds: Vec<Span> = Vec::new();
-    enum R {
-        Err(i32, Span),
-        Content(ContentSpans),
-        Layout(Span, Vec<Option<(ContentSpans, usize)>>),
-    }
-    let mut rs: Vec<R> = Vec::with_capacity(batch.results.len());
-    for r in &batch.results {
-        rs.push(match r {
+/// Pack a batch into one arena; `kinds` are the requests' kinds, in order.
+fn pack(batch: &Batch, kinds: &[u32]) -> Box<Arena> {
+    // Pass 1: every record, with ranges instead of pointers.
+    let mut plan = Plan::default();
+    for (r, &kind) in batch.results.iter().zip(kinds) {
+        let rec = match r {
             Err(e) => {
-                let m = a.string(&e.message);
-                R::Err(status(e.kind), m)
+                let message = plan.string(&e.message);
+                ResultRec { status: status(e.kind), kind, message, content: None, boxes: Span::default() }
             }
-            Ok(Output::Content(c)) => R::Content(a.content(c, &mut kinds)),
+            Ok(Output::Content(c)) => {
+                let ci = plan.content(c);
+                ResultRec { status: PLD_TS_OK, kind, message: Span::default(), content: Some(ci), boxes: Span::default() }
+            }
             Ok(Output::Layout(bs)) => {
-                let leaves = bs.iter().map(|b: &LayoutBox| b.content.as_ref().map(|c| a.content(c, &mut kinds))).collect::<Vec<_>>();
-                let start = a.boxes.len();
+                let start = plan.boxes.len();
                 for b in bs {
-                    a.boxes.push(PldTsLayoutBox {
+                    let ci = b.content.as_ref().map(|c| plan.content(c));
+                    let fields = PldTsLayoutBox {
                         left: b.left,
                         top: b.top,
                         width: b.width,
@@ -278,95 +271,91 @@ fn pack(batch: &Batch) -> Box<Arena> {
                         content_left: b.content_left,
                         baseline: b.baseline,
                         content: std::ptr::null(),
-                    });
+                    };
+                    plan.boxes.push((fields, ci));
                 }
-                let mut with_index = Vec::with_capacity(leaves.len());
-                for l in leaves {
-                    with_index.push(l.map(|s| {
-                        a.contents.push(null_content());
-                        (s, a.contents.len() - 1)
-                    }));
-                }
-                R::Layout(Span { start, len: bs.len() }, with_index)
+                let boxes = Span { start, len: bs.len() };
+                ResultRec { status: PLD_TS_OK, kind, message: Span::default(), content: None, boxes }
             }
-        });
+        };
+        plan.results.push(rec);
     }
-    let mut fonts: Vec<Span> = Vec::new();
+    let mut verbs: Vec<u8> = Vec::new();
+    let mut points: Vec<f32> = Vec::new();
+    let mut outline_recs: Vec<(PldTsOutline, Span)> = Vec::with_capacity(batch.outlines.len());
     for o in &batch.outlines {
-        fonts.push(match &o.font {
-            Some(f) => a.string(f),
-            None => Span::default(),
-        });
-        a.outlines.push(PldTsOutline {
-            first_verb: a.verbs.len() as u32,
-            verb_count: o.path.verbs.len() as u32,
-            first_point: (a.points.len() / 2) as u32,
-            point_count: (o.path.points.len() / 2) as u32,
-            bounds: o.path.bounds,
-            glyph: o.glyph.map_or(crate::NONE, u32::from),
-            font: EMPTY,
-        });
-        a.verbs.extend_from_slice(&o.path.verbs);
-        a.points.extend_from_slice(&o.path.points);
-    }
-    // Pass 2: every buffer is full; take pointers.
-    for (i, k) in kinds.iter().enumerate() {
-        let s = str_at(&a.strings, *k);
-        a.syntax[i].kind = s;
-    }
-    for (o, f) in a.outlines.iter_mut().zip(&fonts) {
-        o.font = if f.len == 0 { EMPTY } else { PldTsStr { ptr: a.strings[f.start..].as_ptr().cast(), len: f.len } };
-    }
-    let mut results = Vec::with_capacity(rs.len());
-    for (r, b) in rs.iter().zip(&batch.results) {
-        results.push(match (r, b) {
-            (R::Err(code, m), _) => PldTsResult {
-                status: *code,
-                kind: 0,
-                message: str_at(&a.strings, *m),
-                content: null_content(),
-                boxes: std::ptr::null(),
-                box_count: 0,
+        let font = o.font.as_deref().map(|f| plan.string(f)).unwrap_or_default();
+        outline_recs.push((
+            PldTsOutline {
+                first_verb: verbs.len() as u32,
+                verb_count: o.path.verbs.len() as u32,
+                first_point: (points.len() / 2) as u32,
+                point_count: (o.path.points.len() / 2) as u32,
+                bounds: o.path.bounds,
+                glyph: o.glyph.map_or(crate::NONE, u32::from),
+                font: EMPTY,
             },
-            (R::Content(s), Ok(Output::Content(c))) => PldTsResult {
-                status: PLD_TS_OK,
-                kind: 0,
-                message: EMPTY,
-                content: a.content_header(c, s),
-                boxes: std::ptr::null(),
-                box_count: 0,
-            },
-            (R::Layout(span, leaves), Ok(Output::Layout(bs))) => {
-                for (j, (l, b)) in leaves.iter().zip(bs).enumerate() {
-                    if let (Some((s, ci)), Some(c)) = (l, &b.content) {
-                        let header = a.content_header(c, s);
-                        a.contents[*ci] = header;
-                        let p: *const PldTsContent = &a.contents[*ci];
-                        a.boxes[span.start + j].content = p;
-                    }
-                }
-                PldTsResult {
-                    status: PLD_TS_OK,
-                    kind: PLD_TS_LAYOUT,
-                    message: EMPTY,
-                    content: null_content(),
-                    boxes: ptr(&a.boxes, *span),
-                    box_count: span.len,
-                }
-            }
-            _ => unreachable!("pass 1 and pass 2 walk the same results"),
-        });
+            font,
+        ));
+        verbs.extend_from_slice(&o.path.verbs);
+        points.extend_from_slice(&o.path.points);
     }
-    a.results = results;
-    a.header.results = if a.results.is_empty() { std::ptr::null() } else { a.results.as_ptr() };
-    a.header.result_count = a.results.len();
-    a.header.outlines = if a.outlines.is_empty() { std::ptr::null() } else { a.outlines.as_ptr() };
-    a.header.outline_count = a.outlines.len();
-    a.header.verbs = if a.verbs.is_empty() { std::ptr::null() } else { a.verbs.as_ptr() };
-    a.header.verb_count = a.verbs.len();
-    a.header.points = if a.points.is_empty() { std::ptr::null() } else { a.points.as_ptr() };
-    a.header.point_count = a.points.len() / 2;
-    a
+
+    // Pass 2: finish each buffer, then take pointers into it, in dependency order.
+    let strings = plan.strings;
+    let sp = strings.as_ptr();
+    let items = plan.items;
+    let ip = items.as_ptr();
+    let syntax: Vec<PldTsSyntaxNode> =
+        plan.syntax.into_iter().map(|(n, k)| PldTsSyntaxNode { kind: k.str(sp), ..n }).collect();
+    let yp = syntax.as_ptr();
+    let outlines: Vec<PldTsOutline> =
+        outline_recs.into_iter().map(|(o, f)| PldTsOutline { font: f.str(sp), ..o }).collect();
+    let header_of = |r: &ContentRec| PldTsContent {
+        width: r.c.width,
+        height: r.c.height,
+        depth: r.c.depth,
+        ink: r.c.ink,
+        items: r.items.at(ip),
+        item_count: r.items.len,
+        syntax: r.syntax.at(yp),
+        syntax_count: r.syntax.len,
+    };
+    let contents: Vec<PldTsContent> = plan.contents.iter().map(header_of).collect();
+    let cp = contents.as_ptr();
+    let boxes: Vec<PldTsLayoutBox> = plan
+        .boxes
+        .into_iter()
+        // SAFETY (add): `ci` indexes `contents`.
+        .map(|(b, ci)| PldTsLayoutBox { content: ci.map_or(std::ptr::null(), |ci| unsafe { cp.add(ci) }), ..b })
+        .collect();
+    let bp = boxes.as_ptr();
+    let results: Vec<PldTsResult> = plan
+        .results
+        .iter()
+        .map(|r| PldTsResult {
+            status: r.status,
+            kind: r.kind,
+            message: r.message.str(sp),
+            content: r.content.map_or_else(null_content, |ci| header_of(&plan.contents[ci])),
+            boxes: r.boxes.at(bp),
+            box_count: r.boxes.len,
+        })
+        .collect();
+    let base = |n: usize| Span { start: 0, len: n };
+    let header = PldTsResults {
+        abi_version: ABI_VERSION,
+        results: base(results.len()).at(results.as_ptr()),
+        result_count: results.len(),
+        outlines: base(outlines.len()).at(outlines.as_ptr()),
+        outline_count: outlines.len(),
+        verbs: base(verbs.len()).at(verbs.as_ptr()),
+        verb_count: verbs.len(),
+        points: base(points.len()).at(points.as_ptr()),
+        point_count: points.len() / 2,
+    };
+    // Moving a Vec moves its handle, not its heap buffer: every pointer stays valid.
+    Box::new(Arena { header, results, contents, boxes, items, syntax, outlines, verbs, points, strings })
 }
 
 /// A borrowed UTF-8 string from C; `None` when the bytes are not UTF-8.
@@ -391,8 +380,16 @@ unsafe fn text_request<'a>(r: &PldTsRequest) -> Result<TextRequest<'a>, String> 
         family: (!font.is_empty()).then_some(font),
         weight,
         italic: r.flags & PLD_TS_TEXT_ITALIC != 0,
-        wrap: (r.wrap_width > 0.0 || r.wrap_width.is_nan()).then_some(r.wrap_width),
+        wrap: wrap_width(r.wrap_width)?,
     })
+}
+
+/// 0 is "no wrap"; a negative or non-finite width is an invalid request.
+fn wrap_width(w: f32) -> Result<Option<f32>, String> {
+    if !w.is_finite() || w < 0.0 {
+        return Err(format!("wrap width {w} em"));
+    }
+    Ok((w > 0.0).then_some(w))
 }
 
 /// Read one request; an `Err` becomes that request's PLD_TS_ERR_INVALID result.
@@ -436,7 +433,12 @@ unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
 /// the call; `out` is writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pld_typeset(requests: *const PldTsRequest, count: usize, out: *mut *mut PldTsResults) -> i32 {
-    if out.is_null() || (requests.is_null() && count != 0) {
+    if out.is_null() {
+        return PLD_TS_ERR_INVALID;
+    }
+    // SAFETY: `out` is non-null and the caller promises it is writable.
+    unsafe { *out = std::ptr::null_mut() };
+    if requests.is_null() && count != 0 {
         return PLD_TS_ERR_INVALID;
     }
     let run = AssertUnwindSafe(|| {
@@ -458,12 +460,8 @@ pub unsafe extern "C" fn pld_typeset(requests: *const PldTsRequest, count: usize
                 Err(e) => Err(crate::TsError::new(ErrorKind::Invalid, e.clone())),
             })
             .collect();
-        // Tag each result with its request kind.
-        let mut arena = pack(&batch);
-        for (r, req) in arena.results.iter_mut().zip(reqs) {
-            r.kind = req.kind;
-        }
-        Box::into_raw(arena)
+        let kinds: Vec<u32> = reqs.iter().map(|r| r.kind).collect();
+        Box::into_raw(pack(&batch, &kinds))
     });
     match catch_unwind(run) {
         Ok(arena) => {
@@ -471,10 +469,7 @@ pub unsafe extern "C" fn pld_typeset(requests: *const PldTsRequest, count: usize
             unsafe { *out = arena.cast::<PldTsResults>() };
             PLD_TS_OK
         }
-        Err(_) => {
-            unsafe { *out = std::ptr::null_mut() };
-            PLD_TS_ERR_INTERNAL
-        }
+        Err(_) => PLD_TS_ERR_INTERNAL,
     }
 }
 
@@ -494,4 +489,83 @@ pub unsafe extern "C" fn pld_typeset_free(results: *mut PldTsResults) {
 #[unsafe(no_mangle)]
 pub extern "C" fn pld_typeset_abi_version() -> u32 {
     ABI_VERSION
+}
+
+#[cfg(test)]
+mod tests {
+    //! The arena on its own, without Typst, so that Miri can check its pointer
+    //! discipline (`cargo +nightly miri test --lib ffi`).
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{Item, LayoutBox, Outline, Path, SyntaxNode};
+
+    fn content(n: u32) -> Content {
+        Content {
+            width: n as f32,
+            height: 1.0,
+            depth: 0.5,
+            ink: [0.0, 0.0, 1.0, 1.0],
+            items: (0..n)
+                .map(|i| Item { outline: i % 2, rule: i % 2 == 1, transform: [1.0, 0.0, 0.0, 1.0, i as f32, 0.0], rgba: 255, node: 0, source: (0, 1) })
+                .collect(),
+            syntax: vec![SyntaxNode { parent: crate::NONE, start: 0, end: 1, kind: "ScopeRoot" }],
+        }
+    }
+
+    fn leaf_box(c: Option<Content>) -> LayoutBox {
+        LayoutBox { left: 0.0, top: 0.0, width: 2.0, height: 1.0, content_left: 0.0, baseline: 0.5, content: c }
+    }
+
+    #[test]
+    fn every_pointer_reads_back() {
+        let glyph = Arc::new(Path { verbs: vec![0, 1, 4], points: vec![0.0, 0.0, 1.0, 1.0], bounds: [0.0, 0.0, 1.0, 1.0] });
+        let batch = Batch {
+            results: vec![
+                Ok(Output::Layout(vec![leaf_box(None), leaf_box(Some(content(2))), leaf_box(Some(content(3)))])),
+                Ok(Output::Content(content(4))),
+                Err(crate::TsError::new(ErrorKind::Convert, "no")),
+                Ok(Output::Layout(vec![leaf_box(None), leaf_box(Some(content(1)))])),
+            ],
+            outlines: vec![
+                Outline { glyph: Some(7), font: Some(Arc::from("F")), path: glyph.clone() },
+                Outline { glyph: None, font: None, path: glyph },
+            ],
+        };
+        let arena = Box::into_raw(pack(&batch, &[PLD_TS_LAYOUT, PLD_TS_MATH, PLD_TS_MATH, PLD_TS_LAYOUT]));
+        let h = unsafe { &*arena.cast::<PldTsResults>() };
+        let results = unsafe { std::slice::from_raw_parts(h.results, h.result_count) };
+        let mut widths = Vec::new();
+        for r in results {
+            let mut read = |c: &PldTsContent| {
+                let items = unsafe { std::slice::from_raw_parts(c.items, c.item_count) };
+                let syntax = unsafe { std::slice::from_raw_parts(c.syntax, c.syntax_count) };
+                let kind = unsafe { std::slice::from_raw_parts(syntax[0].kind.ptr.cast::<u8>(), syntax[0].kind.len) };
+                assert_eq!(kind, b"ScopeRoot");
+                assert_eq!(items.len() as f32, c.width);
+                widths.push(c.width);
+            };
+            match r.kind {
+                PLD_TS_LAYOUT => {
+                    let boxes = unsafe { std::slice::from_raw_parts(r.boxes, r.box_count) };
+                    for b in boxes.iter().filter(|b| !b.content.is_null()) {
+                        read(unsafe { &*b.content });
+                    }
+                }
+                _ if r.status == PLD_TS_OK => read(&r.content),
+                _ => {
+                    let m = unsafe { std::slice::from_raw_parts(r.message.ptr.cast::<u8>(), r.message.len) };
+                    assert_eq!(m, b"no");
+                }
+            }
+        }
+        assert_eq!(widths, vec![2.0, 3.0, 4.0, 1.0]);
+        let outlines = unsafe { std::slice::from_raw_parts(h.outlines, h.outline_count) };
+        let font = unsafe { std::slice::from_raw_parts(outlines[0].font.ptr.cast::<u8>(), outlines[0].font.len) };
+        assert_eq!(font, b"F");
+        assert_eq!(outlines[1].glyph, crate::NONE);
+        let verbs = unsafe { std::slice::from_raw_parts(h.verbs, h.verb_count) };
+        assert_eq!(verbs, &[0, 1, 4, 0, 1, 4]);
+        unsafe { pld_typeset_free(arena.cast()) };
+    }
 }

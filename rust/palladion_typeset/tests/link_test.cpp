@@ -137,8 +137,64 @@ TEST(TypesetC, LayoutTreeWithLeaves) {
   pld_typeset_free(out);
 }
 
-TEST(TypesetC, InvalidCalls) {
+// Several layouts and math requests in one batch: every leaf's content, in every
+// result, is readable and consistent (the arena's pointers into its own buffers).
+TEST(TypesetC, EveryLeafOfEveryLayoutIsReadable) {
+  PldTsRequest leaves[6] = {math("a^2"), text("first"), math("\\frac{1}{2}"),
+                            text("second leaf"), math("\\sqrt{x}"), text("third")};
+  const PldTsLayoutNode tree_a[3] = {
+      {PLD_TS_NONE, str("display: flex; gap: 1em"), nullptr},
+      {0, str(""), &leaves[0]},
+      {0, str(""), &leaves[1]},
+  };
+  const PldTsLayoutNode tree_b[5] = {
+      {PLD_TS_NONE, str("display: grid; grid-template-columns: auto auto"), nullptr},
+      {0, str(""), &leaves[2]},
+      {0, str(""), &leaves[3]},
+      {0, str("display: flex"), nullptr},
+      {3, str(""), &leaves[4]},
+  };
+  PldTsRequest reqs[4]{};
+  reqs[0].kind = PLD_TS_LAYOUT;
+  reqs[0].nodes = tree_a;
+  reqs[0].node_count = 3;
+  reqs[1] = math("x + y");
+  reqs[2].kind = PLD_TS_LAYOUT;
+  reqs[2].nodes = tree_b;
+  reqs[2].node_count = 5;
+  reqs[3] = text("between");
+
   PldTsResults* out = nullptr;
+  ASSERT_EQ(pld_typeset(reqs, 4, &out), PLD_TS_OK);
+  ASSERT_EQ(out->result_count, 4u);
+  size_t leaves_read = 0;
+  for (size_t r = 0; r < out->result_count; ++r) {
+    const PldTsResult& res = out->results[r];
+    ASSERT_EQ(res.status, PLD_TS_OK) << view(res.message);
+    if (res.kind != PLD_TS_LAYOUT) {
+      expect_well_formed(out, res.content);
+      EXPECT_GT(res.content.item_count, 0u);
+      continue;
+    }
+    for (size_t b = 0; b < res.box_count; ++b) {
+      const PldTsContent* c = res.boxes[b].content;
+      if (c == nullptr) continue;
+      ++leaves_read;
+      EXPECT_GT(c->item_count, 0u);
+      EXPECT_GT(c->width, 0.0f);
+      EXPECT_LE(c->width, res.boxes[b].width + 1e-3f);
+      expect_well_formed(out, *c);
+      for (size_t i = 0; i < c->syntax_count; ++i) EXPECT_FALSE(view(c->syntax[i].kind).empty());
+    }
+  }
+  EXPECT_EQ(leaves_read, 5u);
+  pld_typeset_free(out);
+}
+
+TEST(TypesetC, InvalidCalls) {
+  // every failure with a writable `out` leaves it NULL, whatever it held before
+  int sentinel = 0;
+  PldTsResults* out = reinterpret_cast<PldTsResults*>(&sentinel);
   EXPECT_EQ(pld_typeset(nullptr, 1, &out), PLD_TS_ERR_INVALID);
   EXPECT_EQ(out, nullptr);
   PldTsRequest r = math("x");
@@ -150,5 +206,14 @@ TEST(TypesetC, InvalidCalls) {
   pld_typeset_free(nullptr);
   ASSERT_EQ(pld_typeset(nullptr, 0, &out), PLD_TS_OK);
   EXPECT_EQ(out->result_count, 0u);
+  pld_typeset_free(out);
+
+  // a negative or non-finite wrap width is an invalid request, not "no wrap"
+  PldTsRequest wraps[3] = {text("a b"), text("a b"), text("a b")};
+  wraps[0].wrap_width = -1.0f;
+  wraps[1].wrap_width = INFINITY;
+  wraps[2].wrap_width = NAN;
+  ASSERT_EQ(pld_typeset(wraps, 3, &out), PLD_TS_OK);
+  for (size_t i = 0; i < 3; ++i) EXPECT_EQ(out->results[i].status, PLD_TS_ERR_INVALID) << i;
   pld_typeset_free(out);
 }

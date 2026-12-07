@@ -74,14 +74,19 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         ConvertFailure::Limit(mitex_parser::ParseLimit::MacroBudget) => TsError::new(
             ErrorKind::Limit,
             format!(
-                "macro expansion exceeded its budget ({} expansions or {} tokens)",
+                "macro expansion exceeded its budget ({} expansions, {} tokens or {} bytes)",
                 mitex_parser::MAX_MACRO_EXPANSIONS,
-                mitex_parser::MAX_EXPANDED_TOKENS
+                mitex_parser::MAX_EXPANDED_TOKENS,
+                mitex_parser::MAX_EXPANDED_BYTES
             ),
         ),
         ConvertFailure::Limit(mitex_parser::ParseLimit::Depth) => TsError::new(
             ErrorKind::Limit,
-            format!("input nests deeper than {} levels", mitex_parser::MAX_DEPTH),
+            format!(
+                "input nests deeper than {} levels, or its syntax tree deeper than {}",
+                mitex_parser::MAX_DEPTH,
+                mitex_parser::MAX_TREE_DEPTH
+            ),
         ),
         ConvertFailure::Convert(msg) => TsError::new(ErrorKind::Convert, msg),
     })?;

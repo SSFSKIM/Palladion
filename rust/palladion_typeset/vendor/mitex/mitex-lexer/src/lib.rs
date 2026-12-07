@@ -15,7 +15,7 @@ pub mod snapshot_map;
 mod stream;
 mod token;
 
-pub use macro_engine::{MacroEngine, MAX_EXPANDED_TOKENS, MAX_MACRO_EXPANSIONS};
+pub use macro_engine::{MacroEngine, MAX_EXPANDED_BYTES, MAX_EXPANDED_TOKENS, MAX_MACRO_EXPANSIONS};
 pub use token::{BraceKind, CommandName, IfCommandName, Token};
 
 use logos::Logos;

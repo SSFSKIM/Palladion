@@ -6,18 +6,28 @@ Apache License 2.0 (`LICENSE`, beside each crate). Each crate's `Cargo.toml` is
 written here (upstream's inherit workspace keys). What changed, and why:
 
 - **mitex-lexer: a macro-expansion budget.** `\def\x{\x\x}\x` and its relatives expand
-  without end upstream. `MacroEngine` now counts expansions and expanded tokens
-  (`MAX_MACRO_EXPANSIONS` = 100,000, `MAX_EXPANDED_TOKENS` = 4,000,000); past either,
-  it emits one error token ("macro expansion budget exceeded"), discards the pending
-  expansion and drains the input, and `Lexer::bumper()` lets the parser ask whether the
-  budget ran out.
+  without end upstream. `MacroEngine` now counts expansions, expanded tokens and the
+  bytes of their text (`MAX_MACRO_EXPANSIONS` = 100,000, `MAX_EXPANDED_TOKENS` =
+  4,000,000, `MAX_EXPANDED_BYTES` = 16 MiB), charging each expansion's size, computed
+  from the definition and its arguments, before the expansion is built; past any of
+  them it emits one error token ("macro expansion budget exceeded"), discards the
+  pending expansion and drains the input, and `Lexer::bumper()` lets the parser ask
+  whether the budget ran out. (The macro is cloned out of the table for the expansion,
+  so that charging can borrow the engine.)
 - **mitex-lexer: a trailing `#` in a macro body** (`\newcommand{\a}{x#}`) indexed past
   the end of the body and panicked; it is now left as text.
-- **mitex-parser: a nesting limit.** The parser recurses per group, so 100,000 nested
+- **mitex-parser: nesting limits.** The parser recurses per group, so 100,000 nested
   braces overflowed the stack. `Parser` counts its depth (`MAX_DEPTH` = 200); past it,
-  the rest of the input becomes one error node. `parse_limited` returns the tree or
-  `ParseLimit::{MacroBudget, Depth}` when either limit was hit, so the library reports a
+  the rest of the input becomes one error node. Attachments wrap the previous item
+  without recursing (`x^a^b^…`, `x''''…`), so the finished tree's depth is also checked,
+  with an explicit stack (`MAX_TREE_DEPTH` = 1,200). `parse_limited` returns the tree or
+  `ParseLimit::{MacroBudget, Depth}` when a limit was hit, so the library reports a
   limit instead of a half-parsed equation.
+- **mitex-parser: token origins.** Every token enters the tree through one method that
+  records its offset in the tree and, when its text is a slice of the input (tokens the
+  lexer read, macro arguments, bodies of macros the input defines), its offset in the
+  input, found from the slice's address. `parse_limited` returns these `TokenOrigin`s,
+  from which the library maps tree offsets to source offsets without searching the text.
 - **mitex-spec: no rkyv.** The zero-copy archive format (`stream.rs`) is not used here;
   the specification is read from JSON (`../../mitex-specs/default-spec.json`).
 - **mitex-glob:** upstream's reference copy of the glob matcher (`src/origin`) is

@@ -68,7 +68,7 @@ impl TsError {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextRequest<'a> {
     pub text: &'a str,
-    /// A bundled family; `None` is New Computer Modern.
+    /// A bundled family; `None` is the default text family (`world::TEXT_FAMILY`).
     pub family: Option<&'a str>,
     /// CSS weight (100-900); 0 is 400.
     pub weight: u16,

@@ -4,7 +4,10 @@
  * equations or text. It returns one result arena that owns every byte it points to;
  * pld_typeset_free releases all of it. The library reads no file and no network (its
  * fonts are built in), runs the batch's requests in parallel, and never unwinds into C:
- * a failure is a per-request status with a message, never a crash.
+ * a failure it detects (bad input, a limit, a caught panic) is a per-request status with a
+ * message. Input limits bound what it can foresee; a stack overflow or a hang inside the
+ * layout engine on input past them is not caught here, and is the daemon watchdog's to
+ * contain (K3 M2).
  *
  * Units and axes. Every length is in em of the base size (10 pt): an equation set at
  * 10 pt has a 1-em quad. Content coordinates are y up with the origin at the left end
@@ -75,9 +78,10 @@ typedef struct PldTsRequest {
   uint32_t kind;       /* PLD_TS_MATH, PLD_TS_TEXT or PLD_TS_LAYOUT */
   uint32_t flags;      /* PLD_TS_TEXT_ITALIC (text) */
   PldTsStr source;     /* math or text */
-  PldTsStr font;       /* text: a bundled family ("New Computer Modern" when empty) */
+  PldTsStr font;       /* text: a bundled family; empty is the library's default text family */
   uint32_t weight;     /* text: CSS weight 100-900; 0 is 400 */
-  float wrap_width;    /* text: wrap width in em; 0 sets the text on one line */
+  float wrap_width;    /* text: wrap width in em; 0 sets the text on one line; negative or
+                          non-finite is PLD_TS_ERR_INVALID */
   const PldTsLayoutNode* nodes; /* layout: the tree, node 0 first */
   size_t node_count;
 } PldTsRequest;
@@ -184,8 +188,14 @@ typedef struct PldTsResults {
 /* Typesets `count` requests. On PLD_TS_OK, *out holds the arena (free it with
  * pld_typeset_free); each request's own status is in its result. Returns
  * PLD_TS_ERR_INVALID when out is NULL or requests is NULL with a non-zero count, and
- * PLD_TS_ERR_INTERNAL if the batch itself failed; *out is NULL then. The request
- * memory need only stay valid for the call. Thread-safe. */
+ * PLD_TS_ERR_INTERNAL if the batch itself failed; whenever out is non-NULL and the call
+ * fails, *out is set to NULL. Thread-safe.
+ *
+ * The caller's obligations: every pointer is properly aligned for its type; the
+ * requests, the strings and node arrays they point to are readable and unchanged for the
+ * whole call (another thread must not write them); none of that memory overlaps `out`;
+ * and the arena is freed exactly once, after every reader of it has finished. The arena
+ * is read-only: writing through its pointers is undefined. */
 int32_t pld_typeset(const PldTsRequest* requests, size_t count, PldTsResults** out);
 
 /* Releases an arena from pld_typeset. NULL is allowed. */

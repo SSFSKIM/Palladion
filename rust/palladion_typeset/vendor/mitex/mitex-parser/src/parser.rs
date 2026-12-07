@@ -127,6 +127,26 @@ pub struct Parser<'a, S: TokenStream<'a> = ()> {
     depth: usize,
     /// Palladion: set when the input nests deeper than `MAX_DEPTH`
     too_deep: bool,
+    /// Palladion: the input's address range, to place tokens that are slices of it
+    input: (usize, usize),
+    /// Palladion: length of the tree's text so far (the next token's offset)
+    cst_len: u32,
+    /// Palladion: where each token of the tree came from
+    origins: Vec<TokenOrigin>,
+}
+
+/// Palladion: a token of the tree and the bytes of the input it was read from. Tokens
+/// the lexer read from the input, including macro arguments and the bodies of macros
+/// the input defines, are slices of it, so their place is exact (no text search);
+/// tokens from built-in macro definitions have none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenOrigin {
+    /// Offset of the token in the tree's text
+    pub cst: u32,
+    /// Length of the token's text
+    pub len: u32,
+    /// Offset of the token's text in the input, when it is a slice of the input
+    pub input: Option<u32>,
 }
 
 /// Palladion: deepest nesting the parser follows. Every later pass (the emitter, the
@@ -134,12 +154,35 @@ pub struct Parser<'a, S: TokenStream<'a> = ()> {
 /// here keeps all of them off the end of the stack.
 pub const MAX_DEPTH: usize = 200;
 
+/// Palladion: deepest tree the parser returns. `MAX_DEPTH` bounds the parser's own
+/// recursion, but attachments wrap the previous item without recursing (`x^a^b^c…`,
+/// `x''''…`), so a flat input can still build a deep tree; the later passes recurse
+/// along it, so its depth is bounded too.
+pub const MAX_TREE_DEPTH: usize = 1200;
+
+/// Whether a tree is deeper than `limit` (walked with an explicit stack).
+fn deeper_than(root: &rowan::GreenNodeData, limit: usize) -> bool {
+    let mut stack = vec![(root, 1usize)];
+    while let Some((n, d)) = stack.pop() {
+        if d > limit {
+            return true;
+        }
+        for c in n.children() {
+            if let rowan::NodeOrToken::Node(c) = c {
+                stack.push((c, d + 1));
+            }
+        }
+    }
+    false
+}
+
 /// Palladion: why `Parser::parse_limited` refused an input
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseLimit {
     /// Macro expansion ran out of its budget (a self-recursive or runaway macro)
     MacroBudget,
-    /// The input nests deeper than `MAX_DEPTH`
+    /// The input nests deeper than `MAX_DEPTH`, or its tree is deeper than
+    /// `MAX_TREE_DEPTH`
     Depth,
 }
 
@@ -156,6 +199,9 @@ impl<'a> Parser<'a> {
             trivia_buffer: Vec::new(),
             depth: 0,
             too_deep: false,
+            input: (text.as_ptr() as usize, text.len()),
+            cst_len: 0,
+            origins: Vec::new(),
         }
     }
 
@@ -171,6 +217,9 @@ impl<'a> Parser<'a> {
             trivia_buffer: Vec::new(),
             depth: 0,
             too_deep: false,
+            input: (text.as_ptr() as usize, text.len()),
+            cst_len: 0,
+            origins: Vec::new(),
         }
     }
 
@@ -179,7 +228,7 @@ impl<'a> Parser<'a> {
 impl<'a> Parser<'a, MacroEngine<'a>> {
     /// Palladion: parse with macro expansion, refusing an input that runs out of the
     /// macro budget or nests deeper than `MAX_DEPTH`
-    pub fn parse_limited(mut self) -> Result<GreenNode, ParseLimit> {
+    pub fn parse_limited(mut self) -> Result<(GreenNode, Vec<TokenOrigin>), ParseLimit> {
         self.builder.start_node(ScopeRoot.into());
         self.item_list(ParseScope::Root);
         self.builder.finish_node();
@@ -189,7 +238,11 @@ impl<'a> Parser<'a, MacroEngine<'a>> {
         if self.too_deep {
             return Err(ParseLimit::Depth);
         }
-        Ok(self.builder.finish())
+        let tree = self.builder.finish();
+        if deeper_than(&tree, MAX_TREE_DEPTH) {
+            return Err(ParseLimit::Depth);
+        }
+        Ok((tree, self.origins))
     }
 }
 
@@ -233,6 +286,17 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
     fn eat(&mut self) {
         let (kind, text) = self.lexer.eat().unwrap();
         let kind: SyntaxKind = kind.into();
+        self.token(kind, text, text);
+    }
+
+    /// Palladion: attach a token whose text is `text`, read from `src` (the same
+    /// bytes, possibly a slice of the input), recording where it came from
+    fn token(&mut self, kind: SyntaxKind, text: &str, src: &str) {
+        let (base, len) = self.input;
+        let at = src.as_ptr() as usize;
+        let input = (at >= base && at + src.len() <= base + len).then(|| (at - base) as u32);
+        self.origins.push(TokenOrigin { cst: self.cst_len, len: text.len() as u32, input });
+        self.cst_len += text.len() as u32;
         self.builder.token(kind.into(), text);
     }
 
@@ -247,7 +311,7 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
     /// syntax kind
     fn eat_as(&mut self, kind: SyntaxKind) {
         let (_, text) = self.lexer.eat().unwrap();
-        self.builder.token(kind.into(), text);
+        self.token(kind, text, text);
     }
 
     /// Lexer Interface
@@ -271,17 +335,17 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
 
     /// Lexer Interface
     fn extract_holding_trivia(&mut self) {
-        for (kind, text) in self.trivia_buffer.drain(..) {
+        for (kind, text) in std::mem::take(&mut self.trivia_buffer) {
             let kind: SyntaxKind = kind.into();
-            self.builder.token(kind.into(), text);
+            self.token(kind, text, text);
         }
     }
 
     /// Lexer Interface
     fn single_char(&mut self) -> Option<()> {
         let first_char = self.lexer.peek_char()?;
-        self.builder
-            .token(TokenWord.into(), &first_char.to_string());
+        let src = self.lexer.peek_text()?;
+        self.token(TokenWord, &first_char.to_string(), &src[..first_char.len_utf8()]);
         self.lexer.consume_utf8_bytes(first_char.len_utf8());
 
         Some(())
@@ -763,17 +827,19 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
                 Token::Word if !GREEDY => {
                     // Split the word into single characters for term matching
                     let mut split_cnt = 0usize;
-                    for c in self.lexer.peek_text().unwrap().chars() {
+                    let word = self.lexer.peek_text().unwrap();
+                    for c in word.chars() {
                         if !searcher.try_match(ARGUMENT_KIND_TERM) {
                             if split_cnt > 0 {
                                 self.lexer.consume_utf8_bytes(split_cnt);
                             }
                             return;
                         }
+                        let src = &word[split_cnt..split_cnt + c.len_utf8()];
                         split_cnt += c.len_utf8();
 
                         arg::<GREEDY, _, _>(self, |this| {
-                            this.builder.token(TokenWord.into(), &c.to_string())
+                            this.token(TokenWord, &c.to_string(), src)
                         });
                     }
 

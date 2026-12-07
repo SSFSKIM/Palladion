@@ -55,10 +55,18 @@ fn em_units(value: &str) -> Result<String, String> {
     let mut i = 0;
     while i < b.len() {
         let c = b[i] as char;
-        let starts_number = c.is_ascii_digit() || (c == '.' && b.get(i + 1).is_some_and(u8::is_ascii_digit));
-        let in_word = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_');
-        if starts_number && !in_word {
+        let digit_at = |j: usize| {
+            b.get(j).is_some_and(u8::is_ascii_digit) || (b.get(j) == Some(&b'.') && b.get(j + 1).is_some_and(u8::is_ascii_digit))
+        };
+        // A sign belongs to the number after it unless it continues an identifier (`span-2`).
+        let ident = |j: usize| b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'-';
+        let in_word = i > 0 && ident(i - 1);
+        let signed = (c == '-' || c == '+') && digit_at(i + 1);
+        if (digit_at(i) || signed) && !in_word {
             let s = i;
+            if signed {
+                i += 1;
+            }
             while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
                 i += 1;
             }
@@ -263,6 +271,18 @@ mod tests {
         assert!(style("width: 10px").is_err());
         assert!(style("width: 10pt").is_err());
         assert!(style("width: 50%").is_ok());
+    }
+
+    #[test]
+    fn signed_lengths_are_em_too() {
+        let s = style("margin: -0.5em +1em; top: -2em").unwrap();
+        assert_eq!(s.margin.top, LengthPercentageAuto::length(-0.5));
+        assert_eq!(s.margin.right, LengthPercentageAuto::length(1.0));
+        assert_eq!(s.inset.top, LengthPercentageAuto::length(-2.0));
+        assert!(style("margin: -10px").is_err());
+        assert!(style("margin: -3pt").is_err());
+        // a hyphen inside an identifier is not a sign
+        assert!(style("grid-row: span 2").is_ok());
     }
 
     #[test]
