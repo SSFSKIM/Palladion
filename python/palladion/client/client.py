@@ -101,8 +101,6 @@ class _SendStalled(Exception):
     """A write made no progress for stall_timeout."""
 
 
-
-
 class _Stalled(Exception):
     pass
 
@@ -776,24 +774,36 @@ class Client:
     def _after_failed_send(self, job: str, request: int) -> None:
         """A write failed while the request was being sent. The daemon may have had the
         whole request (a final empty resource completes it at its header), run it and
-        gone. Drains what it sent: a drained end of stream with no Started for the
-        request means it ran nothing (_Lost, so it is resent); anything else is
-        OutcomeUnknown, and it is not sent again."""
+        gone. Drains what it sent: a drained end of stream with nothing but Welcome and
+        Queued in it means it ran nothing (_Lost, so it is resent); anything else (a
+        Started, a protocol error from either side, a drain cut short) is
+        OutcomeUnknown, with the protocol error as its cause, and it is not sent again."""
         started = False
+        cause: ProtocolError | None = None
         try:
             while True:
                 msg = self._recv_message(time.monotonic() + self.stall_timeout)
+                if isinstance(msg, protocol.ErrorMessage):
+                    cause = ProtocolError(f"the daemon refused request {request}: {msg.message}")
+                    break
                 started |= isinstance(msg, protocol.Started) and msg.request == request
         except _Lost:
             if not started:
                 raise
-        except (_Timeout, _Broken, ProtocolError):
+        except (_Timeout, _Broken):
             pass
+        except ProtocolError as e:
+            cause = e
         self.close()
-        seen = "the job had started" if started else "what the daemon sent could not be read to its end"
+        if started:
+            seen = "the job had started"
+        elif cause is not None:
+            seen = f"what the daemon sent broke the protocol ({cause})"
+        else:
+            seen = "what the daemon sent could not be read to its end"
         self.report(f"a write to palladiond at {self.socket} failed while job {job} was being sent, and {seen}")
         raise OutcomeUnknown(f"a write to palladiond at {self.socket} failed while job {job} was being sent, and "
-                             f"{seen}; whether it ran is unknown, and it is not sent again")
+                             f"{seen}; whether it ran is unknown, and it is not sent again") from cause
 
     def _await_started(self, job: str, request: int, deadline: float | None, started_at: float,
                        withdrawn: bool) -> Reply:
