@@ -765,7 +765,7 @@ impl Converter {
         if matches!(self.mode, LaTeXMode::Math) {
             if let Some((text, limits)) = typst_op(typst_name) {
                 let style = self.style(elem.text_range().start().into());
-                write_op(f, text, limits, style)?;
+                write_op(f, text, limits, style, None)?;
                 return Ok(());
             }
         }
@@ -1045,7 +1045,7 @@ impl Converter {
             // amsmath's \bmod: "mod" in \operator@font as a binary atom; its kerns and
             // skips are texspace's pads
             f.write_str("pldnclass(\"binary\", ")?;
-            write_op(f, "mod", false, self.style(key))?;
+            write_op(f, "mod", false, self.style(key), None)?;
             f.write_str(") ")?;
             return Ok(true);
         }
@@ -1280,9 +1280,11 @@ impl Converter {
         // \operator@font, spaces ignored); anything else in the argument keeps mitex's form
         if matches!(self.mode, LaTeXMode::Math) && matches!(name, "operatorname" | "operatorname*") {
             if let [arg] = &args.iter().filter(|a| a.kind() == LatexSyntaxKind::ClauseArgument).collect::<Vec<_>>()[..] {
-                if let Some(text) = operator_letters(arg) {
+                if let Some(letters) = operator_letters(arg) {
                     let style = self.style(elem.text_range().start().into());
-                    write_op(f, &text, name.ends_with('*'), style)?;
+                    let text: String = letters.iter().map(|&(c, _)| c).collect();
+                    let src: Vec<u32> = letters.iter().map(|&(_, at)| at).collect();
+                    write_op(f, &text, name.ends_with('*'), style, Some(&src))?;
                     return Ok(());
                 }
             }
@@ -1302,7 +1304,7 @@ impl Converter {
             let alias = cmd_shape.alias.as_deref().unwrap_or(name);
             if let (Some((text, limits)), ArgShape::Right { pattern: ArgPattern::None }) = (typst_op(alias), arg_shape) {
                 let style = self.style(elem.text_range().start().into());
-                write_op(f, text, limits, style)?;
+                write_op(f, text, limits, style, None)?;
                 return Ok(());
             }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
@@ -1927,9 +1929,12 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
 /// takes its script variant (cmr7 and cmr5 in TeX) as a text run would not. A space is
 /// `\,`, as amsopn.sty spells `\liminf` (`lim\,inf`). Between letters, the kern of the
 /// roman font of the style (TeX's rule 14 kerns adjacent characters of one font in math
-/// too): [`roman_kern`].
-fn write_op(f: &mut impl Write, text: &str, limits: bool, style: Style) -> fmt::Result {
+/// too): [`roman_kern`]. `src`, when the letters were typed (`\operatorname{…}`), gives
+/// each letter's source offset, and each glyph is attributed to its own letter (FD13);
+/// a named operator's letters keep the command's span.
+fn write_op(f: &mut Out, text: &str, limits: bool, style: Style, src: Option<&[u32]>) -> fmt::Result {
     f.write_str("op(upright(")?;
+    let mut n = 0;
     for (i, word) in text.split(' ').enumerate() {
         if i > 0 {
             write!(f, "#h({:.6}em) ", 3.0 / 18.0 * style.mu())?;
@@ -1939,7 +1944,13 @@ fn write_op(f: &mut impl Write, text: &str, limits: bool, style: Style) -> fmt::
             if let Some(k) = prev.and_then(|p| roman_kern(style, p, c)) {
                 write!(f, "#h({k}em) ")?;
             }
-            write!(f, "{c} ")?;
+            let t0 = f.buf.len() as u32;
+            f.write_char(c)?;
+            if let Some(&l0) = src.and_then(|s| s.get(n)) {
+                f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1: l0 + c.len_utf8() as u32, kind: "Char".into() });
+            }
+            f.write_char(' ')?;
+            n += 1;
             prev = Some(c);
         }
     }
@@ -1978,19 +1989,22 @@ fn roman_kern(style: Style, l: char, r: char) -> Option<f64> {
     table.get(&(size, l, r)).copied()
 }
 
-/// The letters of an argument made only of letters and spaces (a braced group or a single
-/// letter), or `None`.
-fn operator_letters(arg: &LatexSyntaxElem) -> Option<String> {
+/// The letters, each with its source offset, of an argument made only of letters and
+/// spaces (a braced group or a single letter), or `None`.
+fn operator_letters(arg: &LatexSyntaxElem) -> Option<Vec<(char, u32)>> {
     let node = arg.as_node()?;
-    let mut text = String::new();
+    let mut letters = Vec::new();
     for t in node.descendants_with_tokens().filter_map(|x| x.into_token()) {
         match t.kind() {
             LatexSyntaxKind::TokenLBrace | LatexSyntaxKind::TokenRBrace | LatexSyntaxKind::TokenWhiteSpace => {}
-            LatexSyntaxKind::TokenWord if t.text().chars().all(|c| c.is_ascii_alphabetic()) => text.push_str(t.text()),
+            LatexSyntaxKind::TokenWord if t.text().chars().all(|c| c.is_ascii_alphabetic()) => {
+                let at: u32 = t.text_range().start().into();
+                letters.extend(t.text().char_indices().map(|(i, c)| (c, at + i as u32)));
+            }
             _ => return None,
         }
     }
-    (!text.is_empty()).then_some(text)
+    (!letters.is_empty()).then_some(letters)
 }
 
 fn single_letter(s: &str) -> Option<char> {

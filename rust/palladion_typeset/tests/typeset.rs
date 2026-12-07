@@ -483,6 +483,13 @@ fn operator_names_are_set_letter_by_letter_as_tex_sets_them() {
         let got = ink_width(tex);
         assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
     }
+    // \operatorname's letters are typed: each glyph is attributed to its own letter, a
+    // named operator's to the command
+    for (tex, want) in [(r"\operatorname{Hom} V", &["H", "o", "m", "V"][..]), (r"\operatorname{a b}", &["a", "b"]), (r"\sup t", &[r"\sup", r"\sup", r"\sup", "t"])] {
+        let c = math(tex);
+        let got: Vec<&str> = (0..c.items.len()).map(|i| source(tex, &c, i)).collect();
+        assert_eq!(got, want, "{tex}");
+    }
 }
 
 #[test]
