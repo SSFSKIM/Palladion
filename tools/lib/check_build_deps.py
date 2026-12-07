@@ -141,10 +141,11 @@ def program_stem(name: str) -> str:
     return VERSION_SUFFIX.sub("", name) or name
 
 
-def install_programs(root: Path) -> tuple[dict[str, str], set[tuple[int, int]]]:
+def install_programs(root: Path, install: str | None = None) -> tuple[dict[str, str], set[tuple[int, int]]]:
     """The install's programs by name and by stem (the first of each in tools/env's
     order), and its program directories by identity."""
-    r = subprocess.run([str(root / "tools/env"), "--program-path"], capture_output=True, text=True)
+    r = subprocess.run([str(root / "tools/env"), "--program-path", *([install] if install else [])],
+                       capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"check_build_deps: {r.stderr.strip()}")
     found: dict[str, str] = {}
@@ -155,7 +156,7 @@ def install_programs(root: Path) -> tuple[dict[str, str], set[tuple[int, int]]]:
             dirs.add((st.st_dev, st.st_ino))
             for n in sorted(os.listdir(d)):
                 f = os.path.join(d, n)
-                if os.path.isfile(f) and os.access(f, os.X_OK):
+                if os.path.isfile(f) and os.access(f, os.X_OK) and "." not in program_stem(n):
                     found.setdefault(n, f)
                     found.setdefault("stem:" + program_stem(n), f)
     return found, dirs
@@ -168,9 +169,11 @@ def foreign_programs(root: Path, build: Path) -> list[tuple[str, str, str]]:
     cache = build / "CMakeCache.txt"
     if not cache.is_file():
         return []
-    provided, dirs = install_programs(root)
+    lines = cache.read_text(errors="replace").splitlines()
+    configured = next((ln.split("=", 1)[1] for ln in lines if ln.startswith("PALLADION_CONFIGURED_INSTALL:")), None)
+    provided, dirs = install_programs(root, configured)  # the install the build was configured against
     bad = []
-    for line in cache.read_text(errors="replace").splitlines():
+    for line in lines:
         m = CACHE_ENTRY.match(line)
         if not m or re.match(r"CMAKE_([A-Z]+_)?COMMAND$", m.group(1)):
             continue

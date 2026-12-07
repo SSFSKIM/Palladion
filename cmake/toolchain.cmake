@@ -31,13 +31,14 @@ list(REMOVE_DUPLICATES CMAKE_PREFIX_PATH)
 # FindPython looks at frameworks first on macOS, so its interpreter is named
 # outright. tools/lib/check_build_deps.py applies the same rule after a build.
 execute_process(
-  COMMAND "${CMAKE_CURRENT_LIST_DIR}/../tools/env" --program-path
+  COMMAND "${CMAKE_CURRENT_LIST_DIR}/../tools/env" --program-path "${PALLADION_INSTALL}"
   OUTPUT_VARIABLE PALLADION_PROGRAM_PATH OUTPUT_STRIP_TRAILING_WHITESPACE
   COMMAND_ERROR_IS_FATAL ANY)
 string(REPLACE "\n" ";" PALLADION_PROGRAM_PATH "${PALLADION_PROGRAM_PATH}")
 list(PREPEND CMAKE_PROGRAM_PATH ${PALLADION_PROGRAM_PATH})
 list(REMOVE_DUPLICATES CMAKE_PROGRAM_PATH)
-# A program's name with any version suffix removed: python3.14 is a python.
+# A program's name with any version suffix removed: python3.14 is a python. A name
+# that still has a dot (gfx.slang, libfoo.so) is not a program.
 set(_pld_version_suffix "[-.]?[0-9]+(\\.[0-9]+)*$")
 set(_pld_names "")
 set(_pld_dirs "")
@@ -48,7 +49,9 @@ foreach(d IN LISTS PALLADION_PROGRAM_PATH)
   foreach(f IN LISTS _pld_progs)
     get_filename_component(n "${f}" NAME)
     string(REGEX REPLACE "${_pld_version_suffix}" "" n "${n}")
-    list(APPEND _pld_names "${n}")
+    if(NOT n MATCHES "\\.")
+      list(APPEND _pld_names "${n}")
+    endif()
   endforeach()
 endforeach()
 # The install's cmake (Linux) runs the configure, or the build would mix two.
@@ -60,7 +63,12 @@ if(EXISTS "${PALLADION_INSTALL_BIN}/cmake")
       "${PALLADION_INSTALL_BIN}/cmake. Run it inside tools/env (tools/env cmake --preset <preset>).")
   endif()
 endif()
-if(NOT CMAKE_IN_TRY_COMPILE)
+# The Ninja generator takes ninja-build ahead of ninja on PATH: name the install's.
+if(CMAKE_GENERATOR MATCHES "Ninja" AND EXISTS "${PALLADION_INSTALL_BIN}/ninja")
+  set(CMAKE_MAKE_PROGRAM "${PALLADION_INSTALL_BIN}/ninja" CACHE FILEPATH "The dependency install's ninja" FORCE)
+endif()
+get_property(_pld_in_try_compile GLOBAL PROPERTY IN_TRY_COMPILE)
+if(NOT _pld_in_try_compile)
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
     if(v MATCHES "^CMAKE_" AND NOT v STREQUAL "CMAKE_MAKE_PROGRAM")
