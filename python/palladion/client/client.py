@@ -878,8 +878,9 @@ class Client:
 
     def _stop_at_expiry(self, pid: int, wait: float) -> None:
         """The budget is spent and the connection is open. What arrived last is taken
-        without blocking and answered as above; only genuine silence on the open
-        connection, whose peer the kernel still names as `pid`, earns the SIGKILL."""
+        without blocking and answered as above; an incomplete reply left over is reported
+        and kills nothing; only genuine silence on the open connection, with nothing left
+        unread, whose peer the kernel still names as `pid`, earns the SIGKILL."""
         assert self._sock is not None
         ended = broken = False
         self._sock.setblocking(False)
@@ -897,6 +898,11 @@ class Client:
         finally:
             self._sock.setblocking(True)
         self._stop_answers(pid, time.monotonic())  # what is complete in the buffer: a refusal raises
+        if self._rbuf:
+            self.report(f"palladiond pid {pid} at {self.socket} left an incomplete reply to the stop "
+                        f"({len(self._rbuf)} bytes): its response is indeterminate; nothing was killed")
+            raise DaemonError(f"the reply of palladiond at {self.socket} to the stop is incomplete; nothing was "
+                              "killed")
         if ended:
             self.report(f"stopped palladiond pid {pid} at {self.socket}")
             return

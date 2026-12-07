@@ -739,17 +739,19 @@ def refused_frame() -> bytes:
 
 
 @pytest.mark.parametrize("sent, closed, outcome", [
-    (True, False, "refused"), (True, True, "refused"), (False, True, "stopped"), (False, False, "killed")])
+    ("whole", False, "refused"), ("whole", True, "refused"), ("prefix", False, "incomplete"),
+    ("prefix", True, "incomplete"), ("", True, "stopped"), ("", False, "killed")])
 def test_the_last_read_of_a_stop_decides_on_what_it_read(rt, sent, closed, outcome):
     # The deadline has passed and the peer's last bytes, if any, are on the connection:
-    # a Refused sent just at the deadline, with and without the connection closed, an
-    # end of stream alone, or silence. Only silence on an open connection earns the
-    # signal. (A peer whose bytes come after this read was silent when it was taken.)
+    # a Refused sent just at the deadline, or only its first half, with and without the
+    # connection closed, an end of stream alone, or silence. Only silence on an open
+    # connection, with nothing left unread, earns the signal. (A peer whose bytes come after this read was silent when it was taken.)
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         if sent:
-            theirs.sendall(refused_frame())
+            frame = refused_frame()
+            theirs.sendall(frame if sent == "whole" else frame[:len(frame) // 2])
         if closed:
             theirs.close()
         else:  # as a killed daemon's connection closes
@@ -760,10 +762,15 @@ def test_the_last_read_of_a_stop_decides_on_what_it_read(rt, sent, closed, outco
         if outcome == "refused":
             with pytest.raises(BuildMismatch, match="is build ffff"):
                 c._stop_at_expiry(victim.pid, 0.0)
+        elif outcome == "incomplete":
+            with pytest.raises(DaemonError, match="incomplete; nothing was killed"):
+                c._stop_at_expiry(victim.pid, 0.0)
         else:
             c._stop_at_expiry(victim.pid, 0.0)
         assert c.events[-1].startswith({"refused": f"palladiond pid {victim.pid}", "stopped": "stopped palladiond",
-                                        "killed": "killed palladiond"}[outcome]), c.events
+                                        "killed": "killed palladiond",
+                                        "incomplete": f"palladiond pid {victim.pid}"}[outcome]), c.events
+        assert outcome != "incomplete" or "incomplete reply" in c.events[-1]
         assert (victim.poll() is None) == (outcome != "killed")
     finally:
         victim.kill()
