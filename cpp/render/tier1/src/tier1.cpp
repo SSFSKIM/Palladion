@@ -277,7 +277,8 @@ struct Tier1Pass::Impl {
     Buffer* entities = nullptr;
     Buffer* readback = nullptr;
     uint64_t draws_step_bytes = 0;
-    uint32_t bands = 1;  // the bands the slot's records were uploaded for
+    uint32_t bands = 1;  // the bands and capacities the slot's records were uploaded for
+    uint64_t node_cap = 0, store_cap = 0;
     std::vector<BindGroup*> groups;
     Readback rb;
   };
@@ -637,6 +638,8 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   Impl::Slot& S = I.slot.at(s);
   I.destroy_groups(S);
   S.bands = I.bands;
+  S.node_cap = I.node_cap;
+  S.store_cap = I.store_cap;
   const uint64_t entries = uint64_t(p.steps3d) * I.bands;
   I.ensure(S.uniforms, entries * kUniformStride, kBufUniform | kBufCopyDst, "tier1.uniforms");
   std::vector<uint8_t> u(entries * kUniformStride, 0);
@@ -789,11 +792,12 @@ Usage Tier1Pass::check(uint32_t s) {
     if (S.rb.words[i] == Impl::Readback::Unresolved) u.unresolved = std::max<uint64_t>(u.unresolved, w[i]);
     if (S.rb.words[i] == Impl::Readback::Layers) u.max_layers = std::max(u.max_layers, w[i]);
   }
-  // Node 0 is never allocated, so a band asking for n nodes needs a capacity above n; the store
-  // holds at most its capacity in pixels.
-  const bool nodes_over = u.nodes >= I.node_cap, store_over = u.unresolved > I.store_cap;
+  // Judged against the capacities this slot's frame was recorded with (another slot's frame may have
+  // grown the pools since). Node 0 is never allocated, so a band asking for n nodes needs a capacity
+  // above n; the store holds at most its capacity in pixels.
+  const bool nodes_over = u.nodes >= S.node_cap, store_over = u.unresolved > S.store_cap;
   u.overflow = nodes_over || store_over;
-  if (nodes_over) {
+  if (nodes_over && S.node_cap == I.node_cap && S.bands == I.bands) {
     const uint64_t most = I.limit / kNodeBytes;
     const uint64_t want = pow2_at_least(u.nodes + u.nodes / 4 + 1);
     if (want <= most) {
@@ -809,7 +813,7 @@ Usage Tier1Pass::check(uint32_t s) {
     I.nodes = nullptr;
     I.nodes = I.buffer(I.node_cap * kNodeBytes, kBufStorage, "tier1.nodes");
   }
-  if (store_over) {
+  if (store_over && u.unresolved > I.store_cap) {
     const uint64_t most = I.limit / kStoreBytesPerPixel;
     if (u.unresolved > most)
       refuse(ir::code("TIER1_POOL_EXHAUSTED"), "the unresolved-sample store needs " + std::to_string(u.unresolved * kStoreBytesPerPixel) +
