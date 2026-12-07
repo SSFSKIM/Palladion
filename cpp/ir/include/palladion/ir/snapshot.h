@@ -30,28 +30,27 @@ namespace palladion::ir {
 /// with the field's path ("tier1.draws[2].model: ..."); empty when the form is valid.
 /// A message is built only for a check that fails.
 ///
-/// `UserData` runs only the checks a built package can trip at some frame, each with
-/// the code and message the full check gives it: the finiteness of every transform
-/// (an overflowing scale, a camera of zero scale), and the values the evaluator
-/// copies from the package (a path's fill rule, a camera's projection, a draw's or
-/// card's radiometric domain, a kernel's grid). The rest checks the form a correct
-/// producer gives by construction. The renderer, which takes
-/// snapshots from anywhere, runs `Full`; the evaluator, its own snapshots' producer,
-/// runs producer_snapshot_checks().
-enum class SnapshotChecks { Full, UserData };
+/// `Producer` is what a snapshot's producer checks of its own output: every check
+/// but two costly ones that guard only the form a correct producer builds by
+/// construction. It compares no two per-step tables by canonical encoding (it
+/// still checks their count), and verifies the buffer
+/// only when it is large enough (4 MB) to exceed the verifier's table limit. Every
+/// check it runs gives the code and message the full check gives. The renderer,
+/// which takes snapshots from anywhere, runs `Full`; the evaluator runs
+/// producer_snapshot_checks().
+enum class SnapshotChecks { Full, Producer };
 
 Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps,
                               SnapshotChecks checks = SnapshotChecks::Full);
 
 /// The same over a serialized snapshot (root FrameSnapshot), which `Full` verifies
 /// as a FlatBuffer first: a buffer that does not verify is one SNAPSHOT_INVALID
-/// error. `UserData` takes the buffer as its producer's builder wrote it, verifying
-/// only one large enough to exceed the verifier's table limit.
+/// error; `Producer` only a buffer large enough to exceed the verifier's table limit.
 Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_t shutter_steps,
                               SnapshotChecks checks = SnapshotChecks::Full);
 
 /// What a snapshot's producer checks of its own output: `Full` under self_check()
-/// (self_check.h: debug and sanitizer builds, tests), `UserData` otherwise.
+/// (self_check.h: debug and sanitizer builds, tests), `Producer` otherwise.
 SnapshotChecks producer_snapshot_checks();
 
 }  // namespace palladion::ir

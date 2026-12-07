@@ -6,10 +6,10 @@
   makes every canonical encoding the plan serves, the realizer's per-step overlay
   encodings included, abort unless the reflective encoder writes the same bytes;
   and the keys are the same with the self-check off.
-- Every diagnostic scene.h promises from a snapshot of a valid package (a transform
-  that is not finite at the frame) arrives with the same code and message whether
-  the producer runs its full check (self-check on) or only the checks user data can
-  trip (off, as in a release build).
+- What a built package can carry into a snapshot (a transform that is not finite
+  at the frame, the diagnostic scene.h promises; an enum value no snapshot holds)
+  is refused with the same code and message whether the producer runs its full
+  check (self-check on) or its own (off, as in a release build).
 
 Run by ctest (`pld_ir_python`), which passes the built `pld-ir` in PALLADION_PLD_IR.
 """

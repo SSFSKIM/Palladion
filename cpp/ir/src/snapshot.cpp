@@ -38,7 +38,7 @@ struct At {
 struct Checker {
   Diagnostics& out;
   std::uint32_t n;
-  bool full;  // SnapshotChecks::Full; otherwise only what user data can trip
+  bool full;  // SnapshotChecks::Full; otherwise per-step tables are not compared by encoding
 
   void fail(const At& path, const std::string& what) {
     out.add(code("SNAPSHOT_INVALID"), path.text() + ": " + what);
@@ -62,7 +62,8 @@ struct Checker {
   template <class T>
   void tables(const At& path, const flatbuffers::Vector<flatbuffers::Offset<T>>* v) {
     const std::size_t length = v == nullptr ? 0 : v->size();
-    if (length <= 1) return steps(path, length, [](std::size_t) { return true; });
+    // Without `full`, the length alone: the comparison encodes every step.
+    if (length <= 1 || !full) return steps(path, length, [](std::size_t) { return false; });
     const reflection::Object& type = object_of<T>();
     auto encode = [&](std::size_t i) {
       return canonical_encoding(type, reinterpret_cast<const flatbuffers::Table&>(*v->Get(static_cast<flatbuffers::uoffset_t>(i))));
@@ -92,7 +93,6 @@ struct Checker {
         break;
       }
     }
-    if (!full) return;
     steps(path, length, [&](std::size_t i) {
       return std::memcmp(v->Get(static_cast<flatbuffers::uoffset_t>(i)), v->Get(0), sizeof(S::Mat4f)) == 0;
     });
@@ -175,11 +175,6 @@ struct Checker {
   }
 
   void draw2d(const At& path, const S::Draw2D& d) {
-    if (!full) {  // what user data can trip: the transform, and the path's fill rule
-      if (const S::Affine2f* t = d.transform()) finite(path(".transform"), t->m()->data(), 6);
-      one_of(path(".fill_rule"), d.fill_rule(), {S::FillRule::NonZero, S::FillRule::EvenOdd});
-      return;
-    }
     if (member(path(".geometry"), d.geometry_type(), d.geometry(),
                {S::Geometry2D::PathGeometry, S::Geometry2D::InlinePath}))
       if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) present(path(".geometry")(".path"), g->path());
@@ -216,16 +211,6 @@ struct Checker {
   /// neither the camera nor the exposure shows in the frame.
   void view(const At& at, const S::ViewSection& v, bool tier1_empty) {
     const auto* steps = v.steps();
-    if (!full) {  // what user data can trip: the camera's transform and its projection
-      if (tier1_empty || steps == nullptr) return;  // the sentinel camera is the producer's
-      const At all = at(".steps");
-      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
-        const S::CameraStep& c = *steps->Get(i);
-        if (const S::Mat4f* m = c.view_from_world()) finite(all[i](".view_from_world"), m->m()->data(), 16);
-        one_of(all[i](".projection"), c.projection(), {S::Projection::Perspective, S::Projection::Orthographic});
-      }
-      return;
-    }
     present(at(".background"), v.background());
     present(at(".frame_size"), v.frame_size());
     if (tier1_empty) {
@@ -260,35 +245,28 @@ struct Checker {
     const bool has_lights = t.lights() != nullptr && t.lights()->size() != 0;
     const bool has_draws = t.draws() != nullptr && t.draws()->size() != 0;
     const bool has_cards = t.cards() != nullptr && t.cards()->size() != 0;
-    if (full) {
-      if (present(at(".environment"), t.environment()) && !has_draws && !has_cards) {
-        static constexpr std::uint8_t kZero[sizeof(S::Vec3f)] = {};
-        if (std::memcmp(t.environment(), kZero, sizeof kZero) != 0)
-          fail(at(".environment"), "not zero in a section with no draws and no cards; the empty Tier-1 section "
-                                   "has no lights and a zero environment");
-      }
-      if (has_lights && !has_draws && !has_cards)
-        fail(at(".lights"), "lights in a section with no draws and no cards; the empty Tier-1 section has no lights");
-      const At lights = at(".lights");
-      if (has_lights)
-        for (flatbuffers::uoffset_t i = 0; i < t.lights()->size(); ++i) {
-          const At light = lights[i];
-          present(light(".direction"), t.lights()->Get(i)->direction());
-          present(light(".color"), t.lights()->Get(i)->color());
-        }
+    if (present(at(".environment"), t.environment()) && !has_draws && !has_cards) {
+      static constexpr std::uint8_t kZero[sizeof(S::Vec3f)] = {};
+      if (std::memcmp(t.environment(), kZero, sizeof kZero) != 0)
+        fail(at(".environment"), "not zero in a section with no draws and no cards; the empty Tier-1 section "
+                                 "has no lights and a zero environment");
     }
+    if (has_lights && !has_draws && !has_cards)
+      fail(at(".lights"), "lights in a section with no draws and no cards; the empty Tier-1 section has no lights");
+    const At lights = at(".lights");
+    if (has_lights)
+      for (flatbuffers::uoffset_t i = 0; i < t.lights()->size(); ++i) {
+        const At light = lights[i];
+        present(light(".direction"), t.lights()->Get(i)->direction());
+        present(light(".color"), t.lights()->Get(i)->color());
+      }
     const At draws = at(".draws"), cards = at(".cards");
     if (has_draws)
       for (flatbuffers::uoffset_t i = 0; i < t.draws()->size(); ++i) {
         const S::Tier1Draw& d = *t.draws()->Get(i);
         const At draw = draws[i];
         matrices(draw(".model"), d.model());
-        if (full) {
-          tier1_draw(draw, d);
-        } else {  // what user data can trip: the domain and a kernel's grid
-          if (const S::KernelGeometry* k = d.geometry_as_KernelGeometry()) kernel_grid(draw(".geometry"), *k);
-          domain(draw(".domain"), d.domain());
-        }
+        tier1_draw(draw, d);
       }
     if (has_cards)
       for (flatbuffers::uoffset_t i = 0; i < t.cards()->size(); ++i) {
@@ -336,7 +314,7 @@ struct Checker {
   }
 
   void overlay(const At& at, const S::OverlaySection& o) {
-    if (full) tables<S::OverlayStep>(at(".steps"), o.steps());
+    tables<S::OverlayStep>(at(".steps"), o.steps());
     if (const auto* steps = o.steps())
       for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i)
         draws2d(at(".steps")[i](".draws"), steps->Get(i)->draws());
@@ -356,16 +334,9 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   const bool tier1_empty = t != nullptr && (t->draws() == nullptr || t->draws()->size() == 0) &&
                            (t->cards() == nullptr || t->cards()->size() == 0);
   const At view{nullptr, "view"}, tier1{nullptr, "tier1"}, overlay{nullptr, "overlay"};
-  // Absent sections are the producer's defect, named by the full check alone.
-  if (snapshot.view() != nullptr || c.full) {
-    if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty);
-  }
-  if (t != nullptr || c.full) {
-    if (c.present(tier1, t)) c.tier1(tier1, *t);
-  }
-  if (snapshot.overlay() != nullptr || c.full) {
-    if (c.present(overlay, snapshot.overlay())) c.overlay(overlay, *snapshot.overlay());
-  }
+  if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty);
+  if (c.present(tier1, t)) c.tier1(tier1, *t);
+  if (c.present(overlay, snapshot.overlay())) c.overlay(overlay, *snapshot.overlay());
   return out;
 }
 
@@ -386,7 +357,7 @@ Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_
 }
 
 SnapshotChecks producer_snapshot_checks() {
-  return self_check() ? SnapshotChecks::Full : SnapshotChecks::UserData;
+  return self_check() ? SnapshotChecks::Full : SnapshotChecks::Producer;
 }
 
 }  // namespace palladion::ir
