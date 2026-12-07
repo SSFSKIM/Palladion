@@ -27,3 +27,27 @@ pub(crate) fn spec() -> &'static CommandSpec {
         json.into()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    /// A tree far deeper than the tree limit, asked for by a flat chain of attachments
+    /// or reached through macro expansion from a short source, is refused on a small
+    /// thread stack: it is never built, so nothing recurses along it.
+    #[test]
+    fn an_overdeep_tree_is_refused_without_recursing() {
+        let by_macro = format!(
+            r"\newcommand{{\a}}{{^b^b^b^b^b^b^b^b^b^b}}\newcommand{{\c}}{{\a\a\a\a\a\a\a\a\a\a}}\newcommand{{\d}}{{\c\c\c\c\c\c\c\c\c\c}}\newcommand{{\e}}{{\d\d\d\d\d\d\d\d\d\d}}x{}",
+            r"\e".repeat(80)
+        );
+        assert!(by_macro.len() < 1024);
+        for tex in [format!("x{}", "^b".repeat(80_000)), format!("x{}", "'".repeat(160_000)), by_macro] {
+            let r = std::thread::Builder::new()
+                .stack_size(1 << 20)
+                .spawn(move || mitex_parser::parse_limited(&tex, super::spec().clone()).map(|_| ()))
+                .unwrap()
+                .join()
+                .expect("no stack overflow");
+            assert_eq!(r, Err(mitex_parser::ParseLimit::Depth));
+        }
+    }
+}

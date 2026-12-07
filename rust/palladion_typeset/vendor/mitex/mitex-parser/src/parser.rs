@@ -1,4 +1,6 @@
-use rowan::{Checkpoint, GreenNode, GreenNodeBuilder};
+use rowan::GreenNode;
+
+use crate::tree::{Checkpoint, TreeBuilder};
 
 use crate::arg_match::{ArgMatcher, ArgMatcherBuilder};
 use crate::spec::argument_kind::*;
@@ -28,7 +30,7 @@ enum ParseScope {
 }
 
 mod list_state {
-    use rowan::Checkpoint;
+    use crate::tree::Checkpoint;
 
     use super::ParseScope;
 
@@ -110,7 +112,7 @@ pub struct Parser<'a, S: TokenStream<'a> = ()> {
     /// Lexer level structure
     lexer: Lexer<'a, S>,
     /// Helper for building syntax tree
-    builder: GreenNodeBuilder<'static>,
+    builder: TreeBuilder,
 
     /// Command specification
     spec: CommandSpec,
@@ -154,28 +156,6 @@ pub struct TokenOrigin {
 /// here keeps all of them off the end of the stack.
 pub const MAX_DEPTH: usize = 200;
 
-/// Palladion: deepest tree the parser returns. `MAX_DEPTH` bounds the parser's own
-/// recursion, but attachments wrap the previous item without recursing (`x^a^b^c…`,
-/// `x''''…`), so a flat input can still build a deep tree; the later passes recurse
-/// along it, so its depth is bounded too.
-pub const MAX_TREE_DEPTH: usize = 1200;
-
-/// Whether a tree is deeper than `limit` (walked with an explicit stack).
-fn deeper_than(root: &rowan::GreenNodeData, limit: usize) -> bool {
-    let mut stack = vec![(root, 1usize)];
-    while let Some((n, d)) = stack.pop() {
-        if d > limit {
-            return true;
-        }
-        for c in n.children() {
-            if let rowan::NodeOrToken::Node(c) = c {
-                stack.push((c, d + 1));
-            }
-        }
-    }
-    false
-}
-
 /// Palladion: why `Parser::parse_limited` refused an input
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseLimit {
@@ -192,7 +172,7 @@ impl<'a> Parser<'a> {
     pub fn new(text: &'a str, spec: CommandSpec) -> Self {
         Self {
             lexer: Lexer::new(text, spec.clone()),
-            builder: GreenNodeBuilder::new(),
+            builder: TreeBuilder::default(),
             spec,
             arg_matchers: ArgMatcherBuilder::default(),
             list_state: Default::default(),
@@ -210,7 +190,7 @@ impl<'a> Parser<'a> {
         let lexer = Lexer::new_with_bumper(text, spec.clone(), MacroEngine::new(spec.clone()));
         Parser::<'a, MacroEngine<'a>> {
             lexer,
-            builder: GreenNodeBuilder::new(),
+            builder: TreeBuilder::default(),
             spec,
             arg_matchers: ArgMatcherBuilder::default(),
             list_state: Default::default(),
@@ -235,14 +215,10 @@ impl<'a> Parser<'a, MacroEngine<'a>> {
         if self.lexer.bumper().budget_exceeded() {
             return Err(ParseLimit::MacroBudget);
         }
-        if self.too_deep {
-            return Err(ParseLimit::Depth);
+        match self.builder.finish() {
+            Some(tree) if !self.too_deep => Ok((tree, self.origins)),
+            _ => Err(ParseLimit::Depth),
         }
-        let tree = self.builder.finish();
-        if deeper_than(&tree, MAX_TREE_DEPTH) {
-            return Err(ParseLimit::Depth);
-        }
-        Ok((tree, self.origins))
     }
 }
 
@@ -365,7 +341,8 @@ impl<'a, S: TokenStream<'a>> Parser<'a, S> {
         self.builder.start_node(ScopeRoot.into());
         self.item_list(ParseScope::Root);
         self.builder.finish_node();
-        self.builder.finish()
+        // Palladion: a tree too deep to build parses as an empty one
+        self.builder.finish().unwrap_or_else(|| GreenNode::new(ScopeRoot.into(), []))
     }
 
     /// Parsing Helper

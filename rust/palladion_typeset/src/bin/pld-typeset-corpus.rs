@@ -341,13 +341,13 @@ fn one(tex: &str) -> i32 {
             println!("box: width {} height {} depth {} ink {:?}", c.width, c.height, c.depth, c.ink);
             if std::env::var_os("PLD_TREE").is_some() {
                 for (i, n) in c.syntax.iter().enumerate() {
-                    println!("  node {i} parent {} {} {:?}", n.parent as i64, n.kind, &tex[n.start as usize..n.end as usize]);
+                    println!("  node {i} parent {} {} {:?}", n.parent as i64, n.kind, tex.get(n.start as usize..n.end as usize));
                 }
             }
             for it in &c.items {
                 let o = &b.outlines[it.outline as usize];
                 let node = c.syntax.get(it.node as usize);
-                let text = node.map(|n| &tex[n.start as usize..n.end as usize]);
+                let text = node.and_then(|n| tex.get(n.start as usize..n.end as usize));
                 println!(
                     "  {:>5} rule={} at ({:.3},{:.3}) scale {:.3} node {:?} {:?} {:?}",
                     o.glyph.map_or(-1, i64::from),

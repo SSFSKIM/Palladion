@@ -216,4 +216,18 @@ TEST(TypesetC, InvalidCalls) {
   ASSERT_EQ(pld_typeset(wraps, 3, &out), PLD_TS_OK);
   for (size_t i = 0; i < 3; ++i) EXPECT_EQ(out->results[i].status, PLD_TS_ERR_INVALID) << i;
   pld_typeset_free(out);
+
+  // a layout's text leaf is wrapped by its box, so the same width there is not read
+  PldTsRequest leaf = text("a b");
+  leaf.wrap_width = -1.0f;
+  const PldTsLayoutNode nodes[2] = {{PLD_TS_NONE, str("display: flex"), nullptr}, {0, str(""), &leaf}};
+  PldTsRequest layout{};
+  layout.kind = PLD_TS_LAYOUT;
+  layout.nodes = nodes;
+  layout.node_count = 2;
+  PldTsRequest both[2] = {leaf, layout};
+  ASSERT_EQ(pld_typeset(both, 2, &out), PLD_TS_OK);
+  EXPECT_EQ(out->results[0].status, PLD_TS_ERR_INVALID);
+  EXPECT_EQ(out->results[1].status, PLD_TS_OK) << view(out->results[1].message);
+  pld_typeset_free(out);
 }

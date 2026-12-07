@@ -90,7 +90,7 @@ pub(crate) fn typeset(tex: &str) -> Result<Typeset, TsError> {
         ),
         ConvertFailure::Convert(msg) => TsError::new(ErrorKind::Convert, msg),
     })?;
-    let tree = syntax::build(&conv.tree, &conv.offsets);
+    let tree = syntax::build(&conv.tree, &conv.offsets, tex.len() as u32);
     let (doc, off) = equation_doc(&conv.typst);
     let sh = world::shared();
     let w = sh.world(doc);

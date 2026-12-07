@@ -18,6 +18,7 @@
 
 mod arg_match;
 mod parser;
+mod tree;
 pub mod syntax;
 
 pub use mitex_spec as spec;
@@ -26,7 +27,8 @@ pub use spec::*;
 use syntax::SyntaxNode;
 
 use parser::Parser;
-pub use parser::{ParseLimit, TokenOrigin, MAX_DEPTH, MAX_TREE_DEPTH};
+pub use parser::{ParseLimit, TokenOrigin, MAX_DEPTH};
+pub use tree::MAX_TREE_DEPTH;
 pub use mitex_lexer::{MAX_EXPANDED_BYTES, MAX_EXPANDED_TOKENS, MAX_MACRO_EXPANSIONS};
 
 /// Parse the input text with the given command specification

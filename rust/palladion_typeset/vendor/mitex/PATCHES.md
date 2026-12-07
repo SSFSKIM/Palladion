@@ -9,7 +9,8 @@ written here (upstream's inherit workspace keys). What changed, and why:
   without end upstream. `MacroEngine` now counts expansions, expanded tokens and the
   bytes of their text (`MAX_MACRO_EXPANSIONS` = 100,000, `MAX_EXPANDED_TOKENS` =
   4,000,000, `MAX_EXPANDED_BYTES` = 16 MiB), charging each expansion's size, computed
-  from the definition and its arguments, before the expansion is built; past any of
+  from the definition and its arguments (each argument measured once, the sum stopped
+  as soon as it passes a budget), before the expansion is built; past any of
   them it emits one error token ("macro expansion budget exceeded"), discards the
   pending expansion and drains the input, and `Lexer::bumper()` lets the parser ask
   whether the budget ran out. (The macro is cloned out of the table for the expansion,
@@ -19,10 +20,13 @@ written here (upstream's inherit workspace keys). What changed, and why:
 - **mitex-parser: nesting limits.** The parser recurses per group, so 100,000 nested
   braces overflowed the stack. `Parser` counts its depth (`MAX_DEPTH` = 200); past it,
   the rest of the input becomes one error node. Attachments wrap the previous item
-  without recursing (`x^a^b^…`, `x''''…`), so the finished tree's depth is also checked,
-  with an explicit stack (`MAX_TREE_DEPTH` = 1,200). `parse_limited` returns the tree or
-  `ParseLimit::{MacroBudget, Depth}` when a limit was hit, so the library reports a
-  limit instead of a half-parsed equation.
+  without recursing (`x^a^b^…`, `x''''…`), so a flat input can still ask for a deep
+  tree, and rowan recurses along one when dropping it and when its node cache rehashes.
+  The parser therefore builds through `TreeBuilder` (`src/tree.rs`), which tracks the
+  height of every node it holds and builds nothing once a node would pass
+  `MAX_TREE_DEPTH` = 1,200: an overdeep tree is never built. `parse_limited` returns
+  the tree or `ParseLimit::{MacroBudget, Depth}` when a limit was hit, so the library
+  reports a limit instead of a half-parsed equation (`parse` returns an empty tree).
 - **mitex-parser: token origins.** Every token enters the tree through one method that
   records its offset in the tree and, when its text is a slice of the input (tokens the
   lexer read, macro arguments, bodies of macros the input defines), its offset in the

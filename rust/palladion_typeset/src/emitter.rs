@@ -1722,6 +1722,9 @@ fn typst_op(name: &str) -> Option<(&'static str, bool)> {
 /// token ended.
 pub struct OffsetMap {
     toks: Vec<(u32, u32, u32, u32)>, // cst_start, cst_end, orig_start, orig_end
+    /// `backward[i]`: how many of tokens 1..i start before the previous token ends in
+    /// the source (a reordered macro argument, a macro body replayed after its use).
+    backward: Vec<u32>,
 }
 
 impl OffsetMap {
@@ -1756,7 +1759,22 @@ impl OffsetMap {
             last = oe;
             toks.push((cs, ce, os, oe));
         }
-        OffsetMap { toks }
+        let mut backward = Vec::with_capacity(toks.len() + 1);
+        backward.push(0);
+        for i in 0..toks.len() {
+            let back = i > 0 && toks[i].2 < toks[i - 1].3;
+            backward.push(backward[i] + u32::from(back));
+        }
+        OffsetMap { toks, backward }
+    }
+
+    /// Whether the tokens of CST range [c0, c1) appear in the source in the same order,
+    /// so that the range from the first one's start to the last one's end is honest.
+    pub fn in_order(&self, c0: u32, c1: u32) -> bool {
+        let i0 = self.toks.partition_point(|t| t.0 <= c0);
+        let i1 = self.toks.partition_point(|t| t.0 < c1);
+        // tokens i0..i1 (exclusive) follow the first token of the range
+        i1 <= i0 || self.backward[i1] == self.backward[i0]
     }
 
     /// Token containing `off` (tokens are disjoint and sorted by CST start).

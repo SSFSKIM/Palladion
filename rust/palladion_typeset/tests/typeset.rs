@@ -363,14 +363,19 @@ fn synthesized_marks_point_at_their_own_source() {
     }
     assert_eq!(got.len(), 9, "( ( a ) | | b | )");
 
-    // matrix and cases delimiters -> their environment
-    for tex in [r"\begin{pmatrix} a \\ b \end{pmatrix}", r"\begin{cases} 1 & x \end{cases}"] {
-        let c = math(tex);
-        let env = (0, tex.len() as u32);
-        let delims = c.items.iter().filter(|i| i.source == env).count();
-        assert!(delims >= 1, "{tex}: {:?}", c.items.iter().map(|i| i.source).collect::<Vec<_>>());
-        assert_eq!(delims + c.items.iter().filter(|i| i.source != env).count(), c.items.len());
-    }
+    // matrix and cases delimiters -> their environment; the entries -> themselves
+    let tex = r"x + \begin{pmatrix} a \\ b \end{pmatrix}";
+    let env = (nth(tex, r"\begin{pmatrix}", 0).0, tex.len() as u32);
+    let got = sources(tex);
+    assert_eq!(got.len(), 6, "x + ( a b ): {got:?}");
+    assert_eq!((got[2].1, got[5].1), (env, env), "the parentheses: {got:?}");
+    let inner = |(s, e): (u32, u32)| (s + 1, e - 1);
+    assert_eq!((got[3].1, got[4].1), (inner(nth(tex, " a ", 0)), inner(nth(tex, " b ", 0))));
+    let tex = r"\begin{cases} 1 & x \end{cases}";
+    let got = sources(tex);
+    assert_eq!(got.len(), 3, "{{ 1 x: {got:?}");
+    assert_eq!(got[0].1, (0, tex.len() as u32), "the brace");
+    assert_eq!((got[1].1, got[2].1), (nth(tex, "1", 0), nth(tex, "x", 0)));
     // \binom's parentheses -> \binom; brace pieces -> \overbrace / \underbrace
     for (tex, cmd, n) in [
         (r"(n) \binom{n}{k}", r"\binom{n}{k}", 2),
@@ -398,7 +403,13 @@ fn macro_expansion_keeps_each_token_in_place() {
 #[test]
 fn deep_trees_and_expansions_hit_limits() {
     let long = |unit: &str, n: usize| format!("x{}", unit.repeat(n));
-    for tex in [long("^a", 100_000), long("_a", 100_000), long("'", 100_000), long("^{a}", 50_000)] {
+    // under the 64 KiB source limit, past the tree-depth limit (1,200)
+    let attach_by_macro = format!(
+        r"\newcommand{{\a}}{{^b^b^b^b^b^b^b^b^b^b}}\newcommand{{\c}}{{\a\a\a\a\a\a\a\a\a\a}}x{}",
+        r"\c".repeat(100)
+    );
+    for tex in [long("^a", 1_000), long("_a", 1_000), long("'", 3_000), long("^{a}", 1_000), attach_by_macro] {
+        assert!(tex.len() < palladion_typeset::MAX_SOURCE_BYTES);
         let r = typeset_batch(&[Request::Math(&tex)]).results.into_iter().next().unwrap();
         assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Limit), "{}…: {r:?}", &tex[..12]);
     }
@@ -417,12 +428,35 @@ fn deep_trees_and_expansions_hit_limits() {
 
 #[test]
 fn malformed_known_commands_are_conversion_errors() {
-    for tex in [r"\label", r"\includegraphics", r"\color"] {
-        let r = typeset_batch(&[Request::Math(tex)]).results.into_iter().next().unwrap();
-        if let Err(e) = r {
-            assert_ne!(e.kind, ErrorKind::Internal, "{tex}: {}", e.message);
-        }
+    let status = |tex: &str| typeset_batch(&[Request::Math(tex)]).results.into_iter().next().unwrap();
+    // rejected by the converter: a command missing what it cannot do without
+    for tex in [r"\label", r"\includegraphics", r"\begin{}x\end{}"] {
+        assert!(matches!(status(tex), Err(ref e) if e.kind == ErrorKind::Convert), "{tex}: {:?}", status(tex));
     }
+    // tolerated: a color command with nothing to color draws nothing, as LaTeX does
+    for tex in [r"\color", r"\textcolor"] {
+        assert!(matches!(status(tex), Ok(Output::Content(ref c)) if c.items.is_empty()), "{tex}: {:?}", status(tex));
+    }
+    // tolerated by the converter, refused by the layout engine with its own message
+    for tex in [r"\frac", r"\sqrt", r"\operatorname"] {
+        assert!(matches!(status(tex), Err(ref e) if e.kind == ErrorKind::Compile), "{tex}: {:?}", status(tex));
+    }
+}
+
+#[test]
+fn a_mark_built_from_reordered_macro_arguments_has_an_unknown_range() {
+    // \fr builds \frac{#2}{#1}: the fraction's tokens are out of source order, so the
+    // fraction (and its bar) has no honest range; its pieces keep their own.
+    let tex = r"\newcommand{\fr}[2]{\frac{#2}{#1}}\fr{a}{b}";
+    let c = math(tex);
+    let bar = c.items.iter().find(|i| i.rule).expect("a fraction bar");
+    assert_ne!(bar.node, NONE, "the bar still names its node");
+    assert_eq!(bar.source, (NONE, NONE));
+    assert_eq!(c.syntax[bar.node as usize].kind, "ItemCmd");
+    let glyphs: Vec<_> = c.items.iter().filter(|i| !i.rule).map(|i| i.source).collect();
+    let (a, b) = (nth(tex, "{a}", 0), nth(tex, "{b}", 0));
+    assert_eq!(glyphs, vec![(b.0 + 1, b.1 - 1), (a.0 + 1, a.1 - 1)], "numerator b, denominator a");
+    assert_eq!((c.syntax[0].start, c.syntax[0].end), (0, tex.len() as u32), "the root spans the source");
 }
 
 #[test]

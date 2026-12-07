@@ -92,7 +92,14 @@ impl Builder<'_> {
         id
     }
 
+    /// A node's source range: from its first token's start to its last token's end,
+    /// when its tokens appear in the source in that order; otherwise (a node built by a
+    /// macro from reordered pieces) `(NONE, NONE)`, unknown, since no one range of the
+    /// source holds exactly its pieces.
     fn src(&self, cst: (u32, u32)) -> (u32, u32) {
+        if !self.om.in_order(cst.0, cst.1) {
+            return (NONE, NONE);
+        }
         let a = self.om.start(cst.0);
         (a, self.om.end(cst.1).max(a))
     }
@@ -171,7 +178,8 @@ impl Builder<'_> {
         for &(c, kind) in &atoms[..atoms.len() - 1] {
             self.push(parent, c, self.src(c), kind);
         }
-        let attach_src = (self.om.start(last.0), self.src(cst).1);
+        let whole = self.src(cst);
+        let attach_src = if whole.0 == NONE { whole } else { (self.om.start(last.0), whole.1) };
         let me = self.push(parent, cst, attach_src, "ItemAttachComponent");
         let (Some(arg), Some(text)) = (base_arg, base_text) else { return };
         let ar = arg.text_range();
@@ -188,8 +196,12 @@ impl Builder<'_> {
 }
 
 /// Build the node table of a parsed equation (pre-order: parents precede children).
-pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap) -> Tree {
+pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, source_len: u32) -> Tree {
     let mut b = Builder { om, tree: Tree { nodes: Vec::new(), index: HashMap::new() } };
     b.element(&El::Node(root.clone()), NONE);
+    // the root holds the whole source, whatever order macros put its pieces in
+    if let Some(r) = b.tree.nodes.first_mut() {
+        (r.start, r.end) = (0, source_len);
+    }
     b.tree
 }

@@ -421,21 +421,23 @@ impl<'a> MacroEngine<'a> {
     }
 
     /// Palladion: an upper bound on what `expand_tokens(args, tokens)` produces, in
-    /// tokens and bytes, computed without building it.
+    /// tokens and bytes, computed without building it: each argument is measured once,
+    /// and the count stops as soon as it passes either budget (`charge` then refuses it).
     fn expansion_size(args: &[Vec<Tok<'a>>], tokens: &[Tok<'a>]) -> (usize, usize) {
+        let arg_sizes: Vec<(usize, usize)> =
+            args.iter().map(|a| (a.len(), a.iter().map(|t| t.1.len()).sum())).collect();
         let (mut n, mut bytes) = (0usize, 0usize);
         for e in tokens {
-            match e.0 {
+            let (dn, db) = match e.0 {
                 Token::MacroArg(num) => {
-                    if let Some(arg) = (num as usize).checked_sub(1).and_then(|k| args.get(k)) {
-                        n = n.saturating_add(arg.len());
-                        bytes = bytes.saturating_add(arg.iter().map(|t| t.1.len()).sum());
-                    }
+                    (num as usize).checked_sub(1).and_then(|k| arg_sizes.get(k)).copied().unwrap_or((0, 0))
                 }
-                _ => {
-                    n = n.saturating_add(1);
-                    bytes = bytes.saturating_add(e.1.len());
-                }
+                _ => (1, e.1.len()),
+            };
+            n = n.saturating_add(dn);
+            bytes = bytes.saturating_add(db);
+            if n > MAX_EXPANDED_TOKENS || bytes > MAX_EXPANDED_BYTES {
+                break;
             }
         }
         (n, bytes)

@@ -371,7 +371,9 @@ unsafe fn borrow<'a>(s: PldTsStr) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
-unsafe fn text_request<'a>(r: &PldTsRequest) -> Result<TextRequest<'a>, String> {
+/// A text request; `standalone` is false for a layout leaf, whose wrap width is its
+/// solved width and whose own `wrap_width` is not read (or validated).
+unsafe fn text_request<'a>(r: &PldTsRequest, standalone: bool) -> Result<TextRequest<'a>, String> {
     let text = unsafe { borrow(r.source) }.ok_or("source is not UTF-8")?;
     let font = unsafe { borrow(r.font) }.ok_or("font is not UTF-8")?;
     let weight = u16::try_from(r.weight).map_err(|_| format!("weight {}", r.weight))?;
@@ -380,7 +382,7 @@ unsafe fn text_request<'a>(r: &PldTsRequest) -> Result<TextRequest<'a>, String> 
         family: (!font.is_empty()).then_some(font),
         weight,
         italic: r.flags & PLD_TS_TEXT_ITALIC != 0,
-        wrap: wrap_width(r.wrap_width)?,
+        wrap: if standalone { wrap_width(r.wrap_width)? } else { None },
     })
 }
 
@@ -396,7 +398,7 @@ fn wrap_width(w: f32) -> Result<Option<f32>, String> {
 unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
     match r.kind {
         PLD_TS_MATH => Ok(Request::Math(unsafe { borrow(r.source) }.ok_or("source is not UTF-8")?)),
-        PLD_TS_TEXT => Ok(Request::Text(unsafe { text_request(r) }?)),
+        PLD_TS_TEXT => Ok(Request::Text(unsafe { text_request(r, true) }?)),
         PLD_TS_LAYOUT => {
             if r.nodes.is_null() || r.node_count == 0 {
                 return Err("a layout needs at least its root node".into());
@@ -413,7 +415,7 @@ unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
                     let l = unsafe { &*n.leaf };
                     Some(match l.kind {
                         PLD_TS_MATH => Leaf::Math(unsafe { borrow(l.source) }.ok_or_else(|| format!("node {i}: source is not UTF-8"))?),
-                        PLD_TS_TEXT => Leaf::Text(unsafe { text_request(l) }.map_err(|e| format!("node {i}: {e}"))?),
+                        PLD_TS_TEXT => Leaf::Text(unsafe { text_request(l, false) }.map_err(|e| format!("node {i}: {e}"))?),
                         k => return Err(format!("node {i}: a leaf is MATH or TEXT, not kind {k}")),
                     })
                 };
