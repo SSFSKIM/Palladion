@@ -854,9 +854,10 @@ def test_a_request_over_the_limits_reaches_no_peer(rt):
 
 
 def test_stop_bounds_its_last_read_of_a_peer_that_never_stops_sending(rt):
-    # The flood end to end: whether the last read meets the cap or a momentarily empty
-    # connection holding a partial frame depends on scheduling; either way the stop ends,
-    # indeterminate, and kills nothing. (The cap itself: the test after this one.)
+    # The flood end to end: the stop ends. What its last read meets depends on scheduling:
+    # the cap, or a partial frame (indeterminate, nothing killed), or a moment with
+    # nothing in flight, which is silence on the attested peer and earns the SIGKILL as
+    # any stop's expiry does. (The cap itself: the socket-pair test after this one.)
     with Fake(rt, "flood") as fake:
         c = rt.client(sock=fake.path)
         t, out = in_thread(c.stop, 0.5)
@@ -865,8 +866,12 @@ def test_stop_bounds_its_last_read_of_a_peer_that_never_stops_sending(rt):
         fake.proc.kill()  # releases a stop that never ended
         t.join(WAIT)
         assert not stuck, "the stop's last read never ended"
-        assert out and type(out[0]) is DaemonError and "nothing was killed" in str(out[0]), out
-        assert flooding and not kills(c.events) and any("nothing was killed" in line for line in c.events), c.events
+        assert out, out
+        if out[0] is None:
+            assert [e.split(" at ")[0] for e in kills(c.events)] == [f"killed palladiond pid {fake.proc.pid}"], c.events
+        else:
+            assert type(out[0]) is DaemonError and "nothing was killed" in str(out[0]), out
+            assert flooding and not kills(c.events), c.events
 
 
 def queued_frame() -> bytes:
