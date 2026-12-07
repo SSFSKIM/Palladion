@@ -34,8 +34,10 @@ struct PathOpsPrep {
 bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
 /// The path to draw, from `source` (local units, verbs kept) and `node`'s TrimStart,
-/// TrimEnd and DashOffset; empty verbs draw nothing. A pattern that would make more than
-/// 2^20 dashes gives a path marked incomplete, which no snapshot draws.
+/// TrimEnd and DashOffset; empty verbs draw nothing, and an empty range (reversed or NaN) is
+/// complete whatever the source. A Manim count above 2^20 is refused at build; a general pattern
+/// that would make more than 2^20 dashes on the frame's path gives a path marked incomplete,
+/// which no snapshot draws.
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops, const EvaluatedPath& source,
                                                     const EvaluatedNode& node);
 /// A PathData resource as an EvaluatedPath.

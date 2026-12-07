@@ -178,6 +178,59 @@ TEST(PathOps, ATrimmedCurveReachesTheSnapshotWithItsCurves) {
   EXPECT_EQ(differ, 0u) << "pixels whose coverage differs, of " << inked << " inked";
 }
 
+TEST(PathOps, OnlyTheDashsOwnRepresentationAndDeclaredModesAreRead) {
+  {  // a general pattern ignores Manim's ratio, finite or not
+    Package s;
+    S::DashT dash;
+    dash.pattern = {0.5, 0.25};
+    dash.ratio = std::nan("");
+    dashed_path(s, unit_square(), std::move(dash));
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+  }
+  {  // a Manim count above the dash limit
+    Package s;
+    S::DashT dash;
+    dash.count = (1u << 20) + 1;
+    dashed_path(s, unit_square(), std::move(dash));
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_NE(messages(d).find("2^20"), std::string::npos) << messages(d);
+  }
+  {  // a trim mode the schema does not declare
+    Package s;
+    const auto i = s.path(0, unit_square());
+    s.pkg->composition->nodes[i]->kind.AsPath2D()->trim_mode = S::TrimMode(7);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_NE(messages(d).find("trim mode"), std::string::npos) << messages(d);
+  }
+  {  // a path drawn from no first point
+    Package s;
+    S::DashT dash;
+    dashed_path(s, path_data({V::LineTo, V::LineTo}, {1, 0, 1, 1}), std::move(dash));
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_NE(messages(d).find("MoveTo"), std::string::npos) << messages(d);
+  }
+}
+
+TEST(PathOps, AnEmptyRangeDrawsNothingWhateverTheSource) {
+  for (bool dashed : {false, true}) {
+    Package s;
+    const auto i = dashed ? dashed_path(s, path_data({V::MoveTo}, {0, 0}), S::DashT{}) : s.path(0, path_data({V::MoveTo}, {0, 0}));
+    s.base(i, P::TrimStart, constant({0.75}));
+    s.base(i, P::TrimEnd, constant({0.25}));
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const EvaluatedPath& p = geometry(e->evaluate(0), i);
+    EXPECT_TRUE(p.verbs.empty()) << (dashed ? "dashed" : "trimmed");
+    EXPECT_TRUE(p.complete);
+  }
+}
+
 TEST(PathOps, ABadPatternIsRefusedAtBuild) {
   Package s;
   S::DashT dash;
