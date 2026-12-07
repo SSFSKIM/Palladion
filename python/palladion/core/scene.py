@@ -85,17 +85,25 @@ class Scene:
         if not isinstance(sha256, str) or not _DIGEST.match(sha256):
             raise ValueError(f"a blob is named by its 64-hex-digit SHA-256 digest, not {sha256!r}; "
                              "a package never holds a URL")
-        self._blobs[bytes.fromhex(sha256)] = (int(size), role)
+        digest = bytes.fromhex(sha256)
+        if not role and digest in self._blobs:
+            role = self._blobs[digest][1]  # a role already given (a narration's) is kept
+        self._blobs[digest] = (int(size), role)
 
-    def narration(self, sha256: str, *, size: int, duration: int, key: str | None = None,
+    def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
                   label: str = "") -> T.Interval:
         """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
-        (role "narration") and returns the leaf it plays from, fixed at `duration` (the audio's
-        exact length in Flicks) rounded up to the frame grid; place it like any interval.
-        Pin a word at `offset` Flicks into the audio with
-        `constrain(leaf.start, item.start, lo=o, hi=o)`, `o = scene.frame_offset(offset)`."""
-        if not isinstance(duration, int) or duration <= 0:
-            raise ValueError(f"a narration's duration is a positive whole number of Flicks, got {duration!r}")
+        (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
+        audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
+        rounded up to the frame grid; place it like any interval. Pin a word at
+        `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
+        `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
+        duration = duration_flicks
+        if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
+            raise ValueError(f"a narration's duration_flicks is a positive whole number of Flicks, got {duration!r}")
+        held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
+        if held is not None and held[1] not in ("", "narration"):
+            raise ValueError(f"blob {sha256} is already named with role {held[1]!r}, not narration")
         self.blob(sha256, size=size, role="narration")
         f = self.frame
         length = -(-duration // f) * f
@@ -104,11 +112,12 @@ class Scene:
         self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
         return iv
 
-    def frame_offset(self, flicks: int) -> int:
-        """`flicks` rounded to the nearest whole frame, ties to the later frame: how a word's
-        offset into a narration becomes a constraint the frame grid can hold."""
+    def frame_offset(self, offset_flicks: int) -> T.Flicks:
+        """`offset_flicks` (Flicks) rounded to the nearest whole frame, ties to the later frame,
+        as `Flicks`: how a word's offset into a narration becomes a bound the frame grid can
+        hold. Being `Flicks`, it passes to `constrain` as it is (a plain int there is seconds)."""
         f = self.frame
-        return (2 * int(flicks) + f) // (2 * f) * f
+        return T.Flicks((2 * int(offset_flicks) + f) // (2 * f) * f)
 
     # -- time ------------------------------------------------------------------
     def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "") -> T.Interval:

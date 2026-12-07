@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <limits>
 
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
@@ -92,6 +93,11 @@ TEST(NarrationClip, TheValidatorsRules) {
   }
   {
     et::Package p = scene();
+    p.pkg->composition->narrations[0]->duration = std::numeric_limits<std::int64_t>::max();
+    EXPECT_NE(build_messages(p).find("not representable"), std::string::npos);
+  }
+  {
+    et::Package p = scene();
     const std::uint32_t stray = p.frames(75, "not under the root");
     p.pkg->composition->narrations[0]->interval = stray;
     EXPECT_NE(build_messages(p).find("not an interval under the timing's root"), std::string::npos);
@@ -117,6 +123,18 @@ TEST(NarrationClip, OverlappingNarrationsAreRefused) {
   EXPECT_NE(et::messages(d).find("narration 0 \"one\" and narration 1 \"two\" both play from frame 0 to frame 29"),
             std::string::npos)
       << et::messages(d);
+  // Many at once: one diagnostic for each that starts while another plays, not one per pair.
+  et::Package m(30);
+  std::vector<std::uint32_t> all;
+  for (std::uint8_t k = 0; k < 40; ++k) {
+    name_blob(m, k, 10, "narration");
+    all.push_back(m.frames(1, "n"));
+  }
+  m.t().root = m.par(all);
+  for (std::uint32_t k = 0; k < 40; ++k) clip(m, k, all[k], kF, "n" + std::to_string(k));
+  ir::Diagnostics many;
+  EXPECT_FALSE(ir::build_package(m.wire(), many));
+  EXPECT_EQ(many.items().size(), 39u);
   // In sequence they build.
   et::Package q(30);
   name_blob(q, 0x11, 10, "narration");
@@ -133,9 +151,12 @@ TEST(NarrationClip, OverlappingNarrationsAreRefused) {
 // package hash and no frame key (so no render key).
 TEST(NarrationClip, AudioBytesMoveNoFrameKey) {
   et::Package a = scene(0x11), b = scene(0x99, kFlicksPerSecond * 5 / 2 - 7);  // same 75 frames
+  et::Package digest_only = scene(0x99);
   ir::Diagnostics d;
   auto pa = ir::build_package(a.wire(), d), pb = ir::build_package(b.wire(), d);
-  ASSERT_TRUE(pa && pb) << et::messages(d);
+  auto pd = ir::build_package(digest_only.wire(), d);
+  ASSERT_TRUE(pa && pb && pd) << et::messages(d);
+  EXPECT_NE(pa->package_hash, pd->package_hash) << "the audio's digest alone is in the package hash";
   EXPECT_NE(pa->package_hash, pb->package_hash);
   auto ca = ir::parse_container(pa->file, ir::Verify::Full, d), cb = ir::parse_container(pb->file, ir::Verify::Full, d);
   ASSERT_TRUE(ca && cb) << et::messages(d);
