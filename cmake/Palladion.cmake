@@ -68,7 +68,15 @@ if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
 endif()
 
 enable_testing()
-find_package(GTest CONFIG REQUIRED)
+if(PALLADION_SANITIZE)
+  # GoogleTest built with ASan (deps.lock, googletest-sanitize): libc++ marks a
+  # vector's spare capacity only in instrumented code, so an uninstrumented
+  # GoogleTest growing a vector this binary also instantiates is reported as a
+  # container overflow that is not one.
+  find_package(GTest CONFIG REQUIRED PATHS "${PALLADION_ENV_PALLADION_GTEST_SANITIZE_DIR}" NO_DEFAULT_PATH)
+else()
+  find_package(GTest CONFIG REQUIRED)
+endif()
 
 function(pld_library name)
   cmake_parse_arguments(A "" "" "SOURCES;DEPS;PUBLIC_DEPS" ${ARGN})

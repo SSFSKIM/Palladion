@@ -114,6 +114,22 @@ sha256 = "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5"
 strip = 1
 args = ["-DBUILD_GMOCK=ON", "-DINSTALL_GTEST=ON"]
 
+# The same GoogleTest built with AddressSanitizer, for the `sanitize` preset only
+# (off the prefix path; cmake/Palladion.cmake finds it). libc++ marks a vector's
+# unused capacity for ASan only in instrumented code: an uninstrumented GoogleTest
+# growing a vector the test binary also grows reads as a false container overflow.
+[[dep]]
+name = "googletest-sanitize"
+version = "1.18.0"
+kind = "cmake"
+url = "https://github.com/google/googletest/releases/download/v1.18.0/googletest-1.18.0.tar.gz"
+sha256 = "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5"
+strip = 1
+args = ["-DBUILD_GMOCK=ON", "-DINSTALL_GTEST=ON", "-DCMAKE_C_FLAGS=-fsanitize=address -fno-omit-frame-pointer",
+        "-DCMAKE_CXX_FLAGS=-fsanitize=address -fno-omit-frame-pointer"]
+prefix_path = false
+env = { PALLADION_GTEST_SANITIZE_DIR = "{prefix}" }
+
 [[dep]]
 name = "flatbuffers"
 version = "25.12.19"
