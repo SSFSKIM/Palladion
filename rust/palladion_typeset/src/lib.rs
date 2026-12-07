@@ -19,6 +19,7 @@ mod css;
 mod emitter;
 pub mod ffi;
 mod frame;
+mod boxtree;
 mod layout;
 mod math;
 pub mod outline;

@@ -1563,6 +1563,76 @@ fn scale_changes_no_identity() {
             assert_eq!(c.syntax, base.syntax, "scale {s}");
         }
     }
+    // a wrapped text leaf keeps its identity at the same effective wrap width: 9 em of
+    // its own em in a 9-em box at scale 1 and in a 27-em box at scale 3
+    let wrapped = |width: &str, s: f32| {
+        let (b, _, _) = layout_and(
+            vec![node(None, "display: flex; align-items: flex-start", None), scaled(0, width, text(SCALE_PARA), s)],
+            vec![],
+        );
+        b[1].content.clone().unwrap()
+    };
+    let (one, three) = (wrapped("width: 9em", 1.0), wrapped("width: 27em", 3.0));
+    assert!(one.depth > 1.0, "it wraps");
+    let id = |c: &Content| -> Vec<(u32, u32, (u32, u32))> { c.items.iter().map(|it| (it.outline, it.node, it.source)).collect() };
+    assert_eq!(id(&one), id(&three));
+}
+
+#[test]
+fn a_scaled_leaf_at_zero_width_wraps_as_a_version_4_leaf() {
+    // a content box of 0 em takes every break, as an unscaled leaf in the tree does
+    let at = |s: Option<f32>| {
+        let (b, _, o) = layout_and(
+            vec![node(None, "display: flex; align-items: flex-start", None), LayoutNode { scale: s, ..node(Some(0), "width: 0em", Some(text("a b c"))) }],
+            vec![],
+        );
+        (b[1].content.clone().unwrap(), o)
+    };
+    let (plain, o) = at(None);
+    let (big, _) = at(Some(2.0));
+    assert!(plain.depth > 1.5, "three lines: {plain:?}");
+    assert_eq!(bits(&big, &o), bits(&times(&plain, 2.0), &o));
+}
+
+#[test]
+fn scales_near_the_float_limits_lay_out() {
+    // the smallest positive scale: a width in the leaf's own em overflows, and the leaf
+    // is set unwrapped
+    let tiny = f32::from_bits(1);
+    let b = layout(vec![node(None, "display: flex; width: 1em", None), scaled(0, "", text("m m"), tiny)]);
+    assert!(b[1].content.is_some() && b[1].width.is_finite(), "{b:?}");
+    // a huge scale: the leaf's intrinsic width saturates instead of overflowing, and flex
+    // still shrinks it to its row
+    let b = layout(vec![node(None, "display: flex; width: 1em", None), scaled(0, "min-width: 0em", text("m m"), 1.8e38)]);
+    assert!(b[1].width.is_finite() && b[1].width <= 1.0 + 1e-6, "{:?}", b[1]);
+    assert!(b[1].content.is_some());
+}
+
+#[test]
+fn a_nested_container_aligns_by_the_baseline_it_reports() {
+    // an inner row whose first child has no baseline and whose second states 3 em: the
+    // inner row reports 3 em, and its outer row aligns it there, in flex and in grid
+    for outer in ["display: flex; align-items: baseline", "display: grid; grid-template-columns: auto auto; align-items: baseline"] {
+        let b = layout(vec![
+            node(None, outer, None),
+            node(Some(0), "display: flex", None),
+            sized(1, "width: 1em; height: 1em", None),
+            sized(1, "width: 1em; height: 4em", Some(3.0)),
+            node(Some(0), "", Some(text("Ruler"))),
+        ]);
+        assert!(close(b[1].baseline, 3.0, 1e-6), "{outer}: {:?}", b[1]);
+        assert!(close(b[1].top + b[1].baseline, b[4].top + b[4].baseline, 1e-4), "{outer}: {b:?}");
+        // two levels down
+        let d = layout(vec![
+            node(None, outer, None),
+            node(Some(0), "display: flex", None),
+            node(Some(1), "display: flex; padding: 0.5em", None),
+            sized(2, "width: 1em; height: 4em", Some(2.5)),
+            node(Some(0), "", Some(text("Ruler"))),
+        ]);
+        assert!(close(d[1].baseline, 3.0, 1e-6), "{outer}: {:?}", d[1]);
+        assert!(close(d[1].top + d[1].baseline, d[4].top + d[4].baseline, 1e-4), "{outer}: {d:?}");
+    }
 }
 
 #[test]

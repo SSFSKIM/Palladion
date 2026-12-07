@@ -2,6 +2,7 @@
 //! of requests in, one result arena out. Every pointer in the arena points into memory
 //! the arena owns; `pld_typeset_free` releases all of it. No call unwinds into C.
 use std::ffi::c_char;
+use std::mem::MaybeUninit;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TextRequest};
@@ -49,8 +50,10 @@ pub struct PldTsLayoutNode {
     pub style: PldTsStr,
     pub leaf: *const PldTsRequest,
     pub flags: u32,
-    pub scale: f32,
-    pub baseline: f32,
+    /// Read only under `PLD_TS_NODE_SCALE`: a caller may leave it uninitialised.
+    pub scale: MaybeUninit<f32>,
+    /// Read only under `PLD_TS_NODE_BASELINE`: a caller may leave it uninitialised.
+    pub baseline: MaybeUninit<f32>,
 }
 
 #[repr(C)]
@@ -432,8 +435,11 @@ unsafe fn request<'a>(r: &PldTsRequest) -> Result<Request<'a>, String> {
                 if unknown != 0 {
                     return Err(format!("node {i}: unknown flags {unknown:#x}"));
                 }
-                let scale = (n.flags & PLD_TS_NODE_SCALE != 0).then_some(n.scale);
-                let baseline = (n.flags & PLD_TS_NODE_BASELINE != 0).then_some(n.baseline);
+                // SAFETY (assume_init): the header obliges a caller who sets a flag to set its
+                // value; without the flag the value is never read.
+                let scale = if n.flags & PLD_TS_NODE_SCALE != 0 { Some(unsafe { n.scale.assume_init() }) } else { None };
+                let baseline =
+                    if n.flags & PLD_TS_NODE_BASELINE != 0 { Some(unsafe { n.baseline.assume_init() }) } else { None };
                 out.push(LayoutNode { parent, style, leaf, scale, baseline });
             }
             Ok(Request::Layout(out))
@@ -583,5 +589,42 @@ mod tests {
         let verbs = unsafe { std::slice::from_raw_parts(h.verbs, h.verb_count) };
         assert_eq!(verbs, &[0, 1, 4, 0, 1, 4]);
         unsafe { pld_typeset_free(arena.cast()) };
+    }
+
+    /// A node's scale and baseline are read only under their flags, so a caller may leave
+    /// them uninitialised (under Miri, reading one would be reported).
+    #[test]
+    fn node_values_are_read_only_under_their_flags() {
+        let s = |b: &'static [u8]| PldTsStr { ptr: b.as_ptr().cast(), len: b.len() };
+        let req = |kind, nodes: *const PldTsLayoutNode, node_count| PldTsRequest {
+            kind,
+            flags: 0,
+            source: s(b"x"),
+            font: EMPTY,
+            weight: 0,
+            wrap_width: 0.0,
+            nodes,
+            node_count,
+        };
+        let leaf = req(PLD_TS_TEXT, std::ptr::null(), 0);
+        let node = |parent, leaf: *const PldTsRequest| PldTsLayoutNode {
+            parent,
+            style: s(b""),
+            leaf,
+            flags: 0,
+            scale: MaybeUninit::uninit(),
+            baseline: MaybeUninit::uninit(),
+        };
+        let mut nodes = [node(crate::NONE, std::ptr::null()), node(0, &leaf), node(0, std::ptr::null())];
+        let parse = |nodes: &[PldTsLayoutNode]| match unsafe { request(&req(PLD_TS_LAYOUT, nodes.as_ptr(), nodes.len())) } {
+            Ok(Request::Layout(ns)) => ns.iter().map(|n| (n.scale, n.baseline)).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(parse(&nodes), vec![(None, None); 3]);
+        nodes[1].flags = PLD_TS_NODE_SCALE;
+        nodes[1].scale = MaybeUninit::new(2.0);
+        nodes[2].flags = PLD_TS_NODE_BASELINE;
+        nodes[2].baseline = MaybeUninit::new(-0.5);
+        assert_eq!(parse(&nodes), vec![(None, None), (Some(2.0), None), (None, Some(-0.5))]);
     }
 }
