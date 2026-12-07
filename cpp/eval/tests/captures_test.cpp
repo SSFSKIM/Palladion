@@ -245,9 +245,13 @@ TEST(Captures, AnEndReadsTheLeftLimitOfItsInstant) {
     EXPECT_DOUBLE_EQ(at.nodes[h.a][P::Translation][0], 2) << step;
     EXPECT_DOUBLE_EQ(at.nodes[h.y][P::Value][0], 7) << step;
     EXPECT_DOUBLE_EQ(e->evaluate(15 * h.s.frame).nodes[h.a][P::Translation][0], 2) << step;
-    // Continuous from the left: the held value is the limit of the clip's values.
+    // Continuous from the left: the held value is the limit of the clip's values,
+    // 2 (t / length) with the tracker at 2 throughout the clip.
+    const std::int64_t length = 10 * h.s.frame;
     for (std::int64_t before : {std::int64_t(1), std::int64_t(1000), h.s.frame / 2})
-      EXPECT_NEAR(e->evaluate(10 * h.s.frame - before).nodes[h.a][P::Translation][0], 2, 1e-6) << step;
+      EXPECT_NEAR(e->evaluate(length - before).nodes[h.a][P::Translation][0],
+                  2.0 * double(length - before) / double(length), 1e-12)
+          << step;
   }
 }
 
