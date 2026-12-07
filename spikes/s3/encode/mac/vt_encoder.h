@@ -12,7 +12,7 @@
 
 namespace enc {
 
-enum class SurfaceKind { BGRA8, YUV420_8, YUV420_10 };   // CoreVideo 'BGRA', '420v', 'x420'
+enum class SurfaceKind { BGRA8, YUV420_8, YUV420_10, RGBA16F };   // CoreVideo 'BGRA', '420v', 'x420', 'RGhA'
 // compressed: the lossless-compressed form of the same layout ('&BGA', '&8v0'), which the encoder lists as native and
 // Metal renders into; the CPU cannot read or write it.
 OSType pixelFormatOf(SurfaceKind k, bool compressed = false);

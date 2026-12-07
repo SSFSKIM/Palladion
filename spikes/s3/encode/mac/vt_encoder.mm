@@ -19,12 +19,13 @@ OSType pixelFormatOf(SurfaceKind k, bool compressed) {
     switch (k) {
         case SurfaceKind::BGRA8: return compressed ? kCVPixelFormatType_Lossless_32BGRA : kCVPixelFormatType_32BGRA;
         case SurfaceKind::YUV420_8: return compressed ? kCVPixelFormatType_Lossless_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+        case SurfaceKind::RGBA16F: return kCVPixelFormatType_64RGBAHalf;
         default: return compressed ? kCVPixelFormatType_Lossless_420YpCbCr10PackedBiPlanarVideoRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
     }
 }
 const char* surfaceName(SurfaceKind k, bool compressed) {
     if (compressed) return k == SurfaceKind::BGRA8 ? "&BGA" : k == SurfaceKind::YUV420_8 ? "&8v0" : "&xv0";
-    return k == SurfaceKind::BGRA8 ? "BGRA" : k == SurfaceKind::YUV420_8 ? "420v" : "x420";
+    return k == SurfaceKind::BGRA8 ? "BGRA" : k == SurfaceKind::YUV420_8 ? "420v" : k == SurfaceKind::RGBA16F ? "RGhA" : "x420";
 }
 
 static std::string describeCF(CFTypeRef v) {

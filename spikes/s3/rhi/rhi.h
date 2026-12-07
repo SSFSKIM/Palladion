@@ -291,12 +291,16 @@ public:
     virtual RenderPipeline* createRenderPipeline(const RenderPipelineDesc&) = 0;   // null + message on stderr if rejected
     virtual ComputePipeline* createComputePipeline(const ComputePipelineDesc&) = 0;
 
-    // Wraps an external image as a single-sample texture usable as a render attachment, a sampled texture and a copy
-    // source. desc.format and the size must match the plane's layout; desc.usage is honoured as for createTexture
-    // (no kTexCopyDst: the CPU writes the image through its owner, not through the device). The texture references the
-    // image's memory, not its owner's recycling: the owner (the encoder's surface pool) decides when the memory may be
-    // written again, and the device only promises that work it completed has finished writing it. Null if the backend
-    // has no import for this kind of image.
+    // Wraps an external image as a single-sample texture (render attachment, sampled, copy source, storage, as desc.usage
+    // says; never kTexCopyDst). desc.format and size must match the plane's layout, which the backend checks. The texture
+    // references the image's memory, not its owner's recycling, so it may be created once per image and kept across the
+    // owner's reuse cycles. Contract of a hand-off to the image's consumer (the hardware encoder):
+    //  * the renderer writes the texture only while it holds the image from its owner (a surface acquired from the
+    //    encoder's pool and not yet handed off); the texture alone does not keep the image out of the pool;
+    //  * the image is handed to the consumer only after the last submission writing it completed (wait or
+    //    notifyCompleted): the consumer takes no GPU fence;
+    //  * the image is written again only after the owner hands it out again (the consumer releases it when done reading).
+    // Null if the backend has no import for this kind of image.
     virtual Texture* importTexture(const TextureDesc&, const ExternalImage&) { return nullptr; }
 
     // Destruction is deferred until every submission made so far has completed.

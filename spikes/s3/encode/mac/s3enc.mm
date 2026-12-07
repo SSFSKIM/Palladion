@@ -4,7 +4,7 @@
 //   s3enc probe [--size WxH]
 //       which surface formats the hardware HEVC encoder takes, what its session pool hands out, whether Metal 4 can
 //       render into each plane.
-//   s3enc run --shader-dir D --list w3d.bin --source cheap|w3d --path readback|bgra|yuv8|yuv10 [--size WxH]
+//   s3enc run --shader-dir D --list w3d.bin --source cheap|w3d --path readback|bgra|yuv8|yuv10|rgbaf16 [--size WxH]
 //             [--frames N] [--reps R] [--handoff sync|async] [--depth D] [--pool session|own] [--quality Q]
 //             [--bitrate MBPS] [--no-encode] [--sources K] [--first F] [--technique T] [--no-validation]
 //             [--out FILE.hevc] [--verify] [--check-surface] [--unsafe-early] [--unsafe-ring N] [--inter rgba8|f16]
@@ -14,7 +14,8 @@
 // encode (the first round's path plus the copy a production encoder needs); bgra = final pass straight into the pool
 // surface ('BGRA'), encoder converts; yuv8 / yuv10 = final pass into a private intermediate, then GPU passes write the
 // Y' and CbCr planes of a '420v' / 'x420' pool surface (HEVC Main / Main10). --compressed: the pool's surfaces are the
-// lossless-compressed forms ('&BGA', '&8v0').
+// lossless-compressed forms ('&BGA', '&8v0'). rgbaf16 = final pass straight into a half-float RGBA surface ('RGhA'),
+// HEVC Main10, the encoder converts.
 // Sources: cheap = K pre-rendered W-3d frames, each frame a full-screen pass that copies one of them and stamps the
 // frame number as a barcode (the encode path is the bottleneck); w3d = the real renderer on W-3d, every frame.
 // Hand-off: sync = one frame in flight, the render thread waits and hands off (GPU timestamps on); async = up to
@@ -262,8 +263,9 @@ public:
         double t0 = enc::nowMs();
         SurfaceTextures t;
         const uint32_t usage = rhi::kTexRenderAttachment;
-        if (kind_ == SurfaceKind::BGRA8) {
-            t.plane[0] = dev_->importTexture({rhi::Format::BGRA8Unorm, w_, h_, 1, usage, "surface BGRA"}, {s, 0});
+        if (kind_ == SurfaceKind::BGRA8 || kind_ == SurfaceKind::RGBA16F) {
+            const bool half = kind_ == SurfaceKind::RGBA16F;
+            t.plane[0] = dev_->importTexture({half ? rhi::Format::RGBA16Float : rhi::Format::BGRA8Unorm, w_, h_, 1, usage, "surface RGB"}, {s, 0});
         } else {
             const bool ten = kind_ == SurfaceKind::YUV420_10;
             t.plane[0] = dev_->importTexture({ten ? rhi::Format::R16Unorm : rhi::Format::R8Unorm, w_, h_, 1, usage, "surface Y"}, {s, 0});
@@ -339,6 +341,7 @@ int cmdProbe(int argc, char** argv) {
         {kCVPixelFormatType_Lossless_420YpCbCr8BiPlanarVideoRange, false, {rhi::Format::R8Unorm, rhi::Format::RG8Unorm}, "lossless-compressed 8-bit 4:2:0"},
         {kCVPixelFormatType_Lossless_32BGRA, false, {rhi::Format::BGRA8Unorm}, "lossless-compressed BGRA"},
         {kCVPixelFormatType_Lossless_420YpCbCr10PackedBiPlanarVideoRange, true, {rhi::Format::R16Unorm, rhi::Format::RG16Unorm}, "lossless-compressed packed 10-bit 4:2:0"},
+        {kCVPixelFormatType_64RGBAHalf, true, {rhi::Format::RGBA16Float}, "half-float RGBA into Main10"},
     };
     for (const Case& c : cases) {
         char fourcc[5] = {char(c.fmt >> 24), char(c.fmt >> 16), char(c.fmt >> 8), char(c.fmt), 0};
@@ -433,8 +436,10 @@ int cmdProbe(int argc, char** argv) {
 // ---------------------------------------------------------------------------------------------------------
 // run
 // ---------------------------------------------------------------------------------------------------------
-enum class Path { Readback, Bgra, Yuv8, Yuv10 };
-const char* pathName(Path p) { return p == Path::Readback ? "readback" : p == Path::Bgra ? "bgra" : p == Path::Yuv8 ? "yuv8" : "yuv10"; }
+enum class Path { Readback, Bgra, Yuv8, Yuv10, RgbaF16 };
+const char* pathName(Path p) { return p == Path::Readback ? "readback" : p == Path::Bgra ? "bgra" : p == Path::Yuv8 ? "yuv8" : p == Path::Yuv10 ? "yuv10" : "rgbaf16"; }
+// Paths whose surface is one RGB plane the final pass renders into (the encoder converts).
+bool rgbSurface(Path p) { return p == Path::Bgra || p == Path::RgbaF16; }
 
 struct FrameTimes {
     double record = 0, waitGpu = 0, copy = 0, encodeCall = 0, check = 0;
@@ -476,6 +481,7 @@ int cmdRun(int argc, char** argv) {
     else if (pathArg == "bgra") path = Path::Bgra;
     else if (pathArg == "yuv8") path = Path::Yuv8;
     else if (pathArg == "yuv10") path = Path::Yuv10;
+    else if (pathArg == "rgbaf16") path = Path::RgbaF16;
     else { fprintf(stderr, "unknown --path\n"); return 2; }
     const bool zeroCopy = path != Path::Readback;
     if ((unsafeEarly || unsafeRing) && !zeroCopy) { fprintf(stderr, "the unsafe controls apply to the zero-copy paths\n"); return 2; }
@@ -485,8 +491,9 @@ int cmdRun(int argc, char** argv) {
     enc::EncoderConfig ecfg;
     ecfg.width = W;
     ecfg.height = H;
-    ecfg.input = path == Path::Yuv8 ? SurfaceKind::YUV420_8 : path == Path::Yuv10 ? SurfaceKind::YUV420_10 : SurfaceKind::BGRA8;
-    ecfg.tenBit = path == Path::Yuv10;
+    ecfg.input = path == Path::Yuv8 ? SurfaceKind::YUV420_8 : path == Path::Yuv10 ? SurfaceKind::YUV420_10 : path == Path::RgbaF16 ? SurfaceKind::RGBA16F : SurfaceKind::BGRA8;
+    ecfg.tenBit = path == Path::Yuv10 || path == Path::RgbaF16;
+    if (path == Path::RgbaF16 && checkSurface) { fprintf(stderr, "--check-surface reads 8-bit and Y'CbCr surfaces only\n"); return 2; }
     ecfg.compressed = app::argFlag(argc, argv, "--compressed");
     if (ecfg.compressed && (path == Path::Readback || checkSurface)) { fprintf(stderr, "--compressed surfaces are GPU-only: not with readback or --check-surface\n"); return 2; }
     ecfg.quality = atof(app::argValue(argc, argv, "--quality", "0"));
@@ -544,7 +551,7 @@ int cmdRun(int argc, char** argv) {
             rb.push_back(dev->createBuffer({uint64_t(rowBytes) * H, rhi::kBufReadback | rhi::kBufCopyDst, "readback"}));
             rbPtr.push_back(static_cast<const uint8_t*>(dev->mapRead(rb.back())));
         }
-    } else if (path != Path::Bgra) {
+    } else if (!rgbSurface(path)) {
         // --inter f16: the final pass writes half-float so a 10-bit conversion has more than 8 bits to work from (an
         // HDR master needs it); the default rgba8 keeps the surface check exact against the 8-bit reference.
         rhi::Format f = inter16 ? rhi::Format::RGBA16Float : rhi::Format::RGBA8Unorm;
@@ -668,7 +675,7 @@ int cmdRun(int argc, char** argv) {
                 p.pb = unsafeRing ? ring[f % unsafeRing] : encoder.acquire();
                 if (!p.pb) return 1;
                 st = cache.get(p.pb, &importMs);
-                target = path == Path::Bgra ? st.plane[0] : inter;
+                target = rgbSurface(path) ? st.plane[0] : inter;
             }
             if (checkSurface && source == "w3d") {
                 FrameOutput out;
@@ -679,7 +686,7 @@ int cmdRun(int argc, char** argv) {
             // What follows the producing pass in the same submission.
             auto after = [&](rhi::CommandEncoder* e) {
                 if (path == Path::Readback) e->copyTextureToBuffer(finalT, rb[p.slot], 0, rowBytes);
-                else if (path != Path::Bgra) {
+                else if (!rgbSurface(path)) {
                     const bool ten = path == Path::Yuv10;
                     gpu.pass(e, ten ? "fsLuma10" : "fsLuma8", st.plane[0], interGroup, f);
                     gpu.pass(e, ten ? "fsChroma10" : "fsChroma8", st.plane[1], interGroup, f);
@@ -764,7 +771,7 @@ int cmdRun(int argc, char** argv) {
                 stage[noEncode ? "cpu handoff (no encode)" : "cpu encode call"].add(t.encodeCall);
                 if (dev->caps().timestamps) {
                     stage["gpu produce"].add(t.gpuProduce);
-                    if (path != Path::Bgra) stage[path == Path::Readback ? "gpu readback copy" : "gpu convert"].add(t.gpuAfter);
+                    if (!rgbSurface(path)) stage[path == Path::Readback ? "gpu readback copy" : "gpu convert"].add(t.gpuAfter);
                     stage["gpu frame"].add(t.gpuFrame);
                 }
                 if (source == "w3d") stage["render wall"].add(t.renderWall);
@@ -796,7 +803,7 @@ int cmdRun(int argc, char** argv) {
     if (verify) {
         // Decode what was encoded and compare every frame with its source.
         if (outPath.empty()) { fprintf(stderr, "--verify needs --out\n"); return 2; }
-        const bool ten = path == Path::Yuv10;
+        const bool ten = ecfg.tenBit;
         std::string cmd = "ffmpeg -v error -f hevc -i '" + outPath + "' -f rawvideo -pix_fmt " + (ten ? "p010le" : "nv12") + " -";
         FILE* dec = popen(cmd.c_str(), "r");
         if (!dec) { fprintf(stderr, "cannot run ffmpeg\n"); return 1; }

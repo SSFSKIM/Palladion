@@ -9,6 +9,9 @@ for line in open(sys.argv[1]):
     line = line.rstrip('\n')
     if line.startswith('### '):
         cur = {'args': line.split(' :: ', 1)[1], 'stages': {}}
+        if 'two processes' in cur['args']:
+            cur = None   # parallel-session blocks hold two processes' lines; not a configuration row
+            continue
         rows.append(cur)
     elif cur is None:
         continue
@@ -36,6 +39,6 @@ for src in ['cheap', 'w3d']:
         for r in sel:
             st = r['stages']
             print('| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |'.format(
-                r['path'], r['handoff'] + ('' if r['handoff'] == 'sync' else ' d' + r['depth']), r['encode'], r['fps'], r['cpu'], r['svc'], r['util'], r['surfaces'],
+                r['path'] + (' (f16 intermediate)' if '--inter f16' in r['args'] else ''), r['handoff'] + ('' if r['handoff'] == 'sync' else ' d' + r['depth']), r['encode'], r['fps'], r['cpu'], r['svc'], r['util'], r['surfaces'],
                 st.get('gpu produce', '-'), st.get('gpu convert', st.get('gpu readback copy', '-')), st.get('gpu frame', '-'), st.get('cpu copy', '-'), st.get('cpu wait gpu', '-'),
                 st.get('latency', '-')) + (' FAILED' if r.get('failed') else ''))
