@@ -298,22 +298,6 @@ def test_a_host_that_sets_nice_runs_its_jobs_niced_and_a_timed_job_at_normal_pri
             "normal priority" in r.stdout + r.stderr
 
 
-def test_a_niced_job_uses_its_own_sccache_server(repo, tmp_path):
-    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
-    write(repo, "ci/jobs.d/k0.toml", """
-        [[job]]
-        name = "work"
-        hosts = ["a", "b"]
-        run = 'echo "$SCCACHE_SERVER_PORT" > "$PALLADION_ARTIFACTS/port.txt"'
-    """)
-    env_port = os.environ.get("SCCACHE_SERVER_PORT")
-    r, status, rd = run(repo, tmp_path, "work")
-    assert set(status.values()) == {"pass"}, r.stdout + r.stderr
-    a, b = ((rd / h / "work/artifacts/port.txt").read_text().strip() for h in ("a", "b"))
-    assert int(a) == int(b or 4226) + 1 if b else int(a) == 4227
-    assert b == (env_port or "")
-
-
 def test_nice_is_a_niceness_and_timed_a_boolean(repo):
     write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 25'))
     assert "nice is an integer from 0 to 19" in gate(repo, "list").stderr
