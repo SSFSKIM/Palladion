@@ -268,7 +268,7 @@ TransformAnimations | general | C3 | morph | undocumented in the pinned release 
 FadeTransform | same | C3 | FadeTransform |
 FadeTransformPieces | same | C3 | FadeTransformPieces |
 TransformMatchingAbstractBase | general | C3 | morph | the base of the two below, not built by authors
-TransformMatchingShapes | same | C3 | TransformMatchingShapes |
+TransformMatchingShapes | same | C3 | TransformMatchingShapes | pairs by Manim's key (points centred, scaled to unit height, rounded to three decimals) of each part as authored; a clip that turned, unevenly scaled or warped a part before the transform does not change its key here, where Manim hashes the points as they then are
 TransformMatchingTex | better | C3 | TransformMatchingTex | Manim's result where its string keys match; beyond it, terms are matched on the equations' syntax trees, so repeated terms, reordering, many-to-one and one-to-many (`x + x -> 2x`, `a(b + c) -> ab + ac`) resolve deterministically with no `key_map` and no isolated substrings
 # -- updaters as animations
 UpdateFromFunc | general | C3 | expr | a function run on the object every frame: the property it sets is written as an expression of what it reads
