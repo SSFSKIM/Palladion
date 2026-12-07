@@ -700,6 +700,32 @@ TEST(FrameSnapshot, ANestedExplicitPlanarInWorldGroupIsItsOwnCard) {
   EXPECT_EQ(i.draws()->Get(0)->transform()->m()->Get(4), 0.0f);  // at the inner plane's origin
 }
 
+TEST(FrameSnapshot, ASurfaceThatSetsPlanarInWorldIsBothADrawAndACard) {
+  // A mesh that sets PlanarInWorld carries a label on its plane: the mesh is a
+  // Tier-1 draw and the label is on the mesh's card, neither dropped.
+  Package s;
+  s.camera();
+  const auto m = s.mesh(0);
+  s.pkg->composition->nodes[m]->embedding = S::Embedding::PlanarInWorld;
+  s.base(m, P::Translation, constant({0, 0, 2}));
+  const auto label = s.path(m, unit_square());
+  s.base(label, P::FillOpacity, constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& snap = root(bytes);
+  ASSERT_EQ(count(snap.tier1()->draws()), 1u);
+  EXPECT_EQ(snap.tier1()->draws()->Get(0)->entity(), m + 1);
+  ASSERT_EQ(count(snap.tier1()->cards()), 1u);
+  const S::InWorldCard& c = *snap.tier1()->cards()->Get(0);
+  EXPECT_EQ(c.entity(), m + 1);
+  EXPECT_EQ(c.plane()->Get(0)->m()->Get(14), 2.0f);
+  ASSERT_EQ(count(c.draws()), 2u);
+  EXPECT_EQ(c.draws()->Get(0)->entity(), label + 1);
+}
+
 TEST(FrameSnapshot, ADrawWhoseDomainDiffersFromItsCardsIsNamed) {
   // A card carries one domain for all its draws, so a label inside a display-referred
   // card that is itself scene-referred cannot be represented: it is refused.

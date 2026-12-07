@@ -210,11 +210,12 @@ class Realizer {
     for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
       const NodePrep& p = prep(i);
       const EvaluatedNode& n = s0.nodes[i];
-      if (p.kind == S::NodeKind::Surface && n.visible) {
+      if (!n.visible) continue;
+      // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
+      if (p.kind == S::NodeKind::Surface)
         if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
-      } else if (p.card == std::int32_t(i) && n.visible) {
+      if (p.card == std::int32_t(i))
         if (auto c = card(i)) t->cards.push_back(std::move(c));
-      }
     }
     t->environment = std::make_unique<S::Vec3f>(0, 0, 0);
     if (t->draws.empty() && t->cards.empty()) return t;
