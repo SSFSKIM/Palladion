@@ -1,0 +1,336 @@
+// The closed-form fixture runner (C1 K4.b): registry, the FD10 resolve, prepare, judge, run.
+#include "palladion/reference/closedform.h"
+
+#include <OpenColorIO/OpenColorIO.h>
+#include <flatbuffers/flatbuffers.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+
+#include "palladion/ir/schema.h"
+#include "palladion/ir/snapshot.h"
+
+namespace palladion::reference::closedform {
+
+namespace S = palladion::schema;
+namespace OCIO = OCIO_NAMESPACE;
+
+// ---- registry ---------------------------------------------------------------------------
+
+namespace {
+std::vector<Fixture>& registry() {
+  static std::vector<Fixture> r;
+  return r;
+}
+}  // namespace
+
+Registrar::Registrar(Fixture f) {
+  for (const Fixture& g : registry())
+    if (g.name == f.name) {
+      std::fprintf(stderr, "closedform: fixture '%s' registered twice\n", f.name.c_str());
+      std::abort();
+    }
+  registry().push_back(std::move(f));
+}
+
+const std::vector<Fixture>& fixtures() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    std::sort(registry().begin(), registry().end(), [](const Fixture& a, const Fixture& b) { return a.name < b.name; });
+  });
+  return registry();
+}
+
+// ---- colour and the resolve ----------------------------------------------------------------
+
+double srgb_encode(double x) {
+  if (x < 0) return -srgb_encode(-x);
+  return x <= 0.0031308 ? 12.92 * x : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055;
+}
+
+double srgb_decode(double e) {
+  if (e < 0) return -srgb_decode(-e);
+  return e <= 0.04045 ? e / 12.92 : std::pow((e + 0.055) / 1.055, 2.4);
+}
+
+double reinhard_w4(double x) { return std::clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+
+double exposure_scale(double ev100) { return 1.0 / (1.2 * std::exp2(ev100)); }
+
+namespace {
+
+constexpr const char* kReinhard = "test:reinhard-w4";
+
+struct OcioView {
+  const char* name;
+  const char* config;
+  const char* display;
+  const char* view;
+  const char* input;
+};
+
+constexpr OcioView kOcioViews[] = {
+    {"ACES 2.1", "ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)",
+     "Linear Rec.709 (sRGB)"},
+};
+
+const OcioView* find_ocio(const std::string& name) {
+  for (const OcioView& v : kOcioViews)
+    if (name == v.name) return &v;
+  return nullptr;
+}
+
+}  // namespace
+
+bool known_view_transform(const std::string& name) { return name == kReinhard || find_ocio(name) != nullptr; }
+
+ToneMap tone_map(const std::string& name, float exposure_ev100) {
+  const double scale = exposure_scale(double(exposure_ev100));
+  if (name == kReinhard)
+    return [scale](const Rgb& L) { return Rgb{reinhard_w4(L[0] * scale), reinhard_w4(L[1] * scale), reinhard_w4(L[2] * scale)}; };
+  const OcioView* v = find_ocio(name);
+  if (!v) throw std::runtime_error("view transform '" + name + "' has no tone map in the closed-form runner");
+  // As pld-ocio-check evaluates it: float32 in and out, lossless optimisation.
+  OCIO::ConstConfigRcPtr config = OCIO::Config::CreateFromFile(v->config);
+  auto t = OCIO::DisplayViewTransform::Create();
+  t->setSrc(v->input);
+  t->setDisplay(v->display);
+  t->setView(v->view);
+  auto cpu = config->getProcessor(t)->getOptimizedCPUProcessor(OCIO::BIT_DEPTH_F32, OCIO::BIT_DEPTH_F32,
+                                                                OCIO::OPTIMIZATION_LOSSLESS);
+  auto cache = std::make_shared<std::map<Rgb, Rgb>>();
+  return [cpu, scale, cache](const Rgb& L) {
+    auto it = cache->find(L);
+    if (it != cache->end()) return it->second;
+    float px[3] = {float(L[0] * scale), float(L[1] * scale), float(L[2] * scale)};
+    cpu->applyRGB(px);
+    Rgb out{srgb_decode(px[0]), srgb_decode(px[1]), srgb_decode(px[2])};
+    cache->emplace(L, out);
+    return out;
+  };
+}
+
+namespace {
+// Overlay states compare with an empty b_s read as zero at every sample.
+bool same_state(const Overlay& x, const Overlay& y) {
+  if (x.o_hat != y.o_hat || x.a != y.a) return false;
+  const size_t n = std::max(x.b.size(), y.b.size());
+  for (size_t i = 0; i < n; ++i)
+    if ((i < x.b.size() ? x.b[i] : 0.0) != (i < y.b.size() ? y.b[i] : 0.0)) return false;
+  return true;
+}
+}  // namespace
+
+Rgb resolve(const std::vector<Step>& steps, const ToneMap& tm) {
+  if (steps.empty()) throw std::invalid_argument("resolve: no steps");
+  const double n = double(steps.size());
+  Rgb out{};
+  size_t g = 0;
+  while (g < steps.size()) {
+    size_t end = g + 1;
+    while (end < steps.size() && same_state(steps[end].overlay, steps[g].overlay)) ++end;  // one run
+    const Overlay& ov = steps[g].overlay;
+    Rgb O{}, S{};
+    double W = 0;
+    for (size_t k = g; k < end; ++k) {
+      const std::vector<Sample>& s = steps[k].samples;
+      if (s.empty()) throw std::invalid_argument("resolve: a step without samples");
+      if (!ov.b.empty() && ov.b.size() != s.size()) throw std::invalid_argument("resolve: b_s count differs from samples");
+      double den = 0;
+      for (size_t i = 0; i < s.size(); ++i) den += 1.0 - (ov.b.empty() ? 0.0 : ov.b[i]);
+      for (size_t i = 0; i < s.size(); ++i) {
+        const double q = den > 0 ? (1.0 - (ov.b.empty() ? 0.0 : ov.b[i])) / den : 1.0 / double(s.size());
+        W += q * (1.0 - s[i].a);
+        for (int c = 0; c < 3; ++c) {
+          O[c] += q * s[i].o[c];
+          S[c] += q * (1.0 - s[i].a) * s[i].L[c];
+        }
+      }
+    }
+    const double steps_in_run = double(end - g);
+    Rgb Lg{};
+    if (W > 0)
+      for (int c = 0; c < 3; ++c) Lg[c] = S[c] / W;
+    const Rgb t = tm(Lg);
+    for (int c = 0; c < 3; ++c) {
+      const double B = O[c] / steps_in_run + (W / steps_in_run) * t[c];
+      double v;
+      if (ov.a == 0)
+        v = B;
+      else if (ov.a == 1)
+        v = srgb_decode(ov.o_hat[c]);
+      else
+        v = srgb_decode(ov.o_hat[c] + (1.0 - ov.a) * srgb_encode(B));
+      out[c] += steps_in_run / n * v;
+    }
+    g = end;
+  }
+  return out;
+}
+
+// ---- prepare and judge ---------------------------------------------------------------------
+
+namespace {
+
+template <class T>
+const T* root(const Bytes& b) {
+  flatbuffers::Verifier v(b.data(), b.size());
+  if (b.empty() || !v.VerifyBuffer<T>(nullptr)) return nullptr;
+  return flatbuffers::GetRoot<T>(b.data());
+}
+
+double code_of(double linear) { return 255.0 * srgb_encode(std::clamp(linear, 0.0, 1.0)); }
+
+}  // namespace
+
+Result prepare(const Fixture& f, const Built& b) {
+  Result r;
+  r.name = f.name;
+  r.width = b.expect.width;
+  r.height = b.expect.height;
+  r.tolerance_codes = b.expect.tolerance_codes;
+  const S::Preset* preset = root<S::Preset>(b.preset);
+  if (!preset || !preset->settings()) {
+    r.error = "the preset is not a valid Preset with settings";
+    return r;
+  }
+  const S::PresetSettings& st = *preset->settings();
+  const std::string view = st.view_transform() ? st.view_transform()->str() : "";
+  const std::string output = st.output_transform() ? st.output_transform()->str() : "";
+  if (!known_view_transform(view)) {
+    r.error = "view transform '" + view + "' has no tone map in the closed-form runner";
+    return r;
+  }
+  if (output != "sRGB") {
+    r.error = "output transform '" + output + "': the runner compares sRGB-encoded 8-bit frames only";
+    return r;
+  }
+  if (st.shutter_steps() == 0) {
+    r.error = "the preset has zero shutter steps";
+    return r;
+  }
+  if (st.output_width() != b.expect.width || st.output_height() != b.expect.height) {
+    r.error = "the expectation's size differs from the preset's output size";
+    return r;
+  }
+  const size_t px = size_t(b.expect.width) * b.expect.height;
+  if (px == 0 || b.expect.linear.size() != px || (!b.expect.entity.empty() && b.expect.entity.size() != px)) {
+    r.error = "the expectation's arrays do not match its size";
+    return r;
+  }
+  for (const auto& d : ir::validate_snapshot(std::span<const std::uint8_t>(b.snapshot), st.shutter_steps()).items())
+    r.snapshot_diagnostics.push_back(d.message);
+  if (!r.snapshot_diagnostics.empty()) {
+    r.error = "the snapshot fails validate_snapshot";
+    return r;
+  }
+  for (const auto& [h, bytes] : b.resources)
+    if (ir::blake3(bytes) != h) {
+      r.error = "resource " + h.hex() + "'s bytes do not match its hash";
+      return r;
+    }
+  const S::FrameSnapshot* snap = flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data());
+  if (const auto* draws = snap->tier1()->draws())
+    for (const S::Tier1Draw* d : *draws)
+      if (const S::MeshGeometry* m = d->geometry_as_MeshGeometry()) {
+        ir::Hash h;
+        std::memcpy(h.bytes.data(), m->mesh()->bytes()->data(), 32);
+        auto it = b.resources.find(h);
+        if (it == b.resources.end() || !root<S::MeshData>(it->second)) {
+          r.error = "mesh " + h.hex() + " is not among the resources as a MeshData";
+          return r;
+        }
+      }
+  return r;
+}
+
+Result judge(Result r, const Expectation& e, const Rendered& out) {
+  if (!r.error.empty()) return r;
+  if (out.width != e.width || out.height != e.height || out.rgba8.size() != size_t(e.width) * e.height * 4) {
+    r.error = "the rendered frame is " + std::to_string(out.width) + "x" + std::to_string(out.height) + " with " +
+              std::to_string(out.rgba8.size()) + " bytes, not " + std::to_string(e.width) + "x" + std::to_string(e.height) + " RGBA8";
+    return r;
+  }
+  std::map<std::array<double, 3>, std::uint64_t> values;
+  auto keep_worst = [&](const WorstPixel& w) {
+    if (r.worst.size() == 16 && std::fabs(w.got - w.expected_code) <= std::fabs(r.worst.back().got - r.worst.back().expected_code)) return;
+    if (r.worst.size() == 16) r.worst.pop_back();
+    auto at = std::upper_bound(r.worst.begin(), r.worst.end(), w, [](const WorstPixel& a, const WorstPixel& b) {
+      return std::fabs(a.got - a.expected_code) > std::fabs(b.got - b.expected_code);
+    });
+    r.worst.insert(at, w);
+  };
+  for (std::uint32_t y = 0; y < e.height; ++y)
+    for (std::uint32_t x = 0; x < e.width; ++x) {
+      const size_t i = size_t(y) * e.width + x;
+      std::array<double, 3> code{};
+      bool beyond = false;
+      for (int c = 0; c < 3; ++c) {
+        code[c] = code_of(e.linear[i][c]);
+        const int got = out.rgba8[i * 4 + size_t(c)];
+        const double d = std::fabs(got - code[c]);
+        r.max_code_diff = std::max(r.max_code_diff, d);
+        if (d > e.tolerance_codes) beyond = true;
+        if (d > 0.5) keep_worst({x, y, c, code[c], got});
+      }
+      if (beyond) ++r.pixels_beyond_tolerance;
+      auto it = values.find(code);
+      if (it != values.end())
+        ++it->second;
+      else if (values.size() < 16)
+        values.emplace(code, 1);
+    }
+  for (const auto& [code, count] : values) r.expected_values.push_back({Rgb{code[0], code[1], code[2]}, count});
+  if (!e.entity.empty()) {
+    if (!out.entity || out.entity->size() != e.entity.size()) {
+      r.entity_missing = true;
+    } else {
+      for (size_t i = 0; i < e.entity.size(); ++i)
+        if (e.entity[i] != kAnyEntity) {
+          ++r.entity_checked;
+          if ((*out.entity)[i] != e.entity[i]) ++r.entity_mismatches;
+        }
+    }
+  }
+  r.pass = r.pixels_beyond_tolerance == 0 && r.entity_mismatches == 0 && !r.entity_missing;
+  return r;
+}
+
+std::vector<Result> run(const RenderFn& render, const std::vector<std::string>& filter) {
+  std::vector<Result> out;
+  for (const Fixture& f : fixtures()) {
+    if (!filter.empty() && std::find(filter.begin(), filter.end(), f.name) == filter.end()) continue;
+    Built b;
+    try {
+      b = f.build();
+    } catch (const std::exception& ex) {
+      Result r;
+      r.name = f.name;
+      r.error = std::string("build failed: ") + ex.what();
+      out.push_back(std::move(r));
+      continue;
+    }
+    Result r = prepare(f, b);
+    if (!r.error.empty()) {
+      out.push_back(std::move(r));
+      continue;
+    }
+    try {
+      Rendered frame = render(RenderInput{f.name, b.snapshot, b.preset, b.resources});
+      out.push_back(judge(std::move(r), b.expect, frame));
+    } catch (const std::exception& ex) {
+      r.error = std::string("render failed: ") + ex.what();
+      out.push_back(std::move(r));
+    }
+  }
+  return out;
+}
+
+}  // namespace palladion::reference::closedform
