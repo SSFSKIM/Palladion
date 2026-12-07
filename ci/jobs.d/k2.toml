@@ -1,8 +1,10 @@
 # K2's jobs (C1 FD2, FD7): the GPU substrate's gates.
 
 [[job]]
-# Gates K2.a, K2.b and K2.c: the RHI conformance battery on every backend of
-# the host, under validation, with zero backend errors and zero full barriers:
+# Gates K2.a to K2.d: the RHI conformance battery on every backend of the
+# host, under validation, with zero backend errors and zero full barriers (with
+# K2.d's differential generator: its fixed seeds match the oracle, and the
+# known holes it must show, reinstated, show):
 # Metal (through Slang's MSL and through SPIRV-Cross, root I6's fallback route)
 # and KosmicKrisp on the mini, Vulkan on the L4 (which must have its copy
 # queue, so the copy-queue identity and its dropped-wait control run there). Frames (PNG) land in the artifacts under <backend>/frames/,
@@ -27,3 +29,16 @@ consumes = [{ job = "rhi-battery", hosts = ["mac", "l4"] }]
 # its inputs, and relative names keep machine paths out of the public log.
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && compare="$PWD/build/release/bin/pld-compare" && cd "$PALLADION_GATE_INPUTS/rhi-battery" && "$compare" dir mac/metal/frames/ l4/vulkan/frames/ --profile within-1 && "$compare" dir mac/metal/frames/ mac/vulkan/frames/ --profile within-1 && "$compare" dir mac/metal/frames/ mac/metal-spirv-cross/frames/ --profile within-1'
 groups = ["xbackend", "premerge"]
+
+[[job]]
+# K2.d's on-demand fuzz (no group: `tools/gate run rhi-fuzz`): the battery's
+# differential generator beyond its fixed seeds, derived synchronisation
+# against the oracle on every capture, on every backend of the host under its
+# validation, as rhi-battery runs them. Seeds 25..1024 by default;
+# PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS move the
+# window. A failure names its seed and recording.
+name = "rhi-fuzz"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.*" PALLADION_DIFFERENTIAL_FIRST_SEED="${PALLADION_DIFFERENTIAL_FIRST_SEED:-25}" PALLADION_DIFFERENTIAL_SEEDS="${PALLADION_DIFFERENTIAL_SEEDS:-1000}" && cpp/rhi/tests/battery/run_battery.sh "$PALLADION_ARTIFACTS"'
+timeout = 90
