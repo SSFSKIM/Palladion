@@ -90,3 +90,48 @@ def test_the_gate_reads_the_hosts_quiet_file_and_reports_a_bad_line(checkout, tm
     r, status, rd = run(checkout, tmp_path, "x")
     assert status == {("x", "a"): "pass"}, r.stdout + r.stderr
     assert "quiet file: ignoring line 2: 'not a line'" in (rd / "a/x/log.txt").read_text()
+
+
+def test_niced_ok_inside_the_lanes_note_does_not_count():
+    [w], _ = gate_quiet.parse("10:00Z 11:00Z release lanes=host,niced-ok\n")
+    assert not w.niced_ok
+
+
+def test_a_window_that_begins_while_a_job_waits_for_its_slot_holds_it(tmp_path, monkeypatch):
+    import gate
+    quiet = tmp_path / "ci-quiet"
+    quiet.write_text("")
+    now = datetime.now(timezone.utc)
+    line = f"{now:%Y-%m-%dT00:00Z} {now.replace(year=now.year + 1):%Y-%m-%dT00:00Z} coordinator\n"
+    taken, closed, said = [], [], []
+
+    class Slot:
+        def close(self):
+            closed.append(1)
+
+    def take_slot(slots):  # another run held the slot; the window began meanwhile
+        if not taken:
+            quiet.write_text(line)
+        taken.append(1)
+        return Slot()
+
+    monkeypatch.setattr(gate, "take_slot", take_slot)
+    monkeypatch.setattr(gate.time, "sleep", lambda s: quiet.write_text(""))  # the window ends
+    gate.start_slot({"quiet_file": str(quiet), "nice": 10}, [], said.append)
+    assert len(taken) == 2 and len(closed) == 1
+    assert said and "coordinator" in said[0]
+
+
+def test_a_quiet_file_that_cannot_be_read_fails_the_job(checkout, tmp_path):
+    import os
+    from test_gate import HOSTS, run
+    quiet = tmp_path / "ci-quiet"
+    quiet.write_text("")
+    quiet.chmod(0)
+    if os.access(quiet, os.R_OK):
+        return  # running as root
+    write(checkout, "ci/hosts.toml", HOSTS.replace('description = "first"',
+                                                   f'description = "first"\nquiet_file = "{quiet}"'))
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
+    r, status, rd = run(checkout, tmp_path, "x")
+    assert status == {("x", "a"): "fail"}, r.stdout + r.stderr

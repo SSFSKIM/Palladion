@@ -7,13 +7,14 @@ CI, and the gate only reads it).
   YYYY-MM-DDTHH:MMZ YYYY-MM-DDTHH:MMZ <who/why>            once
 
 A window holds from its start up to, not including, its end. A line whose text
-carries the word `niced-ok` lets a job that runs at nice 10 or more start; every
-other line in force blocks every job. A line that does not parse is reported and
-ignored.
+carries the word `niced-ok` (outside its `lanes=` note, which the gate does not
+read) lets a job that runs at nice 10 or more start; every other line in force
+blocks every job. A line that does not parse is reported and ignored.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,15 @@ DAILY = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])Z$")
 DATED = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z$")
 NICED_OK = re.compile(r"(?<![\w-])niced-ok(?![\w-])")
 NICED_ENOUGH = 10
+
+
+def read(path: str) -> str:
+    """The file's text, "" when there is none; an undecodable byte becomes U+FFFD, so
+    its line is reported rather than the file lost. Other errors raise OSError."""
+    try:
+        return open(os.path.expanduser(path), "rb").read().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
 
 
 @dataclass(frozen=True)
@@ -69,7 +79,8 @@ def parse(text: str) -> tuple[list[Window], list[str]]:
         except ValueError as e:
             problems.append(f"line {n}: {raw.strip()!r}: {e}")
             continue
-        windows.append(Window(line, start, end, bool(NICED_OK.search(why))))
+        flags = " ".join(t for t in why.split() if not t.startswith("lanes="))  # lanes= is the coordinator's
+        windows.append(Window(line, start, end, bool(NICED_OK.search(flags))))
     return windows, problems
 
 
