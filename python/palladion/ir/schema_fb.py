@@ -67,11 +67,17 @@ class ExprOp(object):
     And = 32
     Or = 33
     Select = 34
+    LoopIndex = 35
+    LoopState = 36
+    Loop = 37
+    LoopResult = 38
 
 
+# Tuple is a Loop's type: several values that only LoopResult reads.
 class ExprType(object):
     F64 = 0
     Bool = 1
+    Tuple = 2
 
 
 # A property's value: a constant, an expression, or (in a clip) the current value.
@@ -665,7 +671,8 @@ def ProvenanceEnd(builder):
 
 
 
-# Operand slots that an op does not use hold `none`.
+# Operand slots that an op does not use hold `none`. Ops with up to three
+# operands use `a`, `b`, `c`; a Loop lists its operands in `args` instead.
 class ExprNode(object):
     __slots__ = ['_tab']
 
@@ -737,8 +744,35 @@ class ExprNode(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # ExprNode
+    def Args(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # ExprNode
+    def ArgsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # ExprNode
+    def ArgsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ExprNode
+    def ArgsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        return o == 0
+
 def ExprNodeStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def ExprNodeAddOp(builder, op):
     builder.PrependUint16Slot(0, op, 0)
@@ -760,6 +794,12 @@ def ExprNodeAddValue(builder, value):
 
 def ExprNodeAddIndex(builder, index):
     builder.PrependUint32Slot(6, index, 0)
+
+def ExprNodeAddArgs(builder, args):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(args), 0)
+
+def ExprNodeStartArgsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def ExprNodeEnd(builder):
     return builder.EndObject()
