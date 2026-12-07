@@ -235,3 +235,27 @@ def test_roots_must_be_absolute(tmp_path, monkeypatch):
     assert Roots.for_project(tmp_path).cache == (tmp_path / "elsewhere").resolve()
     with pytest.raises(ValueError):
         Roots(cache="relative/cache").wire()
+
+
+def test_the_schema_parser_fails_closed():
+    for text in ('table T { a: int (required); }', 'table T { a: [B]; } union B { T }', 'rpc_service S { f(T):T; }',
+                 'table T { a: Unknown; }', 'attribute "x";', 'enum E : float { A }'):
+        with pytest.raises(verify.VerifyError):
+            verify.parse_schema(text)
+
+
+def test_scalar_vector_elements_must_be_aligned():
+    schema = verify.parse_schema("table T { v: [ulong]; }")
+
+    def buffer(vector_at: int) -> bytes:
+        b = bytearray(vector_at + 12)
+        struct.pack_into("<I", b, 0, 12)            # the root table at 12
+        struct.pack_into("<HHH", b, 4, 6, 8, 4)     # its vtable at 4: field v at +4
+        struct.pack_into("<i", b, 12, 8)            # the table's vtable offset
+        struct.pack_into("<I", b, 16, vector_at - 16)
+        struct.pack_into("<IQ", b, vector_at, 1, 7)  # length 1, then the element
+        return bytes(b)
+
+    verify.verify(buffer(20), "T", schema)
+    with pytest.raises(verify.VerifyError, match="misaligned"):
+        verify.verify(buffer(24), "T", schema)

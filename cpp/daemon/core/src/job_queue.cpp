@@ -1,11 +1,24 @@
 #include "job_queue.h"
 
+#include <sys/file.h>
+
 #include <algorithm>
+#include <cerrno>
 
 namespace palladion::daemon {
 
-JobQueue::JobQueue(std::string build_id, std::function<void()> wake)
-    : build_id_(std::move(build_id)), wake_(std::move(wake)) {}
+JobQueue::JobQueue(std::string build_id, std::function<void()> wake, int execution_lock)
+    : build_id_(std::move(build_id)), wake_(std::move(wake)), execution_lock_(execution_lock) {}
+
+namespace {
+
+void flock_retrying(int fd, int op) {
+  if (fd < 0) return;
+  while (::flock(fd, op) != 0 && errno == EINTR) {
+  }
+}
+
+}  // namespace
 
 std::uint32_t JobQueue::push(QueuedJob job) {
   std::uint32_t ahead = 0;
@@ -103,6 +116,9 @@ void JobQueue::work() {
     JobEvent done;
     done.conn = job.conn;
     done.request = job.request;
+    // A client killing this daemon as unresponsive holds the execution lock while it
+    // does: the job does not begin until it is free, so no job dies half-way that way.
+    flock_retrying(execution_lock_, LOCK_EX);
     try {
       const JobRequest request{job.name, job.roots, job.payload, job.resources, build_id_};
       done.reply = job.job->run(request);
@@ -116,6 +132,7 @@ void JobQueue::work() {
       done.status = wire::JobStatus::Internal;
       done.message = "job " + job.name + " threw something that is not a std::exception";
     }
+    flock_retrying(execution_lock_, LOCK_UN);
     const bool shutdown = done.status == wire::JobStatus::Ok && done.reply.shutdown;
     {
       std::lock_guard lock(m_);

@@ -10,6 +10,7 @@ margin past the deadline it tests.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import random
@@ -191,56 +192,17 @@ def other_build(rt) -> Path:
     return other
 
 
-def sidecar_fields(path: Path) -> list[str]:
-    return path.with_name(path.name + ".build-id").read_text().split()
-
-
-def test_the_build_id_sidecar_is_used_only_while_it_matches_the_file(rt, monkeypatch):
-    # The build's sidecar names the binary beside it, and is read without running it.
-    real_id, *state = sidecar_fields(DAEMON)
-    st = DAEMON.stat()
-    assert [int(f) for f in state] == [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_dev, st.st_ino]
-    with monkeypatch.context() as m:
-        m.setattr(subprocess, "run", lambda *a, **k: pytest.fail("the binary was run despite its sidecar"))
-        assert build_id_of(DAEMON) == real_id
-
-    def runnable(path: Path, tail: bytes) -> None:
-        with open(path, "wb") as f:
-            f.write(DAEMON.read_bytes() + tail)
-        path.chmod(0o755)
-
-    # A binary and its own sidecar ...
+def test_the_build_id_names_the_bytes_beside_the_client_at_each_call(rt):
     exe = rt.dir / "palladiond-x"
-    runnable(exe, b"A")
-    sidecar = exe.with_name(exe.name + ".build-id")
-    subprocess.run([str(exe), "--write-build-id", str(sidecar)], check=True)
-    first = sidecar_fields(exe)[0]
-    assert build_id_of(exe) == first
-    # ... replaced in place by other bytes of the same size with its mtime put back: the
-    # sidecar is not refreshed, and the id is the new bytes'.
+    shutil.copy2(DAEMON, exe)
+    assert build_id_of(exe) == build_id_of(DAEMON)
+    # Replaced in place by other bytes of the same size, with its mtime put back.
     before = exe.stat()
     with open(exe, "r+b") as f:
-        f.seek(before.st_size - 1)
+        f.seek(0, os.SEEK_END)
         f.write(b"B")
     os.utime(exe, ns=(before.st_atime_ns, before.st_mtime_ns))
-    after = exe.stat()
-    assert (after.st_size, after.st_mtime_ns, after.st_ino) == (before.st_size, before.st_mtime_ns, before.st_ino)
-    assert sidecar_fields(exe)[0] == first
-    second = build_id_of(exe)
-    assert second != first and second == subprocess.run(
-        [str(exe), "--print-build-id"], capture_output=True, text=True, check=True).stdout.strip()
-    # ... and replaced by rename with another binary, the sidecar again not refreshed.
-    other = rt.dir / "palladiond-y"
-    runnable(other, b"C")
-    os.utime(other, ns=(after.st_atime_ns, after.st_mtime_ns))
-    other.rename(exe)
-    third = build_id_of(exe)
-    assert third not in (first, second) and sidecar_fields(exe)[0] == first
-    # A sidecar copied beside a copy of the binary names the copy's stat, not its own.
-    copy = rt.dir / "palladiond-copy"
-    shutil.copy2(DAEMON, copy)
-    copy.with_name(copy.name + ".build-id").write_text(f"{'e' * 64} {' '.join(state)}\n")
-    assert build_id_of(copy) == real_id
+    assert build_id_of(exe) != build_id_of(DAEMON)
 
 
 def test_a_daemon_of_another_build_is_refused(rt):
@@ -625,30 +587,36 @@ def result(status, payload):
 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.bind(path)
 server.listen(8)
+if mode == "mute-executing":  # as a daemon whose worker is inside a job
+    import fcntl
+    executing = open(path + ".executing", "a")
+    fcntl.flock(executing, fcntl.LOCK_EX)
 print("ready", flush=True)
 held = [server.accept()[0]]
 conn = held[0]
-if mode != "mute":
+if not mode.startswith("mute"):
     read_frame(conn)  # Hello
     conn.sendall(welcome())
     read_frame(conn)  # Submit
     if mode in ("late", "stall"):
-        conn.sendall(started())
-        time.sleep(0.2)
         answer = result(w.JobStatus.Ok, b"late answer")
-        conn.sendall(answer[:5])  # the Result has begun ...
-        time.sleep(float(sys.argv[4]))  # ... past the client's deadline
+        conn.sendall(started() + answer[:5])  # the Result has begun ...
         if mode == "late":
+            go = sys.argv[4]
+            while not os.path.exists(go):  # ... and the rest waits for the test
+                time.sleep(0.005)
             conn.sendall(answer[5:])
     elif mode == "split-queued":
         frame = queued()
-        conn.sendall(frame[:3])  # part of a frame, across the client's queue timeout
-        time.sleep(1.0)
-        conn.sendall(frame[3:])
+        conn.sendall(frame[:3])  # part of a frame; the client's queue timeout passes ...
         assert w.Message.GetRootAs(read_frame(conn), 0).BodyType() == w.Body.Withdraw
+        conn.sendall(frame[3:])  # ... and the rest arrives after its Withdraw
         conn.sendall(result(w.JobStatus.Withdrawn, b""))
-    elif mode == "mute-after-queued":
-        conn.sendall(queued())
+if mode == "mute-after-queued":
+    read_frame(conn)  # Hello
+    conn.sendall(welcome())
+    read_frame(conn)  # Submit
+    conn.sendall(queued())
 while True:  # hold every connection; answer nothing more
     held.append(server.accept()[0])
 """
@@ -671,19 +639,25 @@ class Fake:
 
 
 def test_a_deadline_that_falls_inside_the_answer_kills_nothing(rt):
-    # The first bytes of the Result arrive before the deadline, the rest after it: the
-    # job is over, so the client takes the answer whole.
-    with Fake(rt, "late", "2.0") as fake:
+    # Started and the Result's first bytes arrive together; the rest is held until well
+    # past the deadline: the job is over, so the client takes the answer whole.
+    go = rt.dir / "go"
+    with Fake(rt, "late", str(go)) as fake:
         c = rt.client(sock=fake.path)
-        assert c.call("test.echo", deadline=1.0).payload == b"late answer"
+        t, out = in_thread(c.call, "test.echo", deadline=0.2)
+        time.sleep(1.0)  # the deadline is the scenario: let it pass
+        go.touch()
+        t.join(WAIT)
+        assert out and not isinstance(out[0], Exception) and out[0].payload == b"late answer", out
         assert fake.proc.poll() is None and not kills(c.events)
 
 
 def test_an_answer_that_begins_and_stalls_is_given_up_without_a_kill(rt):
-    with Fake(rt, "stall", "600") as fake:
+    # With no deadline at all: the first Result byte starts the no-progress timer.
+    with Fake(rt, "stall") as fake:
         c = rt.client(sock=fake.path, stall_timeout=1.0)
         with pytest.raises(AnswerStalled, match="nothing was killed"):
-            c.call("test.echo", deadline=0.5)
+            c.call("test.echo", deadline=None)
         assert fake.proc.poll() is None and not kills(c.events)
         assert c._sock is None
 
@@ -699,27 +673,68 @@ def test_a_frame_split_across_the_queue_timeout_is_read_whole(rt):
 
 
 def test_a_daemon_that_does_not_answer_hello_is_replaced(rt):
-    # Hung with no job of this client's running: the next client to arrive asks again
-    # under the start lock, then kills it and starts another.
+    # Hung with no job executing: the next client to arrive asks again under the start
+    # lock, then, holding the execution lock, kills it and starts another.
     with Fake(rt, "mute") as fake:
         c = rt.client(sock=fake.path, hello_timeout=0.5)
         c.connect()
         fake.proc.wait(WAIT)
         assert c.pid != fake.proc.pid and alive(c.pid) and c.started == [c.pid]
-        assert any(e.startswith(f"killed palladiond pid {fake.proc.pid}") and "did not answer Hello" in e
+        assert any(e.startswith(f"killed palladiond pid {fake.proc.pid}") and "no job was executing" in e
                    for e in c.events), c.events
         assert c.measure([Math("x")])[0].ok
+
+
+def test_a_daemon_that_does_not_answer_while_a_job_executes_is_not_killed(rt):
+    # Only the executing job's client may kill: everyone else reports and kills nothing.
+    with Fake(rt, "mute-executing") as fake:
+        c = rt.client(sock=fake.path, hello_timeout=0.3)
+        with pytest.raises(DaemonError, match="only that job's client may kill it, so nothing was killed"):
+            c.connect()
+        assert fake.proc.poll() is None and not kills(c.events) and not c.started
 
 
 def test_a_daemon_that_does_not_answer_a_withdrawal_is_replaced(rt):
     with Fake(rt, "mute-after-queued") as fake:
         c = rt.client(sock=fake.path, hello_timeout=0.5)
-        with pytest.raises(QueueTimeout, match="did not answer the withdrawal and was replaced before the job "
-                                               "started"):
+        with pytest.raises(QueueTimeout, match="did not answer and was replaced before the job started, so it ran "
+                                               "nothing"):
             c.call("test.echo", queue_timeout=0.3)
         fake.proc.wait(WAIT)
         assert alive(c.pid) and c.started == [c.pid]
         assert c.call("test.echo", b"x").payload == b"x"
+
+
+def test_no_job_begins_while_a_client_holds_the_execution_lock(rt):
+    c, probe = rt.client(), rt.client(rt.roots("probe"))
+    c.connect()
+    executing = open(str(rt.socket) + ".executing", "a")
+    release = rt.dir / "release"
+    try:
+        # While a job runs, the worker holds the lock.
+        t, out = in_thread(c.call, "test.hold", str(release).encode(), deadline=WAIT)
+        wait_for((rt.dir / "release.started").exists, "the job to start")
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(executing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        release.touch()
+        t.join(WAIT)
+        assert out and not isinstance(out[0], Exception)
+        # While a client holds it, an announced job does not begin.
+        second = rt.dir / "second"
+        fcntl.flock(executing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        started = threading.Event()
+        probe.progress = lambda what, ahead: started.set() if what == "started" else None
+        t, out = in_thread(probe.call, "test.hold", str(second).encode(), deadline=WAIT)
+        assert started.wait(WAIT)  # announced: the worker is at the lock
+        time.sleep(0.5)  # a job that began would have made its marker by now
+        assert not (rt.dir / "second.started").exists()
+        fcntl.flock(executing, fcntl.LOCK_UN)
+        wait_for((rt.dir / "second.started").exists, "the job to begin once the lock is free")
+        second.touch()
+        t.join(WAIT)
+        assert out and not isinstance(out[0], Exception)
+    finally:
+        executing.close()
 
 
 # --------------------------------------------------------------------------- replay
@@ -740,8 +755,8 @@ def test_a_replayable_job_whose_daemon_dies_runs_once_more_and_says_so(rt):
     release.touch()
     t.join(WAIT)
     assert out and c.pid != victim and c.started == [victim, c.pid]
-    assert any(f"palladiond pid {victim} went away while running job test.hold; the job is replayable, so "
-               "running it again: it will have run twice" in e for e in c.events), c.events
+    assert any(f"palladiond pid {victim} went away while running job test.hold, which may have executed; the job "
+               "is replayable, so running it again" in e for e in c.events), c.events
     assert not kills(c.events)
 
 
@@ -805,38 +820,59 @@ def test_a_job_runs_only_once_its_started_is_on_the_socket(rt):
     c.connect()
     big = bytes(32 << 20)
 
-    def blocked(release: Path) -> socket.socket:
+    def read_frames(s: socket.socket, until) -> list:
+        seen, sizes = [], []
+        while not seen or not until(seen[-1]):
+            length, kind = protocol.check_header(read_exact(s, 8), (protocol.RESOURCE, sizes[0]) if sizes else None)
+            body = read_exact(s, length)
+            if kind == protocol.RESOURCE:
+                seen.append(sizes.pop(0))
+                continue
+            seen.append(protocol.parse(body))
+            if isinstance(seen[-1], protocol.Result):
+                sizes = list(seen[-1].resources)
+        return seen
+
+    def blocked(release: Path) -> tuple[socket.socket, threading.Thread, list]:
         s = raw_connect(rt)
         s.sendall(hello_frame())
         assert isinstance(read_message(s), protocol.Welcome)
         s.sendall(protocol.submit(1, "test.echo", {}, b"", [len(big)]) + protocol.frame(protocol.RESOURCE, big))
-        time.sleep(0.5)  # its Result has begun; the rest waits in the daemon
+        # The barrier: the first Result's envelope is read and its resource left unread.
+        assert isinstance(read_frames(s, lambda m: isinstance(m, protocol.Result))[-1], protocol.Result)
         s.sendall(protocol.submit(2, "test.hold", {}, str(release).encode(), []))
-        time.sleep(1.0)
+        # Another client's job queued behind job 2 shows the daemon has job 2; nothing
+        # but job 2's unwritten Started keeps it from running now.
+        while True:
+            queued, aheads = threading.Event(), []
+            c.progress = lambda what, ahead: (aheads.append(ahead), queued.set()) if what == "queued" else None
+            t, out = in_thread(c.call, "test.echo", b"c", deadline=WAIT)
+            assert queued.wait(WAIT)
+            if aheads[0] >= 1:
+                break
+            t.join(WAIT)  # it went ahead of job 2: queue another
+        time.sleep(0.5)  # a job that began would have made its marker by now
         assert not release.with_name(release.name + ".started").exists(), "the job ran before its Started was out"
-        return s
+        assert t.is_alive()
+        return s, t, out
 
     dropped = rt.dir / "dropped"
-    blocked(dropped).close()
-    assert c.call("test.echo", b"x", deadline=WAIT).payload == b"x"  # the queue moved on without it
-    assert not (rt.dir / "dropped.started").exists()
+    s, t, out = blocked(dropped)
+    s.close()
+    t.join(WAIT)
+    assert out and out[0].payload == b"c"  # the queue moved on without job 2 ...
+    assert not (rt.dir / "dropped.started").exists()  # ... which never ran
 
     release = rt.dir / "release"
-    s = blocked(release)
-    seen, sizes = [], []
-    while not seen or seen[-1] != protocol.Started(2):
-        length, kind = protocol.check_header(read_exact(s, 8), (protocol.RESOURCE, sizes[0]) if sizes else None)
-        body = read_exact(s, length)
-        if kind == protocol.RESOURCE:
-            seen.append(sizes.pop(0))
-            continue
-        seen.append(protocol.parse(body))
-        if isinstance(seen[-1], protocol.Result):
-            sizes = list(seen[-1].resources)
-    assert len(big) in seen
+    s, t, out = blocked(release)
+    assert protocol.check_header(read_exact(s, 8), (protocol.RESOURCE, len(big)))[0] == len(big)
+    assert read_exact(s, len(big)) == big  # the first Result's resource ...
+    read_frames(s, lambda m: m == protocol.Started(2))  # ... then job 2's Queued and Started
     wait_for(lambda: (rt.dir / "release.started").exists(), "the job to run once its Started was read")
     release.touch()
     assert isinstance(read_message(s), protocol.Result)
+    t.join(WAIT)
+    assert out and out[0].payload == b"c"
     s.close()
 
 

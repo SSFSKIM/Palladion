@@ -6,12 +6,9 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <chrono>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <stdexcept>
-#include <thread>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -47,22 +44,6 @@ struct Fd {
   ~Fd() { ::close(fd); }
 };
 
-std::uint64_t ns(const struct timespec& t) {
-  return static_cast<std::uint64_t>(t.tv_sec) * 1000000000u + static_cast<std::uint64_t>(t.tv_nsec);
-}
-
-#if defined(__APPLE__)
-std::uint64_t mtime_ns(const struct stat& st) { return ns(st.st_mtimespec); }
-std::uint64_t ctime_ns(const struct stat& st) { return ns(st.st_ctimespec); }
-#else
-std::uint64_t mtime_ns(const struct stat& st) { return ns(st.st_mtim); }
-std::uint64_t ctime_ns(const struct stat& st) { return ns(st.st_ctim); }
-#endif
-
-// Longer than the tick of any clock a file system stamps changes with (the kernels'
-// coarse clocks tick every 1-10 ms; ext4, XFS, btrfs and APFS keep nanoseconds).
-constexpr std::chrono::milliseconds kTimestampTick{50};
-
 }  // namespace
 
 BuildId build_id_of_file(const std::filesystem::path& path) {
@@ -72,7 +53,7 @@ BuildId build_id_of_file(const std::filesystem::path& path) {
   return hash_fd(fd, path.native());
 }
 
-SelfImage self_image() {
+BuildId build_id_of_self() {
 #if defined(__linux__)
   const std::string path = "/proc/self/exe";
 #elif defined(__APPLE__)
@@ -87,12 +68,12 @@ SelfImage self_image() {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) throw io_error("opening " + path);
   const Fd guard{fd};
+#if defined(__APPLE__)
   struct stat st{};
   if (::fstat(fd, &st) != 0) throw io_error("fstat " + path);
-#if defined(__APPLE__)
   // The vnode this function's own code is mapped from is the running image.
   proc_regionwithpathinfo region{};
-  const auto text = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&self_image));
+  const auto text = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&build_id_of_self));
   if (::proc_pidinfo(::getpid(), PROC_PIDREGIONPATHINFO, text, &region, sizeof region) != sizeof region) {
     throw io_error("proc_pidinfo(PROC_PIDREGIONPATHINFO)");
   }
@@ -103,38 +84,7 @@ SelfImage self_image() {
                                     "started); refusing to name the running code by its bytes");
   }
 #endif
-  SelfImage image;
-  image.id = hash_fd(fd, path);
-  image.size = static_cast<std::uint64_t>(st.st_size);
-  image.mtime_ns = mtime_ns(st);
-  image.ctime_ns = ctime_ns(st);
-  image.dev = static_cast<std::uint64_t>(st.st_dev);
-  image.inode = static_cast<std::uint64_t>(st.st_ino);
-  return image;
-}
-
-void write_build_id_sidecar(const std::filesystem::path& path) {
-  // Read until a read that began a tick after the recorded ctime finds the file as the
-  // previous read did: a change after it then gets a later ctime.
-  SelfImage image = self_image();
-  for (;;) {
-    const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count());
-    const auto tick = static_cast<std::uint64_t>(std::chrono::nanoseconds(kTimestampTick).count());
-    if (now < image.ctime_ns + tick) std::this_thread::sleep_for(std::chrono::nanoseconds(image.ctime_ns + tick - now));
-    const SelfImage again = self_image();
-    if (again.same_file_state(image) && again.id == image.id) break;
-    image = again;
-  }
-  const std::filesystem::path tmp = path.native() + "." + std::to_string(::getpid()) + ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::trunc);
-    out << to_hex(image.id) << ' ' << image.size << ' ' << image.mtime_ns << ' ' << image.ctime_ns << ' '
-        << image.dev << ' ' << image.inode << '\n';
-    out.close();
-    if (!out) throw std::runtime_error("cannot write " + tmp.native());
-  }
-  std::filesystem::rename(tmp, path);
+  return hash_fd(fd, path);
 }
 
 std::string to_hex(std::span<const std::uint8_t> bytes) {

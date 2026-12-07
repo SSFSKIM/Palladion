@@ -14,6 +14,11 @@
 // is admitted: the loop calls handed_off() then. That is what lets a client whose
 // deadline has passed look at its socket first and kill only when no byte of its Result
 // is there: no other client's job can be running on its time (FD14, contract Y8).
+//
+// The worker holds an flock on the execution lock (`<socket>.executing`) for exactly the
+// span of a job's function, and must take it before the function begins. A client that
+// is not a job's owner kills an unresponsive daemon only while it holds that lock
+// itself, so it never kills a daemon in the middle of a job (contract Y8).
 #pragma once
 #include <condition_variable>
 #include <cstdint>
@@ -49,7 +54,8 @@ struct JobEvent {
 class JobQueue {
  public:
   // `wake` tells the loop that events are waiting; it is called from the worker.
-  JobQueue(std::string build_id, std::function<void()> wake);
+  // `execution_lock` is the open execution lock file, or -1 for none (tests).
+  JobQueue(std::string build_id, std::function<void()> wake, int execution_lock = -1);
 
   // Loop thread.
   std::uint32_t push(QueuedJob job);  // returns the number of jobs running or queued ahead
@@ -68,6 +74,7 @@ class JobQueue {
   enum class State { Idle, Announcing, Running, HandingOff, Stopped };
   const std::string build_id_;
   const std::function<void()> wake_;
+  const int execution_lock_;
   std::mutex m_;
   std::condition_variable cv_;
   std::deque<QueuedJob> queue_;

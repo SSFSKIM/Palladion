@@ -10,12 +10,12 @@ from `cpp/daemon/ipc/schema/` by `regen.py` and committed.
 """
 
 from .client import (AnswerStalled, BuildMismatch, Client, DaemonDied, DaemonError, DeadlineExceeded, JobFailed,
-                     Math, Measurement, MeasureStatus, QueueTimeout, Reply, Roots, Text, build_id_of, default_daemon,
-                     runtime_dir, socket_path)
+                     Math, Measurement, MeasureStatus, OutcomeUnknown, QueueTimeout, Reply, Roots, Text, build_id_of,
+                     default_daemon, runtime_dir, socket_path)
 from .protocol import ProtocolError
 
 __all__ = [
-    "AnswerStalled", "BuildMismatch", "Client", "DaemonDied", "DaemonError", "DeadlineExceeded", "JobFailed", "Math", "Measurement",
-    "MeasureStatus", "ProtocolError", "QueueTimeout", "Reply", "Roots", "Text", "build_id_of", "default_daemon",
-    "runtime_dir", "socket_path",
+    "AnswerStalled", "BuildMismatch", "Client", "DaemonDied", "DaemonError", "DeadlineExceeded", "JobFailed", "Math",
+    "Measurement", "MeasureStatus", "OutcomeUnknown", "ProtocolError", "QueueTimeout", "Reply", "Roots", "Text",
+    "build_id_of", "default_daemon", "runtime_dir", "socket_path",
 ]

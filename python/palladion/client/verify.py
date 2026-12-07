@@ -38,26 +38,71 @@ class Schema:
     unions: dict[str, list[str]]               # name -> member tables, type 1 first
 
 
+BLOCK = re.compile(r"\s*(table|struct|enum|union)\s+(\w+)\s*(?::\s*(\w+))?\s*\{([^{}]*)\}")
+STATEMENT = re.compile(r"\s*(?:include\s+\"[^\"]*\"|namespace\s+[\w.]+|root_type\s+\w+|file_identifier\s+\"\w{4}\")\s*;")
+FIELD = re.compile(r"\s*(\w+)\s*:\s*(\[\w+\]|\w+)\s*(?:=\s*[\w.+-]+\s*)?;")
+ENUM_VALUE = re.compile(r"\s*\w+\s*(?:=\s*\d+\s*)?(?:,|$)")
+
+
+def _whole(pattern: re.Pattern, text: str, what: str) -> list[re.Match]:
+    """Every match of `pattern` covering `text` end to end; anything else (an attribute,
+    a construct this parser does not know) raises, so verification never silently skips."""
+    out, at = [], 0
+    while text[at:].strip():
+        m = pattern.match(text, at)
+        if not m or m.end() == at:
+            raise VerifyError(f"unsupported schema syntax in {what}: {text[at:at + 60].strip()!r}")
+        out.append(m)
+        at = m.end()
+    return out
+
+
 def parse_schema(*texts: str) -> Schema:
-    """The subset of the FlatBuffers schema language palladiond's schemas use."""
+    """The subset of the FlatBuffers schema language palladiond's schemas use; any other
+    syntax raises VerifyError."""
     tables: dict[str, list[tuple[str, str]]] = {}
     struct_fields: dict[str, list[str]] = {}
     enums: dict[str, str] = {}
     unions: dict[str, list[str]] = {}
     for text in texts:
         text = re.sub(r"//[^\n]*", "", text)
-        for kind, name, base, body in re.findall(r"\b(table|struct|enum|union)\s+(\w+)\s*(?::\s*(\w+))?\s*\{(.*?)\}",
-                                                 text, re.S):
+        at = 0
+        while text[at:].strip():
+            m = STATEMENT.match(text, at)
+            if m:
+                at = m.end()
+                continue
+            m = BLOCK.match(text, at)
+            if not m:
+                raise VerifyError(f"unsupported schema syntax: {text[at:at + 60].strip()!r}")
+            at = m.end()
+            kind, name, base, body = m.groups()
+            if (kind == "enum") != (base is not None):
+                raise VerifyError(f"unsupported schema syntax in {kind} {name}")
             if kind == "enum":
+                if base not in SCALARS or base in ("bool", "float", "double", "float32", "float64"):
+                    raise VerifyError(f"enum {name} has the unsupported type {base}")
+                _whole(ENUM_VALUE, body, f"enum {name}")
                 enums[name] = base
             elif kind == "union":
-                unions[name] = [m.strip() for m in body.split(",") if m.strip()]
+                _whole(ENUM_VALUE, body, f"union {name}")
+                unions[name] = [v.strip() for v in body.split(",") if v.strip()]
             else:
-                fields = re.findall(r"(\w+)\s*:\s*(\[?\w+\]?)\s*(?:=[^;(]*)?(?:\([^)]*\))?\s*;", body)
+                fields = [(f.group(1), f.group(2)) for f in _whole(FIELD, body, f"{kind} {name}")]
                 if kind == "table":
                     tables[name] = fields
                 else:
                     struct_fields[name] = [t for _f, t in fields]
+    known = set(SCALARS) | set(enums) | set(unions) | set(tables) | set(struct_fields) | {"string"}
+    for name, fields in tables.items():
+        for field, ftype in fields:
+            inner = ftype[1:-1] if ftype.startswith("[") else ftype
+            if inner not in known or (ftype.startswith("[") and inner in unions):
+                raise VerifyError(f"{name}.{field} has the unsupported type {ftype}")
+    for name, types in struct_fields.items():
+        for t in types:
+            if t not in SCALARS and t not in enums and t not in struct_fields:
+                raise VerifyError(f"struct {name} has the unsupported field type {t}")
 
     structs: dict[str, tuple[int, int]] = {}
 
@@ -100,12 +145,13 @@ class _Verifier:
         self.check(at + o < self.n, f"{what} points past the end of the buffer")
         return at + o
 
-    def vector(self, at: int, elem: int, what: str) -> tuple[int, int]:
-        """(first element, count) of the vector whose offset is at `at`."""
+    def vector(self, at: int, elem: int, what: str, align: int = 1) -> tuple[int, int]:
+        """(first element, count) of the vector whose offset is at `at`; its elements
+        must be aligned to `align`."""
         v = self.offset(at, what)
         self.span(v, 4, 4, f"{what}'s length")
         count = self.u32(v)
-        self.span(v + 4, count * elem, 1, what)
+        self.span(v + 4, count * elem, align if count else 1, what)  # an empty vector has no element to align
         return v + 4, count
 
     def string(self, at: int, what: str) -> None:
@@ -162,8 +208,8 @@ class _Verifier:
             elif ftype.startswith("["):
                 elem = self.s.enums.get(ftype[1:-1], ftype[1:-1])
                 if elem in SCALARS or elem in self.s.structs:
-                    size = SCALARS[elem] if elem in SCALARS else self.s.structs[elem][0]
-                    self.vector(at, size, what)
+                    size, align = (SCALARS[elem],) * 2 if elem in SCALARS else self.s.structs[elem]
+                    self.vector(at, size, what, align)
                 else:
                     start, count = self.vector(at, 4, what)
                     for i in range(count):

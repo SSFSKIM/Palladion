@@ -3,7 +3,6 @@
 //   palladiond --socket PATH [--detach] [--ready-fd N] [--lock-fd N] [--idle-exit SECONDS]
 //              [--test-jobs]
 //   palladiond --print-build-id
-//   palladiond --write-build-id PATH
 //
 // Clients start it (python/palladion/client/); see contract Y8 for the socket path rule
 // and the protocol. --detach forks once so the starter does not have to reap it;
@@ -11,8 +10,8 @@
 // --lock-fd names the starter's locked descriptor of the start lock, held until then;
 // --idle-exit (default 3600, 0 for never) ends a daemon nobody has used for that long;
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
-// before binding (a slow start, for the start lock's tests). --print-build-id prints the engine build id;
-// --write-build-id writes the sidecar the build puts beside the binary (build_id.h).
+// before binding (a slow start, for the start lock's tests). --print-build-id prints the
+// engine build id (build_id.h).
 #include <unistd.h>
 
 #include <cstdio>
@@ -32,8 +31,7 @@ namespace {
 int usage(const char* why) {
   std::fprintf(stderr,
                "palladiond: %s\nusage: palladiond --socket PATH [--detach] [--ready-fd N] [--lock-fd N] "
-               "[--idle-exit SECONDS] [--test-jobs]\n       palladiond --print-build-id\n"
-               "       palladiond --write-build-id PATH\n",
+               "[--idle-exit SECONDS] [--test-jobs]\n       palladiond --print-build-id\n",
                why);
   return 2;
 }
@@ -53,7 +51,6 @@ int main(int argc, char** argv) {
   bool test_jobs = false;
   long delay_listen = 0;
   bool print_build_id = false;
-  std::filesystem::path sidecar;
   for (int i = 1; i < argc; ++i) {
     const std::string_view a = argv[i];
     const bool has_value = i + 1 < argc;
@@ -67,8 +64,6 @@ int main(int argc, char** argv) {
     } else if (a == "--test-delay-listen" && has_value && parse_int(argv[i + 1], n)) {
       delay_listen = n;
       ++i;
-    } else if (a == "--write-build-id" && has_value) {
-      sidecar = argv[++i];
     } else if (a == "--lock-fd" && has_value && parse_int(argv[i + 1], n)) {
       options.lock_fd = static_cast<int>(n);
       ++i;
@@ -87,10 +82,6 @@ int main(int argc, char** argv) {
 
   std::string build_id;
   try {
-    if (!sidecar.empty()) {
-      write_build_id_sidecar(sidecar);
-      return 0;
-    }
     build_id = to_hex(build_id_of_self());
   } catch (const std::exception& e) {
     std::fprintf(stderr, "palladiond: cannot name its own image: %s\n", e.what());
