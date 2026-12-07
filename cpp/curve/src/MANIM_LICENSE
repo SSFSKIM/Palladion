@@ -21,6 +21,13 @@ What was ported into cpp/curve, and where:
   given its null curve at the origin directly; the matrix product is summed in a fixed order.
   The topology-aware rule in the same file is not Manim's; it uses Manim's subpaths, its
   dropping of useless end points and its null subpath for a contour with no partner.
+- warp.cpp: the handle rule of VMobject.apply_function (scale_handle_to_anchor_distances by
+  pre_function_handle_to_anchor_scale_factor before the map and by its inverse after),
+  VMobject.change_anchor_mode("smooth") (make_smooth), and manim.utils.bezier's
+  get_smooth_cubic_bezier_handle_points, get_smooth_closed_cubic_bezier_handle_points,
+  get_smooth_open_cubic_bezier_handle_points and is_closed. Changed: points are x and y only;
+  the solvers' coefficients are computed per call instead of memoized; on a path with verbs,
+  subpaths are the path's own.
 
 The licence texts of the release follow.
 
