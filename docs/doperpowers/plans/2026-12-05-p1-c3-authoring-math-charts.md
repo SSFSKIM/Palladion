@@ -342,7 +342,7 @@ V0 (landed) ─► V1 engine: values ─┐
 ## Deferred / Out of Scope
 
 - **Routed, not built here:** text, SVG, image, point-cloud, boolean and 2D inset-view entries (`C2`); 3D mobjects and the 3D camera (`C5`); a scene through a second camera (`C4`).
-- **Deferred, each until a registered scene needs it:** pairing by evaluated points in the build for `TransformMatchingShapes` (`AD8`); glyph nodes over an item set that changes during a scene (`AD9`).
+- **Deferred, each until a registered scene needs it:** pairing by evaluated points in the build for `TransformMatchingShapes` (`AD8`); glyph nodes over an item set that changes during a scene (`AD9`); a text set at different widths at different layout poses of one scene, which needs a typeset result per pose (the layout stage refuses it, naming the text and both widths; subject to `K9`).
 - **Out of scope:** emulation of `.points` mutation, updaters or `play` (root `I1`); a mechanical checker beyond the guards of `AD3`; lint (`C8`).
 
 ## Tracking Map
@@ -357,7 +357,7 @@ V0 (landed) ─► V1 engine: values ─┐
 | `V3` | `spec` | d70cd6f | `docs/doperpowers/plans/2026-12-05-p1-c3-v3-sdk-kernel.md` | dispatched | #36 (the `AD12` classes, 8085744) on trunk at daca0e5; the narration compile (#45, 3b41183) accepted by `C1`; the contract milestone (#47, 788ffaa) review-clean, slot asked; the timeline milestone waits for #40 and #43 |
 | `V4` | `direct` | 788ffaa (`V3`'s contract head, until #47 lands) | brief held by the design session | dispatched | constant geometry first; a second milestone (expression parameters, shapes that follow a target, `DashedLine`) after #43, `V2`'s path operations and `V3`'s timeline |
 | `V5` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v5-animations.md` | not-dispatched | execution file written ahead; starts when `V3`'s timeline and `V1`'s captures are on trunk, its reveals, morphs and warps as `V2`'s milestones land |
-| `V6` | `spec` | — | — | not-dispatched | — |
+| `V6` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v6-math-text.md` | not-dispatched | execution file written ahead; its first milestone starts when `V2`'s glyph nodes (#42) and `V3`'s contract (#47) are on trunk |
 | `V7` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v7-plots.md` | not-dispatched | execution file written ahead; starts on `V4`'s first milestone |
 | `V8` | `spec` | d1fea3a | `docs/doperpowers/plans/2026-12-05-p1-c3-v8-layout.md` | dispatched | graph layouts first; the schema design for a container's size and the re-layout span goes to the schema owner and `K9` before code; its engine milestones after #43 and `K1.e` |
 | `V9` | `direct` | — | — | not-dispatched | — |
