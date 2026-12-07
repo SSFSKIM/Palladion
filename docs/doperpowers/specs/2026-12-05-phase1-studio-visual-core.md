@@ -264,7 +264,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** first implementation of what becomes `X1`, `X3`, `X4`, `X6`.
 - **Design inheritance:** root `I1`–`I6`; `P1-D1`–`P1-D8`; the verdicts of `S1`, `S2`, `S3`, `S5`; `A3`, `A4`. From `S2` (advisory): the emitter carries a TeX spacing model and the bundled math font uses classic TeX script parameters, without which layout misses `A3`'s tolerance and Manim parity; provenance needs an offset map to the source, native emission for every construct that draws marks, and scripts re-attached to their atom; the in-daemon typesetter runs with a macro-expansion budget, a depth check and a large stack, with `A5`'s watchdog as the backstop. From `S5`: the render preset fixes which expression evaluator a render uses. From `S3` (advisory, findings F1–F5): its RHI header (`spikes/s3/rhi/rhi.h` on `spike/s3`) is the starting point, and its transparency passes and Apple tile pass are the first per-capability implementations; the tile path restates the 3D resolve and composite arithmetic in MSL and should share one Slang source; Slang needs a post-compile patch step for what it cannot express (post-depth coverage, `globallycoherent`, raster order groups); synchronisation validation does not see a missing cross-queue wait and Metal's debug layer checks no synchronisation, so multi-queue paths and Metal carry frame-identity tests; no Phase 1 preset uses 8× multisampling (owner's ruling, 2026-12-07; only the NVIDIA machines have it); a storage-texture binding counts as a write in the derivation, and upload staging buffers are pooled (`S3` F9: one staging buffer per write erased the transparency gain under frames in flight); half precision, 64-bit atomics and asynchronous compute stay out until a pass shows a gain.
 - **Required:** required for parent acceptance.
-- **Status:** `in-flight` (dispatched 2026-12-07). Split at dispatch, as Sizing allows, into a composite of ten children `K0`–`K9` with `G1`–`G7` as its recomposition: `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` (485c999).
+- **Status:** `in-flight` (dispatched 2026-12-07). Split at dispatch, as Sizing allows, into a composite of ten children `K0`–`K9` with `G1`–`G7` as its recomposition: `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` (485c999). `K0` on trunk at 64fbfd9 (pull request #1, all four `premerge` contexts green); `K1`–`K4` dispatched from 4ecea4c. Open with the owner: whether the mini stays logged in at its console, the only state in which Metal over ssh is proven.
 
 ---
 
@@ -336,7 +336,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - Throughput on `W-3d` is reported at each milestone, per transparency implementation where a backend has more than one.
 - **Edges:** `blocked-by: C1`; closes after `C4`'s resolve milestone; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
-- **Design inheritance:** root `I4`, `I6`; `S3` verdict (findings F3, F4: the Vulkan and Metal transparency passes and the Apple resolve and composite in tile memory; not yet built there: `S1`'s overlay inside the tile pass, automatic choice of the list capacity, a chunked stripe allocator); `A3`.
+- **Design inheritance:** root `I4`, `I6`; `S3` verdict (findings F3, F4: the Vulkan and Metal transparency passes and the Apple resolve and composite in tile memory; not yet built there: `S1`'s overlay inside the tile pass, automatic choice of the list capacity, a chunked stripe allocator); `A3`. From `C1`'s `K2` (advisory): KosmicKrisp runs a fragment shader per sample after a device atomic under multisampling, so a pass with atomics under multisampling does not match the L4 there, and KosmicKrisp cannot stand in for the L4 on the transparency pass.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
@@ -354,7 +354,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** root `I2`, `I5`.
 - **Design inheritance:** root `I5`; `S4` verdicts; `A4`, `A5`.
 - **Required:** required for parent acceptance.
-- **Status:** `in-flight` (dispatched 2026-12-07 beside `C1`). M1, formats, on trunk at a3d3378 (241 tests, no provider calls); M2, blob remotes, ledger, records, conditioning, plates and closure against the mock, under way.
+- **Status:** `in-flight` (dispatched 2026-12-07 beside `C1`). M1, formats, on trunk at a3d3378 (241 tests, no provider calls); M2, blob remotes, spend ledger, records, conditioning, plates and closure against the mock, on trunk at 7b2c57d (363 tests, no provider calls; presign and a fresh-clone restore proved against R2). M3, the relay, real adapters and real spend, under way; from M3 on `C6` lands through pull requests.
 
 #### C7: Media and Assembly — Conform, Encode, Chunks, Narration Mux — `plan`
 
@@ -428,7 +428,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Convergence:** the rule of `A2`; the final record states what limits each workload on each machine, and the speedup over Manim CE.
 - **Edges:** `blocked-by: C1`; closes after `C2`–`C9`; `blocks: —`.
 - **Contracts:** root `I3`, `I4`, `I6`.
-- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`. From `S1`: `W-math` is a real Manim CE 0.20.1 scene from the owner's set, so the speedup baseline is that scene's Manim render time from its render logs; at 4K the hardware encoder bounds end-to-end throughput on every machine; the L4 is bound by CPU strip build and upload, both on the pipeline's main thread, the Macs by GPU layers and filters; GPU times are taken at a sustained clock (repeated submission) or from the GPU-bound pipelined rate, because the NVIDIA driver drops an idle GPU from 2040 to about 600 MHz while it waits on CPU work, which inflates sequential GPU times; CPU reference paths are checked for determinism across thread counts (an uninitialised accumulator in `S1`'s CPU resolve was clean at 10 threads and wrong at 28).
+- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`. From `S1`: `W-math` is a real Manim CE 0.20.1 scene from the owner's set, so the speedup baseline is that scene's Manim render time from its render logs; at 4K the hardware encoder bounds end-to-end throughput on every machine; the L4 is bound by CPU strip build and upload, both on the pipeline's main thread, the Macs by GPU layers and filters; GPU times are taken at a sustained clock (repeated submission) or from the GPU-bound pipelined rate, because the NVIDIA driver drops an idle GPU from 2040 to about 600 MHz while it waits on CPU work, which inflates sequential GPU times; CPU reference paths are checked for determinism across thread counts (an uninitialised accumulator in `S1`'s CPU resolve was clean at 10 threads and wrong at 28). From `C1`'s `K2`: KosmicKrisp's GPU timestamps do not bracket the work, so no timing is taken on it.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
@@ -472,7 +472,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | Shared schema drifts across parallel children | Trunk merges, one schema owner (`P1-D4`). |
 | Integration defects surface only at the end | `C1` proves every seam; `C10` keeps a full-length video on trunk from mid-Wave 2. |
 | Nothing forces speed without a bar | `C11` owns it, with per-merge tracking and a convergence rule (`P1-D8`). |
-| The rented L4 is not there when a measurement is due | The Vulkan backend runs on the Mac through KosmicKrisp between sessions; verdicts stay provisional until the L4 confirms them. |
+| The rented L4 is not there when a measurement is due | The Vulkan backend runs on the Mac through KosmicKrisp between sessions, except for passes with atomics under multisampling and for timings, which KosmicKrisp does not reproduce (`C1` `K2`); verdicts stay provisional until the L4 confirms them. |
 
 ## Deferred / Out of Scope
 
@@ -498,12 +498,12 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `done` | follow-up `516e22b` on `spike/s3` (RHI header `spikes/s3/rhi/rhi.h` there; F9 is the composed stack on the L4); first round `6a5c4a1`; parent impact applied to root `I4`, `I5`, `I6` and `C1`, `C5`, `C7`, `C9` |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `done` | findings `b7bbecf` on `spike/s4`; parent impact applied to root `I5`, `A1`, `A5`, `C6` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
-| `C1` | `composite` (`K0`–`K9`) | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` | dispatched 2026-12-07; composite document 485c999 |
+| `C1` | `composite` (`K0`–`K9`) | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` (`K0` on trunk 64fbfd9; `K1`–`K4` in flight) | dispatched 2026-12-07; composite document 485c999 |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
 | `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `not-dispatched (blocked-by C1)` | — |
 | `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-frame-pipeline.md` | `not-dispatched (blocked-by C1)` | — |
 | `C5` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c5-tier1-3d.md` | `not-dispatched (blocked-by C1)` | — |
-| `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md` | `in-flight` (M1 on trunk a3d3378) | dispatched 2026-12-07 |
+| `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md` | `in-flight` (M1 on trunk a3d3378, M2 7b2c57d) | dispatched 2026-12-07 |
 | `C7` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c7-media-assembly.md` | `not-dispatched (blocked-by C1, S4)` | — |
 | `C8` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c8-lint-review.md` | `not-dispatched (blocked-by C1)` | — |
 | `C9` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c9-reference-hardening.md` | `not-dispatched (blocked-by C1)` | — |
