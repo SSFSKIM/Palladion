@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 
 #include "flatten_internal.h"
 
@@ -14,9 +16,11 @@ void Bounds::add(float x, float y) {
   y1 = std::max(y1, y);
 }
 
-int curve_steps(const Point* q, int npts, float tolerance) {
+double curve_steps(const Point* q, int npts, float tolerance) {
   // Chord error over a parameter step h is at most max|B''| h^2 / 8: for a quadratic
   // B'' = 2 (p0 - 2 p1 + p2); for a cubic |B''| <= 6 max(|p0 - 2 p1 + p2|, |p1 - 2 p2 + p3|).
+  for (int i = 0; i < npts; ++i)
+    if (!std::isfinite(q[i].x) || !std::isfinite(q[i].y)) return std::numeric_limits<double>::quiet_NaN();
   float v;
   if (npts == 3) {
     float dx = q[0].x - 2 * q[1].x + q[2].x, dy = q[0].y - 2 * q[1].y + q[2].y;
@@ -27,13 +31,16 @@ int curve_steps(const Point* q, int npts, float tolerance) {
     float m = std::sqrt(std::max(ax * ax + ay * ay, bx * bx + by * by));
     v = std::sqrt(m * 0.75f / tolerance);
   }
-  if (!(v <= float(kMaxCurveSteps))) return kMaxCurveSteps;  // also NaN
-  return std::max(1, int(std::ceil(v)));
+  return std::max(1.0, std::ceil(double(v)));  // may be infinite: the caller splits the curve
 }
 
 namespace detail {
+namespace {
 
-static Point eval(const Point* q, int npts, float t) {
+constexpr size_t kMaxCurveSegments = size_t(1) << 22;
+constexpr int kMaxDepth = 64;
+
+Point eval(const Point* q, int npts, float t) {
   float mt = 1 - t;
   if (npts == 3) {
     float a = mt * mt, b = 2 * mt * t, c = t * t;
@@ -43,48 +50,99 @@ static Point eval(const Point* q, int npts, float t) {
   return {a * q[0].x + b * q[1].x + c * q[2].x + d * q[3].x, a * q[0].y + b * q[1].y + c * q[2].y + d * q[3].y};
 }
 
-static bool less(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
+bool less(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
+Point mid(Point a, Point b) { return {0.5f * (a.x + b.x), 0.5f * (a.y + b.y)}; }
 
-int flatten_curve(const Point* cp, int npts, float tolerance, Point* out) {
+bool outside(const Point* q, int npts, const Bounds& v) {
+  bool l = true, r = true, t = true, b = true;
+  for (int i = 0; i < npts; ++i) {
+    l &= q[i].x < v.x0;
+    r &= q[i].x > v.x1;
+    t &= q[i].y < v.y0;
+    b &= q[i].y > v.y1;
+  }
+  return l || r || t || b;
+}
+
+// Appends the points after q[0] of the canonical curve q.
+void emit(const Point* q, int npts, float tol, const Bounds* view, int depth, std::vector<Point>& out) {
+  if (view && outside(q, npts, *view)) {
+    out.push_back(q[npts - 1]);
+    return;
+  }
+  double n = curve_steps(q, npts, tol);
+  if (!(n == n) || depth >= kMaxDepth) throw std::range_error("curve: non-finite control points");
+  if (n <= kMaxCurveSteps) {
+    if (out.size() + size_t(n) > kMaxCurveSegments)
+      throw std::length_error("curve: more than 2^22 segments within the tolerance");
+    int k = int(n);
+    for (int i = 1; i < k; ++i) out.push_back(eval(q, npts, float(i) / float(k)));
+    out.push_back(q[npts - 1]);  // the curve's own endpoint, never evaluated
+    return;
+  }
+  // de Casteljau at t = 1/2
+  Point a[4], b[4];
+  if (npts == 3) {
+    Point m01 = mid(q[0], q[1]), m12 = mid(q[1], q[2]), c = mid(m01, m12);
+    a[0] = q[0], a[1] = m01, a[2] = c;
+    b[0] = c, b[1] = m12, b[2] = q[2];
+  } else {
+    Point m01 = mid(q[0], q[1]), m12 = mid(q[1], q[2]), m23 = mid(q[2], q[3]);
+    Point m012 = mid(m01, m12), m123 = mid(m12, m23), c = mid(m012, m123);
+    a[0] = q[0], a[1] = m01, a[2] = m012, a[3] = c;
+    b[0] = c, b[1] = m123, b[2] = m23, b[3] = q[3];
+  }
+  emit(a, npts, tol, view, depth + 1, out);
+  emit(b, npts, tol, view, depth + 1, out);
+}
+
+}  // namespace
+
+void flatten_curve(const Point* cp, int npts, float tolerance, const Bounds* view, std::vector<Point>& out) {
   // Canonical orientation: the control points in their lexicographically smaller order.
   bool rev = false;
   for (int i = 0; i < npts; ++i) {
     Point f = cp[i], r = cp[npts - 1 - i];
-    if (less(r, f)) { rev = true; break; }
+    if (less(r, f)) {
+      rev = true;
+      break;
+    }
     if (less(f, r)) break;
   }
   Point q[4];
   for (int i = 0; i < npts; ++i) q[i] = cp[rev ? npts - 1 - i : i];
-  int n = curve_steps(q, npts, tolerance);
-  // Endpoints are the curve's own, never evaluated, so adjacent pieces meet exactly.
-  Point first = q[0], last = q[npts - 1];
-  for (int i = 0; i <= n; ++i) {
-    Point p = i == 0 ? first : i == n ? last : eval(q, npts, float(i) / float(n));
-    out[rev ? n - i : i] = p;
-  }
-  return n;
+  out.clear();
+  out.push_back(q[0]);
+  emit(q, npts, tolerance, view, 0, out);
+  if (rev) std::reverse(out.begin(), out.end());
 }
 
 }  // namespace detail
 
-void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Segment>& out, Bounds* bounds) {
-  const auto& verbs = path.verbs();
+void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Segment>& out, const FlattenOptions& opt) {
   const Point* pts = path.points().data();
   Point start, cur;
-  bool open = false;
+  bool open = false, counted = false;
   Bounds bb;
-  Point buf[kMaxCurveSteps + 1];
+  std::vector<Point> buf;
   auto line = [&](Point p) {
-    if (!(p == cur)) out.push_back({cur.x, cur.y, p.x, p.y});
+    if (!(p == cur)) {
+      if (!counted && opt.contours) opt.contours->push_back(uint32_t(out.size()));
+      counted = true;
+      out.push_back({cur.x, cur.y, p.x, p.y});
+    }
     cur = p;
   };
-  for (Verb v : verbs) {
+  auto begin = [&](Point p) {
+    start = cur = p;
+    open = counted = false;
+  };
+  for (Verb v : path.verbs()) {
     switch (v) {
       case Verb::Move:
         if (open) line(start);
-        start = cur = m.apply(*pts++);
+        begin(m.apply(*pts++));
         bb.add(start.x, start.y);
-        open = false;
         break;
       case Verb::Line: {
         Point p = m.apply(*pts++);
@@ -102,25 +160,22 @@ void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Seg
           cp[k] = m.apply(*pts++);
           bb.add(cp[k].x, cp[k].y);
         }
-        int n = detail::flatten_curve(cp, np, tolerance, buf);
-        for (int i = 1; i <= n; ++i) line(buf[i]);
+        detail::flatten_curve(cp, np, tolerance, opt.view, buf);
+        for (size_t i = 1; i < buf.size(); ++i) line(buf[i]);
         cur = cp[np - 1];
         open = true;
         break;
       }
       case Verb::Close:
         if (open) line(start);
-        cur = start;
-        open = false;
+        begin(start);  // drawing after a close starts a new subpath at the same point
         break;
     }
   }
   if (open) line(start);
-  if (bounds) {
-    if (!bb.empty()) {
-      bounds->add(bb.x0, bb.y0);
-      bounds->add(bb.x1, bb.y1);
-    }
+  if (opt.bounds && !bb.empty()) {
+    opt.bounds->add(bb.x0, bb.y0);
+    opt.bounds->add(bb.x1, bb.y1);
   }
 }
 

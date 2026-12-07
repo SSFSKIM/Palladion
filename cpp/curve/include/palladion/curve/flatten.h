@@ -7,6 +7,7 @@
 // that share an edge, in either direction, flatten it identically. Arithmetic is IEEE float32
 // without contraction (root I3), so every host produces the same segments.
 #pragma once
+#include <cstdint>
 #include <vector>
 
 #include "palladion/curve/path.h"
@@ -29,11 +30,27 @@ struct Bounds {
   void add(float x, float y);
 };
 
-// Chords a curve needs (1 to 4096): npts is 3 (quadratic) or 4 (cubic), cp its control points.
-int curve_steps(const Point* cp, int npts, float tolerance);
+// Uniform chords a curve needs within `tolerance`: at least 1; NaN for non-finite control
+// points, infinite when finite ones lie too far apart for float. npts is 3 (quadratic) or 4
+// (cubic), cp its control points. flatten() splits a curve needing more than kMaxCurveSteps in
+// half (de Casteljau, in its canonical orientation) until each piece needs at most that many,
+// so the bound holds at any size.
+inline constexpr int kMaxCurveSteps = 4096;
+double curve_steps(const Point* cp, int npts, float tolerance);
+
+struct FlattenOptions {
+  Bounds* bounds = nullptr;  // grows by every transformed point
+  // Pieces of a curve whose control points all lie outside `view` (on one side of it) become
+  // their chord: the region between curve and chord lies outside the view, so a fill inside the
+  // view is unchanged, and a huge curve costs only the pieces that cross the view.
+  const Bounds* view = nullptr;
+  std::vector<uint32_t>* contours = nullptr;  // index in `out` of each closed contour's first segment
+};
 
 // Appends the segments of `path` under `m`, every subpath closed (a fill's implicit close) and
-// zero-length lines dropped. `bounds`, when given, grows by every transformed point.
-void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Segment>& out, Bounds* bounds = nullptr);
+// zero-length lines dropped. Throws std::range_error for a curve with non-finite transformed
+// coordinates, std::length_error for one that needs more than 2^22 segments inside the view.
+void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Segment>& out,
+             const FlattenOptions& options = {});
 
 }  // namespace palladion::curve

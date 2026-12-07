@@ -50,4 +50,18 @@ inline Fill nonzero_fill(const Path& p, double y0, double y1, int n) {
   return f;
 }
 
+// Winding number of a path of lines at (x, y).
+inline int winding_at(const Path& p, double x, double y) {
+  std::vector<Segment> segs;
+  palladion::curve::flatten(p, Affine{}, 1e-4f, segs);
+  int w = 0;
+  for (const Segment& s : segs) {
+    double a = s.y0, b = s.y1;
+    if (a == b || y < std::min(a, b) || y >= std::max(a, b)) continue;
+    double xc = s.x0 + (y - a) / (b - a) * (double(s.x1) - s.x0);
+    if (xc < x) w += b > a ? 1 : -1;
+  }
+  return w;
+}
+
 }  // namespace curve_test

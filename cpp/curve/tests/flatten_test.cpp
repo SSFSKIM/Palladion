@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 #include "palladion/curve/flatten.h"
@@ -59,12 +60,14 @@ TEST(Flatten, LinesCloseEverySubpath) {
   p.move_to({10, 10}).line_to({12, 10}).line_to({12, 10}).close();  // a repeated point adds nothing
   std::vector<Segment> s;
   Bounds b;
-  flatten(p, Affine::translate(1, 0), 0.1f, s, &b);
+  std::vector<uint32_t> contours;
+  flatten(p, Affine::translate(1, 0), 0.1f, s, {&b, nullptr, &contours});
   std::vector<Segment> want{{1, 0, 5, 0}, {5, 0, 5, 4}, {5, 4, 1, 0}, {11, 10, 13, 10}, {13, 10, 11, 10}};
   EXPECT_EQ(s, want);
   EXPECT_EQ(b.x0, 1);
   EXPECT_EQ(b.y1, 10);
   EXPECT_EQ(b.x1, 13);
+  EXPECT_EQ(contours, (std::vector<uint32_t>{0, 3}));
 }
 
 TEST(Flatten, CurvesStayWithinTheTolerance) {
@@ -127,16 +130,53 @@ TEST(Flatten, PathsSharingAnEdgeFlattenItIdentically) {
   for (const Segment& s : l)
     for (const Segment& t : r) shared += s == Segment{t.x1, t.y1, t.x0, t.y0};
   EXPECT_GE(shared, 10u);
-  int steps = curve_steps(std::vector<Point>{m.apply(a), m.apply(c1), m.apply(c2), m.apply(b)}.data(), 4, 0.1f);
-  EXPECT_EQ(shared, size_t(steps));
+  double steps = curve_steps(std::vector<Point>{m.apply(a), m.apply(c1), m.apply(c2), m.apply(b)}.data(), 4, 0.1f);
+  EXPECT_EQ(double(shared), steps);
 }
 
-TEST(Flatten, StepsAreBoundedAndSurviveNonFiniteInput) {
-  Point huge[3] = {{0, 0}, {1e30f, 0}, {0, 0}};
-  EXPECT_EQ(curve_steps(huge, 3, 0.1f), 4096);
+TEST(Flatten, ACurveNeedingManyStepsKeepsTheTolerance) {
+  // A wide parabola whose apex sits at the origin needs about 7071 uniform steps at 0.1: more
+  // than one uniform pass takes, so it is split, and the chords near the apex stay within 0.1.
+  const float L = 1e7f;
+  Point q[3] = {{-L, -L / 2}, {0, L / 2}, {L, -L / 2}};
+  EXPECT_GT(curve_steps(q, 3, 0.1f), kMaxCurveSteps);
+  std::vector<Segment> s;
+  flatten(curve_path(q, 3), Affine{}, 0.1f, s);
+  double worst = 0;
+  for (int i = -1000; i <= 1000; ++i) {  // the stretch |x| <= 500 around the apex
+    double t = 0.5 + i * 2.5e-8, x, y, d = 1e30;
+    eval(q, 3, t, x, y);
+    for (size_t k = 0; k + 1 < s.size(); ++k) d = std::min(d, dist_to_segment(x, y, s[k]));
+    worst = std::max(worst, d);
+  }
+  EXPECT_LE(worst, 0.1 * 1.0001 + 1e-3);
+}
+
+TEST(Flatten, AViewCullsAHugeCurveAndTheSegmentBoundIsExplicit) {
+  // Needs about 4e6 * 2 uniform steps: past the 2^22 bound without a view, a few pieces with one.
+  Point q[3] = {{0, 0}, {1e13f, 0}, {0, 1}};
+  std::vector<Segment> s;
+  EXPECT_THROW(flatten(curve_path(q, 3), Affine{}, 0.1f, s), std::length_error);
+  Bounds view{-1, -1, 1001, 1001};
+  s.clear();
+  flatten(curve_path(q, 3), Affine{}, 0.1f, s, {nullptr, &view});
+  EXPECT_LT(s.size(), 100000u);
+  for (int i = 0; i <= 1000; ++i) {  // the stretch near the start that crosses the view
+    double t = i * 1e-13, x, y, d = 1e30;
+    eval(q, 3, t, x, y);
+    if (x > 1000) break;
+    for (const Segment& g : s) d = std::min(d, dist_to_segment(x, y, g));
+    ASSERT_LE(d, 0.1 * 1.0001 + 1e-3) << "t " << t;
+  }
+}
+
+TEST(Flatten, NonFiniteCurvesAreRefused) {
   float nan = std::numeric_limits<float>::quiet_NaN();
   Point bad[4] = {{0, 0}, {nan, 0}, {1, 1}, {2, 2}};
-  EXPECT_EQ(curve_steps(bad, 4, 0.1f), 4096);
+  EXPECT_TRUE(std::isnan(curve_steps(bad, 4, 0.1f)));
   Point line[3] = {{0, 0}, {1, 1}, {2, 2}};
   EXPECT_EQ(curve_steps(line, 3, 0.1f), 1);
+  Point q[3] = {{0, 0}, {1e10f, 0}, {0, 1e10f}};
+  std::vector<Segment> s;
+  EXPECT_THROW(flatten(curve_path(q, 3), Affine{1e30f, 0, 0, 1e30f, 0, 0}, 0.1f, s), std::range_error);
 }

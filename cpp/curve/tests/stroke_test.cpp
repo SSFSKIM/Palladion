@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -134,4 +135,101 @@ TEST(Stroke, RandomPolylinesNeverWindNegatively) {
     ASSERT_TRUE(f.min_winding >= 0 || f.max_winding <= 0) << "iteration " << iter;
     ASSERT_GT(f.area, 0) << "iteration " << iter;
   }
+}
+
+TEST(Stroke, ADotInsideAnotherSubpathsStrokeAddsToIt) {
+  // A dot winds as the rest of the outline does, so where it overlaps a stroke it cannot cancel it.
+  Path p = line({{0, 0}, {10, 0}});
+  p.move_to({5, 0}).line_to({5, 0});
+  EXPECT_NEAR(area(stroke(p, style(2, Cap::Round, Join::Miter), 1e-3f), -3, 3), 20 + kPi, 2e-3);
+  EXPECT_NEAR(area(stroke(p, style(2, Cap::Square, Join::Miter), 1e-3f), -3, 3), 24, 1e-3);
+}
+
+namespace {
+
+struct Curve {  // a quadratic or cubic in double precision
+  std::vector<Point> q;
+  void at(double t, double& x, double& y, double& tx, double& ty) const {
+    double mt = 1 - t;
+    if (q.size() == 3) {
+      x = mt * mt * q[0].x + 2 * mt * t * q[1].x + t * t * q[2].x;
+      y = mt * mt * q[0].y + 2 * mt * t * q[1].y + t * t * q[2].y;
+      tx = 2 * (mt * (q[1].x - q[0].x) + t * (q[2].x - q[1].x));
+      ty = 2 * (mt * (q[1].y - q[0].y) + t * (q[2].y - q[1].y));
+    } else {
+      x = mt * mt * mt * q[0].x + 3 * mt * mt * t * q[1].x + 3 * mt * t * t * q[2].x + t * t * t * q[3].x;
+      y = mt * mt * mt * q[0].y + 3 * mt * mt * t * q[1].y + 3 * mt * t * t * q[2].y + t * t * t * q[3].y;
+      tx = 3 * (mt * mt * (q[1].x - q[0].x) + 2 * mt * t * (q[2].x - q[1].x) + t * t * (q[3].x - q[2].x));
+      ty = 3 * (mt * mt * (q[1].y - q[0].y) + 2 * mt * t * (q[2].y - q[1].y) + t * t * (q[3].y - q[2].y));
+    }
+    double l = std::hypot(tx, ty);
+    tx /= l;
+    ty /= l;
+  }
+  // Distance to the true stroke with butt caps, r wide each side: the union of the normal
+  // segments [B(t) - r N(t), B(t) + r N(t)], densely sampled.
+  double outside_by(double x, double y, double r) const {
+    double best = 1e30, cx, cy, tx, ty;
+    for (int i = 0; i <= 20000; ++i) {
+      at(i / 20000.0, cx, cy, tx, ty);
+      double u = std::clamp((x - cx) * -ty + (y - cy) * tx, -r, r);  // along the normal (-ty, tx)
+      best = std::min(best, std::hypot(cx - ty * u - x, cy + tx * u - y));
+    }
+    return best;
+  }
+};
+
+}  // namespace
+
+TEST(Stroke, AWideCurvedStrokeFollowsTheTrueStroke) {
+  // The outline lies within the tolerance of the true stroke: along every normal, inside at
+  // r - tol and outside at r + tol; the butt caps lie across the true end tangents. A point
+  // must be outside the outline only when it lies farther than tol from the true stroke.
+  const float tol = 0.05f;
+  const double r = 3, e = tol * 1.01;
+  for (const Curve& c : {Curve{{{0, 0}, {10, 20}, {20, 0}}}, Curve{{{0, 0}, {4, 18}, {16, -12}, {24, 6}}}}) {
+    Path p;
+    p.move_to(c.q[0]);
+    if (c.q.size() == 3) p.quad_to(c.q[1], c.q[2]);
+    else p.cubic_to(c.q[1], c.q[2], c.q[3]);
+    Path s = stroke(p, style(float(2 * r), Cap::Butt, Join::Miter), tol);
+    for (int i = 1; i < 200; ++i) {  // the ends lie on the caps, checked below
+      double t = i / 200.0, x, y, tx, ty;
+      c.at(t, x, y, tx, ty);
+      double nx = -ty, ny = tx;
+      for (double side : {-1.0, 1.0}) {
+        double ix = x + side * (r - e) * nx, iy = y + side * (r - e) * ny;
+        EXPECT_NE(curve_test::winding_at(s, ix, iy), 0) << "inside, t " << t << " side " << side;
+        double ox = x + side * (r + e) * nx, oy = y + side * (r + e) * ny;
+        if (c.outside_by(ox, oy, r) > tol)  // not within the tolerance of another part
+          EXPECT_EQ(curve_test::winding_at(s, ox, oy), 0) << "outside, t " << t << " side " << side;
+      }
+    }
+    for (double t : {0.0, 1.0}) {  // just beyond and just within each butt cap, across its width
+      double x, y, tx, ty;
+      c.at(t, x, y, tx, ty);
+      double out = t == 0 ? -1 : 1;
+      for (int k = -10; k <= 10; ++k) {
+        double u = k / 10.0 * (r - e);
+        double bx = x - ty * u, by = y + tx * u;
+        double ox = bx + out * e * tx, oy = by + out * e * ty;
+        if (c.outside_by(ox, oy, r) > tol) EXPECT_EQ(curve_test::winding_at(s, ox, oy), 0) << "beyond the cap at " << t;
+        EXPECT_NE(curve_test::winding_at(s, bx - out * e * tx, by - out * e * ty), 0) << "within the cap at " << t;
+      }
+    }
+  }
+}
+
+TEST(Stroke, AMiterBetweenACurveAndALineUsesTheTrueTangent) {
+  Path p;
+  p.move_to({0, 0}).quad_to({10, 20}, {20, 0}).line_to({30, 0});
+  const double r = 1, tol = 0.01;
+  Path s = stroke(p, style(float(2 * r), Cap::Butt, Join::Miter, 10), float(tol));
+  // Arriving along (10, -20), leaving along (1, 0): a left turn (y up), so the miter is on the
+  // right, at p - (n_in + n_out) r / (1 + k) with n the left normals.
+  double ix = 10 / std::sqrt(500.0), iy = -20 / std::sqrt(500.0), k = ix;
+  double mx = 20 - (-iy + 0) * r / (1 + k), my = 0 - (ix + 1) * r / (1 + k);
+  double dx = mx - 20, dy = my, l = std::hypot(dx, dy);
+  EXPECT_NE(curve_test::winding_at(s, 20 + dx * (1 - tol / l), dy * (1 - tol / l)), 0);
+  EXPECT_EQ(curve_test::winding_at(s, 20 + dx * (1 + tol / l), dy * (1 + tol / l)), 0);
 }
