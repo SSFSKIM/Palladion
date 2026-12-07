@@ -75,6 +75,7 @@ public:
     }
     int missing() const { return missing_; }
     const std::string& variant() const { return variant_; }
+    const std::string& dir() const { return dir_; }
 private:
     rhi::Device* dev_;
     std::string dir_, variant_;

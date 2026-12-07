@@ -6,7 +6,8 @@
 //   s3 diff     --a PREFIX --b PREFIX --size WxH [--png FILE]
 //   s3 s1       --backend B --shader-dir D [--shaders V] --capture X.s1cap --expected X.expected.rgba8 --expected-b4 X.expected-b4.rgba8 [--repeat R] [--out PNG]
 // render also takes --s1-overlay X.s1cap: the Screen overlay is S1's Tier-0 resolve of that capture.
-// Techniques: peel, peelkey, dual, abuf, abufpix.
+// Techniques: peel, peelkey, dual, abuf, abufpix; on Metal 4 also tile, tiler, tilec (Apple tile memory, renderer/tile_step.h)
+// with [--tile-k K] [--tile-nearest] [--tile-stored]; their overflow pool is --abuf-mib (default 256).
 #include "common.h"
 #include "renderer/renderer.h"
 #include "renderer/s1_overlay.h"
@@ -69,6 +70,9 @@ int cmdRender(int argc, char** argv) {
     opt.abufNodeBytes = uint64_t(atof(app::argValue(argc, argv, "--abuf-mib", "0")) * 1048576.0);
     opt.abufBands = uint32_t(atoi(app::argValue(argc, argv, "--bands", "1")));
     opt.edgeFraction = float(atof(app::argValue(argc, argv, "--edge-fraction", "1.0")));
+    opt.tileK = uint32_t(atoi(app::argValue(argc, argv, "--tile-k", "0")));
+    opt.tileNearest = app::argFlag(argc, argv, "--tile-nearest");
+    opt.tileStored = app::argFlag(argc, argv, "--tile-stored");
     uint32_t first = 0, count = 1, stride = 1;
     sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
     uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "1")));
@@ -178,9 +182,10 @@ int cmdFixtures(int argc, char** argv) {
     printf("backend=%s adapter=\"%s\" shaders=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(), variant.c_str());
     if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
     std::vector<Technique> list;
-    for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel}) {
-        // "all" = the exact techniques; dual depth peeling is run by name (it is not exact under the tie-break rule).
-        if (techs == "all" ? t != Technique::Dual : ("," + techs + ",").find(std::string(",") + techniqueName(t) + ",") != std::string::npos) list.push_back(t);
+    for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel, Technique::Tile, Technique::TileResolve, Technique::TileComposite}) {
+        // "all" = the exact techniques every backend has; dual depth peeling (not exact under the tie-break rule) and
+        // the Apple tile techniques (one backend) are run by name.
+        if (techs == "all" ? (t != Technique::Dual && !isTileTechnique(t)) : ("," + techs + ",").find(std::string(",") + techniqueName(t) + ",") != std::string::npos) list.push_back(t);
     }
     int failed = 0, run = 0;
     for (Technique t : list) {

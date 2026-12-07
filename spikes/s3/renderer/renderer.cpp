@@ -2,6 +2,7 @@
 
 #include "app/common.h"
 #include "s1_overlay.h"
+#include "tile_step.h"
 
 #include <algorithm>
 #include <chrono>
@@ -17,11 +18,15 @@ const char* techniqueName(Technique t) {
         case Technique::PeelKey: return "peelkey";
         case Technique::Dual: return "dual";
         case Technique::ABufSample: return "abuf";
+        case Technique::Tile: return "tile";
+        case Technique::TileResolve: return "tiler";
+        case Technique::TileComposite: return "tilec";
         default: return "abufpix";
     }
 }
 bool parseTechnique(const std::string& s, Technique& out) {
-    for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel})
+    for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel, Technique::Tile, Technique::TileResolve,
+                        Technique::TileComposite})
         if (s == techniqueName(t)) { out = t; return true; }
     return false;
 }
@@ -66,6 +71,20 @@ Renderer::Renderer(Device* dev, app::ShaderLib* shaders, const w3d::DisplayList*
     // S3_FORCE_DUAL=1 skips the capability check so the device's own rejection can be recorded.
     if (opt_.technique == Technique::Dual && !(dev->caps().float32Blend && dev->caps().rg32FloatMsaa) && !getenv("S3_FORCE_DUAL")) {
         fprintf(stderr, "[renderer] dual depth peeling needs RG32Float MAX blending at 4x, which this device does not offer\n");
+        ok_ = false;
+        return;
+    }
+    tileOnePass_ = opt_.technique == Technique::TileResolve || opt_.technique == Technique::TileComposite;
+    // The stored representation of a step (resolved targets and the unresolved-sample store) is what a separate
+    // composite pass, the float readback and root I4's static-view reuse consume; a composite done in the tile needs none.
+    storedRep_ = opt_.technique != Technique::TileComposite || opt_.tileStored || opt_.keepFloat;
+    if (isTileTechnique(opt_.technique)) {
+        uint32_t b = 1;
+        while (b < std::max(1u, opt_.abufBands)) b *= 2;   // the tile pass takes band counts that are powers of two
+        opt_.abufBands = b;
+    }
+    if (opt_.technique == Technique::TileComposite && opt_.s1Overlay) {
+        fprintf(stderr, "[renderer] tilec composites the stand-in overlay only; use tiler with --s1-overlay\n");
         ok_ = false;
         return;
     }
@@ -139,15 +158,17 @@ void Renderer::createTargets() {
     const uint32_t W = opt_.width, H = opt_.height;
     auto ms = [&](Format f, const char* label) { return newTexture({f, W, H, 4, kTexRenderAttachment | kTexSampled, label}); };
     auto ss = [&](Format f, const char* label, uint32_t extra = 0) { return newTexture({f, W, H, 1, kTexRenderAttachment | kTexSampled | extra, label}); };
-    opL_ = ms(Format::RGBA16Float, "opaque radiance");
-    opEntity_ = ms(Format::RG16Uint, "opaque entity");
-    opDepth_ = ms(Format::Depth32Float, "opaque depth");
-    accL_ = ms(Format::RGBA16Float, "acc scene");
-    accD_ = ms(Format::RGBA16Float, "acc display");
-    count_ = ms(Format::R8Unorm, "layer count");
-    key_[0] = ms(Format::RG16Uint, "key 0");
-    ovSamples_ = ms(Format::R8Unorm, "overlay sample alpha");
     Technique t = opt_.technique;
+    if (!tileOnePass_) {   // a one-pass tile step keeps all of these in tile memory
+        opL_ = ms(Format::RGBA16Float, "opaque radiance");
+        opEntity_ = ms(Format::RG16Uint, "opaque entity");
+        opDepth_ = ms(Format::Depth32Float, "opaque depth");
+        accL_ = ms(Format::RGBA16Float, "acc scene");
+        accD_ = ms(Format::RGBA16Float, "acc display");
+        count_ = ms(Format::R8Unorm, "layer count");
+        key_[0] = ms(Format::RG16Uint, "key 0");
+    }
+    ovSamples_ = ms(Format::R8Unorm, "overlay sample alpha");
     if (t == Technique::Peel || t == Technique::PeelKey) {
         layerL_ = ms(Format::RGBA16Float, "layer scene");
         layerD_ = ms(Format::RGBA16Float, "layer display");
@@ -161,11 +182,14 @@ void Renderer::createTargets() {
         backL_ = ms(Format::RGBA16Float, "back scene");
         backD_ = ms(Format::RGBA16Float, "back display");
     }
-    resOW_ = ss(Format::RGBA16Float, "resolved O,W", kTexCopySrc);
-    resS_ = ss(Format::RGBA16Float, "resolved S", kTexCopySrc);
-    resEdge_ = ss(Format::R32Uint, "edge index", kTexCopySrc);
-    resEntity_ = ss(Format::R32Uint, "entity", kTexCopySrc);
-    resDepth_ = ss(Format::R32Float, "depth");
+    const uint32_t kernelWrites = tileOnePass_ ? uint32_t(kTexStorage) : 0u;   // a tile kernel writes these as storage textures
+    if (storedRep_) {
+        resOW_ = ss(Format::RGBA16Float, "resolved O,W", kTexCopySrc | kernelWrites);
+        resS_ = ss(Format::RGBA16Float, "resolved S", kTexCopySrc | kernelWrites);
+        resEdge_ = ss(Format::R32Uint, "edge index", kTexCopySrc | kernelWrites);
+    }
+    resEntity_ = ss(Format::R32Uint, "entity", kTexCopySrc | kernelWrites);
+    if (!tileOnePass_) resDepth_ = ss(Format::R32Float, "depth");
     ovColor_ = ss(Format::RGBA16Float, "overlay colour");
     final_ = newTexture({Format::RGBA8Unorm, W, H, 1, kTexRenderAttachment | kTexCopySrc, "final"});
 
@@ -173,7 +197,8 @@ void Renderer::createTargets() {
     const uint64_t pixels = uint64_t(W) * H;
     edgeCapacity_ = uint32_t(std::min<uint64_t>(uint64_t(double(pixels) * opt_.edgeFraction), maxBind / 64));
     edgeCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "edge counter"});
-    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * 64, kBufStorage, "unresolved samples"});
+    if (!storedRep_) edgeCapacity_ = 0;
+    edgeSamples_ = newBuffer({std::max<uint64_t>(64, uint64_t(edgeCapacity_) * 64), kBufStorage, "unresolved samples"});
     accumOW_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum O,W"});
     accumS_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum S"});
     countResult_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "max count"});
@@ -198,6 +223,16 @@ void Renderer::createTargets() {
         abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "abuf counter"});
         abufNodes_ = newBuffer({budget, kBufStorage, "abuf nodes"});
     }
+    if (isTileTechnique(t)) {
+        // The overflow lists of the tile techniques: 20-byte nodes, as the per-sample A-buffer's. The head of a
+        // sample's list lives in the tile, so there is no head buffer to clear.
+        uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : (256ull << 20);
+        budget = std::min({budget, maxBind, (uint64_t(1) << 29) * 20 - 20}) / 20 * 20;   // a head is 29 bits in store mode
+        abufCapacity_ = uint32_t(budget / 20);
+        abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "tile overflow counter"});
+        abufNodes_ = newBuffer({budget, kBufStorage, "tile overflow nodes"});
+        tileStats_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "tile stats"});
+    }
 }
 
 void Renderer::createPipelines() {
@@ -214,7 +249,7 @@ void Renderer::createPipelines() {
     auto B = [](uint32_t b, Buffer* x) { BindGroupEntry e; e.binding = b; e.buffer = x; return e; };
 
     // ---- layouts and bind groups
-    {
+    if (!tileOnePass_) {
         const BindGroupLayoutEntry e[] = {tex(0, C, UF, true), buf(1, C, BindingType::StorageBuffer)};
         lCount_ = dev_->createBindGroupLayout({e, "count"});
         gCount_ = group(lCount_, {T(0, count_), B(1, countResult_)}, "count");
@@ -222,13 +257,13 @@ void Renderer::createPipelines() {
         lCountPass_ = dev_->createBindGroupLayout({d, "count pass"});
         gCountPass_ = group(lCountPass_, {T(0, opDepth_)}, "count pass");
     }
-    {
+    if (!tileOnePass_) {
         const BindGroupLayoutEntry e[] = {tex(0, F, UF, true), tex(1, F, UF, true), tex(2, F, UF, true), tex(3, F, UI, true), tex(4, F, UI, true), tex(5, F, UF, true),
                                           buf(6, F, BindingType::StorageBuffer), buf(7, F, BindingType::StorageBuffer)};
         lRes_ = dev_->createBindGroupLayout({e, "resolve3d"});
         gRes_ = group(lRes_, {T(0, opL_), T(1, accL_), T(2, accD_), T(3, opEntity_), T(4, key_[0]), T(5, opDepth_), B(6, edgeCounter_), B(7, edgeSamples_)}, "resolve3d");
     }
-    {
+    if (t != Technique::TileComposite) {
         const BindGroupLayoutEntry e[] = {tex(0, C, TextureSampleType::Float, false), tex(1, C, TextureSampleType::Float, false), tex(2, C, UI, false),
                                           buf(3, C, BindingType::StorageBufferReadOnly), tex(4, C, TextureSampleType::Float, false), tex(5, C, UF, true),
                                           buf(6, C, BindingType::StorageBuffer), buf(7, C, BindingType::StorageBuffer)};
@@ -324,9 +359,11 @@ void Renderer::createPipelines() {
         return p;
     };
     const Format HDR = Format::RGBA16Float, KEY = Format::RG16Uint, D32 = Format::Depth32Float;
-    pOpaque_ = mesh("fsOpaque", {lScene_}, {{HDR}, {KEY}}, {D32, CompareOp::Greater, true});
-    pCount_ = mesh("fsCount", {lScene_, lCountPass_}, {blended(Format::R8Unorm, add())}, {});
-    pMaxCount_ = compute("csMaxCount", {lScene_, lCount_});
+    if (!tileOnePass_) {
+        pOpaque_ = mesh("fsOpaque", {lScene_}, {{HDR}, {KEY}}, {D32, CompareOp::Greater, true});
+        pCount_ = mesh("fsCount", {lScene_, lCountPass_}, {blended(Format::R8Unorm, add())}, {});
+        pMaxCount_ = compute("csMaxCount", {lScene_, lCount_});
+    }
     if (t == Technique::Peel) pPeelFull_ = mesh("fsPeelFull", {lScene_, lPeel_}, {{HDR}, {HDR}, {KEY}}, {D32, CompareOp::GreaterEqual, true});
     if (t == Technique::PeelKey) {
         pPeelKey_ = mesh("fsPeelKey", {lScene_, lPeel_}, {{KEY}}, {D32, CompareOp::GreaterEqual, true});
@@ -349,10 +386,34 @@ void Renderer::createPipelines() {
         pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
         pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, 4);
     }
-    pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
+    if (!tileOnePass_) pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
     pOvColor_ = fsq("vsOverlayColor", "fsOverlayColor", {lScene_, lOverlay_}, {blended(HDR, over())}, 1);
     pOvSample_ = fsq("vsOverlaySample", "fsOverlaySample", {lScene_, lOverlay_}, {blended(Format::R8Unorm, over())}, 4);
-    pScreen_ = compute("csScreenComposite", {lScene_, lScreen_});
+    if (t != Technique::TileComposite) pScreen_ = compute("csScreenComposite", {lScene_, lScreen_});
+    if (isTileTechnique(t)) {
+        TileStepDesc td;
+        td.mode = t == Technique::Tile ? TileMode::Store : t == Technique::TileResolve ? TileMode::Resolve : TileMode::Composite;
+        td.width = opt_.width; td.height = opt_.height;
+        td.k = opt_.tileK;
+        td.nearestInTile = opt_.tileNearest;
+        td.writeResolved = storedRep_;
+        memcpy(td.background, opt_.background, sizeof td.background);
+        td.list = list_;
+        td.shaders = lib_;
+        td.sharedMslPath = lib_->dir() + "/metal/fsTileShared.metal";
+        td.vertices = vbuf_; td.indices = ibuf_;
+        td.nodes = abufNodes_; td.nodeCounter = abufCounter_; td.nodeCapacity = abufCapacity_;
+        td.opaqueDepth = opDepth_; td.accScene = accL_; td.accDisplay = accD_; td.frontKey = key_[0];
+        td.resolvedOW = resOW_; td.resolvedS = resS_; td.edgeIndex = resEdge_; td.entity = resEntity_;
+        td.edgeCounter = edgeCounter_; td.edgeSamples = edgeSamples_; td.edgeCapacity = edgeCapacity_;
+        td.stats = tileStats_;
+        td.overlayColor = ovColor_; td.overlaySamples = ovSamples_;
+        td.accumOW = accumOW_; td.accumS = accumS_;
+        tile_ = createTileStep(dev_, td);
+        if (!tile_) { ok_ = false; return; }
+        printf("TILE mode=%s k=%u policy=%s bytesPerSample=%u tile=%ux%u storedRepresentation=%d overflowPoolMiB=%.0f\n", techniqueName(t), tile_->k(), opt_.tileNearest ? "nearest" : "first",
+               tile_->bytesPerSample(), tile_->tileWidth(), tile_->tileHeight(), int(storedRep_), double(abufCapacity_) * 20.0 / 1048576.0);
+    }
     pFinal_ = fsq(nullptr, "fsFinal", {lScene_, lFinal_}, {{Format::RGBA8Unorm}}, 1);
     if (opt_.s1Overlay) {
         if (opt_.s1Overlay->width != opt_.width || opt_.s1Overlay->height != opt_.height) {
@@ -707,6 +768,21 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
 }
 
 void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
+    encodeResolve3D(e, s);
+    encodeOverlay(e, s);
+    encodeScreen(e, s);
+}
+
+// The tile pass (renderer/tile_step.h), band by band; each band's overflow-node count is read back like the A-buffer's.
+void Renderer::encodeTile(CommandEncoder* e, StepSlot& s, uint32_t bands) {
+    for (uint32_t b = 0; b < bands; ++b) {
+        e->clearBuffer(abufCounter_, 0, 16);
+        tile_->encode(e, s.scene, b, bands);
+        e->copyBufferToBuffer(abufCounter_, 0, smallRead_, uint64_t(4 + b) * 4, 4);
+    }
+}
+
+void Renderer::encodeResolve3D(CommandEncoder* e, StepSlot& s) {
     mark(e, "resolve3d");
     e->clearBuffer(edgeCounter_, 0, 16);
     {
@@ -728,6 +804,9 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         p->end();
     }
     e->copyBufferToBuffer(edgeCounter_, 0, smallRead_, 8, 4);
+}
+
+void Renderer::encodeOverlay(CommandEncoder* e, StepSlot& s) {
     mark(e, "overlay");
     const uint32_t nOv = opt_.overlay ? list_->header.overlayCount : 0;
     if (!s1_) {
@@ -760,6 +839,9 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         }
         p->end();
     }
+}
+
+void Renderer::encodeScreen(CommandEncoder* e, StepSlot& s) {
     mark(e, "screen");
     {
         ComputePass* c = e->beginComputePass("screen composite");
@@ -768,6 +850,66 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         c->setBindGroup(1, s1_ ? gScreenS1_ : gScreen_);
         c->dispatch((opt_.width + 7) / 8, (opt_.height + 7) / 8, 1);
         c->end();
+    }
+}
+
+// One-pass tile techniques: per step one render pass that holds the opaque pass, the transparency, the 3D resolve
+// and, for tilec, the composite. Nothing is read back between steps except the overflow-node counts, and those only
+// decide whether the frame has to be redone in more bands (the accumulation happens inside the pass, so a pass that
+// ran out of nodes invalidates the frame, not just the step).
+bool Renderer::renderTileOnePass(uint32_t, FrameStats& stats, const std::function<SubmitSerial(CommandEncoder*, bool)>& submitAndTime) {
+    const uint32_t W = opt_.width, H = opt_.height;
+    const bool composite = opt_.technique == Technique::TileComposite;
+    for (;;) {
+        bool overflow = false;
+        uint64_t nodes = 0;
+        for (uint32_t j = 0; j < opt_.steps; ++j) {
+            StepSlot& s = slots_[j];
+            CommandEncoder* e = dev_->beginCommands();
+            if (j == 0) {
+                e->clearBuffer(accumOW_, 0, uint64_t(W) * H * 16);
+                e->clearBuffer(accumS_, 0, uint64_t(W) * H * 16);
+                e->clearBuffer(tileStats_, 0, 16);
+                if (s1_) {
+                    mark(e, "s1resolve");
+                    s1_->encode(e);
+                }
+            }
+            e->clearBuffer(edgeCounter_, 0, 16);
+            if (composite) encodeOverlay(e, s);   // the composite inside the pass reads the overlay
+            mark(e, "tile");
+            encodeTile(e, s, stats.abufBands);
+            e->copyBufferToBuffer(edgeCounter_, 0, smallRead_, 8, 4);
+            e->copyBufferToBuffer(tileStats_, 0, smallRead_, 0, 4);
+            if (!composite) {
+                encodeOverlay(e, s);
+                encodeScreen(e, s);
+            }
+            submitAndTime(e, true);
+            const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
+            uint64_t total = 0;
+            for (uint32_t b = 0; b < stats.abufBands; ++b) {
+                total += r[4 + b];
+                overflow |= r[4 + b] + 1 >= abufCapacity_;
+            }
+            stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
+            dev_->unmap(smallRead_);
+            nodes = std::max(nodes, total);
+            if (overflow) break;
+        }
+        if (!overflow) {
+            stats.abufNodes = nodes;
+            return true;
+        }
+        if (stats.abufBands * 2 > kMaxBands) {
+            fprintf(stderr, "[renderer] tile overflow pool exhausted with %u bands; raise --abuf-mib\n", stats.abufBands);
+            ok_ = false;
+            return false;
+        }
+        stats.abufBands *= 2;
+        stats.abufRetries++;
+        stats.gpuMs.clear();   // the timings of an attempt that is redone are not this frame's
+        stats.gpuMsTotal = 0;
     }
 }
 
@@ -796,7 +938,8 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         return serial;
     };
 
-    for (uint32_t j = 0; j < opt_.steps; ++j) {
+    if (tileOnePass_ && !renderTileOnePass(frame, stats, submitAndTime)) return false;
+    for (uint32_t j = 0; j < opt_.steps && !tileOnePass_; ++j) {
         StepSlot& s = slots_[j];
         CommandEncoder* e = dev_->beginCommands();
         if (j == 0) {
@@ -828,10 +971,11 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
             }
             encodeResolveAndComposite(e, s);
             submitAndTime(e, false);
-        } else if (abuf) {
+        } else if (abuf || t == Technique::Tile) {
             // The node budget is verified before the step is accumulated; on overflow the build is redone in more bands.
             for (;;) {
-                encodeABuffer(e, s, stats.abufBands, t == Technique::ABufPixel);
+                if (t == Technique::Tile) { mark(e, "peel"); encodeTile(e, s, stats.abufBands); }
+                else encodeABuffer(e, s, stats.abufBands, t == Technique::ABufPixel);
                 submitAndTime(e, true);
                 const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
                 uint64_t total = 0;
@@ -890,7 +1034,7 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
 
     {
         const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
-        stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
+        if (!tileOnePass_) stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
         stats.edgePixels = r[2];
         dev_->unmap(smallRead_);
         stats.edgeOverflow = stats.edgePixels > edgeCapacity_;
