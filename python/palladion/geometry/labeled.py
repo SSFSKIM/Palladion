@@ -31,6 +31,9 @@ from .polygram import Polygram
 from .shape_matchers import BackgroundRectangle, SurroundingRectangle
 
 
+_MATHTEX_KEYWORDS = {"font_size", "color", "engine", "arg_separator", "key"}
+
+
 class Label(VGroup):
     """A label (a string, typeset as `MathTex`, or a `MathTex` or `Text`) over a filled
     box and inside a frame, each `buff` wider than it."""
@@ -54,6 +57,10 @@ class Label(VGroup):
         box_config = {"color": None, "buff": 0.05, "fill_opacity": 1, "stroke_width": 0.5} | (box_config or {})
         frame_config = {"color": WHITE, "buff": 0.05, "stroke_width": 0.5} | (frame_config or {})
         if isinstance(label, str):
+            pending = sorted(set(label_config) - _MATHTEX_KEYWORDS)
+            if pending:
+                raise NotImplementedError(f"label_config {pending} is not available yet: MathTex takes "
+                                          f"{sorted(_MATHTEX_KEYWORDS)}, and Manim's other keywords wait for V6")
             self.rendered_label = MathTex(label, **{"key": self.child_key("label"), **label_config})
         elif isinstance(label, (MathTex, Text)):
             self.rendered_label = label

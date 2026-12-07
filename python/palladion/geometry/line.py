@@ -210,7 +210,8 @@ class Vector(Arrow):
 
         Matrix = getattr(vocabulary, "Matrix", None)
         if Matrix is None:
-            raise NotImplementedError("Vector.coordinate_label stands on Matrix, which is not in the SDK yet")
+            raise NotImplementedError("Vector.coordinate_label is not available yet: it makes a Matrix, which "
+                                      "waits for V6")
         vect = np.array(self.get_end())
         if integer_labels:
             vect = np.round(vect).astype(int)

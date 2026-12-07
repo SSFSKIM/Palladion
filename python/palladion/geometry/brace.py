@@ -219,7 +219,7 @@ class Brace(VMobject):
         return self
 
     def get_text(self, *text: str, **kwargs):
-        raise NotImplementedError("Brace.get_text makes a Tex, which the SDK does not have yet (V6); "
+        raise NotImplementedError("Brace.get_text is not available yet: it makes a Tex, which waits for V6; "
                                   "get_tex makes a MathTex")
 
     def get_tex(self, *tex: str, **kwargs):

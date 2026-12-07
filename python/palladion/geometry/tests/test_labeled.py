@@ -70,3 +70,12 @@ def test_labelled_shapes_key_their_label(boxes) -> None:
     assert keys(polygram.label) == ("tri.label", "tri.label.box", "tri.label.label", "tri.label.frame")
     assert keys(LabeledLine("x").label) == (None, None, None, None)
     assert LabeledDot("x", key="d").submobjects[0].key == "d.label"
+
+
+def test_label_config_keywords_mathtex_lacks_are_refused_as_not_yet_available() -> None:
+    import pytest
+
+    from palladion.geometry import Label
+
+    with pytest.raises(NotImplementedError, match="not available yet.*V6"):
+        Label("x", label_config={"fill_opacity": 0.5})
