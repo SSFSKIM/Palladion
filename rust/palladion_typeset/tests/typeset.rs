@@ -576,13 +576,32 @@ fn an_operator_before_an_inner_atom_takes_a_thin_space() {
 }
 
 #[test]
+fn style_commands_set_the_style_of_what_follows() {
+    // \displaystyle, \textstyle, \scriptstyle and \scriptscriptstyle select the style the
+    // rest of the group is spaced in, math units included. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"\scriptscriptstyle p\;q", 0.848),
+        (r"\scriptstyle m\bmod n", 3.111),
+        (r"k^{\textstyle a\,b}", 1.607),
+        (r"x^{\displaystyle a+b}", 2.708),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
 fn environments_keep_the_text_size_in_scripts() {
     // amsmath sets an environment's cells in \hbox{$…$} with \textstyle (\displaystyle for
-    // the aligned family), so in a script a matrix keeps the text size, struts included.
-    // Ink widths and heights measured with latex:
+    // the aligned family), so in a script or a text-style context a matrix keeps the text
+    // size, struts included, and its cells' contents are spaced in their own style. Ink
+    // widths and heights measured with latex:
     for (tex, w, h) in [
         (r"x^{\begin{matrix}a&b\end{matrix}}", 2.486, 1.173),
         (r"e^{\begin{aligned}a&=b\end{aligned}}", 2.697, 1.173),
+        (r"\frac{\begin{matrix}a&b\end{matrix}}{2}", 1.958, 2.130),
+        (r"\textstyle\begin{matrix}a\\b\end{matrix}", 0.458, 1.653),
+        (r"\begin{matrix}\frac{a\,b}{2}\end{matrix}", 0.922, 1.224),
     ] {
         let (gw, gh) = (ink_width(tex), ink_height(tex));
         assert!(near(gw, w, 0.003) && near(gh, h, 0.003), "{tex}: {gw} x {gh}, latex {w} x {h}");

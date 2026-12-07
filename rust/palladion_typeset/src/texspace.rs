@@ -106,7 +106,8 @@ pub(crate) struct Decisions {
     /// CST offset of an ellipsis command -> how LaTeX composes it.
     pub dots: HashMap<u32, Dots>,
     /// CST offset of a command in a script style -> the style, for what the emitter writes
-    /// in math units or per size (long arrows' `\joinrel`, operator names).
+    /// in math units or per size (long arrows' `\joinrel`, operator names); of an
+    /// environment outside display style -> the style (the emitter sets it in display).
     pub style: HashMap<u32, Style>,
 }
 
@@ -298,13 +299,18 @@ fn explicit_space(name: &str, style: Style) -> Option<f64> {
 }
 /// The style of a command's arguments: a fraction's (rule 15b; amsmath's `\dfrac` and
 /// `\dbinom` are display fractions, `\tfrac` and `\tbinom` text ones, `\cfrac` sets its
-/// parts in display style); others keep the style.
+/// parts in display style); the style a style command selects for what follows it (mitex
+/// gives `\scriptstyle` and its kin the rest of the group as their argument); others keep
+/// the style.
 fn arg_style(name: &str, style: Style) -> Style {
     match name {
         "frac" | "binom" | "genfrac" | "over" | "choose" => style.frac(),
         "dfrac" | "dbinom" => Style::T,
         "tfrac" | "tbinom" => Style::S,
-        "cfrac" => Style::D,
+        "cfrac" | "displaystyle" => Style::D,
+        "textstyle" => Style::T,
+        "scriptstyle" => Style::S,
+        "scriptscriptstyle" => Style::SS,
         _ => style,
     }
 }
@@ -538,7 +544,10 @@ fn collect(
                 }
                 push_command(atoms, start, &name, has_args, pad, style, sym_char);
                 // The argument of the \big family is the delimiter itself, which must keep
-                // the class Typst scales; every other argument is a list of its own.
+                // the class Typst scales; every other argument is a list of its own. (A style
+                // command after other atoms, `a=\scriptstyle b`, is residue: TeX spaces the
+                // atom after it in the new style, here the command is one ordinary atom of
+                // the outer list.)
                 if !big_delimiter(&name) {
                     let inner = arg_style(&name, style);
                     for a in n.children().filter(|x| x.kind() == K::ClauseArgument) {
@@ -593,18 +602,20 @@ fn collect(
                 // amsmath's delimited matrices and cases are emitted as `lr`
                 atoms.push(if delimited_env(&env_name(n)) { Atom::lr(start) } else { Atom::plain(start, TC::Ord) });
                 // amsmath's environments set their cells in \hbox{$…$} with an explicit
-                // style (text, display for the aligned family), so at text size even in a
-                // script: the emitter sets them there
+                // style (text, display for the aligned family, script for smallmatrix),
+                // whatever the context. Typst sets a matrix's cells one style below the
+                // matrix's, so outside display style the emitter sets the environment in
+                // display style (its record here); the cells are analysed in their own style.
                 let name = env_name(n);
                 let cells = match name.trim().trim_end_matches('*') {
                     "aligned" | "alignedat" | "gathered" | "split" => Style::D,
                     "smallmatrix" => Style::S,
                     _ => Style::T,
                 };
-                if style.script() && cells != Style::S {
+                if style != Style::D && cells != Style::S {
                     d.style.insert(start, style);
                 }
-                list(n, if style.script() { cells } else { style }, d, sym_char);
+                list(n, cells, d, sym_char);
             }
             _ => {
                 if let El::Node(n) = &c {
