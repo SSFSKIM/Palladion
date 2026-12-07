@@ -77,6 +77,6 @@ This ledger coordinates; what is on trunk is the contract. It records every shar
 |---|---|---|
 | `cpp/ir/` schema files | schema owner | lands through the schema owner only |
 | Top-level build (`CMakeLists.txt`, toolchain files), CI configuration, `.gitignore`, `tools/`, `ci/` (each child writes only its own `ci/jobs.d/<child>.toml`) | `C1` (`K0`) | `C1` lands the build and CI skeleton first. Until then `C6` keeps everything under `python/palladion_materializer/` (code, tests, its own `pyproject.toml`) and runs its tests locally; afterwards it adds its CI job as its own file |
-| `python/palladion/` | `C1` | — |
+| `python/palladion/` | `C1`: `core/`, `ir/`, `expr/` (`K1`), `client/` (`K3`), the run entry point and command line (`K9`); `C3`: the authoring surface, in subpackages it creates and names here before it writes them, and the fixture vocabulary `K9.b` builds (`MathTex`, `Text`, containers, axes, cues, followers, surfaces, cards, labels), which passes to `C3` when `K9.b` lands (ruling of this ledger's writer, 2026-12-07, at `C3`'s dispatch) | `K9.b` builds its vocabulary in the shapes `C3` publishes by then; a change to the other's modules is asked of its owner through this ledger's writer |
 | `python/palladion_materializer/` | `C6` | — |
 | `examples/` | `C1` opens it with the `G4` fixture | each child adds scenes to the supported list as they land |
