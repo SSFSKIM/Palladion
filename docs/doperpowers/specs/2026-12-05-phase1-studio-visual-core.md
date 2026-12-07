@@ -135,6 +135,7 @@ Dated rulings by the owner.
 | Draft and final | drafts are lower-resolution renders of the same request (Wan 3.0 480p) for composition and timing; finals are 720p/1080p; Prime is not a tier by default; approval binds to the delivered asset's hash | 2026-12-06 |
 | Topics of the three videos | pending | — |
 | Phase 1 gate | the composite spec approved; merged to `main`; Wave 0 spikes start | 2026-12-06 |
+| Cadence of generative clips | nearest (frame doubling) by default; RIFE interpolation opt-in per clip; no blending ("기본은 nearest, RIFE는 클립별로 켜는 선택 옵션으로. 사실상 4 컷 차이가 거의 없다") | 2026-12-06 |
 | Web constraint in Phase 1 | none: native first, speed first, engineering capacity assumed sufficient; the Tier 0/1 renderer uses every native capability that pays, and the web player is a `P5` port ("지금 페이즈에선 네이티브 최우선 성능 우선") | 2026-12-06 |
 | `S4` providers | video and image through OpenRouter: Wan 3.0 (`alibaba/wan-3.0`) for video, GPT Image 2.6 (`openai/gpt-image-2.6-flare` and `-sunburst`) for images; speech through ElevenLabs | 2026-12-06 |
 
@@ -346,7 +347,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 - **Purpose:** From rendered frames and locked media to a finished master.
 - **Acceptance:**
-  - **Media in:** locked clips and stills decode into the frame pipeline, colour-managed from their tags; conform policies for cadence, colour match and transition absorb duration and cadence residuals; interpolation if `S4` ruled it in.
+  - **Media in:** locked clips and stills decode into the frame pipeline, colour-managed from their tags; conform policies for cadence, colour match and transition absorb duration and cadence residuals. Cadence: frame doubling (nearest) by default for provider-rate 30 fps clips into a 60 fps master; learned interpolation (RIFE) as a per-clip opt-in; no blending (owner's ruling after `S4`'s samples). A clip conditioned on both first and last frames whose slot is not a whole number of seconds is retimed whole by the interpolator rather than trimmed, since trimming drops its pinned last frame (`S4`).
   - **Encode:** hardware and software encoders; closed-GOP chunks bounded at beat boundaries and keyed by the render keys of their frames and the encode preset, reused wherever their key sequence reappears and concatenated by stream copy with rebased timestamps; the bounded lossless frame cache of root `I3`; the chunk bullet of `A4`.
   - **Assembly:** final assembly with no Python concatenates the chunks, runs the narration mux once, and writes captions; the incremental-render property of `A2`; the assembly half of `A4`'s second-machine check.
   - **Workers:** stateless `--frame-range` workers; the shard-parity bullet of `A4`.
