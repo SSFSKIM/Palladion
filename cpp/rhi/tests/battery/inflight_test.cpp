@@ -426,7 +426,9 @@ TEST_F(CopyQueue, AResourceDestroyedBeforeACopyQueueReadOutlivesTheRead) {
 }
 
 // The negative control: the copy queue does not wait for the frame it reads back. Synchronisation validation does not
-// see it (S3); the comparison with oracle mode must. The post pass spins, so the copy overtakes it every time.
+// see it (S3); the comparison with oracle mode must. The post pass spins, so the copy overtakes it every time. A race
+// between the two queues on the GPU: the completion timeline, which covers every earlier submission of both queues,
+// cannot prove it constructed (handoff_test.cpp, RaceControl, proves CPU-against-GPU races only).
 TEST_F(CopyQueue, ADroppedQueueWaitIsCaught) {
     std::vector<std::string> errors;
     std::unique_ptr<Device> cd = copyDevice(SyncMode::DropQueueWaits, &errors);

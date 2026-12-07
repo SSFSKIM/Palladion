@@ -717,7 +717,9 @@ TEST_F(Hazards, DerivedSynchronisationGivesTheOraclesResults) {
     recordObservation("hazard.cases", std::to_string(derived.size()));
 }
 
-// The negative control: the derivation runs, no dependency is recorded. The battery must see it.
+// The negative control: the derivation runs, no dependency is recorded. The battery must see it. Its races are between
+// passes on the GPU, which the completion timeline cannot show (handoff_test.cpp, RaceControl); any one of its cases
+// going wrong, or a validation error, suffices.
 TEST_F(Hazards, DroppedBarriersAreCaught) {
     std::vector<std::string> errors;
     DeviceOptions o;
