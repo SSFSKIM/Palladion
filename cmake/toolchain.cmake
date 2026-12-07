@@ -23,12 +23,13 @@ endif()
 list(PREPEND CMAKE_PREFIX_PATH ${PALLADION_PREFIXES})
 list(REMOVE_DUPLICATES CMAKE_PREFIX_PATH)
 
-# Programs: a name the install provides (python3, flatc, slangc, ninja on Linux)
-# resolves to the install's program whatever PATH the configure runs under (a
-# login shell's, a tools/env call that began before the install existed):
-# find_program searches CMAKE_PROGRAM_PATH before PATH. FindPython looks at
-# frameworks first on macOS, so its interpreter is named outright.
-# tools/lib/check_build_deps.py fails a build directory that cached otherwise.
+# Programs: a name the install provides (python3, flatc, slangc, cmake and ninja
+# on Linux) resolves to the install's program whatever PATH the configure runs
+# under (a login shell's, a tools/env call that began before the install
+# existed): find_program searches CMAKE_PROGRAM_PATH before PATH, and a cached
+# result naming such a program in another directory is looked up again.
+# FindPython looks at frameworks first on macOS, so its interpreter is named
+# outright. tools/lib/check_build_deps.py applies the same rule after a build.
 execute_process(
   COMMAND "${CMAKE_CURRENT_LIST_DIR}/../tools/env" --program-path
   OUTPUT_VARIABLE PALLADION_PROGRAM_PATH OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -36,6 +37,51 @@ execute_process(
 string(REPLACE "\n" ";" PALLADION_PROGRAM_PATH "${PALLADION_PROGRAM_PATH}")
 list(PREPEND CMAKE_PROGRAM_PATH ${PALLADION_PROGRAM_PATH})
 list(REMOVE_DUPLICATES CMAKE_PROGRAM_PATH)
+# A program's name with any version suffix removed: python3.14 is a python.
+set(_pld_version_suffix "[-.]?[0-9]+(\\.[0-9]+)*$")
+set(_pld_names "")
+set(_pld_dirs "")
+foreach(d IN LISTS PALLADION_PROGRAM_PATH)
+  file(REAL_PATH "${d}" _pld_real)
+  list(APPEND _pld_dirs "${_pld_real}")
+  file(GLOB _pld_progs LIST_DIRECTORIES false "${d}/*")
+  foreach(f IN LISTS _pld_progs)
+    get_filename_component(n "${f}" NAME)
+    string(REGEX REPLACE "${_pld_version_suffix}" "" n "${n}")
+    list(APPEND _pld_names "${n}")
+  endforeach()
+endforeach()
+# The install's cmake (Linux) runs the configure, or the build would mix two.
+if(EXISTS "${PALLADION_INSTALL_BIN}/cmake")
+  file(REAL_PATH "${PALLADION_INSTALL_BIN}/cmake" _pld_cmake)
+  file(REAL_PATH "${CMAKE_COMMAND}" _pld_running)
+  if(NOT _pld_cmake STREQUAL _pld_running)
+    message(FATAL_ERROR "This configure runs ${CMAKE_COMMAND}; the dependency install's cmake is "
+      "${PALLADION_INSTALL_BIN}/cmake. Run it inside tools/env (tools/env cmake --preset <preset>).")
+  endif()
+endif()
+if(NOT CMAKE_IN_TRY_COMPILE)
+  get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
+  foreach(v IN LISTS _pld_cache_vars)
+    if(v MATCHES "^CMAKE_" AND NOT v STREQUAL "CMAKE_MAKE_PROGRAM")
+      continue()  # CMake's own entries: the launcher is checked above, the compilers are set below
+    endif()
+    get_property(_pld_value CACHE "${v}" PROPERTY VALUE)
+    if(NOT _pld_value MATCHES "^/[^;]*$" OR IS_DIRECTORY "${_pld_value}")
+      continue()
+    endif()
+    get_filename_component(n "${_pld_value}" NAME)
+    string(REGEX REPLACE "${_pld_version_suffix}" "" n "${n}")
+    get_filename_component(_pld_dir "${_pld_value}" DIRECTORY)
+    if(EXISTS "${_pld_dir}")
+      file(REAL_PATH "${_pld_dir}" _pld_dir)
+    endif()
+    if(n IN_LIST _pld_names AND NOT _pld_dir IN_LIST _pld_dirs)
+      message(STATUS "${v} named ${_pld_value}, outside the dependency install, which provides it: looking it up again")
+      unset("${v}" CACHE)
+    endif()
+  endforeach()
+endif()
 find_program(_pld_python3 python3 PATHS ${PALLADION_PROGRAM_PATH} NO_DEFAULT_PATH NO_CACHE REQUIRED)
 set(Python3_EXECUTABLE "${_pld_python3}" CACHE FILEPATH "The dependency install's Python (cmake/toolchain.cmake)" FORCE)
 set(Python3_EXECUTABLE "${_pld_python3}")  # also when a lock change has cleared the cache (Palladion.cmake)

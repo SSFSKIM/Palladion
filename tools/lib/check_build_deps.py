@@ -12,9 +12,9 @@ install ($PALLADION_DEPS), and the toolchain and system locations.
 
 A program the build runs is cached in CMakeCache.txt by the path it resolved to.
 One that the install provides (by name, a version suffix aside: python3.14 is a
-python) but that the cache names from elsewhere was picked by PATH order, as
-Homebrew's python3 without NumPy was. Programs the install does not carry
-(Homebrew's ninja on macOS, cargo, clang) are not judged.
+python) but that the cache names outside the install's program directories was
+picked by PATH order, as Homebrew's python3 without NumPy was. Programs the
+install does not carry (Homebrew's ninja on macOS, cargo, clang) are not judged.
 """
 
 from __future__ import annotations
@@ -30,12 +30,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SYSTEM = ("/usr/", "/System/", "/Library/Developer/", "/Applications/Xcode", "/opt/homebrew/")
 
 
-def deps_root() -> str:
-    return os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
-
-
 def allowed_roots() -> list[str]:
-    deps = deps_root()
+    deps = os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
     cargo = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
     rustup = os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")
     return [os.path.realpath(deps) + "/", os.path.realpath(cargo) + "/registry/", os.path.realpath(cargo) + "/git/",
@@ -145,41 +141,52 @@ def program_stem(name: str) -> str:
     return VERSION_SUFFIX.sub("", name) or name
 
 
-def install_programs(root: Path) -> dict[str, str]:
-    """The install's programs by name and by stem, the first of each in tools/env's order."""
+def install_programs(root: Path) -> tuple[dict[str, str], set[tuple[int, int]]]:
+    """The install's programs by name and by stem (the first of each in tools/env's
+    order), and its program directories by identity."""
     r = subprocess.run([str(root / "tools/env"), "--program-path"], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"check_build_deps: {r.stderr.strip()}")
     found: dict[str, str] = {}
+    dirs: set[tuple[int, int]] = set()
     for d in r.stdout.splitlines():
         if os.path.isdir(d):
+            st = os.stat(d)
+            dirs.add((st.st_dev, st.st_ino))
             for n in sorted(os.listdir(d)):
                 f = os.path.join(d, n)
                 if os.path.isfile(f) and os.access(f, os.X_OK):
                     found.setdefault(n, f)
                     found.setdefault("stem:" + program_stem(n), f)
-    return found
+    return found, dirs
 
 
 def foreign_programs(root: Path, build: Path) -> list[tuple[str, str, str]]:
     """(cache variable, cached path, the install's program of that name) for each program
-    the cache names from outside the dependency store while the install provides it."""
+    the cache names outside the install's program directories while the install provides it.
+    CMake's own CMAKE_COMMAND and its siblings are the launcher, which the toolchain checks."""
     cache = build / "CMakeCache.txt"
     if not cache.is_file():
         return []
-    provided = install_programs(root)
-    store = (os.path.realpath(deps_root()) + "/", os.path.normpath(deps_root()) + "/")
+    provided, dirs = install_programs(root)
     bad = []
     for line in cache.read_text(errors="replace").splitlines():
         m = CACHE_ENTRY.match(line)
-        if not m:
+        if not m or re.match(r"CMAKE_([A-Z]+_)?COMMAND$", m.group(1)):
             continue
         var, value = m.groups()
-        path = os.path.normpath(value)  # not resolved: a venv's python3 is a link out of the venv
-        name = os.path.basename(path)
-        ours = provided.get(name) or provided.get("stem:" + program_stem(name))
-        if ours is None or os.path.isdir(path) or any(path.startswith(s) for s in store):
+        if os.path.isdir(value):
             continue
+        name = os.path.basename(value)
+        ours = provided.get(name) or provided.get("stem:" + program_stem(name))
+        if ours is None:
+            continue
+        try:  # the directory by identity; the name itself unresolved (a venv's python3 links out of it)
+            st = os.stat(os.path.dirname(value))
+            if (st.st_dev, st.st_ino) in dirs:
+                continue
+        except OSError:
+            pass
         bad.append((var, value, ours))
     return bad
 
@@ -196,8 +203,8 @@ def main(argv: list[str]) -> int:
               f"which provides them:", file=sys.stderr)
         for var, value, ours in progs:
             print(f"  {var} = {value} (the install's: {ours})", file=sys.stderr)
-        print("A configure resolved them by PATH order. Remove the build directory and configure again "
-              "(cmake/toolchain.cmake now searches the install first).", file=sys.stderr)
+        print("A configure resolved them by PATH order. Configure again (tools/env cmake --preset <preset>): "
+              "cmake/toolchain.cmake looks them up in the install.", file=sys.stderr)
         rc = 1
     bad = foreign(ROOT, build)
     if bad:

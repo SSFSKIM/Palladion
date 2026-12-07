@@ -155,12 +155,18 @@ def test_the_checker_names_a_cached_program_the_install_provides_from_elsewhere(
     assert named == {"PALLADION_PYTHON3", "PLD_PYTHON", "PLD_FLATC"}, r.stderr
     assert f"(the install's: {venv / 'python3'})" in r.stderr
 
+    # In the store is not enough: the interpreter behind the venv has none of its packages.
+    base = executable(store / "tools/python/bin/python3.12")
+    r = check(**{"PALLADION_PYTHON3:FILEPATH": str(base), **others})
+    assert r.returncode == 1 and "PALLADION_PYTHON3" in r.stderr, r.stderr
+
     r = check(**{"PALLADION_PYTHON3:FILEPATH": str(venv / "python3"), "PLD_PYTHON:INTERNAL": str(venv / "python3"),
                  "PLD_FLATC:FILEPATH": str(tool / "bin/flatc"), **others})
     assert r.returncode == 0, r.stderr
 
 
-@needs_install
+@pytest.mark.skipif(subprocess.run([str(REPO / "tools/env"), "--program-path"], capture_output=True).returncode != 0,
+                    reason="needs the dependency install")
 def test_the_toolchain_finds_the_install_programs_ahead_of_path(tmp_path):
     src, build = tmp_path / "src", tmp_path / "build"
     src.mkdir()
@@ -172,12 +178,14 @@ def test_the_toolchain_finds_the_install_programs_ahead_of_path(tmp_path):
     impostor = executable(tmp_path / "elsewhere/python3").parent
     cmake = shutil.which("cmake")
     path = os.pathsep.join([str(impostor), os.path.dirname(cmake), "/usr/bin", "/bin"])
-    r = subprocess.run([cmake, "-S", str(src), "-B", str(build), "-G", "Ninja",
-                        f"-DCMAKE_TOOLCHAIN_FILE={REPO / 'cmake/toolchain.cmake'}"],
-                       env={**os.environ, "PATH": path}, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
     dirs = subprocess.run([str(REPO / "tools/env"), "--program-path"], check=True, capture_output=True,
                           text=True).stdout.split()
     ours = next(str(Path(d) / "python3") for d in dirs if (Path(d) / "python3").exists())
-    assert (build / "found.txt").read_text().split() == [ours, ours]
-    assert check_build_deps.foreign_programs(REPO, build) == []
+    # A fresh directory, then the same one holding a stale result (as a configure before the fix left it).
+    for extra in ([], [f"-DT_PYTHON3={impostor / 'python3'}"]):
+        r = subprocess.run([cmake, "-S", str(src), "-B", str(build), "-G", "Ninja",
+                            f"-DCMAKE_TOOLCHAIN_FILE={REPO / 'cmake/toolchain.cmake'}", *extra],
+                           env={**os.environ, "PATH": path}, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (build / "found.txt").read_text().split() == [ours, ours]
+        assert check_build_deps.foreign_programs(REPO, build) == []
