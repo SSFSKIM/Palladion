@@ -133,6 +133,19 @@ TEST(Reads, PaintThatReadsAChildsPlaceIsNoCycle) {
   EXPECT_DOUBLE_EQ(sc.nodes[child].opacity, 0.25);  // the child inherits it
 }
 
+TEST(Reads, AStrokeWidthFromItsOwnBoxIsNoCycle) {
+  // A path's stroke width from its own points box: its points do not use its width.
+  Package s;
+  const auto p = s.path(0, unit_square());
+  s.t().root = s.frames(10);
+  s.base(p, P::StrokeWidth, expr({((read(s, p, C::PointsBox, 3) - read(s, p, C::PointsBox, 0)) * 0.01).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_DOUBLE_EQ(e->evaluate(0).nodes[p][P::StrokeWidth][0], 0.02);
+}
+
 TEST(Reads, AMalformedReadIsRefusedWithoutExpressions) {
   // An unused read of a node that does not exist, in a package with no expression.
   Package s;

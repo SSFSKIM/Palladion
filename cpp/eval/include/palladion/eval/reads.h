@@ -14,7 +14,7 @@
 // - a paint step waits for the node's visibility, opacity and stroke scale and its
 //   parent's paint;
 // - a geometry step waits for the node's transform, for the properties that change
-//   its points (trim, dash offset, morph progress, geometry, stroke width), and for
+//   its points (trim, dash offset, morph progress, geometry), and for
 //   what the reads of its geometry's expressions read;
 // - a read of a property waits for that property's step; of a world element, for
 //   the node's transform step; of a box, for the geometry steps of the node and of

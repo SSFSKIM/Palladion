@@ -30,7 +30,7 @@ constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry, S::PropertyId::StrokeWidth};
+                                            S::PropertyId::Geometry};
 
 void append(std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
   if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());

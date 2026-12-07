@@ -176,7 +176,17 @@ class Scene:
         finally:
             self._compiling = False
 
+    @staticmethod
+    def _copied(v):
+        """A container or array copied, nested ones inside tuples included (Surface.mesh)."""
+        if isinstance(v, (list, set, dict, np.ndarray)):
+            return v.copy()
+        if isinstance(v, tuple) and any(isinstance(x, (list, set, dict, np.ndarray, tuple)) for x in v):
+            return tuple(Scene._copied(x) for x in v)
+        return v
+
     def _save(self, also=()):
+        also = list(also)
         scene = {}
         for name in self._RESTORED:
             v = getattr(self, name)
@@ -196,8 +206,7 @@ class Scene:
             seen.add(id(n))
             state = dict(vars(n))
             for k, v in state.items():
-                if isinstance(v, (list, set, dict, np.ndarray)):
-                    state[k] = v.copy()
+                state[k] = self._copied(v)
             nodes.append((n, state))
             records.extend(n._clips)
             stack.extend(n.children)
@@ -205,17 +214,19 @@ class Scene:
         for x in records:
             state = dict(vars(x))
             for k, v in state.items():
-                if isinstance(v, (list, set, dict, np.ndarray)):
-                    state[k] = v.copy()
+                state[k] = self._copied(v)
             fields.append((x, state))
-        return scene, nodes, fields
+        return scene, nodes, fields, list(also)
 
     def _restore(self, saved) -> None:
-        scene, nodes, fields = saved
+        scene, nodes, fields, also = saved
         before = {id(n) for n, _ in nodes}
-        stack = [self.root]
+        stack, walked = [self.root, *also], set()
         while stack:  # nodes the block attached go back to having no parent
             n = stack.pop()
+            if id(n) in walked:
+                continue
+            walked.add(id(n))
             stack.extend(n.children)
             if id(n) not in before and n.parent is not None and id(n.parent) in before:
                 n.parent = None

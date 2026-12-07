@@ -226,3 +226,20 @@ def test_a_bad_group_site_changes_nothing() -> None:
     with pytest.raises(ValueError):
         s.seq(a, site=("x.py", 0))
     s.seq(a)  # a is still free to group
+
+
+def test_nested_payloads_and_children_of_outside_nodes_come_back() -> None:
+    s = scene()
+    surf = Surface(positions=[[0, 0, 0], [1, 0, 0], [0, 1, 0]], indices=[[0, 1, 2]])
+    s.add(surf)
+    before = s.to_wire()
+    extra = Group(key="extra")
+    new = Group(key="new")
+    with pytest.raises(Boom):
+        with s.compiling(also=(x for x in [extra])):  # any iterable, a generator included
+            surf.mesh[0][0] = 5.0
+            extra.add(new)
+            raise Boom()
+    assert s.to_wire() == before
+    assert new.parent is None and extra.children == []
+    extra.add(new)  # the same attachment works again
