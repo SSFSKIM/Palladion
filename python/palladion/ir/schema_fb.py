@@ -5086,6 +5086,7 @@ class ViewSection(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # Per shutter step (collapsed: header).
     # ViewSection
     def Steps(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -5244,8 +5245,7 @@ def MeshGeometryEnd(builder):
 
 
 # An ExprIR surface evaluated on the GPU (FD11): an ExprGraph resource, its output
-# nodes (x, y, z), the values of its Time and RuntimeInput leaves in the graph's
-# leaf order, and the grid.
+# nodes (x, y, z), the values of its Time and RuntimeInput leaves, and the grid.
 class KernelGeometry(object):
     __slots__ = ['_tab']
 
@@ -5305,6 +5305,12 @@ class KernelGeometry(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
+    # The leaf values per shutter step, step-major: step s's value of leaf i (the
+    # graph's Time and RuntimeInput nodes in node order) at s * leaf_count + i. The
+    # steps collapse as every per-step vector does (header): leaf_count values when
+    # every step's values are bit-identical, leaf_count * n otherwise, so an animated
+    # surface moves within the shutter as Tier1Draw.model does. How K8's pre-pass
+    # packs leaves for the GPU is open.
     # KernelGeometry
     def Params(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -5356,8 +5362,17 @@ class KernelGeometry(object):
             return obj
         return None
 
+    # The number of leaves: Time and RuntimeInput nodes of `kernel`. A function of
+    # the kernel, stored so the steps in `params` read without the resource.
+    # KernelGeometry
+    def LeafCount(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def KernelGeometryStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def KernelGeometryAddKernel(builder, kernel):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(kernel), 0)
@@ -5382,6 +5397,9 @@ def KernelGeometryAddVSamples(builder, vSamples):
 
 def KernelGeometryAddDomain(builder, domain):
     builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(domain), 0)
+
+def KernelGeometryAddLeafCount(builder, leafCount):
+    builder.PrependUint32Slot(6, leafCount, 0)
 
 def KernelGeometryEnd(builder):
     return builder.EndObject()
@@ -5511,7 +5529,7 @@ class Tier1Draw(object):
             return obj
         return None
 
-    # Object -> view-relative world, one per shutter step.
+    # Object -> view-relative world, per shutter step (collapsed: header).
     # Tier1Draw
     def Model(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -6019,7 +6037,7 @@ class InWorldCard(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
-    # Plane units (x, y) -> view-relative world, one per shutter step.
+    # Plane units (x, y) -> view-relative world, per shutter step (collapsed: header).
     # InWorldCard
     def Plane(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
