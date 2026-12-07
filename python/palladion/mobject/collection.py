@@ -71,7 +71,9 @@ class VGroup(VectorFamily, Group):
 
     def __setitem__(self, key: int, value) -> None:
         self._assert_valid_submobjects(value if isinstance(value, (list, tuple)) else (value,))
-        self.submobjects[key] = value
+        members = list(self._submobjects)
+        members[key] = value
+        self._set_members(members)
 
 
 __all__ = ["Group", "VGroup"]

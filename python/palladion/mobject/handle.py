@@ -155,16 +155,11 @@ class Mobject(Placement, StyleMixin):
 
     def add_to_back(self, *mobjects) -> Mobject:
         self._assert_valid_submobjects(mobjects)
-        rest = [s for s in self._submobjects if not any(s is m for m in mobjects)]
-        self._set_members(list(dict.fromkeys(mobjects)) + rest)
+        self._set_members(list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
         return self
 
     def remove(self, *mobjects) -> Mobject:
-        members = list(self._submobjects)
-        for m in mobjects:
-            if any(s is m for s in members):
-                members.remove(m)
-        self._set_members(members)
+        self._set_members(_without(self._submobjects, mobjects))
         return self
 
     def split(self) -> list:
@@ -252,6 +247,15 @@ class Mobject(Placement, StyleMixin):
         from .copying import copy_handle
 
         return copy_handle(self, memo)
+
+
+def _without(members: list, mobjects) -> list:
+    """Manim's `remove`: the first occurrence of each of `mobjects` taken out."""
+    members = list(members)
+    for m in mobjects:
+        if any(s is m for s in members):
+            members.remove(m)
+    return members
 
 
 def _walk(m: Mobject, out: list) -> None:
