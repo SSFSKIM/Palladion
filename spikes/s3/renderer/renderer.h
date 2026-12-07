@@ -188,6 +188,7 @@ private:
     std::vector<rhi::BindGroup*> gCsBand_;   // per band slot: its first row
     std::vector<rhi::Buffer*> csBandRows_;
     rhi::BindGroup* csBandGroup(uint32_t slot, uint32_t firstRow);
+    rhi::BindGroup* csTargetsGroup(rhi::Texture* entity);
     void encodeResolve3D(rhi::CommandEncoder* e, StepSlot& s);
     void encodeOverlay(rhi::CommandEncoder* e, StepSlot& s);
     void encodeScreen(rhi::CommandEncoder* e, StepSlot& s);
@@ -247,6 +248,7 @@ private:
     struct FlightSlot {
         rhi::Buffer *finalRead = nullptr, *entityRead = nullptr;
         rhi::Texture *final = nullptr, *entity = nullptr;   // copyQueue: this slot's final colour and entity targets
+        rhi::BindGroup* cs = nullptr;                        // copyQueue with +cs: the compute resolve's targets with this slot's entity
         std::vector<rhi::Buffer*> stepRead;    // per step: the small readback words of that step
         std::vector<Phase> phases;
         uint32_t timestamps = 0;

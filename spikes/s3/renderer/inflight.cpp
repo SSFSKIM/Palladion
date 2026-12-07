@@ -61,7 +61,10 @@ bool Renderer::submitFrame(uint32_t frame) {
             for (uint32_t j = 0; j < opt_.steps; ++j) fs.stepRead.push_back(newBuffer({kSmallWords * 4, kBufReadback | kBufCopyDst, "step readback (slot)"}));
             if (opt_.copyQueue) {
                 fs.final = newTexture({Format::RGBA8Unorm, W, H, 1, kTexRenderAttachment | kTexCopySrc, "final (slot)"});
-                fs.entity = newTexture({Format::R32Uint, W, H, 1, kTexRenderAttachment | kTexSampled | kTexCopySrc, "entity (slot)"});
+                // +cs writes the entity target as a storage texture through a bind group, so the slot needs its own group.
+                const uint32_t st = opt_.variant.compute ? uint32_t(kTexStorage) : 0u;
+                fs.entity = newTexture({Format::R32Uint, W, H, 1, kTexRenderAttachment | kTexSampled | kTexCopySrc | st, "entity (slot)"});
+                if (opt_.variant.compute) fs.cs = csTargetsGroup(fs.entity);
             }
         }
     }
@@ -81,7 +84,9 @@ bool Renderer::submitFrame(uint32_t frame) {
 
     Buffer* const smallSaved = smallRead_;
     Texture *const finalSaved = final_, *const entitySaved = resEntity_;
+    BindGroup* const csSaved = gCs_;
     if (opt_.copyQueue) { final_ = fs.final; resEntity_ = fs.entity; }
+    if (fs.cs) gCs_ = fs.cs;
     auto submit = [&](CommandEncoder* e, bool mustWait, std::initializer_list<SubmitSerial> after = {}) {
         mark(e, nullptr);
         std::vector<SubmitSerial> waits;
@@ -178,6 +183,7 @@ bool Renderer::submitFrame(uint32_t frame) {
         final_ = finalSaved;
         resEntity_ = entitySaved;
     }
+    gCs_ = csSaved;
     fs.phases = phases_;
     fs.timestamps = tsNext_;
     phases_.clear();
