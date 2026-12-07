@@ -1,0 +1,16 @@
+# K8's jobs (C1 FD2, FD11, contract Y7): ExprIR on the GPU.
+
+[[job]]
+# Both evaluators (tape interpreter, emitted kernels) on every backend of the host,
+# under validation with zero backend errors: S5's 20 expressions, every operation of
+# the lowering table and a 200-term epicycle loop within S5's registered tolerance;
+# the pre-pass's streams drawn under derived synchronisation bit-identical to oracle
+# mode; the flagged fallbacks; a kernel preset that waits and never interprets; a
+# constant-only edit that compiles nothing. Metal (and KosmicKrisp) on the mini,
+# Vulkan on the L4. Results under <backend>/ in the artifacts.
+name = "expr-gpu"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/render/expr/tests/run_gpu.sh "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 20

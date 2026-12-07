@@ -644,10 +644,11 @@ int main(int argc, char** argv) {
   const char* req = std::getenv("PALLADION_REQUIRE_GPU");
   e.require = req && std::strcmp(req, "1") == 0;
   e.dev = make_device(rhi::SyncMode::Derived);
-  const int rc = RUN_ALL_TESTS();
+  int rc = RUN_ALL_TESTS();
   if (e.dev && e.dev->errorCount() != 0) {
     std::fprintf(stderr, "%u backend errors\n", e.dev->errorCount());
-    return 1;
+    rc = 1;
   }
+  e.dev.reset();  // before static destruction, which the backend's own statics may precede
   return rc;
 }
