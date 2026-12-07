@@ -748,11 +748,11 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         t.dep.dstStages |= users.dstStages;
         t.dep.dstAccess |= users.dstAccess;
         out.transitions.push_back(t);
-        // The wider scope covers a later use only if this change's barrier orders every obligation before it. It does
-        // not order an earlier layout change on this queue (a change is in no stage, and two changes order no other
-        // command between them), so after one, later uses keep their own barriers from the producers' stages.
-        const bool alone = !L.layoutChanged;
-        L.layoutChanged = true;
+        // The change's barrier covers a later use only if it orders every obligation before it. It does not order an
+        // earlier layout change on this queue (a change is in no stage, and two changes order no other command
+        // between them), so after one, no stage is covered: not the wider scope, nor the declared stage.
+        if (L.layoutChanges < 2) ++L.layoutChanges;
+        const bool alone = !L.layoutOutstanding();
         // The change is a write: later users wait for it, from its whole second scope. A change is in no stage, so a
         // later barrier orders it only by chaining through work that ran in that scope after it; waiting from the
         // whole scope chains through any such work, whichever resource it touched (a later change too, whose own
@@ -761,7 +761,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         if (!u.write) {
             L.readStages |= u.stages;
             L.readBatch = batch;
-            L.addVisible(u.stages | (alone ? users.dstStages : 0u), u.access | (alone ? users.dstAccess : 0u));
+            if (alone) L.addVisible(u.stages | users.dstStages, u.access | users.dstAccess);
         }
     } else {
         const Dependency d = consume(st, q, batch, u.stages, u.access, u.write, o, out);
@@ -811,7 +811,7 @@ Dependency consume(SyncLocal& L, uint32_t stages, uint32_t access, bool write, u
             d.srcStages = L.writeStages;
             d.srcAccess = L.writeAccess;
             if (!inScope) L.scope = o.scope, L.visibleCount = 0;
-            L.addVisible(stages, access);
+            if (!L.layoutOutstanding()) L.addVisible(stages, access);  // (SyncLocal::layoutChanges)
         }
     }
     L.readStages |= stages;

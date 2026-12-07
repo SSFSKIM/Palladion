@@ -255,8 +255,12 @@ struct SyncLocal {
     // The same for the other queue's reads, for writers on this queue: a wait on its batch `readWaitFor`.
     uint64_t readWaitFor = 0;
     uint32_t readWaitStages = 0;
-    // Textures with layouts: a layout change on this queue is among the obligations (it stays one, as writes do).
-    bool layoutChanged = false;
+    // Textures with layouts: the layout changes on this queue, up to 2. A change is among the obligations (it stays
+    // one, as writes do). From the second on, an earlier change is outstanding for good: a barrier orders a change
+    // only by chaining through work run in its second scope after it, which no declaration of this resource shows
+    // (another resource's pass may run it after the barrier), so no destination is ever recorded as covered.
+    uint8_t layoutChanges = 0;
+    bool layoutOutstanding() const { return layoutChanges > 1; }
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
 };

@@ -214,14 +214,16 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     EXPECT_EQ(tr.dep.dstStages,
               uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
     EXPECT_EQ(tr.dep.dstAccess & kAccShaderRead, uint32_t(kAccShaderRead));
-    // That orders a later reader at another stage after this change, but not after the first one (the change to the
-    // general layout), which no barrier orders except through work that ran: the reader keeps a barrier, from the
-    // second change's whole second scope. A reader at the change's own stage is covered.
-    Derived c = pass({textureUse(&t, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)});
-    ASSERT_EQ(c.memory.size(), 1u);
-    EXPECT_EQ(c.memory[0].srcStages,
-              uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
-    EXPECT_FALSE(pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)}).barrier());
+    // That orders a later reader after this change, but not after the first one (the change to the general layout),
+    // which no barrier orders except through work that ran in its second scope after it: every later reader keeps a
+    // barrier from the changes' second scopes, at the change's own stage too, and again after a barrier (work of
+    // another resource may run in that scope after it).
+    for (const uint32_t stage : {kUseComputeShader, kUseFragmentShader, kUseFragmentShader}) {
+        Derived c = pass({textureUse(&t, stage, kAccShaderRead, false, TextureState::Sampled)});
+        ASSERT_EQ(c.memory.size(), 1u);
+        EXPECT_EQ(c.memory[0].srcStages,
+                  uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
+    }
 }
 
 TEST_F(Sync, AFirstLayoutChangesWiderScopeCoversLaterUses) {
