@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.narration import UnboundSpeech
 from palladion.timeline import Parallel, Scene
 from palladion_materializer.blobstore.local import BlobStore
@@ -109,8 +110,9 @@ def test_caption_grade_timestamps_are_not_cues(tmp_path: Path, store) -> None:
     (lock / "assets" / "narr" / "seg1.json").write_text(json.dumps(entry))
     n = scene(store, lock).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
     assert n.bound
-    with pytest.raises(ValueError, match="caption-grade"):
+    with pytest.raises(DiagnosticError) as e:
         n.cue("curve")
+    assert e.value.code == "UNTRUSTED_WORD_TIMESTAMPS" and "caption-grade" in str(e.value)
 
 
 def test_a_narration_starts_at_a_stated_time(store) -> None:
@@ -118,3 +120,13 @@ def test_a_narration_starts_at_a_stated_time(store) -> None:
     with pytest.raises(ValueError, match="solved"):
         n.at(n.cue("curve"))
     assert n.at(2.0) is n
+
+
+def test_a_cue_needs_its_narration_in_the_timeline(store) -> None:
+    from palladion.timeline import Sequential, Wait
+
+    s = scene(store)
+    n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    s.timeline = Sequential(Wait(1).at(n.cue("strips")))
+    with pytest.raises(ValueError, match="not in this scene's timeline"):
+        s.to_wire()

@@ -202,11 +202,15 @@ class _Compiler:
                 for k, c in enumerate(it.items):
                     walk(c, path + ((it, k),))
             elif isinstance(it, Animation):
-                for n in it.introduces():
-                    if id(n) in self.present:
-                        continue
-                    if id(n) not in first or _earlier(path, first[id(n)][1], n):
-                        first[id(n)] = (it, path)
+                for top in it.introduces():
+                    stack = [top]  # introducing a node puts its whole subtree on screen
+                    while stack:
+                        n = stack.pop()
+                        stack.extend(n.children)
+                        if id(n) in self.present:
+                            continue
+                        if id(n) not in first or _earlier(path, first[id(n)][1], n):
+                            first[id(n)] = (it, path)
 
         walk(root, ())
         self.first = {k: v[0] for k, v in first.items()}
@@ -216,9 +220,13 @@ class _Compiler:
         return item._at is not None
 
     def hold(self, item: Item) -> T.Interval:
-        """The implicit hold before a pinned `item`: an empty group, all of whose length is
-        a group's hold, so the solve stretches elastic content anywhere before it first
-        (K1.c ranks holds above weighted deviations)."""
+        """The implicit hold before a pinned `item`. Pinned at a cue or a time, it is an
+        empty group, all of whose length is a group's hold, so the solve stretches elastic
+        content anywhere before it first (K1.c ranks holds above weighted deviations).
+        Pinned to another item's start or end, it is a free wait: the pin follows that item,
+        and charging the wait as a hold would pull on the item's own length."""
+        if isinstance(item._at, TimePoint):
+            return self.at(item, self.core.beat(0, min=0, max=T.Flicks(INT64_MAX), weight=0, label="hold"))
         return self.at(item, self.core.seq(label="hold"))
 
     def item(self, item: Item) -> T.Interval:
@@ -291,6 +299,9 @@ class _Compiler:
             return iv.start if p.which == "start" else iv.end
         if isinstance(p, NarrationCue):
             n = self.own(p.narration)
+            if id(n) not in self.intervals:
+                raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
+                                 "so the speech plays where its words are cued")
             t = T.to_flicks(n._at) + p.offset
             return self.cue(p.name, t)
         return self.cue(f"t={p}", T.to_flicks(p))

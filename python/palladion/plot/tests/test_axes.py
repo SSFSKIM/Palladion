@@ -54,3 +54,7 @@ def test_ticks_across_zero_run_outward_from_it() -> None:
 
 def test_a_function_that_needs_a_number_is_sampled() -> None:
     assert isinstance(Axes().plot(lambda x: x.real).node, SampledCurve)
+
+
+def test_a_sampled_plot_is_called_inside_its_domain() -> None:
+    Axes(x_range=(-1, 4, 1), x_length=4).plot(math.sqrt, x_range=(0, 4))

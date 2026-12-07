@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 
 from palladion.expr import call_site
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Item, TimePoint, _seconds
 from palladion_materializer.formats import LockDirectory, binding_status
 
@@ -116,8 +117,10 @@ class Narration(Item):
             return NarrationCue(self, word_or_phrase, occurrence, None)
         ts = self.entry["speech"]["timestamps"]
         if ts["trust"] != "cue":
-            raise ValueError(f"narration {self.asset_id}: its timestamps are {ts['trust']}-grade "
-                             f"({ts['source']}), not cue-grade; animation cannot be cued to them")
+            file, line = call_site()
+            raise DiagnosticError("UNTRUSTED_WORD_TIMESTAMPS",
+                                  f"narration {self.asset_id}: its timestamps are {ts['trust']}-grade "
+                                  f"({ts['source']}), not cue-grade.", file, line)
         words = self.entry["speech"]["words"]
         norm = [_norm(w["w"]) for w in words]
         seen = 0
