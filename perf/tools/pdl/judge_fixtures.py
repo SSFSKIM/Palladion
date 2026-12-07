@@ -14,43 +14,27 @@ frame is 133 MB). Exit 0: every judged check passed; 1: one failed; 2: a command
 usage: judge_fixtures.py --bin DIR [--fixtures LIST] [--frames LIST] [--scales LIST]
                          [--modes LIST] [--threads N] [--json OUT]
 
-The repository is public (C1 FD2): what this prints names fixtures and tools, never a machine's
-paths; a failing command's output is forwarded with absolute paths cut to their last component.
+The repository is public (C1 FD2): what this prints is built from fixture, tool and mode names
+and numbers; a failing command is named with its case and exit status, and its output is never
+forwarded (harness.py).
 """
 import argparse
 import json
 import math
-import os
-import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-GENERATOR = ROOT / 'tests/reference/fixtures/generate.py'
-FIXTURES = ['F-abut-white', 'F-abut-color', 'F-axis', 'F-coverage']
+import harness
+from harness import FIXTURES, MODES, guard
+
+PROG = 'judge_fixtures'
 JUDGED = 'hybrid64'
 PROFILE = {'F-abut-white': 'f-abut-white', 'F-abut-color': 'psnr-48', 'F-axis': 'psnr-48', 'F-coverage': 'f-coverage'}
 
 
-ABSOLUTE = re.compile(r'(?<![\w.~-])(?:[A-Za-z]:)?(?:/[^\s/:\'"`,;()\[\]{}]+)+/?')
-
-
-def scrub(text):
-    """Absolute paths reduced to their last component, as '.../name'."""
-    return ABSOLUTE.sub(lambda m: '.../' + m.group(0).rstrip('/').rsplit('/', 1)[-1], text)
-
-
 def run(cmd, what, ok=(0,)):
-    """Runs cmd; on an unexpected exit names `what` (a tool and a case) and the scrubbed tail of
-    its output, then exits 2."""
-    p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
-    if p.returncode not in ok:
-        tail = '\n'.join((p.stdout + p.stderr).strip().splitlines()[-20:])
-        sys.stderr.write(f'judge_fixtures: {what} exited {p.returncode}\n{scrub(tail)}\n')
-        raise SystemExit(2)
-    return p
+    return harness.run(PROG, cmd, what, ok)
 
 
 def frames_of(spec):
@@ -75,14 +59,19 @@ def main(argv=None):
     unknown = set(fixtures) - set(FIXTURES)
     if unknown:
         ap.error(f'unknown fixtures {sorted(unknown)}')
+    modes = a.modes.split(',')
+    if set(modes) - set(MODES):
+        ap.error(f'modes are {",".join(MODES)}')
+    scales = [int(s) for s in a.scales.split(',')]
+    threads = str(int(a.threads))
     exact, compare, tier0 = (a.bin / n for n in ('pld-exact', 'pld-compare', 'pld-tier0'))
     with tempfile.TemporaryDirectory(prefix='pld-tier0-judge-') as tmp:
         work = Path(tmp)
-        run([sys.executable, GENERATOR, '--out', work, *fixtures], 'generate.py')
+        run([sys.executable, harness.GENERATOR, '--out', work, *fixtures], 'generate.py')
         rows, failed = [], []
         for fx in fixtures:
             pdl = work / f'{fx}.pdl'
-            for scale in a.scales.split(','):
+            for scale in scales:
                 for fr in frames_of(a.frames):
                     ref = work / 'ref'
                     case = f'{fx} frame {fr} scale {scale}'
@@ -91,13 +80,13 @@ def main(argv=None):
                     ref_img, cov = Path(f'{ref}{stem}.f32'), Path(f'{ref}{stem}.cov.f32')
                     w, h = json.loads(Path(f'{ref}{stem}.json').read_text())['frame_size']
                     size = f'{w}x{h}'
-                    for mode in a.modes.split(','):
+                    for mode in modes:
                         cand = work / f'cand-{mode}'
                         r = run([tier0, 'render', pdl, '--out', cand, '--frames', fr, '--scales', scale, '--mode', mode,
-                                 '--threads', a.threads], f'pld-tier0 {case} {mode}')
+                                 '--threads', threads], f'pld-tier0 {case} {mode}')
                         stats = json.loads(r.stdout.splitlines()[-1])
                         img = Path(f'{cand}{stem}.f32')
-                        row = {'fixture': fx, 'frame': fr, 'scale': int(scale), 'mode': mode, 'size': [w, h],
+                        row = {'fixture': fx, 'frame': fr, 'scale': scale, 'mode': mode, 'size': [w, h],
                                'overflows': stats['overflows'], 'complex_tiles': stats['complex_tiles']}
                         cmd = [compare, 'image', ref_img, img, '--size', size]
                         if fx.startswith('F-abut'):
@@ -168,8 +157,4 @@ def summarise(rows):
 
 
 if __name__ == '__main__':
-    try:
-        sys.exit(main())
-    except (OSError, ValueError, KeyError) as e:  # a missing tool, an unreadable report
-        sys.stderr.write(f'judge_fixtures: {type(e).__name__}: {scrub(str(e))}\n')
-        sys.exit(2)
+    guard(PROG, main)

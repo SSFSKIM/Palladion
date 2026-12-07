@@ -205,11 +205,21 @@ TEST(Pdl, RefusesSectionCountsWhoseSizesWouldWrap) {
   w.draw(w.square(0, 0, 5), w.paint(0, {1, 2, 3, 255}));
   std::vector<uint8_t> good = w.bytes();
   auto set = [](std::vector<uint8_t>& b, size_t off, uint32_t v) { std::memcpy(b.data() + off, &v, 4); };
-  // frame_count (offset 16) x n_groups (offset 48) x 28 bytes wraps 64 bits; so do huge counts.
+  // frame_count (offset 16) x n_groups (offset 48) = 2^62 + 1 = (2^31 + 2^16 + 1)(2^31 - 2^16 + 1),
+  // so 28 x frames x groups wraps 64 bits to exactly 28: the one group record the file holds. A
+  // size check summing the sections in 64 bits would accept it; the reader refuses the group
+  // section before reading anything past the header.
   auto bad = good;
-  set(bad, 16, 0xFFFFFFFFu);
-  set(bad, 48, 0xFFFFFFFFu);
-  EXPECT_THROW(perf::pdl::parse(bad), std::runtime_error);
+  set(bad, 16, 2147549185u);
+  set(bad, 48, 2147418113u);
+  static_assert(uint64_t(28) * 2147549185u * 2147418113u == 28);
+  std::string why;
+  try {
+    perf::pdl::parse(bad);
+  } catch (const std::runtime_error& e) {
+    why = e.what();
+  }
+  EXPECT_NE(why.find("group section runs past the end"), std::string::npos) << why;
   for (size_t off : {24, 28, 32, 36, 40, 44}) {  // verbs, points, paths, stops, paints, nodes
     bad = good;
     set(bad, off, 0xFFFFFFFFu);

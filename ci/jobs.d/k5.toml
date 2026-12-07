@@ -14,11 +14,12 @@ groups = ["premerge"]
 [[job]]
 # The hash of every strip buffer and resolved overlay over the four fixtures, their frames, both
 # scales, the three modes, wide tiles 8 to 64 and 1, 8 and 28 threads, and of the sample
-# patterns. Fails when thread counts disagree on this host; `tier0-strip-identity` compares hosts.
+# patterns (perf/tools/pdl/tier0_hashes.py, which forwards no child output). Fails when thread
+# counts disagree on this host; `tier0-strip-identity` compares hosts.
 name = "tier0-strip-hashes"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = 'd=$(mktemp -d) && trap "rm -rf \"$d\"" EXIT && python3 tests/reference/fixtures/generate.py --out "$d" && build/release/bin/pld-tier0 hashes "$d"/*.pdl --scales 1,2 --out "$PALLADION_ARTIFACTS/hashes.tsv"'
+run = 'python3 perf/tools/pdl/tier0_hashes.py --bin build/release/bin --scales 1,2 --out "$PALLADION_ARTIFACTS/hashes.tsv"'
 groups = ["premerge"]
 
 [[job]]
@@ -27,5 +28,5 @@ groups = ["premerge"]
 name = "tier0-strip-identity"
 hosts = ["cross"]
 consumes = [{ job = "tier0-strip-hashes", hosts = ["mac", "l4"] }]
-run = 'm="$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" && l="$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" && test "$(wc -l < "$m")" -eq 1154 && cmp "$m" "$l" && echo "$(wc -l < "$m") hashes equal on mac and l4"'
+run = 'm="$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" && l="$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" && test "$(wc -l < "$m")" -eq 1154 && { cmp -s "$m" "$l" || { echo "hashes differ between mac and l4"; exit 1; }; } && echo "$(wc -l < "$m") hashes equal on mac and l4"'
 groups = ["premerge"]
