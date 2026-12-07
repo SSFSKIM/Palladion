@@ -184,7 +184,7 @@ bool Solver::check() {
     for (std::uint32_t steps = 0; v >= 0; ++steps, v = parent[v])
       if (steps > n) return invalid("the groups of " + name_interval(i) + " contain each other", interval(i).provenance());
   }
-  if (const auto* cs = timing()->constraints())
+  if (const auto* cs = timing() ? timing()->constraints() : nullptr)
     for (const S::Constraint* c : *cs) {
       if (!c->a() || !c->b()) return invalid("a constraint lacks one of its two time anchors", c->provenance());
       if (!(unbounded(c->lo()) || in_limit(c->lo())) || c->lo() == kMaxFlicks ||

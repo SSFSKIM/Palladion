@@ -509,6 +509,12 @@ TEST(TimingSolve, CuesAreCheckedWithoutIntervals) {
   const auto s = tl.solve(ok);
   ASSERT_TRUE(s);
   EXPECT_EQ(s->duration, 0);
+  // Cues and no timing table at all: nothing to solve.
+  tl.pkg->composition->timing.reset();
+  ir::Diagnostics none;
+  const auto empty = tl.solve(none);
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->intervals.empty() && none.items().empty());
 }
 
 TEST(TimingSolve, AnUnboundedConstraintOnAFarCueIsInert) {
