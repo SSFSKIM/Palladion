@@ -25,6 +25,19 @@ struct Parser {
     i += w.size();
     return true;
   }
+  // Four hex digits at i, consumed.
+  bool hex4(unsigned& v) {
+    if (i + 4 > s.size()) return false;
+    v = 0;
+    for (std::size_t k = 0; k < 4; ++k) {
+      const char c = s[i + k];
+      const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+      if (d < 0) return false;
+      v = v * 16 + unsigned(d);
+    }
+    i += 4;
+    return true;
+  }
   bool string(std::string& out) {
     if (i >= s.size() || s[i] != '"') return fail("expected a string");
     ++i;
@@ -42,12 +55,23 @@ struct Parser {
           case 'r': out += '\r'; break;
           case 't': out += '\t'; break;
           case 'u': {
-            if (i + 4 > s.size()) return fail("a short \\u escape");
-            const unsigned cp = unsigned(std::strtoul(std::string(s.substr(i, 4)).c_str(), nullptr, 16));
-            i += 4;
+            unsigned cp = 0;
+            if (!hex4(cp)) return fail("a \\u escape takes four hex digits");
+            if (cp >= 0xDC00 && cp <= 0xDFFF) return fail("a lone low surrogate");
+            if (cp >= 0xD800 && cp <= 0xDBFF) {  // a high surrogate: its low half follows
+              unsigned lo = 0;
+              if (s.substr(i, 2) != "\\u") return fail("a lone high surrogate");
+              i += 2;
+              if (!hex4(lo) || lo < 0xDC00 || lo > 0xDFFF) return fail("a high surrogate without its low half");
+              cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+            }
             if (cp < 0x80) out += char(cp);
             else if (cp < 0x800) out += char(0xC0 | (cp >> 6)), out += char(0x80 | (cp & 0x3F));
-            else out += char(0xE0 | (cp >> 12)), out += char(0x80 | ((cp >> 6) & 0x3F)), out += char(0x80 | (cp & 0x3F));
+            else if (cp < 0x10000)
+              out += char(0xE0 | (cp >> 12)), out += char(0x80 | ((cp >> 6) & 0x3F)), out += char(0x80 | (cp & 0x3F));
+            else
+              out += char(0xF0 | (cp >> 18)), out += char(0x80 | ((cp >> 12) & 0x3F)),
+                  out += char(0x80 | ((cp >> 6) & 0x3F)), out += char(0x80 | (cp & 0x3F));
             break;
           }
           default: return fail("an unknown escape");

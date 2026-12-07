@@ -1,0 +1,30 @@
+// The command line's value parsers (C1 FD14): each takes a whole token or nothing, so a value
+// is never read from a prefix of what was typed.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace palladion::daemon::cli::args {
+
+/// A non-negative decimal integer, digits only, that fits in int64.
+std::optional<std::int64_t> whole(std::string_view text);
+
+/// Frames and inclusive ranges, "0,5,10-20", at most `limit` frames in all; nothing, with
+/// `error` set, otherwise.
+std::optional<std::vector<std::int64_t>> frame_list(std::string_view text, std::string& error,
+                                                    std::int64_t limit = 10'000'000);
+
+/// An output pixel "X,Y", each a whole number below 2^32.
+std::optional<std::pair<std::uint32_t, std::uint32_t>> point(std::string_view text);
+
+/// A finite, non-negative number of seconds, the whole token.
+std::optional<double> seconds(std::string_view text);
+
+/// A JSON number that is an integer int64 holds exactly (a frame descriptor's frame).
+std::optional<std::int64_t> integral(double v);
+
+}  // namespace palladion::daemon::cli::args
