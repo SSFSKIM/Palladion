@@ -251,7 +251,7 @@ class Ledger:
         else:
             self.home.mkdir(parents=True, exist_ok=True)
             self.db = sqlite3.connect(self.path, isolation_level=None, timeout=60)
-            self.db.execute("PRAGMA journal_mode=WAL")
+            self._enable_wal()
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA fullfsync=1")
             self.db.execute("PRAGMA checkpoint_fullfsync=1")
@@ -260,6 +260,20 @@ class Ledger:
                     self.db.execute(stmt)
             self.owner = Owner(self.home / "run")
         self.db.row_factory = sqlite3.Row
+
+    def _enable_wal(self) -> None:
+        """Switch a new database to WAL. The switch takes an exclusive lock without waiting on
+        the busy handler, so processes opening a fresh ledger together retry it."""
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                    self.db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) or time.monotonic() > deadline:
+                    raise
+                time.sleep(0.005)
 
     def close(self) -> None:
         self.db.close()

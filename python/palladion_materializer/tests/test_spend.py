@@ -34,13 +34,19 @@ def test_two_processes_racing_for_one_remaining_attempt_make_one_call(env):
         env.spawn("materialize", "--manifest", m, "--lock-dir", lock, faults=f"reserve:before=wait:{gate}")
         for gate in gates
     ]
-    deadline = time.monotonic() + 30
-    while not all(gate.with_name(gate.name + ".reached").exists() for gate in gates):
-        assert time.monotonic() < deadline
-        time.sleep(0.005)
-    for gate in gates:  # both processes are at the reservation: release them together
-        gate.touch()
-    results = [p.communicate(timeout=60) for p in procs]
+    try:
+        deadline = time.monotonic() + 30
+        while not all(gate.with_name(gate.name + ".reached").exists() for gate in gates):
+            assert time.monotonic() < deadline, "both processes should reach the reservation"
+            time.sleep(0.005)
+        for gate in gates:  # both processes are at the reservation: release them together
+            gate.touch()
+        results = [p.communicate(timeout=60) for p in procs]
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+                p.communicate()
     assert [p.returncode for p in procs] == [0, 0], results
     assert len(env.calls()) == 1
     for out, _err in results:

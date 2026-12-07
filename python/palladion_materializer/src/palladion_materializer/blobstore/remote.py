@@ -119,6 +119,9 @@ class DirectoryRemote:
     def presign(self, blob_id: str, ttl: int) -> str:
         return self._path(blob_key(blob_id)).resolve().as_uri()
 
+    def close(self) -> None:
+        pass
+
 
 class S3Remote:
     """An S3 bucket (R2 in production: region ``auto``)."""
@@ -246,6 +249,9 @@ class S3Remote:
         return self.client.generate_presigned_url(
             "get_object", Params={"Bucket": self.bucket, "Key": blob_key(blob_id)}, ExpiresIn=ttl
         )
+
+    def close(self) -> None:
+        self.client.close()
 
 
 Remote = DirectoryRemote | S3Remote

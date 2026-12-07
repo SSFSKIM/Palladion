@@ -5,6 +5,13 @@
 ``wait:<path>`` (block until ``path`` exists, then continue; the point first creates
 ``<path>.reached`` so a test can tell the process got there). With the variable
 unset every point is a dictionary lookup, nothing more.
+
+Points: ``<STATE>:before-commit`` and ``<STATE>:after-commit`` around every ledger
+transition (inside the transaction, so a kill before the commit rolls it back);
+``reserve:before``; ``mock:accepted`` (the provider created and charged the job,
+the reply has not reached the client); ``journal:after-write``; ``fetch:after-put``;
+``push:after``; ``receipt:after``; ``approval:after-commit``; ``intent:after-commit``;
+``lockfile:after-write`` (the entry is written, ``LOCKED`` is not committed).
 """
 
 from __future__ import annotations

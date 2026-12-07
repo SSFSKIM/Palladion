@@ -33,7 +33,7 @@ import tempfile
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Mapping
 
 from .. import faults
 from ..blobstore.local import BlobStore, default_home

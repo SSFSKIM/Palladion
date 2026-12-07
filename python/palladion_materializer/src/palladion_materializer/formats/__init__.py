@@ -22,6 +22,7 @@ from .lockfile import (
     validate_header,
     validate_import,
 )
+from .status import BindingStatus, binding_status
 from .manifest import (
     dump_manifest,
     identity_hash,
@@ -49,9 +50,11 @@ def schema_path(name: str) -> Path:
 
 
 __all__ = [
+    "BindingStatus",
     "Lock",
     "LockDirectory",
     "SCHEMAS",
+    "binding_status",
     "canonical_bytes",
     "check_speech_drift",
     "dump_bytes",

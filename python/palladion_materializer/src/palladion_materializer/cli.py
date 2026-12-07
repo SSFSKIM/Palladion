@@ -147,78 +147,86 @@ def run(argv: list[str] | None = None) -> int:
         remote = open_remote(_remote_from_url(args.remote, env))
 
     if args.cmd == "blob":
-        return _blob(args, store, remote, env)
+        return _blob(args, store, remote, env)  # closes the remote
     readonly = args.cmd == "plan"
-    with Materializer(home=args.home, store=store, remote=remote, readonly=readonly) as m:
-        if args.cmd == "plan":
-            items = m.plan(load_manifest(args.manifest, m.capabilities), _lock_dir(args))
-            _out(args, items, "\n".join(
-                f"{i['id']:32} {i['status']:20} would {i['would']}"
-                + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" if i["would"] == "call" else "")
-                + (f" ({i['code']})" if "code" in i else "")
-                for i in items
-            ))
+    try:
+        with Materializer(home=args.home, store=store, remote=remote, readonly=readonly) as m:
+            return _command(args, m)
+    finally:
+        if remote not in ("config", None):
+            remote.close()
+
+
+def _command(args: argparse.Namespace, m: Materializer) -> int:
+    if args.cmd == "plan":
+        items = m.plan(load_manifest(args.manifest, m.capabilities), _lock_dir(args))
+        _out(args, items, "\n".join(
+            f"{i['id']:32} {i['status']:20} would {i['would']}"
+            + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" if i["would"] == "call" else "")
+            + (f" ({i['code']})" if "code" in i else "")
+            for i in items
+        ))
+        return 0
+    if args.cmd == "materialize":
+        rep = m.materialize(load_manifest(args.manifest, m.capabilities), _lock_dir(args),
+                            ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate)
+        return _outcomes(args, rep.outcomes, rep.walked)
+    if args.cmd == "go-ahead":
+        rec = m.go_ahead(load_manifest(args.manifest, m.capabilities), args.asset, args.by)
+        _out(args, rec, f"go-ahead for {args.asset}: {rec['request_hash']} at {json.dumps(rec['rendition'])} by {rec['by']}")
+        return 0
+    if args.cmd == "candidates":
+        if args.export:
+            blob, dest = args.export
+            rows = [r for r in m.candidates() if r.blob == blob]
+            if not rows:
+                raise UsageError(f"no candidate has blob {blob}")
+            shutil.copyfile(m.store.get(blob), dest)
+            _out(args, {"blob": blob, "path": dest}, dest)
             return 0
-        if args.cmd == "materialize":
-            rep = m.materialize(load_manifest(args.manifest, m.capabilities), _lock_dir(args),
-                                ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate)
-            return _outcomes(args, rep.outcomes, rep.walked)
-        if args.cmd == "go-ahead":
-            rec = m.go_ahead(load_manifest(args.manifest, m.capabilities), args.asset, args.by)
-            _out(args, rec, f"go-ahead for {args.asset}: {rec['request_hash']} at {json.dumps(rec['rendition'])} by {rec['by']}")
-            return 0
-        if args.cmd == "candidates":
-            if args.export:
-                blob, dest = args.export
-                rows = [r for r in m.candidates() if r.blob == blob]
-                if not rows:
-                    raise UsageError(f"no candidate has blob {blob}")
-                shutil.copyfile(m.store.get(blob), dest)
-                _out(args, {"blob": blob, "path": dest}, dest)
-                return 0
-            rows = m.candidates(args.project, args.scene_name)
-            data = [{"project": r.project, "scene": r.scene, "asset": r.asset, "tier": r.tier, "blob": r.blob,
-                     "size": r.size, "media": r.media, "attempt": r.client_request_id,
-                     "cost": {"amount": r.cost_amount, "unit": r.cost_unit}} for r in rows]
-            _out(args, data, "\n".join(f"{d['project']}/{d['scene']} {d['asset']} {d['tier']} {d['blob']}" for d in data))
-            return 0
-        if args.cmd == "approve":
-            return _outcomes(args, [m.approve(args.asset, args.blob, args.by, _lock_dir(args))])
-        if args.cmd == "reject":
-            return _outcomes(args, [m.reject(args.asset, args.blob, args.by, _lock_dir(args), args.note)])
-        if args.cmd == "accept":
-            return _outcomes(args, [m.accept(load_manifest(args.manifest, m.capabilities), args.asset, args.by, _lock_dir(args))])
-        if args.cmd == "reconcile":
-            rep = m.walk()
-            return _outcomes(args, rep.walked)
-        if args.cmd == "resolve":
-            return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt)])
-        if args.cmd == "ledger":
-            rows = m.ledger.report()
-            _out(args, rows, "\n".join(
-                f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']} reserved {r['reserved']} {r['states']}" for r in rows
-            ))
-            return 0
-        if args.cmd == "closure":
-            if args.closure_cmd == "export":
-                ids = m.closure_export(_lock_dir(args), args.out)
-            else:
-                ids = m.closure_push(_lock_dir(args))
-            _out(args, ids, "\n".join(ids))
-            return 0
-        if args.cmd == "import":
-            name, entry, pushed = m.import_file(args.file, _lock_dir(args), args.by, args.name)
-            _out(args, {"name": name, "entry": entry, "pushed": pushed},
-                 f"imports/{name}.json {entry['blob']}" + ("" if pushed else " (no remote configured: not pushed)"))
-            return 0
-        if args.cmd == "lock":
-            if args.lock_cmd == "verify":
-                res = m.lock_verify(_lock_dir(args))
-                _out(args, res, "\n".join(f"{r['section']}/{r['id']} {r['status']}" for r in res))
-                return 0 if all(r["status"] == "ok" for r in res) else 1
-            p = m.lock_prune(_lock_dir(args), args.asset)
-            _out(args, {"removed": str(p)}, f"removed {p}")
-            return 0
+        rows = m.candidates(args.project, args.scene_name)
+        data = [{"project": r.project, "scene": r.scene, "asset": r.asset, "tier": r.tier, "blob": r.blob,
+                 "size": r.size, "media": r.media, "attempt": r.client_request_id,
+                 "cost": {"amount": r.cost_amount, "unit": r.cost_unit}} for r in rows]
+        _out(args, data, "\n".join(f"{d['project']}/{d['scene']} {d['asset']} {d['tier']} {d['blob']}" for d in data))
+        return 0
+    if args.cmd == "approve":
+        return _outcomes(args, [m.approve(args.asset, args.blob, args.by, _lock_dir(args))])
+    if args.cmd == "reject":
+        return _outcomes(args, [m.reject(args.asset, args.blob, args.by, _lock_dir(args), args.note)])
+    if args.cmd == "accept":
+        return _outcomes(args, [m.accept(load_manifest(args.manifest, m.capabilities), args.asset, args.by, _lock_dir(args))])
+    if args.cmd == "reconcile":
+        rep = m.walk()
+        return _outcomes(args, rep.walked)
+    if args.cmd == "resolve":
+        return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt)])
+    if args.cmd == "ledger":
+        rows = m.ledger.report()
+        _out(args, rows, "\n".join(
+            f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']} reserved {r['reserved']} {r['states']}" for r in rows
+        ))
+        return 0
+    if args.cmd == "closure":
+        if args.closure_cmd == "export":
+            ids = m.closure_export(_lock_dir(args), args.out)
+        else:
+            ids = m.closure_push(_lock_dir(args))
+        _out(args, ids, "\n".join(ids))
+        return 0
+    if args.cmd == "import":
+        name, entry, pushed = m.import_file(args.file, _lock_dir(args), args.by, args.name)
+        _out(args, {"name": name, "entry": entry, "pushed": pushed},
+             f"imports/{name}.json {entry['blob']}" + ("" if pushed else " (no remote configured: not pushed)"))
+        return 0
+    if args.cmd == "lock":
+        if args.lock_cmd == "verify":
+            res = m.lock_verify(_lock_dir(args))
+            _out(args, res, "\n".join(f"{r['section']}/{r['id']} {r['status']}" for r in res))
+            return 0 if all(r["status"] == "ok" for r in res) else 1
+        p = m.lock_prune(_lock_dir(args), args.asset)
+        _out(args, {"removed": str(p)}, f"removed {p}")
+        return 0
     raise AssertionError(args.cmd)
 
 
@@ -227,6 +235,14 @@ def _blob(args: argparse.Namespace, store: BlobStore, remote: Any, env: dict) ->
 
     if remote == "config":
         remote = open_remote(load_config(args.home, env).remote)
+    try:
+        return _blob_cmd(args, store, remote)
+    finally:
+        if remote is not None:
+            remote.close()
+
+
+def _blob_cmd(args: argparse.Namespace, store: BlobStore, remote: Any) -> int:
     c = args.blob_cmd
     if c == "put":
         blob = store.put_file(args.file)

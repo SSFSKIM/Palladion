@@ -39,7 +39,7 @@ def resolve_asset(
     if p == root or root in p.parents:
         return store.put_file(p)
     digest = _digest(p)
-    for name, entry in (lock.imports.items() if lock else ()):
+    for entry in (lock.imports.values() if lock else ()):
         if entry["blob"] == digest:
             if not store.has(digest):
                 store.put_file(p, expect=digest)

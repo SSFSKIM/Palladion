@@ -25,7 +25,6 @@ from .adapters.base import (
     Found,
     Input,
     NotCreated,
-    Ready,
     Running,
     View,
 )
@@ -142,7 +141,8 @@ class Materializer:
         self.config = load_config(home)
         self.home = self.config.home
         self.store = store or BlobStore.default()
-        self.remote = open_remote(self.config.remote) if remote == "config" else remote
+        self._own_remote = remote == "config"
+        self.remote = open_remote(self.config.remote) if self._own_remote else remote
         self.readonly = readonly
         self._tmp_home = None
         if readonly:
@@ -168,6 +168,8 @@ class Materializer:
 
     def close(self) -> None:
         self.ledger.close()
+        if self._own_remote and self.remote is not None:
+            self.remote.close()
         if self._tmp_home is not None:
             self._tmp_home.cleanup()
 
@@ -280,7 +282,7 @@ class Materializer:
             return False
         except Exception as e:  # noqa: BLE001 - anything else is an unknown outcome; never resubmitted
             self.ledger.transition(row.id, L.SUBMITTING, L.UNKNOWN, note=f"{type(e).__name__}: {e}")
-            return False
+            return True  # try recovery by client request id at once
         # The reply is journaled before anything interprets it.
         write_atomic(self._journal(row.id), reply, 0o600, durable_from=self.home)
         faults.point("journal:after-write")
@@ -638,7 +640,10 @@ class Materializer:
         self.walk()
         lock = LockDirectory(lock_dir)
         row = self._attempt_with_blob(asset, blob, lock, (L.DELIVERED, L.LOCKED))
-        if row.state == L.LOCKED:  # adoption into this checkout
+        if row.state == L.LOCKED:  # adoption into this checkout, unless it already binds this blob
+            current = lock.read_asset(asset) if lock.header_path.is_file() else None
+            if current is not None and current["blob"] == blob:
+                return Outcome(asset, "locked", tier=current["tier"], attempt=row.client_request_id, blob=blob)
             LockDirectory.create(lock_dir, row.project, row.scene).write_asset(asset, loads(row.entry, "LOCK_INVALID"))
             return Outcome(asset, "adopted", tier=row.tier, attempt=row.client_request_id, blob=row.blob)
         claimed = self.ledger.claim(row.id, self._journal_complete)

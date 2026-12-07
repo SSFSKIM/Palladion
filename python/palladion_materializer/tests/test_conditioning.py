@@ -167,3 +167,13 @@ def test_the_plate_is_the_frozen_first_frame_when_one_exists(world, tmp_path):
     entry = read_lock(lock).assets["gen/clip"]
     assert p.blob == entry["conditioning"][0]["blob"] and (p.width, p.height) == (1280, 720)
     assert output_size(m.capabilities[("mock", "unrecoverable/video")], doc["requests"][0]["spec"], {"resolution": "720p"}) == (1280, 720)
+
+
+def test_approving_a_locked_blob_again_keeps_an_accepted_pin(world):
+    m, doc, lock, *_ = world
+    changed = _clip(first=dict(FIRST, object_x=6))
+    m.accept(manifest(changed, *doc["requests"][1:]), "gen/clip", "editor", lock)
+    accepted = (lock / "assets/gen/clip.json").read_bytes()
+    entry = read_lock(lock).assets["gen/clip"]
+    assert m.approve("gen/clip", entry["blob"], "owner", lock).outcome == "locked"
+    assert (lock / "assets/gen/clip.json").read_bytes() == accepted

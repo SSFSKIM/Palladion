@@ -63,3 +63,12 @@ def test_the_report_settles_cost_per_account_and_period(tmp_path):
         (row,) = m.ledger.report()
     assert row["provider"] == "mock" and row["account"] == "mock:local" and len(row["period"]) == 7
     assert row["settled"] == {"credits": "19", "USD": "0.01"} and row["states"] == {"LOCKED": 1, "DELIVERED": 1}
+
+
+def test_processes_opening_a_fresh_ledger_together_all_start(tmp_path):
+    code = "import sys; from palladion_materializer.ledger import Ledger; Ledger(sys.argv[1]).close()"
+    for trial in range(20):
+        home = tmp_path / str(trial)
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(home)], stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        errors = [p.communicate()[1] for p in procs]
+        assert [p.returncode for p in procs] == [0, 0, 0, 0], errors

@@ -26,11 +26,18 @@ def _s3(s3_server) -> S3Remote:
                     access_key_id="test", secret_access_key="test")
 
 
+@pytest.fixture
+def s3_remote(s3_server):
+    r = _s3(s3_server)
+    yield r
+    r.close()
+
+
 @pytest.fixture(params=["dir", "s3"])
 def remote(request, tmp_path):
-    if request.param == "dir":
-        return DirectoryRemote(tmp_path / "remote")
-    return _s3(request.getfixturevalue("s3_server"))
+    r = DirectoryRemote(tmp_path / "remote") if request.param == "dir" else _s3(request.getfixturevalue("s3_server"))
+    yield r
+    r.close()
 
 
 def test_put_get_verify_push_hydrate_round_trip(tmp_path, remote):
@@ -80,8 +87,8 @@ def test_push_repairs_a_remote_object_that_does_not_match(tmp_path, remote):
     assert b.verify(blob)
 
 
-def test_presign_is_fetchable(tmp_path, s3_server):
-    remote = _s3(s3_server)
+def test_presign_is_fetchable(tmp_path, s3_remote):
+    remote = s3_remote
     store = BlobStore(tmp_path / "a")
     blob = store.put_bytes(b"presigned bytes")
     push(store, remote, [blob])
@@ -104,6 +111,7 @@ def test_an_unreachable_s3_remote_is_a_remote_error(tmp_path):
     blob = store.put_bytes(b"x")
     with pytest.raises(RemoteError) as e:
         push(store, remote, [blob])
+    remote.close()
     assert f"127.0.0.1:{port}" not in str(e.value)  # the endpoint is kept out of messages
 
 
@@ -189,8 +197,8 @@ def test_closure_export_verifies_with_shasum(tmp_path):
     assert sorted(p.name for p in (tmp_path / "closure").iterdir()) == ["MANIFEST.sha256", "sha256"]
 
 
-def test_speech_and_image_through_an_s3_remote(tmp_path, s3_server):
-    remote = _s3(s3_server)
+def test_speech_and_image_through_an_s3_remote(tmp_path, s3_remote):
+    remote = s3_remote
     store = BlobStore(tmp_path / "blobs")
     lock_dir = tmp_path / "riemann.lock"
     with Materializer(home=tmp_path / "home", store=store, remote=remote) as m:
