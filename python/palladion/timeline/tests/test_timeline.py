@@ -73,6 +73,18 @@ def test_a_pin_inside_a_nested_group_still_stretches_the_content_before_it(pld_i
     assert got["S"] == (0, 90) and got["B"] == (90, 120)
 
 
+def test_a_follower_pinned_to_an_items_end_does_not_change_that_item(pld_ir) -> None:
+    s = Scene(fps=30)
+    a = square("a")
+    s.add(a)
+    spring = SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=(1.0, None), key="S")
+    s.timeline = Parallel(Sequential(spring, Wait(1, key="W").at(5.0)), Wait(1, key="F").at(spring.end))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got["S"] == (0, 150) and got["W"] == (150, 180) and got["F"] == (150, 180)
+
+
 def test_pins_in_a_parallel_and_to_another_items_end(pld_ir) -> None:
     s = Scene(fps=30)
     x = FadeIn(square("a"), run_time=2, key="X")
@@ -141,6 +153,15 @@ def test_which_animation_introduces_a_node_first_is_known_before_the_solve() -> 
         s.to_wire()
     s.add(a)  # on screen from frame 0, so neither introduces it
     s.to_wire()
+    from palladion.layout import Flex
+
+    child = square("child")
+    row = Flex(child)
+    for order in ((FadeIn(row).at(3.0), FadeIn(child).at(1.0)), (FadeIn(child).at(1.0), FadeIn(row).at(3.0))):
+        s1 = Scene(fps=30)
+        s1.timeline = Parallel(*order)
+        with pytest.raises(ValueError, match="either of two parallel animations"):
+            s1.to_wire()
     s2 = Scene(fps=30)
     b = square("b")
     s2.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
