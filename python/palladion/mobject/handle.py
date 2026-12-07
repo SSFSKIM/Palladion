@@ -68,10 +68,6 @@ class Mobject(Placement, StyleMixin):
         self.node = node
         self._init_family()
 
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        idioms.check_subclass(cls, "Mobject")  # Manim's hooks that have no counterpart here
-
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
         self._style_init()

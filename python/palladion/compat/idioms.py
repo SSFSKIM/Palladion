@@ -19,6 +19,9 @@ row's form to write. Nothing here imports the receivers, so they can install at 
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -87,10 +90,26 @@ def install(cls: type, receiver: str) -> None:
 
 
 def check_subclass(sub: type, base: str) -> None:
-    """Raises when `sub` defines a hook of Manim's `base` that has no counterpart here."""
+    """Raises when an author's `sub` defines a hook of Manim's `base` that has no
+    counterpart here. The SDK's own classes are not checked: a port of Manim's code may
+    keep a hook's name for what it computes (its tests count as authors)."""
+    module = sys.modules.get(sub.__module__)
+    if module is not None and _in_sdk(getattr(module, "__file__", None)):
+        return
     for name, r in rows_at(f"subclass:{base}").items():
         if name in vars(sub):
             raise_idiom(r)
+
+
+_SDK = Path(__file__).resolve().parents[1]
+
+
+def _in_sdk(file: str | None) -> bool:
+    """Whether `file` is the SDK's own code (the palladion package, its tests excluded)."""
+    if not file:
+        return False
+    path = Path(file).resolve()
+    return path.is_relative_to(_SDK) and "tests" not in path.relative_to(_SDK).parts
 
 
 # -- names of `from palladion import *` ---------------------------------------------------

@@ -100,8 +100,9 @@ KEPT = {
                  "`scene` (general): the design session rules which; until then it neither raises nor exists"),
     ("names", "tex-templates", None): ("V6", "a template is honoured as written by `engine=\"tex\"` (V6)"),
     ("config", "frame-size", None): ("V3", "the frame's sizes read as the theme's constants"),
-    ("hooks", "mobject-points", "mobject.generate_points"): ("V3", "Z4: a shape class builds its points there"),
-    ("hooks", "mobject-points", "mobject.add_tip"): ("V4", "the tip behaviour every open path has (V4)"),
+    ("hooks", "mobject-points", None): (
+        "V3", "a shape class builds its points in `generate_points` (Z4), as Manim's do, and a class may define "
+              "`init_points` and `add_tip` as Manim's Line and TipableVMobject do"),
     ("mobjects", "vector fields", "VectorField"): (
         "V7", "classification-classes.txt has VectorField both general (the base) and root I1's name of "
               "ArrowVectorField: the design session rules which"),

@@ -75,8 +75,15 @@ def test_points_read_on_a_path_and_raise_when_assigned():
 def test_a_hook_manim_scenes_and_animations_override_raises_where_the_class_is_written():
     _raises(lambda: type("MyScene", (Scene,), {"construct": lambda self: None}), "run(scene)")
     _raises(lambda: type("MyAnim", (Animation,), {"interpolate_mobject": lambda self, a: None}), "progress")
-    _raises(lambda: type("MyShape", (VMobject,), {"init_points": lambda self: None}), "constructor")
     type("MyShape", (VMobject,), {"generate_points": lambda self: None})()  # Z4's hook: kept
+
+
+def test_the_sdks_own_classes_may_keep_a_hooks_name():
+    """A port of Manim's code (V5's animations) may name what it computes as Manim does;
+    only an author's subclass is checked. Tests count as authors."""
+    port = {"__module__": "palladion.timeline.animation", "interpolate_mobject": lambda self, alpha: None}
+    type("Port", (Animation,), port)
+    _raises(lambda: type("Mine", (Animation,), {"interpolate_mobject": lambda self, alpha: None}), "progress")
 
 
 def test_an_idiom_attribute_is_quiet_on_the_class():
@@ -104,3 +111,20 @@ def test_the_idioms_are_a_part_of_the_vocabulary_that_shadows_nothing():
     assert set(stand_ins) <= set(v.__all__) and v.__all__[-len(stand_ins):] == sorted(stand_ins)
     assert "Mobject" in v.__all__ and palladion.Mobject is palladion.mobject.Mobject
     assert palladion.Scene is Scene and "run" not in v.__all__
+
+
+def test_the_vocabulary_refuses_a_name_two_subpackages_export():
+    import sys
+    import types
+
+    import palladion.vocabulary as v
+
+    a, b = types.ModuleType("palladion.zz_a"), types.ModuleType("palladion.zz_b")
+    a.__all__, b.__all__ = ["Same", "A"], ["Same"]
+    sys.modules.update({"palladion.zz_a": a, "palladion.zz_b": b})
+    try:
+        assert v._join({"_zz_a": a.__all__}) == ["Same", "A"]
+        with pytest.raises(ImportError, match="palladion.zz_a and palladion.zz_b both export 'Same'"):
+            v._join({"_zz_a": a.__all__, "_zz_b": b.__all__})
+    finally:
+        del sys.modules["palladion.zz_a"], sys.modules["palladion.zz_b"]

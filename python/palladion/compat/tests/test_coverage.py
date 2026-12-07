@@ -114,8 +114,8 @@ def test_row(row):
         _assert_raises(_op(row), row.form[:60])
     elif row.receiver == "top":  # kept
         _construct(row.name)
-    elif row.receiver.startswith("subclass:"):  # kept: the SDK's base defines the hook
-        assert row.name in dir(_BASES[row.receiver]), f"{row.receiver} has no {row.name}"
+    elif row.receiver.startswith("subclass:"):  # kept: an author's subclass may define it
+        _op(row)()
     else:  # kept: at its receiver, and not an idiom
         getattr(_instance(row.receiver), row.name)
 
