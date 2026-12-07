@@ -154,6 +154,13 @@ std::vector<std::int64_t> frame_list(const std::string& text) {
   return std::move(*out);
 }
 
+// The hash of the package a request means (Y8: fixed by the request, not by the file later).
+// Empty for a file that is not a built package: the daemon then says what is wrong with it.
+std::string package_hash(const Args& a) {
+  std::string error;
+  return cli::args::package_hash(a.package, error).value_or("");
+}
+
 // The descriptors of a keys request's frames file, in order.
 std::vector<cli::json::Value> descriptors(const fs::path& file) {
   std::ifstream f(file);
@@ -260,7 +267,7 @@ int render(cli::Client& c, const Args& a) {
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateRenderRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                        out.c_str(), &frames, a.reuse, a.entity));
+                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str()));
   const cli::Reply reply = c.call("render", bytes(b));
   const auto* r = reply_as<W::RenderReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -277,7 +284,7 @@ int sheet(cli::Client& c, const Args& a) {
   const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".sheet.png") : fs::absolute(a.out);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                       out.c_str()));
+                                       out.c_str(), 12, 4, 480, package_hash(a).c_str()));
   const cli::Reply reply = c.call("sheet", bytes(b));
   const auto* r = reply_as<W::SheetReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -297,7 +304,7 @@ int keys(cli::Client& c, const Args& a) {
   }
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateKeysRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      &frames));
+                                      &frames, package_hash(a).c_str()));
   const cli::Reply reply = c.call("keys", bytes(b));
   const auto* r = reply_as<W::KeysReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
@@ -315,7 +322,8 @@ int keys(cli::Client& c, const Args& a) {
 
 int lint(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateLintRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str()));
+  b.Finish(W::CreateLintRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                      package_hash(a).c_str()));
   const cli::Reply reply = c.call("lint", bytes(b));
   const auto* r = reply_as<W::LintReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -328,7 +336,7 @@ int dump(cli::Client& c, const Args& a) {
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateDumpRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), out.c_str(),
-                                      &frames));
+                                      &frames, package_hash(a).c_str()));
   const cli::Reply reply = c.call("dump", bytes(b));
   const auto* r = reply_as<W::DumpReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -338,7 +346,8 @@ int dump(cli::Client& c, const Args& a) {
 
 int blobs(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
-  b.Finish(W::CreateBlobsRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str()));
+  b.Finish(W::CreateBlobsRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                       package_hash(a).c_str()));
   const cli::Reply reply = c.call("blobs", bytes(b));
   const auto* r = reply_as<W::BlobsReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
@@ -358,7 +367,7 @@ int pick(cli::Client& c, const Args& a) {
   if (a.frame < 0 || a.at.empty()) throw Usage("palladion pick takes --frame N and at least one --at X,Y");
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreatePickRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      a.frame, &a.at));
+                                      a.frame, &a.at, package_hash(a).c_str()));
   const cli::Reply reply = c.call("pick", bytes(b));
   const auto* r = reply_as<W::PickReply>(reply);
   if (!print_outcome(r->outcome())) return kError;

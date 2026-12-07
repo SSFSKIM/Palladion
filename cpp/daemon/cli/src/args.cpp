@@ -3,6 +3,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <limits>
 
 namespace palladion::daemon::cli::args {
@@ -69,6 +71,25 @@ std::optional<std::int64_t> integral(double v) {
   if (!std::isfinite(v) || v != std::trunc(v) || v < -9223372036854775808.0 || v >= 9223372036854775808.0)
     return std::nullopt;
   return std::int64_t(v);
+}
+
+std::optional<std::string> package_hash(const std::filesystem::path& file, std::string& error) {
+  // The container header (palladion/ir/container.h): "PLDN", version, flags (bit 0 built), and
+  // at byte 48 the 32-byte package hash.
+  unsigned char h[80];
+  std::ifstream in(file, std::ios::binary);
+  if (!in || !in.read(reinterpret_cast<char*>(h), sizeof h)) {
+    error = "cannot read a package header from " + file.string();
+    return std::nullopt;
+  }
+  if (std::memcmp(h, "PLDN", 4) != 0 || (h[8] & 1) == 0) {
+    error = file.string() + " is not a built package";
+    return std::nullopt;
+  }
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string hex;
+  for (int i = 48; i < 80; ++i) hex += kHex[h[i] >> 4], hex += kHex[h[i] & 15];
+  return hex;
 }
 
 }  // namespace palladion::daemon::cli::args

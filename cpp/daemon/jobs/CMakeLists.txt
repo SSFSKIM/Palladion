@@ -32,3 +32,14 @@ target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
 pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire)
+
+# The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
+# (jobs_gpu_test, on this host's device).
+pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs pld_ir_build)
+target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp DEPS pld_daemon_jobs pld_ir_build LABELS gpu)
+target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+if(APPLE)
+  set_tests_properties(pld_daemon_jobs_gpu_test PROPERTIES ENVIRONMENT
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()

@@ -4,8 +4,9 @@
 // lets a test drive the same functions in process.
 //
 // The GPU device is the daemon's, created on the first job that needs it (render, sheet, keys)
-// and kept with the renderers it built, one per resolved preset: that is what an edit loop
-// finds warm. A daemon that only builds or measures never opens a device. Validation follows
+// and kept with the renderers it built, one per resolved preset, the two most recently used:
+// that is what an edit loop finds warm. Every request that names a package names its hash
+// too, and a file that holds another package is refused (PACKAGE_CHANGED). A daemon that only builds or measures never opens a device. Validation follows
 // the environment the daemon was started in: PALLADION_GPU_VALIDATION=1 turns on Vulkan
 // validation, or on Metal the debug layer that MTL_DEBUG_LAYER and MTL_SHADER_VALIDATION
 // already enabled at process start; the replies count backend errors either way.

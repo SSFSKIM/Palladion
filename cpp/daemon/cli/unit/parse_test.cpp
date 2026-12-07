@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <fstream>
 #include <limits>
 
 #include "args.h"
@@ -50,6 +51,22 @@ TEST(CliArgs, IntegralBeforeConversion) {
   EXPECT_EQ(args::integral(-9223372036854775808.0), std::numeric_limits<std::int64_t>::min());
   for (double bad : {0.5, 9223372036854775808.0, 1e300, -1e300, std::nan(""), HUGE_VAL})
     EXPECT_FALSE(args::integral(bad)) << bad;
+}
+
+TEST(CliArgs, PackageHashFromTheHeader) {
+  const auto path = std::filesystem::temp_directory_path() / "pld_cli_parse_test.pldn";
+  std::string header(128, '\0');
+  header.replace(0, 4, "PLDN");
+  header[8] = 1;  // built
+  for (int i = 0; i < 32; ++i) header[48 + i] = char(i * 8);
+  std::ofstream(path, std::ios::binary) << header;
+  std::string e;
+  EXPECT_EQ(args::package_hash(path, e), "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f8");
+  header[8] = 0;  // the wire form carries no hash
+  std::ofstream(path, std::ios::binary) << header;
+  EXPECT_FALSE(args::package_hash(path, e));
+  std::filesystem::remove(path);
+  EXPECT_FALSE(args::package_hash(path, e));
 }
 
 TEST(CliJson, SurrogatePairsDecodeToOneCodePoint) {

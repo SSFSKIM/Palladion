@@ -2,6 +2,7 @@
 // is never read from a prefix of what was typed.
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,5 +27,9 @@ std::optional<double> seconds(std::string_view text);
 
 /// A JSON number that is an integer int64 holds exactly (a frame descriptor's frame).
 std::optional<std::int64_t> integral(double v);
+
+/// The package hash in a built .pldn's container header (BuildReply.package_hash), as 64
+/// lowercase hex digits; nothing, with `error` set, for a file that is not a built package.
+std::optional<std::string> package_hash(const std::filesystem::path& file, std::string& error);
 
 }  // namespace palladion::daemon::cli::args

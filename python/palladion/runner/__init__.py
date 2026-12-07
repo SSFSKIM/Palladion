@@ -114,6 +114,7 @@ class Runner:
     project: Path
     blob_root: Path | None = None
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
+    package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
 
@@ -162,7 +163,8 @@ class Runner:
         o = r.Outcome()
         extra = {}
         if o and o.Ok():
-            extra = {"package": r.Package().decode(), "package_hash": r.PackageHash().decode(),
+            self.package_hash = r.PackageHash().decode()
+            extra = {"package": r.Package().decode(), "package_hash": self.package_hash,
                      "ir_hash": r.IrHash().decode(), "frames": r.Frames(), "rate": [r.RateNum(), r.RateDen()]}
         extra["typeset_calls"] = r.TypesetCalls()
         self._record("build", dt, o, extra)
@@ -180,10 +182,12 @@ class Runner:
                entity: bool = False) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
         st = self._settings(b, preset, size)
         J.RenderRequestStart(b)
         J.RenderRequestAddJobsSchema(b, sid)
         J.RenderRequestAddPackage(b, pkg)
+        J.RenderRequestAddPackageHash(b, ph)
         J.RenderRequestAddSettings(b, st)
         J.RenderRequestAddOut(b, o)
         J.RenderRequestAddReuse(b, reuse)
@@ -202,10 +206,12 @@ class Runner:
     def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int]) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
         st = self._settings(b, preset, size)
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
         J.SheetRequestAddPackage(b, pkg)
+        J.SheetRequestAddPackageHash(b, ph)
         J.SheetRequestAddSettings(b, st)
         J.SheetRequestAddOut(b, o)
         J.SheetRequestAddCells(b, 12)
@@ -222,10 +228,11 @@ class Runner:
 
     def lint(self, package: Path, out: Path) -> bool:
         b = flatbuffers.Builder(256)
-        sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
+        sid, pkg, ph = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(self.package_hash)
         J.LintRequestStart(b)
         J.LintRequestAddJobsSchema(b, sid)
         J.LintRequestAddPackage(b, pkg)
+        J.LintRequestAddPackageHash(b, ph)
         b.Finish(J.LintRequestEnd(b))
         payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
         r = J.LintReply.GetRootAs(payload, 0)
@@ -240,9 +247,11 @@ class Runner:
     def dump(self, package: Path, out: Path) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph = b.CreateString(self.package_hash)
         J.DumpRequestStart(b)
         J.DumpRequestAddJobsSchema(b, sid)
         J.DumpRequestAddPackage(b, pkg)
+        J.DumpRequestAddPackageHash(b, ph)
         J.DumpRequestAddOut(b, o)
         b.Finish(J.DumpRequestEnd(b))
         payload, dt = self._job("dump", bytes(b.Output()), (), "DumpReply")
