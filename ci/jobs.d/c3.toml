@@ -1,0 +1,10 @@
+# C3's jobs (composite: docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md).
+
+[[job]]
+# V1 M2: a read as a kernel leaf against a time leaf through the snapshot producer, timed
+# under the machine's measurement lock (perf/workloads/read_leaf/). A measurement, not in premerge.
+name = "v1-read-leaf"
+hosts = ["mini", "l4"]
+timed = true
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-ir > /dev/null && perf/workloads/read_leaf/run.sh "$PALLADION_ARTIFACTS"'
+timeout = 60
