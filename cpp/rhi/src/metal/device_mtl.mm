@@ -21,6 +21,11 @@
 //  * Pipeline state Metal keeps on the encoder (depth-stencil state, cull mode, winding) lives in the RHI pipeline
 //    and is applied by setPipeline; threads per threadgroup come from the module's generated entry points.
 //  * Copies and fills run on a compute encoder (Metal 4 has no blit encoder).
+//  * Autorelease pools: the caller needs none (rhi.h). Metal and the driver autorelease objects on the recording
+//    thread (encoders, labels, a released device's allocators), and with no pool in place they are never released, so
+//    every entry point that reaches Metal drains a pool of its own (Pool), and a pass one from its begin to its end
+//    (PassPool), which covers the calls recording into it without a pool per draw. The blocks Metal runs on its
+//    threads drain one too: commit feedback in the block, completion notifications by their queue.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -43,12 +48,36 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <string>
 #include <vector>
 
+// What @autoreleasepool compiles to (clang's ARC specification, "Runtime support"), for a pool that spans a scope.
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void*);
+
 namespace palladion::rhi::detail {
 namespace {
+
+// An autorelease pool around one entry point's work (the file's header comment).
+struct Pool {
+    void* token = objc_autoreleasePoolPush();
+    Pool() = default;
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
+    ~Pool() { objc_autoreleasePoolPop(token); }
+};
+// A pool that spans a pass, from its begin to its end (two calls): it covers the calls recording into the pass, which
+// take none of their own (the debug layer autoreleases in draws and dispatches).
+struct PassPool {
+    void* token = nullptr;
+    void open() { token = objc_autoreleasePoolPush(); }
+    void close() {
+        if (token) objc_autoreleasePoolPop(token);
+        token = nullptr;
+    }
+};
 
 constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 hold bind groups, 20.. vertex buffers
 static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
@@ -121,7 +150,7 @@ MTLVertexFormat toMtl(VertexFormat f) {
     }
     return MTLVertexFormatUInt4;
 }
-NSString* str(const char* s) { return [NSString stringWithUTF8String:s ? s : ""]; }
+NSString* str(const char* s) { return [[NSString alloc] initWithUTF8String:s ? s : ""]; }  // not autoreleased
 
 class MtlDev;
 
@@ -195,6 +224,7 @@ struct MtlNative final : NativePass {
     MtlEnc* enc = nullptr;
     MtlBarrier barrier;
     bool open = false;
+    PassPool pool;
     void end() override;
 };
 
@@ -205,6 +235,7 @@ struct MtlRPass final : RenderPass {
     MTLGPUAddress indexAddress = 0;
     uint64_t indexLength = 0;
     MTLIndexType indexType = MTLIndexTypeUInt32;
+    PassPool pool;
     void setPipeline(RenderPipeline*) override;
     void setBindGroup(uint32_t, BindGroup*) override;
     void setVertexBuffer(uint32_t, Buffer*, uint64_t) override;
@@ -223,6 +254,7 @@ struct MtlCPass final : ComputePass {
     MtlEnc* enc = nullptr;
     id<MTL4ComputeCommandEncoder> ce;
     MtlCPipe* pipe = nullptr;
+    PassPool pool;
     void setPipeline(ComputePipeline*) override;
     void setBindGroup(uint32_t, BindGroup*) override;
     void dispatch(uint32_t, uint32_t, uint32_t) override;
@@ -408,6 +440,13 @@ public:
     bool apiValidation = false;  // the debug layer (MTL_DEBUG_LAYER=1), with or without shader validation
     bool init(const DeviceOptions&);
     bool checkManifest();
+    // Releasing the members autoreleases too (command allocators, the residency set), after the destructor's body:
+    // a destroying delete puts the whole destruction inside one pool.
+    void operator delete(MtlDev* d, std::destroying_delete_t) {
+        Pool pool;
+        d->~MtlDev();
+        ::operator delete(d);
+    }
     ~MtlDev() override {
         if (lastSerial) wait(lastSerial);
         drainFeedback(lastSerial);  // the GPU errors of every submission
@@ -558,10 +597,12 @@ public:
     SubmitSerial submit(CommandEncoder*) override;
     bool completed(SubmitSerial s) override { return s <= event.signaledValue; }
     void wait(SubmitSerial s) override {
+        Pool pool;
         while (![event waitUntilSignaledValue:s timeoutMS:60000])
             std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
     }
     void notifyCompleted(SubmitSerial s, std::function<void()> fn) override {
+        Pool pool;
         [event notifyListener:listener
                       atValue:s
                         block:^(id<MTLSharedEvent>, uint64_t) {
@@ -578,6 +619,7 @@ public:
         return static_cast<MtlBuf*>(b)->buf.contents;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
+        Pool pool;
         if (!caps_.timestamps) return false;
         if (!completed(s)) {
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
@@ -660,8 +702,11 @@ bool MtlDev::init(const DeviceOptions& opt) {
     }
     [queue addResidencySet:residency];
     event = [device newSharedEvent];
+    // Each notification drains a pool, whatever Metal runs on the queue around the block.
     listener = [[MTLSharedEventListener alloc]
-        initWithDispatchQueue:dispatch_queue_create("palladion.rhi.metal.completion", DISPATCH_QUEUE_SERIAL)];
+        initWithDispatchQueue:dispatch_queue_create("palladion.rhi.metal.completion",
+                                                    dispatch_queue_attr_make_with_autorelease_frequency(
+                                                        DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM))];
 
     bindArena = [device newBufferWithLength:kBindArenaBytes options:MTLResourceStorageModeShared];
     bindArena.label = @"rhi bind groups";
@@ -764,6 +809,7 @@ MTLTextureUsage textureUsage(uint32_t usage) {
 }
 
 Texture* MtlDev::createTexture(const TextureDesc& d) {
+    Pool pool;
     if (!checkTextureDesc(errors, d, caps_)) return nullptr;
     MTLTextureDescriptor* td = [MTLTextureDescriptor new];
     td.textureType = textureType(d.dimension, d.sampleCount);
@@ -789,6 +835,7 @@ Texture* MtlDev::createTexture(const TextureDesc& d) {
 }
 
 Texture* MtlDev::createTextureView(Texture* parent, const TextureViewDesc& v) {
+    Pool pool;
     auto* p = static_cast<MtlTex*>(parent);
     if (!p || !checkTextureViewDesc(errors, *p, v)) return nullptr;
     id<MTLTexture> view = [p->tex newTextureViewWithPixelFormat:p->tex.pixelFormat
@@ -811,6 +858,7 @@ Texture* MtlDev::createTextureView(Texture* parent, const TextureViewDesc& v) {
 }
 
 Texture* MtlDev::importTexture(const TextureDesc& d, const ExternalImage& e) {
+    Pool pool;
     auto surface = static_cast<IOSurfaceRef>(e.ioSurface);
     if (!checkTextureDesc(errors, d, caps_)) return nullptr;
     const size_t planes = surface ? IOSurfaceGetPlaneCount(surface) : 0;
@@ -857,6 +905,7 @@ Texture* MtlDev::importTexture(const TextureDesc& d, const ExternalImage& e) {
 }
 
 Buffer* MtlDev::createBuffer(const BufferDesc& d) {
+    Pool pool;
     if (!checkBufferDesc(errors, d)) return nullptr;
     // Unified memory: shared storage serves uploads, GPU use and readback alike.
     id<MTLBuffer> buf = [device newBufferWithLength:d.size options:MTLResourceStorageModeShared];
@@ -873,6 +922,7 @@ Buffer* MtlDev::createBuffer(const BufferDesc& d) {
 }
 
 Sampler* MtlDev::createSampler(const SamplerDesc& d) {
+    Pool pool;
     if (!checkSamplerDesc(errors, d)) return nullptr;
     MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
     sd.minFilter = d.minFilter == Filter::Linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
@@ -895,6 +945,7 @@ Sampler* MtlDev::createSampler(const SamplerDesc& d) {
 }
 
 BindGroup* MtlDev::createBindGroup(const BindGroupDesc& d) {
+    Pool pool;
     auto* g = new MtlGroup;
     if (!fillGroup(errors, d, g, caps_.maxArrayCount)) {
         delete g;
@@ -935,6 +986,7 @@ BindGroup* MtlDev::createBindGroup(const BindGroupDesc& d) {
 }
 
 ShaderModule* MtlDev::createShaderModule(const ShaderModuleDesc& d) {
+    Pool pool;
     const bool perEntry = !d.codePerEntry.empty();
     if (perEntry ? d.codePerEntry.size() != d.entryPoints.size() : d.code.empty()) {
         errors.report("shader module '%s': no Metal Shading Language for this backend (a //! targets spirv module)",
@@ -986,6 +1038,7 @@ MTL4LibraryFunctionDescriptor* function(MtlModule* m, const char* name) {
 }
 
 RenderPipeline* MtlDev::createRenderPipeline(const RenderPipelineDesc& d) {
+    Pool pool;
     auto* vs = static_cast<MtlModule*>(d.vertex.module);
     auto* fs = static_cast<MtlModule*>(d.fragment.module);
     const ShaderEntryPoint* ve = vs ? vs->find(d.vertex.entryPoint) : nullptr;
@@ -1070,6 +1123,7 @@ RenderPipeline* MtlDev::createRenderPipeline(const RenderPipelineDesc& d) {
 }
 
 ComputePipeline* MtlDev::createComputePipeline(const ComputePipelineDesc& d) {
+    Pool pool;
     auto* cs = static_cast<MtlModule*>(d.compute.module);
     const ShaderEntryPoint* e = cs ? cs->find(d.compute.entryPoint) : nullptr;
     if (!e || e->stage != kStageCompute || d.bindGroupLayouts.size() > kMaxBindGroups) {
@@ -1141,6 +1195,7 @@ void MtlDev::addUpload(Upload u, const Use& use, SyncState& st) {
 }
 
 void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t size) {
+    Pool pool;
     if (!checkWriteBuffer(errors, b, offset, size) || size == 0) return;
     auto* x = static_cast<MtlBuf*>(b);
     if (!checkUploadTarget(errors, x->sync, b->desc.label)) return;
@@ -1154,6 +1209,7 @@ void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t 
 }
 
 void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
+    Pool pool;
     if (!checkWriteTexture(errors, t, bytesPerRow)) return;
     auto* v = static_cast<MtlTex*>(t);
     auto* x = static_cast<MtlTex*>(v->root);
@@ -1170,6 +1226,7 @@ void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
 }
 
 CommandEncoder* MtlDev::beginCommands(Queue queue) {
+    Pool pool;
     if (open) {
         errors.report("beginCommands while another encoder is being recorded (submit it first)");
         return nullptr;
@@ -1213,7 +1270,9 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         e->cp.ce = nil;
         e->np.open = false;
         e->rules.end();
+        for (PassPool* p : {&e->rp.pool, &e->cp.pool, &e->np.pool}) p->close();  // before this call's own
     }
+    Pool pool;
     [e->cmd endCommandBuffer];
     const SubmitSerial serial = ++lastSerial;
     id<MTL4CommandBuffer> cmds[2];
@@ -1306,13 +1365,15 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     MTL4CommitOptions* opts = [MTL4CommitOptions new];
     std::shared_ptr<Feedback> fbState = feedback;  // the handler's own reference: it may outlive the device
     [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
-      {
-          std::lock_guard lock(fbState->mutex);
-          if (fb.error) fbState->gpuErrors.emplace_back(fb.error.localizedDescription.UTF8String);
-          fbState->early.insert(serial);
-          while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
+      @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
+          {
+              std::lock_guard lock(fbState->mutex);
+              if (NSError* error = fb.error) fbState->gpuErrors.emplace_back(error.localizedDescription.UTF8String);
+              fbState->early.insert(serial);
+              while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
+          }
+          fbState->cv.notify_all();
       }
-      fbState->cv.notify_all();
     }];
     [queue commit:cmds count:count options:opts];
     [queue signalEvent:event value:serial];
@@ -1446,6 +1507,7 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
         return nullptr;
     }
     markTablesPending(d.bindGroups, kStageVertex | kStageFragment);
+    rp.pool.open();
     MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
     for (size_t i = 0; i < d.color.size(); ++i) {
         const ColorAttachment& c = d.color[i];
@@ -1494,6 +1556,7 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
         return nullptr;
     }
     markTablesPending(d.bindGroups, kStageCompute);
+    cp.pool.open();
     cp.ce = [cmd computeCommandEncoder];
     cp.ce.label = str(d.label);
     cp.pipe = nullptr;
@@ -1503,6 +1566,7 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
 }
 
 void MtlEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
+    Pool pool;
     if (!outsidePass("copyTextureToBuffer") || !checkCopyTextureToBuffer(errors(), src, dst, dstOffset, bytesPerRow) ||
         (copyOnly && !checkCopyQueueTextureToBuffer(errors(), src, dstOffset)))
         return;
@@ -1523,6 +1587,7 @@ void MtlEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, 
 }
 
 void MtlEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
+    Pool pool;
     if (!outsidePass("copyBufferToBuffer") || !checkCopyBufferToBuffer(errors(), src, so, dst, dso, size)) return;
     std::vector<Use> uses = {copySourceUse(src), copyDestinationUse(dst)};
     id<MTL4ComputeCommandEncoder> ce = copyEncoder("copyBufferToBuffer", uses);
@@ -1532,6 +1597,7 @@ void MtlEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t 
 }
 
 void MtlEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
+    Pool pool;
     if (!outsidePass("clearBuffer") || !checkClearBuffer(errors(), b, offset, size)) return;
     std::vector<Use> uses = {clearUse(b)};
     id<MTL4ComputeCommandEncoder> ce = copyEncoder("clearBuffer", uses);
@@ -1541,6 +1607,7 @@ void MtlEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
 }
 
 uint32_t MtlEnc::writeTimestamp() {
+    Pool pool;
     if (!dev->caps_.timestamps || copyOnly || !outsidePass("writeTimestamp")) return ~0u;
     const uint32_t index = timestampCount++;
     if (index / kTimestampsPerHeap >= heaps.size()) {
@@ -1573,6 +1640,7 @@ NativePass* MtlEnc::beginNativePass(const NativePassDesc& d) {
     if (!appendNativeUses(errors(), uses, d, true) || !admitUses(errors(), uses, stateOf, d.label, false))
         return nullptr;
     rules.beginNative(d);
+    np.pool.open();  // the native pass's own Metal calls, too
     // The oracle waits before every stage a native pass can use.
     np.barrier = plan(uses, MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit);
     np.enc = this;
@@ -1586,6 +1654,7 @@ void MtlNative::end() {
     }
     open = false;
     enc->rules.end();
+    pool.close();
 }
 
 void MtlEnc::handOff(Texture* t) {
@@ -1680,6 +1749,7 @@ void MtlRPass::end() {
     [re endEncoding];
     re = nil;
     enc->rules.end();
+    pool.close();
 }
 
 void MtlCPass::setPipeline(ComputePipeline* p) {
@@ -1708,6 +1778,7 @@ void MtlCPass::end() {
     [ce endEncoding];
     ce = nil;
     enc->rules.end();
+    pool.close();
 }
 
 }  // namespace
@@ -1725,6 +1796,7 @@ std::unique_ptr<Device> createMetalDevice(const DeviceOptions& opt) {
 // The native seam (palladion/rhi/metal/native.h).
 namespace palladion::rhi::metal {
 using detail::MtlDev;
+using detail::Pool;
 
 id<MTLDevice> device(Device& d) { return static_cast<MtlDev&>(d).device; }
 id<MTL4Compiler> compiler(Device& d) { return static_cast<MtlDev&>(d).compiler; }
@@ -1740,13 +1812,16 @@ id<MTL4CommandBuffer> commandBuffer(NativePass* p) {
     auto* n = static_cast<detail::MtlNative*>(p);
     return n && n->open ? n->enc->cmd : nil;
 }
-void beginEncoder(NativePass* p, id<MTL4CommandEncoder> encoder) {
+void beginEncoder(NativePass* p, id<MTL4CommandEncoder> encoder) {  // inside the native pass's pool
     auto* n = static_cast<detail::MtlNative*>(p);
     if (!n || !n->open) return;
     n->barrier.encode(encoder);
 }
 
-void makeResident(Device& d, id<MTLAllocation> a) { static_cast<MtlDev&>(d).track(a); }
+void makeResident(Device& d, id<MTLAllocation> a) {
+    Pool pool;
+    static_cast<MtlDev&>(d).track(a);
+}
 void releaseLater(Device& d, id<MTLAllocation> allocation, id object) {
     auto& m = static_cast<MtlDev&>(d);
     m.garbage.push_back({m.nextSerial(), allocation, object});

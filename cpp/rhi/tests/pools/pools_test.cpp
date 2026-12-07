@@ -1,0 +1,270 @@
+// The Metal backend manages autorelease pools itself (rhi.h, Device): a C++ caller records, submits, waits and reads
+// back frame after frame on a thread with no pool, and nothing the backend or Metal autoreleases on that thread or on
+// the backend's own threads (the completion listener's queue, commit-feedback and notify blocks) is left behind.
+//
+// Frames: 2500, two in flight (FrameSlots), each with an upload, a compute pass, a render pass, a texture and a buffer
+// readback, a bind group made and destroyed, and a notification. Two checks on them:
+//  * No missing pool: NoThreadMissesAPool runs FramesDoNotGrow again in child processes with OBJC_DEBUG_MISSING_POOLS=YES
+//    (read when the Objective-C runtime starts, so it is set before the child execs), which makes the runtime report
+//    every object autoreleased with no pool in place, on any thread; any report fails. Once as the renderer runs, once
+//    under the debug layer (MTL_DEBUG_LAYER=1), which autoreleases inside draws and dispatches. Not under shader
+//    validation: its layer autoreleases with no pool in place on Metal's completion thread, in its own commit-feedback
+//    block, beyond any code of the backend's.
+//  * No growth: FramesDoNotGrow compares malloc's bytes in use across every zone (malloc_zone_statistics) after 500
+//    frames of warm-up and after the rest, both sampled with every frame retired. An object autoreleased with no pool
+//    in place is never released (without the debug switch the runtime makes a pool for the thread that is drained only
+//    when the thread exits), so without the backend's pools each frame leaves its encoders and labels behind: about
+//    450 bytes a frame here, measured. With them the bytes in use still rise by 100-200 KiB, flattening: libdispatch's
+//    per-thread caches of continuations, filled by Metal's own dispatch_async on each commit, which are bounded. The
+//    threshold, 384 KiB over 2000 frames (under 200 bytes a frame), lies between the two.
+#include "palladion/rhi/frames.h"
+#include "palladion/rhi/rhi.h"
+#include "palladion/rhi/shader.h"
+#include "palladion/shaders/pld_rhi_pools_shaders.h"
+
+#include <gtest/gtest.h>
+#include <mach-o/dyld.h>
+#include <malloc/malloc.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+extern char** environ;
+
+namespace {
+
+using namespace palladion::rhi;
+namespace sh = palladion::rhi::pools;
+
+constexpr uint32_t kWarmup = 500, kFrames = 2500;
+constexpr uint64_t kGrowthLimit = 384 * 1024;
+constexpr uint32_t kSize = 16, kRowBytes = 256, kWords = 64;
+
+bool requireGpu() {
+    const char* r = std::getenv("PALLADION_REQUIRE_GPU");
+    return r && std::strcmp(r, "1") == 0;
+}
+
+std::unique_ptr<Device> metalDevice() {
+    DeviceOptions o;
+    o.validation = false;  // the renderer's configuration: no debug layer
+    return createDevice(Backend::Metal, o);
+}
+
+size_t mallocInUse() {
+    malloc_statistics_t s{};
+    malloc_zone_statistics(nullptr, &s);  // every zone
+    return s.size_in_use;
+}
+
+// Renders the frames on `d`, sampling malloc's bytes in use after `kWarmup` frames and at the end, both with every
+// frame retired. Returns the frames whose read-back values were wrong.
+uint32_t renderFrames(Device& d, size_t& afterWarmup, size_t& atEnd) {
+    std::vector<std::function<void()>> cleanup;
+    auto keep = [&](auto* x) {
+        if (x) cleanup.push_back([&d, x] { d.destroy(x); });
+        return x;
+    };
+    const ShaderSource& src = sh::pools();
+    BindGroupLayout* stepLayout = keep(createBindGroupLayout(d, src, 0));
+    BindGroupLayout* shadeLayout = keep(createBindGroupLayout(d, src, 1));
+    ShaderModule* mod = keep(createShaderModule(d, src));
+    BindGroupLayout* stepLayouts[] = {stepLayout};
+    ComputePipelineDesc cd;
+    cd.compute = {mod, "csStep"};
+    cd.bindGroupLayouts = stepLayouts;
+    cd.label = "step";
+    ComputePipeline* step = keep(d.createComputePipeline(cd));
+    BindGroupLayout* shadeLayouts[] = {stepLayout, shadeLayout};
+    ColorTargetState target;
+    target.format = Format::RGBA8Unorm;
+    RenderPipelineDesc rd;
+    rd.vertex = {mod, "vsFullscreen"};
+    rd.fragment = {mod, "fsShade"};
+    rd.bindGroupLayouts = shadeLayouts;
+    rd.colorTargets = std::span<const ColorTargetState>(&target, 1);
+    rd.label = "shade";
+    RenderPipeline* shade = keep(d.createRenderPipeline(rd));
+    Buffer* data = keep(d.createBuffer({kWords * 4, kBufStorage | kBufCopySrc | kBufCopyDst, "data"}));
+    Texture* image = keep(d.createTexture({Format::RGBA8Unorm, kSize, kSize, 1, kTexRenderAttachment | kTexCopySrc, "image"}));
+    struct Slot {
+        Buffer* uniforms;
+        Buffer* words;
+        Buffer* pixels;
+        const uint32_t* wordsMapped;
+        const uint8_t* pixelsMapped;
+    };
+    std::vector<Slot> slots(2);
+    for (Slot& s : slots) {
+        s.uniforms = keep(d.createBuffer({16, kBufUniform | kBufCopyDst, "uniforms"}));
+        s.words = keep(d.createBuffer({kWords * 4, kBufReadback | kBufCopyDst, "words"}));
+        s.pixels = keep(d.createBuffer({uint64_t(kRowBytes) * kSize, kBufReadback | kBufCopyDst, "pixels"}));
+        s.wordsMapped = static_cast<const uint32_t*>(d.mapRead(s.words));
+        s.pixelsMapped = static_cast<const uint8_t*>(d.mapRead(s.pixels));
+    }
+    const BindGroupEntry shadeEntry{0, data};
+    BindGroup* shadeData = keep(d.createBindGroup({shadeLayout, std::span(&shadeEntry, 1), "shade"}));
+    if (!step || !shade || !data || !image || !shadeData) {
+        ADD_FAILURE() << "setup failed";
+        for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
+        return kFrames;
+    }
+
+    std::atomic<uint32_t> wrong{0};
+    {
+        CommandEncoder* enc = d.beginCommands();
+        enc->clearBuffer(data, 0, kWords * 4);
+        d.wait(d.submit(enc));
+    }
+    {
+        FrameSlots frames(d, uint32_t(slots.size()));
+        for (uint32_t f = 0; f < kFrames; ++f) {
+            if (f == kWarmup) {
+                frames.drain();
+                afterWarmup = mallocInUse();
+            }
+            const uint32_t k = frames.acquire();
+            Slot& s = slots[k];
+            const uint32_t add[4] = {f + 1, 0, 0, 0};
+            d.writeBuffer(s.uniforms, 0, add, sizeof add);
+            const BindGroupEntry entries[] = {{0, s.uniforms}, {1, data}};
+            BindGroup* stepGroup = d.createBindGroup({stepLayout, entries, "step"});
+            CommandEncoder* enc = d.beginCommands();
+            BindGroup* stepGroups[] = {stepGroup};
+            ComputePass* c = enc->beginComputePass({stepGroups, "step"});
+            c->setPipeline(step);
+            c->setBindGroup(0, stepGroup);
+            c->dispatch(1);
+            c->end();
+            ColorAttachment ca;
+            ca.texture = image;
+            BindGroup* shadeGroups[] = {shadeData};
+            RenderPassDesc rp;
+            rp.color = std::span(&ca, 1);
+            rp.bindGroups = shadeGroups;
+            rp.label = "shade";
+            RenderPass* r = enc->beginRenderPass(rp);
+            r->setPipeline(shade);
+            r->setBindGroup(1, shadeData);
+            r->draw(3);
+            r->end();
+            enc->copyBufferToBuffer(data, 0, s.words, 0, kWords * 4);
+            enc->copyTextureToBuffer(image, s.pixels, 0, kRowBytes);
+            const SubmitSerial serial = d.submit(enc);
+            d.destroy(stepGroup);
+            // After frame f, word x holds the sum over frames 0..f of (frame + 1 + x).
+            const uint32_t n = f + 1;
+            frames.release(k, serial, [&wrong, &s, n] {
+                bool ok = true;
+                for (uint32_t x = 0; x < kWords; ++x) ok = ok && s.wordsMapped[x] == n * (n + 1) / 2 + n * x;
+                for (uint32_t x = 0; x < kSize; ++x) {
+                    const uint32_t v = n * (n + 1) / 2 + n * x;
+                    ok = ok && s.pixelsMapped[(kSize / 2) * kRowBytes + x * 4] == (v & 255u) &&
+                         s.pixelsMapped[(kSize / 2) * kRowBytes + x * 4 + 1] == ((v >> 8) & 255u);
+                }
+                if (!ok) ++wrong;
+            });
+        }
+        frames.drain();
+        atEnd = mallocInUse();
+    }
+    for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
+    return wrong.load();
+}
+
+class MetalPools : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dev_ = metalDevice();
+        if (!dev_) {
+            if (requireGpu()) FAIL() << "no Metal device, and PALLADION_REQUIRE_GPU=1";
+            GTEST_SKIP() << "no Metal device here";
+        }
+    }
+    std::unique_ptr<Device> dev_;
+};
+
+TEST_F(MetalPools, FramesDoNotGrow) {
+    size_t afterWarmup = 0, atEnd = 0;
+    const uint32_t before = dev_->errorCount();
+    EXPECT_EQ(renderFrames(*dev_, afterWarmup, atEnd), 0u) << "frames whose read-back values were wrong";
+    EXPECT_EQ(dev_->errorCount(), before) << "backend or interface errors";
+    const long long growth = (long long)atEnd - (long long)afterWarmup;
+    std::printf("malloc bytes in use: %zu after %u frames, %zu after %u (%+lld)\n", afterWarmup, kWarmup, atEnd,
+                kFrames, growth);
+    EXPECT_LT(growth, (long long)kGrowthLimit) << "live memory grew across " << kFrames - kWarmup << " frames";
+}
+
+// Runs FramesDoNotGrow in a child: this binary, filtered to it, with the runtime's missing-pool reports on, Metal's
+// validation switches as `metalEnv` gives them, and the rest of this process's environment. Returns its output.
+std::string runChild(std::vector<std::string> metalEnv, int& status) {
+    char path[4096];
+    uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size) != 0) return "no executable path";
+    std::vector<std::string> env = std::move(metalEnv);
+    env.emplace_back("OBJC_DEBUG_MISSING_POOLS=YES");
+    for (char** e = environ; *e; ++e) {
+        const std::string_view v = *e;
+        if (!v.starts_with("OBJC_DEBUG_MISSING_POOLS=") && !v.starts_with("MTL_DEBUG_LAYER") &&
+            !v.starts_with("MTL_SHADER_VALIDATION") && !v.starts_with("GTEST_"))
+            env.emplace_back(v);
+    }
+    std::vector<char*> envp;
+    for (std::string& e : env) envp.push_back(e.data());
+    envp.push_back(nullptr);
+    std::string filter = "--gtest_filter=MetalPools.FramesDoNotGrow";
+    char* argv[] = {path, filter.data(), nullptr};
+    int out[2];
+    if (pipe(out) != 0) return "no pipe";
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, out[1], STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&actions, out[0]);
+    pid_t pid = 0;
+    const int spawned = posix_spawn(&pid, path, &actions, nullptr, argv, envp.data());
+    posix_spawn_file_actions_destroy(&actions);
+    close(out[1]);
+    std::string output;
+    if (spawned == 0) {
+        char buf[4096];
+        for (ssize_t n; (n = read(out[0], buf, sizeof buf)) > 0;) output.append(buf, size_t(n));
+    } else {
+        output = std::string("posix_spawn: ") + std::strerror(spawned);
+    }
+    close(out[0]);
+    status = -1;
+    if (spawned == 0) waitpid(pid, &status, 0);
+    return output;
+}
+
+TEST_F(MetalPools, NoThreadMissesAPool) {
+    dev_.reset();  // each child makes its own
+    const std::pair<const char*, std::vector<std::string>> runs[] = {
+        {"as the renderer runs", {}},
+        {"under the debug layer", {"MTL_DEBUG_LAYER=1"}},
+    };
+    for (const auto& [name, metalEnv] : runs) {
+        int status = 0;
+        const std::string output = runChild(metalEnv, status);
+        const std::string shown = output.substr(0, 4000);  // a failure's first reports
+        EXPECT_EQ(output.find("MISSING POOLS"), std::string::npos) << name << ":\n" << shown;
+        EXPECT_EQ(output.find("autoreleased with no pool in place"), std::string::npos) << name;
+        EXPECT_NE(output.find("[  PASSED  ] 1 test"), std::string::npos) << name << ": the child did not pass:\n" << shown;
+        EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << name << ": exit status " << status;
+    }
+}
+
+}  // namespace
