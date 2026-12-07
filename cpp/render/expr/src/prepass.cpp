@@ -51,17 +51,12 @@ std::uint64_t Outputs::bytes() const { return index_offset(steps); }
 
 namespace {
 
-/// Creating shader modules and pipelines from worker threads waits for K2.c's RHI
-/// contract (rhi.h's "Threads:" rule). Until then workers emit, and the recording
-/// thread creates when a surface is first recorded.
-constexpr bool kCreateOffRecordingThread = false;
-
 struct Kernel {
   bool derivatives = false;  // EmitOptions::derivative_stream
   std::optional<std::uint32_t> nonce;  // EmitOptions::nonce (benchmarks)
   std::mutex m;
   std::condition_variable cv;
-  bool emitted = false, created = false;
+  bool created = false;  // emitted, and its module and pipeline made (or rejected)
   std::vector<std::uint8_t> code;  // SPIR-V words or MSL text
   rhi::ShaderModule* module = nullptr;
   rhi::ComputePipeline* pipeline = nullptr;
@@ -159,7 +154,7 @@ struct Prepass::Impl {
     eo.metal_fast_math = options.metal_fast_math;
     eo.nonce = k.nonce;
     eo.derivative_stream = k.derivatives;
-    if (backend == rhi::Backend::Metal) {  // no device access off the recording thread
+    if (backend == rhi::Backend::Metal) {  // the backend is copied: caps() is the recording thread's
       const std::string msl = emit_msl(l, eo);
       k.code.assign(msl.begin(), msl.end());
     } else {
@@ -171,7 +166,7 @@ struct Prepass::Impl {
 
   void create(Kernel& k) {
     const rhi::ShaderEntryPoint entry{kKernelEntry, rhi::kStageCompute, {abi::kGroupSize, 1, 1}, kernel_bindings()};
-    const rhi::ShaderModuleDesc md{k.code, std::span(&entry, 1), "expr kernel"};
+    const rhi::ShaderModuleDesc md{k.code, std::span(&entry, 1), "expr kernel", {}};
     k.module = dev.createShaderModule(md);
     if (k.module) {
       rhi::BindGroupLayout* layouts[] = {layout};
@@ -191,27 +186,25 @@ struct Prepass::Impl {
         std::tie(k, l) = queue.front();
         queue.pop_front();
       }
+      // Emission and creation both run here: rhi.h lets createShaderModule and
+      // createComputePipeline run on any thread, concurrently with recording.
       emit(*k, *l);
-      if (kCreateOffRecordingThread) create(*k);
+      create(*k);
       {
         std::lock_guard lock(k->m);
-        k->emitted = true;
-        k->created = kCreateOffRecordingThread;
+        k->created = true;
       }
       k->cv.notify_all();
     }
   }
 
-  /// The kernel's pipeline, waiting for its compile if it is still running.
+  /// The kernel's pipeline, waiting for its compile if it is still running (a kernel
+  /// preset never substitutes the interpreter).
   rhi::ComputePipeline* pipeline(Kernel& k) {
     std::unique_lock lock(k.m);
     if (!k.created) {
       ++stats.compile_waits;
-      k.cv.wait(lock, [&] { return k.emitted; });
-      if (!k.created) {
-        create(k);
-        k.created = true;
-      }
+      k.cv.wait(lock, [&] { return k.created; });
     }
     return k.pipeline;
   }

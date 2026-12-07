@@ -29,7 +29,7 @@ pld_shader_library(pld_render_expr_test_shaders NAMESPACE palladion::render::exp
 target_link_libraries(pld_render_expr_gpu_test PRIVATE pld_render_expr_test_shaders)
 
 # The evaluator from the preset, and its place in the preset key (no GPU).
-pld_test(pld_render_expr_preset_test SOURCES tests/preset_test.cpp DEPS pld_render_expr_gpu)
+pld_test(pld_render_expr_preset_test SOURCES tests/preset_test.cpp DEPS pld_render_expr_gpu pld_rhi_preset)
 
 # FD16's measurements (edit latency, frame cost per 2^20 samples), run by tools/run_bench.sh.
 add_executable(pld-expr-bench tools/pld_expr_bench.cpp)

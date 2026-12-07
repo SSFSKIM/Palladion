@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -24,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <thread>
 
 #include "check.h"
 #include "palladion/eval/expr_ops.h"
@@ -556,18 +558,34 @@ TEST_F(Gpu, KernelPresetWaitsAndNeverInterprets) {
   const SurfaceDef d = sphere();
   auto s = pp->prepare(d.graph, d.out, 2, err);
   ASSERT_TRUE(s) << err;
-  // Until the recording thread has the pipeline, the surface is not ready, and recording it waits.
+  // While its kernel compiles (milliseconds, on a worker), the surface is not ready, and
+  // recording it waits for the kernel; the interpreter never stands in.
   EXPECT_FALSE(pp->ready(*s));
   const float t = 0;
   rhi::CommandEncoder* enc = dev().beginCommands();
-  pp->record(*enc, *s, d.grid, std::span(&t, 1));
+  EXPECT_TRUE(pp->record(*enc, *s, d.grid, std::span(&t, 1)).buffer);
   dev().wait(dev().submit(enc));
   EXPECT_TRUE(pp->ready(*s));
-  const PrepassStats st = pp->stats();
+  PrepassStats st = pp->stats();
   EXPECT_EQ(st.compile_waits, 1u);
   EXPECT_EQ(st.kernel_dispatches, 1u);
   EXPECT_EQ(st.tape_dispatches, 0u);
   EXPECT_EQ(st.kernels_compiled, 1u);
+
+  // The workers create the pipeline without the recording thread: a new structure becomes
+  // ready with no recording at all, and then records without waiting.
+  const SurfaceDef r = ripple();
+  auto s2 = pp->prepare(r.graph, r.out, 2, err);
+  ASSERT_TRUE(s2) << err;
+  for (int i = 0; i < 10000 && !pp->ready(*s2); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  ASSERT_TRUE(pp->ready(*s2));
+  enc = dev().beginCommands();
+  EXPECT_TRUE(pp->record(*enc, *s2, r.grid, std::span(&t, 1)).buffer);
+  dev().wait(dev().submit(enc));
+  st = pp->stats();
+  EXPECT_EQ(st.compile_waits, 1u);
+  EXPECT_EQ(st.kernels_compiled, 2u);
+  EXPECT_EQ(st.tape_dispatches, 0u);
 }
 
 TEST_F(Gpu, ConstantOnlyEditCompilesNothing) {
