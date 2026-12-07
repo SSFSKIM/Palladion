@@ -13,6 +13,12 @@ What was ported into cpp/curve, and where:
   TransformMatchingShapes.get_mobject_key (centred on the anchors' box, scaled to unit height,
   rounded to three decimals). Changed: the rounded points are hashed with SHA-256 over a
   fixed byte form instead of Python's salted hash().
+- morph.cpp: VMobject.align_points with what it calls (get_subpaths, the null subpath and the
+  dropping of useless end points of its get_nth_subpath, insert_n_curves_to_point_list), and
+  manim.utils.bezier's bezier_remap, subdivide_bezier and subdivision matrix for cubics;
+  manim.utils.bezier.interpolate; the subpath and close rule of
+  Camera.set_cairo_context_path. Changed: points are x and y only; a shape with no points is
+  given its null curve at the origin directly; the matrix product is summed in a fixed order.
 
 The licence texts of the release follow.
 
