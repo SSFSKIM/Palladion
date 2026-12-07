@@ -12,7 +12,7 @@
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
 // frame from the frame pipeline's own timestamps (median and 90th percentile) and of its composite
-// passes alone (FrameStats::composite_gpu_ns: median and minimum), the CPU time of
+// passes alone (FrameStats::composite_gpu_ns, median and minimum; Vulkan only), the CPU time of
 // submit (median), the A-buffer's peak demand and the load average. Before the timed pass every
 // frame is rendered once (pipelines, caches, pools at their size). Validation is off unless asked:
 // a timed run under validation measures the validator.

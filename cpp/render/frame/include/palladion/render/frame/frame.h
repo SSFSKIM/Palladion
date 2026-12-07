@@ -138,7 +138,10 @@ struct FrameStats {
                                    // FrameOptions::profile on a device whose timestamps bracket work (rhi
                                    // Caps::timestamps), else 0
   std::uint64_t composite_gpu_ns = 0;  // of that, the composite passes' GPU time, each step's pass between
-                                       // timestamps of its own (the same conditions), summed over the steps
+                                       // timestamps of its own (the same conditions), summed over the steps.
+                                       // Measures the pass on Vulkan. On Metal it does not: the RHI's timestamps
+                                       // (the command buffer's) do not bracket one pass, and it reads the same
+                                       // at 1080p and 4K
   std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)
 };
 
