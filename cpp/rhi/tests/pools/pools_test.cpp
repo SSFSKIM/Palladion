@@ -9,7 +9,8 @@
 //    which makes the runtime report every object autoreleased with no pool in place, on any thread; any report fails.
 //    Once as the renderer runs, once under the debug layer (MTL_DEBUG_LAYER=1), which autoreleases inside draws. Not
 //    under shader validation: its layer autoreleases with no pool in place on Metal's completion thread, in its own
-//    commit-feedback block, beyond any code of the backend's.
+//    commit-feedback block, beyond any code of the backend's. Under the debug layer, RecordingAbandonedAtDestruction
+//    is left out (NoThreadMissesAPool says why).
 //  * No growth: FramesDoNotGrow compares malloc's bytes in use across every zone (malloc_zone_statistics) after 500
 //    frames of warm-up and after the rest, both sampled with every frame retired. An object autoreleased with no pool
 //    in place is never released (without the debug switch the runtime makes a pool for the thread that is drained only
@@ -372,9 +373,9 @@ TEST_F(MetalPoolNesting, RecordingAbandonedAtDestruction) {
     EXPECT_EQ(next->errorCount(), 0u);
 }
 
-// Runs the frames and the nesting cases in a child: this binary, filtered to them, with the runtime's missing-pool reports on, Metal's
-// validation switches as `metalEnv` gives them, and the rest of this process's environment. Returns its output.
-std::string runChild(std::vector<std::string> metalEnv, int& status) {
+// Runs the cases `filter` names in a child: this binary, with the runtime's missing-pool reports on, Metal's validation
+// switches as `metalEnv` gives them, and the rest of this process's environment. Returns its output.
+std::string runChild(std::vector<std::string> metalEnv, std::string filter, int& status) {
     char path[4096];
     uint32_t size = sizeof path;
     if (_NSGetExecutablePath(path, &size) != 0) return "no executable path";
@@ -389,7 +390,7 @@ std::string runChild(std::vector<std::string> metalEnv, int& status) {
     std::vector<char*> envp;
     for (std::string& e : env) envp.push_back(e.data());
     envp.push_back(nullptr);
-    std::string filter = "--gtest_filter=MetalPools.FramesDoNotGrow:MetalPoolNesting.*";
+    filter = "--gtest_filter=" + filter;
     char* argv[] = {path, filter.data(), nullptr};
     int out[2];
     if (pipe(out) != 0) return "no pipe";
@@ -415,38 +416,42 @@ std::string runChild(std::vector<std::string> metalEnv, int& status) {
     return output;
 }
 
-constexpr uint32_t kChildTests = 4;  // FramesDoNotGrow and the three MetalPoolNesting cases
-
 TEST_F(MetalPools, NoThreadMissesAPool) {
     dev_.reset();  // each child makes its own
-    const std::pair<const char*, std::vector<std::string>> runs[] = {
-        {"as the renderer runs", {}},
-        {"under the debug layer", {"MTL_DEBUG_LAYER=1"}},
+    // Any report fails. As the renderer runs the check is exact: the one source of Metal's own, a device destroyed just
+    // after its last submission completes, whose queue, allocator and residency set Metal's completion and submission
+    // blocks released last on their threads, is gone since the device waits for those releases
+    // (MtlDev::awaitMetalsReleases).
+    // Under the debug layer the device holds the tools wrappers, and that wait cannot see Metal's holds behind them, so
+    // RecordingAbandonedAtDestruction still reports there under load: com.Metal4.CompletionQueue disposing a completion
+    // block that frees a command allocator (IOGPUMetalResourcePool purge -> IOGPUMetalResource dealloc), and the
+    // completion or submission queue freeing the command queue, whose residency set frees its buffers and textures.
+    // Those are Metal disposing objects behind the wrappers, not the backend's pools, so that case is left out of the
+    // debug-layer run rather than retried: at load two reporting runs in a row are common, and a retry would be a
+    // flake in the gate.
+    struct Run {
+        const char* name;
+        std::vector<std::string> metalEnv;
+        const char* filter;
+        uint32_t tests;
+    };
+    const Run runs[] = {
+        {"as the renderer runs", {}, "MetalPools.FramesDoNotGrow:MetalPoolNesting.*", 4},
+        {"under the debug layer", {"MTL_DEBUG_LAYER=1"},
+         "MetalPools.FramesDoNotGrow:MetalPoolNesting.*:-MetalPoolNesting.RecordingAbandonedAtDestruction", 3},
     };
     auto reports = [](const std::string& output) {
         return output.find("MISSING POOLS") != std::string::npos ||
                output.find("autoreleased with no pool in place") != std::string::npos;
     };
-    for (const auto& [name, metalEnv] : runs) {
+    for (const Run& r : runs) {
         int status = 0;
-        std::string output = runChild(metalEnv, status);
-        // A pool missing from the backend's code reports on every run: it is per call and per frame. Metal has one
-        // source of its own that does not: when a device is destroyed just after its last submission completes, the
-        // IOGPU completion and submission blocks that hold that submission's queue and allocator can be the last to
-        // release them, and they are deallocated on Metal's thread with no pool in place (seen on a heavily loaded
-        // host). The device waits for those releases (MtlDev::awaitMetalsReleases), which ends it as the renderer
-        // runs; under the debug layer it cannot see them. So a child that reports runs once more, and only two
-        // reporting runs fail.
-        std::string first;
-        if (reports(output)) {
-            first = output.substr(0, 4000);
-            output = runChild(metalEnv, status);
-        }
+        const std::string output = runChild(r.metalEnv, r.filter, status);
         const std::string shown = output.substr(0, 4000);  // a failure's first reports
-        EXPECT_FALSE(reports(output)) << name << ", in two runs:\n" << first << "\n--- again:\n" << shown;
-        EXPECT_NE(output.find("[  PASSED  ] " + std::to_string(kChildTests) + " tests"), std::string::npos)
-            << name << ": the child did not pass:\n" << shown;
-        EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << name << ": exit status " << status;
+        EXPECT_FALSE(reports(output)) << r.name << ":\n" << shown;
+        EXPECT_NE(output.find("[  PASSED  ] " + std::to_string(r.tests) + " tests"), std::string::npos)
+            << r.name << ": the child did not pass:\n" << shown;
+        EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << r.name << ": exit status " << status;
     }
 }
 
