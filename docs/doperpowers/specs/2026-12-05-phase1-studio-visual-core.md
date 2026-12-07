@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 8b7783161f1456cc68eb5b79fe5097b6d09f318b (sha256:d7e3875d5f343d3fe55ee6e1082e5c4ccd88de74826be5674ef4f7cf66964edc)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 1f2aceb2be1b59b8b637b3b965667a944186263b (sha256:0f346e1ab8248feb8f937c415cda3130078b51baeb36173cbe96038780e3fa14)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -36,7 +36,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
    - a 12-layer translucent stack equals sorted back-to-front compositing, including coplanar layers from distinct draws; a preview that caps layers reports `PEEL_CAP_EXCEEDED`;
    - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair gives `0.50` and `1.00` both when read as two shutter steps and when read as the two halves of one pixel; a 2D shape whose edge runs along a bright 3D outline, and an opaque overlay exactly covering a 3D shape that fills 90% of a pixel, stay within the per-sample-count tolerance registered in `C9`'s plan against the reference, and the error falls as 3D samples are added; a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
    - a large circle of confusion renders as smooth bokeh with no ghosting;
-   - analytic 3D fixtures (white furnace, Lambert sphere, grey card at known EV) pass; Khronos glTF sample models and the in-scope resvg tests pass at tolerances registered in `C9`'s plan before its first run; equation layout stays within the tolerance registered in `S2`'s section; plots of `tan x`, `1/x` and `floor x` do not connect across discontinuities;
+   - analytic 3D fixtures (white furnace, Lambert sphere, grey card at known EV) pass; Khronos glTF sample models and the in-scope resvg tests pass at tolerances registered in `C9`'s plan before its first run; equation layout stays within the tolerance and bar registered in `S2`'s section, measured against the pinned Manim CE's own classic-`latex` output (`S2`'s second registration: ink boxes, baseline-aligned), since parity is with Manim CE (root `I1`); plots of `tan x`, `1/x` and `floor x` do not connect across discontinuities;
    - **Manim CE parity** (root `I1`): the parity scenes registered in `C3`'s plan, rendered by the pinned Manim CE release and by Palladion, agree within one pixel at 1080p on rate-function values and on positions and sizes at the registered frames; a white shape at half opacity over black reads code value 128 ± 1 on sRGB output; the owner sees the side-by-side renders;
    - `DISPLAY_BEHIND_TRANSMISSIVE` is detected;
    - the two native backends agree with each other on every fixture within the tolerance registered in `C9`'s plan.
