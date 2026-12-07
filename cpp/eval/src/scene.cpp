@@ -509,6 +509,7 @@ bool Preparer::run(std::span<const double> inputs) {
   if (const auto* reads = comp_->reads())
     for (const S::Read* r : *reads)
       if (std::size_t(r->property()) < kPropertyCount) e_.active[std::size_t(r->property())] = true;
+  for (const PropertyInfo& info : properties()) e_.blank.properties[std::size_t(info.id)] = info.unset;
 
   // Expressions and track shapes: what the build's validation stage checked.
   if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
@@ -600,7 +601,11 @@ bool Preparer::run(std::span<const double> inputs) {
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
   auto graph = read_graph(pkg, e_.graph, d_);
   if (!graph) return false;
-  e_.order = std::move(graph->order);
+  // A property no node sets, tracks or reads has no step: it keeps the blank node's
+  // unset value (and so no read waits on it).
+  for (EvalStep& step : graph->order)
+    if (step.kind != EvalStep::Kind::Property || e_.active[std::size_t(step.property)])
+      e_.order.push_back(std::move(step));
   e_.children.resize(count);
   for (std::uint32_t i = 0; i < count; ++i) e_.children[i] = e_.nodes[i].children;
   if (const auto* reads = comp_->reads())
@@ -1245,7 +1250,9 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const { return run
 EvaluatedScene SceneEvaluator::Impl::run(std::int64_t t, std::size_t stop) const {
   EvaluatedScene scene;
   scene.time = t;
-  scene.nodes.resize(nodes.size());
+  // A property no node sets, animates or reads keeps the blank node's unset value
+  // and costs nothing per frame: evaluation has no step for it.
+  scene.nodes.assign(nodes.size(), blank);
   scene.reads.assign(read_entries.size(), 0.0);
   scene.has_read.assign(read_entries.size(), 0);
   const double seconds = FrameGrid::seconds(t);
@@ -1259,9 +1266,6 @@ EvaluatedScene SceneEvaluator::Impl::run(std::int64_t t, std::size_t stop) const
     switch (step.kind) {
       case EvalStep::Kind::Property: {
         const std::size_t k = std::size_t(step.property);
-        if (!active[k]) {  // no node of the package sets, animates or reads it: its unset value
-          n.properties[k] = p.base[k].values;
-          break;
         }
         if (p.track[k] >= 0)
           track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene.reads, n.properties[k]);

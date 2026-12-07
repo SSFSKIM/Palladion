@@ -16,6 +16,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
+#include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 
@@ -154,6 +155,7 @@ struct SceneEvaluator::Impl {
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
+  EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
 
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).
