@@ -2,7 +2,16 @@
 // visible range and its dashes from the path's fields and animatable properties.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+#include "palladion/curve/trim.h"
 #include "palladion/ir/snapshot.h"
+#include "palladion/render/tier0/overlay.h"
+#include "palladion/render/tier0/resolve.h"
+#include "palladion/render/tier0/strips.h"
+#include "palladion/render/tier0/thread_pool.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -103,6 +112,70 @@ TEST(PathOps, ManimDashesWithAnAnimatedOffsetAndATrim) {
   const EvaluatedPath& p5 = geometry(e->evaluate(5 * s.frame), i);
   EXPECT_NEAR(p5.points[0], 0, 1e-12);
   EXPECT_NEAR(p5.points[1], -1, 1e-12);
+}
+
+// A trimmed path reaches the frame snapshot with its curves: drawn through Tier 0 it is
+// pixel-equal to its trimmed geometry stored as a static resource. (The snapshot's inline
+// paths keep their verbs: V1's M2.)
+std::vector<std::uint8_t> render_frame(const Built& b, const SceneEvaluator& e, int w, int h) {
+  const auto bytes = snapshot_of(e, 0);
+  std::map<std::string, std::span<const std::uint8_t>> by_hash;
+  for (std::size_t i = 0; i < b.container->resources.size(); ++i)
+    by_hash[b.container->resources[i].hash.hex()] = b.container->resource(i);
+  render::tier0::OverlayLists lists;
+  render::tier0::overlay_lists(
+      root(bytes), w, h,
+      [&](const S::Hash256& hh) {
+        ir::Hash x;
+        std::copy(hh.bytes()->begin(), hh.bytes()->end(), x.bytes.begin());
+        return by_hash.at(x.hex());
+      },
+      render::tier0::kFlattenTolerance, lists);
+  render::tier0::ThreadPool pool(2);
+  render::tier0::StripBuilder builder(pool);
+  render::tier0::StripBuffer sb;
+  builder.build(lists.steps.at(0), {render::tier0::Mode::Analytic, 64, nullptr}, sb);
+  render::tier0::Overlay o;
+  render::tier0::resolve(sb, pool, o);
+  std::vector<std::uint8_t> out;
+  for (float v : o.rgba) out.push_back(std::uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255)));
+  return out;
+}
+
+TEST(PathOps, ATrimmedCurveReachesTheSnapshotWithItsCurves) {
+  constexpr double k = 0.5522847498307936;  // a circle of radius 2 as four cubics
+  const std::vector<V> verbs{V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo, V::CubicTo, V::Close};
+  const std::vector<double> pts{2, 0,  2, 2 * k,  2 * k, 2,  0, 2,  -2 * k, 2,  -2, 2 * k,  -2, 0,
+                                -2, -2 * k,  -2 * k, -2,  0, -2,  2 * k, -2,  2, -2 * k,  2, 0};
+  curve::PathD whole{{}, pts};
+  for (auto v : verbs) whole.verbs.push_back(std::uint8_t(v));
+  curve::PathD half = curve::trim(whole, 0, 0.5, curve::TrimMode::Proportion);
+  std::vector<V> hv;
+  for (auto v : half.verbs) hv.push_back(V(v));
+  // Manim's half of four curves: two whole quarters and the third's zero-length start.
+  ASSERT_EQ(hv, (std::vector<V>{V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo}));
+  auto styled = [](Package& s, std::uint32_t n) {
+    s.base(n, P::FillColor, constant({0.9, 0.8, 0.2}));
+    s.base(n, P::FillOpacity, constant({1}));
+    s.base(n, P::StrokeWidth, constant({0}));
+  };
+  Package trimmed, stored;
+  const auto a = trimmed.path(0, path_data(verbs, pts));
+  trimmed.base(a, P::TrimEnd, constant({0.5}));
+  styled(trimmed, a);
+  styled(stored, stored.path(0, path_data(hv, half.points)));
+  auto ba = build(trimmed), bb = build(stored);
+  ASSERT_TRUE(ba && bb);
+  auto ea = evaluator(*ba), eb = evaluator(*bb);
+  ASSERT_TRUE(ea && eb);
+  const auto pa = render_frame(*ba, *ea, 320, 180), pb = render_frame(*bb, *eb, 320, 180);
+  std::size_t inked = 0, differ = 0;
+  for (std::size_t i = 3; i < pa.size(); i += 4) {
+    inked += pb[i] > 0;
+    differ += pa[i] != pb[i];
+  }
+  EXPECT_GT(inked, 1000u);
+  EXPECT_EQ(differ, 0u) << "pixels whose coverage differs, of " << inked << " inked";
 }
 
 TEST(PathOps, ABadPatternIsRefusedAtBuild) {
