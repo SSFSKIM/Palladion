@@ -61,7 +61,7 @@ def one_of_each(key: str | None) -> list:
     return out
 
 
-BUILT = {"ArrowTip", "TipableVMobject"}  # an abstract base, and a base no author builds
+BUILT = {"ArrowTip"}  # an abstract base
 
 
 def test_every_class_is_importable_from_palladion_and_has_a_case_here() -> None:

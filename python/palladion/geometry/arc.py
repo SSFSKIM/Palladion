@@ -464,6 +464,8 @@ class ArcPolygonFromArcs(VMobject):
             self._append_points(line.points)
 
 
-__all__ = ["TipableVMobject", "Arc", "ArcBetweenPoints", "CurvedArrow", "CurvedDoubleArrow", "Circle", "Dot",
+# TipableVMobject is a `general` row (the tip behaviour of open paths): importable by
+# its path, not exported.
+__all__ = ["Arc", "ArcBetweenPoints", "CurvedArrow", "CurvedDoubleArrow", "Circle", "Dot",
            "AnnotationDot", "LabeledDot", "Ellipse", "AnnularSector", "Sector", "Annulus", "CubicBezier",
            "ArcPolygon", "ArcPolygonFromArcs", "TangentialArc"]
