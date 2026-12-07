@@ -92,7 +92,7 @@ class Server {
   void protocol_error(std::uint64_t id, Conn& c, const std::string& why);
   void flush(Conn& c);
   void close_conn(std::uint64_t id);
-  void check_handoff();
+  void check_gate();
   bool socket_is_ours() const;
   void wake();
 
@@ -109,12 +109,14 @@ class Server {
   Clock::time_point last_activity_ = Clock::now();
   bool stopping_ = false;
   std::optional<std::uint64_t> shutdown_conn_;
-  // The finished job whose Result must reach its socket before the next job is admitted.
-  struct Handoff {
+  // What the worker waits for on a socket: the whole Started of the admitted job before
+  // it runs, or the first byte of the finished job's Result before the next is admitted.
+  struct Gate {
     std::uint64_t conn;
-    std::uint64_t until;  // the connection's flushed_total once the Result's first byte is written
+    std::uint64_t until;  // the connection's flushed_total once that much is written
+    bool announce;        // Started (announced()), else Result (handed_off())
   };
-  std::optional<Handoff> handoff_;
+  std::optional<Gate> gate_;
 };
 
 void Server::wake() {
@@ -222,10 +224,11 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
       c.closing = true;
       return;
     }
-    std::vector<flatbuffers::Offset<flatbuffers::String>> names;
+    std::vector<flatbuffers::Offset<flatbuffers::String>> names, replayable;
     for (const auto& n : o_.jobs->names()) names.push_back(fbb.CreateString(n));
+    for (const auto& n : o_.jobs->replayable_names()) replayable.push_back(fbb.CreateString(n));
     const auto welcome = wire::CreateWelcomeDirect(fbb, o_.build_id.c_str(), protocol.c_str(),
-                                                   static_cast<std::uint32_t>(::getpid()), &names);
+                                                   static_cast<std::uint32_t>(::getpid()), &names, &replayable);
     fbb.Finish(wire::CreateMessage(fbb, wire::Body::Welcome, welcome.Union()), wire::MessageIdentifier());
     send(c, fbb);
     c.greeted = true;
@@ -347,14 +350,24 @@ void Server::close_conn(std::uint64_t id) {
   ::close(it->second.fd);
   conns_.erase(it);
   jobs_.drop(id);  // what it still had queued never runs; a running job finishes unanswered
-  check_handoff();
+  check_gate();
 }
 
-void Server::check_handoff() {
-  if (!handoff_) return;
-  const auto it = conns_.find(handoff_->conn);
-  if (it == conns_.end() || it->second.flushed_total >= handoff_->until) {
-    handoff_.reset();
+void Server::check_gate() {
+  if (!gate_) return;
+  const auto it = conns_.find(gate_->conn);
+  const bool gone = it == conns_.end() || it->second.closing;  // closed, failed, or broke the protocol
+  if (gate_->announce) {
+    // A job runs only once its client has its Started; it is dropped if it never will.
+    if (gone) {
+      gate_.reset();
+      jobs_.announced(false);
+    } else if (it->second.flushed_total >= gate_->until) {
+      gate_.reset();
+      jobs_.announced(true);
+    }
+  } else if (gone || it->second.flushed_total >= gate_->until) {
+    gate_.reset();
     jobs_.handed_off();
   }
 }
@@ -380,11 +393,17 @@ void Server::handle_events() {
   for (JobEvent& e : jobs_.take_events()) {
     const auto it = conns_.find(e.conn);
     if (e.started) {
-      if (it == conns_.end()) continue;
+      if (it == conns_.end()) {
+        jobs_.announced(false);  // its client is gone before it could be told
+        continue;
+      }
       flatbuffers::FlatBufferBuilder fbb;
       const auto body = wire::CreateStarted(fbb, e.request);
       fbb.Finish(wire::CreateMessage(fbb, wire::Body::Started, body.Union()), wire::MessageIdentifier());
       send(it->second, fbb);
+      gate_ = Gate{e.conn, it->second.queued_total, true};
+      flush(it->second);
+      check_gate();
       continue;
     }
     last_activity_ = Clock::now();
@@ -404,10 +423,10 @@ void Server::handle_events() {
     // The next job is admitted once the first byte of this Result is on the socket: from
     // then on the client sees its answer waiting (FD14's kill rule), and a client slow to
     // read the rest of a large answer does not hold the queue.
-    handoff_ = Handoff{e.conn, it->second.queued_total + 1};
+    gate_ = Gate{e.conn, it->second.queued_total + 1, false};
     send_result(it->second, e.request, e.status, e.message, e.status == wire::JobStatus::Ok ? &e.reply : nullptr);
     flush(it->second);
-    check_handoff();
+    check_gate();
   }
 }
 
@@ -487,7 +506,7 @@ int Server::run() {
       if (!it->second.closing && (rev & (POLLIN | POLLHUP | POLLERR))) read_conn(id, it->second);
       else if (it->second.closing && (rev & (POLLHUP | POLLERR))) close_conn(id);
     }
-    // Write what is waiting, close what is finished, and release the handoff.
+    // Write what is waiting, close what is finished, and open the worker's gate.
     for (auto it = conns_.begin(); it != conns_.end();) {
       Conn& c = it->second;
       const std::uint64_t id = it->first;
@@ -495,7 +514,7 @@ int Server::run() {
       if (c.out_pos < c.out.size()) flush(c);
       if (c.closing && c.out_pos >= c.out.size()) close_conn(id);
     }
-    check_handoff();
+    check_gate();
 
     if (stopping_) {
       if (listening) {

@@ -7,7 +7,7 @@ import struct
 import flatbuffers
 import pytest
 
-from palladion.client import Math, ProtocolError, Roots, Text, protocol, regen
+from palladion.client import Math, ProtocolError, Roots, Text, protocol, regen, verify
 from palladion.client import wire_fb as w
 from palladion.client.client import decode_measure, encode_measure
 
@@ -83,16 +83,45 @@ def test_parse_reads_a_result():
     assert protocol.parse(_result(b"xyz")) == protocol.Result(3, w.JobStatus.Failed, "why", b"xyz", (4,))
 
 
-def test_parse_turns_every_truncation_into_an_error_or_the_whole_message():
-    # Reads past the end raise; nothing is silently cut short.
-    body = _result(b"xyz" * 40)
-    whole = protocol.parse(body)
-    for cut in range(len(body)):
-        try:
-            got = protocol.parse(body[:cut])
-        except ProtocolError:
-            continue
-        assert got == whole, f"a prefix of {cut} bytes read as {got!r}"
+def _welcome() -> bytes:
+    b = flatbuffers.Builder(256)
+    jobs = [b.CreateString(n) for n in ("measure", "shutdown")]
+    w.WelcomeStartJobsVector(b, len(jobs))
+    for j in reversed(jobs):
+        b.PrependUOffsetTRelative(j)
+    jobs_vec = b.EndVector()
+    one = b.CreateString("measure")
+    w.WelcomeStartReplayableVector(b, 1)
+    b.PrependUOffsetTRelative(one)
+    replayable = b.EndVector()
+    bid, proto = b.CreateString("a" * 64), b.CreateString("b" * 64)
+    w.WelcomeStart(b)
+    w.WelcomeAddBuildId(b, bid)
+    w.WelcomeAddProtocol(b, proto)
+    w.WelcomeAddPid(b, 42)
+    w.WelcomeAddJobs(b, jobs_vec)
+    w.WelcomeAddReplayable(b, replayable)
+    return _body(protocol._message(b, w.Body.Welcome, w.WelcomeEnd(b)))
+
+
+def test_parse_reads_a_welcome():
+    assert protocol.parse(_welcome()) == protocol.Welcome("a" * 64, "b" * 64, 42, ("measure", "shutdown"),
+                                                          ("measure",))
+
+
+def _extent(body: bytes, root: str, identifier: bytes | None) -> int:
+    return verify.verify(body, root, verify.daemon_schema(protocol.SCHEMA_DIR), identifier)
+
+
+@pytest.mark.parametrize("make", [lambda: _result(b"xyz" * 40), _welcome], ids=["result", "welcome"])
+def test_every_truncation_of_a_message_is_refused(make):
+    body = make()
+    end = _extent(body, "Message", protocol.IDENTIFIER)
+    assert body[end:] == bytes(len(body) - end), "past the last object only padding"
+    protocol.parse(body)
+    for cut in range(end):
+        with pytest.raises(ProtocolError):
+            protocol.parse(body[:cut])
     with pytest.raises(ProtocolError):
         protocol.parse(b"\xff\xff\xff\x7fPLDD" + bytes(16))
 
@@ -101,8 +130,44 @@ def test_a_vector_that_runs_past_the_end_raises():
     body = bytearray(_result(b"xyz"))
     i = body.index(b"xyz") - 4  # the payload's length prefix
     struct.pack_into("<I", body, i, 1 << 20)
-    with pytest.raises(ProtocolError, match="past the end"):
+    with pytest.raises(ProtocolError, match="runs past the end"):
         protocol.parse(bytes(body))
+
+
+def test_malformed_structure_is_refused_before_it_is_read():
+    good = _result(b"xyz")
+
+    def broken(change) -> bytes:
+        body = bytearray(good)
+        change(body)
+        return bytes(body)
+
+    root = struct.unpack_from("<I", good)[0]
+    cases = {
+        "a string without its terminator": broken(lambda b: b.__setitem__(good.index(b"why") + 3, ord("!"))),
+        "a root offset past the end": broken(lambda b: struct.pack_into("<I", b, 0, len(good) + 4)),
+        "a misaligned root table": broken(lambda b: struct.pack_into("<I", b, 0, root + 1)),
+        "a vtable before the buffer": broken(lambda b: struct.pack_into("<i", b, root, root + 64)),
+        "an unknown union type": broken(lambda b: b.__setitem__(_union_type_at(good), 77)),
+        "a backward offset": broken(lambda b: struct.pack_into("<I", b, _message_field_at(good), 0xFFFFFFF0)),
+        "an offset to itself": broken(lambda b: struct.pack_into("<I", b, _message_field_at(good), 0)),
+    }
+    for what, body in cases.items():
+        with pytest.raises(ProtocolError):
+            protocol.parse(body)
+            pytest.fail(f"{what} was read")
+
+
+def _message_field_at(body: bytes) -> int:
+    """The position of the Result's `message` offset."""
+    t = w.Message.GetRootAs(body, 0).Body()
+    return t.Pos + t.Offset(8)
+
+
+def _union_type_at(body: bytes) -> int:
+    """The position of the Message's body_type byte."""
+    m = w.Message.GetRootAs(body, 0)
+    return m._tab.Pos + m._tab.Offset(4)
 
 
 def test_parse_refuses_a_foreign_identifier():
@@ -144,8 +209,22 @@ def test_measure_reply_decodes_and_rejects_garbage():
     b.Finish(w.MeasureReplyEnd(b))
     [m] = decode_measure(bytes(b.Output()))
     assert m.ok and (m.width, m.height, m.depth, m.ink) == (1.5, 0.5, 0.25, (0.0, -0.25, 1.5, 0.5))
+    payload = bytes(b.Output())
+    end = _extent(payload, "MeasureReply", None)
+    for cut in range(end):
+        with pytest.raises(ProtocolError):
+            decode_measure(payload[:cut])
     with pytest.raises(ProtocolError):
         decode_measure(struct.pack("<I", 1 << 30) + bytes(8))
+
+
+def test_the_verifier_reads_every_table_of_the_schema():
+    text = "".join((protocol.SCHEMA_DIR / f).read_text() for f in ("daemon.fbs", "measure.fbs"))
+    schema = verify.daemon_schema(protocol.SCHEMA_DIR)
+    import re
+    assert sorted(schema.tables) == sorted(re.findall(r"^table (\w+)", text, re.M))
+    assert schema.structs == {"Ink": (16, 4)}
+    assert [f for f, _t in schema.tables["Result"]] == ["request", "status", "message", "payload", "resources"]
 
 
 def test_roots_must_be_absolute(tmp_path, monkeypatch):

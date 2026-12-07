@@ -4,9 +4,8 @@ The layout is the daemon's (`cpp/daemon/ipc/include/palladion/daemon/ipc/frame.h
 8-byte header (body length as little-endian uint32, a type byte, three zero bytes) and a
 body. A MESSAGE body is a FlatBuffers `Message` (`cpp/daemon/ipc/schema/daemon.fbs`,
 generated here as `wire_fb.py`); a RESOURCE body is raw bytes a message announced.
-Python has no FlatBuffers verifier: `parse` reads a message into plain values at once,
-checking that every string and vector it reads lies inside the buffer, and turns any
-failure to read it into `ProtocolError`.
+Every message, and every payload the client reads, is verified structurally against
+the schema (verify.py) before it is read; `parse` then reads it into plain values.
 """
 
 from __future__ import annotations
@@ -20,6 +19,7 @@ from pathlib import Path
 import flatbuffers
 from flatbuffers.table import Table
 
+from . import verify
 from . import wire_fb as w
 
 HEADER = struct.Struct("<IB3s")
@@ -123,6 +123,7 @@ class Welcome:
     protocol: str
     pid: int
     jobs: tuple[str, ...]
+    replayable: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -157,84 +158,65 @@ class ErrorMessage:
     message: str
 
 
-def _span(table: Table, slot: int, elem: int) -> tuple[int, int]:
-    """(start, count) of a vector or string field, refused unless it lies inside the buffer."""
-    o = table.Offset(slot)
-    if o == 0:
-        return 0, 0
-    buf = table.Bytes
-    at = o + table.Pos
-    if at + 4 > len(buf):
-        raise ProtocolError("a field offset past the end of the message")
-    start, count = table.Vector(o), table.VectorLen(o)
-    if start < 0 or start + count * elem > len(buf):
-        raise ProtocolError("a vector or string that runs past the end of the message")
-    return start, count
-
-
-def _string(table: Table, slot: int) -> str:
-    start, count = _span(table, slot, 1)
-    return bytes(table.Bytes[start:start + count]).decode("utf-8")
+def verified(body: bytes, root: str, identifier: bytes | None = None) -> None:
+    """Raises ProtocolError unless `body` is a well-formed FlatBuffer of root table `root`
+    (verify.py): nothing reads a buffer from the daemon before this."""
+    try:
+        verify.verify(body, root, verify.daemon_schema(SCHEMA_DIR), identifier)
+    except verify.VerifyError as e:
+        raise ProtocolError(f"a malformed {root}: {e}") from None
 
 
 def _ubytes(table: Table, slot: int) -> bytes:
-    start, count = _span(table, slot, 1)
-    return bytes(table.Bytes[start:start + count])
+    """A [ubyte] field of a verified table, as bytes."""
+    o = table.Offset(slot)
+    if o == 0:
+        return b""
+    start = table.Vector(o)
+    return bytes(table.Bytes[start:start + table.VectorLen(o)])
 
 
-def _u64s(table: Table, slot: int) -> tuple[int, ...]:
-    start, count = _span(table, slot, 8)
-    return struct.unpack_from(f"<{count}Q", table.Bytes, start)
-
-
-def _strings(table: Table, slot: int) -> tuple[str, ...]:
-    start, count = _span(table, slot, 4)
-    buf, out = table.Bytes, []
-    for i in range(count):
-        at = start + 4 * i
-        s = at + struct.unpack_from("<I", buf, at)[0]
-        if s + 4 > len(buf):
-            raise ProtocolError("a string offset past the end of the message")
-        n = struct.unpack_from("<I", buf, s)[0]
-        if s + 4 + n > len(buf):
-            raise ProtocolError("a string that runs past the end of the message")
-        out.append(bytes(buf[s + 4:s + 4 + n]).decode("utf-8"))
-    return tuple(out)
+def _text(value: bytes | None) -> str:
+    return (value or b"").decode("utf-8")
 
 
 def parse(body: bytes) -> Welcome | Refused | Queued | Started | Result | ErrorMessage:
-    """A daemon-to-client MESSAGE body as a plain value."""
+    """A daemon-to-client MESSAGE body as a plain value, verified before it is read."""
+    verified(body, "Message", IDENTIFIER)
     try:
-        if len(body) < 8 or body[4:8] != IDENTIFIER:
-            raise ProtocolError("a message without the file identifier PLDD")
         m = w.Message.GetRootAs(body, 0)
-        kind, table = m.BodyType(), m.Body()
-        if table is None:
+        kind, t = m.BodyType(), m.Body()
+        if t is None:
             raise ProtocolError("a message with no body")
-        # Field slots are 4 + 2 * (the field's index in daemon.fbs).
-        t = table
         if kind == w.Body.Welcome:
-            pid = w.Welcome()
-            pid.Init(t.Bytes, t.Pos)
-            return Welcome(_string(t, 4), _string(t, 6), pid.Pid(), _strings(t, 10))
+            x = w.Welcome()
+            x.Init(t.Bytes, t.Pos)
+            return Welcome(_text(x.BuildId()), _text(x.Protocol()), x.Pid(),
+                           tuple(_text(x.Jobs(i)) for i in range(x.JobsLength())),
+                           tuple(_text(x.Replayable(i)) for i in range(x.ReplayableLength())))
         if kind == w.Body.Refused:
-            return Refused(_string(t, 4), _string(t, 6), _string(t, 8))
+            x = w.Refused()
+            x.Init(t.Bytes, t.Pos)
+            return Refused(_text(x.Reason()), _text(x.BuildId()), _text(x.Protocol()))
         if kind == w.Body.Queued:
-            q = w.Queued()
-            q.Init(t.Bytes, t.Pos)
-            return Queued(q.Request(), q.Ahead())
+            x = w.Queued()
+            x.Init(t.Bytes, t.Pos)
+            return Queued(x.Request(), x.Ahead())
         if kind == w.Body.Started:
-            st = w.Started()
-            st.Init(t.Bytes, t.Pos)
-            return Started(st.Request())
+            x = w.Started()
+            x.Init(t.Bytes, t.Pos)
+            return Started(x.Request())
         if kind == w.Body.Result:
-            r = w.Result()
-            r.Init(t.Bytes, t.Pos)
-            return Result(r.Request(), r.Status(), _string(t, 8), _ubytes(t, 10), _u64s(t, 12))
+            x = w.Result()
+            x.Init(t.Bytes, t.Pos)
+            return Result(x.Request(), x.Status(), _text(x.Message()), _ubytes(t, 10),
+                          tuple(x.Resources(i) for i in range(x.ResourcesLength())))
         if kind == w.Body.ProtocolError:
-            return ErrorMessage(_string(t, 4))
+            x = w.ProtocolError()
+            x.Init(t.Bytes, t.Pos)
+            return ErrorMessage(_text(x.Message()))
         raise ProtocolError(f"a message of type {kind} the daemon does not send")
     except ProtocolError:
         raise
-    except Exception as e:  # noqa: BLE001 - any failure to read the buffer is a malformed message
-        raise ProtocolError(f"a message that cannot be read: {e!r}") from e
+    except UnicodeDecodeError as e:
+        raise ProtocolError(f"a message with a string that is not UTF-8: {e}") from None

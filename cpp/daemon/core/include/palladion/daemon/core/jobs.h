@@ -7,11 +7,10 @@
 // the roots its request carries: the daemon holds no project state between jobs, so
 // clients from different worktrees can share it (FD14).
 //
-// A job may run again after a crash: a client that loses the daemon before its job's
-// Started sends the request again, and the job can have been part-way through when the
-// daemon died. Every effect of a job must therefore be content-addressed, written to a
-// temporary and published by atomic rename, so that running it twice, or half of it
-// and then all of it, leaves what running it once leaves.
+// A job runs only after its Started is on its client's socket, so a client that loses
+// the daemon before reading Started knows the job ran nothing and sends it again. A job
+// that dies with its daemon after Started is run again only if it was registered
+// Replay::Yes (contract Y8 has the client's rule).
 //
 // JobRequest::build_id is the engine build id (build_id.h): the BLAKE3-256 of the
 // running daemon's image, which FD6's render epoch hashes.
@@ -20,7 +19,8 @@
 // source files, at namespace scope,
 //
 //   void register_build_jobs(palladion::daemon::JobRegistry& r) {
-//     r.add_flatbuffer<my::wire::BuildRequest>("build", [](const palladion::daemon::JobRequest& q) { ... });
+//     r.add_flatbuffer<my::wire::BuildRequest>("build", palladion::daemon::Replay::Yes,
+//                                              [](const palladion::daemon::JobRequest& q) { ... });
 //   }
 //   PALLADION_DAEMON_JOBS(register_build_jobs);
 //
@@ -70,27 +70,36 @@ struct JobError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+// Whether a client may run a job again after its daemon died while running it, once.
+// A job is Replay::Yes only if every effect it has is content-addressed, or appears by
+// atomic rename with bytes fixed by the request: then running it twice, or half of it
+// and then all of it, leaves what running it once leaves. Any other job is Replay::No.
+enum class Replay : bool { No, Yes };
+
 using PayloadVerifier = std::function<bool(std::span<const std::uint8_t>)>;
 using JobFunction = std::function<JobReply(const JobRequest&)>;
 
 class JobRegistry {
  public:
   struct Job {
+    Replay replay;
     PayloadVerifier verify;
     JobFunction run;
   };
 
   // Registers a job; throws std::logic_error if the name is taken or empty.
-  void add(std::string name, PayloadVerifier verify, JobFunction run);
+  void add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run);
 
   // A job whose payload is a FlatBuffer with root table T (no file identifier).
   template <class T>
-  void add_flatbuffer(std::string name, JobFunction run) {
-    add(std::move(name), [](std::span<const std::uint8_t> p) { return ipc::verify_root<T>(p); }, std::move(run));
+  void add_flatbuffer(std::string name, Replay replay, JobFunction run) {
+    add(std::move(name), replay, [](std::span<const std::uint8_t> p) { return ipc::verify_root<T>(p); },
+        std::move(run));
   }
 
   const Job* find(std::string_view name) const;
-  std::vector<std::string> names() const;  // sorted
+  std::vector<std::string> names() const;             // sorted
+  std::vector<std::string> replayable_names() const;  // sorted, the Replay::Yes ones
 
  private:
   std::map<std::string, Job, std::less<>> jobs_;
@@ -100,8 +109,8 @@ class JobRegistry {
 bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 
 // The daemon's own jobs: `measure` (measure.h) and `shutdown`; with `test_jobs`, also
-// the test-only jobs `test.echo`, `test.hold`, `test.hang` and `test.pause_store`
-// (palladiond --test-jobs).
+// the test-only jobs `test.echo`, `test.hold`, `test.hold_once`, `test.hang` and
+// `test.pause_store` (palladiond --test-jobs).
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
 
 // Self-registration of linked job libraries (PALLADION_DAEMON_JOBS).

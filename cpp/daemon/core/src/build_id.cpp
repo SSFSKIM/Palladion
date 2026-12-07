@@ -6,10 +6,12 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -45,13 +47,21 @@ struct Fd {
   ~Fd() { ::close(fd); }
 };
 
-std::uint64_t mtime_ns(const struct stat& st) {
-#if defined(__APPLE__)
-  return static_cast<std::uint64_t>(st.st_mtimespec.tv_sec) * 1000000000u + static_cast<std::uint64_t>(st.st_mtimespec.tv_nsec);
-#else
-  return static_cast<std::uint64_t>(st.st_mtim.tv_sec) * 1000000000u + static_cast<std::uint64_t>(st.st_mtim.tv_nsec);
-#endif
+std::uint64_t ns(const struct timespec& t) {
+  return static_cast<std::uint64_t>(t.tv_sec) * 1000000000u + static_cast<std::uint64_t>(t.tv_nsec);
 }
+
+#if defined(__APPLE__)
+std::uint64_t mtime_ns(const struct stat& st) { return ns(st.st_mtimespec); }
+std::uint64_t ctime_ns(const struct stat& st) { return ns(st.st_ctimespec); }
+#else
+std::uint64_t mtime_ns(const struct stat& st) { return ns(st.st_mtim); }
+std::uint64_t ctime_ns(const struct stat& st) { return ns(st.st_ctim); }
+#endif
+
+// Longer than the tick of any clock a file system stamps changes with (the kernels'
+// coarse clocks tick every 1-10 ms; ext4, XFS, btrfs and APFS keep nanoseconds).
+constexpr std::chrono::milliseconds kTimestampTick{50};
 
 }  // namespace
 
@@ -97,16 +107,30 @@ SelfImage self_image() {
   image.id = hash_fd(fd, path);
   image.size = static_cast<std::uint64_t>(st.st_size);
   image.mtime_ns = mtime_ns(st);
+  image.ctime_ns = ctime_ns(st);
+  image.dev = static_cast<std::uint64_t>(st.st_dev);
   image.inode = static_cast<std::uint64_t>(st.st_ino);
   return image;
 }
 
 void write_build_id_sidecar(const std::filesystem::path& path) {
-  const SelfImage image = self_image();
+  // Read until a read that began a tick after the recorded ctime finds the file as the
+  // previous read did: a change after it then gets a later ctime.
+  SelfImage image = self_image();
+  for (;;) {
+    const auto now = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+    const auto tick = static_cast<std::uint64_t>(std::chrono::nanoseconds(kTimestampTick).count());
+    if (now < image.ctime_ns + tick) std::this_thread::sleep_for(std::chrono::nanoseconds(image.ctime_ns + tick - now));
+    const SelfImage again = self_image();
+    if (again.same_file_state(image) && again.id == image.id) break;
+    image = again;
+  }
   const std::filesystem::path tmp = path.native() + "." + std::to_string(::getpid()) + ".tmp";
   {
     std::ofstream out(tmp, std::ios::trunc);
-    out << to_hex(image.id) << ' ' << image.size << ' ' << image.mtime_ns << ' ' << image.inode << '\n';
+    out << to_hex(image.id) << ' ' << image.size << ' ' << image.mtime_ns << ' ' << image.ctime_ns << ' '
+        << image.dev << ' ' << image.inode << '\n';
     out.close();
     if (!out) throw std::runtime_error("cannot write " + tmp.native());
   }

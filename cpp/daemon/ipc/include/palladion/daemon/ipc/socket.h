@@ -1,5 +1,7 @@
 // Unix-domain stream sockets for palladiond (owner K3).
 #pragma once
+#include <sys/un.h>
+
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -8,8 +10,9 @@
 
 namespace palladion::daemon::ipc {
 
-// sockaddr_un's path limit, less the terminating NUL (macOS has the smaller one).
-inline constexpr std::size_t kMaxSocketPath = 103;
+// The longest socket path in bytes: sockaddr_un's, less its terminating NUL (103 on
+// macOS, 107 on Linux; python/palladion/client's MAX_SOCKET_PATH is the same).
+inline constexpr std::size_t kMaxSocketPath = sizeof(sockaddr_un{}.sun_path) - 1;
 
 // A listening socket bound at `path`, non-blocking and close-on-exec; -1 with `error`
 // set when the path is too long, taken, or cannot be bound.

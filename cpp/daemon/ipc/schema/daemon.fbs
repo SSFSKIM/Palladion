@@ -25,6 +25,8 @@ table Welcome {
   pid: uint32;       // the daemon's process id: the client that owns the executing job
                      // may kill it on its deadline (FD14)
   jobs: [string];    // registered job names, sorted
+  replayable: [string];  // the jobs a client may run again after the daemon died
+                         // running them (Replay::Yes, jobs.h), sorted
 }
 
 // The daemon's answer when they do not; it closes the connection after it.
@@ -47,11 +49,6 @@ table Roots {
 // Submit waits for this one's Result. `resources` gives the byte length of each
 // resource frame that follows this message, in order; the job is queued once the
 // last has arrived. Closing the connection withdraws a request still queued.
-//
-// A job may run more than once for one call: a client that loses the daemon before
-// its job's Started sends the request again. Every job's effects are therefore
-// content-addressed writes that appear by atomic rename (FD14), which makes a repeat
-// harmless.
 table Submit {
   request: uint64;   // echoed in Queued, Started and Result
   job: string;
@@ -75,9 +72,11 @@ table Queued {
 }
 
 // Daemon to client: the job has started executing. A client's deadline runs from here.
-// The daemon admits a job only after the previous job's Result has begun to be written
-// to that client's socket, so a client whose deadline passes finds its answer waiting
-// there rather than another client's job running on its time.
+// The job runs only once this whole frame is written to its client's socket, so a
+// client that reads no Started knows its job ran nothing. The daemon admits a job only
+// after the previous job's Result has begun to be written to that client's socket, so
+// a client whose deadline passes with any byte of its Result received has its answer
+// coming rather than another client's job running on its time (contract Y8).
 table Started {
   request: uint64;
 }

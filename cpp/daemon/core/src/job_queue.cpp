@@ -11,7 +11,7 @@ std::uint32_t JobQueue::push(QueuedJob job) {
   std::uint32_t ahead = 0;
   {
     std::lock_guard lock(m_);
-    ahead = static_cast<std::uint32_t>(queue_.size() + (state_ == State::Running || state_ == State::HandingOff));
+    ahead = static_cast<std::uint32_t>(queue_.size() + (state_ != State::Idle && state_ != State::Stopped));
     queue_.push_back(std::move(job));
   }
   cv_.notify_one();
@@ -30,6 +30,14 @@ bool JobQueue::withdraw(std::uint64_t conn, std::uint64_t request) {
 void JobQueue::drop(std::uint64_t conn) {
   std::lock_guard lock(m_);
   std::erase_if(queue_, [&](const QueuedJob& j) { return j.conn == conn; });
+}
+
+void JobQueue::announced(bool run) {
+  {
+    std::lock_guard lock(m_);
+    if (state_ == State::Announcing) state_ = run ? State::Running : State::Idle;
+  }
+  cv_.notify_one();
 }
 
 void JobQueue::handed_off() {
@@ -75,7 +83,7 @@ void JobQueue::work() {
       }
       job = std::move(queue_.front());
       queue_.pop_front();
-      state_ = State::Running;
+      state_ = State::Announcing;
       JobEvent started;
       started.started = true;
       started.conn = job.conn;
@@ -83,6 +91,15 @@ void JobQueue::work() {
       events_.push_back(std::move(started));
     }
     wake_();
+    {
+      std::unique_lock lock(m_);
+      cv_.wait(lock, [&] { return stop_ || state_ != State::Announcing; });
+      if (state_ == State::Announcing) {  // stopped before its Started was out: it never runs
+        state_ = State::Stopped;
+        return;
+      }
+      if (state_ == State::Idle) continue;  // its Started never reached its client: dropped
+    }
     JobEvent done;
     done.conn = job.conn;
     done.request = job.request;

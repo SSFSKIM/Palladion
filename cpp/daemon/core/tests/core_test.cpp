@@ -80,7 +80,7 @@ std::size_t count_files(const fs::path& dir, bool temporaries) {
 }
 
 void register_from_another_library(pd::JobRegistry& r) {
-  r.add("test.registrar", pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; });
+  r.add("test.registrar", pd::Replay::No, pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; });
 }
 PALLADION_DAEMON_JOBS(register_from_another_library);
 
@@ -106,12 +106,15 @@ TEST(BuildId, TheSidecarNamesTheRunningImageAndItsFile) {
   pd::write_build_id_sidecar(sidecar);
   std::ifstream in(sidecar);
   std::string id;
-  std::uint64_t size = 0, mtime = 0, inode = 0;
-  in >> id >> size >> mtime >> inode;
+  std::uint64_t size = 0, mtime = 0, ctime = 0, dev = 0, inode = 0;
+  in >> id >> size >> mtime >> ctime >> dev >> inode;
+  ASSERT_TRUE(in);
   const pd::SelfImage self = pd::self_image();
   EXPECT_EQ(id, pd::to_hex(self.id));
   EXPECT_EQ(size, self.size);
   EXPECT_EQ(mtime, self.mtime_ns);
+  EXPECT_EQ(ctime, self.ctime_ns);
+  EXPECT_EQ(dev, self.dev);
   EXPECT_EQ(inode, self.inode);
   EXPECT_GT(size, 0u);
   EXPECT_FALSE(fs::exists(sidecar.native() + "." + std::to_string(::getpid()) + ".tmp"));
@@ -121,9 +124,10 @@ TEST(JobRegistry, RefusesDuplicatesAndListsNamesSorted) {
   pd::JobRegistry r;
   pd::register_builtin_jobs(r, false);
   EXPECT_EQ(r.names(), (std::vector<std::string>{"measure", "shutdown"}));
-  EXPECT_THROW(r.add("measure", pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; }),
+  EXPECT_EQ(r.replayable_names(), (std::vector<std::string>{"measure"}));
+  EXPECT_THROW(r.add("measure", pd::Replay::Yes, pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; }),
                std::logic_error);
-  EXPECT_THROW(r.add("", pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; }), std::logic_error);
+  EXPECT_THROW(r.add("", pd::Replay::No, pd::any_payload, [](const pd::JobRequest&) { return pd::JobReply{}; }), std::logic_error);
   EXPECT_EQ(r.find("test.hang"), nullptr);
   pd::JobRegistry t;
   pd::register_builtin_jobs(t, true);

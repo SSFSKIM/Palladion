@@ -9,13 +9,13 @@ Importable from the source tree with no build step (C1 FD1); `wire_fb.py` is gen
 from `cpp/daemon/ipc/schema/` by `regen.py` and committed.
 """
 
-from .client import (BuildMismatch, Client, DaemonDied, DaemonError, DeadlineExceeded, JobFailed, Math,
-                     Measurement, MeasureStatus, QueueTimeout, Reply, Roots, Text, build_id_of, default_daemon,
+from .client import (AnswerStalled, BuildMismatch, Client, DaemonDied, DaemonError, DeadlineExceeded, JobFailed,
+                     Math, Measurement, MeasureStatus, QueueTimeout, Reply, Roots, Text, build_id_of, default_daemon,
                      runtime_dir, socket_path)
 from .protocol import ProtocolError
 
 __all__ = [
-    "BuildMismatch", "Client", "DaemonDied", "DaemonError", "DeadlineExceeded", "JobFailed", "Math", "Measurement",
+    "AnswerStalled", "BuildMismatch", "Client", "DaemonDied", "DaemonError", "DeadlineExceeded", "JobFailed", "Math", "Measurement",
     "MeasureStatus", "ProtocolError", "QueueTimeout", "Reply", "Roots", "Text", "build_id_of", "default_daemon",
     "runtime_dir", "socket_path",
 ]

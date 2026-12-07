@@ -191,7 +191,7 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
 }
 
 void register_measure_job(JobRegistry& registry) {
-  registry.add_flatbuffer<wire::MeasureRequest>("measure", [](const JobRequest& q) {
+  registry.add_flatbuffer<wire::MeasureRequest>("measure", Replay::Yes, [](const JobRequest& q) {
     if (q.roots.cache.empty()) throw JobError("measure needs a cache root (Roots.cache)");
     const TypesetCache cache(q.roots.cache / "typeset", q.build_id);
     const auto* request = flatbuffers::GetRoot<wire::MeasureRequest>(q.payload.data());

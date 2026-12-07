@@ -11,9 +11,11 @@
 //
 // Two builds whose images are byte-identical share an id; anything that changes the
 // image changes it. Clients read it without hashing from the sidecar the build writes
-// beside palladiond (`palladiond.build-id`: the id, then the file's size, mtime in
-// nanoseconds and inode), trusted only while all three match the file, and otherwise
-// run `palladiond --print-build-id`.
+// beside palladiond (`palladiond.build-id`: the id, then the size, mtime and ctime in
+// nanoseconds, device and inode of the file it was computed from), trusted only while
+// all five match the file, and otherwise run `palladiond --print-build-id`. Nothing can
+// set a file's ctime, so a file replaced in place, or by another, no longer matches;
+// write_build_id_sidecar makes sure no later change can share the recorded ctime.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -38,13 +40,21 @@ struct SelfImage {
   BuildId id;
   std::uint64_t size = 0;
   std::uint64_t mtime_ns = 0;
+  std::uint64_t ctime_ns = 0;
+  std::uint64_t dev = 0;
   std::uint64_t inode = 0;
+  bool same_file_state(const SelfImage& o) const {
+    return size == o.size && mtime_ns == o.mtime_ns && ctime_ns == o.ctime_ns && dev == o.dev && inode == o.inode;
+  }
 };
 SelfImage self_image();
 
 inline BuildId build_id_of_self() { return self_image().id; }
 
-// Writes the sidecar for this executable at `path`, by rename of a finished file.
+// Writes the sidecar for this executable at `path`, by rename of a finished file. It
+// first waits until the file's ctime is older than any file system clock's tick (it
+// reads the image again once it is, and again if that read differs), so that a change
+// after the recorded read cannot leave the ctime as recorded.
 void write_build_id_sidecar(const std::filesystem::path& path);
 
 std::string to_hex(std::span<const std::uint8_t> bytes);

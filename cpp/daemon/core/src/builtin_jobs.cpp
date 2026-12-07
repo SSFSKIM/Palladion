@@ -38,8 +38,9 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
 
   // Stops the daemon once its reply is sent. The queue is serial, so it runs after the
   // jobs ahead of it; the connections of jobs queued behind it are closed, and their
-  // clients find the daemon gone and start it again.
-  registry.add("shutdown", any_payload, [](const JobRequest&) {
+  // clients find the daemon gone and start it again. Never replayed: a client that loses
+  // the daemon while it runs has what it asked for.
+  registry.add("shutdown", Replay::No, any_payload, [](const JobRequest&) {
     JobReply reply;
     reply.shutdown = true;
     return reply;
@@ -48,7 +49,7 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   if (!test_jobs) return;
 
   // Answers with its own payload and resources.
-  registry.add("test.echo", any_payload, [](const JobRequest& q) {
+  registry.add("test.echo", Replay::Yes, any_payload, [](const JobRequest& q) {
     JobReply reply;
     reply.payload.assign(q.payload.begin(), q.payload.end());
     reply.resources.assign(q.resources.begin(), q.resources.end());
@@ -56,21 +57,23 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   });
 
   // Creates "<path>.started", then runs until the file its payload names exists: a long
-  // job a test ends when it chooses.
-  registry.add("test.hold", any_payload, [](const JobRequest& q) {
+  // job a test ends when it chooses. test.hold_once is the same job, not replayable.
+  const auto hold = [](const JobRequest& q) {
     const std::filesystem::path release(std::string(q.payload.begin(), q.payload.end()));
     if (release.empty()) throw JobError("test.hold needs a path");
     std::ofstream(release.native() + ".started").put('\n');
     while (!std::filesystem::exists(release)) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     return JobReply{};
-  });
+  };
+  registry.add("test.hold", Replay::Yes, any_payload, hold);
+  registry.add("test.hold_once", Replay::No, any_payload, hold);
 
   // Arms a stop inside the cache's publication: payload "<stage> <skip> <marker>", stage
   // 0 before the temporary is written, 1 after it is written and before the rename, 2
   // after the rename. The store that reaches that stage after `skip` others have writes
   // the marker (holding the entry's path) and never returns.
   set_store_hook(pause_hook);
-  registry.add("test.pause_store", any_payload, [](const JobRequest& q) {
+  registry.add("test.pause_store", Replay::No, any_payload, [](const JobRequest& q) {
     std::istringstream in(std::string(q.payload.begin(), q.payload.end()));
     int stage = -1;
     long skip = -1;
@@ -84,8 +87,9 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
     return JobReply{};
   });
 
-  // Never returns: a hang only the client's deadline ends.
-  registry.add("test.hang", any_payload, [](const JobRequest&) -> JobReply {
+  // Never returns: a hang only the client's deadline ends. Replay::Yes, so a test can see
+  // a replayed job die with its second daemon too.
+  registry.add("test.hang", Replay::Yes, any_payload, [](const JobRequest&) -> JobReply {
     for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
   });
 }

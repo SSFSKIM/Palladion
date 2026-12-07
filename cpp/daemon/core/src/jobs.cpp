@@ -10,11 +10,11 @@ std::vector<JobRegistrar>& registrars() {
 
 }  // namespace
 
-void JobRegistry::add(std::string name, PayloadVerifier verify, JobFunction run) {
+void JobRegistry::add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run) {
   if (name.empty()) throw std::logic_error("a job needs a name");
   if (!verify || !run) throw std::logic_error("job " + name + " needs a verifier and a function");
   if (jobs_.contains(name)) throw std::logic_error("job " + name + " is registered twice");
-  jobs_.emplace(std::move(name), Job{std::move(verify), std::move(run)});
+  jobs_.emplace(std::move(name), Job{replay, std::move(verify), std::move(run)});
 }
 
 const JobRegistry::Job* JobRegistry::find(std::string_view name) const {
@@ -25,6 +25,14 @@ const JobRegistry::Job* JobRegistry::find(std::string_view name) const {
 std::vector<std::string> JobRegistry::names() const {
   std::vector<std::string> out;
   for (const auto& [name, job] : jobs_) out.push_back(name);
+  return out;
+}
+
+std::vector<std::string> JobRegistry::replayable_names() const {
+  std::vector<std::string> out;
+  for (const auto& [name, job] : jobs_) {
+    if (job.replay == Replay::Yes) out.push_back(name);
+  }
   return out;
 }
 
