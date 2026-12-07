@@ -2,7 +2,8 @@
 //
 // A Program is the part of a graph that some outputs reach, compiled once and
 // evaluated at many points: values (f64), values with forward-mode derivatives,
-// interval enclosures over a box, and the first-order f32 error bound beside the
+// interval enclosures over a box (with or without the derivative's, with respect to
+// Param 0), and the first-order f32 error bound beside the
 // derivatives (S5's model, which a GPU evaluator's CPU-match test widens its
 // tolerance by). Every evaluator applies the rules of the operation table
 // (expr_ops.h) and nothing else. A Program is immutable and may be shared across
@@ -79,6 +80,8 @@ class Program {
   /// Values with their derivatives with respect to Param 0..kTangents-1.
   void evaluate(const Point& p, std::span<Dual> out, Decisions* decisions = nullptr) const;
   void evaluate(const Box& b, std::span<Interval> out) const;
+  /// Enclosures with their derivatives' with respect to Param 0 over the box.
+  void evaluate(const Box& b, std::span<IntervalDual> out) const;
   /// Values with derivatives, and the bound on an f32 evaluation's error in each.
   void bound(const Point& p, std::span<Dual> values, std::span<Err> errors, Decisions* decisions = nullptr) const;
 

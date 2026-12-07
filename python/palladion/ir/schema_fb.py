@@ -3982,7 +3982,21 @@ def TypesetResultEnd(builder):
 
 
 
-# A node's laid-out box at a key pose (frame on the grid).
+# A node's laid-out box at a key pose: `frame` is a frame of the scene's grid, and
+# a node has at most one box per frame. `origin`, `min`, `max` and `baseline` are in
+# the parent container's local coordinates, scene units, y up. `origin` is where
+# the node's local origin sits (a leaf's content origin, which `min` cannot give
+# when the leaf has padding); `min` and `max` are the border box at rest, before
+# the node's authored transform, so a rotated or scaled node's drawn extent is not
+# [min, max] (the dump and lint take bounds from the evaluated scene). Evaluation
+# reads `origin` and requires it.
+#
+# The box in force at a time is the node's box with the greatest `frame` at or
+# before the time's frame; before its first key pose the first applies, so
+# evaluation is defined at every time. Poses are not interpolated. A node's world
+# transform composes its parent's world transform, a translation by `origin`, then
+# the node's authored transform about its local origin. A node with no box is
+# placed by its authored transform alone.
 class LayoutBox(object):
     __slots__ = ['_tab']
 
@@ -4046,8 +4060,18 @@ class LayoutBox(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # LayoutBox
+    def Origin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def LayoutBoxStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def LayoutBoxAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
@@ -4063,6 +4087,9 @@ def LayoutBoxAddMax(builder, max):
 
 def LayoutBoxAddBaseline(builder, baseline):
     builder.PrependFloat64Slot(4, baseline, 0.0)
+
+def LayoutBoxAddOrigin(builder, origin):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(origin), 0)
 
 def LayoutBoxEnd(builder):
     return builder.EndObject()

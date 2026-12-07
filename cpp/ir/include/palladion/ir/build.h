@@ -10,6 +10,7 @@
 //   //   K3/K9: lay out key poses
 //   bake_stage(*build, d, threads);                 // 7. stateful domains
 //   //   K9: check every named blob
+//   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
 //
 // Each stage reads the package (view()), writes what it decides into the package's
@@ -51,6 +52,9 @@ class PackageBuild {
   /// Adds a resource and returns the index a ResourceRef names it by until finish(),
   /// which sorts the resources by hash, merges equal ones and rewrites every reference.
   std::uint32_t add_resource(std::vector<std::uint8_t> bytes);
+  /// The resources a ResourceRef names until finish(): the wire's, then added ones.
+  std::size_t resource_count() const { return resources_.size(); }
+  std::span<const std::uint8_t> resource(std::uint32_t i) const { return resources_[i]; }
 
   /// Stage 8: hashes and sorts the resources, hashes the IR, lays out the container.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
@@ -64,8 +68,9 @@ class PackageBuild {
   bool stale_ = true;
 };
 
-/// Stage 2: expressions and binding times (cpp/eval's validate.h), and the shape of
-/// tracks and base values (tracks.h's check_tracks).
+/// Stage 2: expressions and binding times (cpp/eval's validate.h), the shape of
+/// tracks and base values (tracks.h's check_tracks), and the payload of every
+/// geometry resource (resources.h).
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 4: places every timing interval on the frame grid (timing.h); writes `baked.solved`.
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
@@ -74,6 +79,12 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 7: bakes every stateful domain (bake.h); writes `baked.tracks` and their
 /// resources. `threads` 0 uses the hardware's concurrency; the bytes never depend on it.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);
+
+/// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
+/// then one entry per node in node order (entry i + 1 names node i, sub-element -1,
+/// with the node's provenance), which every draw of the node's own geometry carries
+/// in a FrameSnapshot. Sub-element entries (a glyph, a term) are appended after them.
+bool entity_stage(PackageBuild& build, Diagnostics& diagnostics);
 
 struct BuildOptions {
   unsigned threads = 0;

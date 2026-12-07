@@ -1,0 +1,423 @@
+// SceneEvaluator::snapshot: one frame's shutter interval realized for the view and
+// narrowed to float32, in its one encoding (snapshot.fbs header):
+//
+// - Steps: the scene is evaluated at each of the preset's shutter steps
+//   (step_times). Every per-step vector collapses on its own to one entry when its
+//   entries are bit-identical as stored; overlay steps compare whole step tables by
+//   canonical encoding, a kernel's params per step slice.
+// - What is not per step (the background, exposure, lights, materials, which Tier-1
+//   draws and cards exist, a card's draws) is read at the shutter's opening, step 0.
+// - Tier 1 is view-relative: the world's axes with the origin at the camera's
+//   position at step 0. A frame with no Tier-1 draw and no card holds the empty
+//   section, a zero exposure and the sentinel camera.
+// - 2D draws, in paint order (siblings by z_index, ties in node order; a node before
+//   its children): a fill when its alpha is above zero, then a stroke when its width
+//   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
+//   the path's. A path resource of the package (a Path2D's, or typeset outlines) goes
+//   out as PathGeometry, by its hash; a path evaluated for the frame (a curve) inline.
+// - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
+//   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
+//   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
+//   roughness.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "palladion/ir/hash.h"
+#include "palladion/ir/snapshot.h"
+#include "scene_impl.h"
+
+namespace palladion::eval {
+
+namespace {
+
+float f32(double v) { return static_cast<float>(v); }
+double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
+
+S::Mat4f mat4f(const Mat4& m) {
+  float f[16];
+  for (int i = 0; i < 16; ++i) f[i] = f32(m[i]);
+  return S::Mat4f(flatbuffers::span<const float, 16>(f));
+}
+
+S::Hash256 hash256(const ir::Hash& h) { return S::Hash256(flatbuffers::span<const std::uint8_t, 32>(h.bytes)); }
+
+bool same(const S::Mat4f& a, const S::Mat4f& b) { return std::memcmp(&a, &b, sizeof(S::Mat4f)) == 0; }
+
+/// Collapses a per-step vector whose entries are all bit-identical to its first.
+void collapse(std::vector<S::Mat4f>& v) {
+  if (std::all_of(v.begin(), v.end(), [&](const S::Mat4f& m) { return same(m, v[0]); })) v.resize(1);
+}
+
+double z_order(double z) { return std::isnan(z) ? 0.0 : z; }
+
+class Realizer {
+ public:
+  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times) : e_(e) {
+    for (std::int64_t t : times) scenes_.push_back(e.evaluate(t));
+    if (e.camera >= 0) {
+      const Mat4& cam = scenes_[0].nodes[std::size_t(e.camera)].world;
+      origin_ = {cam[12], cam[13], cam[14]};
+    }
+  }
+
+  /// The curves a draw of run() read while they were incomplete: (node, Flicks).
+  const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
+
+  std::unique_ptr<S::FrameSnapshotT> run() const {
+    auto s = std::make_unique<S::FrameSnapshotT>();
+    s->tier1 = tier1();
+    s->view = view(s->tier1->draws.empty() && s->tier1->cards.empty());
+    s->overlay = overlay();
+    return s;
+  }
+
+ private:
+  std::size_t steps() const { return scenes_.size(); }
+  const NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
+
+  /// A world matrix in the view-relative frame.
+  Mat4 relative(const Mat4& m) const {
+    Mat4 r = m;
+    r[12] = r[12] - origin_[0];
+    r[13] = r[13] - origin_[1];
+    r[14] = r[14] - origin_[2];
+    return r;
+  }
+  std::vector<S::Mat4f> per_step(std::uint32_t node) const {
+    std::vector<S::Mat4f> out;
+    for (const EvaluatedScene& sc : scenes_) out.push_back(mat4f(relative(sc.nodes[node].world)));
+    collapse(out);
+    return out;
+  }
+
+  // -- 2D ---------------------------------------------------------------------------
+
+  /// Calls `emit` on the nodes under `siblings` in paint order, skipping hidden subtrees.
+  template <class Emit>
+  void paint(const EvaluatedScene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const {
+    std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
+    std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+      return z_order(sc.nodes[a][S::PropertyId::ZIndex][0]) < z_order(sc.nodes[b][S::PropertyId::ZIndex][0]);
+    });
+    for (std::uint32_t i : order) {
+      if (!sc.nodes[i].visible) continue;
+      emit(i);
+      paint(sc, prep(i).children, emit);
+    }
+  }
+
+  /// The node's geometry as a snapshot union, or nothing when it has none to draw.
+  std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n) const {
+    S::Geometry2DUnion u;
+    if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
+      S::PathGeometryT g;
+      g.path = std::make_unique<S::Hash256>(hash256(n.geometry.resource));
+      u.Set(std::move(g));
+      return u;
+    }
+    if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
+    // Narrowed: a point float32 cannot hold ends the run, as a non-finite one does.
+    S::InlinePathT g;
+    const EvaluatedPath& p = *n.geometry.path;
+    bool open = false;
+    for (std::size_t k = 0; k < p.verbs.size(); ++k) {
+      const float x = f32(p.points[2 * k]), y = f32(p.points[2 * k + 1]);
+      if (S::PathVerb(p.verbs[k]) == S::PathVerb::MoveTo) open = false;
+      if (!std::isfinite(x) || !std::isfinite(y)) {
+        open = false;
+        continue;
+      }
+      g.verbs.push_back(std::uint8_t(open ? S::PathVerb::LineTo : S::PathVerb::MoveTo));
+      g.points.emplace_back(x, y);
+      open = true;
+    }
+    if (g.verbs.empty()) return std::nullopt;
+    u.Set(std::move(g));
+    return u;
+  }
+
+  /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
+  /// identity for the screen).
+  void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
+             std::vector<std::unique_ptr<S::Draw2DT>>& out) const {
+    const float opacity = f32(clamp01(n.opacity));
+    if (!(opacity > 0)) return;
+    const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
+    const float width = f32(n[S::PropertyId::StrokeWidth][0]);
+    const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
+    if (!(fill > 0) && !(width > 0 && stroke > 0)) return;
+    if (n.geometry.path && !n.geometry.path->complete) {
+      unresolved_.emplace_back(i, time);
+      return;
+    }
+    const auto geom = geometry(n);
+    if (!geom) return;
+    const std::array<double, 6> a = affine2(transform);
+    float m[6];
+    for (int k = 0; k < 6; ++k) m[k] = f32(a[k]);
+    auto make = [&](S::PropertyId color, float alpha) {
+      auto d = std::make_unique<S::Draw2DT>();
+      d->entity = prep(i).entity;
+      d->geometry = *geom;
+      d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
+      S::SolidPaintT paint;
+      const auto& c = n[color];
+      paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), alpha);
+      d->paint.Set(std::move(paint));
+      d->opacity = opacity;
+      return d;
+    };
+    if (fill > 0) {
+      auto d = make(S::PropertyId::FillColor, fill);
+      d->fill_rule = prep(i).fill_rule;
+      out.push_back(std::move(d));
+    }
+    if (width > 0 && stroke > 0) {
+      auto d = make(S::PropertyId::StrokeColor, stroke);
+      d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
+      d->stroke = std::make_unique<S::StrokeT>();
+      d->stroke->width = width;
+      d->stroke->join = S::LineJoin::Miter;
+      d->stroke->cap = S::LineCap::Butt;
+      out.push_back(std::move(d));
+    }
+  }
+
+  std::unique_ptr<S::OverlaySectionT> overlay() const {
+    auto o = std::make_unique<S::OverlaySectionT>();
+    std::vector<std::vector<std::uint8_t>> encodings;
+    for (const EvaluatedScene& sc : scenes_) {
+      auto step = std::make_unique<S::OverlayStepT>();
+      paint(sc, e_.roots, [&](std::uint32_t i) {
+        if (prep(i).draws_2d() && prep(i).embedding == S::Embedding::Screen)
+          draws(sc.nodes[i], i, sc.time, sc.nodes[i].world, step->draws);
+      });
+      if (steps() > 1) {
+        flatbuffers::FlatBufferBuilder fbb;
+        fbb.ForceDefaults(true);
+        fbb.Finish(S::OverlayStep::Pack(fbb, step.get()));
+        encodings.push_back(ir::canonical_encoding(ir::object_of<S::OverlayStep>(),
+                                                   *flatbuffers::GetRoot<flatbuffers::Table>(fbb.GetBufferPointer())));
+      }
+      o->steps.push_back(std::move(step));
+    }
+    if (std::all_of(encodings.begin(), encodings.end(), [&](const auto& e) { return e == encodings[0]; }))
+      o->steps.resize(1);
+    return o;
+  }
+
+  // -- Tier 1 ---------------------------------------------------------------------
+
+  std::unique_ptr<S::Tier1SectionT> tier1() const {
+    auto t = std::make_unique<S::Tier1SectionT>();
+    const EvaluatedScene& s0 = scenes_[0];
+    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
+      const NodePrep& p = prep(i);
+      const EvaluatedNode& n = s0.nodes[i];
+      if (!n.visible) continue;
+      // Independent: a Surface that sets PlanarInWorld is a draw and a card root.
+      if (p.kind == S::NodeKind::Surface)
+        if (auto d = draw3d(i)) t->draws.push_back(std::move(d));
+      if (p.card == std::int32_t(i))
+        if (auto c = card(i)) t->cards.push_back(std::move(c));
+    }
+    t->environment = std::make_unique<S::Vec3f>(0, 0, 0);
+    if (t->draws.empty() && t->cards.empty()) return t;
+    double env[3] = {0, 0, 0};
+    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
+      const EvaluatedNode& n = s0.nodes[i];
+      if (prep(i).kind != S::NodeKind::Light || !n.visible) continue;
+      const auto& color = n[S::PropertyId::LightColor];
+      const double strength = n[S::PropertyId::Illuminance][0];
+      if (prep(i).light == S::LightKind::Environment) {
+        for (int k = 0; k < 3; ++k) env[k] = env[k] + color[k] * strength;
+        continue;
+      }
+      // Towards the light: the light shines along its local -Z.
+      double d[3] = {n.world[8], n.world[9], n.world[10]};
+      const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      if (length > 0)
+        for (double& v : d) v = v / length;
+      auto light = std::make_unique<S::DirectionalLightT>();
+      light->direction = std::make_unique<S::Vec3f>(f32(d[0]), f32(d[1]), f32(d[2]));
+      light->color = std::make_unique<S::Vec3f>(f32(color[0]), f32(color[1]), f32(color[2]));
+      light->illuminance = f32(strength);
+      t->lights.push_back(std::move(light));
+    }
+    t->environment = std::make_unique<S::Vec3f>(f32(env[0]), f32(env[1]), f32(env[2]));
+    return t;
+  }
+
+  std::unique_ptr<S::Tier1DrawT> draw3d(std::uint32_t i) const {
+    const NodePrep& p = prep(i);
+    const EvaluatedNode& n = scenes_[0].nodes[i];
+    const float alpha = f32(clamp01(n.opacity));
+    if (!(alpha > 0)) return nullptr;
+    auto d = std::make_unique<S::Tier1DrawT>();
+    d->entity = p.entity;
+    if (p.geometry.kind == NodeGeometry::Kind::Mesh) {
+      S::MeshGeometryT g;
+      g.mesh = std::make_unique<S::Hash256>(hash256(p.geometry.resource));
+      d->geometry.Set(std::move(g));
+    } else {
+      const KernelInfo& k = p.kernel;
+      S::KernelGeometryT g;
+      g.kernel = std::make_unique<S::Hash256>(hash256(k.hash));
+      g.outputs.assign(k.outputs.begin(), k.outputs.end());
+      g.leaf_count = std::uint32_t(k.leaves.size());
+      std::vector<std::vector<float>> slices;
+      for (const EvaluatedScene& sc : scenes_) {
+        std::vector<float> slice;
+        for (std::uint32_t leaf : k.leaves)
+          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : e_.inputs[leaf]));
+        slices.push_back(std::move(slice));
+      }
+      const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {
+        return s.empty() || std::memcmp(s.data(), slices[0].data(), s.size() * sizeof(float)) == 0;
+      });
+      for (std::size_t s = 0; s < (held ? 1 : slices.size()); ++s)
+        g.params.insert(g.params.end(), slices[s].begin(), slices[s].end());
+      g.u_samples = k.u_samples;
+      g.v_samples = k.v_samples;
+      g.domain = std::make_unique<S::Vec4f>(f32(k.domain[0]), f32(k.domain[1]), f32(k.domain[2]), f32(k.domain[3]));
+      d->geometry.Set(std::move(g));
+    }
+    d->model = per_step(i);
+    d->material = std::make_unique<S::MaterialT>();
+    const auto& base = n[S::PropertyId::BaseColor];
+    const auto& emission = n[S::PropertyId::Emission];
+    d->material->base_color = std::make_unique<S::Vec4f>(f32(base[0]), f32(base[1]), f32(base[2]), alpha);
+    d->material->metalness = f32(n[S::PropertyId::Metalness][0]);
+    d->material->roughness = f32(n[S::PropertyId::Roughness][0]);
+    d->material->emission = std::make_unique<S::Vec3f>(f32(emission[0]), f32(emission[1]), f32(emission[2]));
+    d->translucent = alpha < 1.0f;
+    d->domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
+    if (d->domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
+      d->material->metalness = 0;
+      d->material->roughness = 0;
+      d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
+    }
+    d->double_sided = p.double_sided;
+    return d;
+  }
+
+  /// Node i's transform in the frame of its ancestor `root`: the local transforms
+  /// from just below the root down to i, composed (the identity for the root),
+  /// never an inverse, which a flattened card (a zero scale) does not have.
+  Mat4 in_card_frame(const EvaluatedScene& sc, std::uint32_t i, std::uint32_t root) const {
+    static constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Mat4 m = kIdentity;
+    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(sc.nodes[j].local, m);
+    return m;
+  }
+
+  /// An in-world card: its root's plane per step, and the 2D content on it at step 0
+  /// in plane units.
+  std::unique_ptr<S::InWorldCardT> card(std::uint32_t root) const {
+    const EvaluatedScene& s0 = scenes_[0];
+    auto c = std::make_unique<S::InWorldCardT>();
+    const std::uint32_t self[1] = {root};
+    paint(s0, self, [&](std::uint32_t i) {
+      if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
+        draws(s0.nodes[i], i, s0.time, in_card_frame(s0, i, root), c->draws);
+    });
+    if (c->draws.empty()) return nullptr;
+    c->entity = prep(root).entity;
+    c->plane = per_step(root);
+    c->domain =
+        prep(root).domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::DisplayReferred : prep(root).domain;
+    return c;
+  }
+
+  // -- view ----------------------------------------------------------------------
+
+  std::unique_ptr<S::ViewSectionT> view(bool tier1_empty) const {
+    auto v = std::make_unique<S::ViewSectionT>();
+    v->background = std::make_unique<S::Vec3f>(f32(e_.background[0]), f32(e_.background[1]), f32(e_.background[2]));
+    v->frame_size = std::make_unique<S::Vec2f>(f32(e_.frame_size[0]), f32(e_.frame_size[1]));
+    if (tier1_empty) {
+      // Nothing shows the camera or the exposure: the sentinel (snapshot.fbs header).
+      auto step = std::make_unique<S::CameraStepT>();
+      static constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+      step->view_from_world = std::make_unique<S::Mat4f>(mat4f(kIdentity));
+      v->steps.push_back(std::move(step));
+      return v;
+    }
+    const std::uint32_t cam = std::uint32_t(e_.camera);
+    const NodePrep& p = prep(cam);
+    v->exposure_ev100 = f32(scenes_[0].nodes[cam][S::PropertyId::ExposureEv100][0]);
+    std::vector<std::unique_ptr<S::CameraStepT>> steps;
+    for (const EvaluatedScene& sc : scenes_) {
+      const EvaluatedNode& n = sc.nodes[cam];
+      auto step = std::make_unique<S::CameraStepT>();
+      step->view_from_world = std::make_unique<S::Mat4f>(mat4f(inverse(relative(n.world))));
+      step->projection = p.projection;
+      if (p.projection == S::Projection::Perspective)
+        step->vertical_fov = f32(n[S::PropertyId::VerticalFov][0]);
+      else
+        step->ortho_height = f32(n[S::PropertyId::OrthoHeight][0]);
+      step->near = f32(n[S::PropertyId::NearClip][0]);
+      step->far = f32(n[S::PropertyId::FarClip][0]);
+      steps.push_back(std::move(step));
+    }
+    auto equal = [](const S::CameraStepT& a, const S::CameraStepT& b) {
+      auto bits = [](float f) {
+        std::uint32_t u;
+        std::memcpy(&u, &f, sizeof u);
+        return u;
+      };
+      return same(*a.view_from_world, *b.view_from_world) && a.projection == b.projection &&
+             bits(a.vertical_fov) == bits(b.vertical_fov) && bits(a.ortho_height) == bits(b.ortho_height) &&
+             bits(a.near) == bits(b.near) && bits(a.far) == bits(b.far);
+    };
+    if (std::all_of(steps.begin(), steps.end(), [&](const auto& s) { return equal(*s, *steps[0]); })) steps.resize(1);
+    v->steps = std::move(steps);
+    return v;
+  }
+
+  const SceneEvaluator::Impl& e_;
+  std::vector<EvaluatedScene> scenes_;
+  mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
+  std::array<double, 3> origin_{};
+};
+
+}  // namespace
+
+std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
+                                                                  ir::Diagnostics& diagnostics) const {
+  if (shutter_steps == 0) {
+    diagnostics.add(ir::code("SNAPSHOT_INVALID"), "shutter_steps: 0; a preset has at least one shutter step");
+    return std::nullopt;
+  }
+  if (!impl_->grid.frame_in_range(frame)) {
+    diagnostics.add(ir::code("SNAPSHOT_INVALID"),
+                    "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
+    return std::nullopt;
+  }
+  const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
+  const Realizer realizer(*impl_, times);
+  const auto snapshot = realizer.run();
+  // A curve's points stand only where they are complete: a draw that would read an
+  // unresolved curve refuses the frame (geometry nothing draws does not).
+  for (const auto& [node, time] : realizer.unresolved())
+    diagnostics.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " +
+                                                     std::to_string(node) +
+                                                     ": its curve was not resolved within the sampling limits at t = " +
+                                                     std::to_string(time) + " Flicks");
+  if (!realizer.unresolved().empty()) return std::nullopt;
+  flatbuffers::FlatBufferBuilder fbb(4096);
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
+  std::vector<std::uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  // Every snapshot leaves in its one encoding: a failure here is the evaluator's defect.
+  ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps);
+  if (invalid.has_errors()) {
+    for (const ir::Diagnostic& d : invalid.items())
+      diagnostics.add(*d.code, "frame " + std::to_string(frame) + ": " + d.message);
+    return std::nullopt;
+  }
+  return bytes;
+}
+
+}  // namespace palladion::eval

@@ -28,6 +28,18 @@ TEST(FrameGrid, StandardRatesHaveWholeFlicksPerFrame) {
   EXPECT_EQ(FrameGrid(24000, 1001).frame_start(1), 29'429'400);
 }
 
+TEST(FrameGrid, AFrameIsInRangeWhenItsSpanFitsInFlicks) {
+  const FrameGrid g(60, 1);
+  const std::int64_t per = kFlicksPerSecond / 60;
+  const std::int64_t m = std::numeric_limits<std::int64_t>::max() / per;  // the last frame start that fits
+  EXPECT_TRUE(g.frame_in_range(0));
+  EXPECT_TRUE(g.frame_in_range(-1));
+  EXPECT_TRUE(g.frame_in_range(m - 1));  // ends at m * per, which fits
+  EXPECT_FALSE(g.frame_in_range(m));     // ends past INT64_MAX
+  EXPECT_FALSE(g.frame_in_range(std::numeric_limits<std::int64_t>::max()));
+  EXPECT_FALSE(g.frame_in_range(std::numeric_limits<std::int64_t>::min()));
+}
+
 TEST(FrameGrid, Rounding) {
   const FrameGrid g{60, 1};  // 11,760,000 Flicks per frame
   const std::int64_t f = 11'760'000;

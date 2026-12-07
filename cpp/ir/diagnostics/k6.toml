@@ -1,0 +1,68 @@
+# Diagnostic codes of C1.K6 (Tier 1 and the frame pipeline: cpp/render/tier1, cpp/render/frame).
+# The registry is this directory (C1 FD5, contract Y2): one file per child, a table per code.
+# Raised by the frame entry point (palladion/render/frame/frame.h) when it refuses a frame.
+
+[FRAME_VIEW_TRANSFORM_UNAVAILABLE]
+severity = "error"
+summary = "The preset's view transform has no entry in the frame pipeline's table, and the frame holds scene-referred content that reads it."
+fix = "Render with a preset whose view transform the table holds (K6.a: test:reinhard-w4; the baked AgX and ACES 2.1 tables arrive with K6.b), or make the frame's Tier-1 content DisplayReferred."
+
+[FRAME_OUTPUT_TRANSFORM_UNAVAILABLE]
+severity = "error"
+summary = "The preset's output transform is not one the frame pipeline writes (Phase 1's foundation writes sRGB-encoded 8-bit frames only)."
+fix = "Render with an sRGB output transform; Rec.709, Display P3 and PQ outputs arrive with C4."
+
+[FRAME_SAMPLES_UNSUPPORTED]
+severity = "error"
+summary = "The preset asks for a 3D sample count the frame pipeline does not render (it renders 4x, the standard positions Tier 0's patterns contain)."
+fix = "Render with samples_3d = 4."
+
+[FRAME_VARIANT_UNAVAILABLE]
+severity = "error"
+summary = "The resolved preset names no transparency variant this frame pipeline implements, and the frame has Tier-1 content."
+fix = "Resolve the preset with a registry that holds Tier 1's variants (palladion::render::tier1::registerTier1Variants) and a preference list naming one of them."
+
+[FRAME_OVERLAY_INVALID]
+severity = "error"
+summary = "The snapshot's overlay section holds a draw Tier 0 cannot draw (a paint other than a solid one, a colour or opacity outside [0, 1], a path that does not verify, a stroke it cannot expand)."
+fix = "Correct the named overlay draw; the message names it and the reason."
+
+[FRAME_OVERLAY_TOO_LARGE]
+severity = "error"
+summary = "Tier 0's output for this frame needs more bytes than one storage binding holds, and is refused rather than truncated."
+fix = "Render at a smaller output size or with fewer overlay steps (2D motion blur off makes the overlay one step)."
+
+[TIER1_KERNEL_GEOMETRY_UNSUPPORTED]
+severity = "error"
+summary = "A Tier-1 draw holds KernelGeometry, which this build of the frame pipeline does not yet draw (gate K6.b draws K8's pre-pass)."
+fix = "Draw the surface as a mesh until K6.b is on trunk."
+
+[TIER1_CARD_UNSUPPORTED]
+severity = "error"
+summary = "A Tier-1 in-world card holds 2D draws, which this build of the frame pipeline does not yet draw (gate K6.b)."
+fix = "Leave the card empty, or draw its content as an overlay, until K6.b is on trunk."
+
+[TIER1_LIGHTS_EXCEEDED]
+severity = "error"
+summary = "The Tier-1 section holds more directional lights than the thin shading of Phase 1's foundation takes (8)."
+fix = "Use at most 8 directional lights; physical lights arrive with C5."
+
+[TIER1_DRAWS_EXCEEDED]
+severity = "error"
+summary = "The Tier-1 section holds more draws than a transparency key encodes (65535)."
+fix = "Merge draws that share a material into one mesh."
+
+[TIER1_RESOURCE_INVALID]
+severity = "error"
+summary = "A mesh a Tier-1 draw names by hash is not among the frame's resources, does not verify as MeshData, or is malformed (positions not whole vertices, an index past the last vertex, a position that is not finite)."
+fix = "Pass every resource the snapshot names, and rebuild the named mesh."
+
+[TIER1_POOL_EXHAUSTED]
+severity = "error"
+summary = "The frame's transparency lists or unresolved samples need more memory than one storage binding holds, even split into bands of one row, so it cannot be rendered exactly and is refused rather than truncated."
+fix = "Reduce the translucent depth complexity or the output size, or render on a device with a larger storage-binding limit."
+
+[TIER1_LAYERS_EXCEEDED]
+severity = "error"
+summary = "Some pixel's transparency list holds more than 4096 translucent fragments, more than the resolve walks, so the frame is refused rather than returned with layers dropped."
+fix = "Reduce how many translucent surfaces overlap at one pixel (merge coincident layers, or make some of them opaque)."
