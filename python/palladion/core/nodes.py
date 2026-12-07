@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from palladion.core.properties import UNSET
 from palladion.expr import Expr, call_site, lift, trace
 from palladion.ir import schema_fb as fb
 
@@ -73,8 +74,10 @@ class Prop:
             return self
         if any(c.prop is self for c in node._clips):
             return Tracked(node, self)
-        v = node._props.get(self.pid)
-        if v is None or isinstance(v, FromCurrent):
+        # An unset property reads as the value the evaluator gives it (UNSET);
+        # node._props keeps only what was authored, which is what is serialized.
+        v = node._props.get(self.pid, UNSET[self.pid])
+        if isinstance(v, FromCurrent):
             return v
         return v[0] if self.components == 1 else Components(v)
 

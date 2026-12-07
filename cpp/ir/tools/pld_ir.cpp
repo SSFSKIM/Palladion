@@ -7,6 +7,7 @@
 //   pld-ir dump <file>                  the IR as JSON, floats as exact bits
 //   pld-ir codes                        the diagnostics registry
 //   pld-ir ops                          the ExprIR operation table, one JSON object per op
+//   pld-ir properties                   the property table (component counts, unset values)
 //   pld-ir eval <graph>                 evaluates an ExprGraph buffer (the kernel-resource
 //                                       form) at the points read from stdin, one per line:
 //                                       `t=<v> i=<v>,... p=<v>,...` (any part may be left out,
@@ -39,6 +40,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
@@ -53,7 +55,7 @@ namespace {
 int usage() {
   std::fputs(
       "usage: pld-ir build <wire> -o <out.pldn> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
-      " | eval <graph> | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
+      " | properties | eval <graph> | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
       " | snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]...\n",
       stderr);
   return 2;
@@ -281,6 +283,21 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (cmd == "ops" && argc == 2) return ops();
+  if (cmd == "properties" && argc == 2) {
+    // The property table evaluation uses: one JSON line per PropertyId, the unset
+    // value's components exactly (%.17g round-trips a double).
+    for (const ev::PropertyInfo& p : ev::properties()) {
+      std::string unset;
+      for (std::uint32_t k = 0; k < p.components; ++k) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%s%.17g", k ? "," : "", p.unset[k]);
+        unset += buf;
+      }
+      std::printf("{\"id\":%d,\"name\":\"%.*s\",\"components\":%u,\"unset\":[%s]}\n", int(p.id),
+                  int(p.name.size()), p.name.data(), p.components, unset.c_str());
+    }
+    return 0;
+  }
   if (cmd == "eval" && argc == 3) return eval(argv[2]);
   if ((cmd == "keys" || cmd == "snapshot") && argc >= 3) return frames(cmd, argc, argv);
   if (cmd == "build" && argc == 5 && std::string_view(argv[3]) == "-o") {
