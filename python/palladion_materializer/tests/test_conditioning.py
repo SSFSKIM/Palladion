@@ -10,6 +10,8 @@ from palladion_materializer.blobstore.remote import DirectoryRemote
 from palladion_materializer.core import Materializer, UsageError
 from palladion_materializer.formats import LockDirectory, read_lock
 from palladion_materializer.formats.capabilities import output_size
+from PIL import Image
+
 from palladion_materializer.pngio import png_size
 from palladion_materializer.plates import plate
 
@@ -144,6 +146,27 @@ def test_a_go_ahead_at_720p_does_not_release_a_1080p_final(world, tmp_path):
     assert m.materialize(at_1080, lock2).outcomes[0].code == "GO_AHEAD_REQUIRED"
 
 
+def test_a_fresh_clone_hydrates_the_frozen_pin_to_compare(world, tmp_path):
+    m, doc, lock, fs, checks, *_ = world
+    clone_store = BlobStore(tmp_path / "clone-blobs")  # an empty cache and an empty ledger
+    with Materializer(home=tmp_path / "clone-home", store=clone_store, remote=m.remote,
+                      adapters=[MockAdapter(clone_store, tmp_path / "mock")], frame_source=fs) as c:
+        epoch = _clip(first=dict(FIRST, epoch=2), last=dict(LAST, epoch=2))
+        assert c.status(epoch, LockDirectory(lock)).status == "LOCKED"
+        moved = _clip(first=dict(FIRST, object_x=6))
+        assert c.status(moved, LockDirectory(lock)).status == "STALE_CONDITIONING"
+    entry = read_lock(lock).assets["gen/clip"]
+    assert all(clone_store.has(p["blob"]) for p in entry["conditioning"])
+
+
+def test_accept_is_journaled(world):
+    m, doc, lock, *_ = world
+    changed = _clip(first=dict(FIRST, object_x=6))
+    m.accept(manifest(changed, *doc["requests"][1:]), "gen/clip", "editor", lock)
+    (w,) = m.ledger.writes("kind = 'accept'")
+    assert w.status == "done" and w.entry == (lock / "assets/gen/clip.json").read_bytes()
+
+
 def test_a_plate_before_materialization(tmp_path, _isolated_home):
     store = BlobStore(tmp_path / "blobs")
     req = video("gen/new", duration=5, model="recoverable/video")
@@ -151,12 +174,15 @@ def test_a_plate_before_materialization(tmp_path, _isolated_home):
     p1 = plate(req, store, caps)
     p2 = plate(req, BlobStore(tmp_path / "other-blobs"), caps)
     assert p1 == p2
-    data = store.get(p1.blob).read_bytes()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n" and png_size(data) == (640, 360)
+    with Image.open(store.get(p1.blob)) as im:  # decodes as a PNG of the declared aspect
+        im.load()
+        assert (im.format, im.size, im.mode) == ("PNG", (640, 360), "RGB")
     assert p1.duration_flicks == 5 * 705_600_000 and p1.size == (854, 480)
     sq = image("gen/sq", prompt="square")
     sq["spec"]["aspect"] = [1, 1]
-    assert png_size(store.get(plate(sq, store, caps).blob).read_bytes()) == (360, 360)
+    with Image.open(store.get(plate(sq, store, caps).blob)) as im:
+        im.load()
+        assert im.size == (360, 360)
     assert not _isolated_home.exists()  # no ledger, no state of any kind
 
 
@@ -177,3 +203,23 @@ def test_approving_a_locked_blob_again_keeps_an_accepted_pin(world):
     entry = read_lock(lock).assets["gen/clip"]
     assert m.approve("gen/clip", entry["blob"], "owner", lock).outcome == "locked"
     assert (lock / "assets/gen/clip.json").read_bytes() == accepted
+
+
+def test_a_blob_first_frame_that_was_frozen_is_the_plate(tmp_path):
+    store = BlobStore(tmp_path / "blobs")
+    fs = FakeFrameSource()
+    start = store.put_bytes(fs.render_png({"scene": "still"}, (1600, 900)))
+    req = video("gen/from-still", model="unrecoverable/video", renditions={"final": {"resolution": "720p"}},
+                conditioning=[{"role": "first_frame", "source": {"kind": "blob", "blob": start}}])
+    lock = LockDirectory.create(tmp_path / "riemann.lock", "demo", "riemann")
+    with Materializer(home=tmp_path / "home", store=store, remote=DirectoryRemote(tmp_path / "remote"),
+                      adapters=[MockAdapter(store, tmp_path / "mock")]) as m:
+        before = m.plate(req, lock)
+        assert before.blob != start and (before.width, before.height) == (640, 360)  # nothing frozen yet
+        m.materialize(manifest(req), lock.path)
+        frozen = m.ledger.find()[0].call["inputs"][0]["blob"]
+        after = m.plate(req, lock)
+    assert after.blob == frozen and (after.width, after.height) == (1280, 720)
+    with Image.open(store.get(after.blob)) as im:
+        im.load()
+        assert im.size == (1280, 720)

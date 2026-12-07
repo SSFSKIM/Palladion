@@ -87,12 +87,14 @@ def write_atomic(
     mode: int = 0o644,
     *,
     durable_from: str | os.PathLike[str] | None = None,
+    after_rename: str | None = None,
 ) -> None:
     """Write ``data`` to ``path`` durably: flushed temporary file, rename, flushed directories.
 
     With ``durable_from`` (an ancestor directory of ``path``), every directory from
     ``path``'s parent up to it, and its parent, is flushed after the rename; otherwise
-    ``path``'s parent and any directory this call created.
+    ``path``'s parent and any directory this call created. ``after_rename`` names a
+    fault point between the rename and the directory flush (tests of that window).
     """
     path = Path(path)
     make_dirs(path.parent)
@@ -104,6 +106,10 @@ def write_atomic(
             os.fchmod(f.fileno(), mode)
             full_fsync(f.fileno())
         os.replace(tmp, path)
+        if after_rename is not None:
+            from . import faults
+
+            faults.point(after_rename)
     except BaseException:
         try:
             os.unlink(tmp)

@@ -192,6 +192,17 @@ def validate_manifest(
                 lo, hi = VIDEO_DURATION_S
                 ck.integer(spec.get("duration_s"), f"{w}.spec.duration_s", lo=lo, hi=hi)
 
+        for tier, allowed in model_caps.allowed_renditions.items():
+            if kind == "speech" or tier not in TIERS:
+                continue
+            effective = caps.effective_rendition(model_caps, r, tier)
+            for param, values in allowed.items():
+                if effective.get(param) not in values:
+                    raise ck.fail(
+                        f"{w}.renditions.{tier}.{param}",
+                        f"{model} at {tier} takes {param} in {', '.join(values)}, not {effective.get(param)!r}",
+                    )
+
         cond = ck.lst(r.get("conditioning", []), f"{w}.conditioning")
         _check_conditioning(ck, f"{w}.conditioning", kind, (provider, model), cond, model_caps)
 

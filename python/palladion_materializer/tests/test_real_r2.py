@@ -56,7 +56,6 @@ def test_round_trip_and_a_presigned_fetch(tmp_path, r2):
         reported = head.get("ChecksumSHA256")
         # R2 verifies a supplied SHA-256 on upload and reports it back (else push read back the object).
         assert reported is None or base64.b64decode(reported).hex() == blob.split(":")[1]
-        print(f"R2 reports ChecksumSHA256 on head: {reported is not None}")
         assert hydrate(b, remote, [blob]) == [blob] and b.verify(blob)
         url = remote.presign(blob, 300)
         out = tmp_path / "fetched"

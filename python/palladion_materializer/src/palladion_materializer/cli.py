@@ -1,7 +1,8 @@
 """``palladion-materializer``: the command line over ``core.Materializer``.
 
 Exit status: 0 when every outcome is clean, 1 when any carries a diagnostic code
-(refused, unknown, stale, rejected, pending), 2 for a usage or configuration error.
+(refused, unknown, stale, rejected, pending) or did not finish (failed, error,
+pending-remote, busy, skipped, blocked), 2 for a usage or configuration error.
 ``--json`` prints machine-readable output.
 """
 
@@ -129,11 +130,15 @@ def _out(args: argparse.Namespace, data: Any, text: str) -> None:
     print(json.dumps(data, sort_keys=True) if args.json else text)
 
 
+# Outcomes that need another run or a person, besides those that carry a diagnostic code.
+_NOT_DONE = frozenset({"failed", "error", "pending-remote", "busy", "skipped", "blocked"})
+
+
 def _outcomes(args: argparse.Namespace, outcomes: list[Outcome], walked: list[Outcome] = ()) -> int:
     lines = [f"{o.asset:32} {o.outcome:14} {o.code or '':28} {o.message}".rstrip() for o in outcomes]
     lines += [f"(resumed) {o.asset} {o.outcome} {o.message}".rstrip() for o in walked]
     _out(args, {"outcomes": [o.as_json() for o in outcomes], "walked": [o.as_json() for o in walked]}, "\n".join(lines))
-    return 1 if any(o.code for o in outcomes) else 0
+    return 1 if any(o.code or o.outcome in _NOT_DONE for o in outcomes) else 0
 
 
 def run(argv: list[str] | None = None) -> int:

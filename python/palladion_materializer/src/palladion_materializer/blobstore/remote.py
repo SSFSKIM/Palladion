@@ -60,6 +60,14 @@ class DirectoryRemote:
         want = bytes.fromhex(_hex(blob_id))
         try:
             if dest.is_file() and dest.stat().st_size == path.stat().st_size and _sha256_file(dest) == want:
+                # Matching bytes may be an interrupted earlier push whose rename is not yet
+                # on disk: flush the file and its directories before calling it durable.
+                fd = os.open(dest, os.O_RDONLY)
+                try:
+                    full_fsync(fd)
+                finally:
+                    os.close(fd)
+                fsync_chain(dest.parent, self.root)
                 return
             make_dirs(dest.parent)
             fd, tmp = tempfile.mkstemp(prefix=".put-", dir=dest.parent)

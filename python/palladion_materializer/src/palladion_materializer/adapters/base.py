@@ -10,8 +10,11 @@ adapter only talks to its provider and says what a reply means:
   ``4xx`` at submit, a connection that never opened, ``429`` concurrency) and
   ``OutcomeUnknown`` for everything else (lost reply, timeout, ``5xx``).
 - ``poll(view)`` interprets the journaled reply and the provider's job state:
-  ``Running`` (job ids known, not finished), ``Ready`` or ``Failed``. A
-  synchronous provider is ``Ready`` from its reply alone.
+  ``Running`` (job ids known, not finished), ``Ready``, ``Failed``, or
+  ``Ambiguous`` when the journaled reply does not say whether a job exists (the
+  core then keeps the journal and treats the outcome as unknown; never resubmits).
+  A synchronous provider is ``Ready`` from its reply alone. Any exception from
+  ``poll`` or ``fetch`` is taken as transient: the row is parked and retried.
 - ``fetch(view) -> Delivery``: the result bytes (exactly as delivered), what ingest
   measured, the settled cost. Never charges; may be repeated.
 - ``recover(view)``: find a call whose reply was lost by its client request id:
@@ -49,6 +52,9 @@ class ModelSpec:
     recovery: str  # RECOVERY_CLIENT_ID or RECOVERY_NONE
     asynchronous: bool  # a job id first, the result later (SUBMITTED in between)
     max_in_flight: int | None = None  # per account, enforced at reservation
+    # The longest the provider takes to finish a call: an unknown outcome keeps its
+    # concurrency slot this long after it was sent.
+    max_processing_s: int | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +121,7 @@ class View:
     call: Call
     provider_ids: Mapping[str, str]
     journal: bytes | None  # the submit reply as received, if one was
+    submitted_at: str | None = None  # when SUBMITTING was committed (UTC ISO-8601): recovery by time window
 
 
 @dataclass(frozen=True)
@@ -131,6 +138,11 @@ class Ready:
 class Failed:
     reason: str
     provider_ids: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Ambiguous:
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -169,6 +181,6 @@ class Adapter(Protocol):
     def capabilities(self) -> Mapping[tuple[str, str], ModelSpec]: ...
     def reserve_estimate(self, call: Call) -> Cost: ...
     def submit(self, call: Call) -> bytes: ...
-    def poll(self, view: View) -> Running | Ready | Failed: ...
+    def poll(self, view: View) -> Running | Ready | Failed | Ambiguous: ...
     def fetch(self, view: View) -> Delivery: ...
     def recover(self, view: View) -> Found | NotCreated | None: ...

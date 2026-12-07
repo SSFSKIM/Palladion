@@ -116,6 +116,16 @@ class Env:
         finally:
             db.close()
 
+    def writes(self) -> list[dict]:
+        """The ledger's lock-write journal."""
+        p = self.home / "ledger.sqlite3"
+        db = sqlite3.connect(p)
+        db.row_factory = sqlite3.Row
+        try:
+            return [dict(r) for r in db.execute("SELECT id, kind, attempt, asset, lock_dir, status FROM lock_writes ORDER BY id")]
+        finally:
+            db.close()
+
     def states(self) -> list[str]:
         return [r["state"] for r in self.rows()]
 

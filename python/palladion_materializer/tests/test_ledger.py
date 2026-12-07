@@ -72,3 +72,19 @@ def test_processes_opening_a_fresh_ledger_together_all_start(tmp_path):
         procs = [subprocess.Popen([sys.executable, "-c", code, str(home)], stderr=subprocess.PIPE, text=True) for _ in range(4)]
         errors = [p.communicate()[1] for p in procs]
         assert [p.returncode for p in procs] == [0, 0, 0, 0], errors
+
+
+def test_an_unknown_outcome_keeps_its_slot_for_the_processing_window_only(tmp_path):
+    led = L.Ledger(tmp_path)
+    try:
+        res = led.reserve(_reservation(asset="narr/a", submission_hash="sha256:" + "a" * 64, max_in_flight=1, max_processing_s=60))
+        row = res.row
+        led.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())
+        led.transition(row.id, L.SUBMITTING, L.UNKNOWN)
+        other = _reservation(asset="narr/b", submission_hash="sha256:" + "b" * 64, max_in_flight=1, max_processing_s=60)
+        assert isinstance(led.reserve(other, dry_run=True), L.Busy)
+        with led.tx() as db:
+            db.execute("UPDATE attempts SET submitted_at = ? WHERE id = ?", ("2026-01-01T00:00:00Z", row.id))
+        assert isinstance(led.reserve(other, dry_run=True), L.Would)
+    finally:
+        led.close()

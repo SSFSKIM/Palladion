@@ -8,10 +8,13 @@ unset every point is a dictionary lookup, nothing more.
 
 Points: ``<STATE>:before-commit`` and ``<STATE>:after-commit`` around every ledger
 transition (inside the transaction, so a kill before the commit rolls it back);
-``reserve:before``; ``mock:accepted`` (the provider created and charged the job,
+``reserve:before``; ``drive:waiting`` (first wait on an attempt another process
+drives); ``mock:accepted`` (the provider created and charged the job,
 the reply has not reached the client); ``journal:after-write``; ``fetch:after-put``;
-``push:after``; ``receipt:after``; ``approval:after-commit``; ``intent:after-commit``;
-``lockfile:after-write`` (the entry is written, ``LOCKED`` is not committed).
+``push:after``; ``receipt:after``; ``approval:after-commit`` (approval and lock-write intent, one transaction);
+``intent:after-commit`` (an adoption's or accept's intent); ``lockfile:after-rename``
+(renamed, directories not yet flushed); ``lockfile:after-write`` (the entry is
+written, ``LOCKED`` is not committed).
 """
 
 from __future__ import annotations

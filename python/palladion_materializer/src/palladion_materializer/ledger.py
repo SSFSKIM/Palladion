@@ -75,14 +75,25 @@ CREATE TABLE IF NOT EXISTS attempts (
   blob TEXT, size INTEGER, media TEXT, speech TEXT,
   delivered_at TEXT,
   approval TEXT, rejection TEXT, resolution TEXT,
-  intent TEXT,                     -- pending lock write: {"lock_dir", "entry_digest", "expect"}
-  intent_entry BLOB,
-  lock_pending INTEGER NOT NULL DEFAULT 0,
+  max_processing_s INTEGER,        -- how long an unknown outcome keeps its concurrency slot
   entry BLOB,                      -- the entry bytes recorded when LOCKED (adoption reads them)
   created_at TEXT NOT NULL, submitted_at TEXT, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS attempts_asset ON attempts (project, scene, asset, tier, state);
 CREATE INDEX IF NOT EXISTS attempts_state ON attempts (state);
+CREATE TABLE IF NOT EXISTS lock_writes (
+  -- every lock-entry write, journaled before the file is touched (C6-D9)
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,              -- lock (an attempt's acknowledgement), adopt, accept
+  attempt INTEGER,
+  project TEXT NOT NULL, scene TEXT NOT NULL, asset TEXT NOT NULL,
+  lock_dir TEXT NOT NULL,          -- absolute path of the target checkout's lock directory
+  entry BLOB NOT NULL, entry_digest TEXT NOT NULL,
+  expect TEXT,                     -- digest of the entry file it may replace (NULL: absent)
+  status TEXT NOT NULL,            -- pending, done, blocked (LOCK_WRITE_PENDING), replaced
+  note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lock_writes_status ON lock_writes (status);
 CREATE TABLE IF NOT EXISTS go_aheads (
   id INTEGER PRIMARY KEY,
   project TEXT NOT NULL, scene TEXT NOT NULL, asset TEXT NOT NULL,
@@ -102,11 +113,16 @@ CREATE TABLE IF NOT EXISTS frozen (
 );
 """
 
-_JSON_COLUMNS = ("identity", "call", "go_ahead", "provider_ids", "media", "speech", "approval", "rejection", "resolution", "intent")
+_JSON_COLUMNS = ("identity", "call", "go_ahead", "provider_ids", "media", "speech", "approval", "rejection", "resolution")
+PENDING, DONE, BLOCKED, REPLACED = "pending", "done", "blocked", "replaced"
 
 
 def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def epoch(at: str) -> float:
+    return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 
 
 def period_of(at: str) -> str:
@@ -238,6 +254,7 @@ class Reservation:
     needs_go_ahead: bool
     max_in_flight: int | None
     regenerate: bool = False
+    max_processing_s: int | None = None
 
 
 class Ledger:
@@ -365,17 +382,19 @@ class Ledger:
         assign = ", ".join(f"{k} = ?" for k in cols)
         db.execute(f"UPDATE attempts SET {assign} WHERE id = ?", (*cols.values(), attempt_id))
 
-    def commit_locked(self, attempt_id: int, entry: bytes) -> Row:
+    def commit_locked(self, attempt_id: int, write_id: int) -> Row:
         """``DELIVERED`` → ``LOCKED`` (the acknowledgement), recording the entry bytes for adoption.
 
-        In the same transaction, other parked ``DELIVERED`` attempts of the asset are
-        ``SUPERSEDED``.
+        In the same transaction the lock write is marked done and other parked
+        ``DELIVERED`` attempts of the asset are ``SUPERSEDED``.
         """
         with self.tx() as db:
             row = self.get(attempt_id)
             if row.state != DELIVERED or row.owner != self.owner.token:
                 raise StateConflict(f"attempt {attempt_id} is {row.state} (owner {row.owner}), expected DELIVERED")
-            self._set(db, attempt_id, LOCKED, True, {"entry": entry, "intent": None, "intent_entry": None, "lock_pending": 0})
+            entry = db.execute("SELECT entry FROM lock_writes WHERE id = ?", (write_id,)).fetchone()[0]
+            self._set(db, attempt_id, LOCKED, True, {"entry": entry})
+            self._finish_write(db, write_id, DONE)
             self._event(db, attempt_id, DELIVERED, LOCKED)
             for (other,) in db.execute(
                 "SELECT id FROM attempts WHERE project=? AND scene=? AND asset=? AND state=? AND id != ? AND owner IS NULL",
@@ -386,6 +405,64 @@ class Ledger:
             faults.point(f"{LOCKED}:before-commit")
         faults.point(f"{LOCKED}:after-commit")
         return self.get(attempt_id)
+
+    # --- the lock-write journal ------------------------------------------------------
+
+    def intend(
+        self,
+        kind: str,
+        project: str,
+        scene: str,
+        asset: str,
+        lock_dir: str,
+        entry: bytes,
+        entry_digest: str,
+        expect: str | None,
+        *,
+        attempt: int | None = None,
+        approval: Mapping[str, Any] | None = None,
+    ) -> int:
+        """Journal a lock write; with ``approval``, record it on the attempt in the same transaction.
+
+        An attempt has at most one live write: an earlier pending or blocked one is
+        marked replaced.
+        """
+        at = now()
+        with self.tx() as db:
+            if attempt is not None:
+                row = self.get(attempt)
+                if row.owner != self.owner.token:
+                    raise StateConflict(f"attempt {attempt} is held by {row.owner}")
+                if approval is not None and row.approval is None:
+                    db.execute("UPDATE attempts SET approval = ?, updated_at = ? WHERE id = ?", (jdump(approval), at, attempt))
+                db.execute(
+                    "UPDATE lock_writes SET status = ?, updated_at = ? WHERE attempt = ? AND status IN (?, ?)",
+                    (REPLACED, at, attempt, PENDING, BLOCKED),
+                )
+            cur = db.execute(
+                """INSERT INTO lock_writes (kind, attempt, project, scene, asset, lock_dir, entry, entry_digest, expect,
+                   status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (kind, attempt, project, scene, asset, lock_dir, entry, entry_digest, expect, PENDING, at, at),
+            )
+            faults.point("approval:before-commit" if approval is not None else "intent:before-commit")
+        faults.point("approval:after-commit" if approval is not None else "intent:after-commit")
+        return cur.lastrowid
+
+    def _finish_write(self, db: sqlite3.Connection, write_id: int, status: str, note: str | None = None) -> None:
+        db.execute("UPDATE lock_writes SET status = ?, note = ?, updated_at = ? WHERE id = ?", (status, note, now(), write_id))
+
+    def finish_write(self, write_id: int, status: str, note: str | None = None) -> None:
+        with self.tx() as db:
+            self._finish_write(db, write_id, status, note)
+
+    def writes(self, where: str = "1", params: tuple = ()) -> list[Row]:
+        cur = self.db.execute(f"SELECT * FROM lock_writes WHERE {where} ORDER BY id", params)
+        return [Row(dict(r)) for r in cur.fetchall()]
+
+    def live_write(self, attempt_id: int) -> Row | None:
+        """The attempt's pending or blocked lock write, if any."""
+        rows = self.writes("attempt = ? AND status IN (?, ?)", (attempt_id, PENDING, BLOCKED))
+        return rows[-1] if rows else None
 
     def update(self, attempt_id: int, *, release: bool = False, **fields: Any) -> Row:
         """Set columns of a row this process holds, without a state change."""
@@ -459,11 +536,14 @@ class Ledger:
                     )
                     if rows:
                         return outcome(rows[-1])
-            count = db.execute(  # rule 4
-                "SELECT COUNT(*) FROM attempts WHERE project=? AND scene=? AND asset=? AND tier=? AND submitted_at IS NOT NULL",
-                (*key, r.tier),
+            # Rule 4. The checkout's entry of this tier stands for the attempts that led to
+            # it (its ordinal); attempts this ledger made beyond that ordinal add to it.
+            beyond = db.execute(
+                "SELECT COUNT(*) FROM attempts WHERE project=? AND scene=? AND asset=? AND tier=?"
+                " AND submitted_at IS NOT NULL AND ordinal > ?",
+                (*key, r.tier, r.floor),
             ).fetchone()[0]
-            count = max(count, r.floor)
+            count = r.floor + beyond
             if count >= r.cap:
                 return Refused(ATTEMPT_CAP_EXCEEDED, f"{r.asset} ({r.tier}): {count} attempts made, cap {r.cap}")
             go_ahead = None
@@ -480,6 +560,14 @@ class Ledger:
                     "SELECT COUNT(*) FROM attempts WHERE account=? AND state IN (?, ?, ?)",
                     (r.account, RESERVED, SUBMITTING, SUBMITTED),
                 ).fetchone()[0]
+                # An unknown outcome may still be running at the provider: it keeps its slot
+                # until the model's longest processing time after it was sent.
+                t = time.time()
+                for sub, hold in db.execute(
+                    "SELECT submitted_at, max_processing_s FROM attempts WHERE account=? AND state=?", (r.account, UNKNOWN)
+                ).fetchall():
+                    if sub and hold and epoch(sub) + hold > t:
+                        busy += 1
                 if busy >= r.max_in_flight:
                     return Busy(busy)
             if dry_run:
@@ -490,12 +578,12 @@ class Ledger:
             cur = db.execute(
                 """INSERT INTO attempts (client_request_id, project, scene, asset, tier, kind, provider, model,
                    account, account_label, period, request_hash, submission_hash, identity, call, ordinal, state, owner,
-                   lock_dir, lock_base, go_ahead, estimate_amount, estimate_unit, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   lock_dir, lock_base, go_ahead, estimate_amount, estimate_unit, max_processing_s, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (client_id, *key, r.tier, r.kind, r.provider, r.model, r.account, r.account_label, period_of(at),
                  r.request_hash, r.submission_hash, jdump(r.identity), jdump(call), count + 1, RESERVED,
                  self.owner.token, r.lock_dir, r.lock_base, jdump(go_ahead) if go_ahead else None,
-                 r.estimate[0], r.estimate[1], at, at),
+                 r.estimate[0], r.estimate[1], r.max_processing_s, at, at),
             )
             self._event(db, cur.lastrowid, None, RESERVED)
             faults.point(f"{RESERVED}:before-commit")

@@ -17,7 +17,9 @@ request id, so two takes differ). ``PALLADION_MOCK_FAULTS`` (comma-separated)
 injects provider-side faults into every call of the process: ``drop_reply`` (accept
 and charge, then lose the reply), ``reject`` (refuse with a 4xx before creating
 anything), ``job_fails``, ``pending=<n>`` (the job runs for n polls),
-``fetch_error`` (result download fails, transiently).
+``fetch_error`` (result download fails, transiently), ``garbled_reply`` (accept and
+charge, then return a reply nothing can parse), ``poll_error`` (a transient failure
+while polling).
 """
 
 from __future__ import annotations
@@ -39,8 +41,11 @@ from .. import faults
 from ..blobstore.local import BlobStore, default_home
 from ..durable import full_fsync, write_atomic
 from ..formats.capabilities import (
+    IMAGE_ALLOWED,
     IMAGE_RENDITIONS,
+    SPEECH_ALLOWED,
     SPEECH_RENDITIONS,
+    VIDEO_ALLOWED,
     VIDEO_RENDITIONS,
     ModelCapabilities,
     output_size,
@@ -49,6 +54,7 @@ from ..formats.speech import pcm_to_wav, speech_media, words_from_alignment
 from ..ingest import probe_image, probe_video
 from ..pngio import pattern
 from .base import (
+    Ambiguous,
     RECOVERY_CLIENT_ID,
     RECOVERY_NONE,
     Call,
@@ -69,12 +75,15 @@ SECONDS_PER_CHAR = Decimal("0.05")
 SAMPLE_RATE = 24000
 
 _CAPS = {
-    "speech": ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS),
-    "image": ModelCapabilities(kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS),
+    "speech": ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED),
+    "image": ModelCapabilities(
+        kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED
+    ),
     "video": ModelCapabilities(
         kind="video",
         max_inputs={"first_frame": 1, "last_frame": 1, "reference": 2, "reference_video": 1},
         renditions=VIDEO_RENDITIONS,
+        allowed_renditions=VIDEO_ALLOWED,
     ),
 }
 
@@ -85,6 +94,7 @@ MODELS: Mapping[tuple[str, str], ModelSpec] = MappingProxyType(
             recovery=RECOVERY_CLIENT_ID if variant == "recoverable" else RECOVERY_NONE,
             asynchronous=variant == "recoverable",
             max_in_flight=2 if kind == "speech" else None,
+            max_processing_s=60,
         )
         for variant in ("recoverable", "unrecoverable")
         for kind, caps in _CAPS.items()
@@ -176,6 +186,7 @@ class MockAdapter:
         faults.point("mock:accepted")
         if "drop_reply" in fx:
             raise OutcomeUnknown("mock: connection reset after the request was sent")
+        job["garbled"] = "garbled_reply" in fx
         return job
 
     # --- the six operations ----------------------------------------------------------
@@ -188,6 +199,8 @@ class MockAdapter:
 
     def submit(self, call: Call) -> bytes:
         job = self._accept(call)
+        if job["garbled"]:
+            return b"<html>502 Bad Gateway</html>"
         if MODELS[(PROVIDER, call.model)].asynchronous:
             return json.dumps({"id": job["id"], "status": "pending"}).encode()
         data, extra = self._render(call)
@@ -195,10 +208,17 @@ class MockAdapter:
         reply.update(extra)
         return json.dumps(reply).encode()
 
-    def poll(self, view: View) -> Running | Ready | Failed:
+    def poll(self, view: View) -> Running | Ready | Failed | Ambiguous:
+        job_id = view.provider_ids.get("job")
+        if job_id is None:
+            try:
+                job_id = json.loads(view.journal)["id"]
+            except (ValueError, KeyError, TypeError):
+                return Ambiguous("mock: the reply names no job")
         if not MODELS[(PROVIDER, view.call.model)].asynchronous:
-            return Ready({"job": json.loads(view.journal)["id"]})
-        job_id = view.provider_ids.get("job") or json.loads(view.journal)["id"]
+            return Ready({"job": job_id})
+        if "poll_error" in _faults():
+            raise OSError("mock: status endpoint unreachable")
         with self._locked():
             job = self._job(job_id)
             job["polls"] += 1
@@ -219,7 +239,7 @@ class MockAdapter:
             reply = json.loads(view.journal)
             data = base64.b64decode(reply["data_b64"])
             extra = {k: v for k, v in reply.items() if k == "alignment"}
-        ids = {"job": view.provider_ids.get("job") or json.loads(view.journal)["id"]}
+        ids = {"job": view.provider_ids["job"]}
         cost = _price(call)
         if call.kind == "speech":
             al = extra["alignment"]

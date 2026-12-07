@@ -34,6 +34,9 @@ class ModelCapabilities:
     renditions: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     # Long side of an image model's output, which no rendition parameter sets.
     image_long_side: int = 1536
+    # Per tier, the values a rendition parameter may take (C6-D10's tiers); a
+    # parameter not named here is the provider's to judge.
+    allowed_renditions: Mapping[str, Mapping[str, tuple]] = field(default_factory=dict)
 
 
 SPEECH_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "pcm_24000"})})
@@ -43,10 +46,17 @@ VIDEO_RENDITIONS = MappingProxyType(
 IMAGE_RENDITIONS = MappingProxyType(
     {"draft": MappingProxyType({"quality": "low"}), "final": MappingProxyType({"quality": "high"})}
 )
+# C6-D10: on Wan 3.0 the draft is 480p and the final 720p or 1080p; on images the
+# draft is quality low and the final the declared quality.
+VIDEO_ALLOWED = MappingProxyType({"draft": {"resolution": ("480p",)}, "final": {"resolution": ("720p", "1080p")}})
+IMAGE_ALLOWED = MappingProxyType({"draft": {"quality": ("low",)}, "final": {"quality": ("low", "medium", "high")}})
+SPEECH_ALLOWED = MappingProxyType({"final": {"output_format": ("pcm_24000",)}})
 
 
-_SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS)
-_GPT_IMAGE = ModelCapabilities(kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS)
+_SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED)
+_GPT_IMAGE = ModelCapabilities(
+    kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED
+)
 
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
     {
@@ -57,13 +67,14 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
             kind="video",
             max_inputs={"first_frame": 1, "last_frame": 1, "reference": 2, "reference_video": 1},
             renditions=VIDEO_RENDITIONS,
+            allowed_renditions=VIDEO_ALLOWED,
         ),
         ("openrouter", "openai/gpt-image-2.6-flare"): _GPT_IMAGE,
         ("openrouter", "openai/gpt-image-2.6-sunburst"): _GPT_IMAGE,
         ("elevenlabs", "eleven_multilingual_v2"): _SPEECH,
         ("elevenlabs", "eleven_flash_v2_5"): _SPEECH,
         ("elevenlabs", "eleven_v3"): ModelCapabilities(
-            kind="speech", provider_timestamps=False, renditions=SPEECH_RENDITIONS
+            kind="speech", provider_timestamps=False, renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED
         ),
     }
 )

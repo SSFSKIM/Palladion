@@ -67,10 +67,22 @@ def final_size(model_caps: caps.ModelCapabilities, request: Mapping[str, Any]) -
 
 
 class Conditioner:
-    def __init__(self, store: BlobStore, frame_source: FrameSource | None = None, ledger: Any = None):
+    def __init__(
+        self,
+        store: BlobStore,
+        frame_source: FrameSource | None = None,
+        ledger: Any = None,
+        fetch: Callable[[str], None] | None = None,
+    ):
         self.store = store
         self.frame_source = frame_source
         self.ledger = ledger
+        self.fetch = fetch  # hydrates a blob from the remote on demand (a fresh clone has none locally)
+
+    def _local(self, blob_id: str):
+        if self.fetch is not None and not self.store.has(blob_id):
+            self.fetch(blob_id)
+        return self.store.get(blob_id)
 
     def _fs(self) -> FrameSource:
         if self.frame_source is None:
@@ -81,6 +93,7 @@ class Conditioner:
         entry = lock.read_asset(asset)
         if entry is None:
             raise ConditioningUnavailable(f"conditioning asset {asset} is not bound yet", waiting_on=asset)
+        self._local(entry["blob"])
         honour_entry(entry, self.store)
         return entry["blob"]
 
@@ -95,7 +108,7 @@ class Conditioner:
     def _pixels(self, item: Mapping[str, Any], key: str, size: tuple[int, int], exact: bool):
         if item["source"]["kind"] == "render":
             return load_rgb(self._fs().render_png(item["source"]["frame"], size))
-        return _fit(load_rgb(self.store.get(key)), size, exact)
+        return _fit(load_rgb(self._local(key)), size, exact)
 
     def freeze(
         self, request: Mapping[str, Any], model_caps: caps.ModelCapabilities, lock: LockDirectory, *, persist: bool = True
@@ -115,8 +128,10 @@ class Conditioner:
                 continue
             exact = role in caps.FRAME_ROLES
             blob = None
-            if kind == "render" and self.ledger is not None:
+            if exact and self.ledger is not None:  # frames of a key at a size, frozen before
                 known = self.ledger.frozen_blob(key, *size)
+                if known and self.fetch is not None:
+                    self.fetch(known)
                 blob = known if known and self.store.has(known) else None
             if blob is not None:
                 from .pngio import png_size
@@ -131,7 +146,7 @@ class Conditioner:
                 h, w = arr.shape[:2]
                 if persist:
                     blob = self.store.put_bytes(data)
-                    if kind == "render" and self.ledger is not None:
+                    if exact and self.ledger is not None and not self.ledger.readonly:
                         self.ledger.record_frozen(key, size[0], size[1], blob)
                 else:
                     from .formats.manifest import sha256_id
@@ -149,7 +164,7 @@ class Conditioner:
             sent = pin["blob"]
             if tier != "final" and "width" in pin and (pin["width"], pin["height"]) != size:
                 exact = pin["role"] in caps.FRAME_ROLES
-                sent = self.store.put_bytes(encode_png(_fit(load_rgb(self.store.get(pin["blob"])), size, exact)))
+                sent = self.store.put_bytes(encode_png(_fit(load_rgb(self._local(pin["blob"])), size, exact)))
             out.append(Input(pin["role"], pin["kind"], pin["key"], pin["blob"], sent, pin.get("width"), pin.get("height")))
         return out
 
@@ -170,7 +185,7 @@ class Conditioner:
             if self.ledger is not None and self.ledger.equivalent(pin["blob"], key):
                 return True
             current = self._pixels(item, key, size, pin["role"] in caps.FRAME_ROLES)
-            same = visibly_unchanged(load_rgb(self.store.get(pin["blob"])), current)
+            same = visibly_unchanged(load_rgb(self._local(pin["blob"])), current)
             if same and remember and self.ledger is not None and not self.ledger.readonly:
                 self.ledger.remember_equivalence(pin["blob"], key)
             return same

@@ -32,21 +32,35 @@ def resolve_asset(
     lock: Lock | None,
     store: BlobStore | None = None,
 ) -> str:
-    """The blob id of a file a scene reads."""
+    """The blob id of a file a scene reads.
+
+    Outside the project, the import entries are consulted first: with none, or with
+    none that matches, the reference raises ``ASSET_NOT_IMPORTED`` (whether or not the
+    file exists here). A file present here matches an entry by its content; a file
+    absent here (a second machine) matches the one entry imported from a file of that
+    name.
+    """
     store = store or BlobStore.default()
     p = Path(path).resolve()
     root = Path(project_root).resolve()
     if p == root or root in p.parents:
         return store.put_file(p)
-    digest = _digest(p)
-    for entry in (lock.imports.values() if lock else ()):
-        if entry["blob"] == digest:
-            if not store.has(digest):
-                store.put_file(p, expect=digest)
-            return digest
-    raise MaterializerError(
-        ASSET_NOT_IMPORTED,
-        f"{p} is outside the project {root} and no import entry holds its content; "
-        f"run `palladion-materializer import {p}` first",
-        str(p),
-    )
+    imports = list(lock.imports.values()) if lock else []
+    match = None
+    if imports:
+        if p.is_file():
+            content = _digest(p)
+            match = next((e["blob"] for e in imports if e["blob"] == content), None)
+            if match is not None and not store.has(match):
+                store.put_file(p, expect=match)
+        else:
+            named = {e["blob"] for e in imports if e["source_name"] == p.name}
+            match = named.pop() if len(named) == 1 else None
+    if match is None:
+        raise MaterializerError(
+            ASSET_NOT_IMPORTED,
+            f"{p} is outside the project {root} and no import entry holds it; "
+            f"run `palladion-materializer import {p}` first",
+            str(p),
+        )
+    return match

@@ -241,3 +241,17 @@ def test_extended_capabilities_register_a_model(manifest):
     assert code_of(manifest) == MANIFEST_INVALID
     table = {**DEFAULT, ("mock", "mock-video"): ModelCapabilities(kind="video", max_inputs={"first_frame": 1, "last_frame": 1})}
     validate_manifest(manifest, table)
+
+
+@pytest.mark.parametrize("tier,renditions", [
+    ("draft", {"draft": {"resolution": "1080p"}}),  # a Wan draft is 480p
+    ("final", {"final": {"resolution": "480p"}}),  # a Wan final is 720p or 1080p
+])
+def test_an_unsupported_rendition_is_refused_before_anything_is_reserved(tier, renditions):
+    doc = {"format": "palladion.requests/1", "project": "p", "scene": "s", "requests": [{
+        "id": "gen/v", "kind": "video", "tier": tier, "renditions": renditions,
+        "spec": {"provider": "openrouter", "model": "alibaba/wan-3.0", "prompt": "x", "duration_s": 5},
+    }]}
+    with pytest.raises(MaterializerError) as e:
+        validate_manifest(doc)
+    assert e.value.code == MANIFEST_INVALID and "resolution" in str(e.value)

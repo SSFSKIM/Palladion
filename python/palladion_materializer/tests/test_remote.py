@@ -171,6 +171,9 @@ def test_a_file_outside_the_project_needs_an_import(tmp_path):
     with pytest.raises(MaterializerError) as e:
         resolve_asset(outside, project, read_lock(lock_dir), store)
     assert e.value.code == ASSET_NOT_IMPORTED
+    with pytest.raises(MaterializerError) as e:
+        resolve_asset(tmp_path / "missing.png", project, read_lock(lock_dir), store)
+    assert e.value.code == ASSET_NOT_IMPORTED
     remote = DirectoryRemote(tmp_path / "remote")
     with Materializer(home=tmp_path / "home", store=store, remote=remote) as m:
         name, entry, pushed = m.import_file(outside, lock_dir, "owner", "refs/planet-sketch")
@@ -180,6 +183,12 @@ def test_a_file_outside_the_project_needs_an_import(tmp_path):
     outside.write_bytes(b"changed since the import")
     with pytest.raises(MaterializerError):
         resolve_asset(outside, project, read_lock(lock_dir), store)
+    # A second machine: the outside file is absent; the import entry still resolves it by name.
+    outside.unlink()
+    assert resolve_asset(outside, project, read_lock(lock_dir), store) == entry["blob"]
+    with pytest.raises(MaterializerError) as e:  # absent and never imported: not a file error
+        resolve_asset(tmp_path / "elsewhere" / "never-imported.png", project, read_lock(lock_dir), store)
+    assert e.value.code == ASSET_NOT_IMPORTED
 
 
 def test_closure_export_verifies_with_shasum(tmp_path):
