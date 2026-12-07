@@ -34,10 +34,10 @@ double max_diff(const std::vector<double>& a, const std::vector<double>& b) {
 }
 
 // The bound CarriedHandlesAgreeWithAMatrixOnEveryControlPoint asserts, in units in the last place
-// of the largest coordinate: 2.8e-14 of it. The test measures 116.4. A handle is the anchor plus
-// a hundred times a difference of two mapped points, each right to about half a unit, so a
-// little over a hundred is what the rule costs.
-constexpr double kAffineBoundUlps = 128;
+// of the largest coordinate (at most 3.1e-14 of it). The test measures 135.0. A handle is the
+// anchor plus a hundred times a difference of two mapped points, each right to about half a
+// unit, so a little over a hundred is what the rule costs.
+constexpr double kAffineBoundUlps = 140;
 
 PathD path_of(std::initializer_list<std::uint8_t> verbs, std::initializer_list<double> points) {
   PathD p;
@@ -86,8 +86,8 @@ TEST(WarpParity, ManimHomotopy) {
 
 // Under an affine map a carried handle is the map of the handle, as it is of an anchor: the
 // engine's one rule agrees with a matrix applied to every control point. The agreement is up to
-// rounding that the hundredfold push enlarges; it is measured here in units in the last place of
-// the largest coordinate, and held under a bound.
+// rounding that the hundredfold push enlarges; it is measured here in units in the last place
+// (the gap from the largest coordinate a case holds to the next double), and held under a bound.
 TEST(Warp, CarriedHandlesAgreeWithAMatrixOnEveryControlPoint) {
   const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v2_warp.json");
   struct Matrix {
@@ -119,7 +119,7 @@ TEST(Warp, CarriedHandlesAgreeWithAMatrixOnEveryControlPoint) {
       };
       const auto every = through(points);
       const auto carried = warp_points(points, map, false);
-      worst = std::max(worst, max_diff(carried, every) / std::ldexp(size, -52));
+      worst = std::max(worst, max_diff(carried, every) / (std::nextafter(size, INFINITY) - size));
       // Anchors are the map itself, bit for bit.
       for (std::size_t k = 0; k < carried.size(); k += 8) {
         EXPECT_EQ(carried[k], every[k]);
@@ -129,7 +129,8 @@ TEST(Warp, CarriedHandlesAgreeWithAMatrixOnEveryControlPoint) {
       const PathD path = path_of({0, 1, 2, 3, 4}, {0.5, -1, 2, 0.25, 3, 1, 2, 2, 1, 3, -1, 3, -1.5, 1});
       size = 0;
       const auto mapped = through(manim_points(path));
-      worst = std::max(worst, max_diff(manim_points(warp(path, map, false)), mapped) / std::ldexp(size, -52));
+      worst = std::max(
+          worst, max_diff(manim_points(warp(path, map, false)), mapped) / (std::nextafter(size, INFINITY) - size));
       ++cases;
     }
   }
