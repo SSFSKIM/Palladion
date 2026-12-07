@@ -84,6 +84,7 @@ def test_project_is_never_guessed(tmp_path, monkeypatch):
     s, _ = scene(tmp_path / "scene.lock", store)
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_USAGE
+    assert not (out / "requests.json").exists(), "a scene with a request never gets a placeholder project"
     # A lock directory of another project than the environment names is refused too.
     lock = tmp_path / "scene.lock"
     lock.mkdir()

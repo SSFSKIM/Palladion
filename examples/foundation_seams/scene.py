@@ -66,7 +66,9 @@ graph.node.translation = graph_at
 title = Text("Area under a parabola", font_size=40, key="title")
 title.node.translation = (-6.6, 3.3, 0.0)
 
-# The table of sums, laid out by the build: a grid of equations, header row first.
+# The table of sums, laid out by the build: a grid of equations, header row first. It fades in
+# whole: an item of a container on screen cannot yet be revealed on its own (sent to C3; with
+# that change each row would fade in at its own cue, "four", "eight" and "hundred strips").
 cells = [MathTex("n", key="h_n"), MathTex("S_n", key="h_s")]
 for n in (4, 8, 100):
     cells += [MathTex(str(n), key=f"n{n}"), MathTex(f"{right_sum(n):.2f}", key=f"s{n}")]
