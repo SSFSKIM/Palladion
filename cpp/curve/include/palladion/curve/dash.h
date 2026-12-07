@@ -9,7 +9,9 @@
 //   from ten chords per curve), else by proportion of curves.
 // - A general pattern of lengths in the path's units (C2's, as SVG's stroke-dasharray): on, off,
 //   on, ... repeated (an odd count is repeated twice), started anew on each subpath at `offset`
-//   into the pattern. A pattern whose lengths sum to zero leaves the path whole.
+//   into the pattern; a zero-length dash is a dot (drawn by round or square caps), at a contour's
+//   ends too, and a closed contour painted across its start is one dash through it. A pattern
+//   whose lengths sum to zero leaves the path whole.
 #pragma once
 #include <optional>
 #include <span>
@@ -36,19 +38,20 @@ struct Dash {
   std::vector<Span> parts;
 };
 
-// Manim's is_closed: the first and last points of the path are equal within numpy.allclose's
-// default tolerances with atol 1e-6.
+// Manim's is_closed: the path's first and last points (a trailing move's included) are equal
+// within numpy.allclose(first, last, atol=1e-6).
 bool is_closed(const Spline& spline);
 
 // The dashes of a spline with at least one curve. `lengths` is read with equal_lengths (Manim)
-// and always for a general pattern. Throws std::invalid_argument for a negative or non-finite
-// length, std::length_error past 2^20 dashes.
+// and always for a general pattern. A non-finite offset is 0. Throws std::invalid_argument for a
+// non-finite ratio or a negative or non-finite length, std::length_error past 2^20 dashes.
 std::vector<Dash> manim_dashes(const Spline& spline, const ArcLengths* lengths, const ManimDash& dash);
 std::vector<Dash> pattern_dashes(const Spline& spline, const ArcLengths& lengths, const DashPattern& pattern);
 
-// The dashes cut by `trim` (the whole path when absent), appended to `out` as subpaths; a dash's
-// parts stay one subpath where the cut leaves their joint.
-void draw_dashes(const Spline& spline, std::span<const Dash> dashes, const std::optional<Span>& trim, PathD& out);
+// The dashes cut by `trim` (the whole path when null; an empty trim draws nothing and is the
+// caller's to skip), appended to `out` as subpaths; a dash's parts stay one subpath where the cut
+// leaves their joint.
+void draw_dashes(const Spline& spline, std::span<const Dash> dashes, const Span* trim, PathD& out);
 
 // Convenience: the dashed path.
 PathD dash(const PathD& path, const ManimDash& dash);

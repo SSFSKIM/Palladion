@@ -83,7 +83,10 @@ std::vector<double> without_slivers(const std::vector<double>& p) {
 double max_diff(const std::vector<double>& a, const std::vector<double>& b) {
   if (a.size() != b.size()) return INFINITY;
   double m = 0;
-  for (std::size_t i = 0; i < a.size(); ++i) m = std::max(m, std::fabs(a[i] - b[i]));
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return INFINITY;
+    m = std::max(m, std::fabs(a[i] - b[i]));
+  }
   return m;
 }
 
@@ -122,7 +125,7 @@ TEST(Parity, ManimDashes) {
     ASSERT_EQ(dashes.size(), want.size());
     for (std::size_t i = 0; i < dashes.size(); ++i) {
       PathD one;
-      draw_dashes(spline, std::span(&dashes[i], 1), std::nullopt, one);
+      draw_dashes(spline, std::span(&dashes[i], 1), nullptr, one);
       // Manim estimates arc length from ten chords per curve, exact on straight curves only.
       if (d.equal_lengths && !c["straight"].b) {
         const double diff = max_diff(without_slivers(to_manim(one)), without_slivers(want[i].numbers()));

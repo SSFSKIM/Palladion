@@ -106,8 +106,8 @@ def canonical_key(points):
             anchors = np.concatenate([p[0::4], p[3::4]])
             c2 = (anchors.min(axis=0) + anchors.max(axis=0)) / 2
             p = (1.0 / h) * (p - c2) + c2
-    q = np.rint(p * 1000).astype(np.int64)
-    return hashlib.sha256(q.astype("<i8").tobytes()).hexdigest(), q
+    q = np.rint(p * 1000) + 0.0
+    return hashlib.sha256(q.astype("<f8").tobytes()).hexdigest(), q
 
 
 def manim_rounded(m):
@@ -115,7 +115,7 @@ def manim_rounded(m):
     m = m.copy()
     m.center()
     m.set(height=1)
-    return np.rint(np.round(m.points, 3)[:, :2] * 1000).astype(np.int64)
+    return np.rint(np.round(m.points, 3)[:, :2] * 1000) + 0.0
 
 
 SVG = "M 0 0 L 10 0 Q 15 5 10 10 C 5 12 2 8 0 5 Z M 20 20 L 25 20 L 25 25 L 20 20.00001 Z"

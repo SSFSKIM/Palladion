@@ -13,7 +13,8 @@ namespace palladion::curve {
 
 namespace {
 
-// numpy.isclose(a, b) with Manim's tolerance for point equality (atol 1e-6, rtol 1e-5).
+// numpy.isclose(a, b) with Manim's tolerance for point equality (atol 1e-6, rtol 1e-5): relative
+// to b, as Manim's is_closed compares (first point, last point).
 bool near(double a, double b) { return std::fabs(a - b) <= 1e-6 + 1e-5 * std::fabs(b); }
 
 int degree_of(Verb v) {
@@ -63,6 +64,10 @@ Spline Spline::of(const PathD& path) {
     s.subpaths_.push_back({std::uint32_t(s.curves_.size()), 0, false});
     open = true;
   };
+  if (npoints) {
+    s.first_ = point(0);
+    s.last_ = point(npoints - 1);
+  }
   for (std::size_t i = 0; i < path.verbs.size(); ++i) {
     const Verb v = Verb(path.verbs[i]);
     if (std::uint8_t(v) > std::uint8_t(Verb::Close))
@@ -80,7 +85,7 @@ Spline Spline::of(const PathD& path) {
     } else if (v == Verb::Close) {
       if (open) {
         // Manim's closed shapes end on their start up to rounding and carry no closing curve.
-        if (!near(cx, sx) || !near(cy, sy)) {
+        if (!near(sx, cx) || !near(sy, cy)) {
           Curve c;
           c.degree = 1;
           c.p = {cx, cy, sx, sy};
@@ -120,7 +125,7 @@ Spline Spline::of(const PathD& path) {
 CurvePos Spline::at_proportion(double a) const {
   const double n = double(curves_.size());
   if (a >= 1) return {std::uint32_t(curves_.size() - 1), 1.0};
-  if (a <= 0) return {0, 0.0};
+  if (!(a > 0)) return {0, 0.0};  // NaN too
   // integer_interpolate(0, N, a): int(interpolate(0, N, a)) and ((N - 0) * a) % 1, where
   // interpolate(0, N, a) = (1 - a) * 0 + a * N = a * N.
   const double v = a * n;
@@ -239,7 +244,7 @@ double adaptive(const Curve& c, double t0, double t1, double whole, double tol, 
   const double m = 0.5 * (t0 + t1);
   const double left = gauss(c, t0, m), right = gauss(c, m, t1);
   const double halves = left + right;
-  if (depth >= 40 || std::fabs(halves - whole) <= tol) return halves;
+  if (depth >= 40 || !std::isfinite(halves) || std::fabs(halves - whole) <= tol) return halves;
   return adaptive(c, t0, m, left, 0.5 * tol, depth + 1) + adaptive(c, m, t1, right, 0.5 * tol, depth + 1);
 }
 
@@ -252,33 +257,98 @@ double hull_length(const Curve& c) {
   return l;
 }
 
-}  // namespace
+// The curve moved to start at the origin and scaled by a power of two (exact) so its largest
+// coordinate is below 1: squares of its differences then neither overflow nor underflow.
+// Lengths of the scaled curve times 2^exponent are the curve's.
+Curve scaled(const Curve& c, int& exponent) {
+  Curve out = c;
+  double m = 0;
+  for (int k = 0; k <= c.degree; ++k) {
+    out.p[2 * k] = c.p[2 * k] - c.p[0];
+    out.p[2 * k + 1] = c.p[2 * k + 1] - c.p[1];
+    m = std::max({m, std::fabs(out.p[2 * k]), std::fabs(out.p[2 * k + 1])});
+  }
+  exponent = 0;
+  if (!(m > 0) || !std::isfinite(m)) return out;
+  std::frexp(m, &exponent);
+  for (int k = 0; k <= 2 * c.degree + 1; ++k) out.p[k] = std::ldexp(out.p[k], -exponent);
+  return out;
+}
 
-double curve_length(const Curve& c, double t) {
-  if (!(t > 0)) return 0;
-  if (t > 1) t = 1;
+// The parameters in (lo, hi) where a coordinate of the derivative is zero: the speed has a kink
+// there when the other is zero too (a reversal), which no quadrature node may straddle.
+void stationary(const Curve& c, double lo, double hi, std::vector<double>& out) {
+  out.clear();
+  for (int axis = 0; axis < 2; ++axis) {
+    double d[3];
+    for (int k = 0; k < c.degree; ++k) d[k] = c.p[2 * (k + 1) + axis] - c.p[2 * k + axis];
+    auto add = [&](double t) {
+      if (t > lo && t < hi) out.push_back(t);
+    };
+    if (c.degree == 2) {
+      if ((d[0] < 0) != (d[1] < 0) && d[0] != d[1]) add(d[0] / (d[0] - d[1]));
+    } else if (c.degree == 3) {
+      // (1 - t)^2 d0 + 2 (1 - t) t d1 + t^2 d2 = a t^2 + b t + d0
+      const double a = d[0] - 2 * d[1] + d[2], b = 2 * (d[1] - d[0]), cc = d[0];
+      if (a == 0) {
+        if (b != 0) add(-cc / b);
+      } else {
+        const double disc = b * b - 4 * a * cc;
+        if (disc >= 0) {
+          const double q = -0.5 * (b + std::copysign(std::sqrt(disc), b));
+          add(q / a);
+          if (q != 0) add(cc / q);
+        }
+      }
+    }
+  }
+  std::sort(out.begin(), out.end());
+}
+
+double scaled_length(const Curve& c, double t) {
   if (c.degree == 1) {
     const double dx = c.p[2] - c.p[0], dy = c.p[3] - c.p[1];
     return t * std::sqrt(dx * dx + dy * dy);
   }
   const double hull = hull_length(c);
   if (!(hull > 0)) return 0;
-  return adaptive(c, 0, t, gauss(c, 0, t), hull * 1e-14, 0);
+  std::vector<double> cuts;
+  stationary(c, 0, t, cuts);
+  cuts.push_back(t);
+  double sum = 0, a = 0;
+  for (double b : cuts) {
+    if (b > a) sum = sum + adaptive(c, a, b, gauss(c, a, b), hull * 1e-14 * (b - a), 0);
+    a = b;
+  }
+  return sum;
+}
+
+}  // namespace
+
+double curve_length(const Curve& c, double t) {
+  if (!(t > 0)) return 0;
+  if (t > 1) t = 1;
+  int e = 0;
+  const Curve u = scaled(c, e);
+  return std::ldexp(scaled_length(u, t), e);
 }
 
 double curve_parameter_at_length(const Curve& c, double s) {
-  const double total = curve_length(c);
+  int e = 0;
+  const Curve u = scaled(c, e);
+  s = std::ldexp(s, -e);
+  const double total = scaled_length(u, 1);
   if (!(s > 0) || !(total > 0)) return 0;
   if (s >= total) return 1;
-  if (c.degree == 1) return s / total;
+  if (u.degree == 1) return s / total;
   // Newton on f(t) = length(0, t) - s, kept inside a bracket that bisection narrows.
   double lo = 0, hi = 1, t = s / total;
   const double tol = total * 1e-13;
   for (int i = 0; i < 100; ++i) {
-    const double f = curve_length(c, t) - s;
+    const double f = scaled_length(u, t) - s;
     if (std::fabs(f) <= tol) break;
     if (f > 0) hi = t; else lo = t;
-    const double v = speed(c, t);
+    const double v = speed(u, t);
     double next = v > 0 ? t - f / v : lo;
     if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
     if (next == t) break;
@@ -288,9 +358,13 @@ double curve_parameter_at_length(const Curve& c, double s) {
 }
 
 ArcLengths::ArcLengths(const Spline& spline) {
+  lengths.reserve(spline.size());
   cumulative.reserve(spline.size() + 1);
   cumulative.push_back(0);
-  for (const Curve& c : spline.curves()) cumulative.push_back(cumulative.back() + curve_length(c));
+  for (const Curve& c : spline.curves()) {
+    lengths.push_back(curve_length(c));
+    cumulative.push_back(cumulative.back() + lengths.back());
+  }
 }
 
 CurvePos ArcLengths::at(const Spline& spline, double s) const {
@@ -298,13 +372,17 @@ CurvePos ArcLengths::at(const Spline& spline, double s) const {
   if (!(s > 0)) return {0, 0.0};
   if (s >= total()) return {std::uint32_t(n - 1), 1.0};
   // The first curve k with cumulative[k + 1] > s.
-  const auto it = std::upper_bound(cumulative.begin() + 1, cumulative.end(), s);
-  std::size_t k = std::size_t(it - cumulative.begin()) - 1;
+  auto first_after = [&](double v) {
+    return std::size_t(std::upper_bound(cumulative.begin() + 1, cumulative.end(), v) - cumulative.begin()) - 1;
+  };
+  const std::size_t k = first_after(s);
   // A length within rounding of a joint is the joint: integration leaves the last bits of a
-  // curve's length uncertain, and a joint must not become a sliver of the curve before it.
-  const double eps = total() * 1e-12;
-  if (k + 1 < n && cumulative[k + 1] - s <= eps) ++k;
-  if (s - cumulative[k] <= eps) return {std::uint32_t(k), 0.0};
+  // sum of lengths uncertain, and a joint must not become a sliver of the curve beside it. The
+  // uncertainty is relative to the joint's own distance from the start; a snapped length is then
+  // looked up as the joint's exact value is.
+  auto snap = [&](std::size_t j) { return std::fabs(cumulative[j] - s) <= cumulative[j] * 1e-12; };
+  if (k + 1 < n && snap(k + 1)) return {std::uint32_t(first_after(cumulative[k + 1])), 0.0};
+  if (snap(k)) return {std::uint32_t(k), 0.0};
   return {std::uint32_t(k), curve_parameter_at_length(spline.curves()[k], s - cumulative[k])};
 }
 

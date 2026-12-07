@@ -9,9 +9,10 @@
 //      becomes P + (-c)  (Mobject.center over VMobject's anchors).
 //   2. h = max(y) - min(y) over all points. If h != 0: c2 = the anchors' centre again as in 1,
 //      k = 1.0 / h, and every point becomes (k * (P - c2)) + c2  (set(height=1) about the centre).
-//   3. q = rint(1000 * v) for each coordinate v (round half to even, as numpy.round(points, 3)
-//      decides; equal rounded floats are equal integers).
-//   4. The key is SHA-256 of the q as int64 little-endian, x then y per point, in point order.
+//   3. q = rint(1000 * v) + 0.0 for each coordinate v (round half to even, as numpy.round(points,
+//      3) decides, kept as a float64 so no range is excluded; + 0.0 turns -0 into 0, as Manim's
+//      key does).
+//   4. The key is SHA-256 of the q as float64 little-endian, x then y per point, in point order.
 // An empty point list hashes the empty string.
 //
 // A path's Manim points (manim_points) are what Manim's SVG import builds for it: a line is a
