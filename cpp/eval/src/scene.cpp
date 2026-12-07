@@ -489,8 +489,10 @@ bool Preparer::node(std::uint32_t i) {
   p.domain = n.domain() != S::RadiometricDomain::Inherit ? n.domain()
              : parent                                    ? parent->domain
                                                          : S::RadiometricDomain::Inherit;
+  // A node that sets PlanarInWorld itself is an in-world card (its own plane, its own
+  // domain); content that inherits the embedding lies on its nearest such ancestor.
   if (p.embedding == S::Embedding::PlanarInWorld)
-    p.card = parent && parent->embedding == S::Embedding::PlanarInWorld ? parent->card : std::int32_t(i);
+    p.card = n.embedding() == S::Embedding::Inherit && parent ? parent->card : std::int32_t(i);
 
   switch (p.kind) {
     case S::NodeKind::Group:
@@ -563,6 +565,15 @@ bool Preparer::geometry(std::uint32_t i) {
       return unsupported(name +
                              ": scene-referred Screen content (a camera-locked plane inside the 3D pass) is not "
                              "evaluated yet; make it display-referred",
+                         std::int32_t(i));
+    // A card holds one domain for its draws (snapshot.fbs InWorldCard).
+    auto resolved = [](S::RadiometricDomain d) {
+      return d == S::RadiometricDomain::Inherit ? S::RadiometricDomain::DisplayReferred : d;
+    };
+    if (p.card >= 0 && resolved(p.domain) != resolved(e_.nodes[std::size_t(p.card)].domain))
+      return unsupported(name + ": its radiometric domain differs from its in-world card's (" + node_name(std::uint32_t(p.card)) +
+                             "), and a card draws in one domain; set PlanarInWorld on it, or on a group above it, "
+                             "to give it a card of its own",
                          std::int32_t(i));
   }
   switch (p.kind) {

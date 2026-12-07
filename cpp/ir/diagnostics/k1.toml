@@ -61,5 +61,5 @@ fix = "Store a per-step value once when every step's value is bit-identical and 
 
 [EVAL_UNSUPPORTED]
 severity = "error"
-summary = "The package holds content that scene evaluation does not support yet: a reserved node kind, Curve3D content, scene-referred Screen 2D content, a 3D curve on a 2D embedding, or 3D content in a scene with no Camera."
-fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D node, display-referred on Screen; a Camera node for any 3D content), or wait for the phase that adds the content."
+summary = "The package holds content that scene evaluation does not support yet: a reserved node kind, Curve3D content, scene-referred Screen 2D content, 2D content whose domain differs from its in-world card's, a 3D curve on a 2D embedding, or 3D content in a scene with no Camera."
+fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D node, display-referred on Screen; PlanarInWorld set on a group of another domain, which makes it a card of its own; a Camera node for any 3D content), or wait for the phase that adds the content."

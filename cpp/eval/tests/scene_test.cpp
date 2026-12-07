@@ -618,6 +618,58 @@ TEST(FrameSnapshot, PlanarInWorldContentLiesOnItsCard) {
   EXPECT_EQ(snap.overlay()->steps()->Get(0)->draws()->Get(0)->entity(), overlay + 1);
 }
 
+TEST(FrameSnapshot, ANestedExplicitPlanarInWorldGroupIsItsOwnCard) {
+  // An outer card at z = 0 holds a label and an inner explicit PlanarInWorld group
+  // lifted to z = 2, scene-referred, with a label of its own: two cards, each with
+  // its plane, its domain and only its own draws.
+  Package s;
+  s.camera();
+  const auto outer = s.group(0, S::Embedding::PlanarInWorld);
+  const auto a = s.path(outer, unit_square());
+  s.base(a, P::FillOpacity, constant({1}));
+  const auto inner = s.group(outer, S::Embedding::PlanarInWorld, S::RadiometricDomain::SceneReferred);
+  s.base(inner, P::Translation, constant({0, 0, 2}));
+  const auto b_label = s.path(inner, unit_square());
+  s.base(b_label, P::FillOpacity, constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& snap = root(bytes);
+  ASSERT_EQ(count(snap.tier1()->cards()), 2u);
+  const S::InWorldCard& o = *snap.tier1()->cards()->Get(0);
+  const S::InWorldCard& i = *snap.tier1()->cards()->Get(1);
+  EXPECT_EQ(o.entity(), outer + 1);
+  EXPECT_EQ(o.domain(), S::RadiometricDomain::DisplayReferred);
+  EXPECT_EQ(o.plane()->Get(0)->m()->Get(14), 0.0f);
+  ASSERT_EQ(count(o.draws()), 2u);  // a's fill and stroke
+  EXPECT_EQ(o.draws()->Get(0)->entity(), a + 1);
+  EXPECT_EQ(i.entity(), inner + 1);
+  EXPECT_EQ(i.domain(), S::RadiometricDomain::SceneReferred);
+  EXPECT_EQ(i.plane()->Get(0)->m()->Get(14), 2.0f);
+  ASSERT_EQ(count(i.draws()), 2u);
+  EXPECT_EQ(i.draws()->Get(0)->entity(), b_label + 1);
+  EXPECT_EQ(i.draws()->Get(0)->transform()->m()->Get(4), 0.0f);  // at the inner plane's origin
+}
+
+TEST(FrameSnapshot, ADrawWhoseDomainDiffersFromItsCardsIsNamed) {
+  // A card carries one domain for all its draws, so a label inside a display-referred
+  // card that is itself scene-referred cannot be represented: it is refused.
+  Package s;
+  s.camera();
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.path(card, unit_square());
+  const auto odd = s.path(card, unit_square());
+  s.pkg->composition->nodes[odd]->domain = S::RadiometricDomain::SceneReferred;
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
+  EXPECT_NE(messages(d).find("EVAL_UNSUPPORTED"), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("its in-world card"), std::string::npos) << messages(d);
+}
+
 // ------------------------------------------------------------------ the frame key
 
 /// The byte offsets of every stored scalar, struct byte and vector element under a
