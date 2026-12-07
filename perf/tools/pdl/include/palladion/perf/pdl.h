@@ -46,7 +46,10 @@ struct File {
 File parse(std::span<const uint8_t> bytes);
 File read(const std::string& path);
 
-// The frame size at a render scale (pixels per unit), as the reference computes it.
+// The frame size at a render scale (pixels per unit), as the reference computes it. Throws
+// std::runtime_error for a scale that is not positive and finite or a side outside
+// 1..kMaxFramePixels (Tier 0's limit).
+inline constexpr int kMaxFramePixels = 1 << 16;
 int frame_width(const File& f, float scale);
 int frame_height(const File& f, float scale);
 

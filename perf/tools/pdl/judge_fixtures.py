@@ -12,12 +12,16 @@ measured for information. Frames are rendered, compared and deleted one at a tim
 frame is 133 MB). Exit 0: every judged check passed; 1: one failed; 2: a command failed.
 
 usage: judge_fixtures.py --bin DIR [--fixtures LIST] [--frames LIST] [--scales LIST]
-                         [--modes LIST] [--threads N] [--json OUT] [--work DIR]
+                         [--modes LIST] [--threads N] [--json OUT]
+
+The repository is public (C1 FD2): what this prints names fixtures and tools, never a machine's
+paths; a failing command's output is forwarded with absolute paths cut to their last component.
 """
 import argparse
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,10 +34,21 @@ JUDGED = 'hybrid64'
 PROFILE = {'F-abut-white': 'f-abut-white', 'F-abut-color': 'psnr-48', 'F-axis': 'psnr-48', 'F-coverage': 'f-coverage'}
 
 
-def run(cmd, ok=(0,)):
+ABSOLUTE = re.compile(r'(?<![\w.~-])(?:[A-Za-z]:)?(?:/[^\s/:\'"`,;()\[\]{}]+)+/?')
+
+
+def scrub(text):
+    """Absolute paths reduced to their last component, as '.../name'."""
+    return ABSOLUTE.sub(lambda m: '.../' + m.group(0).rstrip('/').rsplit('/', 1)[-1], text)
+
+
+def run(cmd, what, ok=(0,)):
+    """Runs cmd; on an unexpected exit names `what` (a tool and a case) and the scrubbed tail of
+    its output, then exits 2."""
     p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
     if p.returncode not in ok:
-        sys.stderr.write(f'$ {" ".join(map(str, cmd))}\n{p.stdout}{p.stderr}')
+        tail = '\n'.join((p.stdout + p.stderr).strip().splitlines()[-20:])
+        sys.stderr.write(f'judge_fixtures: {what} exited {p.returncode}\n{scrub(tail)}\n')
         raise SystemExit(2)
     return p
 
@@ -55,7 +70,6 @@ def main(argv=None):
     ap.add_argument('--modes', default='hybrid64,analytic,mask64')
     ap.add_argument('--threads', default='0')
     ap.add_argument('--json', type=Path)
-    ap.add_argument('--work', type=Path, help='scratch directory (default: a temporary one)')
     a = ap.parse_args(argv)
     fixtures = a.fixtures.split(',')
     unknown = set(fixtures) - set(FIXTURES)
@@ -63,16 +77,16 @@ def main(argv=None):
         ap.error(f'unknown fixtures {sorted(unknown)}')
     exact, compare, tier0 = (a.bin / n for n in ('pld-exact', 'pld-compare', 'pld-tier0'))
     with tempfile.TemporaryDirectory(prefix='pld-tier0-judge-') as tmp:
-        work = a.work or Path(tmp)
-        work.mkdir(parents=True, exist_ok=True)
-        run([sys.executable, GENERATOR, '--out', work, *fixtures])
+        work = Path(tmp)
+        run([sys.executable, GENERATOR, '--out', work, *fixtures], 'generate.py')
         rows, failed = [], []
         for fx in fixtures:
             pdl = work / f'{fx}.pdl'
             for scale in a.scales.split(','):
                 for fr in frames_of(a.frames):
                     ref = work / 'ref'
-                    run([exact, pdl, '--out', ref, '--frames', fr, '--scales', scale, '--coverage'])
+                    case = f'{fx} frame {fr} scale {scale}'
+                    run([exact, pdl, '--out', ref, '--frames', fr, '--scales', scale, '--coverage'], f'pld-exact {case}')
                     stem = f'_f{fr}_s{scale}'
                     ref_img, cov = Path(f'{ref}{stem}.f32'), Path(f'{ref}{stem}.cov.f32')
                     w, h = json.loads(Path(f'{ref}{stem}.json').read_text())['frame_size']
@@ -80,7 +94,7 @@ def main(argv=None):
                     for mode in a.modes.split(','):
                         cand = work / f'cand-{mode}'
                         r = run([tier0, 'render', pdl, '--out', cand, '--frames', fr, '--scales', scale, '--mode', mode,
-                                 '--threads', a.threads])
+                                 '--threads', a.threads], f'pld-tier0 {case} {mode}')
                         stats = json.loads(r.stdout.splitlines()[-1])
                         img = Path(f'{cand}{stem}.f32')
                         row = {'fixture': fx, 'frame': fr, 'scale': int(scale), 'mode': mode, 'size': [w, h],
@@ -91,7 +105,7 @@ def main(argv=None):
                         judged = mode == JUDGED
                         if judged and PROFILE[fx] != 'f-coverage':
                             cmd += ['--profile', PROFILE[fx]]
-                        d = json.loads(run(cmd, ok=(0, 1)).stdout)
+                        d = json.loads(run(cmd, f'pld-compare image {case} {mode}', ok=(0, 1)).stdout)
                         row['psnr_db'] = d['psnr_db']
                         row['max_code'] = d['max_abs_code']
                         if 'bleed' in d:
@@ -101,7 +115,7 @@ def main(argv=None):
                             cmd = [compare, 'coverage', cov, img, '--size', size]
                             if judged:
                                 cmd += ['--profile', 'f-coverage']
-                            c = json.loads(run(cmd, ok=(0, 1)).stdout)
+                            c = json.loads(run(cmd, f'pld-compare coverage {case} {mode}', ok=(0, 1)).stdout)
                             row['coverage_max'] = c['max']
                             row['coverage_rms_edge'] = c['rms_edge']
                             checks = c.get('checks', [])
@@ -154,4 +168,8 @@ def summarise(rows):
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError) as e:  # a missing tool, an unreadable report
+        sys.stderr.write(f'judge_fixtures: {type(e).__name__}: {scrub(str(e))}\n')
+        sys.exit(2)

@@ -19,3 +19,8 @@ add_test(NAME pld_tier0_fixtures
   COMMAND "${PLD_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/judge_fixtures.py" --bin "${CMAKE_BINARY_DIR}/bin"
           --frames 2 --scales 1)
 set_tests_properties(pld_tier0_fixtures PROPERTIES LABELS reference)
+
+# The judge's failure path: a failing tool is named, and no absolute path reaches the log.
+add_test(NAME pld_tier0_judge_selftest
+  COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_judge.py"
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

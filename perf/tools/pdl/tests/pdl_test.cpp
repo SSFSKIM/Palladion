@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -197,4 +198,31 @@ TEST(Pdl, RefusesMalformedFiles) {
   Writer b = w;
   b.bg[3] = 7;
   EXPECT_THROW(perf::pdl::parse(b.bytes()), std::runtime_error);
+}
+
+TEST(Pdl, RefusesSectionCountsWhoseSizesWouldWrap) {
+  Writer w;
+  w.draw(w.square(0, 0, 5), w.paint(0, {1, 2, 3, 255}));
+  std::vector<uint8_t> good = w.bytes();
+  auto set = [](std::vector<uint8_t>& b, size_t off, uint32_t v) { std::memcpy(b.data() + off, &v, 4); };
+  // frame_count (offset 16) x n_groups (offset 48) x 28 bytes wraps 64 bits; so do huge counts.
+  auto bad = good;
+  set(bad, 16, 0xFFFFFFFFu);
+  set(bad, 48, 0xFFFFFFFFu);
+  EXPECT_THROW(perf::pdl::parse(bad), std::runtime_error);
+  for (size_t off : {24, 28, 32, 36, 40, 44}) {  // verbs, points, paths, stops, paints, nodes
+    bad = good;
+    set(bad, off, 0xFFFFFFFFu);
+    EXPECT_THROW(perf::pdl::parse(bad), std::runtime_error) << "count at offset " << off;
+  }
+}
+
+TEST(Pdl, RefusesRenderScalesOutsideTheFrameLimits) {
+  Writer w;
+  w.draw(w.square(0, 0, 5), w.paint(0, {1, 2, 3, 255}));
+  perf::pdl::File f = perf::pdl::parse(w.bytes());  // a 100 x 50 canvas
+  EXPECT_EQ(perf::pdl::frame_width(f, 1.5f), 150);
+  for (float s : {0.f, -1.f, 1e-9f, NAN, INFINITY, 1e30f, 1000.f})
+    EXPECT_THROW(perf::pdl::frame(f, 0, s), std::runtime_error) << "scale " << s;
+  EXPECT_EQ(perf::pdl::frame(f, 0, 655.36f).width, perf::pdl::kMaxFramePixels);
 }

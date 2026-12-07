@@ -79,11 +79,24 @@ File parse(std::span<const uint8_t> bytes) {
   if (!(f.width > 0 && f.height > 0 && std::isfinite(f.width) && std::isfinite(f.height))) refuse("bad canvas size");
   if (f.frame_count == 0 || f.n_groups == 0) refuse("no frames or no groups");
   if (f.background[3] != 255) refuse("background alpha must be 255");
-  // Every section fits in the file before anything is allocated.
-  uint64_t want = 64 + ((uint64_t(n_verbs) + 3) & ~uint64_t(3)) + 8ull * n_points + 32ull * n_paths + 8ull * n_stops +
-                  72ull * n_paints + 64ull * n_nodes + 28ull * f.frame_count * f.n_groups;
-  if (want != bytes.size())
-    refuse("file is " + std::to_string(bytes.size()) + " bytes, its header says " + std::to_string(want));
+  // Every section fits in what remains of the file before anything is allocated; each count is
+  // checked against the remaining bytes by division, so no product can wrap.
+  {
+    uint64_t left = bytes.size() - 64;
+    auto section = [&](uint64_t count, uint64_t size, const char* what) {
+      if (count > left / size) refuse(std::string("the ") + what + " section runs past the end of the file");
+      left -= count * size;
+    };
+    section((uint64_t(n_verbs) + 3) / 4, 4, "verb");
+    section(n_points, 8, "point");
+    section(n_paths, 32, "path");
+    section(n_stops, 8, "stop");
+    section(n_paints, 72, "paint");
+    section(n_nodes, 64, "node");
+    if (f.frame_count > left / 28) refuse("the group section runs past the end of the file");
+    section(uint64_t(f.frame_count) * f.n_groups, 28, "group");
+    if (left != 0) refuse("the file has " + std::to_string(left) + " bytes after its last section");
+  }
 
   std::vector<uint8_t> verbs(n_verbs);
   c.bytes(verbs.data(), n_verbs);
@@ -187,8 +200,18 @@ File read(const std::string& path) {
   return parse(buf);
 }
 
-int frame_width(const File& f, float scale) { return int(std::ceil(double(f.width) * scale - 1e-6)); }
-int frame_height(const File& f, float scale) { return int(std::ceil(double(f.height) * scale - 1e-6)); }
+namespace {
+int frame_pixels(float units, float scale) {
+  if (!(scale > 0) || !std::isfinite(scale)) refuse("render scale must be positive and finite");
+  double px = std::ceil(double(units) * scale - 1e-6);
+  if (!(px >= 1 && px <= double(kMaxFramePixels)))
+    refuse("a frame of " + std::to_string(px) + " pixels is outside 1 to " + std::to_string(kMaxFramePixels));
+  return int(px);
+}
+}  // namespace
+
+int frame_width(const File& f, float scale) { return frame_pixels(f.width, scale); }
+int frame_height(const File& f, float scale) { return frame_pixels(f.height, scale); }
 
 render::tier0::DisplayList frame(const File& f, uint32_t fr, float scale) {
   if (fr >= f.frame_count) throw std::out_of_range("pdl: no frame " + std::to_string(fr));

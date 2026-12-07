@@ -22,9 +22,10 @@ run = 'd=$(mktemp -d) && trap "rm -rf \"$d\"" EXIT && python3 tests/reference/fi
 groups = ["premerge"]
 
 [[job]]
-# The Mac's NEON build and the L4's AVX2 build write identical strip buffers (FD1, FD9).
+# The Mac's NEON build and the L4's AVX2 build write identical strip buffers (FD1, FD9). 1154 lines:
+# 2 patterns + 4 fixtures x 4 frames x 2 scales x 3 modes x 4 widths x 3 thread counts.
 name = "tier0-strip-identity"
 hosts = ["cross"]
 consumes = [{ job = "tier0-strip-hashes", hosts = ["mac", "l4"] }]
-run = 'm="$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" && l="$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" && test "$(wc -l < "$m")" -gt 1000 && cmp "$m" "$l" && echo "$(wc -l < "$m") hashes equal on mac and l4"'
+run = 'm="$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" && l="$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" && test "$(wc -l < "$m")" -eq 1154 && cmp "$m" "$l" && echo "$(wc -l < "$m") hashes equal on mac and l4"'
 groups = ["premerge"]
