@@ -380,8 +380,7 @@ class _Emitter:
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
         fb.Path2DAddSource(b, source)
-        # A sampled curve is a function's graph: filled non-zero whatever was asked.
-        fb.Path2DAddFillRule(b, fb.FillRule.NonZero if isinstance(n, N.SampledCurve) else n.fill_rule)
+        fb.Path2DAddFillRule(b, n.fill_rule)
         fb.Path2DAddJoin(b, n.join)
         fb.Path2DAddCap(b, n.cap)
         fb.Path2DAddMiterLimit(b, n.miter_limit)

@@ -18,8 +18,9 @@ bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagno
 struct PathOpsPrep {
   bool any = false;
 };
-bool prepare_path_ops(const schema::Path2D& path, PathOpsPrep& out, const std::string& node_name, std::int32_t node,
-                      ir::Diagnostics& diagnostics);
+/// `tracked`: TrimStart, TrimEnd or DashOffset has a track on `node`.
+bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
+                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
 /// The path to draw, from `source` (local units, verbs kept) and `node`'s TrimStart,
 /// TrimEnd and DashOffset; empty verbs draw nothing.
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops, const EvaluatedPath& source,

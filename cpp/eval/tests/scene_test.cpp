@@ -92,6 +92,28 @@ TEST(SceneEvaluation, TransformsOpacityAndVisibilityComposeDownTheTree) {
   EXPECT_EQ(d.entity(), child + 1);  // the build's entity table: entry i + 1 names node i
 }
 
+// A sub-element entity (a later stage's, such as a chart's mark) on a node that is
+// not a glyph does not take the node's own entity id, wherever the table holds it.
+TEST(SceneEvaluation, ASubElementEntityIsNotItsNodesEntity) {
+  Package s;
+  const auto parent = s.group();
+  const auto child = s.path(parent, unit_square());
+  auto b = build(s, [&](ir::PackageBuild& pb) {
+    auto mark = std::make_unique<S::EntityT>();
+    mark->node = child;
+    mark->sub_element = 0;
+    auto& entities = pb.object().entities;
+    entities.insert(entities.begin() + 1, std::move(mark));
+  });
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& o = *root(bytes).overlay();
+  ASSERT_EQ(o.steps()->Get(0)->draws()->size(), 1u);
+  EXPECT_EQ(o.steps()->Get(0)->draws()->Get(0)->entity(), child + 2);  // past the inserted entry
+}
+
 /// A lead of `lead` frames, then a beat of clips on two nodes (FD6's shift fixture).
 struct Beat {
   Package s;

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <set>
 #include <string>
 
 #include "palladion/eval/bake.h"
@@ -467,6 +468,8 @@ class Preparer {
   std::vector<NodeFacts> facts_;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
+  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart, TrimEnd or DashOffset track
+  std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
 };
 
 bool Preparer::run(std::span<const double> inputs) {
@@ -491,6 +494,21 @@ bool Preparer::run(std::span<const double> inputs) {
   } else {
     e_.inputs.assign(inputs.begin(), inputs.end());
   }
+
+  // The properties evaluation computes: every one of schema version 5, and a later
+  // one (C3's) only where the package sets or animates it.
+  for (const PropertyInfo& info : properties()) e_.active[std::size_t(info.id)] = info.id < S::PropertyId::Value;
+  if (const auto* nodes = comp_->nodes())
+    for (const S::Node* n : *nodes)
+      if (const auto* props = n->properties())
+        for (const S::Property* prop : *props)
+          if (std::size_t(prop->id()) < kPropertyCount) e_.active[std::size_t(prop->id())] = true;
+  if (const auto* tracks = comp_->tracks())
+    for (const S::Track* tr : *tracks)
+      if (std::size_t(tr->property()) < kPropertyCount) e_.active[std::size_t(tr->property())] = true;
+  if (const auto* reads = comp_->reads())
+    for (const S::Read* r : *reads)
+      if (std::size_t(r->property()) < kPropertyCount) e_.active[std::size_t(r->property())] = true;
 
   // Expressions and track shapes: what the build's validation stage checked.
   if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
@@ -541,11 +559,22 @@ bool Preparer::run(std::span<const double> inputs) {
 
   // Nodes, in order: parents before children.
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
+  if (const auto* tracks = comp_->tracks())
+    for (const S::Track* tr : *tracks)
+      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
+          tr->property() == S::PropertyId::DashOffset)
+        path_ops_tracked_.insert(tr->node());
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
       const S::Entity* en = entities->Get(k);
-      if (en->node() < count) e_.nodes[en->node()].entity = k;  // one per node; a glyph's names its item
+      // One per node: a glyph's names its item (C3 AD9); a sub-element on any other
+      // node is not its entity.
+      if (en->node() < count && (en->sub_element() == -1 ||
+                                 comp_->nodes()->Get(en->node())->kind_type() == S::NodeKind::Glyph))
+        e_.nodes[en->node()].entity = k;
     }
   bool ok = true;
   for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
@@ -698,7 +727,15 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
       p.fill_rule = path.fill_rule();
-      if (!source(i, path) || !prepare_path_ops(path, p.ops, name, std::int32_t(i), d_)) return false;
+      if (!source(i, path)) return false;
+      // Trim and dash (C3 V2), only where the path declares one.
+      const bool tracked = path_ops_tracked_.count(i) != 0;
+      bool declared = tracked || path.dash() != nullptr || path.trim_mode() != S::TrimMode::Proportion;
+      if (const auto* props = n.properties())
+        for (const S::Property* prop : *props)
+          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd ||
+                     prop->id() == S::PropertyId::DashOffset;
+      if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) {
         // Trimmed or dashed: drawn inline from the resource's points (C3 V2).
         const auto bytes = e_.container->resource(path.source_as_PathResource()->data()->index());
@@ -723,7 +760,7 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Text:
     case S::NodeKind::Equation: {
       // A typeset node that declares Glyph children draws through them (C3 AD9).
-      if (declares_glyphs(*e_.pkg, i)) return true;
+      if (glyph_parents_.count(i) && declares_glyphs(*e_.pkg, i)) return true;
       const S::TypesetResult* typeset = nullptr;
       if (e_.pkg->baked() && e_.pkg->baked()->typeset())
         for (const S::TypesetResult* r : *e_.pkg->baked()->typeset())
@@ -1222,6 +1259,10 @@ EvaluatedScene SceneEvaluator::Impl::run(std::int64_t t, std::size_t stop) const
     switch (step.kind) {
       case EvalStep::Kind::Property: {
         const std::size_t k = std::size_t(step.property);
+        if (!active[k]) {  // no node of the package sets, animates or reads it: its unset value
+          n.properties[k] = p.base[k].values;
+          break;
+        }
         if (p.track[k] >= 0)
           track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene.reads, n.properties[k]);
         else

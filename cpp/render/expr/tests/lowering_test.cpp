@@ -69,6 +69,19 @@ TEST(Lowering, EveryReferenceExpressionLowers) {
   }
 }
 
+// A Read leaf is in the schema before its lowering lands: lowering refuses it rather
+// than compiling a kernel that would read a leaf no producer fills.
+TEST(Lowering, RefusesAReadLeafUntilItLowers) {
+  pe::Graph g;
+  pe::ExprNode read;
+  read.op = ExprOp::Read;
+  read.index = 0;
+  g.nodes.push_back(read);
+  std::string err;
+  EXPECT_FALSE(lower(g, std::vector<std::uint32_t>{0, 0, 0}, 1, err));
+  EXPECT_NE(err.find("Read"), std::string::npos) << err;
+}
+
 TEST(Lowering, LoopsAreScopesNotCopies) {
   // A 200-term epicycle curve is one loop: the size of its lowering does not grow with the terms.
   const Lowered small = must_lower(pe::testing::epicycles(10));

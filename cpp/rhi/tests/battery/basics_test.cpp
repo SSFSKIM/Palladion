@@ -12,6 +12,7 @@
 #include <mutex>
 #include <numeric>
 #include <thread>
+#include <vector>
 
 namespace battery {
 namespace {
@@ -76,6 +77,28 @@ TEST_F(Basics, ComputeWritesStorageTextureAndBuffer) {
     recordFrame("gradient", W, H, px, 256);
     const auto* v = read<uint32_t>(valuesRead);
     for (uint32_t i = 0; i < 256; ++i) ASSERT_EQ(v[i], i * i + 7) << "values[" << i << "]";
+}
+
+// A dispatch of zero groups in any dimension records nothing (rhi.h), on every backend: Metal's validation refuses
+// the call itself, so the backend must not make it. The buffer keeps what was uploaded into it.
+TEST_F(Basics, AZeroGroupDispatchRecordsNothing) {
+    const uint32_t u[4] = {64, 32, 7, 0};
+    std::vector<uint32_t> init(256, 0xABCDu);
+    Buffer* ubo = buffer(sizeof u, kBufUniform, "u", u);
+    Texture* image = texture({Format::RGBA8Unorm, 64, 32, 1, kTexStorage | kTexCopySrc, "gradient"});
+    Buffer* values = buffer(256 * 4, kBufStorage | kBufCopySrc, "values", init.data());
+    Buffer* valuesRead = buffer(256 * 4, kBufReadback | kBufCopyDst, "values-read");
+    Compute c = compute();
+    BindGroup* g = group(c.layout, {bindBuffer(0, ubo), bindTexture(1, image), bindBuffer(2, values)}, "compute");
+    ComputePipeline* squares = computePipeline(c, "csSquares");
+    ASSERT_TRUE(g && squares);
+    CommandEncoder* enc = dev().beginCommands();
+    dispatch(enc, squares, g, 0);
+    dispatch(enc, squares, g, 4, 0);
+    enc->copyBufferToBuffer(values, 0, valuesRead, 0, 256 * 4);
+    dev().wait(dev().submit(enc));
+    const auto* v = read<uint32_t>(valuesRead);
+    for (uint32_t i = 0; i < 256; ++i) ASSERT_EQ(v[i], 0xABCDu) << "values[" << i << "]";
 }
 
 TEST_F(Basics, UploadsCopiesAndClearsAreOrdered) {
