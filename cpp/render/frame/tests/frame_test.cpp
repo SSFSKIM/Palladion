@@ -2,20 +2,24 @@
 // closed-form fixtures (valid snapshots, expectations that say what their summaries say).
 #include <gtest/gtest.h>
 
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "palladion/ir/diagnostics.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/render/frame/view_transform.h"
 #include "palladion/shaders/pld_frame_shaders.h"
+
+extern char** environ;  // the tool runs in the test's own environment (posix_spawn)
 
 namespace cf = palladion::reference::closedform;
 namespace fr = palladion::render::frame;
@@ -118,11 +122,17 @@ TEST(ViewTransforms, TheDepfileEscapesEveryPathForMake) {
   fs::remove_all(dir);
   fs::create_directories(root / "cpp/render/frame");
   fs::copy(PLD_FRAME_COLOUR_DIR, root / "cpp/render/frame/colour", fs::copy_options::recursive);
-  const auto q = [](const fs::path& p) { return "'" + p.string() + "'"; };
-  const std::string cmd = std::string("'") + PLD_OCIO_VIEWS_TOOL + "' --root " + q(root) + " --slang " + q(dir / "out $v.slang") + " --cpp " +
-                          q(dir / "out.cpp") + " --depfile " + q(dir / "v.d") +
-                          " --view 'AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX'";
-  ASSERT_EQ(std::system(cmd.c_str()), 0) << cmd;
+  const std::vector<std::string> args = {PLD_OCIO_VIEWS_TOOL, "--root", root.string(), "--slang", (dir / "out $v.slang").string(),
+                                         "--cpp", (dir / "out.cpp").string(), "--depfile", (dir / "v.d").string(), "--view",
+                                         "AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX"};
+  std::vector<char*> argv;
+  for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+  argv.push_back(nullptr);
+  pid_t pid = 0;
+  ASSERT_EQ(posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ), 0) << argv[0];
+  int status = 0;
+  ASSERT_EQ(waitpid(pid, &status, 0), pid);
+  ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "pld-ocio-views: status " << status;
   std::ifstream in(dir / "v.d");
   const std::string d{std::istreambuf_iterator<char>(in), {}};
   const auto make = [](const std::string& p) {

@@ -12,7 +12,8 @@
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
 // frame from the frame pipeline's own timestamps (median and 90th percentile) and of its composite
-// passes alone (FrameStats::composite_gpu_ns, median and minimum; Vulkan only), the CPU time of
+// passes alone (FrameStats::composite_gpu_ns, median and minimum; null where it is unavailable, on
+// Metal), the CPU time of
 // submit (median), the A-buffer's peak demand and the load average. Before the timed pass every
 // frame is rendered once (pipelines, caches, pools at their size). Validation is off unless asked:
 // a timed run under validation measures the validator.
@@ -112,6 +113,13 @@ double median(std::vector<double> v) {
   if (v.empty()) return 0;
   std::sort(v.begin(), v.end());
   return v[v.size() / 2];
+}
+// A JSON number of milliseconds, or null when nothing was measured.
+std::string ms_or_null(const std::vector<double>& v, double ms) {
+  if (v.empty()) return "null";
+  char b[32];
+  std::snprintf(b, sizeof b, "%.4f", ms);
+  return b;
 }
 double percentile(std::vector<double> v, double p) {
   if (v.empty()) return 0;
@@ -258,7 +266,7 @@ int main(int argc, char** argv) try {
       "{\"workload\": \"%s\", \"backend\": \"%s\", \"view\": \"%s\", \"transparency\": \"%s\", \"sync\": \"%s\", \"slots\": %u, \"width\": %u, "
       "\"height\": %u, \"frames\": %u, \"steps\": %u, \"entity\": %s, \"validation\": %s, \"fps\": %.2f, \"ms_per_frame\": %.3f, "
       "\"gpu_ms_median\": %.3f, \"gpu_ms_p90\": %.3f, \"gpu_ms_min\": %.3f, \"gpu_ms_max\": %.3f, "
-      "\"composite_ms_median\": %.4f, \"composite_ms_min\": %.4f, "
+      "\"composite_ms_median\": %s, \"composite_ms_min\": %s, "
       "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
       "\"triangles\": %llu, \"build_s\": %.2f, \"warm_s\": %.2f, \"backend_messages\": %llu, \"load\": %s}\n",
@@ -266,8 +274,8 @@ int main(int argc, char** argv) try {
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
       a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames, median(gpu),
       percentile(gpu, 0.9), gpu.empty() ? 0.0 : *std::min_element(gpu.begin(), gpu.end()),
-      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()), median(comp),
-      comp.empty() ? 0.0 : *std::min_element(comp.begin(), comp.end()), per_frame(sync1.barriers, sync0.barriers),
+      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()), ms_or_null(comp, median(comp)).c_str(),
+      ms_or_null(comp, comp.empty() ? 0.0 : *std::min_element(comp.begin(), comp.end())).c_str(), per_frame(sync1.barriers, sync0.barriers),
       per_frame(sync1.layoutTransitions, sync0.layoutTransitions), median(cpu), (unsigned long long)renders, (unsigned long long)nodes, (unsigned long long)unresolved, layers,
       bands, double(tier1_bytes) / (1024.0 * 1024.0), sm.draws, sm.cards, sm.glyphs, (unsigned long long)(sm.triangles_opaque + sm.triangles_translucent), build_s, warm_s,
       (unsigned long long)dev->errorCount(), load_average().c_str());

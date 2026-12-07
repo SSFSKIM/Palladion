@@ -166,6 +166,9 @@ struct FrameRenderer::Impl {
   uint32_t width, height, steps;
   FrameOptions opt;
   bool profile = false;  // FrameOptions::profile on a device whose timestamps bracket work
+  // and around each composite pass: not on Metal, where the RHI's timestamps (the command buffer's)
+  // do not bracket one pass (FrameStats::composite_gpu_ns)
+  bool profile_passes = false;
 
   tier0::ThreadPool pool;
   tier0::StripBuilder builder;
@@ -229,6 +232,7 @@ struct FrameRenderer::Impl {
     if (!p.table.settings) throw std::invalid_argument("FrameRenderer: the resolved preset has no settings");
     settings = *p.table.settings;
     profile = o.profile && d.caps().timestamps;
+    profile_passes = profile && d.caps().backend != Backend::Metal;
     variant = std::string(p.variant(tier1::kTransparencyPass));
     width = settings.output_width;
     height = settings.output_height;
@@ -357,7 +361,7 @@ struct FrameRenderer::Impl {
       s.groups.push_back(g1);
     }
     BindGroup* both[] = {g0, g1};
-    const uint32_t before = profile ? enc.writeTimestamp() : ~0u;
+    const uint32_t before = profile_passes ? enc.writeTimestamp() : ~0u;
     ComputePass* c = enc.beginComputePass({std::span<BindGroup* const>(both, three_d ? 2 : 1), "frame.composite"});
     if (!c) throw std::runtime_error("FrameRenderer: the composite pass was refused");
     c->setPipeline(comp.pipeline);
@@ -365,7 +369,7 @@ struct FrameRenderer::Impl {
     if (three_d) c->setBindGroup(1, g1);
     c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
     c->end();
-    if (profile) s.ts_composite.emplace_back(before, enc.writeTimestamp());
+    if (profile_passes) s.ts_composite.emplace_back(before, enc.writeTimestamp());
   }
 
   void write_uniforms(Slot& s) {
@@ -422,8 +426,8 @@ uint32_t FrameRenderer::height() const { return impl_->height; }
 Ticket FrameRenderer::submit(const FrameInput& in) {
   Impl& I = *impl_;
   const auto started = std::chrono::steady_clock::now();
-  // Everything that can refuse the frame runs before it records anything or takes a slot: the slot
-  // is the one FrameSlots hands out next, taken once the frame is recorded.
+  // Everything that can refuse the frame runs before it takes its slot (the one FrameSlots hands out
+  // next) or records anything.
   const uint32_t index = I.next_slot;
   Impl::Slot& s = I.slot[index];
   if (!s.finished) throw std::logic_error("FrameRenderer::submit: the frame on this slot was not finished");
@@ -486,22 +490,17 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
   }
 
-  // As acquire() would: the slot's last frame has completed before Tier 0 uploads into its buffers.
-  if (const SubmitSerial last = I.frame_slots.serial(index)) I.dev.wait(last);
-  CommandEncoder* enc = I.dev.beginCommands();
-  const uint32_t ts_first = I.profile ? enc->writeTimestamp() : ~0u;
-  tier0::GpuOutput y5;
-  try {
-    if (prepared) I.tier1->prepass(*enc, *prepared);
-    y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
-  } catch (...) {
-    I.dev.submit(enc);  // only a device that fails to create a resource throws here
-    throw;
-  }
-
+  // The frame takes its slot (once the frame that last held it has completed, so Tier 0 may upload
+  // into its buffers). From here any exception, a device failure or a capture that throws, consumes
+  // the slot, with the frame's encoder submitted.
   if (I.frame_slots.acquire() != index) throw std::logic_error("FrameRenderer: the slot rotation went out of step");
   I.next_slot = (index + 1) % uint32_t(I.slot.size());
+  CommandEncoder* enc = I.dev.beginCommands();
+  uint32_t ts_first = ~0u;
   try {
+    ts_first = I.profile ? enc->writeTimestamp() : ~0u;
+    if (prepared) I.tier1->prepass(*enc, *prepared);
+    const tier0::GpuOutput y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
     for (BindGroup* g : s.groups) I.dev.destroy(g);
     s.groups.clear();
     if (in.entity && !s.entity) s.entity = I.buffer(uint64_t(I.width) * I.height * 4, kBufStorage | kBufCopySrc, "frame.entity");

@@ -78,10 +78,11 @@
 //                    TIER1_LAYERS_EXCEEDED: a pixel's transparency list is longer than 4096 fragments.
 // Every refusal at submit (a Refused thrown by submit itself; a capture's never escapes as one, see
 // FrameLost), and the std::logic_error for a slot whose frame is unfinished, comes before the frame
-// takes its slot (FRAME_OVERLAY_TOO_LARGE as Tier 0 records, before the slot is
-// taken): the slot rotation is as it was, nothing is recorded and no encoder is open. A refusal at
-// finish ends that ticket. Any other exception once the slot is taken (a capture that throws, above;
-// a device failure) consumes the slot the same way, with the frame's encoder submitted.
+// takes its slot: every limit (Tier 0's binding, the pre-pass's jobs) is checked before anything is
+// recorded, so the slot rotation is as it was, nothing is recorded and no encoder is open. A refusal
+// at finish ends that ticket. Any other exception once the slot is taken (a capture that throws,
+// above; a device failure, std::runtime_error, a pre-pass job the device fails included) consumes
+// the slot the same way, with the frame's encoder submitted.
 // Construction throws std::runtime_error when the device cannot run the passes.
 #pragma once
 #include <cstdint>
@@ -138,10 +139,9 @@ struct FrameStats {
                                    // FrameOptions::profile on a device whose timestamps bracket work (rhi
                                    // Caps::timestamps), else 0
   std::uint64_t composite_gpu_ns = 0;  // of that, the composite passes' GPU time, each step's pass between
-                                       // timestamps of its own (the same conditions), summed over the steps.
-                                       // Measures the pass on Vulkan. On Metal it does not: the RHI's timestamps
-                                       // (the command buffer's) do not bracket one pass, and it reads the same
-                                       // at 1080p and 4K
+                                       // timestamps of its own, summed over the steps: under gpu_ns's
+                                       // conditions and not on Metal, whose RHI timestamps (the command
+                                       // buffer's) do not bracket one pass; else 0
   std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)
 };
 

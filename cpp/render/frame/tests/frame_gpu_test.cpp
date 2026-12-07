@@ -27,6 +27,7 @@
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -1712,11 +1713,9 @@ TEST_P(FrameGpuTest, ACardPathWithoutAResourceCallbackIsRefused) {
   expect_same(r.read(r.render(input(b))), render(*dev_, b), "after the refusal");
 }
 
-// A refused frame records nothing (every limit is checked before the first command): the device's
-// passes and the slot's Y5 (the overlay's records, in the slot's buffers) stay as the last frame left
-// them, whichever limit refuses it: a KernelGeometry job the pre-pass will not run, a valid job then an
-// overlay over Tier 0's binding, or a valid job then an oversized one.
-TEST_P(FrameGpuTest, ARefusedFrameRecordsNothingAndLeavesTheSlotsOverlayAsItWas) {
+// A 64 x 64 frame of one KernelGeometry draw a grid (a plane of the parameters, 20 m away) and
+// `rects` overlay rectangles: one large, or one a pixel.
+cf::Built kernel_frame(const std::vector<std::pair<uint32_t, uint32_t>>& grids, uint32_t rects) {
   namespace pe = palladion::eval;
   pe::Builder gb;
   const auto u = gb.param(0), v = gb.param(1);
@@ -1724,33 +1723,83 @@ TEST_P(FrameGpuTest, ARefusedFrameRecordsNothingAndLeavesTheSlotsOverlayAsItWas)
   const std::vector<uint32_t> outs = {u.id, v.id, z.id};
   const std::vector<uint8_t> graph_bytes = pe::serialize(gb.graph);
   const Hash kernel = palladion::ir::blake3(graph_bytes);
-  // One KernelGeometry draw a grid; `rects` overlay rectangles: one large, or one a pixel.
-  auto built = [&](const std::vector<std::pair<uint32_t, uint32_t>>& grids, uint32_t rects) {
-    kit::Scene sc(64, 64, 1);
-    for (size_t j = 0; j < grids.size(); ++j)
-      sc.draw(sc.quad_mesh({0, 0, 1, 1}, 5.0 + double(j)), 3, S::RadiometricDomain::DisplayReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
-    if (rects == 1) sc.overlay_rect(0, {4, 4, 30, 30}, {0.9, 0.2, 0.1}, 0.7, 11);
-    for (uint32_t i = 0; rects > 1 && i < rects; ++i) {
-      const double x = i % 64, y = (i / 64) % 64;
-      sc.overlay_rect(0, {x + 0.25, y + 0.25, x + 0.75, y + 0.75}, {0.1, 0.2, 0.9}, 0.5, 12 + i);
-    }
-    cf::Built b;
-    sc.finish(b, "test:reinhard-w4", 4);
-    S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
-    for (size_t j = 0; j < grids.size(); ++j) {
-      S::KernelGeometryT k;
-      k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
-      k.outputs = outs;
-      k.leaf_count = 0;
-      k.u_samples = grids[j].first;
-      k.v_samples = grids[j].second;
-      k.domain = std::make_unique<S::Vec4f>(-20.0f, 20.0f, -20.0f, 20.0f);
-      t.tier1->draws[j]->geometry.Set(std::move(k));
-    }
-    b.resources[kernel] = graph_bytes;
-    b.snapshot = pack(t);
-    return b;
-  };
+  kit::Scene sc(64, 64, 1);
+  for (size_t j = 0; j < grids.size(); ++j)
+    sc.draw(sc.quad_mesh({0, 0, 1, 1}, 5.0 + double(j)), 3, S::RadiometricDomain::DisplayReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
+  if (rects == 1) sc.overlay_rect(0, {4, 4, 30, 30}, {0.9, 0.2, 0.1}, 0.7, 11);
+  for (uint32_t i = 0; rects > 1 && i < rects; ++i) {
+    const double x = i % 64, y = (i / 64) % 64;
+    sc.overlay_rect(0, {x + 0.25, y + 0.25, x + 0.75, y + 0.75}, {0.1, 0.2, 0.9}, 0.5, 12 + i);
+  }
+  cf::Built b;
+  sc.finish(b, "test:reinhard-w4", 4);
+  S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+  for (size_t j = 0; j < grids.size(); ++j) {
+    S::KernelGeometryT k;
+    k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
+    k.outputs = outs;
+    k.leaf_count = 0;
+    k.u_samples = grids[j].first;
+    k.v_samples = grids[j].second;
+    k.domain = std::make_unique<S::Vec4f>(-20.0f, 20.0f, -20.0f, 20.0f);
+    t.tier1->draws[j]->geometry.Set(std::move(k));
+  }
+  b.resources[kernel] = graph_bytes;
+  b.snapshot = pack(t);
+  return b;
+}
+
+// A device that forwards everything to a real one, except that it fails to create the buffers whose
+// label is `fail` (a device failure the renderer cannot check ahead).
+class FailingDevice final : public rhi::Device {
+ public:
+  explicit FailingDevice(rhi::Device& d) : d_(d) {}
+  std::string fail;
+
+  const rhi::Caps& caps() const override { return d_.caps(); }
+  rhi::Texture* createTexture(const rhi::TextureDesc& x) override { return d_.createTexture(x); }
+  rhi::Texture* createTextureView(rhi::Texture* t, const rhi::TextureViewDesc& x) override { return d_.createTextureView(t, x); }
+  rhi::Texture* importTexture(const rhi::TextureDesc& x, const rhi::ExternalImage& e) override { return d_.importTexture(x, e); }
+  rhi::Buffer* createBuffer(const rhi::BufferDesc& x) override { return fail == x.label ? nullptr : d_.createBuffer(x); }
+  rhi::ExportedMemory exportMemory(rhi::Buffer* b) override { return d_.exportMemory(b); }
+  int exportTimeline() override { return d_.exportTimeline(); }
+  rhi::Sampler* createSampler(const rhi::SamplerDesc& x) override { return d_.createSampler(x); }
+  rhi::BindGroupLayout* createBindGroupLayout(const rhi::BindGroupLayoutDesc& x) override { return d_.createBindGroupLayout(x); }
+  rhi::BindGroup* createBindGroup(const rhi::BindGroupDesc& x) override { return d_.createBindGroup(x); }
+  rhi::ShaderModule* createShaderModule(const rhi::ShaderModuleDesc& x) override { return d_.createShaderModule(x); }
+  rhi::RenderPipeline* createRenderPipeline(const rhi::RenderPipelineDesc& x) override { return d_.createRenderPipeline(x); }
+  rhi::ComputePipeline* createComputePipeline(const rhi::ComputePipelineDesc& x) override { return d_.createComputePipeline(x); }
+  void destroy(rhi::Texture* x) override { d_.destroy(x); }
+  void destroy(rhi::Buffer* x) override { d_.destroy(x); }
+  void destroy(rhi::Sampler* x) override { d_.destroy(x); }
+  void destroy(rhi::BindGroupLayout* x) override { d_.destroy(x); }
+  void destroy(rhi::BindGroup* x) override { d_.destroy(x); }
+  void destroy(rhi::ShaderModule* x) override { d_.destroy(x); }
+  void destroy(rhi::RenderPipeline* x) override { d_.destroy(x); }
+  void destroy(rhi::ComputePipeline* x) override { d_.destroy(x); }
+  void writeBuffer(rhi::Buffer* b, uint64_t offset, const void* data, uint64_t size) override { d_.writeBuffer(b, offset, data, size); }
+  void writeTexture(rhi::Texture* t, const void* data, uint32_t bytesPerRow) override { d_.writeTexture(t, data, bytesPerRow); }
+  rhi::CommandEncoder* beginCommands(rhi::Queue q) override { return d_.beginCommands(q); }
+  rhi::SubmitSerial submit(rhi::CommandEncoder* e) override { return d_.submit(e); }
+  bool completed(rhi::SubmitSerial s) override { return d_.completed(s); }
+  void wait(rhi::SubmitSerial s) override { d_.wait(s); }
+  void notifyCompleted(rhi::SubmitSerial s, std::function<void()> fn) override { d_.notifyCompleted(s, std::move(fn)); }
+  const void* mapRead(rhi::Buffer* b) override { return d_.mapRead(b); }
+  bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override { return d_.readTimestamps(s, ns); }
+  uint32_t errorCount() override { return d_.errorCount(); }
+  rhi::SyncCounters syncCounters() const override { return d_.syncCounters(); }
+  rhi::PipelineCacheStats pipelineCacheStats() const override { return d_.pipelineCacheStats(); }
+
+ private:
+  rhi::Device& d_;
+};
+
+// A refused frame records nothing (every limit is checked before the first command): the device's
+// passes and the slot's Y5 (the overlay's records, in the slot's buffers) stay as the last frame left
+// them, whichever limit refuses it: a KernelGeometry job the pre-pass will not run, a valid job then an
+// overlay over Tier 0's binding, or a valid job then an oversized one.
+TEST_P(FrameGpuTest, ARefusedFrameRecordsNothingAndLeavesTheSlotsOverlayAsItWas) {
+  const auto built = kernel_frame;
   const std::pair<uint32_t, uint32_t> fine{8, 8}, oversized{2049, 2048};  // the latter over abi.h's samples a step
   const cf::Built a = built({fine}, 1);
   fr::FrameOptions o = options(1);
@@ -1778,6 +1827,32 @@ TEST_P(FrameGpuTest, ARefusedFrameRecordsNothingAndLeavesTheSlotsOverlayAsItWas)
     EXPECT_EQ(dev_->syncCounters().passes, passes) << c.name << ": the refused frame recorded passes";
     EXPECT_EQ(read_buffer(*dev_, out.overlay.overlay, bytes), before) << c.name << ": the slot's Y5 changed under a refused frame";
   }
+}
+
+// A pre-pass job the device fails to record (prepare checked it, so not a refusal) is a device
+// failure (frame.h): submit throws std::runtime_error carrying the pre-pass's reason, never a Refused,
+// and the frame's slot is consumed with its encoder submitted; the renderer goes on with the next
+// slot. Run on abuf_px_cs only: the tile pass reaches the Metal device behind the Device interface,
+// which the forwarding device does not have.
+TEST_P(FrameGpuTest, APrePassJobTheDeviceFailsIsADeviceFailureThatConsumesTheSlot) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  const cf::Built b = kernel_frame({{8, 8}}, 1);
+  FailingDevice dev(*dev_);
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), options(2));
+  dev.fail = "expr out";
+  try {
+    r.submit(input(b));
+    ADD_FAILURE() << "the device's failure was not reported";
+  } catch (const fr::Refused& e) {
+    ADD_FAILURE() << "a device failure became a refusal: " << e.what();
+  } catch (const std::runtime_error& e) {
+    EXPECT_NE(std::string(e.what()).find("the device failed the pre-pass"), std::string::npos) << e.what();
+    EXPECT_NE(std::string(e.what()).find("the device refused a pre-pass buffer"), std::string::npos) << e.what();
+  }
+  dev.fail.clear();
+  const fr::Ticket t = r.submit(input(b));
+  EXPECT_EQ(t.slot, 1u) << "the failed frame did not consume its slot";
+  expect_same(r.read(r.finish(t)), render(*dev_, b), "the next frame");
 }
 
 // Profiling (FrameStats::gpu_ns) is opt-in. Off, nothing is read, so a frame finished after more
@@ -1813,8 +1888,12 @@ TEST_P(FrameGpuTest, ProfilingIsOptInAndReadsTheRecordingsOwnTimestamps) {
   };
   const fr::FrameOutput out = r.render(in);
   EXPECT_GT(out.stats.gpu_ns, 0u);
-  EXPECT_GT(out.stats.composite_gpu_ns, 0u);
-  EXPECT_LE(out.stats.composite_gpu_ns, out.stats.gpu_ns);
+  if (backend() == rhi::Backend::Metal) {
+    EXPECT_EQ(out.stats.composite_gpu_ns, 0u) << "unavailable on Metal";
+  } else {
+    EXPECT_GT(out.stats.composite_gpu_ns, 0u);
+    EXPECT_LE(out.stats.composite_gpu_ns, out.stats.gpu_ns);
+  }
 }
 
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and

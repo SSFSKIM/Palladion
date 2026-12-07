@@ -183,7 +183,8 @@ class Tier1Pass {
   // and points their draws at its streams, which are drawn as given (FD11: a non-finite position's
   // triangles are already degenerate). Once per submission of the frame, before its steps are
   // recorded into that submission: the pre-pass rewrites a surface's streams at every recording.
-  // Throws Refused (TIER1_KERNEL_GEOMETRY_INVALID) for a job the pre-pass refuses to record.
+  // Every job was checked by prepare; throws std::runtime_error, carrying the pre-pass's reason, when
+  // the device fails one (a buffer, bind group or pass it does not create).
   void prepass(rhi::CommandEncoder& encoder, Prepared&);
   // Uploads the frame's records into the slot (call before recording any step of it, and again
   // before recording it again after an overflow).

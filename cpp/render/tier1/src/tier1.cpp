@@ -962,8 +962,9 @@ void Tier1Pass::prepass(CommandEncoder& enc, Prepared& p) {
   for (size_t j = 0; j < p.kernels.size(); ++j) {
     Prepared::KernelDraw& kd = p.kernels[j];
     expr::Outputs o = I.prepass->record(enc, *kd.surface, kd.grid, kd.leaves);
+    // prepare checked every job (Prepass::check), so a job not recorded is the device's failure.
     if (!o.buffer)
-      refuse(ir::code("TIER1_KERNEL_GEOMETRY_INVALID"), "tier1.draws[" + std::to_string(kd.draw) + "]: the pre-pass refuses it: " + o.error);
+      throw std::runtime_error("tier1.draws[" + std::to_string(kd.draw) + "]: the device failed the pre-pass: " + o.error);
     for (uint32_t k = 0; k < p.steps3d; ++k) {
       const uint32_t sk = std::min(k, o.steps - 1);
       p.geometry[size_t(k) * p.draw_count + kd.draw] = {o.buffer, o.draw_offset(sk), o.buffer, o.index_offset(sk), o.cells * 6};
