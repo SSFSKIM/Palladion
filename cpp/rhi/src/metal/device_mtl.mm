@@ -224,6 +224,7 @@ struct MtlRPass final : RenderPass {
     MtlEnc* enc = nullptr;
     id<MTL4RenderCommandEncoder> re;
     MtlRPipe* pipe = nullptr;
+    id<MTL4ArgumentTable> table;  // MtlDev::passTable
     MTLGPUAddress indexAddress = 0;
     uint64_t indexLength = 0;
     MTLIndexType indexType = MTLIndexTypeUInt32;
@@ -247,6 +248,7 @@ struct MtlCPass final : ComputePass {
     MtlEnc* enc = nullptr;
     id<MTL4ComputeCommandEncoder> ce;
     MtlCPipe* pipe = nullptr;
+    id<MTL4ArgumentTable> table;  // MtlDev::passTable
     void setPipeline(ComputePipeline*) override;
     void setBindGroup(uint32_t, BindGroup*) override;
     void dispatch(uint32_t, uint32_t, uint32_t) override;
@@ -439,6 +441,12 @@ public:
     std::deque<Garbage> garbage;
 
     bool apiValidation = false;  // the debug layer (MTL_DEBUG_LAYER=1), with or without shader validation
+    // The argument table a pass binds through. One per device and kind of pass, except under the debug layer, where
+    // each pass gets a fresh one with every binding unset: Metal would otherwise run a pass on a binding an earlier
+    // pass left in the shared table, and the debug layer, which reports a slot the pass's functions read but nothing
+    // set, could never see a pass that leaves one unset (about 0.2-0.7 us a pass, measured; none outside the layer).
+    id<MTL4ArgumentTable> passTable(bool render);
+    id<MTL4ArgumentTable> newTable(bool render, NSError** err);
     bool init(const DeviceOptions&);
     bool checkManifest();
     // Releasing the members autoreleases too (command allocators, the residency set), after the destructor's body:
@@ -653,6 +661,21 @@ public:
 
 Errors& MtlEnc::errors() { return dev->errors; }
 
+id<MTL4ArgumentTable> MtlDev::newTable(bool render, NSError** err) {
+    MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
+    ad.maxBufferBindCount = render ? 31 : kMaxBindGroups;  // render: the groups, then vertex buffers from slot 20
+    ad.initializeBindings = YES;
+    return [device newArgumentTableWithDescriptor:ad error:err];
+}
+
+id<MTL4ArgumentTable> MtlDev::passTable(bool render) {
+    if (!apiValidation) return render ? renderTable : computeTable;
+    NSError* err = nil;
+    id<MTL4ArgumentTable> t = newTable(render, &err);
+    if (!t) std::fprintf(stderr, "[rhi][metal] argument table: %s\n", err ? err.localizedDescription.UTF8String : "failed");
+    return t ? t : render ? renderTable : computeTable;
+}
+
 bool MtlDev::init(const DeviceOptions& opt) {
     errors.sink = opt.onError;
     sync = opt.sync;
@@ -718,12 +741,8 @@ bool MtlDev::init(const DeviceOptions& opt) {
     bindArena = [device newBufferWithLength:kBindArenaBytes options:MTLResourceStorageModeShared];
     bindArena.label = @"rhi bind groups";
     track(bindArena);
-    MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
-    ad.maxBufferBindCount = 31;
-    ad.initializeBindings = YES;
-    renderTable = [device newArgumentTableWithDescriptor:ad error:&err];
-    ad.maxBufferBindCount = kMaxBindGroups;
-    computeTable = [device newArgumentTableWithDescriptor:ad error:&err];
+    renderTable = newTable(true, &err);
+    computeTable = newTable(false, &err);
     if (!renderTable || !computeTable) {
         std::fprintf(stderr, "[rhi][metal] argument tables: %s\n", err ? err.localizedDescription.UTF8String : "failed");
         return false;
@@ -1537,7 +1556,8 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     rp.pipe = nullptr;
     rp.indexAddress = 0;
     barrier(rp.re, uses, MTLStageVertex | MTLStageFragment);
-    [rp.re setArgumentTable:dev->renderTable atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+    rp.table = dev->passTable(true);
+    [rp.re setArgumentTable:rp.table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
     return &rp;
 }
 
@@ -1562,7 +1582,8 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
     cp.ce.label = str(d.label);
     cp.pipe = nullptr;
     barrier(cp.ce, uses, MTLStageDispatch);
-    [cp.ce setArgumentTable:dev->computeTable];
+    cp.table = dev->passTable(false);
+    [cp.ce setArgumentTable:cp.table];
     return &cp;
 }
 
@@ -1707,12 +1728,12 @@ void MtlRPass::setPipeline(RenderPipeline* p) {
 void MtlRPass::setBindGroup(uint32_t index, BindGroup* g) {
     Pool pool;
     if (!enc->rules.setBindGroup(enc->errors(), index, g)) return;
-    [enc->dev->renderTable setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
+    [table setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
 }
 void MtlRPass::setVertexBuffer(uint32_t slot, Buffer* b, uint64_t offset) {
     Pool pool;
     if (!enc->rules.setVertexBuffer(enc->errors(), slot, b, offset)) return;
-    [enc->dev->renderTable setAddress:static_cast<MtlBuf*>(b)->buf.gpuAddress + offset atIndex:kVertexSlotBase + slot];
+    [table setAddress:static_cast<MtlBuf*>(b)->buf.gpuAddress + offset atIndex:kVertexSlotBase + slot];
 }
 void MtlRPass::setIndexBuffer(Buffer* b, IndexType t, uint64_t offset) {
     Pool pool;
@@ -1771,7 +1792,7 @@ void MtlCPass::setPipeline(ComputePipeline* p) {
 void MtlCPass::setBindGroup(uint32_t index, BindGroup* g) {
     Pool pool;
     if (!enc->rules.setBindGroup(enc->errors(), index, g)) return;
-    [enc->dev->computeTable setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
+    [table setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
 }
 void MtlCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
     Pool pool;
