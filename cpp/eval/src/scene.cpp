@@ -1115,8 +1115,8 @@ void track_value(const TrackEval& tr, const ValueSource& base, std::int64_t t, s
 EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
   EvaluatedScene scene;
   scene.time = t;
-  // A property no node sets, animates or reads keeps the blank node's unset value
-  // and costs nothing per frame.
+  // A property no node sets, animates or reads keeps the blank node's unset value:
+  // no row visit or evaluation per frame (its storage is copied with the node).
   scene.nodes.assign(nodes.size(), blank);
   const double seconds = FrameGrid::seconds(t);
   const std::int64_t frame = grid.frame_at(t);
