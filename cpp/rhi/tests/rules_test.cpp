@@ -11,7 +11,7 @@
 namespace palladion::rhi::detail {
 namespace {
 
-struct Tex : Texture {
+struct Tex : TextureBase {
     explicit Tex(TextureDesc d) { desc = d; }
 };
 struct Buf : Buffer {
@@ -65,7 +65,7 @@ protected:
         BindGroupDesc gd;
         gd.layout = &layout;
         gd.entries = e;
-        ASSERT_TRUE(fillGroup(err, gd, &group));
+        ASSERT_TRUE(fillGroup(err, gd, &group, 64));
         pipe.layouts = {layout.info};
         pipe.vertexStrides = {16};
         pipe.usedGroups = 1;
@@ -163,7 +163,7 @@ TEST_F(Rules, TextureIsAnAttachmentOrABindingNeverBoth) {
     gd.layout = &layout;
     gd.entries = e;
     Group g;
-    ASSERT_TRUE(fillGroup(err, gd, &g));
+    ASSERT_TRUE(fillGroup(err, gd, &g, 64));
     ColorAttachment c;
     c.texture = &both;
     BindGroup* groups[] = {&g};
@@ -183,7 +183,7 @@ TEST_F(Rules, ReadOnlyDepthMayAlsoBeSampled) {
     gd.layout = &layout;
     gd.entries = e;
     Group g;
-    ASSERT_TRUE(fillGroup(err, gd, &g));
+    ASSERT_TRUE(fillGroup(err, gd, &g, 64));
     ColorAttachment c;
     c.texture = &color;
     BindGroup* groups[] = {&g};
@@ -227,14 +227,14 @@ TEST_F(Rules, GroupsMustMatchTheirLayout) {
     gd.layout = &layout;
     gd.entries = e;
     Group g;
-    EXPECT_FALSE(fillGroup(err, gd, &g));
+    EXPECT_FALSE(fillGroup(err, gd, &g, 64));
     gd.entries = {e, 1};  // binding 1 missing
-    EXPECT_FALSE(fillGroup(err, gd, &g));
+    EXPECT_FALSE(fillGroup(err, gd, &g, 64));
     Tex ms{tex("ms", kTexSampled | kTexRenderAttachment, 4)};
     e[0].texture = &ms;  // multisampled into a single-sample binding
     e[1].buffer = &counts;
     gd.entries = e;
-    EXPECT_FALSE(fillGroup(err, gd, &g));
+    EXPECT_FALSE(fillGroup(err, gd, &g, 64));
     EXPECT_EQ(err.count(), 3u);
 }
 
@@ -338,7 +338,7 @@ TEST_F(Rules, GroupsAndPipelinesOutliveTheirLayoutObject) {
     gd.layout = l;
     gd.entries = e;
     Group g;
-    ASSERT_TRUE(fillGroup(err, gd, &g));
+    ASSERT_TRUE(fillGroup(err, gd, &g, 64));
     BindGroupLayout* ls[] = {l};
     RenderPipelineBase p;
     p.layouts = layoutRefs(ls);

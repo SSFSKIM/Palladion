@@ -12,7 +12,7 @@ pld_library(pld_rhi SOURCES ${_rhi_sources} DEPS Vulkan::Vulkan)
 set_source_files_properties(src/vulkan/device_vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)
   set_source_files_properties(src/metal/device_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(pld_rhi PUBLIC "-framework Metal" "-framework Foundation")
+  target_link_libraries(pld_rhi PUBLIC "-framework Metal" "-framework Foundation" "-framework IOSurface")
 endif()
 
 # Diagnostics (__FILE__ in assertions and checks) name paths relative to the

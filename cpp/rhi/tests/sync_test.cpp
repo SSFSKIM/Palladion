@@ -11,7 +11,7 @@
 namespace palladion::rhi::detail {
 namespace {
 
-struct Tex : Texture {
+struct Tex : TextureBase {
     SyncState sync;
 };
 struct Buf : Buffer {

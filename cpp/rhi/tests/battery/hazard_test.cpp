@@ -581,7 +581,8 @@ TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
         {"copy w to o4 (w never written)", 0, 0, 0, 0},
         {"fill w (write after read)", 1, 0, 1, 0},
         {"write t (a storage texture)", layouts ? 1u : 0u, 0, 0, layouts ? 1u : 0u},
-        {"sample t (read after write)", 1, layouts ? 0u : 1u, 0, layouts ? 1u : 0u},
+        // A storage-usage texture is in one state for every shader access (GENERAL on Vulkan): no transition.
+        {"sample t (read after write)", 1, 1, 0, 0},
     };
     CommandEncoder* enc = dev().beginCommands();
     std::vector<SyncCounters> after;

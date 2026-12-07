@@ -20,15 +20,19 @@
 //    waits on it.
 //  * Clip-space y: a negative-height viewport, so one set of matrices and one winding serve both backends.
 #include "../common.h"
+#include "palladion/rhi/vulkan/native.h"
 
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
@@ -135,6 +139,7 @@ VkImageLayout layoutFor(TextureState s) {
 constexpr VkPipelineStageFlags2 kAllStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 constexpr VkAccessFlags2 kAllAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
 constexpr uint32_t kQueries = 4096;
+constexpr uint32_t kMaxTableElements = 1u << 16;  // elements of one array binding
 constexpr uint64_t kStagingChunk = 4ull << 20;
 
 VkPipelineStageFlags2 vkStages(uint32_t s) {
@@ -171,18 +176,23 @@ VkAccessFlags2 vkAccess(uint32_t a) {
 
 class VkDev;
 
-struct VkTex final : Texture {
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;  // oracle mode: after everything recorded so far
+struct VkTex final : TextureBase {
+    VkImage image = VK_NULL_HANDLE;       // the root's image (a view shares it)
+    VkImageView view = VK_NULL_HANDLE;    // the texture's or the view's (none for a copy-only texture)
+    VkDeviceMemory memory = VK_NULL_HANDLE;  // a root's
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;  // a root's, oracle mode: after everything recorded so far
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    uint64_t encoderUse = 0;  // id of the last encoder whose passes used it
-    SyncState sync;           // derived mode; the layout is layoutFor(sync.now.state) once initialized
+    uint64_t encoderUse = 0;  // a root's: id of the last encoder whose passes used it
+    SyncState sync;           // a root's, derived mode; the layout is layoutFor(sync.now.state) once initialized
+    // Every mip and layer of the root (layouts are tracked per texture, so a barrier moves all of them).
+    VkImageSubresourceRange all() const { return {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS}; }
+    // This texture's or view's first mip and layer.
+    VkImageSubresourceLayers first() const { return {aspect, baseMip, baseLayer, 1}; }
 };
 struct VkBuf final : Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize allocationSize = 0;
     void* mapped = nullptr;
     SyncState sync;
 };
@@ -214,12 +224,24 @@ struct VkRPipe final : RenderPipelineBase {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
 };
+VkImageViewType viewType(TextureDimension d) {
+    return d == TextureDimension::D2 ? VK_IMAGE_VIEW_TYPE_2D
+           : d == TextureDimension::Cube ? VK_IMAGE_VIEW_TYPE_CUBE
+                                         : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+}
 struct VkCPipe final : ComputePipelineBase {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
 };
 
 struct VkEnc;
+
+// A native pass: its encoder's command buffer, after the barrier its declaration derived (palladion/rhi/vulkan/native.h).
+struct VkNative final : NativePass {
+    VkEnc* enc = nullptr;
+    bool open = false;
+    void end() override;
+};
 
 // A command pool with its one command buffer, recycled together (resetting the pool resets the buffer).
 struct CmdPool {
@@ -258,6 +280,7 @@ struct VkEnc final : CommandEncoder {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkRPass rp;
     VkCPass cp;
+    VkNative np;
     PassRules rules;
     std::vector<Use> uses;
     Derived derived;
@@ -276,6 +299,12 @@ struct VkEnc final : CommandEncoder {
     void copyBufferToBuffer(Buffer*, uint64_t, Buffer*, uint64_t, uint64_t) override;
     void clearBuffer(Buffer*, uint64_t, uint64_t) override;
     uint32_t writeTimestamp() override;
+    NativePass* beginNativePass(const NativePassDesc&) override;
+    void handOff(Texture*) override;
+    void handOff(Buffer*) override;
+    void takeBack(Texture*) override;
+    void takeBack(Buffer*) override;
+    std::vector<VkBuf*> handedOff;  // stamped with the serial at submit
     bool outsidePass(const char* call) {
         if (!rules.active()) return true;
         errors().report("%s inside pass '%s'", call, rules.label());
@@ -307,6 +336,12 @@ public:
     SyncCounters counters;
     VkInstance instance = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+    struct Features {
+        VkPhysicalDeviceFeatures f;
+        VkPhysicalDeviceVulkan11Features f11;
+        VkPhysicalDeviceVulkan12Features f12;
+        VkPhysicalDeviceVulkan13Features f13;
+    } features_{};
     PFN_vkSetDebugUtilsObjectNameEXT setObjectName = nullptr;
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice dev = VK_NULL_HANDLE;
@@ -315,6 +350,13 @@ public:
     double tsPeriodNs = 1.0;
     std::vector<VkDescriptorPool> descPools;
     std::vector<uint32_t> sharingFamilies;  // with a copy queue: resources are shared concurrently by these
+    // The pipeline cache (DeviceOptions::pipelineCache): read at creation, written at destruction.
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    std::string cachePath;
+    std::atomic<uint64_t> cacheHits{0}, cacheMisses{0};
+    // Hand-off (Caps::externalMemory).
+    PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;
+    PFN_vkGetSemaphoreFdKHR getSemaphoreFd = nullptr;
 
     struct Pending {
         SubmitSerial serial;
@@ -362,10 +404,12 @@ public:
         uint64_t stagingOffset;
         VkBuffer buffer;  // or
         VkImage image;
-        VkImageAspectFlags aspect;
+        VkImageSubresourceLayers subresource;
         uint32_t width, height, rowTexels;  // an image's extent and the staged rows' length in texels
         uint64_t offset, size;
         bool after;  // derived: waits for an earlier copy of this batch
+        VkImageLayout oracleFrom = VK_IMAGE_LAYOUT_UNDEFINED;  // oracle: the layout it is in before (undefined when
+                                                                // the upload replaces the whole image)
     };
     std::vector<Upload> uploads;
     uint64_t uploadBatch = 0;  // derived: the batch of the pending uploads (0: none yet)
@@ -426,7 +470,22 @@ public:
     }
 
     Texture* createTexture(const TextureDesc&) override;
+    Texture* createTextureView(Texture*, const TextureViewDesc&) override;
+    Texture* importTexture(const TextureDesc& d, const ExternalImage&) override {
+        errors.report("importTexture '%s': Vulkan imports no surfaces (hand off an exported buffer)", d.label);
+        return nullptr;
+    }
     Buffer* createBuffer(const BufferDesc&) override;
+    ExportedMemory exportMemory(Buffer*) override;
+    int exportTimeline() override;
+    PipelineCacheStats pipelineCacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    // Counts a pipeline as found in the cache or compiled, from its creation feedback.
+    void countCache(const VkPipelineCreationFeedback& f) {
+        if (!pipelineCache || cachePath.empty()) return;
+        ++((f.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    }
+    bool checkManifest(const VkPhysicalDeviceProperties&, const VkPhysicalDeviceVulkan11Properties&,
+                       const VkPhysicalDeviceVulkan13Properties&);
     Sampler* createSampler(const SamplerDesc&) override;
     BindGroupLayout* createBindGroupLayout(const BindGroupLayoutDesc&) override;
     BindGroup* createBindGroup(const BindGroupDesc&) override;
@@ -438,11 +497,22 @@ public:
     void destroy(Texture* t) override {
         if (!t) return;
         auto* x = static_cast<VkTex*>(t);
-        later([d = dev, img = x->image, view = x->view, mem = x->memory] {
-            if (view) vkDestroyImageView(d, view, nullptr);
-            vkDestroyImage(d, img, nullptr);
-            vkFreeMemory(d, mem, nullptr);
-        });
+        if (x->views) {
+            errors.report("destroy: texture '%s' still has %u views (destroy them first)", t->desc.label, x->views);
+            return;
+        }
+        if (x->root != x) {
+            --x->root->views;
+            later([d = dev, view = x->view] {
+                if (view) vkDestroyImageView(d, view, nullptr);
+            });
+        } else {
+            later([d = dev, img = x->image, view = x->view, mem = x->memory] {
+                if (view) vkDestroyImageView(d, view, nullptr);
+                vkDestroyImage(d, img, nullptr);
+                vkFreeMemory(d, mem, nullptr);
+            });
+        }
         delete x;
     }
     void destroy(Buffer* b) override {
@@ -700,13 +770,40 @@ bool VkDev::init(const DeviceOptions& opt) {
     std::vector<VkExtensionProperties> dexts(n);
     vkEnumerateDeviceExtensionProperties(phys, nullptr, &n, dexts.data());
     std::vector<const char*> dext;
+    bool memoryFd = false, semaphoreFd = false;
     for (auto& x : dexts)
         if (std::strcmp(x.extensionName, "VK_KHR_portability_subset") == 0) {
             dext.push_back("VK_KHR_portability_subset");
         } else if (std::strcmp(x.extensionName, VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME) == 0) {
             dext.push_back(VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME);
             caps_.postDepthCoverage = true;
+        } else if (std::strcmp(x.extensionName, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) == 0) {
+            memoryFd = true;
+        } else if (std::strcmp(x.extensionName, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME) == 0) {
+            semaphoreFd = true;
         }
+    // Hand-off: a storage buffer's memory and a timeline semaphore, both exportable as opaque file descriptors.
+    if (memoryFd && semaphoreFd) {
+        VkPhysicalDeviceExternalBufferInfo bi{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        bi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+        VkExternalBufferProperties bp{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        vkGetPhysicalDeviceExternalBufferProperties(phys, &bi, &bp);
+        VkSemaphoreTypeCreateInfo st{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+        st.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkPhysicalDeviceExternalSemaphoreInfo si{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO};
+        si.pNext = &st;
+        si.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+        VkExternalSemaphoreProperties sp{VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+        vkGetPhysicalDeviceExternalSemaphoreProperties(phys, &si, &sp);
+        caps_.externalMemory =
+            (bp.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) &&
+            (sp.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT);
+        if (caps_.externalMemory) {
+            dext.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+            dext.push_back(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+        }
+    }
 
     // The capability manifest: what the battery's and the renderer's passes need.
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -717,26 +814,10 @@ bool VkDev::init(const DeviceOptions& opt) {
     f11.pNext = &f12;
     f12.pNext = &f13;
     vkGetPhysicalDeviceFeatures2(phys, &f2);
-    const struct {
-        const char* name;
-        VkBool32 have;
-    } needs[] = {
-        {"dynamicRendering", f13.dynamicRendering},
-        {"synchronization2", f13.synchronization2},
-        {"timelineSemaphore", f12.timelineSemaphore},
-        {"sampleRateShading", f2.features.sampleRateShading},
-        {"independentBlend", f2.features.independentBlend},
-        {"fragmentStoresAndAtomics", f2.features.fragmentStoresAndAtomics},
-        {"shaderStorageImageWriteWithoutFormat", f2.features.shaderStorageImageWriteWithoutFormat},
-        {"shaderStorageImageReadWithoutFormat", f2.features.shaderStorageImageReadWithoutFormat},
-    };
-    bool ok = true;
-    for (auto& nd : needs)
-        if (!nd.have) {
-            std::fprintf(stderr, "[rhi][vulkan] %s lacks required feature %s\n", props.deviceName, nd.name);
-            ok = false;
-        }
-    if (!ok) return false;
+    // The capability manifest: the features the renderer's passes need are required (checkManifest records them with
+    // the rest once the device exists); these are the ones device creation enables.
+    features_ = {f2.features, f11, f12, f13};
+    features_.f11.pNext = features_.f12.pNext = features_.f13.pNext = nullptr;
     VkPhysicalDeviceVulkan13Features e13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     e13.dynamicRendering = e13.synchronization2 = VK_TRUE;
     VkPhysicalDeviceVulkan12Features e12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -750,6 +831,33 @@ bool VkDev::init(const DeviceOptions& opt) {
     e2.features.sampleRateShading = e2.features.independentBlend = e2.features.fragmentStoresAndAtomics = VK_TRUE;
     e2.features.shaderStorageImageWriteWithoutFormat = e2.features.shaderStorageImageReadWithoutFormat = VK_TRUE;
     e2.features.vertexPipelineStoresAndAtomics = f2.features.vertexPipelineStoresAndAtomics;
+    e2.features.imageCubeArray = f2.features.imageCubeArray;
+    e13.subgroupSizeControl = f13.subgroupSizeControl;
+    e13.computeFullSubgroups = f13.computeFullSubgroups;
+    {
+        // Required before the device is created; recorded in the manifest with everything else afterwards.
+        const struct {
+            const char* name;
+            VkBool32 have;
+        } needs[] = {
+            {"dynamicRendering", f13.dynamicRendering},
+            {"synchronization2", f13.synchronization2},
+            {"timelineSemaphore", f12.timelineSemaphore},
+            {"sampleRateShading", f2.features.sampleRateShading},
+            {"independentBlend", f2.features.independentBlend},
+            {"fragmentStoresAndAtomics", f2.features.fragmentStoresAndAtomics},
+            {"shaderStorageImageWriteWithoutFormat", f2.features.shaderStorageImageWriteWithoutFormat},
+            {"shaderStorageImageReadWithoutFormat", f2.features.shaderStorageImageReadWithoutFormat},
+            {"shaderDrawParameters", f11.shaderDrawParameters},
+        };
+        bool ok = true;
+        for (auto& nd : needs)
+            if (!nd.have) {
+                std::fprintf(stderr, "[rhi][vulkan] %s lacks required feature %s\n", props.deviceName, nd.name);
+                ok = false;
+            }
+        if (!ok) return false;
+    }
 
     vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, nullptr);
     std::vector<VkQueueFamilyProperties> qf(n);
@@ -796,10 +904,36 @@ bool VkDev::init(const DeviceOptions& opt) {
     sti.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
     VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     sci.pNext = &sti;
+    // The main queue's timeline is the one a consumer waits on (exportTimeline).
+    VkExportSemaphoreCreateInfo esi{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
+    esi.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
     for (uint32_t q = 0; q < (hasCopy ? 2u : 1u); ++q) {
         queues[q].family = qci[q].queueFamilyIndex;
         vkGetDeviceQueue(dev, queues[q].family, 0, &queues[q].queue);
+        sti.pNext = q == 0 && caps_.externalMemory ? &esi : nullptr;
         VK_CHECK(vkCreateSemaphore(dev, &sci, nullptr, &queues[q].timeline));
+    }
+    if (caps_.externalMemory) {
+        getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));
+        getSemaphoreFd = reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(vkGetDeviceProcAddr(dev, "vkGetSemaphoreFdKHR"));
+        caps_.externalMemory = getMemoryFd && getSemaphoreFd;
+    }
+    if (opt.pipelineCache && *opt.pipelineCache) {
+        char uuid[2 * VK_UUID_SIZE + 1];
+        for (uint32_t i = 0; i < VK_UUID_SIZE; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
+        char name[96];
+        std::snprintf(name, sizeof name, "/vulkan-%04x-%04x-%s.bin", props.vendorID, props.deviceID, uuid);
+        cachePath = std::string(opt.pipelineCache) + name;
+        std::vector<char> data;
+        if (std::ifstream in{cachePath, std::ios::binary}) data.assign(std::istreambuf_iterator<char>(in), {});
+        VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        pci.initialDataSize = data.size();
+        pci.pInitialData = data.empty() ? nullptr : data.data();
+        if (vkCreatePipelineCache(dev, &pci, nullptr, &pipelineCache) != VK_SUCCESS) {
+            pci.initialDataSize = 0;  // the driver refused the old data: start empty
+            pci.pInitialData = nullptr;
+            VK_CHECK(vkCreatePipelineCache(dev, &pci, nullptr, &pipelineCache));
+        }
     }
     if (hasCopy) sharingFamilies = {family, copyFamily};
 
@@ -830,9 +964,13 @@ bool VkDev::init(const DeviceOptions& opt) {
                           std::to_string(VK_API_VERSION_PATCH(props.apiVersion)) + ")";
     caps_.validation = validation;
     const VkPhysicalDeviceLimits& L = props.limits;
+    VkPhysicalDeviceVulkan13Properties p13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
     VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+    VkPhysicalDeviceVulkan11Properties p11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES};
     VkPhysicalDeviceProperties2 pp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     pp.pNext = &p12;
+    p12.pNext = &p11;
+    p11.pNext = &p13;
     vkGetPhysicalDeviceProperties2(phys, &pp);
     caps_.sampleCounts = (L.framebufferColorSampleCounts & L.framebufferDepthSampleCounts &
                           p12.framebufferIntegerColorSampleCounts & L.sampledImageColorSampleCounts &
@@ -840,8 +978,67 @@ bool VkDev::init(const DeviceOptions& opt) {
                          (1u | 2u | 4u | 8u);
     caps_.maxStorageBufferBindingSize = L.maxStorageBufferRange;
     caps_.copyQueue = hasCopy;
+    caps_.subgroupSize = p11.subgroupSize;
+    caps_.maxArrayCount = std::min({L.maxPerStageDescriptorSampledImages, L.maxPerStageDescriptorSamplers,
+                                    L.maxPerStageDescriptorStorageBuffers, kMaxTableElements});
+    std::memcpy(caps_.deviceUuid, p11.deviceUUID, sizeof caps_.deviceUuid);
+    if (!checkManifest(props, p11, p13)) return false;
     notifier = std::thread([this] { notifyLoop(); });
     return true;
+}
+
+// The capability manifest (Caps::manifest): what the renderer's passes need of the device, checked; what else differs
+// by device, recorded.
+bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysicalDeviceVulkan11Properties& p11,
+                          const VkPhysicalDeviceVulkan13Properties& p13) {
+    bool ok = true;
+    auto entry = [&](const char* name, std::string value, bool required, bool have) {
+        caps_.manifest.emplace_back(name, value);
+        if (required && !have) {
+            std::fprintf(stderr, "[rhi][vulkan] %s lacks %s (%s)\n", props.deviceName, name, value.c_str());
+            ok = false;
+        }
+    };
+    auto yes = [](bool b) { return std::string(b ? "yes" : "no"); };
+    const Features& f = features_;
+    entry("api", std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
+                     std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + "." +
+                     std::to_string(VK_API_VERSION_PATCH(props.apiVersion)),
+          true, props.apiVersion >= VK_API_VERSION_1_3);
+    for (auto [name, have] : {std::pair{"dynamicRendering", f.f13.dynamicRendering},
+                              {"synchronization2", f.f13.synchronization2},
+                              {"timelineSemaphore", f.f12.timelineSemaphore},
+                              {"sampleRateShading", f.f.sampleRateShading},
+                              {"independentBlend", f.f.independentBlend},
+                              {"fragmentStoresAndAtomics", f.f.fragmentStoresAndAtomics},
+                              {"shaderStorageImageWriteWithoutFormat", f.f.shaderStorageImageWriteWithoutFormat},
+                              {"shaderStorageImageReadWithoutFormat", f.f.shaderStorageImageReadWithoutFormat},
+                              {"shaderDrawParameters", f.f11.shaderDrawParameters}})
+        entry(name, yes(have), true, have);
+    entry("samples.4x", yes(caps_.sampleCounts & 4), true, caps_.sampleCounts & 4);
+    entry("samples.8x", yes(caps_.sampleCounts & 8), false, true);
+    // The standard 4x positions, which the shaders rely on (palladion/msaa.slang).
+    entry("samples.4x.standard_positions", yes(props.limits.standardSampleLocations), true,
+          props.limits.standardSampleLocations);
+    // Tier 1's compute resolve combines a pixel's samples with subgroup shuffles (S3 F3).
+    const bool computeSubgroups = p11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT;
+    const uint32_t shuffle = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT;
+    entry("subgroup.size", std::to_string(p11.subgroupSize), true, p11.subgroupSize >= 4);
+    entry("subgroup.compute", yes(computeSubgroups), true, computeSubgroups);
+    entry("subgroup.basic_shuffle_ballot", yes((p11.subgroupSupportedOperations & shuffle) == shuffle), true,
+          (p11.subgroupSupportedOperations & shuffle) == shuffle);
+    entry("subgroup.size_range", std::to_string(p13.minSubgroupSize) + "-" + std::to_string(p13.maxSubgroupSize), false,
+          true);
+    entry("subgroup.compute_full_subgroups", yes(f.f13.computeFullSubgroups), false, true);
+    entry("postDepthCoverage", yes(caps_.postDepthCoverage), false, true);
+    entry("imageCubeArray", yes(f.f.imageCubeArray), false, true);
+    entry("copy_queue", yes(caps_.copyQueue), false, true);
+    entry("external_memory_fd", yes(caps_.externalMemory), false, true);
+    entry("timestamps", yes(caps_.timestamps), false, true);
+    entry("max_array_count", std::to_string(caps_.maxArrayCount), false, true);
+    entry("max_image_dimension_2d", std::to_string(props.limits.maxImageDimension2D), false, true);
+    entry("max_storage_buffer_range", std::to_string(props.limits.maxStorageBufferRange), false, true);
+    return ok;
 }
 
 VkDev::~VkDev() {
@@ -876,6 +1073,20 @@ VkDev::~VkDev() {
     for (auto& c : freeChunks) freeChunk(c);
     for (VkDescriptorPool p : descPools) vkDestroyDescriptorPool(dev, p, nullptr);
     if (queryPool) vkDestroyQueryPool(dev, queryPool, nullptr);
+    if (pipelineCache) {
+        size_t size = 0;
+        std::vector<char> data;
+        if (!cachePath.empty() && vkGetPipelineCacheData(dev, pipelineCache, &size, nullptr) == VK_SUCCESS) {
+            data.resize(size);
+            if (vkGetPipelineCacheData(dev, pipelineCache, &size, data.data()) == VK_SUCCESS) {
+                // Written beside, then moved over the old file: a reader never sees half of one.
+                const std::string tmp = cachePath + "." + std::to_string(uintptr_t(this)) + ".tmp";
+                std::ofstream(tmp, std::ios::binary).write(data.data(), std::streamsize(size));
+                std::rename(tmp.c_str(), cachePath.c_str());
+            }
+        }
+        vkDestroyPipelineCache(dev, pipelineCache, nullptr);
+    }
     vkDestroyDevice(dev, nullptr);
     if (messenger) {
         auto destroyMessenger = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
@@ -918,11 +1129,12 @@ Texture* VkDev::createTexture(const TextureDesc& d) {
     const FormatInfo& fi = formatInfo(d.format);
     t->aspect = fi.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.flags = d.dimension == TextureDimension::Cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
     ci.imageType = VK_IMAGE_TYPE_2D;
     ci.format = toVk(d.format);
     ci.extent = {d.width, d.height, 1};
-    ci.mipLevels = 1;
-    ci.arrayLayers = 1;
+    ci.mipLevels = d.mipLevels;
+    ci.arrayLayers = d.arrayLayers;
     ci.samples = VkSampleCountFlagBits(d.sampleCount);
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
     if (d.usage & kTexRenderAttachment)
@@ -948,12 +1160,34 @@ Texture* VkDev::createTexture(const TextureDesc& d) {
     if (d.usage & (kTexRenderAttachment | kTexSampled | kTexStorage)) {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = t->image;
-        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.viewType = viewType(d.dimension);
         vi.format = ci.format;
-        vi.subresourceRange = {t->aspect, 0, 1, 0, 1};
+        vi.subresourceRange = {t->aspect, 0, d.mipLevels, 0, d.arrayLayers};
         VK_CHECK(vkCreateImageView(dev, &vi, nullptr, &t->view));
     }
     setName(dev, setObjectName, VK_OBJECT_TYPE_IMAGE, uint64_t(t->image), d.label);
+    return t;
+}
+
+Texture* VkDev::createTextureView(Texture* parent, const TextureViewDesc& v) {
+    auto* p = static_cast<VkTex*>(parent);
+    if (!p || !checkTextureViewDesc(errors, *p, v)) return nullptr;
+    auto* t = new VkTex;
+    t->desc = viewDesc(*p, v);
+    t->root = p;
+    t->baseMip = v.baseMip;
+    t->baseLayer = v.baseLayer;
+    t->image = p->image;
+    t->aspect = p->aspect;
+    if (p->desc.usage & (kTexRenderAttachment | kTexSampled | kTexStorage)) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = p->image;
+        vi.viewType = viewType(v.dimension);
+        vi.format = toVk(p->desc.format);
+        vi.subresourceRange = {p->aspect, v.baseMip, v.mipLevels, v.baseLayer, v.arrayLayers};
+        VK_CHECK(vkCreateImageView(dev, &vi, nullptr, &t->view));
+    }
+    ++p->views;
     return t;
 }
 
@@ -961,14 +1195,23 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
     if (!checkBufferDesc(errors, d)) return nullptr;
     auto* b = new VkBuf;
     b->desc = d;
+    const bool exported = d.usage & kBufExport;
+    if (exported && (!caps_.externalMemory || (d.usage & kBufReadback))) {
+        errors.report("buffer '%s': exported memory needs Caps::externalMemory and no readback usage", d.label);
+        delete b;
+        return nullptr;
+    }
     VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    VkExternalMemoryBufferCreateInfo ei{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    ei.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    if (exported) ci.pNext = &ei;
     ci.size = d.size;
     ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     if (d.usage & kBufVertex) ci.usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     if (d.usage & kBufIndex) ci.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     if (d.usage & kBufUniform) ci.usage |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
     if (d.usage & kBufStorage) ci.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    if (!sharingFamilies.empty()) {
+    if (!sharingFamilies.empty() && !exported) {  // an exported buffer belongs to the main queue's family
         ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
         ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
         ci.pQueueFamilyIndices = sharingFamilies.data();
@@ -978,6 +1221,13 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
     vkGetBufferMemoryRequirements(dev, b->buffer, &mr);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = mr.size;
+    VkMemoryDedicatedAllocateInfo dai{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    dai.buffer = b->buffer;
+    VkExportMemoryAllocateInfo emi{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+    emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    emi.pNext = &dai;
+    if (exported) ai.pNext = &emi;
+    b->allocationSize = mr.size;
     const bool host = d.usage & kBufReadback;
     ai.memoryTypeIndex =
         host ? findMemory(mr.memoryTypeBits,
@@ -992,19 +1242,58 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
     return b;
 }
 
+ExportedMemory VkDev::exportMemory(Buffer* b) {
+    auto* x = static_cast<VkBuf*>(b);
+    if (!x || !(b->desc.usage & kBufExport)) {
+        errors.report("exportMemory: buffer '%s' was not created with export usage", b ? b->desc.label : "(null)");
+        return {};
+    }
+    VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+    gi.memory = x->memory;
+    gi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    ExportedMemory out;
+    if (getMemoryFd(dev, &gi, &out.fd) != VK_SUCCESS) {
+        errors.report("exportMemory: buffer '%s': vkGetMemoryFdKHR failed", b->desc.label);
+        return {};
+    }
+    out.size = x->allocationSize;
+    out.dedicated = true;
+    return out;
+}
+
+int VkDev::exportTimeline() {
+    if (!caps_.externalMemory) {
+        errors.report("exportTimeline: this device exports no semaphores (Caps::externalMemory)");
+        return -1;
+    }
+    VkSemaphoreGetFdInfoKHR gi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
+    gi.semaphore = queues[0].timeline;
+    gi.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+    int fd = -1;
+    if (getSemaphoreFd(dev, &gi, &fd) != VK_SUCCESS) {
+        errors.report("exportTimeline: vkGetSemaphoreFdKHR failed");
+        return -1;
+    }
+    return fd;
+}
+
 Sampler* VkDev::createSampler(const SamplerDesc& d) {
+    if (!checkSamplerDesc(errors, d)) return nullptr;
     auto* s = new VkSamp;
     VkSamplerCreateInfo ci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     ci.minFilter = d.minFilter == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     ci.magFilter = d.magFilter == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    ci.mipmapMode = d.mipFilter == Filter::Linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     auto mode = [](AddressMode m) {
         return m == AddressMode::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     };
     ci.addressModeU = mode(d.addressU);
     ci.addressModeV = mode(d.addressV);
-    ci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    ci.maxLod = VK_LOD_CLAMP_NONE;
+    ci.addressModeW = mode(d.addressW);
+    ci.minLod = d.minLod;
+    ci.maxLod = d.maxLod;
+    ci.compareEnable = d.comparison;
+    ci.compareOp = toVk(d.compare);
     VK_CHECK(vkCreateSampler(dev, &ci, nullptr, &s->sampler));
     return s;
 }
@@ -1016,8 +1305,8 @@ BindGroupLayout* VkDev::createBindGroupLayout(const BindGroupLayoutDesc& d) {
     info->entries.assign(d.entries.begin(), d.entries.end());
     std::vector<VkDescriptorSetLayoutBinding> bs;
     for (const BindGroupLayoutEntry& e : d.entries)
-        bs.push_back({e.binding, descriptorType(e.type), 1, VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT,
-                      nullptr});
+        bs.push_back({e.binding, descriptorType(e.type), std::max(1u, e.arrayCount),
+                      VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
     VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     ci.bindingCount = uint32_t(bs.size());
     ci.pBindings = bs.data();
@@ -1029,34 +1318,51 @@ BindGroupLayout* VkDev::createBindGroupLayout(const BindGroupLayoutDesc& d) {
 
 BindGroup* VkDev::createBindGroup(const BindGroupDesc& d) {
     auto* g = new VkGroup;
-    if (!fillGroup(errors, d, g)) {
+    if (!fillGroup(errors, d, g, caps_.maxArrayCount)) {
         delete g;
         return nullptr;
     }
+    markTables(*g, stateOf);
     const VkLayoutInfo* l = &vkInfo(d.layout);
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &l->layout;
-    VkResult r = VK_ERROR_OUT_OF_POOL_MEMORY;
-    if (!descPools.empty()) {
-        ai.descriptorPool = descPools.back();
-        r = vkAllocateDescriptorSets(dev, &ai, &g->set);
+    VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048},  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 512},
+    };
+    // A group larger than a shared pool (a large table) gets a pool of its own.
+    bool large = false;
+    for (VkDescriptorPoolSize& ps : sizes) {
+        uint32_t need = 0;
+        for (const BindGroupLayoutEntry& e : l->entries)
+            if (descriptorType(e.type) == ps.type) need += std::max(1u, e.arrayCount);
+        large = large || need > ps.descriptorCount;
+        ps.descriptorCount = std::max(ps.descriptorCount, need);
     }
-    if (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL) {
-        const VkDescriptorPoolSize sizes[] = {
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048},
-            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048},  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512},
-            {VK_DESCRIPTOR_TYPE_SAMPLER, 512},
-        };
+    auto newPool = [&](uint32_t maxSets) {
         VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-        pi.maxSets = 1024;
+        pi.maxSets = maxSets;
         pi.poolSizeCount = uint32_t(std::size(sizes));
         pi.pPoolSizes = sizes;
         VkDescriptorPool pool;
         VK_CHECK(vkCreateDescriptorPool(dev, &pi, nullptr, &pool));
-        descPools.push_back(pool);
-        ai.descriptorPool = pool;
+        return pool;
+    };
+    VkResult r = VK_ERROR_OUT_OF_POOL_MEMORY;
+    if (large) {
+        ai.descriptorPool = newPool(1);
+        descPools.insert(descPools.begin(), ai.descriptorPool);  // the shared pool stays at the back
+        r = vkAllocateDescriptorSets(dev, &ai, &g->set);
+    } else if (!descPools.empty()) {
+        ai.descriptorPool = descPools.back();
+        r = vkAllocateDescriptorSets(dev, &ai, &g->set);
+    }
+    if (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL) {
+        ai.descriptorPool = newPool(1024);
+        descPools.push_back(ai.descriptorPool);
         r = vkAllocateDescriptorSets(dev, &ai, &g->set);
     }
     VK_CHECK(r);
@@ -1071,14 +1377,17 @@ BindGroup* VkDev::createBindGroup(const BindGroupDesc& d) {
         w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w.dstSet = g->set;
         w.dstBinding = e.binding;
+        w.dstArrayElement = e.arrayElement;
         w.descriptorCount = 1;
         w.descriptorType = descriptorType(le->type);
         if (e.buffer) {
             bi[i] = {static_cast<VkBuf*>(e.buffer)->buffer, e.offset, e.size ? e.size : VK_WHOLE_SIZE};
             w.pBufferInfo = &bi[i];
         } else if (e.texture) {
+            // The layout every shader access finds the texture in (a texture with storage usage: general).
             ii[i] = {VK_NULL_HANDLE, static_cast<VkTex*>(e.texture)->view,
-                     le->type == BindingType::StorageTexture ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL};
+                     le->type == BindingType::StorageTexture ? VK_IMAGE_LAYOUT_GENERAL
+                                                             : layoutFor(shaderState(rootOf(e.texture)))};
             w.pImageInfo = &ii[i];
         } else {
             ii[i] = {static_cast<VkSamp*>(e.sampler)->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
@@ -1173,6 +1482,10 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
                                                  : VK_CULL_MODE_FRONT_BIT;
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;  // with the flipped viewport: CCW in the interface's clip space
     rs.lineWidth = 1.0f;
+    rs.depthBiasEnable = d.depth.depthBias != 0.0f || d.depth.depthBiasSlopeScale != 0.0f;
+    rs.depthBiasConstantFactor = d.depth.depthBias;
+    rs.depthBiasSlopeFactor = d.depth.depthBiasSlopeScale;
+    rs.depthBiasClamp = d.depth.depthBiasClamp;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VkSampleCountFlagBits(d.sampleCount);
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -1207,6 +1520,10 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
     ri.colorAttachmentCount = uint32_t(formats.size());
     ri.pColorAttachmentFormats = formats.data();
     ri.depthAttachmentFormat = toVk(d.depth.format);
+    VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
+    fi.pPipelineCreationFeedback = &feedback;
+    ri.pNext = &fi;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     ci.pNext = &ri;
     ci.stageCount = fs ? 2 : 1;
@@ -1220,12 +1537,13 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &dy;
     ci.layout = p->layout;
-    if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
+    if (vkCreateGraphicsPipelines(dev, pipelineCache, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
         errors.report("render pipeline '%s' rejected", d.label);
         vkDestroyPipelineLayout(dev, p->layout, nullptr);
         delete p;
         return nullptr;
     }
+    countCache(feedback);
     setName(dev, setObjectName, VK_OBJECT_TYPE_PIPELINE, uint64_t(p->pipeline), d.label);
     return p;
 }
@@ -1241,16 +1559,21 @@ ComputePipeline* VkDev::createComputePipeline(const ComputePipelineDesc& d) {
     auto* p = new VkCPipe;
     p->layout = pipelineLayout(d.bindGroupLayouts, p->layouts);
     p->usedGroups = usedGroups(*e);
+    VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
+    fi.pPipelineCreationFeedback = &feedback;
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.pNext = &fi;
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, cs->module,
                 e->name, nullptr};
     ci.layout = p->layout;
-    if (vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
+    if (vkCreateComputePipelines(dev, pipelineCache, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS) {
         errors.report("compute pipeline '%s' rejected", d.label);
         vkDestroyPipelineLayout(dev, p->layout, nullptr);
         delete p;
         return nullptr;
     }
+    countCache(feedback);
     setName(dev, setObjectName, VK_OBJECT_TYPE_PIPELINE, uint64_t(p->pipeline), d.label);
     return p;
 }
@@ -1352,16 +1675,19 @@ void VkDev::addUpload(const Upload& up, const Use& use, SyncState& st) {
 void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t size) {
     if (!checkWriteBuffer(errors, b, offset, size) || size == 0) return;
     auto* x = static_cast<VkBuf*>(b);
+    if (!checkUploadTarget(errors, x->sync, b->desc.label)) return;
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
     if (x->desc.usage & kBufReadback) uploadHost = true;
-    addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, 0, 0, 0, 0, offset, size, false}, uploadUse(b), x->sync);
+    addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, false}, uploadUse(b), x->sync);
 }
 
 void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
     if (!checkWriteTexture(errors, t, bytesPerRow)) return;
-    auto* x = static_cast<VkTex*>(t);
+    auto* v = static_cast<VkTex*>(t);
+    auto* x = static_cast<VkTex*>(v->root);
+    if (!checkUploadTarget(errors, x->sync, t->desc.label)) return;
     if (open && x->encoderUse == open->id) {
         errors.report("writeTexture: texture '%s' is already used by the encoder being recorded", t->desc.label);
         return;
@@ -1370,10 +1696,12 @@ void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    addUpload({src, srcOffset, VK_NULL_HANDLE, x->image, x->aspect, t->desc.width, t->desc.height,
-               bytesPerRow / formatInfo(t->desc.format).bytesPerTexel, 0, size, false},
+    // Oracle: an upload into part of the image keeps the rest; the encoder's later uses find the texture where the
+    // upload leaves it (the upload runs first).
+    addUpload({src, srcOffset, VK_NULL_HANDLE, x->image, v->first(), t->desc.width, t->desc.height,
+               bytesPerRow / formatInfo(t->desc.format).bytesPerTexel, 0, size, false,
+               v->whole() ? VK_IMAGE_LAYOUT_UNDEFINED : x->layout},
               uploadUse(t), x->sync);
-    // Oracle: the encoder's later uses find the texture where the upload leaves it (the upload runs first).
     x->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 }
 
@@ -1389,7 +1717,7 @@ VkImageMemoryBarrier2 VkDev::imageBarrier(const Transition& t) const {
     b.newLayout = layoutFor(t.to);
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.image = x->image;
-    b.subresourceRange = {x->aspect, 0, 1, 0, 1};
+    b.subresourceRange = x->all();
     return b;
 }
 
@@ -1467,11 +1795,11 @@ bool VkDev::recordUploads(CmdPool& pool) {
             b.srcAccessMask = kAllAccess;
             b.dstStageMask = copy;
             b.dstAccessMask = copyWrite;
-            b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;  // the whole texture is replaced
+            b.oldLayout = u.oracleFrom;  // undefined when the whole texture is replaced
             b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.image = u.image;
-            b.subresourceRange = {u.aspect, 0, 1, 0, 1};
+            b.subresourceRange = {u.subresource.aspectMask, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
             images.push_back(b);
         }
         fullBarrier(cmd, kAllStages, kAllAccess, copy, copyWrite | VK_ACCESS_2_TRANSFER_READ_BIT, images);
@@ -1493,7 +1821,7 @@ bool VkDev::recordUploads(CmdPool& pool) {
             VkBufferImageCopy r{};
             r.bufferOffset = u.stagingOffset;
             r.bufferRowLength = u.rowTexels;
-            r.imageSubresource = {u.aspect, 0, 0, 1};
+            r.imageSubresource = u.subresource;
             r.imageExtent = {u.width, u.height, 1};
             vkCmdCopyBufferToImage(cmd, u.staging, u.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
         }
@@ -1601,6 +1929,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         errors.report("submit with pass '%s' still open", e->rules.label());
         if (e->rendering) vkCmdEndRendering(e->cmd);
         e->rendering = false;
+        e->np.open = false;
         e->rules.end();
     }
     if (oracle()) {
@@ -1657,6 +1986,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         if (uploaded) uploadsSubmitted(serial);
     }
     batches.push_back({e->id, e->queue, serial});
+    for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
     for (auto it = garbage.rbegin(); it != garbage.rend() && !it->serial; ++it) it->serial = serial;
     open = nullptr;
     delete e;
@@ -1709,6 +2039,10 @@ void VkDev::collect() {
 
 void VkEnc::barrier(const char* what) {
     dev->tally([](SyncCounters& k) { ++k.passes; });
+    checkResourceUses(dev->errors, uses, stateOf, what);
+    for (const Use& u : uses)
+        if (u.buffer && queue == 1 && (u.buffer->desc.usage & kBufExport))
+            dev->errors.report("%s: exported buffer '%s' is used on the main queue only", what, u.buffer->desc.label);
     if (dev->oracle()) {
         oracleBarrier(what);
         return;
@@ -1762,7 +2096,7 @@ void VkEnc::oracleBarrier(const char* what) {
         b.newLayout = w.layout;
         b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         b.image = w.texture->image;
-        b.subresourceRange = {w.texture->aspect, 0, 1, 0, 1};
+        b.subresourceRange = w.texture->all();
         images.push_back(b);
         w.texture->layout = w.layout;
     }
@@ -1874,7 +2208,7 @@ void VkEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, u
     VkBufferImageCopy r{};
     r.bufferOffset = dstOffset;
     r.bufferRowLength = bytesPerRow / formatInfo(src->desc.format).bytesPerTexel;
-    r.imageSubresource = {t->aspect, 0, 0, 1};
+    r.imageSubresource = t->first();
     r.imageExtent = {src->desc.width, src->desc.height, 1};
     vkCmdCopyImageToBuffer(cmd, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VkBuf*>(dst)->buffer, 1, &r);
 }
@@ -1893,6 +2227,88 @@ void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
     uses.push_back(clearUse(b));
     barrier("clearBuffer");
     vkCmdFillBuffer(cmd, static_cast<VkBuf*>(b)->buffer, offset, size, 0);
+}
+
+NativePass* VkEnc::beginNativePass(const NativePassDesc& d) {
+    if (!outsidePass("beginNativePass") || !passAllowed("beginNativePass")) return nullptr;
+    if (!appendNativeUses(errors(), uses, d, false)) {
+        uses.clear();
+        return nullptr;
+    }
+    rules.beginNative(d);
+    barrier(d.label);
+    np.enc = this;
+    np.open = true;
+    return &np;
+}
+void VkNative::end() {
+    if (!open) {
+        enc->errors().report("NativePass::end without an open native pass");
+        return;
+    }
+    open = false;
+    enc->rules.end();
+}
+
+// Ownership of an exported buffer passes to the external consumer (VK_QUEUE_FAMILY_EXTERNAL) at this point of the
+// submission, after everything this queue did with it, and back when it is taken back.
+void VkEnc::handOff(Buffer* b) {
+    auto* x = static_cast<VkBuf*>(b);
+    if (!outsidePass("handOff") || !passAllowed("handOff")) return;
+    if (!x || !(b->desc.usage & kBufExport) || x->sync.held) {
+        errors().report("handOff: buffer '%s' is not an exported buffer the renderer holds", b ? b->desc.label : "(null)");
+        return;
+    }
+    const SyncLocal& L = x->sync.now.local[0];
+    VkBufferMemoryBarrier2 r{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    r.srcStageMask = vkStages(L.writeStages | L.readStages);
+    r.srcAccessMask = vkAccess(L.writeAccess);
+    r.srcQueueFamilyIndex = dev->queues[0].family;
+    r.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    r.buffer = x->buffer;
+    r.size = VK_WHOLE_SIZE;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.bufferMemoryBarrierCount = 1;
+    di.pBufferMemoryBarriers = &r;
+    vkCmdPipelineBarrier2(cmd, &di);
+    dev->tally([](SyncCounters& k) { ++k.barriers; });
+    x->sync.held = true;
+    x->sync.heldFrom = 0;
+    handedOff.push_back(x);
+}
+void VkEnc::takeBack(Buffer* b) {
+    auto* x = static_cast<VkBuf*>(b);
+    if (!outsidePass("takeBack") || !passAllowed("takeBack")) return;
+    if (!x || !x->sync.held || !x->sync.heldFrom || !dev->completed(x->sync.heldFrom)) {
+        errors().report("takeBack: buffer '%s' is not handed off by a submission that has completed",
+                        b ? b->desc.label : "(null)");
+        return;
+    }
+    // Everything before the hand-off has completed, so nothing is pending on it here; the acquisition makes the
+    // buffer this queue's again before any later use.
+    VkBufferMemoryBarrier2 a{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    a.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                     VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT;
+    a.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    a.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    a.dstQueueFamilyIndex = dev->queues[0].family;
+    a.buffer = x->buffer;
+    a.size = VK_WHOLE_SIZE;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.bufferMemoryBarrierCount = 1;
+    di.pBufferMemoryBarriers = &a;
+    vkCmdPipelineBarrier2(cmd, &di);
+    dev->tally([](SyncCounters& k) { ++k.barriers; });
+    x->sync.now = SyncCore{};
+    x->sync.held = false;
+    x->sync.heldFrom = 0;
+}
+void VkEnc::handOff(Texture* t) {
+    errors().report("handOff: texture '%s': Vulkan hands off exported buffers only", t ? t->desc.label : "(null)");
+}
+void VkEnc::takeBack(Texture* t) {
+    errors().report("takeBack: texture '%s': Vulkan hands off exported buffers only", t ? t->desc.label : "(null)");
 }
 
 uint32_t VkEnc::writeTimestamp() {
@@ -1990,3 +2406,42 @@ std::unique_ptr<Device> createVulkanDevice(const DeviceOptions& opt) {
 }
 
 }  // namespace palladion::rhi::detail
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The native seam (palladion/rhi/vulkan/native.h)
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace palladion::rhi::vulkan {
+using detail::VkDev;
+using detail::VkTex;
+
+VkInstance instance(Device& d) { return static_cast<VkDev&>(d).instance; }
+VkPhysicalDevice physicalDevice(Device& d) { return static_cast<VkDev&>(d).phys; }
+VkDevice device(Device& d) { return static_cast<VkDev&>(d).dev; }
+uint32_t queueFamily(Device& d) { return static_cast<VkDev&>(d).queues[0].family; }
+VkPipelineCache pipelineCache(Device& d) { return static_cast<VkDev&>(d).pipelineCache; }
+
+VkImage image(Texture* t) { return static_cast<VkTex*>(t)->image; }
+VkImageView imageView(Texture* t) { return static_cast<VkTex*>(t)->view; }
+VkImageSubresourceRange subresources(Texture* t) {
+    auto* x = static_cast<VkTex*>(t);
+    return {x->aspect, x->baseMip, t->desc.mipLevels, x->baseLayer, t->desc.arrayLayers};
+}
+VkImageLayout imageLayout(Texture* t) {
+    auto* r = static_cast<VkTex*>(detail::rootOf(t));
+    return r->sync.now.initialized ? detail::layoutFor(r->sync.now.state) : r->layout;
+}
+VkBuffer buffer(Buffer* b) { return static_cast<detail::VkBuf*>(b)->buffer; }
+VkDescriptorSet descriptorSet(BindGroup* g) { return static_cast<detail::VkGroup*>(g)->set; }
+VkDescriptorSetLayout descriptorSetLayout(BindGroupLayout* l) { return detail::vkInfo(l).layout; }
+VkShaderModule shaderModule(ShaderModule* m) { return static_cast<detail::VkModule*>(m)->module; }
+
+VkCommandBuffer commandBuffer(NativePass* p) {
+    auto* n = static_cast<detail::VkNative*>(p);
+    return n && n->open ? n->enc->cmd : VK_NULL_HANDLE;
+}
+
+void releaseLater(Device& d, std::function<void()> destroy) { static_cast<VkDev&>(d).later(std::move(destroy)); }
+void reportError(Device& d, const char* message) { static_cast<VkDev&>(d).errors.report("%s", message); }
+
+}  // namespace palladion::rhi::vulkan

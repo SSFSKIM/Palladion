@@ -5,6 +5,7 @@
 
 #include "palladion/rhi/rhi.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -35,22 +36,51 @@ struct LayoutInfo {
     const BindGroupLayoutEntry* find(uint32_t binding) const;
 };
 using LayoutRef = std::shared_ptr<const LayoutInfo>;
+// Metal: the 8-byte slot of a binding's first element in the group's argument buffer (binding b is field b of the
+// ParameterBlock, and an array field takes one slot per element), and the slots the group takes.
+uint32_t argumentSlot(const LayoutInfo&, uint32_t binding);
+uint32_t argumentSlots(const LayoutInfo&);
 
 struct LayoutBase : BindGroupLayout {
     LayoutRef info;
 };
 
+// Every backend texture: a texture, or a view of one (createTextureView). Synchronisation and the interface rules
+// treat a view as its root texture.
+struct TextureBase : Texture {
+    TextureBase() = default;
+    TextureBase(const TextureBase&) = delete;  // views and uses point at it
+    TextureBase& operator=(const TextureBase&) = delete;
+    TextureBase* root = this;             // the texture a view selects from (itself for a texture)
+    uint32_t baseMip = 0, baseLayer = 0;  // a view's first mip and layer in its root
+    uint32_t views = 0;                   // a root's live views
+    bool imported = false;                // made over another API's surface (importTexture)
+    // One mip of one layer (an attachment, a copy source, an upload target).
+    bool single() const { return desc.mipLevels == 1 && desc.arrayLayers == 1; }
+    // This texture or view covers its whole root.
+    bool whole() const { return root->single() || (root == this); }
+};
+inline TextureBase* rootOf(Texture* t) { return t ? static_cast<TextureBase*>(t)->root : nullptr; }
+// The size of mip `m` of a dimension of `size`.
+inline uint32_t mipSize(uint32_t size, uint32_t m) { return std::max(1u, size >> m); }
+
 // What one binding of a group lets shaders touch.
 struct GroupResource {
-    Texture* texture = nullptr;
+    Texture* texture = nullptr;  // as bound (a view, or a texture); uses go to its root
     Buffer* buffer = nullptr;
     BindingType type = BindingType::UniformBuffer;
     uint32_t visibility = 0;
+    bool table = false;          // an element of an array binding: a resource table's, not tracked once synchronised
+    uint32_t element = 0;
+    uint32_t binding = 0;
 };
 
 struct GroupBase : BindGroup {
     LayoutRef layout;
-    std::vector<GroupResource> resources;  // in binding order; samplers included (no texture or buffer)
+    std::vector<GroupResource> resources;  // in binding order, array elements in order; samplers included (no texture
+                                           // or buffer)
+    bool hasTable = false;
+    mutable uint32_t tableSynced = 0;  // ShaderStage bits whose earlier writes to the table's resources are waited for
 };
 
 struct RenderPipelineBase : RenderPipeline {
@@ -88,10 +118,14 @@ bool checkEntryBindings(Errors&, const char* pipeline, const ShaderEntryPoint&, 
 
 // Checks of the descriptions, reported to `errors`. Each returns false when the description is unusable.
 bool checkTextureDesc(Errors&, const TextureDesc&, const Caps&);
+bool checkTextureViewDesc(Errors&, const TextureBase& texture, const TextureViewDesc&);
+// The view's desc (its root's, with the view's size and counts).
+TextureDesc viewDesc(const TextureBase& texture, const TextureViewDesc&);
+bool checkSamplerDesc(Errors&, const SamplerDesc&);
 bool checkBufferDesc(Errors&, const BufferDesc&);
 bool checkLayoutDesc(Errors&, const BindGroupLayoutDesc&);
 // Fills group->resources from desc (the layout's entries, each bound once, with a resource of the right kind).
-bool fillGroup(Errors&, const BindGroupDesc&, GroupBase* group);
+bool fillGroup(Errors&, const BindGroupDesc&, GroupBase* group, uint32_t maxArrayCount);
 bool checkCopyTextureToBuffer(Errors&, Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow);
 bool checkCopyBufferToBuffer(Errors&, Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size);
 // What an encoder of Queue::Copy adds, on every backend (a transfer-only queue copies no depth and needs 4-byte-aligned
@@ -115,6 +149,7 @@ enum UseStage : uint32_t {
     kUseCopy = 1u << 6,             // copies, uploads
     kUseClear = 1u << 7,            // clearBuffer
     kUseHost = 1u << 8,             // mapRead
+    kUseTile = 1u << 9,             // Metal tile functions (native passes)
 };
 
 enum UseAccess : uint32_t {
@@ -137,6 +172,9 @@ constexpr uint32_t kAccWrites = kAccShaderWrite | kAccColorWrite | kAccDepthWrit
 enum class TextureState : uint8_t { Sampled, Storage, ColorAttachment, DepthAttachment, DepthReadOnly, CopySrc, CopyDst };
 // States that share an image layout on Vulkan, and so may meet in one pass (a read-only depth attachment sampled).
 uint8_t layoutClass(TextureState);
+// The state a texture (a root) is in for shader reads: Storage when it has storage usage (one state for every shader
+// access, Vulkan's general layout), else Sampled.
+TextureState shaderState(const Texture* root);
 
 struct Use {
     Texture* texture = nullptr;
@@ -149,8 +187,11 @@ struct Use {
 };
 
 // Uses of every resource a bind group lets the given shader stages touch (ShaderStage bits). Storage textures and
-// writable storage buffers are writes.
+// writable storage buffers are writes. A table's resources are used (read) only until the group has been declared
+// once for those stages: their earlier writes are waited for then, and they are not written later.
 void appendGroupUses(std::vector<Use>&, const GroupBase&, uint32_t shaderStages);
+// A native pass's declaration as uses (false after an error: a texture used two ways, a stage this backend lacks).
+bool appendNativeUses(Errors&, std::vector<Use>&, const NativePassDesc&, bool tileStage);
 void appendRenderPassUses(std::vector<Use>&, const RenderPassDesc&);
 void appendComputePassUses(std::vector<Use>&, const ComputePassDesc&);
 Use copySourceUse(Texture*);
@@ -158,7 +199,7 @@ Use copySourceUse(Buffer*);
 Use copyDestinationUse(Buffer*);
 Use clearUse(Buffer*);
 Use uploadUse(Buffer*);
-Use uploadUse(Texture*);  // a whole texture: the old contents are discarded
+Use uploadUse(Texture*);  // one mip of one layer: the old contents are discarded when that is the whole texture
 
 // One entry per resource: stages, accesses and writes united, `discard` only if every use discards. Returns the texture
 // two of whose uses need different layouts (an error: a pass uses a texture one way), else null.
@@ -200,6 +241,9 @@ struct SyncCore {
 // One per texture and buffer.
 struct SyncState {
     SyncCore now;
+    bool table = false;        // in a resource table: from then on only shaders read it
+    bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
+    SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -241,6 +285,14 @@ bool noLayouts(TextureState, TextureState);
 
 using StateOf = SyncState& (*)(const Use&);
 
+// The rules on a pass's merged uses that hold for resources, not for the pass: a handed-off resource is not used, and a
+// table's resource is only read by shaders. Reports each break; false if any.
+bool checkResourceUses(Errors&, std::span<const Use> merged, StateOf, const char* what);
+// An upload's target: not handed off, not in a table.
+bool checkUploadTarget(Errors&, const SyncState&, const char* label);
+// Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
+void markTables(const GroupBase&, StateOf);
+
 // What a pass of batch `batch` on queue `queue` needs before it, given its merged uses; advances their states. With
 // `encoder`, the uses are the open encoder's (so a later upload knows what the encoder did).
 void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout,
@@ -268,6 +320,7 @@ public:
     // Checks the declaration itself (attachments, and no texture both attachment and binding).
     void beginRender(Errors&, const RenderPassDesc&);
     void beginCompute(Errors&, const ComputePassDesc&);
+    void beginNative(const NativePassDesc&);
     // False (after an error) when the pipeline does not fit the pass (a depth write in a read-only depth pass).
     bool setRenderPipeline(Errors&, const RenderPipelineBase*);
     void setComputePipeline(const ComputePipelineBase*);
@@ -282,7 +335,7 @@ public:
     const char* label() const { return label_; }
 
 private:
-    enum class Kind : uint8_t { None, Render, Compute };
+    enum class Kind : uint8_t { None, Render, Compute, Native };
     bool pipelineReady(Errors&, const char* call);
     Kind kind_ = Kind::None;
     const char* label_ = "";
