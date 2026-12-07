@@ -1,7 +1,8 @@
 """S2's second-registration population and C1 FD15's holdout draw (K3.b).
 
-usage: draw_manim.py check     rebuild the population; check it against S2's count and draw
-       draw_manim.py holdout   draw FD15's holdout into a private file; print its identity
+usage: draw_manim.py check        rebuild the population; check it against S2's count and draw
+       draw_manim.py holdout      draw FD15's holdout into a private file; print its identity
+       draw_manim.py holdout-k3d  draw K3.d's fresh holdout the same way; print its identity
 
 The population is S2's (findings 3.3): the owner's Tex-cache pairs whose .svg exists and
 whose body is a MathTex (align*) body, the string being that body with dvisvgm's raw group
@@ -24,6 +25,12 @@ drawn once, into a file that is never overwritten, and its identity is printed: 
 the population it was drawn from, and the SHA-256 of its 200 strings sorted and joined by
 newlines (both safe to commit; the strings are not).
 
+K3.d's holdout (M4 of the K3 execution file): seed 20261210, the same population and
+procedure, excluding S2's 200 and FD15's 200. FD15's draw is not read: it is redrawn by the
+same code and must match the identity committed before it was scored (3cdda42); the new
+draw is then random.Random(20261210).sample of the pool without both, written once and
+identified the same way.
+
 Everything read is the owner's material, read where it lies; nothing is written but the
 drawn sample, under ~/.local/share/palladion-k3/. Without the owner's data the command says
 so on stderr and exits with SKIPPED (77).
@@ -36,7 +43,9 @@ import random
 import re
 import sys
 
-S2_SEED, HOLDOUT_SEED, N = 20261207, 20261209, 200
+S2_SEED, HOLDOUT_SEED, K3D_SEED, N = 20261207, 20261209, 20261210, 200
+# FD15's holdout, as committed before it was scored (K3 execution file, M3; 3cdda42)
+HOLDOUT_IDENTITY = "cd102fcfe02515e5c18adb34811db0bcd4c64fd14314533b1a0e20bced5cfaa4"
 S2_POPULATION = 16593  # S2 findings 3.3
 SKIPPED = 77
 
@@ -47,6 +56,7 @@ COVERAGE = os.path.join(S2, "runs/coverage")  # in.jsonl, native.jsonl: S2's com
 SNAPSHOT = os.path.join(S2, "corpus/owner-summary.json")  # per_video: the 229 videos
 S2_SAMPLE = os.path.join(S2, "runs/svgref-ext-texparams/sample.json")  # S2's drawn 200
 HOLDOUT = os.path.join(HOME, ".local/share/palladion-k3/holdout-20261209/sample.json")
+K3D_HOLDOUT = os.path.join(HOME, ".local/share/palladion-k3/holdout-20261210/sample.json")
 
 SPECIAL = re.compile(r"\\special\{dvisvgm:raw\s*(<g id='([^']*)'>|</g>)\}")
 
@@ -159,11 +169,34 @@ def write_once(path, text):
         f.write(text)
 
 
+def k3d_holdout(pop, s2_sample):
+    """K3.d's draw: FD15's holdout redrawn and checked against its committed identity, then
+    seed 20261210 over the pool without S2's 200 and FD15's 200. (draw, pool size)."""
+    first = draw(pop, HOLDOUT_SEED, exclude=s2_sample)
+    if identity(first) != HOLDOUT_IDENTITY:
+        raise SystemExit("FD15's holdout does not redraw to its committed identity; no draw")
+    gone = list(s2_sample) + first
+    return draw(pop, K3D_SEED, exclude=gone), len(pop) - len({r["tex"] for r in gone})
+
+
 def main(argv):
-    if argv not in (["check"], ["holdout"]):
+    if argv not in (["check"], ["holdout"], ["holdout-k3d"]):
         raise SystemExit(__doc__)
     pop, snapshot_only, s2 = owner_data()
     c = check(pop, snapshot_only, s2)
+    if argv == ["holdout-k3d"]:
+        if not (c["s2_count_matches"] and c["s2_draw_reproduced"]):
+            raise SystemExit("the population does not reproduce S2's; no draw: " + json.dumps(c))
+        if os.path.exists(K3D_HOLDOUT):
+            raise SystemExit(f"the holdout is drawn once and already exists: {os.path.relpath(K3D_HOLDOUT, HOME)}")
+        hold, pool = k3d_holdout(pop, s2["sample"])
+        write_once(K3D_HOLDOUT, json.dumps({"population": len(pop), "pool": pool, "seed": K3D_SEED, "sample": hold}))
+        first = {r["tex"] for r in draw(pop, HOLDOUT_SEED, exclude=s2["sample"])}
+        c = {"seed": K3D_SEED, "population": len(pop), "pool": pool, "n": len(hold),
+             "holdout_identity": identity(hold), "fd15_holdout_identity_checked": HOLDOUT_IDENTITY,
+             "s2_overlap": len({r["tex"] for r in hold} & {r["tex"] for r in s2["sample"]}),
+             "fd15_overlap": len({r["tex"] for r in hold} & first)}
+        print(f"sample: ~/{os.path.relpath(K3D_HOLDOUT, HOME)}", file=sys.stderr)
     if argv == ["holdout"]:
         if not (c["s2_count_matches"] and c["s2_draw_reproduced"]):
             raise SystemExit("the population does not reproduce S2's; no draw: " + json.dumps(c))

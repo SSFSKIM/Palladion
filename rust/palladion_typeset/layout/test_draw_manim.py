@@ -59,6 +59,22 @@ def test_the_holdout_excludes_the_drawn_strings(tmp_path):
     assert dm.same_draw(s2, json.loads(json.dumps(s2))) and not dm.same_draw(s2, hold)
 
 
+def test_the_k3d_holdout_excludes_both_draws(monkeypatch):
+    pop = [{"tex": f"s{i}", "rep": "", "groups": [], "pre": []} for i in range(1000)]
+    s2 = dm.draw(pop, dm.S2_SEED)
+    first = dm.draw(pop, dm.HOLDOUT_SEED, exclude=s2)
+    monkeypatch.setattr(dm, "HOLDOUT_IDENTITY", dm.identity(first))
+    hold, pool = dm.k3d_holdout(pop, s2)
+    assert pool == 600 and len(hold) == 200
+    assert not {r["tex"] for r in hold} & ({r["tex"] for r in s2} | {r["tex"] for r in first})
+    gone = s2 + first
+    assert hold == random.Random(dm.K3D_SEED).sample([r for r in pop if r not in gone], 200)
+    # a population that does not redraw FD15's holdout to its identity draws nothing
+    monkeypatch.setattr(dm, "HOLDOUT_IDENTITY", "0" * 64)
+    with pytest.raises(SystemExit):
+        dm.k3d_holdout(pop, s2)
+
+
 def test_without_the_owner_data_it_skips_loudly(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(dm, "REF", str(tmp_path / "nowhere"))
     with pytest.raises(SystemExit) as e:
