@@ -1,0 +1,78 @@
+"""Request manifest and lockfile formats (C6-D6, C6-D7), canonical hashing, the serializer.
+
+Standard library only: the authoring SDK imports this at build time. JSON Schemas of
+both formats ship in ``schemas/`` (``schema_path(name)``); this module's validators
+check everything the schemas do, plus what a schema cannot say (request hashes,
+word tokens against the text, conditioning combinations per model).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from .drift import check_speech_drift, speech_requests
+from .jsonio import canonical_bytes, dump_bytes, dumps, loads
+from .lockfile import (
+    Lock,
+    LockDirectory,
+    honour_entry,
+    lock_dir_for,
+    read_lock,
+    validate_entry,
+    validate_header,
+    validate_import,
+)
+from .manifest import (
+    dump_manifest,
+    identity_hash,
+    load_manifest,
+    parse_manifest,
+    request_hash,
+    request_identity,
+    sha256_id,
+    submission_hash,
+    validate_manifest,
+    write_manifest,
+)
+
+SCHEMAS = {
+    "requests": "palladion.requests-1.schema.json",
+    "lock": "palladion.lock-1.lock.schema.json",
+    "asset": "palladion.lock-1.asset.schema.json",
+    "import": "palladion.lock-1.import.schema.json",
+}
+
+
+def schema_path(name: str) -> Path:
+    """Path of a published JSON Schema: ``requests``, ``lock``, ``asset`` or ``import``."""
+    return Path(__file__).with_name("schemas") / SCHEMAS[name]
+
+
+__all__ = [
+    "Lock",
+    "LockDirectory",
+    "SCHEMAS",
+    "canonical_bytes",
+    "check_speech_drift",
+    "dump_bytes",
+    "dump_manifest",
+    "dumps",
+    "honour_entry",
+    "identity_hash",
+    "load_manifest",
+    "loads",
+    "lock_dir_for",
+    "parse_manifest",
+    "read_lock",
+    "request_hash",
+    "request_identity",
+    "schema_path",
+    "sha256_id",
+    "speech_requests",
+    "submission_hash",
+    "validate_entry",
+    "validate_header",
+    "validate_import",
+    "validate_manifest",
+    "write_manifest",
+]

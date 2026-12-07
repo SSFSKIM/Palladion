@@ -1,0 +1,46 @@
+{
+  "$defs": {
+    "asset_id": {"description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key.", "maxLength": 200, "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(?![\\s\\S])", "type": "string"},
+    "blob_id": {"pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])", "type": "string"},
+    "json": {
+      "anyOf": [
+        {"$ref": "#/$defs/scalar"},
+        {
+          "items": {"$ref": "#/$defs/json"},
+          "type": "array"
+        },
+        {
+          "additionalProperties": {"$ref": "#/$defs/json"},
+          "type": "object"
+        }
+      ]
+    },
+    "name": {"description": "One lowercase path segment (project, scene).", "maxLength": 200, "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])", "type": "string"},
+    "params": {
+      "additionalProperties": {"$ref": "#/$defs/scalar"},
+      "type": "object"
+    },
+    "role": {
+      "enum": ["first_frame", "last_frame", "reference", "reference_video"]
+    },
+    "scalar": {
+      "type": ["string", "integer", "boolean", "null"]
+    },
+    "source_kind": {
+      "enum": ["render", "blob", "asset"]
+    },
+    "utc_time": {"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z(?![\\s\\S])", "type": "string"}
+  },
+  "$id": "urn:palladion:schema:palladion.lock/1:lock",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "<scene>.lock/lock.json beside <scene>.py. Shape: C6-D7.",
+  "properties": {
+    "format": {"const": "palladion.lock/1"},
+    "project": {"$ref": "#/$defs/name"},
+    "scene": {"$ref": "#/$defs/name"}
+  },
+  "required": ["format", "project", "scene"],
+  "title": "Palladion lockfile header (palladion.lock/1, lock.json)",
+  "type": "object"
+}

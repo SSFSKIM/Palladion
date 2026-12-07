@@ -17,7 +17,7 @@ Terms used below. **Asset id:** the stable name of one request slot in a scene (
 
 - [x] (2026-12-07) Residue grilled against `S4`'s findings and the environment; rulings `C6-D1`–`C6-D4` confirmed by the composite's session.
 - [ ] Execution document committed and merged to `main`; buildability review folded.
-- [ ] M1 — Formats on trunk; interface-ledger entries recorded; speech fixture published for `C1`.
+- [x] (2026-12-07T03:20Z) M1 — Formats on trunk; interface-ledger entries recorded; speech fixture published for `C1`. Reviewed clean at `642ae78` (commits `87fd648`, fixes `49e27ad`, `642ae78`); fixture `python/palladion_materializer/fixtures/s4-narration/riemann.lock/`, audio `sha256:ab18e2ffcfa04134dbc7d56ff095403ae2bab2b58cccbb5a8e5583c2216e3a0c` local and in `palladion-blobs`. Merge to trunk is the design session's.
 - [ ] M2 — Core against the mock: blob store, ledger, tiers and records, conditioning, plates, closure.
 - [ ] M3 — Real providers, relay, R2, forced alignment.
 - [ ] M4 — Orchestration on `C1`'s trunk; CI job; whole-branch review at `high`.
@@ -276,11 +276,13 @@ A Cloudflare Worker `palladion-relay` in the owner's account with its own R2 buc
 | `PUT /v1/expect/<client_id>` | bearer | records that a callback is expected; `201` only after the R2 write resolves |
 | `POST /v1/hook/<client_id>` | none (the provider calls it) | `404` and nothing stored unless the id is expected; otherwise stores `{received_at, headers, body}` with any signed `urls` removed, and answers `200` only after the R2 write resolves, so a failed write is retried by the sender |
 | `GET /v1/hook/<client_id>` | bearer | `{expected, deliveries: […]}` |
+| `GET /v1/content/<client_id>` | bearer | the archived result, or `404` |
 | `GET /v1/health` | none | `200` |
 
 - `client_id` matches `^pldn-[0-9a-f]{32}$`; bodies are capped; deliveries per id are capped.
 - **A video attempt registers its client id before it submits**, and is refused with `RELAY_UNAVAILABLE` when registration fails. *Why:* the relay is the only recovery path OpenRouter video has (`S4`), so it is proved reachable and writable before money is spent, and an unexpected id stores nothing.
-- **What the relay guarantees, and its bound:** it keeps the job id, so a lost reply is recoverable for as long as OpenRouter serves the result. `S4` measured that as 24 hours after completion (the stored copy) and did not measure what follows. A materializer host that returns within that window loses nothing; beyond it the outcome is a known charge with a job id and possibly no bytes, resolved as `LOST`. Closing that bound means the relay itself fetching the result into R2 on the callback, which puts the provider key in a Worker secret; that is raised to the composite's session as parent impact and built in M3 only if ruled in.
+- **Result archiving** (owner's ruling, 2026-12-07). What arrives at the hook is a hint. For a completion callback on an expected id the Worker confirms it with the provider (the job's `session_id` equals the client id), fetches the finished result into the `palladion-relay` bucket under that client id, and records the confirmation and the archived object's size beside the delivery. It builds every provider URL from the job id, which it validates, and never follows a URL the callback carries. The delivery record is durable before the callback is answered; a failed archive is retried on a repeated callback and on an authenticated read. The Worker holds a dedicated low-limit OpenRouter key as the secret `OPENROUTER_RELAY_KEY`; the main key never enters Cloudflare.
+- **Recovery source order:** the materializer fetches a recovered job's result from OpenRouter while it serves it and from `GET /v1/content/<client_id>` (bearer) otherwise, and hashes what it reads either way. Recovery therefore does not depend on the materializer host returning inside the provider's retention (24 hours measured by `S4`).
 - The read token lives in `~/.config/claude-secrets/PALLADION_RELAY_TOKEN` and as a Worker secret.
 
 ### Diagnostic codes this child adds
@@ -305,6 +307,7 @@ A Cloudflare Worker `palladion-relay` in the owner's account with its own R2 buc
 | Does lexicon-assisted alignment meet the trust bar of `C6-D11`? | M3, on `S4`'s labels |
 | Does OpenRouter call back on failure, and how long does it retry an undelivered webhook? | M3: a request built to fail after submit, and the relay's delivery timestamps; recorded in the ledger |
 | Does ElevenLabs' speech history keep the alignment? | M3, only if the key is widened (`t76`) |
+| Can a second key of the same account read a job the main key created (`/videos/{id}`, its content, `/generation?id=`)? | M3, first, before the Worker's archive is built; a no goes back to the design session |
 
 ## Plan of Work
 
@@ -330,7 +333,7 @@ Four milestones, because the formats must reach `C1` before anything else exists
 ### M4 — Orchestration
 
 - **Goal:** on `C1`'s trunk, the eight-step order of root `I2` for a real scene in `examples/`, with real speech, `SPEECH_REQUEST_DRIFT` end to end, closure from a `.pldn`, and this package's CI job as its own file.
-- **Consumes from `C1`:** how a build is invoked and where it writes the manifest; the frame descriptor; the daemon job that returns the render keys of given frames of a package at a preset without rendering (the fast path of `C6-D10`; `C1` is adding it, and its ledger entry is requested from the composite's session when this milestone is planned, not designed here); the daemon call that renders a conditioning frame; the package's list of blob references. Each is in the interface ledger before it is coded against.
+- **Consumes from `C1`:** every build first writes `<out>/requests.json` through `palladion_materializer.formats`; a build that needs an unbound speech asset stops with an exit status of its own; the SDK schedules cues only from `trust: "cue"` words and calls this library for the drift check; `palladion blobs <package>` lists a package's blob references with their roles; the frame descriptor; the daemon job that returns the render keys of given frames of a package at a preset without rendering (the fast path of `C6-D10`; `C1` is adding it, and its ledger entry is requested from the composite's session when this milestone is planned, not designed here); the daemon call that renders a conditioning frame; the package's list of blob references. Each is in the interface ledger before it is coded against.
 - **Boundary:** nothing in `python/palladion/` or `cpp/` is edited here; a needed change goes to its owner through the composite's session.
 
 ## Acceptance & Verification
@@ -374,13 +377,14 @@ One command runs everything that needs no network: `cd python/palladion_material
 - Image: a draft and, after a go-ahead, a final are delivered, approved by hash and locked; `media` records what ingest measured.
 - Video: a 480p draft conditioned on first and last frames is delivered and locked with its frozen frames; the ingest check finds 30 × duration frames.
 - **Recovery through the relay:** a real video submit whose reply is discarded unread, through the production code path, ends `LOCKED` after a restart with one charge on OpenRouter's side.
+- **Archive:** the same job's result read from `GET /v1/content/<client_id>` has the SHA-256 of the copy fetched from OpenRouter; and with the provider fetch failing by fault injection, a restart ends `LOCKED` from the archive.
 - **No recovery path:** an image reply dropped by fault injection after the real call stays `UNKNOWN_PENDING_RECONCILE` across runs until `resolve`.
 - The relay refuses an unexpected id with `404` and stores nothing; its URL and what it stores are reported to the composite's session.
 - Forced alignment: the rates on `S4`'s labels against the bar of `C6-D11`, and the resulting trust level.
 - The ledger document lists every real call with its cost; `ledger report` agrees with it per provider.
 
 **Orchestration (M4)**
-- For an example scene on `C1`'s trunk, one command runs the eight steps in order and ends with a lock directory, a closed package and a rendered clip in which the narration and a cue are present; a run log shows the order.
+- For an example scene on `C1`'s trunk, one command runs the eight steps in order and ends with a lock directory, a closed package and a rendered clip, muxed with the locked speech blob by `ffmpeg` in this test (the production mux is `C7`'s), in which the narration is audible at the cue's frame; a run log shows the order.
 - Editing the narration text between the two builds of one run fails with `SPEECH_REQUEST_DRIFT`.
 - **`A4`, blob-closure half (completeness):** the example scene reads at least one in-project file that has no import entry. The closure exported from its `.pldn`, used alone as the blob root (an empty store otherwise, no remote configured), satisfies every blob reference of the package under the daemon's own check.
 - The package's CI job runs the no-network suite.
