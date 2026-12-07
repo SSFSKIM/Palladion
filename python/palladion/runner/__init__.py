@@ -113,14 +113,18 @@ class Runner:
     stem: str
     project: Path
     blob_root: Path | None = None
+    needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
 
     def connect(self) -> Client:
         if self.client is None:
-            from palladion_materializer.blobstore import blob_root  # C6's rule for the store's root
-            self.client = Client(roots=Roots.for_project(self.project, output=self.out,
-                                                         blobs=blob_root(self.blob_root)),
+            blobs = None
+            if self.needs_blobs or self.blob_root is not None:
+                # C6's rule for the store's root; a scene that names no blob never imports it.
+                from palladion_materializer.blobstore import blob_root
+                blobs = blob_root(self.blob_root)
+            self.client = Client(roots=Roots.for_project(self.project, output=self.out, blobs=blobs),
                                  report=self._client_line).connect()
         return self.client
 
@@ -267,7 +271,9 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_sheet = flags.sheet or flags.all
     want_render = flags.render or flags.all
     size = _size(flags.size)
-    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=flags.blob_root)
+    core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
+    runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=flags.blob_root,
+                    needs_blobs=bool(getattr(core, "_blobs", None)))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
     status = EXIT_OK
     try:

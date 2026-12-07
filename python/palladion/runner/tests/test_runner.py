@@ -119,3 +119,20 @@ def test_cli_blob_root_follows_c6s_rule(flag, env):
     argv = [str(_palladion), "blob-root"] + (["--blob-root", flag] if flag else [])
     printed = subprocess.run(argv, env=full, capture_output=True, text=True, check=True).stdout.strip()
     assert Path(printed) == blob_root(flag, env=full)
+
+
+@needs_daemon
+def test_a_scene_that_requests_nothing_builds_with_python_alone(tmp_path, runtime):
+    """The walking skeleton builds with only `python/` on the path (the script puts it there;
+    -I drops PYTHONPATH): a scene with no request, lock directory or blob never imports the
+    materializer."""
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[4]
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""),
+           "PALLADION_RUNTIME_DIR": os.environ["PALLADION_RUNTIME_DIR"],
+           "PALLADION_DAEMON": str(default_daemon())}
+    p = subprocess.run([sys.executable, "-I", str(root / "examples" / "walking_skeleton" / "scene.py"), "--build",
+                        "--out", str(tmp_path / "out")], env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-2000:]
