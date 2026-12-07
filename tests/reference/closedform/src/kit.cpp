@@ -85,13 +85,15 @@ std::uint32_t Scene::draw(const ir::Hash& mesh, std::uint32_t entity, S::Radiome
 }
 
 void Scene::overlay_rect(std::uint32_t step, const PixelRect& r, const Rgb& srgb, double alpha, std::uint32_t entity) {
-  // Kept as stored (float32), so steps that serialize equal compare equal and collapse.
+  // Kept as stored (float32 frame units: origin at the centre, +Y up), so steps that serialize
+  // equal compare equal and collapse.
+  const double cx = width_ / 2.0, cy = height_ / 2.0;
   auto f = [](double v) { return double(float(v)); };
-  overlay_.at(step).push_back({{f(r.x0), f(r.y0), f(r.x1), f(r.y1)}, {f(srgb[0]), f(srgb[1]), f(srgb[2])}, f(alpha), entity});
+  overlay_.at(step).push_back(
+      {{f(r.x0 - cx), f(cy - r.y1), f(r.x1 - cx), f(cy - r.y0)}, {f(srgb[0]), f(srgb[1]), f(srgb[2])}, f(alpha), entity});
 }
 
 void Scene::finish(Built& b, const std::string& view_transform, std::uint32_t samples_3d) {
-  const double cx = width_ / 2.0, cy = height_ / 2.0;
   if (snap_.tier1->draws.empty() && snap_.tier1->cards.empty()) {
     // An empty Tier-1 section holds a zero exposure and the sentinel camera (FD6).
     snap_.view->exposure_ev100 = 0.0f;
@@ -108,7 +110,7 @@ void Scene::finish(Built& b, const std::string& view_transform, std::uint32_t sa
       auto d = std::make_unique<S::Draw2DT>();
       d->entity = o.entity;
       S::InlinePathT path;
-      const float x0 = float(o.r.x0 - cx), x1 = float(o.r.x1 - cx), yt = float(cy - o.r.y0), yb = float(cy - o.r.y1);
+      const float x0 = float(o.r.x0), yb = float(o.r.y0), x1 = float(o.r.x1), yt = float(o.r.y1);  // frame units
       path.verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo), std::uint8_t(S::PathVerb::LineTo),
                     std::uint8_t(S::PathVerb::LineTo), std::uint8_t(S::PathVerb::Close)};
       path.points = {S::Vec2f(x0, yb), S::Vec2f(x1, yb), S::Vec2f(x1, yt), S::Vec2f(x0, yt)};

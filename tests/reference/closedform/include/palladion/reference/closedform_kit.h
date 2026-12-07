@@ -63,7 +63,7 @@ class Scene {
   std::uint32_t width_, height_, steps_;
   S::FrameSnapshotT snap_;
   struct Rect2D {
-    PixelRect r;
+    PixelRect r;  // in stored frame units: x0, y0 the lower-left corner, x1, y1 the upper-right
     Rgb srgb;
     double alpha;
     std::uint32_t entity;

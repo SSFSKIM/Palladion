@@ -338,11 +338,11 @@ TEST(Prepare, RefusesWhatCannotBeJudged) {
                                return b;
                              }};
   EXPECT_EQ(error(overlay_only), "");
-  // Steps that differ only below float32 precision serialize equal and collapse.
+  // Steps that differ only below float32 precision as stored serialize equal and collapse.
   const Fixture near_equal{"near-equal", "", [] {
                              kit::Scene s(64, 32, 2);
                              s.overlay_rect(0, {0, 0, 32, 32}, {1, 1, 1}, 0.5, 7);
-                             s.overlay_rect(1, {0, 0, 32, 32}, {1, 1, 1}, 0.500000001, 7);
+                             s.overlay_rect(1, {1e-6, 0, 32, 32}, {1, 1, 1}, 0.500000001, 7);
                              Built b;
                              s.finish(b, "test:reinhard-w4", 2);
                              b.expect.width = 64;
