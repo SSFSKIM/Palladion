@@ -79,7 +79,7 @@ requirements and never relaxes a plan.
 4. When the L4 is down, `--owe l4` lands without that context. The debt is written on the
    pull request and must be cleared before the child closes.
 5. Documents go to `main` directly under the same lock:
-   `lockf -t 300 /Users/new/Developer/GitHub/Palladion/.git/palladion-land.lock <command>`.
+   `lockf -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
 
 ## Public repository
 
