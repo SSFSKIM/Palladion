@@ -8,7 +8,9 @@
 //   and v, a rate function's progress, an ExprClip's clip-local time; none elsewhere).
 // - Binding times are computed transitively, and every field marked `baked_sink` in
 //   the schema rejects a value that depends on a RuntimeInput
-//   (RUNTIME_INPUT_IN_BAKED_SINK). The walk is driven by the attribute through the
+//   (RUNTIME_INPUT_IN_BAKED_SINK): every ExprRef inside a table or union field's
+//   value, or the node a field naming ExprGraph nodes directly holds (a
+//   ParametricCurve coordinate). The walk is driven by the attribute through the
 //   binary schema, so a sink added to the schema needs no code here.
 #pragma once
 #include <cstdint>
@@ -19,10 +21,21 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/ir/diagnostics.h"
 
+namespace reflection {
+struct Object;
+struct Field;
+}  // namespace reflection
+
 namespace palladion::eval {
 
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
+/// attribute; a test passes another to show the walk honours whatever field the
+/// rule names, a table-valued one or one naming ExprGraph nodes directly.
+using SinkRule = std::function<bool(const reflection::Object& table, const reflection::Field& field)>;
+bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics, const SinkRule& is_sink);
 
 /// A baked sink holding expressions, as the walk found it.
 struct BakedSink {

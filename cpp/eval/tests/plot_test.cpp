@@ -99,5 +99,44 @@ TEST(PlotBreaks, DenseDiscontinuitiesExhaustTheBudget) {
   for (const PlotPiece& piece : r.pieces) EXPECT_EQ(std::floor(1 / piece.t0), std::floor(1 / piece.t1));
 }
 
+/// The budget is checked before each evaluation: none runs past it, and work left
+/// over is reported as truncation.
+TEST(PlotBreaks, TheBudgetIsCheckedBeforeEvaluating) {
+  Builder b;
+  const E x = b.param(0);
+  std::string error;
+  const std::uint32_t smooth[1] = {sin(x).id}, jumpy[1] = {tan(x).id};
+  auto ps = Program::compile(b.graph, smooth, 1, 0, error);
+  auto pj = Program::compile(b.graph, jumpy, 1, 0, error);
+  ASSERT_TRUE(ps && pj) << error;
+  const Interval params[1] = {};
+  const Box box{Interval::point(0), {}, params};
+  const auto none = plot_breaks(*ps, 0, 1, box, {.budget = 0});
+  EXPECT_TRUE(none.truncated);
+  EXPECT_TRUE(none.pieces.empty());
+  const auto one = plot_breaks(*ps, 0, 1, box, {.budget = 1});  // resolved by its one evaluation
+  EXPECT_FALSE(one.truncated);
+  ASSERT_EQ(one.pieces.size(), 1u);
+  const auto cut = plot_breaks(*pj, 0, 3, box, {.budget = 1});  // the pole at pi/2 needs more
+  EXPECT_TRUE(cut.truncated);
+  EXPECT_TRUE(cut.pieces.empty());
+}
+
+/// A value computed from NaN operands that is a number everywhere is plotted whole.
+TEST(PlotBreaks, ANumberFromNaNOperandsIsDrawn) {
+  Builder b;
+  const E x = b.param(0);
+  const E y = pow(sqrt(b.constant(-1)), b.constant(0)) * x;  // 1 * x
+  std::string error;
+  const std::uint32_t outputs[1] = {y.id};
+  auto p = Program::compile(b.graph, outputs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  const Interval params[1] = {};
+  const auto r = plot_breaks(*p, -1, 1, Box{Interval::point(0), {}, params});
+  ASSERT_EQ(r.pieces.size(), 1u);
+  EXPECT_EQ(r.pieces[0].t0, -1);
+  EXPECT_EQ(r.pieces[0].t1, 1);
+}
+
 }  // namespace
 }  // namespace palladion::eval

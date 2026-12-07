@@ -195,5 +195,55 @@ TEST(Loops, InvalidLoopsAreRefused) {
   }
 }
 
+/// A graph from a package is checked for shape before compile follows or remaps an
+/// operand: a node carrying both a, b, c and args, an operand out of range, a slot
+/// its op does not take, or a Param index that does not fit is refused, never
+/// remapped into a valid-looking node.
+TEST(GraphShape, MalformedNodesAreRefusedBeforeCompileFollowsThem) {
+  auto refused = [](Graph g, std::uint32_t output, std::string_view says) {
+    std::string error;
+    const std::uint32_t out[1] = {output};
+    EXPECT_FALSE(Program::compile(g, out, 1, 0, error)) << says;
+    EXPECT_NE(error.find(says), std::string::npos) << error;
+    EXPECT_TRUE(validate(g, 0, error).empty()) << says;
+  };
+  Graph base;
+  base.nodes.push_back({.op = ExprOp::Param});                                   // 0
+  base.nodes.push_back({.op = ExprOp::Const, .value = 1});                       // 1
+  base.nodes.push_back({.op = ExprOp::Const, .value = 2});                       // 2 (dead unless named)
+  {
+    Graph g = base;  // a loop with an out-of-range a beside its args
+    g.nodes.push_back({.op = ExprOp::Loop, .type = ExprType::Tuple, .a = 1000, .index = 2, .args = {1, 1}});
+    g.nodes.push_back({.op = ExprOp::LoopResult, .a = 3});
+    refused(g, 4, "lists its operands in args");
+  }
+  {
+    Graph g = base;  // a loop whose a names a node the outputs do not otherwise reach
+    g.nodes.push_back({.op = ExprOp::Loop, .type = ExprType::Tuple, .a = 2, .index = 2, .args = {1, 1}});
+    g.nodes.push_back({.op = ExprOp::LoopResult, .a = 3});
+    refused(g, 4, "lists its operands in args");
+  }
+  {
+    Graph g = base;  // args on an op that takes a and b
+    g.nodes.push_back({.op = ExprOp::Add, .a = 0, .b = 1, .args = {0, 1}});
+    refused(g, 3, "only a loop has args");
+  }
+  {
+    Graph g = base;  // an operand out of range
+    g.nodes.push_back({.op = ExprOp::Neg, .a = 99});
+    refused(g, 3, "does not precede it");
+  }
+  {
+    Graph g = base;  // a slot the op does not take
+    g.nodes.push_back({.op = ExprOp::Neg, .a = 0, .b = 1});
+    refused(g, 3, "takes 1 operand(s)");
+  }
+  {
+    Graph g;  // NodeFacts::params would wrap to 0
+    g.nodes.push_back({.op = ExprOp::Param, .index = 0xFFFFFFFFu});
+    refused(g, 0, "is not representable");
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval

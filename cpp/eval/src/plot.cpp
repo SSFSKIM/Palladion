@@ -22,6 +22,10 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
   // Depth first, left before right, so pieces come out in order.
   std::vector<PlotPiece> stack{{t0, t1}};
   while (!stack.empty()) {
+    if (evaluations >= options.budget) {  // ranges remain unresolved
+      out.truncated = true;
+      break;
+    }
     const PlotPiece r = stack.back();
     stack.pop_back();
     params[0] = Interval::of(r.t0, r.t1);
@@ -38,10 +42,6 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
       continue;
     }
     if (r.t1 - r.t0 <= resolution) continue;  // a break
-    if (evaluations >= options.budget) {
-      out.truncated = true;
-      continue;
-    }
     const double mid = r.t0 + (r.t1 - r.t0) * 0.5;
     if (!(r.t0 < mid && mid < r.t1)) continue;  // no double between: a break at this width
     stack.push_back({mid, r.t1});

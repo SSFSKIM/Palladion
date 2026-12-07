@@ -48,12 +48,13 @@ class Walker {
  public:
   using Visit = std::function<void(std::span<const std::uint32_t> outputs, const Context&)>;
 
-  explicit Walker(Visit visit)
+  Walker(Visit visit, SinkRule is_sink)
       : s_(ir::schema()),
         expr_ref_(&ir::object("palladion.schema.ExprRef")),
         node_(&ir::object("palladion.schema.Node")),
         expr_clip_(&ir::object("palladion.schema.ExprClip")),
-        visit_(std::move(visit)) {}
+        visit_(std::move(visit)),
+        is_sink_(std::move(is_sink)) {}
 
   void table(const reflection::Object& o, const flatbuffers::Table& t, Context ctx) {
     if (&o == expr_ref_) {
@@ -77,8 +78,7 @@ class Walker {
     for (const reflection::Field* f : ir::fields_by_id(o)) {
       Context c = ctx;
       c.path += "." + f->name()->str();
-      if (c.sink.empty() && ir::has_attribute(*f, "baked_sink"))
-        c.sink = std::string(short_name(o)) + "." + f->name()->str();
+      if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(short_name(o)) + "." + f->name()->str();
       if (&o == expr_clip_ && f->name()->string_view() == "value") c.params = 1;  // clip-local time
       const reflection::Type& type = *f->type();
       switch (type.base_type()) {
@@ -133,6 +133,7 @@ class Walker {
       Context c = ctx;
       c.path += std::string(".") + fname;
       c.params = params;
+      if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(name) + "." + fname;
       const std::uint32_t one[1] = {v};
       visit_(one, c);
     }
@@ -143,7 +144,12 @@ class Walker {
   const reflection::Object* node_;
   const reflection::Object* expr_clip_;
   Visit visit_;
+  SinkRule is_sink_;
 };
+
+bool baked_sink_attribute(const reflection::Object&, const reflection::Field& f) {
+  return ir::has_attribute(f, "baked_sink");
+}
 
 void locate(ir::Diagnostic& d, const schema::ScenePackage& pkg, const Context& ctx) {
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
@@ -178,6 +184,10 @@ std::optional<std::uint32_t> runtime_input_of(const Graph& g, std::uint32_t root
 }  // namespace
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  return validate_expressions(pkg, diagnostics, baked_sink_attribute);
+}
+
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   const Graph graph = from_schema(comp->expr());
@@ -219,7 +229,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
         return;
       }
     }
-  });
+  }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
   return ok;
 }
@@ -234,7 +244,7 @@ std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {
       return;
     }
     out.push_back({prefix, ctx.sink, {outputs.begin(), outputs.end()}});
-  });
+  }, baked_sink_attribute);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
   return out;
 }

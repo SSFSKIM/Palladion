@@ -66,7 +66,10 @@ struct FdStats {
 /// Checks d(output)/d(param `axis`) at `at` against Ridders' finite differences of
 /// the branch the point takes (every decision forced to its side at `at`), with a
 /// step that the interval evaluator shows to cross no discontinuity. FD15: within
-/// 1e-6 * max(1, |d|).
+/// 1e-6 * max(1, |d|). A point is left out only for the reference's sake: no step
+/// clear of a discontinuity, or differences that do not converge (a non-finite
+/// value nearby included). Where the reference resolves, forward mode must give a
+/// finite derivative that agrees.
 void check_derivative(const Program& p, std::span<const double> at, int axis, double time, const std::string& what,
                       FdStats& stats) {
   const std::size_t n = p.output_count();
@@ -96,7 +99,6 @@ void check_derivative(const Program& p, std::span<const double> at, int axis, do
   std::vector<double> q = params;
   std::vector<Dual> tmp(n);
   for (std::size_t o = 0; o < n; ++o) {
-    if (!std::isfinite(d[o].d[axis]) || !std::isfinite(d[o].v)) continue;
     auto f = [&](double s) {
       q[axis] = s;
       Decisions fd = forced;
@@ -121,7 +123,7 @@ TEST(Derivatives, S5ExpressionsAgreeWithFiniteDifferences) {
   for (const ReferenceExpr& e : testing::reference_expressions()) {
     const Program p = compile(e);
     FdStats stats;
-    for (const auto& s : testing::grid_points(e)) {
+    for (const auto& s : testing::sample_points(e)) {  // the grid, and each special point with neighbours
       const std::vector<double> at(s.begin(), s.begin() + e.params);
       for (std::uint32_t axis = 0; axis < e.params; ++axis) check_derivative(p, at, axis, e.time, e.id, stats);
     }
@@ -164,6 +166,30 @@ TEST(Derivatives, EachOperationAgreesWithFiniteDifferences) {
     EXPECT_GT(stats.checked, 600) << row.name;
     EXPECT_LE(stats.unresolved, 8) << row.name;
   }
+}
+
+/// Where a factor of a derivative rule is infinite but its function is constant
+/// (x^0 at x = 0, 0^y for y > 0), the derivative is 0, not 0 * inf.
+TEST(Derivatives, PowWhereTheFunctionIsConstant) {
+  Builder b;
+  const E x = b.param(0), y = b.param(1);
+  const E p = pow(x, y);
+  std::string error;
+  const std::uint32_t out[1] = {p.id};
+  auto prog = Program::compile(b.graph, out, 2, 0, error);
+  ASSERT_TRUE(prog) << error;
+  std::vector<Dual> d(1);
+  const double at0[2] = {0.0, 0.0};
+  prog->evaluate(Point{0, {}, at0}, d);
+  EXPECT_EQ(d[0].v, 1.0);
+  EXPECT_EQ(d[0].d[0], 0.0);  // x^0 = 1 for every x
+  const double at1[2] = {0.0, 2.5};
+  prog->evaluate(Point{0, {}, at1}, d);
+  EXPECT_EQ(d[0].d[0], 0.0);  // d/dx x^2.5 = 2.5 x^1.5 = 0 at 0
+  EXPECT_EQ(d[0].d[1], 0.0);  // 0^y = 0 for every y > 0
+  const double at2[2] = {0.0, 1.0};
+  prog->evaluate(Point{0, {}, at2}, d);
+  EXPECT_EQ(d[0].d[0], 1.0);
 }
 
 TEST(Evaluators, AgreeOnValuesBitForBit) {
@@ -282,6 +308,11 @@ class F32Eval {
       case ExprOp::Sqrt: { const float r = std::sqrt(A.v); un(r, 0.5f / r); } break;
       case ExprOp::Abs: un(std::fabs(A.v), A.v < 0 ? -1.0f : 1.0f); break;
       case ExprOp::Floor: o.v = std::floor(A.v); break;
+      case ExprOp::Ceil: o.v = std::ceil(A.v); break;
+      case ExprOp::Le: o.v = A.v <= B.v; break;
+      case ExprOp::Not: o.v = A.v == 0; break;
+      case ExprOp::And: o.v = A.v != 0 && B.v != 0; break;
+      case ExprOp::Or: o.v = A.v != 0 || B.v != 0; break;
       case ExprOp::Min: o = A.v < B.v ? A : B; break;
       case ExprOp::Max: o = B.v < A.v ? A : B; break;
       case ExprOp::Lt: o.v = A.v < B.v; break;
@@ -322,37 +353,101 @@ class F32Eval {
   std::map<std::uint32_t, std::vector<F32>> results_;
 };
 
+/// The f32 evaluation at a point against the bound: where the bound is finite, the
+/// value and each tangent lie within it; where it is not, the point is the CPU's.
+/// Returns the outputs checked, and counts those with no finite bound.
+int check_bound(const Graph& g, std::span<const std::uint32_t> outputs, const Program& p, double time,
+                std::span<const double> at, std::uint32_t params, int& unbounded, const std::string& what) {
+  std::vector<Dual> v(outputs.size());
+  std::vector<Err> err(outputs.size());
+  p.bound(Point{time, {}, at}, v, err);
+  const F32Eval f(g, time, at);
+  int checked = 0;
+  for (std::size_t k = 0; k < outputs.size(); ++k) {
+    if (err[k].unbounded) {
+      ++unbounded;
+      continue;
+    }
+    ++checked;
+    const F32& r = f[outputs[k]];
+    auto within = [&](double got, double want, double bound) {
+      return same(got, want) || std::fabs(got - want) <= bound;
+    };
+    // A first-order bound for the loosest GPU paths holds for a correctly rounded
+    // f32 evaluation (S5's check then widens its tolerance to 2x it).
+    EXPECT_TRUE(within(r.v, v[k].v, err[k].v))
+        << what << " output " << k << " at " << at[0] << ": f32 " << r.v << ", f64 " << v[k].v << ", bound " << err[k].v;
+    for (std::uint32_t t = 0; t < params; ++t)
+      EXPECT_TRUE(within(r.d[t], v[k].d[t], err[k].d[t]))
+          << what << " output " << k << " d/dp" << t << " at " << at[0] << ": f32 " << r.d[t] << ", f64 " << v[k].d[t]
+          << ", bound " << err[k].d[t];
+  }
+  return checked;
+}
+
 TEST(F32Bound, HoldsForAnF32EvaluationOnTheCpu) {
   std::vector<ReferenceExpr> exprs = testing::reference_expressions();
   exprs.push_back(testing::epicycles(200));
   for (const ReferenceExpr& e : exprs) {
     const Program p = compile(e);
-    std::vector<Dual> v(3);
-    std::vector<Err> err(3);
-    int checked = 0;
-    for (const auto& s : testing::sample_points(e)) {
-      const std::span<const double> at(s.data(), e.params);
-      Decisions near;
-      near.near_margin = 1.0 / 65536;  // S5's NEAR_REL: a decision at its threshold may flip in f32
-      p.bound(Point{e.time, {}, at}, v, err, &near);
-      if (!near.near.empty()) continue;
-      const F32Eval f(e.graph, e.time, at);
-      for (int k = 0; k < 3; ++k) {
-        const F32& g = f[e.outputs[k]];
-        if (!std::isfinite(v[k].v) || !std::isfinite(g.v)) continue;
-        ++checked;
-        // A first-order bound for the loosest GPU paths holds for a correctly
-        // rounded f32 evaluation (S5's check then widens its tolerance to 2x it).
-        EXPECT_LE(std::fabs(double(g.v) - v[k].v), err[k].v)
-            << e.id << " output " << k << " at " << s[0] << ", " << s[1];
-        for (std::uint32_t t = 0; t < e.params; ++t) {
-          if (!std::isfinite(v[k].d[t]) || !std::isfinite(g.d[t]) || !std::isfinite(err[k].d[t])) continue;
-          EXPECT_LE(std::fabs(double(g.d[t]) - v[k].d[t]), err[k].d[t])
-              << e.id << " output " << k << " d/dp" << t << " at " << s[0] << ", " << s[1];
-        }
-      }
-    }
+    int checked = 0, unbounded = 0;
+    // Every registered point, thresholds and their neighbours included: where a
+    // decision may flip in f32 the bound covers the other side.
+    for (const auto& s : testing::sample_points(e))
+      checked += check_bound(e.graph, e.outputs, p, e.time, std::span<const double>(s.data(), e.params), e.params,
+                             unbounded, e.id);
     EXPECT_GT(checked, 0) << e.id;
+    EXPECT_LE(unbounded, checked / 100 + 3) << e.id << ": " << unbounded << " outputs with no finite bound";
+  }
+}
+
+/// Cancellation, and thresholds and poles an operand's f32 error can reach: in f32,
+/// (1e8 + x) - 1e8 is 0 at x = 1.25 (1e8's ulp is 8), in f64 1.25.
+TEST(F32Bound, CoversCancellationThresholdsAndPoles) {
+  Builder b;
+  const E x = b.param(0);
+  const E c = (b.constant(1e8) + x) - 1e8;  // x, cancelled
+  struct Case {
+    const char* what;
+    E e;
+    bool unbounded_at_125;  // at x = 1.25
+  };
+  const Case cases[] = {
+      {"cancelled * 3", c * 3.0, false},
+      {"floor", floor(c), false},
+      {"ceil", b.op(ExprOp::Ceil, c), false},
+      {"select on c < 1", select(lt(c, b.constant(1)), b.constant(10), x * 20.0), false},
+      {"not, and, or", select(b.op(ExprOp::Or, b.op(ExprOp::Not, lt(c, b.constant(1))), eq(c, b.constant(0))),
+                              x, -x), false},
+      {"abs", abs(c - 1.25) * x, false},
+      {"min", min(x, c), false},
+      {"max", max(x * 0.5, c), false},
+      {"division by c - 1.25", 1.0 / (c - 1.25), true},
+      {"sqrt of c - 1.25", sqrt(c - 1.25), true},
+      {"log of c - 1.25", log(c - 1.25), true},
+      {"tan near its pole", tan(c * 1.2566370614359172), true},  // 1.25 * that is pi/2
+  };
+  for (const Case& k : cases) {
+    std::string error;
+    const std::uint32_t out[1] = {k.e.id};
+    auto p = Program::compile(b.graph, out, 1, 0, error);
+    ASSERT_TRUE(p) << k.what << ": " << error;
+    int unbounded = 0, checked = 0;
+    for (int i = -300; i <= 300; ++i) {
+      const double at[1] = {i / 100.0 + (i % 7) * 1e-3};
+      checked += check_bound(b.graph, out, *p, 0, at, 1, unbounded, k.what);
+    }
+    const double at[1] = {1.25};
+    std::vector<Dual> v(1);
+    std::vector<Err> err(1);
+    p->bound(Point{0, {}, at}, v, err);
+    EXPECT_EQ(err[0].unbounded, k.unbounded_at_125) << k.what;
+    // A pole within reach at every point of the sweep leaves the whole sweep to the
+    // CPU; a threshold never does.
+    if (k.unbounded_at_125)
+      EXPECT_GT(checked + unbounded, 600) << k.what;
+    else
+      EXPECT_EQ(checked, 601) << k.what;
   }
 }
 

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdio>
 #include <random>
 
 #include "palladion/eval/expr_program.h"
@@ -128,6 +129,158 @@ TEST(Intervals, S5ExpressionsContainTheirSampledValues) {
     }
     EXPECT_EQ(failures, 0) << e.id;
   }
+}
+
+Interval over(E y, double lo, double hi);
+
+// ---------------------------------------------------------------- composed expressions
+
+constexpr double kSpecials[] = {0.0, -0.0, 1.0, -1.0, 0.5, 2.0, -3.0, 1.5707963267948966, 1e300, -1e-300,
+                                INFINITY, -INFINITY, NAN};
+
+/// Random scalar expressions over Params 0 and 1 and special constants, every op
+/// that takes and gives numbers composed with every other, conditions included.
+class RandomExprs {
+ public:
+  RandomExprs(Builder& b, std::mt19937_64& rng) : b_(b), rng_(rng) {}
+
+  E number(int depth) {
+    if (depth == 0 || rng_() % 5 == 0) return leaf();
+    static constexpr ExprOp kUnary[] = {ExprOp::Neg,  ExprOp::Sin,  ExprOp::Cos,  ExprOp::Tan,  ExprOp::Asin,
+                                        ExprOp::Acos, ExprOp::Atan, ExprOp::Sinh, ExprOp::Cosh, ExprOp::Tanh,
+                                        ExprOp::Exp,  ExprOp::Log,  ExprOp::Sqrt, ExprOp::Abs,  ExprOp::Floor,
+                                        ExprOp::Ceil};
+    static constexpr ExprOp kBinary[] = {ExprOp::Add, ExprOp::Sub,   ExprOp::Mul, ExprOp::Div,
+                                         ExprOp::Pow, ExprOp::Atan2, ExprOp::Min, ExprOp::Max};
+    switch (rng_() % 9) {
+      case 0: return select(condition(depth - 1), number(depth - 1), number(depth - 1));
+      case 1:
+      case 2:
+      case 3: return b_.op(kUnary[rng_() % std::size(kUnary)], number(depth - 1));
+      default: return b_.op(kBinary[rng_() % std::size(kBinary)], number(depth - 1), number(depth - 1));
+    }
+  }
+
+  E condition(int depth) {
+    static constexpr ExprOp kCompare[] = {ExprOp::Lt, ExprOp::Le, ExprOp::Eq};
+    switch (depth > 0 ? rng_() % 6 : 5) {
+      case 0: return b_.op(ExprOp::Not, condition(depth - 1));
+      case 1: return b_.op(ExprOp::And, condition(depth - 1), condition(depth - 1));
+      case 2: return b_.op(ExprOp::Or, condition(depth - 1), condition(depth - 1));
+      default: return b_.op(kCompare[rng_() % std::size(kCompare)], number(depth), number(depth));
+    }
+  }
+
+ private:
+  E leaf() {
+    switch (rng_() % 4) {
+      case 0: return b_.param(0);
+      case 1: return b_.param(1);
+      default: return b_.constant(kSpecials[rng_() % std::size(kSpecials)]);
+    }
+  }
+
+  Builder& b_;
+  std::mt19937_64& rng_;
+};
+
+std::string describe(const Graph& g, std::uint32_t i) {
+  const ExprNode& n = g.nodes[i];
+  if (n.op == ExprOp::Const) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%g", n.value);
+    return buf;
+  }
+  if (n.op == ExprOp::Param) return n.index == 0 ? "x" : "y";
+  std::string s = std::string(schema::EnumNameExprOp(n.op)) + "(";
+  const auto ops = n.operands();
+  for (std::size_t k = 0; k < ops.size(); ++k) s += (k ? ", " : "") + describe(g, ops[k]);
+  return s + ")";
+}
+
+/// A parameter's box: a point (special or not), a range between specials, a narrow
+/// or wide range, one straddling or ending at zero, or an unbounded one.
+Interval composed_box(std::mt19937_64& rng) {
+  std::uniform_real_distribution<double> d(-4, 4);
+  const double a = d(rng), c = d(rng);
+  auto special = [&] {
+    double v;
+    do v = kSpecials[rng() % std::size(kSpecials)];
+    while (std::isnan(v));
+    return v;
+  };
+  switch (rng() % 8) {
+    case 0: return Interval::point(special());
+    case 1: return Interval::point(a);
+    case 2: {
+      const double p = special(), q = special();
+      return Interval::of(std::min(p, q), std::max(p, q));
+    }
+    case 3: return Interval::of(-std::fabs(a) * 1e-3, std::fabs(c) * 1e-3);
+    case 4: return Interval::of(rng() % 2 ? -0.0 : 0.0, std::fabs(a));
+    case 5: return Interval::of(-std::fabs(a), rng() % 2 ? -0.0 : 0.0);
+    case 6: return rng() % 2 ? Interval::of(a, INFINITY) : Interval::of(-INFINITY, a);
+    default: return Interval::of(std::min(a, c), std::max(a, c));
+  }
+}
+
+/// Every node of random composed expressions, over random boxes: each value the
+/// value rule computes at a point of the box (signed zeros, infinities and NaN
+/// operands from inner nodes included) lies in the node's enclosure.
+TEST(Intervals, ComposedExpressionsContainTheirSampledValues) {
+  std::mt19937_64 rng(20261207);
+  int failures = 0, checked = 0;
+  for (int trial = 0; trial < 10000 && failures < 10; ++trial) {
+    Builder b;
+    RandomExprs gen(b, rng);
+    gen.number(1 + static_cast<int>(rng() % 6));
+    std::vector<std::uint32_t> outputs;
+    for (std::uint32_t i = 0; i < b.graph.nodes.size(); ++i) outputs.push_back(i);
+    std::string error;
+    auto p = Program::compile(b.graph, outputs, 2, 0, error);
+    ASSERT_TRUE(p) << error;
+    for (int box_trial = 0; box_trial < 4; ++box_trial) {
+      const std::vector<Interval> box{composed_box(rng), composed_box(rng)};
+      std::vector<Interval> iv(outputs.size());
+      p->evaluate(Box{Interval::point(0), {}, box}, iv);
+      std::vector<double> v(outputs.size());
+      for (const auto& pt : points_in(box, rng, 24)) {
+        p->evaluate(Point{0, {}, pt}, v);
+        for (std::size_t k = 0; k < v.size(); ++k) {
+          ++checked;
+          if (iv[k].contains(v[k])) continue;
+          if (++failures <= 10)
+            ADD_FAILURE() << describe(b.graph, outputs[k]) << " = " << v[k] << " at (" << pt[0] << ", " << pt[1]
+                          << ") is outside [" << iv[k].lo << ", " << iv[k].hi << "]"
+                          << (iv[k].may_be_nan ? " (may be NaN)" : "") << " over x in [" << box[0].lo << ", "
+                          << box[0].hi << "], y in [" << box[1].lo << ", " << box[1].hi << "]";
+        }
+      }
+    }
+  }
+  EXPECT_EQ(failures, 0);
+  EXPECT_GT(checked, 100000);
+}
+
+/// The two reported escapes: a signed zero consumed by division, and a NaN operand
+/// that pow maps to a number.
+TEST(Intervals, SignedZerosAndNumbersFromNaN) {
+  Builder b;
+  const E x = b.param(0);
+  // abs(-0.0) is +0, so 1 / abs(-0.0) is +inf.
+  const E inv = 1.0 / abs(b.constant(-0.0));
+  const Interval r = over(inv, 0, 0);
+  EXPECT_TRUE(r.contains(INFINITY)) << r.lo << ", " << r.hi;
+  // A zero point stands for both zeros: 1 / x over x = [0, 0] holds both infinities.
+  const Interval z = over(1.0 / x, -0.0, -0.0);
+  EXPECT_TRUE(z.contains(INFINITY) && z.contains(-INFINITY));
+  // pow(NaN, 0) = 1 and pow(1, NaN) = 1.
+  const E nan = sqrt(b.constant(-1));
+  const Interval one = over(pow(nan, b.constant(0)), 0, 1);
+  EXPECT_TRUE(one.is_point() && one.lo == 1 && !one.may_be_nan);
+  EXPECT_TRUE(over(pow(b.constant(1), nan), 0, 1).contains(1.0));
+  const Interval mixed = over(pow(nan, x), -1, 1);  // 1 at x = 0, NaN elsewhere
+  EXPECT_TRUE(mixed.contains(1.0) && mixed.may_be_nan);
 }
 
 Interval over(E y, double lo, double hi) {

@@ -37,9 +37,18 @@ struct Dual {
 /// registered first-order model of S5 (u = 2^-24 per rounding; sin and cos carry
 /// 2^-21 * max(1, |x|/pi) absolute, the loosest GPU fast path; exp (2 + 1.2|x|) ulp;
 /// log 2^-21 absolute + 3 ulp; division and sqrt 3 ulp), extended to every op.
+///
+/// The operands' propagated errors are also what finds a threshold or pole within
+/// reach of the f32 evaluation. A threshold (floor, ceil, a comparison, abs's sign,
+/// min's and max's choice, a select's branch, atan2's cut) widens the bound by the
+/// jump the other side gives. A pole or a domain edge (division by a denominator
+/// that may reach zero, log, sqrt, pow, asin, acos and tan at theirs, atan2 at the
+/// origin) has no finite bound: `unbounded` is set, every bound is +inf, and the f32
+/// evaluation cannot stand in for the CPU's at this point (FD11).
 struct Err {
   double v = 0;
   std::array<double, kTangents> d{};
+  bool unbounded = false;
 };
 
 /// An enclosure of every value the f64 evaluator produces over a box of inputs.

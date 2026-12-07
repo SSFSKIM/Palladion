@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -82,6 +83,28 @@ std::string at(std::uint32_t i, const ExprNode& n) {
 
 }  // namespace
 
+std::string shape_error(const ExprNode& n, std::uint32_t i) {
+  const OpRow* row = find_op(static_cast<std::uint32_t>(n.op));
+  if (row == nullptr) return "expression node " + std::to_string(i) + ": unknown op " + std::to_string(int(n.op));
+  auto fail = [&](const std::string& what) { return at(i, n) + ": " + what; };
+  if (row->flags & kVariadic) {
+    if (n.a != kNone || n.b != kNone || n.c != kNone) return fail("a loop lists its operands in args");
+    if (n.args.empty() || n.args.size() % 2 != 0) return fail("a loop has m initial values and m updates, m >= 1");
+  } else {
+    if (!n.args.empty()) return fail("only a loop has args");
+    const std::uint32_t slots[3] = {n.a, n.b, n.c};
+    for (std::uint32_t k = 0; k < 3; ++k)
+      if ((k < row->arity) != (slots[k] != kNone))
+        return fail("takes " + std::to_string(row->arity) + " operand(s) in a, b, c");
+  }
+  for (std::uint32_t o : n.operands())
+    if (o >= i) return fail("an operand does not precede it (topological order)");
+  // NodeFacts::params counts Param indices from 1.
+  if (n.op == ExprOp::Param && n.index == std::numeric_limits<std::uint32_t>::max())
+    return fail("Param index " + std::to_string(n.index) + " is not representable");
+  return {};
+}
+
 std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, std::string& error) {
   const auto& nodes = graph.nodes;
   std::vector<NodeFacts> facts(nodes.size());
@@ -91,25 +114,18 @@ std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, s
   };
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     const ExprNode& n = nodes[i];
+    if (std::string e = shape_error(n, i); !e.empty()) {
+      error = e;
+      return {};
+    }
     const OpRow* row = find_op(static_cast<std::uint32_t>(n.op));
-    if (row == nullptr) return fail(i, "unknown op " + std::to_string(int(n.op)));
     NodeFacts& f = facts[i];
     if (row->flags & kVariadic) {
-      if (n.a != kNone || n.b != kNone || n.c != kNone) return fail(i, "a loop lists its operands in args");
-      if (n.args.empty() || n.args.size() % 2 != 0) return fail(i, "a loop has m initial values and m updates, m >= 1");
       if (n.type != ExprType::Tuple) return fail(i, "a loop's type is Tuple");
       if (n.index >= (1u << 24)) return fail(i, "the trip count is 2^24 or more (f32 counts below 2^24 exactly)");
       f.states = static_cast<std::uint32_t>(n.args.size() / 2);
-    } else {
-      if (!n.args.empty()) return fail(i, "only a loop has args");
-      const std::uint32_t slots[3] = {n.a, n.b, n.c};
-      for (std::uint32_t k = 0; k < 3; ++k)
-        if ((k < row->arity) != (slots[k] != kNone))
-          return fail(i, "takes " + std::to_string(row->arity) + " operand(s) in a, b, c");
     }
     const std::vector<std::uint32_t> ops = n.operands();
-    for (std::uint32_t o : ops)
-      if (o >= i) return fail(i, "an operand does not precede it (topological order)");
 
     // Types.
     if (row->flags & kVariadic) {

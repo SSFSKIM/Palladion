@@ -56,6 +56,12 @@ struct NodeFacts {
 /// the first offending node and the result is empty.
 std::vector<NodeFacts> validate(const Graph& graph, std::uint32_t input_count, std::string& error);
 
+/// The node's own shape, checked before anything follows its operands: a known op;
+/// a loop's operands in `args` (m initial values, m updates) and none in a, b, c;
+/// any other op's in a, b, c as its row's arity says and no `args`; every operand
+/// before the node (index `i`); a representable Param index. Empty when it holds.
+std::string shape_error(const ExprNode& n, std::uint32_t i);
+
 /// C++ construction of graphs, hash-consed like the Python tracer (tests, fixtures,
 /// K8's kernels). Loop leaves bind to the innermost loop: a body built inside
 /// another must take an enclosing loop's values as states of its own.

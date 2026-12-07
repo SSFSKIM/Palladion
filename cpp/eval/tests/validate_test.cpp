@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <set>
 
+#include <flatbuffers/reflection.h>
+
 #include "palladion/eval/validate.h"
+#include "palladion/ir/schema.h"
 
 namespace palladion::eval {
 namespace {
@@ -51,14 +54,17 @@ struct Pkg {
     return v;
   }
 
-  ir::Diagnostics validate() {
+  ir::Diagnostics validate(const SinkRule* is_sink = nullptr) {
     pkg->composition->expr = to_schema(b.graph);
     flatbuffers::FlatBufferBuilder fbb;
     fbb.ForceDefaults(true);
     fbb.Finish(S::ScenePackage::Pack(fbb, pkg.get()));
     bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
     ir::Diagnostics d;
-    validate_expressions(*S::GetScenePackage(bytes.data()), d);
+    if (is_sink)
+      validate_expressions(*S::GetScenePackage(bytes.data()), d, *is_sink);
+    else
+      validate_expressions(*S::GetScenePackage(bytes.data()), d);
     return d;
   }
 
@@ -191,6 +197,34 @@ TEST(BakedSinks, RuntimeInputsAreFineWhereValuesAreEvaluatedAtRunTime) {
   prop->value = p.ref(p.b.runtime_input(0) * p.b.time());
   n.properties.push_back(std::move(prop));
   EXPECT_TRUE(p.validate().items().empty());
+}
+
+/// The walk applies the sink rule to every field that names expressions, a field
+/// naming ExprGraph nodes directly included: marking a curve's y (only the
+/// annotation changes) refuses the slider there.
+TEST(BakedSinks, AFieldNamingNodesDirectlyHonoursTheMark) {
+  Pkg p;
+  p.node(group(), 1);
+  S::ParametricCurveT curve;
+  curve.x = p.b.param(0).id;
+  curve.y = (p.b.param(0) * p.b.runtime_input(0)).id;
+  S::Path2DT path;
+  path.source.Set(std::move(curve));
+  S::NodeKindUnion k;
+  k.Set(std::move(path));
+  p.node(std::move(k), 4);
+  EXPECT_TRUE(p.validate().items().empty());  // unmarked: evaluated at run time
+
+  const SinkRule y_marked = [](const reflection::Object& o, const reflection::Field& f) {
+    return ir::has_attribute(f, "baked_sink") ||
+           (o.name()->string_view() == "palladion.schema.ParametricCurve" && f.name()->string_view() == "y");
+  };
+  const ir::Diagnostics d = p.validate(&y_marked);
+  ASSERT_EQ(d.items().size(), 1u);
+  const ir::Diagnostic& x = d.items()[0];
+  EXPECT_EQ(x.code->code, "RUNTIME_INPUT_IN_BAKED_SINK");
+  EXPECT_NE(x.message.find("ParametricCurve.y is baked"), std::string::npos) << x.message;
+  EXPECT_EQ(x.line, 4u);
 }
 
 TEST(Consumers, DomainParametersMatchTheField) {

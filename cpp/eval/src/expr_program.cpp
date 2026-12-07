@@ -1,6 +1,8 @@
 #include "palladion/eval/expr_program.h"
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <utility>
 
 namespace palladion::eval {
@@ -23,13 +25,13 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
     stack.pop_back();
     if (live[x]) continue;
     live[x] = 1;
-    for (std::uint32_t o : src[x].operands()) {
-      if (o >= x) {
-        error = "expression node " + std::to_string(x) + ": an operand does not precede it (topological order)";
-        return std::nullopt;
-      }
-      stack.push_back(o);
+    // The shape first: what the remapping below follows must be in range and the
+    // op's own (a malformed node may carry both a, b, c and args).
+    if (std::string e = shape_error(src[x], x); !e.empty()) {
+      error = e;
+      return std::nullopt;
     }
+    for (std::uint32_t o : src[x].operands()) stack.push_back(o);
   }
   std::vector<std::uint32_t> to_live(src.size(), kNone), from_live;
   Graph sub;
@@ -219,6 +221,17 @@ struct Run {
     return -1;
   }
 
+  /// A value whose reach leaves f32's range overflows there, and a bound that came
+  /// out NaN bounds nothing: neither has a finite bound.
+  static Err finish(Err e, const Dual& r) {
+    if (std::isnan(e.v) || (std::isfinite(r.v) && std::fabs(r.v) + e.v > FLT_MAX)) e.unbounded = true;
+    if (e.unbounded) {
+      e.v = INFINITY;
+      e.d.fill(INFINITY);
+    }
+    return e;
+  }
+
   static double value_of(const T& x) {
     if constexpr (std::is_same_v<D, DualD>) return x.v;
     else if constexpr (std::is_same_v<D, BoundD>) return x.v.v;
@@ -250,7 +263,11 @@ struct Run {
         xe[k] = x[k].e;
       }
       const Dual r = row.derivative(xd, ctx);
-      return T{r, row.f32_bound(xd, xe, r, ctx)};
+      Err e = row.f32_bound(xd, xe, r, ctx);
+      // An operand with no finite bound leaves none here (Select's rule decides its own).
+      if (row.op != ExprOp::Select)
+        for (int k = 0; k < 3; ++k) e.unbounded |= xe[k].unbounded;
+      return T{r, finish(e, r)};
     }
   }
 
@@ -282,7 +299,7 @@ struct Run {
       else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&b, ctx);
       else {
         const Dual v = row.derivative(&b, ctx);
-        return T{v, row.f32_bound(&b, nullptr, v, ctx)};
+        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v)};
       }
     }
   }
