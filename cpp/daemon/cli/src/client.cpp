@@ -1,0 +1,793 @@
+#include "palladion/daemon/cli/client.h"
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <sys/ucred.h>
+#endif
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <optional>
+#include <regex>
+#include <sstream>
+
+#include "palladion/daemon/ipc/frame.h"
+#include "palladion/daemon/ipc/socket.h"
+#include "palladion/daemon/ipc/wire.h"
+
+namespace palladion::daemon::cli {
+
+namespace wire = palladion::daemon::wire;
+namespace ipc = palladion::daemon::ipc;
+using Clock = std::chrono::steady_clock;
+using K = DaemonError::Kind;
+
+namespace {
+
+std::string errno_text(int e) { return std::strerror(e); }
+
+Clock::time_point after(double seconds) {
+  return Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
+}
+
+int ms_until(Clock::time_point end) {
+  const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - Clock::now()).count();
+  return left <= 0 ? 0 : int(std::min<long long>(left, 1 << 30));
+}
+
+// (pid, uid) of the process at the other end of a connected Unix socket.
+bool peer(int fd, int& pid, uid_t& uid) {
+#ifdef __APPLE__
+  pid_t p = 0;
+  socklen_t len = sizeof p;
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &p, &len) != 0) return false;
+  gid_t g;
+  if (getpeereid(fd, &uid, &g) != 0) return false;
+  pid = p;
+  return true;
+#else
+  ucred c{};
+  socklen_t len = sizeof c;
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &c, &len) != 0) return false;
+  pid = c.pid;
+  uid = c.uid;
+  return true;
+#endif
+}
+
+fs::path self_path() {
+#ifdef __APPLE__
+  char buf[4096];
+  uint32_t n = sizeof buf;
+  if (_NSGetExecutablePath(buf, &n) == 0) return fs::weakly_canonical(buf);
+  return {};
+#else
+  std::error_code ec;
+  return fs::read_symlink("/proc/self/exe", ec);
+#endif
+}
+
+std::vector<std::uint8_t> message(const std::function<flatbuffers::Offset<wire::Message>(flatbuffers::FlatBufferBuilder&)>& make) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(make(fbb), wire::MessageIdentifier());
+  return ipc::message_frame(fbb);
+}
+
+std::vector<std::uint8_t> hello(const std::string& build_id, const std::string& who) {
+  return message([&](flatbuffers::FlatBufferBuilder& f) {
+    const std::string proto(ipc::protocol_id());
+    auto h = wire::CreateHelloDirect(f, build_id.c_str(), proto.c_str(), who.c_str());
+    return wire::CreateMessage(f, wire::Body::Hello, h.Union());
+  });
+}
+
+std::vector<std::uint8_t> submit(std::uint64_t request, const std::string& job, const Roots& roots,
+                                 std::span<const std::uint8_t> payload, const std::vector<std::uint64_t>& sizes) {
+  return message([&](flatbuffers::FlatBufferBuilder& f) {
+    auto r = wire::CreateRootsDirect(f, roots.project.empty() ? nullptr : roots.project.c_str(),
+                                     roots.cache.empty() ? nullptr : roots.cache.c_str(),
+                                     roots.blobs.empty() ? nullptr : roots.blobs.c_str(),
+                                     roots.output.empty() ? nullptr : roots.output.c_str());
+    std::vector<std::uint8_t> p(payload.begin(), payload.end());
+    auto s = wire::CreateSubmitDirect(f, request, job.c_str(), r, &p, &sizes);
+    return wire::CreateMessage(f, wire::Body::Submit, s.Union());
+  });
+}
+
+const char* status_name(wire::JobStatus s) { return wire::EnumNameJobStatus(s); }
+
+}  // namespace
+
+// ------------------------------------------------------------------ free functions
+
+Roots Roots::for_project(const fs::path& project, const fs::path& output) {
+  Roots r;
+  r.project = fs::absolute(project).lexically_normal();
+  const char* c = std::getenv("PALLADION_CACHE_DIR");
+  r.cache = c && *c ? fs::absolute(c).lexically_normal() : r.project / ".palladion-cache";
+  if (!output.empty()) r.output = fs::absolute(output).lexically_normal();
+  return r;
+}
+
+fs::path default_daemon() {
+  if (const char* d = std::getenv("PALLADION_DAEMON"); d && *d) return d;
+  return self_path().parent_path() / "palladiond";
+}
+
+std::string build_id_of(const fs::path& daemon) {
+  if (!fs::exists(daemon))
+    throw DaemonError("no palladiond at " + daemon.string() + ": build it, or name one with $PALLADION_DAEMON");
+  int p[2];
+  if (pipe(p) != 0) throw DaemonError("pipe: " + errno_text(errno));
+  const pid_t pid = fork();
+  if (pid < 0) throw DaemonError("fork: " + errno_text(errno));
+  if (pid == 0) {
+    dup2(p[1], 1);
+    ::close(p[0]);
+    ::close(p[1]);
+    execl(daemon.c_str(), daemon.c_str(), "--print-build-id", static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  ::close(p[1]);
+  std::string out;
+  char buf[256];
+  for (ssize_t n; (n = read(p[0], buf, sizeof buf)) > 0 || (n < 0 && errno == EINTR);)
+    if (n > 0) out.append(buf, std::size_t(n));
+  ::close(p[0]);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || !std::regex_match(out, std::regex("[0-9a-f]{64}")))
+    throw DaemonError(daemon.string() + " --print-build-id failed: " + out);
+  return out;
+}
+
+fs::path runtime_dir() {
+  if (const char* d = std::getenv("PALLADION_RUNTIME_DIR"); d && *d) return d;
+  return fs::path("/tmp") / ("palladion-" + std::to_string(getuid()));
+}
+
+fs::path socket_path(const std::string& build_id, const fs::path& directory) {
+  return (directory.empty() ? runtime_dir() : directory) / ("palladiond-" + build_id.substr(0, 32) + ".sock");
+}
+
+// ------------------------------------------------------------------ Client
+
+Client::Client(ClientOptions options) : o_(std::move(options)) {
+  if (o_.daemon.empty()) o_.daemon = default_daemon();
+  o_.daemon = fs::absolute(o_.daemon);
+  build_id_ = build_id_of(o_.daemon);
+  socket_ = o_.socket.empty() ? socket_path(build_id_) : o_.socket;
+  if (socket_.native().size() > ipc::kMaxSocketPath)
+    throw DaemonError("the socket path " + socket_.string() + " is " + std::to_string(socket_.native().size()) +
+                      " bytes, over this platform's limit of " + std::to_string(ipc::kMaxSocketPath) +
+                      ": set PALLADION_RUNTIME_DIR to a shorter directory");
+}
+
+Client::~Client() { close(); }
+
+void Client::report(const std::string& line) const {
+  if (o_.report) o_.report(line);
+  else std::fprintf(stderr, "palladion: %s\n", line.c_str());
+}
+
+void Client::close() {
+  if (fd_ >= 0) ::close(fd_);
+  fd_ = -1;
+  rbuf_.clear();
+}
+
+fs::path Client::log_path() const { return socket_.string() + ".log"; }
+
+std::string Client::log_tail() const {
+  std::ifstream f(log_path());
+  std::stringstream s;
+  s << f.rdbuf();
+  std::string t = s.str();
+  if (t.size() > 2000) t = t.substr(t.size() - 2000);
+  while (!t.empty() && (t.back() == '\n' || t.back() == ' ')) t.pop_back();
+  return t;
+}
+
+void Client::check_runtime_dir(bool create) {
+  const fs::path dir = socket_.parent_path();
+  if (create) {
+    std::error_code ec;
+    fs::create_directories(dir.parent_path(), ec);
+    if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
+      throw DaemonError("cannot create the runtime directory " + dir.string() + ": " + errno_text(errno));
+  }
+  struct stat st {};
+  if (::stat(dir.c_str(), &st) != 0) {
+    if (errno == ENOENT) return;  // nobody has started a daemon here yet
+    throw DaemonError("cannot read the runtime directory " + dir.string() + ": " + errno_text(errno));
+  }
+  if (st.st_uid != getuid())
+    throw DaemonError("the runtime directory " + dir.string() + " belongs to uid " + std::to_string(st.st_uid) +
+                      ", not to this user: a daemon there is not ours to use (set PALLADION_RUNTIME_DIR)");
+  if (st.st_mode & 077) {
+    char mode[8];
+    std::snprintf(mode, sizeof mode, "%o", unsigned(st.st_mode & 0777));
+    throw DaemonError("the runtime directory " + dir.string() + " has mode " + mode +
+                      "; it must be 700, since other users could reach the sockets in it (chmod 700 it, or set "
+                      "PALLADION_RUNTIME_DIR)");
+  }
+}
+
+// A connected socket of this user's daemon, or -1 when nobody listens. Bounded by hello_timeout.
+int Client::try_connect() {
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) throw DaemonError("socket: " + errno_text(errno));
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef __APPLE__
+  int one = 1;
+  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+  sockaddr_un a{};
+  a.sun_family = AF_UNIX;
+  std::memcpy(a.sun_path, socket_.c_str(), socket_.native().size());
+  const int flags = fcntl(fd, F_GETFL);
+  fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  int rc = ::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+  if (rc != 0 && (errno == EINPROGRESS || errno == EAGAIN)) {
+    // A listener whose backlog is full: wait for it to accept, at most hello_timeout.
+    pollfd p{fd, POLLOUT, 0};
+    const int n = poll(&p, 1, int(o_.hello_timeout * 1000));
+    if (n == 0) {
+      ::close(fd);
+      throw DaemonError(unresponsive("a connection"));
+    }
+    int err = 0;
+    socklen_t len = sizeof err;
+    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
+    if (err == EAGAIN) {  // still full: try once more, blocking for the rest of the budget
+      ::close(fd);
+      throw DaemonError(unresponsive("a connection"));
+    }
+    rc = err == 0 ? 0 : -1;
+    errno = err;
+  }
+  if (rc != 0) {
+    const int e = errno;
+    ::close(fd);
+    if (e == ENOENT || e == ECONNREFUSED) return -1;
+    throw DaemonError("cannot connect to " + socket_.string() + ": " + errno_text(e));
+  }
+  fcntl(fd, F_SETFL, flags);
+  int pid = 0;
+  uid_t uid = 0;
+  if (!peer(fd, pid, uid) || uid != getuid()) {
+    ::close(fd);
+    throw DaemonError("the daemon at " + socket_.string() + " runs as uid " + std::to_string(uid) +
+                      ", not as this user");
+  }
+  return fd;
+}
+
+int Client::start() {
+  check_runtime_dir(true);
+  const std::string lock_path = socket_.string() + ".lock";
+  const int lock = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_APPEND, 0600);
+  if (lock < 0) throw DaemonError("cannot open the start lock " + lock_path + ": " + errno_text(errno));
+  while (flock(lock, LOCK_EX) != 0 && errno == EINTR) {
+  }
+  struct Unlock {
+    int fd;
+    ~Unlock() { ::close(fd); }
+  } unlock{lock};
+  if (const int fd = try_connect(); fd >= 0) return fd;  // another client started it while we waited
+  const bool stale = fs::is_symlink(socket_) || fs::exists(socket_);
+  if (stale) ::unlink(socket_.c_str());
+  const int pid = spawn(lock);
+  report((stale ? "found no daemon listening at " + socket_.string() + " (removed its stale socket); " : std::string()) +
+         "started palladiond pid " + std::to_string(pid) + " (build " + build_id_.substr(0, 16) + ") at " +
+         socket_.string());
+  return try_connect();
+}
+
+// Starts `palladiond --detach` holding the start lock: the daemon keeps the locked descriptor
+// until its socket listens. Exit status 1 (it refused to bind, as for a runtime directory that
+// is not this user's and private) is reported with the daemon's own words, not retried.
+int Client::spawn(int lock_fd) {
+  int p[2];
+  if (pipe(p) != 0) throw DaemonError("pipe: " + errno_text(errno));
+  fcntl(p[0], F_SETFD, FD_CLOEXEC);
+  const int log = ::open(log_path().c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+  const std::string sock = socket_.string(), ready = std::to_string(p[1]), lockfd = std::to_string(lock_fd);
+  const pid_t child = fork();
+  if (child < 0) throw DaemonError("fork: " + errno_text(errno));
+  if (child == 0) {
+    setsid();
+    const int null = ::open("/dev/null", O_RDONLY);
+    if (null >= 0) dup2(null, 0);
+    if (log >= 0) {
+      dup2(log, 1);
+      dup2(log, 2);
+    }
+    execl(o_.daemon.c_str(), o_.daemon.c_str(), "--socket", sock.c_str(), "--detach", "--ready-fd", ready.c_str(),
+          "--lock-fd", lockfd.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  ::close(p[1]);
+  if (log >= 0) ::close(log);
+  struct Close {
+    int fd;
+    ~Close() { ::close(fd); }
+  } close_read{p[0]};
+  int status = 0;
+  const auto end = after(o_.start_timeout);
+  for (;;) {
+    const pid_t w = waitpid(child, &status, WNOHANG);
+    if (w == child) break;
+    if (w < 0 && errno != EINTR) throw DaemonError("waitpid: " + errno_text(errno));
+    if (Clock::now() > end) throw DaemonError("palladiond did not detach within the start timeout: " + log_tail());
+    usleep(2000);
+  }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+    throw DaemonError("palladiond exited with status " +
+                      std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status)) + ": " +
+                      log_tail());
+  std::string line;
+  while (line.empty() || line.back() != '\n') {
+    pollfd q{p[0], POLLIN, 0};
+    const int n = poll(&q, 1, ms_until(end));
+    if (n == 0) throw DaemonError("palladiond did not listen within " + std::to_string(int(o_.start_timeout)) + " s: " + log_tail());
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      throw DaemonError("poll: " + errno_text(errno));
+    }
+    char buf[64];
+    const ssize_t r = read(p[0], buf, sizeof buf);
+    if (r == 0) throw DaemonError("palladiond exited before it listened: " + log_tail());
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      throw DaemonError("read: " + errno_text(errno));
+    }
+    line.append(buf, std::size_t(r));
+  }
+  std::smatch m;
+  if (!std::regex_match(line, m, std::regex("ready ([0-9]+)\n"))) throw DaemonError("palladiond's ready line is " + line);
+  return std::stoi(m[1]);
+}
+
+std::string Client::unresponsive(const std::string& what) const {
+  return "palladiond at " + socket_.string() + " (build " + build_id_ + ") did not answer " + what + " within " +
+         std::to_string(int(o_.hello_timeout)) + " s: its loop is hung, a daemon defect (see " + log_path().string() +
+         "). Only an explicit stop recovers it: `palladion daemon stop`";
+}
+
+// ------------------------------------------------------------------ frames
+
+void Client::send(std::span<const std::uint8_t> bytes) {
+  std::size_t off = 0;
+  while (off < bytes.size()) {
+#ifdef __APPLE__
+    const ssize_t n = ::send(fd_, bytes.data() + off, bytes.size() - off, MSG_DONTWAIT);
+#else
+    const ssize_t n = ::send(fd_, bytes.data() + off, bytes.size() - off, MSG_DONTWAIT | MSG_NOSIGNAL);
+#endif
+    if (n > 0) {
+      off += std::size_t(n);
+      continue;
+    }
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      pollfd p{fd_, POLLOUT, 0};
+      const int r = poll(&p, 1, int(o_.stall_timeout * 1000));
+      if (r == 0) throw Stalled{};
+      continue;
+    }
+    throw Broken{};
+  }
+}
+
+void Client::fill(std::size_t need, std::optional<Clock::time_point> end, double stall) {
+  while (rbuf_.size() < need) {
+    pollfd p{fd_, POLLIN, 0};
+    const int timeout = end ? ms_until(*end) : (stall > 0 ? int(stall * 1000) : -1);
+    const int r = poll(&p, 1, timeout);
+    if (r == 0) {
+      if (end) throw Timeout{};
+      throw Stalled{};
+    }
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      throw Broken{};
+    }
+    std::uint8_t buf[1 << 16];
+    const ssize_t n = ::recv(fd_, buf, sizeof buf, 0);
+    if (n == 0) throw Lost{};
+    if (n < 0) {
+      if (errno == EINTR || errno == EAGAIN) continue;
+      if (errno == ECONNRESET) throw Lost{};  // Linux: the peer closed with input unread
+      throw Broken{};
+    }
+    rbuf_.insert(rbuf_.end(), buf, buf + n);
+  }
+}
+
+// A whole frame's body; its header is checked (a message, or a resource of `expect_size`
+// when expect_type is 2) before its body is waited for.
+std::vector<std::uint8_t> Client::recv_frame(std::optional<Clock::time_point> end, int expect_type,
+                                             std::uint64_t expect_size, double stall) {
+  fill(ipc::kHeaderSize, end, stall);
+  const std::uint32_t len = std::uint32_t(rbuf_[0]) | std::uint32_t(rbuf_[1]) << 8 | std::uint32_t(rbuf_[2]) << 16 |
+                            std::uint32_t(rbuf_[3]) << 24;
+  const int type = rbuf_[4];
+  if (rbuf_[5] || rbuf_[6] || rbuf_[7]) throw DaemonError(K::Protocol, "a frame header with non-zero reserved bytes");
+  if (type != expect_type) throw DaemonError(K::Protocol, "a frame of type " + std::to_string(type) + " where " +
+                                                              std::to_string(expect_type) + " was expected");
+  if (type == 1 && len > ipc::kMaxMessageBytes) throw DaemonError(K::Protocol, "an oversized message");
+  if (type == 2 && len != expect_size) throw DaemonError(K::Protocol, "a resource of another length than announced");
+  fill(ipc::kHeaderSize + len, end, stall);
+  std::vector<std::uint8_t> body(rbuf_.begin() + ipc::kHeaderSize, rbuf_.begin() + ipc::kHeaderSize + len);
+  rbuf_.erase(rbuf_.begin(), rbuf_.begin() + ipc::kHeaderSize + len);
+  return body;
+}
+
+// ------------------------------------------------------------------ connection
+
+int Client::handshake(int fd) {
+  fd_ = fd;
+  int peer_pid = 0;
+  uid_t uid = 0;
+  peer(fd, peer_pid, uid);
+  try {
+    send(hello(build_id_, "palladion pid " + std::to_string(getpid())));
+    const std::vector<std::uint8_t> body = recv_frame(after(o_.hello_timeout), 1, 0, 0);
+    std::string error;
+    const wire::Message* m = ipc::verify_message(body, error);
+    if (!m) throw DaemonError(K::Protocol, "the daemon's answer to Hello: " + error);
+    if (const auto* r = m->body_as_Refused()) {
+      const std::string reason = r->reason() ? r->reason()->str() : "";
+      close();
+      throw DaemonError(K::BuildMismatch, "the daemon at " + socket_.string() + " refused this client: " + reason);
+    }
+    const auto* w = m->body_as_Welcome();
+    if (!w) throw DaemonError(K::Protocol, "the daemon answered Hello with something other than Welcome");
+    const std::string b = w->build_id() ? w->build_id()->str() : "", p = w->protocol() ? w->protocol()->str() : "";
+    if (b != build_id_ || p != ipc::protocol_id()) {
+      close();
+      throw DaemonError(K::BuildMismatch, "the daemon at " + socket_.string() + " is build " + b + ", protocol " + p +
+                                              "; this client wants build " + build_id_ + ", protocol " +
+                                              std::string(ipc::protocol_id()));
+    }
+    if (int(w->pid()) != peer_pid) {
+      close();
+      throw DaemonError("the daemon at " + socket_.string() + " says it is pid " + std::to_string(w->pid()) +
+                        ", but the socket's peer is pid " + std::to_string(peer_pid));
+    }
+    pid_ = int(w->pid());
+    jobs_.clear();
+    replayable_.clear();
+    if (w->jobs())
+      for (const auto* s : *w->jobs()) jobs_.push_back(s->str());
+    if (w->replayable())
+      for (const auto* s : *w->replayable()) replayable_.push_back(s->str());
+    return 1;
+  } catch (const Lost&) {
+    close();
+    return 0;
+  } catch (const Broken&) {
+    close();
+    return 0;
+  } catch (const Stalled&) {
+    close();
+    return -1;
+  } catch (const Timeout&) {
+    close();
+    return -1;
+  } catch (const DaemonError&) {
+    close();
+    throw;
+  }
+}
+
+void Client::connect() {
+  check_runtime_dir(false);
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    if (fd_ >= 0) return;
+    int fd = try_connect();
+    if (fd < 0) fd = start();
+    if (fd < 0) {
+      usleep(50000);  // it died between listening and answering; look again
+      continue;
+    }
+    const int h = handshake(fd);
+    if (h < 0) throw DaemonError(unresponsive("Hello") + "; nothing was killed");
+    if (h == 0) usleep(50000);
+  }
+  if (fd_ < 0) throw DaemonError("no daemon answered at " + socket_.string() + "; see " + log_path().string());
+}
+
+bool Client::running() {
+  check_runtime_dir(false);
+  if (fd_ >= 0) return true;
+  const int fd = try_connect();
+  if (fd < 0) return false;
+  const int h = handshake(fd);
+  if (h < 0) throw DaemonError(unresponsive("Hello") + "; nothing was killed");
+  return h == 1;
+}
+
+// After a failed write: whether the stream drains to the daemon's end with no Started for
+// `request` (the job ran nothing). Anything else (a Started, a failure, no end in time) is false.
+bool Client::drained_without_started(std::uint64_t request) {
+  try {
+    for (;;) {
+      const std::vector<std::uint8_t> body = recv_frame(after(o_.hello_timeout), 1, 0, 0);
+      std::string error;
+      const wire::Message* m = ipc::verify_message(body, error);
+      if (!m) return false;
+      if (const auto* s = m->body_as_Started(); s && s->request() == request) return false;
+      if (m->body_as_Result()) return false;
+    }
+  } catch (const Lost&) {
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload,
+                   const std::vector<std::vector<std::uint8_t>>& resources) {
+  int lost_queued = 0;
+  std::vector<int> died_running;
+  std::vector<std::uint64_t> sizes;
+  for (const auto& r : resources) sizes.push_back(r.size());
+  for (;;) {
+    connect();
+    const std::uint64_t request = ++request_;
+    const std::vector<std::uint8_t> frame = submit(request, job, o_.roots, payload, sizes);
+    bool lost = false, running = false;
+    try {
+      try {
+        send(frame);
+        for (const auto& r : resources) {
+          const auto h = ipc::encode_header(ipc::FrameType::Resource, std::uint32_t(r.size()));
+          send(h);
+          send(r);
+        }
+      } catch (const Stalled&) {
+        close();
+        throw DaemonError(K::OutcomeUnknown, "sending job " + job + " to palladiond at " + socket_.string() +
+                                                 " made no progress for " + std::to_string(int(o_.stall_timeout)) +
+                                                 " s; whether it ran is unknown, and it is not sent again");
+      } catch (const Broken&) {
+        if (!drained_without_started(request)) {
+          close();
+          throw DaemonError(K::OutcomeUnknown, "the connection to palladiond at " + socket_.string() +
+                                                   " failed while job " + job +
+                                                   " was being sent; whether it ran is unknown, and it is not sent "
+                                                   "again");
+        }
+        throw Lost{};
+      }
+      return await(job, request);
+    } catch (const Lost&) {
+      lost = true;
+    } catch (const LostRunning&) {
+      running = true;
+    } catch (const Broken&) {
+      close();
+      throw DaemonError(K::OutcomeUnknown, "the connection to palladiond failed while job " + job +
+                                               " was in flight (not the daemon's end of stream); whether it ran is "
+                                               "unknown, and it is not sent again");
+    } catch (const DaemonError& e) {
+      if (e.kind == K::Protocol) {
+        close();
+        throw DaemonError(K::OutcomeUnknown, std::string("palladiond broke the protocol while job ") + job +
+                                                 " was in flight (" + e.what() +
+                                                 "); whether it ran is unknown, and it is not sent again");
+      }
+      throw;
+    }
+    const int dead = pid_;
+    close();
+    if (lost && !running) {
+      if (++lost_queued > 3)
+        throw DaemonError("the daemon at " + socket_.string() + " went away " + std::to_string(lost_queued) +
+                          " times before job " + job + " started; see " + log_path().string());
+      report("palladiond pid " + std::to_string(dead) + " went away while job " + job +
+             " was queued; it never started, so sending it again");
+      continue;
+    }
+    died_running.push_back(dead);
+    const bool replayable = std::find(replayable_.begin(), replayable_.end(), job) != replayable_.end();
+    if (died_running.size() == 1 && o_.replay && replayable) {
+      report("palladiond pid " + std::to_string(dead) + " went away while running job " + job +
+             ", which may have executed; the job is replayable, so running it again");
+      continue;
+    }
+    connect();  // the daemon others need; its start is reported
+    const std::string why = died_running.size() > 1 ? "it was the replay of a run that palladiond pid " +
+                                                          std::to_string(died_running[0]) + " went away running"
+                            : !o_.replay ? "this client does not replay jobs"
+                                         : "the job is not replayable";
+    throw DaemonError(K::DaemonDied, "palladiond pid " + std::to_string(dead) + " went away while running job " +
+                                         job + "; not run again: " + why + "; see " + log_path().string());
+  }
+}
+
+Reply Client::await(const std::string& job, std::uint64_t request) {
+  bool started = false;
+  try {
+    for (;;) {
+      const std::vector<std::uint8_t> body =
+          recv_frame(std::nullopt, 1, 0, 0);  // no deadline: this client waits for ever
+      std::string error;
+      const wire::Message* m = ipc::verify_message(body, error);
+      if (!m) throw DaemonError(K::Protocol, error);
+      if (const auto* q = m->body_as_Queued(); q && q->request() == request) continue;
+      if (const auto* s = m->body_as_Started(); s && s->request() == request) {
+        started = true;
+        continue;
+      }
+      if (const auto* r = m->body_as_Result(); r && r->request() == request) {
+        Reply reply;
+        if (r->payload()) reply.payload.assign(r->payload()->begin(), r->payload()->end());
+        std::vector<std::uint64_t> sizes;
+        if (r->resources())
+          for (std::uint64_t s : *r->resources()) sizes.push_back(s);
+        const wire::JobStatus status = r->status();
+        const std::string message = r->message() ? r->message()->str() : "";
+        try {
+          for (std::uint64_t s : sizes) reply.resources.push_back(recv_frame(std::nullopt, 2, s, o_.stall_timeout));
+        } catch (const Stalled&) {
+          const int pid = pid_;
+          close();
+          report("job " + job + "'s answer from palladiond pid " + std::to_string(pid) +
+                 " began and then stopped; the job is over, so nothing was killed");
+          throw DaemonError(K::AnswerStalled, "job " + job + "'s answer began and then stopped; nothing was killed");
+        }
+        if (status != wire::JobStatus::Ok)
+          throw DaemonError(K::JobFailed, "job " + job + ": " + status_name(status) + ": " + message);
+        return reply;
+      }
+      if (const auto* e = m->body_as_ProtocolError())
+        throw DaemonError(K::Protocol, "the daemon refused request " + std::to_string(request) + ": " +
+                                           (e->message() ? e->message()->str() : ""));
+      throw DaemonError(K::Protocol, "an unexpected message while waiting for request " + std::to_string(request));
+    }
+  } catch (const Lost&) {
+    if (started) throw LostRunning{};
+    throw;
+  }
+}
+
+// ------------------------------------------------------------------ stop
+
+void Client::stop(double wait) {
+  close();
+  check_runtime_dir(false);
+  const auto end = after(wait);
+  int fd = -1;
+  try {
+    const double saved = o_.hello_timeout;
+    o_.hello_timeout = wait;
+    fd = try_connect();
+    o_.hello_timeout = saved;
+  } catch (const DaemonError& e) {
+    throw DaemonError(std::string(e.what()) + "; nothing was killed");
+  }
+  if (fd < 0) {
+    report("no palladiond listens at " + socket_.string() + ": nothing to stop");
+    return;
+  }
+  fd_ = fd;
+  struct Closer {
+    Client* c;
+    ~Closer() { c->close(); }
+  } closer{this};
+  int pid = 0;
+  uid_t uid = 0;
+  if (!peer(fd, pid, uid) || pid <= 0 || uid != getuid())
+    throw DaemonError("cannot tell which process of this user listens at " + socket_.string() + "; nothing was killed");
+  // Pipelined: a hung loop reads neither, and the wait below still ends.
+  std::vector<std::uint8_t> both = hello(build_id_, "palladion pid " + std::to_string(getpid()) + " (stop)");
+  const std::vector<std::uint8_t> s = submit(1, "shutdown", Roots{}, {}, {});
+  both.insert(both.end(), s.begin(), s.end());
+  try {
+    const double saved = o_.stall_timeout;
+    o_.stall_timeout = std::max(0.001, std::chrono::duration<double>(end - Clock::now()).count());
+    send(both);
+    o_.stall_timeout = saved;
+  } catch (...) {
+    // timed out, or the peer is gone: what it sent and its end of stream are read below
+  }
+  // The daemon's answers until `end`: true at its drained end of stream.
+  auto answers = [&](Clock::time_point until) -> bool {
+    for (;;) {
+      std::vector<std::uint8_t> body;
+      try {
+        body = recv_frame(until, 1, 0, 0);
+      } catch (const Lost&) {
+        return true;
+      } catch (const Timeout&) {
+        return false;
+      } catch (const Broken&) {
+        throw DaemonError("the connection to palladiond pid " + std::to_string(pid) + " at " + socket_.string() +
+                          " failed while stopping it; nothing was killed");
+      } catch (const DaemonError& e) {
+        throw DaemonError("the connection to palladiond pid " + std::to_string(pid) + " at " + socket_.string() +
+                          " failed while stopping it (" + e.what() + "); nothing was killed");
+      }
+      std::string error;
+      const wire::Message* m = ipc::verify_message(body, error);
+      if (!m)
+        throw DaemonError("palladiond pid " + std::to_string(pid) + " answered the stop with " + error +
+                          "; nothing was killed");
+      if (const auto* r = m->body_as_Refused()) {
+        const std::string b = r->build_id() ? r->build_id()->str() : "";
+        report("palladiond pid " + std::to_string(pid) + " at " + socket_.string() + " is build " + b +
+               " and refused this client; nothing was killed");
+        throw DaemonError(K::BuildMismatch, "palladiond at " + socket_.string() + " is build " + b +
+                                                ", not this client's " + build_id_ + "; it was not stopped");
+      }
+      if (const auto* e = m->body_as_ProtocolError())
+        throw DaemonError("palladiond pid " + std::to_string(pid) + " at " + socket_.string() + " refused the stop: " +
+                          (e->message() ? e->message()->str() : "") + "; nothing was killed");
+    }
+  };
+  if (answers(end)) {
+    report("stopped palladiond pid " + std::to_string(pid) + " at " + socket_.string());
+    return;
+  }
+  // The budget is spent with the connection open: take what arrived without blocking.
+  bool ended = false, broken = false;
+  for (;;) {
+    std::uint8_t buf[1 << 16];
+    const ssize_t n = ::recv(fd_, buf, sizeof buf, MSG_DONTWAIT);
+    if (n > 0) {
+      rbuf_.insert(rbuf_.end(), buf, buf + n);
+      continue;
+    }
+    if (n == 0) ended = true;
+    else if (errno == ECONNRESET) ended = true;
+    else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) broken = true;
+    break;
+  }
+  // What is complete in the buffer is answered as above (a refusal raises); at the end of the
+  // stream that is the daemon's exit.
+  if (answers(Clock::now())) ended = true;
+  if (!rbuf_.empty()) {
+    report("palladiond pid " + std::to_string(pid) + " at " + socket_.string() + " left an incomplete reply to the stop (" +
+           std::to_string(rbuf_.size()) + " bytes): its response is indeterminate; nothing was killed");
+    throw DaemonError("the reply of palladiond at " + socket_.string() + " to the stop is incomplete; nothing was killed");
+  }
+  if (ended) {
+    report("stopped palladiond pid " + std::to_string(pid) + " at " + socket_.string());
+    return;
+  }
+  if (broken) {
+    report("the connection to palladiond pid " + std::to_string(pid) + " at " + socket_.string() +
+           " failed as the stop expired: its peer is no longer attested; nothing was killed");
+    throw DaemonError("cannot attest the process at " + socket_.string() + " to stop it; nothing was killed");
+  }
+  ::kill(pid, SIGKILL);
+  report("killed palladiond pid " + std::to_string(pid) + " at " + socket_.string() + ": it did not stop within " +
+         std::to_string(int(wait)) + " s (stop)");
+  try {
+    for (;;) recv_frame(after(30), 1, 0, 0);  // until the connection closes
+  } catch (const Timeout&) {
+    throw DaemonError("palladiond pid " + std::to_string(pid) + " still holds the connection 30 s after SIGKILL");
+  } catch (...) {
+  }
+}
+
+}  // namespace palladion::daemon::cli
