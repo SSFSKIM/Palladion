@@ -22,10 +22,12 @@
 //    and is applied by setPipeline; threads per threadgroup come from the module's generated entry points.
 //  * Copies and fills run on a compute encoder (Metal 4 has no blit encoder).
 //  * Autorelease pools: the caller needs none (rhi.h). Metal and the driver autorelease objects on the recording
-//    thread (encoders, labels, a released device's allocators), and with no pool in place they are never released, so
-//    every entry point that reaches Metal drains a pool of its own (Pool), and a pass one from its begin to its end
-//    (PassPool), which covers the calls recording into it without a pool per draw. The blocks Metal runs on its
-//    threads drain one too: commit feedback in the block, completion notifications by their queue.
+//    thread (encoders, labels, a released device's allocators; inside draws and dispatches under the validation
+//    layers), and with no pool in place they are never released, so every call that reaches Metal drains a pool of
+//    its own (Pool), the calls recording into a pass included: a push and a pop cost about 9 ns. No pool outlives the
+//    call that pushed it, so pools nest whatever the caller does between calls (two devices, an onError sink that
+//    calls back in). The blocks Metal runs on its threads drain one too: commit feedback in the block, completion
+//    notifications by their queue.
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -67,16 +69,6 @@ struct Pool {
     Pool(const Pool&) = delete;
     Pool& operator=(const Pool&) = delete;
     ~Pool() { objc_autoreleasePoolPop(token); }
-};
-// A pool that spans a pass, from its begin to its end (two calls): it covers the calls recording into the pass, which
-// take none of their own (Metal's validation layers autorelease in draws and dispatches).
-struct PassPool {
-    void* token = nullptr;
-    void open() { token = objc_autoreleasePoolPush(); }
-    void close() {
-        if (token) objc_autoreleasePoolPop(token);
-        token = nullptr;
-    }
 };
 
 constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 hold bind groups, 20.. vertex buffers
@@ -224,7 +216,6 @@ struct MtlNative final : NativePass {
     MtlEnc* enc = nullptr;
     MtlBarrier barrier;
     bool open = false;
-    PassPool pool;
     void end() override;
 };
 
@@ -235,15 +226,16 @@ struct MtlRPass final : RenderPass {
     MTLGPUAddress indexAddress = 0;
     uint64_t indexLength = 0;
     MTLIndexType indexType = MTLIndexTypeUInt32;
-    PassPool pool;
     void setPipeline(RenderPipeline*) override;
     void setBindGroup(uint32_t, BindGroup*) override;
     void setVertexBuffer(uint32_t, Buffer*, uint64_t) override;
     void setIndexBuffer(Buffer*, IndexType, uint64_t) override;
     void setViewport(float x, float y, float w, float h, float minDepth, float maxDepth) override {
+        Pool pool;
         [re setViewport:(MTLViewport){x, y, w, h, minDepth, maxDepth}];
     }
     void setScissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
+        Pool pool;
         [re setScissorRect:(MTLScissorRect){x, y, w, h}];
     }
     void draw(uint32_t, uint32_t, uint32_t, uint32_t) override;
@@ -254,7 +246,6 @@ struct MtlCPass final : ComputePass {
     MtlEnc* enc = nullptr;
     id<MTL4ComputeCommandEncoder> ce;
     MtlCPipe* pipe = nullptr;
-    PassPool pool;
     void setPipeline(ComputePipeline*) override;
     void setBindGroup(uint32_t, BindGroup*) override;
     void dispatch(uint32_t, uint32_t, uint32_t) override;
@@ -277,6 +268,15 @@ struct MtlEnc final : CommandEncoder {
     std::vector<MtlTex*> takenBack;  // reacquiring until submitted
 
     Errors& errors();
+    // Ends the open pass's Metal encoder, if any (a pass left open at submit, or at the device's destruction).
+    void closePass() {
+        if (rp.re) [rp.re endEncoding];
+        if (cp.ce) [cp.ce endEncoding];
+        rp.re = nil;
+        cp.ce = nil;
+        np.open = false;
+        rules.end();
+    }
     bool outsidePass(const char* call) {
         if (!rules.active()) return true;
         errors().report("%s inside pass '%s'", call, rules.label());
@@ -448,6 +448,12 @@ public:
         ::operator delete(d);
     }
     ~MtlDev() override {
+        if (open) {  // recording abandoned: nothing of it is submitted
+            open->closePass();
+            [open->cmd endCommandBuffer];
+            delete open;
+            open = nullptr;
+        }
         if (lastSerial) wait(lastSerial);
         drainFeedback(lastSerial);  // the GPU errors of every submission
         collect();
@@ -1257,6 +1263,7 @@ CommandEncoder* MtlDev::beginCommands(Queue queue) {
 }
 
 SubmitSerial MtlDev::submit(CommandEncoder* ce) {
+    Pool pool;
     auto* e = static_cast<MtlEnc*>(ce);
     if (!e || e != open) {
         errors.report("submit of an encoder this device is not recording");
@@ -1264,15 +1271,8 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     }
     if (e->rules.active()) {
         errors.report("submit with pass '%s' still open", e->rules.label());
-        if (e->rp.re) [e->rp.re endEncoding];
-        if (e->cp.ce) [e->cp.ce endEncoding];
-        e->rp.re = nil;
-        e->cp.ce = nil;
-        e->np.open = false;
-        e->rules.end();
-        for (PassPool* p : {&e->rp.pool, &e->cp.pool, &e->np.pool}) p->close();  // before this call's own
+        e->closePass();
     }
-    Pool pool;
     [e->cmd endCommandBuffer];
     const SubmitSerial serial = ++lastSerial;
     id<MTL4CommandBuffer> cmds[2];
@@ -1492,6 +1492,7 @@ void MtlEnc::markTablesPending(std::span<BindGroup* const> groups, uint32_t stag
 }
 
 RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
+    Pool pool;
     if (!outsidePass("beginRenderPass") || !passAllowed("beginRenderPass")) return nullptr;
     const uint32_t before = errors().count();
     rules.beginRender(errors(), d);
@@ -1507,7 +1508,6 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
         return nullptr;
     }
     markTablesPending(d.bindGroups, kStageVertex | kStageFragment);
-    rp.pool.open();
     MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
     for (size_t i = 0; i < d.color.size(); ++i) {
         const ColorAttachment& c = d.color[i];
@@ -1541,6 +1541,7 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
 }
 
 ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
+    Pool pool;
     if (!outsidePass("beginComputePass") || !passAllowed("beginComputePass")) return nullptr;
     const uint32_t before = errors().count();
     rules.beginCompute(errors(), d);
@@ -1556,7 +1557,6 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
         return nullptr;
     }
     markTablesPending(d.bindGroups, kStageCompute);
-    cp.pool.open();
     cp.ce = [cmd computeCommandEncoder];
     cp.ce.label = str(d.label);
     cp.pipe = nullptr;
@@ -1640,7 +1640,6 @@ NativePass* MtlEnc::beginNativePass(const NativePassDesc& d) {
     if (!appendNativeUses(errors(), uses, d, true) || !admitUses(errors(), uses, stateOf, d.label, false))
         return nullptr;
     rules.beginNative(d);
-    np.pool.open();  // the native pass's own Metal calls, too
     // The oracle waits before every stage a native pass can use.
     np.barrier = plan(uses, MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit);
     np.enc = this;
@@ -1654,7 +1653,6 @@ void MtlNative::end() {
     }
     open = false;
     enc->rules.end();
-    pool.close();
 }
 
 void MtlEnc::handOff(Texture* t) {
@@ -1691,6 +1689,7 @@ void MtlEnc::takeBack(Buffer* b) {
 }
 
 void MtlRPass::setPipeline(RenderPipeline* p) {
+    Pool pool;
     auto* next = static_cast<MtlRPipe*>(p);
     if (!next) {
         enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
@@ -1705,20 +1704,24 @@ void MtlRPass::setPipeline(RenderPipeline* p) {
     [re setFrontFacingWinding:MTLWindingCounterClockwise];
 }
 void MtlRPass::setBindGroup(uint32_t index, BindGroup* g) {
+    Pool pool;
     if (!enc->rules.setBindGroup(enc->errors(), index, g)) return;
     [enc->dev->renderTable setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
 }
 void MtlRPass::setVertexBuffer(uint32_t slot, Buffer* b, uint64_t offset) {
+    Pool pool;
     if (!enc->rules.setVertexBuffer(enc->errors(), slot, b, offset)) return;
     [enc->dev->renderTable setAddress:static_cast<MtlBuf*>(b)->buf.gpuAddress + offset atIndex:kVertexSlotBase + slot];
 }
 void MtlRPass::setIndexBuffer(Buffer* b, IndexType t, uint64_t offset) {
+    Pool pool;
     if (!enc->rules.setIndexBuffer(enc->errors(), b, offset)) return;
     indexAddress = static_cast<MtlBuf*>(b)->buf.gpuAddress + offset;
     indexLength = b->desc.size - offset;
     indexType = t == IndexType::Uint16 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
 }
 void MtlRPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) {
+    Pool pool;
     if (!enc->rules.draw(enc->errors(), false)) return;
     if (!vertexCount || !instanceCount) return;  // nothing to draw: Vulkan records a no-op, Metal refuses the call
     [re drawPrimitives:MTLPrimitiveTypeTriangle
@@ -1729,6 +1732,7 @@ void MtlRPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t first
 }
 void MtlRPass::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t baseVertex,
                            uint32_t firstInstance) {
+    Pool pool;
     if (!enc->rules.draw(enc->errors(), true)) return;
     if (!indexCount || !instanceCount) return;  // as draw
     const uint64_t stride = indexType == MTLIndexTypeUInt16 ? 2 : 4;
@@ -1742,6 +1746,7 @@ void MtlRPass::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t
                  baseInstance:firstInstance];
 }
 void MtlRPass::end() {
+    Pool pool;
     if (!re) {
         enc->errors().report("RenderPass::end without an open render pass");
         return;
@@ -1749,10 +1754,10 @@ void MtlRPass::end() {
     [re endEncoding];
     re = nil;
     enc->rules.end();
-    pool.close();
 }
 
 void MtlCPass::setPipeline(ComputePipeline* p) {
+    Pool pool;
     auto* next = static_cast<MtlCPipe*>(p);
     if (!next) {  // refused: the pass keeps the pipeline it had, as its rules do
         enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
@@ -1763,14 +1768,17 @@ void MtlCPass::setPipeline(ComputePipeline* p) {
     [ce setComputePipelineState:pipe->state];
 }
 void MtlCPass::setBindGroup(uint32_t index, BindGroup* g) {
+    Pool pool;
     if (!enc->rules.setBindGroup(enc->errors(), index, g)) return;
     [enc->dev->computeTable setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
 }
 void MtlCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
+    Pool pool;
     if (!enc->rules.dispatch(enc->errors())) return;
     [ce dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:pipe->threads];
 }
 void MtlCPass::end() {
+    Pool pool;
     if (!ce) {
         enc->errors().report("ComputePass::end without an open compute pass");
         return;
@@ -1778,7 +1786,6 @@ void MtlCPass::end() {
     [ce endEncoding];
     ce = nil;
     enc->rules.end();
-    pool.close();
 }
 
 }  // namespace
@@ -1812,7 +1819,8 @@ id<MTL4CommandBuffer> commandBuffer(NativePass* p) {
     auto* n = static_cast<detail::MtlNative*>(p);
     return n && n->open ? n->enc->cmd : nil;
 }
-void beginEncoder(NativePass* p, id<MTL4CommandEncoder> encoder) {  // inside the native pass's pool
+void beginEncoder(NativePass* p, id<MTL4CommandEncoder> encoder) {
+    Pool pool;
     auto* n = static_cast<detail::MtlNative*>(p);
     if (!n || !n->open) return;
     n->barrier.encode(encoder);

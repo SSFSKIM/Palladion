@@ -12,8 +12,8 @@
 //  * inside the pass, ordering between its own encoders is its own business.
 // What it creates and the GPU uses must be resident (makeResident) and released only after that use (releaseLater).
 // Errors it detects count towards Device::errorCount (reportError).
-// Autorelease pools: the backend drains one from beginNativePass to NativePass::end, which covers the pass's own Metal
-// calls; Metal calls the pass's code makes outside the pass (creating its pipelines) drain a pool of their own.
+// Autorelease pools: the backend's cover its own calls, these included. The Metal calls the native code makes itself,
+// in its pass or outside it (creating its pipelines), drain a pool of their own.
 #pragma once
 #import <Metal/Metal.h>
 

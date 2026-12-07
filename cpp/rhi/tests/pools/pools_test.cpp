@@ -4,7 +4,12 @@
 //
 // Frames: 2500, two in flight (FrameSlots), each with an upload, a compute pass, a render pass, a texture and a buffer
 // readback, a bind group made and destroyed, and a notification. Two checks on them:
-//  * No missing pool: NoThreadMissesAPool runs FramesDoNotGrow again in child processes with OBJC_DEBUG_MISSING_POOLS=YES
+// MetalPoolNesting: pools nest whatever the caller does between and inside calls: passes of two devices interleaved
+// on one thread, an onError sink that ends a pass from inside the call that reported, recording abandoned when the
+// device is destroyed. None crashes (a pool popped out of order aborts the process), and none leaves a pool open.
+//
+//  * No missing pool: NoThreadMissesAPool runs FramesDoNotGrow and MetalPoolNesting again in child processes with
+//    OBJC_DEBUG_MISSING_POOLS=YES
 //    (read when the Objective-C runtime starts, so it is set before the child execs), which makes the runtime report
 //    every object autoreleased with no pool in place, on any thread; any report fails. Once as the renderer runs, once
 //    under the debug layer (MTL_DEBUG_LAYER=1), which autoreleases inside draws. Not under shader
@@ -43,6 +48,10 @@
 #include <vector>
 
 extern char** environ;
+// The runtime's pool push and pop (clang's ARC specification, "Runtime support"): the nesting cases compare the token
+// a push returns before and after, which differ if a call left a pool open on the thread.
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void*);
 
 namespace {
 
@@ -142,6 +151,7 @@ uint32_t renderFrames(Device& d, size_t& afterWarmup, size_t& atEnd) {
         for (uint32_t f = 0; f < kFrames; ++f) {
             if (f == kWarmup) {
                 frames.drain();
+                d.errorCount();  // waits for the frames' commit feedback, whose handlers free what they hold
                 afterWarmup = mallocInUse();
             }
             const uint32_t k = frames.acquire();
@@ -187,6 +197,7 @@ uint32_t renderFrames(Device& d, size_t& afterWarmup, size_t& atEnd) {
             });
         }
         frames.drain();
+        d.errorCount();
         atEnd = mallocInUse();
     }
     for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
@@ -218,7 +229,127 @@ TEST_F(MetalPools, FramesDoNotGrow) {
 #endif
 }
 
-// Runs FramesDoNotGrow in a child: this binary, filtered to it, with the runtime's missing-pool reports on, Metal's
+// A render pass that clears a target of its own on `d`.
+struct Target {
+    Device& d;
+    Texture* texture = nullptr;
+    explicit Target(Device& dev) : d(dev) {
+        texture = d.createTexture({Format::RGBA8Unorm, kSize, kSize, 1, kTexRenderAttachment, "target"});
+    }
+    ~Target() { d.destroy(texture); }
+    RenderPass* begin(CommandEncoder* enc) {
+        ColorAttachment ca;
+        ca.texture = texture;
+        RenderPassDesc rp;
+        rp.color = std::span(&ca, 1);
+        rp.label = "clear";
+        return enc->beginRenderPass(rp);
+    }
+};
+
+void* poolTop() {
+    void* token = objc_autoreleasePoolPush();
+    objc_autoreleasePoolPop(token);
+    return token;
+}
+
+class MetalPoolNesting : public ::testing::Test {
+protected:
+    void SetUp() override { top_ = poolTop(); }
+    void TearDown() override { EXPECT_EQ(poolTop(), top_) << "a call left an autorelease pool open on this thread"; }
+    // A Metal device whose errors go to `messages` (and, while set, to `onError`).
+    std::unique_ptr<Device> device() {
+        DeviceOptions o;
+        o.validation = false;
+        o.onError = [this](const char* m) {
+            messages.emplace_back(m);
+            if (onError) onError();
+        };
+        std::unique_ptr<Device> d = createDevice(Backend::Metal, o);
+        if (!d && requireGpu()) ADD_FAILURE() << "no Metal device, and PALLADION_REQUIRE_GPU=1";
+        return d;
+    }
+    std::vector<std::string> messages;
+    std::function<void()> onError;
+
+private:
+    void* top_ = nullptr;
+};
+
+// Passes of two devices on one thread, begun A then B and ended A then B; then again with A's left open at submit.
+TEST_F(MetalPoolNesting, PassesOfTwoDevicesInterleave) {
+    std::unique_ptr<Device> a = device(), b = device();
+    if (!a || !b) GTEST_SKIP() << "no Metal device here";
+    {
+        Target ta(*a), tb(*b);
+        for (int round = 0; round < 2; ++round) {
+            CommandEncoder* ea = a->beginCommands();
+            CommandEncoder* eb = b->beginCommands();
+            RenderPass* pa = ta.begin(ea);
+            RenderPass* pb = tb.begin(eb);
+            ASSERT_TRUE(pa && pb);
+            if (round == 0) pa->end();  // round 1: submit ends it (an error)
+            pb->setViewport(0, 0, float(kSize), float(kSize));
+            const SubmitSerial sa = a->submit(ea);
+            pb->end();
+            const SubmitSerial sb = b->submit(eb);
+            a->wait(sa);
+            b->wait(sb);
+        }
+    }
+    EXPECT_EQ(a->errorCount(), 1u) << "the pass left open at submit";
+    EXPECT_EQ(b->errorCount(), 0u);
+}
+
+// An onError sink that ends the open pass, called from inside a device call that reports an error.
+TEST_F(MetalPoolNesting, AnErrorSinkEndsThePassInsideACall) {
+    std::unique_ptr<Device> d = device();
+    if (!d) GTEST_SKIP() << "no Metal device here";
+    {
+        Target t(*d);
+        CommandEncoder* enc = d->beginCommands();
+        RenderPass* pass = t.begin(enc);
+        ASSERT_TRUE(pass);
+        onError = [&pass] {
+            if (pass) pass->end();
+            pass = nullptr;
+        };
+        EXPECT_EQ(d->createBuffer({0, kBufStorage, "invalid"}), nullptr);  // reports: the sink ends the pass
+        onError = nullptr;
+        EXPECT_EQ(pass, nullptr);
+        d->wait(d->submit(enc));
+    }
+    EXPECT_EQ(d->errorCount(), 1u);
+}
+
+// A pass begun and never ended or submitted when its device is destroyed.
+TEST_F(MetalPoolNesting, RecordingAbandonedAtDestruction) {
+    std::unique_ptr<Device> d = device();
+    if (!d) GTEST_SKIP() << "no Metal device here";
+    Texture* texture = d->createTexture({Format::RGBA8Unorm, kSize, kSize, 1, kTexRenderAttachment, "target"});
+    CommandEncoder* enc = d->beginCommands();
+    ColorAttachment ca;
+    ca.texture = texture;
+    RenderPassDesc rp;
+    rp.color = std::span(&ca, 1);
+    rp.label = "abandoned";
+    ASSERT_TRUE(enc->beginRenderPass(rp));
+    d.reset();
+    // Then the thread goes on recording on another device.
+    std::unique_ptr<Device> next = device();
+    ASSERT_TRUE(next);
+    {
+        Target t(*next);
+        CommandEncoder* e = next->beginCommands();
+        RenderPass* p = t.begin(e);
+        ASSERT_TRUE(p);
+        p->end();
+        next->wait(next->submit(e));
+    }
+    EXPECT_EQ(next->errorCount(), 0u);
+}
+
+// Runs the frames and the nesting cases in a child: this binary, filtered to them, with the runtime's missing-pool reports on, Metal's
 // validation switches as `metalEnv` gives them, and the rest of this process's environment. Returns its output.
 std::string runChild(std::vector<std::string> metalEnv, int& status) {
     char path[4096];
@@ -235,7 +366,7 @@ std::string runChild(std::vector<std::string> metalEnv, int& status) {
     std::vector<char*> envp;
     for (std::string& e : env) envp.push_back(e.data());
     envp.push_back(nullptr);
-    std::string filter = "--gtest_filter=MetalPools.FramesDoNotGrow";
+    std::string filter = "--gtest_filter=MetalPools.FramesDoNotGrow:MetalPoolNesting.*";
     char* argv[] = {path, filter.data(), nullptr};
     int out[2];
     if (pipe(out) != 0) return "no pipe";
@@ -261,6 +392,8 @@ std::string runChild(std::vector<std::string> metalEnv, int& status) {
     return output;
 }
 
+constexpr uint32_t kChildTests = 4;  // FramesDoNotGrow and the three MetalPoolNesting cases
+
 TEST_F(MetalPools, NoThreadMissesAPool) {
     dev_.reset();  // each child makes its own
     const std::pair<const char*, std::vector<std::string>> runs[] = {
@@ -273,7 +406,8 @@ TEST_F(MetalPools, NoThreadMissesAPool) {
         const std::string shown = output.substr(0, 4000);  // a failure's first reports
         EXPECT_EQ(output.find("MISSING POOLS"), std::string::npos) << name << ":\n" << shown;
         EXPECT_EQ(output.find("autoreleased with no pool in place"), std::string::npos) << name;
-        EXPECT_NE(output.find("[  PASSED  ] 1 test"), std::string::npos) << name << ": the child did not pass:\n" << shown;
+        EXPECT_NE(output.find("[  PASSED  ] " + std::to_string(kChildTests) + " tests"), std::string::npos)
+            << name << ": the child did not pass:\n" << shown;
         EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << name << ": exit status " << status;
     }
 }

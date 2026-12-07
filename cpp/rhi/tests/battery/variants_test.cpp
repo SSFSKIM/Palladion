@@ -227,7 +227,8 @@ TEST_F(Variants, ThePresetsNativeVariantMatchesItsOracleAndTheSharedVariant) {
 // The identity above has teeth: the tile variant without its derived barrier differs from oracle mode (the frames in
 // flight overwrite the resolved texture while earlier frames still copy it). The race shows only while the GPU runs
 // behind the CPU, which a run need not do (the frames are small), so the control renders again, up to kAttempts runs,
-// until one shows it.
+// until one shows it. Eight runs that all match can still happen on scheduling alone: a failure here is a reason to
+// rerun before it is evidence that the derivation lost the barrier.
 TEST_F(Variants, ADroppedNativeBarrierIsCaught) {
     if (!dev().caps().tileMemory) GTEST_SKIP() << "no tile memory";
     DeviceOptions o;
