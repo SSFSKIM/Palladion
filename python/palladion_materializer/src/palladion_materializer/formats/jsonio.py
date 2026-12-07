@@ -156,7 +156,7 @@ def loads(data: bytes | str, code: str, where: str | None = None) -> Any:
         )
     except _ParseRefusal as e:
         raise MaterializerError(code, str(e), where) from None
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (ValueError, RecursionError) as e:  # bad UTF-8, bad JSON, a number or a nesting past the parser's limits
         raise MaterializerError(code, f"not valid UTF-8 JSON: {e}", where) from None
 
 
