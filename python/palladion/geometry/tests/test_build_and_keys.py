@@ -52,6 +52,8 @@ def one_of_each(key: str | None) -> list:
         G.BackgroundRectangle(target, key=k("BackgroundRectangle")), G.Cross(target, key=k("Cross")),
         G.Underline(target, key=k("Underline")), G.ScreenRectangle(key=k("ScreenRectangle")),
         G.FullScreenRectangle(key=k("FullScreenRectangle")),
+        G.Brace(target, key=k("Brace")), G.BraceBetweenPoints((0, 0, 0), (2, 1, 0), key=k("BraceBetweenPoints")),
+        G.ArcBrace(key=k("ArcBrace")),
     ]
     for tip in (G.ArrowTriangleTip, G.ArrowTriangleFilledTip, G.ArrowCircleTip, G.ArrowCircleFilledTip,
                 G.ArrowSquareTip, G.ArrowSquareFilledTip, G.StealthTip):
@@ -68,7 +70,7 @@ def test_every_class_is_importable_from_palladion_and_has_a_case_here() -> None:
     for name in G.__all__:
         assert getattr(palladion, name) is getattr(G, name)
     missing = set(G.__all__) - made - BUILT - {"Label", "LabeledLine", "LabeledArrow", "LabeledPolygram",
-                                               "ConvexHull", "Brace", "BraceBetweenPoints", "ArcBrace"}
+                                               "ConvexHull"}
     assert not missing
 
 
