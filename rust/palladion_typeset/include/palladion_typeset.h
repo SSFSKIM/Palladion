@@ -143,6 +143,8 @@ typedef struct PldTsRequest {
  * justify-self, grid-template-columns, grid-template-rows, grid-template-areas,
  * grid-auto-flow, grid-auto-rows, grid-auto-columns, grid-row, grid-column, grid-area.
  * An unknown property or a malformed value makes the request PLD_TS_ERR_INVALID.
+ * The tree is laid out by taffy (pinned at 0.16.1) through the library's copy of
+ * taffy's own tree dispatch (src/boxtree.rs), which moves with that pin.
  *
  * flags is 0 for a version-4 node; scale and baseline are read only under their flag,
  * and a bit not defined here makes the request PLD_TS_ERR_INVALID.
