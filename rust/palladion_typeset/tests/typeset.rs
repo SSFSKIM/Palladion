@@ -465,6 +465,27 @@ fn bmod_is_spaced_as_amsmath_defines_it() {
     }
 }
 
+fn ink_height(tex: &str) -> f64 {
+    let v = inks(tex);
+    v.iter().map(|(_, i)| i[3]).fold(f64::MIN, f64::max) - v.iter().map(|(_, i)| i[1]).fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn the_big_family_keeps_the_text_size_in_scripts() {
+    // amsmath measures \big and its kin in \hbox{$…$}, text style: in a script the
+    // delimiter is the text size's (cmex10's 1.2 em for \big). Ink heights measured with
+    // latex:
+    for (tex, h) in [
+        (r"x^{\bigl(a\bigr)}", 1.319),
+        (r"x^{\Bigl(a\Bigr)}", 1.919),
+        (r"x_{y^{\bigl[a\bigr]}}", 1.516),
+        (r"x^{\biggl\{a\biggr\}}", 2.519),
+    ] {
+        let got = ink_height(tex);
+        assert!(near(got, h, 0.01), "{tex}: {got}, latex {h}");
+    }
+}
+
 #[test]
 fn an_operator_before_an_inner_atom_takes_a_thin_space() {
     // Appendix G's spacing table: Op followed by Inner is a thin space (not in scripts).
@@ -480,10 +501,6 @@ fn an_operator_before_an_inner_atom_takes_a_thin_space() {
 fn matrix_rows_carry_the_array_strut() {
     // amsmath's matrices are arrays: each row at least \@arstrut (8.4 pt up, 3.6 pt down)
     // and rows abut, so delimiters take TeX's sizes. Ink heights measured with latex:
-    let ink_height = |tex: &str| {
-        let v = inks(tex);
-        v.iter().map(|(_, i)| i[3]).fold(f64::MIN, f64::max) - v.iter().map(|(_, i)| i[1]).fold(f64::MAX, f64::min)
-    };
     for (tex, h) in [
         (r"\max\begin{Bmatrix}u\end{Bmatrix}", 1.199),
         (r"\left[\begin{matrix}a\\b\\c\\d\end{matrix}\right]", 4.798),

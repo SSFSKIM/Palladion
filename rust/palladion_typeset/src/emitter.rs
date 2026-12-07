@@ -1112,6 +1112,7 @@ impl Converter {
         &mut self,
         f: &mut Out,
         name: &str,
+        key: u32,
         args: &[LatexSyntaxElem],
         spec: &CommandSpec,
     ) -> Result<bool, ConvertError> {
@@ -1167,7 +1168,8 @@ impl Converter {
             // amsmath's \big family: a delimiter of a fixed size with the class its name
             // sets (\big is braced, so ordinary), emitted natively so that the delimiter
             // keeps its span. Sizes as mitex's scope sets them (1.2, 1.8, 2.4 and 3 em,
-            // cmex's four big sizes).
+            // cmex's four big sizes). amsmath measures them in \hbox{$…$}, text style, so in a
+            // script they keep the text size: Typst's `inline` sets the delimiter at it.
             _ if crate::texspace::big_delimiter(name) && cargs.len() == 1 => {
                 let size = match name.trim_end_matches(['l', 'r', 'm']) {
                     "big" => "1.2em",
@@ -1183,9 +1185,10 @@ impl Converter {
                 };
                 // The `#none` keeps the delimiter's span: Typst detaches the span of a
                 // delimiter that is an lr's whole body.
-                write!(f, "pldnclass(\"{class}\", pldnlr(size: #{size}, ")?;
+                let script = self.style(key) != Style::T;
+                write!(f, "pldnclass(\"{class}\", {}pldnlr(size: #{size}, ", if script { "inline(" } else { "" })?;
                 self.convert(f, rowan::NodeOrToken::Node(cargs[0].clone()), spec)?;
-                f.write_str(" #none)) ")?;
+                f.write_str(if script { " #none))) " } else { " #none)) " })?;
                 Ok(true)
             }
             // braket's \bra, \ket, \braket (fixed size) and \Bra, \Ket, \Braket (sized),
@@ -1255,7 +1258,7 @@ impl Converter {
             .filter(|node| node.kind() != LatexSyntaxKind::ClauseCommandName)
             .collect::<Vec<_>>();
 
-        if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, &args, spec)? {
+        if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, elem.text_range().start().into(), &args, spec)? {
             return Ok(());
         }
         // \operatorname{letters}: set as the named operators are (amsopn.sty: the letters in

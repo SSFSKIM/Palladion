@@ -81,6 +81,7 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   7 pt; cmsy5's 1.472241 of 5 pt): automatic spacing and `\,` `\;` `\!` alike.
 - `\bmod` is amsmath's: a binary "mod" with `\mkern5mu` and `\nonscript\mskip-\medmuskip`
   on each side.
+- amsmath's `\big` family keeps the text size in scripts (it is measured in `\hbox{$…$}`).
 - Operator names (and `\operatorname` of letters) are cmr letters, script variants in
   scripts, with the kerns of the style's roman font (Palladion Text's, cmr7's, cmr5's;
   `fonts/operator-kerns.tsv`) and amsopn's `lim\,inf`.
