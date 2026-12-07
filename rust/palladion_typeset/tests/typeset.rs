@@ -1,0 +1,322 @@
+//! K3.a's acceptance through the Rust API: provenance on S2's 20 amsmath equations,
+//! determinism across processes, the closed list of TeX rules (FD13) against numbers
+//! measured with LaTeX, hardening on the malformed corpus, and S2 section 8's layouts.
+//! Every string here was written for Palladion (none comes from the public corpus).
+use std::process::Command;
+
+use palladion_typeset::{
+    Batch, Content, ErrorKind, LayoutBox, LayoutNode, Leaf, NONE, Output, Request, TextRequest, typeset_batch,
+};
+
+const AMSMATH_20: &str = include_str!("../corpus/amsmath-20.txt");
+const MALFORMED: &str = include_str!("../corpus/malformed.jsonl");
+
+fn math(tex: &str) -> Content {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    match b.results.into_iter().next().unwrap() {
+        Ok(Output::Content(c)) => c,
+        other => panic!("{tex}: {other:?}"),
+    }
+}
+
+fn width(tex: &str) -> f32 {
+    math(tex).width
+}
+
+fn close(a: f32, b: f32, tol: f32) -> bool {
+    (a - b).abs() <= tol
+}
+
+/// The source text an item is attributed to.
+fn source<'a>(tex: &'a str, c: &Content, i: usize) -> &'a str {
+    let (s, e) = c.items[i].source;
+    &tex[s as usize..e as usize]
+}
+
+#[test]
+fn provenance_is_complete_on_the_amsmath_equations() {
+    let eqs: Vec<&str> = AMSMATH_20.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(eqs.len(), 20);
+    let b = typeset_batch(&eqs.iter().map(|t| Request::Math(t)).collect::<Vec<_>>());
+    let mut items = 0;
+    for (tex, r) in eqs.iter().zip(&b.results) {
+        let Ok(Output::Content(c)) = r else { panic!("{tex}: {r:?}") };
+        for (i, it) in c.items.iter().enumerate() {
+            assert_ne!(it.node, NONE, "{tex}: item {i} is unattributed");
+            let n = &c.syntax[it.node as usize];
+            assert_eq!((n.start, n.end), it.source, "{tex}: item {i}");
+        }
+        items += c.items.len();
+        // the tree is pre-order: every parent precedes its children
+        for (i, n) in c.syntax.iter().enumerate() {
+            assert!(n.parent == NONE && i == 0 || (n.parent as usize) < i, "{tex}: node {i}");
+        }
+    }
+    // S2 counted 321 items on these equations
+    assert!((300..=340).contains(&items), "{items} items");
+}
+
+#[test]
+fn output_is_byte_identical_across_processes() {
+    let exe = env!("CARGO_BIN_EXE_pld-typeset-corpus");
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/amsmath-20.txt");
+    let run = || {
+        let out = Command::new(exe).args(["canon", file]).output().expect("runs");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    let (a, b) = (run(), run());
+    assert!(a.len() > 10_000);
+    assert!(a == b, "two processes produced different bytes");
+}
+
+#[test]
+fn batch_outlines_are_shared_and_complete() {
+    let b: Batch = typeset_batch(&[Request::Math("x + x"), Request::Math("x^2")]);
+    let glyphs: Vec<_> = b.outlines.iter().filter(|o| o.glyph.is_some()).collect();
+    let mut keys: Vec<_> = glyphs.iter().map(|o| (o.glyph, o.font.clone())).collect();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), glyphs.len(), "a glyph appears once in the table");
+    for r in &b.results {
+        let Ok(Output::Content(c)) = r else { panic!("{r:?}") };
+        assert!(c.items.iter().all(|i| (i.outline as usize) < b.outlines.len()));
+    }
+}
+
+// --- FD13's closed list, against LaTeX (amsmath, 10pt, \displaystyle; measured with
+// `latex` and \showthe\wd). Fonts differ slightly (NewCM against CM), so differences
+// are compared rather than absolute widths where glyphs dominate.
+
+const THIN: f32 = 1.0 / 6.0;
+
+#[test]
+fn inner_atoms_get_tex_spacing() {
+    // \left(x\right) is Inner: a thin space against each ordinary neighbour (LaTeX:
+    // a\left(x\right)b is 3.33pt wider than a\mathord{\left(x\right)}b).
+    let inner = width(r"a\left(x\right)b");
+    let ord = width(r"a{\left(x\right)}b");
+    assert!(close(inner - ord, 2.0 * THIN, 0.01), "{inner} - {ord}");
+    // the same before punctuation (Inner–Punct is a thin space)
+    let punct = width(r"\left(x\right),y") - width(r"{\left(x\right)},y");
+    assert!(close(punct, THIN, 0.01), "{punct}");
+    // braket's \ket is \mathinner as well; its bar is ordinary, not a fence
+    let ket = width(r"a\ket{p}b") - width(r"a{\ket{p}}b");
+    assert!(close(ket, 2.0 * THIN, 0.01), "{ket}");
+}
+
+#[test]
+fn fractions_and_binomials_are_ordinary() {
+    // LaTeX braces \frac and \binom: a\frac{1}{2}b is no wider than a\mathord{..}b.
+    assert!(close(width(r"a\frac{1}{2}b"), width(r"a{\frac{1}{2}}b"), 1e-4));
+    assert!(close(width(r"a\dfrac{1}{2}b"), width(r"a{\dfrac{1}{2}}b"), 1e-4));
+}
+
+#[test]
+fn padded_relations_carry_amsmath_spacing() {
+    // amsmath: \iff is \;\Longleftrightarrow\; — a thick space plus \; on each side.
+    let c = math(r"a \iff b");
+    let (a, iff, b) = (&c.items[0], &c.items[1], &c.items[2]);
+    let gap_before = iff.transform[4] - a.transform[4];
+    let gap_after = b.transform[4] - iff.transform[4];
+    let plain = math(r"a \Longleftrightarrow b");
+    let p_before = plain.items[1].transform[4] - plain.items[0].transform[4];
+    let p_after = plain.items[2].transform[4] - plain.items[1].transform[4];
+    assert!(close(gap_before - p_before, 5.0 / 18.0, 0.01), "{gap_before} {p_before}");
+    assert!(close(gap_after - p_after, 5.0 / 18.0, 0.01), "{gap_after} {p_after}");
+}
+
+#[test]
+fn left_right_follows_texs_delimiter_rule() {
+    // \delimiterfactor 901, \delimitershortfall 5pt: around a display fraction (1.343em
+    // above, 0.686em below the baseline) TeX takes a delimiter at least
+    // max(0.901 * 2 * 1.093, 2 * 1.093 - 0.5) em tall, measured about the axis (0.25em).
+    let c = math(r"\left(\frac{1}{2}\right)");
+    let paren = c.items.iter().find(|i| !i.rule).unwrap();
+    let o = &typeset_batch(&[Request::Math(r"\left(\frac{1}{2}\right)")]).outlines[paren.outline as usize];
+    let h = (o.path.bounds[3] - o.path.bounds[1]) * paren.transform[3];
+    let need = (0.901f32 * 2.0 * 1.093).max(2.0 * 1.093 - 0.5);
+    assert!(h >= need - 0.01, "delimiter {h} em, TeX needs {need}");
+}
+
+#[test]
+fn aligned_and_cases_rows_follow_tex() {
+    // LaTeX: \begin{aligned} a &= b \\ c &= d \end{aligned} is 16.0pt above and 11.0pt
+    // below the baseline (struts, \jot, centred on the axis).
+    let c = math(r"\begin{aligned} a &= b \\ c &= d \end{aligned}");
+    assert!(close(c.height, 1.6, 0.01) && close(c.depth, 1.1, 0.01), "{} {}", c.height, c.depth);
+    // a second column pair starts \minalignsep (10pt) after the first: LaTeX 58.13pt
+    // against 23.82pt for the first pair alone
+    let two = width(r"\begin{aligned} a &= b & x &= y \\ c &= d \end{aligned}");
+    let one = width(r"\begin{aligned} a &= b \\ c &= d \end{aligned}");
+    let pair = width(r"x = y");
+    assert!(close(two - one - pair, 1.0, 0.05), "{two} {one} {pair}");
+    // cases: \arraystretch 1.2 struts; one row is 11.5pt above and 6.5pt below
+    let c = math(r"\begin{cases} 1 & x \end{cases}");
+    assert!(close(c.height, 1.15, 0.01) && close(c.depth, 0.65, 0.01), "{} {}", c.height, c.depth);
+    // two rows sit 14.4pt apart (LaTeX's box: 17.5pt + 12.5pt, the brace included)
+    let c = math(r"\begin{cases} 1 & x \\ 100 & y \end{cases}");
+    assert!(close(c.height + c.depth, 3.0, 0.2), "{} {}", c.height, c.depth);
+    // the second column starts a quad after the first
+    let ones = math(r"\begin{cases} 1 & x \end{cases}");
+    let x = ones.items.iter().rfind(|i| !i.rule).unwrap().transform[4];
+    let one_ = ones.items.iter().find(|i| !i.rule && i.transform[4] > 0.2).unwrap().transform[4];
+    assert!(x - one_ > 1.4 && x - one_ < 1.6, "{one_} {x}");
+}
+
+#[test]
+fn primes_after_scripts_attach_to_the_nucleus() {
+    // TeX's x_0' is x with subscript 0 and a prime superscript: no parenthesis glyphs.
+    let tex = r"x_0' + y_1''";
+    let c = math(tex);
+    for i in 0..c.items.len() {
+        assert!(!["(", ")"].contains(&source(tex, &c, i)), "item {i}: {}", source(tex, &c, i));
+    }
+    assert_eq!(c.items.len(), 7, "x 0 prime + y 1 double-prime");
+}
+
+#[test]
+fn synthesized_marks_name_their_commands() {
+    for (tex, cmd) in [
+        (r"1 \over 2", r"1 \over 2"),
+        (r"\big( x \bigr)", "("),
+        (r"\xrightarrow[b]{a}", r"\xrightarrow[b]{a}"),
+        (r"\ket{\psi}", r"\ket{\psi}"),
+    ] {
+        let c = math(tex);
+        assert!(c.items.iter().all(|i| i.node != NONE), "{tex}");
+        assert!((0..c.items.len()).any(|i| source(tex, &c, i) == cmd), "{tex}");
+    }
+}
+
+// --- Hardening (FD15): every malformed string returns, the library keeps serving.
+
+#[test]
+fn malformed_strings_fail_cleanly() {
+    let strings: Vec<String> = MALFORMED
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["tex"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(strings.len(), 100);
+    let b = typeset_batch(&strings.iter().map(|s| Request::Math(s)).collect::<Vec<_>>());
+    for (s, r) in strings.iter().zip(&b.results) {
+        if let Err(e) = r {
+            assert_ne!(e.kind, ErrorKind::Internal, "{:?}: {}", &s[..s.len().min(60)], e.message);
+            assert!(!e.message.is_empty());
+        }
+    }
+    let limited = b.results.iter().filter(|r| matches!(r, Err(e) if e.kind == ErrorKind::Limit)).count();
+    assert!(limited >= 10, "{limited} strings hit a limit");
+    assert_eq!(math(r"x^2 + y^2 = z^2").items.len(), 8);
+}
+
+// --- Layout: S2 section 8's two cases, lengths in em (S2's pt / 10).
+
+const PARA: &str = "The derivative measures how fast a quantity changes: zoom in far enough on a smooth \
+                    curve and it looks like a straight line whose slope is the derivative.";
+const EQ: &str = r"f'(x) = \lim_{h \to 0} \frac{f(x+h) - f(x)}{h}";
+
+fn text(t: &str) -> Leaf<'_> {
+    Leaf::Text(TextRequest { text: t, ..Default::default() })
+}
+
+fn layout(nodes: Vec<LayoutNode>) -> Vec<LayoutBox> {
+    match typeset_batch(&[Request::Layout(nodes)]).results.into_iter().next().unwrap() {
+        Ok(Output::Layout(b)) => b,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn flex(width: f32) -> Vec<LayoutBox> {
+    let root = format!(
+        "display: flex; flex-direction: row; flex-wrap: wrap; gap: 0.8em 1.2em; align-items: flex-start; width: {width}em"
+    );
+    layout(vec![
+        LayoutNode { parent: None, style: &root, leaf: None },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("Definition")) },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(Leaf::Math(EQ)) },
+        LayoutNode { parent: Some(0), style: "flex-grow: 1; flex-shrink: 1; flex-basis: 16em", leaf: Some(text(PARA)) },
+    ])
+}
+
+#[test]
+fn flex_row_wraps_and_remeasures() {
+    let wide = flex(48.0);
+
+    let narrow = flex(24.0);
+
+    // at 48em all three share a line; at 24em the paragraph moves to the next line
+    assert!(close(wide[3].top, wide[1].top, 1e-4) && close(wide[2].top, wide[1].top, 1e-4));
+    assert!(narrow[3].top > narrow[1].top + narrow[2].height.max(narrow[1].height) - 1e-3);
+    // ... where it fills the line and is set again at that width
+    assert!(close(narrow[3].width, 24.0, 1e-4) && close(narrow[3].left, 0.0, 1e-4));
+    let set_width = |b: &LayoutBox| b.content.as_ref().unwrap().width;
+    assert!(set_width(&wide[3]) > 24.0 && set_width(&narrow[3]) <= 24.0);
+    for b in [&wide, &narrow] {
+        for leaf in &b[1..] {
+            assert!(leaf.baseline.is_finite() && leaf.content.is_some());
+            let c = leaf.content.as_ref().unwrap();
+            assert!(c.width <= leaf.width + 1e-3, "content fits its box");
+        }
+        assert!(close(b[0].baseline, b[1].top + b[1].baseline - b[0].top, 1e-4), "a container's first baseline");
+    }
+}
+
+fn grid(width: f32) -> Vec<LayoutBox> {
+    let root = format!(
+        "display: grid; grid-template-areas: \"title title\" \"eq note\" \"eq caption\"; \
+         grid-template-columns: auto 1fr; gap: 0.8em 1.6em; width: {width}em"
+    );
+    layout(vec![
+        LayoutNode { parent: None, style: &root, leaf: None },
+        LayoutNode {
+            parent: Some(0),
+            style: "grid-area: title",
+            leaf: Some(Leaf::Text(TextRequest { text: "The derivative as a limit", weight: 700, ..Default::default() })),
+        },
+        LayoutNode { parent: Some(0), style: "grid-area: eq", leaf: Some(Leaf::Math(EQ)) },
+        LayoutNode { parent: Some(0), style: "grid-area: note", leaf: Some(text(PARA)) },
+        LayoutNode { parent: Some(0), style: "grid-area: caption", leaf: Some(Leaf::Math(r"h \to 0")) },
+    ])
+}
+
+#[test]
+fn grid_named_areas_place_and_rewrap() {
+    for width in [48.0, 24.0] {
+        let b = grid(width);
+
+        let (title, eq, note, cap) = (&b[1], &b[2], &b[3], &b[4]);
+        // the title spans both columns; the equation spans the two rows beside note and
+        // caption, which stack in the second column
+        assert!(close(title.left, 0.0, 1e-4) && close(title.width, width, 1e-3), "{title:?}");
+        assert!(close(eq.top, note.top, 1e-4));
+        assert!(close(note.left, cap.left, 1e-4) && note.left > eq.left + eq.width);
+        assert!(close(cap.top, note.top + note.height + 0.8, 1e-3));
+        assert!(close(eq.top + eq.height, cap.top + cap.height, 1e-3), "the equation's area spans both rows");
+        for leaf in &b[1..] {
+            assert!(leaf.baseline.is_finite());
+        }
+    }
+    // at 24em the note re-wraps narrower and taller
+    let (w, n) = (grid(48.0), grid(24.0));
+    assert!(n[3].width < w[3].width && n[3].height > w[3].height);
+}
+
+#[test]
+fn invalid_layouts_are_errors() {
+    for nodes in [
+        vec![LayoutNode { parent: Some(0), style: "", leaf: None }],
+        vec![
+            LayoutNode { parent: None, style: "display: flex", leaf: None },
+            LayoutNode { parent: Some(0), style: "width: 10px", leaf: Some(text("x")) },
+        ],
+        vec![
+            LayoutNode { parent: None, style: "", leaf: None },
+            LayoutNode { parent: Some(2), style: "", leaf: None },
+            LayoutNode { parent: Some(0), style: "", leaf: None },
+        ],
+    ] {
+        let r = typeset_batch(&[Request::Layout(nodes)]).results.into_iter().next().unwrap();
+        assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Invalid), "{r:?}");
+    }
+}
