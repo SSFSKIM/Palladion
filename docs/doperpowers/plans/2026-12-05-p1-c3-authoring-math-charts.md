@@ -35,7 +35,7 @@ Terms. **Handle:** a Python object standing for one node of the scene. **Base va
 
 ## Grounding Baseline
 
-- **The vocabulary** (coverage table, 0bcd121): 189 mobject classes (135 same, 32 better, 22 general), 75 animation classes (60, 3, 12), 49 rate functions (47 same, 2 excluded), 16 camera and scene classes with 239 own methods, and 475 method and attribute names in use. In the owner's videos the weight sits on `always_redraw` (7,074), trackers (`get_value` 11,992, `set_value` 10,565), placement (`move_to` 40,530, `next_to` 18,410, `arrange` 7,398), `FadeIn`, `Write`, `Create`, `Indicate`, `ReplacementTransform` and `MathTex` (22,941).
+- **The vocabulary** (coverage table, 0bcd121): 189 mobject classes (135 same, 33 better, 21 general), 75 animation classes (60, 3, 12), 49 rate functions (47 same, 2 excluded), 16 camera and scene classes with 239 own methods, and 475 method and attribute names in use. In the owner's videos the weight sits on `always_redraw` (7,074), trackers (`get_value` 11,992, `set_value` 10,565), placement (`move_to` 40,530, `next_to` 18,410, `arrange` 7,398), `FadeIn`, `Write`, `Create`, `Indicate`, `ReplacementTransform` and `MathTex` (22,941).
 - **What trunk's engine does today** (read at 3926079; K1's hand-back confirms):
   - A `Text` or `Equation` is one path resource and at most two draws; no property varies per glyph, `sub_element` has no source and `provenance_map` is unread. Typesetting is not yet wired into the build (`K9`).
   - Path sources are a static resource, a traced curve and a sampled function. There is no trim, dash, morph or path with expression points, in the schema, the evaluator or `cpp/curve` (stroke and flatten only).
