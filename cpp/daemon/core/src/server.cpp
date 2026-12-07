@@ -75,8 +75,7 @@ struct Conn {
 
 class Server {
  public:
-  explicit Server(const ServerOptions& o, int execution_lock)
-      : o_(o), jobs_(o.build_id, [this] { wake(); }, execution_lock) {}
+  explicit Server(const ServerOptions& o) : o_(o), jobs_(o.build_id, [this] { wake(); }) {}
   int run();
 
  private:
@@ -565,18 +564,8 @@ int Server::run() {
 }  // namespace
 
 int serve(const ServerOptions& options) {
-  // Beside the socket, shared by every daemon that serves it in turn; never unlinked, so
-  // all of them lock the same file (job_queue.h).
-  const std::string path = options.socket.native() + ".executing";
-  const int lock = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-  if (lock < 0) {
-    say("cannot open the execution lock %s: %s", path.c_str(), std::strerror(errno));
-    return 1;
-  }
-  Server server(options, lock);
-  const int status = server.run();
-  ::close(lock);
-  return status;
+  Server server(options);
+  return server.run();
 }
 
 }  // namespace palladion::daemon

@@ -10,7 +10,6 @@ margin past the deadline it tests.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import random
@@ -30,7 +29,8 @@ import flatbuffers
 import pytest
 
 from palladion.client import (AnswerStalled, BuildMismatch, Client, DaemonDied, DaemonError, DeadlineExceeded,
-                              JobFailed, Math, QueueTimeout, Roots, Text, build_id_of, protocol, socket_path)
+                              JobFailed, Math, OutcomeUnknown, QueueTimeout, Roots, Text, build_id_of, protocol,
+                              socket_path)
 from palladion.client.client import MAX_SOCKET_PATH
 from palladion.client import wire_fb as w
 from palladion.client.client import encode_measure
@@ -587,10 +587,6 @@ def result(status, payload):
 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.bind(path)
 server.listen(8)
-if mode == "mute-executing":  # as a daemon whose worker is inside a job
-    import fcntl
-    executing = open(path + ".executing", "a")
-    fcntl.flock(executing, fcntl.LOCK_EX)
 print("ready", flush=True)
 held = [server.accept()[0]]
 conn = held[0]
@@ -644,7 +640,10 @@ def test_a_deadline_that_falls_inside_the_answer_kills_nothing(rt):
     go = rt.dir / "go"
     with Fake(rt, "late", str(go)) as fake:
         c = rt.client(sock=fake.path)
+        started = threading.Event()
+        c.progress = lambda what, ahead: started.set() if what == "started" else None
         t, out = in_thread(c.call, "test.echo", deadline=0.2)
+        assert started.wait(WAIT)  # the deadline runs from here
         time.sleep(1.0)  # the deadline is the scenario: let it pass
         go.touch()
         t.join(WAIT)
@@ -672,69 +671,64 @@ def test_a_frame_split_across_the_queue_timeout_is_read_whole(rt):
         assert aheads == [("queued", 3)]
 
 
-def test_a_daemon_that_does_not_answer_hello_is_replaced(rt):
-    # Hung with no job executing: the next client to arrive asks again under the start
-    # lock, then, holding the execution lock, kills it and starts another.
+def test_a_daemon_that_does_not_answer_hello_is_named_and_left_alone(rt):
+    # A hung loop is a daemon defect: no client kills it on its own, and the error says
+    # which daemon it is and what recovers it.
     with Fake(rt, "mute") as fake:
-        c = rt.client(sock=fake.path, hello_timeout=0.5)
-        c.connect()
-        fake.proc.wait(WAIT)
-        assert c.pid != fake.proc.pid and alive(c.pid) and c.started == [c.pid]
-        assert any(e.startswith(f"killed palladiond pid {fake.proc.pid}") and "no job was executing" in e
-                   for e in c.events), c.events
-        assert c.measure([Math("x")])[0].ok
-
-
-def test_a_daemon_that_does_not_answer_while_a_job_executes_is_not_killed(rt):
-    # Only the executing job's client may kill: everyone else reports and kills nothing.
-    with Fake(rt, "mute-executing") as fake:
         c = rt.client(sock=fake.path, hello_timeout=0.3)
-        with pytest.raises(DaemonError, match="only that job's client may kill it, so nothing was killed"):
+        with pytest.raises(DaemonError) as e:
             c.connect()
+        assert str(fake.path) in str(e.value) and c.build_id in str(e.value) and "Client.stop()" in str(e.value)
+        assert "nothing was killed" in str(e.value)
         assert fake.proc.poll() is None and not kills(c.events) and not c.started
 
 
-def test_a_daemon_that_does_not_answer_a_withdrawal_is_replaced(rt):
+def test_a_daemon_that_does_not_answer_a_withdrawal_is_named_and_left_alone(rt):
     with Fake(rt, "mute-after-queued") as fake:
-        c = rt.client(sock=fake.path, hello_timeout=0.5)
-        with pytest.raises(QueueTimeout, match="did not answer and was replaced before the job started, so it ran "
-                                               "nothing"):
+        c = rt.client(sock=fake.path, hello_timeout=0.3)
+        with pytest.raises(OutcomeUnknown) as e:
             c.call("test.echo", queue_timeout=0.3)
-        fake.proc.wait(WAIT)
-        assert alive(c.pid) and c.started == [c.pid]
-        assert c.call("test.echo", b"x").payload == b"x"
+        assert str(fake.path) in str(e.value) and c.build_id in str(e.value) and "Client.stop()" in str(e.value)
+        assert fake.proc.poll() is None and not kills(c.events) and not c.started and c._sock is None
 
 
-def test_no_job_begins_while_a_client_holds_the_execution_lock(rt):
-    c, probe = rt.client(), rt.client(rt.roots("probe"))
-    c.connect()
-    executing = open(str(rt.socket) + ".executing", "a")
-    release = rt.dir / "release"
-    try:
-        # While a job runs, the worker holds the lock.
-        t, out = in_thread(c.call, "test.hold", str(release).encode(), deadline=WAIT)
-        wait_for((rt.dir / "release.started").exists, "the job to start")
-        with pytest.raises(BlockingIOError):
-            fcntl.flock(executing, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        release.touch()
-        t.join(WAIT)
-        assert out and not isinstance(out[0], Exception)
-        # While a client holds it, an announced job does not begin.
-        second = rt.dir / "second"
-        fcntl.flock(executing, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        started = threading.Event()
-        probe.progress = lambda what, ahead: started.set() if what == "started" else None
-        t, out = in_thread(probe.call, "test.hold", str(second).encode(), deadline=WAIT)
-        assert started.wait(WAIT)  # announced: the worker is at the lock
-        time.sleep(0.5)  # a job that began would have made its marker by now
-        assert not (rt.dir / "second.started").exists()
-        fcntl.flock(executing, fcntl.LOCK_UN)
-        wait_for((rt.dir / "second.started").exists, "the job to begin once the lock is free")
-        second.touch()
-        t.join(WAIT)
-        assert out and not isinstance(out[0], Exception)
-    finally:
-        executing.close()
+def test_stop_kills_only_the_process_at_the_other_end_of_its_connection(rt):
+    with Fake(rt, "mute") as fake:
+        c = rt.client(sock=fake.path)
+        reaper, _ = in_thread(fake.proc.wait)  # the fake is this process's child: reap it as init reaps a daemon
+        c.stop(wait=0.5)
+        reaper.join(WAIT)
+        assert fake.proc.returncode == -signal.SIGKILL
+        assert any(e.startswith(f"killed palladiond pid {fake.proc.pid}") and "(stop)" in e for e in c.events)
+        assert not c.started
+
+
+def test_stop_shuts_a_responsive_daemon_down(rt):
+    a, b = rt.client(rt.roots("a")), rt.client(rt.roots("b"))
+    a.connect()
+    daemon = a.pid
+    b.stop()
+    assert not alive(daemon) and not kills(b.events) and not b.started
+    assert any(e == f"stopped palladiond pid {daemon} at {rt.socket}" for e in b.events), b.events
+    b.stop()
+    assert b.events[-1] == f"no palladiond listens at {rt.socket}: nothing to stop"
+    assert a.measure([Math("x")])[0].ok and a.pid != daemon  # the next client starts another
+
+
+def test_stop_kills_a_daemon_hung_in_a_job(rt):
+    owner, b = rt.client(rt.roots("a"), replay=False), rt.client(rt.roots("b"))
+    started = threading.Event()
+    owner.progress = lambda what, ahead: started.set() if what == "started" else None
+    t, out = in_thread(owner.call, "test.hang")  # no deadline: nobody else would ever end it
+    assert started.wait(WAIT)
+    daemon = owner.pid
+    b.stop(wait=0.5)
+    assert not alive(daemon)
+    assert any(e.startswith(f"killed palladiond pid {daemon} at {rt.socket}: it did not stop within 0.5 s")
+               for e in b.events), b.events
+    t.join(WAIT)
+    assert out and isinstance(out[0], DaemonDied), out
+    assert not kills(owner.events)
 
 
 # --------------------------------------------------------------------------- replay
