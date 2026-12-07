@@ -362,7 +362,7 @@ public:
     uint64_t scopes = 0;  // one per Metal encoder whose barrier derive plans (derive's `scope`)
     // How Metal 4's barriers order work (Ordering): a consumer barrier orders only the encoder `scope`, and a use
     // belongs to the next submission (the open encoder's, which its uploads join).
-    Ordering ordering(uint64_t scope) const { return {scope, nextSerial(), event.signaledValue}; }
+    Ordering ordering(uint64_t scope) const { return {scope, nextSerial(), event.signaledValue, mutationOf(sync)}; }
     MtlEnc* open = nullptr;
 
     struct Pending {

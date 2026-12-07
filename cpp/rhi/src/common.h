@@ -332,7 +332,7 @@ bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 void markTables(const GroupBase&, StateOf);
 
 // Test-only: each value reinstates one known hole of the derivation, which the symbolic checker (sync_check_test.cpp)
-// and the GPU differential test must catch. Never set outside them.
+// and the GPU differential test (SyncMode::Mutation*) must catch. Never set outside them.
 enum class SyncMutation : uint8_t {
     None,
     SecondReaderUnordered,      // a reader in another encoder counts the first encoder's barrier (Metal)
@@ -342,6 +342,9 @@ enum class SyncMutation : uint8_t {
     DeclaredWriteDropsWait,     // a write drops the other queue's obligations (H2)
     OwnWriteMasksOtherQueue,    // a queue with writes of its own skips the wait for the other queue's (H3)
 };
+
+// The hole a negative-control SyncMode reinstates (None for the other modes).
+SyncMutation mutationOf(SyncMode);
 
 // What a backend's barriers order, for the producer path below. The defaults are Vulkan's pipeline barrier, with sets
 // whose reads are not dropped.

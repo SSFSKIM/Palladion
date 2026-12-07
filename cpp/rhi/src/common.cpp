@@ -746,6 +746,18 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
 
 }  // namespace
 
+SyncMutation mutationOf(SyncMode m) {
+    switch (m) {
+        case SyncMode::MutationSecondReaderUnordered: return SyncMutation::SecondReaderUnordered;
+        case SyncMode::MutationDeclaredWriteReplaces: return SyncMutation::DeclaredWriteReplaces;
+        case SyncMode::MutationLateUploadDropped: return SyncMutation::LateUploadDropped;
+        case SyncMode::MutationCompletionRetiresWrites: return SyncMutation::CompletionRetiresWrites;
+        case SyncMode::MutationDeclaredWriteDropsWait: return SyncMutation::DeclaredWriteDropsWait;
+        case SyncMode::MutationOwnWriteMasksOtherQueue: return SyncMutation::OwnWriteMasksOtherQueue;
+        default: return SyncMutation::None;
+    }
+}
+
 void produce(SyncLocal& L, uint32_t stages, uint32_t access, uint64_t batch, const Ordering& o) {
     L.through = std::max(L.through, o.serial);
     if (o.mutation == SyncMutation::DeclaredWriteReplaces) L.writeStages = L.writeAccess = L.readStages = 0;

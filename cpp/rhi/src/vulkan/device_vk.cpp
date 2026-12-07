@@ -615,7 +615,7 @@ public:
     // through its latest use has completed on both queues.
     Ordering ordering() {
         std::lock_guard lock(serialMutex);
-        return {0, lastSerial + 2, completedSerial.load()};
+        return {0, lastSerial + 2, completedSerial.load(), mutationOf(sync)};
     }
     bool completed(SubmitSerial s) override { return s <= completedSerial.load() || s <= refreshCompleted(); }
     // Whether main-queue submission `s` has completed, whatever the copy queue is doing (its timeline reaches s).

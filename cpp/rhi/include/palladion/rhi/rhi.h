@@ -571,6 +571,14 @@ enum class SyncMode : uint8_t {
                      // is false), and submit BLOCKS until the submission completes (one frame in flight)
     DropBarriers,    // negative control: derived, but no dependency is recorded (layout changes are, unsynchronised)
     DropQueueWaits,  // negative control: derived, but no queue waits on the other
+    // Negative controls: derived, with one known hole of the derivation reinstated each (the battery's differential
+    // generator must see each; src/common.h SyncMutation says which hole).
+    MutationSecondReaderUnordered,
+    MutationDeclaredWriteReplaces,
+    MutationLateUploadDropped,
+    MutationCompletionRetiresWrites,
+    MutationDeclaredWriteDropsWait,
+    MutationOwnWriteMasksOtherQueue,
 };
 
 // What the backend recorded to synchronise (Device::syncCounters), by kind. Counted when recorded.
