@@ -189,7 +189,7 @@ struct TileOpaqueOut { uint4 h [[color(0)]]; };
 [[fragment]] TileOpaqueOut fsTileOpaque(TileVaryings in [[stage_in]], bool front [[front_facing]], SceneParams_default_0 constant* gScene [[buffer(0)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
     float2 ems = fwidth(in.uv);
-    uint2 w = tileOpaque_0(in.clip, in.worldPos, in.nrm, in.uv, in.drawIdx, in.aux, front, ems, &kc);
+    uint2 w = tileOpaque_0(in.clip, in.worldPos, in.nrm, in.uv, in.drawIdx, in.aux, front, ems, TILE_STORE_TOWARD_ZERO != 0, &kc);
     TileOpaqueOut o; o.h = uint4(w.x, w.y, 0u, 0u);
     return o;
 }
@@ -240,7 +240,7 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
         const uint n = f.h.z;
         array<uint4, TILE_K> slots = TILE_SLOT_ARRAY;
         TileAcc a = tileResolveList(slots, min(n, uint(TILE_K)), f.h.w, nodes, &kc);
-        float4 d = tileAsHalf4_0(a.display), sc = tileAsHalf4_0(a.scene);
+        float4 d = tileAsHalf4_0(a.display, TILE_STORE_TOWARD_ZERO != 0), sc = tileAsHalf4_0(a.scene, TILE_STORE_TOWARD_ZERO != 0);
         float3 L = tileResolveSample_0(d, sc, f.h.x, f.h.y, &sumO, &sumS);
         e[s] = tileEdgeWords_0(d, L);
         if (s == 0) {
@@ -250,8 +250,8 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
         } else if (any(d != o0) || any(L != L0)) differ = true;
         maxN = max(maxN, n);
     }
-    const float4 ow = tileResolvedOW_0(sumO);
-    const float3 S3 = tileResolvedS_0(sumS);
+    const float4 ow = tileResolvedOW_0(sumO, TILE_STORE_TOWARD_ZERO != 0);
+    const float3 S3 = tileResolvedS_0(sumS, TILE_STORE_TOWARD_ZERO != 0);
     uint edge = 0u;
 #if TILE_STORED
     if (differ) {
@@ -368,7 +368,13 @@ void replaceAll(std::string& s, const std::string& from, const std::string& to) 
 }
 
 std::string buildMsl(const std::string& shared, TileMode mode, uint32_t K, bool nearest, bool stored, bool composite) {
-    std::string defs = "#define TILE_K " + num(K) + "\n#define TILE_LOCAL 16\n#define TILE_MAX_WALK 4096\n#define TILE_STORED " + num(stored) + "\n#define TILE_COMPOSITE " + num(composite) + "\n";
+    // Where the store-then-resolve path stores a float in an RGBA16Float attachment, the one-pass modes round it to a
+    // half themselves, and by default the way this GPU's attachment store does (toward zero), so that their frames
+    // equal the A-buffer's bit for bit. S3_TILE_ROUND_NEAREST=1 rounds to nearest even instead (what a renderer
+    // without the other path to agree with would do).
+    const bool towardZero = getenv("S3_TILE_ROUND_NEAREST") == nullptr;
+    std::string defs = "#define TILE_K " + num(K) + "\n#define TILE_LOCAL 16\n#define TILE_MAX_WALK 4096\n#define TILE_STORED " + num(stored) + "\n#define TILE_COMPOSITE " + num(composite) +
+                       "\n#define TILE_STORE_TOWARD_ZERO " + num(towardZero) + "\n";
     std::string structs, body;
     std::string slotArray = "{", slotArrayFb = "{";
     for (uint32_t i = 0; i < K; ++i) {
@@ -426,13 +432,17 @@ public:
         K = d.k == 0 ? maxK : std::min(d.k, maxK);
         if (![device supportsFamily:MTLGPUFamilyApple4] || !device.areRasterOrderGroupsSupported) { fail("this device has no tile shaders, imageblocks or raster order groups"); return; }
 
-        // Attachments and the tile size they allow: 4 samples * bytes per sample * tile pixels <= 131,072.
+        // Attachments and the tile size they allow at 4x. A 16x16 tile holds up to 128 bytes per sample (131,072 bytes
+        // of tile memory). A 32x16 tile works up to 32 bytes per sample only: beyond that the debug layer still accepts
+        // the descriptor (its one check is the 131,072 total) and the pass then returns garbage or a GPU error
+        // (tile_probe implicit 3 4 3216, on the M1 Max and the M2 Pro alike).
         if (store) formats = {MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Float, MTLPixelFormatRG16Uint};
         else formats = {MTLPixelFormatRGBA32Uint};
         bytes = store ? 20 : 16;
         for (uint32_t i = 0; i < K; ++i) { formats.push_back(MTLPixelFormatRGBA32Uint); bytes += 16; }
-        tileW = bytes <= 64 ? 32 : 16;
+        tileW = bytes <= 32 ? 32 : 16;
         tileH = 16;
+        if (const char* v = getenv("S3_TILE_WIDTH")) tileW = uint32_t(atoi(v));   // experiments
 
         std::vector<uint8_t> shared = app::readFile(d.sharedMslPath, false);
         if (shared.empty()) { fail(("missing " + d.sharedMslPath + " (the tile pass needs the Slang-direct Metal output of tile_shared.slang)").c_str()); return; }

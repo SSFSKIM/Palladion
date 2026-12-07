@@ -13,6 +13,7 @@
 //                                            fails the depth test reach tile memory?
 //   tile_probe rate <samples>                how often a fragment function runs per pixel, by variant (see the table it prints)
 //   tile_probe numcolors <samples>           get_num_colors() after pixel-rate and after sample-rate writes
+//   tile_probe halfround                     float -> half: attachment store against a cast in the shader and the CPU's two rounding modes
 //   tile_probe hoist                         is sample-independent work run once per pixel or once per sample? (timed: run it alone)
 // Every subcommand is its own process, so a debug-layer assertion (MTL_DEBUG_LAYER=1) ends one experiment only.
 #import <Foundation/Foundation.h>
@@ -546,6 +547,69 @@ int hoist(Ctx& c) {
     return c.gpuErrors != 0;
 }
 
+// How does a float become a half? (a) written to an RGBA16Float attachment, (b) cast to half in the shader, against
+// the CPU's round-to-nearest-even and round-toward-zero conversions of the same 32-bit value.
+int halfRound(Ctx& c, uint32_t samples) {
+    std::string src = kCommon;
+    src += R"msl(
+struct O { float4 c0 [[color(0)]]; uint4 c1 [[color(1)]]; };
+[[fragment]] O fsHalf(float4 pos [[position]]) {
+    float v = (pos.x * 0.37f + pos.y * 1.13f) * 0.0123f + pos.x * pos.y * 3.1e-5f;
+    O o; o.c0 = float4(v, v * 7.3f, v * 0.011f, 1.0f);
+    o.c1 = uint4(as_type<uint>(v), uint(as_type<ushort>(half(v))), as_type<uint>(v * 7.3f), uint(as_type<ushort>(half(v * 7.3f))));
+    return o; }
+)msl";
+    id<MTLLibrary> lib = c.library(src);
+    id<MTLRenderPipelineState> p0 = renderPipeline(c, lib, "fsHalf", {MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA32Uint}, samples, "fsHalf");
+    Pass p(c);
+    id<MTLTexture> t0 = c.texture(MTLPixelFormatRGBA16Float, 1, MTLStorageModeShared, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    id<MTLTexture> t1 = c.texture(MTLPixelFormatRGBA32Uint, 1, MTLStorageModeShared, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    id<MTLTexture> m0 = samples > 1 ? c.texture(MTLPixelFormatRGBA16Float, samples, MTLStorageModeMemoryless, MTLTextureUsageRenderTarget) : nil;
+    (void)m0;
+    p.pd.colorAttachments[0].texture = t0;
+    p.pd.colorAttachments[1].texture = t1;
+    for (int i = 0; i < 2; ++i) { p.pd.colorAttachments[i].loadAction = MTLLoadActionClear; p.pd.colorAttachments[i].storeAction = MTLStoreActionStore; }
+    p.begin();
+    p.draw(p0, 0);
+    p.end();
+    std::vector<uint16_t> h(size_t(W) * H * 4);
+    std::vector<uint32_t> u(size_t(W) * H * 4);
+    [t0 getBytes:h.data() bytesPerRow:W * 8 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+    [t1 getBytes:u.data() bytesPerRow:W * 16 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+    auto toHalf = [](uint32_t x, bool nearest) -> uint16_t {
+        const uint32_t sign = (x >> 16) & 0x8000u, m = x & 0x7FFFFFu;
+        const int e = int((x >> 23) & 0xFFu) - 112;
+        if (e >= 31) return uint16_t(sign | 0x7C00u);
+        if (e <= 0) {
+            if (e < -10) return uint16_t(sign);
+            const uint32_t mm = m | 0x800000u, shift = uint32_t(14 - e);
+            uint32_t r = mm >> shift;
+            const uint32_t rem = mm & ((1u << shift) - 1u), halfway = 1u << (shift - 1u);
+            if (nearest && (rem > halfway || (rem == halfway && (r & 1u)))) r++;
+            return uint16_t(sign | r);
+        }
+        uint32_t r = (uint32_t(e) << 10) | (m >> 13);
+        const uint32_t rem = m & 0x1FFFu;
+        if (nearest && (rem > 0x1000u || (rem == 0x1000u && (r & 1u)))) r++;
+        return uint16_t(sign | r);
+    };
+    uint64_t n = 0, storeNearest = 0, storeTrunc = 0, castNearest = 0, castTrunc = 0, storeEqCast = 0;
+    for (size_t i = 0; i < size_t(W) * H; ++i)
+        for (int k = 0; k < 2; ++k) {
+            const uint32_t bits = u[i * 4 + k * 2];
+            const uint16_t cast = uint16_t(u[i * 4 + k * 2 + 1]), store = h[i * 4 + k];
+            n++;
+            storeNearest += store == toHalf(bits, true);
+            storeTrunc += store == toHalf(bits, false);
+            castNearest += cast == toHalf(bits, true);
+            castTrunc += cast == toHalf(bits, false);
+            storeEqCast += store == cast;
+        }
+    printf("RESULT halfround: %llu values | attachment store == nearest-even: %llu, == toward-zero: %llu | shader cast == nearest-even: %llu, == toward-zero: %llu | store == cast: %llu\n",
+           (unsigned long long)n, (unsigned long long)storeNearest, (unsigned long long)storeTrunc, (unsigned long long)castNearest, (unsigned long long)castTrunc, (unsigned long long)storeEqCast);
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -561,6 +625,7 @@ int main(int argc, char** argv) {
         if (cmd == "rate") return rate(c, uint32_t(arg(2, 4)));
         if (cmd == "numcolors") return numColors(c, uint32_t(arg(2, 4)));
         if (cmd == "hoist") return hoist(c);
+        if (cmd == "halfround") return halfRound(c, 1);
         fprintf(stderr, "unknown subcommand\n");
         return 2;
     }

@@ -16,6 +16,15 @@
 #include "screen_core.slang"
 
 uint tilePackHalf2(float a, float b) { return f32tof16(a) | (f32tof16(b) << 16); }
+// The half an RGBA16Float attachment keeps of a value. The store-then-resolve path rounds the opaque radiance, the
+// accumulated layers, the resolved (O3, W3) and S3 this way when it stores them, and a pass that keeps them in
+// registers has to round at the same places to give the same frame. A cast rounds to nearest even; Apple GPUs
+// round a stored float toward zero (app/tile_probe.mm, `halfround`), hence the switch.
+uint tileStoredHalf(float x, bool towardZero) {
+    uint h = f32tof16(x);
+    if (towardZero && abs(f16tof32(h)) > abs(x)) h -= 1u;
+    return h;
+}
 float4 tileUnpackHalf4(uint rg, uint ba) { return float4(f16tof32(rg & 0xFFFFu), f16tof32(rg >> 16), f16tof32(ba & 0xFFFFu), f16tof32(ba >> 16)); }
 
 // ---- fragment stage, once per pixel ------------------------------------------------------------------------------
@@ -41,11 +50,12 @@ uint3 tileTranslucent(float4 clip, float3 worldPos, float3 nrm, float2 uv, uint 
     return uint3((drawIdx << 16) | subIdOf(aux), tilePackHalf2(c.r, c.g), tilePackHalf2(c.b, c.a));
 }
 
-// One opaque fragment: radiance as three halves and the draw index, in two words (rg, b | draw << 16).
+// One opaque fragment: radiance as the three halves the opaque target would keep and the draw index, in two words
+// (rg, b | draw << 16).
 [noinline]
-uint2 tileOpaque(float4 clip, float3 worldPos, float3 nrm, float2 uv, uint drawIdx, uint aux, bool front, float2 ems) {
+uint2 tileOpaque(float4 clip, float3 worldPos, float3 nrm, float2 uv, uint drawIdx, uint aux, bool front, float2 ems, bool towardZero) {
     Shaded sh = shadeFragment(makeSurface(clip, worldPos, nrm, uv, drawIdx, aux), front, ems);
-    return uint2(tilePackHalf2(sh.scene.r, sh.scene.g), f32tof16(sh.scene.b) | (drawIdx << 16));
+    return uint2(tileStoredHalf(sh.scene.r, towardZero) | (tileStoredHalf(sh.scene.g, towardZero) << 16), tileStoredHalf(sh.scene.b, towardZero) | (drawIdx << 16));
 }
 
 // ---- resolve, any stage --------------------------------------------------------------------------------------------
@@ -61,10 +71,11 @@ void tileUnder(uint key, uint rg, uint ba, inout float4 scene, inout float4 disp
     else scene += (1.0 - scene.a) * c;
 }
 
-// What an RGBA16Float attachment keeps of a value: the store-then-resolve path rounds the accumulated layers, the
-// resolved (O3, W3) and S3 to halves when it stores them, and the tile path has to round at the same places.
+// A value as an RGBA16Float attachment would hand it back (tileStoredHalf).
 [noinline]
-float4 tileAsHalf4(float4 v) { return float4(f16tof32(f32tof16(v.x)), f16tof32(f32tof16(v.y)), f16tof32(f32tof16(v.z)), f16tof32(f32tof16(v.w))); }
+float4 tileAsHalf4(float4 v, bool towardZero) {
+    return float4(f16tof32(tileStoredHalf(v.x, towardZero)), f16tof32(tileStoredHalf(v.y, towardZero)), f16tof32(tileStoredHalf(v.z, towardZero)), f16tof32(tileStoredHalf(v.w, towardZero)));
+}
 
 // One sample of the 3D resolve (resolve.slang): d = accumulated display-referred layers, a = accumulated
 // scene-referred layers, opaque = packed opaque radiance. Returns L_s and adds the sample to the sums.
@@ -78,9 +89,9 @@ float3 tileResolveSample(float4 d, float4 a, uint opaqueRG, uint opaqueB, inout 
 }
 // The pixel's resolved (O3, W3) and S3 from the sums, as the resolved targets hold them.
 [noinline]
-float4 tileResolvedOW(float4 sumO) { return tileAsHalf4(sumO * 0.25); }
+float4 tileResolvedOW(float4 sumO, bool towardZero) { return tileAsHalf4(sumO * 0.25, towardZero); }
 [noinline]
-float3 tileResolvedS(float3 sumS) { return tileAsHalf4(float4(sumS * 0.25, 1.0)).rgb; }
+float3 tileResolvedS(float3 sumS, bool towardZero) { return tileAsHalf4(float4(sumS * 0.25, 1.0), towardZero).rgb; }
 // The four words the unresolved-sample store keeps of one sample.
 [noinline]
 uint4 tileEdgeWords(float4 o, float3 L) { return uint4(tilePackHalf2(o.r, o.g), tilePackHalf2(o.b, o.a), tilePackHalf2(L.r, L.g), tilePackHalf2(L.b, 0.0)); }
@@ -125,14 +136,15 @@ float4 fsTileShared(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInde
     float2 ems = fwidth(i.uv);
     float zc = tileDepthPlane(i.clip, floor(i.pos.xy) + 0.5, slope);
     uint3 t = tileTranslucent(i.clip, i.worldPos, i.nrm, i.uv, i.drawIdx, i.aux, front, ems);
-    uint2 op = tileOpaque(i.clip, i.worldPos, i.nrm, i.uv, i.drawIdx, i.aux, front, ems);
+    bool rz = s == 0;
+    uint2 op = tileOpaque(i.clip, i.worldPos, i.nrm, i.uv, i.drawIdx, i.aux, front, ems, rz);
     float z = tileSampleDepth(zc, slope, int(s));
     uint2 meta = tileDrawMeta(t.x >> 16);
     float4 accS = float4(0), accD = float4(0), sumO = float4(0);
     float3 sumS = float3(0), outS;
     tileUnder(t.x, t.y, t.z, accS, accD);
-    float3 L = tileResolveSample(tileAsHalf4(accD), tileAsHalf4(accS), op.x, op.y, sumO, sumS);
+    float3 L = tileResolveSample(tileAsHalf4(accD, rz), tileAsHalf4(accS, rz), op.x, op.y, sumO, sumS);
     uint4 e = tileEdgeWords(accD, L);
-    float4 ow = tileComposite(accS, accD, meta.x != 0, tileResolvedOW(sumO), tileResolvedS(sumS), e, e, e, e, outS);
+    float4 ow = tileComposite(accS, accD, meta.x != 0, tileResolvedOW(sumO, rz), tileResolvedS(sumS, rz), e, e, e, e, outS);
     return ow + float4(outS, z);
 }
