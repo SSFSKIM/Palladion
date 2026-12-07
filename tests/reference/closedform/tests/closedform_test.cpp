@@ -230,6 +230,13 @@ TEST(Judge, ToleranceCountsWholeCodesFromTheRoundedExpectation) {
   }
 }
 
+TEST(Judge, MultiStepEntitiesAreStepZeros) {
+  EXPECT_EQ(built("tm-mean").expect.entity.at(12345), 1u);
+  EXPECT_EQ(built("swap-steps-a").expect.entity.at(12345), 100u);
+  EXPECT_EQ(built("swap-steps-b").expect.entity.at(12345), 1u);
+  EXPECT_EQ(built("swap-steps-a-display").expect.entity.at(12345), 100u);
+}
+
 TEST(Judge, SwapPixelEntitiesFollowSampleZero) {
   const Expectation& a = built("swap-pixel-a").expect;
   const Expectation& b = built("swap-pixel-b").expect;

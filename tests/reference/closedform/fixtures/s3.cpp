@@ -139,6 +139,7 @@ Built tm_mean() {
                         tm_of(s));
   b.expect = blank();
   for (Rgb& p : b.expect.linear) p = v;
+  b.expect.entity.assign(size_t(W) * H, 1);  // step 0 shows the 0.2 quad (FD5 at the frame's time)
   return b;
 }
 
@@ -168,6 +169,8 @@ Built swap_steps(bool a, bool display) {
   const Rgb v = resolve({Step{lit, a ? opaque : Overlay{}}, Step{dark, a ? Overlay{} : opaque}}, tm_of(s));
   b.expect = blank();
   for (Rgb& p : b.expect.linear) p = v;
+  // Step 0, sample 0 (FD5): the overlay over the quad (a), the quad alone (b).
+  b.expect.entity.assign(size_t(W) * H, a ? 100u : 1u);
   return b;
 }
 

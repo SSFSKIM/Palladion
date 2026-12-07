@@ -44,18 +44,21 @@
 //    display-linear colour with alpha base_color.a, unlit.
 //  - The background is display-referred and behind everything: a 3D sample nothing covers
 //    has o = dec(background), a = 1, L = 0; under scene-referred content of coverage c and
-//    premultiplied radiance R it shows as c TM(R / c) + (1 - c) dec(background) (FD10).
+//    premultiplied radiance R it shows as c TM(R / c) + (1 - c) dec(background) (FD10; root
+//    I4's Background bullet, 30ba356).
 //  - Ties at equal depth: the later draw in tier1.draws is in front.
 //  - Orthographic camera: ortho_height is the full vertical extent; the horizontal extent is
 //    ortho_height times the output's aspect; pixel row 0 is at the top. Overlay frame units
 //    (origin at the centre, +Y up) scale to output pixels by output_width / frame_size.x.
 //  - Entity (FD5): the frontmost contributor at 3D sample position 0 whose alpha there is
 //    non-zero, an overlay before the 3D pass, 0 for none; sample 0 of the standard 4x pattern
-//    lies at (0.375, 0.125) in the pixel. FD5 does not say which shutter step names a pixel's
-//    entity, so fixtures of several steps leave entities unchecked.
-//  - The preset fixes the output-affecting settings and leaves `preferences` empty: the
-//    variant of a pass is what a renderer's test varies (every variant passes the same
-//    fixtures, K6.b), so the renderer under test supplies the variant it judges.
+//    lies at (0.375, 0.125) in the pixel. The buffer is taken at the frame's time, the first
+//    shutter step (FD5, FD6).
+//  - A fixture's preset fixes the settings (what is rendered) and leaves `preferences` empty;
+//    the renderer under test supplies the preference lists (how): in process the variant its
+//    test judges, through export/check the renderer's command line, from a named built-in
+//    preset or flags. An exported preset is therefore not resolvable on its own (FD8), by
+//    design: every variant is judged by the same fixtures (K6.b).
 //  - Overlay states are compared as the expectation gives them when the resolve forms runs:
 //    a fixture keeps distinct states apart by more than the renderer's storage precision
 //    (FD9 delivers them as half floats).
