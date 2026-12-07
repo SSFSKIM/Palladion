@@ -48,8 +48,17 @@ fn declarations(css: &str) -> Result<Vec<(String, String)>, String> {
     Ok(out)
 }
 
-/// Rewrite em lengths as taffy's abstract unit, refusing other absolute units.
-fn em_units(value: &str) -> Result<String, String> {
+/// Properties whose values are lengths (or track sizes), where CSS reads a unitless 0 as
+/// a length; elsewhere a bare number is an index or a factor and stays one.
+const LENGTH_PROPERTIES: &[&str] = &[
+    "inset", "top", "right", "bottom", "left", "width", "height", "min-width", "min-height", "max-width",
+    "max-height", "margin", "padding", "gap", "row-gap", "column-gap", "flex-basis", "grid-template-rows",
+    "grid-template-columns", "grid-auto-rows", "grid-auto-columns",
+];
+
+/// Rewrite em lengths as taffy's abstract unit, refusing other absolute units. With
+/// `lengths`, a unitless 0 is the length 0.
+fn em_units(value: &str, lengths: bool) -> Result<String, String> {
     let b = value.as_bytes();
     let mut out = String::with_capacity(value.len());
     let mut i = 0;
@@ -76,8 +85,10 @@ fn em_units(value: &str) -> Result<String, String> {
             }
             let unit = &value[u..i];
             out.push_str(&value[s..u]);
+            let zero = value[s..u].bytes().all(|d| matches!(d, b'0' | b'.' | b'-' | b'+'));
             match unit {
                 "em" => out.push_str("px"),
+                "" if lengths && zero => out.push_str("px"),
                 "" | "fr" => out.push_str(unit),
                 _ => return Err(format!("unit {unit:?} in {value:?}: lengths are in em")),
             }
@@ -181,7 +192,11 @@ pub(crate) fn style(css: &str) -> Result<TaffyStyle, String> {
     let mut s = TaffyStyle::default();
     for (name, raw) in declarations(css)? {
         let n = name.as_str();
-        let v = if n == "grid-template-areas" || n == "grid-area" { raw.clone() } else { em_units(&raw)? };
+        let v = if n == "grid-template-areas" || n == "grid-area" {
+            raw.clone()
+        } else {
+            em_units(&raw, LENGTH_PROPERTIES.contains(&n))?
+        };
         let v = v.as_str();
         match n {
             "display" => s.display = parse::<Display>(n, v)?,
