@@ -143,6 +143,42 @@ TEST_F(Rules, ACopyEncoderRecordsCopiesOnly) {
     expectOne("records copies only");
 }
 
+// A transfer-only queue copies no depth and needs 4-byte-aligned buffer offsets; a copy encoder keeps to that on every
+// backend. The same copies are valid on the main queue.
+TEST_F(Rules, ACopyEncoderCopiesColourToAlignedOffsetsOnly) {
+    Texture* depth = d->createTexture({Format::Depth32Float, 8, 8, 1, kTexRenderAttachment | kTexCopySrc, "depth"});
+    Texture* r8 = d->createTexture({Format::R8Unorm, 8, 8, 1, kTexRenderAttachment | kTexCopySrc, "r8"});
+    Buffer* rb = d->createBuffer({4096, kBufReadback | kBufCopyDst, "rb"});
+    ASSERT_TRUE(depth && r8 && rb);
+    auto clear = [&](CommandEncoder* enc) {  // defined contents for both
+        ColorAttachment ca[1];
+        ca[0].texture = r8;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.depth.texture = depth;
+        rp.label = "clear";
+        enc->beginRenderPass(rp)->end();
+    };
+    CommandEncoder* enc = d->beginCommands();
+    clear(enc);
+    enc->copyTextureToBuffer(depth, rb, 0, 256);
+    enc->copyTextureToBuffer(r8, rb, 2, 256);
+    d->wait(d->submit(enc));
+    EXPECT_TRUE(nd.messages.empty()) << "valid on the main queue: " << (nd.messages.empty() ? "" : nd.messages[0]);
+    enc = d->beginCommands(Queue::Copy);
+    enc->copyTextureToBuffer(depth, rb, 0, 256);
+    enc->copyTextureToBuffer(r8, rb, 2, 256);
+    enc->copyTextureToBuffer(r8, rb, 4, 256);  // colour at an aligned offset: fine
+    d->wait(d->submit(enc));
+    ASSERT_EQ(nd.messages.size(), 2u);
+    EXPECT_NE(nd.messages[0].find("texture 'depth' at 0"), std::string::npos) << nd.messages[0];
+    EXPECT_NE(nd.messages[1].find("texture 'r8' at 2"), std::string::npos) << nd.messages[1];
+    EXPECT_EQ(d->errorCount(), 2u);
+    d->destroy(rb);
+    d->destroy(r8);
+    d->destroy(depth);
+}
+
 TEST_F(Rules, AnUploadCannotTargetATextureTheOpenEncoderUses) {
     CommandEncoder* enc = d->beginCommands();
     BindGroup* groups[] = {group};

@@ -26,6 +26,8 @@ struct Config {
     bool slotTargets = false;  // each slot its own post-processed target (else one, shared by the frames)
     uint32_t frames = 12;
     uint32_t spin = 2000;  // before each write of the geometry and post passes
+    std::string timing;    // the measurement each frame's GPU time is recorded under ("": none, as for the oracle's
+                           // references and the deliberately slow controls)
 };
 
 struct Frames {
@@ -111,7 +113,7 @@ Frames render(Device& d, const Config& cfg) {
                 uint64_t ts[2];
                 if (d.readTimestamps(timed[k], ts)) {
                     ++run.timestampsRead;
-                    recordGpuTime("inflight.frame", ts[1] - ts[0]);
+                    if (!cfg.timing.empty()) recordGpuTime(cfg.timing.c_str(), ts[1] - ts[0]);
                 }
             }
             Slot& s = slots[k];
@@ -206,6 +208,7 @@ protected:
         Config c = cfg;
         c.slots = 1;
         c.copyQueue = false;
+        c.timing.clear();
         Frames r = render(*od, c);
         EXPECT_EQ(od->errorCount(), 0u) << "oracle mode";
         return r;
@@ -225,6 +228,7 @@ TEST_F(Inflight, OneTwoAndThreeFramesInFlightGiveTheOraclesFrames) {
     expectComplete(want, cfg, "oracle");
     for (uint32_t n = 1; n <= 3; ++n) {
         cfg.slots = n;
+        cfg.timing = "inflight.frame." + std::to_string(n) + "-in-flight";
         const Frames got = render(dev(), cfg);
         const std::string what = std::to_string(n) + " in flight";
         expectComplete(got, cfg, what.c_str());
@@ -257,6 +261,7 @@ TEST_F(CopyQueue, ReadbackOnTheCopyQueueGivesTheOraclesFrames) {
     const Frames want = oracle(cfg);
     for (bool slotTargets : {false, true}) {
         cfg.slotTargets = slotTargets;
+        cfg.timing = slotTargets ? "copy-queue.frame.target-per-slot" : "copy-queue.frame.shared-target";
         const Frames got = render(*cd, cfg);
         const char* what = slotTargets ? "copy queue, a target per slot" : "copy queue, one shared target";
         expectComplete(got, cfg, what);
@@ -265,6 +270,120 @@ TEST_F(CopyQueue, ReadbackOnTheCopyQueueGivesTheOraclesFrames) {
     }
     EXPECT_EQ(cd->errorCount(), 0u);
     EXPECT_EQ(cd->syncCounters().fullBarriers, 0u);
+}
+
+// A queue's wait on the other queue's batch is submitted even when that batch completed, and was retired, before the
+// waiting work was recorded: completion seen by the host does not make the writes visible to the other queue.
+TEST_F(CopyQueue, AWaitOnACompletedBatchIsStillSubmitted) {
+    std::unique_ptr<Device> cd = copyDevice(SyncMode::Derived);
+    ASSERT_TRUE(cd);
+    if (!cd->caps().copyQueue) {
+        if (requireCopyQueue()) FAIL() << "this host has a copy queue";
+        GTEST_SKIP() << "no copy queue here";
+    }
+    Device& d = *cd;
+    std::vector<uint32_t> v(64);
+    for (uint32_t i = 0; i < 64; ++i) v[i] = i * 7u + 3u;
+    Buffer* src = d.createBuffer({256, kBufCopySrc | kBufCopyDst, "src"});
+    Buffer* x = d.createBuffer({256, kBufCopySrc | kBufCopyDst, "x"});
+    Buffer* rb = d.createBuffer({256, kBufReadback | kBufCopyDst, "rb"});
+    ASSERT_TRUE(src && x && rb);
+    d.writeBuffer(src, 0, v.data(), 256);
+    CommandEncoder* m = d.beginCommands();
+    m->copyBufferToBuffer(src, 0, x, 0, 256);  // the main queue writes x
+    const SubmitSerial produced = d.submit(m);
+    d.wait(produced);
+    ASSERT_TRUE(d.completed(produced));
+    const uint64_t before = d.syncCounters().queueWaits;
+    CommandEncoder* c = d.beginCommands(Queue::Copy);
+    c->copyBufferToBuffer(x, 0, rb, 0, 256);  // the copy queue reads it
+    d.wait(d.submit(c));
+    EXPECT_EQ(d.syncCounters().queueWaits - before, 1u) << "the copy queue waits for the main queue's write";
+    EXPECT_EQ(std::memcmp(d.mapRead(rb), v.data(), 256), 0);
+    EXPECT_EQ(d.errorCount(), 0u);
+    d.destroy(rb);
+    d.destroy(x);
+    d.destroy(src);
+}
+
+// A layout change on one queue waits for the other queue's reads in the old layout: the main queue copies a texture
+// (the copy-source layout), the copy queue reads it in that layout, and the main queue then samples it (a layout
+// change, under the copy queue's read).
+TEST_F(CopyQueue, ALayoutChangeWaitsForTheOtherQueuesReads) {
+    std::unique_ptr<Device> cd = copyDevice(SyncMode::Derived);
+    ASSERT_TRUE(cd);
+    if (!cd->caps().copyQueue) {
+        if (requireCopyQueue()) FAIL() << "this host has a copy queue";
+        GTEST_SKIP() << "no copy queue here";
+    }
+    Device& d = *cd;
+    const ShaderSource& src = sh::syncstats();
+    BindGroupLayout* lf = createBindGroupLayout(d, src, 0);
+    BindGroupLayout* lc = createBindGroupLayout(d, src, 1);
+    BindGroupLayout* li = createBindGroupLayout(d, src, 2);
+    BindGroupLayout* ls = createBindGroupLayout(d, src, 3);
+    ShaderModule* mod = createShaderModule(d, src);
+    auto pipe = [&](const char* entry, uint32_t n) {
+        BindGroupLayout* layouts[] = {lf, lc, li, ls};
+        ComputePipelineDesc p;
+        p.compute = {mod, entry};
+        p.bindGroupLayouts = std::span<BindGroupLayout* const>(layouts, n);
+        p.label = entry;
+        return d.createComputePipeline(p);
+    };
+    Texture* t = d.createTexture({Format::RGBA8Unorm, 8, 8, 1, kTexStorage | kTexSampled | kTexCopySrc, "t"});
+    Buffer* a = d.createBuffer({2048, kBufReadback | kBufCopyDst, "main-copy"});
+    Buffer* b = d.createBuffer({2048, kBufReadback | kBufCopyDst, "copy-queue-copy"});
+    Buffer* o = d.createBuffer({256, kBufStorage | kBufCopySrc, "sampled"});
+    Buffer* oRead = d.createBuffer({256, kBufReadback | kBufCopyDst, "sampled-read"});
+    ASSERT_TRUE(lf && lc && li && ls && mod && t && a && b && o && oRead);
+    const BindGroupEntry ei[] = {bindTexture(0, t)};
+    const BindGroupEntry es[] = {bindTexture(0, t), bindBuffer(1, o)};
+    BindGroup* gi = d.createBindGroup({li, ei, "image"});
+    BindGroup* gs = d.createBindGroup({ls, es, "sample"});
+    ComputePipeline* write = pipe("csImage", 3);
+    ComputePipeline* sample = pipe("csSampleImage", 4);
+    ASSERT_TRUE(gi && gs && write && sample);
+    auto run = [&](CommandEncoder* enc, ComputePipeline* p, uint32_t index, BindGroup* g) {
+        BindGroup* groups[] = {g};
+        ComputePass* c = enc->beginComputePass({groups, "layout-change"});
+        c->setPipeline(p);
+        c->setBindGroup(index, g);
+        c->dispatch(1, 1);
+        c->end();
+    };
+    CommandEncoder* enc = d.beginCommands();
+    run(enc, write, 2, gi);
+    enc->copyTextureToBuffer(t, a, 0, 256);  // the copy-source layout
+    d.submit(enc);
+    enc = d.beginCommands(Queue::Copy);
+    enc->copyTextureToBuffer(t, b, 0, 256);  // read in that layout, on the copy queue
+    d.submit(enc);
+    const uint64_t before = d.syncCounters().queueWaits;
+    enc = d.beginCommands();
+    run(enc, sample, 3, gs);  // the change to the sampled layout
+    enc->copyBufferToBuffer(o, 0, oRead, 0, 256);
+    d.wait(d.submit(enc));
+    EXPECT_EQ(d.syncCounters().queueWaits - before, 1u) << "the layout change waits for the copy queue's read";
+    const auto* pa = static_cast<const uint32_t*>(d.mapRead(a));
+    const auto* pb = static_cast<const uint32_t*>(d.mapRead(b));
+    const auto* ps = static_cast<const uint32_t*>(d.mapRead(oRead));
+    uint32_t wrong = 0;
+    for (uint32_t y = 0; y < 8; ++y)
+        for (uint32_t x = 0; x < 8; ++x) {
+            const uint32_t texel = x | (y << 8) | (255u << 24);
+            wrong += pa[y * 64 + x] != texel;
+            wrong += pb[y * 64 + x] != texel;
+            wrong += ps[y * 8 + x] != (x | (y << 8));
+        }
+    EXPECT_EQ(wrong, 0u) << "the oracle's values: both copies and the samples";
+    EXPECT_EQ(d.errorCount(), 0u);
+    for (ComputePipeline* p : {write, sample}) d.destroy(p);
+    for (BindGroup* g : {gi, gs}) d.destroy(g);
+    for (Buffer* x : {a, b, o, oRead}) d.destroy(x);
+    d.destroy(t);
+    d.destroy(mod);
+    for (BindGroupLayout* l : {lf, lc, li, ls}) d.destroy(l);
 }
 
 // The negative control: the copy queue does not wait for the frame it reads back. Synchronisation validation does not

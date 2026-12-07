@@ -1101,7 +1101,9 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
 }
 
 void MtlEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
-    if (!outsidePass("copyTextureToBuffer") || !checkCopyTextureToBuffer(errors(), src, dst, dstOffset, bytesPerRow)) return;
+    if (!outsidePass("copyTextureToBuffer") || !checkCopyTextureToBuffer(errors(), src, dst, dstOffset, bytesPerRow) ||
+        (copyOnly && !checkCopyQueueTextureToBuffer(errors(), src, dstOffset)))
+        return;
     std::vector<Use> uses = {copySourceUse(src), copyDestinationUse(dst)};
     id<MTL4ComputeCommandEncoder> ce = copyEncoder("copyTextureToBuffer", uses);
     [ce copyFromTexture:static_cast<MtlTex*>(src)->tex

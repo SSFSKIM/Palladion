@@ -17,7 +17,8 @@
 //     the copy queue they derive the waits of one queue on the other the same way. Device::syncCounters shows what
 //     they recorded. DeviceOptions::sync keeps the conservative oracle mode, against which every path is tested for
 //     bit-identical frames (synchronisation validation cannot see what a wrong derivation misses).
-//  2. Device::submit returns a serial and never blocks. Completion is waited on (wait) or notified (notifyCompleted)
+//  2. Device::submit returns a serial and never blocks (the one exception is the test-only SyncMode::Oracle, whose submit
+//     waits for the submission to complete; the default, SyncMode::Derived, never does). Completion is waited on (wait) or notified (notifyCompleted)
 //     per serial. GPU timestamps belong to the submission whose encoder wrote them and are readable only once that
 //     serial has completed. Frame slots belong to the renderer, which holds them with palladion/rhi/frames.h.
 //  3. A hand-off to a hardware encoder states which side holds a surface or buffer when (C1 FD12; K2.c adds the
@@ -361,7 +362,9 @@ public:
 
 // One CommandEncoder becomes one submission. A device records one encoder at a time (beginCommands while another is
 // open is an error). Passes are recorded one at a time (a pass is valid until its end()); copies and timestamps are
-// recorded between passes. An encoder of Queue::Copy records copies only (a pass is an error) and no timestamps.
+// recorded between passes. An encoder of Queue::Copy records copies only (a pass is an error) and no timestamps, and
+// copies only colour textures, to buffer offsets that are multiples of 4 (a transfer-only queue's limits, kept on every
+// backend so a copy encoder that works on one works on all).
 class CommandEncoder {
 public:
     virtual ~CommandEncoder() = default;
@@ -408,11 +411,13 @@ using SubmitSerial = uint64_t;  // 0 is never a submission
 // like work on one: the backend derives the waits.
 enum class Queue : uint8_t { Main, Copy };
 
-// How the backend synchronises (C1 FD7: synchronisation is proved by identity). Everything but Derived is for tests.
+// How the backend synchronises (C1 FD7: synchronisation is proved by identity). Derived is the default and the only
+// mode for rendering; every other mode is for tests only.
 enum class SyncMode : uint8_t {
-    Derived,         // derived from the declarations: stage-precise dependencies only where a hazard is
-    Oracle,          // conservative: a full barrier before every pass and copy, every submission completed before
-                     // submit returns (one frame in flight), one queue (Caps::copyQueue is false)
+    Derived,         // derived from the declarations: stage-precise dependencies only where a hazard is; submit never
+                     // blocks
+    Oracle,          // test-only, conservative: a full barrier before every pass and copy, one queue (Caps::copyQueue
+                     // is false), and submit BLOCKS until the submission completes (one frame in flight)
     DropBarriers,    // negative control: derived, but no dependency is recorded (layout changes are, unsynchronised)
     DropQueueWaits,  // negative control: derived, but no queue waits on the other
 };

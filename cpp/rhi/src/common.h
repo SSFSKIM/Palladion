@@ -94,6 +94,9 @@ bool checkLayoutDesc(Errors&, const BindGroupLayoutDesc&);
 bool fillGroup(Errors&, const BindGroupDesc&, GroupBase* group);
 bool checkCopyTextureToBuffer(Errors&, Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow);
 bool checkCopyBufferToBuffer(Errors&, Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size);
+// What an encoder of Queue::Copy adds, on every backend (a transfer-only queue copies no depth and needs 4-byte-aligned
+// buffer offsets; the rule does not depend on the device, so a copy encoder that works on one backend works on all).
+bool checkCopyQueueTextureToBuffer(Errors&, Texture* src, uint64_t dstOffset);
 bool checkClearBuffer(Errors&, Buffer*, uint64_t offset, uint64_t size);
 bool checkWriteBuffer(Errors&, Buffer*, uint64_t offset, uint64_t size);
 bool checkWriteTexture(Errors&, Texture*, uint32_t bytesPerRow);

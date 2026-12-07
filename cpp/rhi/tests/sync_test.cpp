@@ -187,6 +187,24 @@ TEST_F(Sync, ALayoutChangeAfterAQueueWaitChainsFromTheWait) {
     EXPECT_EQ(c.transitions[0].dep.srcAccess, 0u);
 }
 
+TEST_F(Sync, ALayoutChangeWaitsForTheOtherQueuesReads) {
+    pass({textureUse(&t, kUseColorAttachment, kAccColorRead | kAccColorWrite, true, TextureState::ColorAttachment)});
+    submit();
+    pass({copySourceUse(&t)});  // batch 2, main: the change to the copy-source layout
+    submit();
+    Derived c = pass({copySourceUse(&t)}, 1);  // batch 3, copy queue: reads in that layout
+    EXPECT_TRUE(c.transitions.empty());
+    submit();
+    // Sampling on the main queue changes the layout under the copy queue's read: it must wait for it.
+    Derived m = pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)});
+    ASSERT_EQ(m.transitions.size(), 1u);
+    ASSERT_EQ(m.waits.size(), 1u);
+    EXPECT_EQ(m.waits[0].batch, 3u);
+    EXPECT_EQ(m.waits[0].dstStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(m.transitions[0].dep.srcStages & kUseFragmentShader, uint32_t(kUseFragmentShader))
+        << "the change follows the wait";
+}
+
 TEST_F(Sync, UploadsDependOnEarlierSubmissionsAndOnEachOther) {
     pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});  // batch 1
     submit();                                                          // batch 2 holds the uploads

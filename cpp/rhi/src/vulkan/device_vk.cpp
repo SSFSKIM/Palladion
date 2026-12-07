@@ -345,24 +345,32 @@ public:
         SubmitSerial serial;
     };
     std::deque<Batch> batches;  // submitted batches not yet complete
+    // Per queue, the latest serial of the completed batches dropped from `batches`. A wait on a completed batch of the
+    // other queue still has to be submitted (completion seen by the host does not make its writes visible to this
+    // queue): it waits for this value instead, which signals after that batch and has already been reached.
+    SubmitSerial retiredSerial[kQueues] = {};
     VkEnc* open = nullptr;
 
     std::vector<uint32_t> freeQueries;
     TimestampHistory timestamps;
 
     // Uploads: staged at the call, recorded at submit into a command buffer that runs ahead of the encoder.
+    // Native handles and copied metadata only: the resource may be destroyed before the uploads are recorded (its
+    // handles are released after the next submission, which carries them).
     struct Upload {
         VkBuffer staging;
         uint64_t stagingOffset;
-        VkBuf* buffer;  // or
-        VkTex* texture;
+        VkBuffer buffer;  // or
+        VkImage image;
+        VkImageAspectFlags aspect;
+        uint32_t width, height, rowTexels;  // an image's extent and the staged rows' length in texels
         uint64_t offset, size;
-        uint32_t bytesPerRow;
         bool after;  // derived: waits for an earlier copy of this batch
     };
     std::vector<Upload> uploads;
     uint64_t uploadBatch = 0;  // derived: the batch of the pending uploads (0: none yet)
-    UploadSync uploadSync;     // derived: what the pending uploads need around them
+    UploadSync uploadSync;     // derived: what the pending uploads need around them; its layout changes are in
+    std::vector<VkImageMemoryBarrier2> uploadImages;  // built when each upload is added
     bool uploadHost = false;   // an upload writes a host-readable buffer
     struct Chunk {
         VkBuffer buffer = VK_NULL_HANDLE;
@@ -588,7 +596,8 @@ public:
         return counters;
     }
     // Records `d` (derived dependencies and layout changes) as one barrier; false when there is nothing to record.
-    void record(VkCommandBuffer, const Derived& d);
+    void record(VkCommandBuffer, const Derived& d, std::span<const VkImageMemoryBarrier2> images = {});
+    VkImageMemoryBarrier2 imageBarrier(const Transition&) const;
 };
 
 Errors& VkEnc::errors() { return dev->errors; }
@@ -1330,8 +1339,7 @@ void VkDev::addUpload(const Upload& up, const Use& use, SyncState& st) {
         UploadSync one;
         deriveUpload(one, use, uploadBatch, open ? open->id : 0, sameVulkanLayout, st);
         for (const Dependency& m : one.leading.memory) uploadSync.leading.add(m);
-        uploadSync.leading.transitions.insert(uploadSync.leading.transitions.end(), one.leading.transitions.begin(),
-                                              one.leading.transitions.end());
+        for (const Transition& t : one.leading.transitions) uploadImages.push_back(imageBarrier(t));
         mergeWaits(uploadSync.leading.waits, one.leading.waits);
         uploadSync.trailingStages |= one.trailingStages;
         uploadSync.trailingAccess |= one.trailingAccess;
@@ -1348,7 +1356,7 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
     if (x->desc.usage & kBufReadback) uploadHost = true;
-    addUpload({src, srcOffset, x, nullptr, offset, size, 0, false}, uploadUse(b), x->sync);
+    addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, 0, 0, 0, 0, offset, size, false}, uploadUse(b), x->sync);
 }
 
 void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
@@ -1362,13 +1370,31 @@ void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    addUpload({src, srcOffset, nullptr, x, 0, size, bytesPerRow, false}, uploadUse(t), x->sync);
+    addUpload({src, srcOffset, VK_NULL_HANDLE, x->image, x->aspect, t->desc.width, t->desc.height,
+               bytesPerRow / formatInfo(t->desc.format).bytesPerTexel, 0, size, false},
+              uploadUse(t), x->sync);
     // Oracle: the encoder's later uses find the texture where the upload leaves it (the upload runs first).
     x->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 }
 
-void VkDev::record(VkCommandBuffer cmd, const Derived& d) {
-    if (!d.barrier()) return;
+VkImageMemoryBarrier2 VkDev::imageBarrier(const Transition& t) const {
+    const bool drop = sync == SyncMode::DropBarriers;
+    auto* x = static_cast<VkTex*>(t.texture);
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = drop || !t.dep.srcStages ? VK_PIPELINE_STAGE_2_NONE : vkStages(t.dep.srcStages);
+    b.srcAccessMask = drop ? 0 : vkAccess(t.dep.srcAccess);
+    b.dstStageMask = vkStages(t.dep.dstStages);
+    b.dstAccessMask = vkAccess(t.dep.dstAccess);
+    b.oldLayout = t.fromUndefined ? VK_IMAGE_LAYOUT_UNDEFINED : layoutFor(t.from);
+    b.newLayout = layoutFor(t.to);
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = x->image;
+    b.subresourceRange = {x->aspect, 0, 1, 0, 1};
+    return b;
+}
+
+void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImageMemoryBarrier2> extraImages) {
+    if (!d.barrier() && extraImages.empty()) return;
     const bool drop = sync == SyncMode::DropBarriers;
     std::vector<VkMemoryBarrier2> memory;
     std::vector<VkImageMemoryBarrier2> images;
@@ -1386,21 +1412,11 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d) {
             (m.srcAccess ? k.memoryDependencies : k.executionDependencies)++;
             memory.push_back(b);
         }
-    for (const Transition& t : d.transitions) {
-        auto* x = static_cast<VkTex*>(t.texture);
-        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-        b.srcStageMask = drop || !t.dep.srcStages ? VK_PIPELINE_STAGE_2_NONE : vkStages(t.dep.srcStages);
-        b.srcAccessMask = drop ? 0 : vkAccess(t.dep.srcAccess);
-        b.dstStageMask = vkStages(t.dep.dstStages);
-        b.dstAccessMask = vkAccess(t.dep.dstAccess);
-        b.oldLayout = t.fromUndefined ? VK_IMAGE_LAYOUT_UNDEFINED : layoutFor(t.from);
-        b.newLayout = layoutFor(t.to);
-        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        b.image = x->image;
-        b.subresourceRange = {x->aspect, 0, 1, 0, 1};
+    for (const Transition& t : d.transitions) images.push_back(imageBarrier(t));
+    images.insert(images.end(), extraImages.begin(), extraImages.end());
+    for (const VkImageMemoryBarrier2& b : images) {
         full = full || isFull(b.srcStageMask) || isFull(b.dstStageMask);
         ++k.layoutTransitions;
-        images.push_back(b);
     }
     if (memory.empty() && images.empty()) return;
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1444,7 +1460,7 @@ bool VkDev::recordUploads(CmdPool& pool) {
         // Everything earlier, then every upload, each after the one before it, then everything later.
         std::vector<VkImageMemoryBarrier2> images;
         for (const Upload& u : uploads) {
-            if (!u.texture || std::any_of(images.begin(), images.end(), [&](auto& b) { return b.image == u.texture->image; }))
+            if (!u.image || std::any_of(images.begin(), images.end(), [&](auto& b) { return b.image == u.image; }))
                 continue;
             VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             b.srcStageMask = kAllStages;
@@ -1454,14 +1470,14 @@ bool VkDev::recordUploads(CmdPool& pool) {
             b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;  // the whole texture is replaced
             b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = u.texture->image;
-            b.subresourceRange = {u.texture->aspect, 0, 1, 0, 1};
+            b.image = u.image;
+            b.subresourceRange = {u.aspect, 0, 1, 0, 1};
             images.push_back(b);
         }
         fullBarrier(cmd, kAllStages, kAllAccess, copy, copyWrite | VK_ACCESS_2_TRANSFER_READ_BIT, images);
         tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
     } else {
-        record(cmd, uploadSync.leading);
+        record(cmd, uploadSync.leading, uploadImages);
     }
     for (size_t i = 0; i < uploads.size(); ++i) {
         const Upload& u = uploads[i];
@@ -1472,14 +1488,14 @@ bool VkDev::recordUploads(CmdPool& pool) {
         }
         if (u.buffer) {
             const VkBufferCopy r{u.stagingOffset, u.offset, u.size};
-            vkCmdCopyBuffer(cmd, u.staging, u.buffer->buffer, 1, &r);
+            vkCmdCopyBuffer(cmd, u.staging, u.buffer, 1, &r);
         } else {
             VkBufferImageCopy r{};
             r.bufferOffset = u.stagingOffset;
-            r.bufferRowLength = u.bytesPerRow / formatInfo(u.texture->desc.format).bytesPerTexel;
-            r.imageSubresource = {u.texture->aspect, 0, 0, 1};
-            r.imageExtent = {u.texture->desc.width, u.texture->desc.height, 1};
-            vkCmdCopyBufferToImage(cmd, u.staging, u.texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+            r.bufferRowLength = u.rowTexels;
+            r.imageSubresource = {u.aspect, 0, 0, 1};
+            r.imageExtent = {u.width, u.height, 1};
+            vkCmdCopyBufferToImage(cmd, u.staging, u.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
         }
     }
     if (oracle()) {
@@ -1496,6 +1512,7 @@ bool VkDev::recordUploads(CmdPool& pool) {
     }
     VK_CHECK(vkEndCommandBuffer(cmd));
     uploads.clear();
+    uploadImages.clear();
     return true;
 }
 
@@ -1526,12 +1543,14 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
     // The other queue's batches this one depends on: wait for the latest on its timeline, at the stages that need it.
     uint64_t value[kQueues] = {};
     uint32_t stages[kQueues] = {};
-    for (const QueueWait& w : waits)
-        for (const Batch& b : batches)
-            if (b.id == w.batch && b.queue != q) {
-                value[b.queue] = std::max(value[b.queue], b.serial);
-                stages[b.queue] |= w.dstStages;
-            }
+    const uint32_t other = 1 - q;  // derived waits are on the other queue's batches
+    for (const QueueWait& w : waits) {
+        auto it = std::find_if(batches.begin(), batches.end(), [&](const Batch& b) { return b.id == w.batch; });
+        const SubmitSerial v = it != batches.end() ? (it->queue == other ? it->serial : 0) : retiredSerial[other];
+        if (!v) continue;
+        value[other] = std::max(value[other], v);
+        stages[other] |= w.dstStages;
+    }
     if (waitForMainUpTo && q != 0) {
         value[0] = std::max(value[0], mainUpTo);
         stages[0] |= kUseCopy | kUseClear;
@@ -1677,7 +1696,10 @@ void VkDev::collect() {
         garbage.front().release();
         garbage.pop_front();
     }
-    while (!batches.empty() && batches.front().serial <= done) batches.pop_front();
+    while (!batches.empty() && batches.front().serial <= done) {
+        retiredSerial[batches.front().queue] = std::max(retiredSerial[batches.front().queue], batches.front().serial);
+        batches.pop_front();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1841,7 +1863,8 @@ ComputePass* VkEnc::beginComputePass(const ComputePassDesc& d) {
 }
 
 void VkEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
-    if (!outsidePass("copyTextureToBuffer") || !checkCopyTextureToBuffer(errors(), src, dst, dstOffset, bytesPerRow))
+    if (!outsidePass("copyTextureToBuffer") || !checkCopyTextureToBuffer(errors(), src, dst, dstOffset, bytesPerRow) ||
+        (copyOnly && !checkCopyQueueTextureToBuffer(errors(), src, dstOffset)))
         return;
     uses.push_back(copySourceUse(src));
     uses.push_back(copyDestinationUse(dst));

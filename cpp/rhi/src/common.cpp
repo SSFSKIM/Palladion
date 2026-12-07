@@ -252,6 +252,16 @@ bool checkCopyTextureToBuffer(Errors& err, Texture* src, Buffer* dst, uint64_t d
     return true;
 }
 
+bool checkCopyQueueTextureToBuffer(Errors& err, Texture* src, uint64_t dstOffset) {
+    if (formatInfo(src->desc.format).depth || dstOffset % 4) {
+        err.report("copyTextureToBuffer: a copy encoder copies colour textures to offsets that are multiples of 4 "
+                   "(texture '%s' at %llu; use an encoder of Queue::Main)",
+                   src->desc.label, (unsigned long long)dstOffset);
+        return false;
+    }
+    return true;
+}
+
 bool checkCopyBufferToBuffer(Errors& err, Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
     if (!src || !dst || !(src->desc.usage & kBufCopySrc) || !(dst->desc.usage & kBufCopyDst)) {
         err.report("copyBufferToBuffer: needs a copy-source and a copy-destination buffer");
@@ -455,14 +465,15 @@ void addWait(Derived& out, uint64_t batch, uint32_t stages) {
 void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayout same, SyncCore& st) {
     const uint32_t p = 1 - q;
     SyncLocal& L = st.local[q];
+    // A layout change rewrites the texture, so it is a write here even under a read.
+    const bool transition = u.texture && same != noLayouts && (!st.initialized || !same(st.state, u.state));
     // The other queue. Its last write, before this queue's first use since (later uses chain from that one's wait),
     // or its reads since the last write, before a write: a wait on its batch, which also makes the memory visible.
     const bool waitedWrite = st.writeBatch && st.writeQueue == p && !L.writeStages && !L.readStages;
     if (waitedWrite) addWait(out, st.writeBatch, u.stages);
-    const bool waitedRead = u.write && st.readBatch[p];
+    const bool waitedRead = (u.write || transition) && st.readBatch[p];
     if (waitedRead) addWait(out, st.readBatch[p], u.stages);
 
-    const bool transition = u.texture && same != noLayouts && (!st.initialized || !same(st.state, u.state));
     if (transition) {
         Transition t;
         t.texture = u.texture;

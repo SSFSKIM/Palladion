@@ -18,9 +18,14 @@
 
 namespace palladion::rhi {
 
+// One owner, used from the thread that records (acquire, release, drain and the destructor are not thread-safe among
+// themselves; only the `retired` callbacks run elsewhere). Not copyable or movable: the callbacks in flight belong to
+// this one rotation.
 class FrameSlots {
 public:
     FrameSlots(Device&, uint32_t slots);  // slots >= 1: the frames in flight
+    FrameSlots(const FrameSlots&) = delete;
+    FrameSlots& operator=(const FrameSlots&) = delete;
     uint32_t slots() const { return uint32_t(serials_.size()); }
 
     ~FrameSlots();  // drains
