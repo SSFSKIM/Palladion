@@ -630,6 +630,22 @@ uint8_t layoutClass(TextureState s) {
     return 4;
 }
 bool sameVulkanLayout(TextureState a, TextureState b) { return layoutClass(a) == layoutClass(b); }
+
+namespace {
+// Every stage that can use a texture in `s`'s layout, and the reads it can make there (shader stages read a
+// read-only or general layout; an attachment layout is loaded and stored; a copy layout is copied).
+Dependency layoutUsers(TextureState s) {
+    constexpr uint32_t kShaders = kUseVertexShader | kUseFragmentShader | kUseComputeShader;
+    switch (layoutClass(s)) {
+        case 0: return {0, 0, kShaders | kUseDepthAttachment, kAccShaderRead | kAccDepthRead};
+        case 1: return {0, 0, kShaders, kAccShaderRead | kAccShaderWrite};
+        case 2:
+            return {0, 0, kUseColorAttachment | kUseDepthAttachment,
+                    kAccColorRead | kAccColorWrite | kAccDepthRead | kAccDepthWrite};
+        default: return {0, 0, kUseCopy, kAccTransferRead | kAccTransferWrite};
+    }
+}
+}  // namespace
 bool noLayouts(TextureState, TextureState) { return true; }
 
 Texture* mergeUses(std::vector<Use>& uses) {
@@ -725,12 +741,18 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         bool waited = false;
         t.dep = consume(st, q, batch, u.stages, u.access, true, o, out, &waited);
         if (waited) t.dep.srcStages |= u.stages;  // after a wait, from the wait's stages
+        // The change's second scope is every stage that can use the new layout, so a later use of it at another stage
+        // is ordered after the change by the change's own barrier, whether or not this use's stage runs anything (a
+        // transition is in no stage, so no later barrier from this use's stage would order it).
+        const Dependency users = layoutUsers(u.state);
+        t.dep.dstStages |= users.dstStages;
+        t.dep.dstAccess |= users.dstAccess;
         out.transitions.push_back(t);
         produce(L, u.stages, u.write ? u.access : 0u, batch, o);  // the change is a write: later users wait for it
         if (!u.write) {
             L.readStages |= u.stages;
             L.readBatch = batch;
-            L.addVisible(u.stages, u.access);
+            L.addVisible(u.stages | users.dstStages, u.access | users.dstAccess);
         }
     } else {
         const Dependency d = consume(st, q, batch, u.stages, u.access, u.write, o, out);

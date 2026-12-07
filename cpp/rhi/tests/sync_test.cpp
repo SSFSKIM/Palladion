@@ -209,12 +209,13 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     EXPECT_EQ(tr.to, TextureState::Sampled);
     EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseComputeShader));
     EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccShaderWrite));
-    EXPECT_EQ(tr.dep.dstStages, uint32_t(kUseFragmentShader));
-    // A later reader at another stage waits for the layout change's stage and for the compute write's own: no
-    // operation need have run in the fragment stage to carry the compute write on.
-    Derived c = pass({textureUse(&t, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)});
-    ASSERT_EQ(c.memory.size(), 1u);
-    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader));
+    // Its second scope is every stage that can use the read-only layout.
+    EXPECT_EQ(tr.dep.dstStages,
+              uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
+    EXPECT_EQ(tr.dep.dstAccess & kAccShaderRead, uint32_t(kAccShaderRead));
+    // So a later reader at another stage is ordered after the change, and the compute write is visible to it, by the
+    // change's own barrier, whether or not anything ran in the fragment stage.
+    EXPECT_FALSE(pass({textureUse(&t, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)}).barrier());
     EXPECT_FALSE(pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)}).barrier());
 }
 
