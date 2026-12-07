@@ -11,7 +11,12 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
 - [x] (2026-12-07) M1 — interface, shader toolchain, both backends on the conformance battery (gate `K2.a`). Reviewed clean at 720b3a6 (two fix rounds). Battery zero backend errors on the L4, the mini (Metal and KosmicKrisp) and the M1 Max (Metal and KosmicKrisp); `rhi-xbackend` within 1 code. Shipped with: a resource use that differs by target inside one group is checked per group, not per binding (`rhi.h` states the rule); the Metal feedback timeout path has no test.
 - [x] (2026-12-07) M2 — derived synchronisation, non-blocking submission, frames in flight, copy queue (gate `K2.b`). Reviewed clean at 05796ed (two fix rounds). Hazard battery identical to oracle mode on five devices; zero full barriers; 1, 2 and 3 frames in flight identical; the dropped cross-queue wait on the L4 gives 6 of 6 frames wrong and is caught. Oracle mode is `SyncMode::Oracle`: test-only, and its `submit` waits (one frame in flight, as `FD7` defines it); the default mode never blocks. A `Queue::Copy` encoder copies colour textures to 4-byte-aligned offsets only, on every backend; Metal has no copy queue and runs it on its main queue.
 - [x] (2026-12-07) M3 — variants and preset resolution, native seam, hand-off primitives, further resource kinds (gate `K2.c`); whole-branch review at `high`. Task review clean at f40f862; the whole-branch review at `high` then ran six rounds. It found and fixed three Metal holes in the synchronisation derivation, reproduced on the GPU, plus Vulkan chaining under the specification and a completion-retirement hole. Two copy-queue holes stay known, as disabled tests for `K2.d`, with the copy queue off by default until then. Clean at 011ff46. The Metal pipeline-cache reload case runs under a scoped `FD2` exception that the `C1` design session approved.
-- [ ] M4 — generated differential synchronisation test against oracle mode, with mutation controls (gate `K2.d`; added 2026-12-07 by the `C1` design session).
+- [x] (2026-12-07) M4 — the obligation model, an independent symbolic checker, six standing mutations and the GPU differential generator (gate `K2.d`; added 2026-12-07 by the `C1` design session).
+  - **Derivation.** It keeps obligations per queue. A dependency discharges only the obligation it names. Completion retires reads, never a write's visibility. Counts stay low by merging, never by dropping. This closes the two copy-queue holes, H2 and H3; the copy queue itself stays opt-in until `K2.e`.
+  - **Layout changes (Vulkan).** Each is one barrier from `ALL_COMMANDS` to `ALL_COMMANDS` with memory read and write on its queue, and the image's state on that queue restarts there. A cross-queue wait in front of one is at `ALL_COMMANDS`. They are counted apart, in `layoutBarriers`; `fullBarriers` stays 0. This was adopted after three review rounds found holes in per-image coverage bookkeeping. `G3` and `FD7` were reworded to match.
+  - **Checker.** It was read against Vulkan 1.4.363 and the Metal 4 header. It finds no transition finding of any class over 3 × 3000 programs, and holds no assumption taken from an informative note.
+  - **GPU generator.** Its fixed seeds run in `rhi-battery`, with `rhi-fuzz` on demand. DeclaredWriteReplaces and LateUpload show on Metal, and H3 on the L4. The rest rest on the checker's witnesses.
+  - **Real workload.** `K6.a`'s `f12` frame on the L4 is within the run-to-run spread of the narrower rule.
 
 ## Plan of Work
 
@@ -66,8 +71,26 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
 
 ## Acceptance & Verification
 
-The gates `K2.a`–`K2.c` in the composite, demonstrated by `tools/gate run rhi-battery xbackend` with jobs in `ci/jobs.d/k2.toml`. Each milestone is reviewed before a consumer builds on it and lands as a pull request through `tools/land`. The branch ends with `doperpowers:review-code` at `high` over `K2`'s base to its head, limited to `K2`'s paths.
+The gates `K2.a`–`K2.d` in the composite, demonstrated by `tools/gate run rhi-battery xbackend` with jobs in `ci/jobs.d/k2.toml`. Each milestone is reviewed before a consumer builds on it and lands as a pull request through `tools/land`. The branch ends with `doperpowers:review-code` at `high` over `K2`'s base to its head, limited to `K2`'s paths.
 
 ## Outcomes & Retrospective
 
-Pending.
+**Delivered.** The four gates landed on trunk: `K2.a` (#8), `K2.b` (#11), `K2.c` (#19) and `K2.d`. Two short changes outside the gates landed inside other merges: the Metal backend's own autorelease pools (#23), and hand-off controls that decide by program order (#24). The execution report, `docs/doperpowers/ledgers/2026-12-05-p1-c1-k2-report.md`, has the evidence.
+
+**What held and what did not.** The interface held: `Y4`'s three binding rules never changed under a pass. The derivation did not hold on first reading.
+- **`K2.c`.** Its review found three Metal holes, of which two reproduced on hardware. Validation saw none of them.
+- **`K2.d`.**
+  - A checker written from the specifications, independently of the derivation, found that the checker itself was unsound in three reading rounds.
+  - Clever per-image coverage around Vulkan layout changes then failed three more review rounds.
+  - A plain rule, one full barrier per layout change counted apart, ended it, at no measurable cost on the heaviest real frame. It costs a few microseconds on the lightest frames.
+
+**Lesson.** For synchronisation, the derivation should be sound by an argument a reader can check in one line. An exemption or a classifier is itself a thing that can be wrong, and reading rounds are no substitute for that.
+
+**Left for later.**
+- `VK_KHR_unified_image_layouts`: the L4 exposes it, and it would remove most layout changes.
+- A minimal, checker-proved transition rule.
+- Metal's per-encoder consumer barriers: they are redundant on the hardware, and removing them needs the SecondReader mutation at scale first.
+- The copy queue's default, in `K2.e`.
+- The mutant differential against synchronisation validation.
+
+These are listed in the report's Residue.

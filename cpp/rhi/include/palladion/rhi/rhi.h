@@ -476,6 +476,7 @@ public:
     virtual ~ComputePass() = default;
     virtual void setPipeline(ComputePipeline*) = 0;
     virtual void setBindGroup(uint32_t index, BindGroup*) = 0;
+    // A dispatch of zero groups records nothing (it is still checked against the pass's rules).
     virtual void dispatch(uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1) = 0;
     virtual void end() = 0;
 };
@@ -570,6 +571,14 @@ enum class SyncMode : uint8_t {
                      // is false), and submit BLOCKS until the submission completes (one frame in flight)
     DropBarriers,    // negative control: derived, but no dependency is recorded (layout changes are, unsynchronised)
     DropQueueWaits,  // negative control: derived, but no queue waits on the other
+    // Negative controls: derived, with one known hole of the derivation reinstated each (the battery's differential
+    // generator must see each; src/common.h SyncMutation says which hole).
+    MutationSecondReaderUnordered,
+    MutationDeclaredWriteReplaces,
+    MutationLateUploadDropped,
+    MutationCompletionRetiresWrites,
+    MutationDeclaredWriteDropsWait,
+    MutationOwnWriteMasksOtherQueue,
 };
 
 // What the backend recorded to synchronise (Device::syncCounters), by kind. Counted when recorded.
@@ -578,6 +587,8 @@ struct SyncCounters {
     uint64_t barriers = 0;               // barriers recorded before passes, copies and uploads (on Vulkan one
                                          // vkCmdPipelineBarrier2, on Metal one queue barrier)
     uint64_t fullBarriers = 0;           // of those, from every stage to every stage (oracle mode only)
+    uint64_t layoutBarriers = 0;         // of those, derived ones that change an image's layout (Vulkan): each is
+                                         // from every stage to every stage of its queue (src/common.cpp deriveOne)
     uint64_t memoryDependencies = 0;     // stage-precise dependencies that make writes visible
     uint64_t executionDependencies = 0;  // stage-precise dependencies that only order (write after read)
     uint64_t layoutTransitions = 0;      // Vulkan image layout changes
@@ -594,9 +605,8 @@ struct DeviceOptions {
     // Receives each error's message (also counted by errorCount), on any thread. Unset: the first 50 go to stderr.
     std::function<void(const char* message)> onError;
     SyncMode sync = SyncMode::Derived;
-    // A copy queue where the device has one (Caps::copyQueue). Off by default, and experimental until K2.d: two known
-    // cross-queue holes in the derivation (a declared write dropping a copy-queue wait, an upload prepended ahead of a
-    // copy-queue write; disabled tests DISABLED_K2d_* in tests/sync_test.cpp) can be reached by opting in.
+    // A copy queue where the device has one (Caps::copyQueue). Off by default (an opt-in, by C1's ruling, until the
+    // checker that judges its synchronisation has been re-reviewed).
     bool copyQueue = false;
     // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed
     // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under

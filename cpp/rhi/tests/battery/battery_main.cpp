@@ -82,6 +82,7 @@ void writeManifest() {
     const SyncCounters k = r.dev->syncCounters();
     j += "  \"sync\": {\"passes\": " + std::to_string(k.passes) + ", \"barriers\": " + std::to_string(k.barriers) +
          ", \"full_barriers\": " + std::to_string(k.fullBarriers) +
+         ", \"layout_barriers\": " + std::to_string(k.layoutBarriers) +
          ", \"memory_dependencies\": " + std::to_string(k.memoryDependencies) +
          ", \"execution_dependencies\": " + std::to_string(k.executionDependencies) +
          ", \"layout_transitions\": " + std::to_string(k.layoutTransitions) +
@@ -416,9 +417,12 @@ int main(int argc, char** argv) {
         errors = int(r.dev->errorCount() + r.consumerErrors);
         writeManifest();
         const SyncCounters k = r.dev->syncCounters();
-        std::printf("[battery] %s: %llu passes and copies, %llu barriers (%llu full), %llu queue waits\n",
+        std::printf("[battery] %s: %llu passes and copies, %llu barriers (%llu full, %llu at layout changes), "
+                    "%llu queue waits\n",
                     runName().c_str(), (unsigned long long)k.passes, (unsigned long long)k.barriers,
-                    (unsigned long long)k.fullBarriers, (unsigned long long)k.queueWaits);
+                    (unsigned long long)k.fullBarriers, (unsigned long long)k.layoutBarriers,
+                    (unsigned long long)k.queueWaits);
+        // A layout change is a full barrier on its queue (counted apart, in layoutBarriers); no other is derived.
         if (k.fullBarriers) {
             std::fprintf(stderr, "[battery] derived synchronisation recorded a full barrier\n");
             ++errors;

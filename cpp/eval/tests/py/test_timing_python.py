@@ -51,7 +51,7 @@ def test_a_package_carries_solved_times_predecessors_and_bakes(tmp_path: Path) -
     s.add(dot)
     a, b = s.beat(1.0), s.beat(0.5)
     s.timeline = s.seq(a, b)
-    dot.animate("opacity", to=0.25, during=a)
+    dot.tween("opacity", to=0.25, during=a)
     dot.spring("opacity", target=1.0, during=b, stiffness=100, damping=20)
     p = build(s, tmp_path)
     assert p.returncode == 0, p.stderr
@@ -77,9 +77,9 @@ def test_the_predecessor_follows_solved_boundaries(tmp_path: Path) -> None:
     e, y = s.beat(12 / 60, min=0, max=1), s.beat(10 / 60)
     s.timeline = s.par(s.seq(w, x), s.seq(e, y))
     s.constrain(s.cue("now", 20 / 60), y.start, lo=0, hi=0)
-    dot.animate("opacity", start=0.0, to=0.5, during=w)
-    dot.animate("opacity", start=0.5, to=1.0, during=x)
-    dot.animate("opacity", to=0.0, during=y)  # from the current value
+    dot.tween("opacity", start=0.0, to=0.5, during=w)
+    dot.tween("opacity", start=0.5, to=1.0, during=x)
+    dot.tween("opacity", to=0.0, during=y)  # from the current value
     p = build(s, tmp_path)
     assert p.returncode == 0, p.stderr
     out = baked(tmp_path)
@@ -105,16 +105,16 @@ def test_each_diagnostic_names_the_authors_line(case: str, tmp_path: Path) -> No
     elif case == "overlap":
         a, b = s.beat(1.0), s.beat(0.5)
         s.timeline = s.par(a, b)
-        dot.animate("opacity", to=0.0, during=a)
+        dot.tween("opacity", to=0.0, during=a)
         line, code = here() + 1, "PROPERTY_CONFLICT"
-        dot.animate("opacity", to=1.0, during=b)
+        dot.tween("opacity", to=1.0, during=b)
     elif case == "ambiguous":
         a, z1, z2, c = s.beat(1.0), s.beat(0), s.beat(0), s.beat(1.0)
         s.timeline = s.seq(a, s.par(z1, z2), c)
-        dot.animate("opacity", start=0.0, to=1.0, during=z1)
-        dot.animate("opacity", start=0.0, to=0.5, during=z2)
+        dot.tween("opacity", start=0.0, to=1.0, during=z1)
+        dot.tween("opacity", start=0.0, to=0.5, during=z2)
         line, code = here() + 1, "AMBIGUOUS_PREDECESSOR"
-        dot.animate("opacity", to=0.0, during=c)
+        dot.tween("opacity", to=0.0, during=c)
     else:
         slider = s.runtime_input("slider", 0.5)
         a = s.beat(1.0)
@@ -136,6 +136,6 @@ def test_an_additive_tween_starts_from_zero(tmp_path: Path) -> None:
     a = s.beat(1.0)
     s.timeline = a
     with pytest.raises(ValueError, match="additive"):
-        dot.animate("translation", start=FROM_CURRENT, to=(1.0, 0.0, 0.0), during=a, additive=True)
-    dot.animate("translation", to=(1.0, 0.0, 0.0), during=a, additive=True)
+        dot.tween("translation", start=FROM_CURRENT, to=(1.0, 0.0, 0.0), during=a, additive=True)
+    dot.tween("translation", to=(1.0, 0.0, 0.0), during=a, additive=True)
     assert build(s, tmp_path).returncode == 0

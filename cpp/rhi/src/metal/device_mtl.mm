@@ -395,7 +395,7 @@ public:
     uint64_t scopes = 0;  // one per Metal encoder whose barrier derive plans (derive's `scope`)
     // How Metal 4's barriers order work (Ordering): a consumer barrier orders only the encoder `scope`, and a use
     // belongs to the next submission (the open encoder's, which its uploads join).
-    Ordering ordering(uint64_t scope) const { return {scope, nextSerial(), event.signaledValue}; }
+    Ordering ordering(uint64_t scope) const { return {scope, nextSerial(), event.signaledValue, mutationOf(sync)}; }
     MtlEnc* open = nullptr;
 
     struct Pending {
@@ -1776,6 +1776,7 @@ void MtlCPass::setBindGroup(uint32_t index, BindGroup* g) {
 void MtlCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
     Pool pool;
     if (!enc->rules.dispatch(enc->errors())) return;
+    if (!x || !y || !z) return;  // nothing to run: Vulkan records a no-op, Metal refuses the call
     [ce dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:pipe->threads];
 }
 void MtlCPass::end() {

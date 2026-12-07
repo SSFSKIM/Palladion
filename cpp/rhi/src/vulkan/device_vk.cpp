@@ -6,10 +6,13 @@
 //    sees a layout, so unified image layouts (VK_KHR_unified_image_layouts) would change this file and nothing else.
 //  * Synchronisation is derived (detail::derive): before a pass or copy, at most one vkCmdPipelineBarrier2 with the
 //    stage-precise memory dependencies and layout changes its declared uses need against what is pending on each
-//    resource, and none when nothing is. Uploads are recorded at submit into a command buffer that runs ahead of the
-//    submission's encoder, with the dependencies they need. Writes into host-readable buffers are made visible to the
-//    host at the end of the submission. The oracle mode (SyncMode::Oracle) keeps K2.a's conservative form: before every
-//    pass and copy one barrier from all commands to all commands with the layout changes, and submit waits.
+//    resource, and none when nothing is. A layout change is the exception to stage precision: its barrier is from all
+//    stages and writes to all stages and accesses of its queue, and the image's state on that queue restarts there
+//    (src/common.cpp deriveOne says why); SyncCounters::layoutBarriers counts those barriers. Uploads are recorded at
+//    submit into a command buffer that runs ahead of the submission's encoder, with the dependencies they need. Writes
+//    into host-readable buffers are made visible to the host at the end of the submission. The oracle mode
+//    (SyncMode::Oracle) keeps K2.a's conservative form: before every pass and copy one barrier from all commands to
+//    all commands with the layout changes, and submit waits.
 //  * The copy queue (DeviceOptions::copyQueue) is a queue of a transfer-only family with its own timeline semaphore;
 //    resources are shared concurrently by the two families, so no ownership transfers. A submission waits on the other
 //    queue's timeline for the batches its uses depend on (detail::QueueWait); serials increase over both queues.
@@ -144,6 +147,7 @@ constexpr uint32_t kMaxTableElements = 1u << 16;  // elements of one array bindi
 constexpr uint64_t kStagingChunk = 4ull << 20;
 
 VkPipelineStageFlags2 vkStages(uint32_t s) {
+    if (s & kUseAllCommands) return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     VkPipelineStageFlags2 v = 0;
     if (s & kUseVertexInput) v |= VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT;
     if (s & kUseVertexShader) v |= VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
@@ -615,7 +619,7 @@ public:
     // through its latest use has completed on both queues.
     Ordering ordering() {
         std::lock_guard lock(serialMutex);
-        return {0, lastSerial + 2, completedSerial.load()};
+        return {0, lastSerial + 2, completedSerial.load(), mutationOf(sync)};
     }
     bool completed(SubmitSerial s) override { return s <= completedSerial.load() || s <= refreshCompleted(); }
     // Whether main-queue submission `s` has completed, whatever the copy queue is doing (its timeline reaches s).
@@ -1075,6 +1079,8 @@ bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysi
                               {"shaderStorageBufferArrayNonUniformIndexing",
                                f.f12.shaderStorageBufferArrayNonUniformIndexing}})
         entry(name, yes(have), true, have);
+    // Storage writes from the vertex stage (Metal always has them).
+    entry("vertexPipelineStoresAndAtomics", yes(f.f.vertexPipelineStoresAndAtomics), false, true);
     entry("samples.4x", yes(caps_.sampleCounts & 4), true, caps_.sampleCounts & 4);
     entry("samples.8x", yes(caps_.sampleCounts & 8), false, true);
     // The standard 4x positions, which the shaders rely on (palladion/msaa.slang).
@@ -1765,7 +1771,7 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, {});
+    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
     addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
 
@@ -1828,10 +1834,7 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
         }
     for (const Transition& t : d.transitions) images.push_back(imageBarrier(t));
     images.insert(images.end(), extraImages.begin(), extraImages.end());
-    for (const VkImageMemoryBarrier2& b : images) {
-        full = full || isFull(b.srcStageMask) || isFull(b.dstStageMask);
-        ++k.layoutTransitions;
-    }
+    k.layoutTransitions = images.size();  // each a full barrier on its queue: counted in layoutBarriers
     if (memory.empty() && images.empty()) return;
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = uint32_t(memory.size());
@@ -1842,6 +1845,7 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
     std::lock_guard lock(countersMutex);
     ++counters.barriers;
     counters.fullBarriers += full;
+    counters.layoutBarriers += !images.empty();  // the derived layout changes: each a full barrier on its queue
     counters.memoryDependencies += k.memoryDependencies;
     counters.executionDependencies += k.executionDependencies;
     counters.layoutTransitions += k.layoutTransitions;
@@ -1919,7 +1923,7 @@ bool VkDev::recordUploads(CmdPool& pool) {
         // Before the open encoder's earlier uses of what was uploaded, and before the host reads an uploaded buffer.
         Derived after;
         if (uploadSync.trailing.srcStages) after.add(uploadSync.trailing);
-        const Dependency host = consume(uploadHost, kUseHost, kAccHostRead, false, {});
+        const Dependency host = consume(uploadHost, kUseHost, kAccHostRead, false, 0, {});
         if (host.srcStages) after.add(host);
         record(cmd, after);
         if (host.srcStages) tally([](SyncCounters& k) { ++k.hostBarriers; });
@@ -2023,7 +2027,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         fullBarrier(e->cmd, kAllStages, kAllAccess, kAllStages | VK_PIPELINE_STAGE_2_HOST_BIT,
                     kAllAccess | VK_ACCESS_2_HOST_READ_BIT);
         tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
-    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, {}); d.srcStages) {
+    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, 0, {}); d.srcStages) {
         // What it wrote into host-readable buffers is visible to mapRead once it completed.
         Derived host;
         host.add(d);
@@ -2136,7 +2140,7 @@ bool VkEnc::barrier(const char* what) {
     for (const Use& u : uses) {
         if (u.texture) static_cast<VkTex*>(u.texture)->encoderUse = id;
         if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback))
-            produce(hostWrites, u.stages, u.access, {});
+            produce(hostWrites, u.stages, u.access, 0, {});
     }
     derived.clear();
     derive(derived, uses, queue, id, true, sameVulkanLayout, stateOf, dev->ordering());
@@ -2353,7 +2357,7 @@ void VkEnc::handOff(Buffer* b) {
     }
     // The release waits for this queue's uses of it: the derived state's, or every earlier command (oracle mode keeps
     // no derived state).
-    const Dependency d = consume(x->sync.now.local[0], 0, 0, true, {});  // the external consumer's use is a write
+    const Dependency d = consume(x->sync.now.local[0], 0, 0, true, 0, {});  // the external consumer's use is a write
     VkBufferMemoryBarrier2 r{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     r.srcStageMask = dev->oracle() ? kAllStages : vkStages(d.srcStages);
     r.srcAccessMask = dev->oracle() ? VK_ACCESS_2_MEMORY_WRITE_BIT : vkAccess(d.srcAccess);

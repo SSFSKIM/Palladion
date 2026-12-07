@@ -35,7 +35,7 @@ def make_scene() -> Scene:
     scene.add(bumps, wave)
     intro, fade = scene.beat(0.5, label="intro"), scene.beat(1.0, label="fade")
     scene.timeline = scene.seq(intro, fade)
-    bumps.animate("opacity", to=0.25, during=fade)
+    bumps.tween("opacity", to=0.25, during=fade)
     return scene
 
 

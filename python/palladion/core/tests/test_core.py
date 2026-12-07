@@ -24,7 +24,7 @@ def test_a_callable_cannot_be_stored() -> None:
     with pytest.raises(TypeError, match="callable"):
         g.opacity = lambda t: t
     with pytest.raises(TypeError, match="callable"):
-        g.animate("opacity", to=np.sin, during=Scene().beat(1))
+        g.tween("opacity", to=np.sin, during=Scene().beat(1))
 
 
 def test_a_url_cannot_be_stored() -> None:
@@ -48,7 +48,7 @@ def test_properties_check_components_and_trace_expressions() -> None:
     with pytest.raises(ValueError, match="3 component"):
         g.translation = (1.0, 2.0)
     with pytest.raises(AttributeError):
-        g.animate("fill_color", to=(1, 0, 0), during=Scene().beat(1))  # a Group has no fill
+        g.tween("fill_color", to=(1, 0, 0), during=Scene().beat(1))  # a Group has no fill
 
 
 def test_reading_an_animated_property_raises() -> None:
@@ -56,7 +56,7 @@ def test_reading_an_animated_property_raises() -> None:
     p = Path([0, 1], [[0, 0], [1, 1]])
     p.opacity = 1.0
     assert float(p.opacity) == 1.0
-    p.animate("opacity", to=0.0, during=s.beat(1))
+    p.tween("opacity", to=0.0, during=s.beat(1))
     with pytest.raises(DiagnosticError) as info:
         float(p.opacity)
     assert info.value.code == "TIME_VARYING_READ"
@@ -80,7 +80,7 @@ def test_wire_structure() -> None:
           SampledCurve(lambda x: x ** 3, (0, 1), 5))
     b1, b2 = s.beat(1), s.beat(2, min=1, max=3)
     s.timeline = s.seq(b1, b2)
-    a.animate("fill_color", to=(0.0, 0.0, 1.0), during=b2, rate=lambda u: u * u)
+    a.tween("fill_color", to=(0.0, 0.0, 1.0), during=b2, rate=lambda u: u * u)
     s.constrain(b1.end, s.cue("go", 1.25))
     pkg, c = package(s)
 
@@ -160,7 +160,7 @@ def test_runtime_inputs_of_another_scene_are_refused(where) -> None:
     elif where == "curve":
         s.add(ParametricCurve(lambda t: (t, E.cos(t * k)), (0, 1)))
     else:
-        g.animate("opacity", to=0.0, during=beat, rate=lambda a: a ** (1 + k))
+        g.tween("opacity", to=0.0, during=beat, rate=lambda a: a ** (1 + k))
     s.add(g)
     with pytest.raises(ValueError, match="not a runtime input declared by this scene"):
         s.to_wire()
@@ -220,16 +220,16 @@ def test_background_is_one_constant_colour() -> None:
 def test_from_current_is_the_default_start() -> None:
     s = Scene()
     g = Group()
-    clip = g.animate("opacity", to=0.0, during=s.beat(1))
+    clip = g.tween("opacity", to=0.0, during=s.beat(1))
     assert clip.start is FROM_CURRENT
 
 
 def test_an_additive_tween_starts_from_the_neutral_offset() -> None:
     s = Scene()
     g = Group()
-    assert g.animate("opacity", to=0.5, during=s.beat(1), additive=True).start == (0.0,)
+    assert g.tween("opacity", to=0.5, during=s.beat(1), additive=True).start == (0.0,)
     # A rotation offset composes, so its neutral offset is the identity quaternion.
-    assert g.animate("rotation", to=(0, 0, 1, 0), during=s.beat(1), additive=True).start == (0.0, 0.0, 0.0, 1.0)
+    assert g.tween("rotation", to=(0, 0, 1, 0), during=s.beat(1), additive=True).start == (0.0, 0.0, 0.0, 1.0)
 
 
 def test_an_unset_property_reads_as_its_unset_value() -> None:

@@ -193,8 +193,8 @@ class Node:
             raise AttributeError(f"{type(self).__name__} has no animatable property {name!r}")
         return p
 
-    def animate(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
-                additive: bool = False) -> Clip:
+    def tween(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
+              additive: bool = False) -> Clip:
         """Tweens `prop` from `start` to `to` over the solved span of `during`. An
         absolute tween starts by default from the current value (`FROM_CURRENT`: the
         end value of the latest clip before it, resolved at build); an additive one

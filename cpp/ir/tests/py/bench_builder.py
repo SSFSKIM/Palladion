@@ -53,7 +53,7 @@ def scene():
             if i % 10 == 0:
                 p.opacity = 0.5 + 0.5 * E.sin(E.time() * 2.0 + float(i))
             grp.add(p)
-        grp.animate("opacity", to=1.0, start=0.0, during=beats[g], rate=lambda a: a * a * (3 - 2 * a))
+        grp.tween("opacity", to=1.0, start=0.0, during=beats[g], rate=lambda a: a * a * (3 - 2 * a))
         groups.append(grp)
     s.add(*groups)
     return s

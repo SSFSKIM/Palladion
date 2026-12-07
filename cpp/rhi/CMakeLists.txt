@@ -23,7 +23,7 @@ target_compile_options(pld_rhi PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=
 pld_test(pld_rhi_rules_test SOURCES tests/rules_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_rules_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 # Derived synchronisation, without a GPU.
-pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp DEPS pld_rhi)
+pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp tests/sync_model.cpp tests/sync_check_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_sync_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 add_subdirectory(tests/battery)
@@ -42,3 +42,11 @@ if(APPLE)
   target_compile_options(pld_rhi_pools_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
   target_link_libraries(pld_rhi_pools_test PRIVATE "-framework CoreFoundation")
 endif()
+
+# pld-frame-measure: a measurement tool, not a test (ctest does not run it): GPU time and synchronisation counts per
+# frame of the frame entry point, to compare synchronisation rules on real frames (tests/measure/pld_frame_measure.cpp).
+# Its renderer libraries are defined by later directories (K6's, K4's); a target named before it is defined resolves.
+add_executable(pld-frame-measure tests/measure/pld_frame_measure.cpp)
+target_compile_options(pld-frame-measure PRIVATE -Wall -Wextra)
+target_link_libraries(pld-frame-measure PRIVATE pld_render_frame_testing pld_closedform_k6 pld_closedform_s3)
+set_target_properties(pld-frame-measure PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
