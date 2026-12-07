@@ -1,0 +1,274 @@
+"""``palladion-materializer``: the command line over ``core.Materializer``.
+
+Exit status: 0 when every outcome is clean, 1 when any carries a diagnostic code
+(refused, unknown, stale, rejected, pending), 2 for a usage or configuration error.
+``--json`` prints machine-readable output.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+from .blobstore.local import BlobStore, blob_root
+from .blobstore.remote import hydrate, open_remote, push
+from .codes import MaterializerError
+from .config import ConfigError, _remote_from_url
+from .core import Materializer, Outcome, UsageError
+from .formats.lockfile import lock_dir_for
+from .formats.manifest import load_manifest
+
+
+def _lock_dir(args: argparse.Namespace) -> Path:
+    if getattr(args, "lock_dir", None):
+        return Path(args.lock_dir)
+    if getattr(args, "scene", None):
+        return lock_dir_for(args.scene)
+    raise UsageError("name the checkout's lock directory with --lock-dir or --scene")
+
+
+def _scene_args(p: argparse.ArgumentParser, manifest: bool = False) -> None:
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--lock-dir", help="the scene's lock directory (<scene>.lock)")
+    g.add_argument("--scene", help="the scene script; its lock directory is <scene>.lock beside it")
+    if manifest:
+        p.add_argument("--manifest", required=True, help="the build's request manifest (requests.json)")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="palladion-materializer", description=__doc__.splitlines()[0])
+    p.add_argument("--home", help="state directory (default $PALLADION_HOME)")
+    p.add_argument("--blob-root", help="local blob store root")
+    p.add_argument("--remote", help="blob remote: file:///path, s3://bucket or none (default: configuration)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("plan", help="statuses and what a run would spend; no side effect")
+    _scene_args(s, manifest=True)
+    s = sub.add_parser("materialize", help="make what the manifest needs")
+    _scene_args(s, manifest=True)
+    s.add_argument("ids", nargs="*")
+    s.add_argument("--kind", action="append", choices=("speech", "image", "video"))
+    s.add_argument("--regenerate", action="store_true", help="a new take of each named asset, under the cap")
+    s = sub.add_parser("go-ahead", help="allow a final-tier generation of an asset's current request")
+    _scene_args(s, manifest=True)
+    s.add_argument("asset")
+    s.add_argument("--by", required=True)
+    s = sub.add_parser("candidates", help="delivered results awaiting approval")
+    s.add_argument("--project")
+    s.add_argument("--scene-name", dest="scene_name")
+    s.add_argument("--export", nargs=2, metavar=("BLOB", "PATH"), help="copy a candidate's blob out for viewing")
+    for name, help_ in (("approve", "bind a candidate by its hash"), ("reject", "decline a candidate by its hash")):
+        s = sub.add_parser(name, help=help_)
+        _scene_args(s)
+        s.add_argument("asset")
+        s.add_argument("blob", help="the candidate's hash, typed out (sha256:…)")
+        s.add_argument("--by", required=True)
+        if name == "reject":
+            s.add_argument("--note", default="")
+    s = sub.add_parser("accept", help="re-pin a stale asset to its current conditioning, without spending")
+    _scene_args(s, manifest=True)
+    s.add_argument("asset")
+    s.add_argument("--by", required=True)
+    sub.add_parser("reconcile", help="walk open attempts forward; never charges")
+    s = sub.add_parser("resolve", help="a person's ruling on an unknown outcome")
+    s.add_argument("asset")
+    g = s.add_mutually_exclusive_group(required=True)
+    g.add_argument("--not-created", dest="outcome", action="store_const", const="not-created")
+    g.add_argument("--charged-lost", dest="outcome", action="store_const", const="charged-lost")
+    s.add_argument("--by", required=True)
+    s.add_argument("--note", required=True)
+    s.add_argument("--attempt", help="the attempt's client request id, when several match")
+    s = sub.add_parser("ledger", help="spend per provider account and period")
+    s.add_argument("what", choices=("report",))
+
+    s = sub.add_parser("blob", help="the blob store")
+    bs = s.add_subparsers(dest="blob_cmd", required=True)
+    b = bs.add_parser("put")
+    b.add_argument("file")
+    b = bs.add_parser("get")
+    b.add_argument("id")
+    b.add_argument("--out")
+    for name in ("verify", "push", "hydrate"):
+        b = bs.add_parser(name)
+        b.add_argument("ids", nargs="+")
+    b = bs.add_parser("presign")
+    b.add_argument("id")
+    b.add_argument("--ttl", type=int, default=3600)
+
+    s = sub.add_parser("closure", help="the blobs a render reads")
+    cs = s.add_subparsers(dest="closure_cmd", required=True)
+    c = cs.add_parser("export")
+    _scene_args(c)
+    c.add_argument("out")
+    c = cs.add_parser("push")
+    _scene_args(c)
+
+    s = sub.add_parser("import", help="put a file from outside the project into the store and the lockfile")
+    _scene_args(s)
+    s.add_argument("file")
+    s.add_argument("--as", dest="name")
+    s.add_argument("--by", required=True)
+
+    s = sub.add_parser("lock", help="lock directory maintenance")
+    ls = s.add_subparsers(dest="lock_cmd", required=True)
+    c = ls.add_parser("verify")
+    _scene_args(c)
+    c = ls.add_parser("prune")
+    _scene_args(c)
+    c.add_argument("asset")
+    return p
+
+
+def _out(args: argparse.Namespace, data: Any, text: str) -> None:
+    print(json.dumps(data, sort_keys=True) if args.json else text)
+
+
+def _outcomes(args: argparse.Namespace, outcomes: list[Outcome], walked: list[Outcome] = ()) -> int:
+    lines = [f"{o.asset:32} {o.outcome:14} {o.code or '':28} {o.message}".rstrip() for o in outcomes]
+    lines += [f"(resumed) {o.asset} {o.outcome} {o.message}".rstrip() for o in walked]
+    _out(args, {"outcomes": [o.as_json() for o in outcomes], "walked": [o.as_json() for o in walked]}, "\n".join(lines))
+    return 1 if any(o.code for o in outcomes) else 0
+
+
+def run(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    env = dict(os.environ)
+    if args.home:
+        env["PALLADION_HOME"] = args.home
+    store = BlobStore(blob_root(args.blob_root, env))
+    remote: Any = "config"
+    if args.remote:
+        remote = open_remote(_remote_from_url(args.remote, env))
+
+    if args.cmd == "blob":
+        return _blob(args, store, remote, env)
+    readonly = args.cmd == "plan"
+    with Materializer(home=args.home, store=store, remote=remote, readonly=readonly) as m:
+        if args.cmd == "plan":
+            items = m.plan(load_manifest(args.manifest, m.capabilities), _lock_dir(args))
+            _out(args, items, "\n".join(
+                f"{i['id']:32} {i['status']:20} would {i['would']}"
+                + (f" {i['tier']} attempt {i['attempt']} est {i['estimate']['amount']} {i['estimate']['unit']}" if i["would"] == "call" else "")
+                + (f" ({i['code']})" if "code" in i else "")
+                for i in items
+            ))
+            return 0
+        if args.cmd == "materialize":
+            rep = m.materialize(load_manifest(args.manifest, m.capabilities), _lock_dir(args),
+                                ids=args.ids or None, kinds=args.kind, regenerate=args.regenerate)
+            return _outcomes(args, rep.outcomes, rep.walked)
+        if args.cmd == "go-ahead":
+            rec = m.go_ahead(load_manifest(args.manifest, m.capabilities), args.asset, args.by)
+            _out(args, rec, f"go-ahead for {args.asset}: {rec['request_hash']} at {json.dumps(rec['rendition'])} by {rec['by']}")
+            return 0
+        if args.cmd == "candidates":
+            if args.export:
+                blob, dest = args.export
+                rows = [r for r in m.candidates() if r.blob == blob]
+                if not rows:
+                    raise UsageError(f"no candidate has blob {blob}")
+                shutil.copyfile(m.store.get(blob), dest)
+                _out(args, {"blob": blob, "path": dest}, dest)
+                return 0
+            rows = m.candidates(args.project, args.scene_name)
+            data = [{"project": r.project, "scene": r.scene, "asset": r.asset, "tier": r.tier, "blob": r.blob,
+                     "size": r.size, "media": r.media, "attempt": r.client_request_id,
+                     "cost": {"amount": r.cost_amount, "unit": r.cost_unit}} for r in rows]
+            _out(args, data, "\n".join(f"{d['project']}/{d['scene']} {d['asset']} {d['tier']} {d['blob']}" for d in data))
+            return 0
+        if args.cmd == "approve":
+            return _outcomes(args, [m.approve(args.asset, args.blob, args.by, _lock_dir(args))])
+        if args.cmd == "reject":
+            return _outcomes(args, [m.reject(args.asset, args.blob, args.by, _lock_dir(args), args.note)])
+        if args.cmd == "accept":
+            return _outcomes(args, [m.accept(load_manifest(args.manifest, m.capabilities), args.asset, args.by, _lock_dir(args))])
+        if args.cmd == "reconcile":
+            rep = m.walk()
+            return _outcomes(args, rep.walked)
+        if args.cmd == "resolve":
+            return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt)])
+        if args.cmd == "ledger":
+            rows = m.ledger.report()
+            _out(args, rows, "\n".join(
+                f"{r['provider']:12} {r['account']:24} {r['period']} settled {r['settled']} reserved {r['reserved']} {r['states']}" for r in rows
+            ))
+            return 0
+        if args.cmd == "closure":
+            if args.closure_cmd == "export":
+                ids = m.closure_export(_lock_dir(args), args.out)
+            else:
+                ids = m.closure_push(_lock_dir(args))
+            _out(args, ids, "\n".join(ids))
+            return 0
+        if args.cmd == "import":
+            name, entry, pushed = m.import_file(args.file, _lock_dir(args), args.by, args.name)
+            _out(args, {"name": name, "entry": entry, "pushed": pushed},
+                 f"imports/{name}.json {entry['blob']}" + ("" if pushed else " (no remote configured: not pushed)"))
+            return 0
+        if args.cmd == "lock":
+            if args.lock_cmd == "verify":
+                res = m.lock_verify(_lock_dir(args))
+                _out(args, res, "\n".join(f"{r['section']}/{r['id']} {r['status']}" for r in res))
+                return 0 if all(r["status"] == "ok" for r in res) else 1
+            p = m.lock_prune(_lock_dir(args), args.asset)
+            _out(args, {"removed": str(p)}, f"removed {p}")
+            return 0
+    raise AssertionError(args.cmd)
+
+
+def _blob(args: argparse.Namespace, store: BlobStore, remote: Any, env: dict) -> int:
+    from .config import load_config
+
+    if remote == "config":
+        remote = open_remote(load_config(args.home, env).remote)
+    c = args.blob_cmd
+    if c == "put":
+        blob = store.put_file(args.file)
+        _out(args, {"blob": blob}, blob)
+        return 0
+    if c == "get":
+        if remote is not None:
+            hydrate(store, remote, [args.id])
+        path = store.check(args.id)
+        if args.out:
+            shutil.copyfile(path, args.out)
+        _out(args, {"path": str(args.out or path)}, str(args.out or path))
+        return 0
+    if c == "verify":
+        res = {i: store.verify(i) for i in args.ids}
+        _out(args, res, "\n".join(f"{i} {'ok' if ok else 'BAD'}" for i, ok in res.items()))
+        return 0 if all(res.values()) else 1
+    if remote is None:
+        raise UsageError("no blob remote is configured")
+    if c == "push":
+        ids = push(store, remote, args.ids)
+    elif c == "hydrate":
+        ids = hydrate(store, remote, args.ids)
+    else:
+        url = remote.presign(args.id, args.ttl)
+        _out(args, {"url": url}, url)
+        return 0
+    _out(args, ids, "\n".join(ids))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> None:
+    try:
+        code = run(argv)
+    except (UsageError, ConfigError) as e:
+        print(f"palladion-materializer: {e}", file=sys.stderr)
+        code = 2
+    except MaterializerError as e:
+        print(f"palladion-materializer: {e}", file=sys.stderr)
+        code = 1
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

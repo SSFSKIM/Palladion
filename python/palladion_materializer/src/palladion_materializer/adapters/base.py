@@ -1,0 +1,174 @@
+"""The provider adapter interface (C6-D5): six operations, and the recovery class of C6-D9.
+
+An adapter is a class with ``capabilities``, ``reserve_estimate``, ``submit``,
+``poll``, ``fetch`` and ``recover``. The core owns every ledger transition; an
+adapter only talks to its provider and says what a reply means:
+
+- ``submit(call) -> bytes`` sends the one call that can charge and returns the
+  reply *unparsed*: the core journals it durably before anything interprets it.
+  It raises ``NotCreated`` only on proof that the provider created nothing (a
+  ``4xx`` at submit, a connection that never opened, ``429`` concurrency) and
+  ``OutcomeUnknown`` for everything else (lost reply, timeout, ``5xx``).
+- ``poll(view)`` interprets the journaled reply and the provider's job state:
+  ``Running`` (job ids known, not finished), ``Ready`` or ``Failed``. A
+  synchronous provider is ``Ready`` from its reply alone.
+- ``fetch(view) -> Delivery``: the result bytes (exactly as delivered), what ingest
+  measured, the settled cost. Never charges; may be repeated.
+- ``recover(view)``: find a call whose reply was lost by its client request id:
+  ``Found`` (job ids), ``NotCreated`` (proof), or ``None`` (nothing known). An
+  adapter whose provider has no such path returns ``None`` (class ``"none"``).
+- ``reserve_estimate(call) -> Cost``: what to reserve, at the catalogue rate.
+- ``capabilities() -> {(provider, model): ModelSpec}``: what each model accepts
+  (registered into ``formats``' table for validation) and how it behaves.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping, Protocol
+
+from ..formats.capabilities import ModelCapabilities
+
+RECOVERY_CLIENT_ID = "client_id"
+RECOVERY_NONE = "none"
+
+
+@dataclass(frozen=True)
+class Cost:
+    amount: str  # a decimal string
+    unit: str
+
+    def as_json(self) -> dict:
+        return {"amount": self.amount, "unit": self.unit}
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    capabilities: ModelCapabilities
+    recovery: str  # RECOVERY_CLIENT_ID or RECOVERY_NONE
+    asynchronous: bool  # a job id first, the result later (SUBMITTED in between)
+    max_in_flight: int | None = None  # per account, enforced at reservation
+
+
+@dataclass(frozen=True)
+class Input:
+    """One conditioning input of a call: the frozen blob, and the blob actually sent."""
+
+    role: str
+    kind: str
+    key: str
+    blob: str  # frozen (final rendition's size)
+    sent: str  # what goes to the provider (scaled for a draft)
+    width: int | None = None
+    height: int | None = None
+
+    def as_json(self) -> dict:
+        out = {"role": self.role, "kind": self.kind, "key": self.key, "blob": self.blob, "sent": self.sent}
+        if self.width is not None:
+            out.update(width=self.width, height=self.height)
+        return out
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "Input":
+        return cls(d["role"], d["kind"], d["key"], d["blob"], d["sent"], d.get("width"), d.get("height"))
+
+
+@dataclass(frozen=True)
+class Call:
+    """Everything one provider call needs, fixed when the attempt is reserved."""
+
+    client_request_id: str
+    kind: str
+    tier: str
+    spec: Mapping[str, Any]
+    rendition: Mapping[str, Any]
+    inputs: tuple[Input, ...] = ()
+
+    @property
+    def provider(self) -> str:
+        return self.spec["provider"]
+
+    @property
+    def model(self) -> str:
+        return self.spec["model"]
+
+    def as_json(self) -> dict:
+        return {
+            "client_request_id": self.client_request_id, "kind": self.kind, "tier": self.tier,
+            "spec": dict(self.spec), "rendition": dict(self.rendition),
+            "inputs": [i.as_json() for i in self.inputs],
+        }
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> "Call":
+        return cls(
+            d["client_request_id"], d["kind"], d["tier"], d["spec"], d["rendition"],
+            tuple(Input.from_json(i) for i in d["inputs"]),
+        )
+
+
+@dataclass(frozen=True)
+class View:
+    """What the core knows of an attempt when it asks the adapter about it."""
+
+    call: Call
+    provider_ids: Mapping[str, str]
+    journal: bytes | None  # the submit reply as received, if one was
+
+
+@dataclass(frozen=True)
+class Running:
+    provider_ids: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Ready:
+    provider_ids: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Failed:
+    reason: str
+    provider_ids: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Found:
+    provider_ids: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """A delivered result: the blob's bytes exactly as delivered (``data`` or ``path``)."""
+
+    media: Mapping[str, Any]
+    cost: Cost
+    provider_ids: Mapping[str, str]
+    data: bytes | None = None
+    path: Path | None = None
+    # Speech: the alignment as delivered, and the entry's ``speech`` block without
+    # ``alignment_blob`` (the core adds it after storing the alignment).
+    alignment: bytes | None = None
+    speech: Mapping[str, Any] | None = None
+
+
+class NotCreated(Exception):
+    """Proof that the provider created nothing for this call."""
+
+
+class OutcomeUnknown(Exception):
+    """The call may or may not have been accepted (lost reply, timeout, 5xx)."""
+
+
+class Adapter(Protocol):
+    provider: str
+    account: str  # the ledger's spend account: the configured label, else a key fingerprint
+    account_label: str | None  # the configured "<provider>:<label>", the only form a lock entry carries
+
+    def capabilities(self) -> Mapping[tuple[str, str], ModelSpec]: ...
+    def reserve_estimate(self, call: Call) -> Cost: ...
+    def submit(self, call: Call) -> bytes: ...
+    def poll(self, view: View) -> Running | Ready | Failed: ...
+    def fetch(self, view: View) -> Delivery: ...
+    def recover(self, view: View) -> Found | NotCreated | None: ...

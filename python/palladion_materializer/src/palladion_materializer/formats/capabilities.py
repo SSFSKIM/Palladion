@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Mapping
+from typing import Any, Mapping
 
 ROLES = ("first_frame", "last_frame", "reference", "reference_video")
 FRAME_ROLES = frozenset({"first_frame", "last_frame"})
@@ -30,10 +30,23 @@ class ModelCapabilities:
     images_with_reference_video: bool = False
     # Whether the provider's own word timestamps can be used (eleven_v3's cannot, S4).
     provider_timestamps: bool = True
+    # Per-tier provider parameters a request's ``renditions`` override (C6-D6).
+    renditions: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    # Long side of an image model's output, which no rendition parameter sets.
+    image_long_side: int = 1536
 
 
-_SPEECH = ModelCapabilities(kind="speech")
-_GPT_IMAGE = ModelCapabilities(kind="image", max_inputs={"reference": 16})
+SPEECH_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "pcm_24000"})})
+VIDEO_RENDITIONS = MappingProxyType(
+    {"draft": MappingProxyType({"resolution": "480p"}), "final": MappingProxyType({"resolution": "1080p"})}
+)
+IMAGE_RENDITIONS = MappingProxyType(
+    {"draft": MappingProxyType({"quality": "low"}), "final": MappingProxyType({"quality": "high"})}
+)
+
+
+_SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS)
+_GPT_IMAGE = ModelCapabilities(kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS)
 
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
     {
@@ -43,11 +56,37 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
         ("openrouter", "alibaba/wan-3.0"): ModelCapabilities(
             kind="video",
             max_inputs={"first_frame": 1, "last_frame": 1, "reference": 2, "reference_video": 1},
+            renditions=VIDEO_RENDITIONS,
         ),
         ("openrouter", "openai/gpt-image-2.6-flare"): _GPT_IMAGE,
         ("openrouter", "openai/gpt-image-2.6-sunburst"): _GPT_IMAGE,
         ("elevenlabs", "eleven_multilingual_v2"): _SPEECH,
         ("elevenlabs", "eleven_flash_v2_5"): _SPEECH,
-        ("elevenlabs", "eleven_v3"): ModelCapabilities(kind="speech", provider_timestamps=False),
+        ("elevenlabs", "eleven_v3"): ModelCapabilities(
+            kind="speech", provider_timestamps=False, renditions=SPEECH_RENDITIONS
+        ),
     }
 )
+
+
+def effective_rendition(model_caps: ModelCapabilities, request: Mapping[str, Any], tier: str) -> dict:
+    """The tier's provider parameters after defaults: the model's, then the request's ``renditions``."""
+    out = dict(model_caps.renditions.get(tier, {}))
+    out.update(request.get("renditions", {}).get(tier, {}))
+    return out
+
+
+def _even(x: float) -> int:
+    return max(2, 2 * round(x / 2))
+
+
+def output_size(model_caps: ModelCapabilities, spec: Mapping[str, Any], rendition: Mapping[str, Any]) -> tuple[int, int]:
+    """Pixel size of a generated frame: ``resolution`` (``"720p"``) at the spec's aspect, else the
+    model's long side at that aspect. Conditioning frames are frozen at the final rendition's size."""
+    aw, ah = spec.get("aspect", [16, 9])
+    res = rendition.get("resolution")
+    if isinstance(res, str) and res.endswith("p") and res[:-1].isdigit():
+        h = int(res[:-1])
+        return (_even(h * aw / ah), h) if aw >= ah else (h, _even(h * ah / aw))
+    long = model_caps.image_long_side
+    return (long, _even(long * ah / aw)) if aw >= ah else (_even(long * aw / ah), long)

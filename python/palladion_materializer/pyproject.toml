@@ -3,12 +3,20 @@ name = "palladion-materializer"
 version = "0.1.0"
 description = "Palladion materializer: request manifests, lockfiles, blob store, spend ledger and provider adapters."
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "boto3>=1.44.19",
+    "numpy>=2.2.6",
+    "pillow>=12.3.0",
+]
+
+[project.scripts]
+palladion-materializer = "palladion_materializer.cli:main"
 
 [dependency-groups]
 dev = [
     "pytest>=8",
     "jsonschema>=4.23",
+    "moto[server]>=5.2.6",
 ]
 
 [build-system]

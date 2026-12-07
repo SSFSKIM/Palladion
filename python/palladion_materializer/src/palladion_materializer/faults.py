@@ -1,0 +1,47 @@
+"""Fault injection at named points: real process kills and pauses for tests.
+
+``PALLADION_FAULTS`` holds comma-separated ``<point>=<action>`` items. Actions:
+``kill`` (SIGKILL this process on the first hit), ``kill@<n>`` (on the n-th hit),
+``wait:<path>`` (block until ``path`` exists, then continue; the point first creates
+``<path>.reached`` so a test can tell the process got there). With the variable
+unset every point is a dictionary lookup, nothing more.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import time
+from pathlib import Path
+
+_hits: dict[str, int] = {}
+
+
+def _actions() -> dict[str, str]:
+    spec = os.environ.get("PALLADION_FAULTS", "")
+    out = {}
+    for item in filter(None, (s.strip() for s in spec.split(","))):
+        name, _, action = item.partition("=")
+        out[name] = action or "kill"
+    return out
+
+
+def point(name: str) -> None:
+    """A named point; does what ``PALLADION_FAULTS`` asks for it, if anything."""
+    if "PALLADION_FAULTS" not in os.environ:
+        return
+    action = _actions().get(name)
+    if action is None:
+        return
+    _hits[name] = _hits.get(name, 0) + 1
+    if action == "kill" or (action.startswith("kill@") and _hits[name] == int(action[5:])):
+        os.kill(os.getpid(), signal.SIGKILL)
+        time.sleep(10)  # SIGKILL is delivered asynchronously; never run past the point
+    elif action.startswith("wait:"):
+        target = Path(action[5:])
+        Path(str(target) + ".reached").touch()
+        deadline = time.monotonic() + 60
+        while not target.exists():
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"fault point {name}: {target} never appeared")
+            time.sleep(0.01)
