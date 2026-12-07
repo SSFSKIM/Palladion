@@ -1,0 +1,166 @@
+"""The Python core: nodes, properties, timing and the wire form."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion import expr as E
+from palladion.core import FROM_CURRENT, Equation, Flicks, Group, ParametricCurve, Path, SampledCurve, Scene, Surface
+from palladion.core.timing import INT64_MAX, to_flicks
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+from palladion.ir.diagnostics import DiagnosticError
+
+
+def package(scene: Scene):
+    c = container.read(scene.to_wire())
+    assert not c.built
+    return fb.ScenePackage.GetRootAs(c.ir, 0), c
+
+
+def test_a_callable_cannot_be_stored() -> None:
+    g = Group()
+    with pytest.raises(TypeError, match="callable"):
+        g.opacity = lambda t: t
+    with pytest.raises(TypeError, match="callable"):
+        g.animate("opacity", to=np.sin, during=Scene().beat(1))
+
+
+def test_a_url_cannot_be_stored() -> None:
+    s = Scene()
+    with pytest.raises(ValueError, match="URL"):
+        s.blob("https://example.com/narration.wav")
+    s.blob("ab" * 32, role="narration")  # a digest is how a package names external bytes
+
+
+def test_arrays_must_be_numeric() -> None:
+    with pytest.raises(TypeError, match="numeric"):
+        Path([0, 1], np.array([object(), object()], dtype=object))
+
+
+def test_properties_check_components_and_trace_expressions() -> None:
+    g = Group()
+    g.scale = 2.0
+    assert g.scale == (2.0, 2.0, 2.0)
+    g.opacity = E.sin(E.time())
+    assert isinstance(g.opacity, E.Expr)
+    with pytest.raises(ValueError, match="3 component"):
+        g.translation = (1.0, 2.0)
+    with pytest.raises(AttributeError):
+        g.animate("fill_color", to=(1, 0, 0), during=Scene().beat(1))  # a Group has no fill
+
+
+def test_reading_an_animated_property_raises() -> None:
+    s = Scene()
+    p = Path([0, 1], [[0, 0], [1, 1]])
+    p.opacity = 1.0
+    assert float(p.opacity) == 1.0
+    p.animate("opacity", to=0.0, during=s.beat(1))
+    with pytest.raises(DiagnosticError) as info:
+        float(p.opacity)
+    assert info.value.code == "TIME_VARYING_READ"
+
+
+def test_flicks() -> None:
+    assert to_flicks(1) == 705_600_000 and to_flicks(Flicks(7)) == 7
+    assert to_flicks(1 / 24) == 29_400_000 and to_flicks(1001 / 24000) == 29_429_400
+    with pytest.raises(TypeError):
+        to_flicks("1s")
+
+
+def test_wire_structure() -> None:
+    s = Scene(fps=30)
+    k = s.runtime_input("k", 0.5)
+    a = Path([0, 1, 4], [[0, 0], [1, 0]], key="a")
+    a.fill_color = (1.0, 0.0, 0.0)
+    a.opacity = E.sin(E.time()) * k
+    curve = ParametricCurve(lambda t: (t, t * t), (0, 1))
+    s.add(Group(a, curve), Equation(r"\frac{1}{2}"), Surface(lambda u, v: (u, v, 0.0)),
+          SampledCurve(lambda x: x ** 3, (0, 1), 5))
+    b1, b2 = s.beat(1), s.beat(2, min=1, max=3)
+    s.timeline = s.seq(b1, b2)
+    a.animate("fill_color", to=(0.0, 0.0, 1.0), during=b2, rate=lambda u: u * u)
+    s.constrain(b1.end, s.cue("go", 1.25))
+    pkg, c = package(s)
+
+    assert pkg.SchemaVersion() > 0 and (pkg.FrameRate().Num(), pkg.FrameRate().Den()) == (30, 1)
+    comp = pkg.Composition()
+    names = [comp.Nodes(i).TypeName().decode() for i in range(comp.NodesLength())]
+    assert names == ["Scene", "Group", "Path", "ParametricCurve", "Equation", "Surface", "SampledCurve"]
+    parents = [comp.Nodes(i).Parent() for i in range(comp.NodesLength())]
+    assert parents == [-1, 0, 1, 1, 0, 0, 0]
+    assert all(comp.Nodes(i).Id() == 0 for i in range(comp.NodesLength()))  # ids are the build's
+    path = comp.Nodes(2)
+    assert path.Key() == b"a" and comp.Nodes(1).Key() is None
+    assert [path.Properties(i).Id() for i in range(path.PropertiesLength())] == sorted(
+        [fb.PropertyId.FillColor, fb.PropertyId.Opacity])
+    assert path.Provenance().File().decode().endswith("test_core.py")
+    # Resources: the path's data and the sampled curve, hashes left to the build.
+    assert pkg.ResourcesLength() == len(c.resources) == 2
+    assert all(pkg.Resources(i).Hash().BytesAsNumpy().tobytes() == bytes(32) for i in range(2))
+    # The expression graph is topological; the runtime input is declared.
+    g = comp.Expr()
+    for i in range(g.NodesLength()):
+        n = g.Nodes(i)
+        assert all(x == 0xFFFFFFFF or x < i for x in (n.A(), n.B(), n.C()))
+    assert pkg.RuntimeInputsLength() == 1 and pkg.RuntimeInputs(0).DefaultValue() == 0.5
+    # Timing: two beats and their sequence, a constraint to a cue.
+    t = comp.Timing()
+    assert t.IntervalsLength() == 3 and t.Root() == 2
+    root = t.Intervals(2)
+    assert root.Group() == fb.IntervalGroup.Sequential and list(root.ChildrenAsNumpy()) == [0, 1]
+    assert (t.Intervals(1).Min(), t.Intervals(1).Preferred(), t.Intervals(1).Max()) == (
+        705_600_000, 1_411_200_000, 2_116_800_000)
+    assert root.Max() == INT64_MAX and root.Weight() == 0.0
+    con = t.Constraints(0)
+    assert (con.A().Kind(), con.A().Index(), con.B().Kind(), con.B().Index()) == (
+        fb.TimeAnchorKind.IntervalEnd, 0, fb.TimeAnchorKind.Cue, 0)
+    assert comp.Cues(0).Time() == 882_000_000
+    # One track: the tween of the path's fill colour from its current value.
+    assert comp.TracksLength() == 1
+    tr = comp.Tracks(0)
+    assert (tr.Node(), tr.Property()) == (2, fb.PropertyId.FillColor)
+    clip = tr.Clips(0)
+    assert clip.Interval() == 1 and clip.ContentType() == fb.ClipContent.Tween
+    tween = fb.Tween()
+    tween.Init(clip.Content().Bytes, clip.Content().Pos)
+    assert tween.FromType() == fb.Value.FromCurrent and tween.ToType() == fb.Value.Constant
+    assert tween.Rate() != 0xFFFFFFFF
+
+
+def test_timeline_must_be_named_when_ambiguous() -> None:
+    s = Scene()
+    s.beat(1)
+    s.beat(2)
+    with pytest.raises(ValueError, match="scene.timeline"):
+        s.to_wire()
+
+
+def test_an_interval_joins_one_group() -> None:
+    s = Scene()
+    b = s.beat(1)
+    s.seq(b)
+    with pytest.raises(ValueError, match="already in a group"):
+        s.par(b)
+
+
+def test_undeclared_runtime_input_is_refused() -> None:
+    s = Scene()
+    g = Group()
+    g.opacity = E.runtime_input(3)
+    s.add(g)
+    with pytest.raises(ValueError, match="not declared"):
+        s.to_wire()
+
+
+def test_background_is_one_constant_colour() -> None:
+    with pytest.raises(TypeError, match="constant"):
+        Scene(background=(E.time(), 0.0, 0.0))
+
+
+def test_from_current_is_the_default_start() -> None:
+    s = Scene()
+    g = Group()
+    clip = g.animate("opacity", to=0.0, during=s.beat(1))
+    assert clip.start is FROM_CURRENT

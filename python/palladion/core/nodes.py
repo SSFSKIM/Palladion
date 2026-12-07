@@ -1,0 +1,370 @@
+"""Nodes of the composition and their properties (C1 FD4, FD5).
+
+A node is one of the IR's node kinds (`Group`, `Path`, `Text`, ...). Authoring
+vocabulary (`MathTex`, `Axes`, ...) is built on these by K9 and C3: it passes its
+own `type_name`, which with the node's ordinal among unkeyed same-typed siblings is
+the node's identity unless the author gives `key=` (FD5). Ids themselves are
+computed at build, never in Python (FD3).
+
+Animatable properties are attributes (`node.opacity = 0.5`); a value is a number or
+tuple of numbers (a constant), or Exprs (a traced expression, on any property). A
+Python callable is never stored: trace it into an Expr, or sample it at build time.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+
+from palladion.expr import Expr, call_site, lift, trace
+from palladion.ir import schema_fb as fb
+
+P = fb.PropertyId
+
+
+class FromCurrent:
+    """The value of the property's latest writer that ends at or before the clip
+    starts, resolved at build (root I3)."""
+
+    def __repr__(self) -> str:
+        return "FROM_CURRENT"
+
+
+FROM_CURRENT = FromCurrent()
+
+
+def coerce(value, components: int, what: str):
+    """A property value: a tuple of floats (a constant) or of Exprs (an expression)."""
+    if isinstance(value, FromCurrent):
+        return value
+    if callable(value) and not isinstance(value, Expr):
+        raise TypeError(f"{what}: a Python callable cannot be stored in a package; pass an Expr "
+                        "(trace the function) or sample it at build time")
+    if isinstance(value, (str, bytes)):
+        raise TypeError(f"{what}: expected {components} number(s), got {type(value).__name__}")
+    items = list(value) if isinstance(value, (tuple, list, np.ndarray)) else [value]
+    if components == 3 and len(items) == 1 and what.endswith("scale"):
+        items = items * 3
+    if len(items) != components:
+        raise ValueError(f"{what}: expected {components} component(s), got {len(items)}")
+    if all(type(v) is float or (type(v) is int) for v in items):  # the common case, without Exprs
+        return tuple(float(v) for v in items)
+    exprs = [lift(v) for v in items]
+    if any(e.op != fb.ExprOp.Const for e in exprs):
+        return tuple(exprs)
+    return tuple(e.value for e in exprs)
+
+
+class Prop:
+    """An animatable property: a PropertyId and its component count."""
+
+    def __init__(self, pid: int, components: int):
+        self.pid, self.components = pid, components
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, node, owner=None):
+        if node is None:
+            return self
+        if any(c.prop is self for c in node._clips):
+            return Tracked(node, self)
+        v = node._props.get(self.pid)
+        return v[0] if v is not None and self.components == 1 else v
+
+    def __set__(self, node, value):
+        node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
+
+
+class Tracked:
+    """A property with clips: its value varies with time, so reading it as a
+    number raises TIME_VARYING_READ through the guard of root I1."""
+
+    def __init__(self, node, prop):
+        self.node, self.prop = node, prop
+
+    def _raise(self, what):
+        from palladion.ir.diagnostics import DiagnosticError
+        file, line = call_site()
+        raise DiagnosticError("TIME_VARYING_READ", f"{what} of {type(self.node).__name__}.{self.prop.name}, "
+                              "which is animated.", file, line)
+
+    def __float__(self): self._raise("float()")
+    def __bool__(self): self._raise("bool()")
+    def __int__(self): self._raise("int()")
+
+
+@dataclass(eq=False)
+class Clip:
+    prop: Prop
+    interval: object  # timing.Interval
+    kind: str  # "tween" | "expr" | "spring"
+    start: object = None
+    end: object = None
+    rate: Expr | None = None
+    expr: tuple = ()
+    spring: tuple = ()
+    additive: bool = False
+    site: tuple = ("<unknown>", 0)
+
+
+class Node:
+    """A composition node. Subclasses set `KIND`; `type_name` defaults to the class name."""
+
+    KIND = fb.NodeKind.Group
+    EMBEDDINGS = {"inherit": 0, "screen": 1, "planar_in_world": 2, "curve_3d": 3}
+    DOMAINS = {"inherit": 0, "display": 1, "scene": 2}
+
+    translation = Prop(P.Translation, 3)
+    rotation = Prop(P.Rotation, 4)
+    angle = Prop(P.Angle, 1)
+    scale = Prop(P.Scale, 3)
+    opacity = Prop(P.Opacity, 1)
+    visible = Prop(P.Visible, 1)
+    z_index = Prop(P.ZIndex, 1)
+
+    def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
+                 label: str = "", embedding: str = "inherit", domain: str = "inherit"):
+        if key is not None and (not isinstance(key, str) or not key):
+            raise ValueError("key= is a non-empty string")
+        self.key = key
+        self.type_name = type_name or type(self).__name__
+        self.label = label
+        self.embedding = self.EMBEDDINGS[embedding]
+        self.domain = self.DOMAINS[domain]
+        self.site = call_site()
+        self.parent: Node | None = None
+        self.children: list[Node] = []
+        self._props: dict[int, object] = {}
+        self._clips: list[Clip] = []
+        self.add(*children)
+
+    def add(self, *children: Node) -> Node:
+        """Appends children (in paint order); returns self."""
+        for c in children:
+            if not isinstance(c, Node):
+                raise TypeError(f"{type(c).__name__} is not a Node")
+            if c.parent is not None:
+                raise ValueError(f"{c.type_name} already has a parent")
+            c.parent = self
+            self.children.append(c)
+        return self
+
+    def _prop(self, name: str) -> Prop:
+        p = getattr(type(self), name, None)
+        if not isinstance(p, Prop):
+            raise AttributeError(f"{type(self).__name__} has no animatable property {name!r}")
+        return p
+
+    def animate(self, prop: str, *, to, during, start=FROM_CURRENT, rate: Callable | None = None,
+                additive: bool = False) -> Clip:
+        """Tweens `prop` from `start` (default: the current value) to `to` over the
+        solved span of `during`. `rate` maps progress in [0, 1] to progress, and is
+        traced (a Python function of one Expr), never stored."""
+        p = self._prop(prop)
+        what = f"{type(self).__name__}.{prop}"
+        rate_expr = None if rate is None else trace(rate)[0]
+        clip = Clip(p, during, "tween", coerce(start, p.components, what), coerce(to, p.components, what),
+                    rate=rate_expr, additive=additive, site=call_site())
+        self._clips.append(clip)
+        return clip
+
+    def follow(self, prop: str, fn: Callable, *, during, additive: bool = False) -> Clip:
+        """Drives `prop` over `during` by `fn(t)`, t being clip-local seconds, traced."""
+        p = self._prop(prop)
+        out = trace(fn)
+        if len(out) != p.components:
+            raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
+        clip = Clip(p, during, "expr", expr=out, additive=additive, site=call_site())
+        self._clips.append(clip)
+        return clip
+
+    def spring(self, prop: str, *, target, during, stiffness: float, damping: float, mass: float = 1.0) -> Clip:
+        """Follows `target` with spring dynamics over `during`: a stateful domain,
+        baked at build. `target` may vary with time, never with a runtime input."""
+        p = self._prop(prop)
+        clip = Clip(p, during, "spring", end=coerce(target, p.components, f"{type(self).__name__}.{prop}"),
+                    spring=(float(stiffness), float(damping), float(mass)), site=call_site())
+        self._clips.append(clip)
+        return clip
+
+
+class Group(Node):
+    KIND = fb.NodeKind.Group
+
+
+class _Shape(Node):
+    fill_color = Prop(P.FillColor, 3)
+    fill_opacity = Prop(P.FillOpacity, 1)
+    stroke_color = Prop(P.StrokeColor, 3)
+    stroke_opacity = Prop(P.StrokeOpacity, 1)
+    stroke_width = Prop(P.StrokeWidth, 1)
+
+
+FILL_RULES = {"nonzero": fb.FillRule.NonZero, "evenodd": fb.FillRule.EvenOdd}
+
+
+class Path(_Shape):
+    """A static 2D path: verbs (PathVerb values) and points (n x 2, local units).
+    The arrays travel as a resource of the package, not inside the IR."""
+
+    KIND = fb.NodeKind.Path2D
+
+    def __init__(self, verbs, points, *children: Node, fill_rule: str = "nonzero", **kw):
+        super().__init__(*children, **kw)
+        self.verbs = _array(verbs, np.uint8, "verbs")
+        self.points = _array(points, np.float64, "points").reshape(-1)
+        if self.points.size % 2:
+            raise ValueError("points are (x, y) pairs")
+        self.fill_rule = FILL_RULES[fill_rule]
+
+
+class ParametricCurve(_Shape):
+    """A curve traced to ExprIR: `fn(t) -> (x, y)` or `(x, y, z)` over `t_range`."""
+
+    KIND = fb.NodeKind.Path2D
+
+    def __init__(self, fn: Callable, t_range: tuple[float, float], *children: Node,
+                 fill_rule: str = "nonzero", **kw):
+        super().__init__(*children, **kw)
+        self.components = trace(fn)
+        if len(self.components) not in (2, 3):
+            raise ValueError("a curve has 2 or 3 components")
+        self.t_range = (float(t_range[0]), float(t_range[1]))
+        self.fill_rule = FILL_RULES[fill_rule]
+
+
+class SampledCurve(_Shape):
+    """y = fn(x) for a function that cannot be traced: sampled here, in Python, at
+    build time, into a resource (root I2 closure); `fn` itself is not kept."""
+
+    KIND = fb.NodeKind.Path2D
+
+    def __init__(self, fn: Callable, x_range: tuple[float, float], samples: int, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        xs = np.linspace(float(x_range[0]), float(x_range[1]), int(samples))
+        self.x_range = (float(x_range[0]), float(x_range[1]))
+        self.values = _array([fn(float(x)) for x in xs], np.float64, "samples")
+
+
+@dataclass(frozen=True)
+class TextStyle:
+    font_family: str = ""
+    font_size: float = 1.0
+    weight: int = 400
+    italic: bool = False
+
+
+class Text(_Shape):
+    KIND = fb.NodeKind.Text
+
+    def __init__(self, source: str, *children: Node, style: TextStyle = TextStyle(), **kw):
+        super().__init__(*children, **kw)
+        self.source, self.style = _text(source), style
+
+
+class Equation(_Shape):
+    """A LaTeX-syntax equation; engine "typst" (default) or "tex" (root I1's opt-in)."""
+
+    KIND = fb.NodeKind.Equation
+
+    def __init__(self, source: str, *children: Node, style: TextStyle = TextStyle(), engine: str = "typst", **kw):
+        super().__init__(*children, **kw)
+        self.source, self.style = _text(source), style
+        self.engine = {"typst": fb.TexEngine.Typst, "tex": fb.TexEngine.Tex}[engine]
+
+
+class Flex(Node):
+    """A flex container: its children are its items, laid out at build."""
+
+    KIND = fb.NodeKind.FlexContainer
+    DIRECTIONS = {"row": fb.FlexDirection.Row, "column": fb.FlexDirection.Column}
+    ALIGN = {"start": 0, "center": 1, "end": 2, "stretch": 3, "baseline": 4}
+    JUSTIFY = {"start": 0, "center": 1, "end": 2, "space_between": 3, "space_around": 4, "space_evenly": 5}
+
+    def __init__(self, *children: Node, direction: str = "row", wrap: bool = False, align: str = "start",
+                 justify: str = "start", gap=0.0, padding=0.0, **kw):
+        super().__init__(*children, **kw)
+        self.direction, self.wrap = self.DIRECTIONS[direction], bool(wrap)
+        self.align, self.justify = self.ALIGN[align], self.JUSTIFY[justify]
+        self.gap = coerce(gap, 1, "Flex.gap")
+        self.padding = coerce(padding, 1, "Flex.padding")
+
+
+class Grid(Node):
+    KIND = fb.NodeKind.GridContainer
+
+    def __init__(self, *children: Node, columns: int, rows: int = 0, column_gap=0.0, row_gap=0.0, **kw):
+        super().__init__(*children, **kw)
+        self.columns, self.rows = int(columns), int(rows)
+        self.column_gap = coerce(column_gap, 1, "Grid.column_gap")
+        self.row_gap = coerce(row_gap, 1, "Grid.row_gap")
+
+
+class Surface(Node):
+    """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid, or a
+    mesh (positions n x 3, indices m x 3) as a resource."""
+
+    KIND = fb.NodeKind.Surface
+    base_color = Prop(P.BaseColor, 3)
+    metalness = Prop(P.Metalness, 1)
+    roughness = Prop(P.Roughness, 1)
+    emission = Prop(P.Emission, 3)
+
+    def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
+                 resolution=(32, 32), positions=None, indices=None, double_sided: bool = False, **kw):
+        super().__init__(*children, **kw)
+        self.double_sided = bool(double_sided)
+        if fn is not None:
+            self.components = trace(fn, 2)
+            if len(self.components) != 3:
+                raise ValueError("a surface has 3 components")
+            self.u_range = (float(u_range[0]), float(u_range[1]))
+            self.v_range = (float(v_range[0]), float(v_range[1]))
+            self.resolution = (int(resolution[0]), int(resolution[1]))
+            self.mesh = None
+        else:
+            self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
+                         _array(indices, np.uint32, "indices").reshape(-1))
+
+
+class Camera(Node):
+    KIND = fb.NodeKind.Camera
+    vertical_fov = Prop(P.VerticalFov, 1)
+    ortho_height = Prop(P.OrthoHeight, 1)
+    near = Prop(P.NearClip, 1)
+    far = Prop(P.FarClip, 1)
+    exposure = Prop(P.ExposureEv100, 1)
+
+    def __init__(self, *children: Node, orthographic: bool = False, **kw):
+        super().__init__(*children, **kw)
+        self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
+
+
+class Light(Node):
+    KIND = fb.NodeKind.Light
+    color = Prop(P.LightColor, 3)
+    illuminance = Prop(P.Illuminance, 1)
+
+    def __init__(self, *children: Node, kind: str = "directional", **kw):
+        super().__init__(*children, **kw)
+        self.light_kind = {"directional": fb.LightKind.Directional, "environment": fb.LightKind.Environment}[kind]
+
+
+def _array(values, dtype, what: str) -> np.ndarray:
+    a = np.asarray(values)
+    if a.dtype == object or not (np.issubdtype(a.dtype, np.number) or a.dtype == np.bool_):
+        raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
+    return np.ascontiguousarray(a, dtype=dtype)
+
+
+def _text(source) -> str:
+    if not isinstance(source, str):
+        raise TypeError("text source is a str")
+    return source
+
+
+__all__ = ["Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle", "Flex",
+           "Grid", "Surface", "Camera", "Light", "FROM_CURRENT", "Clip", "Prop"]

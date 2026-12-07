@@ -66,3 +66,10 @@ pld_test(pld_ir_test
   DEPS pld_ir BLAKE3::blake3)
 target_compile_definitions(pld_ir_test PRIVATE
   PALLADION_SCHEMA_FINGERPRINT="${PALLADION_SCHEMA_FINGERPRINT}")
+
+# The Python half of G2's round trip: the SDK writes the wire form, pld-ir builds
+# it, and both sides read the package back bit for bit (tests/py).
+add_test(NAME pld_ir_python
+  COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
+set_tests_properties(pld_ir_python PROPERTIES
+  ENVIRONMENT "PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
