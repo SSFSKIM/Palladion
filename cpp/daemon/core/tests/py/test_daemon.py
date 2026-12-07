@@ -239,9 +239,9 @@ def read_frame(conn: socket.socket) -> bytes:
     return body
 
 
-def welcome_frame(build_id: str, pid: int) -> bytes:
+def welcome_frame(build_id: str, pid: int, proto_id: str | None = None) -> bytes:
     b = flatbuffers.Builder(128)
-    build, proto = b.CreateString(build_id), b.CreateString(protocol.protocol_id())
+    build, proto = b.CreateString(build_id), b.CreateString(proto_id or protocol.protocol_id())
     w.WelcomeStart(b)
     w.WelcomeAddBuildId(b, build)
     w.WelcomeAddProtocol(b, proto)
@@ -644,6 +644,17 @@ if not mode.startswith("mute") and mode != "deaf":
         assert w.Message.GetRootAs(read_frame(conn), 0).BodyType() == w.Body.Withdraw
         conn.sendall(frame[3:])  # ... and the rest arrives after its Withdraw
         conn.sendall(result(w.JobStatus.Withdrawn, b""))
+if mode == "mute-welcome":  # welcomes as another build, protocol or pid, then answers nothing
+    read_frame(conn)  # Hello
+    kind = sys.argv[4]
+    b = flatbuffers.Builder(256)
+    bid = b.CreateString("e" * 64 if kind == "build" else build_id)
+    proto = b.CreateString("another protocol" if kind == "protocol" else protocol.protocol_id())
+    w.WelcomeStart(b)
+    w.WelcomeAddBuildId(b, bid)
+    w.WelcomeAddProtocol(b, proto)
+    w.WelcomeAddPid(b, os.getpid() + 1 if kind == "pid" else os.getpid())
+    conn.sendall(protocol._message(b, w.Body.Welcome, w.WelcomeEnd(b)))
 if mode == "mute-exit":  # hung, then gone on its own
     time.sleep(float(sys.argv[4]))
     sys.exit(0)
@@ -748,6 +759,45 @@ def test_stop_reports_a_daemon_that_exits_on_its_own_and_kills_nothing(rt):
         c.stop(wait=WAIT)
         assert fake.proc.wait(WAIT) == 0
         assert c.events == [f"stopped palladiond pid {fake.proc.pid} at {fake.path}"], c.events
+
+
+WRONG_WELCOME = [("build", BuildMismatch, "is build eeee"), ("protocol", BuildMismatch, "protocol another protocol"),
+                 ("pid", DaemonError, "says it is pid")]
+
+
+@pytest.mark.parametrize("kind, error, says", WRONG_WELCOME)
+def test_stop_kills_nothing_that_welcomes_as_another_daemon(rt, kind, error, says):
+    # A peer that welcomes the stop as another build, protocol or pid than the kernel
+    # attests, and then goes silent past the budget, is not the daemon to kill.
+    with Fake(rt, "mute-welcome", kind) as fake:
+        c = rt.client(sock=fake.path)
+        with pytest.raises(error, match=says) as e:
+            c.stop(wait=WAIT)  # a mis-welcome raises at once; the budget only bounds a descheduled fake
+        assert type(e.value) is error
+        assert fake.proc.poll() is None and not kills(c.events) and not c.started
+        assert any(str(fake.path) in line and f"pid {fake.proc.pid}" in line and "nothing was killed" in line
+                   for line in c.events), c.events
+
+
+@pytest.mark.parametrize("kind, error, says", WRONG_WELCOME)
+def test_the_last_read_of_a_stop_kills_nothing_that_welcomes_as_another_daemon(rt, kind, error, says):
+    # The same Welcome taken by the read at the budget's expiry.
+    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        c = rt.client()
+        theirs.sendall(welcome_frame("e" * 64 if kind == "build" else c.build_id,
+                                     victim.pid + 1 if kind == "pid" else victim.pid,
+                                     "another protocol" if kind == "protocol" else None))
+        c._sock = ours
+        with pytest.raises(error, match=says) as e:
+            c._stop_at_expiry(victim.pid, 0.0)
+        assert type(e.value) is error and victim.poll() is None and not kills(c.events)
+    finally:
+        victim.kill()
+        victim.wait()
+        ours.close()
+        theirs.close()
 
 
 def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt):
