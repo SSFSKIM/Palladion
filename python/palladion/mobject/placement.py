@@ -19,11 +19,12 @@ from functools import reduce
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
-from .values import Lin, as_point, constant, fold, lin_mid, lin_reduce, lin_sub, point
+from .values import Lin, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, point, split_constant
 
 
 class Placement:
@@ -103,17 +104,35 @@ class Placement:
                       for d in range(3)])
 
     def get_boundary_point(self, direction):
+        """Manim's: the first of the boundary points farthest along `direction`. Points
+        that share a translation are chosen among by their numbers; between groups
+        moved by different expressions the choice is an expression (`where`)."""
         direction = _direction(direction)
         groups = [g for g in self._boundary_groups() if len(g[0])]
-        offsets = {tuple(id(e) for e in off) for _, off in groups}
-        if len(offsets) == 1:  # one translation: the choice is the constant points'
-            allp = np.concatenate([a for a, _ in groups])
-            off = groups[0][1]
-            p = allp[np.argmax(np.dot(allp, direction))]
-            return point([p[d] if off[d] is None else off[d] + p[d] for d in range(3)])
-        pts = _stack(groups)
-        dots = [constant(sum(p[d] * direction[d] for d in range(3)), "get_boundary_point") for p in pts]
-        return point(list(pts[int(np.argmax(dots))]))
+        if not groups:
+            return np.zeros(3)
+        dirs: dict[tuple, object] = {}
+        best = best_score = None
+        for a, off in groups:
+            dots = np.dot(a, direction)
+            i = int(np.argmax(dots))
+            k = tuple(id(e) for e in off)
+            if k not in dirs:
+                terms = [off[d] * direction[d] for d in range(3) if off[d] is not None and direction[d] != 0]
+                dirs[k] = reduce(lambda x, y: x + y, terms) if terms else None
+            score = Lin(float(dots[i]), dirs[k])
+            cand = [a[i][d] if off[d] is None else fold(off[d] + a[i][d]) for d in range(3)]
+            if best is None:
+                best, best_score = cand, score
+                continue
+            if score.e is best_score.e:
+                if score.c > best_score.c:
+                    best, best_score = cand, score
+                continue
+            take = score.value() > best_score.value()
+            best = [fold(X.where(take, cand[d], best[d])) for d in range(3)]
+            best_score = Lin.of(X.where(take, score.value(), best_score.value()))
+        return point(best)
 
     def get_midpoint(self):
         return self.point_from_proportion(0.5)
@@ -335,8 +354,8 @@ class Placement:
         return self
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
-        old_length = self.length_over_dim(dim)
-        if constant(old_length, "rescale_to_fit") == 0:
+        old_length = fold(self.length_over_dim(dim))
+        if not is_expr(old_length) and old_length == 0:
             return self
         if stretch:
             self.stretch(length / old_length, dim, **kwargs)
@@ -527,8 +546,8 @@ class Placement:
         placeholder = _EMPTY
         mobs.extend([placeholder] * (rows * cols - len(mobs)))
         grid = [[mobs[order(r, c)] for c in range(cols)] for r in range(rows)]
-        measured_heights = [max(_size(grid[r][c], 1) for c in range(cols)) for r in range(rows)]
-        measured_widths = [max(_size(grid[r][c], 0) for r in range(rows)) for c in range(cols)]
+        measured_heights = [_largest([_size(grid[r][c], 1) for c in range(cols)]) for r in range(rows)]
+        measured_widths = [_largest([_size(grid[r][c], 0) for r in range(rows)]) for c in range(cols)]
 
         def init_sizes(sizes, num, measures, name):
             if sizes is None:
@@ -547,11 +566,12 @@ class Placement:
                     alignment = row_alignments[r] + col_alignments[c]
                     # Manim moves the cell to a Line from the cell's corner to the opposite one:
                     # its critical points are those of the two corners.
-                    corners = np.array([x * C.RIGHT + y * C.UP, (x + widths[c]) * C.RIGHT + (y + heights[r]) * C.UP])
-                    target = point([_extremum([(corners, (None,) * 3)], d, alignment[d]).value() for d in range(3)])
+                    corners = [(x, y, 0.0), (fold(x + widths[c]), fold(y + heights[r]), 0.0)]
+                    target = point([_extremum_of([_lin(p[d]) for p in corners], alignment[d]).value()
+                                    for d in range(3)])
                     grid[r][c].move_to(target, alignment)
-                x += widths[c] + buff_x
-            y += heights[r] + buff_y
+                x = fold(x + fold(widths[c] + buff_x))
+            y = fold(y + fold(heights[r] + buff_y))
         self.move_to(start_pos)
         return self
 
@@ -634,6 +654,24 @@ def _linear_number(v, what: str) -> float:
 def _end(a: np.ndarray, off, dim: int, take_min: bool) -> Lin:
     col = a[:, dim]
     return Lin(np.min(col) if take_min else np.max(col), off[dim])
+
+
+def _lin(v) -> Lin:
+    e, c = split_constant(v)
+    return Lin(c, e)
+
+
+def _largest(values):
+    """The largest of numbers and expressions: exact among those that share an expression."""
+    return lin_reduce([_lin(v) for v in values], False).value()
+
+
+def _extremum_of(values: list[Lin], key) -> Lin:
+    if key < 0:
+        return lin_reduce(values, True)
+    if key == 0:
+        return lin_mid(lin_reduce(values, True), lin_reduce(values, False))
+    return lin_reduce(values, False)
 
 
 def _extremum(groups, dim: int, key) -> Lin:

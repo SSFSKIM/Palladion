@@ -20,7 +20,8 @@ S = Scene()
 R = S.core.runtime_input("slider", 0.0, min=-5, max=5)
 
 _OPS = {Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b,
-        Op.Div: lambda a, b: a / b, Op.Neg: lambda a: -a, Op.Min: min, Op.Max: max, Op.Sin: math.sin}
+        Op.Div: lambda a, b: a / b, Op.Neg: lambda a: -a, Op.Min: min, Op.Max: max, Op.Sin: math.sin,
+        Op.Lt: lambda a, b: float(a < b), Op.Select: lambda c, t, f: t if c else f}
 
 
 def ev(e, r: float) -> float:
@@ -113,3 +114,58 @@ def test_a_coordinate_mask_adds_no_expression() -> None:
     a = square().shift(point([R, R, 0]))
     b = square().move_to(a, coor_mask=np.array([1, 0, 0]))
     assert b.node.translation[0] is R and b.node.translation[1] == 0.0
+
+
+def test_the_boundary_point_of_differently_moved_members_is_chosen_by_expression() -> None:
+    a = square().shift(point([R, 0, 0]))
+    b = square().shift(RIGHT * 3)
+    p = VGroup(a, b).get_boundary_point(RIGHT)
+    assert isinstance(p, Vector)
+    for r in (-4.0, 1.0, 2.5, 5.0):
+        moved = VGroup(square().shift(RIGHT * r), square().shift(RIGHT * 3))
+        assert np.allclose(at(p, r), moved.get_boundary_point(RIGHT))
+    assert np.allclose(VGroup(square(), square().shift(UP)).get_boundary_point(UP + RIGHT), (1, 2, 0))
+
+
+def test_a_grid_of_cells_with_expression_sizes_is_placed_by_expression() -> None:
+    def cells(shift):
+        wide = VGroup(square().shift(shift), square())  # its width is max(r + 1, 1) - min(r, 0)
+        return VGroup(wide, square(0.5), square(), square(2))
+
+    grid = cells(point([R, 0, 0])).arrange_in_grid(2, 2, buff=0.25)
+    for r in (-2.0, 0.5, 3.0):
+        ref = cells(RIGHT * r).arrange_in_grid(2, 2, buff=0.25)
+        for m, n in zip(grid.submobjects, ref.submobjects, strict=True):
+            assert np.allclose(at(m.get_center(), r), n.get_center())
+
+
+def test_a_point_on_a_moved_path_is_a_vector_at_every_proportion() -> None:
+    sq = square().shift(point([R, 0, 0]))
+    for alpha in (0.0, 0.3, 1.0):
+        p = sq.point_from_proportion(alpha)
+        assert isinstance(p, Vector) and isinstance(np.sin(p), Vector)
+    assert np.allclose(at(sq.point_from_proportion(1.0), 2.0), (2, 0, 0))
+    assert isinstance(sq.get_start(), Vector) and isinstance(sq.get_last_point(), Vector)
+
+
+def test_reads_of_a_path_hand_out_copies() -> None:
+    sq = square()
+    before = sq.points.copy()
+    for read in (sq.get_start_anchors, sq.get_end_anchors, sq.get_anchors, lambda: sq.get_subpaths()[0],
+                 lambda: sq.get_nth_curve_points(0), lambda: sq.get_anchors_and_handles()[0], sq.get_all_points):
+        got = read()
+        if got.flags.writeable:
+            got += 10.0
+    assert np.array_equal(sq.points, before)
+    with pytest.raises(ValueError):
+        sq.points[0, 0] = 5.0
+
+
+def test_the_nodes_translation_is_the_state_a_path_edit_starts_from() -> None:
+    sq = square().shift(RIGHT)
+    sq.node.translation = (4.0, 0.0, 0.0)  # written on the node directly
+    sq.shift(UP)
+    assert np.allclose(sq.get_center(), (5.5, 1.5, 0)) and sq.node.translation == (0.0, 0.0, 0.0)
+    assert np.allclose(sq.node.points.reshape(-1, 2)[0], (5, 1))
+    sq.node.angle = math.pi / 2
+    assert np.allclose(sq.get_center(), (-1.5, 5.5, 0)) and sq.node.angle == 0.0

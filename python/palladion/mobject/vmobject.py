@@ -38,7 +38,7 @@ from palladion.theme import constants as C
 from palladion.theme.colors import BLACK, WHITE
 
 from . import manim_math as mm
-from .frame import add, affine_vector
+from .frame import add, affine_vector, linear_of
 from .handle import Mobject
 from .placement import _stack
 from .values import as_point, fold, point, split_constant
@@ -65,9 +65,7 @@ class VMobject(Mobject):
     def __init__(self, fill_color=None, fill_opacity=0.0, stroke_color=None, stroke_opacity=1.0,
                  stroke_width=C.DEFAULT_STROKE_WIDTH, *, color=WHITE, z_index=0, key: str | None = None):
         Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
-        self._points = np.zeros((0, 3))
-        self._T = _NONE3
-        self._translation_written = False
+        self._pts = np.zeros((0, 3))
         self.set_color(color, family=False)
         self.set_fill(fill_color, fill_opacity, family=False)
         self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
@@ -91,14 +89,58 @@ class VMobject(Mobject):
         return self.n_points_per_cubic_curve
 
     # -- the base state ----------------------------------------------------------------
+    # The node's properties are the state: an author may set its translation, turn or
+    # scale directly. A constant translation and any constant linear part are folded
+    # into the points before the points are read, so the node keeps only an expression
+    # translation and the arithmetic stays Manim's on Manim's arrays.
+    def _sync(self) -> tuple:
+        node = self.node
+        if not (tuple(node.rotation) == (0.0, 0.0, 0.0, 1.0) and node.angle == 0 and tuple(node.scale) == (1, 1, 1)):
+            M = linear_of(node)
+            self._pts = self._pts @ M.T
+            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+            self._lower_to_node()
+        T, moved = [], False
+        for i, v in enumerate(node.translation):
+            e, c = split_constant(v)
+            if c != 0:
+                self._pts[:, i] += c
+                moved = True
+            T.append(e)
+        T = tuple(T)
+        if moved:
+            node.translation = tuple(0.0 if c is None else c for c in T)
+            self._lower_to_node()
+        return T
+
+    @property
+    def _points(self) -> np.ndarray:
+        self._sync()
+        return self._pts
+
+    @_points.setter
+    def _points(self, value) -> None:
+        self._pts = value
+
+    @property
+    def _T(self) -> tuple:
+        """The node's translation where it is an expression (None where it is not)."""
+        return self._sync()
+
+    @_T.setter
+    def _T(self, T) -> None:
+        T = tuple(T)
+        if T != _NONE3 or tuple(self.node.translation) != (0.0, 0.0, 0.0):
+            self.node.translation = tuple(0.0 if c is None else c for c in T)
+
     @property
     def points(self) -> np.ndarray:
-        """The control points, n×3 (scene coordinates, the translation applied)."""
-        if self._T == _NONE3:
-            a = self._points.copy()
+        """The control points, n×3 (scene coordinates, the translation applied): a copy,
+        read-only where they are numbers."""
+        a = self._world(self._points)
+        if a.dtype != object:
             a.flags.writeable = False
-            return a
-        return self._world(self._points)
+        return a
 
     @points.setter
     def points(self, value) -> None:
@@ -106,7 +148,14 @@ class VMobject(Mobject):
                         "(set_points_as_corners, add_line_to, ...), or morph to another shape")
 
     def _world(self, a: np.ndarray):
-        return a if self._T == _NONE3 else _stack([(a, self._T)])
+        """Points in scene coordinates, detached from the path's own array."""
+        T = self._T
+        return np.array(a) if T == _NONE3 else _stack([(a, T)])
+
+    def _world_point(self, p: np.ndarray):
+        """One point in scene coordinates: a float64 array, or a `Vector` (AD3)."""
+        T = self._T
+        return np.array(p, dtype=float) if T == _NONE3 else point(list(_stack([(p.reshape(1, 3), T)])[0]))
 
     def _set_points(self, points) -> VMobject:
         p = np.array(points, dtype=float)
@@ -144,16 +193,15 @@ class VMobject(Mobject):
         return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
 
     def _write(self) -> None:
+        self._sync()
+        self._lower_to_node()
+
+    def _lower_to_node(self) -> None:
         node = self.node
-        verbs, pts = self._lower()
-        node.verbs = verbs
-        node.points = pts
-        if self._T != _NONE3 or self._translation_written:
-            self._translation_written = True
-            node.translation = tuple(0.0 if c is None else c for c in self._T)
+        node.verbs, node.points = self._lower()
 
     def _lower(self) -> tuple[np.ndarray, np.ndarray]:
-        P = self._points
+        P = self._pts
         if len(P) == 0:
             return np.zeros(0, dtype=np.uint8), np.zeros(0)
         idx = np.arange(4, len(P), 4)
@@ -210,10 +258,10 @@ class VMobject(Mobject):
         for i, v in enumerate(t):
             e, c = split_constant(v)
             if c != 0:
-                self._points[:, i] += c
+                self._pts[:, i] += c
             T.append(e)
         self._T = tuple(T)
-        self._write()
+        self._lower_to_node()
 
     def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None) -> VMobject:
         if scale_stroke:
@@ -302,7 +350,7 @@ class VMobject(Mobject):
         return len(self._points) % 4 == 1
 
     def get_last_point(self):
-        return self._world(self._points[-1:])[0]
+        return self._world_point(self._points[-1])
 
     def is_closed(self) -> bool:
         return self.consider_points_equals(self._points[0], self._points[-1])
@@ -459,7 +507,7 @@ class VMobject(Mobject):
         f = mm.bezier(self._points[4 * n:4 * (n + 1)])
         if self._T == _NONE3:
             return f
-        return lambda t: self._world(np.array([f(t)]))[0]
+        return lambda t: self._world_point(np.asarray(f(t)))
 
     def get_nth_curve_length_pieces(self, n: int, sample_points: int | None = None) -> np.ndarray:
         if sample_points is None:
@@ -499,7 +547,7 @@ class VMobject(Mobject):
         for curve, length in curves_and_lengths:
             if current_length + length >= target_length:
                 residue = (target_length - current_length) / length if length != 0 else 0
-                return self._world(np.array([curve(residue)]))[0]
+                return self._world_point(np.asarray(curve(residue)))
             current_length += length
         raise Exception("point_from_proportion found no curve")
 
@@ -637,7 +685,7 @@ class VectorizedPoint(VMobject):
         self.scale_to_fit_height(value)
 
     def get_location(self):
-        return self._world(self._points)[0]
+        return self._world_point(self._points[0])
 
     def set_location(self, new_loc) -> None:
         self.shift(as_point(new_loc, "set_location") - self.get_location())
