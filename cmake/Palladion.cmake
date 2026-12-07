@@ -68,7 +68,22 @@ if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
 endif()
 
 enable_testing()
-find_package(GTest CONFIG REQUIRED)
+if(PALLADION_SANITIZE)
+  # GoogleTest compiled here, with this build's compiler and sanitizer flags
+  # (deps.lock, googletest-src): libc++ marks a vector's spare capacity only in
+  # instrumented code, so an uninstrumented GoogleTest growing a vector this
+  # binary also instantiates is reported as a container overflow that is not one.
+  if(NOT IS_DIRECTORY "${PALLADION_ENV_PALLADION_GTEST_SOURCE_DIR}")
+    message(FATAL_ERROR "The dependency install has no googletest-src: run tools/bootstrap")
+  endif()
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  set(BUILD_GMOCK ON CACHE BOOL "" FORCE)
+  add_subdirectory("${PALLADION_ENV_PALLADION_GTEST_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_googletest" EXCLUDE_FROM_ALL SYSTEM)
+  set(PALLADION_GTEST_INSTRUMENTED ON)
+else()
+  find_package(GTest CONFIG REQUIRED)
+  set(PALLADION_GTEST_INSTRUMENTED OFF)
+endif()
 
 function(pld_library name)
   cmake_parse_arguments(A "" "" "SOURCES;DEPS;PUBLIC_DEPS" ${ARGN})

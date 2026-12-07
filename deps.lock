@@ -114,6 +114,22 @@ sha256 = "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5"
 strip = 1
 args = ["-DBUILD_GMOCK=ON", "-DINSTALL_GTEST=ON"]
 
+# GoogleTest's source, which the `sanitize` preset compiles into each build
+# directory with the project's own compiler and sanitizer flags (cmake/Palladion.cmake).
+# libc++ marks a vector's unused capacity for ASan only in instrumented code: an
+# uninstrumented GoogleTest growing a vector the test binary also grows reads as a
+# false container overflow. Built by the consuming compiler, it also always matches
+# that compiler's ASan runtime (Apple's is versioned per clang release).
+[[dep]]
+name = "googletest-src"
+version = "1.18.0"
+kind = "archive"
+url = "https://github.com/google/googletest/releases/download/v1.18.0/googletest-1.18.0.tar.gz"
+sha256 = "6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5"
+strip = 1
+prefix_path = false
+env = { PALLADION_GTEST_SOURCE_DIR = "{prefix}" }
+
 [[dep]]
 name = "flatbuffers"
 version = "25.12.19"
