@@ -335,6 +335,42 @@ TEST(Captures, DISABLED_ShardCost) {
     }
     std::printf("chain %u clips per node: first frame %.1f us, next frame %.1f us\n", n, first, later);
   }
+  // A lagged group: n members each turning about the group's centre, captured at its
+  // own start, one frame apart (a LaggedStart over a group's members): each capture
+  // walks the whole group's box.
+  for (std::uint32_t n : {100u, 400u, 1600u}) {
+    Package s;
+    const auto g = s.group();
+    std::vector<std::uint32_t> members, lags;
+    for (std::uint32_t k = 0; k < n; ++k) {
+      members.push_back(s.path(g, unit_square()));
+      s.base(members.back(), P::Translation, constant({double(k) * 0.01, 0, 0}));
+    }
+    std::vector<std::uint32_t> lanes;
+    for (std::uint32_t k = 0; k < n; ++k) {
+      const auto lead = s.frames(k), run = s.frames(10);
+      lanes.push_back(s.seq({lead, run}));
+      const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
+      progress(s, members[k], P::Translation, run,
+               {cx + (s.b.param(1) - cx) * (1.0 - s.b.param(0) * 0.5), s.b.param(2), s.b.param(3)});
+    }
+    s.t().root = s.par(lanes);
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    auto built = build(s);
+    const auto t1 = clock::now();
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    const auto t2 = clock::now();
+    ASSERT_TRUE(e);
+    (void)e->evaluate(std::int64_t(n + 5) * s.frame);
+    const auto t3 = clock::now();
+    (void)e->evaluate(std::int64_t(n + 6) * s.frame);
+    const auto t4 = clock::now();
+    auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    std::printf("lagged group of %u: build %.1f ms, evaluator %.1f ms, first frame %.1f ms, next frame %.2f ms\n", n,
+                ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4));
+  }
 }
 
 }  // namespace
