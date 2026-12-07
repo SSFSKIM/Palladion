@@ -802,6 +802,7 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         }
         p->end();
     }
+    if (skipComposite_) return;   // rhi-caps: submitFrame encodes it on the compute queue
     mark(e, "screen");
     {
         BindGroup* used[] = {s.scene, s1_ ? gScreenS1_ : gScreen_};

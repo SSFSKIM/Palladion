@@ -93,6 +93,8 @@ int cmdRender(int argc, char** argv) {
     const bool noHash = app::argFlag(argc, argv, "--no-hash");   // throughput runs: no 16 MB byte-wise hash per frame on the CPU
     if (inflight > 4) { fprintf(stderr, "--inflight is at most 4\n"); return 2; }
     opt.framesInFlight = std::max(1u, inflight);
+    opt.copyQueue = app::argFlag(argc, argv, "--copy-queue");          // with --inflight: readback on the copy queue
+    opt.asyncCompute = app::argFlag(argc, argv, "--async-compute");    // with --inflight: Screen composite on the compute queue
     opt.samples = samples;
     uint32_t first = 0, count = 1, stride = 1;
     sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
@@ -111,6 +113,8 @@ int cmdRender(int argc, char** argv) {
     rhi::DeviceOptions dopt;
     dopt.validation = !app::argFlag(argc, argv, "--no-validation");
     dopt.sync = parseSync(argc, argv);
+    dopt.copyQueue = opt.copyQueue;
+    dopt.computeQueue = opt.asyncCompute;
     auto dev = app::createDevice(backend, dopt);
     app::ShaderLib lib(dev.get(), shaderDir, variant);
     Renderer r(dev.get(), &lib, &list, opt);

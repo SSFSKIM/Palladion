@@ -44,6 +44,8 @@ struct RenderOptions {
     bool gpuTiming = true;         // timestamps (renderFrame then waits for every submission to read them)
     bool coarseTiming = false;     // one timestamp pair per submission instead of one per phase (phase "frame")
     uint32_t framesInFlight = 1;   // slots for submitFrame/finishFrame (renderer/inflight.cpp)
+    bool copyQueue = false;        // submitFrame: the readback copies run on the device's copy queue (per-slot final targets)
+    bool asyncCompute = false;     // submitFrame: the Screen composite runs on the compute queue, overlapping the next step
     uint32_t samples = 4;          // MSAA count of the 3D targets: 4, or 8 where caps().sampleCounts has it (needs shaders built with -DS3_SAMPLES=8)
 };
 
@@ -157,6 +159,7 @@ private:
     // frames in flight (inflight.cpp)
     struct FlightSlot {
         rhi::Buffer *finalRead = nullptr, *entityRead = nullptr;
+        rhi::Texture *final = nullptr, *entity = nullptr;   // copyQueue: this slot's final colour and entity targets
         std::vector<rhi::Buffer*> stepRead;    // per step: the small readback words of that step
         std::vector<Phase> phases;
         uint32_t timestamps = 0;
@@ -165,6 +168,8 @@ private:
     std::vector<FlightSlot> flight_;
     std::vector<Pending> pending_;
     uint32_t nextSlot_ = 0;
+    bool skipComposite_ = false;            // asyncCompute: encodeResolveAndComposite leaves the composite to the compute queue
+    rhi::SubmitSerial lastComposite_ = 0;   // asyncCompute: the last composite submitted (compute queue)
 
     std::vector<Phase> phases_;
     uint32_t tsBase_ = 0;          // first timestamp index of the frame being recorded (frames in flight own ranges)

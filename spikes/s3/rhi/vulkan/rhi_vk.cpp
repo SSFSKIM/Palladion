@@ -193,6 +193,7 @@ struct VkEncoderImpl final : CommandEncoder {
     VkRenderPassImpl rp;
     VkComputePassImpl cp;
     bool derived = false;        // SyncMode::Derived (or Fences, which Vulkan implements the same way)
+    int queue = 0;               // 0 main, 1 copy, 2 compute (rhi-caps: extra queues)
     bool hostReadPending = false;   // a readback buffer was written: needs a host-read barrier before submission
     vksync::Batch batch;
 
@@ -356,6 +357,33 @@ public:
     bool derived = false;              // DeviceOptions::sync != Full
     vksync::Counters syncCounters;
 
+    // rhi-caps: extra queues (index 1 copy, 2 compute; 0 is the main queue above). Serials are one counter across
+    // queues; each queue's timeline semaphore is signalled with the serials of its own submissions.
+    struct Extra {
+        bool on = false;
+        uint32_t family = 0, index = 0;
+        VkQueue queue = VK_NULL_HANDLE;
+        VkSemaphore timeline = VK_NULL_HANDLE;
+        SubmitSerial last = 0, completed = 0;
+        std::deque<std::pair<VkCommandPool, SubmitSerial>> busy;
+        std::vector<VkCommandPool> free;
+        std::deque<SubmitSerial> serials;   // submitted, not yet known complete
+    } extra[3];
+    std::vector<uint32_t> sharingFamilies;   // non-empty: resources are created VK_SHARING_MODE_CONCURRENT over these
+    SubmitSerial lastMain = 0;
+    int queueOf(SubmitSerial s) const {
+        for (int q = 1; q < 3; ++q)
+            for (SubmitSerial x : extra[q].serials) if (x == s) return q;
+        return 0;
+    }
+    // Every submission with a serial <= s, on every queue, has completed.
+    bool doneAll(SubmitSerial s) const {
+        if (completedSerial < s && completedSerial < lastMain) return false;
+        for (int q = 1; q < 3; ++q)
+            if (extra[q].on && extra[q].completed < s && extra[q].completed < extra[q].last) return false;
+        return true;
+    }
+
     struct PendingPool { VkCommandPool pool; SubmitSerial serial; };
     std::deque<PendingPool> busyPools;
     std::vector<VkCommandPool> freePools;
@@ -364,6 +392,7 @@ public:
     VkCommandPool uploadPool = VK_NULL_HANDLE;
     VkCommandBuffer uploadCmd = VK_NULL_HANDLE;
     bool uploadOpen = false;
+    std::vector<VkBuffer> uploadDsts;   // buffers the open upload pre-pass already copies into
     struct Garbage { SubmitSerial serial; VkBuffer buffer; VkDeviceMemory memory; VkImage image; VkImageView view; };
     std::deque<Garbage> garbage;
 
@@ -499,15 +528,44 @@ public:
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, qf.data());
         for (uint32_t i = 0; i < n; ++i)
             if ((qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) { queueFamily = i; break; }
-        float prio = 1.0f;
-        VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-        qci.queueFamilyIndex = queueFamily;
-        qci.queueCount = 1;
-        qci.pQueuePriorities = &prio;
+        // rhi-caps: a copy queue from a transfer-only family, a compute queue from a compute-only family; with
+        // S3_VK_EXTRA_SAME_FAMILY=1 both come from the main family instead (then no concurrent sharing is needed).
+        const bool sameFamily = getenv("S3_VK_EXTRA_SAME_FAMILY") != nullptr;
+        uint32_t perFamily[32] = {};
+        perFamily[queueFamily] = 1;
+        for (int q = 1; q < 3; ++q) {
+            if (!(q == 1 ? opt.copyQueue : opt.computeQueue)) continue;
+            for (uint32_t i = 0; i < n && i < 32; ++i) {
+                VkQueueFlags f = qf[i].queueFlags;
+                bool fits = sameFamily ? i == queueFamily
+                          : q == 1 ? ((f & VK_QUEUE_TRANSFER_BIT) && !(f & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
+                                   : ((f & VK_QUEUE_COMPUTE_BIT) && !(f & VK_QUEUE_GRAPHICS_BIT));
+                if (fits && perFamily[i] < qf[i].queueCount) {
+                    extra[q].on = true;
+                    extra[q].family = i;
+                    extra[q].index = perFamily[i]++;
+                    break;
+                }
+            }
+            if (!extra[q].on) fprintf(stderr, "[vulkan] no queue family for the %s queue\n", q == 1 ? "copy" : "compute");
+        }
+        float prio[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        std::vector<VkDeviceQueueCreateInfo> qcis;
+        for (uint32_t i = 0; i < n && i < 32; ++i) {
+            if (!perFamily[i]) continue;
+            VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+            qci.queueFamilyIndex = i;
+            qci.queueCount = perFamily[i];
+            qci.pQueuePriorities = prio;
+            qcis.push_back(qci);
+            if (i != queueFamily || perFamily[i] > 1) sharingFamilies.push_back(i);
+        }
+        if (sharingFamilies.size() == 1 && sharingFamilies[0] == queueFamily) sharingFamilies.clear();   // extra queues share the main family
+        else if (!sharingFamilies.empty() && std::find(sharingFamilies.begin(), sharingFamilies.end(), queueFamily) == sharingFamilies.end()) sharingFamilies.push_back(queueFamily);
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dci.pNext = &e2;
-        dci.queueCreateInfoCount = 1;
-        dci.pQueueCreateInfos = &qci;
+        dci.queueCreateInfoCount = uint32_t(qcis.size());
+        dci.pQueueCreateInfos = qcis.data();
         dci.enabledExtensionCount = uint32_t(dext.size());
         dci.ppEnabledExtensionNames = dext.data();
         VK_CHECK(vkCreateDevice(phys, &dci, nullptr, &dev));
@@ -527,6 +585,13 @@ public:
         VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         sci.pNext = &sti;
         VK_CHECK(vkCreateSemaphore(dev, &sci, nullptr, &timeline));
+        for (int q = 1; q < 3; ++q) {
+            if (!extra[q].on) continue;
+            vkGetDeviceQueue(dev, extra[q].family, extra[q].index, &extra[q].queue);
+            VK_CHECK(vkCreateSemaphore(dev, &sci, nullptr, &extra[q].timeline));
+            fprintf(stderr, "[vulkan] %s queue: family %u index %u%s\n", q == 1 ? "copy" : "compute", extra[q].family, extra[q].index,
+                    sharingFamilies.empty() ? "" : " (resources shared concurrently)");
+        }
 
         bool tsOk = props.limits.timestampComputeAndGraphics && qf[queueFamily].timestampValidBits > 0;
         if (tsOk) {
@@ -565,6 +630,8 @@ public:
         caps_.rg32FloatMsaa = msaa4(VK_FORMAT_R32G32_SFLOAT);
         caps_.maxStorageBufferBindingSize = props.limits.maxStorageBufferRange;
         caps_.maxColorAttachmentBytesPerSample = 0;
+        caps_.copyQueue = extra[1].on;
+        caps_.computeQueue = extra[2].on;
         {   // Multisample counts: the device limits for colour, integer colour and depth attachments and loads, and the
             // image-format sample counts of every forward-target format (attachment + sampled usage).
             VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
@@ -647,6 +714,11 @@ public:
         if (d.usage & kTexStorage) ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
         if (d.usage & kTexCopySrc) ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if (d.usage & kTexCopyDst) ci.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (!sharingFamilies.empty()) {   // rhi-caps: extra queues of other families touch it without ownership transfers
+            ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
+            ci.pQueueFamilyIndices = sharingFamilies.data();
+        }
         VK_CHECK(vkCreateImage(dev, &ci, nullptr, &t->image));
         VkMemoryRequirements mr;
         vkGetImageMemoryRequirements(dev, t->image, &mr);
@@ -675,6 +747,11 @@ public:
         VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         ci.size = size;
         ci.usage = usage;
+        if (!sharingFamilies.empty()) {
+            ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
+            ci.pQueueFamilyIndices = sharingFamilies.data();
+        }
         VK_CHECK(vkCreateBuffer(dev, &ci, nullptr, &b->buffer));
         VkMemoryRequirements mr;
         vkGetBufferMemoryRequirements(dev, b->buffer, &mr);
@@ -922,7 +999,8 @@ public:
     }
     void destroy(BindGroup* g) override {
         // Descriptor sets may still be referenced by pending commands; the spike frees them only when idle.
-        wait(lastSerial);
+        wait(lastMain);
+        for (int q = 1; q < 3; ++q) if (extra[q].on) wait(extra[q].last);
         auto* x = static_cast<VkBindGroupImpl*>(g);
         vkFreeDescriptorSets(dev, descPool, 1, &x->set);
         delete x;
@@ -947,6 +1025,10 @@ public:
         auto* x = static_cast<VkBufferImpl*>(b);
         if (x->mapped) { memcpy(static_cast<uint8_t*>(x->mapped) + offset, data, size); return; }
         ensureUpload();
+        // Two uploads to one buffer before a submit: the second copy must wait for the first (write after write).
+        if (std::find(uploadDsts.begin(), uploadDsts.end(), x->buffer) != uploadDsts.end())
+            vksync::memoryBarrier(uploadCmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        else uploadDsts.push_back(x->buffer);
         auto* staging = makeBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
         memcpy(staging->mapped, data, size);
         VkBufferCopy r{0, offset, size};
@@ -975,6 +1057,36 @@ public:
         delete staging;
     }
 
+    CommandEncoder* beginCommands(QueueKind k) override {
+        int q = k == QueueKind::Copy ? 1 : k == QueueKind::Compute ? 2 : 0;
+        if (q == 0) return beginCommands();
+        if (!extra[q].on) return nullptr;
+        collect();
+        auto* e = new VkEncoderImpl;
+        e->dev = this;
+        e->derived = derived;
+        e->queue = q;
+        Extra& x = extra[q];
+        if (!x.free.empty()) {
+            e->pool = x.free.back();
+            x.free.pop_back();
+            VK_CHECK(vkResetCommandPool(dev, e->pool, 0));
+        } else {
+            VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+            cpi.queueFamilyIndex = x.family;
+            VK_CHECK(vkCreateCommandPool(dev, &cpi, nullptr, &e->pool));
+        }
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = e->pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1;
+        VK_CHECK(vkAllocateCommandBuffers(dev, &ai, &e->cmd));
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        VK_CHECK(vkBeginCommandBuffer(e->cmd, &bi));
+        return e;
+    }
+
     CommandEncoder* beginCommands() override {
         collect();
         auto* e = new VkEncoderImpl;
@@ -1000,10 +1112,46 @@ public:
         return e;
     }
 
-    SubmitSerial submit(CommandEncoder* ce) override {
+    SubmitSerial submit(CommandEncoder* ce) override { return submit(ce, {}); }
+    SubmitSerial submit(CommandEncoder* ce, std::span<const SubmitSerial> waitFor) override {
         auto* e = static_cast<VkEncoderImpl*>(ce);
         e->finish();
         VK_CHECK(vkEndCommandBuffer(e->cmd));
+        // Waits on other queues' timelines (same-queue order needs none).
+        std::vector<VkSemaphore> waitSems;
+        std::vector<uint64_t> waitValues;
+        std::vector<VkPipelineStageFlags> waitStages;
+        for (SubmitSerial w : waitFor) {
+            int q = queueOf(w);
+            if (q == e->queue) continue;
+            waitSems.push_back(q == 0 ? timeline : extra[q].timeline);
+            waitValues.push_back(w);
+            waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        }
+        if (e->queue != 0) {   // extra queue: no uploads ride along
+            SubmitSerial serial = ++lastSerial;
+            Extra& x = extra[e->queue];
+            VkTimelineSemaphoreSubmitInfo ts{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+            ts.waitSemaphoreValueCount = uint32_t(waitValues.size());
+            ts.pWaitSemaphoreValues = waitValues.data();
+            ts.signalSemaphoreValueCount = 1;
+            ts.pSignalSemaphoreValues = &serial;
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.pNext = &ts;
+            si.waitSemaphoreCount = uint32_t(waitSems.size());
+            si.pWaitSemaphores = waitSems.data();
+            si.pWaitDstStageMask = waitStages.data();
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &e->cmd;
+            si.signalSemaphoreCount = 1;
+            si.pSignalSemaphores = &x.timeline;
+            VK_CHECK(vkQueueSubmit(x.queue, 1, &si, VK_NULL_HANDLE));
+            x.busy.push_back({e->pool, serial});
+            x.serials.push_back(serial);
+            x.last = serial;
+            delete e;
+            return serial;
+        }
         VkCommandBuffer cmds[2];
         uint32_t count = 0;
         if (uploadOpen) {
@@ -1015,11 +1163,17 @@ public:
         }
         cmds[count++] = e->cmd;
         SubmitSerial serial = ++lastSerial;
+        lastMain = serial;
         VkTimelineSemaphoreSubmitInfo ts{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+        ts.waitSemaphoreValueCount = uint32_t(waitValues.size());
+        ts.pWaitSemaphoreValues = waitValues.data();
         ts.signalSemaphoreValueCount = 1;
         ts.pSignalSemaphoreValues = &serial;
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.pNext = &ts;
+        si.waitSemaphoreCount = uint32_t(waitSems.size());
+        si.pWaitSemaphores = waitSems.data();
+        si.pWaitDstStageMask = waitStages.data();
         si.commandBufferCount = count;
         si.pCommandBuffers = cmds;
         si.signalSemaphoreCount = 1;
@@ -1030,6 +1184,7 @@ public:
             // The upload command buffer lives in its own pool, reset once that submission is done.
             uploadSerial = serial;
             uploadOpen = false;
+            uploadDsts.clear();
         }
         delete e;
         return serial;
@@ -1037,6 +1192,20 @@ public:
     SubmitSerial uploadSerial = 0;
 
     void wait(SubmitSerial s) override {
+        if (int q = queueOf(s)) {
+            Extra& x = extra[q];
+            if (s > x.completed) {
+                VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+                wi.semaphoreCount = 1;
+                wi.pSemaphores = &x.timeline;
+                wi.pValues = &s;
+                VK_CHECK(vkWaitSemaphores(dev, &wi, UINT64_MAX));
+                x.completed = s;
+            }
+            collect();
+            return;
+        }
+        if (s > lastMain) { collect(); return; }   // an extra queue's serial, already complete (and forgotten)
         if (s > completedSerial) {
             VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
             wi.semaphoreCount = 1;
@@ -1060,7 +1229,16 @@ public:
             VK_CHECK(vkResetCommandPool(dev, uploadPool, 0));
             uploadSerial = 0;
         }
-        while (!garbage.empty() && garbage.front().serial <= completedSerial) {
+        for (int q = 1; q < 3; ++q) {
+            Extra& x = extra[q];
+            if (!x.on) continue;
+            uint64_t v = 0;
+            vkGetSemaphoreCounterValue(dev, x.timeline, &v);
+            x.completed = std::max(x.completed, v);
+            while (!x.busy.empty() && x.busy.front().second <= x.completed) { x.free.push_back(x.busy.front().first); x.busy.pop_front(); }
+            while (!x.serials.empty() && x.serials.front() <= x.completed) x.serials.pop_front();
+        }
+        while (!garbage.empty() && doneAll(garbage.front().serial) && !(uploadOpen && garbage.front().serial > lastMain)) {
             auto& g = garbage.front();
             if (g.view) vkDestroyImageView(dev, g.view, nullptr);
             if (g.image) vkDestroyImage(dev, g.image, nullptr);
@@ -1100,7 +1278,18 @@ public:
 // S3_SYNC_DROP=1 (negative control): states advance but no barrier is recorded; synchronization validation must object.
 void VkEncoderImpl::emitBatch() {
     static const bool drop = getenv("S3_SYNC_DROP") != nullptr;
-    if (!drop) { batch.emit(cmd, dev->syncCounters); return; }
+    if (!drop) {
+        // On an extra queue, earlier uses by other queues are ordered by the semaphore the submission waits on; a
+        // barrier here may only name this queue's stages, so foreign source stages become ALL_COMMANDS (this queue's
+        // earlier work) and their attachment accesses are dropped.
+        if (queue == 1) batch.emit(cmd, dev->syncCounters, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        else if (queue == 2)
+            batch.emit(cmd, dev->syncCounters, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_UNIFORM_READ_BIT |
+                           VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        else batch.emit(cmd, dev->syncCounters);
+        return;
+    }
     vksync::Counters ignored;
     batch.emitDry(ignored);
 }

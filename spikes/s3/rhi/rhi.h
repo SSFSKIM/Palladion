@@ -263,6 +263,7 @@ struct Caps {
     bool rg32FloatMsaa = false; // RG32Float as a 4x multisampled attachment (never on core WebGPU)
     uint64_t maxStorageBufferBindingSize = 0;
     uint32_t maxColorAttachmentBytesPerSample = 0;  // 0 = unlimited (native)
+    bool copyQueue = false, computeQueue = false;   // created on request (DeviceOptions), see QueueKind
     // Multisample counts usable for the forward targets (rgba16float, rg16uint, r8unorm, depth32float as attachment and
     // load source), as a mask whose bit values are the counts (Vulkan VkSampleCountFlags): 1|4 on every device.
     uint32_t sampleCounts = 1 | 4;
@@ -276,6 +277,11 @@ struct MemoryStats {
 };
 
 using SubmitSerial = uint64_t;
+
+// rhi-caps: queues besides the main one, created when DeviceOptions asks and the device has them. A copy queue runs
+// copies only; a compute queue runs compute passes and copies. Work on different queues is ordered only by the serials
+// a submission waits for (Device::submit with waitFor); wait(serial) covers that serial's queue.
+enum class QueueKind { Main, Copy, Compute };
 
 class Device {
 public:
@@ -303,6 +309,13 @@ public:
     // Recording and submission. The encoder is consumed by submit().
     virtual CommandEncoder* beginCommands() = 0;
     virtual SubmitSerial submit(CommandEncoder*) = 0;
+    // rhi-caps: an encoder for another queue (null if the device has none), and a submission that first waits on the
+    // GPU for the given serials of other queues.
+    virtual CommandEncoder* beginCommands(QueueKind q) { return q == QueueKind::Main ? beginCommands() : nullptr; }
+    virtual SubmitSerial submit(CommandEncoder* e, std::span<const SubmitSerial> waitFor) {
+        for (SubmitSerial s : waitFor) wait(s);
+        return submit(e);
+    }
     virtual void wait(SubmitSerial) = 0;          // blocks until that submission and all earlier ones completed
 
     // Readback: valid after wait() on the submission that wrote the buffer; unmap before reusing it as a copy target.
@@ -335,6 +348,8 @@ enum class SyncMode {
 struct DeviceOptions {
     bool validation = true;     // Vulkan: Khronos validation + synchronization validation when the layer is present
     SyncMode sync = SyncMode::Full;
+    bool copyQueue = false;     // a second queue for copies (Vulkan: a transfer-only family; Metal: a second MTL4CommandQueue)
+    bool computeQueue = false;  // a second queue for compute (Vulkan: a compute-only family; Metal: a second MTL4CommandQueue)
     const char* adapterHint = "";  // Vulkan: substring of the wanted device name ("" = first discrete, else first)
 };
 

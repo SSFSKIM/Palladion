@@ -186,6 +186,7 @@ struct MtlEncoderImpl final : CommandEncoder {
     MtlRenderPassImpl rp;
     MtlComputePassImpl cp;
     SyncMode sync = SyncMode::Full;
+    int queue = 0;   // 0 main, 1 copy, 2 compute (rhi-caps: extra queues)
     mtlsync::Batch batch;
     uint64_t pass = 0;   // SyncMode::Fences: id of the pass being encoded
 
@@ -271,7 +272,27 @@ public:
     uint64_t passCounter = 0;
     mtlsync::Counters syncCounters;
 
-    struct Busy { id<MTL4CommandAllocator> allocator; SubmitSerial serial; };
+    struct Busy { id<MTL4CommandAllocator> allocator; SubmitSerial serial; int queue = 0; };
+    // rhi-caps: extra queues (1 copy, 2 compute), each a second MTL4CommandQueue with its own shared event; serials
+    // are one counter across queues. Cross-queue order comes only from Device::submit's waitFor (event waits).
+    struct ExtraQ {
+        bool on = false;
+        id<MTL4CommandQueue> queue;
+        id<MTLSharedEvent> event;
+        SubmitSerial last = 0, completed = 0;
+        std::deque<SubmitSerial> serials;
+    } xq[3];
+    SubmitSerial lastMain = 0;
+    int queueOf(SubmitSerial s) const {
+        for (int q = 1; q < 3; ++q) for (SubmitSerial x : xq[q].serials) if (x == s) return q;
+        return 0;
+    }
+    SubmitSerial completedOf(int q) const { return q ? xq[q].completed : completedSerial; }
+    bool doneAll(SubmitSerial s) const {
+        if (completedSerial < s && completedSerial < lastMain) return false;
+        for (int q = 1; q < 3; ++q) if (xq[q].on && xq[q].completed < s && xq[q].completed < xq[q].last) return false;
+        return true;
+    }
     std::deque<Busy> busyAllocators;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
     std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
@@ -295,6 +316,14 @@ public:
         uploadCmd = [device newCommandBuffer];
         if (sync == SyncMode::Fences)
             for (int i = 0; i < 256; ++i) fences.push_back([device newFence]);
+        for (int q = 1; q < 3; ++q) {
+            if (!(q == 1 ? opt.copyQueue : opt.computeQueue)) continue;
+            if (sync == SyncMode::Fences) { fprintf(stderr, "[metal4] extra queues need --sync derived or full (fences are per queue)\n"); abort(); }
+            xq[q].on = true;
+            xq[q].queue = [device newMTL4CommandQueue];
+            [xq[q].queue addResidencySet:residency];
+            xq[q].event = [device newSharedEvent];
+        }
 
         MTL4CounterHeapDescriptor* hd = [MTL4CounterHeapDescriptor new];
         hd.type = MTL4CounterHeapTypeTimestamp;
@@ -329,6 +358,8 @@ public:
         caps_.rg32FloatMsaa = true;
         caps_.maxStorageBufferBindingSize = device.maxBufferLength;
         caps_.maxColorAttachmentBytesPerSample = 0;
+        caps_.copyQueue = xq[1].on;
+        caps_.computeQueue = xq[2].on;
         {   // Multisample counts: the device's own answer for 2/4/8/16; with S3_MTL_MANIFEST containing "create", a 64x64
             // multisampled texture of each forward-target format is also created at 8x (and 4x) to see whether the device accepts it.
             const char* mf = getenv("S3_MTL_MANIFEST");
@@ -374,7 +405,8 @@ public:
     }
 
     ~MtlDeviceImpl() override {
-        wait(lastSerial);
+        wait(lastMain);
+        for (int q = 1; q < 3; ++q) if (xq[q].on) wait(xq[q].last);
         if (getenv("S3_SYNC_STATS"))
             fprintf(stderr, "[metal4][sync] mode=%s passes=%llu without-sync=%llu barriers=%llu fence-waits=%llu fence-updates=%llu fallback-barriers=%llu\n",
                     sync == SyncMode::Full ? "full" : sync == SyncMode::Derived ? "derived" : "fences", (unsigned long long)syncCounters.passes,
@@ -598,7 +630,8 @@ public:
         delete x;
     }
     void destroy(BindGroup* g) override {
-        wait(lastSerial);
+        wait(lastMain);
+        for (int q = 1; q < 3; ++q) if (xq[q].on) wait(xq[q].last);
         auto* x = static_cast<MtlBindGroupImpl*>(g);
         freeBindSlots.push_back({x->arenaOffset, x->slotCount});
         delete x;
@@ -623,6 +656,14 @@ public:
         [x->tex replaceRegion:MTLRegionMake2D(0, 0, x->desc.width, x->desc.height) mipmapLevel:0 withBytes:data bytesPerRow:bytesPerRow];
     }
 
+    CommandEncoder* beginCommands(QueueKind k) override {
+        int q = k == QueueKind::Copy ? 1 : k == QueueKind::Compute ? 2 : 0;
+        if (q && !xq[q].on) return nullptr;
+        auto* e = static_cast<MtlEncoderImpl*>(beginCommands());
+        e->queue = q;
+        return e;
+    }
+
     CommandEncoder* beginCommands() override {
         collect();
         auto* e = new MtlEncoderImpl;
@@ -645,7 +686,8 @@ public:
         return e;
     }
 
-    SubmitSerial submit(CommandEncoder* ce) override {
+    SubmitSerial submit(CommandEncoder* ce) override { return submit(ce, {}); }
+    SubmitSerial submit(CommandEncoder* ce, std::span<const SubmitSerial> waitFor) override {
         auto* e = static_cast<MtlEncoderImpl*>(ce);
         [e->cmd endCommandBuffer];
         if (residencyDirty) {
@@ -653,10 +695,16 @@ public:
             residencyDirty = false;
         }
         SubmitSerial serial = ++lastSerial;
+        id<MTL4CommandQueue> target = e->queue ? xq[e->queue].queue : queue;
+        for (SubmitSerial w : waitFor) {
+            int q = queueOf(w);
+            if (q == e->queue) continue;
+            [target waitForEvent:(q ? xq[q].event : event) value:w];
+        }
         id<MTL4CommandBuffer> cmds[2];
         NSUInteger count = 0;
         id<MTL4CommandAllocator> uploadAllocator = nil;
-        if (!uploads.empty()) {
+        if (!uploads.empty() && e->queue == 0) {   // uploads ride with the next main-queue submission
             uploadAllocator = freeAllocators.empty() ? [device newCommandAllocator] : freeAllocators.back();
             if (!freeAllocators.empty()) { freeAllocators.pop_back(); [uploadAllocator reset]; }
             [uploadCmd beginCommandBufferWithAllocator:uploadAllocator];
@@ -682,9 +730,16 @@ public:
                 __atomic_add_fetch(errPtr, 1, __ATOMIC_RELAXED);
             }
         }];
-        [queue commit:cmds count:count options:opts];
-        [queue signalEvent:event value:serial];
-        busyAllocators.push_back({e->allocator, serial});
+        [target commit:cmds count:count options:opts];
+        if (e->queue) {
+            [target signalEvent:xq[e->queue].event value:serial];
+            xq[e->queue].last = serial;
+            xq[e->queue].serials.push_back(serial);
+        } else {
+            [queue signalEvent:event value:serial];
+            lastMain = serial;
+        }
+        busyAllocators.push_back({e->allocator, serial, e->queue});
         if (uploadAllocator) busyAllocators.push_back({uploadAllocator, serial});
         freeCommandBuffers.push_back(e->cmd);   // a Metal 4 command buffer is reusable as soon as it is committed
         delete e;
@@ -692,6 +747,12 @@ public:
     }
 
     void wait(SubmitSerial s) override {
+        if (int q = queueOf(s)) {
+            while (![xq[q].event waitUntilSignaledValue:s timeoutMS:60000]) fprintf(stderr, "[metal4] still waiting for submission %llu\n", (unsigned long long)s);
+            collect();
+            return;
+        }
+        if (s > lastMain) { collect(); return; }   // an extra queue's serial, already complete (and forgotten)
         if (s > completedSerial) {
             while (![event waitUntilSignaledValue:s timeoutMS:60000]) fprintf(stderr, "[metal4] still waiting for submission %llu\n", (unsigned long long)s);
             completedSerial = std::max<SubmitSerial>(completedSerial, event.signaledValue);
@@ -701,11 +762,16 @@ public:
 
     void collect() {
         completedSerial = std::max<SubmitSerial>(completedSerial, event.signaledValue);
-        while (!busyAllocators.empty() && busyAllocators.front().serial <= completedSerial) {
+        for (int q = 1; q < 3; ++q) {
+            if (!xq[q].on) continue;
+            xq[q].completed = std::max<SubmitSerial>(xq[q].completed, xq[q].event.signaledValue);
+            while (!xq[q].serials.empty() && xq[q].serials.front() <= xq[q].completed) xq[q].serials.pop_front();
+        }
+        while (!busyAllocators.empty() && busyAllocators.front().serial <= completedOf(busyAllocators.front().queue)) {
             freeAllocators.push_back(busyAllocators.front().allocator);
             busyAllocators.pop_front();
         }
-        while (!garbage.empty() && garbage.front().serial <= completedSerial) {
+        while (!garbage.empty() && doneAll(garbage.front().serial)) {
             [residency removeAllocation:garbage.front().resource];
             residencyDirty = true;
             garbage.pop_front();

@@ -6,6 +6,14 @@
 // wait; finishFrame waits for the oldest one, reads its timestamps and results, and hands it out. Render targets and
 // accumulators stay shared: the queue orders frames, and the backend's synchronisation orders their passes.
 //
+// Two options move work to a second queue (DeviceOptions::copyQueue / computeQueue, derived synchronisation):
+//   * copyQueue: each slot has its own final colour and entity targets, and the frame's readback copies run on the
+//     copy queue, waiting for the frame's last main-queue submission;
+//   * asyncCompute: every step's Screen composite runs on the compute queue, waiting for the step's resolve; the
+//     next step's (or frame's) geometry and transparency go ahead on the main queue meanwhile, and only its resolve
+//     (which overwrites what the composite reads) waits for the composite. The accumulators are cleared in the first
+//     step's resolve submission for that reason.
+//
 // The only waits left inside a frame are the ones the technique needs: exact plain peeling reads the layer count
 // before it records the layer passes. The A-buffer's node budget is checked when the frame finishes instead of after
 // every step; a frame whose pool overflowed is rendered again by renderFrame with twice the bands, so the output is
@@ -36,6 +44,14 @@ bool Renderer::submitFrame(uint32_t frame) {
         return false;
     }
     const uint32_t F = std::max(1u, opt_.framesInFlight);
+    if ((opt_.copyQueue || opt_.asyncCompute) && opt_.gpuTiming && dev_->caps().timestamps) {
+        fprintf(stderr, "[renderer] --copy-queue / --async-compute need --no-gpu-timing (phases would span queues)\n");
+        return false;
+    }
+    if ((opt_.copyQueue && !dev_->caps().copyQueue) || (opt_.asyncCompute && !dev_->caps().computeQueue)) {
+        fprintf(stderr, "[renderer] the device was not created with the queue this option needs\n");
+        return false;
+    }
     const uint32_t W = opt_.width, H = opt_.height, N = list_->header.stepsPerFrame;
     if (flight_.empty()) {
         flight_.resize(F);
@@ -43,6 +59,10 @@ bool Renderer::submitFrame(uint32_t frame) {
             fs.finalRead = newBuffer({uint64_t(finalRowBytes_) * H, kBufReadback | kBufCopyDst, "final readback (slot)"});
             fs.entityRead = newBuffer({uint64_t(entityRowBytes_) * H, kBufReadback | kBufCopyDst, "entity readback (slot)"});
             for (uint32_t j = 0; j < opt_.steps; ++j) fs.stepRead.push_back(newBuffer({kSmallWords * 4, kBufReadback | kBufCopyDst, "step readback (slot)"}));
+            if (opt_.copyQueue) {
+                fs.final = newTexture({Format::RGBA8Unorm, W, H, 1, kTexRenderAttachment | kTexCopySrc, "final (slot)"});
+                fs.entity = newTexture({Format::R32Uint, W, H, 1, kTexRenderAttachment | kTexSampled | kTexCopySrc, "entity (slot)"});
+            }
         }
     }
     if (pending_.size() >= F) { fprintf(stderr, "[renderer] submitFrame: all %u slots in flight\n", F); return false; }
@@ -60,18 +80,25 @@ bool Renderer::submitFrame(uint32_t frame) {
     for (uint32_t j = 0; j < opt_.steps; ++j) writeStep(frame, k * opt_.steps + j, std::min(N - 1, (2 * j + 1) * N / (2 * opt_.steps)));
 
     Buffer* const smallSaved = smallRead_;
-    auto submit = [&](CommandEncoder* e, bool mustWait) {
+    Texture *const finalSaved = final_, *const entitySaved = resEntity_;
+    if (opt_.copyQueue) { final_ = fs.final; resEntity_ = fs.entity; }
+    auto submit = [&](CommandEncoder* e, bool mustWait, std::initializer_list<SubmitSerial> after = {}) {
         mark(e, nullptr);
-        SubmitSerial serial = dev_->submit(e);
+        std::vector<SubmitSerial> waits;
+        static const bool dropWaits = getenv("S3_DROP_QUEUE_WAITS") != nullptr;   // negative control for validation
+        for (SubmitSerial w : after) if (w && !dropWaits) waits.push_back(w);
+        SubmitSerial serial = dev_->submit(e, waits);
         stats.submits++;
         if (mustWait) dev_->wait(serial);
         return serial;
     };
+    const bool async = opt_.asyncCompute;
+    skipComposite_ = async;
     for (uint32_t j = 0; j < opt_.steps; ++j) {
         StepSlot& s = slots_[k * opt_.steps + j];
         smallRead_ = fs.stepRead[j];   // the encode functions copy their counters here
         CommandEncoder* e = dev_->beginCommands();
-        if (j == 0) {
+        if (j == 0 && !async) {
             e->clearBuffer(accumOW_, 0, uint64_t(W) * H * 16);
             e->clearBuffer(accumS_, 0, uint64_t(W) * H * 16);
         }
@@ -89,10 +116,35 @@ bool Renderer::submitFrame(uint32_t frame) {
         } else {
             encodeABuffer(e, s, pf.bands, t == Technique::ABufPixel);
         }
-        encodeResolveAndComposite(e, s);
+        if (!async) {
+            encodeResolveAndComposite(e, s);
+            submit(e, false);
+            continue;
+        }
+        // asyncCompute: geometry and transparency go now; the resolve waits for the previous composite (it overwrites
+        // the resolved targets, the unresolved store and the overlay targets the composite reads).
         submit(e, false);
+        e = dev_->beginCommands();
+        if (j == 0) {
+            e->clearBuffer(accumOW_, 0, uint64_t(W) * H * 16);
+            e->clearBuffer(accumS_, 0, uint64_t(W) * H * 16);
+        }
+        encodeResolveAndComposite(e, s);   // resolve3d and overlay only (skipComposite_)
+        SubmitSerial resolved = submit(e, false, {lastComposite_});
+        CommandEncoder* c = dev_->beginCommands(QueueKind::Compute);
+        {
+            BindGroup* used[] = {s.scene, gScreen_};
+            ComputePass* cp = c->beginComputePass(ComputePassDesc{"screen composite", used});
+            cp->setPipeline(pScreen_);
+            cp->setBindGroup(0, s.scene);
+            cp->setBindGroup(1, gScreen_);
+            cp->dispatch((W + 7) / 8, (H + 7) / 8, 1);
+            cp->end();
+        }
+        lastComposite_ = submit(c, false, {resolved});
     }
     smallRead_ = smallSaved;
+    skipComposite_ = false;
 
     CommandEncoder* e = dev_->beginCommands();
     mark(e, "final");
@@ -112,10 +164,20 @@ bool Renderer::submitFrame(uint32_t frame) {
         p->draw(3);
         p->end();
     }
-    mark(e, "readback");
-    e->copyTextureToBuffer(final_, fs.finalRead, 0, finalRowBytes_);
-    e->copyTextureToBuffer(resEntity_, fs.entityRead, 0, entityRowBytes_);
-    pf.serial = submit(e, false);
+    if (!opt_.copyQueue) {
+        mark(e, "readback");
+        e->copyTextureToBuffer(final_, fs.finalRead, 0, finalRowBytes_);
+        e->copyTextureToBuffer(resEntity_, fs.entityRead, 0, entityRowBytes_);
+        pf.serial = submit(e, false, {async ? lastComposite_ : 0});
+    } else {
+        SubmitSerial rendered = submit(e, false, {async ? lastComposite_ : 0});
+        CommandEncoder* c = dev_->beginCommands(QueueKind::Copy);
+        c->copyTextureToBuffer(final_, fs.finalRead, 0, finalRowBytes_);
+        c->copyTextureToBuffer(resEntity_, fs.entityRead, 0, entityRowBytes_);
+        pf.serial = submit(c, false, {rendered});
+        final_ = finalSaved;
+        resEntity_ = entitySaved;
+    }
     fs.phases = phases_;
     fs.timestamps = tsNext_;
     phases_.clear();

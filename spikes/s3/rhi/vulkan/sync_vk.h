@@ -72,13 +72,23 @@ public:
     // Advances the states without recording anything (negative control).
     void emitDry(Counters& c) { emitImpl(VK_NULL_HANDLE, c); }
     // Records the pass's barriers into cmd and advances every State past this pass. Returns false if none were needed.
-    bool emit(VkCommandBuffer cmd, Counters& c) { return emitImpl(cmd, c); }
+    // srcStages/srcAccess: what the recording queue supports (all by default); see VkEncoderImpl::emitBatch.
+    bool emit(VkCommandBuffer cmd, Counters& c, VkPipelineStageFlags2 srcStages = ~VkPipelineStageFlags2(0), VkAccessFlags2 srcAccess = ~VkAccessFlags2(0)) {
+        srcStages_ = srcStages;
+        srcAccess_ = srcAccess;
+        return emitImpl(cmd, c);
+    }
 
 private:
     bool emitImpl(VkCommandBuffer cmd, Counters& c) {
         std::vector<VkImageMemoryBarrier2> images;
         std::vector<VkMemoryBarrier2> memory;
+        auto filter = [&](VkPipelineStageFlags2& s, VkAccessFlags2& sa) {
+            if (s & ~srcStages_) s = (s & srcStages_) | VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            sa &= srcAccess_;
+        };
         auto dep = [&](VkPipelineStageFlags2 s, VkAccessFlags2 sa, VkPipelineStageFlags2 d, VkAccessFlags2 da) {
+            filter(s, sa);
             for (auto& m : memory)
                 if (m.srcStageMask == s && m.dstStageMask == d) { m.srcAccessMask |= sa; m.dstAccessMask |= da; return; }
             VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -91,6 +101,7 @@ private:
                 VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
                 b.srcStageMask = (st.writeStages | st.readStages) ? (st.writeStages | st.readStages) : VK_PIPELINE_STAGE_2_NONE;
                 b.srcAccessMask = st.writeAccess;
+                if (b.srcStageMask != VK_PIPELINE_STAGE_2_NONE) filter(b.srcStageMask, b.srcAccessMask);
                 b.dstStageMask = u.stages;
                 b.dstAccessMask = u.access;
                 b.oldLayout = u.discard ? VK_IMAGE_LAYOUT_UNDEFINED : *u.layout;
@@ -142,6 +153,8 @@ private:
     }
 
     std::vector<Use> uses_;
+    VkPipelineStageFlags2 srcStages_ = ~VkPipelineStageFlags2(0);
+    VkAccessFlags2 srcAccess_ = ~VkAccessFlags2(0);
 };
 
 inline void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 s, VkAccessFlags2 sa, VkPipelineStageFlags2 d, VkAccessFlags2 da) {
