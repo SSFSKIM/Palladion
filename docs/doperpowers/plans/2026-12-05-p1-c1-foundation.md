@@ -275,7 +275,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** owns `Y1`, `Y2`, `Y3`; owns the operation table of `Y7`.
 - **Design inheritance:** `FD3`–`FD6`; root `I1` (escape rule), `I2`, `I3`.
 - **Required:** required.
-- **Status:** `not-dispatched (blocked-by K0)`.
+- **Status:** `in-flight` (dispatched 2026-12-07 from 4ecea4c).
 
 ### K2: GPU substrate — `spec`
 
@@ -289,7 +289,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** owns `Y4`.
 - **Design inheritance:** `FD7`, `FD8`, `FD12` (the RHI side); root `I6`; `S3` sections 4, 6 and F2, F9.
 - **Required:** required.
-- **Status:** `not-dispatched (blocked-by K0)`.
+- **Status:** `in-flight` (dispatched 2026-12-07 from 4ecea4c).
 
 ### K3: Typesetting library and daemon — `spec`
 
@@ -302,7 +302,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** owns `Y6`, `Y8`.
 - **Design inheritance:** `FD3`, `FD13`, `FD14`; root `I5` (typesetting, provenance); `S2`.
 - **Required:** required. If `K3.b` falls short of 90%, the shortfall goes to the Phase 1 composite's session as parent impact with the failing classes, and `K3` closes on its other gates.
-- **Status:** `not-dispatched (blocked-by K0)`.
+- **Status:** `in-flight` (dispatched 2026-12-07 from 4ecea4c).
 
 ### K4: Reference harness — `direct`
 
@@ -315,7 +315,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** consumes `Y3`.
 - **Design inheritance:** root `I4` (reference strategy); `S1` section 3; `FD15`.
 - **Required:** required.
-- **Status:** `not-dispatched (blocked-by K0)`.
+- **Status:** `in-flight` (dispatched 2026-12-07 from 4ecea4c).
 
 ### K5: Tier 0 — `spec`
 
@@ -327,7 +327,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** owns `Y5`; consumes `Y3`, `Y4`.
 - **Design inheritance:** `FD9`; root `I4` (Tier 0); `S1`.
 - **Required:** required.
-- **Status:** `not-dispatched (blocked-by K0, K4.a)`.
+- **Status:** `not-dispatched (blocked-by K4.a)`.
 
 ### K6: Tier 1 and the frame pipeline — `spec`
 
@@ -451,10 +451,10 @@ C6 M1 (external) ─► K9.b
 | Child | Grain | Base SHA | Artifact | Status | Notes |
 |---|---|---|---|---|---|
 | `K0` | `direct` | `0686495` | this document, `K0`; branch `c1/k0-skeleton`; pull request #1; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k0-report.md` | done (64fbfd9) | the mini's console state is with the owner; two open findings on `tools/on` in the pull request |
-| `K1` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k1-ir-eval.md` | not-dispatched | — |
-| `K2` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k2-gpu-substrate.md` | not-dispatched | — |
-| `K3` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k3-typeset-daemon.md` | not-dispatched | — |
-| `K4` | `direct` | — | this document, `K4` | not-dispatched | — |
+| `K1` | `spec` | `4ecea4c` | `docs/doperpowers/plans/2026-12-05-p1-c1-k1-ir-eval.md`; branch `c1/k1-ir-eval`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k1-report.md` | in-flight | `K1.a` waits for the schema owner's read before it lands |
+| `K2` | `spec` | `4ecea4c` | `docs/doperpowers/plans/2026-12-05-p1-c1-k2-gpu-substrate.md`; branch `c1/k2-gpu-substrate`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k2-report.md` | in-flight | — |
+| `K3` | `spec` | `4ecea4c` | `docs/doperpowers/plans/2026-12-05-p1-c1-k3-typeset-daemon.md`; branch `c1/k3-typeset-daemon`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k3-report.md` | in-flight | — |
+| `K4` | `direct` | `4ecea4c` | this document, `K4`; branch `c1/k4-reference`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k4-report.md` | in-flight | `K4.b` waits for `K1.a` on trunk |
 | `K5` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k5-tier0.md` | not-dispatched | — |
 | `K6` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k6-tier1-frame.md` | not-dispatched | — |
 | `K7` | `direct` | — | this document, `K7` | not-dispatched | — |
