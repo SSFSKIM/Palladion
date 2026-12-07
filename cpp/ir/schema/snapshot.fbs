@@ -56,8 +56,11 @@ table CameraStep {
   /// View-relative world -> camera (the camera looks along -Z, +Y up).
   view_from_world:Mat4f (id: 0);
   projection:Projection (id: 1);
-  vertical_fov:float (id: 2);   // radians, perspective
-  ortho_height:float (id: 3);   // metres, orthographic
+  /// Radians, perspective: the vertical field of view.
+  vertical_fov:float (id: 2);
+  /// Metres, orthographic: the full vertical extent; the horizontal extent is
+  /// ortho_height x the output's aspect (the preset's width / height).
+  ortho_height:float (id: 3);
   near:float (id: 4);
   far:float (id: 5);
 }
@@ -69,7 +72,11 @@ table ViewSection {
   /// sRGB-encoded, display-referred, opaque.
   background:Vec3f (id: 0);
   /// The 2D frame's width and height in units; Screen content's coordinates.
+  /// Overlay frame units map to output pixels by output_width / frame_size.x, origin
+  /// at the centre, +Y up; pixel row 0 is the top of the frame.
   frame_size:Vec2f (id: 1);
+  /// Scene radiance is in nits, scaled by 1 / (1.2 * 2^exposure_ev100) before the
+  /// view transform.
   exposure_ev100:float (id: 2);
   /// Per shutter step (collapsed: header).
   steps:[CameraStep] (id: 3);
@@ -113,6 +120,11 @@ table Material {
   emission:Vec3f (id: 3);       // scene-linear radiance
 }
 
+/// At equal depth the later draw in Tier1Section.draws is in front, then
+/// sub-element order within a draw. A DisplayReferred draw shows
+/// material.base_color.rgb as display-linear colour with alpha base_color.a, unlit,
+/// emission ignored. A scene-referred draw with no light and a zero environment
+/// shows its emission, with straight alpha base_color.a.
 table Tier1Draw {
   /// Index into the package's entity table (0: none).
   entity:uint (id: 0);
