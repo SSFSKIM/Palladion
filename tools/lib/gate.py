@@ -57,16 +57,21 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 import gate_blobs
+import gate_quiet
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
-HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "nice"}
+HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "nice", "quiet_file"}
 KEEP_RUNS_DAYS = 14
+ARRIVED = "=== on the machine\n"  # what a remote node prints first
+STARTED = "=== started\n"  # and once it holds its slot outside quiet time
+STARTUP_TIMEOUT = 10 * 60
 
 
 class GateError(SystemExit):
@@ -120,6 +125,8 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         floor = spec.get("min_free_gb", 0)
         if type(floor) not in (int, float) or floor < 0:
             raise GateError(f"ci/hosts.toml: {h}: min_free_gb is a number of GB, not {floor!r}")
+        if not isinstance(spec.get("quiet_file", ""), str):
+            raise GateError(f"ci/hosts.toml: {h}: quiet_file is a path on that machine")
         nice = spec.get("nice", 0)
         if type(nice) is not int or not 0 <= nice <= 19:
             raise GateError(f"ci/hosts.toml: {h}: nice is an integer from 0 to 19, not {nice!r}")
@@ -397,6 +404,34 @@ def synced_commit() -> str:
         return ""
 
 
+def admission_nice(spec: dict, entries: list[Entry]) -> int:
+    """The niceness that decides whether a node may start in quiet time: a timed entry
+    runs at normal priority, others at the host's niceness or this process's if higher."""
+    return 0 if any(e.timed for e in entries) else max(int(spec.get("nice", 0)), os.nice(0))
+
+
+def start_slot(spec: dict, entries: list[Entry], say):
+    """A gate slot on this machine, taken outside the machine's quiet time
+    (tools/lib/gate_quiet.py): wait out the lines in force, take a slot (which may
+    wait for other runs), and look again holding it. Raises OSError when the quiet
+    file exists but cannot be read."""
+    path = spec.get("quiet_file")
+    nice = admission_nice(spec, entries)
+    now = lambda: datetime.now(timezone.utc)  # noqa: E731
+    while True:
+        if path:
+            gate_quiet.wait(lambda: gate_quiet.read(path), now, time.sleep, nice, say)
+        slot = take_slot(int(spec.get("slots", 1)))
+        if not path:
+            return slot
+        windows, problems = gate_quiet.parse(gate_quiet.read(path))
+        for p in problems:
+            say(f"quiet file: ignoring {p}")
+        if gate_quiet.blocking(windows, now(), nice) is None:
+            return slot
+        slot.close()
+
+
 def take_slot(slots: int):
     """One of the machine's gate slots, shared by every session's gate runs.
     $PALLADION_GATE_SLOTS_DIR points elsewhere (the gate's own tests, which run
@@ -425,13 +460,21 @@ def cmd_exec(a) -> int:
     entries = entries_for(cfg, a.job, a.host, frozenset(a.group) if a.group else None)
     d = node_dir(RUNS_ROOT / a.run_id, a.host, a.job)
     d.mkdir(parents=True, exist_ok=True)
-    slot = take_slot(int(cfg.hosts[a.host].get("slots", 1)))
     with open(d / "log.txt", "a") as f:
         def log(s):
             f.write(s)
             f.flush()
             sys.stdout.write(s)
             sys.stdout.flush()
+        log(ARRIVED)
+        try:
+            slot = start_slot(cfg.hosts[a.host], entries, lambda s: log(f"=== quiet: {s}\n"))
+        except OSError as e:
+            reason = f"could not read the quiet file: {e}"
+            log(f"=== fail {reason}\n")
+            write_status(d, {"job": a.job, "host": a.host, "status": "fail", "reason": reason, "seconds": 0})
+            return 1
+        log(STARTED)
         t0 = time.time()
         if a.expect_commit and synced_commit() != a.expect_commit:
             status, reason = "fail", "the checkout here is no longer the commit under test (another sync replaced it)"
@@ -473,7 +516,7 @@ class Machine:
         return ""
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
-                 slots: int, nice: int = 0) -> tuple[str, str]:
+                 spec: dict) -> tuple[str, str]:
         if self.ssh is None:
             inputs = d / "inputs"
             for (j, h) in node.inputs:
@@ -481,9 +524,13 @@ class Machine:
                 link.parent.mkdir(parents=True, exist_ok=True)
                 if not link.exists():
                     link.symlink_to(node_dir(run_dir, h, j) / "artifacts")
-            slot = take_slot(slots)
+            def say(s):
+                print(f"gate: {node.host}: {s}", flush=True)
+                log(f"=== quiet: {s}\n")
+            slot = start_slot(spec, node.entries, say)
             try:
-                return execute_here(root, node.job, node.host, node.entries, d, log, run_id, nice)
+                return execute_here(root, node.job, node.host, node.entries, d, log, run_id,
+                                    int(spec.get("nice", 0)))
             finally:
                 slot.close()
         wanted = self.blobs_wanted(node)
@@ -524,13 +571,24 @@ class Machine:
             cmd += ["--expect-commit", self.commit]
         cmd = [*on, "--no-sync", " ".join(shlex.quote(x) for x in cmd[len(on) + 1:])]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        killer = threading.Timer(timeout, lambda: os.killpg(proc.pid, signal.SIGKILL))
-        killer.start()
+        # Reaching the machine is bounded; the job's deadline runs from its start, so quiet
+        # time and other runs' slots do not count against it.
+        kill = lambda: os.killpg(proc.pid, signal.SIGKILL)  # noqa: E731
+        startup, killer = threading.Timer(STARTUP_TIMEOUT, kill), threading.Timer(timeout, kill)
+        startup.start()
         try:
             for line in iter(proc.stdout.readline, b""):
-                log(line.decode(errors="replace"))
+                text = line.decode(errors="replace")
+                if text == ARRIVED:
+                    startup.cancel()
+                elif text == STARTED and not killer.is_alive():
+                    killer.start()
+                elif text.startswith("=== quiet: "):
+                    print(f"gate: {node.host}: {text[len('=== quiet: '):].rstrip()}", flush=True)
+                log(text)
             rc = proc.wait()
         finally:
+            startup.cancel()
             killer.cancel()
         art = d / "artifacts"
         shutil.rmtree(art, ignore_errors=True)
@@ -737,9 +795,7 @@ def cmd_run(a) -> int:
                     if a.verbose:
                         sys.stdout.write(s)
                 try:
-                    status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log,
-                                                int(cfg.hosts[n.host].get("slots", 1)),
-                                                int(cfg.hosts[n.host].get("nice", 0)))
+                    status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log, cfg.hosts[n.host])
                 except Exception as e:  # a tool failure is a job failure, never a hang
                     status, reason = "fail", f"gate error: {e!r}"
                     log(reason + "\n")
