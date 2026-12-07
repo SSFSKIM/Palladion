@@ -27,6 +27,8 @@
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
+#include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -168,6 +170,24 @@ std::optional<std::vector<std::uint8_t>> read(const char* path) {
   return bytes;
 }
 
+/// A whole decimal integer of type T, the entire string, in range; nothing otherwise.
+template <class T>
+std::optional<T> integer(std::string_view text) {
+  T v{};
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), v);
+  if (error != std::errc() || end != text.data() + text.size() || text.empty()) return std::nullopt;
+  return v;
+}
+
+/// A decimal number, the entire string; nothing otherwise.
+std::optional<double> number(const char* text) {
+  char* end = nullptr;
+  errno = 0;
+  const double v = std::strtod(text, &end);
+  if (end == text || *end != '\0' || errno == ERANGE) return std::nullopt;
+  return v;
+}
+
 /// keys and snapshot: a built package evaluated frame by frame.
 int frames(std::string_view cmd, int argc, char** argv) {
   std::uint32_t steps = 1;
@@ -178,18 +198,30 @@ int frames(std::string_view cmd, int argc, char** argv) {
   for (int k = 3; k < argc; ++k) {
     const std::string_view a = argv[k];
     const bool more = k + 1 < argc;
-    if (a == "--steps" && more) steps = std::uint32_t(std::strtoul(argv[++k], nullptr, 10));
-    else if (a == "--frame" && more) frame = std::strtoll(argv[++k], nullptr, 10);
-    else if (a == "--frames" && more) {
-      const std::string range = argv[++k];
+    if (a == "--steps" && more) {
+      const auto n = integer<std::uint32_t>(argv[++k]);
+      if (!n) return usage();
+      steps = *n;
+    } else if (a == "--frame" && more) {
+      if (!(frame = integer<std::int64_t>(argv[++k]))) return usage();
+    } else if (a == "--frames" && more) {
+      const std::string_view range = argv[++k];
       const auto colon = range.find(':');
-      if (colon == std::string::npos) return usage();
-      first = std::strtoll(range.substr(0, colon).c_str(), nullptr, 10);
-      last = std::strtoll(range.substr(colon + 1).c_str(), nullptr, 10);
-    } else if (a == "--reverse") reverse = true;
-    else if (a == "--input" && more) inputs.push_back(std::strtod(argv[++k], nullptr));
-    else if (a == "-o" && more) out = argv[++k];
-    else return usage();
+      if (colon == std::string_view::npos) return usage();
+      first = integer<std::int64_t>(range.substr(0, colon));
+      last = integer<std::int64_t>(range.substr(colon + 1));
+      if (!first || !last) return usage();
+    } else if (a == "--reverse") {
+      reverse = true;
+    } else if (a == "--input" && more) {
+      const auto v = number(argv[++k]);
+      if (!v) return usage();
+      inputs.push_back(*v);
+    } else if (a == "-o" && more) {
+      out = argv[++k];
+    } else {
+      return usage();
+    }
   }
   if (cmd == "snapshot" && !frame) return usage();
   auto bytes = read(argv[2]);

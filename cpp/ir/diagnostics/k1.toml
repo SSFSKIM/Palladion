@@ -56,7 +56,7 @@ fix = "Keep the value symbolic: pass the expression where a value is expected, a
 
 [SNAPSHOT_INVALID]
 severity = "error"
-summary = "A FrameSnapshot is not in its one encoding: a per-step vector of a length other than 1 or the preset's shutter steps, or of n equal entries; a required section or field absent; or a value the frame cannot show (lights, environment or exposure with no Tier-1 content, an unused camera or stroke parameter) or an unresolved Inherit domain."
+summary = "A FrameSnapshot is not in its one encoding: a per-step vector of a length other than 1 or the preset's shutter steps, or of n equal entries; a required section or field absent; or a value the frame cannot show (lights, environment or exposure with no Tier-1 content, an unused camera or stroke parameter) or an unresolved Inherit domain; or a snapshot asked under zero shutter steps or of a frame outside the Flicks range."
 fix = "Store a per-step value once when every step's value is bit-identical and once per shutter step otherwise (a kernel's params: leaf_count values, or leaf_count times the steps); set every required field; give a value the frame cannot show its zero or default, and resolve every domain (snapshot.fbs header)."
 
 [EVAL_UNSUPPORTED]

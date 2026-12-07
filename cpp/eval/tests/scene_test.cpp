@@ -10,6 +10,7 @@
 #include <bit>
 #include <functional>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <random>
@@ -910,6 +911,17 @@ TEST(SceneEvaluation, UnsupportedContentIsNamed) {
     auto c2 = ir::parse_container(b->file, ir::Verify::Structure, ok);
     ASSERT_TRUE(c2);
     EXPECT_TRUE(SceneEvaluator::create(*c2, ok)) << messages(ok);
+  }
+  {
+    // A frame whose span does not fit in Flicks is refused, not overflowed.
+    Package s;
+    auto b = build(s);
+    auto e = evaluator(*b);
+    for (std::int64_t f : {std::numeric_limits<std::int64_t>::max(), std::numeric_limits<std::int64_t>::min()}) {
+      ir::Diagnostics d;
+      EXPECT_FALSE(e->snapshot(f, 2, d));
+      EXPECT_NE(messages(d).find("outside the Flicks range"), std::string::npos) << messages(d);
+    }
   }
   {
     // A snapshot under zero shutter steps is refused, not built.

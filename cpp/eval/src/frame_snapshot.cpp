@@ -363,6 +363,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
     diagnostics.add(ir::code("SNAPSHOT_INVALID"), "shutter_steps: 0; a preset has at least one shutter step");
     return std::nullopt;
   }
+  if (!impl_->grid.frame_in_range(frame)) {
+    diagnostics.add(ir::code("SNAPSHOT_INVALID"),
+                    "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
+    return std::nullopt;
+  }
   const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
   const auto snapshot = Realizer(*impl_, times).run();
   flatbuffers::FlatBufferBuilder fbb(4096);

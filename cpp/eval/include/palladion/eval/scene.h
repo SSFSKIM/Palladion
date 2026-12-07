@@ -134,7 +134,7 @@ class SceneEvaluator {
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly
-  /// over the frame from its start.
+  /// over the frame from its start. `frame` is in range (FrameGrid::frame_in_range).
   std::vector<std::int64_t> step_times(std::int64_t frame, std::uint32_t shutter_steps) const;
 
   /// The FrameSnapshot of `frame` under the preset's `shutter_steps`, serialized

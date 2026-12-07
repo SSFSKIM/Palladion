@@ -77,3 +77,17 @@ def test_a_snapshot_is_written_or_dumped(tmp_path: Path) -> None:
     draws = dumped["overlay"]["steps"][0]["draws"]
     assert [d["geometry"]["type"] for d in draws] == ["InlinePath", "InlinePath"]
     assert len(out.read_bytes()) > 0
+
+
+def test_malformed_numbers_are_refused(tmp_path: Path) -> None:
+    a = build(tmp_path, "a")
+    for args in (["--frames", "0:2", "--steps", "-1"], ["--frames", "0:2x"], ["--frames", "x:2"],
+                 ["--frames", "0:2", "--steps", "2.5"], ["--frames", "0:2", "--input", "0.5q"]):
+        p = subprocess.run([PLD_IR, "keys", str(a), *args], capture_output=True, text=True)
+        assert p.returncode == 2, (args, p.stderr)
+    for args in (["--frame", "12x"], ["--frame", ""], ["--frame", "99999999999999999999"]):
+        p = subprocess.run([PLD_IR, "snapshot", str(a), *args], capture_output=True, text=True)
+        assert p.returncode == 2, (args, p.stderr)
+    # A well-formed frame past the Flicks range is a diagnostic, not an overflow.
+    p = subprocess.run([PLD_IR, "snapshot", str(a), "--frame", "9223372036854775807"], capture_output=True, text=True)
+    assert p.returncode == 1 and "outside the Flicks range" in p.stderr, p.stderr
