@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from . import faults
 from .codes import (
@@ -76,11 +76,17 @@ CREATE TABLE IF NOT EXISTS attempts (
   delivered_at TEXT,
   approval TEXT, rejection TEXT, resolution TEXT,
   max_processing_s INTEGER,        -- how long an unknown outcome keeps its concurrency slot
+  not_created INTEGER NOT NULL DEFAULT 0,  -- FAILED on proof nothing was created: no take (rule 4)
   entry BLOB,                      -- the entry bytes recorded when LOCKED (adoption reads them)
   created_at TEXT NOT NULL, submitted_at TEXT, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS attempts_asset ON attempts (project, scene, asset, tier, state);
 CREATE INDEX IF NOT EXISTS attempts_state ON attempts (state);
+-- One provider-side result settles one attempt: a speech history item is bound to at most one
+-- attempt of its account (recovery binds by matching history, so the ledger is the arbiter).
+CREATE UNIQUE INDEX IF NOT EXISTS attempts_history_item ON attempts
+  (account, json_extract(provider_ids, '$."history-item-id"'))
+  WHERE json_extract(provider_ids, '$."history-item-id"') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS lock_writes (
   -- every lock-entry write, journaled before the file is touched (C6-D9)
   id INTEGER PRIMARY KEY,
@@ -137,7 +143,7 @@ def jdump(value: Any) -> str:
     return canonical_bytes(value).decode()
 
 
-SCHEMA_VERSION = 2  # unreleased: an older ledger is refused at open, never migrated
+SCHEMA_VERSION = 3  # unreleased: an older ledger is refused at open, never migrated
 
 
 class LedgerSchemaError(Exception):
@@ -146,6 +152,10 @@ class LedgerSchemaError(Exception):
 
 class StateConflict(Exception):
     """A row was not in the state (or not held by the owner) a transition expected."""
+
+
+class ProviderIdBound(StateConflict):
+    """The provider-side result a transition would record is already another attempt's."""
 
 
 class Owner:
@@ -380,19 +390,30 @@ class Ledger:
         release: bool = False,
         by: str | None = None,
         note: str | None = None,
+        check: Callable[[Row], None] | None = None,
         **fields: Any,
     ) -> Row:
         """Move a row this process holds from ``frm`` to ``to`` in one immediate transaction.
 
         ``fields`` are columns to set (JSON columns take Python values). With
-        ``release`` the row is left with no owner (parked for any process).
+        ``release`` the row is left with no owner (parked for any process). ``check`` runs
+        inside the transaction on the row as it is there (it may read other rows) and
+        refuses the transition by raising ``StateConflict``.
         """
         frm = (frm,) if isinstance(frm, str) else frm
         with self.tx() as db:
             row = self.get(attempt_id)
             if row.state not in frm or row.owner != self.owner.token:
                 raise StateConflict(f"attempt {attempt_id} is {row.state} (owner {row.owner}), expected {frm}")
-            self._set(db, attempt_id, to, release, fields)
+            if check is not None:
+                check(row)
+            try:
+                self._set(db, attempt_id, to, release, fields)
+            except sqlite3.IntegrityError as e:
+                if "attempts_history_item" not in str(e) and "provider_ids" not in str(e):
+                    raise
+                raise ProviderIdBound(f"attempt {row.client_request_id}: {fields.get('provider_ids')} is already "
+                                      "bound to another attempt of this account") from None
             self._event(db, attempt_id, row.state, to, by, note)
             faults.point(f"{to}:before-commit")
         faults.point(f"{to}:after-commit")
@@ -511,6 +532,17 @@ class Ledger:
             self._set(db, attempt_id, row.state, release, fields)
         return self.get(attempt_id)
 
+    def settle_lost(self, attempt_id: int, cost: str, by: str, note: str) -> Row:
+        """Set the charged amount of a ``LOST`` row; recorded as an event (``by``, the amount replaced, ``note``)."""
+        with self.tx() as db:
+            row = self.get(attempt_id)
+            if row.state != LOST:
+                raise StateConflict(f"attempt {row.client_request_id} is {row.state}; only a LOST attempt is settled this way")
+            db.execute("UPDATE attempts SET cost_amount = ?, updated_at = ? WHERE id = ?", (cost, now(), attempt_id))
+            self._event(db, attempt_id, LOST, LOST, by,
+                        f"charge settled at {cost} {row.cost_unit} (was {row.cost_amount}): {note}")
+        return self.get(attempt_id)
+
     def release(self, attempt_id: int) -> None:
         with self.tx() as db:
             db.execute("UPDATE attempts SET owner = NULL WHERE id = ? AND owner = ?", (attempt_id, self.owner.token))
@@ -576,12 +608,14 @@ class Ledger:
                     if rows:
                         return outcome(rows[-1])
             # Rule 4, as a high-water mark shared by every checkout of the ledger: the
-            # greatest ordinal any attempt that reached SUBMITTING carries, or this
-            # checkout's same-tier entry ordinal if higher. Ordinals are assigned from it.
+            # greatest ordinal any attempt that counts carries (it reached SUBMITTING and
+            # did not end FAILED on proof that nothing was created), or this checkout's
+            # same-tier entry ordinal if higher. Ordinals are assigned from it, so a take
+            # the provider never created leaves its ordinal to the next attempt.
             top = db.execute(
                 "SELECT MAX(ordinal) FROM attempts WHERE project=? AND scene=? AND asset=? AND tier=?"
-                " AND submitted_at IS NOT NULL",
-                (*key, r.tier),
+                " AND submitted_at IS NOT NULL AND NOT (state = ? AND not_created = 1)",
+                (*key, r.tier, FAILED),
             ).fetchone()[0]
             count = max(top or 0, r.floor)
             if count >= r.cap:

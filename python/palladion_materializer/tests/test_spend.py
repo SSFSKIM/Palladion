@@ -101,7 +101,7 @@ def test_a_dropped_reply_stays_unknown_and_no_run_calls_again(env):
     p = env.cli("reconcile")  # exit 1: an outcome still needs a person
     assert p.returncode == 1 and outcomes(p)["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
     assert len(env.calls()) == 1 and env.states() == ["UNKNOWN_PENDING_RECONCILE"]
-    p = env.cli("resolve", "gen/sketch", "--charged-lost", "--by", "owner", "--note", "provider shows a charge")
+    p = env.cli("resolve", "gen/sketch", "--charged-lost", "--cost", "0.01", "--by", "owner", "--note", "provider shows a charge")
     assert outcomes(p)["gen/sketch"]["outcome"] == "lost"
     assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
     assert len(env.calls()) == 2
@@ -492,3 +492,108 @@ def test_a_transient_poll_failure_parks_the_row_and_the_run_goes_on(env):
     assert [r["state"] for r in env.rows()] == ["SUBMITTING", "DELIVERED"]  # parked with its reply journaled
     assert outcomes(env.materialize(m, lock))["gen/a"]["outcome"] == "candidate"
     assert len(env.calls()) == 2
+
+
+def test_a_proven_non_creation_does_not_count_against_the_cap(env):
+    """C6-D9 rule 4: a refusal at submit (nothing created) uses no take; a job created and then failed does."""
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1}), video(cap={"draft": 1})))
+    for _ in range(2):  # refused before anything was created, twice: the one take is still there
+        p = env.materialize(m, lock, "gen/sketch", mock_faults="reject")
+        assert outcomes(p)["gen/sketch"]["outcome"] == "failed"
+    o = outcomes(env.materialize(m, lock, "gen/sketch"))["gen/sketch"]
+    assert o["outcome"] == "candidate"
+    assert [r["ordinal"] for r in env.rows()] == [1, 1, 1]  # the take that counted is the first
+    p = env.materialize(m, lock, "gen/clip", mock_faults="job_fails")  # created, then failed: counts
+    assert outcomes(p)["gen/clip"]["outcome"] == "failed"
+    p = env.materialize(m, lock, "gen/clip")
+    assert outcomes(p)["gen/clip"]["code"] == "ATTEMPT_CAP_EXCEEDED"
+    assert len(env.calls()) == 2
+
+
+def test_a_person_ruling_nothing_was_created_uses_no_take(env):
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    assert env.materialize(m, lock, faults="SUBMITTING:after-commit").returncode == -9
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    env.cli("resolve", "gen/sketch", "--not-created", "--by", "owner", "--note", "the mock's log shows no call")
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
+    assert len(env.calls()) == 1
+
+
+def test_retries_of_proven_non_creations_are_bounded_inside_one_invocation(env, monkeypatch):
+    from palladion_materializer.core import Materializer
+
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    for k, v in env.env(mock_faults="reject").items():
+        monkeypatch.setenv(k, v)
+    with Materializer() as mat:
+        doc = json.loads(m.read_text())
+        assert mat.materialize(doc, lock).outcomes[0].outcome == "failed"
+        again = mat.materialize(doc, lock).outcomes[0]
+    assert again.code == "ATTEMPT_CAP_EXCEEDED" and "invocation" in again.message
+    assert len((env.mock_dir / "rejected.jsonl").read_text().splitlines()) == 1
+
+
+def test_a_charged_lost_ruling_records_the_amount_the_provider_charged(env):
+    """Spend is booked at what the account was charged: --charged-lost needs the amount, never the estimate."""
+    m, lock = env.checkout("a", manifest(image()))
+    env.materialize(m, lock, mock_faults="drop_reply")
+    resolve = ("resolve", "gen/sketch", "--by", "owner", "--note", "charged per the provider's activity log")
+    for bad in (("--charged-lost",), ("--not-created", "--cost", "0.008"), ("--charged-lost", "--cost", "-1"),
+                ("--charged-lost", "--cost", "1e3"), ("--charged-lost", "--cost", "0.0.1")):
+        p = env.cli(*resolve, *bad)
+        assert p.returncode == 2, (bad, p.stdout, p.stderr)
+    assert env.states() == ["UNKNOWN_PENDING_RECONCILE"]
+    p = env.cli(*resolve, "--charged-lost", "--cost", "0.008")
+    assert outcomes(p)["gen/sketch"]["outcome"] == "lost"
+    (row,) = env.rows()
+    assert (row["cost_amount"], row["cost_unit"], row["estimate_amount"]) == ("0.008", "USD", "0.01")
+    (report,) = json.loads(env.cli("ledger", "report").stdout)
+    assert report["settled"] == {"USD": "0.008"} and report["states"] == {"LOST": 1}
+
+
+def test_a_lost_attempts_charge_is_settled_by_a_named_audited_act(env):
+    m, lock = env.checkout("a", manifest(image()))
+    env.materialize(m, lock, mock_faults="drop_reply")
+    (row,) = env.rows()
+    cid = row["client_request_id"]
+    settle = ("ledger", "settle", "--attempt", cid, "--by", "owner", "--note", "the account's activity shows 0.0075")
+    assert env.cli(*settle, "--cost", "0.0075").returncode == 2  # only a LOST attempt is settled this way
+    env.cli("resolve", "gen/sketch", "--charged-lost", "--cost", "0.01", "--by", "owner", "--note", "first reading")
+    assert env.cli(*settle, "--cost", "x").returncode == 2
+    assert env.cli("ledger", "settle", "--attempt", "pldn-" + "0" * 32, "--cost", "1", "--by", "o", "--note", "n").returncode == 2
+    p = env.cli(*settle, "--cost", "0.0075")
+    assert p.returncode == 0 and json.loads(p.stdout)["cost"] == {"amount": "0.0075", "unit": "USD"}
+    (report,) = json.loads(env.cli("ledger", "report").stdout)
+    assert report["settled"] == {"USD": "0.0075"} and report["states"] == {"LOST": 1}
+    import sqlite3
+
+    db = sqlite3.connect(env.home / "ledger.sqlite3")
+    by, note = db.execute("SELECT by, note FROM events WHERE from_state = 'LOST' AND to_state = 'LOST'").fetchone()
+    db.close()
+    assert by == "owner" and "0.0075 USD (was 0.01)" in note and "activity shows" in note
+
+
+def test_resolve_decides_on_the_claimed_row_not_the_lookup(env, monkeypatch):
+    """A reconcile marking the delivery unusable between lookup and claim keeps --not-created out."""
+    from palladion_materializer.adapters import UNUSABLE
+    from palladion_materializer.core import Materializer, UsageError
+
+    m, lock = env.checkout("a", manifest(image()))
+    env.materialize(m, lock, mock_faults="drop_reply")
+    monkeypatch.setenv("PALLADION_HOME", str(env.home))
+    monkeypatch.setenv("PALLADION_MOCK_DIR", str(env.mock_dir))
+    monkeypatch.setenv("PALLADION_REMOTE", "none")
+    with Materializer() as mat:
+        claim = mat.ledger.claim
+
+        def claim_after_a_concurrent_ruling(attempt_id, journal_complete):
+            with mat.ledger.tx() as db:  # what a concurrent reconcile commits in between
+                db.execute("UPDATE attempts SET provider_ids = ? WHERE id = ?", (json.dumps({UNUSABLE: "permanent"}), attempt_id))
+            return claim(attempt_id, journal_complete)
+
+        monkeypatch.setattr(mat.ledger, "claim", claim_after_a_concurrent_ruling)
+        with pytest.raises(UsageError, match="charged"):
+            mat.resolve("gen/sketch", "not-created", "owner", "no charge seen")
+    (row,) = env.rows()
+    assert row["state"] == "UNKNOWN_PENDING_RECONCILE" and row["not_created"] == 0 and row["owner"] is None
+

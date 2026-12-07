@@ -1,0 +1,89 @@
+# Diagnostic codes of C6 (the materializer: python/palladion_materializer/). The
+# registry is this directory (C1 FD5, contract Y2): one file per child, a table
+# per code. Raised by palladion_materializer (codes.py); a test there checks this
+# file against the package's constants in both directions.
+
+[SPEECH_REQUEST_DRIFT]
+severity = "error"
+summary = "The second build's speech requests differ from the first build's: a cue would read timestamps of audio that was not made for it."
+fix = "Rerun the whole materialization so speech is synthesized for the current text, or undo the edit that changed the named utterances between the two builds."
+
+[STALE_CONDITIONING]
+severity = "warning"
+summary = "A bound image or video was generated from a request or conditioning frames that have since changed visibly; the build keeps using the bound asset."
+fix = "Regenerate the asset (materialize --regenerate, under its tier rules), or accept the current conditioning without spending (accept <asset> --by <name>)."
+
+[UNKNOWN_PENDING_RECONCILE]
+severity = "error"
+summary = "A provider call's outcome is unknown (its reply was lost): it may have been created and charged, so the asset is not called again."
+fix = "Run reconcile to recover it by its client request id where the provider allows; otherwise resolve it with --not-created or --charged-lost (--by, --note), after checking the provider's dashboard."
+
+[ATTEMPT_CAP_EXCEEDED]
+severity = "error"
+summary = "The asset's attempts at this tier have reached the cap, or this invocation already met a proven non-creation for it."
+fix = "Approve one of the delivered candidates, raise attempt_cap for the tier in the scene, or rerun (a refusal that created nothing does not use up a take)."
+
+[ATTEMPT_IN_FLIGHT]
+severity = "error"
+summary = "Another attempt of the asset at this tier, for a different submission, is still running."
+fix = "Wait for it (rerun or reconcile), then materialize again; reject its candidate if it is no longer wanted."
+
+[GO_AHEAD_REQUIRED]
+severity = "error"
+summary = "A final-tier image or video needs a go-ahead record for this exact request and final rendition before anything is spent."
+fix = "Give one with go-ahead <asset> --by <name> after reviewing the draft; an edited prompt or a new resolution needs a new go-ahead."
+
+[APPROVAL_HASH_MISMATCH]
+severity = "error"
+summary = "The approval names a blob that is not the candidate's delivered blob."
+fix = "List the candidates and approve with the exact hash of the one you viewed (sha256:...)."
+
+[LOCK_BLOB_MISSING]
+severity = "error"
+summary = "A lock entry names a blob that is in neither the local store nor a reachable remote."
+fix = "Configure the blob remote and hydrate (lock verify does), or copy the blob in from a closure export; otherwise rematerialize the asset."
+
+[LOCK_BLOB_MISMATCH]
+severity = "error"
+summary = "A blob in the local store does not hash to the id the lock entry names, or the entry's approval names another blob."
+fix = "Delete the corrupt local blob and hydrate it again from the remote; an entry whose approval does not name its blob must be approved again."
+
+[ASSET_NOT_IMPORTED]
+severity = "error"
+summary = "A scene reads a file outside the project that has no import entry, so a clean checkout could not build it."
+fix = "Import the file (palladion-materializer import <file> --by <name>), which pushes it to the blob remote and records it in the lockfile."
+
+[RELAY_UNAVAILABLE]
+severity = "error"
+summary = "The webhook relay could not register the video attempt's client id (unreachable, refused, or not configured), so nothing was sent and no take was used."
+fix = "Check the relay URL and read token in the configuration and that the relay answers /v1/health, then rerun."
+
+[LOCK_WRITE_PENDING]
+severity = "warning"
+summary = "An approved or delivered asset's lock entry could not be written into its checkout (the lock directory is missing or holds another binding)."
+fix = "Rerun approve <asset> <hash> --by <name> against the checkout that should hold the entry."
+
+[UNTRUSTED_WORD_TIMESTAMPS]
+severity = "error"
+summary = "A cue is scheduled on word timestamps whose trust level is caption (forced alignment below its trust bar), which may be off by more than a frame budget allows."
+fix = "Move the cue off those words, request a model whose provider timestamps are trusted, or schedule the visual event independently of the narration."
+
+[DRAFT_ASSET_BOUND]
+severity = "warning"
+summary = "The scene wants the final tier of an image or video, but the bound entry is a draft."
+fix = "Give a go-ahead and materialize the final tier when the draft is approved in substance."
+
+[CONDITIONING_UNSUPPORTED]
+severity = "error"
+summary = "The request combines conditioning inputs the model is known to reject (for example a last frame without a first frame, or frames with references)."
+fix = "Change the conditioning to a combination the model accepts, or pick a model that supports it."
+
+[MANIFEST_INVALID]
+severity = "error"
+summary = "The request manifest does not match palladion.requests/1 or what the named model accepts (a field, a type, a rendition)."
+fix = "Fix the request at the path the message names; the manifest is written by the builder, so the change is usually in the scene script's request."
+
+[LOCK_INVALID]
+severity = "error"
+summary = "A lock directory entry, import entry or header does not match palladion.lock/1 (or a configuration file is malformed)."
+fix = "Restore the file from git, or rewrite it through the materializer (approve, accept, import); never edit lock entries by hand."

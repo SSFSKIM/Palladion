@@ -4,11 +4,16 @@
 
     {
       "accounts": {"elevenlabs": "studio", "openrouter": "main"},
+      "credentials": {"openrouter": "<key file>", "elevenlabs": "<key file>"},
+      "relay": {"url": "https://palladion-relay.<subdomain>.workers.dev", "token_file": "<file>"},
       "remote": {"kind": "s3", "bucket": "palladion-blobs", "endpoint": "https://…",
                  "region": "auto", "access_key_id_file": "…", "secret_access_key_file": "…"}
-
-(``endpoint_file`` may stand for ``endpoint``.)
     }
+
+(``endpoint_file`` may stand for ``endpoint``.) A provider's adapter is registered
+only when its key file is configured (``credentials``, or
+``PALLADION_<PROVIDER>_KEY_FILE``); keys are read from the file at each use. The
+relay: ``PALLADION_RELAY_URL`` and ``PALLADION_RELAY_TOKEN_FILE``.
 
 ``remote`` may also be ``{"kind": "dir", "path": "…"}``. The environment overrides
 the file: ``PALLADION_REMOTE`` is ``file:///path``, ``s3://bucket`` (with
@@ -21,7 +26,7 @@ committed default: the repository is public (C6-D9).
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlparse
@@ -40,11 +45,17 @@ class Config:
     home: Path
     accounts: Mapping[str, str]
     remote: Mapping[str, Any] | None
+    credentials: Mapping[str, str] = field(default_factory=dict)  # provider -> key file
+    relay: Mapping[str, str] | None = None  # {"url", "token_file"}
 
     def account_label(self, provider: str) -> str | None:
         """``"<provider>:<label>"`` when a label is configured."""
         label = self.accounts.get(provider)
         return f"{provider}:{label}" if label else None
+
+    def key_file(self, provider: str) -> Path | None:
+        f = self.credentials.get(provider)
+        return Path(f).expanduser() if f else None
 
 
 def load_config(home: str | os.PathLike[str] | None = None, env: Mapping[str, str] | None = None) -> Config:
@@ -68,7 +79,21 @@ def load_config(home: str | os.PathLike[str] | None = None, env: Mapping[str, st
         remote = _remote_from_url(env_remote, env)
     if remote is not None and not isinstance(remote, dict):
         raise ConfigError(f"{path}: remote must be an object")
-    return Config(home=home, accounts=dict(accounts), remote=remote)
+    credentials = doc.get("credentials", {})
+    if not isinstance(credentials, dict) or not all(isinstance(v, str) and v for v in credentials.values()):
+        raise ConfigError(f"{path}: credentials must map provider names to key file paths")
+    credentials = dict(credentials)
+    for var, value in env.items():
+        if var.startswith("PALLADION_") and var.endswith("_KEY_FILE") and value and not var.startswith("PALLADION_S3_"):
+            credentials[var[len("PALLADION_"):-len("_KEY_FILE")].lower()] = value
+    relay = doc.get("relay")
+    if relay is not None and not (isinstance(relay, dict) and set(relay) == {"url", "token_file"}):
+        raise ConfigError(f"{path}: relay is {{\"url\", \"token_file\"}}")
+    if env.get("PALLADION_RELAY_URL"):
+        relay = {"url": env["PALLADION_RELAY_URL"], "token_file": env.get("PALLADION_RELAY_TOKEN_FILE") or (relay or {}).get("token_file", "")}
+        if not relay["token_file"]:
+            raise ConfigError("PALLADION_RELAY_URL needs PALLADION_RELAY_TOKEN_FILE")
+    return Config(home=home, accounts=dict(accounts), remote=remote, credentials=credentials, relay=relay)
 
 
 def _remote_from_url(url: str, env: Mapping[str, str]) -> dict | None:

@@ -1,0 +1,33 @@
+# K5's jobs (C1 FD2): Tier 0 — cpp/curve, cpp/render/tier0, perf/tools/pdl. Its unit tests
+# (curve, pattern, strip builder, resolve mirror, determinism across 1, 8 and 28 threads, the PDL
+# importer, one frame of each fixture end to end) run in K0's `unit` and `unit-sanitize`.
+
+[[job]]
+# Tier 0 against K4's exact-area reference on S1's four fixtures, four frames at 1080p and 4K,
+# within FD15: hybrid64 judged, analytic and mask64 measured (perf/tools/pdl/judge_fixtures.py).
+name = "reference"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = 'python3 perf/tools/pdl/judge_fixtures.py --bin build/release/bin --json "$PALLADION_ARTIFACTS/tier0-fixtures.json"'
+groups = ["premerge"]
+
+[[job]]
+# The hash of every strip buffer and resolved overlay over the four fixtures, their frames, both
+# scales, the three modes, wide tiles 8 to 64 and 1, 8 and 28 threads, and of the sample
+# patterns (perf/tools/pdl/tier0_hashes.py, which forwards no child output). Fails when thread
+# counts disagree on this host; `tier0-strip-identity` compares hosts.
+name = "tier0-strip-hashes"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 perf/tools/pdl/tier0_hashes.py --bin build/release/bin --scales 1,2 --out "$PALLADION_ARTIFACTS/hashes.tsv"'
+groups = ["premerge"]
+
+[[job]]
+# The Mac's NEON build and the L4's AVX2 build write identical strip buffers (FD1, FD9). 1154 lines:
+# 2 patterns + 4 fixtures x 4 frames x 2 scales x 3 modes x 4 widths x 3 thread counts. The
+# comparison prints no input path, whatever fails (tier0_hashes.py --compare).
+name = "tier0-strip-identity"
+hosts = ["cross"]
+consumes = [{ job = "tier0-strip-hashes", hosts = ["mac", "l4"] }]
+run = 'python3 perf/tools/pdl/tier0_hashes.py --compare "$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" "$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" --lines 1154'
+groups = ["premerge"]

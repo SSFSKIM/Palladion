@@ -142,6 +142,21 @@ def test_asset_parity(tmp_path, edit):
         validate_entry(entry)
 
 
+PER_MODEL = [
+    lambda m: m["requests"][1]["spec"].update(negative_prompt="no text"),  # a field this model does not take
+    lambda m: m["requests"][0]["spec"]["settings"].update(sharpness="0.5"),  # a voice setting no model takes
+]
+
+
+@pytest.mark.parametrize("edit", PER_MODEL)
+def test_per_model_checks_are_the_librarys(manifest, edit):
+    """The schema is structural: the model table is extended at run time, which a static schema cannot follow."""
+    edit(manifest)
+    assert validator("requests").is_valid(manifest)
+    with pytest.raises(MaterializerError):
+        validate_manifest(manifest)
+
+
 def test_render_descriptor_stays_opaque(manifest):
     """Only the no-float rule reaches inside C1's frame descriptor."""
     manifest["requests"][1]["conditioning"][0]["source"]["frame"] = {"anything": [1, "x", None, {"deep": True}]}
