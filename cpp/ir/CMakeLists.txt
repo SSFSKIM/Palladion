@@ -65,9 +65,9 @@ add_dependencies(pld_ir pld_ir_generated)
 target_include_directories(pld_ir PUBLIC "${_gen}")
 target_compile_definitions(pld_ir PUBLIC PALLADION_SCHEMA_VERSION=${PALLADION_SCHEMA_VERSION})
 
-# The build stages (build.h) sit above the evaluators: validating expressions and,
-# from K1.c, baking stateful domains need cpp/eval's ExprIR evaluation, which itself
-# needs only the schema above.
+# The build stages (build.h) sit above cpp/eval, which holds what they run
+# (validation, the timing solve, track resolution, bakes) and itself needs only the
+# schema above.
 pld_library(pld_ir_build SOURCES src/build.cpp PUBLIC_DEPS pld_ir pld_eval)
 
 add_executable(pld-ir tools/pld_ir.cpp)

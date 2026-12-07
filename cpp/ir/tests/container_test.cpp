@@ -2,6 +2,8 @@
 // wire form, the build and a reload bit for bit; plus the container's refusals.
 #include <gtest/gtest.h>
 
+#include <tuple>
+
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -51,12 +53,16 @@ std::unique_ptr<S::ScenePackageT> awkward_package() {
     path.source.Set(std::move(src));
     path.fill_rule = S::FillRule::EvenOdd;
     n->kind.Set(std::move(path));
-    S::PropertyT p;
-    p.id = S::PropertyId::FillColor;
-    S::ConstantT c;
-    for (std::uint64_t b : kAwkward) c.values.push_back(bits(b));
-    p.value.Set(std::move(c));
-    n->properties.push_back(std::make_unique<S::PropertyT>(std::move(p)));
+    // The awkward values split over two properties of their component counts:
+    // rotation (id 1) takes the last four, fill colour (id 7) the first three.
+    for (auto [id, first, count] : {std::tuple{S::PropertyId::Rotation, 3, 4}, {S::PropertyId::FillColor, 0, 3}}) {
+      S::PropertyT p;
+      p.id = id;
+      S::ConstantT c;
+      for (int i = first; i < first + count; ++i) c.values.push_back(bits(kAwkward[std::size_t(i)]));
+      p.value.Set(std::move(c));
+      n->properties.push_back(std::make_unique<S::PropertyT>(std::move(p)));
+    }
     comp.nodes.push_back(std::move(n));
   }
   auto text = test::node(0, "MathTex", "eq");
@@ -76,7 +82,7 @@ std::unique_ptr<S::ScenePackageT> awkward_package() {
   comp.timing = std::make_unique<S::TimingT>();
   auto iv = std::make_unique<S::IntervalT>();
   iv->min = kMin;
-  iv->preferred = -1;
+  iv->preferred = 0;  // the timing solve refuses a negative preference
   iv->max = kMax;
   iv->weight = bits(kAwkward[3]);
   comp.timing->intervals.push_back(std::move(iv));
@@ -122,16 +128,18 @@ TEST(Container, RoundTripIsBitExact) {
   const auto* comp = pkg.composition();
   EXPECT_EQ(bits_of(comp->background()->x()), kAwkward[0]);
   for (std::uint32_t n = 1; n <= 3; ++n) {
-    const auto* values = comp->nodes()->Get(n)->properties()->Get(0)->value_as_Constant()->values();
-    ASSERT_EQ(values->size(), kAwkward.size());
-    for (std::size_t i = 0; i < kAwkward.size(); ++i) EXPECT_EQ(bits_of(values->Get(i)), kAwkward[i]) << i;
+    std::vector<std::uint64_t> stored;
+    for (std::uint32_t p : {1u, 0u})  // fill colour, then rotation
+      for (double v : *comp->nodes()->Get(n)->properties()->Get(p)->value_as_Constant()->values())
+        stored.push_back(bits_of(v));
+    EXPECT_EQ(stored, kAwkward);
   }
   for (std::size_t i = 0; i < kAwkward.size(); ++i)
     EXPECT_EQ(bits_of(comp->expr()->nodes()->Get(std::uint32_t(i))->value()), kAwkward[i]);
   const auto* iv = comp->timing()->intervals()->Get(0);
   EXPECT_EQ(iv->min(), kMin);
   EXPECT_EQ(iv->max(), kMax);
-  EXPECT_EQ(iv->preferred(), -1);
+  EXPECT_EQ(iv->preferred(), 0);
   EXPECT_EQ(bits_of(iv->weight()), kAwkward[3]);
   EXPECT_EQ(comp->cues()->Get(0)->time(), kMin + 1);
   EXPECT_EQ(bits_of(pkg.runtime_inputs()->Get(0)->default_value()), kAwkward[0]);

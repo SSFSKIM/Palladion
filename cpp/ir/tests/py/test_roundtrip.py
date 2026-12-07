@@ -95,10 +95,11 @@ def dump(path: Path) -> dict:
 
 def strip_build_outputs(d):
     """The wire and the package differ only by what the build writes: node ids,
-    resource hashes, and resource indices (sorted by hash)."""
+    resource hashes, resource indices (sorted by hash) and the baked results."""
     if isinstance(d, dict):
         return {k: strip_build_outputs(v) for k, v in d.items()
                 if not (d.get("_type") == "Node" and k == "id")
+                and not (d.get("_type") == "ScenePackage" and k == "baked")
                 and not (d.get("_type") == "ResourceEntry" and k == "hash")
                 and not (d.get("_type") == "PathResource" and k == "data")}
     if isinstance(d, list):

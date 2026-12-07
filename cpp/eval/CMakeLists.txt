@@ -1,6 +1,7 @@
 # cpp/eval/ — owner K1 (C1 FD2): ExprIR's operation table and CPU evaluators (value,
-# derivative, interval, f32 bound), the plot-break helper and the build stage that
-# validates expressions and binding times (FD4, FD11); scene evaluation joins at K1.d.
+# derivative, interval, f32 bound), the plot-break helper, and what the build stages
+# run: binding-time validation, Flicks and the frame grid, the timing solve, track
+# resolution and stateful bakes (FD3, FD4, FD6, FD11); scene evaluation joins at K1.d.
 pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp

@@ -225,10 +225,9 @@ void Resolver::conflicts(std::uint32_t t) {
   std::vector<std::uint32_t> abs;
   for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
     if (absolute(t, c) && !span(t, c).empty()) abs.push_back(c);
-  std::stable_sort(abs.begin(), abs.end(), [&](auto a, auto b) {
-    const Span x = span(t, a), y = span(t, b);
-    return x.start != y.start ? x.start < y.start : x.end < y.end;
-  });
+  // By start, then the order written: a conflict is reported at the clip that starts
+  // later, or that was written later.
+  std::stable_sort(abs.begin(), abs.end(), [&](auto a, auto b) { return span(t, a).start < span(t, b).start; });
   std::int64_t holder = -1;  // the clip so far with the latest end
   for (std::uint32_t c : abs) {
     const Span s = span(t, c);
