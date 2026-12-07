@@ -6,6 +6,7 @@
 // counted pass by pass.
 #include "battery.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
+#include "variants.h"
 
 #include <cstring>
 #include <map>
@@ -62,6 +63,19 @@ public:
         constBehindDepth = render("vsFullscreen", "fsConst", 1, {}, CompareOp::Less, false);
         writeStorage = render("vsFullscreen", "fsWriteStorage", 1, {}, CompareOp::Always, false, 0);
         sample = render("vsFullscreen", "fsSample", 2);
+        // The resource table of resources.slang (group 3), read by csTable.
+        for (uint32_t g = 0; g < 4; ++g) lt[g] = keep(createBindGroupLayout(d, sh::resources(), g));
+        tableMod = keep(createShaderModule(d, sh::resources()));
+        if (tableMod) {
+            ComputePipelineDesc cd;
+            cd.compute = {tableMod, "csTable"};
+            cd.bindGroupLayouts = lt;
+            cd.label = "csTable";
+            readTable = keep(d.createComputePipeline(cd));
+        }
+        tableTexel = keep(d.createTexture({Format::RGBA8Unorm, 1, 1, 1, kTexSampled | kTexCopyDst, "table texel"}));
+        tableSampler = keep(d.createSampler({}));
+        if (tableTexel) d.writeTexture(tableTexel, kTableTexel, 4);
         dummyData = storage();
         dummyImage = image();
         dummyIds = target();
@@ -71,7 +85,8 @@ public:
         for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
     }
     bool ok() const {
-        return lw && lr && mod && writeBuffer && writeImage && writeGeometry && readBuffer && readImage && readIds &&
+        return lw && lr && mod && readTable && tableTexel && tableSampler &&
+               writeBuffer && writeImage && writeGeometry && readBuffer && readImage && readIds &&
                cells && storageCells && spinWord && spinWordDepth && constSquare && constBehindDepth && writeStorage &&
                sample;
     }
@@ -90,12 +105,17 @@ public:
         return b;
     }
     Buffer* readback() { return keep(d.createBuffer({kWords * 4, kBufReadback | kBufCopyDst, "readback"})); }
+    Buffer* bulk(uint64_t size) { return keep(d.createBuffer({size, kBufStorage | kBufCopyDst, "bulk"})); }
     Texture* image() {
         return keep(d.createTexture({Format::RGBA8Unorm, kSize, kSize, 1, kTexStorage | kTexSampled | kTexCopySrc, "image"}));
     }
     Texture* target() {
         return keep(d.createTexture(
             {Format::R32Uint, kSize, kSize, 1, kTexRenderAttachment | kTexSampled | kTexCopySrc, "target"}));
+    }
+    Texture* uploadTarget() {
+        return keep(d.createTexture({Format::R32Uint, kSize, kSize, 1,
+                                     kTexRenderAttachment | kTexSampled | kTexCopySrc | kTexCopyDst, "upload target"}));
     }
     Texture* depth() { return keep(d.createTexture({Format::Depth32Float, kSize, kSize, 1, kTexRenderAttachment, "depth"})); }
     BindGroup* writer(Buffer* u, Buffer* data = nullptr, Texture* img = nullptr) {
@@ -109,6 +129,17 @@ public:
                                     bindBuffer(4, out ? out : dummyOut)};
         return keep(d.createBindGroup({lr, e, "reader"}));
     }
+
+    // A table of 256 copies of the texel, three copies of `data` and the sampler, written into `out` by csTable.
+    BindGroup* table(Buffer* data, Buffer* out) {
+        std::vector<BindGroupEntry> e;
+        for (uint32_t i = 0; i < 256; ++i) e.push_back(bindTexture(0, tableTexel)), e.back().arrayElement = i;
+        for (uint32_t i = 0; i < 3; ++i) e.push_back(bindBuffer(1, data)), e.back().arrayElement = i;
+        for (uint32_t i = 0; i < 2; ++i) e.push_back(bindSampler(2, tableSampler)), e.back().arrayElement = i;
+        e.push_back(bindBuffer(3, out));
+        return keep(d.createBindGroup({lt[3], e, "table"}));
+    }
+    static constexpr uint8_t kTableTexel[4] = {1, 2, 3, 4};
 
     // Recording.
     void dispatch(CommandEncoder* enc, ComputePipeline* p, BindGroup* g, uint32_t index, uint32_t x, uint32_t y = 1) {
@@ -129,6 +160,8 @@ public:
         uint32_t groupIndex = 0;
         Buffer* vertices = nullptr;  // drawn indexed from word 768 of the same buffer
         uint32_t count = 3;
+        uint32_t instances = 1;
+        bool drawNothing = false;  // the pass declares its uses and records no draw
     };
     void draw(CommandEncoder* enc, const Draw& w) {
         ColorAttachment ca[1];
@@ -150,12 +183,13 @@ public:
         RenderPass* p = enc->beginRenderPass(rp);
         p->setPipeline(w.pipe);
         if (w.group) p->setBindGroup(w.groupIndex, w.group);
-        if (w.vertices) {
+        if (w.drawNothing) {
+        } else if (w.vertices) {
             p->setVertexBuffer(0, w.vertices);
             p->setIndexBuffer(w.vertices, IndexType::Uint32, 768 * 4);
-            p->drawIndexed(w.count);
+            p->drawIndexed(w.count, w.instances);
         } else {
-            p->draw(w.count);
+            p->draw(w.count, w.instances);
         }
         p->end();
     }
@@ -166,8 +200,11 @@ public:
         return std::vector<uint32_t>(p, p + words);
     }
 
-    BindGroupLayout *lw = nullptr, *lr = nullptr;
-    ShaderModule* mod = nullptr;
+    BindGroupLayout *lw = nullptr, *lr = nullptr, *lt[4] = {};
+    ShaderModule *mod = nullptr, *tableMod = nullptr;
+    ComputePipeline* readTable = nullptr;
+    Texture* tableTexel = nullptr;
+    Sampler* tableSampler = nullptr;
     ComputePipeline *writeBuffer, *writeImage, *writeGeometry, *readBuffer, *readImage, *readIds;
     RenderPipeline *cells, *storageCells, *spinWord, *spinWordDepth, *constSquare, *constBehindDepth, *writeStorage,
         *sample;
@@ -345,6 +382,19 @@ Results runCases(Rig& r) {
         r.draw(enc, {.pipe = r.spinWord, .target = t, .group = r.writer(r.uniform(21, kSize, ws))});
         out["render>copy"] = {readTexture(enc, t), fullWord(21)};
     }
+    {  // a render pass writes an attachment and stays in flight; the next batch uploads into it twice, then a copy
+       // reads it: the second upload waits for the first within the uploads' own encoder, and both for the render pass
+        Texture* t = r.uploadTarget();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.draw(enc, {.pipe = r.spinWord, .target = t, .group = r.writer(r.uniform(36, kSize, ws))});
+        r.d.submit(enc);
+        std::vector<uint32_t> a(kSize * kSize), b(kSize * kSize);
+        for (uint32_t i = 0; i < kSize * kSize; ++i) a[i] = i * 29u + 7u, b[i] = i * 43u + 11u;
+        r.d.writeTexture(t, a.data(), kRowBytes);
+        r.d.writeTexture(t, b.data(), kRowBytes);
+        enc = r.d.beginCommands();
+        out["render in flight>two uploads>copy"] = {readTexture(enc, t), b};
+    }
     {  // the fragment stage writes storage, compute reads it
         Buffer* x = r.storage();
         Buffer* o = r.storage();
@@ -460,7 +510,172 @@ Results runCases(Rig& r) {
         enc->clearBuffer(x, 0, kWords * 4);
         out["write-after-read, next submission"] = {readWords(enc, o), words(31, 256, 0, times3)};
     }
-    (void)same;
+    {  // two readers of one write, each its own pass (on Metal, its own encoder): a slow write, then two fast reads
+        Buffer* x = r.storage();
+        Buffer* o1 = r.storage();
+        Buffer* o2 = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(32, 256, ws), x), 0, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, 0), x, nullptr, nullptr, o1), 1, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, 0), x, nullptr, nullptr, o2), 1, 4);
+        enc->copyBufferToBuffer(o2, 0, o1, 1024 * 4, 1024 * 4);  // both answers in one buffer
+        std::vector<uint32_t> want = words(32, 256, ws, times3);
+        std::copy(want.begin(), want.begin() + 1024, want.begin() + 1024);
+        out["two readers>separate passes"] = {readWords(enc, o1), want};
+    }
+    // Two readers of different kinds, each in its own encoder and submission after the writer's (three in all, no wait
+    // between them): compute then the vertex shader, and the vertex shader then compute. Both outputs are read back.
+    for (const bool computeFirst : {true, false}) {
+        const uint32_t seed = computeFirst ? 35 : 36;
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(seed, 64, ws), x), 0, 1);
+        r.d.submit(enc);
+        auto computeReader = [&] {
+            CommandEncoder* e = r.d.beginCommands();
+            r.dispatch(e, r.readBuffer, r.reader(r.uniform(0, 64, 0), x, nullptr, nullptr, o), 1, 1);
+            r.d.submit(e);
+        };
+        auto renderReader = [&] {
+            CommandEncoder* e = r.d.beginCommands();
+            r.draw(e, {.pipe = r.storageCells,
+                       .target = t,
+                       .group = r.reader(r.uniform(0, 64, 0), x, nullptr, nullptr, nullptr),
+                       .groupIndex = 1,
+                       .count = 384});
+            r.d.submit(e);
+        };
+        if (computeFirst) computeReader(), renderReader();
+        else renderReader(), computeReader();
+        Buffer* ro = r.readback();
+        Buffer* rt = r.readback();
+        enc = r.d.beginCommands();
+        enc->copyBufferToBuffer(o, 0, ro, 0, kWords * 4);
+        enc->copyTextureToBuffer(t, rt, 0, kRowBytes);
+        std::vector<uint32_t> got = r.finish(enc, ro);
+        const auto* tp = static_cast<const uint32_t*>(r.d.mapRead(rt));
+        got.insert(got.end(), tp, tp + kWords);
+        std::vector<uint32_t> want = words(seed, 64, ws, times3);
+        const uint32_t acc = spin(seed, ws);
+        const std::vector<uint32_t> cells =
+            pixels([&](uint32_t px, uint32_t py) { return word(seed, (py / 8) * 8 + px / 8, acc); });
+        want.insert(want.end(), cells.begin(), cells.end());
+        out[computeFirst ? "two readers>compute then vertex, three submissions"
+                         : "two readers>vertex then compute, three submissions"] = {got, want};
+    }
+    // One table group used again and again: a slow write into its buffer, then dispatches through the same group in
+    // the first submission (twice), in a second submitted before the first completes, and in a third after both have.
+    // Each dispatch's output is copied out before the next overwrites it.
+    {
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(33, 256, ws), x), 0, 4);
+        BindGroup* table = r.table(x, o);  // made after the write was recorded: its first pass waits for it
+        std::vector<Buffer*> copies;
+        auto use = [&](CommandEncoder* e) {
+            BindGroup* gs[] = {table};
+            ComputePass* c = e->beginComputePass({gs, "table"});
+            c->setPipeline(r.readTable);
+            c->setBindGroup(3, table);
+            c->dispatch(4);
+            c->end();
+            copies.push_back(r.storage());
+            e->copyBufferToBuffer(o, 0, copies.back(), 0, 1024 * 4);
+        };
+        use(enc);
+        use(enc);
+        r.d.submit(enc);
+        enc = r.d.beginCommands();
+        use(enc);  // the first submission may still run
+        r.d.wait(r.d.submit(enc));
+        enc = r.d.beginCommands();
+        use(enc);  // both have completed
+        for (size_t i = 1; i < copies.size(); ++i)  // all four answers in the first copy, 1024 words apart
+            enc->copyBufferToBuffer(copies[i], 0, copies[0], i * 1024 * 4, 1024 * 4);
+        const uint32_t acc = spin(33, ws);
+        std::vector<uint32_t> want(kWords, 0);
+        for (uint32_t i = 0; i < kWords; ++i)  // codes(texel) + the buffer's first four words, per element
+            want[i] = Rig::kTableTexel[i % 4] + word(33, i % 4, acc);
+        out["table>one group, four passes, three submissions"] = {readWords(enc, copies[0]), want};
+    }
+    // A slow compute write, then a pass that declares a write of the buffer but runs no work in that stage, then a
+    // reader. The reader must still wait for the compute write itself: no work ran in the declared stage to carry an
+    // ordering through it (on Metal, two barriers do not combine through a stage in which nothing ran).
+    enum class Middle { NoDraw, IncompletePrimitive, ZeroInstances, EmptyNativeVertex, EmptyNativeFragment };
+    auto declaredButIdle = [&](uint32_t seed, Middle middle, bool computeReader, const char* name) {
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(seed, 256, ws), x), 0, 4);
+        if (middle == Middle::EmptyNativeVertex || middle == Middle::EmptyNativeFragment) {
+            const NativeUse uses[] = {{nullptr, x, Access::Write,
+                                       middle == Middle::EmptyNativeVertex ? kNativeVertex : kNativeFragment}};
+            NativePass* np = enc->beginNativePass({uses, "empty native pass"});
+            if (np) np->end();
+        } else {
+            // fsWriteStorage writes the group's buffer from the fragment stage, which the pass declares.
+            r.draw(enc, {.pipe = r.writeStorage,
+                         .target = t,
+                         .group = r.writer(r.uniform(0, kSize, 0), x),
+                         .count = middle == Middle::IncompletePrimitive ? 2u : 3u,  // two vertices: no triangle
+                         .instances = middle == Middle::ZeroInstances ? 0u : 1u,
+                         .drawNothing = middle == Middle::NoDraw});
+        }
+        if (computeReader) {
+            r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, 0), x, nullptr, nullptr, o), 1, 4);
+            out[name] = {readWords(enc, o), words(seed, 256, ws, times3)};
+        } else {
+            out[name] = {readWords(enc, x), words(seed, 256, ws, same)};
+        }
+    };
+    declaredButIdle(40, Middle::NoDraw, false, "declared write, no draw>copy");
+    declaredButIdle(41, Middle::IncompletePrimitive, false, "declared write, no primitive>copy");
+    declaredButIdle(42, Middle::IncompletePrimitive, true, "declared write, no primitive>compute");
+    declaredButIdle(43, Middle::ZeroInstances, false, "declared write, zero instances>copy");
+    declaredButIdle(44, Middle::EmptyNativeVertex, false, "empty native pass, vertex write>copy");
+    declaredButIdle(45, Middle::EmptyNativeFragment, true, "empty native pass, fragment write>compute");
+    {  // a pass declares a write but runs nothing, then an upload staged while the encoder is open (it runs before the
+       // encoder, behind large uploads), then a reader: it must wait for the upload's copy itself
+        std::vector<uint32_t> a(kWords);
+        for (uint32_t i = 0; i < kWords; ++i) a[i] = i * 53u + 9u;
+        // X is created idle (written directly, so no earlier copy of it is pending), then work goes in flight, so
+        // the uploads below are staged.
+        r.d.wait(r.d.submit(r.d.beginCommands()));
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        Buffer* busyOut = r.storage();
+        Buffer* ru = r.uniform(0, 256, 0);  // the reader's own uniform: a staged copy of it would order X's too
+        CommandEncoder* busy = r.d.beginCommands();
+        r.dispatch(busy, r.writeBuffer, r.writer(r.uniform(98, 256, 20 * ws), busyOut), 0, 4);
+        r.d.submit(busy);
+        constexpr uint64_t kBulk = 16ull << 20;
+        Buffer* bulk = r.bulk(kBulk);
+        static const std::vector<uint8_t> bulkBytes(kBulk, 0x5a);
+        CommandEncoder* enc = r.d.beginCommands();
+        const NativeUse uses[] = {{nullptr, x, Access::Write, kNativeFragment}};
+        if (NativePass* np = enc->beginNativePass({uses, "empty native pass"})) np->end();
+        for (int i = 0; i < 6; ++i) r.d.writeBuffer(bulk, 0, bulkBytes.data(), kBulk);
+        r.d.writeBuffer(x, 0, a.data(), kWords * 4);
+        r.dispatch(enc, r.readBuffer, r.reader(ru, x, nullptr, nullptr, o), 1, 4);
+        std::vector<uint32_t> want(kWords, 0);
+        for (uint32_t i = 0; i < 256; ++i) want[i] = a[i] * 3u + 1u;
+        out["empty native pass, fragment write, late upload>compute"] = {readWords(enc, o), want};
+    }
+    {  // compute writes a buffer, then a native pass copies within it (it reads what it writes)
+        Buffer* x = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(34, 256, ws), x), 0, 4);
+        const bool recorded = nativeCopyWithin(r.d, enc, x, 0, 2048 * 4, 256 * 4);
+        std::vector<uint32_t> want = words(34, 256, ws, same);
+        std::copy(want.begin(), want.begin() + 256, want.begin() + 2048);
+        std::vector<uint32_t> got = readWords(enc, x);
+        if (!recorded) got.clear();
+        out["compute>native copy within the buffer"] = {got, want};
+    }
     return out;
 }
 
@@ -502,7 +717,9 @@ TEST_F(Hazards, DerivedSynchronisationGivesTheOraclesResults) {
     recordObservation("hazard.cases", std::to_string(derived.size()));
 }
 
-// The negative control: the derivation runs, no dependency is recorded. The battery must see it.
+// The negative control: the derivation runs, no dependency is recorded. The battery must see it. Its races are between
+// passes on the GPU, which neither the completion timeline nor program order (handoff_test.cpp) can show; any one of
+// its cases going wrong, or a validation error, suffices.
 TEST_F(Hazards, DroppedBarriersAreCaught) {
     std::vector<std::string> errors;
     DeviceOptions o;
@@ -531,7 +748,8 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
 }
 
 // Pass by pass, the barriers derived synchronisation records: none where nothing is pending, one stage-precise
-// barrier where something is, never a full one.
+// barrier where something is, never a full one. On Metal a second reader of a write, in its own encoder, waits for it
+// again with an execution-only barrier (its memory is already visible).
 TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
     const ShaderSource& src = sh::syncstats();
     BindGroupLayout* l0 = layout(src, 0);
@@ -573,7 +791,8 @@ TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
         {"fill x (nothing pending)", 0, 0, 0, 0},
         {"fill y (another resource)", 0, 0, 0, 0},
         {"copy x to o1 (read after write)", 1, 1, 0, 0},
-        {"copy x to o2 (already visible)", 0, 0, 0, 0},
+        // Visible already; Metal's barrier orders only the encoder it is in, so this pass's encoder waits again.
+        {"copy x to o2 (already visible)", layouts ? 0u : 1u, 0, layouts ? 0u : 1u, 0},
         {"o1 to readback (read after write, by a copy)", 1, 1, 0, 0},
         {"fill x again (write after write and read)", 1, 1, 0, 0},
         {"copy y to o3 (read after write)", 1, 1, 0, 0},
@@ -581,7 +800,8 @@ TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
         {"copy w to o4 (w never written)", 0, 0, 0, 0},
         {"fill w (write after read)", 1, 0, 1, 0},
         {"write t (a storage texture)", layouts ? 1u : 0u, 0, 0, layouts ? 1u : 0u},
-        {"sample t (read after write)", 1, layouts ? 0u : 1u, 0, layouts ? 1u : 0u},
+        // A storage-usage texture is in one state for every shader access (GENERAL on Vulkan): no transition.
+        {"sample t (read after write)", 1, 1, 0, 0},
     };
     CommandEncoder* enc = dev().beginCommands();
     std::vector<SyncCounters> after;

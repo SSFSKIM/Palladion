@@ -1,0 +1,55 @@
+// The emitters' shared half: a walker that writes a lowered expression's kernel in
+// terms of a Target's primitives, so SPIR-V and MSL carry one definition of every
+// rule. Internal to cpp/render/expr.
+#pragma once
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "palladion/render/expr/emit.h"
+
+namespace palladion::render::expr::detail {
+
+enum class Ty : std::uint8_t { F, B, U };
+
+/// A value in the target: id 0 is no value (a tangent that is structurally zero).
+struct V {
+  std::uint32_t id = 0;
+  Ty ty = Ty::F;
+  explicit operator bool() const { return id != 0; }
+};
+
+enum class Un : std::uint8_t { FNeg, Not, IsNan, IsInf, SignBit, FAbs, UToF, FloatBits, BitsFloat };
+enum class Bin : std::uint8_t { FAdd, FSub, FMul, FDiv, FLt, FLe, FEq, FMax, And, Or, IAdd, IMul, UDiv, UMod, ULt, UEq };
+enum class Buf : std::uint8_t { Job, Leaves, Aux, Uv, Out };
+
+class Target {
+ public:
+  virtual ~Target() = default;
+  virtual V flit(float) = 0;
+  virtual V ulit(std::uint32_t) = 0;
+  virtual V blit(bool) = 0;
+  virtual V un(Un, V) = 0;
+  virtual V bin(Bin, V, V) = 0;
+  /// The lowering table's instruction for `op` (an elementary function, Floor, Ceil, or
+  /// the raw Pow and Atan2 the walker guards).
+  virtual V call(ExprOp op, V a, V b = {}) = 0;
+  virtual V sel(V cond, V a, V b) = 0;
+  /// Job and Aux load uint, Leaves and Uv float.
+  virtual V load(Buf, V index) = 0;
+  /// Out: a uint.
+  virtual void store(V index, V value) = 0;
+  /// The global invocation id's component k (uint).
+  virtual V gid(int k) = 0;
+  virtual void return_if(V cond) = 0;
+  /// A counted loop: the states' values inside the body (`init` gives their types) and
+  /// the iteration number as a float in `index`.
+  virtual std::vector<V> loop_begin(std::uint32_t trips, std::span<const V> init, V& index) = 0;
+  /// Stores the updates together and closes the loop: the states' values after it.
+  virtual std::vector<V> loop_end(std::span<const V> updates) = 0;
+};
+
+/// Writes the whole kernel body through `t`.
+void walk_kernel(const Lowered& lowered, const EmitOptions& options, Target& t);
+
+}  // namespace palladion::render::expr::detail

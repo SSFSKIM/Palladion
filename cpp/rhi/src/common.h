@@ -5,6 +5,7 @@
 
 #include "palladion/rhi/rhi.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -35,22 +36,55 @@ struct LayoutInfo {
     const BindGroupLayoutEntry* find(uint32_t binding) const;
 };
 using LayoutRef = std::shared_ptr<const LayoutInfo>;
+// Metal: the 8-byte slot of a binding's first element in the group's argument buffer (binding b is field b of the
+// ParameterBlock, and an array field takes one slot per element), and the slots the group takes.
+uint32_t argumentSlot(const LayoutInfo&, uint32_t binding);
+uint32_t argumentSlots(const LayoutInfo&);
 
 struct LayoutBase : BindGroupLayout {
     LayoutRef info;
 };
 
+// Every backend texture: a texture, or a view of one (createTextureView). Synchronisation and the interface rules
+// treat a view as its root texture.
+struct TextureBase : Texture {
+    TextureBase() = default;
+    TextureBase(const TextureBase&) = delete;  // views and uses point at it
+    TextureBase& operator=(const TextureBase&) = delete;
+    TextureBase* root = this;             // the texture a view selects from (itself for a texture)
+    uint32_t baseMip = 0, baseLayer = 0;  // a view's first mip and layer in its root
+    uint32_t views = 0;                   // a root's live views
+    bool imported = false;                // made over another API's surface (importTexture)
+    // One mip of one layer (an attachment, a copy source, an upload target).
+    bool single() const { return desc.mipLevels == 1 && desc.arrayLayers == 1; }
+    // This texture or view covers its whole root.
+    bool whole() const { return root->single() || (root == this); }
+};
+inline TextureBase* rootOf(Texture* t) { return t ? static_cast<TextureBase*>(t)->root : nullptr; }
+// The size of mip `m` of a dimension of `size`.
+inline uint32_t mipSize(uint32_t size, uint32_t m) { return std::max(1u, size >> m); }
+
 // What one binding of a group lets shaders touch.
 struct GroupResource {
-    Texture* texture = nullptr;
+    Texture* texture = nullptr;  // as bound (a view, or a texture); uses go to its root
     Buffer* buffer = nullptr;
     BindingType type = BindingType::UniformBuffer;
     uint32_t visibility = 0;
+    bool table = false;          // an element of an array binding: a resource table's, not tracked once synchronised
+    uint32_t element = 0;
+    uint32_t binding = 0;
 };
 
 struct GroupBase : BindGroup {
     LayoutRef layout;
-    std::vector<GroupResource> resources;  // in binding order; samplers included (no texture or buffer)
+    std::vector<GroupResource> resources;  // in binding order, array elements in order; samplers included (no texture
+                                           // or buffer)
+    bool hasTable = false;
+    mutable uint32_t tableSynced = 0;  // ShaderStage bits whose earlier writes to the table's resources are waited for
+    // Metal: per ShaderStage bit, the earliest submission whose pass declared the table for that stage (0: none), its
+    // barrier having ordered only its own encoder. The stage joins tableSynced once that submission has completed;
+    // until then every pass declares the table's uses for it.
+    mutable SubmitSerial tablePendingSerial[3] = {};
 };
 
 struct RenderPipelineBase : RenderPipeline {
@@ -88,10 +122,14 @@ bool checkEntryBindings(Errors&, const char* pipeline, const ShaderEntryPoint&, 
 
 // Checks of the descriptions, reported to `errors`. Each returns false when the description is unusable.
 bool checkTextureDesc(Errors&, const TextureDesc&, const Caps&);
+bool checkTextureViewDesc(Errors&, const TextureBase& texture, const TextureViewDesc&);
+// The view's desc (its root's, with the view's size and counts).
+TextureDesc viewDesc(const TextureBase& texture, const TextureViewDesc&);
+bool checkSamplerDesc(Errors&, const SamplerDesc&);
 bool checkBufferDesc(Errors&, const BufferDesc&);
 bool checkLayoutDesc(Errors&, const BindGroupLayoutDesc&);
 // Fills group->resources from desc (the layout's entries, each bound once, with a resource of the right kind).
-bool fillGroup(Errors&, const BindGroupDesc&, GroupBase* group);
+bool fillGroup(Errors&, const BindGroupDesc&, GroupBase* group, uint32_t maxArrayCount);
 bool checkCopyTextureToBuffer(Errors&, Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow);
 bool checkCopyBufferToBuffer(Errors&, Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size);
 // What an encoder of Queue::Copy adds, on every backend (a transfer-only queue copies no depth and needs 4-byte-aligned
@@ -115,6 +153,7 @@ enum UseStage : uint32_t {
     kUseCopy = 1u << 6,             // copies, uploads
     kUseClear = 1u << 7,            // clearBuffer
     kUseHost = 1u << 8,             // mapRead
+    kUseTile = 1u << 9,             // Metal tile functions (native passes)
 };
 
 enum UseAccess : uint32_t {
@@ -137,6 +176,9 @@ constexpr uint32_t kAccWrites = kAccShaderWrite | kAccColorWrite | kAccDepthWrit
 enum class TextureState : uint8_t { Sampled, Storage, ColorAttachment, DepthAttachment, DepthReadOnly, CopySrc, CopyDst };
 // States that share an image layout on Vulkan, and so may meet in one pass (a read-only depth attachment sampled).
 uint8_t layoutClass(TextureState);
+// The state a texture (a root) is in for shader reads: Storage when it has storage usage (one state for every shader
+// access, Vulkan's general layout), else Sampled.
+TextureState shaderState(const Texture* root);
 
 struct Use {
     Texture* texture = nullptr;
@@ -149,8 +191,14 @@ struct Use {
 };
 
 // Uses of every resource a bind group lets the given shader stages touch (ShaderStage bits). Storage textures and
-// writable storage buffers are writes.
+// writable storage buffers are writes. A table's resources are used (read) only until the group has been declared
+// once for those stages: their earlier writes are waited for then, and they are not written later. Records nothing:
+// markTablesSynced does, once the pass is admitted.
 void appendGroupUses(std::vector<Use>&, const GroupBase&, uint32_t shaderStages);
+// The groups' tables have been declared for these stages (ShaderStage bits) by an admitted pass.
+void markTablesSynced(std::span<BindGroup* const>, uint32_t shaderStages);
+// A native pass's declaration as uses (false after an error: a texture used two ways, a stage this backend lacks).
+bool appendNativeUses(Errors&, std::vector<Use>&, const NativePassDesc&, bool tileStage);
 void appendRenderPassUses(std::vector<Use>&, const RenderPassDesc&);
 void appendComputePassUses(std::vector<Use>&, const ComputePassDesc&);
 Use copySourceUse(Texture*);
@@ -158,7 +206,7 @@ Use copySourceUse(Buffer*);
 Use copyDestinationUse(Buffer*);
 Use clearUse(Buffer*);
 Use uploadUse(Buffer*);
-Use uploadUse(Texture*);  // a whole texture: the old contents are discarded
+Use uploadUse(Texture*);  // one mip of one layer: the old contents are discarded when that is the whole texture
 
 // One entry per resource: stages, accesses and writes united, `discard` only if every use discards. Returns the texture
 // two of whose uses need different layouts (an error: a pass uses a texture one way), else null.
@@ -174,15 +222,28 @@ Texture* mergeUses(std::vector<Use>&);
 
 constexpr uint32_t kQueues = 2;  // Queue::Main, Queue::Copy
 
-// What one queue has pending on a resource.
+// What one queue has pending on a resource: its producer set. Only produce() adds to it, only consume() builds a
+// barrier from it, and only retire() (or a take-back, once the hand-off has completed) empties it.
 struct SyncLocal {
-    uint32_t writeStages = 0, writeAccess = 0;  // the last write (or layout change), when it was on this queue
-    uint32_t readStages = 0;                    // stages that read it on this queue since
+    // The producers: the stages and accesses of every write (and layout change) on this queue since the set was last
+    // retired, which a later use must still be ordered after. A barrier orders work only through operations that ran
+    // in the stages it names (Vulkan's execution dependency chains form over operations, not stage masks; Metal 4's
+    // barriers do not combine through a stage in which no work ran), and a declared write need not run any (a pass that
+    // draws nothing, geometry that rasterises to no fragment, an empty native pass), so a later producer never stands
+    // in for an earlier one: every barrier names every producer's own stage.
+    uint32_t writeStages = 0, writeAccess = 0;
+    uint32_t readStages = 0;  // stages that read it on this queue since, which a later write waits for
+    SubmitSerial through = 0; // the latest submission among the producers and readers (0: not tracked)
     struct Visible {
         uint32_t stages = 0, access = 0;
     };
     Visible visible[4];  // stage and access pairs the last write is already visible to
     uint8_t visibleCount = 0;
+    // Where a barrier orders only the encoder that encodes it (Metal 4's consumer barrier; derive's `scope`): the
+    // stages encoder `scope` has been ordered at after the writes (`scopeOrdered`). Visibility is memory's and holds
+    // for all; ordering is per encoder.
+    uint32_t scopeOrdered = 0;
+    uint64_t scope = 0;
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
 };
@@ -200,6 +261,10 @@ struct SyncCore {
 // One per texture and buffer.
 struct SyncState {
     SyncCore now;
+    bool table = false;        // in a resource table: from then on only shaders read it
+    bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
+    bool reacquiring = false;  // taken back by the open encoder, which is not yet submitted
+    SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -209,6 +274,9 @@ struct SyncState {
 
 struct Dependency {
     uint32_t srcStages = 0, srcAccess = 0, dstStages = 0, dstAccess = 0;  // UseStage, UseAccess bits
+    void merge(const Dependency& d) {
+        srcStages |= d.srcStages, srcAccess |= d.srcAccess, dstStages |= d.dstStages, dstAccess |= d.dstAccess;
+    }
 };
 struct Transition {
     Texture* texture = nullptr;
@@ -241,10 +309,55 @@ bool noLayouts(TextureState, TextureState);
 
 using StateOf = SyncState& (*)(const Use&);
 
+// The rules on a pass's merged uses that hold for resources, not for the pass: a handed-off resource is not used, a
+// table's resource is only read by shaders, and an exported buffer is used on the main queue only (`copyQueue`: the
+// uses are on the copy queue). Reports each break; false if any.
+bool checkResourceUses(Errors&, std::span<const Use> merged, StateOf, const char* what, bool copyQueue);
+// Merges a pass's or copy's uses and checks them (a texture in one state, checkResourceUses). On a break, reports it,
+// clears `uses` and returns false: the backend then refuses the pass or copy before recording anything or changing
+// any synchronisation state.
+bool admitUses(Errors&, std::vector<Use>& uses, StateOf, const char* what, bool copyQueue);
+// An upload's target: not handed off, not in a table, and not taken back by the open encoder (the upload would run
+// before that encoder's take-back).
+bool checkUploadTarget(Errors&, const SyncState&, const char* label);
+// Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
+void markTables(const GroupBase&, StateOf);
+
+// What a backend's barriers order, for the producer path below. The defaults are Vulkan's pipeline barrier, with sets
+// that are not retired.
+struct Ordering {
+    // Nonzero: a barrier orders only the encoder it is encoded in (Metal 4's consumer barrier), `scope` naming that
+    // encoder uniquely: a reader in another encoder waits for the producers again (an execution dependency; the memory
+    // is already visible).
+    uint64_t scope = 0;
+    SubmitSerial serial = 0;     // the submission the uses belong to (0: sets are not retired)
+    SubmitSerial completed = 0;  // every submission through this one has completed
+};
+
+// The producer path. Every event that puts content into a resource enters its set here, with its submission: a declared
+// write, a layout change, an upload, a queue's wait for another queue's write. It joins the producers there.
+void produce(SyncLocal&, uint32_t stages, uint32_t access, const Ordering&);
+// Every barrier toward a use is built here, from the set: what a use of `stages` and `access` needs (srcStages 0:
+// nothing). A write waits for the producers and the readers; a read waits for the producers, and is recorded as a
+// reader (and, where barriers are per encoder, as ordered in this encoder).
+Dependency consume(SyncLocal&, uint32_t stages, uint32_t access, bool write, const Ordering&);
+// Empties a set whose producers and readers are ordered before every later use as whole submissions, so that no
+// barrier needs to name them: a later use of this queue reaches them only through a semaphore wait on a batch that
+// itself waited for them (a write on the other queue).
+void retire(SyncLocal&);
+// Drops the readers of the sets whose producers and readers have all completed (Ordering::completed): a later write
+// need not wait for reads that have finished. The producers stay. Completion is not a device-side visibility
+// operation (a semaphore signal's second access scope is empty), so a write stays an obligation until a dependency
+// that names it has been encoded.
+void retire(SyncCore&, const Ordering&);
+// Empties every set: everything before has completed (a take-back, accepted once its hand-off's submission has
+// completed; the consumer's own writes are complete when it hands the resource back).
+void retire(SyncCore&);
+
 // What a pass of batch `batch` on queue `queue` needs before it, given its merged uses; advances their states. With
 // `encoder`, the uses are the open encoder's (so a later upload knows what the encoder did).
 void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout,
-            StateOf);
+            StateOf, const Ordering& = {});
 
 // An upload (uploadUse) of upload batch `batch` (main queue) while encoder batch `encoderBatch` on `encoderQueue` is
 // open (0: none). The upload runs after every earlier submission and before the open encoder, so its dependencies go
@@ -253,11 +366,12 @@ void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t 
 // (`trailing`, for an encoder on the main queue; a copy-queue encoder waits for the uploads' submission).
 struct UploadSync {
     Derived leading;
-    bool intra = false;                              // this upload: a dependency on an earlier copy of the batch
-    uint32_t trailingStages = 0, trailingAccess = 0; // after the batch, before these stages of the open encoder
-    bool encoderUsed = false;                        // the open encoder used one of the uploaded resources
+    Dependency intra;     // this upload, after an earlier copy of the batch (srcStages 0: none)
+    Dependency trailing;  // after the batch, before the open encoder's earlier uses (srcStages 0: none)
+    bool encoderUsed = false;  // the open encoder used one of the uploaded resources
 };
-void deriveUpload(UploadSync& out, const Use& upload, uint64_t batch, uint64_t encoderBatch, SameLayout, SyncState&);
+void deriveUpload(UploadSync& out, const Use& upload, uint64_t batch, uint64_t encoderBatch, SameLayout, SyncState&,
+                  const Ordering& = {});
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The declaration rules of one pass while it is recorded.
@@ -268,6 +382,7 @@ public:
     // Checks the declaration itself (attachments, and no texture both attachment and binding).
     void beginRender(Errors&, const RenderPassDesc&);
     void beginCompute(Errors&, const ComputePassDesc&);
+    void beginNative(const NativePassDesc&);
     // False (after an error) when the pipeline does not fit the pass (a depth write in a read-only depth pass).
     bool setRenderPipeline(Errors&, const RenderPipelineBase*);
     void setComputePipeline(const ComputePipelineBase*);
@@ -282,7 +397,7 @@ public:
     const char* label() const { return label_; }
 
 private:
-    enum class Kind : uint8_t { None, Render, Compute };
+    enum class Kind : uint8_t { None, Render, Compute, Native };
     bool pipelineReady(Errors&, const char* call);
     Kind kind_ = Kind::None;
     const char* label_ = "";

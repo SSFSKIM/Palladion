@@ -9,9 +9,15 @@
 //     (ComputePassDesc); attachments and copy operands declare themselves. Each backend derives all synchronisation
 //     from those declarations: nothing here names a barrier, fence, image layout or hazard. Setting an undeclared bind
 //     group, or binding an undeclared vertex or index buffer, is an error (counted by Device::errorCount). A
-//     storage-texture binding is a write; a writable storage-buffer binding is a write. (A native pass, which K2.c
-//     adds, names each resource with its access and the stages that touch it; resource tables, which K2.c adds, may
-//     hold only resources no pass writes once they are uploaded, and are not tracked.)
+//     storage-texture binding is a write; a writable storage-buffer binding is a write. A native pass
+//     (CommandEncoder::beginNativePass, the only way to reach a backend's own API) names each resource with its access
+//     and the stages that touch it (NativePassDesc), and the backend derives its synchronisation the same way. An
+//     array binding is a resource table: its resources are read-only from the moment the group is created (any later
+//     write, upload included, is an error), the first pass that declares the group waits for their earlier writes,
+//     and no later use of them through the table is tracked. A table cannot hold what can be handed off (rule 3).
+//     A pass or copy whose declaration breaks a rule on its resources (one in two states, a handed-off resource, a
+//     table's resource written, an exported buffer on the copy queue) is refused: nothing is recorded, beginRenderPass,
+//     beginComputePass and beginNativePass return null, and the error is counted.
 //     The backends derive, per resource, only the dependencies a hazard needs (read after write, write after write,
 //     write after read, Vulkan layout changes), at the stages that touch it, and nothing where there is none; across
 //     the copy queue they derive the waits of one queue on the other the same way. Device::syncCounters shows what
@@ -21,15 +27,30 @@
 //     waits for the submission to complete; the default, SyncMode::Derived, never does). Completion is waited on (wait) or notified (notifyCompleted)
 //     per serial. GPU timestamps belong to the submission whose encoder wrote them and are readable only once that
 //     serial has completed. Frame slots belong to the renderer, which holds them with palladion/rhi/frames.h.
-//  3. A hand-off to a hardware encoder states which side holds a surface or buffer when (C1 FD12; K2.c adds the
-//     primitives).
+//  3. A hand-off to a hardware encoder states which side holds a surface or buffer when (C1 FD12). The renderer holds
+//     a resource until an encoder hands it off (CommandEncoder::handOff); from then on any use of it is an error until
+//     an encoder takes it back (CommandEncoder::takeBack). The consumer holds it from the completion of the
+//     submission that handed it off: on Metal observed on the CPU (completed, notifyCompleted: VideoToolbox takes no
+//     GPU fence), on Vulkan by waiting on the exported timeline (exportTimeline) for that serial. The renderer takes it
+//     back only once the consumer has released it (the encoder returned that frame and let go of its input): the
+//     completion proves the producer finished, not that the consumer did. A handed-off resource cannot be destroyed
+//     (an error) until it has been taken back and that encoder submitted, and an upload into it (writeBuffer,
+//     writeTexture) is refused until then too: uploads run before the encoder that takes it back.
 //
 // Everything a pass writes (attachments stored, writable bindings, copy destinations) is visible to every later pass
 // and copy of the same device, and to the CPU through mapRead once the writing submission has completed.
 //
 // Rules on the user (each is what the backends need to agree; S3 findings sections 4 and 6):
 //  * Inside one pass a texture is an attachment or a binding, never both; a read-only depth attachment may also be bound
-//    as a Texture. Checked: an error otherwise.
+//    as a Texture. Checked: an error otherwise. A view (createTextureView) is its texture here and for
+//    synchronisation, whatever mips and layers it selects: a pass that reads one mip and writes the next does so
+//    through storage bindings (a texture with storage usage is in one state for every shader access).
+//  * An attachment, a copy source and the target of writeTexture are one mip of one layer: a single-mip, single-layer
+//    texture or a view of one. A cube view is made of a Cube texture.
+//  * An index into an array binding that may differ between the invocations of one draw or dispatch is marked
+//    NonUniformResourceIndex(i) in Slang; both backends then index tables of textures, read-only storage buffers and
+//    samplers non-uniformly (Vulkan's descriptor-indexing features for them are required by the capability manifest;
+//    Metal argument buffers index freely).
 //  * Resources reach shaders only through bind groups, at most kMaxBindGroups per pipeline. A group's layout is
 //    generated from a Slang ParameterBlock (palladion/rhi/shader.h): the group index is the block's declaration order,
 //    a binding's number is its field index, every field is a resource (uniform data sits in a ConstantBuffer<T> field).
@@ -62,7 +83,8 @@
 //    the other devices there.
 //
 // Threads: a Device and the encoders it hands out are used from one recording thread; wait, completed and the
-// callbacks of notifyCompleted may run on any thread.
+// callbacks of notifyCompleted may run on any thread, and so may createShaderModule, createRenderPipeline and
+// createComputePipeline, concurrently with recording (pipelines are created off the render thread).
 #pragma once
 
 #include <cstdint>
@@ -71,6 +93,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace palladion::rhi {
 
@@ -110,16 +134,55 @@ enum BufferUsage : uint32_t {
     kBufCopySrc = 1u << 4,
     kBufCopyDst = 1u << 5,  // copy destination, clearBuffer
     kBufReadback = 1u << 6,  // CPU-readable through mapRead once the submission that wrote it has completed
+    kBufExport = 1u << 7,    // its memory can be exported to an encoder (Device::exportMemory, Caps::externalMemory);
+                             // used on the main queue only
 };
 
 enum ShaderStage : uint32_t { kStageVertex = 1u << 0, kStageFragment = 1u << 1, kStageCompute = 1u << 2 };
 
+enum class TextureDimension : uint8_t {
+    D2,       // Texture2D: one layer
+    D2Array,  // Texture2DArray: arrayLayers layers
+    Cube,     // TextureCube: six layers (+x, -x, +y, -y, +z, -z), square
+};
+
 struct TextureDesc {
     Format format = Format::Undefined;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0;  // of mip 0
     uint32_t sampleCount = 1;  // a count in Caps::sampleCounts
     uint32_t usage = 0;        // TextureUsage bits
     const char* label = "";
+    uint32_t mipLevels = 1;    // each half the size of the one before, rounded down, at least 1 (single-sample only)
+    uint32_t arrayLayers = 1;  // D2: 1; Cube: 6; D2Array: any (single-sample only beyond 1)
+    TextureDimension dimension = TextureDimension::D2;
+};
+
+// A view selects mips and layers of a texture and how shaders see them (Device::createTextureView). It has its
+// texture's format, sample count and usage; its desc gives the size of its first mip and its own counts.
+struct TextureViewDesc {
+    TextureDimension dimension = TextureDimension::D2;
+    uint32_t baseMip = 0, mipLevels = 1;
+    uint32_t baseLayer = 0, arrayLayers = 1;
+    const char* label = "";
+};
+
+// A surface owned by another API that a texture can be made over (Device::importTexture, Caps::externalImages).
+struct ExternalImage {
+    void* ioSurface = nullptr;  // Metal: an IOSurfaceRef, which the texture does not retain
+    uint32_t plane = 0;         // its plane (an NV12 surface: 0 luma as R8Unorm, 1 chroma as RG8Unorm at half size)
+};
+
+// A buffer's memory exported to another API (Device::exportMemory): an opaque POSIX file descriptor the caller owns
+// (on Linux, to cuImportExternalMemory as CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD, or to vkAllocateMemory).
+struct ExportedMemory {
+    int fd = -1;
+    uint64_t size = 0;       // of the allocation, at least the buffer's size
+    bool dedicated = false;  // a dedicated allocation (CUDA_EXTERNAL_MEMORY_DEDICATED)
+    // For a Vulkan importer on the same physical device, which must match the exporter's: the VkBufferUsageFlags of
+    // the buffer (an importing dedicated buffer is created with them, the same size, exclusive sharing and the opaque
+    // fd handle type) and the allocation's memory type index.
+    uint32_t vulkanUsage = 0;
+    uint32_t memoryTypeIndex = 0;
 };
 
 struct BufferDesc {
@@ -130,10 +193,18 @@ struct BufferDesc {
 
 enum class Filter : uint8_t { Nearest, Linear };
 enum class AddressMode : uint8_t { ClampToEdge, Repeat };
+enum class CompareOp : uint8_t { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 struct SamplerDesc {
     Filter minFilter = Filter::Linear, magFilter = Filter::Linear;
     AddressMode addressU = AddressMode::ClampToEdge, addressV = AddressMode::ClampToEdge;
     const char* label = "";
+    Filter mipFilter = Filter::Nearest;  // between mips
+    AddressMode addressW = AddressMode::ClampToEdge;
+    float minLod = 0.0f, maxLod = 1000.0f;
+    // A comparison sampler (SamplerComparisonState: SampleCmp and SampleCmpLevelZero compare against the reference with
+    // `compare`); a sampler bound where a shader compares must be one, and one bound where it samples must not.
+    bool comparison = false;
+    CompareOp compare = CompareOp::Less;
 };
 
 class Texture {
@@ -172,6 +243,10 @@ struct BindGroupLayoutEntry {
     uint32_t visibility = 0;  // ShaderStage bits of the entry points that use it
     BindingType type = BindingType::UniformBuffer;
     bool multisampled = false;  // Texture only
+    TextureDimension dimension = TextureDimension::D2;  // Texture and StorageTexture: how shaders see the texture
+    // 0: one resource. n > 0: an array binding of n elements (Texture2D t[n]: a resource table; Texture,
+    // StorageBufferReadOnly and Sampler only), given element by element (BindGroupEntry::arrayElement).
+    uint32_t arrayCount = 0;
 };
 struct BindGroupLayoutDesc {
     std::span<const BindGroupLayoutEntry> entries;
@@ -186,12 +261,13 @@ struct BindGroupEntry {
     uint32_t binding = 0;
     Buffer* buffer = nullptr;
     uint64_t offset = 0, size = 0;  // size 0: to the end of the buffer
-    Texture* texture = nullptr;
+    Texture* texture = nullptr;     // a texture or a view of the binding's dimension
     Sampler* sampler = nullptr;
+    uint32_t arrayElement = 0;      // of an array binding
 };
 struct BindGroupDesc {
     BindGroupLayout* layout = nullptr;
-    std::span<const BindGroupEntry> entries;  // one per layout entry
+    std::span<const BindGroupEntry> entries;  // one per layout entry, and per element of an array binding
     const char* label = "";
 };
 class BindGroup {
@@ -208,6 +284,8 @@ struct ShaderBindingUse {
     uint32_t group = 0, binding = 0;
     BindingType type = BindingType::UniformBuffer;  // StorageBuffer / StorageTexture: the entry point may write it
     bool multisampled = false;
+    TextureDimension dimension = TextureDimension::D2;
+    uint32_t arrayCount = 0;
 };
 
 // An entry point of a module, with what the backends need beside the code (generated from Slang reflection by
@@ -225,6 +303,9 @@ struct ShaderModuleDesc {
     std::span<const uint8_t> code;
     std::span<const ShaderEntryPoint> entryPoints;
     const char* label = "";
+    // Metal only, instead of code: one MSL text per entry point, in entryPoints order, each compiled on its own (the
+    // SPIRV-Cross route).
+    std::span<const std::string_view> codePerEntry;
 };
 class ShaderModule {
 public:
@@ -249,7 +330,6 @@ struct VertexBufferLayout {
     std::span<const VertexAttribute> attributes;
 };
 
-enum class CompareOp : uint8_t { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always };
 enum class CullMode : uint8_t { None, Front, Back };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha, DstAlpha, OneMinusDstAlpha };
 enum class BlendOp : uint8_t { Add, Min, Max };  // Min and Max ignore the factors
@@ -267,6 +347,12 @@ struct DepthState {
     Format format = Format::Undefined;  // Undefined: the pass has no depth attachment
     CompareOp compare = CompareOp::Always;
     bool writeEnabled = false;
+    // Depth bias, added to each fragment's depth before the test and the write: constant * r + slopeScale * m, where m
+    // is the primitive's largest depth slope in x or y and r the format's smallest step near the primitive's depth
+    // (2^(e - 23) for Depth32Float, e the exponent of its largest depth), limited to clamp in size when clamp != 0.
+    // A nonzero clamp needs Vulkan's depthBiasClamp feature (manifest entry depthBiasClamp); without it the pipeline is
+    // refused.
+    float depthBias = 0.0f, depthBiasSlopeScale = 0.0f, depthBiasClamp = 0.0f;
 };
 
 struct RenderPipelineDesc {
@@ -330,6 +416,39 @@ struct ComputePassDesc {
     const char* label = "";
 };
 
+// What a native pass touches, and where (FD7 rule 1 for code written against a backend's own API).
+enum NativeStage : uint32_t {
+    kNativeVertexInput = 1u << 0,  // vertex and index fetch
+    kNativeVertex = 1u << 1,
+    kNativeFragment = 1u << 2,
+    kNativeCompute = 1u << 3,
+    kNativeColorAttachment = 1u << 4,
+    kNativeDepthAttachment = 1u << 5,
+    kNativeCopy = 1u << 6,
+    kNativeTile = 1u << 7,  // Metal tile functions (tile kernels, imageblocks): a writer stage like the others
+};
+enum class Access : uint8_t { Read, Write };  // Write: the pass may also read it
+struct NativeUse {
+    Texture* texture = nullptr;  // a texture or a view, or
+    Buffer* buffer = nullptr;
+    Access access = Access::Read;
+    uint32_t stages = 0;  // NativeStage bits: every stage of the pass that touches it
+};
+// Every interface resource the native pass touches, each once. On Vulkan a texture's stages and access say which one
+// state it is in for the whole pass (an attachment, a copy source or destination, or a shader resource), as for
+// interface passes; resources the pass creates for itself are its own business.
+struct NativePassDesc {
+    std::span<const NativeUse> uses;
+    const char* label = "";
+};
+// A pass recorded with the backend's own API through the backend's native header (palladion/rhi/metal/native.h,
+// palladion/rhi/vulkan/native.h), between interface passes of one encoder. It is open until end().
+class NativePass {
+public:
+    virtual ~NativePass() = default;
+    virtual void end() = 0;
+};
+
 enum class IndexType : uint8_t { Uint16, Uint32 };
 
 // Inside a pass: setPipeline first; setPipeline unbinds every bind group, so groups are set after it (vertex and index
@@ -344,6 +463,7 @@ public:
     virtual void setIndexBuffer(Buffer*, IndexType, uint64_t offset = 0) = 0;
     virtual void setViewport(float x, float y, float w, float h, float minDepth = 0, float maxDepth = 1) = 0;
     virtual void setScissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) = 0;
+    // A draw of zero vertices, indices or instances records nothing (it is still checked against the pass's rules).
     virtual void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0,
                       uint32_t firstInstance = 0) = 0;
     virtual void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0,
@@ -370,7 +490,8 @@ public:
     virtual ~CommandEncoder() = default;
     virtual RenderPass* beginRenderPass(const RenderPassDesc&) = 0;
     virtual ComputePass* beginComputePass(const ComputePassDesc&) = 0;
-    // Whole single-sample texture -> buffer rows of bytesPerRow (a multiple of 256) from dstOffset.
+    // Whole single-sample texture -> buffer rows of bytesPerRow (a multiple of 256) from dstOffset (a multiple of the
+    // texel size; of 4 for depth).
     virtual void copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) = 0;
     virtual void copyBufferToBuffer(Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size) = 0;
     // Zero-fill; offset and size multiples of 4.
@@ -378,6 +499,19 @@ public:
     // A GPU timestamp after everything recorded so far. Returns its index among this submission's timestamps
     // (0, 1, 2, ...), read with Device::readTimestamps once the submission completed; ~0u when !Caps::timestamps.
     virtual uint32_t writeTimestamp() = 0;
+
+    // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error
+    // when the declaration is refused). Its writes are visible to later passes like an interface pass's.
+    virtual NativePass* beginNativePass(const NativePassDesc&) = 0;
+
+    // Hand-off (rule 3), on an encoder of Queue::Main: an imported texture (Metal) or a kBufExport buffer (Vulkan)
+    // passes to the consumer when this submission completes, and is not used again until takeBack. takeBack, on a
+    // later encoder, returns it to the renderer once the consumer has released it; the submission that handed it off
+    // must have completed.
+    virtual void handOff(Texture*) = 0;
+    virtual void handOff(Buffer*) = 0;
+    virtual void takeBack(Texture*) = 0;
+    virtual void takeBack(Buffer*) = 0;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -403,6 +537,22 @@ struct Caps {
     bool copyQueue = false;     // Queue::Copy runs on a queue of its own (DeviceOptions::copyQueue, and a device with a
                                 // transfer-only queue: the L4; not Apple GPUs, where a second queue has no engine of
                                 // its own). Otherwise copy encoders run on the main queue, with the same results.
+    bool tileMemory = false;    // Metal 4 tile pipelines, imageblocks and memoryless attachments for native passes
+    bool externalImages = false;  // importTexture over an IOSurface (Metal)
+    bool externalMemory = false;  // exportMemory and exportTimeline as opaque file descriptors (Vulkan on Linux)
+    uint8_t deviceUuid[16] = {};  // with externalMemory: the device a consumer must open (CUDA's device UUID)
+    uint32_t subgroupSize = 0;    // threads per SIMD group in compute (32 on every device the battery ran on)
+    uint32_t maxArrayCount = 0;   // elements of an array binding (BindGroupLayoutEntry::arrayCount)
+    bool spirvCrossMsl = false;   // Metal: shader modules use the SPIRV-Cross route (DeviceOptions::spirvCrossMsl)
+    // The capability manifest, checked when the device was created (a device lacking a required entry is refused):
+    // what the renderer's passes need of it (Tier 1's features, the standard 4x sample positions) and what else
+    // differs by device, as (name, value) pairs in a fixed order.
+    std::vector<std::pair<std::string, std::string>> manifest;
+};
+
+// Pipelines created from the disk cache (DeviceOptions::pipelineCache) and compiled anew.
+struct PipelineCacheStats {
+    uint64_t hits = 0, misses = 0;
 };
 
 using SubmitSerial = uint64_t;  // 0 is never a submission
@@ -444,17 +594,40 @@ struct DeviceOptions {
     // Receives each error's message (also counted by errorCount), on any thread. Unset: the first 50 go to stderr.
     std::function<void(const char* message)> onError;
     SyncMode sync = SyncMode::Derived;
-    bool copyQueue = false;  // a copy queue where the device has one (Caps::copyQueue); output-neutral, like frames
-                             // in flight, and proved so by the battery
+    // A copy queue where the device has one (Caps::copyQueue). Off by default, and experimental until K2.d: two known
+    // cross-queue holes in the derivation (a declared write dropping a copy-queue wait, an upload prepended ahead of a
+    // copy-queue write; disabled tests DISABLED_K2d_* in tests/sync_test.cpp) can be reached by opting in.
+    bool copyQueue = false;
+    // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed
+    // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
+    // shader validation (MTL_SHADER_VALIDATION=1), whose instrumented pipelines do not archive; the debug layer alone
+    // (MTL_DEBUG_LAYER=1, manifest entry validation=api) keeps it.
+    const char* pipelineCache = "";
+    // Metal: shader modules use ShaderSource::mslSpirvCross (SPIR-V through SPIRV-Cross, root I6's fallback) instead of
+    // Slang's own Metal output.
+    bool spirvCrossMsl = false;
 };
 
+// Autorelease pools: the Metal backend manages them itself, around every call that reaches Objective-C and on every
+// thread or queue it owns or hands a block to, so callers need none on any thread.
 class Device {
 public:
     virtual ~Device() = default;
     virtual const Caps& caps() const = 0;
 
     virtual Texture* createTexture(const TextureDesc&) = 0;
+    // A view of a texture (not of another view). Destroy a texture's views before the texture.
+    virtual Texture* createTextureView(Texture*, const TextureViewDesc&) = 0;
+    // A texture over a surface another API owns (Caps::externalImages; null and an error elsewhere): single-sample,
+    // one mip, D2, of the plane's size and a format matching it.
+    virtual Texture* importTexture(const TextureDesc&, const ExternalImage&) = 0;
     virtual Buffer* createBuffer(const BufferDesc&) = 0;
+    // A kBufExport buffer's memory, for a consumer to import (Caps::externalMemory; fd -1 and an error elsewhere).
+    virtual ExportedMemory exportMemory(Buffer*) = 0;
+    // The main queue's completion timeline as an opaque file descriptor the caller owns (Caps::externalMemory; -1 and
+    // an error elsewhere): a timeline semaphore whose value reaches a submission's serial when that submission of the
+    // main queue has completed. A consumer waits on it for the serial that handed a buffer off.
+    virtual int exportTimeline() = 0;
     virtual Sampler* createSampler(const SamplerDesc&) = 0;
     virtual BindGroupLayout* createBindGroupLayout(const BindGroupLayoutDesc&) = 0;
     virtual BindGroup* createBindGroup(const BindGroupDesc&) = 0;
@@ -474,8 +647,9 @@ public:
     virtual void destroy(ComputePipeline*) = 0;
 
     // Uploads, ordered after every submission made before the call and before the next one; the caller's memory may
-    // be reused on return. writeTexture fills a whole single-sample kTexCopyDst texture from rows of bytesPerRow; a
-    // texture the open encoder already uses cannot be its target (an error: the upload would land before that use).
+    // be reused on return. writeTexture fills one mip of one layer of a single-sample kTexCopyDst texture (the texture,
+    // or a view of that mip and layer) from rows of bytesPerRow; a texture the open encoder already uses cannot be its
+    // target (an error: the upload would land before that use).
     virtual void writeBuffer(Buffer*, uint64_t offset, const void* data, uint64_t size) = 0;
     virtual void writeTexture(Texture*, const void* data, uint32_t bytesPerRow) = 0;
 
@@ -499,6 +673,8 @@ public:
     virtual uint32_t errorCount() = 0;
     // What the backend has recorded to synchronise so far (instrumentation; no pass needs it).
     virtual SyncCounters syncCounters() const = 0;
+    // Pipelines found in the pipeline cache so far, and compiled anew (instrumentation).
+    virtual PipelineCacheStats pipelineCacheStats() const = 0;
 };
 
 // The backends compiled into this build: Vulkan everywhere, Metal on macOS.

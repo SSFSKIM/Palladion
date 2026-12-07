@@ -71,6 +71,23 @@ TEST_F(Rules, SettingAnUndeclaredGroupIsAnError) {
     EXPECT_NE(nd.messages[1].find("unset"), std::string::npos) << nd.messages[1];
 }
 
+// A refused setPipeline(null) leaves the pass with the pipeline it had, in the backend as in the rules: binding a group
+// and dispatching still work.
+TEST_F(Rules, ANullPipelineIsRefusedAndTheOldOneKept) {
+    CommandEncoder* enc = d->beginCommands();
+    BindGroup* gs[] = {group};
+    ComputePass* c = enc->beginComputePass({gs, "null pipeline"});
+    ASSERT_TRUE(c);
+    c->setPipeline(spin);
+    c->setPipeline(nullptr);
+    c->setBindGroup(0, group);
+    c->dispatch(1);
+    c->end();
+    d->wait(d->submit(enc));
+    ASSERT_EQ(nd.messages.size(), 1u);
+    EXPECT_NE(nd.messages[0].find("setPipeline(null)"), std::string::npos) << nd.messages[0];
+}
+
 // An undeclared vertex buffer (index false) or index buffer (index true), set before a draw.
 void drawFromUndeclared(Device* d, Buffer* values, bool index) {
     Texture* target = d->createTexture({Format::RGBA8Unorm, 8, 8, 1, kTexRenderAttachment, "target"});

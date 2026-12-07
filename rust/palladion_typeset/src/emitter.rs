@@ -341,8 +341,9 @@ impl Converter {
                 self.last_quote = Some((e, f.buf.len()));
                 f.write_char(CLOSE)?;
             }
+            // a prime in a superscript (convert_primed_scripts); U+2032, not Typst's `'`
             TokenApostrophe => {
-                f.write_char('\'')?;
+                f.write_char('\u{2032}')?;
             }
             TokenComma => {
                 f.write_str("\\,")?;
@@ -567,12 +568,9 @@ impl Converter {
         let name = &name[1..];
         let args = name_and_args[1..].to_owned();
         if name == "left" {
-            // TeX's delimiter rule: the delimiter covers at least \delimiterfactor (901/1000)
-            // of twice the body's extent about the axis. Typst sizes lr's delimiters to
-            // `size` of that extent less a short fall of 0.1em, so 90.1% + 0.1em leaves
-            // exactly TeX's requirement. (TeX's second bound, 2δ - \delimitershortfall,
-            // only wins for bodies taller than about 5 em.)
-            f.write_str("pldnlr(size: #(90.1% + 0.1em), ")?;
+            // lr at its default size takes TeX's delimiter rule (rule 19; the vendored
+            // typst-layout's fenced.rs), as amsmath's fenced environments do below.
+            f.write_str("pldnlr(")?;
         }
         for arg in args {
             match arg {
@@ -640,11 +638,15 @@ impl Converter {
         Ok(())
     }
 
-    /// `x_0'`: TeX's prime is a superscript of the nucleus, so the scripts of a chain
-    /// such as `x_0'^2` all attach to `x`. mitex nests the components (the prime's base is
-    /// `x_0`), and Typst would attach the prime to the subscript group, so the chain is
-    /// emitted as Typst's `x'_(0)^(2)`: the base, its primes, then its scripts in source
-    /// order. Returns Ok(false) when no prime follows a script.
+    /// TeX's primes (LaTeX's `\prime@s`): `'` is `^{\prime}`, a superscript prime of the
+    /// nucleus in the script font, and a run of them takes a following `^{…}` into the same
+    /// superscript (`f''^2` is `f^{\prime\prime 2}`); a subscript before or after them
+    /// belongs to the same nucleus (`x_0'` and `x'_0` are `x^{\prime}_0`). mitex nests the
+    /// components (each prime's base is what came before it), so a chain holding a prime
+    /// is emitted as `base^(′…)_(…)`: the base, then one superscript of the primes and
+    /// superscripts in source order, then one subscript. Each `′` is the apostrophe's
+    /// character, so that it keeps the apostrophe's span. Returns Ok(false) for a chain
+    /// with no prime.
     fn convert_primed_scripts(&mut self, f: &mut Out, elem: &LatexSyntaxElem, spec: &CommandSpec) -> Result<bool, ConvertError> {
         use LatexSyntaxKind::*;
         let Some(node) = elem.as_node() else { return Ok(false) };
@@ -665,12 +667,11 @@ impl Converter {
             n.children_with_tokens()
                 .find(|c| matches!(c.kind(), TokenApostrophe | TokenUnderscore | TokenCaret))
         };
-        let mut seen_script = false;
         let mut primed = false;
         for c in &chain {
             match op(c).map(|t| t.kind()) {
-                Some(TokenApostrophe) => primed |= seen_script,
-                Some(_) => seen_script = true,
+                Some(TokenApostrophe) => primed = true,
+                Some(_) => {}
                 None => return Ok(false),
             }
         }
@@ -681,18 +682,30 @@ impl Converter {
             Some(arg) => self.convert(f, rowan::NodeOrToken::Node(arg), spec)?,
             None => f.write_str("zws")?,
         }
-        for c in &chain {
-            if let Some(t) = op(c).filter(|t| t.kind() == TokenApostrophe) {
-                self.convert(f, t, spec)?;
+        for script in [TokenCaret, TokenUnderscore] {
+            let mut open = false;
+            for c in &chain {
+                let Some(t) = op(c) else { continue };
+                let k = t.kind();
+                if k != script && !(script == TokenCaret && k == TokenApostrophe) {
+                    continue;
+                }
+                if !open {
+                    f.write_str(if script == TokenCaret { "^(" } else { "_(" })?;
+                    open = true;
+                }
+                if k == TokenApostrophe {
+                    self.convert(f, t, spec)?;
+                    f.write_char(' ')?;
+                } else {
+                    for k in c.children_with_tokens().skip_while(|k| k.kind() != script).skip(1) {
+                        self.convert(f, k, spec)?;
+                    }
+                }
             }
-        }
-        for c in &chain {
-            let Some(t) = op(c).filter(|t| t.kind() != TokenApostrophe) else { continue };
-            write!(f, "{}(", t.as_token().unwrap().text())?;
-            for k in c.children_with_tokens().skip_while(|k| k.kind() != t.kind()).skip(1) {
-                self.convert(f, k, spec)?;
+            if open {
+                f.write_char(')')?;
             }
-            f.write_char(')')?;
         }
         Ok(true)
     }
@@ -1371,6 +1384,7 @@ impl Converter {
             // (TeX's \vcenter; NewCM's axis is 0.25em), in display style. Measured against
             // LaTeX: two rows are 1.6em above the baseline and 1.1em below, as in TeX.
             let aligned = matches!(env_kind, LaTeXEnv::Math) && matches!(typst_name, "aligned" | "alignedat");
+            let fence = tex_fence(name);
             let prev_amp = std::mem::replace(&mut self.align_amp, 0);
             if aligned {
                 // (paragraph-line edges at the bounds, so the first and last rows keep
@@ -1378,11 +1392,18 @@ impl Converter {
                 f.write_str("#std.box(baseline: 50% - 0.25em, std.block(std.text(top-edge: \"bounds\", bottom-edge: \"bounds\", $pldndisplay(")?;
                 f.write_str(ALIGN_STRUT)?;
                 self.strut_end = Some(f.buf.len());
+            } else if let Some((left, _)) = fence {
+                // amsmath's delimited matrices and cases are \left…\right around the
+                // body, so their delimiters take TeX's sizes from the body as \left's do
+                write!(f, "pldnlr({left} ")?;
+                f.write_str(if matches!(env_kind, LaTeXEnv::Cases) { "cases(delim: #none, " } else { "mat(delim: #none, " })?;
             } else {
                 // environment name
                 f.write_str(typst_name)?;
 
                 f.write_char('(')?;
+            }
+            if !aligned {
                 if matches!(env_kind, LaTeXEnv::Matrix) {
                     // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
                     f.write_str("column-gap: #1em, ")?;
@@ -1412,6 +1433,9 @@ impl Converter {
             }
 
             f.write_str(if aligned { ")$))) " } else { ")" })?;
+            if let Some((_, right)) = fence {
+                write!(f, " {right})")?;
+            }
             self.align_amp = prev_amp;
 
             self.exit_env(prev);
@@ -1684,6 +1708,21 @@ fn typst_sym_char(name: &str) -> Option<&'static str> {
         return None;
     }
     Some(c)
+}
+
+/// The delimiters amsmath puts around an environment with `\left…\right`, as Typst
+/// text: the delimited matrices and `cases` (`rcases` closes with the brace instead).
+fn tex_fence(env: &str) -> Option<(&'static str, &'static str)> {
+    Some(match env {
+        "pmatrix" => ("\\(", "\\)"),
+        "bmatrix" => ("\\[", "\\]"),
+        "Bmatrix" => ("\\{", "\\}"),
+        "vmatrix" => ("|", "|"),
+        "Vmatrix" => ("\u{2016}", "\u{2016}"),
+        "cases" => ("\\{", ""),
+        "rcases" => ("", "\\}"),
+        _ => return None,
+    })
 }
 
 /// An argument's text without its delimiters (`{x}`, `[x]`); malformed input such as a

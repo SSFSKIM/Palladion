@@ -1,0 +1,13 @@
+Files comprising the Palladion Text fonts (a derived work of Latin Modern Roman 10
+under the GUST Font License; see README-PalladionText.txt):
+
+PalladionText-Regular.otf      the fonts
+PalladionText-Bold.otf
+PalladionText-Italic.otf
+PalladionText-BoldItalic.otf
+PalladionText-kerns.tsv        the kerning pairs written into them
+README-PalladionText.txt       origin, licence and the complete list of changes
+MANIFEST-PalladionText.txt     this file
+GUST-FONT-LICENSE.txt          the GUST Font License, version 1.0
+LPPL-1.3c.txt                  the LaTeX Project Public License, version 1.3c
+make_palladion_text.py         the script that derives the fonts from the originals
