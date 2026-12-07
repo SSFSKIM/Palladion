@@ -1,6 +1,8 @@
 // Warp (C3 V2, composite AD8) against goldens of the pinned Manim's Homotopy
 // (tests/parity/goldens/v2_warp.json, made by tests/parity/generators/v2_morph.py), and its
 // structural rules.
+#include "palladion/curve/warp.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -11,7 +13,6 @@
 #include "json_lite.h"
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
-#include "palladion/curve/warp.h"
 
 using namespace palladion::curve;
 
@@ -96,7 +97,8 @@ TEST(Warp, MappedKeepsVerbsAndMapsEveryPoint) {
       xy[i] = q[0], xy[i + 1] = q[1];
     }
   };
-  for (WarpHandles h : {WarpHandles::Mapped, WarpHandles::Carried, WarpHandles::Smooth}) EXPECT_EQ(warp_batch(path, batch, h), warp(path, map, h));
+  for (WarpHandles h : {WarpHandles::Mapped, WarpHandles::Carried, WarpHandles::Smooth})
+    EXPECT_EQ(warp_batch(path, batch, h), warp(path, map, h));
 }
 
 TEST(Warp, CarriedRaisesLinesAndKeepsCurveCounts) {
@@ -134,7 +136,8 @@ TEST(Warp, CarriedRaisesLinesAndKeepsCurveCounts) {
   // Under an affine map carrying handles is mapping them, up to the rounding of the hundredfold.
   const PointMap shear = [](double x, double y) { return std::array<double, 2>{x + 0.5 * y + 1, 0.25 * x - y}; };
   const PathD cubic = path_of({0, 3, 3}, {0, 0, 1, 2, 3, 2, 4, 0, 5, -3, 2, -3, 0, 0});
-  EXPECT_LE(max_diff(warp(cubic, shear, WarpHandles::Carried).points, warp(cubic, shear, WarpHandles::Mapped).points), 1e-13);
+  EXPECT_LE(max_diff(warp(cubic, shear, WarpHandles::Carried).points, warp(cubic, shear, WarpHandles::Mapped).points),
+            1e-13);
 }
 
 TEST(Warp, SmoothHandles) {
@@ -142,7 +145,8 @@ TEST(Warp, SmoothHandles) {
   // anchor mirror each other.
   std::vector<double> p;
   const double anchors[5][2] = {{1, 1}, {2, 3}, {4, 3.5}, {5, 1}, {7, 2}};
-  for (int i = 0; i < 4; ++i) p.insert(p.end(), {anchors[i][0], anchors[i][1], 0, 0, 0, 0, anchors[i + 1][0], anchors[i + 1][1]});
+  for (int i = 0; i < 4; ++i)
+    p.insert(p.end(), {anchors[i][0], anchors[i][1], 0, 0, 0, 0, anchors[i + 1][0], anchors[i + 1][1]});
   make_smooth(p);
   for (int i = 0; i < 4; ++i) {
     EXPECT_EQ(p[std::size_t(8 * i)], anchors[i][0]);
@@ -150,7 +154,8 @@ TEST(Warp, SmoothHandles) {
   }
   for (int i = 1; i < 4; ++i)
     for (int d = 0; d < 2; ++d)
-      EXPECT_NEAR(p[std::size_t(8 * i + 2 + d)] - anchors[i][d], anchors[i][d] - p[std::size_t(8 * (i - 1) + 4 + d)], 1e-14);
+      EXPECT_NEAR(p[std::size_t(8 * i + 2 + d)] - anchors[i][d], anchors[i][d] - p[std::size_t(8 * (i - 1) + 4 + d)],
+                  1e-14);
   // One curve becomes a straight line.
   std::vector<double> one = {0, 0, 5, 5, -5, 5, 3, 0};
   make_smooth(one);
@@ -158,6 +163,8 @@ TEST(Warp, SmoothHandles) {
   EXPECT_NEAR(one[4], 2, 1e-15);
   EXPECT_EQ(one[3], 0);
   EXPECT_THROW(make_smooth(one = {0, 0, 1, 1}), std::invalid_argument);
-  EXPECT_THROW(warp_points(std::vector<double>{0, 0, 1, 1}, [](double x, double y) { return std::array<double, 2>{x, y}; }, WarpHandles::Carried),
+  EXPECT_THROW(warp_points(
+                   std::vector<double>{0, 0, 1, 1}, [](double x, double y) { return std::array<double, 2>{x, y}; },
+                   WarpHandles::Carried),
                std::invalid_argument);
 }

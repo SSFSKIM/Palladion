@@ -2,6 +2,8 @@
 // align_points (tests/parity/goldens/v2_align.json, made by tests/parity/generators/v2_morph.py),
 // and the topology-aware rule's property on the registered fixture set
 // (docs/doperpowers/ledgers/2026-12-05-p1-c3-v2-report.md).
+#include "palladion/curve/morph.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -11,7 +13,6 @@
 
 #include "json_lite.h"
 #include "morph_check.h"
-#include "palladion/curve/morph.h"
 
 using namespace palladion::curve;
 
@@ -49,7 +50,8 @@ TEST(MorphParity, ManimAlignPoints) {
     SCOPED_TRACE(c["name"].s);
     const Aligned out = align(c["a"].numbers(), c["b"].numbers(), MorphRule::Manim);
     ASSERT_EQ(out.source.size(), out.target.size());
-    const double diff = std::max(max_diff(out.source, c["aligned_a"].numbers()), max_diff(out.target, c["aligned_b"].numbers()));
+    const double diff =
+        std::max(max_diff(out.source, c["aligned_a"].numbers()), max_diff(out.target, c["aligned_b"].numbers()));
     EXPECT_LE(diff, 1e-12);
     if (std::isfinite(diff)) worst = std::max(worst, diff);
     fixtures += c.has("fixture");
@@ -109,12 +111,14 @@ TEST(Morph, PathOfManimPoints) {
 namespace {
 
 std::vector<double> square_points(double cx, double cy, double half, bool clockwise = false) {
-  std::vector<std::array<double, 2>> corners = {{cx + half, cy + half}, {cx - half, cy + half}, {cx - half, cy - half}, {cx + half, cy - half}};
+  std::vector<std::array<double, 2>> corners = {
+      {cx + half, cy + half}, {cx - half, cy + half}, {cx - half, cy - half}, {cx + half, cy - half}};
   if (clockwise) std::reverse(corners.begin(), corners.end());
   std::vector<double> p;
   for (std::size_t i = 0; i < 4; ++i) {
     const auto a = corners[i], b = corners[(i + 1) % 4];
-    p.insert(p.end(), {a[0], a[1], (2 * a[0] + b[0]) / 3, (2 * a[1] + b[1]) / 3, (a[0] + 2 * b[0]) / 3, (a[1] + 2 * b[1]) / 3, b[0], b[1]});
+    p.insert(p.end(), {a[0], a[1], (2 * a[0] + b[0]) / 3, (2 * a[1] + b[1]) / 3, (a[0] + 2 * b[0]) / 3,
+                       (a[1] + 2 * b[1]) / 3, b[0], b[1]});
   }
   return p;
 }
@@ -133,7 +137,8 @@ struct Measure {
 };
 Measure measure(const std::vector<double>& points) {
   Measure m;
-  const double nodes[3] = {0.5 - 0.5 * std::sqrt(0.6), 0.5, 0.5 + 0.5 * std::sqrt(0.6)}, weights[3] = {5 / 18.0, 8 / 18.0, 5 / 18.0};
+  const double nodes[3] = {0.5 - 0.5 * std::sqrt(0.6), 0.5, 0.5 + 0.5 * std::sqrt(0.6)},
+               weights[3] = {5 / 18.0, 8 / 18.0, 5 / 18.0};
   const PathD path = path_of_manim_points(points);
   double enclosed = 0;
   std::size_t k = 0;
@@ -147,7 +152,8 @@ Measure measure(const std::vector<double>& points) {
       c.degree = 3;
       std::copy(path.points.begin() + std::ptrdiff_t(k - 2), path.points.begin() + std::ptrdiff_t(k + 6), c.p.begin());
       m.length += curve_length(c);
-      for (int i = 0; i < 3; ++i) enclosed += weights[i] * curve_point(c, nodes[i])[0] * curve_derivative(c, nodes[i])[1];
+      for (int i = 0; i < 3; ++i)
+        enclosed += weights[i] * curve_point(c, nodes[i])[0] * curve_derivative(c, nodes[i])[1];
       k += 6;
     }
   }
@@ -190,7 +196,8 @@ TEST(MorphCheck, TellsCrossingsContactsAndNesting) {
   for (int i = 0; i < 4; ++i) {
     const double* a = c[i];
     const double* b = c[(i + 1) % 4];
-    bow.insert(bow.end(), {a[0], a[1], (2 * a[0] + b[0]) / 3, (2 * a[1] + b[1]) / 3, (a[0] + 2 * b[0]) / 3, (a[1] + 2 * b[1]) / 3, b[0], b[1]});
+    bow.insert(bow.end(), {a[0], a[1], (2 * a[0] + b[0]) / 3, (2 * a[1] + b[1]) / 3, (a[0] + 2 * b[0]) / 3,
+                           (a[1] + 2 * b[1]) / 3, b[0], b[1]});
   }
   const auto self = meeting(bow);
   ASSERT_TRUE(self);
@@ -199,7 +206,8 @@ TEST(MorphCheck, TellsCrossingsContactsAndNesting) {
   EXPECT_FALSE(meeting(joined({square_points(0, 0, 1), square_points(1, 1, 0)})));
   // The flattening is within its tolerance of the curves: a four-arc circle keeps its area.
   const double h = 4 * (std::sqrt(2.0) - 1) / 3;
-  const std::vector<double> circle = {1, 0, 1, h, h, 1, 0, 1, 0, 1, -h, 1, -1, h, -1, 0, -1, 0, -1, -h, -h, -1, 0, -1, 0, -1, h, -1, 1, -h, 1, 0};
+  const std::vector<double> circle = {1,  0, 1,  h,  h,  1,  0, 1,  0, 1,  -h, 1,  -1, h,  -1, 0,
+                                      -1, 0, -1, -h, -h, -1, 0, -1, 0, -1, h,  -1, 1,  -h, 1,  0};
   const auto flat = morph_check::contours_of(circle);
   ASSERT_EQ(flat.size(), 1u);
   EXPECT_NEAR(flat[0].signed_area, measure(circle).area, 6.3 * 1e-4);
@@ -236,10 +244,11 @@ TEST(MorphTopology, ManimRuleOnTheFixtureSetForComparison) {
   for (const auto& c : g["cases"].a) {
     if (!c.has("fixture")) continue;
     const Failure f = failure_of(align(c["a"].numbers(), c["b"].numbers(), MorphRule::Manim));
-    if (f.count == 0) std::printf("manim  %-10s %-45s holds\n", c["fixture"].s.c_str(), c["name"].s.c_str());
+    if (f.count == 0)
+      std::printf("manim  %-10s %-45s holds\n", c["fixture"].s.c_str(), c["name"].s.c_str());
     else
-      std::printf("manim  %-10s %-45s fails at %d of 65, first t = %d/64: %s\n", c["fixture"].s.c_str(), c["name"].s.c_str(),
-                  f.count, f.first, f.meeting.text().c_str());
+      std::printf("manim  %-10s %-45s fails at %d of 65, first t = %d/64: %s\n", c["fixture"].s.c_str(),
+                  c["name"].s.c_str(), f.count, f.first, f.meeting.text().c_str());
   }
 }
 
@@ -290,7 +299,8 @@ TEST(MorphTopology, AnyPairKeepsBothShapes) {
   const auto g = golden("v2_align.json");
   std::vector<std::vector<double>> shapes;
   for (const auto& c : g["cases"].a)
-    if (c["name"].s.find("_reversed") == std::string::npos) shapes.push_back(c["a"].numbers()), shapes.push_back(c["b"].numbers());
+    if (c["name"].s.find("_reversed") == std::string::npos)
+      shapes.push_back(c["a"].numbers()), shapes.push_back(c["b"].numbers());
   for (std::size_t i = 0; i < shapes.size(); ++i)
     for (std::size_t j = 0; j < shapes.size(); ++j) {
       SCOPED_TRACE("shapes " + std::to_string(i) + " and " + std::to_string(j));

@@ -80,7 +80,8 @@ void smooth_handles(std::span<const double> anchors, std::vector<double>& h1, st
       for (std::size_t i = n - 1; i-- > 0;) dp[i] = dp[i] - cp[i] * dp[i + 1];  // Y
       const double scale = 1 / (1 + q[0] + q[n - 1]), ends = dp[0] + dp[n - 1];
       for (std::size_t i = 0; i < n; ++i) h1[2 * i + std::size_t(d)] = dp[i] - scale * q[i] * ends;
-      for (std::size_t i = 0; i + 1 < n; ++i) h2[2 * i + std::size_t(d)] = 2 * a(i + 1, d) - h1[2 * (i + 1) + std::size_t(d)];
+      for (std::size_t i = 0; i + 1 < n; ++i)
+        h2[2 * i + std::size_t(d)] = 2 * a(i + 1, d) - h1[2 * (i + 1) + std::size_t(d)];
       h2[2 * (n - 1) + std::size_t(d)] = 2 * a(n, d) - h1[std::size_t(d)];
     }
     return;
@@ -155,7 +156,9 @@ std::vector<double> warp_points(std::span<const double> manim_xy, const PointMap
   return warp_points_batch(manim_xy, batch_of(map), handles);
 }
 
-PathD warp(const PathD& path, const PointMap& map, WarpHandles handles) { return warp_batch(path, batch_of(map), handles); }
+PathD warp(const PathD& path, const PointMap& map, WarpHandles handles) {
+  return warp_batch(path, batch_of(map), handles);
+}
 
 PathD warp_batch(const PathD& path, const BatchMap& map, WarpHandles handles) {
   (void)Spline::of(path);  // the path's own checks
@@ -204,7 +207,8 @@ PathD warp_batch(const PathD& path, const BatchMap& map, WarpHandles handles) {
         k += 2;
         break;
       case Verb::Quad:
-        draw((cx + p[0] + p[0]) / 3, (cy + p[1] + p[1]) / 3, (p[0] + p[0] + p[2]) / 3, (p[1] + p[1] + p[3]) / 3, p[2], p[3]);
+        draw((cx + p[0] + p[0]) / 3, (cy + p[1] + p[1]) / 3, (p[0] + p[0] + p[2]) / 3, (p[1] + p[1] + p[3]) / 3, p[2],
+             p[3]);
         k += 4;
         break;
       case Verb::Cubic:
@@ -215,7 +219,8 @@ PathD warp_batch(const PathD& path, const BatchMap& map, WarpHandles handles) {
         if (!open) break;
         owed_move();
         // The line a close draws is a curve of the path (Spline::of), so it is one here.
-        if (!close(sx, cx) || !close(sy, cy)) draw((cx + cx + sx) / 3, (cy + cy + sy) / 3, (cx + sx + sx) / 3, (cy + sy + sy) / 3, sx, sy);
+        if (!close(sx, cx) || !close(sy, cy))
+          draw((cx + cx + sx) / 3, (cy + cy + sy) / 3, (cx + sx + sx) / 3, (cy + sy + sy) / 3, sx, sy);
         ops.push_back({Verb::Close, 0, false});
         cx = sx, cy = sy;
         open = false;
@@ -244,7 +249,8 @@ PathD warp_batch(const PathD& path, const BatchMap& map, WarpHandles handles) {
       const double* q = op.lone ? &lone[2 * op.at] : &curves[8 * op.at];
       out.points.insert(out.points.end(), {q[0], q[1]});
     } else if (op.verb == Verb::Cubic) {
-      out.points.insert(out.points.end(), curves.begin() + std::ptrdiff_t(8 * op.at + 2), curves.begin() + std::ptrdiff_t(8 * op.at + 8));
+      out.points.insert(out.points.end(), curves.begin() + std::ptrdiff_t(8 * op.at + 2),
+                        curves.begin() + std::ptrdiff_t(8 * op.at + 8));
     }
   }
   return out;

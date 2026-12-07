@@ -90,8 +90,8 @@ inline std::vector<Polygon> contours_of(std::span<const double> manim_xy, double
 }
 
 // Whether the closed segments ab and cd share a point, by the signs of cross products.
-inline bool segments_meet(const std::array<double, 2>& a, const std::array<double, 2>& b, const std::array<double, 2>& c,
-                          const std::array<double, 2>& d) {
+inline bool segments_meet(const std::array<double, 2>& a, const std::array<double, 2>& b,
+                          const std::array<double, 2>& c, const std::array<double, 2>& d) {
   auto cross = [](const std::array<double, 2>& o, const std::array<double, 2>& p, const std::array<double, 2>& q) {
     return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
   };
@@ -121,8 +121,8 @@ inline std::optional<Meeting> meeting(const std::vector<Polygon>& contours) {
     for (std::size_t i = 0; i < count; ++i) {
       const auto& a = p.v[i];
       const auto& b = p.v[(i + 1) % n];
-      segments.push_back({a, b, std::min(a[0], b[0]), std::max(a[0], b[0]), std::min(a[1], b[1]), std::max(a[1], b[1]), c, i,
-                          count, p.closed});
+      segments.push_back({a, b, std::min(a[0], b[0]), std::max(a[0], b[0]), std::min(a[1], b[1]), std::max(a[1], b[1]),
+                          c, i, count, p.closed});
     }
   }
   std::sort(segments.begin(), segments.end(), [](const Segment& x, const Segment& y) { return x.min_x < y.min_x; });
@@ -136,7 +136,9 @@ inline std::optional<Meeting> meeting(const std::vector<Polygon>& contours) {
         if (hi - lo == 1 || (s.closed && lo == 0 && hi == s.count - 1)) continue;  // neighbours share their joint
       }
       if (segments_meet(s.a, s.b, o.a, o.b))
-        return Meeting{std::min(s.contour, o.contour), std::max(s.contour, o.contour), {0.5 * (s.a[0] + s.b[0]), 0.5 * (s.a[1] + s.b[1])}};
+        return Meeting{std::min(s.contour, o.contour),
+                       std::max(s.contour, o.contour),
+                       {0.5 * (s.a[0] + s.b[0]), 0.5 * (s.a[1] + s.b[1])}};
     }
   }
   return std::nullopt;

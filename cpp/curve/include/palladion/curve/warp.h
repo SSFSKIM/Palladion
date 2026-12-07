@@ -4,14 +4,15 @@
 // Three ways to carry a curve's handles, because Manim's own pointwise animations do not map
 // them as they map anchors:
 // - Mapped: every control point goes through the map, and verbs are kept as they are. This is
-//   Mobject.apply_matrix, and exact for an affine map.
-// - Carried: Manim's VMobject.apply_function, which Homotopy, ApplyPointwiseFunction and their
-//   kin call. Each handle is first pulled to a hundredth of its distance from its anchor, the
-//   points are mapped, and the handle is pushed back out a hundredfold, so a handle follows the
-//   map's derivative at its anchor and tangents stay tangent. Every curve is a cubic in Manim,
-//   so a line or a quadratic is raised to one (as manim_points does) and a line that a close
-//   draws becomes a curve before the close: a straight edge bends under a map that bends.
-//   Subpaths, and the count of curves trim and dash address, are kept.
+//   what the method Mobject.apply_matrix does, and it is exact for an affine map.
+// - Carried: Manim's VMobject.apply_function, which Homotopy and ApplyWave run at each progress
+//   and from which ApplyPointwiseFunction, ApplyMatrix and ApplyComplexFunction build the target
+//   they then interpolate to. Each handle is first pulled to a hundredth of its distance from
+//   its anchor, the points are mapped, and the handle is pushed back out a hundredfold, so a
+//   handle follows the map's derivative at its anchor and tangents stay tangent. Every curve is
+//   a cubic in Manim, so a line or a quadratic is raised to one (as manim_points does) and a
+//   line that a close draws becomes a curve before the close: a straight edge bends under a map
+//   that bends. Subpaths, and the count of curves trim and dash address, are kept.
 // - Smooth: Carried, then Manim's make_smooth: the handles of each subpath are recomputed from
 //   its mapped anchors (get_smooth_cubic_bezier_handle_points).
 //

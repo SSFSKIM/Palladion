@@ -69,10 +69,11 @@ void subdivide(const double* c, std::size_t divisions, Points& out) {
     const double i = double(k), i2 = i * i, i3 = i2 * i, ip1 = i + 1, ip12 = ip1 * ip1, ip13 = ip12 * ip1;
     const double nmi = n - i, nmi2 = nmi * nmi, nmi3 = nmi2 * nmi;
     const double nmim1 = nmi - 1, nmim12 = nmim1 * nmim1, nmim13 = nmim12 * nmim1;
-    const double m[16] = {nmi3,           3 * nmi2 * i,                           3 * nmi * i2,                           i3,
-                          nmi2 * nmim1,   2 * nmi * nmim1 * i + nmi2 * ip1,       nmim1 * i2 + 2 * nmi * i * ip1,         i2 * ip1,
-                          nmi * nmim12,   nmim12 * i + 2 * nmi * nmim1 * ip1,     2 * nmim1 * i * ip1 + nmi * ip12,       i * ip12,
-                          nmim13,         3 * nmim12 * ip1,                       3 * nmim1 * ip12,                       ip13};
+    const double m[16] = {
+        nmi3,         3 * nmi2 * i,                       3 * nmi * i2,                     i3,
+        nmi2 * nmim1, 2 * nmi * nmim1 * i + nmi2 * ip1,   nmim1 * i2 + 2 * nmi * i * ip1,   i2 * ip1,
+        nmi * nmim12, nmim12 * i + 2 * nmi * nmim1 * ip1, 2 * nmim1 * i * ip1 + nmi * ip12, i * ip12,
+        nmim13,       3 * nmim12 * ip1,                   3 * nmim1 * ip12,                 ip13};
     for (int r = 0; r < 4; ++r)
       for (int d = 0; d < 2; ++d) {
         double acc = (m[4 * r] / cube) * c[d];
@@ -160,12 +161,12 @@ Aligned align_manim(std::span<const double> source, std::span<const double> targ
 //
 // The output lists the source's contours in their order, then the target's that have no partner.
 
-constexpr int kStarts = 64;         // candidate starts, and samples, for a closed pair's turn
-constexpr int kSteps = 16;          // progress steps a candidate point is checked at
-constexpr int kPolySamples = 8;     // polygon vertices per curve, for areas, nesting and distances
-constexpr int kMotionSamples = 4;   // polygon vertices per aligned curve, for the check of a candidate
+constexpr int kStarts = 64;        // candidate starts, and samples, for a closed pair's turn
+constexpr int kSteps = 16;         // progress steps a candidate point is checked at
+constexpr int kPolySamples = 8;    // polygon vertices per curve, for areas, nesting and distances
+constexpr int kMotionSamples = 4;  // polygon vertices per aligned curve, for the check of a candidate
 constexpr std::size_t kCandidates = 64;
-constexpr double kMerge = 1e-9;     // fractions of a contour's length closer than this are one cut
+constexpr double kMerge = 1e-9;  // fractions of a contour's length closer than this are one cut
 
 using Point2 = std::array<double, 2>;
 
@@ -199,7 +200,7 @@ struct BoxMap {
       m.from[d] = 0.5 * (a0[d] + a1[d]);
       m.to[d] = 0.5 * (b0[d] + b1[d]);
       const double ea = a1[d] - a0[d], eb = b1[d] - b0[d];
-      if (ea > 0 && eb > 0) m.scale[d] = eb / ea;
+      if (ea > 0 && eb > 0 && std::isfinite(eb / ea) && std::isfinite(ea / eb) && eb / ea > 0) m.scale[d] = eb / ea;
     }
     return m;
   }
@@ -233,22 +234,24 @@ bool segments_meet(const double* a, const double* b, const double* c, const doub
   if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
   // A point on the other segment's line touches it when it lies in that segment's box.
   auto within = [](const double* p, const double* q, const double* r) {
-    return std::min(p[0], q[0]) <= r[0] && r[0] <= std::max(p[0], q[0]) && std::min(p[1], q[1]) <= r[1] && r[1] <= std::max(p[1], q[1]);
+    return std::min(p[0], q[0]) <= r[0] && r[0] <= std::max(p[0], q[0]) && std::min(p[1], q[1]) <= r[1] &&
+           r[1] <= std::max(p[1], q[1]);
   };
-  return (d1 == 0 && within(c, d, a)) || (d2 == 0 && within(c, d, b)) || (d3 == 0 && within(a, b, c)) || (d4 == 0 && within(a, b, d));
+  return (d1 == 0 && within(c, d, a)) || (d2 == 0 && within(c, d, b)) || (d3 == 0 && within(a, b, c)) ||
+         (d4 == 0 && within(a, b, d));
 }
 
 struct Contour {
-  Points pts;                // Manim's layout, without useless end curves
-  bool closed = false;       // ends where it began
-  double area = 0;           // signed, of its polygon; zero when open
+  Points pts;           // Manim's layout, without useless end curves
+  bool closed = false;  // ends where it began
+  double area = 0;      // signed, of its polygon; zero when open
   Box box;
   std::vector<double> poly;  // kPolySamples vertices per curve
   Point2 inner{};            // a point inside it (closed), or on it
   int parent = -1;
   std::vector<int> children;
-  int partner = -1;          // in the other shape
-  int level = -1;            // the pairing level it was offered at; -1 under a contour with no partner
+  int partner = -1;  // in the other shape
+  int level = -1;    // the pairing level it was offered at; -1 under a contour with no partner
   int motion = -1;
 };
 
@@ -279,7 +282,8 @@ void measure(Contour& c) {
   double twice = 0, mx = 0, my = 0;
   for (std::size_t i = 0; i < n; ++i) {
     const std::size_t j = (i + 1) % n;
-    const double xi = c.poly[2 * i] - ox, yi = c.poly[2 * i + 1] - oy, xj = c.poly[2 * j] - ox, yj = c.poly[2 * j + 1] - oy;
+    const double xi = c.poly[2 * i] - ox, yi = c.poly[2 * i + 1] - oy, xj = c.poly[2 * j] - ox,
+                 yj = c.poly[2 * j + 1] - oy;
     const double w = xi * yj - xj * yi;
     twice = twice + w;
     mx = mx + (xi + xj) * w;
@@ -353,8 +357,10 @@ void nest(Shape& s) {
   }
   for (int i = 0; i < n; ++i) {
     const int parent = s.contours[std::size_t(i)].parent;
-    if (parent < 0) s.top.push_back(i);
-    else s.contours[std::size_t(parent)].children.push_back(i);
+    if (parent < 0)
+      s.top.push_back(i);
+    else
+      s.contours[std::size_t(parent)].children.push_back(i);
   }
 }
 
@@ -625,8 +631,10 @@ struct Topology {
       for (std::size_t i = 0; i < placed.size(); ++i) {
         const Motion& n = motions[std::size_t(placed[i])];
         polygon(n, t, pn, bn);
-        if (bx.overlaps(bn) && polygons_meet(px, x.closed, pn, n.closed)) ++count;
-        else if (containment(n) != nested[i]) ++count;
+        if (bx.overlaps(bn) && polygons_meet(px, x.closed, pn, n.closed))
+          ++count;
+        else if (containment(n) != nested[i])
+          ++count;
       }
     }
     return count;
@@ -672,7 +680,8 @@ struct Topology {
           anchors.push_back({least, {there[k], there[k + 1]}});
         }
       }
-      std::stable_sort(anchors.begin(), anchors.end(), [](const Anchor& x, const Anchor& y) { return x.distance < y.distance; });
+      std::stable_sort(anchors.begin(), anchors.end(),
+                       [](const Anchor& x, const Anchor& y) { return x.distance < y.distance; });
       if (anchors.size() > kCandidates) anchors.resize(kCandidates);
       std::vector<Point2> candidates = {l.side == 0 ? level.map.forward(c.inner) : level.map.backward(c.inner)};
       for (const Anchor& a : anchors) candidates.push_back(a.at);
@@ -709,7 +718,8 @@ Aligned align_topology(std::span<const double> source, std::span<const double> t
   Topology t;
   t.shape[0] = shape_of(source);
   t.shape[1] = shape_of(target);
-  if ((t.shape[0].area > 0 && t.shape[1].area < 0) || (t.shape[0].area < 0 && t.shape[1].area > 0)) reverse_closed(t.shape[1]);
+  if ((t.shape[0].area > 0 && t.shape[1].area < 0) || (t.shape[0].area < 0 && t.shape[1].area > 0))
+    reverse_closed(t.shape[1]);
   nest(t.shape[0]);
   nest(t.shape[1]);
   t.pair_level(t.shape[0].top, t.shape[1].top, BoxMap::between(t.shape[0].box, t.shape[1].box), -1);
@@ -736,9 +746,12 @@ Aligned align(std::span<const double> source, std::span<const double> target, Mo
   require_layout(source, "source");
   require_layout(target, "target");
   switch (rule) {
-    case MorphRule::Manim: return align_manim(source, target);
-    case MorphRule::Topology: return align_topology(source, target);
-    default: throw std::invalid_argument("morph: an unknown rule");
+    case MorphRule::Manim:
+      return align_manim(source, target);
+    case MorphRule::Topology:
+      return align_topology(source, target);
+    default:
+      throw std::invalid_argument("morph: an unknown rule");
   }
 }
 
