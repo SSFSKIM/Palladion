@@ -16,7 +16,8 @@
 //    when the thread exits), so without the backend's pools each frame leaves its encoders and labels behind: about
 //    450 bytes a frame here, measured. With them the bytes in use still rise by 100-200 KiB, flattening: libdispatch's
 //    per-thread caches of continuations, filled by Metal's own dispatch_async on each commit, which are bounded. The
-//    threshold, 384 KiB over 2000 frames (under 200 bytes a frame), lies between the two.
+//    threshold, 384 KiB over 2000 frames (under 200 bytes a frame), lies between the two. Not under AddressSanitizer,
+//    whose quarantine holds freed blocks as in use.
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/rhi.h"
 #include "palladion/rhi/shader.h"
@@ -49,7 +50,15 @@ using namespace palladion::rhi;
 namespace sh = palladion::rhi::pools;
 
 constexpr uint32_t kWarmup = 500, kFrames = 2500;
-constexpr uint64_t kGrowthLimit = 384 * 1024;
+[[maybe_unused]] constexpr uint64_t kGrowthLimit = 384 * 1024;  // unused under AddressSanitizer
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define PLD_POOLS_ASAN 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define PLD_POOLS_ASAN 1
+#endif
 constexpr uint32_t kSize = 16, kRowBytes = 256, kWords = 64;
 
 bool requireGpu() {
@@ -204,7 +213,9 @@ TEST_F(MetalPools, FramesDoNotGrow) {
     const long long growth = (long long)atEnd - (long long)afterWarmup;
     std::printf("malloc bytes in use: %zu after %u frames, %zu after %u (%+lld)\n", afterWarmup, kWarmup, atEnd,
                 kFrames, growth);
+#ifndef PLD_POOLS_ASAN
     EXPECT_LT(growth, (long long)kGrowthLimit) << "live memory grew across " << kFrames - kWarmup << " frames";
+#endif
 }
 
 // Runs FramesDoNotGrow in a child: this binary, filtered to it, with the runtime's missing-pool reports on, Metal's

@@ -120,9 +120,11 @@ private:
 
 std::unique_ptr<ResolveVariant> makeTileResolve(Device& d, const ResolveScene& s) {
     if (d.caps().backend != Backend::Metal || !d.caps().tileMemory) return nullptr;
-    auto v = std::make_unique<TileResolve>(d, s);
-    if (!v->ok()) return nullptr;
-    return v;
+    @autoreleasepool {  // Metal calls outside a pass: the variant's own pool (native.h)
+        auto v = std::make_unique<TileResolve>(d, s);
+        if (!v->ok()) return nullptr;
+        return v;
+    }
 }
 
 bool nativeCopyWithinMetal(CommandEncoder* enc, Buffer* b, uint64_t src, uint64_t dst, uint64_t size) {
