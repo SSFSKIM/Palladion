@@ -1,0 +1,10 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "W-math.pdl",
+      "blob": "sha256:c6bedefdd8654f3697d0107c9461a20a6fdc47306cd764f98747ad28cb61bbc7",
+      "size": 3807260
+    }
+  ]
+}

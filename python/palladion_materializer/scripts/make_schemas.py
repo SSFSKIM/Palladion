@@ -71,9 +71,11 @@ requests = schema(
     "urn:palladion:schema:palladion.requests/1",
     "Palladion request manifest (palladion.requests/1)",
     "What a scene declares: one manifest per build, written by the builder, not committed. "
-    "Every value is a constant. Shape: C6-D6. " + NOFLOAT + " The library also checks what a "
-    "schema cannot: unique ids, asset sources naming a request of the right kind without cycles, "
-    "and conditioning combinations per model (CONDITIONING_UNSUPPORTED).",
+    "Every value is a constant. Shape: C6-D6. " + NOFLOAT + " This schema is structural: a document "
+    "it refuses, the library refuses too. Per-model capability checks are the library's alone, since "
+    "its model table is extended at run time: the spec fields and renditions a model takes, and "
+    "conditioning combinations per model (CONDITIONING_UNSUPPORTED). The library also checks unique "
+    "ids and asset sources naming a request of the right kind without cycles.",
     {"type": "object", "additionalProperties": False,
      "required": ["format", "project", "scene", "requests"],
      "properties": {

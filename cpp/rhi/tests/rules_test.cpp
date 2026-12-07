@@ -11,7 +11,7 @@
 namespace palladion::rhi::detail {
 namespace {
 
-struct Tex : Texture {
+struct Tex : TextureBase {
     explicit Tex(TextureDesc d) { desc = d; }
 };
 struct Buf : Buffer {
@@ -65,7 +65,7 @@ protected:
         BindGroupDesc gd;
         gd.layout = &layout;
         gd.entries = e;
-        ASSERT_TRUE(fillGroup(err, gd, &group));
+        ASSERT_TRUE(fillGroup(err, gd, &group, 64));
         pipe.layouts = {layout.info};
         pipe.vertexStrides = {16};
         pipe.usedGroups = 1;
@@ -163,7 +163,7 @@ TEST_F(Rules, TextureIsAnAttachmentOrABindingNeverBoth) {
     gd.layout = &layout;
     gd.entries = e;
     Group g;
-    ASSERT_TRUE(fillGroup(err, gd, &g));
+    ASSERT_TRUE(fillGroup(err, gd, &g, 64));
     ColorAttachment c;
     c.texture = &both;
     BindGroup* groups[] = {&g};
@@ -183,7 +183,7 @@ TEST_F(Rules, ReadOnlyDepthMayAlsoBeSampled) {
     gd.layout = &layout;
     gd.entries = e;
     Group g;
-    ASSERT_TRUE(fillGroup(err, gd, &g));
+    ASSERT_TRUE(fillGroup(err, gd, &g, 64));
     ColorAttachment c;
     c.texture = &color;
     BindGroup* groups[] = {&g};
@@ -227,14 +227,14 @@ TEST_F(Rules, GroupsMustMatchTheirLayout) {
     gd.layout = &layout;
     gd.entries = e;
     Group g;
-    EXPECT_FALSE(fillGroup(err, gd, &g));
+    EXPECT_FALSE(fillGroup(err, gd, &g, 64));
     gd.entries = {e, 1};  // binding 1 missing
-    EXPECT_FALSE(fillGroup(err, gd, &g));
+    EXPECT_FALSE(fillGroup(err, gd, &g, 64));
     Tex ms{tex("ms", kTexSampled | kTexRenderAttachment, 4)};
     e[0].texture = &ms;  // multisampled into a single-sample binding
     e[1].buffer = &counts;
     gd.entries = e;
-    EXPECT_FALSE(fillGroup(err, gd, &g));
+    EXPECT_FALSE(fillGroup(err, gd, &g, 64));
     EXPECT_EQ(err.count(), 3u);
 }
 
@@ -284,6 +284,67 @@ TEST_F(Rules, CopiesAreCheckedAgainstUsageAndBounds) {
     EXPECT_TRUE(checkClearBuffer(err, &dst, 4, 8));
     EXPECT_FALSE(checkClearBuffer(err, &dst, 2, 8));
     EXPECT_EQ(err.count(), 5u);
+}
+
+// Many uses (a table's first declaration) merge through an index by resource: the same result as the scan, in the
+// order each resource first appears, and a texture in two layout classes still reported.
+TEST_F(Rules, ManyUsesMergeByResource) {
+    std::vector<std::unique_ptr<Buf>> bufs;
+    for (int i = 0; i < 40; ++i) bufs.push_back(std::make_unique<Buf>(buf("b", kBufStorage)));
+    Tex t{tex("t", kTexSampled | kTexStorage)};
+    std::vector<Use> uses;
+    for (int pass = 0; pass < 2; ++pass)
+        for (auto& b : bufs) {
+            Use u;
+            u.buffer = b.get();
+            u.stages = pass ? kUseFragmentShader : kUseVertexShader;
+            u.access = kAccShaderRead;
+            uses.push_back(u);
+        }
+    Use sampled;
+    sampled.texture = &t;
+    sampled.stages = kUseFragmentShader;
+    sampled.state = TextureState::Sampled;
+    Use storage = sampled;
+    storage.state = TextureState::CopyDst;
+    storage.write = true;
+    uses.push_back(sampled);
+    uses.push_back(storage);
+    EXPECT_EQ(mergeUses(uses), &t) << "a texture in two layout classes";
+    ASSERT_EQ(uses.size(), 41u);
+    for (size_t i = 0; i < 40; ++i) {
+        EXPECT_EQ(uses[i].buffer, bufs[i].get());
+        EXPECT_EQ(uses[i].stages, uint32_t(kUseVertexShader | kUseFragmentShader));
+    }
+    EXPECT_TRUE(uses[40].write);
+}
+
+TEST_F(Rules, ANullVertexOrIndexBufferIsRefusedAtPassBegin) {
+    Buffer* vbs[] = {&verts, nullptr};
+    Buffer* ibs[] = {nullptr};
+    ColorAttachment ca[1];
+    ca[0].texture = &color;
+    RenderPassDesc rp;
+    rp.color = ca;
+    rp.vertexBuffers = vbs;
+    rp.indexBuffers = ibs;
+    rp.label = "p";
+    PassRules rules;
+    rules.beginRender(err, rp);
+    EXPECT_EQ(err.count(), 2u) << "one null vertex buffer and one null index buffer";
+}
+
+TEST_F(Rules, ACopyToABufferStartsAtAWholeTexel) {
+    Buf dst{buf("dst", kBufCopyDst | kBufReadback, 512 * 64)};
+    Tex half{tex("half", kTexCopySrc, 1, Format::RGBA16Float)};
+    Tex r8{tex("r8", kTexCopySrc, 1, Format::R8Unorm)};
+    Tex depth{tex("depth", kTexRenderAttachment | kTexCopySrc, 1, Format::Depth32Float)};
+    EXPECT_TRUE(checkCopyTextureToBuffer(err, &half, &dst, 8, 512));
+    EXPECT_FALSE(checkCopyTextureToBuffer(err, &half, &dst, 4, 512));  // half an 8-byte texel
+    EXPECT_TRUE(checkCopyTextureToBuffer(err, &r8, &dst, 1, 256));
+    EXPECT_TRUE(checkCopyTextureToBuffer(err, &depth, &dst, 4, 256));
+    EXPECT_FALSE(checkCopyTextureToBuffer(err, &depth, &dst, 2, 256));  // depth: multiples of 4
+    EXPECT_EQ(err.count(), 2u);
 }
 
 TEST_F(Rules, ADepthWritingPipelineIsRefusedInAReadOnlyDepthPass) {
@@ -338,7 +399,7 @@ TEST_F(Rules, GroupsAndPipelinesOutliveTheirLayoutObject) {
     gd.layout = l;
     gd.entries = e;
     Group g;
-    ASSERT_TRUE(fillGroup(err, gd, &g));
+    ASSERT_TRUE(fillGroup(err, gd, &g, 64));
     BindGroupLayout* ls[] = {l};
     RenderPipelineBase p;
     p.layouts = layoutRefs(ls);

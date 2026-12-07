@@ -29,24 +29,25 @@ pub(crate) struct Face {
 }
 
 /// The allowlist: every font the library links and resolves families against, and the
-/// one place a face enters. Palladion Math is New Computer Modern Math with classic TeX
-/// script parameters, renamed and committed (fonts/README-PalladionMath.txt). Latin
-/// Modern Roman 10 is GUST's release, unmodified and never committed: build.rs finds it
-/// in the dependency install (deps.d/k3.lock pins the archive by hash).
+/// one place a face enters. Both families are GUST-licensed faces patched to Computer
+/// Modern's metrics, renamed and committed: Palladion Math is New Computer Modern Math
+/// (fonts/README-PalladionMath.txt), Palladion Text is Latin Modern Roman 10 with
+/// Computer Modern's kerns, generated from the archive deps.d/k3.lock pins
+/// (fonts/README-PalladionText.txt).
 pub(crate) const FACES: &[Face] = &[
     Face { bytes: include_bytes!("../fonts/PalladionMath-Regular.otf"), postscript: "PalladionMath-Regular", licence: Licence::Gust },
-    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_REGULAR")), postscript: "LMRoman10-Regular", licence: Licence::Gust },
-    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_BOLD")), postscript: "LMRoman10-Bold", licence: Licence::Gust },
-    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_ITALIC")), postscript: "LMRoman10-Italic", licence: Licence::Gust },
-    Face { bytes: include_bytes!(env!("PLD_LMROMAN10_BOLDITALIC")), postscript: "LMRoman10-BoldItalic", licence: Licence::Gust },
+    Face { bytes: include_bytes!("../fonts/PalladionText-Regular.otf"), postscript: "PalladionText-Regular", licence: Licence::Gust },
+    Face { bytes: include_bytes!("../fonts/PalladionText-Bold.otf"), postscript: "PalladionText-Bold", licence: Licence::Gust },
+    Face { bytes: include_bytes!("../fonts/PalladionText-Italic.otf"), postscript: "PalladionText-Italic", licence: Licence::Gust },
+    Face { bytes: include_bytes!("../fonts/PalladionText-BoldItalic.otf"), postscript: "PalladionText-BoldItalic", licence: Licence::Gust },
 ];
 
 pub(crate) const MATH_FAMILY: &str = "Palladion Math";
 /// The text family when a request names none, and the face of text inside equations
-/// (`\text{}` and its kin): Latin Modern Roman 10, the Computer Modern that LaTeX and
-/// Manim's `Tex` set text in (C1 FD13). Non-Latin scripts are not covered; a character
+/// (`\text{}` and its kin): Latin Modern Roman 10 with Computer Modern's kerns, the
+/// Computer Modern that LaTeX and Manim's `Tex` set text in (C1 FD13). Non-Latin scripts are not covered; a character
 /// no linked face has is an error (`ErrorKind::Glyph`).
-pub(crate) const TEXT_FAMILY: &str = "Latin Modern Roman";
+pub(crate) const TEXT_FAMILY: &str = "Palladion Text";
 /// Every request is typeset at this size, so 1 em = 10 pt (Manim's reference size).
 pub(crate) const EM_PT: f64 = 10.0;
 

@@ -148,7 +148,7 @@ TEST(TypesetCache, KeysCoverTheBuildAndEveryField) {
   EXPECT_TRUE(changed([](auto& in) { in.flags = 1; }));
   EXPECT_TRUE(changed([](auto& in) { in.weight = 700; }));
   EXPECT_TRUE(changed([](auto& in) { in.wrap_width = -0.0f; }));
-  EXPECT_TRUE(changed([](auto& in) { in.font = "Latin Modern Roman"; }));
+  EXPECT_TRUE(changed([](auto& in) { in.font = "Palladion Text"; }));
   EXPECT_TRUE(changed([](auto& in) { in.source = "x^3"; }));
   // Fields are length-delimited: moving a byte between font and source changes the key.
   EXPECT_NE(cache.key({2, 0, 0, 0.0f, "ab", "c"}), cache.key({2, 0, 0, 0.0f, "a", "bc"}));

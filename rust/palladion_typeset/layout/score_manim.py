@@ -1,21 +1,30 @@
 """Equation layout against Manim's own LaTeX output: S2's second-registration measure,
 through the production library (C1 FD13, FD15; K3 M1b and K3.b).
 
-usage: score_manim.py SAMPLE_JSON OUT_DIR --bin PLD_TYPESET_CORPUS
+usage: score_manim.py SAMPLE_JSON --bin PLD_TYPESET_CORPUS [--rows]
 
 SAMPLE_JSON is a drawn sample, {"population": N, "sample": [{"tex", "rep", "groups",
 "pre"}]}: the strings, the owner's Tex-cache .tex path holding each (its .svg beside it is
 Manim's own latex -> dvisvgm output), the byte ranges of its MathTex substrings, and the
-preamble's packages. S2 drew its 200 strings into such a file; this tool never draws. The
-owner's material is read where it lies, OUT_DIR must be outside the repository, and only
-the printed figures (counts and rates, no strings or paths) may be committed.
+preamble's packages. S2 drew its 200 strings into such a file; this tool never draws.
 
-Measure (S2 findings 3.3 and 3.3a): ink boxes on both sides, origin at the ink's left edge
-and the first line's baseline, em = 10 pt on our side and 9.9626 bp in the SVG. The
-baseline is the y of the SVG <use> of the first top-level character atom, found through
-provenance; without one, both sides take the ink box's vertical centre. A string passes
-when ink width and ink height are within 5% and every substring's centre is within
-0.15 em of the same substring's centre in the SVG.
+The owner's material is read where it lies. The tool prints aggregate figures (counts and
+rates, no strings or paths), the only output that may be committed. With --rows it also
+writes per-string results into a fresh private run directory it creates under
+~/.local/share/palladion-k3/; no output path is accepted. Without the sample, or without
+any of the references it names, the tool says so on stderr and exits with SKIPPED (77).
+
+Measure (S2 findings 3.3 and 3.3a): ink boxes on both sides from curve extrema, origin
+at the ink's left edge and the first line's baseline, em = 10 pt on our side and
+9.9626 bp in the SVG. The baseline is the y of the SVG <use> of the first top-level
+character atom, found through provenance; without one, both sides take the ink box's
+vertical centre. A string passes when ink width and ink height are within 5% and every
+substring's centre is within 0.15 em of the same substring's centre in the SVG.
+
+The rate is over every drawn string (FD15: 90% of 200): a string the library fails to
+typeset counts as a failure, by its error class. A reference that is missing or holds
+geometry this reader does not bound (transforms, arcs, styles, other elements) aborts
+the run instead of producing a score.
 """
 import collections
 import json
@@ -24,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 EM_BP = 10 * 72 / 72.27
@@ -128,24 +138,64 @@ def path_bbox(d):
     return (min(xs), min(ys), max(xs), max(ys)) if xs else None
 
 
+class BrokenReference(Exception):
+    """A reference SVG is missing or holds geometry this reader does not bound."""
+
+
+# What dvisvgm writes for these references, and all this reader bounds: anything else
+# (a transform, a stroke, a style, another element) would move ink it does not see.
+SVG_ALLOWED = {
+    "svg": {"width", "height", "viewBox", "version"},
+    "defs": set(),
+    "g": {"id"},
+    "path": {"d", "id"},
+    "use": {"href", "x", "y"},
+    "rect": {"x", "y", "width", "height"},
+}
+
+
+def check_svg(root, path):
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag not in SVG_ALLOWED:
+            raise BrokenReference(f"{path}: unsupported element <{tag}>")
+        extra = {a.split("}")[-1] for a in el.attrib} - SVG_ALLOWED[tag]
+        if extra:
+            raise BrokenReference(f"{path}: unsupported attribute(s) {sorted(extra)} on <{tag}>")
+        if tag == "path":
+            bad = set(re.findall(r"[A-Za-z]", el.get("d", ""))) - set("MmLlHhVvCcSsQqTtZz")
+            if bad:
+                raise BrokenReference(f"{path}: unsupported path command(s) {sorted(bad)}")
+
+
 def svg_measure(path, hint=None):
-    root = ET.parse(path).getroot()
+    if not os.path.isfile(path):
+        raise BrokenReference(f"{path}: missing")
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as e:
+        raise BrokenReference(f"{path}: {e}") from e
+    check_svg(root, path)
     defs = {}
     for p in root.iter("{http://www.w3.org/2000/svg}path"):
         if p.get("id"):
             defs[p.get("id")] = path_bbox(p.get("d", ""))
     boxes = []  # (substring group id or None, x0, y0, x1, y1), SVG y down
     uses = []
+    ids = set()  # every group id in the file, inked or not
 
     def walk(el, gid):
         tag = el.tag.split("}")[1]
         if tag == "g" and el.get("id"):
             gid = el.get("id")
+            ids.add(gid)
         if tag == "defs":
             return
         if tag == "use":
             ref = (el.get("{http://www.w3.org/1999/xlink}href") or el.get("href") or "")[1:]
-            bb = defs.get(ref)
+            if ref not in defs:
+                raise BrokenReference(f"{path}: <use> of an unknown glyph {ref!r}")
+            bb = defs[ref]
             ux, uy = float(el.get("x", 0)), float(el.get("y", 0))
             uses.append((ref, ux, uy))
             if bb:
@@ -162,7 +212,7 @@ def svg_measure(path, hint=None):
 
     walk(root, None)
     if not boxes:
-        return None
+        raise BrokenReference(f"{path}: no ink")
     # dvisvgm names glyphs g<font>-<code>; the hint is (code, occurrence in x order).
     base, how = None, "fallback-centre"
     if hint:
@@ -184,7 +234,15 @@ def svg_measure(path, hint=None):
         base = (y0 + y1) / 2
     em = lambda v: v / EM_BP
     cent = {g: (em((v[0] + v[2]) / 2 - x0), em(base - (v[1] + v[3]) / 2)) for g, v in groups.items()}
-    return {"w": em(x1 - x0), "h": em(y1 - y0), "groups": cent, "base_how": how}
+    return {"w": em(x1 - x0), "h": em(y1 - y0), "groups": cent, "ids": ids, "base_how": how}
+
+
+def check_groups(sv, registered, path):
+    """Every registered substring must be a group of the reference: absent means the
+    reference is not the string's (abort); present without ink is a real empty substring."""
+    absent = [g for g in registered if g not in sv["ids"]]
+    if absent:
+        raise BrokenReference(f"{path}: registered substring group(s) {absent} absent")
 
 
 # --- our side ---------------------------------------------------------------------------
@@ -260,27 +318,33 @@ def our_measure(r, groups, centre):
 
 
 def score(sample, ours):
+    """One row per drawn string. A string the library fails is a failure of its error
+    class; a broken reference raises BrokenReference (the run is not scored)."""
     rows = []
     for k, s in enumerate(sample):
         t = ours[k]
         rec = {"k": k, "n_groups": len(s["groups"]), "pre": s["pre"], "multiline": "\\\\" in s["tex"]}
-        if t["status"] != "ok":
-            rec["status"] = "ours-failed:" + t["status"]
+        svg = reference(s)
+        registered = [g for g, _, _ in s["groups"]]
+        if t["status"] != "ok" or not t["items"]:
+            check_groups(svg_measure(svg), registered, svg)  # the reference must hold even where ours failed
+            cls = t["status"] if t["status"] != "ok" else "empty"
+            rec.update(status="ours-failed", reasons=["production-" + cls], passed=False, fonts=[])
             rows.append(rec)
             continue
         hint = baseline_hint(t)
-        svg = os.path.realpath(s["rep"])[:-4] + ".svg"
         sv = svg_measure(svg, hint)
-        tm = our_measure(t, s["groups"], centre=(not sv or sv["base_how"] != "glyph"))
-        rec["base_how"] = sv["base_how"] if sv else None
-        if not sv or not tm:
-            rec["status"] = "unmeasurable"
-            rows.append(rec)
-            continue
-        dw = abs(tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0
-        dh = abs(tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
-        worst, missing = 0.0, []
-        for g in sorted(set(sv["groups"]) | set(tm["groups"])):
+        check_groups(sv, registered, svg)
+        tm = our_measure(t, s["groups"], centre=sv["base_how"] != "glyph")
+        rec["base_how"] = sv["base_how"]
+        sw = (tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0  # signed: ours wider is positive
+        sh = (tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
+        dw, dh = abs(sw), abs(sh)
+        worst, missing, empty = 0.0, [], 0
+        for g in registered:
+            if g not in sv["groups"] and g not in tm["groups"]:
+                empty += 1  # an empty substring on both sides
+                continue
             if g not in sv["groups"] or g not in tm["groups"]:
                 missing.append(g)
                 continue
@@ -288,61 +352,126 @@ def score(sample, ours):
             worst = max(worst, math.hypot(a[0] - b[0], a[1] - b[1]))
         reasons = [n for n, bad in (("width", dw > TOL_SIZE), ("height", dh > TOL_SIZE),
                                     ("group-position", worst > TOL_POS), ("group-missing", bool(missing))) if bad]
-        rec.update(status="scored", dw=dw, dh=dh, worst_em=worst, missing=missing, reasons=reasons,
+        rec.update(status="scored", dw=dw, dh=dh, sw=sw, sh=sh, worst_em=worst, missing=missing, empty_groups=empty, reasons=reasons,
                    passed=not reasons, fonts=sorted({i["font"] for i in t["items"] if i["font"]}))
         rows.append(rec)
     return rows
 
 
 def summarize(population, rows):
+    """Figures over every drawn row: the rate's denominator is the draw."""
     sc = [r for r in rows if r["status"] == "scored"]
+    failed = [r for r in rows if not r["passed"]]
     return {
         "population": population,
         "n": len(rows),
-        "scored": len(sc),
-        "pass": sum(r["passed"] for r in sc),
-        "rate": sum(r["passed"] for r in sc) / len(sc) if sc else None,
-        "fail_reasons": dict(collections.Counter(x for r in sc for x in r["reasons"])),
-        "failed_strings_by_reasons": dict(collections.Counter("+".join(r["reasons"]) for r in sc if r["reasons"])),
-        "not_scored": dict(collections.Counter(r["status"] for r in rows if r["status"] != "scored")),
-        "multi_group": sum(1 for r in sc if r["n_groups"] > 1),
-        "multi_group_pass": sum(1 for r in sc if r["n_groups"] > 1 and r["passed"]),
+        "pass": sum(r["passed"] for r in rows),
+        "rate": sum(r["passed"] for r in rows) / len(rows) if rows else None,
+        "fail": len(failed),
+        "fail_reasons": dict(collections.Counter(x for r in failed for x in r["reasons"])),
+        "failed_strings_by_reasons": dict(collections.Counter("+".join(r["reasons"]) for r in failed)),
+        "production_failures": dict(collections.Counter(r["reasons"][0] for r in rows if r["status"] == "ours-failed")),
+        "measured": len(sc),
+        "empty_groups": sum(r.get("empty_groups", 0) for r in sc),
+        "multi_group": sum(1 for r in rows if r["n_groups"] > 1),
+        "multi_group_pass": sum(1 for r in rows if r["n_groups"] > 1 and r["passed"]),
         "baseline_from_glyph": sum(1 for r in sc if r.get("base_how") == "glyph"),
-        "nonstandard_preamble": sum(1 for r in sc if set(r["pre"]) - {"english", "babel", "amsmath", "amssymb"}),
+        "nonstandard_preamble": sum(1 for r in rows if set(r["pre"]) - {"english", "babel", "amsmath", "amssymb"}),
         "fonts_drawn": dict(collections.Counter(f for r in sc for f in r["fonts"])),
+        "failure_profile": profile(failed),
     }
 
 
-def inside_repository(path):
-    here = os.path.dirname(os.path.abspath(__file__))
-    top = subprocess.run(["git", "-C", here, "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
-    p = os.path.realpath(path)
-    return bool(top) and (p == os.path.realpath(top) or p.startswith(os.path.realpath(top) + os.sep))
+TEXT_FACE = "PalladionText-"  # the text face's PostScript names (src/world.rs, FACES)
 
 
-def main():
-    args = sys.argv[1:]
-    if len(args) != 4 or args[2] != "--bin":
-        sys.exit(__doc__)
-    sample_path, out_dir, binary = args[0], args[1], args[3]
-    if inside_repository(out_dir):
-        sys.exit(f"{out_dir} is inside the repository; the results name owner material and stay outside it")
-    os.makedirs(out_dir, exist_ok=True)
-    S = json.load(open(sample_path))
+def profile(failed):
+    """What the measures say about the failures, without their strings: the direction of
+    each size failure, and the subgroups the failures fall in."""
+    sc = [r for r in failed if r["status"] == "scored"]
+    side = lambda v, pos, neg: pos if v > 0 else neg
+    return {
+        "width": dict(collections.Counter(side(r["sw"], "ours-wider", "ours-narrower") for r in sc if "width" in r["reasons"])),
+        "height": dict(collections.Counter(side(r["sh"], "ours-taller", "ours-shorter") for r in sc if "height" in r["reasons"])),
+        "position_em": dict(collections.Counter(
+            "0.15-0.25" if r["worst_em"] <= 0.25 else "0.25-0.5" if r["worst_em"] <= 0.5 else "over-0.5"
+            for r in sc if "group-position" in r["reasons"])),
+        "set_text": sum(1 for r in sc if any(f.startswith(TEXT_FACE) for f in r["fonts"])),
+        "multiline": sum(1 for r in failed if r["multiline"]),
+        "multi_group": sum(1 for r in failed if r["n_groups"] > 1),
+        "nonstandard_preamble": sum(1 for r in failed if set(r["pre"]) - {"english", "babel", "amsmath", "amssymb"}),
+        "baseline_fallback": sum(1 for r in sc if r.get("base_how") != "glyph"),
+    }
+
+
+RUNS = os.path.expanduser("~/.local/share/palladion-k3")
+SKIPPED = 77
+
+
+def reference(s):
+    """The .svg Manim rendered beside a sample entry's .tex."""
+    return os.path.realpath(s["rep"])[:-4] + ".svg"
+
+
+def skip(reason):
+    """Without the owner's data there is nothing to score: say so, loudly, and exit 77.
+    (Data that is present but partial or broken still aborts the run: BrokenReference.)"""
+    print(f"SKIPPED: {reason}", file=sys.stderr)
+    raise SystemExit(SKIPPED)
+
+
+def make_run_dir(base=RUNS, prefix="manim"):
+    """A fresh private directory (0700) for one run's per-string results, created by
+    this tool under `base`; an existing entry is never reused."""
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    for n in range(100):
+        d = os.path.join(base, f"{prefix}-{stamp}-{os.getpid()}-{n}")
+        try:
+            os.mkdir(d, 0o700)
+            return d
+        except FileExistsError:
+            continue
+    raise SystemExit(f"no fresh run directory under {base}")
+
+
+def write_new(path, text):
+    """Write a file that must not exist yet, never through a symbolic link."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+
+
+def main(argv):
+    rows_wanted = "--rows" in argv
+    args = [a for a in argv if a != "--rows"]
+    if len(args) != 3 or args[1] != "--bin":
+        raise SystemExit(__doc__)
+    sample_path, binary = args[0], args[2]
+    if not os.path.isfile(sample_path):
+        skip(f"the sample {os.path.basename(sample_path)} is not on this machine")
+    with open(sample_path) as f:
+        S = json.load(f)
     sample = S["sample"]
+    if sample and not any(os.path.isfile(reference(s)) for s in sample):
+        skip("the owner's Tex cache the sample names is not on this machine")
     lines = "".join(json.dumps({"id": k, "tex": s["tex"]}) + "\n" for k, s in enumerate(sample))
     run = subprocess.run([binary, "items"], input=lines, capture_output=True, text=True, check=True)
     ours = [json.loads(l) for l in run.stdout.splitlines()]
     assert len(ours) == len(sample) and all(o["id"] == k for k, o in enumerate(ours))
-    rows = score(sample, ours)
-    with open(os.path.join(out_dir, "scores.jsonl"), "w") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
+    try:
+        rows = score(sample, ours)
+    except BrokenReference as e:
+        raise SystemExit(f"reference input broken, no score: {e}")
     summ = summarize(S["population"], rows)
-    with open(os.path.join(out_dir, "summary.json"), "w") as f:
-        json.dump(summ, f, indent=1)
-    print(json.dumps(summ, indent=1))
+    text = json.dumps(summ, indent=1)
+    if rows_wanted:
+        d = make_run_dir()
+        write_new(os.path.join(d, "scores.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
+        write_new(os.path.join(d, "summary.json"), text)
+        print(f"per-string results: {d}", file=sys.stderr)
+    print(text)
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

@@ -275,6 +275,27 @@ TEST_F(Basics, ApiResolveAveragesCoveredSamples) {
     recordFrame("api-resolve", W, H, px, 256);
 }
 
+// Uploads are recorded at submit. A buffer and a texture destroyed with theirs still pending must not be reached
+// through freed objects (the sanitize build sees it), and the uploads around them still land.
+TEST_F(Basics, AResourceDestroyedWithItsUploadPendingIsSafe) {
+    std::vector<uint32_t> v(64);
+    for (uint32_t i = 0; i < 64; ++i) v[i] = i * 5u + 1u;
+    Buffer* gone = dev().createBuffer({256, kBufStorage | kBufCopyDst, "destroyed-buffer"});
+    Texture* goneTexture = dev().createTexture({Format::RGBA8Unorm, 8, 8, 1, kTexSampled | kTexCopyDst, "destroyed-texture"});
+    Buffer* kept = buffer(256, kBufCopySrc | kBufCopyDst, "kept");
+    Buffer* keptRead = buffer(256, kBufReadback | kBufCopyDst, "kept-read");
+    ASSERT_TRUE(gone && goneTexture && kept && keptRead);
+    dev().writeBuffer(gone, 0, v.data(), 256);
+    dev().writeTexture(goneTexture, v.data(), 32);  // its layout change is pending too
+    dev().writeBuffer(kept, 0, v.data(), 256);
+    dev().destroy(gone);
+    dev().destroy(goneTexture);
+    CommandEncoder* enc = dev().beginCommands();
+    enc->copyBufferToBuffer(kept, 0, keptRead, 0, 256);
+    dev().wait(dev().submit(enc));
+    EXPECT_EQ(std::memcmp(read<uint32_t>(keptRead), v.data(), 256), 0);
+}
+
 TEST_F(Basics, SubmitDoesNotBlockAndCompletionIsNotifiedInOrder) {
     const uint32_t u[4] = {0, 0, 1, 3u << 20};  // ~3e6 dependent steps on one GPU thread
     Buffer* ubo = buffer(sizeof u, kBufUniform, "u", u);

@@ -1,0 +1,68 @@
+# K5's jobs (C1 FD2): Tier 0 — cpp/curve, cpp/render/tier0, perf/tools/pdl. Its unit tests
+# (curve, pattern, strip builder, resolve mirror, determinism across 1, 8 and 28 threads, the PDL
+# importer, one frame of each fixture end to end) run in K0's `unit` and `unit-sanitize`.
+
+[[job]]
+# Tier 0 against K4's exact-area reference on S1's four fixtures, four frames at 1080p and 4K,
+# within FD15: hybrid64 judged, analytic and mask64 measured (perf/tools/pdl/judge_fixtures.py).
+name = "reference"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = 'python3 perf/tools/pdl/judge_fixtures.py --bin build/release/bin --json "$PALLADION_ARTIFACTS/tier0-fixtures.json"'
+groups = ["premerge"]
+
+[[job]]
+# The hash of every strip buffer and resolved overlay over the four fixtures, their frames, both
+# scales, the three modes, wide tiles 8 to 64 and 1, 8 and 28 threads, and of the sample
+# patterns (perf/tools/pdl/tier0_hashes.py, which forwards no child output). Fails when thread
+# counts disagree on this host; `tier0-strip-identity` compares hosts.
+name = "tier0-strip-hashes"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 perf/tools/pdl/tier0_hashes.py --bin build/release/bin --scales 1,2 --out "$PALLADION_ARTIFACTS/hashes.tsv"'
+groups = ["premerge"]
+
+[[job]]
+# The Mac's NEON build and the L4's AVX2 build write identical strip buffers (FD1, FD9). 1154 lines:
+# 2 patterns + 4 fixtures x 4 frames x 2 scales x 3 modes x 4 widths x 3 thread counts. The
+# comparison prints no input path, whatever fails (tier0_hashes.py --compare).
+name = "tier0-strip-identity"
+hosts = ["cross"]
+consumes = [{ job = "tier0-strip-hashes", hosts = ["mac", "l4"] }]
+run = 'python3 perf/tools/pdl/tier0_hashes.py --compare "$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" "$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" --lines 1154'
+groups = ["premerge"]
+
+[[job]]
+# Gate K5.b: Tier 0's GPU resolve against its CPU mirror within FD15 (colour within one code, b_s
+# and entity indices identical) on the four fixtures, frames 0-3 at 1080p and 4K, in every mode and
+# wide-tile width, every width bit-identical to every other (so the width stays outside the preset
+# key, FD8), under the backend's validation with zero errors: Metal on the mini, Vulkan on the L4.
+# Frames and the b_s and entity hashes land in the artifacts for `tier0-xbackend`. The resolve's
+# unit tests (Y5 from a snapshot, frames in flight against oracle mode) run in K0's gpu-smoke.
+name = "tier0-gpu"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 perf/tools/pdl/gpu_check.py --bin build/release/bin --out "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 20
+
+[[job]]
+# K5's member of xbackend (FD15: Metal against Vulkan for 2D, every pixel within one code): the
+# GPU resolve's frames (colour and b_s) from the mini against the L4's, and their b_s and entity
+# hashes equal, after checking that both hosts hold every expected case (perf/tools/pdl/xbackend_check.py).
+name = "tier0-xbackend"
+hosts = ["cross"]
+consumes = [{ job = "tier0-gpu", hosts = ["mac", "l4"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && python3 perf/tools/pdl/xbackend_check.py --compare build/release/bin/pld-compare --inputs "$PALLADION_GATE_INPUTS/tier0-gpu" --out "$PALLADION_ARTIFACTS/tier0-xbackend.json"'
+groups = ["xbackend", "premerge"]
+
+[[job]]
+# W-math replayed through production Tier 0 (FD16, a measurement and not in premerge: the capture
+# is the owner's and is read only from the blob store). Timed under the machine's measurement lock,
+# validation off; the job's output is the figures (perf/tools/pdl/replay.sh).
+name = "tier0-replay"
+hosts = ["mini", "l4"]
+timed = true
+blobs = "ci/blobs/k5.json"
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-tier0-gpu > /dev/null && perf/tools/pdl/replay.sh "$PALLADION_GATE_BLOBS/W-math.pdl" "$PALLADION_ARTIFACTS"'
+timeout = 90

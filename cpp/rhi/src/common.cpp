@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 
 namespace palladion::rhi {
 
@@ -66,7 +67,9 @@ ShaderModule* createShaderModule(Device& dev, const ShaderSource& src) {
     ShaderModuleDesc d;
     d.entryPoints = src.entryPoints;
     d.label = src.name;
-    if (dev.caps().backend == Backend::Metal)
+    if (dev.caps().backend == Backend::Metal && dev.caps().spirvCrossMsl)
+        d.codePerEntry = src.mslSpirvCross;
+    else if (dev.caps().backend == Backend::Metal)
         d.code = std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(src.msl.data()), src.msl.size());
     else
         d.code = src.spirv;
@@ -108,6 +111,18 @@ const BindGroupLayoutEntry* LayoutInfo::find(uint32_t binding) const {
     return nullptr;
 }
 
+uint32_t argumentSlot(const LayoutInfo& l, uint32_t binding) {
+    uint32_t slot = binding;
+    for (const BindGroupLayoutEntry& e : l.entries)
+        if (e.binding < binding && e.arrayCount > 1) slot += e.arrayCount - 1;
+    return slot;
+}
+uint32_t argumentSlots(const LayoutInfo& l) {
+    uint32_t end = 0;
+    for (const BindGroupLayoutEntry& e : l.entries) end = std::max(end, argumentSlot(l, e.binding) + std::max(1u, e.arrayCount));
+    return end;
+}
+
 bool checkTextureDesc(Errors& err, const TextureDesc& d, const Caps& caps) {
     if (d.format == Format::Undefined || d.width == 0 || d.height == 0 || d.usage == 0) {
         err.report("texture '%s': a format, a size and a usage are required", d.label);
@@ -124,6 +139,55 @@ bool checkTextureDesc(Errors& err, const TextureDesc& d, const Caps& caps) {
     }
     if ((d.usage & kTexStorage) && formatInfo(d.format).depth) {
         err.report("texture '%s': a depth texture cannot be a storage texture", d.label);
+        return false;
+    }
+    uint32_t maxMips = 1;
+    while ((std::max(d.width, d.height) >> maxMips) > 0) ++maxMips;
+    const bool layersOk = d.dimension == TextureDimension::D2        ? d.arrayLayers == 1
+                          : d.dimension == TextureDimension::Cube    ? d.arrayLayers == 6 && d.width == d.height
+                                                                     : d.arrayLayers >= 1;
+    if (d.mipLevels == 0 || d.mipLevels > maxMips || !layersOk ||
+        (d.sampleCount > 1 && (d.mipLevels > 1 || d.dimension != TextureDimension::D2))) {
+        err.report("texture '%s': %u mips and %u layers do not fit its size, dimension and sample count", d.label,
+                   d.mipLevels, d.arrayLayers);
+        return false;
+    }
+    return true;
+}
+
+bool checkTextureViewDesc(Errors& err, const TextureBase& t, const TextureViewDesc& v) {
+    const TextureDesc& d = t.desc;
+    const bool cube = v.arrayLayers == 6 && d.dimension == TextureDimension::Cube;  // only a Cube is cube-compatible
+    const bool layersOk = v.dimension == TextureDimension::D2     ? v.arrayLayers == 1
+                          : v.dimension == TextureDimension::Cube ? cube
+                                                                  : v.arrayLayers >= 1;
+    // Compared by subtraction: the sums could wrap.
+    if (t.root != &t || t.imported || v.mipLevels == 0 || v.baseMip >= d.mipLevels ||
+        v.mipLevels > d.mipLevels - v.baseMip || !layersOk || v.baseLayer >= d.arrayLayers ||
+        v.arrayLayers > d.arrayLayers - v.baseLayer || (d.sampleCount > 1 && v.dimension != TextureDimension::D2)) {
+        err.report("texture view '%s' of '%s': mips %u+%u and layers %u+%u as %s do not fit the texture (a view is "
+                   "made of a texture, not of a view or an imported surface; a cube view of a cube texture)",
+                   v.label, d.label, v.baseMip, v.mipLevels, v.baseLayer, v.arrayLayers,
+                   v.dimension == TextureDimension::D2 ? "2D" : v.dimension == TextureDimension::Cube ? "a cube" : "an array");
+        return false;
+    }
+    return true;
+}
+
+TextureDesc viewDesc(const TextureBase& t, const TextureViewDesc& v) {
+    TextureDesc d = t.desc;
+    d.width = mipSize(d.width, v.baseMip);
+    d.height = mipSize(d.height, v.baseMip);
+    d.mipLevels = v.mipLevels;
+    d.arrayLayers = v.arrayLayers;
+    d.dimension = v.dimension;
+    d.label = v.label;
+    return d;
+}
+
+bool checkSamplerDesc(Errors& err, const SamplerDesc& d) {
+    if (!(d.minLod >= 0.0f) || !(d.maxLod >= d.minLod)) {
+        err.report("sampler '%s': the level-of-detail range [%g, %g] is empty", d.label, double(d.minLod), double(d.maxLod));
         return false;
     }
     return true;
@@ -147,7 +211,7 @@ bool checkLayoutDesc(Errors& err, const BindGroupLayoutDesc& d) {
     return true;
 }
 
-bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g) {
+bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g, uint32_t maxArrayCount) {
     if (!d.layout) {
         err.report("bind group '%s': no layout", d.label);
         return false;
@@ -155,75 +219,116 @@ bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g) {
     const LayoutInfo* layout = static_cast<const LayoutBase*>(d.layout)->info.get();
     g->layout = static_cast<const LayoutBase*>(d.layout)->info;
     g->resources.clear();
+    g->hasTable = false;
     std::vector<BindGroupLayoutEntry> sorted = layout->entries;
     std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.binding < b.binding; });
-    for (const BindGroupLayoutEntry& le : sorted) {
-        const BindGroupEntry* e = nullptr;
-        for (const BindGroupEntry& x : d.entries)
-            if (x.binding == le.binding) {
-                if (e) {
-                    err.report("bind group '%s': binding %u is given twice", d.label, le.binding);
-                    return false;
-                }
-                e = &x;
-            }
-        if (!e) {
-            err.report("bind group '%s': binding %u of its layout is not given", d.label, le.binding);
-            return false;
-        }
-        GroupResource r;
-        r.type = le.type;
-        r.visibility = le.visibility;
-        switch (le.type) {
-            case BindingType::UniformBuffer:
-            case BindingType::StorageBufferReadOnly:
-            case BindingType::StorageBuffer: {
-                const uint32_t need = le.type == BindingType::UniformBuffer ? kBufUniform : kBufStorage;
-                if (!e->buffer || !(e->buffer->desc.usage & need)) {
-                    err.report("bind group '%s': binding %u needs a buffer with %s usage", d.label, le.binding,
-                               need == kBufUniform ? "uniform" : "storage");
-                    return false;
-                }
-                if (e->offset + e->size > e->buffer->desc.size || e->offset >= e->buffer->desc.size) {
-                    err.report("bind group '%s': binding %u's range lies outside buffer '%s'", d.label, le.binding,
-                               e->buffer->desc.label);
-                    return false;
-                }
-                r.buffer = e->buffer;
-                break;
-            }
-            case BindingType::Texture:
-            case BindingType::StorageTexture: {
-                const bool storage = le.type == BindingType::StorageTexture;
-                Texture* t = e->texture;
-                if (!t || !(t->desc.usage & (storage ? kTexStorage : kTexSampled))) {
-                    err.report("bind group '%s': binding %u needs a texture with %s usage", d.label, le.binding,
-                               storage ? "storage" : "sampled");
-                    return false;
-                }
-                if ((t->desc.sampleCount > 1) != (!storage && le.multisampled)) {
-                    err.report("bind group '%s': binding %u is %s but texture '%s' has %u samples", d.label,
-                               le.binding, le.multisampled ? "multisampled" : "single-sample", t->desc.label,
-                               t->desc.sampleCount);
-                    return false;
-                }
-                r.texture = t;
-                break;
-            }
-            case BindingType::Sampler:
-                if (!e->sampler) {
-                    err.report("bind group '%s': binding %u needs a sampler", d.label, le.binding);
-                    return false;
-                }
-                break;
-        }
-        g->resources.push_back(r);
-    }
+    // The entries by binding and element: one lookup each, however large a table.
+    std::unordered_map<uint64_t, const BindGroupEntry*> given;
+    given.reserve(d.entries.size());
     for (const BindGroupEntry& x : d.entries)
-        if (!layout->find(x.binding)) {
-            err.report("bind group '%s': binding %u is not in its layout", d.label, x.binding);
+        if (!given.emplace(uint64_t(x.binding) << 32 | x.arrayElement, &x).second) {
+            err.report("bind group '%s': binding %u element %u is given twice", d.label, x.binding, x.arrayElement);
             return false;
         }
+    for (const BindGroupLayoutEntry& le : sorted) {
+        if (le.arrayCount) {
+            if (le.type != BindingType::Texture && le.type != BindingType::StorageBufferReadOnly &&
+                le.type != BindingType::Sampler) {
+                err.report("bind group '%s': binding %u is an array of a writable kind; an array binding is a resource "
+                           "table of textures, read-only storage buffers or samplers", d.label, le.binding);
+                return false;
+            }
+            if (le.arrayCount > maxArrayCount) {
+                err.report("bind group '%s': binding %u has %u elements, more than the device's %u", d.label,
+                           le.binding, le.arrayCount, maxArrayCount);
+                return false;
+            }
+            g->hasTable = true;
+        }
+        for (uint32_t el = 0; el < std::max(1u, le.arrayCount); ++el) {
+            const auto found = given.find(uint64_t(le.binding) << 32 | el);
+            const BindGroupEntry* e = found == given.end() ? nullptr : found->second;
+            if (!e) {
+                err.report("bind group '%s': binding %u element %u of its layout is not given", d.label, le.binding, el);
+                return false;
+            }
+            GroupResource r;
+            r.type = le.type;
+            r.visibility = le.visibility;
+            r.table = le.arrayCount != 0;
+            r.element = el;
+            r.binding = le.binding;
+            switch (le.type) {
+                case BindingType::UniformBuffer:
+                case BindingType::StorageBufferReadOnly:
+                case BindingType::StorageBuffer: {
+                    const uint32_t need = le.type == BindingType::UniformBuffer ? kBufUniform : kBufStorage;
+                    if (!e->buffer || !(e->buffer->desc.usage & need)) {
+                        err.report("bind group '%s': binding %u needs a buffer with %s usage", d.label, le.binding,
+                                   need == kBufUniform ? "uniform" : "storage");
+                        return false;
+                    }
+                    if (e->offset >= e->buffer->desc.size || e->size > e->buffer->desc.size - e->offset) {
+                        err.report("bind group '%s': binding %u's range lies outside buffer '%s'", d.label, le.binding,
+                                   e->buffer->desc.label);
+                        return false;
+                    }
+                    r.buffer = e->buffer;
+                    break;
+                }
+                case BindingType::Texture:
+                case BindingType::StorageTexture: {
+                    const bool storage = le.type == BindingType::StorageTexture;
+                    Texture* t = e->texture;
+                    if (!t || !(t->desc.usage & (storage ? kTexStorage : kTexSampled))) {
+                        err.report("bind group '%s': binding %u needs a texture with %s usage", d.label, le.binding,
+                                   storage ? "storage" : "sampled");
+                        return false;
+                    }
+                    if ((t->desc.sampleCount > 1) != (!storage && le.multisampled)) {
+                        err.report("bind group '%s': binding %u is %s but texture '%s' has %u samples", d.label,
+                                   le.binding, le.multisampled ? "multisampled" : "single-sample", t->desc.label,
+                                   t->desc.sampleCount);
+                        return false;
+                    }
+                    if (t->desc.dimension != le.dimension || (storage && t->desc.mipLevels != 1)) {
+                        err.report("bind group '%s': binding %u takes a %s%s; texture '%s' is not one (bind a view)",
+                                   d.label, le.binding,
+                                   le.dimension == TextureDimension::D2     ? "2D texture"
+                                   : le.dimension == TextureDimension::Cube ? "cube"
+                                                                            : "2D array",
+                                   storage ? " of one mip" : "", t->desc.label);
+                        return false;
+                    }
+                    r.texture = t;
+                    break;
+                }
+                case BindingType::Sampler:
+                    if (!e->sampler) {
+                        err.report("bind group '%s': binding %u needs a sampler", d.label, le.binding);
+                        return false;
+                    }
+                    break;
+            }
+            // A table's resources are untracked, so nothing that can be handed off may be in one (rule 3 tracks it).
+            const bool handOffable =
+                (r.buffer && (r.buffer->desc.usage & kBufExport)) || (r.texture && rootOf(r.texture)->imported);
+            if (r.table && handOffable) {
+                err.report("bind group '%s': binding %u element %u is a resource that can be handed off (an exported "
+                           "buffer or an imported surface), which a resource table cannot hold",
+                           d.label, le.binding, el);
+                return false;
+            }
+            g->resources.push_back(r);
+        }
+    }
+    for (const BindGroupEntry& x : d.entries) {
+        const BindGroupLayoutEntry* le = layout->find(x.binding);
+        if (!le || x.arrayElement >= std::max(1u, le->arrayCount)) {
+            err.report("bind group '%s': binding %u element %u is not in its layout", d.label, x.binding, x.arrayElement);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -233,20 +338,34 @@ bool checkCopyTextureToBuffer(Errors& err, Texture* src, Buffer* dst, uint64_t d
         return false;
     }
     const TextureDesc& t = src->desc;
-    if (!(t.usage & kTexCopySrc) || t.sampleCount != 1) {
-        err.report("copyTextureToBuffer: texture '%s' needs copy-source usage and one sample", t.label);
+    if (!(t.usage & kTexCopySrc) || t.sampleCount != 1 || !static_cast<TextureBase*>(src)->single()) {
+        err.report("copyTextureToBuffer: texture '%s' needs copy-source usage, one sample, one mip and one layer (a view "
+                   "selects one)", t.label);
         return false;
     }
     if (!(dst->desc.usage & kBufCopyDst)) {
         err.report("copyTextureToBuffer: buffer '%s' needs copy-destination usage", dst->desc.label);
         return false;
     }
-    if (bytesPerRow % 256 || bytesPerRow % formatInfo(t.format).bytesPerTexel ||
-        bytesPerRow < t.width * formatInfo(t.format).bytesPerTexel ||
-        dstOffset + uint64_t(bytesPerRow) * t.height > dst->desc.size) {
+    // The offset is a whole texel (Vulkan VUID 07975), and a multiple of 4 for depth (07978).
+    const FormatInfo& f = formatInfo(t.format);
+    const uint32_t offsetAlign = f.depth ? 4u : f.bytesPerTexel;
+    if (bytesPerRow % 256 || bytesPerRow % f.bytesPerTexel || bytesPerRow < t.width * f.bytesPerTexel ||
+        dstOffset % offsetAlign || dstOffset > dst->desc.size ||
+        uint64_t(bytesPerRow) * t.height > dst->desc.size - dstOffset) {
         err.report("copyTextureToBuffer: rows of %u bytes from %llu do not fit texture '%s' into buffer '%s' "
-                   "(a multiple of 256, at least a row)",
+                   "(a multiple of 256, at least a row, from an offset that is a whole texel, 4 bytes for depth)",
                    bytesPerRow, (unsigned long long)dstOffset, t.label, dst->desc.label);
+        return false;
+    }
+    return true;
+}
+
+bool checkCopyQueueTextureToBuffer(Errors& err, Texture* src, uint64_t dstOffset) {
+    if (formatInfo(src->desc.format).depth || dstOffset % 4) {
+        err.report("copyTextureToBuffer: a copy encoder copies colour textures to offsets that are multiples of 4 "
+                   "(texture '%s' at %llu; use an encoder of Queue::Main)",
+                   src->desc.label, (unsigned long long)dstOffset);
         return false;
     }
     return true;
@@ -257,7 +376,8 @@ bool checkCopyBufferToBuffer(Errors& err, Buffer* src, uint64_t so, Buffer* dst,
         err.report("copyBufferToBuffer: needs a copy-source and a copy-destination buffer");
         return false;
     }
-    if (so + size > src->desc.size || dso + size > dst->desc.size || (so | dso | size) % 4 || size == 0) {
+    if (so > src->desc.size || size > src->desc.size - so || dso > dst->desc.size || size > dst->desc.size - dso ||
+        (so | dso | size) % 4 || size == 0) {
         err.report("copyBufferToBuffer: range out of bounds or not a multiple of 4 ('%s' -> '%s')", src->desc.label,
                    dst->desc.label);
         return false;
@@ -270,7 +390,8 @@ bool checkCopyBufferToBuffer(Errors& err, Buffer* src, uint64_t so, Buffer* dst,
 }
 
 bool checkClearBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
-    if (!b || !(b->desc.usage & kBufCopyDst) || (offset | size) % 4 || offset + size > b->desc.size || size == 0) {
+    if (!b || !(b->desc.usage & kBufCopyDst) || (offset | size) % 4 || offset > b->desc.size ||
+        size > b->desc.size - offset || size == 0) {
         err.report("clearBuffer: needs a copy-destination buffer and an in-bounds range, multiples of 4");
         return false;
     }
@@ -278,7 +399,8 @@ bool checkClearBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
 }
 
 bool checkWriteBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
-    if (!b || !(b->desc.usage & kBufCopyDst) || offset + size > b->desc.size || (offset | size) % 4) {
+    if (!b || !(b->desc.usage & kBufCopyDst) || offset > b->desc.size || size > b->desc.size - offset ||
+        (offset | size) % 4) {
         err.report("writeBuffer: needs a copy-destination buffer and an in-bounds range, multiples of 4");
         return false;
     }
@@ -287,10 +409,11 @@ bool checkWriteBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
 
 bool checkWriteTexture(Errors& err, Texture* t, uint32_t bytesPerRow) {
     if (!t || !(t->desc.usage & kTexCopyDst) || t->desc.sampleCount != 1 || formatInfo(t->desc.format).depth ||
+        !static_cast<TextureBase*>(t)->single() ||
         bytesPerRow < t->desc.width * formatInfo(t->desc.format).bytesPerTexel ||
         bytesPerRow % formatInfo(t->desc.format).bytesPerTexel) {
-        err.report("writeTexture: needs a single-sample colour texture with copy-destination usage and rows of whole "
-                   "texels, each at least a texture row");
+        err.report("writeTexture: needs one mip of one layer of a single-sample colour texture with copy-destination "
+                   "usage, and rows of whole texels, each at least a texture row");
         return false;
     }
     return true;
@@ -308,52 +431,445 @@ uint32_t shaderUseStages(uint32_t visibility) {
 }
 }  // namespace
 
+TextureState shaderState(const Texture* root) {
+    return root->desc.usage & kTexStorage ? TextureState::Storage : TextureState::Sampled;
+}
+
 void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderStages) {
+    // A table's resources are used until the group has been declared for these stages once.
+    const uint32_t tableStages = g.hasTable ? shaderStages & ~g.tableSynced : 0u;
     for (const GroupResource& r : g.resources) {
-        const uint32_t stages = shaderUseStages(r.visibility & shaderStages);
+        const uint32_t stages = shaderUseStages(r.visibility & (r.table ? tableStages : ~0u) & shaderStages);
         if (!stages || (!r.texture && !r.buffer)) continue;
         Use u;
-        u.texture = r.texture;
+        u.texture = rootOf(r.texture);
         u.buffer = r.buffer;
         u.stages = stages;
         u.write = r.type == BindingType::StorageBuffer || r.type == BindingType::StorageTexture;
-        u.state = r.type == BindingType::StorageTexture ? TextureState::Storage : TextureState::Sampled;
+        u.state = u.texture ? shaderState(u.texture) : TextureState::Sampled;
+        u.access = r.type == BindingType::UniformBuffer ? kAccUniform
+                   : u.write                            ? kAccShaderRead | kAccShaderWrite
+                                                        : kAccShaderRead;
         out.push_back(u);
     }
+}
+
+void markTablesSynced(std::span<BindGroup* const> groups, uint32_t shaderStages) {
+    for (BindGroup* g : groups) static_cast<const GroupBase*>(g)->tableSynced |= shaderStages;
+}
+
+bool appendNativeUses(Errors& err, std::vector<Use>& out, const NativePassDesc& d, bool tileStage) {
+    bool ok = true;
+    for (const NativeUse& n : d.uses) {
+        if (!n.texture == !n.buffer || !n.stages || (n.stages & ~0xFFu) || (!tileStage && (n.stages & kNativeTile))) {
+            err.report("native pass '%s': each use names one texture or buffer and the stages that touch it%s", d.label,
+                       !tileStage && (n.stages & kNativeTile) ? " (this backend has no tile stage)" : "");
+            ok = false;
+            continue;
+        }
+        const bool write = n.access == Access::Write;
+        Use u;
+        u.texture = rootOf(n.texture);
+        u.buffer = n.buffer;
+        u.write = write;
+        if (n.stages & kNativeVertexInput) u.stages |= kUseVertexInput, u.access |= kAccVertexAttribute | kAccIndex;
+        if (n.stages & kNativeVertex) u.stages |= kUseVertexShader;
+        if (n.stages & kNativeFragment) u.stages |= kUseFragmentShader;
+        if (n.stages & kNativeCompute) u.stages |= kUseComputeShader;
+        if (n.stages & kNativeTile) u.stages |= kUseTile;
+        if (n.stages & (kNativeVertex | kNativeFragment | kNativeCompute | kNativeTile))
+            u.access |= kAccShaderRead | (n.buffer ? kAccUniform : 0u) | (write ? kAccShaderWrite : 0u);
+        if (n.stages & kNativeColorAttachment) u.stages |= kUseColorAttachment, u.access |= kAccColorRead | (write ? kAccColorWrite : 0u);
+        if (n.stages & kNativeDepthAttachment) u.stages |= kUseDepthAttachment, u.access |= kAccDepthRead | (write ? kAccDepthWrite : 0u);
+        // Write lets the pass read as well: a copy within one buffer reads what it writes.
+        if (n.stages & kNativeCopy)
+            u.stages |= kUseCopy, u.access |= kAccTransferRead | (write ? kAccTransferWrite : 0u);
+        if (u.texture) {
+            // One state for the whole pass, as for interface passes.
+            const uint32_t shader = n.stages & (kNativeVertex | kNativeFragment | kNativeCompute | kNativeTile);
+            const int kinds = int(shader != 0) + int((n.stages & kNativeColorAttachment) != 0) +
+                              int((n.stages & kNativeDepthAttachment) != 0) + int((n.stages & kNativeCopy) != 0);
+            if (kinds != 1 || (n.stages & kNativeVertexInput)) {
+                err.report("native pass '%s': texture '%s' is used one way in a pass (a shader resource, an attachment "
+                           "or a copy operand)", d.label, n.texture->desc.label);
+                ok = false;
+                continue;
+            }
+            u.state = shader ? (write ? TextureState::Storage : shaderState(u.texture))
+                      : (n.stages & kNativeColorAttachment) ? TextureState::ColorAttachment
+                      : (n.stages & kNativeDepthAttachment) ? (write ? TextureState::DepthAttachment : TextureState::DepthReadOnly)
+                      : write                               ? TextureState::CopyDst
+                                                            : TextureState::CopySrc;
+            if (u.state == TextureState::Storage && !(u.texture->desc.usage & kTexStorage)) {
+                err.report("native pass '%s': texture '%s' is written by shaders without storage usage", d.label,
+                           n.texture->desc.label);
+                ok = false;
+                continue;
+            }
+        }
+        out.push_back(u);
+    }
+    return ok;
 }
 
 void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d) {
     for (const ColorAttachment& c : d.color) {
         Use u;
-        u.texture = c.texture;
+        u.texture = rootOf(c.texture);
         u.stages = kUseColorAttachment;
         u.write = true;
-        u.discard = c.load != LoadOp::Load;
+        u.discard = c.load != LoadOp::Load && static_cast<TextureBase*>(c.texture)->whole();
         u.state = TextureState::ColorAttachment;
+        u.access = kAccColorRead | kAccColorWrite;  // blending reads, whatever the load
         out.push_back(u);
         if (c.resolveTarget) {
             Use r = u;
-            r.texture = c.resolveTarget;
-            r.discard = true;
+            r.texture = rootOf(c.resolveTarget);
+            r.discard = static_cast<TextureBase*>(c.resolveTarget)->whole();
+            r.access = kAccColorWrite;
             out.push_back(r);
         }
     }
     if (d.depth.texture) {
         Use u;
-        u.texture = d.depth.texture;
+        u.texture = rootOf(d.depth.texture);
         u.stages = kUseDepthAttachment;
         u.write = !d.depth.readOnly;
-        u.discard = !d.depth.readOnly && d.depth.load != LoadOp::Load;
+        u.discard = !d.depth.readOnly && d.depth.load != LoadOp::Load && static_cast<TextureBase*>(d.depth.texture)->whole();
         u.state = d.depth.readOnly ? TextureState::DepthReadOnly : TextureState::DepthAttachment;
+        u.access = d.depth.readOnly ? kAccDepthRead : kAccDepthRead | kAccDepthWrite;
         out.push_back(u);
     }
     for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageVertex | kStageFragment);
-    for (Buffer* b : d.vertexBuffers) out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled});
-    for (Buffer* b : d.indexBuffers) out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled});
+    for (Buffer* b : d.vertexBuffers)
+        out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccVertexAttribute});
+    for (Buffer* b : d.indexBuffers)
+        out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccIndex});
 }
 
 void appendComputePassUses(std::vector<Use>& out, const ComputePassDesc& d) {
     for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageCompute);
+}
+
+Use copySourceUse(Texture* t) {
+    return {rootOf(t), nullptr, kUseCopy, false, false, TextureState::CopySrc, kAccTransferRead};
+}
+Use copySourceUse(Buffer* b) { return {nullptr, b, kUseCopy, false, false, TextureState::Sampled, kAccTransferRead}; }
+Use copyDestinationUse(Buffer* b) {
+    return {nullptr, b, kUseCopy, true, false, TextureState::Sampled, kAccTransferWrite};
+}
+Use clearUse(Buffer* b) { return {nullptr, b, kUseClear, true, false, TextureState::Sampled, kAccTransferWrite}; }
+Use uploadUse(Buffer* b) { return {nullptr, b, kUseCopy, true, false, TextureState::Sampled, kAccTransferWrite}; }
+Use uploadUse(Texture* t) {
+    return {rootOf(t), nullptr, kUseCopy, true, static_cast<TextureBase*>(t)->whole(), TextureState::CopyDst,
+            kAccTransferWrite};
+}
+
+bool checkResourceUses(Errors& err, std::span<const Use> merged, StateOf stateOf, const char* what, bool copyQueue) {
+    bool ok = true;
+    for (const Use& u : merged) {
+        const SyncState& st = stateOf(u);
+        const char* label = u.texture ? u.texture->desc.label : u.buffer->desc.label;
+        if (copyQueue && u.buffer && (u.buffer->desc.usage & kBufExport)) {
+            err.report("%s: exported buffer '%s' is used on the main queue only", what, label);
+            ok = false;
+        } else if (st.held) {
+            err.report("%s: '%s' is handed off and not taken back", what, label);
+            ok = false;
+        } else if (st.table &&
+                   (u.write || (u.texture && u.state != TextureState::Sampled && u.state != TextureState::Storage))) {
+            err.report("%s: '%s' is in a resource table, so shaders only read it", what, label);
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool admitUses(Errors& err, std::vector<Use>& uses, StateOf stateOf, const char* what, bool copyQueue) {
+    bool ok = true;
+    if (Texture* t = mergeUses(uses)) {
+        err.report("%s: texture '%s' is used in two states", what, t->desc.label);
+        ok = false;
+    }
+    if (!checkResourceUses(err, uses, stateOf, what, copyQueue)) ok = false;
+    if (!ok) uses.clear();
+    return ok;
+}
+
+bool checkUploadTarget(Errors& err, const SyncState& st, const char* label) {
+    if (st.held || st.table || st.reacquiring) {
+        err.report("upload into '%s', which is %s", label,
+                   st.held    ? "handed off"
+                   : st.table ? "in a resource table (read-only)"
+                              : "taken back by the open encoder (upload after submitting it)");
+        return false;
+    }
+    return true;
+}
+
+void markTables(const GroupBase& g, StateOf stateOf) {
+    for (const GroupResource& r : g.resources) {
+        if (!r.table || (!r.texture && !r.buffer)) continue;
+        Use u;
+        u.texture = rootOf(r.texture);
+        u.buffer = r.buffer;
+        stateOf(u).table = true;
+    }
+}
+
+uint8_t layoutClass(TextureState s) {
+    switch (s) {
+        case TextureState::Sampled:
+        case TextureState::DepthReadOnly: return 0;  // read-only
+        case TextureState::Storage: return 1;        // general
+        case TextureState::ColorAttachment:
+        case TextureState::DepthAttachment: return 2;  // attachment
+        case TextureState::CopySrc: return 3;
+        case TextureState::CopyDst: break;
+    }
+    return 4;
+}
+bool sameVulkanLayout(TextureState a, TextureState b) { return layoutClass(a) == layoutClass(b); }
+bool noLayouts(TextureState, TextureState) { return true; }
+
+Texture* mergeUses(std::vector<Use>& uses) {
+    std::vector<Use> out;
+    out.reserve(uses.size());
+    Texture* conflict = nullptr;
+    // Indexed by resource once there are many (a table's first declaration); a scan is cheaper below that.
+    constexpr size_t kScan = 32;
+    std::unordered_map<const void*, size_t> index;
+    if (uses.size() > kScan) index.reserve(uses.size());
+    for (const Use& u : uses) {
+        const void* key = u.texture ? static_cast<const void*>(u.texture) : static_cast<const void*>(u.buffer);
+        Use* it = nullptr;
+        if (uses.size() > kScan) {
+            auto [at, added] = index.emplace(key, out.size());
+            if (!added) it = &out[at->second];
+        } else {
+            for (Use& o : out)
+                if ((u.texture ? static_cast<const void*>(o.texture) : static_cast<const void*>(o.buffer)) == key &&
+                    !o.texture == !u.texture) {
+                    it = &o;
+                    break;
+                }
+        }
+        if (!it) {
+            out.push_back(u);
+            continue;
+        }
+        if (u.texture && layoutClass(it->state) != layoutClass(u.state) && !conflict) conflict = u.texture;
+        it->stages |= u.stages;
+        it->access |= u.access;
+        it->write = it->write || u.write;
+        it->discard = it->discard && u.discard;
+        if (u.write && u.texture) it->state = u.state;  // a written state wins (one layout class either way)
+    }
+    uses.swap(out);
+    return conflict;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool SyncLocal::covers(uint32_t stages, uint32_t access) const {
+    for (uint8_t i = 0; i < visibleCount; ++i)
+        if ((visible[i].stages & stages) == stages && (visible[i].access & access) == access) return true;
+    return false;
+}
+void SyncLocal::addVisible(uint32_t stages, uint32_t access) {
+    for (uint8_t i = 0; i < visibleCount; ++i)
+        if (visible[i].stages == stages) {
+            visible[i].access |= access;
+            return;
+        }
+    if (visibleCount < std::size(visible)) {
+        visible[visibleCount++] = {stages, access};
+    } else {
+        visible[std::size(visible) - 1] = {stages, access};  // forgetting one only costs a later barrier
+    }
+}
+
+void Derived::add(const Dependency& d) {
+    for (Dependency& m : memory)
+        if (m.srcStages == d.srcStages && m.dstStages == d.dstStages) {
+            m.srcAccess |= d.srcAccess;
+            m.dstAccess |= d.dstAccess;
+            return;
+        }
+    memory.push_back(d);
+}
+
+namespace {
+
+void addWait(Derived& out, uint64_t batch, uint32_t stages) {
+    for (QueueWait& w : out.waits)
+        if (w.batch == batch) {
+            w.dstStages |= stages;
+            return;
+        }
+    out.waits.push_back({batch, stages});
+}
+
+// One merged use of queue q, batch `batch`, against `st`; advances st.
+void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayout same, SyncCore& st,
+               const Ordering& o) {
+    const uint32_t p = 1 - q;
+    SyncLocal& L = st.local[q];
+    // A layout change rewrites the texture, so it is a write here even under a read.
+    const bool transition = u.texture && same != noLayouts && (!st.initialized || !same(st.state, u.state));
+    // The other queue. Its last write, before every use of this queue until this queue writes (a wait orders the batch
+    // only before this submission's operations in the stages it names, so a later use does not chain from an earlier
+    // one's wait), or its reads since the last write, before a write: a wait on its batch, which also makes the memory
+    // visible.
+    const bool waitedWrite = st.writeBatch && st.writeQueue == p && !L.writeStages;
+    if (waitedWrite) addWait(out, st.writeBatch, u.stages);
+    const bool waitedRead = (u.write || transition) && st.readBatch[p];
+    if (waitedRead) addWait(out, st.readBatch[p], u.stages);
+
+    if (transition) {
+        Transition t;
+        t.texture = u.texture;
+        t.fromUndefined = !st.initialized || u.discard;
+        t.from = st.state;
+        t.to = u.state;
+        t.dep = consume(L, u.stages, u.access, true, o);
+        if (waitedWrite || waitedRead) t.dep.srcStages |= u.stages;  // after a wait, from the wait's stages
+        out.transitions.push_back(t);
+        produce(L, u.stages, u.write ? u.access : 0u, o);  // the change is a write: later users wait for it
+        if (!u.write) {
+            L.readStages |= u.stages;
+            L.addVisible(u.stages, u.access);
+        }
+    } else if (u.write) {
+        const Dependency d = consume(L, u.stages, u.access, true, o);
+        if (d.srcStages) out.add(d);
+        produce(L, u.stages, u.access, o);
+    } else if (waitedWrite) {
+        consume(L, u.stages, u.access, false, o);  // the wait orders it; recorded as a reader, for a later write
+    } else {
+        const Dependency d = consume(L, u.stages, u.access, false, o);
+        if (d.srcStages) out.add(d);
+    }
+
+    if (u.texture) {
+        st.initialized = true;
+        st.state = u.state;
+    }
+    if (u.write || transition) {
+        st.writeQueue = q;
+        st.writeBatch = batch;
+        st.readBatch[q] = st.readBatch[p] = 0;
+        retire(st.local[p]);
+    }
+    if (!u.write) st.readBatch[q] = batch;
+}
+
+}  // namespace
+
+void produce(SyncLocal& L, uint32_t stages, uint32_t access, const Ordering& o) {
+    L.through = std::max(L.through, o.serial);
+    // A new producer: nothing is visible of it yet, and no encoder is ordered after it.
+    L.visibleCount = 0;
+    L.scope = 0;
+    L.scopeOrdered = 0;
+    L.writeStages |= stages;
+    L.writeAccess |= access & kAccWrites;
+}
+
+Dependency consume(SyncLocal& L, uint32_t stages, uint32_t access, bool write, const Ordering& o) {
+    L.through = std::max(L.through, o.serial);
+    if (write) return {L.writeStages | L.readStages, L.writeAccess, stages, access};
+    Dependency d{0, 0, stages, access};
+    if (L.writeStages && !L.covers(stages, access)) {
+        d.srcStages = L.writeStages;
+        d.srcAccess = L.writeAccess;
+        L.addVisible(stages, access);
+    } else if (L.writeStages && o.scope) {
+        // Visible, but a barrier of another encoder does not order this one.
+        const uint32_t ordered = L.scope == o.scope ? L.scopeOrdered : 0u;
+        if (stages & ~ordered) d = {L.writeStages, 0, stages, 0};
+    }
+    if (L.writeStages && o.scope) {
+        if (L.scope != o.scope) L.scope = o.scope, L.scopeOrdered = 0;
+        L.scopeOrdered |= stages;
+    }
+    L.readStages |= stages;
+    return d;
+}
+
+void retire(SyncLocal& L) { L = {}; }
+
+void retire(SyncCore& st, const Ordering& o) {
+    for (SyncLocal& L : st.local)
+        if (L.through && L.through <= o.completed) L.readStages = 0;
+}
+
+void retire(SyncCore& st) { st = SyncCore{}; }
+
+void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout same,
+            StateOf stateOf, const Ordering& o) {
+    for (const Use& u : merged) {
+        SyncState& s = stateOf(u);
+        retire(s.now, o);
+        if (encoder && s.encoderBatch != batch) {
+            s.encoderBatch = batch;
+            s.beforeEncoder = s.now;
+            s.encoderQueue = queue;
+            s.encoderStages = s.encoderAccess = 0;
+            s.encoderWrote = false;
+        }
+        deriveOne(out, u, queue, batch, same, s.now, o);
+        if (encoder) {
+            s.encoderStages |= u.stages;
+            s.encoderAccess |= u.access;
+            s.encoderWrote = s.encoderWrote || u.write;
+        }
+    }
+}
+
+void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encoderBatch, SameLayout same,
+                  SyncState& s, const Ordering& ordering) {
+    Ordering o = ordering;
+    o.scope = 0;  // an upload is a write: nothing to order per encoder
+    retire(s.now, o);
+    const bool encoderUsed = encoderBatch && s.encoderBatch == encoderBatch;
+    SyncCore& base = encoderUsed ? s.beforeEncoder : s.now;
+    Derived d;
+    const bool intra = base.writeBatch == batch;  // an earlier upload of this batch wrote it
+    deriveOne(d, u, 0, batch, same, base, o);
+    if (intra) {
+        // After the batch's earlier copy of it, within the uploads' encoder. The rest of the set was ordered before
+        // every copy of the batch by the leading dependency of that earlier copy, and the set has gained only this
+        // batch's copies since.
+        SyncLocal copies;
+        produce(copies, kUseCopy, kAccTransferWrite, o);
+        out.intra = consume(copies, u.stages, u.access, true, o);
+    } else {
+        for (const Dependency& m : d.memory) out.leading.add(m);
+        out.leading.transitions.insert(out.leading.transitions.end(), d.transitions.begin(), d.transitions.end());
+    }
+    for (const QueueWait& w : d.waits) addWait(out.leading, w.batch, w.dstStages);
+    if (!encoderUsed) return;  // the upload entered the live set above
+    out.encoderUsed = true;
+    // The encoder's earlier uses run after the upload: they wait for it (a copy-queue encoder waits for the uploads'
+    // submission instead).
+    if (s.encoderQueue == 0) {
+        SyncLocal upload;
+        produce(upload, kUseCopy, kAccTransferWrite, o);
+        out.trailing.merge(consume(upload, s.encoderStages, s.encoderAccess, s.encoderWrote, o));
+    }
+    // In the live set the upload is a producer like any other, though it runs before the encoder's uses.
+    SyncCore& st = s.now;
+    const uint32_t q = s.encoderQueue;
+    produce(st.local[0], kUseCopy, kAccTransferWrite, o);
+    if (s.encoderWrote) return;  // the encoder's write stays the last one for the other queue's waits
+    st.writeQueue = 0;
+    st.writeBatch = batch;
+    st.readBatch[1 - q] = 0;
+    if (q == 0) {  // the encoder's reads follow the upload, made visible by the trailing dependency
+        st.local[0].readStages |= s.encoderStages;
+        st.local[0].addVisible(s.encoderStages, s.encoderAccess);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -366,10 +882,17 @@ void PassRules::beginRender(Errors& err, const RenderPassDesc& d) {
     depthReadOnly_ = d.depth.texture && d.depth.readOnly;
     vertexBuffers_.assign(d.vertexBuffers.begin(), d.vertexBuffers.end());
     indexBuffers_.assign(d.indexBuffers.begin(), d.indexBuffers.end());
+    for (Buffer* b : vertexBuffers_)
+        if (!b) err.report("pass '%s': a null vertex buffer is declared", label_);
+    for (Buffer* b : indexBuffers_)
+        if (!b) err.report("pass '%s': a null index buffer is declared", label_);
     uint32_t w = 0, h = 0, samples = 0;
     auto attachment = [&](Texture* t, const char* what) {
         if (!t) return;
         if (!(t->desc.usage & kTexRenderAttachment)) err.report("pass '%s': %s '%s' lacks attachment usage", label_, what, t->desc.label);
+        if (!static_cast<TextureBase*>(t)->single())
+            err.report("pass '%s': %s '%s' has more than one mip or layer (attach a view of one)", label_, what,
+                       t->desc.label);
         if (w == 0) {
             w = t->desc.width;
             h = t->desc.height;
@@ -382,7 +905,8 @@ void PassRules::beginRender(Errors& err, const RenderPassDesc& d) {
         if (!c.texture) err.report("pass '%s': a colour attachment without a texture", label_);
         attachment(c.texture, "colour attachment");
         if (c.resolveTarget &&
-            (c.resolveTarget->desc.sampleCount != 1 || !c.texture || c.texture->desc.sampleCount == 1 ||
+            (c.resolveTarget->desc.sampleCount != 1 || !static_cast<TextureBase*>(c.resolveTarget)->single() ||
+             !c.texture || c.texture->desc.sampleCount == 1 ||
              c.resolveTarget->desc.format != c.texture->desc.format || c.resolveTarget->desc.width != c.texture->desc.width ||
              c.resolveTarget->desc.height != c.texture->desc.height || formatInfo(c.texture->desc.format).integer))
             err.report("pass '%s': a resolve target needs a multisampled non-integer source of its format and size",
@@ -400,13 +924,20 @@ void PassRules::beginRender(Errors& err, const RenderPassDesc& d) {
         }
         for (const GroupResource& r : static_cast<const GroupBase*>(g)->resources) {
             if (!r.texture) continue;
+            const TextureBase* root = rootOf(r.texture);
             for (const ColorAttachment& c : d.color)
-                if (r.texture == c.texture || r.texture == c.resolveTarget)
+                if ((c.texture && root == rootOf(c.texture)) || (c.resolveTarget && root == rootOf(c.resolveTarget)))
                     err.report("pass '%s': texture '%s' is both an attachment and a binding", label_, r.texture->desc.label);
-            if (r.texture == d.depth.texture && !(d.depth.readOnly && r.type == BindingType::Texture))
+            if (d.depth.texture && root == rootOf(d.depth.texture) && !(d.depth.readOnly && r.type == BindingType::Texture))
                 err.report("pass '%s': depth texture '%s' is bound while attached writable", label_, r.texture->desc.label);
         }
     }
+}
+
+void PassRules::beginNative(const NativePassDesc& d) {
+    *this = PassRules{};
+    kind_ = Kind::Native;
+    label_ = d.label;
 }
 
 void PassRules::beginCompute(Errors& err, const ComputePassDesc& d) {
@@ -456,6 +987,7 @@ bool PassRules::setBindGroup(Errors& err, uint32_t index, BindGroup* g) {
         const BindGroupLayoutEntry* have = group->layout->find(e.binding);
         // The group's visibility must cover the pipeline's: synchronisation is derived from the group's.
         ok = ok && have && have->type == e.type && have->multisampled == e.multisampled &&
+             have->dimension == e.dimension && have->arrayCount == e.arrayCount &&
              (have->visibility & e.visibility) == e.visibility;
     }
     if (!ok) {
@@ -581,12 +1113,14 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
                                                          : nullptr;
         const bool kind = le && (le->type == u.type || (le->type == BindingType::StorageBuffer &&
                                                         u.type == BindingType::StorageBufferReadOnly));
-        if (!le || !kind || le->multisampled != u.multisampled || !(le->visibility & e.stage)) {
+        const bool shape = le && le->dimension == u.dimension && le->arrayCount == u.arrayCount;
+        if (!le || !kind || le->multisampled != u.multisampled || !shape || !(le->visibility & e.stage)) {
             err.report("pipeline '%s': entry point %s uses group %u binding %u, which the pipeline's layouts %s",
                        pipeline, e.name, u.group, u.binding,
                        !le     ? "do not have"
                        : !kind ? "declare as another kind (or read-only where the shader writes)"
                        : le->multisampled != u.multisampled ? "declare with another sample count"
+                       : !shape                             ? "declare with another dimension or array size"
                                                             : "do not make visible to its stage");
             return false;
         }

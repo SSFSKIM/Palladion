@@ -14,18 +14,24 @@ typesets.
 - `src/layout.rs`, `src/css.rs` — taffy layout trees, styles as CSS declarations in em.
 - `src/ffi.rs` — the C interface; `src/bin/pld-typeset-corpus.rs` — the `typeset-corpus`
   job, latency measurement and diagnostics.
+- `vendor/typst-layout/` — Typst's layout engine with TeX's script and delimiter rules
+  (`vendor/typst-layout/PATCHES.md`).
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
   its command specification, embedded as committed JSON so that the build never runs a
   `typst` binary.
-- `fonts/` — Palladion Math, a renamed New Computer Modern Math with classic TeX script
-  constants (`fonts/README-PalladionMath.txt`, GUST Font License), the only font file
-  committed. Every linked face is in one allowlist, `FACES` in `src/world.rs` (GUST or OFL
-  only; no GPL face is linked, ledger rule 028f9cb). The text face, Latin Modern Roman 10
-  (GUST, unmodified), comes from GUST's archive pinned in `deps.d/k3.lock`; `build.rs`
-  embeds it from `$PALLADION_LATIN_MODERN`, so the crate builds only inside `tools/env`.
+- `fonts/` — the two families the library links, both GUST-licensed faces patched to
+  Computer Modern's metrics, renamed, with their licence, change notices and generating
+  scripts: Palladion Math, New Computer Modern Math with classic TeX script constants,
+  primes, ring and delimiter sizes (`fonts/README-PalladionMath.txt`); Palladion Text,
+  Latin Modern Roman 10 with Computer Modern's kerns (`fonts/README-PalladionText.txt`),
+  generated from GUST's archive pinned in `deps.d/k3.lock`. Every linked face is in one
+  allowlist, `FACES` in `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger
+  rule 028f9cb).
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s
   second-registration measure), over a drawn sample of the owner's Tex cache read in
-  place; local only, and only its figures are committed.
+  place; `layout/draw_manim.py` rebuilds `S2`'s population and draws `FD15`'s holdout;
+  `layout/score_lualatex.py` (with `measure.lua`) is `S2`'s first-registration measure
+  against LuaLaTeX, for information. Local only, and only their figures are committed.
 - `corpus/` — the 20 amsmath equations and 100 malformed strings (written for Palladion);
   the public corpus is a blob (`ci/blobs/k3.json`), see `corpus/README.md`.
 - `gen/gen_texclass.py` — writes `src/texclass_table.rs` from LaTeX's own mathcode and
@@ -52,6 +58,16 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   closer than TeX's `\lineskip` puts them.
 - `cases`: `\arraystretch` 1.2 struts with abutting rows, a quad between the columns
   (one row: 11.5 pt up, 6.5 pt down, as LaTeX).
+- Primes are TeX's `^{\prime}` (LaTeX's `\prime@s`): one superscript of the primes and any
+  `^{…}` after them, with a subscript before or after belonging to the same nucleus
+  (`x_0'` = `x'_0`), stepping by cmsy7's prime width (0.2306 em).
+- A subscript beside a superscript drops to `max(v, sub2)` (Appendix G rule 18d, sub2 =
+  0.247 em) and the two separate by rule 18e (`vendor/typst-layout/PATCHES.md`).
+- `\circ` is cmsy's ring at each size (0.389 em across at 10 pt, 0.301 em in a superscript).
+- Delimiters come in TeX's sizes: the text size (1.0 em), cmex10's 1.2, 1.8, 2.4 and 3.0 em,
+  then the extensible recipe in whole repeats (3.6 em and 0.6 em steps for parentheses,
+  brackets and braces; multiples of 0.6 em for `|`). New Computer Modern's in-between
+  sizes are not used.
 - Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
   parameter); matrices keep Typst's row spacing (the closed list names `aligned` and
   `cases`).
@@ -62,7 +78,18 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
 - `tools/gate blobs run ci/blobs/k3.json 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl OUT'`
   — the `typeset-corpus` job outside the gate; `pld-typeset-corpus latency FILE` for the
   per-equation latency, `one 'TEX'` to see an equation's Typst and items.
-- `python3 layout/score_manim.py SAMPLE_JSON OUT_DIR --bin .../pld-typeset-corpus` — the
-  layout figure against Manim (OUT_DIR outside the repository).
+- `python3 layout/score_manim.py SAMPLE_JSON --bin .../pld-typeset-corpus [--rows]` — the
+  layout figure against Manim, printed as aggregates; `--rows` also writes per-string
+  results into a fresh private directory under `~/.local/share/palladion-k3/`. Exits 77
+  (skipped) without the sample or the owner's Tex cache it names.
+- `python3 layout/score_lualatex.py SAMPLE_JSONL --bin .../pld-typeset-corpus [--rows]` —
+  the same against LuaLaTeX with `unicode-math` (needs TeX Live), over a sample file
+  `S2` drew; exits 77 (skipped) without `lualatex`.
+- `python3 layout/draw_manim.py check|holdout` — rebuild `S2`'s second-registration
+  population and check it reproduces `S2`'s count and draw; `holdout` draws `FD15`'s holdout
+  once into `~/.local/share/palladion-k3/holdout-20261209/sample.json` and prints its
+  identity. Both exit 77 (skipped) without the owner's data.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
-  `fonts/make_palladion_math.py` and `gen/gen_texclass.py` regenerate their outputs.
+  `fonts/make_palladion_math.py`, `fonts/make_palladion_text.py` (needs fontTools and TeX
+  Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`) and `gen/gen_texclass.py` regenerate
+  their outputs.

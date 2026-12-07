@@ -28,6 +28,8 @@ pub(crate) struct RawItem {
     /// For glyphs: the text run's text and its number in reading order.
     pub run_text: Arc<str>,
     pub run_id: u32,
+    /// For glyphs: the shaped advance (kerning included) in output em; 0 for shapes.
+    pub advance: f64,
 }
 
 /// The output coordinate system: `origin` (page pt, y down) becomes (0, 0), 1 em = `em`
@@ -91,7 +93,8 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                 for g in &t.glyphs {
                     let gx = x + g.x_offset.at(t.size).to_pt();
                     let gy = y - g.y_offset.at(t.size).to_pt();
-                    x += g.x_advance.at(t.size).to_pt();
+                    let advance = g.x_advance.at(t.size).to_pt();
+                    x += advance;
                     y -= g.y_advance.at(t.size).to_pt();
                     if g.id == 0 {
                         missing.extend(t.text.get(g.range()).unwrap_or("\u{fffd}").chars());
@@ -103,6 +106,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                     }
                     let local = Affine::new([size, 0.0, 0.0, -size, gx, gy]);
                     let m = *out_affine * at * local;
+                    let [a, b, ..] = (*out_affine * at).as_coeffs();
                     out.push(RawItem {
                         ink: Ink::Glyph(key, glyph),
                         transform: m.as_coeffs(),
@@ -111,6 +115,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                         text_range: g.range(),
                         run_text: run_text.clone(),
                         run_id: *runs,
+                        advance: advance * a.hypot(b),
                     });
                 }
             }
@@ -147,6 +152,7 @@ fn push_shape(out: &mut Vec<RawItem>, path: Path, rgba: u32, span: Span) {
         text_range: 0..0,
         run_text: Arc::from(""),
         run_id: 0,
+        advance: 0.0,
     });
 }
 
@@ -223,18 +229,7 @@ fn stroke_outline(path: &BezPath, stroke: &FixedStroke) -> BezPath {
     kurbo::stroke(path.elements().iter().copied(), &style, &StrokeOpts::default(), 1e-3)
 }
 
-/// Ink bounds (em, y up) of an item: its outline's bounds through its transform.
+/// Ink bounds (em, y up) of an item: the exact extrema of its outline placed by `m`.
 pub(crate) fn item_bounds(path: &Path, m: &[f64; 6]) -> Option<[f64; 4]> {
-    if path.is_empty() {
-        return None;
-    }
-    let [x0, y0, x1, y1] = path.bounds.map(f64::from);
-    let a = Affine::new(*m);
-    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-    for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
-        let p = a * kurbo::Point::new(x, y);
-        b = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
-    }
-    Some(b)
+    path.bounds_through(*m)
 }
-

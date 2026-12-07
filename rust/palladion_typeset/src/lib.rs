@@ -123,6 +123,9 @@ pub struct Item {
     pub node: u32,
     /// Provenance: byte range in the request's source, or (`NONE`, `NONE`).
     pub source: (u32, u32),
+    /// A glyph's shaped advance in em (kerning included); 0 for a rule. Rust-side only,
+    /// for the layout measures: not part of the C interface.
+    pub advance: f32,
 }
 
 /// Typeset content. Lengths in em; the origin is the left end of the first baseline,
@@ -135,7 +138,8 @@ pub struct Content {
     pub height: f32,
     /// Extent below the first baseline.
     pub depth: f32,
-    /// x0, y0, x1, y1 of the drawn outlines; zeros when nothing is drawn.
+    /// x0, y0, x1, y1 of the drawn ink, exact (curve extrema, not control points); zeros
+    /// when nothing is drawn.
     pub ink: [f32; 4],
     pub items: Vec<Item>,
     /// The LaTeX syntax tree (math only), pre-order.
@@ -235,6 +239,7 @@ impl Typeset {
             rgba: item.rgba,
             node,
             source: source.unwrap_or((NONE, NONE)),
+            advance: item.advance as f32,
         });
     }
 }

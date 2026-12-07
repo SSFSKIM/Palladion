@@ -67,11 +67,17 @@ class ExprOp(object):
     And = 32
     Or = 33
     Select = 34
+    LoopIndex = 35
+    LoopState = 36
+    Loop = 37
+    LoopResult = 38
 
 
+# Tuple is a Loop's type: several values that only LoopResult reads.
 class ExprType(object):
     F64 = 0
     Bool = 1
+    Tuple = 2
 
 
 # A property's value: a constant, an expression, or (in a clip) the current value.
@@ -665,7 +671,8 @@ def ProvenanceEnd(builder):
 
 
 
-# Operand slots that an op does not use hold `none`.
+# Operand slots that an op does not use hold `none`. Ops with up to three
+# operands use `a`, `b`, `c`; a Loop lists its operands in `args` instead.
 class ExprNode(object):
     __slots__ = ['_tab']
 
@@ -737,8 +744,35 @@ class ExprNode(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # ExprNode
+    def Args(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # ExprNode
+    def ArgsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # ExprNode
+    def ArgsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ExprNode
+    def ArgsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        return o == 0
+
 def ExprNodeStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def ExprNodeAddOp(builder, op):
     builder.PrependUint16Slot(0, op, 0)
@@ -760,6 +794,12 @@ def ExprNodeAddValue(builder, value):
 
 def ExprNodeAddIndex(builder, index):
     builder.PrependUint32Slot(6, index, 0)
+
+def ExprNodeAddArgs(builder, args):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(args), 0)
+
+def ExprNodeStartArgsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def ExprNodeEnd(builder):
     return builder.EndObject()
@@ -2414,7 +2454,13 @@ def NodeEnd(builder):
 
 
 # A timing interval. A Sequential group runs its children back to back from its
-# start; a Parallel group starts them together and ends with the last.
+# start; a Parallel group starts them together. A group ends at its named child's
+# end (a Sequential group's last child; a Parallel group's child with the latest
+# preferred end, the first such in order, a group's preferred length being its
+# children's, summed or the longest), or later if a constraint holds it; a group
+# without children ends at its start unless held. The solve minimises the total
+# hold, in frames, before any weighted deviation, so children stretch first and a
+# group holds only when none can (K1.c, timing.h).
 class Interval(object):
     __slots__ = ['_tab']
 
@@ -2458,7 +2504,8 @@ class Interval(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
-    # Weight of the squared deviation from `preferred` in the solve (FD6).
+    # Weight of the squared deviation from `preferred` in the solve (FD6), used
+    # exactly: 0 or a whole multiple of 1/65536 in (0, 256]; the build refuses others.
     # Interval
     def Weight(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -2500,7 +2547,8 @@ class Interval(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
-    # The node this interval belongs to, for the solve's tie-break and diagnostics; -1 for none.
+    # The node this interval belongs to, for diagnostics; -1 for none. Ids never
+    # move a solved time: ties go to the componentwise-earliest optimum.
     # Interval
     def Node(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
@@ -4978,6 +5026,7 @@ class CameraStep(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Radians, perspective: the vertical field of view.
     # CameraStep
     def VerticalFov(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -4985,6 +5034,8 @@ class CameraStep(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # Metres, orthographic: the full vertical extent; the horizontal extent is
+    # ortho_height x the output's aspect (the preset's width / height).
     # CameraStep
     def OrthoHeight(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -5069,6 +5120,8 @@ class ViewSection(object):
         return None
 
     # The 2D frame's width and height in units; Screen content's coordinates.
+    # Overlay frame units map to output pixels by output_width / frame_size.x, origin
+    # at the centre, +Y up; pixel row 0 is the top of the frame.
     # ViewSection
     def FrameSize(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
@@ -5079,6 +5132,8 @@ class ViewSection(object):
             return obj
         return None
 
+    # Scene radiance is in nits, scaled by 1 / (1.2 * 2^exposure_ev100) before the
+    # view transform.
     # ViewSection
     def ExposureEv100(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -5246,6 +5301,11 @@ def MeshGeometryEnd(builder):
 
 # An ExprIR surface evaluated on the GPU (FD11): an ExprGraph resource, its output
 # nodes (x, y, z), the values of its Time and RuntimeInput leaves, and the grid.
+# u_samples and v_samples are each at least 2: K8's pre-pass evaluates the grid
+# including both ends of the domain and draws (u-1) x (v-1) cells, so a single
+# sample along an axis has no cell and divides by zero in the spacing.
+# A `KernelGeometry` is always a surface: a GPU-evaluated curve has no snapshot
+# form in this version.
 class KernelGeometry(object):
     __slots__ = ['_tab']
 
@@ -5482,6 +5542,11 @@ def MaterialEnd(builder):
 
 
 
+# At equal depth the later draw in Tier1Section.draws is in front, then
+# sub-element order within a draw. A DisplayReferred draw shows
+# material.base_color.rgb as display-linear colour with alpha base_color.a, unlit,
+# emission ignored. A scene-referred draw with no light and a zero environment
+# shows its emission, with straight alpha base_color.a.
 class Tier1Draw(object):
     __slots__ = ['_tab']
 

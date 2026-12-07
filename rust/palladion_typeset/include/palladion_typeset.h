@@ -20,8 +20,9 @@
  *   CLOSE 4 (no point).
  * Every path is filled with the non-zero rule; strokes arrive already converted to fills.
  *
- * Fonts. Two families are linked: "Palladion Math" (equations) and "Latin Modern Roman"
- * (Latin Modern Roman 10: regular, bold, italic, bold italic), which is the default text
+ * Fonts. Two families are linked: "Palladion Math" (equations) and "Palladion Text"
+ * (Latin Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and
+ * cmbxti10, renamed: regular, bold, italic, bold italic), which is the default text
  * family and the face of text inside equations (\text, \textrm, \textbf, \textit and
  * kin). A character the chosen face lacks is taken from the other family when that has
  * it (Greek small letters in \text{} come from Palladion Math); a character neither has
@@ -57,10 +58,14 @@ extern "C" {
 #endif
 
 /* Bumped on any change to this file's types or semantics.
+ *   4: the text family is "Palladion Text", Latin Modern Roman 10 renamed with Computer
+ *      Modern's kerns; "Latin Modern Roman" no longer names a family. Every version-3
+ *      type is unchanged.
  *   3: added PLD_TS_ERR_GLYPH; the default text family is Latin Modern Roman (10 pt
  *      design, with its bold and italic) and text inside equations (\text and its kin)
- *      is set in it. Every version-2 type and value is unchanged. */
-#define PLD_TS_ABI_VERSION 3u
+ *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
+ *      box could be larger than the ink). Every version-2 type is unchanged. */
+#define PLD_TS_ABI_VERSION 4u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -155,7 +160,8 @@ typedef struct PldTsSyntaxNode {
 } PldTsSyntaxNode;
 
 /* Typeset content: its box (width, height above and depth below the first baseline),
- * the bounds of its ink (x0, y0, x1, y1; zeros when nothing is drawn), its items in
+ * the exact bounds of its ink (x0, y0, x1, y1: the extrema of the drawn outlines, not
+ * their control points; zeros when nothing is drawn), its items in
  * drawing order, and (math) its syntax tree. */
 typedef struct PldTsContent {
   float width;

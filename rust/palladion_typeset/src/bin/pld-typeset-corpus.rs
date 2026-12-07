@@ -18,8 +18,9 @@
 //!       Serves JSON lines {"id", "tex"} on stdin with one result line each on stdout.
 //!   pld-typeset-corpus items
 //!       Reads JSON lines {"id", "tex"} on stdin and writes, per line, the equation's ink as
-//!       the layout comparison against Manim's output reads it (layout/score_manim.py): each
-//!       item's ink box, origin, source range, node kind and font, and the syntax tree.
+//!       the layout comparisons read it (layout/score_manim.py, layout/score_lualatex.py):
+//!       the content box, each item's ink box, origin, advance, source range, node kind and
+//!       font, and the syntax tree.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -419,18 +420,10 @@ fn items() -> i32 {
                     .iter()
                     .filter_map(|it| {
                         let o = &b.outlines[it.outline as usize];
-                        let [x0, y0, x1, y1] = o.path.bounds.map(f64::from);
-                        if o.path.is_empty() {
-                            return None;
-                        }
                         let t = it.transform.map(f64::from);
-                        let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]));
-                        let ink = [
-                            corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
-                            corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min),
-                            corners.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
-                            corners.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
-                        ];
+                        // exact ink: the extrema of the placed outline (S2 3.3a), as the
+                        // reference side bounds its SVG paths
+                        let ink = o.path.bounds_through(t)?;
                         let node = c.syntax.get(it.node as usize);
                         let known = it.source.0 != palladion_typeset::NONE;
                         Some(json!({
@@ -440,6 +433,7 @@ fn items() -> i32 {
                             "kind": node.map(|n| n.kind),
                             "text": node.filter(|n| n.kind == "Char").and_then(|n| tex.get(n.start as usize..n.end as usize)),
                             "x": t[4],
+                            "adv": (!it.rule).then_some(it.advance),
                             "ink": ink,
                             "font": o.font.as_deref(),
                         }))

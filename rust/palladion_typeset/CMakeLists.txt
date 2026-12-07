@@ -31,6 +31,13 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     COMMENT "cargo test --no-run palladion_typeset"
     VERBATIM)
   add_dependencies(pld_typeset_rust_tests pld_typeset_cargo)
+  # The layout scorers' bookkeeping and the holdout's draw (layout/score_manim.py,
+  # layout/score_lualatex.py, layout/draw_manim.py) on synthetic references.
+  add_test(NAME pld_typeset_score_manim_tests
+    COMMAND python3 -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/layout/test_score_manim.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/layout/test_draw_manim.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/layout/test_score_lualatex.py"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME pld_typeset_rust_tests
     COMMAND ${CMAKE_COMMAND} -E env ${_cargo_env} ${_cargo_test}
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

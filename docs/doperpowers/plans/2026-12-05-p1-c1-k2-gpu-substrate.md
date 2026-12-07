@@ -9,8 +9,9 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
 ## Progress
 
 - [x] (2026-12-07) M1 — interface, shader toolchain, both backends on the conformance battery (gate `K2.a`). Reviewed clean at 720b3a6 (two fix rounds). Battery zero backend errors on the L4, the mini (Metal and KosmicKrisp) and the M1 Max (Metal and KosmicKrisp); `rhi-xbackend` within 1 code. Shipped with: a resource use that differs by target inside one group is checked per group, not per binding (`rhi.h` states the rule); the Metal feedback timeout path has no test.
-- [ ] M2 — derived synchronisation, non-blocking submission, frames in flight, copy queue (gate `K2.b`).
-- [ ] M3 — variants and preset resolution, native seam, hand-off primitives, further resource kinds (gate `K2.c`); whole-branch review at `high`.
+- [x] (2026-12-07) M2 — derived synchronisation, non-blocking submission, frames in flight, copy queue (gate `K2.b`). Reviewed clean at 05796ed (two fix rounds). Hazard battery identical to oracle mode on five devices; zero full barriers; 1, 2 and 3 frames in flight identical; the dropped cross-queue wait on the L4 gives 6 of 6 frames wrong and is caught. Oracle mode is `SyncMode::Oracle`: test-only, and its `submit` waits (one frame in flight, as `FD7` defines it); the default mode never blocks. A `Queue::Copy` encoder copies colour textures to 4-byte-aligned offsets only, on every backend; Metal has no copy queue and runs it on its main queue.
+- [x] (2026-12-07) M3 — variants and preset resolution, native seam, hand-off primitives, further resource kinds (gate `K2.c`); whole-branch review at `high`. Task review clean at f40f862; the whole-branch review at `high` then ran six rounds. It found and fixed three Metal holes in the synchronisation derivation, reproduced on the GPU, plus Vulkan chaining under the specification and a completion-retirement hole. Two copy-queue holes stay known, as disabled tests for `K2.d`, with the copy queue off by default until then. Clean at 011ff46. The Metal pipeline-cache reload case runs under a scoped `FD2` exception that the `C1` design session approved.
+- [ ] M4 — generated differential synchronisation test against oracle mode, with mutation controls (gate `K2.d`; added 2026-12-07 by the `C1` design session).
 
 ## Plan of Work
 
@@ -31,6 +32,28 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
 - **Goal and observable result:** preset resolution with the resolved ids in the preset key (the preset tables and their generated hash come from `K1.a`, which this milestone waits for); a Metal 4 tile-memory test variant declared through `beginNativePass`, under derived synchronisation with 3 frames in flight, identical to its own oracle-mode run and within one code of the shared variant; hand-off primitives exercised with a test consumer and negative controls on each platform, each run under a deliberately delayed GPU workload so that it fails every time; views, mips, arrays, cubes, comparison samplers, depth bias, array bindings and the pipeline cache covered by the battery; the SPIRV-Cross route passes on Metal; capability manifests checked and recorded.
 - **Interfaces it exposes:** `Y4`'s variant registry (which `K6` and `K8` register into), the native seam headers, and the RHI side of `Y11`.
 - **Scope boundary:** the transparency tile pass is `K6`'s; the encoders are `K7`'s. The test variant exists to prove the seam and stays in the battery.
+
+### M4 — Generated differential synchronisation test (gate `K2.d`)
+
+- **Why it was added:** the whole-branch review of `K2.c` found three holes in the Metal derivation, each silent under validation and each found by reasoning about one recording order at a time. The holes:
+  - a second reader in another encoder;
+  - a declared write that ran no work replacing the producer stages;
+  - a late upload after a declared write.
+
+  `K2.c` fixes all three, with one hand-written regression each, and routes every producer through one path. This milestone adds the mechanical check for the whole class (ruling of the `C1` design session, 2026-12-07).
+- **Goal and observable result:** a seeded generator builds recording sequences over a few resources, from the operations the RHI offers:
+  - declared writes at each stage, with or without work: no draw, draws that produce no primitives or fragments, empty native passes, zero-count dispatches;
+  - staged uploads at each point relative to an open encoder and a declaration;
+  - reads by blit, dispatch and draw;
+  - table declarations;
+  - take-back and re-import where cheap.
+
+  Sequences run across 1–3 encoders per submission and 1–3 submissions in flight. Producers are deliberately slow. Every reader's output is read back and compared with `SyncMode::Oracle`.
+  - A fixed seed set runs in `rhi-battery` on Metal, KosmicKrisp and the L4.
+  - A larger sweep is the on-demand job `rhi-fuzz`.
+  - One test-only mutation per known hole, of the kind `DropBarriers` already is, must make the fixed seeds fail. That is the standing proof that the generator reaches the class.
+- **Scope boundary:** no port to `K2.b`'s code. A fourth hole the generator finds is fixed here and reported to the `C1` design session at once.
+- **Edges:** after `K2.c` on trunk. `K6.a` lands after `K2.d`; `K7` and `K8` do not wait for it.
 
 ## Notes and pitfalls (advisory, provisional)
 

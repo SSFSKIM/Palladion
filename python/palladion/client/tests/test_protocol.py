@@ -178,14 +178,14 @@ def test_parse_refuses_a_foreign_identifier():
 
 
 def test_measure_request_encodes_math_and_text():
-    payload = encode_measure([Math(r"\frac{a}{b}"), Text("Hi", font="Latin Modern Roman", weight=700, italic=True,
+    payload = encode_measure([Math(r"\frac{a}{b}"), Text("Hi", font="Palladion Text", weight=700, italic=True,
                                                           wrap_width=12.5)])
     r = w.MeasureRequest.GetRootAs(payload, 0)
     assert r.ItemsLength() == 2
     a, b = r.Items(0), r.Items(1)
     assert (a.Kind(), a.Source()) == (w.MeasureKind.Math, rb"\frac{a}{b}")
     assert (b.Kind(), b.Source(), b.Font(), b.Weight(), b.Italic(), b.WrapWidth()) == \
-        (w.MeasureKind.Text, b"Hi", b"Latin Modern Roman", 700, True, 12.5)
+        (w.MeasureKind.Text, b"Hi", b"Palladion Text", 700, True, 12.5)
     with pytest.raises(TypeError):
         encode_measure(["x^2"])
 

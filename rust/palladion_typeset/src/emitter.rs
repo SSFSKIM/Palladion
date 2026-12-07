@@ -86,6 +86,11 @@ pub struct Converter {
     align_amp: usize,
     // where the last row strut ends: whitespace right after it is dropped
     strut_end: Option<usize>,
+    // text mode: the last `'` written as ’, its source end and its place in the output,
+    // so that a `'` right after it makes the pair one ” (TeX's ligature)
+    last_quote: Option<(u32, usize)>,
+    // the source (CST) ranges of the `''` ligatures written
+    ligatures: Vec<(u32, u32)>,
 }
 
 /// (Typst turns whitespace next to a box in math into a word space, so a strut is a call
@@ -115,6 +120,8 @@ impl Converter {
             after_text: false,
             align_amp: 0,
             strut_end: None,
+            last_quote: None,
+            ligatures: Vec::new(),
         }
     }
 
@@ -284,8 +291,9 @@ impl Converter {
                         f.write_char(' ')?;
                     }
                 } else {
-                    // write the word directly in text mode
-                    f.write_str(elem.as_token().unwrap().text())?;
+                    // write the word directly in text mode, with TeX's opening quotes as
+                    // the characters its ligatures make (a backtick would open Typst raw text)
+                    f.write_str(&elem.as_token().unwrap().text().replace("``", "\u{201c}").replace('`', "\u{2018}"))?;
                 }
             }
             // do nothing
@@ -312,8 +320,30 @@ impl Converter {
                 self.skip_next_space = true;
             }
             // escapes
+            TokenApostrophe if matches!(self.mode, LaTeXMode::Text) => {
+                // TeX's closing quotes: `'` is ’, and `''` one ” whose record spans both
+                // tokens. The parser nests a run of apostrophes as primes, so the pair is
+                // found in the output: a `'` that starts where the last one ended, with
+                // nothing written since.
+                let r = elem.text_range();
+                let (s, e): (u32, u32) = (r.start().into(), r.end().into());
+                const CLOSE: char = '\u{2019}';
+                if let Some((end, pos)) = self.last_quote.take() {
+                    if end == s && pos + CLOSE.len_utf8() == f.buf.len() {
+                        f.buf.replace_range(pos.., "\u{201d}");
+                        if let Some(rec) = f.map.iter_mut().rev().find(|m| m.t0 as usize == pos && m.kind == "TokenApostrophe") {
+                            rec.l1 = e;
+                            self.ligatures.push((rec.l0, e));
+                        }
+                        return Ok(());
+                    }
+                }
+                self.last_quote = Some((e, f.buf.len()));
+                f.write_char(CLOSE)?;
+            }
+            // a prime in a superscript (convert_primed_scripts); U+2032, not Typst's `'`
             TokenApostrophe => {
-                f.write_char('\'')?;
+                f.write_char('\u{2032}')?;
             }
             TokenComma => {
                 f.write_str("\\,")?;
@@ -538,12 +568,9 @@ impl Converter {
         let name = &name[1..];
         let args = name_and_args[1..].to_owned();
         if name == "left" {
-            // TeX's delimiter rule: the delimiter covers at least \delimiterfactor (901/1000)
-            // of twice the body's extent about the axis. Typst sizes lr's delimiters to
-            // `size` of that extent less a short fall of 0.1em, so 90.1% + 0.1em leaves
-            // exactly TeX's requirement. (TeX's second bound, 2δ - \delimitershortfall,
-            // only wins for bodies taller than about 5 em.)
-            f.write_str("pldnlr(size: #(90.1% + 0.1em), ")?;
+            // lr at its default size takes TeX's delimiter rule (rule 19; the vendored
+            // typst-layout's fenced.rs), as amsmath's fenced environments do below.
+            f.write_str("pldnlr(")?;
         }
         for arg in args {
             match arg {
@@ -611,11 +638,15 @@ impl Converter {
         Ok(())
     }
 
-    /// `x_0'`: TeX's prime is a superscript of the nucleus, so the scripts of a chain
-    /// such as `x_0'^2` all attach to `x`. mitex nests the components (the prime's base is
-    /// `x_0`), and Typst would attach the prime to the subscript group, so the chain is
-    /// emitted as Typst's `x'_(0)^(2)`: the base, its primes, then its scripts in source
-    /// order. Returns Ok(false) when no prime follows a script.
+    /// TeX's primes (LaTeX's `\prime@s`): `'` is `^{\prime}`, a superscript prime of the
+    /// nucleus in the script font, and a run of them takes a following `^{…}` into the same
+    /// superscript (`f''^2` is `f^{\prime\prime 2}`); a subscript before or after them
+    /// belongs to the same nucleus (`x_0'` and `x'_0` are `x^{\prime}_0`). mitex nests the
+    /// components (each prime's base is what came before it), so a chain holding a prime
+    /// is emitted as `base^(′…)_(…)`: the base, then one superscript of the primes and
+    /// superscripts in source order, then one subscript. Each `′` is the apostrophe's
+    /// character, so that it keeps the apostrophe's span. Returns Ok(false) for a chain
+    /// with no prime.
     fn convert_primed_scripts(&mut self, f: &mut Out, elem: &LatexSyntaxElem, spec: &CommandSpec) -> Result<bool, ConvertError> {
         use LatexSyntaxKind::*;
         let Some(node) = elem.as_node() else { return Ok(false) };
@@ -636,12 +667,11 @@ impl Converter {
             n.children_with_tokens()
                 .find(|c| matches!(c.kind(), TokenApostrophe | TokenUnderscore | TokenCaret))
         };
-        let mut seen_script = false;
         let mut primed = false;
         for c in &chain {
             match op(c).map(|t| t.kind()) {
-                Some(TokenApostrophe) => primed |= seen_script,
-                Some(_) => seen_script = true,
+                Some(TokenApostrophe) => primed = true,
+                Some(_) => {}
                 None => return Ok(false),
             }
         }
@@ -652,18 +682,30 @@ impl Converter {
             Some(arg) => self.convert(f, rowan::NodeOrToken::Node(arg), spec)?,
             None => f.write_str("zws")?,
         }
-        for c in &chain {
-            if let Some(t) = op(c).filter(|t| t.kind() == TokenApostrophe) {
-                self.convert(f, t, spec)?;
+        for script in [TokenCaret, TokenUnderscore] {
+            let mut open = false;
+            for c in &chain {
+                let Some(t) = op(c) else { continue };
+                let k = t.kind();
+                if k != script && !(script == TokenCaret && k == TokenApostrophe) {
+                    continue;
+                }
+                if !open {
+                    f.write_str(if script == TokenCaret { "^(" } else { "_(" })?;
+                    open = true;
+                }
+                if k == TokenApostrophe {
+                    self.convert(f, t, spec)?;
+                    f.write_char(' ')?;
+                } else {
+                    for k in c.children_with_tokens().skip_while(|k| k.kind() != script).skip(1) {
+                        self.convert(f, k, spec)?;
+                    }
+                }
             }
-        }
-        for c in &chain {
-            let Some(t) = op(c).filter(|t| t.kind() != TokenApostrophe) else { continue };
-            write!(f, "{}(", t.as_token().unwrap().text())?;
-            for k in c.children_with_tokens().skip_while(|k| k.kind() != t.kind()).skip(1) {
-                self.convert(f, k, spec)?;
+            if open {
+                f.write_char(')')?;
             }
-            f.write_char(')')?;
         }
         Ok(true)
     }
@@ -1342,6 +1384,7 @@ impl Converter {
             // (TeX's \vcenter; NewCM's axis is 0.25em), in display style. Measured against
             // LaTeX: two rows are 1.6em above the baseline and 1.1em below, as in TeX.
             let aligned = matches!(env_kind, LaTeXEnv::Math) && matches!(typst_name, "aligned" | "alignedat");
+            let fence = tex_fence(name);
             let prev_amp = std::mem::replace(&mut self.align_amp, 0);
             if aligned {
                 // (paragraph-line edges at the bounds, so the first and last rows keep
@@ -1349,11 +1392,18 @@ impl Converter {
                 f.write_str("#std.box(baseline: 50% - 0.25em, std.block(std.text(top-edge: \"bounds\", bottom-edge: \"bounds\", $pldndisplay(")?;
                 f.write_str(ALIGN_STRUT)?;
                 self.strut_end = Some(f.buf.len());
+            } else if let Some((left, _)) = fence {
+                // amsmath's delimited matrices and cases are \left…\right around the
+                // body, so their delimiters take TeX's sizes from the body as \left's do
+                write!(f, "pldnlr({left} ")?;
+                f.write_str(if matches!(env_kind, LaTeXEnv::Cases) { "cases(delim: #none, " } else { "mat(delim: #none, " })?;
             } else {
                 // environment name
                 f.write_str(typst_name)?;
 
                 f.write_char('(')?;
+            }
+            if !aligned {
                 if matches!(env_kind, LaTeXEnv::Matrix) {
                     // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
                     f.write_str("column-gap: #1em, ")?;
@@ -1383,6 +1433,9 @@ impl Converter {
             }
 
             f.write_str(if aligned { ")$))) " } else { ")" })?;
+            if let Some((_, right)) = fence {
+                write!(f, " {right})")?;
+            }
             self.align_amp = prev_amp;
 
             self.exit_env(prev);
@@ -1657,6 +1710,21 @@ fn typst_sym_char(name: &str) -> Option<&'static str> {
     Some(c)
 }
 
+/// The delimiters amsmath puts around an environment with `\left…\right`, as Typst
+/// text: the delimited matrices and `cases` (`rcases` closes with the brace instead).
+fn tex_fence(env: &str) -> Option<(&'static str, &'static str)> {
+    Some(match env {
+        "pmatrix" => ("\\(", "\\)"),
+        "bmatrix" => ("\\[", "\\]"),
+        "Bmatrix" => ("\\{", "\\}"),
+        "vmatrix" => ("|", "|"),
+        "Vmatrix" => ("\u{2016}", "\u{2016}"),
+        "cases" => ("\\{", ""),
+        "rcases" => ("", "\\}"),
+        _ => return None,
+    })
+}
+
 /// An argument's text without its delimiters (`{x}`, `[x]`); malformed input such as a
 /// one-character argument yields what is left rather than panicking.
 fn unbrace(s: &str) -> &str {
@@ -1816,6 +1884,8 @@ pub(crate) struct Converted {
     pub map: Vec<SpanRec>,
     pub tree: SyntaxNode,
     pub offsets: OffsetMap,
+    /// Source (CST) ranges of the text-mode `''` ligatures: one node each in the tree.
+    pub ligatures: Vec<(u32, u32)>,
 }
 
 pub(crate) enum ConvertFailure {
@@ -1862,5 +1932,5 @@ pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
     }
     ctx.convert(&mut out, LatexSyntaxElem::Node(node.clone()), spec)
         .map_err(|e| ConvertFailure::Convert(e.to_string()))?;
-    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets })
+    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets, ligatures: ctx.ligatures })
 }

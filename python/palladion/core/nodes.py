@@ -187,13 +187,19 @@ class Node:
             raise AttributeError(f"{type(self).__name__} has no animatable property {name!r}")
         return p
 
-    def animate(self, prop: str, *, to, during, start=FROM_CURRENT, rate: Callable | None = None,
+    def animate(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
                 additive: bool = False) -> Clip:
-        """Tweens `prop` from `start` (default: the current value) to `to` over the
-        solved span of `during`. `rate` maps progress in [0, 1] to progress, and is
-        traced (a Python function of one Expr), never stored."""
+        """Tweens `prop` from `start` to `to` over the solved span of `during`. An
+        absolute tween starts by default from the current value (`FROM_CURRENT`: the
+        end value of the latest clip before it, resolved at build); an additive one
+        tweens an offset, from zero by default. `rate` maps progress in [0, 1] to
+        progress, and is traced (a Python function of one Expr), never stored."""
         p = self._prop(prop)
         what = f"{type(self).__name__}.{prop}"
+        if start is None:
+            start = (0.0,) * p.components if additive else FROM_CURRENT
+        elif additive and isinstance(start, FromCurrent):
+            raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
         rate_expr = None if rate is None else trace(rate)[0]
         clip = Clip(p, during, "tween", coerce(start, p.components, what), coerce(to, p.components, what),
                     rate=rate_expr, additive=additive, site=call_site())

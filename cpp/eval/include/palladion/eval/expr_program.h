@@ -1,0 +1,110 @@
+// The CPU evaluators of ExprIR (root I2: CPU evaluation is authoritative; C1 FD11).
+//
+// A Program is the part of a graph that some outputs reach, compiled once and
+// evaluated at many points: values (f64), values with forward-mode derivatives,
+// interval enclosures over a box, and the first-order f32 error bound beside the
+// derivatives (S5's model, which a GPU evaluator's CPU-match test widens its
+// tolerance by). Every evaluator applies the rules of the operation table
+// (expr_ops.h) and nothing else. A Program is immutable and may be shared across
+// threads; each call allocates its own scratch.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_ops.h"
+
+namespace palladion::eval {
+
+/// A point: absolute time in seconds, every runtime-input slot's value, and the
+/// domain parameters (a Program reads Param i < its param count).
+struct Point {
+  double time = 0;
+  std::span<const double> inputs;
+  std::span<const double> params;
+};
+
+/// A box: the same, each as an interval. A time or input pinned to a value is a
+/// point interval; a slider's whole range is its slot's [min, max].
+struct Box {
+  Interval time = Interval::point(0);
+  std::span<const Interval> inputs;
+  std::span<const Interval> params;
+};
+
+/// Decisions near their threshold, and decisions forced to a side (S5's check: at a
+/// decision point either one-sided limit is a correct answer for a GPU evaluator).
+/// A decision is named by its graph node and its occurrence: the how-many-th time
+/// that node was evaluated in this call (a node in a loop body runs once per
+/// iteration).
+struct DecisionRef {
+  std::uint32_t node = 0;
+  std::uint32_t occurrence = 0;
+  bool operator==(const DecisionRef&) const = default;
+};
+struct NearDecision {
+  DecisionRef at;
+  double margin = 0;  // relative, as Decision::margin
+  int side = 0;       // the side taken (natural, or forced)
+};
+struct ForcedDecision {
+  DecisionRef at;
+  int side = 0;
+};
+struct Decisions {
+  /// Report every decision whose margin is at most this (0 reports none; infinity
+  /// reports every decision, e.g. to force them all to the sides one point took).
+  double near_margin = 0;
+  std::vector<NearDecision> near;
+  std::vector<ForcedDecision> forced;
+};
+
+class Program {
+ public:
+  /// Compiles what `outputs` (graph node indices) reach. Fails, naming the node, on
+  /// an invalid graph, an output that is a Loop or depends on an unbound loop leaf,
+  /// a Param at or above `param_count` or a RuntimeInput at or above `input_count`.
+  static std::optional<Program> compile(const Graph& graph, std::span<const std::uint32_t> outputs,
+                                        std::uint32_t param_count, std::uint32_t input_count, std::string& error);
+
+  std::size_t output_count() const { return outputs_.size(); }
+  std::uint32_t param_count() const { return param_count_; }
+  std::uint32_t input_count() const { return input_count_; }
+
+  /// `out` has output_count() entries. Bool outputs are 0 or 1.
+  void evaluate(const Point& p, std::span<double> out) const;
+  /// Values with their derivatives with respect to Param 0..kTangents-1.
+  void evaluate(const Point& p, std::span<Dual> out, Decisions* decisions = nullptr) const;
+  void evaluate(const Box& b, std::span<Interval> out) const;
+  /// Values with derivatives, and the bound on an f32 evaluation's error in each.
+  void bound(const Point& p, std::span<Dual> values, std::span<Err> errors, Decisions* decisions = nullptr) const;
+
+  struct Node {
+    ExprOp op;
+    ExprType type;
+    bool free;                  // evaluated inside the body of the loop that runs it
+    std::uint32_t graph_index;  // the node's index in the source graph
+    std::uint32_t first, count; // operands: operands_[first .. first + count)
+    double value;
+    std::uint32_t index;
+    std::uint32_t states;       // Loop: m
+    std::uint32_t body;         // Loop: its body in bodies_; otherwise unused
+  };
+
+ private:
+  template <class D>
+  friend struct Run;
+
+  std::vector<Node> nodes_;                    // the live subgraph, topologically ordered
+  std::vector<std::uint32_t> operands_;        // into nodes_
+  std::vector<std::uint32_t> top_;             // the nodes evaluated outside every loop
+  std::vector<std::vector<std::uint32_t>> bodies_;
+  std::vector<std::uint32_t> outputs_;         // into nodes_
+  std::uint32_t loops_ = 0;
+  std::uint32_t param_count_ = 0, input_count_ = 0;
+};
+
+}  // namespace palladion::eval

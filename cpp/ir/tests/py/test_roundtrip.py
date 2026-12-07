@@ -95,10 +95,11 @@ def dump(path: Path) -> dict:
 
 def strip_build_outputs(d):
     """The wire and the package differ only by what the build writes: node ids,
-    resource hashes, and resource indices (sorted by hash)."""
+    resource hashes, resource indices (sorted by hash) and the baked results."""
     if isinstance(d, dict):
         return {k: strip_build_outputs(v) for k, v in d.items()
                 if not (d.get("_type") == "Node" and k == "id")
+                and not (d.get("_type") == "ScenePackage" and k == "baked")
                 and not (d.get("_type") == "ResourceEntry" and k == "hash")
                 and not (d.get("_type") == "PathResource" and k == "data")}
     if isinstance(d, list):
@@ -200,3 +201,26 @@ def test_duplicate_key_is_a_build_error_naming_both(tmp: Path) -> None:
     assert "node 1" in d["message"] and "node 2" in d["message"]
     assert d["file"].endswith("test_roundtrip.py") and d["line"] > 0
     assert not (tmp / "dup.pldn").exists()
+
+
+def solved(path: Path) -> list[tuple[int, int]]:
+    """The solved spans, in frames."""
+    return [(i["start"], i["end"]) for i in dump(path)["baked"]["solved"]]
+
+
+def test_beats_off_the_frame_grid_land_on_frames(tmp: Path) -> None:
+    s = Scene(fps=24)
+    beats = [s.beat(0.1) for _ in range(5)]
+    s.timeline = s.seq(*beats)
+    out, _ = build(s, tmp, "free")
+    spans = solved(out)
+    assert spans == [(0, 2), (2, 4), (4, 6), (6, 8), (8, 10), (0, 10)]  # drifts 2 frames from 12
+
+    s = Scene(fps=24)
+    beats = [s.beat(0.1) for _ in range(5)]
+    s.timeline = s.seq(*beats)
+    s.constrain(s.timeline.end, s.cue("pinned", 0.5), lo=0, hi=0)  # 12 frames for 12 frames' worth
+    out, _ = build(s, tmp, "pinned")
+    spans = solved(out)
+    assert spans[5] == (0, 12)
+    assert sorted(b - a for a, b in spans[:5]) == [2, 2, 2, 3, 3]
