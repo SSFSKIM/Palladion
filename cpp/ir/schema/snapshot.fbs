@@ -14,7 +14,9 @@
 // n > 1 equal entries is invalid: one frame has one encoding, since an optional
 // collapse would let the same pixels carry two frame keys. Each vector collapses on
 // its own, so a held camera and a moving draw are one view step and n model
-// matrices. A length-1 vector holds for every step; steps weigh equally.
+// matrices. A length-1 vector holds for every step; steps weigh equally. Step
+// equality is canonical-encoding equality, so entity ids do not distinguish steps;
+// a collapsed step's entity ids are those of the first step.
 //
 // Required fields (binding, same reason): the three sections are always present.
 // An empty Tier-1 section is present with no lights, draws or cards and a zero
@@ -40,6 +42,14 @@
 // learns it.
 //
 // `validate_snapshot` (palladion/ir/snapshot.h) refuses any other form.
+//
+// Entity ids (Draw2D.entity, Tier1Draw.entity, InWorldCard.entity) are
+// `non_semantic`: they index the package's entity table, which renumbers when a node
+// is added, so they stay out of the frame key. No pass reads an entity field for
+// anything that affects the colour frame; ordering ties use depth, draw order and
+// sub-element. An artefact that shows entity ids, if it is ever cached, is keyed by
+// the render key joined with the hash of the snapshot's entity fields; the frame key
+// covers the colour frame only.
 //
 // The instant of everything else: a field that is not per step holds its value at
 // the frame's time, which is the first step's time (the shutter's opening). That
@@ -133,7 +143,7 @@ table Material {
 /// shows its emission, with straight alpha base_color.a.
 table Tier1Draw {
   /// Index into the package's entity table (0: none).
-  entity:uint (id: 0);
+  entity:uint (id: 0, non_semantic);
   geometry:Tier1Geometry (id: 2);
   /// Object -> view-relative world, per shutter step (collapsed: header).
   model:[Mat4f] (id: 3);
@@ -174,7 +184,7 @@ table Stroke {
 
 /// A 2D draw: a fill, or a stroke when `stroke` is present.
 table Draw2D {
-  entity:uint (id: 0);
+  entity:uint (id: 0, non_semantic);
   geometry:Geometry2D (id: 2);
   /// Path-local -> frame units (overlay) or card-plane units (card).
   transform:Affine2f (id: 3);
@@ -187,7 +197,7 @@ table Draw2D {
 
 /// 2D content on a plane in the world (PlanarInWorld), drawn by Tier 1.
 table InWorldCard {
-  entity:uint (id: 0);
+  entity:uint (id: 0, non_semantic);
   /// Plane units (x, y) -> view-relative world, per shutter step (collapsed: header).
   plane:[Mat4f] (id: 1);
   domain:RadiometricDomain (id: 2);

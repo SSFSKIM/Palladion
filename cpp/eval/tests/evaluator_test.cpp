@@ -431,6 +431,101 @@ TEST(F32Bound, JointErrorsAndTangentOverflow) {
   EXPECT_TRUE(err[1].unbounded);
 }
 
+/// Underflow: 2^-100 * 2^-50 is 2^-150 in f64 and 0 in f32 (half the smallest
+/// subnormal rounds to even), an absolute error no relative bound covers; and
+/// atan2(y, 2^-90) at y = 0 has the finite tangent 2^90, while f32's x^2 + y^2
+/// underflows to 0, so no finite bound.
+TEST(F32Bound, UnderflowHasAnAbsoluteAllowance) {
+  Builder b;
+  const E x = b.param(0);
+  const E tiny = (x + 0x1p-100) * 0x1p-50;
+  const E angle = b.op(ExprOp::Atan2, x, b.constant(0x1p-90));
+  std::string error;
+  const std::uint32_t outs[2] = {tiny.id, angle.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(2);
+  std::vector<Err> err(2);
+  const double zero[1] = {0.0};
+  p->bound(Point{0, {}, zero}, v, err);
+  const F32Eval f(b.graph, 0, zero);
+  EXPECT_EQ(v[0].v, 0x1p-150);
+  EXPECT_EQ(f[tiny.id].v, 0.0f);
+  EXPECT_FALSE(err[0].unbounded);
+  EXPECT_GE(err[0].v, 0x1p-150);
+  EXPECT_EQ(v[1].d[0], 0x1p90);
+  EXPECT_TRUE(err[1].unbounded);
+}
+
+/// A constant f32 holds only as a subnormal may be flushed to zero (K8's shaders may
+/// flush): 0 < 2^-140 is true in f64 and may be false in f32.
+TEST(F32Bound, ASubnormalConstantMayFlushToZero) {
+  Builder b;
+  const E tiny = b.constant(0x1p-140);
+  const E positive = lt(b.constant(0), tiny);
+  std::string error;
+  const std::uint32_t outs[2] = {tiny.id, positive.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(2);
+  std::vector<Err> err(2);
+  const double zero[1] = {0.0};
+  p->bound(Point{0, {}, zero}, v, err);
+  EXPECT_EQ(v[0].v, 0x1p-140);
+  EXPECT_GE(err[0].v, 0x1p-140);
+  EXPECT_EQ(v[1].v, 1.0);
+  EXPECT_GE(err[1].v, 1.0);  // the comparison may come out false
+}
+
+/// atan2's tangent divides by x^2 + y^2, which f32 forms from two squares: at
+/// x = y = 1.5 * 2^-64 each square is below FLT_MIN (each may flush to zero) while
+/// their sum is not, so the f32 denominator may be zero: no finite bound.
+TEST(F32Bound, AtanTwoBoundsEachSquareOfItsDenominator) {
+  Builder b;
+  const E x = b.param(0);
+  const E angle = b.op(ExprOp::Atan2, x + 0x1.8p-64, b.constant(0x1.8p-64));
+  std::string error;
+  const std::uint32_t outs[1] = {angle.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(1);
+  std::vector<Err> err(1);
+  const double zero[1] = {0.0};
+  p->bound(Point{0, {}, zero}, v, err);
+  EXPECT_TRUE(std::isfinite(v[0].d[0]));
+  EXPECT_TRUE(err[0].unbounded);
+}
+
+/// The underflow allowance is for results f32 may hold as a subnormal; it leaves
+/// exact results exact: an integer from floor, a loop's index, an exact constant
+/// and a structurally zero tangent. (-2) ** floor(t) at t = 1.5 is -2 with a
+/// finite bound (a negative base under an exact integer exponent).
+TEST(F32Bound, TheUnderflowAllowanceLeavesExactResultsExact) {
+  Builder b;
+  const E t = b.param(0);
+  const E power = pow(b.constant(-2), floor(t));
+  const E whole = floor(t);
+  // (-1) ** k summed over a loop's index k = 0..3: 0, exactly, in f32 too.
+  const E signs = b.loop(4, {b.constant(0)}, [&](E k, std::span<const E> s) -> std::vector<E> {
+    return {s[0] + pow(b.constant(-1), k)};
+  })[0];
+  std::string error;
+  const std::uint32_t outs[3] = {power.id, whole.id, signs.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(3);
+  std::vector<Err> err(3);
+  const double at[1] = {1.5};
+  p->bound(Point{0, {}, at}, v, err);
+  EXPECT_EQ(v[0].v, -2.0);
+  EXPECT_FALSE(err[0].unbounded);
+  EXPECT_EQ(err[1].v, 0.0);
+  EXPECT_EQ(err[1].d[0], 0.0);
+  EXPECT_EQ(v[2].v, 0.0);
+  EXPECT_FALSE(err[2].unbounded);
+  EXPECT_EQ(err[2].d[0], 0.0);
+}
+
 /// Cancellation can leave an f32 tangent where f64's is zero: a = 2 + c with
 /// c = (1e8 x + x) - 1e8 x - x has f64 tangent 0 and f32 tangent -1 at x = 0. Every
 /// nonlinear op after it must bound the f32 tangent (no zero-tangent shortcut while

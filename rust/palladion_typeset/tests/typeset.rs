@@ -154,9 +154,13 @@ fn aligned_and_cases_rows_follow_tex() {
     // cases: \arraystretch 1.2 struts; one row is 11.5pt above and 6.5pt below
     let c = math(r"\begin{cases} 1 & x \end{cases}");
     assert!(close(c.height, 1.15, 0.01) && close(c.depth, 0.65, 0.01), "{} {}", c.height, c.depth);
-    // two rows sit 14.4pt apart (LaTeX's box: 17.5pt + 12.5pt, the brace included)
+    // two rows sit 14.4pt apart (LaTeX's box: 17.5pt + 12.5pt, the brace included); the
+    // brace is amsmath's \left\{, so it takes TeX's size (\Bigg, 3.0 em), and so does a
+    // delimited matrix's (latex: a 3 x 3 bmatrix's brackets are 3.6 em, the extensible)
     let c = math(r"\begin{cases} 1 & x \\ 100 & y \end{cases}");
-    assert!(close(c.height + c.depth, 3.0, 0.2), "{} {}", c.height, c.depth);
+    assert!(close(c.height + c.depth, 3.0, 0.01), "{} {}", c.height, c.depth);
+    let c = math(r"\begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \\ 0 & 0 & 1 \end{bmatrix}");
+    assert!(close(c.height + c.depth, 3.6, 0.01), "{} {}", c.height, c.depth);
     // the second column starts a quad after the first
     let ones = math(r"\begin{cases} 1 & x \end{cases}");
     let x = ones.items.iter().rfind(|i| !i.rule).unwrap().transform[4];
@@ -172,7 +176,158 @@ fn primes_after_scripts_attach_to_the_nucleus() {
     for i in 0..c.items.len() {
         assert!(!["(", ")"].contains(&source(tex, &c, i)), "item {i}: {}", source(tex, &c, i));
     }
-    assert_eq!(c.items.len(), 7, "x 0 prime + y 1 double-prime");
+    assert_eq!(c.items.len(), 8, "x 0 prime + y 1 prime prime (TeX draws '' as two primes)");
+}
+
+// --- K3.d: the height class, against classic `latex` + `dvisvgm` (Manim's template:
+// standalone, amsmath, amssymb, align*). Ink in em, y up, from the equation's origin; each
+// expectation is a TeX rule or a Computer Modern metric (tftopl) and its probe.
+
+/// Each drawn item: its source text and its exact ink box.
+fn inks(tex: &str) -> Vec<(String, [f64; 4])> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .filter_map(|it| {
+            let ink = b.outlines[it.outline as usize].path.bounds_through(it.transform.map(f64::from))?;
+            let (s, e) = it.source;
+            Some((tex.get(s as usize..e as usize).unwrap_or("").to_string(), ink))
+        })
+        .collect()
+}
+
+fn ink_of<'a>(v: &'a [(String, [f64; 4])], src: &str) -> Vec<&'a [f64; 4]> {
+    v.iter().filter(|(s, _)| s == src).map(|(_, i)| i).collect()
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol
+}
+
+#[test]
+fn primes_are_superscript_primes() {
+    // TeX's ' is ^{\prime}: cmsy7's prime in the superscript. latex: f' puts the prime's
+    // ink at [0.441, 0.804] em; Typst's own prime sat at [0.430, 0.748].
+    let v = inks("f'");
+    let p = ink_of(&v, "'");
+    assert_eq!(p.len(), 1, "{v:?}");
+    assert!(near(p[0][3], 0.804, 0.01) && near(p[0][1], 0.441, 0.05), "{:?}", p[0]);
+    // A run of primes steps by cmsy7's prime width (CHARWD 0.329366 at 7 pt = 0.2306 em;
+    // latex: 0.2306), and a following ^{...} joins the same superscript (\prime@s).
+    let v = inks("f'''^2");
+    let p = ink_of(&v, "'");
+    assert_eq!(p.len(), 3, "{v:?}");
+    for w in p.windows(2) {
+        assert!(near(w[1][0] - w[0][0], 0.2306, 0.001), "{p:?}");
+    }
+    let two = ink_of(&v, "2")[0];
+    assert!(near(two[1], 0.413, 0.002), "the 2 sits on the superscript baseline: {two:?}");
+    // A subscript before or after the primes belongs to the same nucleus: x_0' and x'_0
+    // are x^{\prime}_0 (latex: both 0.904 em wide, the 0 at x 0.579).
+    let (a, b) = (inks("x_0'"), inks("x'_0"));
+    let (a0, b0) = (ink_of(&a, "0")[0], ink_of(&b, "0")[0]);
+    assert_eq!(a0, b0, "x_0' and x'_0 are one layout");
+    assert!(near(a0[0], 0.579, 0.03), "the subscript sits under the prime: {a0:?}");
+}
+
+#[test]
+fn a_subscript_beside_a_superscript_drops_to_sub2() {
+    // Appendix G rule 18d: with a superscript, the subscript's shift is max(v, sub2) with
+    // sub2 = 0.247217 em (cmsy10 \fontdimen17). latex: x^2_y puts y's ink at -0.390; alone
+    // (rule 18b, sub1 = 0.15) at -0.293.
+    let y = |tex: &str| ink_of(&inks(tex), "y")[0][1];
+    assert!(near(y("x^2_y"), -0.390, 0.003), "{}", y("x^2_y"));
+    assert!(near(y("x_y^2"), -0.390, 0.003), "{}", y("x_y^2"));
+    assert!(near(y("x_y"), -0.293, 0.003), "{}", y("x_y"));
+    // Rule 18e: scripts closer than 4 rule thicknesses move apart, the subscript first.
+    // latex: P^{(k)}_{(j)} puts the subscript's parenthesis at -0.515.
+    let v = inks("P^{(k)}_{(j)}");
+    let lows: Vec<f64> = ink_of(&v, "(").iter().map(|i| i[1]).collect();
+    assert!(lows.iter().any(|&l| near(l, -0.515, 0.005)), "{lows:?}");
+}
+
+#[test]
+fn script_parameters_come_from_each_styles_symbol_font() {
+    // Rule 18 reads sup1/sup2/sup3, sub1 and sub2 from the symbol font of the nucleus's
+    // style (cmsy10, cmsy7 at 7 pt, cmsy5 at 5 pt) and sup_drop/sub_drop from the font of
+    // the script's style. latex, ink bottoms in em:
+    let low = |tex: &str, src: &str, n: usize| ink_of(&inks(tex), src)[n][1];
+    // a subscript beside a superscript in script style drops to cmsy7's sub2 (0.285714 at
+    // 7 pt), not cmsy10's: the inner y at 0.1104
+    assert!(near(low("Q+x^{x^2_y}", "y", 0), 0.1104, 0.003), "{}", low("Q+x^{x^2_y}", "y", 0));
+    // a superscript of a script-style nucleus rises by cmsy7's sup2 (0.431115): y at 0.6122
+    assert!(near(low("Q+x^{x^y}", "y", 0), 0.6122, 0.003), "{}", low("Q+x^{x^y}", "y", 0));
+    // a text-style superscript (a display fraction's numerator) rises by sup2, not sup1:
+    // latex puts the 2 0.3739 above the x's bottom
+    let v = inks(r"\frac{x^2}{y}");
+    let d = ink_of(&v, "2")[0][1] - ink_of(&v, "x")[0][1];
+    assert!(near(d, 0.3739, 0.003), "{d}");
+    // a superscript on a tall nucleus sits sup_drop below its top, sup_drop being cmsy7's
+    // (0.353171 at 7 pt = 0.2472 em): latex puts the 2's bottom 0.2472 under the
+    // delimiter's top
+    let v = inks(r"\left(\frac{1}{2}\right)^2");
+    let top = v.iter().filter(|(s, _)| s.ends_with(')')).map(|(_, i)| i[3]).fold(f64::MIN, f64::max);
+    let sup = ink_of(&v, "2").iter().map(|i| i[1]).fold(f64::MIN, f64::max);
+    let d = top - sup;
+    assert!(near(d, 0.2472, 0.003), "{d}");
+}
+
+#[test]
+fn circ_is_cmsys_ring() {
+    // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
+    // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,
+    // 0.444] from its origin, so it is as wide as a+b with a 0.5 em operator.
+    let v = inks(r"a\circ b");
+    let r = ink_of(&v, r"\circ")[0];
+    assert!(near(r[3] - r[1], 0.3889, 0.002) && near(r[1], 0.0556, 0.002), "{r:?}");
+    let plus = 0.7778; // cmr10 '+' CHARWD
+    assert!(near(width(r"a\circ b") as f64, width("a+b") as f64 - plus + 0.5, 0.003), "medium spaces kept");
+    // In a superscript it is cmsy7's ring (CHARWD 0.58532, CHARHT 0.46528, CHARDP
+    // -0.03472 at 7 pt): latex 90^\circ puts it at [1.012, 0.438, 1.313, 0.738].
+    let v = inks(r"90^\circ");
+    let r = ink_of(&v, r"\circ")[0];
+    assert!(near(r[2] - r[0], 0.3014, 0.002) && near(r[3], 0.738, 0.003), "{r:?}");
+}
+
+#[test]
+fn left_right_delimiters_come_in_texs_sizes() {
+    // TeX takes the first of the small delimiter (1.0 em), cmex10's chain (1.2, 1.8, 2.4,
+    // 3.0 em) and its extensible recipe (3.6 em, then 0.6 em steps) that covers
+    // max(0.901 * 2δ, 2δ - 0.5em). latex: 1.8 around a/b, 2.4 around a two-level fraction,
+    // 3.6 around a three-level one (New Computer Modern's in-between sizes gave 1.795 and
+    // 2.09 for the first two).
+    let delim = |tex: &str, src: &str| {
+        let v = inks(tex);
+        let d = ink_of(&v, src);
+        assert!(!d.is_empty(), "{tex}: {v:?}");
+        let (lo, hi) = d.iter().fold((f64::MAX, f64::MIN), |(l, h), i| (l.min(i[1]), h.max(i[3])));
+        hi - lo
+    };
+    let one = r"\frac{a}{b}";
+    let two = r"\frac{\frac{a}{b}}{\frac{c}{d}}";
+    let three = r"\frac{\frac{\frac{a}{b}}{c}}{\frac{d}{\frac{e}{f}}}";
+    for (body, size) in [(one, 1.8), (two, 2.4), (three, 3.6)] {
+        let h = delim(&format!(r"\left({body}\right)"), "(");
+        assert!(near(h, size, 0.01), "{body}: {h}");
+        let h = delim(&format!(r"\left\{{{body}\right\}}"), r"\{");
+        assert!(near(h, size, 0.01), "brace {body}: {h}");
+    }
+    // Past about 5 em the second bound, 2δ - \delimitershortfall (5 pt), decides, for
+    // \left and for amsmath's fenced environments alike. latex: five aligned rows in
+    // \left(..\right) take 7.2 em parentheses (0.901 * 2δ alone allows 6.6), and six cases
+    // rows an 8.4 em brace (7.8 by the first bound).
+    let h = delim(r"\left(\begin{aligned}1\\2\\3\\4\\5\end{aligned}\right)", "(");
+    assert!(near(h, 7.2, 0.01), "{h}");
+    let cases = r"\begin{cases}1&a\\2&b\\3&c\\4&d\\5&e\\6&f\end{cases}";
+    let h = delim(cases, cases);
+    assert!(near(h, 8.4, 0.01), "{h}");
+    // `|` is cmsy10's (1.0 em), then whole repeats of cmex10's 0.6 em rule ('014)
+    let h = delim(&format!(r"\left|{three}\right."), "|");
+    assert!(near(h, 3.6, 0.01), "{h}");
+    // ⟨ has no extensible recipe: its largest size, 3.0 em
+    let h = delim(&format!(r"\left\langle{three}\right."), r"\langle");
+    assert!(near(h, 3.0, 0.01), "{h}");
 }
 
 #[test]
@@ -501,15 +656,15 @@ fn text_req(t: &str) -> TextRequest<'_> {
 }
 
 #[test]
-fn text_is_set_in_latin_modern_roman() {
+fn text_is_set_in_palladion_text() {
     // the default family of text, and its bold and italic
-    assert!(fonts_of(Request::Text(text_req("Area = 1/2"))).iter().all(|f| f == "LMRoman10-Regular"));
-    assert!(fonts_of(Request::Text(TextRequest { weight: 700, ..text_req("Bold") })).iter().all(|f| f == "LMRoman10-Bold"));
-    assert!(fonts_of(Request::Text(TextRequest { italic: true, ..text_req("Italic") })).iter().all(|f| f == "LMRoman10-Italic"));
+    assert!(fonts_of(Request::Text(text_req("Area = 1/2"))).iter().all(|f| f == "PalladionText-Regular"));
+    assert!(fonts_of(Request::Text(TextRequest { weight: 700, ..text_req("Bold") })).iter().all(|f| f == "PalladionText-Bold"));
+    assert!(fonts_of(Request::Text(TextRequest { italic: true, ..text_req("Italic") })).iter().all(|f| f == "PalladionText-Italic"));
     assert!(
         fonts_of(Request::Text(TextRequest { weight: 700, italic: true, ..text_req("Both") }))
             .iter()
-            .all(|f| f == "LMRoman10-BoldItalic")
+            .all(|f| f == "PalladionText-BoldItalic")
     );
     // text inside an equation: the text face; the mathematics around it: the math face
     let tex = r"x \text{if } y \textrm{a} \textbf{b} \textit{c}";
@@ -520,18 +675,114 @@ fn text_is_set_in_latin_modern_roman() {
         by_source,
         [
             ("x", "PalladionMath-Regular"),
-            ("if", "LMRoman10-Regular"),
-            ("if", "LMRoman10-Regular"),
+            ("if", "PalladionText-Regular"),
+            ("if", "PalladionText-Regular"),
             ("y", "PalladionMath-Regular"),
-            ("a", "LMRoman10-Regular"),
-            ("b", "LMRoman10-Bold"),
-            ("c", "LMRoman10-Italic"),
+            ("a", "PalladionText-Regular"),
+            ("b", "PalladionText-Bold"),
+            ("c", "PalladionText-Italic"),
         ]
     );
     // the only families: naming another one is an invalid request
     let b = typeset_batch(&[Request::Text(TextRequest { family: Some("New Computer Modern"), ..text_req("x") })]);
     assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
     assert!(fonts_of(Request::Text(TextRequest { family: Some("Palladion Math"), ..text_req("x") })).iter().all(|f| f == "PalladionMath-Regular"));
+    // the renamed face does not answer to Latin Modern's name (GUST's renaming request)
+    let b = typeset_batch(&[Request::Text(TextRequest { family: Some("Latin Modern Roman"), ..text_req("x") })]);
+    assert!(matches!(&b.results[0], Err(e) if e.kind == ErrorKind::Invalid), "{:?}", b.results[0]);
+}
+
+/// Computer Modern's text kerns, as fonts/make_palladion_text.py wrote them into the four
+/// Palladion Text faces (from cmr10, cmbx10, cmti10, cmbxti10 through tftopl).
+const KERNS: &str = include_str!("../fonts/PalladionText-kerns.tsv");
+
+#[test]
+fn palladion_text_kerns_exactly_as_computer_modern() {
+    // Every pair of the TFM programs is kerned by its value, except exactly the two of
+    // OT1 '040 (the stroke \l and \L overlay on l and L, which has no glyph of its own:
+    // Latin Modern's precomposed ł and Ł keep their own advances), and no other pair of
+    // letters, digits and TeX's punctuation and quotes is kerned at all (Latin Modern's own
+    // kerns, e.g. e-V, are gone). Ligatures (ff, fi, fl) are one glyph and not pairs.
+    for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
+        let mut omitted: Vec<(&str, &str)> = KERNS
+            .lines()
+            .filter_map(|l| l.strip_prefix("#omitted\t"))
+            .map(|l| l.split('\t').collect::<Vec<_>>())
+            .filter(|f| f[0] == style)
+            .map(|f| (f[1], f[2]))
+            .collect();
+        omitted.sort();
+        assert_eq!(omitted, [("040", "114"), ("040", "154")], "{style}: only '040 before L and l is left out");
+    }
+    let mut table: std::collections::HashMap<(&str, String, String), f32> = Default::default();
+    for line in KERNS.lines().filter(|l| !l.starts_with('#')) {
+        let f: Vec<&str> = line.split('\t').collect();
+        table.insert((f[0], f[1].to_string(), f[2].to_string()), f[3].parse::<f32>().unwrap() / 1000.0);
+    }
+    let mut chars: Vec<String> = ('A'..='Z').chain('a'..='z').chain('0'..='9').map(String::from).collect();
+    chars.extend(".,;:!?()[]-/\u{2018}\u{2019}\u{201c}\u{201d}".chars().map(String::from));
+    chars.push("ff".into());
+    for (style, weight, italic, pairs) in [("Regular", 400, false, 179), ("Bold", 700, false, 179), ("Italic", 400, true, 178), ("BoldItalic", 700, true, 178)] {
+        assert_eq!(table.keys().filter(|k| k.0 == style).count(), pairs, "{style}");
+        fn req(t: &str, weight: u16, italic: bool) -> Request<'_> {
+            Request::Text(TextRequest { text: t, weight, italic, ..Default::default() })
+        }
+        let texts: Vec<String> = chars.iter().flat_map(|a| chars.iter().map(move |b| format!("{a}{b}"))).collect();
+        let alone = typeset_batch(&chars.iter().map(|c| req(c, weight, italic)).collect::<Vec<_>>());
+        let pairs = typeset_batch(&texts.iter().map(|t| req(t, weight, italic)).collect::<Vec<_>>());
+        let (mut kerned, mut seen) = (0, 0);
+        for (k, (a, b)) in chars.iter().flat_map(|a| chars.iter().map(move |b| (a, b))).enumerate() {
+            let Ok(Output::Content(c)) = &pairs.results[k] else { panic!("{a}{b}") };
+            let Ok(Output::Content(l)) = &alone.results[chars.iter().position(|c| c == a).unwrap()] else { panic!("{a}") };
+            let glyph = |b: &Batch, c: &Content, i: usize| b.outlines[c.items[i].outline as usize].glyph;
+            if c.items.len() != 2 || glyph(&pairs, c, 0) != glyph(&alone, l, 0) {
+                assert!(["ff", "fi", "fl"].iter().any(|lig| format!("{a}{b}").contains(lig)), "{style} {a}{b}: {} glyphs", c.items.len());
+                continue;
+            }
+            assert!(b2f(&pairs, k, 0).starts_with("PalladionText-"), "{style} {a}{b}");
+            let kern = c.items[1].transform[4] - c.items[0].transform[4] - l.items[0].advance;
+            let want = table.get(&(style, a.clone(), b.clone())).copied().unwrap_or(0.0);
+            assert!(close(kern, want, 1e-4), "{style} {a}{b}: kern {kern}, Computer Modern {want}");
+            seen += usize::from(want != 0.0);
+            kerned += usize::from(kern.abs() > 1e-4);
+        }
+        assert_eq!((kerned, seen), (pairs_in(&table, style), pairs_in(&table, style)), "{style}: every pair seen");
+    }
+}
+
+#[test]
+fn palladion_text_names_no_latin_modern() {
+    // GUST's licence asks that a derived font be renamed: outside the copyright (0) and
+    // licence (13, 14) notices, no name record of the committed text faces names its
+    // source, on either platform.
+    for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
+        let path = format!("{}/fonts/PalladionText-{style}.otf", env!("CARGO_MANIFEST_DIR"));
+        let bytes = std::fs::read(&path).unwrap();
+        let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
+        let mut checked = 0;
+        for name in face.names() {
+            if matches!(name.name_id, 0 | 13 | 14) {
+                continue;
+            }
+            // Mac Roman records are ASCII here; ttf-parser decodes only Unicode ones
+            let text = name.to_string().unwrap_or_else(|| String::from_utf8_lossy(name.name).into_owned());
+            for source in ["LM Roman", "LMRoman", "Latin Modern"] {
+                assert!(!text.contains(source), "{style}: name {} is {text:?}", name.name_id);
+            }
+            checked += 1;
+        }
+        assert!(checked >= 10, "{style}: {checked} records");
+    }
+}
+
+fn pairs_in(table: &std::collections::HashMap<(&str, String, String), f32>, style: &str) -> usize {
+    table.keys().filter(|k| k.0 == style).count()
+}
+
+/// The PostScript name of item `i` of result `k`.
+fn b2f(b: &Batch, k: usize, i: usize) -> String {
+    let Ok(Output::Content(c)) = &b.results[k] else { panic!() };
+    b.outlines[c.items[i].outline as usize].font.as_deref().unwrap_or("").to_string()
 }
 
 #[test]
@@ -545,7 +796,7 @@ fn a_character_no_linked_face_has_is_an_error() {
     // a character the text face lacks and the math face has comes from the math face
     // (Latin Modern Roman has the Greek capitals, not the small letters)
     let fonts = fonts_of(Request::Math("\\text{\u{03a9}\u{03b1}}"));
-    assert_eq!(fonts, ["LMRoman10-Regular", "PalladionMath-Regular"]);
+    assert_eq!(fonts, ["PalladionText-Regular", "PalladionMath-Regular"]);
 }
 
 /// The glyph ids a one-request batch draws, in item order.
@@ -623,4 +874,24 @@ fn ink_is_the_exact_extent_of_the_drawn_outlines() {
             assert!((f64::from(*got) - want).abs() < 1e-5, "{req:?}: ink {:?}, exact {want:?}", c.ink);
         }
     }
+}
+
+#[test]
+fn glyph_advances_are_shaped() {
+    // Latin Modern kerns A–V (as cmr10 does); a glyph's advance is the shaped one, the
+    // distance to the next glyph's origin in its run, not the font's nominal advance
+    let kerned = math(r"\text{AV}");
+    let plain = math(r"\text{AA}");
+    let adv = |c: &Content, i: usize| c.items[i].advance;
+    let x = |c: &Content, i: usize| c.items[i].transform[4];
+    assert!(close(adv(&kerned, 0), x(&kerned, 1) - x(&kerned, 0), 1e-5), "{:?}", kerned.items);
+    assert!(close(adv(&plain, 0), 0.75, 1e-4), "nominal A: {}", adv(&plain, 0));
+    assert!(close(adv(&kerned, 0), 0.75 - 0.111, 2e-3), "kerned A: {}", adv(&kerned, 0));
+    // scripts scale it; rules have none
+    let s = math(r"x^{\text{AA}}");
+    assert!(close(s.items[1].advance, s.items[2].transform[4] - s.items[1].transform[4], 1e-5));
+    assert!(s.items[1].advance < 0.75 && s.items[1].advance > 0.5);
+    let f = math(r"\frac{1}{2}");
+    assert!(f.items.iter().filter(|i| i.rule).all(|i| i.advance == 0.0));
+    assert!(f.items.iter().filter(|i| !i.rule).all(|i| i.advance > 0.0));
 }

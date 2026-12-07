@@ -1,0 +1,27 @@
+# K6's jobs (C1 FD2): Tier 1 and the frame pipeline — cpp/render/{tier1,frame}, shaders/{tier1,frame}.
+# Its CPU tests (the view-transform table, its diagnostic codes, its closed-form fixtures' own
+# checks) run in K0's `unit` and `unit-sanitize`. Its GPU tests (pld_render_frame_gpu_test: every
+# closed-form fixture, the float64 recomputation of the composite, derived synchronisation against
+# oracle mode, frames in flight, pool overflow, entity fields kept out of colour, the 2D-only frame
+# beside 3D content, the refusals) carry the label `gpu` and run in K0's `gpu-smoke`.
+
+[[job]]
+# Gate K6.a through K4.b's runner (G5): every closed-form fixture of the registry, S3's and K6's,
+# rendered by the frame entry point within FD15 (colour within one code of the float64 expectation,
+# entities equal), under the backend's validation with zero errors: Metal on the mini, Vulkan on the
+# L4. The frames land in the artifacts for `frame-xbackend`.
+name = "reference"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-frame-closedform --out "$PALLADION_ARTIFACTS/k6-closedform"'
+groups = ["premerge"]
+timeout = 20
+
+[[job]]
+# K6's member of xbackend (FD15: closed-form fixtures, every pixel within one code): the frames of
+# `reference` from the mini (Metal) against the L4's (Vulkan); a frame present on one host only fails.
+name = "frame-xbackend"
+hosts = ["cross"]
+consumes = [{ job = "reference", hosts = ["mac", "l4"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && build/release/bin/pld-compare dir "$PALLADION_GATE_INPUTS/reference/mac/k6-closedform/frames" "$PALLADION_GATE_INPUTS/reference/l4/k6-closedform/frames" --profile within-1 --json "$PALLADION_ARTIFACTS/frame-xbackend.json"'
+groups = ["xbackend", "premerge"]

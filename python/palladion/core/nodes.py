@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from palladion.core.properties import UNSET
 from palladion.expr import Expr, call_site, lift, trace
 from palladion.ir import schema_fb as fb
 
@@ -57,10 +58,13 @@ def coerce(value, components: int, what: str):
 
 
 class Prop:
-    """An animatable property: a PropertyId and its component count."""
+    """An animatable property: a PropertyId, its component count, and the offset an
+    additive clip starts from by default, which changes nothing (zero; the identity
+    quaternion for rotation, whose offsets compose)."""
 
-    def __init__(self, pid: int, components: int):
+    def __init__(self, pid: int, components: int, neutral: tuple[float, ...] | None = None):
         self.pid, self.components = pid, components
+        self.neutral = neutral if neutral is not None else (0.0,) * components
 
     def __set_name__(self, owner, name):
         self.name = name
@@ -70,8 +74,10 @@ class Prop:
             return self
         if any(c.prop is self for c in node._clips):
             return Tracked(node, self)
-        v = node._props.get(self.pid)
-        if v is None or isinstance(v, FromCurrent):
+        # An unset property reads as the value the evaluator gives it (UNSET);
+        # node._props keeps only what was authored, which is what is serialized.
+        v = node._props.get(self.pid, UNSET[self.pid])
+        if isinstance(v, FromCurrent):
             return v
         return v[0] if self.components == 1 else Components(v)
 
@@ -142,7 +148,7 @@ class Node:
     DOMAINS = {"inherit": 0, "display": 1, "scene": 2}
 
     translation = Prop(P.Translation, 3)
-    rotation = Prop(P.Rotation, 4)
+    rotation = Prop(P.Rotation, 4, (0.0, 0.0, 0.0, 1.0))
     angle = Prop(P.Angle, 1)
     scale = Prop(P.Scale, 3)
     opacity = Prop(P.Opacity, 1)
@@ -192,12 +198,14 @@ class Node:
         """Tweens `prop` from `start` to `to` over the solved span of `during`. An
         absolute tween starts by default from the current value (`FROM_CURRENT`: the
         end value of the latest clip before it, resolved at build); an additive one
-        tweens an offset, from zero by default. `rate` maps progress in [0, 1] to
-        progress, and is traced (a Python function of one Expr), never stored."""
+        tweens an offset, from the neutral offset by default (zero; the identity for
+        rotation, whose additive offsets compose onto the value beneath). `rate` maps
+        progress in [0, 1] to progress, and is traced (a Python function of one Expr),
+        never stored."""
         p = self._prop(prop)
         what = f"{type(self).__name__}.{prop}"
         if start is None:
-            start = (0.0,) * p.components if additive else FROM_CURRENT
+            start = p.neutral if additive else FROM_CURRENT
         elif additive and isinstance(start, FromCurrent):
             raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
         rate_expr = None if rate is None else trace(rate)[0]

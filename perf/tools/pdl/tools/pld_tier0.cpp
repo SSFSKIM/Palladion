@@ -198,7 +198,7 @@ int cmd_render(const Args& a) {
           dl.draws.size(), (unsigned long long)st.segments, (unsigned long long)st.commands,
           (unsigned long long)st.mask_px, (unsigned long long)st.alpha_px, (unsigned long long)st.fill_px,
           (unsigned long long)st.complex_tiles, (unsigned long long)st.gap_violations,
-          (unsigned long long)o.overflows, sb.tiles.size() + sb.commands.size() + sb.data.size() + 8 * sb.paints.size(),
+          (unsigned long long)o.overflows, sb.tiles.size() + sb.commands.size() + sb.data.size() + sizeof(Paint) / sizeof(uint32_t) * sb.paints.size(),
           std::max(1, a.repeat), median(t_strips), median(t_resolve));
       if (st.gap_violations) throw std::runtime_error("the strip builder reported gap violations");
     }

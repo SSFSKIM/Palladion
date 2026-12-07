@@ -104,7 +104,7 @@ class TrackBaker {
           r = evaluate(rate, at, one)[0];
         }
         out = Vec(dims_);
-        for (std::uint32_t j = 0; j < dims_; ++j) (*out)[j] = (*from)[j] + ((to[j] - (*from)[j]) * r);
+        tween_value(tr_.property(), *from, to, r, *out);
         break;
       }
       case S::ClipContent::ExprClip: {
@@ -141,7 +141,12 @@ class TrackBaker {
     }
     const double hs = h / n;
 
-    // The target at absolute time: a constant, or its expression at `seconds`.
+    // The target at absolute time: a constant, or its expression at `seconds`, read
+    // no later than the clip's end. The last step overruns the end when the span is
+    // not a whole number of steps; its target holds the end's value there, so no
+    // value outside the solved span is read (and the bake stays a pure function of
+    // the span, whatever the thread count).
+    const double end_seconds = FrameGrid::seconds(t0 + length);
     std::optional<Program> target_program;
     Vec target_constant;
     if (sp.target_type() == S::Value::Constant) {
@@ -158,7 +163,7 @@ class TrackBaker {
         out = target_constant;
         return;
       }
-      target_program->evaluate(Point{seconds, inputs_, {}}, out);
+      target_program->evaluate(Point{std::min(seconds, end_seconds), inputs_, {}}, out);
     };
 
     Vec x = *x0, v(dims_, 0.0), values, derivatives;

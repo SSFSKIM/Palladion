@@ -1,0 +1,253 @@
+// Packages built by hand and through K1's build stages, for the scene-evaluation
+// tests: the fixture's nodes, tracks and timing (scene_fixture.h), plus node kinds
+// with their resources, a frame rate given as a rational, and the build itself.
+#pragma once
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/scene.h"
+#include "palladion/ir/build.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/keys.h"
+#include "scene_fixture.h"
+
+namespace palladion::eval::test {
+
+template <class T>
+std::vector<std::uint8_t> finish(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> root) {
+  fbb.Finish(root);
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+inline std::vector<std::uint8_t> path_data(const std::vector<S::PathVerb>& verbs, const std::vector<double>& points) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  std::vector<std::uint8_t> v;
+  for (S::PathVerb x : verbs) v.push_back(std::uint8_t(x));
+  return finish(fbb, S::CreatePathDataDirect(fbb, &v, &points));
+}
+
+/// The square [-1, 1]^2, closed.
+inline std::vector<std::uint8_t> unit_square() {
+  using V = S::PathVerb;
+  return path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {-1, -1, 1, -1, 1, 1, -1, 1});
+}
+
+inline std::vector<std::uint8_t> sampled_function(double lo, double hi, std::uint32_t dims,
+                                                  const std::vector<double>& v) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  return finish(fbb, S::CreateSampledFunctionDirect(fbb, lo, hi, dims, &v));
+}
+
+inline std::vector<std::uint8_t> mesh_data(const std::vector<double>& positions,
+                                           const std::vector<std::uint32_t>& indices) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  return finish(fbb, S::CreateMeshDataDirect(fbb, &positions, nullptr, nullptr, &indices));
+}
+
+/// A package under construction: node 0 is the root group.
+struct Package : Scene {
+  std::vector<std::vector<std::uint8_t>> resources;
+
+  explicit Package(std::int64_t num = 60, std::int64_t den = 1) : Scene(60) {
+    pkg->frame_rate = std::make_unique<S::Rational>(num, den);
+    frame = kFlicksPerSecond * den / num;
+    pkg->composition->frame_size = std::make_unique<S::Vec2>(8.0 * 16 / 9, 8.0);
+    node("Scene");
+  }
+
+  std::uint32_t resource(std::vector<std::uint8_t> bytes) {
+    resources.push_back(std::move(bytes));
+    return std::uint32_t(resources.size() - 1);
+  }
+  S::ResourceRef ref(std::vector<std::uint8_t> bytes) { return S::ResourceRef(resource(std::move(bytes))); }
+
+  std::uint32_t add(S::NodeKindUnion kind, std::uint32_t parent, std::string type_name,
+                    S::Embedding embedding = S::Embedding::Inherit,
+                    S::RadiometricDomain domain = S::RadiometricDomain::Inherit) {
+    const std::uint32_t i = node(std::move(type_name));
+    S::NodeT& n = *pkg->composition->nodes[i];
+    n.parent = std::int32_t(parent);
+    n.kind = std::move(kind);
+    n.embedding = embedding;
+    n.domain = domain;
+    return i;
+  }
+  std::uint32_t group(std::uint32_t parent = 0, S::Embedding embedding = S::Embedding::Inherit,
+                      S::RadiometricDomain domain = S::RadiometricDomain::Inherit) {
+    S::NodeKindUnion k;
+    k.Set(S::GroupT{});
+    return add(std::move(k), parent, "Group", embedding, domain);
+  }
+  std::uint32_t path(std::uint32_t parent, std::vector<std::uint8_t> data, S::FillRule rule = S::FillRule::NonZero,
+                     S::Embedding embedding = S::Embedding::Inherit) {
+    S::PathResourceT r;
+    r.data = std::make_unique<S::ResourceRef>(ref(std::move(data)));
+    S::Path2DT p;
+    p.source.Set(std::move(r));
+    p.fill_rule = rule;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "Path", embedding);
+  }
+  std::uint32_t curve(std::uint32_t parent, E x, E y, double t0, double t1) {
+    S::ParametricCurveT c;
+    c.x = x.id;
+    c.y = y.id;
+    c.t_min = t0;
+    c.t_max = t1;
+    S::Path2DT p;
+    p.source.Set(std::move(c));
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ParametricCurve");
+  }
+  std::uint32_t sampled(std::uint32_t parent, double lo, double hi, std::uint32_t dims, const std::vector<double>& v) {
+    S::SampledCurveT c;
+    c.data = std::make_unique<S::ResourceRef>(ref(sampled_function(lo, hi, dims, v)));
+    S::Path2DT p;
+    p.source.Set(std::move(c));
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "SampledCurve");
+  }
+  std::uint32_t surface(std::uint32_t parent, E x, E y, E z, std::uint32_t samples = 8) {
+    S::ParametricSurfaceT ps;
+    ps.x = x.id;
+    ps.y = y.id;
+    ps.z = z.id;
+    ps.u_min = 0;
+    ps.u_max = 1;
+    ps.v_min = 0;
+    ps.v_max = 2;
+    ps.u_samples = samples;
+    ps.v_samples = samples;
+    S::SurfaceT s;
+    s.source.Set(std::move(ps));
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    return add(std::move(k), parent, "Surface");
+  }
+  std::uint32_t mesh(std::uint32_t parent) {
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(mesh_data({0, 0, 0, 1, 0, 0, 0, 1, 0}, {0, 1, 2})));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    return add(std::move(k), parent, "Mesh");
+  }
+  std::uint32_t camera(std::uint32_t parent = 0, S::Projection projection = S::Projection::Perspective) {
+    S::CameraT c;
+    c.projection = projection;
+    S::NodeKindUnion k;
+    k.Set(std::move(c));
+    return add(std::move(k), parent, "Camera");
+  }
+  std::uint32_t light(std::uint32_t parent = 0, S::LightKind kind = S::LightKind::Directional) {
+    S::LightT l;
+    l.kind = kind;
+    S::NodeKindUnion k;
+    k.Set(std::move(l));
+    return add(std::move(k), parent, "Light");
+  }
+  std::uint32_t expr_clip(std::uint32_t node, S::PropertyId property, std::uint32_t interval,
+                          std::vector<std::uint32_t> outputs, S::ClipMode mode = S::ClipMode::Absolute) {
+    S::ExprClipT c;
+    c.value = std::make_unique<S::ExprRefT>();
+    c.value->outputs = std::move(outputs);
+    S::ClipContentUnion u;
+    u.Set(std::move(c));
+    return clip(node, property, interval, std::move(u), mode);
+  }
+
+  /// The wire container of the package as built so far.
+  std::vector<std::uint8_t> wire() {
+    pkg->composition->expr = to_schema(b.graph);
+    for (auto& n : pkg->composition->nodes)  // a node's properties are sorted by id
+      std::stable_sort(n->properties.begin(), n->properties.end(),
+                       [](const auto& a, const auto& b) { return a->id < b->id; });
+    pkg->resources.clear();
+    std::vector<std::span<const std::uint8_t>> spans;
+    for (const auto& r : resources) {
+      auto e = std::make_unique<S::ResourceEntryT>();
+      e->hash = std::make_unique<S::Hash256>();
+      e->size = r.size();
+      pkg->resources.push_back(std::move(e));
+      spans.emplace_back(r);
+    }
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::ScenePackage::Pack(fbb, pkg.get()), S::ScenePackageIdentifier());
+    const std::span<const std::uint8_t> ir(fbb.GetBufferPointer(), fbb.GetSize());
+    return ir::serialize_container(ir, spans, {}, 0, ir::Hash{});
+  }
+};
+
+/// A built package: the .pldn bytes and the container over them.
+struct Built {
+  std::vector<std::uint8_t> file;
+  std::optional<ir::Container> container;
+};
+
+inline std::string messages(const ir::Diagnostics& d) {
+  std::string out;
+  for (const ir::Diagnostic& x : d.items()) out += std::string(x.code->code) + ": " + x.message + "\n";
+  return out;
+}
+
+/// Builds through K1's stages, then `later` (standing in for a later child's stage,
+/// such as K9's layout); fails the test on any diagnostic.
+inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}) {
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = p.wire();
+  std::optional<ir::BuiltPackage> built;
+  if (!later) {
+    built = ir::build_package(wire, d);
+  } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
+             pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+             ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+    later(*pb);
+    built = pb->finish(d);
+  }
+  EXPECT_TRUE(built) << messages(d);
+  if (!built) return nullptr;
+  auto out = std::make_unique<Built>();
+  out->file = std::move(built->file);
+  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+  EXPECT_TRUE(out->container) << messages(d);
+  return out->container ? std::move(out) : nullptr;
+}
+
+inline std::optional<SceneEvaluator> evaluator(const Built& b, std::span<const double> inputs = {}) {
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b.container, d, inputs);
+  EXPECT_TRUE(e) << messages(d);
+  return e;
+}
+
+inline std::vector<std::uint8_t> snapshot_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 1) {
+  ir::Diagnostics d;
+  auto s = e.snapshot(frame, steps, d);
+  EXPECT_TRUE(s) << messages(d);
+  return s ? *s : std::vector<std::uint8_t>{};
+}
+
+inline const S::FrameSnapshot& root(const std::vector<std::uint8_t>& bytes) {
+  return *flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data());
+}
+
+inline ir::Hash key_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 1) {
+  return ir::frame_key(root(snapshot_of(e, frame, steps)));
+}
+
+}  // namespace palladion::eval::test

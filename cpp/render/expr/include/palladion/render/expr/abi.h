@@ -1,0 +1,135 @@
+// The expression pre-pass ABI (C1 FD11, contract Y7): what a compute pre-pass that
+// evaluates an ExprIR surface reads and writes, the same for both evaluators (the
+// tape interpreter and a compiled kernel), so one bind group serves either.
+//
+// One bind group, group 0, five storage bindings. Every payload is an array of
+// 4-byte scalars, so its byte layout cannot differ between SPIR-V and MSL (C1 FD7's
+// payload rule holds by construction; the interpreter's Slang module, from which the
+// group's layout is generated, is checked by tools/shaders, and a compiled kernel
+// is checked against that layout when its pipeline is created).
+//
+//   0  job     uint[]   read     the dispatch record, kJob* words below
+//   1  leaves  float[]  read     leaf values: KernelGeometry.params verbatim (step-major,
+//                                 leaf i of step s at s * leafStride + i)
+//   2  aux     uint[]   read     compiled kernel: hoisted constants as f32 bits, in
+//                                 Lowered::constants order; tape: the tape (tape.h)
+//   3  uv      float[]  read     kModePoints: (u, v) per sample; otherwise unread (bind
+//                                 any buffer of at least 8 bytes)
+//   4  out     uint[]   write    the output regions below (floats stored as their bits)
+//
+// Dispatch: threads (kGroupSize, 1, 1); groups (ceil(count / kGroupSize), steps, 1).
+// Thread (i, s) evaluates sample i of shutter step s.
+//
+// Output, per step s, as word offsets into `out` (count = samples per step, cells =
+// (gridU - 1) * (gridV - 1) in grid mode with gridV > 1, else 0):
+//   A = job[kJobOutA] + s * count * 6:  sample i at A + 6 i: P.xyz, N.xyz      (the draw stream)
+//   B = job[kJobOutB] + s * count * 6:  sample i at B + 6 i: dP/du.xyz, dP/dv.xyz
+//                                        (the derivative stream: only for a surface prepared
+//                                        with it, prepass.h; else job[kJobOutB] = kNoRegion
+//                                        and B takes no space)
+//   F = job[kJobOutF] + s * count:      sample i at F + i:   flags (kFlag* bits)
+//   I = job[kJobOutI] + s * cells * 6:  cell c at I + 6 c: two triangles, uint32 indices
+//                                        into the step's draw stream (the index stream)
+// Collapsed leaves (kJobLeafStride 0) are one step; otherwise there is one set per step,
+// in step order.
+//
+// The grid: sample i is (x, y) = (i % gridU, i / gridU), u-major rows: x runs along u, y
+// along v, and both ends of the domain are samples: u = u0 + (u1 - u0) * (x / (gridU - 1)),
+// v likewise. Sizes: a surface's grid is gridU >= 2 by gridV >= 2 and a curve's gridU >= 2
+// by gridV = 1, or the grid is empty (gridU * gridV = 0: no pass is recorded). The pre-pass
+// refuses any other size: a KernelGeometry when it is prepared (at load), a Grid when it is
+// recorded (nothing is recorded; prepass.h). Explicit points (kModePoints) have no grid.
+// Cell c = (x, y) for x < gridU - 1, y < gridV - 1, at
+// c = y * (gridU - 1) + x, has corners i00 = y gridU + x, i10 = i00 + 1, i01 = i00 + gridU,
+// i11 = i01 + 1 and the triangles (i00, i10, i11) and (i00, i11, i01) (when exactly one of
+// u1 < u0 and v1 < v0 holds, (i00, i11, i10) and (i00, i01, i11)): the diagonal from
+// (u0, v0) towards (u1, v1), each counter-clockwise seen from the side N points to, where
+// N = normalize(cross(dP/du, dP/dv)) for a surface (normalize(dP/du) for a curve,
+// kJobSurface 0, which has no cells). The curve mode is reached only through record()
+// with a grid, by the checks against the CPU evaluator (and by a later child if it draws
+// 3D curves): a KernelGeometry in a snapshot is always a surface, and nothing in a
+// snapshot produces a curve today. A triangle with a position-flagged vertex is
+// written degenerate, as its first index three times, so a draw of the two streams as
+// given draws nothing of it.
+//
+// Nothing written is NaN or infinite. Where a value is not finite, it is replaced and
+// flagged: a position by 0 (kFlagPosition; the index stream drops its triangles), a
+// derivative component by 0 (kFlagDerivative), and a normal whose derivative normal is
+// not finite or is zero by a fallback (kFlagNormalFallback): the mesh normal of the
+// ring of the eight grid neighbours, in counter-clockwise (x, y) order, the sum of
+// cross(Q_k - P, Q_k+1 - P) over consecutive neighbours Q_k, Q_k+1 that both lie in the
+// grid and are not position-flagged, normalized, negated when the domain's orientation is
+// (one of u and v runs backwards), so it faces N's side as the winding does. For a curve
+// the fallback is the direction from its previous to its next sample (either end standing
+// in for a missing neighbour), negated when u1 < u0. Three passes write the streams: the
+// evaluation pass (A, B, F), the fix-up pass (fallback normals, the index stream) and the
+// flags pass (kFlagNormalUndetermined); no pass reads a word another thread of it writes.
+// Where the fallback is undetermined too (no usable
+// neighbours, a zero or non-finite sum, or explicit points) the normal is 0 and
+// kFlagNormalUndetermined is set as well. Flags are diagnostics: a draw needs none.
+//
+// Who owns the buffers: the pre-pass (prepass.h) allocates each surface's output and
+// rewrites it every time it records; a consumer reads it in the frame it was recorded
+// for, through passes that declare it (derived synchronisation orders them), and keeps
+// nothing across frames.
+#pragma once
+#include <cstdint>
+
+namespace palladion::render::expr::abi {
+
+inline constexpr std::uint32_t kGroup = 0;
+inline constexpr std::uint32_t kBindingJob = 0;
+inline constexpr std::uint32_t kBindingLeaves = 1;
+inline constexpr std::uint32_t kBindingAux = 2;
+inline constexpr std::uint32_t kBindingUv = 3;
+inline constexpr std::uint32_t kBindingOut = 4;
+inline constexpr std::uint32_t kBindingCount = 5;
+
+inline constexpr std::uint32_t kGroupSize = 64;
+
+// Job record words. Floats are stored as their f32 bits.
+inline constexpr std::uint32_t kJobCount = 0;       // samples per step
+inline constexpr std::uint32_t kJobMode = 1;        // kModePoints or kModeGrid
+inline constexpr std::uint32_t kJobGridU = 2;
+inline constexpr std::uint32_t kJobGridV = 3;
+inline constexpr std::uint32_t kJobU0 = 4;          // f32
+inline constexpr std::uint32_t kJobU1 = 5;          // f32
+inline constexpr std::uint32_t kJobV0 = 6;          // f32
+inline constexpr std::uint32_t kJobV1 = 7;          // f32
+inline constexpr std::uint32_t kJobSurface = 8;     // 1: surface normal; 0: curve tangent
+inline constexpr std::uint32_t kJobLeafStride = 9;  // leaves per step in `leaves`; 0 when collapsed
+inline constexpr std::uint32_t kJobOutA = 10;
+inline constexpr std::uint32_t kJobOutB = 11;    // kNoRegion: no derivative stream
+inline constexpr std::uint32_t kJobOutF = 12;
+inline constexpr std::uint32_t kJobOutI = 13;
+inline constexpr std::uint32_t kJobWords = 16;
+inline constexpr std::uint32_t kNoRegion = 0xFFFFFFFFu;
+
+inline constexpr std::uint32_t kModePoints = 0;
+inline constexpr std::uint32_t kModeGrid = 1;
+
+inline constexpr std::uint32_t kFlagNormalFallback = 1u << 0;
+inline constexpr std::uint32_t kFlagDerivative = 1u << 1;
+inline constexpr std::uint32_t kFlagPosition = 1u << 2;
+inline constexpr std::uint32_t kFlagNormalUndetermined = 1u << 3;
+
+// Words per sample in regions A and B, and per cell in region I.
+inline constexpr std::uint32_t kStreamFloats = 6;
+inline constexpr std::uint32_t kCellIndices = 6;
+// The draw stream as vertex attributes: Float3 position at 0, Float3 normal at 12, stride 24.
+inline constexpr std::uint32_t kDrawStride = 24;
+
+// Output size: per step, kSampleBytes per sample (A, F), kDerivativeSampleBytes more per
+// sample with the derivative stream (B), and kCellBytes per cell (I), so a job writes
+// steps * (count * (kSampleBytes [+ kDerivativeSampleBytes]) + cells * kCellBytes) bytes
+// in one buffer: 28 bytes a sample, or 52 with derivatives, and 24 a cell.
+// The pre-pass refuses (prepass.h) a job over the device's largest storage binding, or of
+// more than kMaxSamplesPerStep samples per step or kMaxSteps steps (the dispatch sizes every
+// Vulkan device takes: 65535 groups per dimension); nothing is truncated or split.
+inline constexpr std::uint32_t kSampleBytes = 4 * (kStreamFloats + 1);
+inline constexpr std::uint32_t kDerivativeSampleBytes = 4 * kStreamFloats;
+inline constexpr std::uint32_t kCellBytes = 4 * kCellIndices;
+inline constexpr std::uint32_t kMaxSamplesPerStep = 65535u * kGroupSize;
+inline constexpr std::uint32_t kMaxSteps = 65535u;
+
+}  // namespace palladion::render::expr::abi

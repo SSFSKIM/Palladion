@@ -16,10 +16,10 @@ FIXTURES = ['F-abut-white', 'F-abut-color', 'F-axis', 'F-coverage']
 MODES = ['hybrid64', 'analytic', 'mask64']
 
 
-def run(prog, cmd, what, ok=(0,)):
+def run(prog, cmd, what, ok=(0,), cwd=None):
     """Runs cmd with its output captured; on an exit outside `ok` writes `prog: what exited N`
     and exits 2. `what` must be built from identifiers only (a tool name, a fixture, numbers)."""
-    p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+    p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, cwd=cwd)
     if p.returncode not in ok:
         sys.stderr.write(f'{prog}: {what} exited {p.returncode}\n')
         raise SystemExit(2)

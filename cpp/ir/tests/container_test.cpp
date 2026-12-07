@@ -100,7 +100,18 @@ std::unique_ptr<S::ScenePackageT> awkward_package() {
   return pkg;
 }
 
-const std::vector<std::vector<std::uint8_t>> kResources = {bytes_of("path B"), bytes_of("path A"), bytes_of("path B")};
+/// A well-formed PathData (the build checks every geometry resource's payload):
+/// a segment from the origin to (x, 0).
+std::vector<std::uint8_t> segment(double x) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  const std::vector<std::uint8_t> verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo)};
+  const std::vector<double> points = {0, 0, x, 0};
+  fbb.Finish(S::CreatePathDataDirect(fbb, &verbs, &points));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+const std::vector<std::vector<std::uint8_t>> kResources = {segment(2), segment(1), segment(2)};
 
 BuiltPackage build_ok(const std::vector<std::uint8_t>& w) {
   Diagnostics d;
@@ -160,7 +171,9 @@ TEST(Container, RoundTripIsBitExact) {
 }
 
 TEST(Container, ReloadedPackageRebuildsToTheSameHash) {
-  // A package's IR wrapped back into the wire form builds to the same IR hash.
+  // A package's IR wrapped back into the wire form, with what the build writes
+  // (baked results, the entity table) cleared, builds to the same IR hash; wrapped
+  // back as it is, it is refused (FD4: the wire carries no baked results).
   const BuiltPackage built = build_ok(test::wire(*awkward_package(), kResources));
   Diagnostics d;
   auto c = parse_container(built.file, Verify::Full, d);
@@ -168,6 +181,11 @@ TEST(Container, ReloadedPackageRebuildsToTheSameHash) {
   std::unique_ptr<S::ScenePackageT> again(c->package()->UnPack());
   std::vector<std::vector<std::uint8_t>> res;
   for (std::size_t i = 0; i < c->resources.size(); ++i) res.emplace_back(c->resource(i).begin(), c->resource(i).end());
+  Diagnostics refused;
+  EXPECT_FALSE(build_package(test::wire(*again, res), refused));
+  EXPECT_TRUE(refused.contains("PACKAGE_INVALID"));
+  again->baked.reset();
+  again->entities.clear();
   EXPECT_EQ(build_ok(test::wire(*again, res)).ir_hash, built.ir_hash);
 }
 

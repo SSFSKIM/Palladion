@@ -116,7 +116,7 @@ TEST(TypesetC, DefaultTextFaceAndMissingGlyphs) {
   ASSERT_EQ(t.status, PLD_TS_OK) << view(t.message);
   ASSERT_GT(t.content.item_count, 0u);
   for (size_t i = 0; i < t.content.item_count; ++i)
-    EXPECT_EQ(view(out->outlines[t.content.items[i].outline].font), "LMRoman10-Regular");
+    EXPECT_EQ(view(out->outlines[t.content.items[i].outline].font), "PalladionText-Regular");
   for (size_t i : {size_t{1}, size_t{2}}) {
     EXPECT_EQ(out->results[i].status, PLD_TS_ERR_GLYPH) << i;
     EXPECT_NE(view(out->results[i].message).find(i == 1 ? "U+4E2D" : "U+0436"), std::string_view::npos)

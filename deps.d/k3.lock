@@ -1,10 +1,10 @@
 # K3's lock fragment (C1 FD1, FD13; owner K3). Format: deps.lock's header.
 
-# The text faces of rust/palladion_typeset: Latin Modern Roman 10 (Regular, the default
-# text face and the face of \text{} in equations, with its Bold, Italic and Bold Italic),
-# GUST Font License, unmodified. GUST's own release archive, pinned by hash and never
-# committed: the crate's build script embeds the four lmroman10-*.otf files it names
-# through PALLADION_LATIN_MODERN (rust/palladion_typeset/build.rs).
+# The source of rust/palladion_typeset's text faces: Latin Modern Roman 10 (Regular, Bold,
+# Italic, Bold Italic; GUST Font License). GUST's own release archive, pinned by hash and
+# never committed: fonts/make_palladion_text.py reads its four lmroman10-*.otf files through
+# PALLADION_LATIN_MODERN and writes the committed, renamed Palladion Text faces (Computer
+# Modern's kerns), which the library embeds. The build itself does not read it.
 [[dep]]
 name = "latin-modern"
 version = "2.004"
