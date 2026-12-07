@@ -350,7 +350,9 @@ public:
         return int(imported_.size() - 1);
     }
     // The frame in imported buffer i: a copy that waits on the timeline for `serial` (or, the control, does not).
-    // Empty (and a test failure) when the consumer's submission fails or does not complete within ten seconds.
+    // Empty (and a test failure) when the consumer's submission fails or its fence is not signalled within ten
+    // seconds. That bounds this read only: teardown's vkDeviceWaitIdle can still block, and the gate's job timeout is
+    // the backstop for a hung GPU.
     Nv12 read(int i, uint64_t serial, bool wait) {
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
                                     VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
@@ -385,7 +387,9 @@ public:
         dep.pMemoryBarriers = &host;
         vkCmdPipelineBarrier2(cmd_, &dep);
         if (vkEndCommandBuffer(cmd_) != VK_SUCCESS) return fail("vkEndCommandBuffer");
-        const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        // ALL_COMMANDS: the wait must cover the acquire, a queue-family ownership transfer, which is not a
+        // transfer-stage operation.
+        const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         VkTimelineSemaphoreSubmitInfo ts{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, 1, &serial, 0, nullptr};
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, wait ? &ts : nullptr, wait ? 1u : 0u, &timeline_, &stage, 1, &cmd_,
                         0, nullptr};
