@@ -312,7 +312,9 @@ def mark_offset(item, syntax, tex):
     for k, (_, a, b, kind) in enumerate(syntax):
         if kind == "ItemCmd" and (a, b) == (item["s0"], item["s1"]):
             kids = [n for n in syntax if n[0] == k]
-            name = next((tex[n[1]:n[2]].strip() for n in kids if n[3] == "ClauseCommandName"), None)
+            # syntax offsets are UTF-8 byte offsets into the string
+            raw = tex.encode("utf-8")
+            name = next((raw[n[1]:n[2]].decode("utf-8").strip() for n in kids if n[3] == "ClauseCommandName"), None)
             args = [n for n in kids if n[3] == "ClauseArgument"]
             if name in SHIPPED_AFTER_FIRST_ARGUMENT and args:
                 return args[0][2] - 1

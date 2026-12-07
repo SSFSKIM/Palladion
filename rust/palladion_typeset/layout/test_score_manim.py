@@ -151,6 +151,21 @@ def test_partial_owner_data_is_still_broken(tmp_path):
     assert e.value.code != sm.SKIPPED and "reference input broken" in str(e.value.code)
 
 
+def test_a_fraction_rule_after_multibyte_text_counts_where_tex_ships_it():
+    # offsets are UTF-8 bytes: the é before \frac is two bytes and one character
+    tex = "\\text{é}+\\frac{u}{v}"
+    raw = tex.encode("utf-8")
+    cmd, num, den = raw.index(b"\\frac"), raw.index(b"{u"), raw.index(b"{v")
+    groups = [["unique000", 0, num + 1], ["unique001", num + 1, den - 1], ["unique002", den - 1, len(raw)]]
+    syntax = [[-1, 0, len(raw), "ScopeRoot"], [0, cmd, len(raw), "ItemCmd"], [1, cmd, num, "ClauseCommandName"],
+              [1, num, den, "ClauseArgument"], [1, den, len(raw), "ClauseArgument"]]
+    items = [{"rule": False, "s0": 6, "s1": 8, "ink": [0.0, 0.0, 0.5, 0.5]},
+             {"rule": True, "s0": cmd, "s1": len(raw), "ink": [1.4, 0.2, 2.2, 0.24]}]
+    shipped = sm.our_measure({"items": items, "syntax": syntax}, groups, centre=False, tex=tex)["groups"]
+    assert "unique001" not in shipped and "unique002" in shipped  # the rule is with the denominator
+    assert abs(shipped["unique002"][0] - 1.8) < 1e-9
+
+
 def test_a_fraction_rule_counts_where_tex_ships_it():
     # \frac's rule is attributed to the whole construct; TeX ships it after the numerator,
     # so it belongs to the substring group open there (dvisvgm's grouping), not the
