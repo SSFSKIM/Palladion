@@ -44,7 +44,19 @@ METAFONT sources.
      bar 1.2 em, two repeats of cmex10's rule), each measured at its TFM height
      plus depth. The font's in-between sizes are no longer listed; no glyph or
      assembly changes.
-  5. The font is renamed, as the GUST Font License requests: family
+  5. The italic corrections (MATH table, MathItalicsCorrectionInfo) of the
+     math-italic letters are cmmi's CHARIC: every letter at a position of
+     cmmi10, Latin and Greek, both cases, with \imath and \jmath, takes its
+     cmmi10 value, and its script and scriptscript variants (the ssty
+     alternates) take cmmi7's and cmmi5's. The integrals (U+222B, U+222E) take
+     cmex10's \intop and \ointop values, text and display size ('122 '132,
+     '110 '111: 0.194446 and 0.444446). 187 glyphs change, for example
+     c 25 -> 0, d 24 -> 0, j 13 -> 57, B 25 -> 50, X 51 -> 78 (1/1000 em);
+     glyphs without a correction that cmmi gives one join the coverage.
+     Typst adds a glyph's italic correction to its advance and TeX adds CHARIC
+     to a character's width, so letters now advance as in classic LaTeX and
+     their scripts sit where it puts them.
+  6. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
      names). The copyright notice (name record 0) is unchanged.

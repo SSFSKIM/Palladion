@@ -273,6 +273,46 @@ fn script_parameters_come_from_each_styles_symbol_font() {
     assert!(near(d, 0.2472, 0.003), "{d}");
 }
 
+/// Each drawn item: its source text and its origin's x, in em.
+fn origins(tex: &str) -> Vec<(String, f64)> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}: {:?}", b.results[0]) };
+    c.items
+        .iter()
+        .map(|it| {
+            let (s, e) = it.source;
+            (tex.get(s as usize..e as usize).unwrap_or("").to_string(), f64::from(it.transform[4]))
+        })
+        .collect()
+}
+
+#[test]
+fn scripts_follow_the_italic_correction() {
+    // TeX's rules 17 and 18: a subscript starts at the character's width w, a superscript
+    // at w + δ (its italic correction, cmmi's CHARIC); an integral's scripts likewise
+    // (cmex10). Origins measured with latex, in em from the nucleus's origin, in order:
+    // each source text and where it starts.
+    let cases: &[(&str, &[(&str, f64)])] = &[
+        ("V_1^2", &[("1", 0.5833), ("2", 0.8056)]),
+        ("f_1^2", &[("1", 0.4896), ("2", 0.5972)]),
+        ("j^2", &[("2", 0.4691)]),
+        // New Computer Modern gave c an italic correction of 0.025; cmmi10 has none
+        ("cd", &[("d", 0.4328)]),
+        (r"\Upsilon_3", &[("3", 0.7778)]),
+        (r"\phi_1^2", &[("1", 0.5958), ("2", 0.5958)]),
+        (r"\int_0^1 x", &[("0", 0.5556), ("1", 1.0), ("x", 1.6153)]),
+        (r"\textstyle\int_0^1 x", &[("0", 0.4722), ("1", 0.6667), ("x", 1.2819)]),
+        (r"\scriptstyle T_1^2", &[("1", 0.4723), ("2", 0.58)]),
+    ];
+    for (tex, want) in cases {
+        let v = origins(tex);
+        for (src, x) in want.iter() {
+            let got = v.iter().find(|(s, _)| s == src).map(|(_, x)| *x);
+            assert!(got.is_some_and(|g| near(g, *x, 0.002)), "{tex}: {src} at {got:?}, latex {x}");
+        }
+    }
+}
+
 #[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary

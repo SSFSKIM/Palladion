@@ -141,7 +141,15 @@ fn layout_attachments(
     // `space_after_script` is extra spacing that is at the start before each
     // pre-script, and at the end after each post-script (see the MathConstants
     // table in the OpenType MATH spec).
-    let space_after_script = font.math().space_after_script.at(size);
+    // Palladion: TeX appends \scriptspace to every script box (tex.web §756), plain.tex's
+    // 0.5 pt: a fixed length, so a twentieth of the em of the equation's text size in
+    // every style, where the MATH table's SpaceAfterScript scales with the nucleus.
+    let text_scale = [
+        1.0,
+        font.math().script_percent_scale_down as f64 / 100.0,
+        font.math().script_script_percent_scale_down as f64 / 100.0,
+    ][cmsy_level(math_size)];
+    let space_after_script = Em::new(0.05).at(size / text_scale);
 
     // Calculate the distance each pre-script extends to the left of the base's
     // width.
@@ -158,7 +166,6 @@ fn layout_attachments(
     let ((tr_post_width, tr_kern), (br_post_width, br_kern)) = compute_post_script_widths(
         &base,
         [tr.as_ref(), br.as_ref()],
-        (tx_shift, bx_shift),
         space_after_script,
     );
 
@@ -203,29 +210,29 @@ fn layout_attachments(
 }
 
 /// Calculate the distance each post-script extends to the right of the base's
-/// width, as well as its kerning value. Requires the distance from the base's
-/// baseline to each post-script's baseline to obtain the correct kerning value.
-/// Returns 2 tuples of two lengths, each first containing the distance the
+/// width, as well as its kerning value. Returns 2 tuples of two lengths, each first containing the distance the
 /// post-script extends left of the base's width and second containing the
 /// post-script's kerning value. The first tuple is for the post-superscript,
 /// and the second is for the post-subscript.
 fn compute_post_script_widths(
     base: &MathFragment,
     [tr, br]: [Option<&MathFragment>; 2],
-    (tr_shift, br_shift): (Abs, Abs),
     space_after_post_script: Abs,
 ) -> ((Abs, Abs), (Abs, Abs)) {
+    // Palladion: TeX's rules 17 and 18 (The TeXbook, Appendix G; tex.web §752, §749,
+    // §756). A character nucleus is w wide and carries its italic correction δ; δ joins
+    // the nucleus only when there is no subscript, and an operator's box loses it when a
+    // subscript is present and its scripts are not limits. The subscript then starts at
+    // w and the superscript δ further right, at w + δ. Typst's glyph advance is w + δ
+    // whatever follows, so the superscript stays at the base's width and the subscript
+    // moves back by δ. TeX has no counterpart to the MATH table's cut-in kerns
+    // (MathKernInfo), so they are not applied: `math_kern` is left for pre-scripts.
     let tr_values = tr.map_or_default(|tr| {
-        let kern = math_kern(base, tr, tr_shift, Corner::TopRight);
-        (space_after_post_script + tr.width() + kern, kern)
+        (space_after_post_script + tr.width(), Abs::zero())
     });
 
-    // The base's bounding box already accounts for its italic correction, so we
-    // need to shift the post-subscript left by the base's italic correction
-    // (see the kerning algorithm as described in the OpenType MATH spec).
     let br_values = br.map_or_default(|br| {
-        let kern = math_kern(base, br, br_shift, Corner::BottomRight)
-            - base.italics_correction();
+        let kern = -base.italics_correction();
         (space_after_post_script + br.width() + kern, kern)
     });
 

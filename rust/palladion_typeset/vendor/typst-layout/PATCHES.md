@@ -23,6 +23,18 @@ marked `Palladion:` in the source.
   thicknesses), the subscript alone moves down to close the gap, and if the superscript's
   bottom is then below `SuperscriptBottomMaxWithSubscript` (4/5 of the x-height), both
   move up by the difference. Typst moved the superscript first and split the rest.
+- **`src/math/scripts.rs`: the italic correction and `\scriptspace` (rules 17 and 18;
+  tex.web §752, §749, §756).** A character nucleus carries its italic correction δ into
+  its width only when no subscript follows, and an operator whose scripts are not limits
+  drops δ when a subscript is present; the subscript then starts at the character's width
+  w and the superscript at w + δ. Typst's glyph advance is w + δ in every case and it
+  placed a subscript by the MATH table's cut-in kerns (`MathKernInfo`) less δ, which set
+  subscripts up to 0.18 em left of TeX's over the italic alphabet; the patch places the
+  subscript at the base's width less δ and the superscript at the base's width, and
+  applies no cut-in kerns to post-scripts, TeX having none. δ itself is cmmi's and cmex10's
+  CHARIC in Palladion Math (`../../fonts/README-PalladionMath.txt`). Every script box is
+  followed by plain.tex's `\scriptspace`, 0.5 pt whatever the style, where Typst took the
+  MATH table's `SpaceAfterScript` scaled with the nucleus.
 - **`src/math/fenced.rs`: `\left`/`\middle`/`\right` sizes (rule 19).** The delimiters
   cover at least `max(0.901 * 2δ, 2δ - 5pt)` (`\delimiterfactor`, `\delimitershortfall`,
   the latter a fixed length whatever the style); Typst's `lr` took `size` of 2δ. The
