@@ -14,6 +14,7 @@ import json
 import os
 import random
 import re
+import select
 import shutil
 import signal
 import socket
@@ -579,6 +580,14 @@ def started():
     return protocol._message(b, w.Body.Started, w.StartedEnd(b))
 
 
+def protocol_error(text):
+    b = flatbuffers.Builder(256)
+    msg = b.CreateString(text)
+    w.ProtocolErrorStart(b)
+    w.ProtocolErrorAddMessage(b, msg)
+    return protocol._message(b, w.Body.ProtocolError, w.ProtocolErrorEnd(b))
+
+
 def result(status, payload):
     b = flatbuffers.Builder(256)
     data = b.CreateByteVector(payload)
@@ -605,6 +614,16 @@ if mode == "started-close":  # runs the job at its Submit, then goes away
     conn.sendall(welcome())
     read_frame(conn)  # Submit; its resource is never read
     conn.sendall(queued() + started())
+    conn.close()
+    sys.exit(0)
+if mode in ("error-close", "garbage-close"):  # refuses the Submit while it is sent, then goes away
+    read_frame(conn)  # Hello
+    conn.sendall(welcome())
+    read_frame(conn)  # Submit; its resource is never read
+    if mode == "error-close":
+        conn.sendall(protocol_error("the fake refuses this submission"))
+    else:  # a message frame no verifier accepts
+        conn.sendall(protocol.HEADER.pack(8, protocol.MESSAGE, protocol.RESERVED) + bytes(8))
     conn.close()
     sys.exit(0)
 if not mode.startswith("mute") and mode != "deaf":
@@ -841,6 +860,21 @@ def test_a_send_that_fails_after_started_is_not_sent_again(rt):
         assert not c.started and not kills(c.events)
 
 
+@pytest.mark.parametrize("mode, cause", [("error-close", "the fake refuses this submission"),
+                                         ("garbage-close", "a malformed Message")])
+def test_a_protocol_error_read_after_a_failed_send_is_not_sent_again(rt, mode, cause):
+    # The daemon answered the half-sent request with a protocol error (its own, or a frame
+    # that breaks the protocol) and went away: no Started was seen, but the request is
+    # not known to have run nothing, so it is not resent, and the error is the cause.
+    with Fake(rt, mode) as fake:
+        c = rt.client(sock=fake.path)
+        with pytest.raises(OutcomeUnknown, match="not sent again") as e:
+            c.call("test.echo", b"", [bytes(8 << 20)])
+        assert isinstance(e.value.__cause__, ProtocolError) and cause in str(e.value.__cause__), e.value.__cause__
+        assert fake.proc.wait(WAIT) == 0
+        assert not c.started and not kills(c.events) and c._sock is None
+
+
 def test_a_job_whose_daemon_dies_at_its_final_empty_resource_runs_once(rt):
     # A Replay::No job whose last resource is empty: the daemon has the whole submission
     # at that resource's header, runs the job and dies; the client's write fails after.
@@ -967,6 +1001,38 @@ def test_the_daemon_refuses_a_runtime_directory_that_is_not_private(rt):
     assert not (wide / "d.sock").exists()
     with pytest.raises(DaemonError, match="has mode 755; it must be 700"):
         rt.client(sock=wide / "d.sock").stop(wait=1.0)
+
+
+def descriptor_target(pid: int, fd: int) -> str:
+    if sys.platform == "linux":
+        return os.readlink(f"/proc/{pid}/fd/{fd}")
+    out = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", str(fd), "-Fn"], capture_output=True, text=True,
+                         timeout=WAIT).stdout
+    return next((line[1:] for line in out.splitlines() if line.startswith("n")), "")
+
+
+def test_a_daemon_started_with_stdin_closed_holds_dev_null_there(rt):
+    # `palladiond --detach` run with a standard descriptor closed still starts the daemon,
+    # which always holds 0, 1 and 2: /dev/null stands in for the closed one.
+    r, wfd = os.pipe()
+    try:
+        with open(rt.log, "ab") as log:
+            out = subprocess.run(["/bin/sh", "-c", 'exec "$@" <&-', "sh", str(DAEMON), "--socket", str(rt.socket),
+                                  "--detach", "--ready-fd", str(wfd), "--test-jobs", "--idle-exit", "900"],
+                                 stdout=log, stderr=log, pass_fds=(wfd,), timeout=WAIT)
+        os.close(wfd)
+        assert out.returncode == 0, rt.log.read_text(errors="replace")
+        line = b""
+        while select.select([r], [], [], WAIT)[0] and (chunk := os.read(r, 64)):
+            line += chunk
+    finally:
+        os.close(r)
+    m = re.fullmatch(rb"ready (\d+)\n", line)
+    assert m, (line, rt.log.read_text(errors="replace"))
+    pid = int(m.group(1))
+    assert descriptor_target(pid, 0) == "/dev/null"
+    c = rt.client()
+    assert c.call("test.echo", b"x").payload == b"x" and c.pid == pid and not c.started
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="XPC is macOS's")

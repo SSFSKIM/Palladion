@@ -51,3 +51,8 @@ fix = "Drop wrap=True, or split the items into rows yourself (a column of row co
 severity = "error"
 summary = "The package file no longer holds the package the request names by hash (it was rebuilt or replaced after the request was written)."
 fix = "Send the request again with the hash of the package the file now holds, or build the scene again."
+
+[NARRATION_OVERLAP]
+severity = "error"
+summary = "Two narrations play at once: their solved spans overlap, and mixing two narrations is not defined yet."
+fix = "Sequence the narrations (one after the other), or shorten what holds one of them over the other; the message names both and the frames they share."

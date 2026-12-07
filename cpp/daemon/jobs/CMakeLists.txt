@@ -43,3 +43,7 @@ if(APPLE)
   set_tests_properties(pld_daemon_jobs_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
+
+# Narration clips through K1's build stages (no daemon).
+pld_test(pld_daemon_narration_test SOURCES tests/narration_test.cpp DEPS pld_ir_build pld_eval)
+target_include_directories(pld_daemon_narration_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
