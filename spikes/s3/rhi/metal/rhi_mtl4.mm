@@ -329,6 +329,22 @@ public:
 
     Texture* importTexture(const TextureDesc& d, const ExternalImage& x) override {
         if (!x.handle || d.sampleCount != 1) return nullptr;
+        // Metal accepts a texture whose format does not match the plane's layout (a packed 10-bit plane as R16Unorm) and
+        // renders garbage without an error, so the layout is checked here: size, and bytes per texel of the plane's
+        // element (a compressed plane's element is a block of elementWidth x elementHeight texels).
+        IOSurfaceRef s = (IOSurfaceRef)x.handle;
+        const size_t planes = IOSurfaceGetPlaneCount(s);
+        if (planes ? x.plane >= planes : x.plane != 0) { fprintf(stderr, "[metal4] import of '%s': no plane %u\n", d.label, x.plane); errors++; return nullptr; }
+        const size_t pw = planes ? IOSurfaceGetWidthOfPlane(s, x.plane) : IOSurfaceGetWidth(s), ph = planes ? IOSurfaceGetHeightOfPlane(s, x.plane) : IOSurfaceGetHeight(s);
+        const size_t bpe = planes ? IOSurfaceGetBytesPerElementOfPlane(s, x.plane) : IOSurfaceGetBytesPerElement(s);
+        const size_t ew = planes ? IOSurfaceGetElementWidthOfPlane(s, x.plane) : IOSurfaceGetElementWidth(s);
+        const size_t eh = planes ? IOSurfaceGetElementHeightOfPlane(s, x.plane) : IOSurfaceGetElementHeight(s);
+        if (pw != d.width || ph != d.height || !ew || !eh || bpe != size_t(formatInfo(d.format).bytesPerTexel) * ew * eh) {
+            fprintf(stderr, "[metal4] import of '%s': plane %u is %zux%zu with %zu bytes per %zux%zu element, not %s %ux%u\n", d.label, x.plane, pw, ph, bpe, ew, eh,
+                    formatInfo(d.format).name, d.width, d.height);
+            errors++;
+            return nullptr;
+        }
         auto* t = new MtlTextureImpl;
         t->desc = d;
         MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:toMtl(d.format) width:d.width height:d.height mipmapped:NO];

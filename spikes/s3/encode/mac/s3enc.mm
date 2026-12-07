@@ -338,6 +338,7 @@ int cmdProbe(int argc, char** argv) {
         {kCVPixelFormatType_32BGRA, true, {rhi::Format::BGRA8Unorm}, "8-bit RGB into Main10"},
         {kCVPixelFormatType_Lossless_420YpCbCr8BiPlanarVideoRange, false, {rhi::Format::R8Unorm, rhi::Format::RG8Unorm}, "lossless-compressed 8-bit 4:2:0"},
         {kCVPixelFormatType_Lossless_32BGRA, false, {rhi::Format::BGRA8Unorm}, "lossless-compressed BGRA"},
+        {kCVPixelFormatType_Lossless_420YpCbCr10PackedBiPlanarVideoRange, true, {rhi::Format::R16Unorm, rhi::Format::RG16Unorm}, "lossless-compressed packed 10-bit 4:2:0"},
     };
     for (const Case& c : cases) {
         char fourcc[5] = {char(c.fmt >> 24), char(c.fmt >> 16), char(c.fmt >> 8), char(c.fmt), 0};
@@ -365,6 +366,8 @@ int cmdProbe(int argc, char** argv) {
         show(kVTCompressionPropertyKey_ProfileLevel, "ProfileLevel");
         show(kVTCompressionPropertyKey_AllowFrameReordering, "AllowFrameReordering");
         show(kVTCompressionPropertyKey_VideoEncoderPixelBufferAttributes, "VideoEncoderPixelBufferAttributes");
+        show(kVTCompressionPropertyKey_RecommendedParallelizationLimit, "RecommendedParallelizationLimit");
+        show(kVTCompressionPropertyKey_RecommendedParallelizedSubdivisionMinimumFrameCount, "RecommendedParallelizedSubdivisionMinimumFrameCount");
         CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(s);
         if (!pool) { printf("  pool: none\n"); VTCompressionSessionInvalidate(s); CFRelease(s); continue; }
         printf("  pool attributes: %s\n", [[[(__bridge id)CVPixelBufferPoolGetPixelBufferAttributes(pool) description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "] UTF8String]);
@@ -376,7 +379,12 @@ int cmdProbe(int argc, char** argv) {
         IOSurfaceRef surf = CVPixelBufferGetIOSurface(pb);
         size_t planes = CVPixelBufferGetPlaneCount(pb);
         printf("  pool buffer: format '%s' planes=%zu iosurface=%s", gotcc, planes, surf ? "yes" : "no");
-        if (surf) printf(" allocSize=%zu", IOSurfaceGetAllocSize(surf));
+        if (surf) {
+            printf(" allocSize=%zu", IOSurfaceGetAllocSize(surf));
+            for (size_t p = 0; p < std::max<size_t>(IOSurfaceGetPlaneCount(surf), 1); ++p)
+                printf(" | iosurface plane %zu: %zux%zu bytesPerElement=%zu elementWidth=%zu", p, IOSurfaceGetWidthOfPlane(surf, p), IOSurfaceGetHeightOfPlane(surf, p),
+                       IOSurfaceGetBytesPerElementOfPlane(surf, p), IOSurfaceGetElementWidthOfPlane(surf, p));
+        }
         for (size_t p = 0; p < std::max<size_t>(planes, 1); ++p)
             printf(" | plane %zu %zux%zu rowBytes=%zu", p, planes ? CVPixelBufferGetWidthOfPlane(pb, p) : CVPixelBufferGetWidth(pb), planes ? CVPixelBufferGetHeightOfPlane(pb, p) : CVPixelBufferGetHeight(pb),
                    planes ? CVPixelBufferGetBytesPerRowOfPlane(pb, p) : CVPixelBufferGetBytesPerRow(pb));
