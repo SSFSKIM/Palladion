@@ -3,7 +3,7 @@
   tools/gate list [--json]
   tools/gate run <job|group>... [--host h1,h2] [--as h1,h2] [--run-dir DIR]
                  [--post] [--resume] [--skip-consumers] [--no-remote]
-  tools/gate blobs link <manifest> [--dir DIR] | add <manifest> <name> <file>
+  tools/gate blobs run <manifest> '<command>' | add <manifest> <name> <file>
   tools/gate ci-workflow [--check]
 
 Jobs live in ci/jobs.d/*.toml as `[[job]]` entries; several files may add
@@ -444,6 +444,15 @@ class Machine:
                 return execute_here(root, node.job, node.host, node.entries, d, log, run_id)
             finally:
                 slot.close()
+        wanted = self.blobs_wanted(node)
+        if wanted:  # before any network action: a blob this machine cannot supply fails the job here
+            store = gate_blobs.local_store(root)
+            missing = [f"{name} ({b}, named by {rel}) {why}" for b, (name, size, rel) in wanted.items()
+                       if (why := gate_blobs.problem(store, b, size, digest=False))]
+            if missing:
+                msg = f"blobs not usable in this machine's store ({store.root}), so nothing was sent: " + "; ".join(missing)
+                log(msg + "\n")
+                return "fail", msg
         on = [str(root / "tools/on"), node.host]
         if not self.synced:
             sync = ["--commit", self.commit] if self.commit else []
@@ -452,7 +461,7 @@ class Machine:
             if r.returncode:
                 return "fail", f"could not sync to {self.ssh}"
             self.synced = True
-        why = self.send_blobs(root, node, on, log)
+        why = self.send_blobs(root, wanted, on, log)
         if why:
             return "fail", why
         remote = f".local/share/palladion-gate/runs/{run_id}/{node.host}/{node.job}"
@@ -493,22 +502,20 @@ class Machine:
             return "fail", f"could not fetch the artifacts from {self.ssh}"
         return "pass", ""
 
-    def send_blobs(self, root: Path, node: Node, on: list[str], log) -> str:
-        """Put the node's blobs in the machine's store; the reason it could not, or ""."""
+    @staticmethod
+    def blobs_wanted(node: Node) -> dict[str, tuple[str, int, str]]:
         wanted: dict[str, tuple[str, int, str]] = {}
         for e in node.entries:
             for b in e.manifest or []:
                 wanted.setdefault(b["blob"], (b["name"], b["size"], e.blobs))
+        return wanted
+
+    def send_blobs(self, root: Path, wanted: dict, on: list[str], log) -> str:
+        """Put the node's blobs in the machine's store; the reason it could not, or ""."""
         todo = [b for b in wanted if b not in self.blobs_there]
         if not todo:
             return ""
         store = gate_blobs.local_store(root)
-        missing = [f"{wanted[b][0]} ({b}, named by {wanted[b][2]}) {why}" for b in todo
-                   if (why := gate_blobs.problem(store, b, wanted[b][1], digest=False))]
-        if missing:
-            msg = f"blobs not usable in this machine's store ({store.root}), so nothing was sent: " + "; ".join(missing)
-            log(msg + "\n")
-            return msg
         for attempt in range(4):
             r = bounded([*on, "--no-sync", "tools/gate blobs status " + " ".join(f"{b}:{wanted[b][1]}" for b in todo)],
                         TRANSFER_TIMEOUT)
@@ -901,16 +908,13 @@ def cmd_ci_workflow(a) -> int:
 
 def cmd_blobs(a) -> int:
     try:
-        store = gate_blobs.local_store(ROOT)
-        if a.blobs_cmd == "link":
-            manifest = gate_blobs.load_manifest(ROOT, a.manifest)
-            dest = Path(a.dir) if a.dir else gate_blobs.link_dir(ROOT, a.manifest)
-            print(gate_blobs.prepare(store, ROOT, a.manifest, manifest, dest, "this machine's blob store"))
-            return 0
+        if a.blobs_cmd == "run":
+            return gate_blobs.run_with(ROOT, a.manifest, a.command)
         if a.blobs_cmd == "add":
             entry = gate_blobs.add(ROOT, a.manifest, a.name, Path(a.file))
             print(json.dumps(entry))
             return 0
+        store = gate_blobs.local_store(ROOT)
         if a.blobs_cmd == "status":
             items = []
             for it in a.items:
@@ -958,11 +962,10 @@ def main(argv=None) -> int:
     p.set_defaults(fn=cmd_exec)
     p = sub.add_parser("blobs", help="blobs from the blob store that jobs read (tools/lib/gate_blobs.py)")
     bsub = p.add_subparsers(dest="blobs_cmd", required=True)
-    q = bsub.add_parser("link", help="check a manifest's blobs here and print a directory linking them by name "
-                                     "(PALLADION_GATE_BLOBS=$(tools/gate blobs link <manifest>) <command>)")
+    q = bsub.add_parser("run", help="run a job's command here with the manifest's blobs from this machine's store "
+                                    "at $PALLADION_GATE_BLOBS, as the gate would")
     q.add_argument("manifest")
-    q.add_argument("--dir", help="the directory to link into (default: one per manifest under "
-                                 "~/.local/share/palladion-gate/blobs)")
+    q.add_argument("command", help="a bash command line, run from the repository root inside tools/env")
     q = bsub.add_parser("add", help="put a file in this machine's blob store and write its manifest entry")
     q.add_argument("manifest")
     q.add_argument("name")

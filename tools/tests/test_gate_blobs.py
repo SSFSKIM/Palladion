@@ -190,12 +190,59 @@ def test_never_on_the_hosted_runner(repo, tmp_path):
 
 def test_the_same_command_outside_the_gate(repo, tmp_path):
     add_blob(repo, tmp_path, b"hello-blob")
-    r = gate(repo, tmp_path, "blobs", "link", "ci/blobs/t.json", "--dir", str(tmp_path / "links"))
-    assert r.returncode == 0, r.stderr
-    assert (tmp_path / "links/data.bin").read_bytes() == b"hello-blob"
+    cmd = 'test "$(cat "$PALLADION_GATE_BLOBS/data.bin")" = hello-blob && echo ran'
+    r = gate(repo, tmp_path, "blobs", "run", "ci/blobs/t.json", cmd)
+    assert r.returncode == 0 and "ran" in r.stdout, r.stderr
     (tmp_path / "local-store").rename(tmp_path / "elsewhere")
-    r = gate(repo, tmp_path, "blobs", "link", "ci/blobs/t.json", "--dir", str(tmp_path / "links"))
-    assert r.returncode == 1 and "data.bin" in r.stderr and "missing" in r.stderr
+    r = gate(repo, tmp_path, "blobs", "run", "ci/blobs/t.json", cmd)
+    assert r.returncode == 1 and "data.bin" in r.stderr and "missing" in r.stderr and "ran" not in r.stdout
+
+
+def test_receive_takes_turns_and_keeps_progress(repo, tmp_path):
+    """The remote half directly: a stale offset is refused either way, a complete
+    partial left read-only is promoted, and lock files survive the stale-part sweep."""
+    data = os.urandom(1 << 16)
+    blob = "sha256:" + hashlib.sha256(data).hexdigest()
+    env = env_for(tmp_path)
+
+    def receive(offset, payload):
+        return subprocess.run([str(repo / "tools/gate"), "blobs", "receive", blob, str(len(data)), str(offset)],
+                              cwd=repo, input=payload, capture_output=True, env=env)
+
+    part = tmp_path / "local-store/tmp" / f"gate-{blob[7:]}.part"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(data[:100])
+    assert receive(50, data[50:]).returncode == 75 and part.stat().st_size == 100  # behind: progress kept
+    assert receive(200, data[200:]).returncode == 75 and part.stat().st_size == 100  # ahead
+    part.write_bytes(data)
+    part.chmod(0o444)
+    r = receive(len(data), b"")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert store_path(tmp_path / "local-store", blob).read_bytes() == data
+    lock = part.with_suffix(".lock")
+    assert lock.exists()
+    old = 0
+    os.utime(lock, (old, old))
+    r = gate(repo, tmp_path, "blobs", "status", f"{blob}:{len(data)}")
+    assert r.returncode == 0 and lock.exists()
+
+
+def test_add_refuses_a_bad_name_without_touching_the_manifest(repo, tmp_path):
+    add_blob(repo, tmp_path, b"hello-blob")
+    before = (repo / "ci/blobs/t.json").read_text()
+    f = tmp_path / "x"
+    f.write_bytes(b"x")
+    r = gate(repo, tmp_path, "blobs", "add", "ci/blobs/t.json", "a/b", str(f))
+    assert r.returncode == 1 and (repo / "ci/blobs/t.json").read_text() == before
+
+
+def test_a_manifest_linked_from_outside_is_refused(repo, tmp_path):
+    (tmp_path / "outside.json").write_text('{"format": "palladion.gate-blobs/1", "blobs": []}')
+    (repo / "ci/blobs").mkdir(parents=True)
+    (repo / "ci/blobs/t.json").symlink_to(tmp_path / "outside.json")
+    write(repo, "ci/jobs.d/t.toml", job(["a"]))
+    r = gate(repo, tmp_path, "list")
+    assert r.returncode != 0 and "outside the repository" in r.stderr
 
 
 B = "sha256:" + "0" * 64

@@ -65,7 +65,8 @@ requirements and never relaxes a plan.
   - Such a job lists only owner hosts (`mac`, `mini`, `l4`, `cross`), never `linux`:
     the hosted runner refuses it.
   - Outside the gate, run the same command with
-    `PALLADION_GATE_BLOBS=$(tools/gate blobs link ci/blobs/<child>.json) <command>`.
+    `tools/gate blobs run ci/blobs/<child>.json '<command>'`. Nothing runs if a blob is missing
+    or does not hash to its id.
   - Blob bytes never go into a log, an artifact or a commit.
   - If premerge's `gate-blobs-selftest` reports its blob missing, regenerate it with
     `tools/lib/py tools/lib/gate_blob_selftest.py put`.

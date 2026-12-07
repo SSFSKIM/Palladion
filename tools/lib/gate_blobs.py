@@ -19,9 +19,9 @@ to its id. A blob missing from this machine's store fails the job before anythin
 is sent. Stale partial transfers (untouched for a week) are removed by the next
 transfer to that host; blobs stay in the stores, which are content-addressed.
 
-Outside the gate, on this machine:
+Outside the gate, on this machine, a job's command runs with its blobs as
 
-  PALLADION_GATE_BLOBS=$(tools/gate blobs link <manifest>) <the job's command>
+  tools/gate blobs run <manifest> '<the job's command>'
 
 `tools/gate blobs add <manifest> <name> <file>` stores a file and writes its entry.
 """
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import shutil
 import json
 import os
 import re
@@ -58,12 +59,23 @@ def check_path(rel: object) -> str:
     return rel
 
 
-def load_manifest(root: Path, rel: str) -> list[dict]:
+def manifest_path(root: Path, rel: str) -> Path:
+    """The manifest's file, which must be inside the repository even through links."""
     path = root / check_path(rel)
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise BlobError(f"{rel} resolves outside the repository")
+    return path
+
+
+def load_manifest(root: Path, rel: str) -> list[dict]:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(manifest_path(root, rel).read_text())
     except (OSError, ValueError) as e:
         raise BlobError(f"{rel}: {e}")
+    return parse_manifest(data, rel)
+
+
+def parse_manifest(data, rel: str) -> list[dict]:
     if not isinstance(data, dict) or set(data) != {"format", "blobs"} or data["format"] != FORMAT:
         raise BlobError(f"{rel}: expected {{\"format\": \"{FORMAT}\", \"blobs\": [...]}}")
     if not isinstance(data["blobs"], list):
@@ -94,7 +106,7 @@ def local_store(root: Path):
         sys.path.insert(0, src)
     from palladion_materializer.blobstore.local import BlobStore, blob_root
 
-    return BlobStore(blob_root())
+    return BlobStore(blob_root().absolute())  # links into it must not depend on a working directory
 
 
 def hex_of(blob: str) -> str:
@@ -154,17 +166,28 @@ def status(store, items: list[tuple[str, int]]) -> dict:
     missing one an earlier transfer left behind."""
     tmp = _tmp(store)
     cutoff = time.time() - PART_DAYS * 86400
-    for p in tmp.glob("gate-*"):
-        try:
-            if p.stat().st_mtime < cutoff:
-                p.unlink()
-        except OSError:
-            pass
+    for part in tmp.glob("gate-*.part"):  # lock files stay: unlinking one would split its lock
+        with open(part.with_suffix(".lock"), "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue  # a transfer holds it
+            try:
+                if part.stat().st_mtime < cutoff:
+                    part.unlink()
+            except OSError:
+                pass
     out = {}
     for blob, size in items:
-        part = tmp / f"gate-{hex_of(blob)}.part"
-        out[blob] = {"problem": problem(store, blob, size), "partial": part.stat().st_size if part.is_file() else 0}
+        out[blob] = {"problem": problem(store, blob, size), "partial": _size(tmp / f"gate-{hex_of(blob)}.part")}
     return {"root": str(store.root), "blobs": out}
+
+
+def _size(p: Path) -> int:
+    try:
+        return p.stat().st_size
+    except FileNotFoundError:  # absent, or promoted into the store a moment ago
+        return 0
 
 
 def receive(store, blob: str, size: int, offset: int, stream) -> tuple[int, str]:
@@ -180,12 +203,15 @@ def receive(store, blob: str, size: int, offset: int, stream) -> tuple[int, str]
         fcntl.flock(lock, fcntl.LOCK_EX)
         if problem(store, blob, size) is None:
             return 0, "already present"
-        have = part.stat().st_size if part.is_file() else 0
-        if have < offset:
+        have = _size(part)
+        if have > size:  # cannot be a prefix: start again (a sender offers 0 for it)
+            part.unlink()
+            have = 0
+        if have != offset:  # another transfer moved it on, or reset it, since the sender looked
             return RETRY, f"the partial file holds {have} bytes, not the {offset} the sender resumed from"
-        with open(part, "r+b" if part.exists() else "wb") as f:
-            f.truncate(offset)
-            f.seek(offset)
+        if part.exists():
+            os.chmod(part, 0o644)  # a receiver that died between chmod and rename left it read-only
+        with open(part, "ab") as f:
             while True:
                 chunk = stream.read(CHUNK)
                 if not chunk:
@@ -210,23 +236,36 @@ def receive(store, blob: str, size: int, offset: int, stream) -> tuple[int, str]
 
 # ------------------------------------------------------------------ this machine's commands
 
-def link_dir(root: Path, rel: str) -> Path:
-    key = hashlib.sha256(str((root / rel).resolve()).encode()).hexdigest()[:12]
-    return Path.home() / ".local/share/palladion-gate/blobs" / key
+def run_with(root: Path, rel: str, command: str) -> int:
+    """Run a job's command here, from the repository root inside tools/env, with
+    the manifest's blobs from this machine's store at $PALLADION_GATE_BLOBS (a
+    directory private to this call). Nothing runs when a blob is unusable."""
+    import subprocess
+
+    manifest = load_manifest(root, rel)
+    base = Path.home() / ".local/share/palladion-gate/blobs"
+    base.mkdir(parents=True, exist_ok=True)
+    links = Path(tempfile.mkdtemp(prefix="run-", dir=base))
+    try:
+        prepare(local_store(root), root, rel, manifest, links, "this machine's blob store")
+        env = dict(os.environ, PALLADION_GATE_BLOBS=str(links))
+        return subprocess.run([str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", command], cwd=root,
+                              env=env).returncode
+    finally:
+        shutil.rmtree(links, ignore_errors=True)
 
 
 def add(root: Path, rel: str, name: str, file: Path) -> dict:
     """Store a file in this machine's store and write its entry into the manifest."""
-    path = root / check_path(rel)
+    path = manifest_path(root, rel)
     blobs = load_manifest(root, rel) if path.exists() else []
-    blob = local_store(root).put_file(file)
-    entry = {"name": name, "blob": blob, "size": file.stat().st_size}
-    blobs = [b for b in blobs if b["name"] != name] + [entry]
+    entry = {"name": name, "blob": "sha256:" + sha256_file(file), "size": file.stat().st_size}
+    data = {"format": FORMAT, "blobs": [b for b in blobs if b["name"] != name] + [entry]}
+    parse_manifest(data, rel)  # refuse before anything changes
+    local_store(root).put_file(file, expect=entry["blob"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps({"format": FORMAT, "blobs": blobs}, indent=2) + "\n"
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".manifest-")
     with os.fdopen(fd, "w") as f:
-        f.write(text)
+        f.write(json.dumps(data, indent=2) + "\n")
     os.replace(tmp, path)
-    load_manifest(root, rel)  # what was written reads back
     return entry
