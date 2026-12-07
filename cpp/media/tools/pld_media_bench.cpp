@@ -170,7 +170,7 @@ std::string number(double v, int precision) {
     return b;
 }
 
-uint32_t gDepth = 8;
+uint32_t gDepth = HardwareSinkOptions{}.depth;
 
 Result measure(rhi::Device& d, const std::string& path, const VideoFormat& f, uint32_t frames, uint32_t inFlight,
                const std::string& file) {

@@ -437,14 +437,14 @@ long shown(const ref::DecodeCompare::Frame& f, size_t own) {
 
 // What each frame of a control's stream shows, as its fault predicts it (sink.h).
 enum class Shows {
-    Past,    // read before its writes were submitted, from a pool surface: an earlier frame, or no frame
+    Past,    // read before its writes were submitted, from a pool surface: an earlier frame; the first, a fresh surface
     Behind,  // read before its writes were submitted, from a ring of `depth` buffers: frame i - depth, or no frame
     Next,    // read after the next frame's writes completed: frame i + 1; the last frame, which nothing overwrites,
              // itself
 };
 bool asPredicted(Shows s, long shows, size_t i, size_t depth) {
     switch (s) {
-        case Shows::Past: return shows < long(i);
+        case Shows::Past: return i == 0 ? shows != 0 : shows >= 0 && shows < long(i);
         case Shows::Behind: return i >= depth ? shows == long(i - depth) : shows != long(i);
         case Shows::Next: return shows == long(i + 1 < kFrames ? i + 1 : i);
     }

@@ -101,8 +101,10 @@ struct HardwareSinkOptions {
     uint32_t qp = 20;                 // NVENC's constant QP
     // The most frames given to the sink and not yet returned by the encoder; record() waits beyond it, so the
     // encoder's queue and the surfaces behind it stay bounded when the renderer outruns the encoder. VideoToolbox's
-    // frame delay and the ring of NVENC's exported buffers are sized from it.
-    uint32_t depth = 8;
+    // frame delay and the ring of NVENC's exported buffers are sized from it. VideoToolbox's HEVC encoder holds more
+    // than 8 frames before it returns one: at 8 it had to be flushed every ten frames or so, a quarter of the mini's
+    // 1080p rate; at 16 never (K7's report).
+    uint32_t depth = 16;
     SinkFault fault = SinkFault::None;
     // With a fault: its control's structure (one surface or buffer for the reuse controls; every frame read by the
     // encoder, and its output collected, as soon as the sink has it) with the rule kept: each frame goes to the encoder

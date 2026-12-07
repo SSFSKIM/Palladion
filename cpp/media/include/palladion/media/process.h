@@ -44,7 +44,8 @@ struct RunResult {
 RunResult run(const std::string& exe, const std::vector<std::string>& args);
 
 // The dependency install's binary `name` ($PALLADION_INSTALL/bin, which tools/env sets): the pinned ffmpeg and ffprobe
-// whatever else the host's PATH holds first. Outside tools/env, `name` itself, found on PATH.
+// whatever else the host's PATH holds first (missing there: a spawn error, never another binary). Outside tools/env,
+// `name` itself, found on PATH.
 std::string pinnedTool(const std::string& name);
 
 }  // namespace palladion::media

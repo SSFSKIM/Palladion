@@ -180,8 +180,9 @@ public:
             }
             deliver(pb, open_.frame);  // the encoder reads the surface before this frame's writes are submitted
             open_.pb = nullptr, open_.delivered = true;
+            // A failure is latched, not returned: the hand-off is recorded, so submitted() must still learn its serial.
             if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(open_.frame)); e != noErr)
-                return fail(status("VTCompressionSessionCompleteFrames", e));
+                fail(status("VTCompressionSessionCompleteFrames", e));
         }
         return true;
     }
@@ -198,8 +199,8 @@ public:
         for (auto& [id, s] : evicted_) destroy(s);  // their take-back is in the submission just made
         evicted_.clear();
         f.surface->handedOff = serial;
-        if (o_.fault != SinkFault::None && o_.controlKept) {
-            // The controls' structure with the rule kept: delivered once written, and read before it is written again.
+        if (o_.fault == SinkFault::HandOffBeforeCompletion && o_.controlKept) {
+            // The control's structure with the rule kept: delivered and read at once, but once written.
             dev_.wait(serial);
             deliver(f.pb, f.frame);
             if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(f.frame)); e != noErr)
@@ -209,7 +210,7 @@ public:
         switch (o_.fault) {
             case SinkFault::HandOffBeforeCompletion:
                 break;  // delivered at record()
-            case SinkFault::ReuseBeforeRelease:
+            case SinkFault::ReuseBeforeRelease:  // its twin too: only where the next frame is written differs
                 if (deferred_.pb) {
                     dev_.wait(serial);  // the encoder's read of the previous frame comes after this frame's writes
                     deliver(deferred_.pb, deferred_.frame);

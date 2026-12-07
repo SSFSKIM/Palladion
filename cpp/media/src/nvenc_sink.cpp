@@ -66,15 +66,15 @@ public:
         open_ = {};
         f.serial = serial;
         f.slot->handedOff = serial;
-        if (o_.fault != SinkFault::None && o_.controlKept) {
-            // The controls' structure with the rule kept: read behind the timeline wait, collected (so released) at once.
+        if (o_.fault == SinkFault::DropEncoderWait && o_.controlKept) {
+            // The control's structure with the rule kept: read and collected at once, but behind the timeline wait.
             if (encode(f, true)) receive(*f.slot);
             return;
         }
         switch (o_.fault) {
             case SinkFault::DropEncoderWait:
                 break;  // encoded at record()
-            case SinkFault::TakeBackBeforeRelease:
+            case SinkFault::TakeBackBeforeRelease:  // its twin too: only where the next frame is written differs
                 if (deferred_.slot) {
                     dev_.wait(serial);  // the encoder's read of the previous frame comes after this frame's writes
                     if (encode(deferred_, true)) receive(*deferred_.slot);
@@ -251,7 +251,10 @@ private:
             return false;
         }
         // The buffers, each exported and imported once into CUDA, and registered once with NVENC.
-        const uint32_t count = o_.fault == SinkFault::TakeBackBeforeRelease ? 1u : std::max(o_.depth, 1u);
+        // The take-back control writes every frame into one buffer; its twin into the other of two, so the frame
+        // whose encode is deferred is never the one written.
+        const uint32_t count = o_.fault == SinkFault::TakeBackBeforeRelease ? (o_.controlKept ? 2u : 1u)
+                                                                            : std::max(o_.depth, 1u);
         const uint64_t size = f.nv12Bytes(pitch_);
         slots_.resize(count);
         for (Slot& s : slots_) {

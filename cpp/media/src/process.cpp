@@ -290,10 +290,9 @@ RunResult run(const std::string& exe, const std::vector<std::string>& args) {
 }
 
 std::string pinnedTool(const std::string& name) {
-    if (const char* install = std::getenv("PALLADION_INSTALL"); install && *install) {
-        const std::string path = std::string(install) + "/bin/" + name;
-        if (access(path.c_str(), X_OK) == 0) return path;
-    }
+    // With an install configured, its binary or none: a missing one fails to spawn rather than run another.
+    if (const char* install = std::getenv("PALLADION_INSTALL"); install && *install)
+        return std::string(install) + "/bin/" + name;
     return name;
 }
 
