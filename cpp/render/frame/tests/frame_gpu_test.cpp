@@ -1353,6 +1353,26 @@ TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverag
                 rhi::backendName(backend()), size, degrees, f.width, f.height, mean, n, most);
   }
   EXPECT_GT(inside, 1000u) << "pixels wholly inside one glyph, where the entity is checked";
+
+  // The card's inputs are buffers: a frame of the card changes no image's layout more often than the
+  // same frame with a translucent quad in its place (on Vulkan each change is a full barrier, K2.d).
+  const SlugCard c = slug_card("Sphinx", 20.0, 0.0);
+  S::FrameSnapshotT t = unpack_snapshot(c.built.snapshot);
+  kit::Scene q(uint32_t(t.view->frame_size->x()), uint32_t(t.view->frame_size->y()), 1);
+  q.draw(q.quad_mesh({4, 4, 40, 20}, 10.0), 5, S::RadiometricDomain::DisplayReferred, true, {1, 1, 1}, 0.5, {0, 0, 0});
+  cf::Built quad;
+  q.finish(quad, "test:reinhard-w4", 4);
+  auto layout_changes = [&](const cf::Built& b) {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    r.read(r.render(input(b)));
+    const uint64_t before = dev_->syncCounters().layoutTransitions;
+    r.read(r.render(input(b)));
+    return dev_->syncCounters().layoutTransitions - before;
+  };
+  const uint64_t quad_changes = layout_changes(quad);
+  EXPECT_EQ(layout_changes(c.built), quad_changes);
+  std::printf("[ slug ] image layout changes in a frame of one step: %llu, as a card and as a translucent quad\n",
+              (unsigned long long)quad_changes);
 }
 
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and

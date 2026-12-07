@@ -548,7 +548,7 @@ struct Tier1Pass::Impl {
   // in the frame's curves and words), and their entity slots. Returns each card's first slot.
   std::vector<uint32_t> prepare_cards(Prepared& p, const S::Tier1Section& t1, uint32_t ndraws, const std::vector<M4>& PVs,
                                       const ResourceFn& resources) {
-    const auto unsupported = ir::code("TIER1_CARD_UNSUPPORTED");
+    const ir::DiagnosticCode& unsupported = ir::code("TIER1_CARD_UNSUPPORTED");  // a Diagnostic points at it
     const uint32_t ncards = t1.cards() ? t1.cards()->size() : 0;
     std::vector<uint32_t> slots;
     std::map<const detail::SlugShape*, std::pair<uint32_t, uint32_t>> placed;  // first curve, first word
