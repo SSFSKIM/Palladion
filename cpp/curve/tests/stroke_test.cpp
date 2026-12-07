@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "geometry.h"
@@ -264,26 +265,72 @@ TEST(Stroke, AMiterBetweenACurveAndALineUsesTheTrueTangent) {
   EXPECT_EQ(curve_test::winding_at(s, 20 + dx * (1 + tol / l), dy * (1 + tol / l)), 0);
 }
 
+namespace {
+
+// The butt-capped stroke of curve c, r wide each side, at tolerance tol, against the true one:
+// every vertex is finite; the outline's edges stay within tol of the true stroke; every point
+// farther than tol from it is outside; and every point on a normal within r - tol of the curve
+// is inside unless it lies within tol of the true stroke's edge (near the cusp of an inner
+// offset, or at a cusp of the curve, the true stroke is thinner than that around its normals).
+void expect_true_stroke(const Curve& c, double r, float tol, const std::string& what) {
+  const double e = tol * 1.01;
+  Path p;
+  p.move_to(c.q[0]);
+  if (c.q.size() == 3) p.quad_to(c.q[1], c.q[2]);
+  else p.cubic_to(c.q[1], c.q[2], c.q[3]);
+  Path s = stroke(p, style(float(2 * r), Cap::Butt, Join::Miter), tol);
+  const TrueStroke truth(c, r);
+  const auto& pts = s.points();
+  ASSERT_FALSE(pts.empty()) << what;
+  double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+  for (Point a : pts) ASSERT_TRUE(std::isfinite(a.x) && std::isfinite(a.y)) << what;
+  for (size_t i = 0; i < pts.size(); ++i) {  // along every edge of the outline
+    Point a = pts[i], b = pts[(i + 1) % pts.size()];
+    x0 = std::min<double>(x0, a.x), x1 = std::max<double>(x1, a.x), y0 = std::min<double>(y0, a.y),
+    y1 = std::max<double>(y1, a.y);
+    for (int k = 0; k < 8; ++k) {
+      double t = k / 8.0, x = a.x + t * (b.x - a.x), y = a.y + t * (b.y - a.y);
+      ASSERT_LE(truth.outside_by(x, y), tol + kSlack) << what << ": outline point " << x << "," << y;
+    }
+  }
+  for (double y = y0 - 0.5; y <= y1 + 0.5; y += 0.1237)
+    for (double x = x0 - 0.5; x <= x1 + 0.5; x += 0.1237)
+      if (truth.outside_by(x, y) > tol + kSlack)
+        ASSERT_EQ(curve_test::winding_at(s, x, y), 0) << what << ": point " << x << "," << y;
+  for (int i = 0; i < 400; ++i) {
+    double t = (i + 0.371) / 400.0, x, y, tx, ty;  // off the flattener's samples, whose normals are edges
+    c.at(t, x, y, tx, ty);
+    for (double side : {-1.0, 1.0}) {
+      double px = x - side * ty * (r - e), py = y + side * tx * (r - e);
+      bool deep = true;
+      for (int d = 0; d < 8 && deep; ++d)
+        deep = truth.outside_by(px + e * std::cos(d * kPi / 4), py + e * std::sin(d * kPi / 4)) < 1e-3;
+      if (deep) ASSERT_NE(curve_test::winding_at(s, px, py), 0) << what << ": t " << t << " side " << side;
+    }
+  }
+}
+
+struct Lcg {  // the same draws on every host
+  uint64_t s;
+  double operator()(double lo, double hi) {
+    s = s * 6364136223846793005ull + 1442695040888963407ull;
+    return lo + (hi - lo) * double(s >> 11) * 0x1.0p-53;
+  }
+};
+
+}  // namespace
+
 TEST(Stroke, TightTurnsNearAnEndStayWithinTheTrueStroke) {
   // Where a curve turns tighter than the stroke's radius close to a butt cap, the normals of
   // its first stretch sweep behind the cap line; the true stroke there is only what they sweep.
-  // The outline's edges stay within tol of the true stroke, every point farther than tol from it
-  // is outside, and every point on a normal within r - tol of the curve is inside unless it lies
-  // within tol of the true stroke's edge (near the cusp of the inner offset the true stroke is
-  // thinner than that around its normals).
   const float tol = 0.05f;
-  const double e = tol * 1.01;
   std::vector<std::pair<Curve, double>> cases = {
-      {Curve{{{8, 5}, {8, 6.5f}, {18, 5}}}, 2},  // the review's probe
+      {Curve{{{8, 5}, {8, 6.5f}, {18, 5}}}, 2},  // round 2's probe
       {Curve{{{0, 0}, {0.2f, 1}, {6, 0.5f}}}, 3},
       {Curve{{{0, 0}, {0, 2}, {1, 2}, {5, -3}}}, 2.5},
       {Curve{{{0, 0}, {4, 0}, {4, 0.6f}, {0, 0.8f}}}, 1.5},  // a hairpin
   };
-  uint64_t seed = 5;
-  auto rnd = [&seed](double lo, double hi) {
-    seed = seed * 6364136223846793005ull + 1442695040888963407ull;
-    return lo + (hi - lo) * double(seed >> 11) * 0x1.0p-53;
-  };
+  Lcg rnd{5};
   for (int k = 0; k < 6; ++k) {  // random curves whose first control leg is short
     Point a{float(rnd(0, 2)), float(rnd(0, 2))};
     Point b{a.x + float(rnd(-0.6, 0.6)), a.y + float(rnd(-0.6, 0.6))};
@@ -292,40 +339,74 @@ TEST(Stroke, TightTurnsNearAnEndStayWithinTheTrueStroke) {
     else cases.push_back({Curve{{a, b, c, {float(rnd(-6, 6)), float(rnd(-6, 6))}}}, rnd(0.5, 3)});
   }
   for (size_t ci = 0; ci < cases.size(); ++ci) {
-    const Curve& c = cases[ci].first;
-    const double r = cases[ci].second;
+    expect_true_stroke(cases[ci].first, cases[ci].second, tol, "case " + std::to_string(ci));
+    if (HasFatalFailure()) return;
+  }
+}
+
+TEST(Stroke, CuspsAwayFromBisectionPointsStayFiniteAndTrue) {
+  // A curve that stops and turns back where no subdivision lands: the pieces split down around
+  // it round their control points together, but every tangent comes from the whole curve, and
+  // the outline crosses the cusp straight (the normals on both sides lie on one line).
+  const float tol = 0.05f;
+  expect_true_stroke(Curve{{{8, 5}, {10, 5}, {9, 5}}}, 2, tol, "the review's probe, cusp at t = 2/3");
+  expect_true_stroke(Curve{{{8, 5}, {11, 8}, {9, 6}}}, 2, tol, "a slanted straight quadratic");
+  expect_true_stroke(Curve{{{0, 0}, {6, 0}, {-2, 0}, {3, 0}}}, 1.5, tol, "a straight cubic with two cusps");
+  // Cubics with a cusp at chosen t (their float control points make it a near-cusp, whose true
+  // stroke sweeps round it): B'(t) = 0 for h1 = -(h0 (1 - t)^2 + h2 t^2) / (2 t (1 - t)).
+  for (double t : {0.3, 0.618, 0.77}) {
+    double h0x = 3, h0y = 1, h2x = 2, h2y = -3, k = 2 * t * (1 - t);
+    double h1x = -(h0x * (1 - t) * (1 - t) + h2x * t * t) / k, h1y = -(h0y * (1 - t) * (1 - t) + h2y * t * t) / k;
+    Point q0{1, 1}, q1{float(1 + h0x), float(1 + h0y)}, q2{float(q1.x + h1x), float(q1.y + h1y)},
+        q3{float(q2.x + h2x), float(q2.y + h2y)};
+    expect_true_stroke(Curve{{q0, q1, q2, q3}}, 1.2, tol, "a cubic cusp at t = " + std::to_string(t));
+    if (HasFatalFailure()) return;
+  }
+}
+
+TEST(Stroke, DegenerateCurvesGiveFiniteOutlines) {
+  // Coincident control points, straight curves that turn back, and cusps at random t, in every
+  // style: every vertex finite, and the outline never winds both ways.
+  Lcg rnd{11};
+  for (int iter = 0; iter < 300; ++iter) {
+    int n = iter % 2 ? 4 : 3;
+    Point q[4];
+    for (int k = 0; k < n; ++k) q[k] = {float(rnd(0, 8)), float(rnd(0, 8))};
+    switch (iter % 5) {
+      case 0: q[1] = q[0]; break;               // a control point on an end
+      case 1: q[n - 2] = q[n - 1]; break;
+      case 2:                                    // on one line, in any order
+        for (int k = 1; k < n; ++k) {
+          float u = float(rnd(-1, 2));
+          q[k] = {q[0].x + u * 4, q[0].y + u * 2};
+        }
+        break;
+      case 3: {  // a cusp at random t (a cubic), or a turn back at random t (a quadratic)
+        double t = rnd(0.05, 0.95);
+        if (n == 4) {
+          double k = 2 * t * (1 - t);
+          float h1x = float(-((q[1].x - q[0].x) * (1 - t) * (1 - t) + (q[3].x - q[2].x) * t * t) / k);
+          float h1y = float(-((q[1].y - q[0].y) * (1 - t) * (1 - t) + (q[3].y - q[2].y) * t * t) / k);
+          Point h2{q[3].x - q[2].x, q[3].y - q[2].y};
+          q[2] = {q[1].x + h1x, q[1].y + h1y};
+          q[3] = {q[2].x + h2.x, q[2].y + h2.y};
+        } else {
+          q[2] = {float(q[1].x + (q[1].x - q[0].x) * (t - 1) / t), float(q[1].y + (q[1].y - q[0].y) * (t - 1) / t)};
+        }
+        break;
+      }
+      default: q[n - 1] = q[0]; break;  // a loop back to its start
+    }
     Path p;
-    p.move_to(c.q[0]);
-    if (c.q.size() == 3) p.quad_to(c.q[1], c.q[2]);
-    else p.cubic_to(c.q[1], c.q[2], c.q[3]);
-    Path s = stroke(p, style(float(2 * r), Cap::Butt, Join::Miter), tol);
-    const TrueStroke truth(c, r);
-    const auto& pts = s.points();
-    double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
-    for (size_t i = 0; i < pts.size(); ++i) {  // along every edge of the outline
-      Point a = pts[i], b = pts[(i + 1) % pts.size()];
-      x0 = std::min<double>(x0, a.x), x1 = std::max<double>(x1, a.x), y0 = std::min<double>(y0, a.y),
-      y1 = std::max<double>(y1, a.y);
-      for (int k = 0; k < 8; ++k) {
-        double t = k / 8.0, x = a.x + t * (b.x - a.x), y = a.y + t * (b.y - a.y);
-        ASSERT_LE(truth.outside_by(x, y), tol + kSlack) << "case " << ci << " outline point " << x << "," << y;
-      }
-    }
-    for (double y = y0 - 0.5; y <= y1 + 0.5; y += 0.1237)
-      for (double x = x0 - 0.5; x <= x1 + 0.5; x += 0.1237)
-        if (truth.outside_by(x, y) > tol + kSlack)
-          ASSERT_EQ(curve_test::winding_at(s, x, y), 0) << "case " << ci << " point " << x << "," << y;
-    for (int i = 0; i < 400; ++i) {
-      double t = (i + 0.371) / 400.0, x, y, tx, ty;  // off the flattener's samples, whose normals are edges
-      c.at(t, x, y, tx, ty);
-      for (double side : {-1.0, 1.0}) {
-        double px = x - side * ty * (r - e), py = y + side * tx * (r - e);
-        bool deep = true;
-        for (int d = 0; d < 8 && deep; ++d)
-          deep = truth.outside_by(px + e * std::cos(d * kPi / 4), py + e * std::sin(d * kPi / 4)) < 1e-3;
-        if (deep)
-          ASSERT_NE(curve_test::winding_at(s, px, py), 0) << "case " << ci << " t " << t << " side " << side;
-      }
-    }
+    p.move_to(q[0]);
+    if (n == 3) p.quad_to(q[1], q[2]);
+    else p.cubic_to(q[1], q[2], q[3]);
+    if (iter % 7 == 0) p.line_to({q[0].x + 1, q[0].y});
+    if (iter % 3 == 0) p.close();
+    StrokeStyle st = style(float(rnd(0.1, 4)), Cap(iter % 3), Join((iter / 3) % 3));
+    Path s = stroke(p, st, 0.05f);
+    for (Point a : s.points()) ASSERT_TRUE(std::isfinite(a.x) && std::isfinite(a.y)) << "iteration " << iter;
+    curve_test::Fill f = nonzero_fill(s, -6, 16, 1100);
+    ASSERT_TRUE(f.min_winding >= 0 || f.max_winding <= 0) << "iteration " << iter;
   }
 }

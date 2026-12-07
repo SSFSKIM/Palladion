@@ -32,7 +32,8 @@ struct StrokeStyle {
 // within `tolerance` of the exact stroke. A subpath whose points all coincide draws a dot with
 // round caps and an axis-aligned square with square caps, nothing with butt caps. Throws
 // std::invalid_argument for a negative or non-finite width or a tolerance that is not positive,
-// std::length_error for a curve that needs more than 2^22 segments.
+// std::length_error for a curve that needs more than 2^22 segments, std::range_error for an
+// outline that leaves float's range; every vertex it returns is finite.
 Path stroke(const Path& path, const StrokeStyle& style, float tolerance);
 
 }  // namespace palladion::curve

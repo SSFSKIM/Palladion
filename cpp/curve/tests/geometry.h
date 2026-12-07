@@ -16,7 +16,7 @@ using palladion::curve::Segment;
 
 struct Fill {
   double area = 0;
-  int min_winding = 0, max_winding = 0;  // over the whole plane (0 outside)
+  int min_winding = 0, max_winding = 0;  // over the whole plane (0 outside), on intervals wider than 1e-5
 };
 
 // Area of the non-zero fill of a path of lines, over n scanlines between y0 and y1.
@@ -42,6 +42,10 @@ inline Fill nonzero_fill(const Path& p, double y0, double y1, int n) {
     int w = 0;
     for (size_t k = 0; k < xs.size(); ++k) {
       w += xs[k].second;
+      // Intervals narrower than 1e-5 are left out of the winding range: edges that retrace each
+      // other, or nearly do once outline vertices are rounded to float (a sliver of that width
+      // can wind either way, and covers nothing a renderer resolves).
+      if (k + 1 < xs.size() && xs[k + 1].first - xs[k].first < 1e-5) continue;
       f.min_winding = std::min(f.min_winding, w);
       f.max_winding = std::max(f.max_winding, w);
       if (w != 0 && k + 1 < xs.size()) f.area += (xs[k + 1].first - xs[k].first) * h;

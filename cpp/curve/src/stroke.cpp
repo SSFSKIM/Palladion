@@ -27,22 +27,25 @@ V2 v2(Point p) { return {p.x, p.y}; }
 // arriving at and leaving vertex i (equal inside a curve but at a cusp; a line's direction
 // along it); offsets, caps and joins are built on them, never on chords. smooth[i]: the join at
 // vertex i is round whatever the style (inside a curve, or where two pieces meet with one
-// tangent).
+// tangent). cusp[i]: the curve stops and turns back at vertex i (its tangents are opposite); the
+// normals on either side lie on one line, so the outline crosses straight through the vertex.
 struct Poly {
   std::vector<V2> p, t_in, t_out;
-  std::vector<uint8_t> smooth;
+  std::vector<uint8_t> smooth, cusp;
   bool closed = false;
   bool drawn = false;  // a verb other than a move occurred (a lone move draws nothing)
   // A repeated point merges into the previous vertex: it keeps that vertex's arriving tangent
   // and takes the new one's leaving tangent.
-  void push(V2 q, bool s, V2 tin, V2 tout) {
+  void push(V2 q, bool s, V2 tin, V2 tout, bool c = false) {
     if (!p.empty() && p.back().x == q.x && p.back().y == q.y) {
       smooth.back() = smooth.back() && s;
+      cusp.back() = cusp.back() || c;
       t_out.back() = tout;
       return;
     }
     p.push_back(q);
     smooth.push_back(s);
+    cusp.push_back(c);
     t_in.push_back(tin);
     t_out.push_back(tout);
   }
@@ -66,9 +69,11 @@ V2 end_tangent(const Point* cp, int n) {
   return {};
 }
 
-// A point of a flattened curve with the curve's true unit tangents there.
+// A point of a flattened curve with the curve's true unit tangents there (its one-sided ones at
+// a stationary point); `tangent` false where the curve has none (it is a single point).
 struct Sample {
   V2 p, t_in, t_out;
+  bool cusp = false, tangent = true;
 };
 
 // Flattening for a stroke. The centreline chords stay within `tol` (the uniform-step bound of
@@ -87,12 +92,33 @@ class CurveFlattener {
     cos_half_ = c;
     cos_full_ = 2 * c * c - 1;
   }
-  // Appends the samples after cp[0] of the curve; the last one is at cp[n - 1] exactly.
+  // Appends the samples after cp[0] of the curve; the last one is at cp[n - 1] exactly. Pieces
+  // are split by their own control points, but every sample and tangent is evaluated on the
+  // whole curve at its parameter: a piece split down near a cusp can round its control points
+  // together, the whole curve's derivatives cannot.
   void flatten(const Point* cp, int n, std::vector<Sample>& out) const {
     V2 q[4];
     for (int k = 0; k < n; ++k) q[k] = v2(cp[k]);
-    piece(q, n, 0, out);
+    size_t first = out.size();
+    piece(q, q, n, 0, 1, 0, out);
     out.back().p = q[n - 1];
+    // Control points on one line (exactly: differences and products of float coordinates are
+    // exact in double): the curve runs along that line and its tangent only flips, at a
+    // stationary point, without turning through the directions between. Its tangents are
+    // snapped to the line, so a flip is exactly opposite and the outline crosses there
+    // straight; a turn through other directions is swept round (Outline::vertex).
+    V2 l{};
+    for (int k = 1; k < n && l.x == 0 && l.y == 0; ++k) l = q[k] - q[0];
+    bool line = true;
+    for (int k = 1; k < n; ++k) line = line && cross(l, q[k] - q[0]) == 0;
+    if (line) {
+      V2 u = unit(l), v = u * -1.0;
+      for (size_t i = first; i < out.size(); ++i) {
+        Sample& a = out[i];
+        a.t_in = dot(a.t_in, u) >= 0 ? u : v;
+        a.t_out = dot(a.t_out, u) >= 0 ? u : v;
+      }
+    }
   }
 
  private:
@@ -114,9 +140,10 @@ class CurveFlattener {
     V2 b = q[1] - q[2] * 2.0 + q[3];
     return std::ceil(std::sqrt(std::sqrt(std::max(dot(a, a), dot(b, b))) * 0.75 / tol_));
   }
-  // The tangents at parameter t: the derivative's direction, or where it vanishes (a cusp, or an
-  // end whose control point coincides with it) the second derivative's: the curve arrives along
-  // -B'' and leaves along +B''.
+  // The tangents at parameter t: the derivative's direction. Where it vanishes, the one-sided
+  // limits: B'(t + h) ~ B'' h, so the curve arrives along -B'' and leaves along +B'' (a cusp);
+  // if B'' vanishes too (a cubic only), B'(t + h) ~ B''' h^2 / 2 and both are +B'''. A curve
+  // with none of them is a point and has no tangent; nothing is normalised at zero length.
   static Sample sample(const V2* q, int n, double t) {
     double u = 1 - t;
     Sample s;
@@ -130,20 +157,25 @@ class CurveFlattener {
       d = (q[1] - q[0]) * (u * u) + (q[2] - q[1]) * (2 * u * t) + (q[3] - q[2]) * (t * t);
       dd = (q[0] - q[1] * 2.0 + q[2]) * u + (q[1] - q[2] * 2.0 + q[3]) * t;
     }
+    V2 ddd = n == 4 ? q[3] - q[2] * 3.0 + q[1] * 3.0 - q[0] : V2{};
     if (dot(d, d) > 0) {
       s.t_in = s.t_out = unit(d);
     } else if (dot(dd, dd) > 0) {
       s.t_out = unit(dd);
       s.t_in = s.t_out * -1.0;
+      s.cusp = true;
+    } else if (dot(ddd, ddd) > 0) {
+      s.t_in = s.t_out = unit(ddd);
     } else {
-      s.t_in = s.t_out = unit(q[n - 1] - q[0]);
+      s.tangent = false;
     }
     return s;
   }
-  void piece(const V2* q, int n, int depth, std::vector<Sample>& out) const {
+  // q: the piece's control points, over [t0, t1] of the whole curve w.
+  void piece(const V2* w, const V2* q, int n, double t0, double t1, int depth, std::vector<Sample>& out) const {
     double k = steps(q, n);
-    // A cusp turns by half a turn at a point: the depth bound stops its splitting there.
-    if (depth < 40 && (turns_too_far(q, n) || !(k <= kMaxCurveSteps))) {
+    bool turning = turns_too_far(q, n);
+    if (depth < 40 && (turning || !(k <= kMaxCurveSteps))) {
       V2 a[4], b[4];
       auto mid = [](V2 u, V2 w) { return (u + w) * 0.5; };
       if (n == 3) {
@@ -156,13 +188,25 @@ class CurveFlattener {
         a[0] = q[0], a[1] = m01, a[2] = m012, a[3] = c;
         b[0] = c, b[1] = m123, b[2] = m23, b[3] = q[3];
       }
-      piece(a, n, depth + 1, out);
-      piece(b, n, depth + 1, out);
+      double tm = 0.5 * (t0 + t1);
+      piece(w, a, n, t0, tm, depth + 1, out);
+      piece(w, b, n, tm, t1, depth + 1, out);
+      return;
+    }
+    if (turning) {
+      // Still turning too far at the depth bound: a near-cusp or a bend tighter than double
+      // resolves, within 2^-40 of the curve's parameter. It is taken as a turn in place: one
+      // sample arriving on the piece's start tangent and leaving on its end tangent, which the
+      // outline joins round, the region its normals sweep about the point.
+      Sample a = sample(w, n, t0), b = sample(w, n, t1);
+      if (a.tangent && b.tangent) b.t_in = a.t_out;
+      if (out.size() >= (size_t(1) << 22)) throw std::length_error("stroke: a curve needs more than 2^22 segments");
+      out.push_back(b);
       return;
     }
     int m = k >= 1 && k <= kMaxCurveSteps ? int(k) : 1;
     if (out.size() + size_t(m) > (size_t(1) << 22)) throw std::length_error("stroke: a curve needs more than 2^22 segments");
-    for (int i = 1; i <= m; ++i) out.push_back(sample(q, n, double(i) / m));
+    for (int i = 1; i <= m; ++i) out.push_back(sample(w, n, i == m ? t1 : t0 + (t1 - t0) * (double(i) / m)));
   }
 
   double tol_, cos_half_, cos_full_;
@@ -193,7 +237,8 @@ std::vector<Poly> polylines(const Path& path, const CurveFlattener& flattener) {
     if (n > 2) {
       buf.clear();
       flattener.flatten(cp, n, buf);
-      for (size_t i = 0; i + 1 < buf.size(); ++i) poly->push(buf[i].p, true, buf[i].t_in, buf[i].t_out);
+      for (size_t i = 0; i + 1 < buf.size(); ++i)
+        if (buf[i].tangent) poly->push(buf[i].p, true, buf[i].t_in, buf[i].t_out, buf[i].cusp);
     }
     poly->push(v2(cp[n - 1]), false, t_in, {});
     has_in = true;
@@ -208,6 +253,7 @@ std::vector<Poly> polylines(const Path& path, const CurveFlattener& flattener) {
     if (poly->p.size() > 1) {
       poly->p.pop_back();  // the start again
       poly->smooth.pop_back();
+      poly->cusp.pop_back();
       poly->t_out.pop_back();
       poly->t_in.pop_back();
       poly->t_in[0] = t_in;
@@ -273,6 +319,7 @@ class Outline {
       size_t k = a.closed ? (n - i) % n : n - 1 - i;
       b.p.push_back(a.p[k]);
       b.smooth.push_back(a.smooth[k]);
+      b.cusp.push_back(a.cusp[k]);
       b.t_in.push_back(a.t_out[k] * -1.0);
       b.t_out.push_back(a.t_in[k] * -1.0);
     }
@@ -288,8 +335,13 @@ class Outline {
   }
 
   void emit(V2 q) { pts_.push_back(q); }
+  // Ends the contour. A vertex that is not finite in float (the outline of a path near float's
+  // range) is refused, never written.
   void flush(Path& out) {
     if (pts_.size() >= 3) {
+      for (V2 q : pts_)
+        if (!std::isfinite(float(q.x)) || !std::isfinite(float(q.y)))
+          throw std::range_error("stroke: the outline leaves float's range");
       out.move_to({float(pts_[0].x), float(pts_[0].y)});
       for (size_t i = 1; i < pts_.size(); ++i) out.line_to({float(pts_[i].x), float(pts_[i].y)});
       out.close();
@@ -326,12 +378,16 @@ class Outline {
   // From the offset at the start of step s (vertex s, already emitted) to that at its end
   // (vertex k). Each step stands for the region its two half normals sweep. Where they cross
   // at X (the inner side, turning tighter than r), that region is two triangles, one at the
-  // centre line and one beyond X: the walk a, X, b, a, X, b winds both as every other part of
-  // the outline does (a lone a -> b would wind the far one backwards).
+  // centre line and one beyond X. A lone a -> b winds the far one (X, a, b) backwards when it
+  // turns counter-clockwise from a to b, the way every other part of the outline winds being
+  // clockwise (y up); then the walk a, X, b, a, X, b winds it as the rest. The test is on the
+  // triangle itself, not the tangents, so a crossing that rounding puts near the feet is judged
+  // by the geometry actually emitted.
   void step(const Poly& poly, size_t s, size_t k, bool to_end) {
-    V2 p = poly.p[s], q = poly.p[k], a = offset(p, poly.t_out[s]), b = offset(q, poly.t_in[k]);
+    V2 p = poly.p[s], q = poly.p[k];
+    V2 a = offset(p, poly.t_out[s]), b = offset(q, poly.t_in[k]);
     V2 x;
-    if (crossing(p, a, q, b, x)) {
+    if (crossing(p, a, q, b, x) && cross(a - x, b - x) > 0) {
       emit(x);
       emit(b);
       emit(a);
@@ -356,11 +412,14 @@ class Outline {
   void vertex(const Poly& poly, size_t k, size_t m) {
     V2 u = poly.t_in[k], v = poly.t_out[k];
     if (same_dir(u, v)) return;
+    // A curve's tangent flipping in place (a cusp found as a stationary sample, or two samples
+    // of a straight curve that met in one point): the normals on both sides lie on one line.
+    bool flip = poly.smooth[k] && (poly.cusp[k] || same_dir(u, v * -1.0));
     size_t in = (k + m - 1) % m;
     if (!poly.smooth[k] && straight(poly, in) && straight(poly, k))
       join(poly.p[k], u, length(poly, in), v, length(poly, k), join_);
     else
-      transition(poly.p[k], u, v, poly.smooth[k] ? Join::Round : join_);
+      transition(poly.p[k], u, v, flip ? Join::Bevel : poly.smooth[k] ? Join::Round : join_);
   }
 
   // The join at p from direction d0 to d1 between two segments of the given lengths, after the
