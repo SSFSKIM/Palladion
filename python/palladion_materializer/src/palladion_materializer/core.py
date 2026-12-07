@@ -32,6 +32,7 @@ from .adapters.base import (
 )
 from .adapters.mock import MockAdapter
 from .blobstore.local import BlobStore
+from .blobstore.resolve import source_key
 from .blobstore.remote import RemoteError, hydrate, open_remote, push, receipt_key
 from .codes import (
     APPROVAL_HASH_MISMATCH,
@@ -439,8 +440,13 @@ class Materializer:
             ]
         return validate_entry(entry)
 
-    def _intend_lock(self, row: L.Row, lock_dir: Path, expect: str | None, approval: Mapping[str, Any]) -> str:
-        """Record the approval and the intent to write the entry into ``lock_dir`` in one transaction, then apply it."""
+    def _intend_lock(self, row: L.Row, lock_dir: Path, expect: str | None, approval: Mapping[str, Any], *, create: bool = False) -> str:
+        """Record the approval and the intent to write the entry into ``lock_dir`` in one transaction, then apply it.
+
+        ``create`` (an explicit approve naming the checkout) may make a missing lock
+        directory once the intent is journaled; otherwise a missing target leaves the
+        write blocked (``LOCK_WRITE_PENDING``) until an approve names a checkout.
+        """
         if approval["blob"] != row.blob:
             raise MaterializerError(APPROVAL_HASH_MISMATCH, f"{row.asset}: the approval names {approval['blob']}, not {row.blob}")
         data = dump_bytes(self._entry(row, approval))
@@ -448,7 +454,8 @@ class Materializer:
             "lock", row.project, row.scene, row.asset, str(lock_dir.resolve()), data, sha256_id(data), expect,
             attempt=row.id, approval=approval,
         )
-        LockDirectory.create(lock_dir, row.project, row.scene)
+        if create:
+            LockDirectory.create(lock_dir, row.project, row.scene)
         return self._apply_write(self.ledger.writes("id = ?", (wid,))[0])
 
     def _apply_write(self, w: L.Row) -> str:
@@ -642,11 +649,13 @@ class Materializer:
             return self._outcome(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
         outcome = self._drive(res.row.id, wait=True, submit=isinstance(res, L.New))
         row = self.ledger.get(res.row.id)
-        if row.state == L.LOCKED:
-            # Locked by another invocation (we waited on it, or it wrote another checkout): adopt it here.
-            current, base = lock.snapshot_asset(r.asset)
-            if base != sha256_id(row.entry) and (current is None or current["blob"] != row.blob):
-                return self._adopt(row, lock, base)
+        if row.state == L.LOCKED and not isinstance(res, L.New):
+            # Locked by the invocation we waited on: if its entry went to another checkout,
+            # adopt it here, over the entry this run's decision was made on (r.lock_base) only.
+            # After its own lock write an invocation never adopts: that write was the decision.
+            here = str(lock.path.resolve())
+            if not self.ledger.writes("attempt = ? AND kind = 'lock' AND status = ? AND lock_dir = ?", (row.id, L.DONE, here)):
+                return self._adopt(row, lock, r.lock_base)
         return outcome
 
     def plan(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str]) -> list[dict]:
@@ -733,7 +742,7 @@ class Materializer:
             # (a rejection or another approval may have landed since the lookup); nothing is
             # written before it.
             approval = claimed.approval or {"by": by, "at": L.now(), "blob": blob}
-            note = self._intend_lock(claimed, Path(lock_dir), base, approval)
+            note = self._intend_lock(claimed, Path(lock_dir), base, approval, create=True)
         except L.StateConflict as e:
             conflict, note = True, f"not approved: {e}"
         finally:
@@ -862,16 +871,17 @@ class Materializer:
     def import_file(self, path: str | os.PathLike[str], lock_dir: str | os.PathLike[str], by: str, name: str | None = None) -> tuple[str, dict]:
         """Put a file from outside the project, push it, then write ``imports/<name>.json`` (C6-D8).
 
-        The entry records the path exactly as given (``source_name``): a scene that names
-        the same path on a host where the file is absent resolves through it. Refused
-        without a remote, since every external byte a package reads lives in the blob store.
+        The entry records the file's path relative to the scene's directory (``source_name``,
+        ``resolve.source_key``): a scene that names the same file on a host where it is absent
+        resolves through it. Refused without a remote, since every external byte a package
+        reads lives in the blob store.
         """
         import mimetypes
 
         if self.remote is None:
             raise UsageError("import pushes the file to the blob remote before recording it; no remote is configured")
         given = os.fspath(path)
-        path = Path(given)
+        path = Path(os.path.expanduser(given))
         name = name or path.name.lower()
         lock = LockDirectory(lock_dir)
         blob = self.store.put_file(path)
@@ -879,7 +889,7 @@ class Materializer:
         entry = {
             "blob": blob, "size": path.stat().st_size,
             "media_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
-            "by": by, "at": L.now(), "source_name": given,
+            "by": by, "at": L.now(), "source_name": source_key(given, lock.path),
         }
         lock.write_import(name, entry)
         return name, entry

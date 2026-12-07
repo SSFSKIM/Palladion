@@ -271,6 +271,11 @@ class Ledger:
         self.readonly = readonly
         if readonly:
             self.db = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None, timeout=60)
+            try:
+                self._check_schema()
+            except LedgerSchemaError:
+                self.db.close()
+                raise
             self.owner = None
         else:
             self.home.mkdir(parents=True, exist_ok=True)
@@ -279,19 +284,27 @@ class Ledger:
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA fullfsync=1")
             self.db.execute("PRAGMA checkpoint_fullfsync=1")
-            with self.tx():
-                version = self.db.execute("PRAGMA user_version").fetchone()[0]
-                tables = self.db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
-                if tables and version != SCHEMA_VERSION:
-                    raise LedgerSchemaError(
-                        f"{self.path} was written by an earlier development build (schema {version}, this build "
-                        f"reads {SCHEMA_VERSION}); move it aside and reconcile from the lock directories and receipts"
-                    )
-                for stmt in filter(None, (s.strip() for s in _SCHEMA.split(";"))):
-                    self.db.execute(stmt)
-                self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            try:
+                with self.tx():
+                    self._check_schema()
+                    for stmt in filter(None, (s.strip() for s in _SCHEMA.split(";"))):
+                        self.db.execute(stmt)
+                    self.db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            except LedgerSchemaError:
+                self.db.close()
+                raise
             self.owner = Owner(self.home / "run")
         self.db.row_factory = sqlite3.Row
+
+    def _check_schema(self) -> None:
+        """Refuse a ledger of another schema (an unreleased format: never migrated)."""
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        tables = self.db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
+        if tables and version != SCHEMA_VERSION:
+            raise LedgerSchemaError(
+                f"{self.path} was written by an earlier development build (schema {version}, this build "
+                f"reads {SCHEMA_VERSION}); move it aside and reconcile from the lock directories and receipts"
+            )
 
     def _enable_wal(self) -> None:
         """Switch a new database to WAL. The switch takes an exclusive lock without waiting on

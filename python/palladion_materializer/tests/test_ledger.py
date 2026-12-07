@@ -114,7 +114,8 @@ def test_a_ledger_of_an_earlier_development_build_is_refused_at_open(tmp_path):
     db.execute("CREATE TABLE attempts (id INTEGER PRIMARY KEY, state TEXT)")
     db.commit()
     db.close()
-    p = env.cli("ledger", "report")
-    assert p.returncode == 2 and "earlier development build" in p.stderr and "Traceback" not in p.stderr
+    m, lock = env.checkout("a", manifest(speech()))
+    for p in (env.cli("ledger", "report"), env.cli("plan", "--manifest", m, "--lock-dir", lock)):  # plan opens read-only
+        assert p.returncode == 2 and "earlier development build" in p.stderr and "Traceback" not in p.stderr
     L.Ledger(tmp_path / "new").close()  # a fresh ledger opens, and opens again
     L.Ledger(tmp_path / "new").close()

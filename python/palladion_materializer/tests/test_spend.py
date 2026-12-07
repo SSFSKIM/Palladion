@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
 
 import pytest
@@ -235,6 +236,20 @@ def test_a_failed_fetch_is_a_retryable_failure_and_a_running_job_is_not(env):
     assert env.states() == ["DELIVERED", "SUBMITTED"]
 
 
+def test_speech_whose_checkout_was_moved_away_waits_for_an_approve_naming_one(env):
+    m, lock = env.checkout("a", manifest(speech()))
+    assert env.materialize(m, lock, faults="DELIVERED:after-commit").returncode == -9
+    shutil.rmtree(lock.parent)  # the reserving checkout is gone
+    p = env.cli("reconcile")
+    assert p.returncode == 1 and outcomes(p)["narr/intro"]["code"] == "LOCK_WRITE_PENDING"
+    assert not lock.parent.exists() and env.states() == ["DELIVERED"]
+    _, elsewhere = env.checkout("b")
+    p = _approve(env, elsewhere, "narr/intro")
+    assert outcomes(p)["narr/intro"]["outcome"] == "locked" and env.states() == ["LOCKED"]
+    assert read_lock(elsewhere).assets["narr/intro"]["approval"]["by"] == "policy:speech-auto"
+    assert len(env.calls()) == 1
+
+
 def test_a_plain_rerun_reports_the_candidate_and_regenerate_makes_one_more(env):
     m, lock = env.checkout("a", manifest(image(cap={"draft": 2})))
     env.materialize(m, lock)
@@ -410,10 +425,18 @@ def test_adoption_is_journaled(env):
     assert tree(lock_b)["assets/gen/sketch.json"] == tree(lock_a)["assets/gen/sketch.json"]
 
 
-def test_a_process_waiting_on_another_adopts_its_locked_speech(env):
+@pytest.mark.parametrize("bound_meanwhile", [False, True])
+def test_a_process_waiting_on_another_adopts_its_locked_speech(env, bound_meanwhile):
+    """With ``bound_meanwhile``, another host binds b's checkout while b waits: b's adoption
+    is conditioned on the checkout as b found it, so it is blocked and the binding stands."""
     doc = manifest(speech())
     m_a, lock_a = env.checkout("a", doc)
     m_b, lock_b = env.checkout("b", doc)
+    if bound_meanwhile:
+        other = Env(env.root / "other-host")
+        other.remote = env.remote
+        m_o, lock_o = other.checkout("c", doc)
+        assert outcomes(other.materialize(m_o, lock_o))["narr/intro"]["outcome"] == "locked"
     gate_a, gate_b = env.root / "gate-a", env.root / "gate-b"
     a = env.spawn("materialize", "--manifest", m_a, "--lock-dir", lock_a, faults=f"journal:after-write=wait:{gate_a}")
     b = None
@@ -426,6 +449,9 @@ def test_a_process_waiting_on_another_adopts_its_locked_speech(env):
         while not gate_b.with_name("gate-b.reached").exists():  # b waits on a's attempt
             assert time.monotonic() < deadline
             time.sleep(0.005)
+        if bound_meanwhile:
+            (lock_b / "assets/narr").mkdir(parents=True)
+            shutil.copyfile(lock_o / "assets/narr/intro.json", lock_b / "assets/narr/intro.json")
         gate_a.touch()
         gate_b.touch()
         out_a, out_b = a.communicate(timeout=60)[0], b.communicate(timeout=60)[0]
@@ -435,9 +461,14 @@ def test_a_process_waiting_on_another_adopts_its_locked_speech(env):
                 p.kill()
                 p.communicate()
     assert json.loads(out_a)["outcomes"][0]["outcome"] == "locked"
-    assert json.loads(out_b)["outcomes"][0]["outcome"] == "adopted"
     assert len(env.calls()) == 1
-    assert tree(lock_b)["assets/narr/intro.json"] == tree(lock_a)["assets/narr/intro.json"]
+    if bound_meanwhile:
+        o = json.loads(out_b)["outcomes"][0]
+        assert o["outcome"] == "error" and "adoption blocked" in o["message"]
+        assert tree(lock_b)["assets/narr/intro.json"] == tree(lock_o)["assets/narr/intro.json"]
+    else:
+        assert json.loads(out_b)["outcomes"][0]["outcome"] == "adopted"
+        assert tree(lock_b)["assets/narr/intro.json"] == tree(lock_a)["assets/narr/intro.json"]
 
 
 @pytest.mark.parametrize("model,outcome,calls", [("unrecoverable/image", "unknown", 1), ("recoverable/image", "candidate", 1)])

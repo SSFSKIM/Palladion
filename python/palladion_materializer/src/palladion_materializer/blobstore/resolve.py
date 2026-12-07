@@ -26,6 +26,14 @@ def _digest(path: Path) -> str:
     return "sha256:" + h.hexdigest()
 
 
+def source_key(path: str | os.PathLike[str], lock_path: str | os.PathLike[str]) -> str:
+    """The machine-neutral form an import records for an outside file: its path relative to
+    the scene's directory (the lock directory's parent), e.g. ``../shared/x.png``. No home
+    directory or user name is written into the lock directory."""
+    p = Path(os.path.expanduser(os.fspath(path))).resolve()
+    return Path(os.path.relpath(p, Path(lock_path).resolve().parent)).as_posix()
+
+
 def resolve_asset(
     path: str | os.PathLike[str],
     project_root: str | os.PathLike[str],
@@ -37,12 +45,13 @@ def resolve_asset(
     Outside the project the reference resolves only through an import entry, and
     otherwise raises ``ASSET_NOT_IMPORTED`` (whether or not the file exists here). A
     file present here matches an entry by its content. A file absent here (another
-    machine) matches only the entry whose recorded source path is exactly the path
-    given, as the scene gives it; ``resolve_import`` looks one up by its logical name.
+    machine) matches only the entry whose recorded source (``source_key``, relative to
+    the scene's directory) is this path's; ``resolve_import`` looks one up by its
+    logical name.
     """
     store = store or BlobStore.default()
     given = os.fspath(path)
-    p = Path(given).resolve()
+    p = Path(os.path.expanduser(given)).resolve()
     root = Path(project_root).resolve()
     if p == root or root in p.parents:
         return store.put_file(p)
@@ -54,7 +63,8 @@ def resolve_asset(
         if match is not None and not store.has(match):
             store.put_file(p, expect=match)
     else:
-        named = {e["blob"] for e in imports if e["source_name"] == given}
+        key = source_key(given, lock.path) if lock else None
+        named = {e["blob"] for e in imports if e["source_name"] == key}
         match = named.pop() if len(named) == 1 else None
     if match is None:
         raise MaterializerError(

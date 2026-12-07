@@ -11,7 +11,7 @@ from palladion_materializer.blobstore.remote import DirectoryRemote
 from palladion_materializer.core import Materializer
 from palladion_materializer.formats import read_lock
 
-from helpers import image, manifest, video
+from helpers import image, manifest, speech, video
 
 
 def _m(tmp_path, store, **kw):
@@ -84,3 +84,24 @@ def test_recovery_that_names_the_stored_job_again_stops_until_it_answers(tmp_pat
         (w,) = m.walk().walked  # the job answers again: fetched, never resubmitted
         assert w.outcome == "candidate" and m.ledger.get(row.id).provider_ids == row.provider_ids
     assert len(adapter.calls()) == 1
+
+
+def test_a_run_does_not_adopt_over_an_approval_landing_after_its_own_lock_write(tmp_path, monkeypatch):
+    store = BlobStore(tmp_path / "blobs")
+    lock = tmp_path / "riemann.lock"
+    doc = manifest(speech())
+    with _m(tmp_path, store) as a, _m(tmp_path, store) as b:
+        (first,) = a.materialize(doc, lock).outcomes
+        first_bytes = (lock / "assets/narr/intro.json").read_bytes()
+        drive = a._drive
+
+        def then_take_one_approved_again(*args, **kw):
+            o = drive(*args, **kw)  # take two is locked into the checkout by this run
+            assert o.outcome == "locked" and o.blob != first.blob
+            assert b.approve("narr/intro", first.blob, "owner", lock).outcome == "adopted"
+            return o
+
+        monkeypatch.setattr(a, "_drive", then_take_one_approved_again)
+        (second,) = a.materialize(doc, lock, ids=["narr/intro"], regenerate=True).outcomes
+        assert second.outcome == "locked"
+    assert (lock / "assets/narr/intro.json").read_bytes() == first_bytes  # the later approval stands

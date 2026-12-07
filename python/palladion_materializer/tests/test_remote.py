@@ -179,7 +179,7 @@ def test_a_file_outside_the_project_needs_an_import(tmp_path):
     with Materializer(home=tmp_path / "home", store=store, remote=remote) as m:
         name, entry = m.import_file(str(outside), lock_dir, "owner", "refs/planet-sketch")
     assert name == "refs/planet-sketch" and entry["media_type"] == "image/png"
-    assert entry["source_name"] == str(outside)  # the path exactly as given
+    assert entry["source_name"] == "../elsewhere/planet-sketch.png"  # relative to the scene's directory
     assert remote.has_blob(entry["blob"]) == len(b"outside")
     assert resolve_asset(outside, project, read_lock(lock_dir), store) == entry["blob"]
     outside.write_bytes(b"changed since the import")
@@ -196,6 +196,28 @@ def test_a_file_outside_the_project_needs_an_import(tmp_path):
     with pytest.raises(MaterializerError) as e:
         resolve_import("refs/never", read_lock(lock_dir))
     assert e.value.code == ASSET_NOT_IMPORTED
+
+
+def test_an_import_records_an_outside_path_without_the_home_directory(tmp_path):
+    home = tmp_path / "Users" / "someone"
+    project = home / "work" / "film"
+    shared = home / "Downloads" / "x.png"
+    shared.parent.mkdir(parents=True)
+    shared.write_bytes(b"a downloaded reference")
+    lock_dir = project / "scenes" / "riemann.lock"
+    LockDirectory.create(lock_dir, "demo", "riemann")
+    store = BlobStore(tmp_path / "blobs")
+    with Materializer(home=tmp_path / "state", store=store, remote=DirectoryRemote(tmp_path / "remote")) as m:
+        _, entry = m.import_file(str(shared), lock_dir, "owner", "refs/x")
+    assert entry["source_name"] == "../../../Downloads/x.png"
+    raw = (lock_dir / "imports" / "refs" / "x.json").read_text()
+    assert str(tmp_path) not in raw and "someone" not in raw
+    # Another clone of the same layout, under another user's home: the absent file still resolves.
+    other = tmp_path / "Users" / "another"
+    shutil.copytree(home / "work", other / "work")
+    clone_lock = other / "work" / "film" / "scenes" / "riemann.lock"
+    absent = other / "Downloads" / "x.png"
+    assert resolve_asset(absent, other / "work" / "film", read_lock(clone_lock), store) == entry["blob"]
 
 
 def test_import_records_nothing_until_the_file_is_in_the_remote(tmp_path, monkeypatch):
