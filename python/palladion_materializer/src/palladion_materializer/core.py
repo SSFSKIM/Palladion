@@ -11,6 +11,7 @@ writes is journaled in the ledger first and goes through ``lockwrite.write_entry
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -63,6 +64,7 @@ DEFAULT_CAP = {"speech": 10, "draft": 10, "final": 3}
 # the invocation: after this many for one (asset, tier), it reserves that one no more.
 NOT_CREATED_PER_INVOCATION = 1
 SPEECH_APPROVER = "policy:speech-auto"
+_DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
 
 
 class _Note(str):
@@ -800,8 +802,15 @@ class Materializer:
             self.ledger.release(row.id)
         return self._outcome(self.ledger.get(row.id))
 
-    def resolve(self, asset: str, outcome: str, by: str, note: str, *, client_request_id: str | None = None) -> Outcome:
-        """A person's ruling on an unknown outcome: ``not-created`` (FAILED) or ``charged-lost`` (LOST)."""
+    def resolve(self, asset: str, outcome: str, by: str, note: str, *, client_request_id: str | None = None,
+                cost: str | None = None) -> Outcome:
+        """A person's ruling on an unknown outcome: ``not-created`` (FAILED) or ``charged-lost`` (LOST).
+
+        ``cost`` (charged-lost only) is what the provider charged, in the attempt's unit; the
+        ledger settles the lost attempt at it, else at the reserve estimate.
+        """
+        if cost is not None and (outcome != "charged-lost" or not _DECIMAL.match(cost)):
+            raise UsageError("--cost is a non-negative decimal (\"0.015245\") and goes with --charged-lost")
         rows = [r for r in self.ledger.find("asset = ? AND state = ?", (asset, L.UNKNOWN))
                 if client_request_id in (None, r.client_request_id)]
         if len(rows) != 1:
@@ -814,7 +823,8 @@ class Materializer:
             row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec, not_created=1)
         elif outcome == "charged-lost":
             row = self.ledger.transition(row.id, L.UNKNOWN, L.LOST, release=True, by=by, note=note, resolution=rec,
-                                         cost_amount=row.estimate_amount, cost_unit=row.estimate_unit)
+                                         cost_amount=row.estimate_amount if cost is None else cost,
+                                         cost_unit=row.estimate_unit)
         else:
             self.ledger.release(row.id)
             raise UsageError(f"unknown resolution {outcome!r}")

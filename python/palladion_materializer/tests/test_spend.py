@@ -531,3 +531,21 @@ def test_retries_of_proven_non_creations_are_bounded_inside_one_invocation(env, 
         again = mat.materialize(doc, lock).outcomes[0]
     assert again.code == "ATTEMPT_CAP_EXCEEDED" and "invocation" in again.message
     assert len((env.mock_dir / "rejected.jsonl").read_text().splitlines()) == 1
+
+
+def test_a_charged_lost_ruling_records_the_amount_the_provider_charged(env):
+    """The ledger settles a lost attempt at what the account was charged when the person names it."""
+    m, lock = env.checkout("a", manifest(image()))
+    env.materialize(m, lock, mock_faults="drop_reply")
+    resolve = ("resolve", "gen/sketch", "--by", "owner", "--note", "charged per the provider's activity log")
+    for bad in (("--not-created", "--cost", "0.008"), ("--charged-lost", "--cost", "-1"),
+                ("--charged-lost", "--cost", "1e3"), ("--charged-lost", "--cost", "0.0.1")):
+        p = env.cli(*resolve, *bad)
+        assert p.returncode == 2, (bad, p.stdout, p.stderr)
+    assert env.states() == ["UNKNOWN_PENDING_RECONCILE"]
+    p = env.cli(*resolve, "--charged-lost", "--cost", "0.008")
+    assert outcomes(p)["gen/sketch"]["outcome"] == "lost"
+    (row,) = env.rows()
+    assert (row["cost_amount"], row["cost_unit"], row["estimate_amount"]) == ("0.008", "USD", "0.01")
+    (report,) = json.loads(env.cli("ledger", "report").stdout)
+    assert report["settled"] == {"USD": "0.008"} and report["states"] == {"LOST": 1}

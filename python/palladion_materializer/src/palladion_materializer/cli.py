@@ -88,6 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--by", required=True)
     s.add_argument("--note", required=True)
     s.add_argument("--attempt", help="the attempt's client request id, when several match")
+    s.add_argument("--cost", help="with --charged-lost: what the provider charged, a decimal in the attempt's unit "
+                                  "(USD, credits); default the reserve estimate")
     s = sub.add_parser("ledger", help="spend per provider account and period")
     s.add_argument("what", choices=("report",))
 
@@ -209,7 +211,7 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         rep = m.walk()
         return _outcomes(args, rep.walked)
     if args.cmd == "resolve":
-        return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt)])
+        return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt, cost=args.cost)])
     if args.cmd == "ledger":
         rows = m.ledger.report()
         _out(args, rows, "\n".join(
