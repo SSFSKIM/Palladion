@@ -655,6 +655,9 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   const double es = 2 * std::fabs(X.v) * EX.v + EX.v * EX.v + 2 * std::fabs(Y.v) * EY.v + EY.v * EY.v + 2 * kU * (mx * mx + my * my);
   for (int i = 0; i < kTangents; ++i) {
     if (!may_vary_at(i, {{&X, &EX}, {&Y, &EY}})) continue;  // zero in f64 and in f32
+    // f32 forms x^2 + y^2: where it may leave f32's normal range (underflow, flushed
+    // or subnormal, or overflow), its tangent has no finite bound.
+    if (smin < 0x1p-126 || mx * mx + my * my > 0x1.fffffep127) return unbounded();
     const double en = (std::fabs(Y.d[i]) + EY.d[i]) * EX.v + std::fabs(X.v) * EY.d[i] +
                       (std::fabs(X.d[i]) + EX.d[i]) * EY.v + std::fabs(Y.v) * EX.d[i] +
                       kU * (mx * (std::fabs(Y.d[i]) + EY.d[i]) + my * (std::fabs(X.d[i]) + EX.d[i]));

@@ -431,6 +431,32 @@ TEST(F32Bound, JointErrorsAndTangentOverflow) {
   EXPECT_TRUE(err[1].unbounded);
 }
 
+/// Underflow: 2^-100 * 2^-50 is 2^-150 in f64 and 0 in f32 (half the smallest
+/// subnormal rounds to even), an absolute error no relative bound covers; and
+/// atan2(y, 2^-90) at y = 0 has the finite tangent 2^90, while f32's x^2 + y^2
+/// underflows to 0, so no finite bound.
+TEST(F32Bound, UnderflowHasAnAbsoluteAllowance) {
+  Builder b;
+  const E x = b.param(0);
+  const E tiny = (x + 0x1p-100) * 0x1p-50;
+  const E angle = b.op(ExprOp::Atan2, x, b.constant(0x1p-90));
+  std::string error;
+  const std::uint32_t outs[2] = {tiny.id, angle.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(2);
+  std::vector<Err> err(2);
+  const double zero[1] = {0.0};
+  p->bound(Point{0, {}, zero}, v, err);
+  const F32Eval f(b.graph, 0, zero);
+  EXPECT_EQ(v[0].v, 0x1p-150);
+  EXPECT_EQ(f[tiny.id].v, 0.0f);
+  EXPECT_FALSE(err[0].unbounded);
+  EXPECT_GE(err[0].v, 0x1p-150);
+  EXPECT_EQ(v[1].d[0], 0x1p90);
+  EXPECT_TRUE(err[1].unbounded);
+}
+
 /// Cancellation can leave an f32 tangent where f64's is zero: a = 2 + c with
 /// c = (1e8 x + x) - 1e8 x - x has f64 tangent 0 and f32 tangent -1 at x = 0. Every
 /// nonlinear op after it must bound the f32 tangent (no zero-tangent shortcut while

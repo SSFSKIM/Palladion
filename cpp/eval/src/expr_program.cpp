@@ -224,7 +224,15 @@ struct Run {
   /// No finite bound where a bound is not a finite number (inf, or NaN from an
   /// indeterminate product), where the f64 value or a tangent is infinite, or where
   /// the reach of the value or of a tangent leaves f32's range (an f32 overflow).
-  static Err finish(Err e, const Dual& r) {
+  ///
+  /// Every number an operation computes (an F64 result: not a Bool decision, which is
+  /// exact, nor a Select or a tuple, which pass on what they choose) also carries
+  /// kUnderflow, an absolute allowance the rules' relative roundings lack: a result
+  /// below f32's smallest normal may be flushed to zero (K8's shaders may flush
+  /// subnormals; Metal's and Vulkan's defaults allow it), an error up to
+  /// FLT_MIN = 2^-126, counted for up to four roundings in one operation's rule.
+  static constexpr double kUnderflow = 4 * 0x1p-126;
+  static Err finish(Err e, const Dual& r, bool computes) {
     auto escapes = [](double v, double err) {
       return !std::isfinite(err) || std::isinf(v) || (std::isfinite(v) && std::fabs(v) + err > FLT_MAX);
     };
@@ -233,6 +241,11 @@ struct Run {
     if (e.unbounded) {
       e.v = INFINITY;
       e.d.fill(INFINITY);
+      return e;
+    }
+    if (computes) {
+      e.v = e.v + kUnderflow;
+      for (double& d : e.d) d = d + kUnderflow;
     }
     return e;
   }
@@ -272,7 +285,7 @@ struct Run {
       // An operand with no finite bound leaves none here (Select's rule decides its own).
       if (row.op != ExprOp::Select)
         for (int k = 0; k < 3; ++k) e.unbounded |= xe[k].unbounded;
-      return T{r, finish(e, r)};
+      return T{r, finish(e, r, row.result == Operand::F64)};
     }
   }
 
@@ -304,7 +317,7 @@ struct Run {
       else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&b, ctx);
       else {
         const Dual v = row.derivative(&b, ctx);
-        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v)};
+        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v, row.result == Operand::F64)};
       }
     }
   }
