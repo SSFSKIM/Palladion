@@ -256,7 +256,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Contracts:** first implementation of what becomes `X1`, `X3`, `X4`, `X6`.
 - **Design inheritance:** root `I1`–`I6`; `P1-D1`–`P1-D8`; the verdicts of `S1`, `S2`, `S3`, `S5`; `A3`, `A4`. From `S2` (advisory): the emitter carries a TeX spacing model and the bundled math font uses classic TeX script parameters, without which layout misses `A3`'s tolerance and Manim parity; provenance needs an offset map to the source, native emission for every construct that draws marks, and scripts re-attached to their atom; the in-daemon typesetter runs with a macro-expansion budget, a depth check and a large stack, with `A5`'s watchdog as the backstop. From `S5`: the render preset fixes which expression evaluator a render uses. From `S3` (advisory, findings F1–F5): its RHI header (`spikes/s3/rhi/rhi.h` on `spike/s3`) is the starting point, and its transparency passes and Apple tile pass are the first per-capability implementations; the tile path restates the 3D resolve and composite arithmetic in MSL and should share one Slang source; Slang needs a post-compile patch step for what it cannot express (post-depth coverage, `globallycoherent`, raster order groups); synchronisation validation does not see a missing cross-queue wait and Metal's debug layer checks no synchronisation, so multi-queue paths and Metal carry frame-identity tests; no preset whose frames must agree across backends uses 8× multisampling; a storage-texture binding counts as a write in the derivation, and upload staging buffers are pooled (`S3` F9: one staging buffer per write erased the transparency gain under frames in flight); half precision, 64-bit atomics and asynchronous compute stay out until a pass shows a gain.
 - **Required:** required for parent acceptance.
-- **Status:** `in-flight` (dispatched 2026-12-07; writing its execution document).
+- **Status:** `in-flight` (dispatched 2026-12-07). Split at dispatch, as Sizing allows, into a composite of ten children `K0`–`K9` with `G1`–`G7` as its recomposition: `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` (485c999).
 
 ---
 
@@ -445,7 +445,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 - **This composite:** self-review; a design critique and two technical reviews of an earlier revision, of which the owner accepted or set aside each part (Decision Record); a final independent review of the result before the gate.
 - **Spikes:** committed findings against what each section registers; no merge into production paths.
 - **Plans (`C1`–`C11`):** standalone execution documents under `docs/doperpowers/plans/`, each with an independent buildability review.
-- **Branches:** whole-branch `doperpowers:review-code` at `high` for `C1`, `C3`, `C4`, `C5`, `C6` and `medium` for `C2`, `C7`, `C8`, `C9`, `C11`. `C10` is verified by the owner's reviews and its records.
+- **Branches:** whole-branch `doperpowers:review-code` at `high` for `C1`, `C3`, `C4`, `C5`, `C6` and `medium` for `C2`, `C7`, `C8`, `C9`, `C11`. `C1`, a composite whose children land by milestones from separate branches, meets this child by child (each branch over the paths it owns, `K0` at `medium`) and with an integration review at `high` over its cross-child contracts at recomposition. `C10` is verified by the owner's reviews and its records.
 - **Recomposition:** Scale Review, `A1`–`A5` on both reference machines, lineage check of every child's parent pin, then the freeze.
 
 ## Risks & Mitigations
@@ -487,7 +487,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `done` | follow-up `516e22b` on `spike/s3` (RHI header `spikes/s3/rhi/rhi.h` there; F9 is the composed stack on the L4); first round `6a5c4a1`; parent impact applied to root `I4`, `I5`, `I6` and `C1`, `C5`, `C7`, `C9` |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `done` | findings `b7bbecf` on `spike/s4`; parent impact applied to root `I5`, `A1`, `A5`, `C6` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
-| `C1` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` | dispatched 2026-12-07 |
+| `C1` | `composite` (`K0`–`K9`) | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` | dispatched 2026-12-07; composite document 485c999 |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
 | `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `not-dispatched (blocked-by C1)` | — |
 | `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-frame-pipeline.md` | `not-dispatched (blocked-by C1)` | — |
