@@ -366,7 +366,7 @@ fn alignment_lspace(cell: &MathItem) -> Option<Abs> {
         .find(|item| !matches!(item, MathItem::Tag(_)))
         .and_then(|item| match item {
             MathItem::Component(comp) if comp.props.align_form_infix => {
-                comp.props.lspace.map(|lspace| lspace.resolve(comp.styles))
+                comp.props.lspace.map(|lspace| lspace.resolve(comp.styles) * super::mu_scale(comp.props.size))
             }
             _ => None,
         })

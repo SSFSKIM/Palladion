@@ -20,6 +20,7 @@ use mitex_parser::syntax::EnvItem;
 use mitex_parser::syntax::FormulaItem;
 use mitex_parser::syntax::SyntaxNode;
 use rowan::ast::AstNode;
+use crate::texspace::Style;
 
 /// One source-map record: Typst output bytes [t0, t1) were produced while converting the
 /// LaTeX syntax element at [l0, l1) of kind `kind`.
@@ -748,7 +749,8 @@ impl Converter {
         // calls so their glyphs carry a span in the equation file.
         if matches!(self.mode, LaTeXMode::Math) {
             if let Some((text, limits)) = typst_op(typst_name) {
-                write_op(f, text, limits)?;
+                let style = self.style(elem.text_range().start().into());
+                write_op(f, text, limits, style)?;
                 return Ok(());
             }
         }
@@ -1029,7 +1031,7 @@ impl Converter {
             for (i, c) in pieces.chars().enumerate() {
                 if i > 0 {
                     // \joinrel: \mathrel{\mkern-3mu}
-                    write!(f, " #h({:.6}em) ", -3.0 / 18.0)?;
+                    write!(f, " #h({:.6}em) ", -3.0 / 18.0 * self.style(key).mu())?;
                 }
                 piece(f, c)?;
             }
@@ -1037,6 +1039,11 @@ impl Converter {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// The TeX style `texspace` found a command in (display or text when it records none).
+    fn style(&self, key: u32) -> Style {
+        self.tex.style.get(&key).copied().unwrap_or(Style::T)
     }
 
     /// An atom's own explicit spaces (amsmath's `\;` around `\iff`, the `\dots` family's
@@ -1257,7 +1264,8 @@ impl Converter {
         if matches!(self.mode, LaTeXMode::Math) {
             let alias = cmd_shape.alias.as_deref().unwrap_or(name);
             if let (Some((text, limits)), ArgShape::Right { pattern: ArgPattern::None }) = (typst_op(alias), arg_shape) {
-                write_op(f, text, limits)?;
+                let style = self.style(elem.text_range().start().into());
+                write_op(f, text, limits, style)?;
                 return Ok(());
             }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
@@ -1885,12 +1893,12 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
 /// [`typst_op`]'s names, from tftopl's LIGTABLE of cmr10.tfm. In scripts it scales with the
 /// size, within 0.003 em of the script's own font: cmr7's kern is 0.030755 of 7 pt, cmr5's
 /// 0.034723 of 5 pt.
-fn write_op(f: &mut impl Write, text: &str, limits: bool) -> fmt::Result {
+fn write_op(f: &mut impl Write, text: &str, limits: bool, style: Style) -> fmt::Result {
     const KERNS: &[(char, char, f64)] = &[('c', 'h', -0.027779), ('k', 'e', -0.027779), ('o', 'd', 0.027779)];
     f.write_str("op(upright(")?;
     for (i, word) in text.split(' ').enumerate() {
         if i > 0 {
-            f.write_str("#h(0.166667em) ")?;
+            write!(f, "#h({:.6}em) ", 3.0 / 18.0 * style.mu())?;
         }
         let mut prev = None;
         for c in word.chars() {

@@ -40,6 +40,13 @@ marked `Palladion:` in the source.
   fixed length whatever the style); Typst padded each side by 0.1 em of the fraction's own
   size. A fraction with a rule now takes 0.12 em of the equation's text size on each side;
   `binom`, whose delimiters are drawn, keeps Typst's padding.
+- **`src/math/mod.rs`, `src/math/run.rs`: the math unit in script styles (The TeXbook,
+  ch. 18).** TeX's class spacing is in mu, 1/18 of the quad of the symbol font of the
+  current size: cmsy7's quad is 1.170641 of its 7 pt and cmsy5's 1.472241 of its 5 pt
+  (`tftopl`), so a thin space in a script is 1.37 pt where Typst's, 1/6 em of the script
+  size, was 1.17 pt. `mu_scale` scales an item's `lspace` and `rspace` by the style's
+  factor; the emitter's explicit math-unit spaces take the same factor
+  (`../../src/texspace.rs`).
 - **`src/math/fenced.rs`: `\left`/`\middle`/`\right` sizes (rule 19).** The delimiters
   cover at least `max(0.901 * 2δ, 2δ - 5pt)` (`\delimiterfactor`, `\delimitershortfall`,
   the latter a fixed length whatever the style); Typst's `lr` took `size` of 2δ. The

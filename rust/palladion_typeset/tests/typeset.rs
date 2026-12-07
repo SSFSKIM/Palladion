@@ -427,6 +427,28 @@ fn operator_names_are_set_letter_by_letter_as_tex_sets_them() {
 }
 
 #[test]
+fn math_spacing_in_scripts_takes_the_script_fonts_quad() {
+    // 18 mu is the quad of the symbol font of the current size (The TeXbook, ch. 18):
+    // cmsy7's is 1.170641 of its 7 pt, cmsy5's 1.472241 of its 5 pt. Automatic spacing and
+    // \, \; \! and \joinrel's -3mu alike. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"x^{\sin\theta}", 2.022),
+        (r"e^{\log n}", 2.051),
+        (r"x^{a\;b}", 1.534),
+        (r"x^{a\!b}", 1.169),
+        (r"x^{y^{a\,b}}", 1.765),
+        (r"x^{y^{\sin\theta}}", 2.249),
+        (r"y^{s\iff t}", 3.054),
+        (r"x_{\liminf}", 2.735),
+        (r"y^{s\longleftarrow t}", 2.426),
+        (r"x^{\frac{\sin x}{2}}", 2.032),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
+#[test]
 fn an_operator_before_an_inner_atom_takes_a_thin_space() {
     // Appendix G's spacing table: Op followed by Inner is a thin space (not in scripts).
     // Typst sees \left…\right as an opening delimiter and puts nothing after an operator.

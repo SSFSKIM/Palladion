@@ -52,6 +52,44 @@ impl TC {
     }
 }
 
+/// TeX's styles (cramping aside): display, text, script, scriptscript.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Style {
+    D,
+    T,
+    S,
+    SS,
+}
+
+impl Style {
+    fn script(self) -> bool {
+        matches!(self, Style::S | Style::SS)
+    }
+    /// The style of a script of a nucleus in this style (TeXbook, Appendix G rule 18).
+    fn sup(self) -> Style {
+        if self.script() { Style::SS } else { Style::S }
+    }
+    /// The style of a fraction's numerator and denominator (rule 15b).
+    fn frac(self) -> Style {
+        match self {
+            Style::D => Style::T,
+            Style::T => Style::S,
+            _ => Style::SS,
+        }
+    }
+    /// The math unit's scale, in ems of the style's own size: 1/18 of the quad of the
+    /// symbol font of the size (The TeXbook, ch. 18), cmsy7's 1.170641 of its 7 pt and
+    /// cmsy5's 1.472241 of its 5 pt (`tftopl`). The vendored layout scales Typst's class
+    /// spacing the same way (`mu_scale`).
+    pub(crate) fn mu(self) -> f64 {
+        match self {
+            Style::D | Style::T => 1.0,
+            Style::S => 1.170641,
+            Style::SS => 1.472241,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Decisions {
     /// CST offset of an atom -> Typst class to force with `class(...)`.
@@ -66,6 +104,9 @@ pub(crate) struct Decisions {
     pub gap: HashMap<u32, f64>,
     /// CST offset of an ellipsis command -> how LaTeX composes it.
     pub dots: HashMap<u32, Dots>,
+    /// CST offset of a command in a script style -> the style, for what the emitter writes
+    /// in math units or per size (long arrows' `\joinrel`, operator names).
+    pub style: HashMap<u32, Style>,
 }
 
 /// An ellipsis as LaTeX composes it: `\mathinner` of three punctuation dots (plain.tex's
@@ -116,7 +157,7 @@ fn next_token(c: &El) -> Next {
 
 /// The ellipsis LaTeX makes of `name` before `next` (amsmath's definitions), with the
 /// explicit spaces before (`\dotsi`'s `\!`) and after it (amsmath's `\,`), in em.
-fn dots(name: &str, next: &Next, script: bool, sym_char: &dyn Fn(&str) -> Option<char>) -> Option<(Dots, f64, f64)> {
+fn dots(name: &str, next: &Next, style: Style, sym_char: &dyn Fn(&str) -> Option<char>) -> Option<(Dots, f64, f64)> {
     const THIN: f64 = 3.0 / 18.0;
     const CDOTP: char = '\u{B7}';
     const LDOTP: char = '.';
@@ -131,7 +172,10 @@ fn dots(name: &str, next: &Next, script: bool, sym_char: &dyn Fn(&str) -> Option
         _ => false,
     };
     let punct = matches!(next, Next::Char(',' | ';' | '.'));
-    let make = |dot, before, after: bool| (Dots { dot, inner: if script { 0.0 } else { THIN } }, before, if after { THIN } else { 0.0 });
+    let mu = style.mu();
+    let make = |dot, before: f64, after: bool| {
+        (Dots { dot, inner: if style.script() { 0.0 } else { THIN } }, before * mu, if after { THIN * mu } else { 0.0 })
+    };
     Some(match name {
         "ldots" | "mathellipsis" => make(LDOTP, 0.0, false),
         // amsmath: \cdots is \extrap@\@cdots, and \dotsb and \dotsm are \cdots
@@ -235,17 +279,32 @@ const OPERATORS: &[&str] = &[
     "dim", "exp", "gcd", "hom", "ker", "lg", "ln", "log", "Pr", "operatorname", "argmax", "argmin",
 ];
 /// Explicit spaces: name -> width in em (`\ ` and `~` take the text font's interword space).
-fn explicit_space(name: &str) -> Option<f64> {
+fn explicit_space(name: &str, style: Style) -> Option<f64> {
+    // math-unit skips (\thinmuskip and kin) scale with the style's quad; the others are
+    // lengths of the text font
+    let mu = style.mu();
     Some(match name {
-        "," | "thinspace" => 3.0 / 18.0,
-        ":" | ">" | "medspace" => 4.0 / 18.0,
-        ";" | "thickspace" => 5.0 / 18.0,
-        "!" | "negthinspace" => -3.0 / 18.0,
+        "," | "thinspace" => 3.0 / 18.0 * mu,
+        ":" | ">" | "medspace" => 4.0 / 18.0 * mu,
+        ";" | "thickspace" => 5.0 / 18.0 * mu,
+        "!" | "negthinspace" => -3.0 / 18.0 * mu,
         "" | " " => 1.0 / 3.0,
         "quad" => 1.0,
         "qquad" => 2.0,
         _ => return None,
     })
+}
+/// The style of a command's arguments: a fraction's (rule 15b; amsmath's `\dfrac` and
+/// `\dbinom` are display fractions, `\tfrac` and `\tbinom` text ones, `\cfrac` sets its
+/// parts in display style); others keep the style.
+fn arg_style(name: &str, style: Style) -> Style {
+    match name {
+        "frac" | "binom" | "genfrac" | "over" | "choose" => style.frac(),
+        "dfrac" | "dbinom" => Style::T,
+        "tfrac" | "tbinom" => Style::S,
+        "cfrac" => Style::D,
+        _ => style,
+    }
 }
 /// amsmath's relations padded with `\;` on both sides.
 pub(crate) fn padded_relation(name: &str) -> bool {
@@ -326,7 +385,7 @@ impl Atom {
 
 pub(crate) fn analyze(root: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> Decisions {
     let mut d = Decisions::default();
-    list(root, false, &mut d, sym_char);
+    list(root, Style::D, &mut d, sym_char);
     d
 }
 
@@ -353,25 +412,33 @@ fn env_name(n: &SyntaxNode) -> String {
 
 /// Collect the atoms of the math list formed by `node`'s children, recursing into nested
 /// lists, then apply TeX's rules and record decisions.
-fn list(node: &SyntaxNode, script: bool, d: &mut Decisions, sym_char: &dyn Fn(&str) -> Option<char>) {
+fn list(node: &SyntaxNode, style: Style, d: &mut Decisions, sym_char: &dyn Fn(&str) -> Option<char>) {
     let mut atoms: Vec<Atom> = Vec::new();
     let mut seg_starts = vec![0usize];
-    collect(node, script, &mut atoms, &mut seg_starts, d, sym_char);
+    collect(node, style, &mut atoms, &mut seg_starts, d, sym_char);
     seg_starts.push(atoms.len());
     for w in seg_starts.windows(2) {
-        apply(&mut atoms[w[0]..w[1]], script, d);
+        apply(&mut atoms[w[0]..w[1]], style, d);
     }
 }
 
 /// A command's atom, with the explicit spaces it carries before and after (`pad`).
-fn push_command(atoms: &mut Vec<Atom>, start: u32, name: &str, has_args: bool, pad: (f64, f64), sym_char: &dyn Fn(&str) -> Option<char>) {
-    if let Some(w) = explicit_space(name).filter(|_| !has_args) {
+fn push_command(
+    atoms: &mut Vec<Atom>,
+    start: u32,
+    name: &str,
+    has_args: bool,
+    pad: (f64, f64),
+    style: Style,
+    sym_char: &dyn Fn(&str) -> Option<char>,
+) {
+    if let Some(w) = explicit_space(name, style).filter(|_| !has_args) {
         atoms.push(Atom::space(start, w, None));
         return;
     }
     let ch = if has_args { None } else { sym_char(name) };
     let fence = ch.map(|x| matches!(default_math_class(x), Some(MathClass::Fence))).unwrap_or(false);
-    let (before, after) = if !has_args && padded_relation(name) { (5.0 / 18.0, 5.0 / 18.0) } else { pad };
+    let (before, after) = if !has_args && padded_relation(name) { (5.0 / 18.0 * style.mu(), 5.0 / 18.0 * style.mu()) } else { pad };
     if before != 0.0 {
         atoms.push(Atom::space(start, before, Some(Pad::Before(start))));
     }
@@ -393,7 +460,7 @@ fn push_command(atoms: &mut Vec<Atom>, start: u32, name: &str, has_args: bool, p
 
 fn collect(
     node: &SyntaxNode,
-    script: bool,
+    style: Style,
     atoms: &mut Vec<Atom>,
     segs: &mut Vec<usize>,
     d: &mut Decisions,
@@ -408,7 +475,7 @@ fn collect(
             K::ClauseLR | K::ItemBegin | K::ItemEnd => {}
             K::ItemText => {
                 if let El::Node(n) = &c {
-                    collect(n, script, atoms, segs, d, sym_char);
+                    collect(n, style, atoms, segs, d, sym_char);
                 }
             }
             K::TokenWord => {
@@ -435,11 +502,14 @@ fn collect(
                 let Some(t) = c.as_token() else { continue };
                 let name = t.text().trim_start_matches('\\').to_string();
                 let mut pad = (0.0, 0.0);
-                if let Some((x, before, after)) = dots(&name, &next_token(&c), script, sym_char) {
+                if let Some((x, before, after)) = dots(&name, &next_token(&c), style, sym_char) {
                     d.dots.insert(start, x);
                     pad = (before, after);
                 }
-                push_command(atoms, start, &name, false, pad, sym_char);
+                if style.script() {
+                    d.style.insert(start, style);
+                }
+                push_command(atoms, start, &name, false, pad, style, sym_char);
             }
             K::ItemCmd => {
                 let Some(n) = c.as_node() else { continue };
@@ -447,17 +517,21 @@ fn collect(
                 let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
                 let mut pad = (0.0, 0.0);
                 if !has_args {
-                    if let Some((x, before, after)) = dots(&name, &next_token(&c), script, sym_char) {
+                    if let Some((x, before, after)) = dots(&name, &next_token(&c), style, sym_char) {
                         d.dots.insert(start, x);
                         pad = (before, after);
                     }
                 }
-                push_command(atoms, start, &name, has_args, pad, sym_char);
+                if style.script() {
+                    d.style.insert(start, style);
+                }
+                push_command(atoms, start, &name, has_args, pad, style, sym_char);
                 // The argument of the \big family is the delimiter itself, which must keep
                 // the class Typst scales; every other argument is a list of its own.
                 if !big_delimiter(&name) {
+                    let inner = arg_style(&name, style);
                     for a in n.children().filter(|x| x.kind() == K::ClauseArgument) {
-                        list(&a, script, d, sym_char);
+                        list(&a, inner, d, sym_char);
                     }
                 }
             }
@@ -472,15 +546,15 @@ fn collect(
                         // a braced script is an ItemCurly of its own, not an argument
                         K::ItemCurly if seen_script => {
                             if let Some(p) = part.as_node() {
-                                list(p, true, d, sym_char);
+                                list(p, style.sup(), d, sym_char);
                             }
                         }
                         K::ClauseArgument => {
                             let Some(p) = part.as_node() else { continue };
                             if seen_script {
-                                list(p, true, d, sym_char);
+                                list(p, style.sup(), d, sym_char);
                             } else {
-                                collect(p, script, atoms, segs, d, sym_char);
+                                collect(p, style, atoms, segs, d, sym_char);
                             }
                         }
                         _ => {}
@@ -494,32 +568,33 @@ fn collect(
             K::ItemLR => {
                 atoms.push(Atom::lr(start));
                 if let Some(n) = c.as_node() {
-                    list(n, script, d, sym_char);
+                    list(n, style, d, sym_char);
                 }
             }
             K::ItemCurly => {
                 atoms.push(Atom::plain(start, TC::Ord));
                 if let Some(n) = c.as_node() {
-                    list(n, script, d, sym_char);
+                    list(n, style, d, sym_char);
                 }
             }
             K::ItemEnv => {
                 let Some(n) = c.as_node() else { continue };
                 // amsmath's delimited matrices and cases are emitted as `lr`
                 atoms.push(if delimited_env(&env_name(n)) { Atom::lr(start) } else { Atom::plain(start, TC::Ord) });
-                list(n, script, d, sym_char);
+                list(n, style, d, sym_char);
             }
             _ => {
                 if let El::Node(n) = &c {
                     atoms.push(Atom::plain(start, TC::Ord));
-                    list(n, script, d, sym_char);
+                    list(n, style, d, sym_char);
                 }
             }
         }
     }
 }
 
-fn apply(atoms: &mut [Atom], script: bool, d: &mut Decisions) {
+fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
+    let script = style.script();
     use TC::*;
     // indices of real atoms (not spaces)
     let idx: Vec<usize> = (0..atoms.len()).filter(|&i| atoms[i].space.is_none()).collect();
@@ -569,7 +644,7 @@ fn apply(atoms: &mut [Atom], script: bool, d: &mut Decisions) {
         // how it sees an `lr`; TeX spaces Op and Inner thinly (Appendix G's table)
         let typst = if l == Op && atoms[w[1]].lr { 0.0 } else { tex_space(ord(l), ord(r), script) };
         if tex != typst {
-            d.gap.insert(atoms[w[1]].key, tex);
+            d.gap.insert(atoms[w[1]].key, tex * style.mu());
         }
     }
     // explicit spaces: explicit width + TeX's automatic spacing between the neighbours
@@ -586,7 +661,7 @@ fn apply(atoms: &mut [Atom], script: bool, d: &mut Decisions) {
         let prev = (0..run_start).rev().find(|&j| atoms[j].space.is_none()).map(|j| atoms[j].tc);
         let next = (k..atoms.len()).find(|&j| atoms[j].space.is_none()).map(|j| atoms[j].tc);
         let auto = match (prev, next) {
-            (Some(l), Some(r)) => tex_space(l, r, script),
+            (Some(l), Some(r)) => tex_space(l, r, script) * style.mu(),
             _ => 0.0,
         };
         for (n, j) in (run_start..k).enumerate() {
