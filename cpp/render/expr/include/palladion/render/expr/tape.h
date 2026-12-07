@@ -40,6 +40,12 @@ struct Tape {
 /// than the interpreter has.
 std::optional<Tape> compile_tape(const Lowered& lowered, std::string& error);
 
+/// Empty when every register the tape reads was written before on every path (the
+/// interpreter does not zero its registers); otherwise the first undefined read. A loop's
+/// body may run no times, so what it writes is not defined after it. compile_tape checks
+/// its every tape with this.
+std::string tape_undefined_read(std::span<const std::uint32_t> tape);
+
 /// The interpreter's semantics on the CPU in f32 (C's float functions): a model of an
 /// exact f32 GPU interpreter, for testing the tape compiler without a GPU. Writes the
 /// position and its two tangents, as the GPU writes them before the normal.

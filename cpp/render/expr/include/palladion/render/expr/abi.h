@@ -24,6 +24,9 @@
 // (gridU - 1) * (gridV - 1) in grid mode with gridV > 1, else 0):
 //   A = job[kJobOutA] + s * count * 6:  sample i at A + 6 i: P.xyz, N.xyz      (the draw stream)
 //   B = job[kJobOutB] + s * count * 6:  sample i at B + 6 i: dP/du.xyz, dP/dv.xyz
+//                                        (the derivative stream: only for a surface prepared
+//                                        with it, prepass.h; else job[kJobOutB] = kNoRegion
+//                                        and B takes no space)
 //   F = job[kJobOutF] + s * count:      sample i at F + i:   flags (kFlag* bits)
 //   I = job[kJobOutI] + s * cells * 6:  cell c at I + 6 c: two triangles, uint32 indices
 //                                        into the step's draw stream (the index stream)
@@ -41,7 +44,10 @@
 // i11 = i01 + 1 and the triangles (i00, i10, i11) and (i00, i11, i01): the diagonal from
 // (u0, v0) towards (u1, v1), each counter-clockwise seen from the side N points to, where
 // N = normalize(cross(dP/du, dP/dv)) for a surface (normalize(dP/du) for a curve,
-// kJobSurface 0, which has no cells). A triangle with a position-flagged vertex is
+// kJobSurface 0, which has no cells). The curve mode is reached only through record()
+// with a grid, by the checks against the CPU evaluator (and by a later child if it draws
+// 3D curves): a KernelGeometry in a snapshot is always a surface, and nothing in a
+// snapshot produces a curve today. A triangle with a position-flagged vertex is
 // written degenerate, as its first index three times, so a draw of the two streams as
 // given draws nothing of it.
 //
@@ -89,10 +95,11 @@ inline constexpr std::uint32_t kJobV1 = 7;          // f32
 inline constexpr std::uint32_t kJobSurface = 8;     // 1: surface normal; 0: curve tangent
 inline constexpr std::uint32_t kJobLeafStride = 9;  // leaves per step in `leaves`; 0 when collapsed
 inline constexpr std::uint32_t kJobOutA = 10;
-inline constexpr std::uint32_t kJobOutB = 11;
+inline constexpr std::uint32_t kJobOutB = 11;    // kNoRegion: no derivative stream
 inline constexpr std::uint32_t kJobOutF = 12;
 inline constexpr std::uint32_t kJobOutI = 13;
 inline constexpr std::uint32_t kJobWords = 16;
+inline constexpr std::uint32_t kNoRegion = 0xFFFFFFFFu;
 
 inline constexpr std::uint32_t kModePoints = 0;
 inline constexpr std::uint32_t kModeGrid = 1;
@@ -108,12 +115,15 @@ inline constexpr std::uint32_t kCellIndices = 6;
 // The draw stream as vertex attributes: Float3 position at 0, Float3 normal at 12, stride 24.
 inline constexpr std::uint32_t kDrawStride = 24;
 
-// Output size: per step, kSampleBytes per sample (A, B, F) and kCellBytes per cell (I), so
-// a job writes steps * (count * kSampleBytes + cells * kCellBytes) bytes in one buffer.
+// Output size: per step, kSampleBytes per sample (A, F), kDerivativeSampleBytes more per
+// sample with the derivative stream (B), and kCellBytes per cell (I), so a job writes
+// steps * (count * (kSampleBytes [+ kDerivativeSampleBytes]) + cells * kCellBytes) bytes
+// in one buffer: 28 bytes a sample, or 52 with derivatives, and 24 a cell.
 // The pre-pass refuses (prepass.h) a job over the device's largest storage binding, or of
 // more than kMaxSamplesPerStep samples per step or kMaxSteps steps (the dispatch sizes every
 // Vulkan device takes: 65535 groups per dimension); nothing is truncated or split.
-inline constexpr std::uint32_t kSampleBytes = 4 * (2 * kStreamFloats + 1);
+inline constexpr std::uint32_t kSampleBytes = 4 * (kStreamFloats + 1);
+inline constexpr std::uint32_t kDerivativeSampleBytes = 4 * kStreamFloats;
 inline constexpr std::uint32_t kCellBytes = 4 * kCellIndices;
 inline constexpr std::uint32_t kMaxSamplesPerStep = 65535u * kGroupSize;
 inline constexpr std::uint32_t kMaxSteps = 65535u;

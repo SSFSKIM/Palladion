@@ -22,6 +22,7 @@ static const uint kCounters = 8;  // kTapeCounters
 static const uint kJobCount = 0, kJobMode = 1, kJobGridU = 2, kJobGridV = 3, kJobU0 = 4, kJobU1 = 5, kJobV0 = 6,
                   kJobV1 = 7, kJobSurface = 8, kJobLeafStride = 9, kJobOutA = 10, kJobOutB = 11, kJobOutF = 12,
                   kJobOutI = 13;
+static const uint kNoRegion = 0xFFFFFFFFu;
 static const uint kFlagNormalFallback = 1, kFlagDerivative = 2, kFlagPosition = 4, kFlagNormalUndetermined = 8;
 
 // lowering.h TapeOp and ExprOp ids
@@ -98,19 +99,22 @@ void writeSample(uint i, uint step, float3 P, float3 Pu, float3 Pv) {
     bool okD = finite_(Pu.x) && finite_(Pu.y) && finite_(Pu.z) && finite_(Pv.x) && finite_(Pv.y) && finite_(Pv.z);
     uint flags = (okN ? 0u : kFlagNormalFallback) + ((okD ? 0u : kFlagDerivative) + (okP ? 0u : kFlagPosition));
     uint a = gExpr.job[kJobOutA] + step * count * 6u + 6u * i;
-    uint b = gExpr.job[kJobOutB] + step * count * 6u + 6u * i;
+    uint bRegion = gExpr.job[kJobOutB];
+    uint b = bRegion + step * count * 6u + 6u * i;
     gExpr.outw[a + 0u] = asuint(finite_(P.x) ? P.x : 0.0);
     gExpr.outw[a + 1u] = asuint(finite_(P.y) ? P.y : 0.0);
     gExpr.outw[a + 2u] = asuint(finite_(P.z) ? P.z : 0.0);
     gExpr.outw[a + 3u] = asuint(n.x);
     gExpr.outw[a + 4u] = asuint(n.y);
     gExpr.outw[a + 5u] = asuint(n.z);
-    gExpr.outw[b + 0u] = asuint(finite_(Pu.x) ? Pu.x : 0.0);
-    gExpr.outw[b + 1u] = asuint(finite_(Pu.y) ? Pu.y : 0.0);
-    gExpr.outw[b + 2u] = asuint(finite_(Pu.z) ? Pu.z : 0.0);
-    gExpr.outw[b + 3u] = asuint(finite_(Pv.x) ? Pv.x : 0.0);
-    gExpr.outw[b + 4u] = asuint(finite_(Pv.y) ? Pv.y : 0.0);
-    gExpr.outw[b + 5u] = asuint(finite_(Pv.z) ? Pv.z : 0.0);
+    if (bRegion != kNoRegion) {
+        gExpr.outw[b + 0u] = asuint(finite_(Pu.x) ? Pu.x : 0.0);
+        gExpr.outw[b + 1u] = asuint(finite_(Pu.y) ? Pu.y : 0.0);
+        gExpr.outw[b + 2u] = asuint(finite_(Pu.z) ? Pu.z : 0.0);
+        gExpr.outw[b + 3u] = asuint(finite_(Pv.x) ? Pv.x : 0.0);
+        gExpr.outw[b + 4u] = asuint(finite_(Pv.y) ? Pv.y : 0.0);
+        gExpr.outw[b + 5u] = asuint(finite_(Pv.z) ? Pv.z : 0.0);
+    }
     gExpr.outw[gExpr.job[kJobOutF] + step * count + i] = flags;
 }
 

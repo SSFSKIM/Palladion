@@ -2,8 +2,8 @@
 //
 //  * frame: GPU time of the pre-pass (evaluation and fix-up passes, by GPU timestamps) per
 //    2^20 samples in grid mode (surfaces 1024 x 1024 with the index stream, plots and
-//    curves 2^20 x 1), median of --reps dispatches, per expression and evaluator; for
-//    kernels also the evaluation pass with the derivative stream skipped, for its share.
+//    curves 2^20 x 1), median of --reps dispatches, per expression and evaluator, without
+//    the derivative stream (the frame path) and with it.
 //  * edit: wall clock from a graph the process and driver have never seen (a fresh nonce
 //    in every kernel) to its first dispatch completed and read back on the CPU, warm (the
 //    device open and the toolchain used once), median over --edits edits per expression.
@@ -82,9 +82,11 @@ struct Bench {
   int reps, edits;
 
   /// Median GPU ms of (evaluation + fix-up, evaluation, fix-up) over `reps` dispatches.
-  std::array<double, 3> frame(Prepass& pp, const pe::testing::ReferenceExpr& e) {
+  std::array<double, 3> frame(Prepass& pp, const pe::testing::ReferenceExpr& e, bool derivatives) {
     std::string err;
-    auto s = pp.prepare(e.graph, e.outputs, e.params, err);
+    SurfaceOptions so;
+    so.derivative_stream = derivatives;
+    auto s = pp.prepare(e.graph, e.outputs, e.params, err, so);
     if (!s) {
       std::fprintf(stderr, "%s: %s\n", e.id.c_str(), err.c_str());
       std::exit(1);
@@ -178,28 +180,23 @@ int main(int argc, char** argv) {
       po.bench.timestamps = true;
       std::string err;
       auto pp = Prepass::create(*dev, po, err);
-      po.bench.skip_derivative_stream = true;
-      auto pp_nod = ev == Evaluator::Kernel ? Prepass::create(*dev, po, err) : nullptr;
-      for (const auto& e : exprs) {
-        const auto f = b.frame(*pp, e);
-        std::ostringstream line;
-        line << "{\"event\":\"frame\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << e.id
-             << "\",\"samples\":1048576,\"surface\":" << (e.params == 2 ? "true" : "false") << ",\"total_ms\":" << f[0]
-             << ",\"eval_ms\":" << f[1] << ",\"fixup_ms\":" << f[2];
-        if (pp_nod) {
-          const auto n = b.frame(*pp_nod, e);
-          line << ",\"eval_no_derivative_ms\":" << n[1];
-          if (e.id[0] == 'E') summary[std::string(name(ev)) + " derivative share"].push_back(1 - n[1] / f[1]);
+      for (const auto& e : exprs)
+        for (bool derivatives : {false, true}) {
+          const auto f = b.frame(*pp, e, derivatives);
+          std::ostringstream line;
+          line << "{\"event\":\"frame\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << e.id
+               << "\",\"samples\":1048576,\"surface\":" << (e.params == 2 ? "true" : "false")
+               << ",\"derivative_stream\":" << (derivatives ? "true" : "false") << ",\"total_ms\":" << f[0]
+               << ",\"eval_ms\":" << f[1] << ",\"fixup_ms\":" << f[2] << "}";
+          out << line.str() << "\n";
+          if (e.id[0] == 'E') {
+            const std::string k = std::string(name(ev)) + (derivatives ? " with derivatives" : "");
+            summary[k + " frame ms"].push_back(f[0]);
+            if (e.params == 2) summary[k + " fixup ms (surfaces)"].push_back(f[2]);
+          }
+          std::printf("%s\n", line.str().c_str());
+          std::fflush(stdout);
         }
-        line << "}";
-        out << line.str() << "\n";
-        if (e.id[0] == 'E') {
-          summary[std::string(name(ev)) + " frame ms"].push_back(f[0]);
-          if (e.params == 2) summary[std::string(name(ev)) + " fixup ms (surfaces)"].push_back(f[2]);
-        }
-        std::printf("%s\n", line.str().c_str());
-        std::fflush(stdout);
-      }
     }
   }
   if (only.empty() || only == "edit") {

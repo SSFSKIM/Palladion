@@ -40,7 +40,6 @@ struct PrepassOptions {
   /// Benchmarks only (pld-expr-bench), never in a render.
   struct Bench {
     std::optional<std::uint32_t> nonce;  // EmitOptions::nonce for every kernel
-    bool skip_derivative_stream = false;  // EmitOptions::skip_derivative_stream
     bool timestamps = false;              // Outputs::timestamps around the two passes
   } bench;
 };
@@ -56,6 +55,15 @@ struct PrepassStats {
 /// A surface ready for the pre-pass: its lowering and, under Kernel, its kernel.
 class Surface;
 
+/// What a surface's recordings write beyond the draw, flag and index streams.
+struct SurfaceOptions {
+  /// The derivative stream (abi.h region B), for consumers that need dP/du and dP/dv (a
+  /// tangent frame, the checks against the CPU evaluator). The frame path does not ask
+  /// for it. Under Kernel it is part of the kernel's identity (a second kernel per
+  /// structure when both forms are used).
+  bool derivative_stream = false;
+};
+
 /// The grid a surface is evaluated on (abi.h): u x v samples over [u0, u1] x [v0, v1].
 struct Grid {
   std::uint32_t u = 2, v = 2;
@@ -69,6 +77,7 @@ struct Outputs {
   std::uint32_t steps = 0;        // 1 when the leaves were collapsed, else the shutter steps
   std::uint32_t count = 0;        // samples per step
   std::uint32_t cells = 0;        // grid cells per step (two triangles each)
+  bool derivatives = false;       // the derivative stream was written (SurfaceOptions)
   /// With PrepassOptions::bench.timestamps: the encoder's timestamps before the evaluation
   /// pass, between it and the fix-up pass, and after (Device::readTimestamps); else ~0u.
   std::array<std::uint32_t, 3> timestamps{~0u, ~0u, ~0u};
@@ -76,7 +85,7 @@ struct Outputs {
   /// refuses. Empty when the job was recorded, an empty grid included.
   std::string error;
   std::uint64_t draw_offset(std::uint32_t step) const;        // bytes: P, N per sample (abi::kDrawStride)
-  std::uint64_t derivative_offset(std::uint32_t step) const;  // bytes: dP/du, dP/dv per sample
+  std::uint64_t derivative_offset(std::uint32_t step) const;  // bytes: dP/du, dP/dv per sample; only with `derivatives`
   std::uint64_t flags_offset(std::uint32_t step) const;       // bytes: a uint per sample
   std::uint64_t index_offset(std::uint32_t step) const;       // bytes: 6 uint32 indices per cell
   std::uint64_t bytes() const;
@@ -92,11 +101,11 @@ class Prepass {
   /// Lowers a surface: three outputs (x, y, z) and 1 or 2 parameters. Under Kernel,
   /// its kernel is compiled now unless one of its structure exists.
   std::shared_ptr<Surface> prepare(const eval::Graph& graph, std::span<const std::uint32_t> outputs,
-                                   std::uint32_t params, std::string& error);
+                                   std::uint32_t params, std::string& error, const SurfaceOptions& options = {});
   /// A snapshot's KernelGeometry, with `kernel` the ExprGraph resource its hash names:
   /// checks outputs and leaf_count against the graph.
   std::shared_ptr<Surface> prepare(const eval::Graph& kernel, const schema::KernelGeometry& geometry,
-                                   std::string& error);
+                                   std::string& error, const SurfaceOptions& options = {});
   /// Whether the surface's evaluator is ready to record without waiting.
   bool ready(const Surface& surface) const;
 

@@ -6,6 +6,8 @@
 #include <map>
 #include <set>
 
+#include "palladion/eval/expr_ops.h"
+
 namespace palladion::render::expr {
 
 namespace {
@@ -213,7 +215,47 @@ std::optional<Tape> compile_tape(const Lowered& L, std::string& error) {
     auto field = [&](int reg, std::uint32_t literal) { return reg >= 0 ? static_cast<std::uint32_t>(phys[reg]) : literal; };
     t.words.insert(t.words.end(), {i.code | dst << 8, field(i.ra, i.a), field(i.rb, i.b), field(i.rc, i.c)});
   }
+  // The interpreter does not zero its registers, which this guarantees.
+  if (std::string why = tape_undefined_read(t.words); !why.empty()) {
+    error = "internal: the tape compiler emitted " + why;
+    return std::nullopt;
+  }
   return t;
+}
+
+std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
+  if (tape.size() < 4 || tape.size() / 4 - 1 < tape[0]) return "a truncated tape";
+  const std::uint32_t n = tape[0];
+  std::vector<bool> defined(kTapeRegisters, false);
+  std::vector<std::vector<bool>> outer;  // the defined set at each open LoopBegin
+  for (std::uint32_t pc = 1; pc <= n; ++pc) {
+    const std::uint32_t w0 = tape[4 * pc], op = w0 & 255u, dst = (w0 >> 8) & (kTapeRegisters - 1);
+    const std::uint32_t operands[3] = {tape[4 * pc + 1], tape[4 * pc + 2], tape[4 * pc + 3]};
+    std::uint32_t reads = 0;
+    bool writes = true;
+    switch (static_cast<TapeOp>(op)) {
+      case TapeOp::Const: case TapeOp::Leaf: case TapeOp::Param: case TapeOp::LoopIndex: break;
+      case TapeOp::Mov: reads = 1; break;
+      case TapeOp::Out: reads = 1, writes = false; break;
+      case TapeOp::LoopBegin: outer.push_back(defined), writes = false; break;
+      case TapeOp::LoopEnd:
+        if (outer.empty()) return "a LoopEnd without its LoopBegin at instruction " + std::to_string(pc);
+        // The body may run no times: after the loop only what was defined before it is.
+        defined = std::move(outer.back());
+        outer.pop_back();
+        writes = false;
+        break;
+      default:
+        if (op < 4 || op > 34) return "an unknown op " + std::to_string(op) + " at instruction " + std::to_string(pc);
+        reads = eval::op_row(static_cast<eval::ExprOp>(op)).arity;
+    }
+    for (std::uint32_t k = 0; k < reads; ++k)
+      if (operands[k] >= kTapeRegisters || !defined[operands[k]])
+        return "a read of register " + std::to_string(operands[k]) + " before any write, at instruction " +
+               std::to_string(pc);
+    if (writes) defined[dst] = true;
+  }
+  return outer.empty() ? "" : "a LoopBegin without its LoopEnd";
 }
 
 }  // namespace palladion::render::expr

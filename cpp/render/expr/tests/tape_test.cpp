@@ -162,3 +162,31 @@ TEST(Tape, ZeroTripLoopKeepsItsInitialValues) {
   EXPECT_FLOAT_EQ(x.p[0], 6.0f);
   EXPECT_FLOAT_EQ(x.du[0], 3.0f);
 }
+
+// The interpreter does not zero its registers: every tape reads only what it wrote
+// before on every path, which compile_tape checks and this checks the checker on.
+TEST(Tape, EveryReadFollowsAWrite) {
+  // Header, then {op | dst << 8, a, b, c}.
+  auto tape = [](std::vector<std::array<std::uint32_t, 4>> code) {
+    std::vector<std::uint32_t> w = {static_cast<std::uint32_t>(code.size()), 4, kTapeMagic, 0};
+    for (const auto& i : code) w.insert(w.end(), i.begin(), i.end());
+    return w;
+  };
+  constexpr std::uint32_t kConst = 0, kParam = 3, kAdd = 4, kBegin = 37, kMov = 60, kEnd = 61, kOut = 62;
+  EXPECT_EQ(tape_undefined_read(tape({{kParam | 0 << 8, 0, 0, 0}, {kAdd | 1 << 8, 0, 0, 0}, {kOut, 1, 0, 0}})), "");
+  EXPECT_NE(tape_undefined_read(tape({{kParam | 0 << 8, 0, 0, 0}, {kAdd | 1 << 8, 0, 2, 0}})), "");
+  // Written only inside a loop's body, read after it: undefined when the body runs no times.
+  EXPECT_NE(tape_undefined_read(tape({{kBegin, 3, 0, 4}, {kConst | 1 << 8, 0, 0, 0}, {kEnd, 0, 2, 3}, {kOut, 1, 0, 0}})),
+            "");
+  EXPECT_EQ(tape_undefined_read(tape({{kConst | 1 << 8, 0, 0, 0}, {kBegin, 3, 0, 5}, {kConst | 2 << 8, 0, 0, 0},
+                                      {kMov | 1 << 8, 2, 0, 0}, {kEnd, 0, 3, 3}, {kOut, 1, 0, 0}})),
+            "");
+  std::string err;
+  for (const auto& e : pe::testing::reference_expressions()) {
+    const auto l = lower(e.graph, e.outputs, e.params, err);
+    ASSERT_TRUE(l) << err;
+    const auto t = compile_tape(*l, err);
+    ASSERT_TRUE(t) << e.id << ": " << err;
+    EXPECT_EQ(tape_undefined_read(t->words), "") << e.id;
+  }
+}

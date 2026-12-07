@@ -37,11 +37,11 @@ std::uint64_t Outputs::derivative_offset(std::uint32_t step) const {
   return kWord * (std::uint64_t(steps + step) * count * abi::kStreamFloats);
 }
 std::uint64_t Outputs::flags_offset(std::uint32_t step) const {
-  return kWord * (std::uint64_t(2 * steps) * count * abi::kStreamFloats + std::uint64_t(step) * count);
+  const std::uint64_t regions = derivatives ? 2 : 1;
+  return kWord * (regions * steps * count * abi::kStreamFloats + std::uint64_t(step) * count);
 }
 std::uint64_t Outputs::index_offset(std::uint32_t step) const {
-  return kWord * (std::uint64_t(2 * steps) * count * abi::kStreamFloats + std::uint64_t(steps) * count +
-                  std::uint64_t(step) * cells * abi::kCellIndices);
+  return flags_offset(steps) + kWord * std::uint64_t(step) * cells * abi::kCellIndices;
 }
 std::uint64_t Outputs::bytes() const { return index_offset(steps); }
 
@@ -55,6 +55,7 @@ namespace {
 constexpr bool kCreateOffRecordingThread = false;
 
 struct Kernel {
+  bool derivatives = false;  // EmitOptions::derivative_stream
   std::mutex m;
   std::condition_variable cv;
   bool emitted = false, created = false;
@@ -70,6 +71,7 @@ class Surface {
  public:
   Lowered lowered;
   bool surface_normal = true;  // params == 2
+  bool derivatives = false;    // SurfaceOptions::derivative_stream
   std::vector<std::uint32_t> aux;  // tape words, or constants' bits
   std::shared_ptr<Kernel> kernel;
   // Per-surface buffers, grown as needed, and their bind group.
@@ -93,7 +95,7 @@ struct Prepass::Impl {
   rhi::ShaderModule* interp_module = nullptr;
   rhi::BindGroupLayout* layout = nullptr;
   rhi::ComputePipeline *interp = nullptr, *fixup = nullptr;
-  std::map<ir::Hash, std::shared_ptr<Kernel>> kernels;
+  std::map<std::pair<ir::Hash, bool>, std::shared_ptr<Kernel>> kernels;  // structure, derivative stream
   PrepassStats stats;
 
   // The compile pool.
@@ -126,7 +128,7 @@ struct Prepass::Impl {
     EmitOptions eo;
     eo.metal_fast_math = options.metal_fast_math;
     eo.nonce = options.bench.nonce;
-    eo.skip_derivative_stream = options.bench.skip_derivative_stream;
+    eo.derivative_stream = k.derivatives;
     if (dev.caps().backend == rhi::Backend::Metal) {
       const std::string msl = emit_msl(l, eo);
       k.code.assign(msl.begin(), msl.end());
@@ -210,7 +212,8 @@ struct Prepass::Impl {
     const std::uint64_t steps = lc == 0 ? 1 : std::max<std::uint64_t>(1, leaves.size() / lc);
     const std::uint64_t cells =
         mode == abi::kModeGrid && surface_normal && samples != 0 ? std::uint64_t(grid.u - 1) * (grid.v - 1) : 0;
-    const std::uint64_t bytes = steps * (samples * abi::kSampleBytes + cells * abi::kCellBytes);
+    const std::uint64_t sample_bytes = abi::kSampleBytes + (s.derivatives ? abi::kDerivativeSampleBytes : 0);
+    const std::uint64_t bytes = steps * (samples * sample_bytes + cells * abi::kCellBytes);
     const std::uint64_t limit = dev.caps().maxStorageBufferBindingSize;
     const std::string over = samples > abi::kMaxSamplesPerStep
                                  ? "over " + std::to_string(abi::kMaxSamplesPerStep) + " samples per step"
@@ -226,6 +229,7 @@ struct Prepass::Impl {
     o.steps = static_cast<std::uint32_t>(steps);
     o.count = static_cast<std::uint32_t>(samples);
     o.cells = static_cast<std::uint32_t>(cells);
+    o.derivatives = s.derivatives;
 
     using namespace rhi;
     s.job = grow(s.job, s.job_cap, abi::kJobWords * 4, kBufStorage | kBufCopyDst, "expr job", s);
@@ -256,7 +260,7 @@ struct Prepass::Impl {
     job[abi::kJobSurface] = surface_normal ? 1 : 0;
     job[abi::kJobLeafStride] = o.steps > 1 ? lc : 0;
     job[abi::kJobOutA] = static_cast<std::uint32_t>(o.draw_offset(0) / kWord);
-    job[abi::kJobOutB] = static_cast<std::uint32_t>(o.derivative_offset(0) / kWord);
+    job[abi::kJobOutB] = o.derivatives ? static_cast<std::uint32_t>(o.derivative_offset(0) / kWord) : abi::kNoRegion;
     job[abi::kJobOutF] = static_cast<std::uint32_t>(o.flags_offset(0) / kWord);
     job[abi::kJobOutI] = static_cast<std::uint32_t>(o.index_offset(0) / kWord);
     dev.writeBuffer(s.job, 0, job, sizeof job);
@@ -319,23 +323,25 @@ std::unique_ptr<Prepass> Prepass::create(rhi::Device& device, const PrepassOptio
 }
 
 std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<const std::uint32_t> outputs,
-                                          std::uint32_t params, std::string& error) {
+                                          std::uint32_t params, std::string& error, const SurfaceOptions& options) {
   auto l = lower(graph, outputs, params, error);
   if (!l) return nullptr;
   auto s = std::make_shared<Surface>();
   s->device = &impl_->dev;
   s->surface_normal = params == 2;
+  s->derivatives = options.derivative_stream;
   if (impl_->options.evaluator == Evaluator::Tape) {
     auto t = compile_tape(*l, error);
     if (!t) return nullptr;
     s->aux = std::move(t->words);
   } else {
     for (float c : l->constants) s->aux.push_back(std::bit_cast<std::uint32_t>(c));
-    auto& k = impl_->kernels[l->structure];
+    auto& k = impl_->kernels[{l->structure, s->derivatives}];
     if (k) {
       ++impl_->stats.kernel_reuses;
     } else {
       k = std::make_shared<Kernel>();
+      k->derivatives = s->derivatives;
       ++impl_->stats.kernels_compiled;
       {
         std::lock_guard lock(impl_->qm);
@@ -349,13 +355,14 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
   return s;
 }
 
-std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& kernel, const schema::KernelGeometry& g, std::string& error) {
+std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& kernel, const schema::KernelGeometry& g, std::string& error,
+                                          const SurfaceOptions& options) {
   if (!g.outputs() || g.outputs()->size() != 3) {
     error = "a KernelGeometry names three outputs (x, y, z)";
     return nullptr;
   }
   const std::uint32_t outs[3] = {g.outputs()->Get(0), g.outputs()->Get(1), g.outputs()->Get(2)};
-  auto s = prepare(kernel, outs, 2, error);
+  auto s = prepare(kernel, outs, 2, error, options);
   if (!s) return nullptr;
   if (s->lowered.leaf_count != g.leaf_count()) {
     error = "the KernelGeometry's leaf_count is " + std::to_string(g.leaf_count()) + ", but its kernel has " +

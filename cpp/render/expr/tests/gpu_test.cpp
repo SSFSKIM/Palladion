@@ -112,7 +112,9 @@ float f(std::uint32_t w) { return std::bit_cast<float>(w); }
 ct::CheckResult run_check(rhi::Device& dev, Prepass& pp, const pe::testing::ReferenceExpr& e,
                           const std::vector<std::array<double, 2>>& pts) {
   std::string err;
-  auto s = pp.prepare(e.graph, e.outputs, e.params, err);
+  SurfaceOptions so;
+  so.derivative_stream = true;  // the judge reads dP/du and dP/dv
+  auto s = pp.prepare(e.graph, e.outputs, e.params, err, so);
   if (!s) {
     ct::CheckResult r;
     r.fail = 1;
@@ -282,6 +284,7 @@ struct SurfaceDef {
   pe::Graph graph;
   std::array<std::uint32_t, 3> out{};
   Grid grid;
+  bool derivatives = false;  // SurfaceOptions::derivative_stream (the frame path asks for none)
 };
 
 /// r (sin v cos u, sin v sin u, cos v), r moving with time: a pole at v = 0, where
@@ -330,6 +333,7 @@ struct Frame {
   std::vector<std::uint32_t> words;  // the pre-pass's output buffer
   std::vector<std::uint8_t> pixels;  // the draw
   std::uint32_t cells = 0;
+  std::size_t F = 0, I = 0;  // word offsets of the flags and the index stream (step 0)
 };
 
 /// Records, for each surface: the pre-pass (encoder 1), a draw of its streams as given
@@ -356,7 +360,9 @@ std::vector<Frame> render(rhi::Device& dev, Evaluator ev, const std::vector<Surf
   EXPECT_TRUE(rp);
   std::vector<std::shared_ptr<Surface>> surfaces;
   for (const SurfaceDef& d : defs) {
-    surfaces.push_back(pp->prepare(d.graph, d.out, 2, err));
+    SurfaceOptions so;
+    so.derivative_stream = d.derivatives;
+    surfaces.push_back(pp->prepare(d.graph, d.out, 2, err, so));
     EXPECT_TRUE(surfaces.back()) << err;
   }
   struct Pending {
@@ -364,6 +370,7 @@ std::vector<Frame> render(rhi::Device& dev, Evaluator ev, const std::vector<Surf
     std::uint64_t bytes;
     std::uint32_t cells;
     rhi::Texture* target;
+    std::size_t F, I;
   };
   std::vector<Pending> pending;
   rhi::SubmitSerial last = 0;
@@ -400,13 +407,15 @@ std::vector<Frame> render(rhi::Device& dev, Evaluator ev, const std::vector<Surf
       if (o.bytes()) e3->copyBufferToBuffer(o.buffer, 0, wb, 0, o.bytes());
       e3->copyTextureToBuffer(target, pb, 0, kImage * 4);
       last = dev.submit(e3);
-      pending.push_back({wb, pb, o.bytes(), o.cells, target});
+      pending.push_back({wb, pb, o.bytes(), o.cells, target, o.flags_offset(0) / 4, o.index_offset(0) / 4});
     }
   dev.wait(last);
   std::vector<Frame> out;
   for (const Pending& p : pending) {
     Frame f;
     f.cells = p.cells;
+    f.F = p.F;
+    f.I = p.I;
     f.words.resize(p.bytes / 4);
     if (p.bytes) std::memcpy(f.words.data(), dev.mapRead(p.words), p.bytes);
     const auto* px = static_cast<const std::uint8_t*>(dev.mapRead(p.pixels));
@@ -429,7 +438,8 @@ class Streams : public Gpu, public ::testing::WithParamInterface<Evaluator> {};
 TEST_P(Streams, DerivedSynchronisationMatchesOracle) {
   SurfaceDef empty = sphere();
   empty.grid.u = 0;  // count 0: no pass is recorded
-  const std::vector<SurfaceDef> defs = {sphere(), empty, ripple(), hemisphere()};
+  std::vector<SurfaceDef> defs = {sphere(), empty, ripple(), hemisphere()};
+  defs[2].derivatives = true;  // one surface with the derivative stream
   auto oracle = make_device(rhi::SyncMode::Oracle);
   auto derived = make_device(rhi::SyncMode::Derived);
   ASSERT_TRUE(oracle && derived);
@@ -450,7 +460,8 @@ TEST_P(Streams, DerivedSynchronisationMatchesOracle) {
 /// No non-finite value in any output; every substitution flagged; fallback normals
 /// follow the winding; triangles with a flagged vertex draw nothing.
 TEST_P(Streams, FlaggedFallbacks) {
-  const std::vector<SurfaceDef> defs = {sphere(), ripple(), hemisphere(), sqrt_edge()};
+  std::vector<SurfaceDef> defs = {sphere(), ripple(), hemisphere(), sqrt_edge()};
+  defs[1].derivatives = defs[3].derivatives = true;  // both forms of the output
   const auto fr = render(dev(), GetParam(), defs, 1);
   ASSERT_EQ(fr.size(), defs.size());
   std::map<std::string, int> counts;
@@ -458,8 +469,9 @@ TEST_P(Streams, FlaggedFallbacks) {
     const Grid& g = defs[s].grid;
     const std::uint32_t count = g.u * g.v, cells = (g.u - 1) * (g.v - 1);
     const auto& w = fr[s].words;
-    for (std::size_t k = 0; k < 2 * count * 6; ++k) ASSERT_TRUE(std::isfinite(f(w[k]))) << "surface " << s << " word " << k;
-    const std::size_t F = 2 * count * 6, I = F + count;
+    const std::size_t F = fr[s].F, I = fr[s].I;
+    ASSERT_EQ(F, (defs[s].derivatives ? 2u : 1u) * count * 6);
+    for (std::size_t k = 0; k < F; ++k) ASSERT_TRUE(std::isfinite(f(w[k]))) << "surface " << s << " word " << k;
     auto flag = [&](std::uint32_t i) { return w[F + i]; };
     for (std::uint32_t c = 0; c < cells; ++c) {
       const std::uint32_t x = c % (g.u - 1), y = c / (g.u - 1), i00 = y * g.u + x;
@@ -494,7 +506,7 @@ TEST_P(Streams, FlaggedFallbacks) {
     EXPECT_TRUE(counts["0:1"] == static_cast<int>(g.u) || counts["0:1"] == static_cast<int>(2 * g.u)) << counts["0:1"];
     for (std::uint32_t x = 0; x < g.u; ++x) {
       const std::uint32_t i = x, j = g.u + x;
-      EXPECT_EQ(w[2 * g.u * g.v * 6 + i], kabi::kFlagNormalFallback) << "pole sample " << x;
+      EXPECT_EQ(w[fr[0].F + i], kabi::kFlagNormalFallback) << "pole sample " << x;
       const float nz = f(w[6 * i + 5]);
       EXPECT_GT(std::fabs(nz), 0.99f) << "pole sample " << x;
       EXPECT_GT(nz * f(w[6 * j + 5]), 0.0f) << "pole sample " << x << ": against its neighbours' winding";
@@ -503,7 +515,7 @@ TEST_P(Streams, FlaggedFallbacks) {
   // The ripple: its cone point (the centre sample) is unflagged with normal +z; nothing is flagged.
   {
     const auto& w = fr[1].words;
-    const std::uint32_t c = 10 * 21 + 10, F = 2 * 21 * 21 * 6;
+    const std::size_t c = 10 * 21 + 10, F = fr[1].F;
     EXPECT_EQ(w[F + c], 0u);
     EXPECT_EQ(f(w[6 * c + 5]), 1.0f);
     EXPECT_EQ(counts["1:1"] + counts["1:2"] + counts["1:4"] + counts["1:8"], 0);
@@ -513,7 +525,7 @@ TEST_P(Streams, FlaggedFallbacks) {
   {
     const auto& w = fr[3].words;
     const Grid& g = defs[3].grid;
-    const std::uint32_t F = 2 * g.u * g.v * 6;
+    const std::size_t F = fr[3].F;
     EXPECT_EQ(counts["3:2"], static_cast<int>(g.v));
     for (std::uint32_t y = 0; y < g.v; ++y) {
       const std::uint32_t i = y * g.u;
@@ -587,6 +599,14 @@ TEST_F(Gpu, ConstantOnlyEditCompilesNothing) {
   EXPECT_EQ(after.compile_waits, before.compile_waits);
   EXPECT_NEAR(z1, std::sin(3.0) + 0.5, 1e-5);
   EXPECT_NEAR(z2, std::sin(7.0) + 0.5, 1e-5);
+  // The derivative stream is part of a kernel's identity: one more kernel, then reused.
+  const SurfaceDef d = make(1.5, 3.0);
+  SurfaceOptions with;
+  with.derivative_stream = true;
+  ASSERT_TRUE(pp->prepare(d.graph, d.out, 2, err, with)) << err;
+  ASSERT_TRUE(pp->prepare(d.graph, d.out, 2, err, with)) << err;
+  EXPECT_EQ(pp->stats().kernels_compiled, after.kernels_compiled + 1);
+  EXPECT_EQ(pp->stats().kernel_reuses, after.kernel_reuses + 1);
 }
 
 /// A KernelGeometry as a snapshot carries it: the graph checked against leaf_count, the

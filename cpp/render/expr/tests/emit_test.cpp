@@ -75,9 +75,16 @@ Interface parse(const std::vector<std::uint32_t>& w) {
 }  // namespace
 
 TEST(EmitSpirv, ReferenceExpressionsValidate) {
+  EmitOptions with;
+  with.derivative_stream = true;
   for (const auto& e : pe::testing::reference_expressions()) {
-    const auto spv = emit_spirv(must_lower(e));
-    EXPECT_EQ(validate(spv), "") << e.id;
+    const Lowered l = must_lower(e);
+    EXPECT_EQ(validate(emit_spirv(l)), "") << e.id;
+    // The derivative stream changes the kernel (it is in the pre-pass's kernel key).
+    const auto spv = emit_spirv(l, with);
+    EXPECT_EQ(validate(spv), "") << e.id << " with the derivative stream";
+    EXPECT_NE(spv, emit_spirv(l)) << e.id;
+    EXPECT_NE(emit_msl(l, with), emit_msl(l)) << e.id;
   }
   EXPECT_EQ(validate(emit_spirv(must_lower(pe::testing::epicycles(200)))), "");
 }

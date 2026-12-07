@@ -333,7 +333,7 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   for (std::uint32_t k = 0; k < 3; ++k) {
     put(a, k, T.sel(finite(P[k]), P[k], w.zero()));
     put(a, 3 + k, nn[k]);
-    if (o.skip_derivative_stream) continue;
+    if (!o.derivative_stream) continue;
     put(b, k, T.sel(finite(D[0][k]), D[0][k], w.zero()));
     put(b, 3 + k, T.sel(finite(D[1][k]), D[1][k], w.zero()));
   }
