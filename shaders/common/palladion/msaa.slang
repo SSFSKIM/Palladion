@@ -34,10 +34,12 @@ float loadMS(Texture2DMS<float> t, int2 p, int s) {
 // runs on uses, Metal's default 4x positions included (S3 capability manifests).
 static const float2 kSamplePos4[4] = { float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875) };
 
-// Per-sample depth computed by the shader (S3 rule 4.3.1). Under sample-rate shading Vulkan gives SV_Position at the
-// sample and Metal at the pixel centre (z included), and a varying without `sample` may be evaluated anywhere in the
-// pixel. So the clip-space position travels as an ordinary varying; the fragment derives from that one varying where
-// it was evaluated and the depth there, and evaluates the depth plane at the sample it needs.
+// Per-sample depth computed by the shader (S3 rule 4.3.1). Under sample-rate shading SV_Position.z is not the sample's
+// depth on any device the RHI battery ran on: Metal and KosmicKrisp give the pixel centre's, and NVIDIA's Vulkan
+// driver gives neither the sample's nor, for most samples, the centre's (S3 had expected the sample's on Vulkan). A
+// varying without `sample` may also be evaluated anywhere in the pixel. So the clip-space position travels as an
+// ordinary varying; the fragment derives from that one varying where it was evaluated and the depth there, and
+// evaluates the depth plane at the sample it needs.
 struct DepthPlane {
     float3 at;     // xy: framebuffer position the varying was evaluated at; z: depth there
     float2 slope;  // depth per pixel in x and y
@@ -60,5 +62,6 @@ float sampleDepth4(DepthPlane p, int2 pixel, int s) {
 // The first covered sample of a fragment. On Apple GPUs a fragment function under multisampling that performs a
 // device-memory atomic runs the rest of the function once per covered sample (S3 F3); a function with side effects
 // after an atomic returns unless `sampleIndex == firstCoveredSample(coverage)` (SV_SampleIndex, SV_Coverage). Metal
-// only: on Vulkan an SV_SampleIndex input makes the whole shader sample-rate.
+// only: on Vulkan an SV_SampleIndex input makes the whole shader sample-rate with one coverage bit per invocation, so
+// on an Apple GPU under Vulkan (KosmicKrisp) no form runs the side effects once per fragment.
 uint firstCoveredSample(uint coverage) { return firstbitlow(coverage); }

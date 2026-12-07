@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -52,8 +53,10 @@ protected:
 
     void SetUp() override {
         err.sink = [this](const char* m) { messages.emplace_back(m); };
-        layout.entries = {{0, kStageFragment, BindingType::Texture, false},
-                          {1, kStageFragment | kStageCompute, BindingType::StorageBuffer, false}};
+        auto info = std::make_shared<LayoutInfo>();
+        info->entries = {{0, kStageFragment, BindingType::Texture, false},
+                         {1, kStageFragment | kStageCompute, BindingType::StorageBuffer, false}};
+        layout.info = info;
         BindGroupEntry e[2];
         e[0].binding = 0;
         e[0].texture = &image;
@@ -63,9 +66,11 @@ protected:
         gd.layout = &layout;
         gd.entries = e;
         ASSERT_TRUE(fillGroup(err, gd, &group));
-        pipe.layouts = {&layout};
+        pipe.layouts = {layout.info};
         pipe.vertexStrides = {16};
-        cpipe.layouts = {&layout};
+        pipe.usedGroups = 1;
+        cpipe.layouts = {layout.info};
+        cpipe.usedGroups = 1;
     }
     RenderPassDesc pass(std::span<const ColorAttachment> c, std::span<BindGroup* const> g, std::span<Buffer* const> v) {
         RenderPassDesc d;
@@ -84,7 +89,7 @@ TEST_F(Rules, DeclaredPassDrawsWithoutErrors) {
     Buffer* vbs[] = {&verts};
     PassRules r;
     r.beginRender(err, pass({&c, 1}, groups, vbs));
-    r.setRenderPipeline(&pipe);
+    r.setRenderPipeline(err, &pipe);
     EXPECT_TRUE(r.setBindGroup(err, 0, &group));
     EXPECT_TRUE(r.setVertexBuffer(err, 0, &verts, 0));
     EXPECT_TRUE(r.draw(err, false));
@@ -97,7 +102,7 @@ TEST_F(Rules, UndeclaredGroupAndBuffersAreErrors) {
     Buffer* vbs[] = {&verts};
     PassRules r;
     r.beginRender(err, pass({&c, 1}, {}, vbs));
-    r.setRenderPipeline(&pipe);
+    r.setRenderPipeline(err, &pipe);
     EXPECT_FALSE(r.setBindGroup(err, 0, &group));
     EXPECT_EQ(err.count(), 1u);
     EXPECT_EQ(messages.back(), "pass 'p': sets bind group 0, which the pass did not declare");
@@ -115,29 +120,33 @@ TEST_F(Rules, DrawNeedsEveryGroupAndSlotOfThePipeline) {
     PassRules r;
     r.beginRender(err, pass({&c, 1}, groups, vbs));
     EXPECT_FALSE(r.draw(err, false));  // no pipeline
-    r.setRenderPipeline(&pipe);
+    r.setRenderPipeline(err, &pipe);
     EXPECT_TRUE(r.setVertexBuffer(err, 0, &verts, 0));
     EXPECT_FALSE(r.draw(err, false));  // group 0 unset
     EXPECT_TRUE(r.setBindGroup(err, 0, &group));
     EXPECT_FALSE(r.draw(err, true));  // indexed without an index buffer
     EXPECT_EQ(err.count(), 3u);
     // A new pipeline unbinds the groups.
-    r.setRenderPipeline(&pipe);
+    r.setRenderPipeline(err, &pipe);
     EXPECT_FALSE(r.draw(err, false));
+    // A group no entry point touches need not be set.
+    RenderPipelineBase unused = pipe;
+    unused.usedGroups = 0;
+    r.setRenderPipeline(err, &unused);
+    EXPECT_TRUE(r.draw(err, false));
 }
 
 TEST_F(Rules, GroupVisibilityMustCoverThePipelines) {
-    LayoutBase narrow;
-    narrow.entries = layout.entries;
-    narrow.entries[1].visibility = kStageCompute;  // the group would hide the fragment stage's write
+    auto narrow = std::make_shared<LayoutInfo>(*layout.info);
+    narrow->entries[1].visibility = kStageCompute;  // the group would hide the fragment stage's write
     Group g;
-    g.layout = &narrow;
+    g.layout = narrow;
     g.resources = group.resources;
     BindGroup* groups[] = {&g};
     PassRules r;
     r.beginCompute(err, ComputePassDesc{groups, "c"});
     ComputePipelineBase cp;
-    cp.layouts = {&layout};
+    cp.layouts = {layout.info};
     r.setComputePipeline(&cp);
     EXPECT_FALSE(r.setBindGroup(err, 0, &g));
     EXPECT_EQ(err.count(), 1u);
@@ -275,6 +284,89 @@ TEST_F(Rules, CopiesAreCheckedAgainstUsageAndBounds) {
     EXPECT_TRUE(checkClearBuffer(err, &dst, 4, 8));
     EXPECT_FALSE(checkClearBuffer(err, &dst, 2, 8));
     EXPECT_EQ(err.count(), 5u);
+}
+
+TEST_F(Rules, ADepthWritingPipelineIsRefusedInAReadOnlyDepthPass) {
+    Tex depth{tex("depth", kTexRenderAttachment, 1, Format::Depth32Float)};
+    ColorAttachment c;
+    c.texture = &color;
+    RenderPassDesc d = pass({&c, 1}, {}, {});
+    d.depth.texture = &depth;
+    d.depth.readOnly = true;
+    RenderPipelineBase writer;
+    writer.depthWrite = true;
+    PassRules r;
+    r.beginRender(err, d);
+    EXPECT_FALSE(r.setRenderPipeline(err, &writer));
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_NE(messages[0].find("read-only"), std::string::npos);
+    EXPECT_TRUE(r.setRenderPipeline(err, &pipe));  // no depth write
+    d.depth.readOnly = false;
+    r.beginRender(err, d);
+    EXPECT_TRUE(r.setRenderPipeline(err, &writer));
+    EXPECT_EQ(err.count(), 1u);
+}
+
+TEST_F(Rules, PipelineLayoutsMustCoverWhatTheEntryPointsTouch) {
+    BindGroupLayout* layouts[] = {&layout};
+    ShaderBindingUse uses[] = {{0, 0, BindingType::Texture, false}, {0, 1, BindingType::StorageBuffer, false}};
+    ShaderEntryPoint fs{"fs", kStageFragment, {1, 1, 1}, uses};
+    EXPECT_TRUE(checkEntryBindings(err, "p", fs, layouts));
+    ShaderEntryPoint cs{"cs", kStageCompute, {1, 1, 1}, std::span<const ShaderBindingUse>(uses, 1)};
+    EXPECT_FALSE(checkEntryBindings(err, "p", cs, layouts));  // binding 0 is not visible to compute
+    ShaderBindingUse write[] = {{0, 0, BindingType::StorageTexture, false}};
+    EXPECT_FALSE(checkEntryBindings(err, "p", {"fs", kStageFragment, {1, 1, 1}, write}, layouts));  // understated
+    ShaderBindingUse missing[] = {{1, 0, BindingType::UniformBuffer, false}};
+    EXPECT_FALSE(checkEntryBindings(err, "p", {"fs", kStageFragment, {1, 1, 1}, missing}, layouts));  // no group 1
+    ShaderBindingUse readOnly[] = {{0, 1, BindingType::StorageBufferReadOnly, false}};
+    EXPECT_TRUE(checkEntryBindings(err, "p", {"fs", kStageFragment, {1, 1, 1}, readOnly}, layouts));  // overstated
+    EXPECT_EQ(err.count(), 3u);
+    EXPECT_NE(messages[0].find("do not make visible to its stage"), std::string::npos) << messages[0];
+    EXPECT_NE(messages[1].find("read-only where the shader writes"), std::string::npos) << messages[1];
+    EXPECT_NE(messages[2].find("do not have"), std::string::npos) << messages[2];
+}
+
+TEST_F(Rules, GroupsAndPipelinesOutliveTheirLayoutObject) {
+    auto* l = new LayoutBase;
+    l->info = layout.info;
+    BindGroupEntry e[2];
+    e[0].binding = 0;
+    e[0].texture = &image;
+    e[1].binding = 1;
+    e[1].buffer = &counts;
+    BindGroupDesc gd;
+    gd.layout = l;
+    gd.entries = e;
+    Group g;
+    ASSERT_TRUE(fillGroup(err, gd, &g));
+    BindGroupLayout* ls[] = {l};
+    RenderPipelineBase p;
+    p.layouts = layoutRefs(ls);
+    const LayoutInfo* info = l->info.get();
+    delete l;
+    layout.info.reset();  // only the group and the pipeline hold it now
+    EXPECT_EQ(g.layout.get(), info);
+    EXPECT_EQ(p.layouts[0].get(), info);
+    EXPECT_EQ(g.layout->entries.size(), 2u);
+}
+
+TEST_F(Rules, RowStridesAreWholeTexels) {
+    Tex wide{tex("wide", kTexCopyDst | kTexCopySrc, 1, Format::RGBA16Float)};  // 8-byte texels, 512-byte rows
+    EXPECT_TRUE(checkWriteTexture(err, &wide, 520));
+    EXPECT_FALSE(checkWriteTexture(err, &wide, 516));  // half a texel of padding
+    EXPECT_FALSE(checkWriteTexture(err, &wide, 504));  // shorter than a row
+    EXPECT_EQ(err.count(), 2u);
+}
+
+TEST(Spirv, CapabilitiesAreFoundInTheModuleHeader) {
+    // Header, OpCapability Shader (1), OpCapability SampleMaskPostDepthCoverage (4447), OpMemoryModel.
+    const uint32_t withPdc[] = {0x07230203, 0x00010600, 0, 10, 0, (2u << 16) | 17, 1, (2u << 16) | 17, 4447,
+                                (3u << 16) | 14, 0, 1};
+    const uint32_t without[] = {0x07230203, 0x00010600, 0, 10, 0, (2u << 16) | 17, 1, (3u << 16) | 14, 0, 1};
+    auto bytes = [](auto& w) { return std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(w), sizeof w); };
+    EXPECT_TRUE(spirvDeclaresCapability(bytes(withPdc), kSpirvCapPostDepthCoverage));
+    EXPECT_FALSE(spirvDeclaresCapability(bytes(without), kSpirvCapPostDepthCoverage));
+    EXPECT_FALSE(spirvDeclaresCapability({}, kSpirvCapPostDepthCoverage));
 }
 
 TEST(TimestampHistory, KeepsTheLastSubmissionsThatWroteAny) {

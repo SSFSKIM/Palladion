@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <mutex>
 #include <numeric>
 #include <thread>
@@ -123,6 +124,76 @@ TEST_F(Basics, UploadsCopiesAndClearsAreOrdered) {
     const auto* tp = read<uint8_t>(tRead);
     for (uint32_t y = 0; y < H; ++y)
         ASSERT_TRUE(std::equal(texels.begin() + y * W * 4, texels.begin() + (y + 1) * W * 4, tp + y * 256)) << "row " << y;
+}
+
+// A uniform and a storage payload of mixed widths, written once by the CPU, read back field by field on the GPU.
+TEST_F(Basics, PayloadsHaveOneByteLayoutOnBothBackends) {
+    struct Mixed {  // the C++ mirror of basics.slang's Mixed: 80 bytes, no implicit padding
+        float a[4];
+        float b[2];
+        uint32_t c;
+        float d;
+        uint32_t e[2];
+        float f[2];
+        int32_t g[4];
+        float h[4];
+    };
+    static_assert(sizeof(Mixed) == 80);
+    const Mixed u = {{1.5f, -2, 3, 4}, {5, 6.25f}, 7, 8.5f, {9, 10}, {11, -12}, {-13, 14, 15, -16}, {17, 18, 19, 20}};
+    Mixed s[2] = {};
+    s[1] = {{21, 22, 23, 24}, {25, 26}, 27, 28, {29, 30}, {31, 32}, {-33, 34, -35, 36}, {37.5f, 38, 39, 40}};
+    Buffer* ubo = buffer(sizeof u, kBufUniform, "mixed-u", &u);
+    Buffer* sbo = buffer(sizeof s, kBufStorage, "mixed-s", s);
+    Buffer* out = buffer(40 * 4, kBufStorage | kBufCopySrc, "mixed-out");
+    Buffer* outRead = buffer(40 * 4, kBufReadback | kBufCopyDst, "mixed-read");
+    BindGroupLayout* l0 = layout(sh::basics(), 0);
+    BindGroupLayout* l1 = layout(sh::basics(), 1);
+    BindGroup* g = group(l1, {bindBuffer(0, ubo), bindBuffer(1, sbo), bindBuffer(2, out)}, "payload");
+    BindGroupLayout* layouts[] = {l0, l1};
+    ComputePipelineDesc d;
+    d.compute = {module(sh::basics()), "csPayload"};
+    d.bindGroupLayouts = layouts;
+    d.label = "payload";
+    ComputePipeline* p = pipeline(d);
+    ASSERT_TRUE(g && p);
+
+    CommandEncoder* enc = dev().beginCommands();
+    BindGroup* groups[] = {g};
+    ComputePass* c = enc->beginComputePass({groups, "payload"});
+    c->setPipeline(p);
+    c->setBindGroup(1, g);
+    c->dispatch(1);
+    c->end();
+    enc->copyBufferToBuffer(out, 0, outRead, 0, 40 * 4);
+    dev().wait(dev().submit(enc));
+    const auto* got = read<uint32_t>(outRead);
+    uint32_t want[40];
+    std::memcpy(want, &u, 80);
+    std::memcpy(want + 20, &s[1], 80);
+    for (int i = 0; i < 40; ++i) EXPECT_EQ(got[i], want[i]) << "word " << i % 20 << (i < 20 ? " of the uniform" : " of record 1");
+}
+
+// Uploads with padded rows into a copy-only texture: two uploads before one submission (the last wins), a copy out.
+TEST_F(Basics, TextureUploadsWithPaddedRowsLandInOrder) {
+    const uint32_t W = 13, H = 7, rowBytes = W * 4 + 12;  // padded, not a multiple of 256
+    std::vector<uint8_t> first(size_t(rowBytes) * H, 0xEE), second(size_t(rowBytes) * H, 0xDD);
+    for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W * 4; ++x) {
+            first[y * rowBytes + x] = uint8_t(x + 3 * y);
+            second[y * rowBytes + x] = uint8_t(200 - x + 5 * y);
+        }
+    Texture* t = texture({Format::RGBA8Unorm, W, H, 1, kTexCopyDst | kTexCopySrc, "copy-only"});
+    Buffer* tRead = buffer(256 * H, kBufReadback | kBufCopyDst, "copy-only-read");
+    ASSERT_TRUE(t && tRead);
+    dev().writeTexture(t, first.data(), rowBytes);
+    dev().writeTexture(t, second.data(), rowBytes);
+    CommandEncoder* enc = dev().beginCommands();
+    enc->copyTextureToBuffer(t, tRead, 0, 256);
+    dev().wait(dev().submit(enc));
+    const auto* got = read<uint8_t>(tRead);
+    for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W * 4; ++x)
+            ASSERT_EQ(got[y * 256 + x], second[y * rowBytes + x]) << "byte " << x << " of row " << y;
 }
 
 TEST_F(Basics, ApiResolveAveragesCoveredSamples) {

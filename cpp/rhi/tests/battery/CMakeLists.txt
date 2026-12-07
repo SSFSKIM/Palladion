@@ -3,9 +3,9 @@
 # under its validation. Not a ctest: it needs a GPU and its validation
 # environment, and writes the frames the cross-backend comparison reads.
 pld_shader_library(pld_rhi_battery_shaders NAMESPACE palladion::rhi::battery
-  SOURCES smoke.slang basics.slang portability.slang)
+  SOURCES smoke.slang basics.slang portability.slang coverage.slang)
 
 add_executable(pld_rhi_battery
   battery_main.cpp smoke_test.cpp basics_test.cpp portability_test.cpp negative_test.cpp)
-target_compile_options(pld_rhi_battery PRIVATE -Wall -Wextra)
+target_compile_options(pld_rhi_battery PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_link_libraries(pld_rhi_battery PRIVATE pld_rhi_battery_shaders pld_rhi GTest::gtest)

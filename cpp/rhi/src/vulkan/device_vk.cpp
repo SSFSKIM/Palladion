@@ -36,7 +36,7 @@ namespace {
     do {                                                                                             \
         VkResult r_ = (x);                                                                           \
         if (r_ != VK_SUCCESS) {                                                                      \
-            std::fprintf(stderr, "[rhi][vulkan] %s failed: %d (%s:%d)\n", #x, int(r_), __FILE__, __LINE__); \
+            std::fprintf(stderr, "[rhi][vulkan] %s failed: %d (%s:%d)\n", #x, int(r_), __FILE_NAME__, __LINE__); \
             std::abort();                                                                            \
         }                                                                                            \
     } while (0)
@@ -149,22 +149,23 @@ struct VkBuf final : Buffer {
 struct VkSamp final : Sampler {
     VkSampler sampler = VK_NULL_HANDLE;
 };
-struct VkLayout final : LayoutBase {
+// The descriptor-set layout lives as long as any group or pipeline made with it (a group's set is freed after the
+// work that used it, and the set's layout outlives it).
+struct VkLayoutInfo final : LayoutInfo {
+    VkDevice dev = VK_NULL_HANDLE;
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    ~VkLayoutInfo() override { vkDestroyDescriptorSetLayout(dev, layout, nullptr); }
 };
+const VkLayoutInfo& vkInfo(const BindGroupLayout* l) {
+    return static_cast<const VkLayoutInfo&>(*static_cast<const LayoutBase*>(l)->info);
+}
+struct VkLayout final : LayoutBase {};
 struct VkGroup final : GroupBase {
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
 };
-struct VkModule final : ShaderModule {
+struct VkModule final : ModuleBase {
     VkShaderModule module = VK_NULL_HANDLE;
-    std::vector<ShaderEntryPoint> entries;
-    std::vector<std::string> names;
-    const ShaderEntryPoint* find(const char* n) const {
-        for (const ShaderEntryPoint& e : entries)
-            if (std::strcmp(e.name, n) == 0) return &e;
-        return nullptr;
-    }
 };
 struct VkRPipe final : RenderPipelineBase {
     VkPipeline pipeline = VK_NULL_HANDLE;
@@ -176,6 +177,12 @@ struct VkCPipe final : ComputePipelineBase {
 };
 
 struct VkEnc;
+
+// A command pool with its one command buffer, recycled together (resetting the pool resets the buffer).
+struct CmdPool {
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+};
 
 struct VkRPass final : RenderPass {
     VkEnc* enc = nullptr;
@@ -202,7 +209,7 @@ struct VkCPass final : ComputePass {
 struct VkEnc final : CommandEncoder {
     VkDev* dev = nullptr;
     uint64_t id = 0;
-    VkCommandPool pool = VK_NULL_HANDLE;
+    CmdPool pool;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkRPass rp;
     VkCPass cp;
@@ -259,16 +266,16 @@ public:
 
     struct Pending {
         SubmitSerial serial;
-        VkCommandPool pool, uploadPool;
+        CmdPool pool, uploadPool;
         std::vector<uint32_t> queries;
     };
     std::deque<Pending> pending;
-    std::vector<VkCommandPool> freePools;
+    std::vector<CmdPool> freePools;
     std::vector<uint32_t> freeQueries;
     TimestampHistory timestamps;
 
     // Uploads: one command buffer recorded between submissions, submitted ahead of the next one.
-    VkCommandPool uploadPool = VK_NULL_HANDLE;
+    CmdPool uploadPool;
     VkCommandBuffer uploadCmd = VK_NULL_HANDLE;
     bool uploadOpen = false;
     std::vector<std::pair<VkBuffer, std::pair<uint64_t, uint64_t>>> uploadRanges;
@@ -326,13 +333,13 @@ public:
     ShaderModule* createShaderModule(const ShaderModuleDesc&) override;
     RenderPipeline* createRenderPipeline(const RenderPipelineDesc&) override;
     ComputePipeline* createComputePipeline(const ComputePipelineDesc&) override;
-    VkPipelineLayout pipelineLayout(std::span<BindGroupLayout* const>, std::vector<const LayoutBase*>&);
+    VkPipelineLayout pipelineLayout(std::span<BindGroupLayout* const>, std::vector<LayoutRef>&);
 
     void destroy(Texture* t) override {
         if (!t) return;
         auto* x = static_cast<VkTex*>(t);
         later([d = dev, img = x->image, view = x->view, mem = x->memory] {
-            vkDestroyImageView(d, view, nullptr);
+            if (view) vkDestroyImageView(d, view, nullptr);
             vkDestroyImage(d, img, nullptr);
             vkFreeMemory(d, mem, nullptr);
         });
@@ -355,14 +362,12 @@ public:
     }
     void destroy(BindGroupLayout* l) override {
         if (!l) return;
-        auto* x = static_cast<VkLayout*>(l);
-        later([d = dev, v = x->layout] { vkDestroyDescriptorSetLayout(d, v, nullptr); });
-        delete x;
+        delete static_cast<VkLayout*>(l);  // the descriptor-set layout goes with the last group or pipeline using it
     }
     void destroy(BindGroup* g) override {
         if (!g) return;
         auto* x = static_cast<VkGroup*>(g);
-        later([d = dev, pool = x->pool, set = x->set] { vkFreeDescriptorSets(d, pool, 1, &set); });
+        later([d = dev, pool = x->pool, set = x->set, keep = x->layout] { vkFreeDescriptorSets(d, pool, 1, &set); });
         delete x;
     }
     void destroy(ShaderModule* m) override {
@@ -374,7 +379,7 @@ public:
     void destroy(RenderPipeline* p) override {
         if (!p) return;
         auto* x = static_cast<VkRPipe*>(p);
-        later([d = dev, v = x->pipeline, l = x->layout] {
+        later([d = dev, v = x->pipeline, l = x->layout, keep = x->layouts] {
             vkDestroyPipeline(d, v, nullptr);
             vkDestroyPipelineLayout(d, l, nullptr);
         });
@@ -383,14 +388,14 @@ public:
     void destroy(ComputePipeline* p) override {
         if (!p) return;
         auto* x = static_cast<VkCPipe*>(p);
-        later([d = dev, v = x->pipeline, l = x->layout] {
+        later([d = dev, v = x->pipeline, l = x->layout, keep = x->layouts] {
             vkDestroyPipeline(d, v, nullptr);
             vkDestroyPipelineLayout(d, l, nullptr);
         });
         delete x;
     }
 
-    VkCommandPool takePool();
+    CmdPool takePool();
     void beginUploads();
     uint8_t* stage(uint64_t size, VkBuffer& buffer, uint64_t& offset);
     void writeBuffer(Buffer*, uint64_t, const void*, uint64_t) override;
@@ -550,7 +555,12 @@ bool VkDev::init(const DeviceOptions& opt) {
     vkEnumerateDeviceExtensionProperties(phys, nullptr, &n, dexts.data());
     std::vector<const char*> dext;
     for (auto& x : dexts)
-        if (std::strcmp(x.extensionName, "VK_KHR_portability_subset") == 0) dext.push_back("VK_KHR_portability_subset");
+        if (std::strcmp(x.extensionName, "VK_KHR_portability_subset") == 0) {
+            dext.push_back("VK_KHR_portability_subset");
+        } else if (std::strcmp(x.extensionName, VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME) == 0) {
+            dext.push_back(VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME);
+            caps_.postDepthCoverage = true;
+        }
 
     // The capability manifest: what the battery's and the renderer's passes need.
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -631,7 +641,10 @@ bool VkDev::init(const DeviceOptions& opt) {
     sci.pNext = &sti;
     VK_CHECK(vkCreateSemaphore(dev, &sci, nullptr, &timeline));
 
-    caps_.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0;
+    // KosmicKrisp's timestamps do not bracket the work between them (the battery's spin case reads 0.07 ms for work
+    // that takes 100 ms on Metal on the same GPU): published as no timestamps rather than as GPU durations.
+    caps_.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 &&
+                       driver.driverID != VK_DRIVER_ID_MESA_KOSMICKRISP;
     if (caps_.timestamps) {
         VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -684,11 +697,11 @@ VkDev::~VkDev() {
     for (auto& g : garbage) g.release();
     garbage.clear();
     for (auto& p : pending) {
-        vkDestroyCommandPool(dev, p.pool, nullptr);
-        if (p.uploadPool) vkDestroyCommandPool(dev, p.uploadPool, nullptr);
+        vkDestroyCommandPool(dev, p.pool.pool, nullptr);
+        if (p.uploadPool.pool) vkDestroyCommandPool(dev, p.uploadPool.pool, nullptr);
     }
-    if (uploadPool) vkDestroyCommandPool(dev, uploadPool, nullptr);
-    for (VkCommandPool p : freePools) vkDestroyCommandPool(dev, p, nullptr);
+    if (uploadPool.pool) vkDestroyCommandPool(dev, uploadPool.pool, nullptr);
+    for (const CmdPool& p : freePools) vkDestroyCommandPool(dev, p.pool, nullptr);
     auto freeChunk = [&](Chunk& c) {
         vkDestroyBuffer(dev, c.buffer, nullptr);
         vkFreeMemory(dev, c.memory, nullptr);
@@ -770,12 +783,15 @@ Texture* VkDev::createTexture(const TextureDesc& d) {
     ai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
     VK_CHECK(vkAllocateMemory(dev, &ai, nullptr, &t->memory));
     VK_CHECK(vkBindImageMemory(dev, t->image, t->memory, 0));
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = t->image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = ci.format;
-    vi.subresourceRange = {t->aspect, 0, 1, 0, 1};
-    VK_CHECK(vkCreateImageView(dev, &vi, nullptr, &t->view));
+    // A view only for a texture shaders or attachments see: a copy-only image cannot have one (VUID 04441).
+    if (d.usage & (kTexRenderAttachment | kTexSampled | kTexStorage)) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = t->image;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = ci.format;
+        vi.subresourceRange = {t->aspect, 0, 1, 0, 1};
+        VK_CHECK(vkCreateImageView(dev, &vi, nullptr, &t->view));
+    }
     setName(dev, setObjectName, VK_OBJECT_TYPE_IMAGE, uint64_t(t->image), d.label);
     return t;
 }
@@ -829,8 +845,9 @@ Sampler* VkDev::createSampler(const SamplerDesc& d) {
 
 BindGroupLayout* VkDev::createBindGroupLayout(const BindGroupLayoutDesc& d) {
     if (!checkLayoutDesc(errors, d)) return nullptr;
-    auto* l = new VkLayout;
-    l->entries.assign(d.entries.begin(), d.entries.end());
+    auto info = std::make_shared<VkLayoutInfo>();
+    info->dev = dev;
+    info->entries.assign(d.entries.begin(), d.entries.end());
     std::vector<VkDescriptorSetLayoutBinding> bs;
     for (const BindGroupLayoutEntry& e : d.entries)
         bs.push_back({e.binding, descriptorType(e.type), 1, VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT,
@@ -838,7 +855,9 @@ BindGroupLayout* VkDev::createBindGroupLayout(const BindGroupLayoutDesc& d) {
     VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     ci.bindingCount = uint32_t(bs.size());
     ci.pBindings = bs.data();
-    VK_CHECK(vkCreateDescriptorSetLayout(dev, &ci, nullptr, &l->layout));
+    VK_CHECK(vkCreateDescriptorSetLayout(dev, &ci, nullptr, &info->layout));
+    auto* l = new VkLayout;
+    l->info = std::move(info);
     return l;
 }
 
@@ -848,7 +867,7 @@ BindGroup* VkDev::createBindGroup(const BindGroupDesc& d) {
         delete g;
         return nullptr;
     }
-    const auto* l = static_cast<const VkLayout*>(d.layout);
+    const VkLayoutInfo* l = &vkInfo(d.layout);
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &l->layout;
@@ -909,12 +928,13 @@ ShaderModule* VkDev::createShaderModule(const ShaderModuleDesc& d) {
         errors.report("shader module '%s': no SPIR-V for this backend", d.label);
         return nullptr;
     }
-    auto* m = new VkModule;
-    for (const ShaderEntryPoint& e : d.entryPoints) m->names.emplace_back(e.name);
-    for (size_t i = 0; i < d.entryPoints.size(); ++i) {
-        m->entries.push_back(d.entryPoints[i]);
-        m->entries.back().name = m->names[i].c_str();
+    if (!caps_.postDepthCoverage && spirvDeclaresCapability(d.code, kSpirvCapPostDepthCoverage)) {
+        errors.report("shader module '%s' uses post-depth coverage, which this device does not support "
+                      "(Caps::postDepthCoverage)", d.label);
+        return nullptr;
     }
+    auto* m = new VkModule;
+    m->copyEntries(d.entryPoints);
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     ci.codeSize = d.code.size();
     ci.pCode = reinterpret_cast<const uint32_t*>(d.code.data());
@@ -926,12 +946,10 @@ ShaderModule* VkDev::createShaderModule(const ShaderModuleDesc& d) {
     return m;
 }
 
-VkPipelineLayout VkDev::pipelineLayout(std::span<BindGroupLayout* const> ls, std::vector<const LayoutBase*>& out) {
+VkPipelineLayout VkDev::pipelineLayout(std::span<BindGroupLayout* const> ls, std::vector<LayoutRef>& out) {
     std::vector<VkDescriptorSetLayout> sl;
-    for (BindGroupLayout* l : ls) {
-        sl.push_back(static_cast<VkLayout*>(l)->layout);
-        out.push_back(static_cast<const LayoutBase*>(l));
-    }
+    for (BindGroupLayout* l : ls) sl.push_back(vkInfo(l).layout);
+    out = layoutRefs(ls);
     VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     ci.setLayoutCount = uint32_t(sl.size());
     ci.pSetLayouts = sl.data();
@@ -951,7 +969,12 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
                       d.label);
         return nullptr;
     }
+    if (!checkEntryBindings(errors, d.label, *ve, d.bindGroupLayouts) ||
+        (fe && !checkEntryBindings(errors, d.label, *fe, d.bindGroupLayouts)))
+        return nullptr;
     auto* p = new VkRPipe;
+    p->depthWrite = d.depth.format != Format::Undefined && d.depth.writeEnabled;
+    p->usedGroups = usedGroups(*ve) | (fe ? usedGroups(*fe) : 0u);
     p->layout = pipelineLayout(d.bindGroupLayouts, p->layouts);
     p->sampleCount = d.sampleCount;
     VkPipelineShaderStageCreateInfo stages[2] = {};
@@ -1048,8 +1071,10 @@ ComputePipeline* VkDev::createComputePipeline(const ComputePipelineDesc& d) {
         errors.report("compute pipeline '%s': no compute entry point '%s' in its module", d.label, d.compute.entryPoint);
         return nullptr;
     }
+    if (!checkEntryBindings(errors, d.label, *e, d.bindGroupLayouts)) return nullptr;
     auto* p = new VkCPipe;
     p->layout = pipelineLayout(d.bindGroupLayouts, p->layouts);
+    p->usedGroups = usedGroups(*e);
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, cs->module,
                 e->name, nullptr};
@@ -1068,29 +1093,30 @@ ComputePipeline* VkDev::createComputePipeline(const ComputePipelineDesc& d) {
 // Uploads
 // ---------------------------------------------------------------------------------------------------------------------
 
-VkCommandPool VkDev::takePool() {
+CmdPool VkDev::takePool() {
     collect();
-    VkCommandPool pool;
+    CmdPool p;
     if (!freePools.empty()) {
-        pool = freePools.back();
+        p = freePools.back();
         freePools.pop_back();
-        VK_CHECK(vkResetCommandPool(dev, pool, 0));
+        VK_CHECK(vkResetCommandPool(dev, p.pool, 0));
     } else {
         VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         ci.queueFamilyIndex = family;
-        VK_CHECK(vkCreateCommandPool(dev, &ci, nullptr, &pool));
+        VK_CHECK(vkCreateCommandPool(dev, &ci, nullptr, &p.pool));
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = p.pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1;
+        VK_CHECK(vkAllocateCommandBuffers(dev, &ai, &p.cmd));
     }
-    return pool;
+    return p;
 }
 
 void VkDev::beginUploads() {
     if (uploadOpen) return;
     uploadPool = takePool();
-    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ai.commandPool = uploadPool;
-    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    ai.commandBufferCount = 1;
-    VK_CHECK(vkAllocateCommandBuffers(dev, &ai, &uploadCmd));
+    uploadCmd = uploadPool.cmd;
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(uploadCmd, &bi));
@@ -1219,11 +1245,7 @@ CommandEncoder* VkDev::beginCommands() {
     e->rp.enc = e;
     e->cp.enc = e;
     e->pool = takePool();
-    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ai.commandPool = e->pool;
-    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    ai.commandBufferCount = 1;
-    VK_CHECK(vkAllocateCommandBuffers(dev, &ai, &e->cmd));
+    e->cmd = e->pool.cmd;
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(e->cmd, &bi));
@@ -1257,7 +1279,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     VkCommandBuffer cmds[2];
     uint32_t count = 0;
     const SubmitSerial serial = ++lastSerial;
-    VkCommandPool usedUploadPool = VK_NULL_HANDLE;
+    CmdPool usedUploadPool;
     if (uploadOpen) {
         VkMemoryBarrier2 u{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         u.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -1272,7 +1294,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         cmds[count++] = uploadCmd;
         uploadOpen = false;
         usedUploadPool = uploadPool;
-        uploadPool = VK_NULL_HANDLE;
+        uploadPool = {};
         uploadRanges.clear();
         for (Chunk& c : chunks) {
             c.serial = serial;
@@ -1316,7 +1338,7 @@ void VkDev::collect() {
             timestamps.add(p.serial, std::move(ns));
         }
         freePools.push_back(p.pool);
-        if (p.uploadPool) freePools.push_back(p.uploadPool);
+        if (p.uploadPool.pool) freePools.push_back(p.uploadPool);
         pending.pop_front();
     }
     while (!busyChunks.empty() && busyChunks.front().serial <= v) {
@@ -1510,12 +1532,13 @@ uint32_t VkEnc::writeTimestamp() {
 }
 
 void VkRPass::setPipeline(RenderPipeline* p) {
-    pipe = static_cast<VkRPipe*>(p);
-    if (!pipe) {
+    auto* next = static_cast<VkRPipe*>(p);
+    if (!next) {
         enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
         return;
     }
-    enc->rules.setRenderPipeline(pipe);
+    if (!enc->rules.setRenderPipeline(enc->errors(), next)) return;
+    pipe = next;
     vkCmdBindPipeline(enc->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipeline);
 }
 void VkRPass::setBindGroup(uint32_t index, BindGroup* g) {

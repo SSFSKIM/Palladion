@@ -15,7 +15,12 @@ if(APPLE)
   target_link_libraries(pld_rhi PUBLIC "-framework Metal" "-framework Foundation")
 endif()
 
+# Diagnostics (__FILE__ in assertions and checks) name paths relative to the
+# checkout: the repository and its job logs are public.
+target_compile_options(pld_rhi PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
 # The rules both backends share, without a GPU.
 pld_test(pld_rhi_rules_test SOURCES tests/rules_test.cpp DEPS pld_rhi)
+target_compile_options(pld_rhi_rules_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 add_subdirectory(tests/battery)

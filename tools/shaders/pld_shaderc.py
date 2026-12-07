@@ -232,6 +232,47 @@ def field_binding_type(module: str, block: str, field: dict) -> tuple[str, bool]
                       f"field (found {kind!r})")
 
 
+def payload_type(t: dict) -> dict | None:
+    """The element type of a buffer binding whose bytes the CPU writes (ConstantBuffer<T>, [RW]StructuredBuffer<T>)."""
+    if t.get("kind") == "constantBuffer":
+        return t.get("elementType")
+    if t.get("kind") == "resource" and t.get("baseShape") == "structuredBuffer":
+        return t.get("resultType")
+    return None
+
+
+def payload_layout(t: dict, path: str, out: list) -> None:
+    """Every offset, size and stride of a payload type, in a fixed order, as (path, what, bytes)."""
+    size = next((x.get("value") for x in t.get("sizes", []) if x.get("kind") == "uniform"), None)
+    kind = t.get("kind")
+    if kind == "struct":  # fields first, so the first difference names the field that moved
+        for f in t.get("fields", []):
+            b, fp = f.get("binding", {}), f"{path}.{f['name']}"
+            out.append((fp, "offset", b.get("offset")))  # a field's own size may differ harmlessly (a final float3)
+            payload_layout(f["type"], fp, out)
+        out.append((path, "size", size))
+    elif kind == "array":
+        out.append((path, "array stride", t.get("uniformStride")))
+        payload_layout(t["elementType"], path + "[]", out)
+    elif kind == "matrix":
+        out.append((path, "size", size))
+
+
+def check_payload_abi(module: str, where: str, spv_t: dict, msl_t: dict) -> None:
+    """Uniform and storage payloads are written once by the CPU for both backends: their byte layouts must agree."""
+    a, b = [], []
+    payload_layout(spv_t, where, a)
+    payload_layout(msl_t, where, b)
+    for x, y in zip(a, b):
+        if x != y:
+            raise ShaderError(f"{module}: {x[0]}: {x[1]} {x[2]} in SPIR-V but {y[2]} in MSL; a payload must have one "
+                              f"byte layout on both backends (a float3 takes 16 bytes in a Metal constant buffer and "
+                              f"12 in SPIR-V, and uniform arrays have a 16-byte stride in SPIR-V only): use 4-component "
+                              f"vectors, explicit padding or arrays of 16-byte elements")
+    if len(a) != len(b):
+        raise ShaderError(f"{module}: {where}: the payload's SPIR-V and MSL layouts differ in shape")
+
+
 def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: dict[str, dict]) -> tuple[list, list]:
     """(groups, entries) from the SPIR-V and Metal reflection (None: no Metal target) and the SPIR-V interfaces."""
     groups = []
@@ -257,6 +298,9 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
             fb = f.get("binding", {})
             if fb.get("kind") != "descriptorTableSlot" or fb.get("index") != i:
                 raise ShaderError(f"{module}: {name}.{f['name']} has SPIR-V binding {fb}, expected {i}")
+            if mfields is not None and payload_type(f["type"]) is not None:
+                check_payload_abi(module, f"{name}.{f['name']}", payload_type(f["type"]),
+                                  payload_type(mfields[f["name"]]["type"]) or {})
             mfb = mfields.get(f["name"], {}).get("binding", {}) if mfields is not None else {"offset": 8 * i, "size": 8}
             if mfb.get("offset") != 8 * i or mfb.get("size") != 8:
                 raise ShaderError(f"{module}: {name}.{f['name']} sits at Metal argument-buffer offset "
@@ -281,7 +325,14 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
                 raise ShaderError(f"{module}: entry point {e['name']!r} takes uniform parameter {prm['name']!r}; "
                                   f"declare it in a ParameterBlock")
         tpg = e.get("threadGroupSize", [1, 1, 1]) if stage == "compute" else [1, 1, 1]
-        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg]})
+        uses = []
+        for g, b in sorted(interface[e["name"]]["bindings"]):
+            le = groups[g]["entries"][b] if g < len(groups) and b < len(groups[g]["entries"]) else None
+            if le is None:
+                raise ShaderError(f"{module}: entry point {e['name']!r} uses set {g} binding {b}, which no "
+                                  f"ParameterBlock field declares")
+            uses.append({"group": g, "binding": b, "type": le["type"], "multisampled": le["multisampled"]})
+        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "uses": uses})
     if not entries:
         raise ShaderError(f"{module}: no [shader(...)] entry points")
     return groups, entries
@@ -387,10 +438,19 @@ def emit_cpp(name: str, namespace: str, spirv: bytes, msl: str, groups: list, en
            '#include "palladion/rhi/shader.h"', "", "namespace {", "using namespace palladion::rhi;", ""]
     out.append(f"alignas(4) const uint8_t kSpirv[] = {{\n{cpp_bytes(spirv)}\n}};")
     out.append(f"const char kMsl[] =\n{cpp_msl(msl)};")
+    for i, e in enumerate(entries):
+        out.append(f"const ShaderBindingUse kUses{i}[] = {{")
+        for u in e["uses"]:
+            ms = "true" if u["multisampled"] else "false"
+            out.append(f"    {{{u['group']}, {u['binding']}, BindingType::{u['type']}, {ms}}},")
+        if not e["uses"]:
+            out.append("    {}")
+        out.append("};")
     out.append("const ShaderEntryPoint kEntries[] = {")
-    for e in entries:
+    for i, e in enumerate(entries):
         t = e["threads"]
-        out.append(f'    {{"{e["name"]}", {STAGE_BIT[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}}},')
+        out.append(f'    {{"{e["name"]}", {STAGE_BIT[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
+                   f'std::span<const ShaderBindingUse>(kUses{i}, {len(e["uses"])})}},')
     out.append("};")
     for g, grp in enumerate(groups):
         out.append(f"const BindGroupLayoutEntry kGroup{g}[] = {{")
@@ -424,11 +484,21 @@ def emit_header(namespace: str, names: list[str]) -> str:
 
 # ----------------------------------------------------------------------------------------------- driver
 
-def run(cmd: list[str]) -> str:
-    p = subprocess.run(cmd, capture_output=True, text=True)
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def local(text: str, base: Path) -> str:
+    """Text with the absolute directories of the run and of this checkout made relative: diagnostics and generated
+    code must not carry a local path (the repository is public)."""
+    for d in dict.fromkeys((str(base), str(ROOT))):
+        text = text.replace(d + os.sep, "").replace(d, ".")
+    return text
+
+
+def run(cmd: list[str], cwd: Path = ROOT) -> str:
+    p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if p.returncode != 0:
-        raise ShaderError(f"{' '.join(Path(c).name if i == 0 else c for i, c in enumerate(cmd))} failed "
-                          f"({p.returncode}):\n{(p.stdout + p.stderr).strip()}")
+        raise ShaderError(f"{Path(cmd[0]).name} failed ({p.returncode}):\n{local((p.stdout + p.stderr).strip(), cwd)}")
     return p.stdout + p.stderr
 
 
@@ -439,15 +509,19 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
         raise ShaderError(f"{src.name}: a module's file stem is a C++ identifier in lower case")
     out_dir.mkdir(parents=True, exist_ok=True)
     spv, msl, refl, mrefl = (out_dir / f"{name}{s}" for s in (".spv", ".metal", ".json", ".metal.json"))
-    common = [slangc, str(src), "-O2", "-matrix-layout-column-major", "-fvk-use-entrypoint-name"]
+    # slangc runs from the checkout root on relative paths (from the module's directory for a module outside it), so
+    # its diagnostics and the MSL's #line directives name no local directory.
+    src = src.resolve()
+    base = ROOT if src.is_relative_to(ROOT) else src.parent
+    common = [slangc, os.path.relpath(src, base), "-O2", "-matrix-layout-column-major", "-fvk-use-entrypoint-name"]
     for inc in includes:
-        common += ["-I", inc]
+        common += ["-I", os.path.relpath(Path(inc).resolve(), base)]
     dep = out_dir / f"{name}.slang.d"
     source = src.read_text()
     targets = read_targets(name, source)
-    run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)])
+    run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
     if "metal" in targets:
-        run(common + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)])
+        run(common + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)], base)
     else:
         msl.write_text("")
     version = run([slangc, "-version"]).strip()
@@ -460,7 +534,7 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
     if entry_patches or binding_patches:
         words = patch_spirv(words, entry_patches, binding_patches)
         spv.write_bytes(struct.pack(f"<{len(words)}I", *words))
-    run([spirv_val, "--target-env", "vulkan1.3", str(spv)])
+    run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
     msl_text = patch_msl(msl.read_text(), name, entry_patches, binding_patches, groups) if "metal" in targets else ""
     msl.write_text(msl_text)
     gen = out_dir / f"{name}.gen.cpp"
@@ -469,7 +543,7 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
         gen.write_text(text)
     if depfile:
         # slangc names its own output; the build tracks the generated source.
-        deps = dep.read_text().split(":", 1)[1].replace("\\\n", " ").split()
+        deps = [str((base / d).resolve()) for d in dep.read_text().split(":", 1)[1].replace("\\\n", " ").split()]
         Path(depfile).write_text(f"{gen}: " + " ".join(d.replace(" ", "\\ ") for d in deps) + "\n")
 
 

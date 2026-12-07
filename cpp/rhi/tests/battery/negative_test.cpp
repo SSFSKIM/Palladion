@@ -156,5 +156,46 @@ TEST_F(Rules, TimestampsAreReadOnlyAfterCompletion) {
     EXPECT_LE(ts[0], ts[1]);
 }
 
+TEST_F(Rules, APipelineWhoseLayoutsMissAShaderBindingIsRefused) {
+    ComputePipelineDesc cd;
+    cd.compute = {mod, "csSpin"};  // uses group 0, given no layouts
+    cd.label = "no-layouts";
+    EXPECT_EQ(d->createComputePipeline(cd), nullptr);
+    expectOne("do not have");
+}
+
+TEST_F(Rules, ADepthWritingPipelineCannotRunInAReadOnlyDepthPass) {
+    Texture* depth = d->createTexture({Format::Depth32Float, 8, 8, 1, kTexRenderAttachment, "depth"});
+    ShaderModule* m = createShaderModule(*d, sh::coverage());
+    if (!m) {  // refused where post-depth coverage is missing: that case is below
+        d->destroy(depth);
+        GTEST_SKIP() << "coverage module refused on this device";
+    }
+    RenderPipelineDesc pd;
+    pd.vertex = {m, "vsOccluder"};
+    pd.depth = {Format::Depth32Float, CompareOp::Greater, true};
+    pd.label = "depth-writer";
+    RenderPipeline* pipe = d->createRenderPipeline(pd);
+    CommandEncoder* enc = d->beginCommands();
+    RenderPassDesc rp;
+    rp.depth.texture = depth;
+    rp.depth.readOnly = true;
+    rp.label = "read-only-depth";
+    RenderPass* p = enc->beginRenderPass(rp);
+    p->setPipeline(pipe);
+    p->end();
+    d->wait(d->submit(enc));
+    d->destroy(pipe);
+    d->destroy(m);
+    d->destroy(depth);
+    expectOne("read-only");
+}
+
+TEST_F(Rules, APostDepthCoverageModuleIsRefusedWhereUnsupported) {
+    if (d->caps().postDepthCoverage) GTEST_SKIP() << "this device supports post-depth coverage";
+    EXPECT_EQ(createShaderModule(*d, sh::coverage()), nullptr);
+    expectOne("post-depth coverage");
+}
+
 }  // namespace
 }  // namespace battery

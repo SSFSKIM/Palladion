@@ -216,5 +216,130 @@ TEST_F(Portability, ReturnEndsAFragmentWithSideEffects) {
                                                     " surviving fragments");
 }
 
+// Coverage after the early depth test (patch post_depth_coverage): where an occluder covers some samples of a pixel,
+// the patched entry point's coverage leaves them out; the unpatched control's does not.
+class PostDepthCoverage : public Case {};
+
+TEST_F(PostDepthCoverage, CoverageLeavesOutSamplesThatFailTheDepthTest) {
+    if (!dev().caps().postDepthCoverage) GTEST_SKIP() << "no post-depth coverage on this device";
+    const uint32_t W = 32, H = 32;
+    const ShaderSource& src = sh::coverage();
+    ShaderModule* mod = module(src);
+    BindGroupLayout* l0 = layout(src, 0);
+    Texture* depth = texture({Format::Depth32Float, W, H, 4, kTexRenderAttachment, "depth"});
+    Texture* patched = texture({Format::R32Uint, W, H, 4, kTexRenderAttachment | kTexSampled, "masks"});
+    Texture* raw = texture({Format::R32Uint, W, H, 4, kTexRenderAttachment | kTexSampled, "masks-raw"});
+    Buffer* samples = buffer(W * H * 4 * 4, kBufStorage | kBufCopySrc, "samples");
+    Buffer* readPatched = buffer(W * H * 4 * 4, kBufReadback | kBufCopyDst, "samples-read");
+    Buffer* readRaw = buffer(W * H * 4 * 4, kBufReadback | kBufCopyDst, "samples-raw-read");
+    ASSERT_TRUE(mod && l0 && depth && patched && raw);
+    BindGroup* gPatched = group(l0, {bindTexture(0, patched), bindBuffer(1, samples)}, "gather");
+    BindGroup* gRaw = group(l0, {bindTexture(0, raw), bindBuffer(1, samples)}, "gather-raw");
+
+    RenderPipelineDesc occ;
+    occ.vertex = {mod, "vsOccluder"};
+    occ.depth = {Format::Depth32Float, CompareOp::Greater, true};
+    occ.sampleCount = 4;
+    occ.label = "occluder";
+    const ColorTargetState targets[] = {colorTarget(Format::R32Uint)};
+    RenderPipelineDesc cov;
+    cov.vertex = {mod, "vsQuad"};
+    cov.fragment = {mod, "fsCoverage"};
+    cov.colorTargets = targets;
+    cov.depth = {Format::Depth32Float, CompareOp::Greater, false};
+    cov.sampleCount = 4;
+    cov.label = "coverage";
+    RenderPipelineDesc covRaw = cov;
+    covRaw.fragment = {mod, "fsCoverageRaw"};
+    covRaw.label = "coverage-raw";
+    BindGroupLayout* layouts[] = {l0};
+    ComputePipelineDesc gd;
+    gd.compute = {mod, "csGather"};
+    gd.bindGroupLayouts = layouts;
+    gd.label = "gather";
+    RenderPipeline* pOcc = pipeline(occ);
+    RenderPipeline* pCov = pipeline(cov);
+    RenderPipeline* pRaw = pipeline(covRaw);
+    ComputePipeline* pGather = pipeline(gd);
+    ASSERT_TRUE(gPatched && gRaw && pOcc && pCov && pRaw && pGather);
+
+    CommandEncoder* enc = dev().beginCommands();
+    const uint32_t t0 = enc->writeTimestamp();
+    {
+        RenderPassDesc rp;
+        rp.depth.texture = depth;
+        rp.label = "occluder";
+        RenderPass* p = enc->beginRenderPass(rp);
+        p->setPipeline(pOcc);
+        p->draw(3);
+        p->end();
+    }
+    for (auto [target, pipe] : {std::pair{patched, pCov}, std::pair{raw, pRaw}}) {
+        ColorAttachment ca[1];
+        ca[0].texture = target;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.depth.texture = depth;
+        rp.depth.readOnly = true;
+        rp.label = "coverage";
+        RenderPass* p = enc->beginRenderPass(rp);
+        p->setPipeline(pipe);
+        p->draw(6);
+        p->end();
+    }
+    for (auto [g, readBack] : {std::pair{gPatched, readPatched}, std::pair{gRaw, readRaw}}) {
+        BindGroup* groups[] = {g};
+        ComputePass* c = enc->beginComputePass({groups, "gather"});
+        c->setPipeline(pGather);
+        c->setBindGroup(0, g);
+        c->dispatch(W / 8, H / 8);
+        c->end();
+        enc->copyBufferToBuffer(samples, 0, readBack, 0, W * H * 4 * 4);
+    }
+    submitTimed(enc, "post-depth-coverage", t0);
+
+    // Closed form on the standard 4x pattern, framebuffer y down: the occluder's samples keep the clear value 0; any
+    // other sample holds the coverage of the quad triangle it lies in (y > x or y < x), less the occluded samples.
+    const float sp[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
+    const float vx[3] = {-0.83f, 0.77f, -0.13f}, vy[3] = {-0.71f, -0.29f, 0.91f};
+    float fx[3], fy[3];
+    for (int i = 0; i < 3; ++i) {
+        fx[i] = (vx[i] * 0.5f + 0.5f) * W;
+        fy[i] = (0.5f - vy[i] * 0.5f) * H;
+    }
+    auto occluded = [&](float x, float y) {
+        bool pos = false, neg = false;
+        for (int i = 0; i < 3; ++i) {
+            const int j = (i + 1) % 3;
+            const float e = (fx[j] - fx[i]) * (y - fy[i]) - (fy[j] - fy[i]) * (x - fx[i]);
+            (e > 0 ? pos : neg) = true;
+        }
+        return !(pos && neg);
+    };
+    const auto* gotPatched = read<uint32_t>(readPatched);
+    const auto* gotRaw = read<uint32_t>(readRaw);
+    uint32_t wrong = 0, partial = 0, rawDiffers = 0;
+    for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W; ++x) {
+            uint32_t occMask = 0, lower = 0;  // lower: samples of the triangle y > x
+            for (int s = 0; s < 4; ++s) {
+                occMask |= uint32_t(occluded(x + sp[s][0], y + sp[s][1])) << s;
+                lower |= uint32_t(y + sp[s][1] > x + sp[s][0]) << s;
+            }
+            partial += occMask != 0 && occMask != 0xF;
+            for (int s = 0; s < 4; ++s) {
+                const uint32_t raster = (lower >> s) & 1 ? lower : 0xFu & ~lower;
+                const uint32_t want = (occMask >> s) & 1 ? 0u : raster & ~occMask;
+                const size_t i = (y * W + x) * 4 + s;
+                wrong += gotPatched[i] != want;
+                rawDiffers += gotRaw[i] != want;
+            }
+        }
+    EXPECT_GT(partial, 20u) << "pixels the occluder covers in part";
+    EXPECT_EQ(wrong, 0u) << "samples whose post-depth coverage is off the closed form";
+    recordObservation("post-depth-coverage.control.samples-off", std::to_string(rawDiffers) + " of " +
+                                                                      std::to_string(W * H * 4) + " without the patch");
+}
+
 }  // namespace
 }  // namespace battery

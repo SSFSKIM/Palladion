@@ -27,14 +27,27 @@
 //  * Resources reach shaders only through bind groups, at most kMaxBindGroups per pipeline. A group's layout is
 //    generated from a Slang ParameterBlock (palladion/rhi/shader.h): the group index is the block's declaration order,
 //    a binding's number is its field index, every field is a resource (uniform data sits in a ConstantBuffer<T> field).
-//    Per-draw data is a storage-buffer record indexed by the instance index.
+//    Per-draw data is a storage-buffer record indexed by the instance index. A uniform or storage payload has one byte
+//    layout on both backends (the toolchain refuses a type whose SPIR-V and MSL layouts differ, such as a float3
+//    followed by a scalar in a constant buffer), so the CPU writes it once.
+//  * A pipeline's bind-group layouts cover what its entry points touch (ShaderEntryPoint::bindings, checked when the
+//    pipeline is created): each binding an entry point uses is in the layout at its group, of its kind, visible to
+//    its stage. Synchronisation is derived from the layouts, so they must not understate access.
+//  * Objects made from a BindGroupLayout (groups, pipelines) keep what they need of it: a layout may be destroyed
+//    while they live.
 //  * Clip space is x right, y up, z in [0, 1]; framebuffer origin top-left; counter-clockwise is front.
-//  * Texture-to-buffer copies state bytesPerRow, a multiple of 256.
+//  * Texture-to-buffer copies state bytesPerRow, a multiple of 256; every row stride is a whole number of texels.
 //  * Sample counts come from Caps::sampleCounts; a multisampled texture is an attachment or a per-sample Load source.
 //  * Shaders (S3 4.3, enforced by the conformance battery where testable): take depth from an interpolated clip-space
-//    varying, never SV_Position.z under sample-rate shading; write no storage after a `discard` (leave by `return`);
-//    use the raw vertex and instance indices (SV_VulkanVertexID / SV_VulkanInstanceID); on Apple GPUs a fragment
-//    function that performs a device-memory atomic gates its later stores to one sample.
+//    varying, never SV_Position.z under sample-rate shading (no device the battery ran on gives the sample's depth
+//    there); write no storage after a `discard` (leave by `return`); use the raw vertex and instance indices
+//    (SV_VulkanVertexID / SV_VulkanInstanceID).
+//  * Device-memory atomics in a multisampled fragment pass: Apple GPUs run the rest of the function once per covered
+//    sample. On Metal the function gates its later side effects to one sample (SV_SampleIndex ==
+//    firstbitlow(SV_Coverage), palladion/msaa.slang). The gate is Metal-only: on Vulkan an SV_SampleIndex input makes
+//    the shader sample-rate with one coverage bit per invocation, so on an Apple GPU under Vulkan (KosmicKrisp, the
+//    pre-flight driver) no form runs such side effects once per fragment, and such passes are not expected to match
+//    the other devices there.
 //
 // Threads: a Device and the encoders it hands out are used from one recording thread; wait, completed and the
 // callbacks of notifyCompleted may run on any thread.
@@ -178,11 +191,20 @@ public:
 // Shaders and pipelines
 // ---------------------------------------------------------------------------------------------------------------------
 
-// An entry point of a module, with what the backends need beside the code (generated from Slang reflection).
+// A binding an entry point touches.
+struct ShaderBindingUse {
+    uint32_t group = 0, binding = 0;
+    BindingType type = BindingType::UniformBuffer;  // StorageBuffer / StorageTexture: the entry point may write it
+    bool multisampled = false;
+};
+
+// An entry point of a module, with what the backends need beside the code (generated from Slang reflection by
+// tools/shaders; a module made another way, such as K8's generated kernels, fills the same fields).
 struct ShaderEntryPoint {
     const char* name = "";
     ShaderStage stage = kStageVertex;
-    uint32_t threadsPerGroup[3] = {1, 1, 1};  // compute: the shader's [numthreads]
+    uint32_t threadsPerGroup[3] = {1, 1, 1};     // compute: the shader's [numthreads]
+    std::span<const ShaderBindingUse> bindings;  // every binding the entry point touches; copied by createShaderModule
 };
 
 // One compiled module: SPIR-V words for Vulkan, Metal Shading Language text for Metal (compiled at run time). Built
@@ -299,7 +321,8 @@ struct ComputePassDesc {
 enum class IndexType : uint8_t { Uint16, Uint32 };
 
 // Inside a pass: setPipeline first; setPipeline unbinds every bind group, so groups are set after it (vertex and index
-// buffers stay bound). A draw or dispatch needs every group of its pipeline and every vertex slot of its layout set.
+// buffers stay bound). A draw or dispatch needs every group its entry points touch and every vertex slot of its
+// layout set.
 class RenderPass {
 public:
     virtual ~RenderPass() = default;
@@ -356,7 +379,10 @@ struct Caps {
     std::string driverVersion;  // with the adapter and backend, the device fingerprint of the render epoch (FD6)
     bool validation = false;    // the backend's validation is active (Vulkan validation with synchronisation
                                 // validation; the Metal debug layer with shader validation)
-    bool timestamps = false;    // writeTimestamp records GPU time
+    bool timestamps = false;    // writeTimestamp records GPU time that brackets the work (false on KosmicKrisp, whose
+                                // timestamps do not)
+    bool postDepthCoverage = false;  // fragment coverage after the early depth test (patch post_depth_coverage);
+                                     // a module that uses it is refused where this is false
     uint32_t sampleCounts = 1;  // bit value == count: the counts usable for colour, integer and depth attachments
                                 // and per-sample loads
     uint64_t maxStorageBufferBindingSize = 0;

@@ -9,6 +9,9 @@
 #include <cstdarg>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace palladion::rhi::detail {
@@ -24,9 +27,17 @@ private:
     std::atomic<uint32_t> count_{0};
 };
 
-struct LayoutBase : BindGroupLayout {
+// What groups and pipelines need of a layout. Shared, so a layout may be destroyed before them (a backend may extend
+// it with the native object, released with the last reference).
+struct LayoutInfo {
+    virtual ~LayoutInfo() = default;
     std::vector<BindGroupLayoutEntry> entries;
     const BindGroupLayoutEntry* find(uint32_t binding) const;
+};
+using LayoutRef = std::shared_ptr<const LayoutInfo>;
+
+struct LayoutBase : BindGroupLayout {
+    LayoutRef info;
 };
 
 // What one binding of a group lets shaders touch.
@@ -38,18 +49,42 @@ struct GroupResource {
 };
 
 struct GroupBase : BindGroup {
-    const LayoutBase* layout = nullptr;
+    LayoutRef layout;
     std::vector<GroupResource> resources;  // in binding order; samplers included (no texture or buffer)
 };
 
 struct RenderPipelineBase : RenderPipeline {
-    std::vector<const LayoutBase*> layouts;
+    std::vector<LayoutRef> layouts;
     std::vector<uint32_t> vertexStrides;
     uint32_t sampleCount = 1;
+    bool depthWrite = false;
+    uint32_t usedGroups = 0;  // bit g: an entry point touches group g, which a draw then needs set
 };
 struct ComputePipelineBase : ComputePipeline {
-    std::vector<const LayoutBase*> layouts;
+    std::vector<LayoutRef> layouts;
+    uint32_t usedGroups = 0;
 };
+
+// A module's entry points, with their names and binding uses copied out of the description.
+struct ModuleBase : ShaderModule {
+    std::vector<ShaderEntryPoint> entries;
+    const ShaderEntryPoint* find(const char* name) const;
+    void copyEntries(std::span<const ShaderEntryPoint>);
+
+private:
+    std::vector<std::string> names_;
+    std::vector<std::vector<ShaderBindingUse>> uses_;
+};
+
+// Whether a SPIR-V module declares a capability (OpCapability), such as SampleMaskPostDepthCoverage.
+constexpr uint32_t kSpirvCapPostDepthCoverage = 4447;
+bool spirvDeclaresCapability(std::span<const uint8_t> spirv, uint32_t capability);
+
+std::vector<LayoutRef> layoutRefs(std::span<BindGroupLayout* const>);
+uint32_t usedGroups(const ShaderEntryPoint&);
+// The pipeline's layouts cover what the entry point touches: each used binding is in the layout at its group, of its
+// kind (a writable layout entry covers a read-only use), and visible to the entry point's stage.
+bool checkEntryBindings(Errors&, const char* pipeline, const ShaderEntryPoint&, std::span<BindGroupLayout* const>);
 
 // Checks of the descriptions, reported to `errors`. Each returns false when the description is unusable.
 bool checkTextureDesc(Errors&, const TextureDesc&, const Caps&);
@@ -104,7 +139,8 @@ public:
     // Checks the declaration itself (attachments, and no texture both attachment and binding).
     void beginRender(Errors&, const RenderPassDesc&);
     void beginCompute(Errors&, const ComputePassDesc&);
-    void setRenderPipeline(const RenderPipelineBase*);
+    // False (after an error) when the pipeline does not fit the pass (a depth write in a read-only depth pass).
+    bool setRenderPipeline(Errors&, const RenderPipelineBase*);
     void setComputePipeline(const ComputePipelineBase*);
     // Each returns false (after an error) when the call must not reach the backend.
     bool setBindGroup(Errors&, uint32_t index, BindGroup*);
@@ -128,6 +164,7 @@ private:
     const GroupBase* set_[kMaxBindGroups] = {};
     uint32_t vertexSlotsSet_ = 0;
     bool indexSet_ = false;
+    bool depthReadOnly_ = false;
 };
 
 // Backend entry points (each defined in its backend's translation units; absent backends return null).

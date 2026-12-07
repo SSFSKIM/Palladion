@@ -86,8 +86,14 @@ def test_layouts_types_visibility_and_threads_come_from_reflection(tmp_path):
     assert "{3, uint32_t(kStageFragment), BindingType::Texture, false},  // lut" in cpp
     assert "{4, uint32_t(kStageFragment), BindingType::Sampler, false},  // lutSampler" in cpp
     assert '{"gFrame", "FrameParams", kGroup0}' in cpp and '{"gPass", "PassParams", kGroup1}' in cpp
-    assert '{"csMain", kStageCompute, {8, 4, 1}}' in cpp
-    assert '{"vsMain", kStageVertex, {1, 1, 1}}' in cpp and '{"fsMain", kStageFragment, {1, 1, 1}}' in cpp
+    assert '{"csMain", kStageCompute, {8, 4, 1}, std::span<const ShaderBindingUse>(kUses2, 3)}' in cpp
+    assert '{"vsMain", kStageVertex, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses0, 2)}' in cpp
+    assert '{"fsMain", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 3)}' in cpp
+    # Each entry point lists exactly the bindings it touches, with their kind (checked at pipeline creation).
+    uses = re.search(r"const ShaderBindingUse kUses2\[\] = \{\n(.*?)\n\};", cpp, re.S).group(1)
+    assert uses.split("\n") == ["    {0, 0, BindingType::UniformBuffer, false},",
+                                 "    {1, 0, BindingType::Texture, true},",
+                                 "    {1, 1, BindingType::StorageTexture, false},"]
     # Both payloads are embedded, and the dependency file names the generated source and the module.
     assert "kSpirv[]" in cpp and "kMsl[]" in cpp and "[[fragment]]" in cpp
     assert (tmp_path / "dep.d").read_text().startswith(f"{out / 'mod.gen.cpp'}: ")
@@ -112,6 +118,43 @@ def test_modules_that_break_the_binding_rules_are_refused(tmp_path, decl, messag
     body = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid cs(uint3 t : SV_DispatchThreadID) {}\n'
     with pytest.raises(shaderc.ShaderError, match=message):
         compile_src(tmp_path, decl + "\n" + body)
+
+
+CS_BODY = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid cs(uint3 t : SV_DispatchThreadID) { %s }\n'
+
+
+@pytest.mark.parametrize("payload, use, where", [
+    # A float3 followed by a scalar: the scalar sits at byte 12 in SPIR-V and 16 in a Metal constant buffer.
+    ("struct T { float3 position; float weight; };\nstruct P { ConstantBuffer<T> u; RWStructuredBuffer<float> o; };",
+     "gP.o[0] = gP.u.weight;", "gP.u.weight"),
+    # A scalar then a float3 in a storage buffer: std430 aligns the float3 to 16, Metal packs it at 4.
+    ("struct T { float a; float3 b; };\nstruct P { StructuredBuffer<T> s; RWStructuredBuffer<float> o; };",
+     "gP.o[0] = gP.s[0].b.x;", "gP.s.b"),
+    # A uniform array of scalars: 16-byte stride in SPIR-V, 4 in MSL.
+    ("struct T { float k[4]; };\nstruct P { ConstantBuffer<T> u; RWStructuredBuffer<float> o; };",
+     "gP.o[0] = gP.u.k[1];", "gP.u.k"),
+])
+def test_payloads_whose_layouts_differ_between_backends_are_refused(tmp_path, payload, use, where):
+    with pytest.raises(shaderc.ShaderError, match=re.escape(where)):
+        compile_src(tmp_path, payload + "\nParameterBlock<P> gP;\n" + CS_BODY % use)
+
+
+def test_mixed_width_payloads_with_one_layout_are_accepted(tmp_path):
+    text = ("struct T { float4 a; float2 b; uint c; float d; uint2 e; float2 f; int4 g; float3 h; float i; };\n"
+            "struct P { ConstantBuffer<T> u; StructuredBuffer<T> s; RWStructuredBuffer<float> o; };\n"
+            "ParameterBlock<P> gP;\n" + CS_BODY % "gP.o[0] = gP.u.d + gP.s[0].i;")
+    with pytest.raises(shaderc.ShaderError, match=re.escape("gP.u.i")):
+        compile_src(tmp_path, text)  # the float3 still breaks the constant buffer
+    compile_src(tmp_path, text.replace("float3 h; float i;", "float4 h;").replace("gP.s[0].i", "gP.s[0].h.w"))
+
+
+def test_generated_code_and_diagnostics_name_no_local_directory(tmp_path):
+    out, cpp = compile_src(tmp_path, TWO_BLOCKS)
+    assert str(tmp_path) not in cpp and str(Path.home()) not in cpp
+    assert '#line' in cpp and '"mod.slang"' in cpp
+    with pytest.raises(shaderc.ShaderError) as e:
+        compile_src(tmp_path, "this is not slang", name="bad")
+    assert str(tmp_path) not in str(e.value) and "bad.slang" in str(e.value)
 
 
 def test_entry_point_uniform_parameters_are_refused(tmp_path):

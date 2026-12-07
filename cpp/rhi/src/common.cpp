@@ -102,7 +102,7 @@ void Errors::report(const char* fmt, ...) {
     if (n == 50) std::fputs("[rhi] further errors are counted, not printed\n", stderr);
 }
 
-const BindGroupLayoutEntry* LayoutBase::find(uint32_t binding) const {
+const BindGroupLayoutEntry* LayoutInfo::find(uint32_t binding) const {
     for (const BindGroupLayoutEntry& e : entries)
         if (e.binding == binding) return &e;
     return nullptr;
@@ -148,12 +148,12 @@ bool checkLayoutDesc(Errors& err, const BindGroupLayoutDesc& d) {
 }
 
 bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g) {
-    const auto* layout = static_cast<const LayoutBase*>(d.layout);
-    if (!layout) {
+    if (!d.layout) {
         err.report("bind group '%s': no layout", d.label);
         return false;
     }
-    g->layout = layout;
+    const LayoutInfo* layout = static_cast<const LayoutBase*>(d.layout)->info.get();
+    g->layout = static_cast<const LayoutBase*>(d.layout)->info;
     g->resources.clear();
     std::vector<BindGroupLayoutEntry> sorted = layout->entries;
     std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.binding < b.binding; });
@@ -241,7 +241,8 @@ bool checkCopyTextureToBuffer(Errors& err, Texture* src, Buffer* dst, uint64_t d
         err.report("copyTextureToBuffer: buffer '%s' needs copy-destination usage", dst->desc.label);
         return false;
     }
-    if (bytesPerRow % 256 || bytesPerRow < t.width * formatInfo(t.format).bytesPerTexel ||
+    if (bytesPerRow % 256 || bytesPerRow % formatInfo(t.format).bytesPerTexel ||
+        bytesPerRow < t.width * formatInfo(t.format).bytesPerTexel ||
         dstOffset + uint64_t(bytesPerRow) * t.height > dst->desc.size) {
         err.report("copyTextureToBuffer: rows of %u bytes from %llu do not fit texture '%s' into buffer '%s' "
                    "(a multiple of 256, at least a row)",
@@ -285,9 +286,11 @@ bool checkWriteBuffer(Errors& err, Buffer* b, uint64_t offset, uint64_t size) {
 }
 
 bool checkWriteTexture(Errors& err, Texture* t, uint32_t bytesPerRow) {
-    if (!t || !(t->desc.usage & kTexCopyDst) || t->desc.sampleCount != 1 ||
-        bytesPerRow < t->desc.width * formatInfo(t->desc.format).bytesPerTexel || formatInfo(t->desc.format).depth) {
-        err.report("writeTexture: needs a single-sample colour texture with copy-destination usage and full rows");
+    if (!t || !(t->desc.usage & kTexCopyDst) || t->desc.sampleCount != 1 || formatInfo(t->desc.format).depth ||
+        bytesPerRow < t->desc.width * formatInfo(t->desc.format).bytesPerTexel ||
+        bytesPerRow % formatInfo(t->desc.format).bytesPerTexel) {
+        err.report("writeTexture: needs a single-sample colour texture with copy-destination usage and rows of whole "
+                   "texels, each at least a texture row");
         return false;
     }
     return true;
@@ -360,6 +363,7 @@ void PassRules::beginRender(Errors& err, const RenderPassDesc& d) {
     kind_ = Kind::Render;
     label_ = d.label;
     groups_.assign(d.bindGroups.begin(), d.bindGroups.end());
+    depthReadOnly_ = d.depth.texture && d.depth.readOnly;
     vertexBuffers_.assign(d.vertexBuffers.begin(), d.vertexBuffers.end());
     indexBuffers_.assign(d.indexBuffers.begin(), d.indexBuffers.end());
     uint32_t w = 0, h = 0, samples = 0;
@@ -414,9 +418,14 @@ void PassRules::beginCompute(Errors& err, const ComputePassDesc& d) {
         if (!g) err.report("pass '%s': a null bind group is declared", label_);
 }
 
-void PassRules::setRenderPipeline(const RenderPipelineBase* p) {
+bool PassRules::setRenderPipeline(Errors& err, const RenderPipelineBase* p) {
+    if (p->depthWrite && depthReadOnly_) {
+        err.report("pass '%s': a depth-writing pipeline in a pass whose depth attachment is read-only", label_);
+        return false;
+    }
     render_ = p;
     for (auto& s : set_) s = nullptr;  // groups are rebound for the new pipeline's layouts
+    return true;
 }
 void PassRules::setComputePipeline(const ComputePipelineBase* p) {
     compute_ = p;
@@ -441,7 +450,7 @@ bool PassRules::setBindGroup(Errors& err, uint32_t index, BindGroup* g) {
         return false;
     }
     const auto* group = static_cast<const GroupBase*>(g);
-    const LayoutBase* want = layouts[index];
+    const LayoutInfo* want = layouts[index].get();
     bool ok = group->layout->entries.size() == want->entries.size();
     for (const BindGroupLayoutEntry& e : want->entries) {
         const BindGroupLayoutEntry* have = group->layout->find(e.binding);
@@ -488,7 +497,7 @@ bool PassRules::setIndexBuffer(Errors& err, Buffer* b, uint64_t offset) {
 bool PassRules::draw(Errors& err, bool indexed) {
     if (!pipelineReady(err, indexed ? "drawIndexed" : "draw")) return false;
     for (size_t i = 0; i < render_->layouts.size(); ++i)
-        if (!set_[i]) {
+        if (!set_[i] && (render_->usedGroups >> i & 1)) {
             err.report("pass '%s': draw with bind group %zu of the pipeline unset", label_, i);
             return false;
         }
@@ -507,7 +516,7 @@ bool PassRules::draw(Errors& err, bool indexed) {
 bool PassRules::dispatch(Errors& err) {
     if (!pipelineReady(err, "dispatch")) return false;
     for (size_t i = 0; i < compute_->layouts.size(); ++i)
-        if (!set_[i]) {
+        if (!set_[i] && (compute_->usedGroups >> i & 1)) {
             err.report("pass '%s': dispatch with bind group %zu of the pipeline unset", label_, i);
             return false;
         }
@@ -515,6 +524,75 @@ bool PassRules::dispatch(Errors& err) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+
+const ShaderEntryPoint* ModuleBase::find(const char* name) const {
+    for (const ShaderEntryPoint& e : entries)
+        if (std::strcmp(e.name, name) == 0) return &e;
+    return nullptr;
+}
+
+void ModuleBase::copyEntries(std::span<const ShaderEntryPoint> in) {
+    names_.assign(in.size(), {});
+    uses_.assign(in.size(), {});
+    entries.assign(in.begin(), in.end());
+    for (size_t i = 0; i < in.size(); ++i) {
+        names_[i] = in[i].name;
+        uses_[i].assign(in[i].bindings.begin(), in[i].bindings.end());
+    }
+    for (size_t i = 0; i < in.size(); ++i) {
+        entries[i].name = names_[i].c_str();
+        entries[i].bindings = uses_[i];
+    }
+}
+
+bool spirvDeclaresCapability(std::span<const uint8_t> spirv, uint32_t capability) {
+    const size_t n = spirv.size() / 4;
+    auto word = [&](size_t i) {
+        uint32_t w;
+        std::memcpy(&w, spirv.data() + 4 * i, 4);
+        return w;
+    };
+    for (size_t i = 5; i < n;) {  // after the 5-word header; capabilities come first
+        const uint32_t count = word(i) >> 16, op = word(i) & 0xFFFF;
+        if (count == 0 || op != 17 /* OpCapability */) return false;
+        if (i + 1 < n && word(i + 1) == capability) return true;
+        i += count;
+    }
+    return false;
+}
+
+std::vector<LayoutRef> layoutRefs(std::span<BindGroupLayout* const> ls) {
+    std::vector<LayoutRef> out;
+    for (BindGroupLayout* l : ls) out.push_back(static_cast<const LayoutBase*>(l)->info);
+    return out;
+}
+
+uint32_t usedGroups(const ShaderEntryPoint& e) {
+    uint32_t m = 0;
+    for (const ShaderBindingUse& u : e.bindings) m |= 1u << u.group;
+    return m;
+}
+
+bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoint& e,
+                        std::span<BindGroupLayout* const> layouts) {
+    for (const ShaderBindingUse& u : e.bindings) {
+        const BindGroupLayoutEntry* le =
+            u.group < layouts.size() && layouts[u.group] ? static_cast<const LayoutBase*>(layouts[u.group])->info->find(u.binding)
+                                                         : nullptr;
+        const bool kind = le && (le->type == u.type || (le->type == BindingType::StorageBuffer &&
+                                                        u.type == BindingType::StorageBufferReadOnly));
+        if (!le || !kind || le->multisampled != u.multisampled || !(le->visibility & e.stage)) {
+            err.report("pipeline '%s': entry point %s uses group %u binding %u, which the pipeline's layouts %s",
+                       pipeline, e.name, u.group, u.binding,
+                       !le     ? "do not have"
+                       : !kind ? "declare as another kind (or read-only where the shader writes)"
+                       : le->multisampled != u.multisampled ? "declare with another sample count"
+                                                            : "do not make visible to its stage");
+            return false;
+        }
+    }
+    return true;
+}
 
 void TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
     if (ring_.size() < kKeep) {

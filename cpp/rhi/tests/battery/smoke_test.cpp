@@ -207,22 +207,43 @@ TEST_F(Smoke, FrameMatchesClosedForm) {
                 rgba[(y * W + x) * 4 + c] = uint8_t(std::lround(std::clamp(at(x, y, c), 0.0f, 1.0f) * 255.0f));
     recordFrame("smoke", W, H, rgba.data(), W * 4);
 
+    // The histogram, bin by bin, from the standard 4x sample pattern: per sample, the triangle (id 1, front, bin 5)
+    // where it covers, else the quad (id 2, back, bin 10), else the clear (bin 0); the compute pass adds sample 0's
+    // id into bin 16 + id. A wrong facing, or a raw instance index that differs from the attribute (flag 8), lands
+    // in another bin.
+    const float pos4[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
+    auto inside = [&](const V& a, const V& b, const V& c, float x, float y) {
+        const V* v[3] = {&a, &b, &c};
+        bool pos = false, neg = false;
+        for (int i = 0; i < 3; ++i) {
+            const V& p0 = *v[i];
+            const V& p1 = *v[(i + 1) % 3];
+            const float x0 = (p0.pos[0] * 0.5f + 0.5f) * W, y0 = (0.5f - p0.pos[1] * 0.5f) * H;
+            const float x1 = (p1.pos[0] * 0.5f + 0.5f) * W, y1 = (0.5f - p1.pos[1] * 0.5f) * H;
+            const float e = (x1 - x0) * (y - y0) - (y1 - y0) * (x - x0);
+            (e > 0 ? pos : neg) = true;
+        }
+        return !(pos && neg);
+    };
+    uint32_t want[32] = {};
+    for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W; ++x)
+            for (int s = 0; s < 4; ++s) {
+                const float sx = x + pos4[s][0], sy = y + pos4[s][1];
+                const uint32_t id = inside(verts[0], verts[1], verts[2], sx, sy)                  ? 1
+                                    : inside(verts[3], verts[4], verts[5], sx, sy) ||
+                                              inside(verts[6], verts[7], verts[8], sx, sy) ? 2
+                                                                                           : 0;
+                ++want[id * 5];
+                if (s == 0) ++want[16 + id];
+            }
     const auto* h = read<uint32_t>(histRead);
-    uint32_t fragTotal = 0, compTotal = 0;
     std::string counts;
     for (int i = 0; i < 32; ++i) {
-        (i < 16 ? fragTotal : compTotal) += h[i];
         if (h[i]) counts += "[" + std::to_string(i) + "]=" + std::to_string(h[i]) + " ";
+        EXPECT_EQ(h[i], want[i]) << "histogram bin " << i;
     }
     recordObservation("smoke.histogram", counts);
-    EXPECT_EQ(fragTotal, W * H * 4) << "every sample of every pixel, once";
-    EXPECT_EQ(compTotal, W * H);
-    EXPECT_GT(h[1 * 4 + 1], 0u) << "the triangle is front-facing (face 1)";
-    EXPECT_GT(h[2 * 4 + 2], 0u) << "the quad is back-facing (face 2)";
-    EXPECT_GT(h[0], 0u) << "cleared samples";
-    // Nothing else: a wrong facing, or a raw instance index that differs from the attribute (flag 8), lands elsewhere.
-    for (int i = 0; i < 16; ++i)
-        if (i != 0 && i != 5 && i != 10) EXPECT_EQ(h[i], 0u) << "histogram bin " << i;
 }
 
 }  // namespace

@@ -22,10 +22,13 @@
 #include "../common.h"
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -122,15 +125,8 @@ struct MtlGroup final : GroupBase {
     MTLGPUAddress address = 0;
     uint64_t offset = 0, slots = 0;
 };
-struct MtlModule final : ShaderModule {
+struct MtlModule final : ModuleBase {
     id<MTLLibrary> library;
-    std::vector<ShaderEntryPoint> entries;
-    std::vector<std::string> names;
-    const ShaderEntryPoint* find(const char* n) const {
-        for (const ShaderEntryPoint& e : entries)
-            if (std::strcmp(e.name, n) == 0) return &e;
-        return nullptr;
-    }
 };
 struct MtlRPipe final : RenderPipelineBase {
     id<MTLRenderPipelineState> state;
@@ -271,7 +267,19 @@ public:
     bool init(const DeviceOptions&);
     ~MtlDev() override {
         if (lastSerial) wait(lastSerial);
+        drainFeedback(lastSerial);  // no feedback handler may run after the device is gone
         collect();
+    }
+
+    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes. Each SubmitSerial is one
+    // commit, so `feedbackReceived >= s` means every submission up to s has reported.
+    std::mutex feedbackMutex;
+    std::condition_variable feedbackCv;
+    uint64_t feedbackReceived = 0;
+    void drainFeedback(SubmitSerial upTo) {
+        std::unique_lock lock(feedbackMutex);
+        if (!feedbackCv.wait_for(lock, std::chrono::seconds(10), [&] { return feedbackReceived >= upTo; }))
+            errors.report("metal: commit feedback for submissions up to %llu did not arrive", (unsigned long long)upTo);
     }
 
     const Caps& caps() const override { return caps_; }
@@ -286,8 +294,10 @@ public:
     Sampler* createSampler(const SamplerDesc&) override;
     BindGroupLayout* createBindGroupLayout(const BindGroupLayoutDesc& d) override {
         if (!checkLayoutDesc(errors, d)) return nullptr;
+        auto info = std::make_shared<LayoutInfo>();
+        info->entries.assign(d.entries.begin(), d.entries.end());
         auto* l = new MtlLayout;
-        l->entries.assign(d.entries.begin(), d.entries.end());
+        l->info = std::move(info);
         return l;
     }
     BindGroup* createBindGroup(const BindGroupDesc&) override;
@@ -382,7 +392,11 @@ public:
         }
         return true;
     }
-    uint32_t errorCount() override { return errors.count(); }
+    // Includes the GPU errors of every submission that has completed (waits for their feedback, never for the GPU).
+    uint32_t errorCount() override {
+        drainFeedback(std::min<SubmitSerial>(event.signaledValue, lastSerial));
+        return errors.count();
+    }
 };
 
 Errors& MtlEnc::errors() { return dev->errors; }
@@ -441,6 +455,7 @@ bool MtlDev::init(const DeviceOptions& opt) {
                          ([device supportsTextureSampleCount:4] ? 4u : 0u) |
                          ([device supportsTextureSampleCount:8] ? 8u : 0u);
     caps_.maxStorageBufferBindingSize = device.maxBufferLength;
+    caps_.postDepthCoverage = true;  // [[sample_mask, post_depth_coverage]] on every Metal 4 (Apple silicon) GPU
     return true;
 }
 
@@ -562,11 +577,7 @@ ShaderModule* MtlDev::createShaderModule(const ShaderModuleDesc& d) {
     }
     auto* m = new MtlModule;
     m->library = lib;
-    for (const ShaderEntryPoint& e : d.entryPoints) m->names.emplace_back(e.name);
-    for (size_t i = 0; i < d.entryPoints.size(); ++i) {
-        m->entries.push_back(d.entryPoints[i]);
-        m->entries.back().name = m->names[i].c_str();
-    }
+    m->copyEntries(d.entryPoints);
     return m;
 }
 
@@ -588,6 +599,9 @@ RenderPipeline* MtlDev::createRenderPipeline(const RenderPipelineDesc& d) {
                       d.label);
         return nullptr;
     }
+    if (!checkEntryBindings(errors, d.label, *ve, d.bindGroupLayouts) ||
+        (fe && !checkEntryBindings(errors, d.label, *fe, d.bindGroupLayouts)))
+        return nullptr;
     MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
     pd.label = str(d.label);
     pd.vertexFunctionDescriptor = function(vs, d.vertex.entryPoint);
@@ -637,9 +651,11 @@ RenderPipeline* MtlDev::createRenderPipeline(const RenderPipelineDesc& d) {
     }
     auto* p = new MtlRPipe;
     p->state = state;
-    for (BindGroupLayout* l : d.bindGroupLayouts) p->layouts.push_back(static_cast<const LayoutBase*>(l));
+    p->layouts = layoutRefs(d.bindGroupLayouts);
     for (const VertexBufferLayout& l : d.vertexBuffers) p->vertexStrides.push_back(l.stride);
     p->sampleCount = d.sampleCount;
+    p->depthWrite = d.depth.format != Format::Undefined && d.depth.writeEnabled;
+    p->usedGroups = usedGroups(*ve) | (fe ? usedGroups(*fe) : 0u);
     MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
     if (d.depth.format != Format::Undefined) {
         dd.depthCompareFunction = toMtl(d.depth.compare);
@@ -657,6 +673,7 @@ ComputePipeline* MtlDev::createComputePipeline(const ComputePipelineDesc& d) {
         errors.report("compute pipeline '%s': no compute entry point '%s' in its module", d.label, d.compute.entryPoint);
         return nullptr;
     }
+    if (!checkEntryBindings(errors, d.label, *e, d.bindGroupLayouts)) return nullptr;
     MTL4ComputePipelineDescriptor* pd = [MTL4ComputePipelineDescriptor new];
     pd.label = str(d.label);
     pd.computeFunctionDescriptor = function(cs, d.compute.entryPoint);
@@ -668,7 +685,8 @@ ComputePipeline* MtlDev::createComputePipeline(const ComputePipelineDesc& d) {
     }
     auto* p = new MtlCPipe;
     p->state = state;
-    for (BindGroupLayout* l : d.bindGroupLayouts) p->layouts.push_back(static_cast<const LayoutBase*>(l));
+    p->layouts = layoutRefs(d.bindGroupLayouts);
+    p->usedGroups = usedGroups(*e);
     p->threads = MTLSizeMake(e->threadsPerGroup[0], e->threadsPerGroup[1], e->threadsPerGroup[2]);
     return p;
 }
@@ -789,10 +807,11 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         [be barrierAfterQueueStages:kWriterStages beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
         for (size_t i = 0; i < uploads.size(); ++i) {
             const Upload& u = uploads[i];
-            // A later upload overlapping an earlier one into the same buffer waits for it.
+            // A later upload overlapping an earlier one (a buffer range, or the same whole texture) waits for it.
             for (size_t j = 0; j < i; ++j)
-                if (u.buffer && uploads[j].buffer == u.buffer && uploads[j].offset < u.offset + u.size &&
-                    u.offset < uploads[j].offset + uploads[j].size) {
+                if ((u.buffer && uploads[j].buffer == u.buffer && uploads[j].offset < u.offset + u.size &&
+                     u.offset < uploads[j].offset + uploads[j].size) ||
+                    (u.texture && uploads[j].texture == u.texture)) {
                     [be barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
                     break;
                 }
@@ -826,9 +845,14 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         residencyDirty = false;
     }
     MTL4CommitOptions* opts = [MTL4CommitOptions new];
-    Errors* errs = &errors;
+    MtlDev* self = this;  // valid: the destructor drains every handler
     [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
-      if (fb.error) errs->report("metal command buffer: %s", fb.error.localizedDescription.UTF8String);
+      if (fb.error) self->errors.report("metal command buffer: %s", fb.error.localizedDescription.UTF8String);
+      {
+          std::lock_guard lock(self->feedbackMutex);
+          ++self->feedbackReceived;
+      }
+      self->feedbackCv.notify_all();
     }];
     [queue commit:cmds count:count options:opts];
     [queue signalEvent:event value:serial];
@@ -1011,12 +1035,13 @@ uint32_t MtlEnc::writeTimestamp() {
 }
 
 void MtlRPass::setPipeline(RenderPipeline* p) {
-    pipe = static_cast<MtlRPipe*>(p);
-    if (!pipe) {
+    auto* next = static_cast<MtlRPipe*>(p);
+    if (!next) {
         enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
         return;
     }
-    enc->rules.setRenderPipeline(pipe);
+    if (!enc->rules.setRenderPipeline(enc->errors(), next)) return;
+    pipe = next;
     [re setRenderPipelineState:pipe->state];
     [re setDepthStencilState:pipe->depth];
     [re setCullMode:pipe->cull];
