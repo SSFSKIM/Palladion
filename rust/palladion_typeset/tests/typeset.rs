@@ -439,6 +439,8 @@ fn script_glyphs_take_the_seven_and_five_point_widths() {
         // cmsy's advance for a glyph of another design, centred: the neighbours sit as in TeX
         (r"a\emptyset b", 1.404),
         (r"a\amalg b", 2.098),
+        // \amalg (cmsy) and \coprod (cmex) are different characters
+        (r"\textstyle a\coprod_{i} x", 2.626),
         (r"x^{\Im z}", 1.489),
         // the radical in a script is cmsy7's
         (r"x^{\sqrt{y}}", 1.630),

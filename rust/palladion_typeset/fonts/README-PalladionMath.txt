@@ -83,10 +83,10 @@ METAFONT sources.
          parenright periodcentered propersubset propersuperset radical
          reflexsubset reflexsuperset similar similar_equal spade suchthat
          uni2196 uni2197 uni2198 uni2199 uni21BC uni21BD uni21C0 uni21C1
-         uni21D5 uni2210 uni2240 uni224D uni227A uni227B uni228E uni2291
-         uni2292 uni2293 uni2294 uni22A2 uni22A3 uni22A4 uni22A5 uni2308
-         uni2309 uni230A uni230B uni2322 uni2323 uni25B3 uni25B9 uni25BD
-         uni25C3 uni25C7 uni25EF uni266E uni27E8 uni27E9 uni2AAF uni2AB0
+         uni21D5 uni2240 uni224D uni227A uni227B uni228E uni2291 uni2292
+         uni2293 uni2294 uni22A2 uni22A3 uni22A4 uni22A5 uni2308 uni2309
+         uni230A uni230B uni2322 uni2323 uni25B3 uni25B9 uni25BD uni25C3
+         uni25C7 uni25EF uni266E uni27E8 uni27E9 uni2A3F uni2AAF uni2AB0
          union universal weierstrass;
        - italic corrections set to CHARIC where they differed (the digit 7
          and most upright letters carried one that cmr does not have).

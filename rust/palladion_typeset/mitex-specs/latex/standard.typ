@@ -761,7 +761,7 @@
   alef: define-sym("aleph"),
   alefsym: define-sym("aleph"),
   aleph: define-sym("aleph"),
-  amalg: define-sym("product.co"),
+  amalg: define-sym("⨿"),
   arctg: of-sym(math.op("arctg")),
   asymp: define-sym("≍"),
   ch: of-sym(math.op("ch")),
