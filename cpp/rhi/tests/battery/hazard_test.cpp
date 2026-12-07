@@ -398,12 +398,16 @@ Results runCases(Rig& r) {
     {  // an upload, then compute reads it; an upload into what the open encoder already read, which it then reads
         std::vector<uint32_t> a(kWords), b(kWords);
         for (uint32_t i = 0; i < kWords; ++i) a[i] = i * 77u + 5u, b[i] = i * 91u + 3u;
+        // Work in flight, so every upload below is staged (Metal writes memory directly only when nothing is in
+        // flight or queued), and two land in one buffer in one batch.
+        CommandEncoder* busy = r.d.beginCommands();
+        r.dispatch(busy, r.writeBuffer, r.writer(r.uniform(99, 256, 20 * ws), r.storage()), 0, 4);
+        r.d.submit(busy);
         Buffer* x = r.storage();
         Buffer* y = r.storage();
         Buffer* ox = r.storage();
         Buffer* oy = r.storage();
         Buffer* uy = r.uniform(0, 256, rs);
-        r.d.wait(r.d.submit(r.d.beginCommands()));  // the zero-fills are done
         CommandEncoder* enc = r.d.beginCommands();
         r.d.writeBuffer(x, 0, a.data(), kWords * 4);
         r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, rs), x, nullptr, nullptr, ox), 1, 4);
