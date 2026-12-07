@@ -192,10 +192,10 @@ OpenGLVectorizedPoint | same | C3 | VectorizedPoint | the OpenGL renderer's twin
 Animation | general | C3 | timeline | the base: an animation is a leaf of the timeline with a run time and a rate function. A subclass that overrides `interpolate_mobject` to mutate per frame becomes a traced expression of progress, or a bake
 Wait | same | C3 | Wait | a hold of a stated length, one second by default; `stop_condition` is refused, since a package has no frame-by-frame state: end an elastic `Hold()` at a cue
 Add | same | C3 | Add | appears at an instant
-AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and lengths are Manim's, exact in continuous time
-LaggedStart | same | C3 | LaggedStart |
-LaggedStartMap | same | C3 | LaggedStartMap |
-Succession | same | C3 | Succession |
+AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and lengths are Manim's, exact in continuous time; members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+LaggedStart | same | C3 | LaggedStart | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+LaggedStartMap | same | C3 | LaggedStartMap | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
+Succession | same | C3 | Succession | a `Sequential` of its members with the group's run time and rate function: each member starts from what the one before left, as in Manim, and hand-offs fall on frames
 ChangeSpeed | same | C3 | ChangeSpeed | a time remap of the animations it holds, computed at build; `add_updater` under it is a traced expression of the remapped time
 # -- creation
 ShowPartial | general | C3 | trim | the base of the reveals below: a path's visible range by Manim's proportion of curves
