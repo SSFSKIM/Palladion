@@ -49,6 +49,8 @@ endif()
 
 add_executable(s3_smoke app/smoke.cpp)
 target_link_libraries(s3_smoke PRIVATE s3rhi)
+add_executable(s3caps app/caps.cpp)   # capability probes (spikes/s3/probes)
+target_link_libraries(s3caps PRIVATE s3rhi)
 
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp)
   file(GLOB RENDERER_SRC renderer/*.cpp)

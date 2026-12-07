@@ -308,6 +308,7 @@ void enableVulkanCapsFeatures(VkPhysicalDevice phys, VkPhysicalDeviceFeatures2& 
     vkGetPhysicalDeviceFeatures2(phys, &f2);
     e2.features.shaderInt64 |= f2.features.shaderInt64;
     e11.storageBuffer16BitAccess |= f11.storageBuffer16BitAccess;
+    e11.uniformAndStorageBuffer16BitAccess |= f11.uniformAndStorageBuffer16BitAccess;   // Slang declares this capability for a storage buffer of half
     e12.shaderBufferInt64Atomics |= f12.shaderBufferInt64Atomics;
     e12.shaderSharedInt64Atomics |= f12.shaderSharedInt64Atomics;
     e12.shaderSubgroupExtendedTypes |= f12.shaderSubgroupExtendedTypes;
