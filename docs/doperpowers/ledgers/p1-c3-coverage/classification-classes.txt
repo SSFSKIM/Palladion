@@ -76,7 +76,7 @@ Rectangle | same | C3 | Rectangle |
 Square | same | C3 | Square |
 RoundedRectangle | same | C3 | RoundedRectangle |
 Cutout | same | C3 | Cutout |
-ConvexHull | same | C3 | ConvexHull |
+ConvexHull | better | C3 | ConvexHull | the same hull, found the same way on every run: the pinned release starts QuickHull from an unseeded random simplex and walks the result in the process's hash order, so the polygon's first vertex and direction change from run to run, and on collinear or repeated points it sometimes drops a vertex or raises. Here the cycle runs counter-clockwise from the smallest vertex, which is also Manim's most frequent outcome
 # -- shape matchers
 SurroundingRectangle | same | C3 | SurroundingRectangle | sized from its target's box; follows a target that moves
 BackgroundRectangle | same | C3 | BackgroundRectangle |
