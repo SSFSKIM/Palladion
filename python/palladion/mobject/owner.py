@@ -4,9 +4,9 @@ An owner is what the engine must treat as a unit: a layout container and its ite
 an in-world plane and its content, and (with V2's glyph nodes) a typeset node and its
 glyphs. The owner's node is a core group; its members' nodes are that group's
 children, so `scene.add(owner)` brings them with it and an id under it is scoped to
-it (FD5). The members' nodes follow the members (`handle.expand`): a collection
-given as a member stays one, live, as in Manim, and its nodes are attached again
-whenever the owner's members change and at the hand-over.
+it (FD5). The members' nodes follow the members (`membership.py`): a collection
+given as a member stays one, live, as in Manim, and its nodes are settled again
+whenever the owner's members change, at every `scene.add` and at the hand-over.
 
 A **rigid** owner is placed by its node's transform: a base edit composes onto it, as
 for a typeset node, and the members, drawn in its coordinates, follow. Reads map its
@@ -23,7 +23,8 @@ from __future__ import annotations
 from palladion.core import Node
 
 from .frame import frame_of
-from .handle import Mobject, expand, set_children
+from .handle import Mobject
+from .membership import settle
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
@@ -36,13 +37,10 @@ class Owner(Mobject):
         self.add(*members)
 
     def _members_changed(self) -> None:
-        """The node's children are the members' nodes (`expand`), in paint order: a member
-        added by any of `add`, `insert`, `add_to_back`, an assignment or a reorder is
-        attached, and a node is detached only when no member stands for it any more."""
-        set_children(self.node, expand(self._submobjects, self.node, type(self).__name__))
-
-    def _hand_over(self) -> None:
-        self._members_changed()  # a collection among the members may have changed since
+        """The node's children are the members' nodes, in paint order (`membership.settle`):
+        a member added by any of `add`, `insert`, `add_to_back`, an assignment or a
+        reorder is attached, and a node is detached only when no member stands for it."""
+        settle([self], what=type(self).__name__)
 
     def _owns_members(self) -> bool:
         return True

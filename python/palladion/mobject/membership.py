@@ -1,0 +1,189 @@
+"""Membership: which node is whose child, settled from the handles (C3 AD2; Z4).
+
+One rule places every node a set of handles reaches, for an owner on its own and for
+a scene. It is computed from the handles, never from the parent links an earlier
+settlement left, so the result does not depend on the order things were added or
+changed in, and it is validated whole before any link changes.
+
+- **Owners.** Every owner the handles reach (through families, owners' members
+  included) claims its members' nodes: `family_nodes` of its members, which stops at
+  a nested owner, whose members come with its node. Families are live, as Manim's
+  are (`Mobject.get_family`), so a collection among an owner's members is read as it
+  stands now. A node claimed by several owners goes to the innermost, the one every
+  other claimant holds; two claimants neither of which holds the other, or owners
+  that hold one another, are refused.
+- **The scene's root** claims the family nodes of what the scene was given, in
+  Manim's paint order. A node an owner claims is drawn with that owner, which must
+  then be on the scene itself; an owner's member is never a root child.
+- **What a node is already under.** A node may move from an owner the handles reach,
+  or from the root of the scene being settled (an owner on that scene takes it).
+  A node under another scene, or under an owner the handles do not reach, is
+  refused, naming it: the author removes it there first.
+
+Nothing reads a node's parent to decide this; hooks that do (a typeset node asks
+whether a layout places it) run after the settlement.
+"""
+
+from __future__ import annotations
+
+from palladion.core import Node
+
+
+def _label(n: Node) -> str:
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def _is_root(n: Node | None) -> bool:
+    return n is not None and n.parent is None and n.type_name == "Scene"
+
+
+def _top(n: Node) -> Node:
+    while n.parent is not None:
+        n = n.parent
+    return n
+
+
+def reachable(handles) -> list:
+    """The handles `handles` reach through their families, owners' members included."""
+    out, seen = [], set()
+    stack = list(handles)[::-1]
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        out.append(m)
+        stack.extend(m._submobjects[::-1])
+    return out
+
+
+def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
+    """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
+    each owner's members under its node, and with `root`, the rest of `handles`' family
+    nodes under it (`placed` are the root's children an earlier settlement put there).
+    Raises before changing anything; returns the root's children it placed."""
+    from .handle import family_nodes
+
+    reach = reachable(list(handles) + list(also))
+    owners = {id(h.node): h for h in reach if h._owns_members()}
+    claims: dict[int, list[Node]] = {}
+    claimants: dict[int, list[int]] = {}
+    nodes: dict[int, Node] = {}
+    for oid, h in owners.items():
+        lst = family_nodes(h._submobjects, type(h).__name__)
+        claims[oid] = lst
+        for n in lst:
+            nodes[id(n)] = n
+            claimants.setdefault(id(n), []).append(oid)
+
+    # Which owners each owner holds, through the owner nodes it claims.
+    holds: dict[int, set[int]] = {}
+    for oid in owners:
+        seen, stack = set(), [oid]
+        while stack:
+            for n in claims[stack.pop()]:
+                if id(n) in owners and id(n) not in seen:
+                    seen.add(id(n))
+                    stack.append(id(n))
+        if oid in seen:
+            raise ValueError(f"{what}: {_label(owners[oid].node)} would hold itself: owners that hold one another "
+                             "make a cycle")
+        holds[oid] = seen
+
+    parent: dict[int, int] = {}  # a claimed node's owner, the innermost claimant
+    for nid, cs in claimants.items():
+        cs = list(dict.fromkeys(cs))
+        inner = [c for c in cs if all(c == d or c in holds[d] for d in cs)]
+        if not inner:
+            a, b = (owners[c].node for c in cs[:2])
+            raise ValueError(f"{what}: {_label(nodes[nid])} is a member of both {_label(a)} and {_label(b)}, and "
+                             "neither holds the other: a node has one owner")
+        parent[nid] = inner[0]
+
+    def owner_of(nid: int) -> Node:
+        return owners[parent[nid]].node
+
+    def check_current(n: Node, claimant: Node | None) -> None:
+        """Whether `n` may leave what it is under now for `claimant` (None: the root)."""
+        p = n.parent
+        if p is None or id(p) in owners or p is root:
+            return
+        if _is_root(p):
+            if claimant is not None and root is None and _top(claimant) is p:
+                return  # an owner on that scene takes it
+            if root is not None:
+                raise ValueError(f"{what}: {_label(n)} is on another scene")
+            raise ValueError(f"{what}: {_label(n)} is on a scene already (scene.add): give it to the "
+                             f"{claimant.type_name} before adding the {claimant.type_name} to the scene")
+        raise ValueError(f"{what}: {_label(n)} is a member of {_label(p)}, which is not added with it: add the "
+                         f"{p.type_name} instead, or remove the member from it first")
+
+    for nid in parent:
+        check_current(nodes[nid], owner_of(nid))
+
+    on_root: list[Node] = []
+    if root is not None:
+        claimed_by_root = family_nodes(handles, what)
+        top_level = {id(n) for n in claimed_by_root if id(n) not in parent}
+        for n in claimed_by_root:
+            if id(n) in parent:
+                o = n
+                while id(o) in parent:
+                    o = owner_of(id(o))
+                if id(o) not in top_level:
+                    p = owner_of(id(n))
+                    raise ValueError(f"{what}: {_label(n)} is a member of {_label(p)}, which is not added with it: "
+                                     f"add the {p.type_name} instead, or remove the member from it first")
+                continue
+            check_current(n, None)
+            on_root.append(n)
+
+    # The proposed tree has no cycle (through links that stay as they are).
+    proposed = {nid: owner_of(nid) for nid in parent}
+    proposed.update({id(n): root for n in on_root})
+    for start in list(owners.values()):
+        n, seen = start.node, set()
+        while n is not None:
+            if id(n) in seen:
+                raise ValueError(f"{what}: placing {_label(start.node)} would make a cycle")
+            seen.add(id(n))
+            if id(n) in proposed:
+                n = proposed[id(n)]
+            elif n.parent is not None and id(n.parent) in owners:
+                n = None  # detached: no owner it reaches claims it any more
+            else:
+                n = n.parent
+
+    # Apply: detach what moves or leaves, then attach.
+    new_children = {oid: [n for n in claims[oid] if parent[id(n)] == oid] for oid in owners}
+    by_id = {**nodes, **{id(n): n for n in on_root}}
+    for oid, h in owners.items():
+        keep = {id(n) for n in new_children[oid]}
+        for c in h.node.children:
+            if id(c) not in keep and c.parent is h.node:
+                c.parent = None
+    for nid in proposed:
+        n = by_id[nid]
+        p = n.parent
+        if p is not None and id(p) not in owners and p is not proposed[nid]:
+            p.children[:] = [c for c in p.children if c is not n]  # leaving a scene's root
+            n.parent = None
+    for oid, h in owners.items():
+        h.node.children[:] = new_children[oid]
+        for n in new_children[oid]:
+            n.parent = h.node
+    if root is None:
+        return set()
+    keep = {id(n) for n in on_root}
+    managed = set(placed) | keep
+    for c in root.children:
+        if id(c) in managed and id(c) not in keep and c.parent is root:
+            c.parent = None
+    others = [c for c in root.children if id(c) not in managed and c.parent is root]
+    for n in on_root:
+        n.parent = root
+    root.children[:] = others + on_root
+    return keep
+
+
+__all__ = ["settle", "reachable"]

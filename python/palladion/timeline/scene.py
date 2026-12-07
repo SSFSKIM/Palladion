@@ -31,11 +31,23 @@ class Scene:
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
-        (in the default theme BLACK, 8.0 and 16:9), the frame placement reads."""
+        (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
+        placement reads (`to_edge`, ...): a frame given here must be the theme's, and
+        another one is refused, naming how to set it on the theme."""
         theme = current_theme()
+        theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
+        if frame_height is not None and float(frame_height) != theme.frame_height:
+            raise ValueError(f"Scene(frame_height={frame_height}): the frame is the theme's, which placement reads, "
+                             f"and the current theme's is {theme.frame_height}: set it there first, "
+                             f"set_theme(dataclasses.replace(current_theme(), frame_height={frame_height}))")
+        if aspect is not None and abs(float(aspect) - float(theme_aspect)) > 1e-12 * float(theme_aspect):
+            raise ValueError(f"Scene(aspect={aspect}): the frame is the theme's, which placement reads, and the "
+                             f"current theme's aspect is {theme.pixel_width}:{theme.pixel_height}: set it there "
+                             "first, set_theme(dataclasses.replace(current_theme(), pixel_width=..., "
+                             "pixel_height=...))")
         background = theme.background if background is None else background
-        frame_height = theme.frame_height if frame_height is None else frame_height
-        aspect = Fraction(theme.pixel_width, theme.pixel_height) if aspect is None else aspect
+        frame_height = theme.frame_height
+        aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key)
         self.timeline: Item | None = None
@@ -89,11 +101,18 @@ class Scene:
         return self
 
     def _sync_root(self) -> None:
-        from palladion.mobject.handle import expand, set_children
+        from palladion.mobject.membership import settle
 
-        nodes = expand(self._handles, self.core.root, "Scene.add")
-        set_children(self.core.root, nodes, managed=self._placed | {id(n) for n in nodes})
-        self._placed = {id(n) for n in nodes}
+        self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
+                              what="Scene.add")
+
+    def _timeline_handles(self) -> list:
+        out, items = [], [self.timeline] if self.timeline is not None else []
+        while items:
+            it = items.pop()
+            out.extend(getattr(it, "mobjects", ()))
+            items.extend(getattr(it, "items", ()))
+        return out
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
@@ -133,29 +152,15 @@ class Scene:
             journal.restore()
 
     def _hand_over(self) -> None:
-        """Settles what a handle leaves until it is needed (a typeset node's centring on
-        its ink box, an owner's members' nodes), for every handle the scene was given or
-        the timeline names, then puts the scene's handles' families on its root."""
-        seen: set[int] = set()
-        stack = list(self._handles)
-        items = [self.timeline] if self.timeline is not None else []
-        while items:
-            it = items.pop()
-            stack.extend(getattr(it, "mobjects", ()))
-            items.extend(getattr(it, "items", ()))
-        order = []
-        while stack:
-            m = stack.pop()
-            if id(m) in seen:
-                continue
-            seen.add(id(m))
-            order.append(m)
-            stack.extend(getattr(m, "submobjects", ()))
-        for m in reversed(order):  # members before what holds them
-            hand_over = getattr(m, "_hand_over", None)
-            if hand_over is not None:
-                hand_over()
+        """Settles the scene's tree (every owner's members and the root's children, from
+        the handles as they stand now), then what a handle leaves until it is needed (a
+        typeset node's centring on its ink box), for every handle the scene was given
+        or the timeline names."""
+        from palladion.mobject.membership import reachable
+
         self._sync_root()
+        for m in reachable(list(self._handles) + self._timeline_handles()):
+            m._hand_over()
 
     def write_wire(self, path) -> None:
         data = self.to_wire()

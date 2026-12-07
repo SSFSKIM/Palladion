@@ -5,6 +5,7 @@ stands for no single node is refused where one node is needed."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from palladion.animation import SpringTo
@@ -100,11 +101,74 @@ def test_the_scene_follows_families_changed_after_add() -> None:
     assert keys(s.root) == ["a", "c"] and b.node.parent is None
 
 
-def test_a_spring_moves_one_node() -> None:
+def test_a_spring_of_several_nodes_is_not_available_yet() -> None:
     a, b = tri("a"), tri("b")
-    with pytest.raises(TypeError, match="VGroup has no node"):
+    with pytest.raises(NotImplementedError, match="VGroup is not available yet"):
         SpringTo(VGroup(a, b), (1, 0), stiffness=100, damping=20)
     a.add(b)
-    with pytest.raises(TypeError, match="would stay behind"):
+    with pytest.raises(NotImplementedError, match="not available yet"):
         SpringTo(a, (1, 0), stiffness=100, damping=20)
-    SpringTo(InWorld(tri(), tri()), (1, 0), stiffness=100, damping=20)  # an owner carries its members
+    SpringTo(InWorld(tri(), tri()), (1, 0), stiffness=100, damping=20)  # an owner is one node
+
+
+def test_a_spring_is_checked_again_when_the_family_has_grown() -> None:
+    from palladion.timeline import Sequential
+
+    a, b = tri("a"), tri("b")
+    s = Scene()
+    s.add(a, b)
+    s.timeline = Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20))
+    a.add(b)  # live: the spring would now leave b behind
+    with pytest.raises(NotImplementedError, match="not available yet"):
+        s.to_wire()
+
+def boxes():
+    from palladion.mobject import RecordedBoxes
+
+    return RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))
+
+
+def test_a_typeset_item_inserted_through_a_live_collection_is_the_layouts() -> None:
+    from palladion.mobject import set_measure_provider
+    from palladion.tex import MathTex
+
+    previous = set_measure_provider(None)  # a layout item asks no provider
+    try:
+        eq, inner = MathTex("a+b"), VGroup(tri("x"))
+        row = Flex(inner, key="row")
+        inner.add(eq)  # live: the Flex learns of it when the tree is settled
+        s = Scene()
+        s.add(row, eq)  # with its owner: drawn with it, not on the root
+        assert keys(s.root) == ["row"] and eq.node.parent is row.node
+        s.to_wire()
+        assert eq.node.parent is row.node and eq.node.translation == (0.0, 0.0, 0.0)
+    finally:
+        set_measure_provider(previous)
+
+
+@pytest.mark.parametrize("order", ["owner first", "equation first"])
+def test_a_typeset_item_removed_through_a_live_collection_is_centred(order) -> None:
+    from palladion.mobject import using_measure_provider
+    from palladion.tex import MathTex
+
+    with using_measure_provider(boxes()):
+        eq = MathTex("a+b")
+        inner = VGroup(tri("x"), eq)
+        row = Flex(inner, key="row")
+        s = Scene()
+        s.add(*((row, eq) if order == "owner first" else (eq, row)))
+        assert eq.node.parent is row.node
+        inner.remove(eq)  # live: eq leaves the layout and is the scene's own
+        s.to_wire()
+        em = eq.node.style.font_size
+        assert eq.node.parent is s.root and np.allclose(eq.node.translation, (-1.0 * em, -0.25 * em, 0.0))
+
+
+def test_a_refused_cycle_leaves_the_tree_as_it_was() -> None:
+    a = tri("a")
+    inner = InWorld(a, key="in")
+    outer = InWorld(inner, key="out")
+    with pytest.raises(ValueError, match="cycle"):
+        inner.submobjects = [outer]
+    assert inner.submobjects == [a] and a.node.parent is inner.node and keys(inner.node) == ["a"]
+    assert inner.node.parent is outer.node and keys(outer.node) == ["in"]

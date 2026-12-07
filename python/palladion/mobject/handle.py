@@ -13,14 +13,10 @@ then on. Family is a matter of handles; the nodes of a family stay where they ar
 one node may be in several groups. An **owner** (`owner.py`) is the exception the
 engine needs: its node is a core group whose children are its members' nodes.
 
-**One expansion rule** (`expand`) says which nodes a list of handles puts under a
-holder (an owner's node, or the scene's root): their families' nodes in Manim's
-paint order (`extract_mobject_family_members`: family by family, a node reached
-twice at its last place), less the nodes that come with an owner among them or
-already under the holder. A node another owner holds, whose owner is not among them,
-is refused at the author's line. Owners apply it on every change of their members and
-at the hand-over; the scene applies it on every `add` and at the hand-over, so a
-member added to a handle after `scene.add` is drawn, and one removed is not.
+**Membership** (`membership.py`) says which node is whose child, from the handles
+alone: an owner settles it whenever its members change, and the scene at every `add`
+and at the hand-over, validated whole before any link changes. So a member added to a
+handle after `scene.add` is drawn, and one removed is not.
 
 Placement and reads are `placement.py`, style `style.py`; each kind of handle supplies
 four primitives (Z4):
@@ -287,57 +283,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-def _label(n: Node) -> str:
-    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
-
-
-def _is_root(n: Node) -> bool:
-    return n.parent is None and n.type_name == "Scene"
-
-
-def expand(mobjects, holder: Node, what: str) -> list[Node]:
-    """The nodes `mobjects` put directly under `holder` (an owner's node or the scene's
-    root), in paint order: their families' nodes, less each node that comes with an
-    owner among them or already under `holder`. A node held by an owner that is
-    neither is refused, naming that owner."""
-    nodes = family_nodes(mobjects, what)
-    ids = {id(n) for n in nodes}
-    out = []
-    for n in nodes:
-        if n.parent is None or n.parent is holder:
-            out.append(n)
-            continue
-        a = n.parent
-        while a is not None and a is not holder and id(a) not in ids:
-            a = a.parent
-        if a is None and _is_root(n.parent):
-            if _is_root(holder):
-                raise ValueError(f"{what}: {_label(n)} is on another scene")
-            raise ValueError(f"{what}: {_label(n)} is on a scene already (scene.add): give it to the "
-                             f"{holder.type_name} before adding the {holder.type_name} to the scene")
-        if a is None:
-            raise ValueError(f"{what}: {_label(n)} is a member of {_label(n.parent)}, which is not added with it: "
-                             f"add the {n.parent.type_name} instead, or remove the member from it first")
-    return out
-
-
-def set_children(holder: Node, nodes: list[Node], managed=None) -> None:
-    """Makes `nodes` the children of `holder` that `managed` (a set of node ids, or all
-    of them) covers, in that order after the others; detaches the rest of those."""
-    keep = set(map(id, nodes))
-    for c in holder.children:
-        if (managed is None or id(c) in managed) and id(c) not in keep:
-            c.parent = None
-    for n in nodes:
-        a = holder
-        while a is not None:
-            if a is n:
-                raise ValueError(f"adding {_label(n)} under {_label(holder)} would make a cycle")
-            a = a.parent
-    others = [c for c in holder.children if id(c) not in keep and managed is not None and id(c) not in managed]
-    for n in nodes:
-        n.parent = holder
-    holder.children[:] = others + list(nodes)
-
-
-__all__ = ["Mobject", "family_nodes", "expand", "set_children"]
+__all__ = ["Mobject", "family_nodes"]

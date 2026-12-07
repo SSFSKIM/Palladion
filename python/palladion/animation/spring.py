@@ -5,11 +5,12 @@ is elastic by default: at least one second, stretching to a pinned successor; th
 spring keeps the value it reached when its interval ends. It introduces nothing: its
 subject is on screen already (`scene.add`, or an animation that introduces it).
 
-It springs one node's translation, the handle's own (`mobject.node`): a collection has
-no node, and a handle with members whose nodes are their own would leave them
-behind, so both are refused at the author's line. To spring several things together,
-spring an owner (`InWorld`, a container) whose node carries them; one target cannot
-be given to each member, which would bring them all to one point.
+It springs one node's translation, the handle's own (`mobject.node`). A spring of a
+collection, or of a handle whose members have nodes of their own, moves every member
+by one shared displacement so that the centre arrives at the target (AD2: one
+about-point for all); that is not available yet (V5 builds it), and both are refused,
+at the author's line and again when the scene is compiled, since a family is live
+and may have gained members since.
 """
 
 from __future__ import annotations
@@ -32,16 +33,19 @@ class SpringTo(Animation):
         self.stiffness, self.damping, self.mass = stiffness, damping, mass
 
     def emit(self, compiler, interval) -> None:
+        _one_node(self.mobjects[0], self.site)  # its family may have changed since
         compiler.spring(self.mobjects[0].node, "translation", target=self.target, during=interval,
                         stiffness=self.stiffness, damping=self.damping, mass=self.mass)
 
 
-def _one_node(mobject) -> None:
+def _one_node(mobject, site=None) -> None:
     nodes = family_nodes([mobject], "SpringTo")
+    where = "" if site is None else f" (the SpringTo at {site[0]}:{site[1]})"
     if mobject.node is None:
-        raise TypeError(f"SpringTo springs one node's translation, and a {type(mobject).__name__} has no node: "
-                        "spring an owner that holds its members (InWorld(...)), or each member to its own target")
+        raise NotImplementedError(f"SpringTo of a {type(mobject).__name__}{where} is not available yet: it moves the "
+                                  "members by one shared displacement so that their centre arrives at the target, "
+                                  "which V5 builds")
     if len(nodes) > 1:
-        raise TypeError(f"SpringTo springs one node's translation, and {mobject!r} has members with nodes of their "
-                        f"own ({len(nodes) - 1}), which would stay behind: spring an owner that holds them "
-                        "(InWorld(...)), or each to its own target")
+        raise NotImplementedError(f"SpringTo of {mobject!r}{where}, whose {len(nodes) - 1} member(s) have nodes of "
+                                  "their own, is not available yet: it moves them all by one shared displacement so "
+                                  "that their centre arrives at the target, which V5 builds")
