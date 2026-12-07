@@ -12,9 +12,9 @@ confirmed per session (`kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoE
 
 | Question | Verdict | Status |
 |---|---|---|
-| Zero-copy hand-off on Apple GPUs | **Works, through the RHI, with nothing Metal 4 does not already have**: the encoder's pool surface imported as a texture (`importTexture`), the final pass (or a conversion pass) renders into it, the surface goes to `VTCompressionSessionEncodeFrame` from a completion callback (`notifyCompleted`). Correct on both Macs at 1080p and 4K, 8- and 10-bit, both sources, one and three frames in flight: 40 of 40 battery runs under the Metal debug layer with zero backend messages; every frame decoded and compared with its source (no frame stale, torn or out of order); RGB surfaces read back bit-exact against the CPU reference, Y'CbCr surfaces within one code (at most 65 samples in 60 frames off by one, float rounding at a half code) | final on both Macs |
-| Throughput against the readback path | **Equal wherever something else bounds the frame rate, which is everywhere we measured.** The media engine bounds a cheap source (M1 Max ≈ 300 fps at 1080p and ≈ 92 fps at 4K for every path; M2 Pro ≈ 188 and ≈ 51), the renderer bounds W-3d (M1 Max ≈ 60 / 18 fps, M2 Pro ≈ 59 / 18 fps for every path, within the run-to-run spread of about ±3%). The readback path's cost shows elsewhere: it spends **0.2–1.9 ms more process CPU per frame at 1080p and 1.2–3.4 ms more at 4K** than the zero-copy paths (the copy of 8 or 33 MB per frame), and its producer ceiling is **about 2× lower at 1080p and 2.3–3.6× lower at 4K** than the zero-copy BGRA path's (encoder off, three frames in flight: 3,144 against 6,059 fps at 1080p and 860 against 3,119 at 4K on the M1 Max; 3,602 against 6,898 and 860 against 1,982 on the M2 Pro) | final; Mac-only (P1-D5), the M2 Pro numbers being the cleaner set |
-| Which zero-copy form | **The GPU converts into the encoder's native 4:2:0 surface ('420v', 'x420' for 10-bit; the lossless-compressed '&8v0' for 8-bit), not VideoToolbox from BGRA.** Its throughput ties with the BGRA surface (the margin is below the spread: the conversion costs 0.10–0.11 ms of GPU per 1080p frame and 0.29–0.40 ms per 4K frame, under 1% of a W-3d frame), and it wins everything else: 0.3–1.1 ms less process CPU per frame (VideoToolbox's BGRA conversion is charged to the client), 12–20 ms less latency from hand-off to encoded frame at 1080p and 37–71 ms less at 4K, the colour conversion under the renderer's control (VideoToolbox's chroma filter is undocumented and differs from a centred box: chroma 48 dB against 61 dB on the same reference), and the only 10-bit zero-copy route that does not double the surface size ('RGhA' half-float RGBA works but is 16.6 MB per 1080p frame and converts by VideoToolbox's undocumented rule). Where GPU time is all that matters (a GPU-bound preview), the BGRA surface is the cheapest form by those 0.1–0.4 ms | final as a recommendation; the throughput tie is measured, the tie-break is reasoned |
+| Zero-copy hand-off on Apple GPUs | **Works, through the RHI, with nothing Metal 4 does not already have**: the encoder's pool surface imported as a texture (`importTexture`), the final pass (or a conversion pass) renders into it, the surface goes to `VTCompressionSessionEncodeFrame` from a completion callback (`notifyCompleted`). Correct on both Macs at 1080p and 4K, 8- and 10-bit, both sources, one and three frames in flight: 44 of 44 battery runs per Mac under the Metal debug layer with zero backend messages; every frame decoded and compared with its source (no frame stale, torn or out of order); RGB surfaces read back bit-exact against the CPU reference, Y'CbCr surfaces within one code (at most 65 samples in 60 frames off by one, float rounding at a half code) | final on both Macs |
+| Throughput against the readback path | **Equal wherever something else bounds the frame rate, which is everywhere we measured.** The media engine bounds a cheap source (M1 Max ≈ 300 fps at 1080p and ≈ 92 fps at 4K for every path; M2 Pro ≈ 188 and ≈ 51), the renderer bounds W-3d (M1 Max ≈ 60 / 18 fps, M2 Pro ≈ 59 / 18 fps for every path, within the run-to-run spread of about ±3%). The readback path's cost shows elsewhere: it spends **0.2–1.9 ms more process CPU per frame at 1080p and 1.2–3.4 ms more at 4K** than the zero-copy paths (the copy of 8 or 33 MB per frame), and its producer ceiling is **about 2× lower at 1080p and 2.3–3.6× lower at 4K** than the zero-copy BGRA path's (encoder off, three frames in flight: 3,144 against 6,059 fps at 1080p and 860 against 3,119 at 4K on the M1 Max; 3,602 against 6,898 and 860 against 1,982 on the M2 Pro) | final in direction; every number is from a Mac (provisional under P1-D5 by the nature of this workstream), the M2 Pro's being the cleaner set |
+| Which zero-copy form | **The GPU converts into the encoder's native 4:2:0 surface ('420v', or its lossless-compressed form '&8v0' when nothing on the CPU reads it; 'x420' for 10-bit), not VideoToolbox from BGRA.** Its throughput ties with the BGRA surface (the margin is below the spread: the conversion costs 0.10–0.11 ms of GPU per 1080p frame and 0.29–0.40 ms per 4K frame, under 1% of a W-3d frame), and it wins everything else: 0.3–1.1 ms less process CPU per frame (VideoToolbox's BGRA conversion is charged to the client), 12–20 ms less latency from hand-off to encoded frame at 1080p and 37–71 ms less at 4K, the colour conversion under the renderer's control (VideoToolbox's chroma filter is undocumented and differs from a centred box: chroma 48 dB against 61 dB on the same reference), and the compact 10-bit route ('RGhA' half-float RGBA also works zero-copy, but takes 16.6 MB per 1080p frame against 6.2 MB for 'x420' and converts by VideoToolbox's undocumented rule). Where GPU time is all that matters (a GPU-bound preview), the BGRA surface is the cheapest form by those 0.1–0.4 ms | final as a recommendation; the throughput tie is measured, the tie-break is reasoned |
 | Synchronisation | Three rules, each broken on purpose and shown to corrupt frames (section 4): hand off only after the last write completed (no GPU fence crosses into VideoToolbox), write a surface only between acquiring it from the pool and handing it off, reuse it only when the pool hands it out again. In flight: 6–8 'BGRA' or 16 4:2:0 surfaces with three frames queued | final |
 | RHI | `importTexture(desc, {handle, plane})` + `notifyCompleted(serial, fn)` + four plane formats (section 5). No barrier, queue or residency API is needed for it on Metal 4 | final for Metal; the Vulkan form is `enc-l4`'s |
 
@@ -54,6 +54,18 @@ give the per-stage GPU times); `async` = up to 3 frames in flight, the hand-off 
 render thread never waits on the GPU except where the renderer itself does (timestamps off). Encoder settings: HEVC Main or
 Main10, `RealTime` false, average bit rate 40 Mbit/s at 1080p and 160 Mbit/s at 4K, key frame every 120 frames, frame
 reordering on (the default), BT.709 tags.
+
+### Correctness battery (`battery.sh`, `MTL_DEBUG_LAYER=1`, both Macs, final code)
+
+44 runs that must pass and 4 controls: every path (readback, bgra, yuv8, yuv10) × both sources × 1080p and 4K × one
+and three frames in flight; the lossless-compressed bgra and yuv8 on the cheap source in the same grid; the half-float
+surface on both sources; a pool of our own for bgra and yuv8. A run passes when the backend reports no error, every
+frame comes out of the encoder, the surfaces the CPU can read match the CPU reference before hand-off (cheap source:
+stamp + conversion recomputed; W-3d: the same frame rendered through the first-round readback path), and the decoded
+stream matches its sources frame by frame (no frame closer to a neighbour's source in any of 8 bands; on the cheap
+source the frame number read from all three strips). Result on both Macs: `BATTERY: 48 as expected, 0 unexpected`, no
+debug-layer or backend message in any run. Luma PSNR of the decoded stream against the reference: 55–63 dB at
+40 Mbit/s (1080p) and 160 Mbit/s (4K).
 
 ## 2. The encode path as the bottleneck (cheap source)
 
@@ -164,28 +176,30 @@ whether the picture is closer to a neighbouring frame's source than to its own):
    hand-off runs after the submission that last writes the surface has signalled the queue's `MTLSharedEvent`
    (`notifyCompleted`, or `wait` in the synchronous mode). Nothing else was needed for the media engine to see the
    GPU's writes: no flush, no extra barrier, no IOSurface lock (decoded frames equal the sources). Control
-   `--unsafe-early` (hand-off right after commit, W-3d source, 60 frames): with a 'BGRA' surface 43 of 60 frames (M1
-   Max) and 44 of 60 (M2 Pro) come out as another frame's content or half-written (luma PSNR down to 10 dB), because
+   `--unsafe-early` (hand-off right after commit, W-3d source, 60 frames): with a 'BGRA' surface 43–44 of 60 frames
+   (two runs per Mac) come out as another frame's content or half-written (luma PSNR down to 10 dB), because
    VideoToolbox converts a BGRA surface as soon as it is handed over. With a '420v' surface the same race went
    uncaught (0 of 60 on both): the encoder reads 4:2:0 input late, after its look-ahead, so the GPU had finished by
    then. That is timing, not a guarantee; the rule holds for every surface kind.
 2. **A surface may be written again only after the pool hands it out again.** The encoder retains the `CVPixelBuffer`
    while it reads it and releases it when done; the pool hands a surface out only when no buffer holds it (a pool
    buffer keeps its IOSurface "in use": `IOSurfaceIsInUse` = 1, use count 1). Control `--unsafe-ring N` (N surfaces
-   reused round-robin, GPU completion awaited, encoder release not): 'BGRA' with 2 surfaces leaves 11 of 60 frames
-   (M1 Max; 5 on the M2 Pro) with bands closer to a neighbouring frame than to their own, torn mid-picture (in an
-   earlier run the strips of one frame read f, f and f+2); '420v' with 4 surfaces gives 55 of 60 frames the wrong
-   number on both Macs (the encoder holds 4:2:0 input much longer).
+   reused round-robin, GPU completion awaited, encoder release not): 'BGRA' with 2 surfaces leaves 2–11 of 60 frames
+   (four runs over the two Macs) with bands closer to a neighbouring frame than to their own, torn mid-picture (in one
+   run the strips of a frame read f, f and f+2); '420v' with 4 surfaces gives 55 of 60 frames the wrong number on both
+   Macs (the encoder holds 4:2:0 input much longer).
 3. **The texture over a surface does not hold the surface.** A Metal texture over an IOSurface does not raise its use
    count (0 once the pool buffer is released) and the pool hands the same surface out again while the texture lives.
    So textures are created once per surface and cached by `IOSurfaceID` (the pool cycles a small set; an import costs
-   0.15 ms per surface, both planes, median over 316 timed runs on the two Macs, 5.5 ms at worst, once per surface), and the renderer must hold the pool buffer itself from acquisition until hand-off; the
-   cached texture neither blocks recycling nor protects the surface.
+   0.15 ms per surface, both planes, median over 316 timed runs on the two Macs, 5.5 ms at worst, once per surface),
+   and the renderer must hold the pool buffer itself from acquisition until hand-off; the cached texture neither
+   blocks recycling nor protects the surface.
 
 How many surfaces are in flight (pool high-water mark, from the timed runs): the GPU's frames in flight plus what the
-encoder holds. 'BGRA': 4–5 with one frame in flight, 6–8 with three (VideoToolbox converts and releases BGRA input
-early). '420v'/'x420': 12 with one frame in flight, 16 with three (the encoder keeps 4:2:0 input through its
-look-ahead and reordering). At 4K that is 16 × 12.4 MB = 199 MB of '420v' or 8 × 33 MB = 265 MB of 'BGRA', allocated by
+encoder holds, so it depends on how far the producer runs ahead. With the encoder the bottleneck (cheap source):
+'BGRA' 5 with one frame in flight and 6–8 with three (VideoToolbox converts and releases BGRA input early);
+'420v'/'x420' 12 and 16 (the encoder keeps 4:2:0 input through its look-ahead and reordering). With the renderer the
+bottleneck (W-3d): 4 and 6–7. At 4K that is 16 × 12.4 MB = 199 MB of '420v' or 8 × 33 MB = 265 MB of 'BGRA', allocated by
 the pool, not by the renderer. A renderer must not bound its in-flight frames by a surface count of its own: the pool
 grows to what the encoder holds (CoreVideo's `kCVPixelBufferPoolAllocationThresholdKey` can cap it and make acquisition
 fail instead; not used here).
@@ -194,7 +208,7 @@ Metal 4 specifics, from the headers and the runs: a texture made over an IOSurfa
 goes into the queue's residency set like every texture; `MTLResidencySet.h`), `MTLStorageModeShared`, and Metal 4
 command buffers do not retain it (the cached RHI texture does). The backend's pass-boundary queue barriers cover it
 unchanged; no barrier is needed against the media engine because the media engine never runs inside the queue's
-timeline. All runs under `MTL_DEBUG_LAYER=1`: zero API validation messages, zero commit-feedback errors. The session's
+timeline. Every battery run under `MTL_DEBUG_LAYER=1`: zero API validation messages, zero commit-feedback errors. The session's
 pool marks its surfaces `IOSurfacePurgeWhenNotInUse`: a surface that is back in the pool may lose its contents, which
 is harmless because the final pass overwrites it (load action don't-care) after the next acquisition.
 
@@ -213,9 +227,10 @@ void Device::notifyCompleted(SubmitSerial, std::function<void()>);        // com
   imported. The encoder module (above the RHI, it owns the `VTCompressionSession`) owns the surfaces through the
   session's own `CVPixelBufferPool`, because that pool carries the encoder's layout demands (64-byte row and plane
   alignment, 8 extra rows at the bottom on the M1 Max, cache mode, wiring) and recycles by the encoder's release. A
-  pool of our own with only `IOSurfaceProperties` + `MetalCompatibility` (`--pool own`) encodes correctly (M2 Pro, 24
-  frames, surface check and decode pass), but with '420v' the encoder then holds 5 surfaces instead of 12, which means it
-  copies our surfaces into its own layout before encoding: a hidden copy. The session's pool
+  pool of our own with only `IOSurfaceProperties` + `MetalCompatibility` (`--pool own`) encodes correctly (battery, both
+  Macs: surface check and decode pass), but with '420v' the encoder then holds 5 surfaces instead of 16 and the latency
+  rises from 34.6 to 47.1 ms, the BGRA path's figures (M1 Max, 240 frames, three in flight): VideoToolbox transfers our
+  surfaces into its own layout before encoding, a hidden copy. The session's pool
   (`VTCompressionSessionGetPixelBufferPool`, "ideal source pixel buffers") is the one to use. The RHI never sees VideoToolbox
   types: the encoder hands it `{IOSurfaceRef, plane}`.
 - **Formats.** `BGRA8Unorm` for the RGB surface (a 'RGBA' pool cannot allocate a buffer, so the prototype's
@@ -236,8 +251,8 @@ void Device::notifyCompleted(SubmitSerial, std::function<void()>);        // com
   GPU. The callback must not call into the device: the existing `wait`/`collect` are not thread-safe.
 - **Nothing else.** No new barrier, no new queue, no residency API: on Metal 4 the imported texture is an ordinary
   allocation and the pass-boundary barriers already order the final pass before the completion signal.
-- **Off by default.** `DeviceOptions::timestamps = false` exists only so a pipelined harness can turn off the
-  renderer's per-submission timestamp waits; it is not part of the seam.
+- **Not part of the seam.** `DeviceOptions::timestamps` (default true) exists only so a pipelined harness can turn off the
+  renderer's per-submission timestamp waits.
 
 What the Vulkan side will need for the same contract (for `enc-l4`, not built here): `ExternalImage` becomes a tagged
 handle (an fd or a CUDA-exported handle, with size, offset and row pitch or DRM modifier), or, with Vulkan Video encode,
@@ -276,7 +291,7 @@ source ~/.local/share/palladion-s3/env.sh && cd ~/.local/share/palladion-s3
 S3_OUT=out-enc-mac S3_BUILD=build-enc-mac S3_SHADER_ARGS="--only spirv,metal" <repo>/spikes/s3/tools/mac.sh true   # shaders + s3
 <repo>/spikes/s3/encode/mac/build.sh build-enc-mac/enc                                                             # s3enc
 ./build-enc-mac/enc/s3enc probe [--size 3840x2160]
-<repo>/spikes/s3/encode/mac/battery.sh ./build-enc-mac/enc/s3enc out-enc-mac w3d.bin enc-mac/bat                  # debug layer
+<repo>/spikes/s3/encode/mac/battery.sh ./build-enc-mac/enc/s3enc out-enc-mac w3d.bin enc-mac/bat                  # debug layer; ends "BATTERY: 48 as expected, 0 unexpected" on both Macs
 LOCK=~/.local/share/palladion-spikes/measure <repo>/spikes/s3/encode/mac/timing.sh ./build-enc-mac/enc/s3enc out-enc-mac w3d.bin enc-mac/timing_m1max all
 python3 <repo>/spikes/s3/encode/mac/agg.py enc-mac/timing_m1max/timing.log
 ```
