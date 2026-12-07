@@ -459,6 +459,8 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
         rp.depth.texture = opDepth_;
         rp.depth.clear = 0.0f;       // reversed Z: 0 is the far plane
         rp.label = "opaque";
+        BindGroup* used[] = {s.scene};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pOpaque_);
         p->setBindGroup(0, s.scene);
@@ -472,6 +474,8 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "count";
+        BindGroup* used[] = {s.scene, gCountPass_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pCount_);
         p->setBindGroup(0, s.scene);
@@ -481,7 +485,8 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
     }
     e->clearBuffer(countResult_, 0, 16);
     {
-        ComputePass* c = e->beginComputePass("max count");
+        BindGroup* used[] = {s.scene, gCount_};
+        ComputePass* c = e->beginComputePass(ComputePassDesc{"max count", used});
         c->setPipeline(pMaxCount_);
         c->setBindGroup(0, s.scene);
         c->setBindGroup(1, gCount_);
@@ -530,6 +535,8 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
             rp.depth.texture = outDepth;
             rp.depth.clear = 0.0f;
             rp.label = "peel layer";
+            BindGroup* used[] = {s.scene, prev};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pPeelFull_);
             p->setBindGroup(0, s.scene);
@@ -546,6 +553,8 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
                 rp.depth.texture = outDepth;
                 rp.depth.clear = 0.0f;
                 rp.label = "peel key";
+                BindGroup* used[] = {s.scene, prev};
+                rp.bindGroups = used;
                 RenderPass* p = e->beginRenderPass(rp);
                 p->setPipeline(pPeelKey_);
                 p->setBindGroup(0, s.scene);
@@ -560,10 +569,13 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
                 RenderPassDesc rp;
                 rp.color = ca;
                 rp.label = "peel shade";
+                BindGroup* cur = i == 0 ? gPeelCur_[0] : (i & 1) ? gPeelCur_[1] : gPeelCur_[2];
+                BindGroup* used[] = {s.scene, cur};
+                rp.bindGroups = used;
                 RenderPass* p = e->beginRenderPass(rp);
                 p->setPipeline(pPeelShade_);
                 p->setBindGroup(0, s.scene);
-                p->setBindGroup(1, i == 0 ? gPeelCur_[0] : (i & 1) ? gPeelCur_[1] : gPeelCur_[2]);
+                p->setBindGroup(1, cur);
                 drawList(p, true);
                 p->end();
             }
@@ -575,6 +587,8 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
             RenderPassDesc rp;
             rp.color = ca;
             rp.label = "peel under";
+            BindGroup* used[] = {s.scene, gLayer_};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pUnder_);
             p->setBindGroup(0, s.scene);
@@ -617,6 +631,8 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "dual init";
+        BindGroup* used[] = {s.scene, gDual_[1]};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pDualInit_);
         p->setBindGroup(0, s.scene);
@@ -635,6 +651,8 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "dual peel";
+        BindGroup* used[] = {s.scene, gDual_[i & 1]};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pDualPeel_);
         p->setBindGroup(0, s.scene);
@@ -649,6 +667,8 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "dual back under front";
+        BindGroup* used[] = {s.scene, gDualBack_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pUnder_);
         p->setBindGroup(0, s.scene);
@@ -676,6 +696,8 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
                 rp.depth.readOnly = true;
             }
             rp.label = "abuf build";
+            BindGroup* used[] = {s.scene, gABuf_};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pABuild_);
             p->setBindGroup(0, s.scene);
@@ -695,6 +717,8 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
             RenderPassDesc rp;
             rp.color = ca;
             rp.label = "abuf resolve";
+            BindGroup* used[] = {s.scene, gARes_};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pAResolve_);
             p->setBindGroup(0, s.scene);
@@ -720,6 +744,8 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "resolve3d";
+        BindGroup* used[] = {s.scene, gRes_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pResolve_);
         p->setBindGroup(0, s.scene);
@@ -736,6 +762,8 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "overlay colour";
+        BindGroup* used[] = {s.scene, s.overlay};
+        if (nOv) rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         if (nOv) {
             p->setPipeline(pOvColor_);
@@ -751,6 +779,8 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "overlay samples";
+        BindGroup* used[] = {s.scene, s.overlay};
+        if (nOv) rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         if (nOv) {
             p->setPipeline(pOvSample_);
@@ -762,7 +792,8 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
     }
     mark(e, "screen");
     {
-        ComputePass* c = e->beginComputePass("screen composite");
+        BindGroup* used[] = {s.scene, s1_ ? gScreenS1_ : gScreen_};
+        ComputePass* c = e->beginComputePass(ComputePassDesc{"screen composite", used});
         c->setPipeline(s1_ ? pScreenS1_ : pScreen_);
         c->setBindGroup(0, s.scene);
         c->setBindGroup(1, s1_ ? gScreenS1_ : gScreen_);
@@ -871,6 +902,8 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "final";
+        BindGroup* used[] = {slots_[0].scene, gFinal_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pFinal_);
         p->setBindGroup(0, slots_[0].scene);

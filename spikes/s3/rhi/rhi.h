@@ -202,6 +202,13 @@ struct RenderPassDesc {
     std::span<const ColorAttachment> color;
     DepthAttachment depth;
     const char* label = "";
+    // Every bind group the pass will set. With DeviceOptions::sync != Full the backend derives the pass's barriers
+    // from these and the attachments, and setting an undeclared group is an error; with Full it is ignored.
+    std::span<BindGroup* const> bindGroups;
+};
+struct ComputePassDesc {
+    const char* label = "";
+    std::span<BindGroup* const> bindGroups;   // as RenderPassDesc::bindGroups
 };
 
 enum class IndexType { Uint16, Uint32 };
@@ -235,6 +242,7 @@ public:
     virtual ~CommandEncoder() = default;
     virtual RenderPass* beginRenderPass(const RenderPassDesc&) = 0;      // valid until end()
     virtual ComputePass* beginComputePass(const char* label = "") = 0;   // valid until end()
+    virtual ComputePass* beginComputePass(const ComputePassDesc& d) { return beginComputePass(d.label); }
     // Single-sample colour or depth texture -> buffer, tightly packed rows of bytesPerRow (multiple of 256).
     virtual void copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) = 0;
     virtual void copyBufferToBuffer(Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size) = 0;
@@ -306,8 +314,19 @@ public:
     virtual uint32_t errorCount() = 0;
 };
 
+// How a backend implements "everything a pass wrote is visible to every later pass".
+enum class SyncMode {
+    Full,       // first round: Vulkan a full memory barrier at every pass boundary and rest-layout round trips;
+                // Metal a consumer queue barrier after all stages before every pass
+    Derived,    // barriers derived from what each pass declares (attachments, RenderPassDesc/ComputePassDesc::bindGroups,
+                // copy operands): Vulkan stage-precise barriers batched per pass, layouts tracked; Metal consumer queue
+                // barriers whose stage masks come from the hazards found, none when there is none
+    Fences,     // Metal: one MTLFence per pass, waited on by exactly the passes that depend on it (Vulkan: as Derived)
+};
+
 struct DeviceOptions {
     bool validation = true;     // Vulkan: Khronos validation + synchronization validation when the layer is present
+    SyncMode sync = SyncMode::Full;
     const char* adapterHint = "";  // Vulkan: substring of the wanted device name ("" = first discrete, else first)
 };
 

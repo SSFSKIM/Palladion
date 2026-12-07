@@ -24,6 +24,16 @@ namespace {
 
 bool parseSize(const char* s, uint32_t& w, uint32_t& h) { return sscanf(s, "%ux%u", &w, &h) == 2 && w && h; }
 
+// --sync full|derived|fences (rhi-caps): how the backend implements pass-to-pass visibility (rhi::SyncMode).
+rhi::SyncMode parseSync(int argc, char** argv) {
+    std::string v = app::argValue(argc, argv, "--sync", "full");
+    if (v == "derived") return rhi::SyncMode::Derived;
+    if (v == "fences") return rhi::SyncMode::Fences;
+    if (v != "full") { fprintf(stderr, "unknown --sync %s\n", v.c_str()); exit(2); }
+    return rhi::SyncMode::Full;
+}
+const char* syncName(rhi::SyncMode m) { return m == rhi::SyncMode::Full ? "full" : m == rhi::SyncMode::Derived ? "derived" : "fences"; }
+
 void writeBin(const std::string& path, const void* data, size_t bytes) {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) { fprintf(stderr, "cannot write %s\n", path.c_str()); exit(2); }
@@ -85,13 +95,14 @@ int cmdRender(int argc, char** argv) {
     }
     rhi::DeviceOptions dopt;
     dopt.validation = !app::argFlag(argc, argv, "--no-validation");
+    dopt.sync = parseSync(argc, argv);
     auto dev = app::createDevice(backend, dopt);
     app::ShaderLib lib(dev.get(), shaderDir, variant);
     Renderer r(dev.get(), &lib, &list, opt);
     if (!r.ok() || dev->errorCount()) { fprintf(stderr, "renderer setup failed (errors=%u)\n", dev->errorCount()); return 1; }
     const RenderOptions& o = r.options();
-    printf("backend=%s adapter=\"%s\" shaders=%s technique=%s size=%ux%u steps=%u layerCap=%u\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(),
-           variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap);
+    printf("backend=%s adapter=\"%s\" shaders=%s technique=%s size=%ux%u steps=%u layerCap=%u sync=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(),
+           variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, syncName(dopt.sync));
     if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
 
     FILE* sf = statsPath.empty() ? nullptr : fopen(statsPath.c_str(), "a");
@@ -118,11 +129,11 @@ int cmdRender(int argc, char** argv) {
             rhi::MemoryStats ms = dev->memoryStats();
             char line[2048];
             snprintf(line, sizeof line,
-                     "{\"tag\":\"%s\",\"backend\":\"%s\",\"shaders\":\"%s\",\"technique\":\"%s\",\"w\":%u,\"h\":%u,\"steps\":%u,\"layerCap\":%u,\"rep\":%u,\"frame\":%u,"
+                     "{\"tag\":\"%s\",\"backend\":\"%s\",\"sync\":\"%s\",\"shaders\":\"%s\",\"technique\":\"%s\",\"w\":%u,\"h\":%u,\"steps\":%u,\"layerCap\":%u,\"rep\":%u,\"frame\":%u,"
                      "\"gpuMs\":%.3f,\"wallMs\":%.3f,\"phases\":{%s},\"layers\":%u,\"maxDepthComplexity\":%u,\"peelCapExceeded\":%d,\"edgePixels\":%u,\"edgeOverflow\":%d,"
                      "\"abufNodes\":%" PRIu64 ",\"abufBands\":%u,\"abufRetries\":%u,\"submits\":%u,\"peakTextureBytes\":%" PRIu64 ",\"peakBufferBytes\":%" PRIu64
                      ",\"driverBytes\":%" PRIu64 ",\"errors\":%u,\"imageHash\":\"%016" PRIx64 "\",\"entityHash\":\"%016" PRIx64 "\"}",
-                     tag.c_str(), dev->caps().backend.c_str(), variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, rep, frame, st.gpuMsTotal,
+                     tag.c_str(), dev->caps().backend.c_str(), syncName(dopt.sync), variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, rep, frame, st.gpuMsTotal,
                      st.wallMs, phases.c_str(), st.layersRendered, st.maxDepthComplexity, int(st.peelCapExceeded), st.edgePixels, int(st.edgeOverflow), st.abufNodes,
                      st.abufBands, st.abufRetries, st.submits, ms.peakTextureBytes, ms.peakBufferBytes, ms.driverBytes, dev->errorCount(),
                      fnv(out.rgba8.data(), out.rgba8.size()), fnv(out.entity.data(), out.entity.size() * 4));
@@ -173,6 +184,7 @@ int cmdFixtures(int argc, char** argv) {
     std::string outDir = app::argValue(argc, argv, "--out", "");
     rhi::DeviceOptions dopt;
     dopt.validation = !app::argFlag(argc, argv, "--no-validation");
+    dopt.sync = parseSync(argc, argv);
     auto dev = app::createDevice(backend, dopt);
     app::ShaderLib lib(dev.get(), shaderDir, variant);
     printf("backend=%s adapter=\"%s\" shaders=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(), variant.c_str());
@@ -290,6 +302,7 @@ int cmdS1(int argc, char** argv) {
     if (!loadS1Capture(capPath, cap, &err)) { fprintf(stderr, "cannot load %s: %s\n", capPath.c_str(), err.c_str()); return 2; }
     rhi::DeviceOptions dopt;
     dopt.validation = !app::argFlag(argc, argv, "--no-validation");
+    dopt.sync = parseSync(argc, argv);
     auto dev = app::createDevice(backend, dopt);
     app::ShaderLib lib(dev.get(), shaderDir, variant);
     S1Resolve res(dev.get(), &lib, &cap, 0);
