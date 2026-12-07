@@ -154,6 +154,7 @@ def test_site_names_the_author_line() -> None:
     g.progress("opacity", lambda p, o: (p,), during=a, site=("author.py", 20))
     g.spring("opacity", target=1.0, during=b, stiffness=100, damping=10, site=("author.py", 21))
     Path(*SQUARE).warp(lambda p, x, y: (x, y), during=a, site=("author.py", 22))
+    assert s.narration("ab" * 32, size=8, duration_flicks=23520000, site=("author.py", 23)).site == ("author.py", 23)
     pkg = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir, 0)
     t = pkg.Composition().Timing()
     assert [t.Intervals(i).Provenance().Line() for i in (0, 1, 2, 4)] == [12, 13, 14, 15]  # 3: par's beat

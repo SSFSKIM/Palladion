@@ -94,13 +94,14 @@ class Scene:
         self._blobs[digest] = (int(size), role)
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
-                  label: str = "") -> T.Interval:
+                  label: str = "", site=None) -> T.Interval:
         """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
         (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
         audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
         rounded up to the frame grid; place it like any interval. Pin a word at
         `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
         `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
+        site = T.site_of(site)  # checked before anything changes
         duration = duration_flicks
         if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
             raise ValueError(f"a narration's duration_flicks is a positive whole number of Flicks, got {duration!r}")
@@ -110,7 +111,7 @@ class Scene:
         self.blob(sha256, size=size, role="narration")
         f = self.frame
         length = -(-duration // f) * f
-        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f)
+        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f, site=site)
         self._intervals.append(iv)
         self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
         return iv

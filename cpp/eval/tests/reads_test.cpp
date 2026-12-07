@@ -248,7 +248,9 @@ TEST(Reads, ReadDependentClipEndsGiveTheSameFramesInAnyOrder) {
   const auto a = s.frames(12), b = s.frames(12), c = s.frames(12);
   s.t().root = s.seq({a, b, c});
   s.base(t, P::Value, constant({0, 0}));
-  s.tween(t, P::Value, a, from_current(), constant({3, 0}));
+  // The tracker moves during b, so the value of b's end differs from what it reads at any
+  // frame that first asks for it but the last: a memo of the asking frame's read fails.
+  s.tween(t, P::Value, b, from_current(), constant({3, 0}));
   const auto n = s.path(0, unit_square());
   s.tween(n, P::Translation, b, from_current(),
           expr({(read(s, t, C::Property, 0, P::Value) * 2.0).id, s.b.constant(1).id, s.b.constant(0).id}));
