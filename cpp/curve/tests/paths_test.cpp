@@ -328,6 +328,8 @@ TEST(ShapeKey, TransformInvariance) {
   EXPECT_NE(shape_key(tri, AffineD{2, 0, 0, 1, 0, 0}), base);        // a stretch
   const double c = std::cos(0.4), s = std::sin(0.4);
   EXPECT_NE(shape_key(tri, AffineD{c, s, -s, c, 0, 0}), base);       // a turn
+  const std::vector<double> edge = {1e308, 0, 1.5e308, 0.3, 1.6e308, 0.6, 1.7e308, 1};  // its anchors sum past float64
+  EXPECT_THROW(shape_key(edge), std::invalid_argument);
   // A shape nearly flat: its normalised points leave int64's range, and the key is still defined.
   const std::vector<double> flat = {0, 0, 1.0 / 3, 1e-17 / 3, 2.0 / 3, 2e-17 / 3, 1, 1e-17};
   EXPECT_EQ(shape_key(flat), shape_key(flat));

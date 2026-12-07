@@ -88,6 +88,8 @@ ShapeKey shape_key(std::span<const double> manim_xy) {
     for (std::size_t i = 0; i < n; ++i) {
       p[2 * i] = p[2 * i] + sx;
       p[2 * i + 1] = p[2 * i + 1] + sy;
+      if (!std::isfinite(p[2 * i]) || !std::isfinite(p[2 * i + 1]))
+        throw std::invalid_argument("shape key: the centred points leave float64's range");
     }
     double y0 = std::numeric_limits<double>::infinity(), y1 = -y0;
     for (std::size_t i = 0; i < n; ++i) {

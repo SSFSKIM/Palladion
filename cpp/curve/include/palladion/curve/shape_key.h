@@ -16,7 +16,8 @@
 //      3) decides, kept as a float64 so no range is excluded; + 0.0 turns -0 into 0, as Manim's
 //      key does).
 //   4. The key is SHA-256 of the q as float64 little-endian, x then y per point, in point order.
-// Every input coordinate is finite (std::invalid_argument otherwise), so no NaN reaches the
+// Every input coordinate is finite, and so is every point step 1 centres (std::invalid_argument
+// otherwise: coordinates near float64's limit whose centre overflows), so no NaN reaches the
 // bytes; a value step 2 overflows is +-inf, whose encoding is unique. An empty point list hashes
 // the empty string.
 //

@@ -85,11 +85,12 @@ std::vector<Dash> manim_dashes(const Spline& spline, const ArcLengths* lengths, 
   };
   for (std::size_t i = 0; i < starts.size(); ++i) {
     Dash dash;
-    if (closed && starts[i] > ends[i]) {  // get_subcurve across the start of a closed path
-      dash.parts.push_back({at(starts[i]), last(spline)});
-      dash.parts.push_back({CurvePos{0, 0.0}, at(ends[i])});
+    const CurvePos a = at(starts[i]), b = at(ends[i]);
+    if (closed && b < a) {  // get_subcurve across the start of a closed path, by the mapped positions
+      dash.parts.push_back({a, last(spline)});
+      dash.parts.push_back({CurvePos{0, 0.0}, b});
     } else {
-      dash.parts.push_back({at(starts[i]), at(ends[i])});
+      dash.parts.push_back({a, b});
     }
     out.push_back(std::move(dash));
   }
@@ -136,6 +137,7 @@ std::vector<Dash> pattern_dashes(const Spline& spline, const ArcLengths& lengths
     // The dashes of positive length that touch the subpath's start and its end.
     std::size_t head = SIZE_MAX, tail = SIZE_MAX;
     if (!(len > 0)) {  // a contour of no length: a dot if it starts in a dash
+      for (std::size_t k = 0; k < l.size() && e % 2 == 1 && l[e] == 0; ++k) e = (e + 1) % l.size();
       if (e % 2 == 0) emit(0, 0);
       continue;
     }
@@ -195,8 +197,8 @@ void draw_dashes(const Spline& spline, std::span<const Dash> dashes, const Span*
       // the path's start after its end (a Manim dash across a closed path's start).
       bool joins = false;
       if (joint && cut.from.t == 0 && points >= 2 && out.verbs.size() > verbs &&
-          out.verbs[verbs] == std::uint8_t(Verb::Move) && allclose(out.points[points], out.points[points - 2]) &&
-          allclose(out.points[points + 1], out.points[points - 1])) {
+          out.verbs[verbs] == std::uint8_t(Verb::Move) && allclose(out.points[points - 2], out.points[points]) &&
+          allclose(out.points[points - 1], out.points[points + 1])) {  // (previous end, next start), Manim's order
         const auto& sp = spline.subpaths()[spline.curves()[joint->index].subpath];
         joins = cut.from.index == sp.first || (joint->index == spline.size() - 1 && cut.from.index == 0);
       }

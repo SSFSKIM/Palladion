@@ -102,6 +102,7 @@ def canonical_key(points):
         anchors = np.concatenate([p[0::4], p[3::4]])
         c = (anchors.min(axis=0) + anchors.max(axis=0)) / 2
         p = p + (-c)
+        assert np.isfinite(p).all()  # shape_key.h: refused where the centring overflows
         h = p[:, 1].max() - p[:, 1].min()
         with np.errstate(divide="ignore", over="ignore"):
             k = np.float64(1.0) / h
