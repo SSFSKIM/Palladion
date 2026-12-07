@@ -48,7 +48,7 @@ def every_member() -> tuple[Scene, dict]:
     tracker.animate("value", to=(3.0, 0.0), during=b1)
     # A scale by 2 of the current value about the group's captured centre x.
     centre = a.read_box("anchor", 0, captured=True)
-    a.progress("scale", lambda p, x, y, z: (x * (1 + p), y + 0 * centre, z), during=b2)
+    a.progress("scale", lambda p, x, y, z: (x * (1 + p), y + centre, z), during=b2)
     a.translation = (curve.read_world(12), tracker.read("value", 1), 0.0)
     curve.warp(lambda p, x, y: (x + p * y, y), during=b2, smooth_handles=True)
     morph.morph_progress = 0.0
@@ -120,6 +120,12 @@ def test_every_member_round_trips_through_the_wire() -> None:
     graph = comp.Expr()
     leaves = [graph.Nodes(i).Index() for i in range(graph.NodesLength()) if graph.Nodes(i).Op() == fb.ExprOp.Read]
     assert sorted(leaves) == list(range(len(reads)))
+    # The expression path's second point's x is the leaf that reads the tracker's value.
+    x1 = graph.Nodes(src.Points().Outputs(2))
+    assert x1.Op() == fb.ExprOp.Read
+    r = comp.Reads(x1.Index())
+    assert (r.Node(), r.Channel(), r.Property(), r.Component(), r.Captured()) == (
+        at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 0, False)
 
     # Clips: a progress clip with its expression, a warp on Geometry.
     kinds = {}
@@ -129,6 +135,38 @@ def test_every_member_round_trips_through_the_wire() -> None:
     assert kinds[(at["a"], fb.PropertyId.Scale)] == [fb.ClipContent.ProgressClip]
     assert kinds[(at["e"], fb.PropertyId.Geometry)] == [fb.ClipContent.WarpClip]
     assert kinds[(at["t"], fb.PropertyId.Value)] == [fb.ClipContent.Tween]
+
+    # Their payloads: the progress clip's three outputs read Params 0..3 (progress,
+    # then the current x, y, z), its y the captured box; the warp's map and flag.
+    def clip_of(node, prop):
+        for t in range(comp.TracksLength()):
+            tr = comp.Tracks(t)
+            if (tr.Node(), tr.Property()) == (node, prop):
+                return tr.Clips(0)
+
+    def params(i):
+        n, out, stack = graph.Nodes(i), set(), [i]
+        while stack:
+            n = graph.Nodes(stack.pop())
+            if n.Op() == fb.ExprOp.Param:
+                out.add(n.Index())
+            for o in (n.A(), n.B(), n.C()):
+                if o != 0xFFFFFFFF:
+                    stack.append(o)
+        return out
+
+    pc = fb.ProgressClip()
+    c = clip_of(at["a"], fb.PropertyId.Scale)
+    pc.Init(c.Content().Bytes, c.Content().Pos)
+    outs = [pc.Value().Outputs(i) for i in range(pc.Value().OutputsLength())]
+    assert [params(o) for o in outs] == [{0, 1}, {2}, {3}]
+    assert any(graph.Nodes(i).Op() == fb.ExprOp.Read and comp.Reads(graph.Nodes(i).Index()).Captured()
+               for i in range(graph.NodesLength()))
+    wc = fb.WarpClip()
+    c = clip_of(at["e"], fb.PropertyId.Geometry)
+    wc.Init(c.Content().Bytes, c.Content().Pos)
+    assert wc.SmoothHandles() and wc.Map().OutputsLength() == 2
+    assert [params(wc.Map().Outputs(i)) for i in range(2)] == [{0, 1, 2}, {2}]
 
 
 def test_a_plain_path_keeps_todays_stroke() -> None:
@@ -141,6 +179,23 @@ def test_a_plain_path_keeps_todays_stroke() -> None:
     assert (p.Join(), p.Cap(), p.MiterLimit(), p.TrimMode(), p.Dash()) == (
         fb.LineJoin.Miter, fb.LineCap.Butt, 4.0, fb.TrimMode.Proportion, None)
     assert pkg.Composition().ReadsLength() == 0
+
+
+def test_a_read_names_its_node_by_identity() -> None:
+    class Same(Group):
+        def __eq__(self, other):
+            return isinstance(other, Same)
+
+        __hash__ = None
+
+    a, b = Same(key="a"), Same(key="b")
+    s = Scene(fps=30)
+    s.add(a, b, Path(*SQUARE, key="p"))
+    p = s.root.children[2]
+    p.opacity = a.read("opacity") + b.read("opacity")
+    pkg, _ = package(s)
+    comp = pkg.Composition()
+    assert sorted(comp.Reads(i).Node() for i in range(comp.ReadsLength())) == [1, 2]
 
 
 def test_a_read_is_never_concrete_in_python() -> None:
@@ -201,6 +256,10 @@ def one(member: str) -> Scene:
         s.add(a, z, Morph(a, z, during=b))
     elif member == "Glyph":
         s.add(Equation("x", Glyph((0, 1))))
+    elif member == "glyph_warp":
+        g = Glyph((0, 1))
+        g.warp(lambda p, x, y: (x, y * (1 + p)), during=b)
+        s.add(Equation("x", g))
     return s
 
 
@@ -208,6 +267,7 @@ def one(member: str) -> Scene:
     ("Read", "Read"), ("Tracker", "Tracker"), ("value", "value"), ("stroke_scale", "stroke_scale"),
     ("ProgressClip", "ProgressClip"), ("ExprPath", "ExprPath"), ("join", "join"), ("dash", "dash"),
     ("trim_start", "trim_start"), ("WarpClip", "WarpClip"), ("Morph", "Morph"), ("Glyph", "Glyph"),
+    ("glyph_warp", "WarpClip"),
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))

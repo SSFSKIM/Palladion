@@ -7,8 +7,8 @@ namespace palladion::eval {
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) {
   return refuse_path_ops_members(package, diagnostics);
 }
-bool prepare_path_ops(const schema::Path2D&, PathOpsPrep& out, const std::string&, std::int32_t,
-                      ir::Diagnostics&) {
+bool prepare_path_ops(const schema::Path2D&, const schema::Node&, bool, PathOpsPrep& out, const std::string&,
+                      std::int32_t, ir::Diagnostics&) {
   out = {};  // check_path_ops refused any trim or dash
   return true;
 }

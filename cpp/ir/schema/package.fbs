@@ -142,8 +142,8 @@ enum MorphRule : ubyte {
 }
 
 /// A morph (C3 AD8) from node `source`'s geometry and style at the start of timing
-/// interval `interval` to node `target`'s at its end, both taken before activation
-/// and expressed in this node's parent space. The build aligns them by `rule` into
+/// interval `interval`, taken before activation (C3 AD7), to node `target`'s
+/// evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
 /// Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
 /// `path_arc` radians) and style (in encoded sRGB).
 table Morph {

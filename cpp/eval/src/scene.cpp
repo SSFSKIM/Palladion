@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <set>
 #include <string>
 
 #include "palladion/eval/bake.h"
@@ -455,6 +456,7 @@ class Preparer {
   std::vector<NodeFacts> facts_;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
+  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart, TrimEnd or DashOffset track
 };
 
 bool Preparer::run(std::span<const double> inputs) {
@@ -529,6 +531,11 @@ bool Preparer::run(std::span<const double> inputs) {
 
   // Nodes, in order: parents before children.
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
+  if (const auto* tracks = comp_->tracks())
+    for (const S::Track* tr : *tracks)
+      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
+          tr->property() == S::PropertyId::DashOffset)
+        path_ops_tracked_.insert(tr->node());
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
@@ -666,7 +673,9 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
       p.fill_rule = path.fill_rule();
-      if (!source(i, path) || !prepare_path_ops(path, p.ops, name, std::int32_t(i), d_)) return false;
+      if (!source(i, path) || !prepare_path_ops(path, n, path_ops_tracked_.count(i) != 0, p.ops, name,
+                                                std::int32_t(i), d_))
+        return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) {
         // Trimmed or dashed: drawn inline from the resource's points (C3 V2).
         const auto bytes = e_.container->resource(path.source_as_PathResource()->data()->index());

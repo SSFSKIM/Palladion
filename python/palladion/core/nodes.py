@@ -126,7 +126,7 @@ class Tracked:
     def __int__(self): self._raise("int()")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
     channel ("property", "world", "anchor_box", "points_box"), the property id for
@@ -138,6 +138,15 @@ class ReadTarget:
     property: int
     component: int
     captured: bool
+
+    def _key(self) -> tuple:
+        return (id(self.node), self.channel, self.property, self.component, self.captured)
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, ReadTarget) and other.node is self.node and other._key() == self._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
 
     def __repr__(self) -> str:
         what = self.channel if self.channel != "property" else f"property {self.property}"
@@ -305,6 +314,19 @@ class _Shape(Node):
     stroke_color = Prop(P.StrokeColor, 3)
     stroke_opacity = Prop(P.StrokeOpacity, 1)
     stroke_width = Prop(P.StrokeWidth, 1)
+    geometry = Prop(P.Geometry, 0)
+
+    def warp(self, fn: Callable, *, during, smooth_handles: bool = False) -> Clip:
+        """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
+        clip's linear progress, (x, y) the point captured at the clip's start in the
+        coordinates of the node's embedding (C3 AD8). Traced, never stored."""
+        out = trace(fn, 3)
+        if len(out) != 2:
+            raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
+        clip = Clip(type(self).geometry, during, "warp", expr=out, smooth_handles=bool(smooth_handles),
+                    site=call_site())
+        self._clips.append(clip)
+        return clip
 
 
 FILL_RULES = {"nonzero": fb.FillRule.NonZero, "evenodd": fb.FillRule.EvenOdd}
@@ -334,7 +356,6 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
-    geometry = Prop(P.Geometry, 0)
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -345,18 +366,6 @@ class _Path2D(_Shape):
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")
         self.dash = dash
-
-    def warp(self, fn: Callable, *, during, smooth_handles: bool = False) -> Clip:
-        """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
-        clip's linear progress, (x, y) the point captured at the clip's start in the
-        coordinates of the node's embedding (C3 AD8). Traced, never stored."""
-        out = trace(fn, 3)
-        if len(out) != 2:
-            raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
-        clip = Clip(type(self).geometry, during, "warp", expr=out, smooth_handles=bool(smooth_handles),
-                    site=call_site())
-        self._clips.append(clip)
-        return clip
 
 
 class Path(_Path2D):

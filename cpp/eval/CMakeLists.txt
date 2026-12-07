@@ -7,7 +7,7 @@ pld_library(pld_eval
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/frame_snapshot.cpp src/resources.cpp
           src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp
-  PUBLIC_DEPS pld_ir)
+  PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
 pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld_eval)
@@ -20,6 +20,9 @@ pld_test(pld_eval_test
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), on packages built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp DEPS pld_ir_build)
+
+# C3 V2's path operations, glyph nodes and morphs on built packages.
+pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp DEPS pld_ir_build)
 
 # The closed-package slider test (K1.b): the SDK writes the package in a fixture
 # step, and the test reads it in a process with no Python (none on its PATH).
