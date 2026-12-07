@@ -638,8 +638,20 @@ TEST_P(Streams, KernelGeometryWithTwoShutterSteps) {
   EXPECT_NE(err.find("2 x 2"), std::string::npos) << err;
   const float leaves[2] = {1, 10};
   rhi::CommandEncoder* e2 = dev().beginCommands();
-  EXPECT_EQ(pp->record(*e2, *s, Grid{1, 4, 0, 1, 0, 1}, leaves).buffer, nullptr);
-  EXPECT_EQ(pp->record(*e2, *s, Grid{4, 1, 0, 1, 0, 1}, leaves).buffer, nullptr);
+  for (const Grid& bad_grid : {Grid{1, 4, 0, 1, 0, 1}, Grid{4, 1, 0, 1, 0, 1}}) {
+    const Outputs r = pp->record(*e2, *s, bad_grid, leaves);
+    EXPECT_EQ(r.buffer, nullptr);
+    EXPECT_NE(r.error.find("at least 2 x 2"), std::string::npos) << r.error;
+  }
+  // Size limits refuse loudly, before anything is allocated: samples per step (the
+  // dispatch size), and bytes (1000 steps of 2000 x 2000 samples, over 200 GB).
+  const Outputs wide = pp->record(*e2, *s, Grid{2049, 2049, 0, 1, 0, 1}, leaves);
+  EXPECT_EQ(wide.buffer, nullptr);
+  EXPECT_NE(wide.error.find("samples per step"), std::string::npos) << wide.error;
+  const std::vector<float> many(2 * 1000, 1.0f);
+  const Outputs deep = pp->record(*e2, *s, Grid{2000, 2000, 0, 1, 0, 1}, many);
+  EXPECT_EQ(deep.buffer, nullptr);
+  EXPECT_NE(deep.error.find("largest storage binding"), std::string::npos) << deep.error;
   dev().wait(dev().submit(e2));
 }
 

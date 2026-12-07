@@ -108,4 +108,14 @@ inline constexpr std::uint32_t kCellIndices = 6;
 // The draw stream as vertex attributes: Float3 position at 0, Float3 normal at 12, stride 24.
 inline constexpr std::uint32_t kDrawStride = 24;
 
+// Output size: per step, kSampleBytes per sample (A, B, F) and kCellBytes per cell (I), so
+// a job writes steps * (count * kSampleBytes + cells * kCellBytes) bytes in one buffer.
+// The pre-pass refuses (prepass.h) a job over the device's largest storage binding, or of
+// more than kMaxSamplesPerStep samples per step or kMaxSteps steps (the dispatch sizes every
+// Vulkan device takes: 65535 groups per dimension); nothing is truncated or split.
+inline constexpr std::uint32_t kSampleBytes = 4 * (2 * kStreamFloats + 1);
+inline constexpr std::uint32_t kCellBytes = 4 * kCellIndices;
+inline constexpr std::uint32_t kMaxSamplesPerStep = 65535u * kGroupSize;
+inline constexpr std::uint32_t kMaxSteps = 65535u;
+
 }  // namespace palladion::render::expr::abi

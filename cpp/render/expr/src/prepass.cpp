@@ -200,12 +200,32 @@ struct Prepass::Impl {
   Outputs record(rhi::CommandEncoder& enc, Surface& s, std::uint32_t mode, const Grid& grid,
                  std::span<const float> uv, std::span<const float> leaves, bool surface_normal) {
     Outputs o;
-    if (mode == abi::kModeGrid && grid.u * grid.v != 0 && !grid_size_ok(grid.u, grid.v, surface_normal)) return o;
+    const std::uint64_t samples = mode == abi::kModeGrid ? std::uint64_t(grid.u) * grid.v : uv.size() / 2;
+    if (mode == abi::kModeGrid && samples != 0 && !grid_size_ok(grid.u, grid.v, surface_normal)) {
+      o.error = std::string("a ") + (surface_normal ? "surface's grid is at least 2 x 2" : "curve's grid is at least 2 x 1") +
+                " samples (abi.h), not " + std::to_string(grid.u) + " x " + std::to_string(grid.v);
+      return o;
+    }
     const std::uint32_t lc = s.lowered.leaf_count;
-    o.steps = lc == 0 ? 1 : std::max<std::uint32_t>(1, static_cast<std::uint32_t>(leaves.size() / lc));
-    o.count = mode == abi::kModeGrid ? grid.u * grid.v : static_cast<std::uint32_t>(uv.size() / 2);
-    o.cells = mode == abi::kModeGrid && grid.v > 1 && grid.u > 1 ? (grid.u - 1) * (grid.v - 1) : 0;
-    if (!surface_normal) o.cells = 0;
+    const std::uint64_t steps = lc == 0 ? 1 : std::max<std::uint64_t>(1, leaves.size() / lc);
+    const std::uint64_t cells =
+        mode == abi::kModeGrid && surface_normal && samples != 0 ? std::uint64_t(grid.u - 1) * (grid.v - 1) : 0;
+    const std::uint64_t bytes = steps * (samples * abi::kSampleBytes + cells * abi::kCellBytes);
+    const std::uint64_t limit = dev.caps().maxStorageBufferBindingSize;
+    const std::string over = samples > abi::kMaxSamplesPerStep
+                                 ? "over " + std::to_string(abi::kMaxSamplesPerStep) + " samples per step"
+                             : steps > abi::kMaxSteps ? "over " + std::to_string(abi::kMaxSteps) + " steps"
+                             : bytes > limit
+                                 ? "over the device's largest storage binding, " + std::to_string(limit) + " bytes"
+                                 : "";
+    if (!over.empty()) {
+      o.error = "the pre-pass job of " + std::to_string(samples) + " samples x " + std::to_string(steps) +
+                " steps (" + std::to_string(bytes) + " bytes of output) is " + over;
+      return o;
+    }
+    o.steps = static_cast<std::uint32_t>(steps);
+    o.count = static_cast<std::uint32_t>(samples);
+    o.cells = static_cast<std::uint32_t>(cells);
 
     using namespace rhi;
     s.job = grow(s.job, s.job_cap, abi::kJobWords * 4, kBufStorage | kBufCopyDst, "expr job", s);
@@ -247,7 +267,11 @@ struct Prepass::Impl {
     if (o.count == 0) return o;  // nothing to evaluate: no pass, so none declares a write it does not make
 
     ComputePipeline* eval = s.kernel ? pipeline(*s.kernel) : interp;
-    if (!eval) return {};
+    if (!eval) {
+      Outputs r;
+      r.error = s.kernel->error;
+      return r;
+    }
     BindGroup* groups[] = {s.group};
     const std::uint32_t gx = (o.count + abi::kGroupSize - 1) / abi::kGroupSize;
     std::size_t t = 0;

@@ -72,6 +72,9 @@ struct Outputs {
   /// With PrepassOptions::bench.timestamps: the encoder's timestamps before the evaluation
   /// pass, between it and the fix-up pass, and after (Device::readTimestamps); else ~0u.
   std::array<std::uint32_t, 3> timestamps{~0u, ~0u, ~0u};
+  /// Why nothing was recorded (then `buffer` is null): a grid size or a job size abi.h
+  /// refuses. Empty when the job was recorded, an empty grid included.
+  std::string error;
   std::uint64_t draw_offset(std::uint32_t step) const;        // bytes: P, N per sample (abi::kDrawStride)
   std::uint64_t derivative_offset(std::uint32_t step) const;  // bytes: dP/du, dP/dv per sample
   std::uint64_t flags_offset(std::uint32_t step) const;       // bytes: a uint per sample
@@ -99,7 +102,8 @@ class Prepass {
 
   /// Records the evaluation and fix-up passes over the grid for every step of `leaves`
   /// (KernelGeometry.params' encoding: leaf_count values, or leaf_count x steps). A grid
-  /// of a size abi.h refuses records nothing and returns Outputs with no buffer. A
+  /// or job of a size abi.h refuses records nothing and returns Outputs with no buffer
+  /// and the reason in Outputs::error. A
   /// surface is recorded at most once per submission: its uploads land before the next
   /// submission, so a second recording into the same encoder would overwrite the first's.
   Outputs record(rhi::CommandEncoder& encoder, Surface& surface, const Grid& grid, std::span<const float> leaves);
