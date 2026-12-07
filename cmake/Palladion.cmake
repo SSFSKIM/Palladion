@@ -36,12 +36,12 @@ set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEP
 file(GLOB _pld_lock_fragments CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/deps.d/*.lock")
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_pld_lock_fragments})
 if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INSTALL STREQUAL PALLADION_INSTALL)
-  # Forget every cached path into the old install's packages so find_package
-  # looks again (packages are immutable, so only a changed one moves).
-  get_filename_component(_pld_platform_root "${PALLADION_CONFIGURED_INSTALL}" DIRECTORY)
+  # Forget every find result (find_package, find_library, pkg-config's own
+  # bookkeeping) so the new install's packages are found; CMake's own entries
+  # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND "${${v}}" MATCHES "^${_pld_platform_root}/")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v STREQUAL "PALLADION_SANITIZE")
       unset(${v} CACHE)
     endif()
   endforeach()

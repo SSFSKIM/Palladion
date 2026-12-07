@@ -94,10 +94,22 @@ TEST(GpuSmoke, VulkanComputeReadback) {
   VkResult r = vkCreateInstance(&ici, nullptr, &inst);
   if (r == VK_ERROR_INCOMPATIBLE_DRIVER && !require_gpu()) GTEST_SKIP() << "no Vulkan driver";
   VK_OK(r);
+  // The messenger in pNext covers only vkCreateInstance/vkDestroyInstance; this one
+  // counts every error the layer reports from here on (device, dispatch, sync).
+  auto create_messenger = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+      vkGetInstanceProcAddr(inst, "vkCreateDebugUtilsMessengerEXT"));
+  auto destroy_messenger = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+      vkGetInstanceProcAddr(inst, "vkDestroyDebugUtilsMessengerEXT"));
+  ASSERT_TRUE(create_messenger && destroy_messenger);
+  VkDebugUtilsMessengerCreateInfoEXT live = dbg;
+  live.pNext = nullptr;
+  VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+  VK_OK(create_messenger(inst, &live, nullptr, &messenger));
 
   uint32_t ndev = 0;
   vkEnumeratePhysicalDevices(inst, &ndev, nullptr);
   if (ndev == 0) {
+    destroy_messenger(inst, messenger, nullptr);
     vkDestroyInstance(inst, nullptr);
     if (require_gpu()) FAIL() << "no Vulkan physical device";
     GTEST_SKIP() << "no Vulkan physical device";
@@ -259,6 +271,7 @@ TEST(GpuSmoke, VulkanComputeReadback) {
   vkDestroyBuffer(dev, buf, nullptr);
   vkFreeMemory(dev, mem, nullptr);
   vkDestroyDevice(dev, nullptr);
+  destroy_messenger(inst, messenger, nullptr);
   vkDestroyInstance(inst, nullptr);
   EXPECT_EQ(g_errors, 0) << "validation reported errors";
 }

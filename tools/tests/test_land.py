@@ -17,8 +17,14 @@ ssh = "mini"
 status = "premerge (mac)"
 [host.linux]
 ci = "ubuntu-22.04"
+[host.l4]
+ssh = "palladion-l4"
+status = "premerge (l4)"
+[host.cross]
+ssh = "palladion-l4"
+status = "premerge (cross)"
 """
-GREEN = {"premerge (mac)": "success"}
+GREEN = {"premerge (mac)": "success", "premerge (l4)": "success", "premerge (cross)": "success"}
 GREEN_CHECKS = {"premerge (linux)": "success"}
 
 
@@ -113,15 +119,42 @@ def test_lands_a_green_head_with_a_merge_commit_and_levels_local_main(world):
     assert sh("git", "rev-parse", "main", cwd=world.main).stdout.strip() == merged
 
 
-def test_refuses_without_every_context_green_and_owe_excuses_one(world):
+def test_refuses_without_every_context_green_and_owe_excuses_only_the_l4(world):
     wt, head = world.branch("a")
+    world.green(head, statuses={"premerge (mac)": "success"})
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "premerge (l4) (status absent)" in r.stderr
+    r = world.land(wt, "a", "--owe", "mac")
+    assert r.returncode != 0 and "only l4 may be owed" in r.stderr
+    r = world.land(wt, "a", "--owe", "l4")  # the L4's machine also runs the cross jobs
+    assert r.returncode == 0, r.stderr
+    assert "Owed: premerge (l4), premerge (cross)" in r.stdout
+    assert world.gh_state()["comments"][0][1].startswith("Owed: premerge (l4)")
+
+
+def test_a_status_cannot_stand_in_for_the_hosted_check(world):
+    wt, head = world.branch("a")
+    world.green(head, statuses={**GREEN, "premerge (linux)": "success"}, checks={})
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "premerge (linux) (check run absent)" in r.stderr
+
+
+def test_a_candidate_cannot_drop_a_context_trunk_requires(world):
+    weaker = "\n".join(l for l in HOSTS.splitlines() if not l.startswith("status"))
+    wt, head = world.branch("a", "ci/hosts.toml", weaker)
     world.green(head, statuses={})
     r = world.land(wt, "a")
-    assert r.returncode != 0 and "premerge (mac) (absent)" in r.stderr
-    r = world.land(wt, "a", "--owe", "mac")
-    assert r.returncode == 0, r.stderr
-    assert "Owed: premerge (mac)" in r.stdout
-    assert world.gh_state()["comments"][0][1].startswith("Owed: premerge (mac)")
+    assert r.returncode != 0 and "premerge (mac) (status absent)" in r.stderr
+
+
+def test_a_code_file_moved_into_docs_on_main_still_forces_a_retest(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    sh("git", "mv", "src.txt", "docs/src.txt", cwd=world.main)
+    world.commit(world.main, "move code into docs")
+    sh("git", "push", "-q", "origin", "main", cwd=world.main)
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "src.txt" in r.stderr
 
 
 def test_second_candidate_on_one_tip_waits_until_it_merged_main_and_passed_again(world):

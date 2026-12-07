@@ -138,6 +138,47 @@ def test_timeout_fails_the_job(repo, tmp_path):
     assert "timed out" in r.stdout
 
 
+def test_a_deadline_fails_the_job_even_when_the_shell_exits_zero(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "leaky"
+        hosts = ["a"]
+        timeout = 0.03
+        run = "(sleep 30) & exit 0"
+    """)
+    r, status, _ = run(repo, tmp_path, "leaky")
+    assert r.returncode == 1 and status[("leaky", "a")] == "fail" and "timed out" in r.stdout
+
+
+def test_group_membership_is_per_entry(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        run = "echo premerge-entry"
+        groups = ["premerge"]
+    """)
+    write(repo, "ci/jobs.d/k1.toml", """
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        run = "echo outside-entry"
+    """)
+    r, status, rd = run(repo, tmp_path, "premerge")
+    log = (rd / "a" / "unit" / "log.txt").read_text()
+    assert "premerge-entry" in log and "outside-entry" not in log
+    r, status, rd = run(repo, tmp_path, "unit")
+    assert "outside-entry" in (rd / "a" / "unit" / "log.txt").read_text()
+
+
+def test_post_refuses_filters_and_dirty_trees(repo):
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "u"\nhosts = ["a"]\nrun = "true"\ngroups = ["premerge"]\n')
+    r = gate(repo, "run", "premerge", "--post", "--skip-consumers")
+    assert r.returncode != 0 and "no filter or resume" in r.stderr
+    r = gate(repo, "run", "premerge", "--post")
+    assert r.returncode != 0 and "clean worktree" in r.stderr
+
+
 def test_resume_skips_nodes_that_already_passed(repo, tmp_path):
     write(repo, "ci/jobs.d/k0.toml", """
         [[job]]
@@ -162,6 +203,8 @@ def test_resume_skips_nodes_that_already_passed(repo, tmp_path):
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nneeds = ["nope"]\n', "needs unknown job"),
     ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nconsumes = [{job = "x", hosts = ["b"]}]\n', "does not run"),
     ('[[job]]\nname = "premerge"\nhosts = ["a"]\nrun = "true"\ngroups = ["premerge"]\n', "both a group and a job"),
+    ('[[job]]\nname = "y"\nhosts = ["b"]\nrun = "true"\n[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n'
+     'needs = ["y"]\n', "which does not run on a"),
 ])
 def test_job_file_mistakes_are_named(repo, text, message):
     write(repo, "ci/jobs.d/bad.toml", text)

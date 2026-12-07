@@ -201,8 +201,6 @@ bin = ["bin/vulkaninfo", "bin/spirv-cross", "bin/spirv-val", "bin/spirv-dis", "b
        "bin/spirv-as", "bin/glslangValidator"]
 exclude = ["lib/libshaderc*", "lib/libslang*", "lib/slang-*", "lib/libgfx*", "bin/slangc*",
            "bin/slangd", "lib/libdxcompiler*", "lib/cmake/slang", "include/slang*"]
-seed_env = "PALLADION_SEED_VULKAN_SDK"
-seed_check = { file = "include/vulkan/vulkan_core.h", contains = "#define VK_HEADER_VERSION 363" }
 env = { VULKAN_SDK = "{prefix}", VK_ADD_LAYER_PATH = "{prefix}/share/vulkan/explicit_layer.d" }
 [dep.macos-arm64]
 kind = "lunarg-macos"

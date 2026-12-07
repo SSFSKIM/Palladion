@@ -16,6 +16,8 @@ Files are compared by content, and only changed files are written, so a build
 directory on the remote side rebuilds only what changed. Files that an earlier
 sync wrote and this one does not carry are deleted; nothing else on the remote
 side is (build/, caches). Different worktrees use different directories.
+`.pld-sync-commit` there records what the last sync carried (a sha, or
+"worktree"), so a gate run that posts statuses notices a sync that replaced it.
 """
 
 from __future__ import annotations
@@ -77,7 +79,8 @@ def sync(target: str, commit: str | None) -> None:
         prune = (f"cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
                  f"if [ -f {MANIFEST} ]; then sort {MANIFEST} > {MANIFEST}.old.s; sort {MANIFEST}.new > {MANIFEST}.new.s; "
                  f"comm -23 {MANIFEST}.old.s {MANIFEST}.new.s | while IFS= read -r f; do rm -f -- \"$f\"; done; "
-                 f"rm -f {MANIFEST}.old.s {MANIFEST}.new.s; fi; mv {MANIFEST}.new {MANIFEST}")
+                 f"rm -f {MANIFEST}.old.s {MANIFEST}.new.s; fi; mv {MANIFEST}.new {MANIFEST} && "
+                 f"printf '%s\\n' {shlex.quote(commit or 'worktree')} > .pld-sync-commit")
         subprocess.run([*SSH, target, prune], input=lst.read_bytes(), check=True)
 
 

@@ -77,20 +77,29 @@ def relock(argv: list[str]) -> None:
     sys.exit(r.returncode)
 
 
-def green_contexts(sha: str, cwd: Path) -> dict[str, str]:
-    """context -> state, from commit statuses and check runs on `sha` (latest of each)."""
-    out: dict[str, str] = {}
+def commit_states(sha: str, cwd: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """(statuses, check runs) on `sha`: name -> state of the latest of each, kept apart so
+    a status can never stand in for the hosted check, nor a check run for a status."""
+    statuses: dict[str, str] = {}
     st = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/commits/{sha}/status", cwd=cwd))
     for s in st.get("statuses", []):  # newest first
-        out.setdefault(s["context"], s["state"])
+        statuses.setdefault(s["context"], s["state"])
+    checks: dict[str, str] = {}
     runs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?per_page=100", cwd=cwd))
     for c in sorted(runs.get("check_runs", []), key=lambda c: c.get("started_at") or "", reverse=True):
-        if c["name"] not in out:
-            out[c["name"]] = c["conclusion"] if c["status"] == "completed" else c["status"]
-    return out
+        if c["name"] not in checks:
+            checks[c["name"]] = c["conclusion"] if c["status"] == "completed" else c["status"]
+    return statuses, checks
 
 
-def config_at(sha: str, cwd: Path) -> gate.Config:
+# The one exception FD2 grants: the L4 is down. Its machine's contexts (the l4 and
+# cross hosts both run there) are then owed; nothing else may be waived.
+OWABLE = {"l4"}
+
+
+def config_at(sha: str, cwd: Path) -> gate.Config | None:
+    if not git("ls-tree", "--name-only", sha, "ci/hosts.toml", cwd=cwd):
+        return None
     names = git("ls-tree", "--name-only", f"{sha}:ci/jobs.d", cwd=cwd).split()
     sources = {"ci/hosts.toml": git("show", f"{sha}:ci/hosts.toml", cwd=cwd)}
     for n in names:
@@ -125,20 +134,38 @@ def land(a) -> int:
     if git("rev-parse", "FETCH_HEAD", cwd=main_co) != head:
         raise Refused("the pull request's head moved while landing; run again")
 
-    required = gate.required_contexts(config_at(head, main_co))
-    owed = [f"premerge ({h})" for h in a.owe]
-    for o in owed:
-        if o not in required:
-            raise Refused(f"--owe: {o!r} is not a required context ({', '.join(required)})")
-    states = green_contexts(head, main_co)
-    missing = [f"{c} ({states.get(c, 'absent')})" for c in required if c not in owed and states.get(c) != "success"]
+    # The policy is trunk's: the candidate may add contexts, never remove one.
+    want_checks: list[str] = []
+    want_statuses: list[str] = []
+    owed: list[str] = []
+    for cfg in (config_at("origin/main", main_co), config_at(head, main_co)):
+        if cfg is None:
+            continue
+        for c in gate.required_checks(cfg):
+            want_checks += [c] if c not in want_checks else []
+        for c in gate.required_statuses(cfg):
+            want_statuses += [c] if c not in want_statuses else []
+        for h in a.owe:
+            if h not in OWABLE:
+                raise Refused(f"--owe {h}: only {', '.join(sorted(OWABLE))} may be owed (FD2: the L4 is down)")
+            ssh = cfg.hosts.get(h, {}).get("ssh")
+            owed += [spec["status"] for spec in cfg.hosts.values()
+                     if ssh and spec.get("ssh") == ssh and spec.get("status") and spec["status"] not in owed]
+    if not want_checks or not want_statuses:
+        raise Refused("no premerge contexts are defined (ci/hosts.toml)")
+    statuses, checks = commit_states(head, main_co)
+    missing = [f"{c} (check run {checks.get(c, 'absent')})" for c in want_checks if checks.get(c) != "success"]
+    missing += [f"{c} (status {statuses.get(c, 'absent')})" for c in want_statuses
+                if c not in owed and statuses.get(c) != "success"]
     if missing:
         raise Refused(f"not green on {head[:12]}: {', '.join(missing)}. Run `tools/gate run premerge --post` "
                       f"on that commit and wait for the hosted check")
 
-    base = git("merge-base", head, "origin/main", cwd=main_co)
-    moved = [p for p in git("diff", "--name-only", base, "origin/main", cwd=main_co).splitlines()
-             if not p.startswith("docs/")]
+    # Every commit of origin/main the head lacks, one by one, renames as delete + add,
+    # so a revert or a move into docs/ cannot hide a change to code.
+    moved = sorted({p for p in git("log", "--no-merges", "--format=", "--name-only", "--no-renames",
+                                   f"{head}..origin/main", cwd=main_co).splitlines()
+                    if p and not p.startswith("docs/")})
     if moved:
         raise Refused(f"origin/main has changes outside docs/ that {head[:12]} lacks ({', '.join(moved[:5])}"
                       f"{' ...' if len(moved) > 5 else ''}): merge main into the branch, push, and pass premerge again")

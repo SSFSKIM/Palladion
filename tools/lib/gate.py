@@ -142,6 +142,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         for n in e.needs:
             if n not in cfg.jobs:
                 raise GateError(f"{e.source}: job {e.name!r} needs unknown job {n!r}")
+            for h in e.hosts:
+                if h not in cfg.job_hosts(n):
+                    raise GateError(f"{e.source}: job {e.name!r} on {h} needs {n!r}, which does not run on {h}")
         for c in e.consumes:
             if c["job"] not in cfg.jobs:
                 raise GateError(f"{e.source}: job {e.name!r} consumes unknown job {c['job']!r}")
@@ -161,6 +164,7 @@ class Node:
     entries: list[Entry]
     deps: list[tuple[str, str]] = field(default_factory=list)
     inputs: list[tuple[str, str]] = field(default_factory=list)  # (job, host) whose artifacts it consumes
+    group: str | None = None  # run only the entries in this group (the job came in through it)
     status: str = "pending"  # pending | pass | fail | skip
     reason: str = ""
     seconds: float = 0.0
@@ -170,43 +174,50 @@ class Node:
         return (self.job, self.host)
 
 
+def entries_for(cfg: Config, job: str, host: str, group: str | None) -> list[Entry]:
+    return [e for e in cfg.jobs[job] if host in e.hosts and (group is None or group in e.groups)]
+
+
 def plan(cfg: Config, names: list[str], hosts: list[str]) -> dict[tuple[str, str], Node]:
-    jobs: list[str] = []
+    jobs: list[tuple[str, str | None]] = []  # (job, group it was selected through)
     for n in names:
         if n in cfg.groups:
-            jobs += [j for j in cfg.groups[n] if j not in jobs]
+            jobs += [(j, n) for j in cfg.groups[n]]
         elif n in cfg.jobs:
-            if n not in jobs:
-                jobs.append(n)
+            jobs.append((n, None))
         else:
             raise GateError(f"no job or group named {n!r} (tools/gate list)")
+    # A job named explicitly runs all its entries; one selected through a group, its members.
+    jobs = [(j, g) for j, g in jobs if g is None or (j, None) not in jobs]
     nodes: dict[tuple[str, str], Node] = {}
     skipped: dict[tuple[str, str], str] = {}
 
-    def add(job: str, host: str) -> None:
+    def add(job: str, host: str, group: str | None) -> None:
         if (job, host) in nodes:
             return
-        entries = [e for e in cfg.jobs[job] if host in e.hosts]
-        node = Node(job, host, entries)
+        entries = entries_for(cfg, job, host, group)
+        if not entries:  # the group has no entry of this job here: run them all
+            group = None
+            entries = entries_for(cfg, job, host, None)
+        node = Node(job, host, entries, group=group)
         nodes[(job, host)] = node
         for e in entries:
             for n in e.needs:
-                if host in cfg.job_hosts(n):
-                    add(n, host)
-                    node.deps.append((n, host))
+                add(n, host, group)
+                node.deps.append((n, host))
             for c in e.consumes:
                 for ch in c["hosts"]:
                     if ch in hosts:
-                        add(c["job"], ch)
+                        add(c["job"], ch, group)
                         node.deps.append((c["job"], ch))
                         node.inputs.append((c["job"], ch))
                     else:
                         skipped[(job, host)] = f"consumes {c['job']}@{ch}, and {ch} is not among the hosts run"
 
-    for j in jobs:
+    for j, g in jobs:
         for h in cfg.job_hosts(j):
-            if h in hosts:
-                add(j, h)
+            if h in hosts and entries_for(cfg, j, h, g):
+                add(j, h, g)
     for k, why in skipped.items():
         nodes[k].status, nodes[k].reason = "skip", why
     # cycle check
@@ -267,20 +278,44 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
         log(f"=== {job}@{host} [{e.source}] $ {e.run}\n")
         proc = subprocess.Popen([str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run], cwd=root,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        killer = threading.Timer(e.timeout * 60, lambda p=proc: os.killpg(p.pid, signal.SIGKILL))
+        expired = threading.Event()
+
+        def expire(p=proc):
+            expired.set()
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        killer = threading.Timer(e.timeout * 60, expire)
         killer.start()
         try:
             for line in iter(proc.stdout.readline, b""):
                 log(line.decode(errors="replace"))
             rc = proc.wait()
         finally:
-            timed_out = not killer.is_alive() and proc.returncode is not None and proc.returncode < 0
             killer.cancel()
-        if timed_out:
+        if expired.is_set():
             return "fail", f"timed out after {e.timeout:g} min ({e.source})"
         if rc != 0:
             return "fail", f"exit {rc} ({e.source})"
     return "pass", ""
+
+
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def check_run_id(run_id: str) -> None:
+    if not RUN_ID_RE.match(run_id):
+        raise GateError(f"bad run id {run_id!r}")
+
+
+def synced_commit() -> str:
+    """What tools/on last synced into this checkout: a commit sha, or "worktree"."""
+    try:
+        return (ROOT / ".pld-sync-commit").read_text().strip()
+    except OSError:
+        return ""
 
 
 def take_slot(slots: int):
@@ -304,8 +339,9 @@ def take_slot(slots: int):
 
 def cmd_exec(a) -> int:
     """Remote half: run one node on this machine (called through tools/on)."""
+    check_run_id(a.run_id)
     cfg = load_config(ROOT)
-    entries = [e for e in cfg.jobs[a.job] if a.host in e.hosts]
+    entries = entries_for(cfg, a.job, a.host, a.group)
     d = node_dir(RUNS_ROOT / a.run_id, a.host, a.job)
     d.mkdir(parents=True, exist_ok=True)
     slot = take_slot(int(cfg.hosts[a.host].get("slots", 1)))
@@ -316,7 +352,13 @@ def cmd_exec(a) -> int:
             sys.stdout.write(s)
             sys.stdout.flush()
         t0 = time.time()
-        status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id)
+        if a.expect_commit and synced_commit() != a.expect_commit:
+            status, reason = "fail", "the checkout here is no longer the commit under test (another sync replaced it)"
+        else:
+            status, reason = execute_here(ROOT, a.job, a.host, entries, d, log, a.run_id)
+            if a.expect_commit and synced_commit() != a.expect_commit:
+                status, reason = "fail", "the checkout here was replaced by another sync while the job ran"
+        log(f"=== {status} {reason}\n")
     slot.close()
     write_status(d, {"job": a.job, "host": a.host, "status": status, "reason": reason, "seconds": time.time() - t0})
     prune_runs(RUNS_ROOT)
@@ -333,7 +375,8 @@ class Machine:
         self.commit = commit  # sync this commit's files instead of the working tree
         self.synced = False
 
-    def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log) -> tuple[str, str]:
+    def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
+                 slots: int) -> tuple[str, str]:
         if self.ssh is None:
             inputs = d / "inputs"
             for (j, h) in node.inputs:
@@ -341,11 +384,15 @@ class Machine:
                 link.parent.mkdir(parents=True, exist_ok=True)
                 if not link.exists():
                     link.symlink_to(node_dir(run_dir, h, j) / "artifacts")
-            return execute_here(root, node.job, node.host, node.entries, d, log, run_id)
+            slot = take_slot(slots)
+            try:
+                return execute_here(root, node.job, node.host, node.entries, d, log, run_id)
+            finally:
+                slot.close()
         on = [str(root / "tools/on"), node.host]
         if not self.synced:
             sync = ["--commit", self.commit] if self.commit else []
-            r = subprocess.run([*on, *sync, "true"], capture_output=True, text=True)
+            r = bounded([*on, *sync, "true"], TRANSFER_TIMEOUT)
             log(r.stdout + r.stderr)
             if r.returncode:
                 return "fail", f"could not sync to {self.ssh}"
@@ -353,14 +400,20 @@ class Machine:
         remote = f".local/share/palladion-gate/runs/{run_id}/{node.host}/{node.job}"
         for (j, h) in node.inputs:
             src = node_dir(run_dir, h, j) / "artifacts"
-            dst = f"{self.ssh}:{remote}/inputs/{j}/{h}/"
-            subprocess.run(["ssh", "-o", "BatchMode=yes", self.ssh, f"mkdir -p {shlex.quote(remote + '/inputs/' + j + '/' + h)}"], check=False)
-            r = subprocess.run(["rsync", "-a", f"{src}/", dst], capture_output=True, text=True)
+            r = bounded([*SSH, self.ssh, f"mkdir -p {shlex.quote(f'{remote}/inputs/{j}/{h}')}"], TRANSFER_TIMEOUT)
+            if r.returncode == 0:
+                r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{src}/", f"{self.ssh}:{remote}/inputs/{j}/{h}/"],
+                            TRANSFER_TIMEOUT)
             if r.returncode:
-                log(r.stderr)
+                log(r.stdout + r.stderr)
                 return "fail", f"could not send {j}@{h}'s artifacts to {self.ssh}"
         timeout = sum(e.timeout for e in node.entries) * 60 + 300
         cmd = [*on, "--no-sync", "tools/gate", "exec", node.job, "--host", node.host, "--run-id", run_id]
+        if node.group:
+            cmd += ["--group", node.group]
+        if self.commit:
+            cmd += ["--expect-commit", self.commit]
+        cmd = [*on, "--no-sync", " ".join(shlex.quote(x) for x in cmd[len(on) + 1:])]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         killer = threading.Timer(timeout, lambda: os.killpg(proc.pid, signal.SIGKILL))
         killer.start()
@@ -370,14 +423,29 @@ class Machine:
             rc = proc.wait()
         finally:
             killer.cancel()
-        (d / "artifacts").mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["rsync", "-a", f"{self.ssh}:{remote}/artifacts/", f"{d}/artifacts/"],
-                           capture_output=True, text=True)
+        art = d / "artifacts"
+        shutil.rmtree(art, ignore_errors=True)
+        art.mkdir(parents=True)
+        r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
+                    TRANSFER_TIMEOUT)
+        if rc != 0:
+            return "fail", f"remote exit {rc}"
         if r.returncode:
             log(f"(fetching artifacts from {self.ssh} failed: {r.stderr.strip()})\n")
-        if rc == 0:
-            return "pass", ""
-        return "fail", f"remote exit {rc}"
+            return "fail", f"could not fetch the artifacts from {self.ssh}"
+        return "pass", ""
+
+
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30",
+       "-o", "ServerAliveCountMax=4"]
+TRANSFER_TIMEOUT = 30 * 60
+
+
+def bounded(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f} s: {cmd[0]}\n")
 
 
 # ------------------------------------------------------------------ run
@@ -420,19 +488,26 @@ def cmd_run(a) -> int:
 
     head, dirty = head_and_dirty(ROOT)
     if a.post:
-        if "premerge" not in a.names:
-            raise GateError("--post is for `tools/gate run premerge`")
+        if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir:
+            raise GateError("--post runs exactly `tools/gate run premerge --post`: a status says the whole of "
+                            "premerge ran on that host's own machine, so no filter or resume goes with it")
         if dirty:
             raise GateError("--post needs a clean worktree (no changes, no untracked files): "
                             "a status says what one exact commit did")
         if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}", "--silent"], cwd=ROOT,
                           capture_output=True).returncode:
             raise GateError(f"--post: {head[:12]} is not on GitHub yet; push it first")
-    run_id = time.strftime("%Y%m%d-%H%M%S") + f"-{ROOT.name}-{head[:7]}"
-    run_dir = Path(a.run_dir).resolve() if a.run_dir else RUNS_ROOT / run_id
-    if a.run_dir:
-        run_id = run_dir.name
+    run_dir = Path(a.run_dir).resolve() if a.run_dir else None
+    id_file = run_dir / "run-id" if run_dir else None
+    if a.resume and id_file and id_file.is_file():
+        run_id = id_file.read_text().strip()
+    else:  # unique per run, never derived from the log directory: remote paths are keyed by it
+        run_id = (time.strftime("%Y%m%d-%H%M%S") + f"-{re.sub(r'[^A-Za-z0-9._-]', '_', ROOT.name)}-{head[:7]}"
+                  + f"-{os.getpid()}")
+    check_run_id(run_id)
+    run_dir = run_dir or RUNS_ROOT / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "run-id").write_text(run_id + "\n")
     if not a.run_dir:
         prune_runs(RUNS_ROOT)
 
@@ -461,7 +536,7 @@ def cmd_run(a) -> int:
     order = list(nodes)
 
     def ready(n: Node) -> bool:
-        return all(nodes[d].status != "pending" for d in n.deps)
+        return all(nodes[d].status in ("pass", "fail", "skip") for d in n.deps)
 
     def worker(mkey: str, m: Machine) -> None:
         while True:
@@ -493,7 +568,8 @@ def cmd_run(a) -> int:
                     if a.verbose:
                         sys.stdout.write(s)
                 try:
-                    status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log)
+                    status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log,
+                                                int(cfg.hosts[n.host].get("slots", 1)))
                 except Exception as e:  # a tool failure is a job failure, never a hang
                     status, reason = "fail", f"gate error: {e!r}"
                     log(reason + "\n")
@@ -627,6 +703,8 @@ def render_workflow(cfg: Config) -> str:
             "    timeout-minutes: 180",
             "    steps:",
             "      - uses: actions/checkout@v7",
+            "        with:",
+            "          ref: ${{ github.event.pull_request.head.sha || github.sha }}",
             *cache_steps(),
             "      - run: tools/bootstrap",
             f"      - run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
@@ -682,9 +760,14 @@ def cache_save_steps() -> list[str]:
     ]
 
 
-def required_contexts(cfg: Config) -> list[str]:
-    """What tools/land requires green on a pull request's head: hosted checks and posted statuses."""
-    out = [f"premerge ({h})" for h, spec in cfg.hosts.items() if spec.get("ci")]
+def required_checks(cfg: Config) -> list[str]:
+    """Check runs tools/land requires green: the hosted workflow's jobs."""
+    return [f"premerge ({h})" for h, spec in cfg.hosts.items() if spec.get("ci")]
+
+
+def required_statuses(cfg: Config) -> list[str]:
+    """Commit statuses tools/land requires green: what `run premerge --post` sets."""
+    out: list[str] = []
     for spec in cfg.hosts.values():
         if spec.get("status") and spec["status"] not in out:
             out.append(spec["status"])
@@ -731,6 +814,8 @@ def main(argv=None) -> int:
     p.add_argument("job")
     p.add_argument("--host", required=True)
     p.add_argument("--run-id", required=True)
+    p.add_argument("--group")
+    p.add_argument("--expect-commit")
     p.set_defaults(fn=cmd_exec)
     p = sub.add_parser("ci-workflow", help=f"write {WORKFLOW} from ci/hosts.toml")
     p.add_argument("--check", action="store_true", help="fail if the committed file differs")
