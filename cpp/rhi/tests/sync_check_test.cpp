@@ -177,6 +177,8 @@ public:
     // sampled by the fragment stage; a compute pass sampling it.
     int idleNativeColorAttachment();
     int idleNativeFragmentSample();
+    int idleNativeComputeSample();
+    int idleComputeSample();  // a compute pass that dispatches nothing
     int computeSample();
     int depthWrite();  // a render pass that tests and writes the depth attachment
     int upload(int r);  // r: a buffer, or 2 for the colour texture
@@ -768,6 +770,18 @@ int Recording::idleNativeFragmentSample() {
          0, true);
     return passes;
 }
+int Recording::idleNativeComputeSample() {
+    pass({{declared(&color, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled), kColor,
+           {shaderPlace(kComputeShading, false, false, false)}}},
+         0, true);
+    return passes;
+}
+int Recording::idleComputeSample() {
+    pass({{declared(&color, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled), kColor,
+           {shaderPlace(kComputeShading, false, false, false)}}},
+         0);
+    return passes;
+}
 int Recording::computeSample() {
     pass({{declared(&color, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled), kColor,
            {shaderPlace(kComputeShading, false, false, false)}}},
@@ -1122,25 +1136,36 @@ Outcome judge(const Config& c, uint32_t seed) {
 }
 
 // A transition finding of the shape the model's V2b leaves open (the V2b paragraph, task-4 report): the earlier end is
-// a layout transition T1, and another transition of the same image follows it on that queue before the later end. The
-// two transitions order each other only, so the later use is ordered after T1 only through work that ran after T1 in
-// its second scope, which the derivation does not see. Every other finding is direct: the one layout change before the
-// later use did not order it, which its barrier's scope always can (the widening).
+// a layout transition T1; another transition of the same image follows it on that queue before the later end; and no
+// work runs on that queue in T1's second scope (its stages and the logically later ones) after T1 and before the later
+// end, outside the later end's own pass (where no barrier can go). T1 and the later transition order each other only,
+// so nothing a barrier could chain through ran after T1: no legal barrier orders T1 before the later use. Every other
+// finding is direct: some barrier would have ordered it, and the derivation left it unordered.
 bool throughALaterTransition(const sc::Program& p, const sc::Violation& v) {
     if (!v.earlier.transition) return false;
+    using namespace sc::vk;
+    const uint32_t order[] = {VertexInput, VertexShader, EarlyFragmentTests, FragmentShader, LateFragmentTests,
+                              ColorAttachmentOutput};  // sync_model.cpp's kGraphicsOrder
+    uint32_t scope = p.events[size_t(v.earlier.event)].submission.commands[size_t(v.earlier.command)].barrier.dstStages;
+    for (int i = 0; i < 6; ++i)
+        if (scope & order[i])
+            for (int j = i + 1; j < 6; ++j) scope |= order[j];
     const std::pair<int, int> from{v.earlier.event, v.earlier.command}, to{v.later.event, v.later.command};
+    bool hidden = false;
     for (int e = v.earlier.event; e <= v.later.event; ++e) {
         const sc::Event& ev = p.events[size_t(e)];
         if (ev.kind != sc::Event::Submit || ev.submission.queue != v.earlier.queue) continue;
         const auto& cmds = ev.submission.commands;
         for (int c = 0; c < int(cmds.size()); ++c) {
             const std::pair<int, int> at{e, c};
+            if (!(from < at && at < to)) continue;
             const sc::Command& x = cmds[size_t(c)];
-            if (x.kind == sc::Command::Sync && x.barrier.image == v.earlier.resource && from < at && at < to)
-                return true;
+            if (x.kind == sc::Command::Sync && x.barrier.image == v.earlier.resource) hidden = true;
+            const bool ownPass = x.op.pass != 0 && x.op.pass == v.later.pass;
+            if (x.kind == sc::Command::Access && (x.op.stage & scope) && !ownPass) return false;
         }
     }
-    return false;
+    return hidden;
 }
 
 const Config kVulkan{sc::Api::Vulkan, false}, kVulkanCopy{sc::Api::Vulkan, true}, kMetal{sc::Api::Metal, false};
@@ -1245,6 +1270,53 @@ TEST(SyncTransitions, AWiderScopeCoversALaterUseOnlyWithoutAnEarlierChange) {
         const std::vector<sc::Violation> v = sc::check(r.recorded());
         EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
     }
+}
+
+TEST(SyncTransitions, AfterASecondChangeNoStageIsCovered) {
+    // The branch review's repros (round 2): upload the colour texture; an empty native pass declares it a colour
+    // attachment; another declares it for a compute sample; (an empty compute pass samples it;) a depth attachment is
+    // written; compute samples the colour texture. The first change is ordered before the read only through the depth
+    // work and a barrier after it, which neither the second change's declared stage nor a barrier recorded before the
+    // depth work may stand in for.
+    for (const Config& c : {kVulkan, kVulkanCopy})
+        for (const bool emptyRead : {false, true}) {
+            Recording r(c, 0);
+            r.begin(false);
+            r.upload(2);
+            r.idleNativeColorAttachment();
+            r.idleNativeComputeSample();
+            if (emptyRead) r.idleComputeSample();
+            r.depthWrite();
+            r.computeSample();
+            r.submit();
+            const std::vector<sc::Violation> v = sc::check(r.recorded());
+            EXPECT_TRUE(v.empty()) << (emptyRead ? "with the empty read: " : "") << (v.empty() ? "" : v[0].what)
+                                   << "\n" << sc::describe(r.recorded());
+        }
+}
+
+TEST(SyncTransitions, TheSweepCallsAFindingABarrierWouldFixDirect) {
+    // Round 2's repro with the barrier before the final read taken out, as the derivation recorded it before the fix:
+    // the depth work ran in the first change's second scope after it, so a barrier would order the read, and the
+    // sweep must call the finding direct although a second change lies between.
+    Recording r(kVulkan, 0);
+    r.begin(false);
+    r.upload(2);
+    r.idleNativeColorAttachment();
+    r.idleNativeComputeSample();
+    r.depthWrite();
+    r.computeSample();
+    r.submit();
+    sc::Program p = r.recorded();
+    auto& cmds = p.events.back().submission.commands;
+    auto last = std::find_if(cmds.rbegin(), cmds.rend(), [](const sc::Command& c) {
+        return c.kind == sc::Command::Sync && c.barrier.image < 0;
+    });
+    ASSERT_NE(last, cmds.rend()) << sc::describe(p);
+    cmds.erase(std::next(last).base());
+    const std::vector<sc::Violation> v = sc::check(p);
+    ASSERT_FALSE(v.empty()) << sc::describe(p);
+    for (const sc::Violation& x : v) EXPECT_FALSE(throughALaterTransition(p, x)) << x.what << "\n" << sc::describe(p);
 }
 
 TEST(SyncMutationWitness, SecondReaderUnordered) {
