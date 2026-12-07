@@ -81,7 +81,8 @@ class Prop:
 
 class Components(tuple):
     """A multi-component property value. Components read freely; a concrete read
-    of the whole (bool(), ==) obeys root I1's escape rule when a component varies."""
+    of the whole (bool(), float(), int()) obeys root I1's escape rule when a
+    component varies. Comparison stays tuple's."""
 
     def _guard(self, what: str) -> None:
         for c in self:
@@ -92,14 +93,13 @@ class Components(tuple):
         self._guard("bool()")
         return len(self) > 0
 
-    def __eq__(self, other) -> bool:
-        self._guard("==")
-        return tuple.__eq__(self, other)
+    def __float__(self) -> float:
+        self._guard("float()")
+        raise TypeError(f"float() of a {len(self)}-component value: read a component")
 
-    def __ne__(self, other) -> bool:
-        return not self.__eq__(other)
-
-    __hash__ = tuple.__hash__
+    def __int__(self) -> int:
+        self._guard("int()")
+        raise TypeError(f"int() of a {len(self)}-component value: read a component")
 
 
 class Tracked:

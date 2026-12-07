@@ -179,17 +179,21 @@ def test_vector_properties_guard_concrete_reads() -> None:
     g = Group()
     g.translation = (1.0, E.time(), 0.0)
     assert g.translation[0] == 1.0 and isinstance(g.translation[1], E.Expr)  # components read freely
-    with pytest.raises(DiagnosticError) as info:
-        bool(g.translation)
-    assert info.value.code == "TIME_VARYING_READ"
-    with pytest.raises(DiagnosticError):
-        g.translation == (1.0, 0.0, 0.0)
+    for read in (bool, float, int):
+        with pytest.raises(DiagnosticError) as info:
+            read(g.translation)
+        assert info.value.code == "TIME_VARYING_READ" and info.value.file == __file__
     g.translation = (k, 0.0, 0.0)
-    with pytest.raises(DiagnosticError) as info:
-        bool(g.translation)
-    assert info.value.code == "RUNTIME_INPUT_READ"
+    for read in (bool, float, int):
+        with pytest.raises(DiagnosticError) as info:
+            read(g.translation)
+        assert info.value.code == "RUNTIME_INPUT_READ"
     g.translation = (1.0, 2.0, 3.0)
     assert bool(g.translation) and g.translation == (1.0, 2.0, 3.0)
+    assert g.translation != (1.0, 2.0, 4.0) and g.translation != None  # noqa: E711 - tuple comparison kept
+    assert (1.0, 2.0, 3.0) == g.translation
+    with pytest.raises(TypeError, match="read a component"):
+        float(g.translation)
 
 
 def test_cycles_are_refused() -> None:
