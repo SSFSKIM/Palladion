@@ -235,6 +235,7 @@ int main(int argc, char** argv) {
         {"identical", {"--json"}}};
     auto it = allowed.find(mode);
     if (it == allowed.end()) throw std::runtime_error("unknown mode " + mode);
+    if (given.count("--erode") && o.interior.empty()) throw std::runtime_error("--erode applies to the bleed measure: add --interior");
     for (const auto& g : given)
       if (!it->second.count(g)) throw std::runtime_error("option " + g + " does not apply to mode " + mode);
     cli::Json j;
@@ -292,7 +293,7 @@ int main(int argc, char** argv) {
       DecodeCompare d = decode_compare(read_yuv_frames(pos[0], w, h, layout), read_yuv_frames(pos[1], w, h, layout), search, o.window);
       if (!o.ts_src.empty()) {
         auto ts = read_timestamps(o.ts_src), td = read_timestamps(o.ts_dec);
-        d.timestamps_equal = ts == td && ts.size() == d.source_frames;
+        d.timestamps_equal = ts == td && ts.size() == d.source_frames && td.size() == d.decoded_frames;
         j.kv("source_timestamps", ts.size()).kv("decoded_timestamps", td.size());
       }
       j.kv("source_frames", d.source_frames).kv("decoded_frames", d.decoded_frames).kv("min_plane_psnr_db", d.min_plane_psnr_db)

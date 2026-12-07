@@ -73,6 +73,8 @@ TEST(Compare, BleedOnTheErodedInterior) {
   cand.at(5, 5)[2] = 254;  // inside: one code of bleed in blue
   b = bleed(ref, cand, cov, 1);
   EXPECT_FALSE(b.zero_bleed());
+  cov.at(5, 5)[0] = std::nanf("");  // a hole in the mask must not hide the pixel
+  EXPECT_THROW(bleed(ref, cand, cov, 1), std::runtime_error);
   EXPECT_EQ(b.bleed_code[2], 1);
   EXPECT_EQ(b.bleed_code[0], 0);
 }
@@ -215,6 +217,14 @@ TEST(Compare, DecodeAndCompare) {
   EXPECT_FALSE(v.pass());
   v = {};  // no timestamps, no scene verdict
   EXPECT_THROW(apply_decode_profile("decode-scene", decode_compare(src, src, false), v), std::runtime_error);
+  // an empty side is a count failure, not a crash; frames without samples are refused
+  v = {};
+  apply_decode_profile("decode", decode_compare({}, src, true), v);
+  EXPECT_FALSE(v.pass());
+  v = {};
+  apply_decode_profile("lossless", decode_compare(src, {}, false), v);
+  EXPECT_FALSE(v.pass());
+  EXPECT_THROW(decode_compare({YuvFrame{}}, {YuvFrame{}}, true), std::runtime_error);
   v = {};  // two empty streams are not a lossless encode
   apply_decode_profile("lossless", decode_compare({}, {}, false), v);
   EXPECT_FALSE(v.pass());
@@ -263,9 +273,10 @@ TEST(Compare, Timestamps) {
   std::string tc = "0 1/60\n1 1/60\n3 1/60\n";
   write_raw(b, tc.data(), tc.size());
   EXPECT_NE(read_timestamps(a), read_timestamps(b));
-  std::string bad = "zero\n";
-  write_raw(b, bad.data(), bad.size());
-  EXPECT_THROW(read_timestamps(b), std::runtime_error);
+  for (std::string bad : {"zero\n", "1 0/1\n", "4611686018427387904 4/1\n", "99999999999999999999/1\n", "1/0\n"}) {
+    write_raw(b, bad.data(), bad.size());
+    EXPECT_THROW(read_timestamps(b), std::runtime_error) << bad;
+  }
 }
 
 // PNG: what write_png writes reads back, and every row filter decodes (other writers use them).

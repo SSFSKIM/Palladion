@@ -1,6 +1,7 @@
 #include "palladion/reference/compare.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -19,15 +20,19 @@ std::string fmt(const char* f, double v) {
 
 // An image without alpha is read as opaque RGBA, so whether a side carries its redundant alpha
 // never changes a measure (S1 calibrated PSNR over RGBA).
-ImageU8 with_alpha(const ImageU8& m) {
-  if (m.channels != 3) return m;
-  ImageU8 o{m.width, m.height, 4, std::vector<uint8_t>(m.pixels() * 4)};
-  for (size_t p = 0; p < m.pixels(); ++p) {
-    std::copy_n(&m.v[p * 3], 3, &o.v[p * 4]);
-    o.v[p * 4 + 3] = 255;
+struct WithAlpha {  // the image itself, or an opaque RGBA copy of an RGB one
+  ImageU8 copy;
+  const ImageU8* img;
+  explicit WithAlpha(const ImageU8& m) : img(&m) {
+    if (m.channels != 3) return;
+    copy = ImageU8{m.width, m.height, 4, std::vector<uint8_t>(m.pixels() * 4)};
+    for (size_t p = 0; p < m.pixels(); ++p) {
+      std::copy_n(&m.v[p * 3], 3, &copy.v[p * 4]);
+      copy.v[p * 4 + 3] = 255;
+    }
+    img = &copy;
   }
-  return o;
-}
+};
 
 void same_shape(const ImageU8& a, const ImageU8& b) {
   if (a.width != b.width || a.height != b.height)
@@ -82,7 +87,8 @@ size_t CodeDiff::over(int t) const {
 }
 
 CodeDiff diff_codes(const ImageU8& ref_in, const ImageU8& cand_in, const std::vector<int>& thresholds) {
-  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  WithAlpha ra(ref_in), ca(cand_in);
+  const ImageU8 &ref = *ra.img, &cand = *ca.img;
   same_shape(ref, cand);
   int c = ref.channels;
   CodeDiff d;
@@ -115,7 +121,8 @@ CodeDiff diff_codes(const ImageU8& ref_in, const ImageU8& cand_in, const std::ve
 }
 
 ImageU8 diff_heatmap(const ImageU8& ref_in, const ImageU8& cand_in) {
-  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  WithAlpha ra(ref_in), ca(cand_in);
+  const ImageU8 &ref = *ra.img, &cand = *ca.img;
   same_shape(ref, cand);
   int c = ref.channels;
   ImageU8 h{ref.width, ref.height, 3, std::vector<uint8_t>(ref.pixels() * 3)};
@@ -134,14 +141,20 @@ ImageU8 diff_heatmap(const ImageU8& ref_in, const ImageU8& cand_in) {
 }
 
 Bleed bleed(const ImageU8& ref_in, const ImageU8& cand_in, const ImageF32& cov, int erode) {
-  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  WithAlpha ra(ref_in), ca(cand_in);
+  const ImageU8 &ref = *ra.img, &cand = *ca.img;
   same_shape(ref, cand);
   if (cov.width != ref.width || cov.height != ref.height || cov.channels != 1)
     throw std::runtime_error("bleed: the union coverage must be one channel of the image's size");
   if (ref.channels < 3 || cand.channels < 3) throw std::runtime_error("bleed: colour images needed");
   int W = ref.width, H = ref.height;
   std::vector<uint8_t> full(size_t(W) * size_t(H)), m;
-  for (size_t p = 0; p < full.size(); ++p) full[p] = cov.v[p] >= 1.0f - 1e-6f;
+  for (size_t p = 0; p < full.size(); ++p) {
+    if (!std::isfinite(cov.v[p]))
+      throw std::runtime_error("bleed: non-finite coverage at pixel (" + std::to_string(p % size_t(W)) + ", " +
+                               std::to_string(p / size_t(W)) + ")");
+    full[p] = cov.v[p] >= 1.0f - 1e-6f;
+  }
   m = full;
   for (int it = 0; it < erode; ++it) {
     std::vector<uint8_t> r(m.size(), 0);
@@ -251,7 +264,8 @@ double ciede2000(const Lab& p, const Lab& q) {
 }
 
 DeltaE delta_e2000(const ImageU8& ref_in, const ImageU8& cand_in, double threshold) {
-  ImageU8 ref = with_alpha(ref_in), cand = with_alpha(cand_in);
+  WithAlpha ra(ref_in), ca(cand_in);
+  const ImageU8 &ref = *ra.img, &cand = *ca.img;
   same_shape(ref, cand);
   if (ref.channels < 3 || cand.channels < 3) throw std::runtime_error("delta_e2000: colour images needed");
   DeltaE d;
@@ -313,9 +327,11 @@ DecodeCompare decode_compare(const std::vector<YuvFrame>& src, const std::vector
   r.decoded_frames = dec.size();
   r.searched = search;
   r.window = search ? window : 0;
+  const YuvFrame* shape = !src.empty() ? &src[0] : !dec.empty() ? &dec[0] : nullptr;
+  if (shape && (shape->y.empty() || shape->u.empty() || shape->v.empty())) throw std::runtime_error("yuv frame without samples");
   for (const auto* list : {&src, &dec})
     for (const auto& f : *list)
-      if (f.y.size() != src[0].y.size() || f.u.size() != src[0].u.size() || f.v.size() != src[0].v.size())
+      if (f.y.size() != shape->y.size() || f.u.size() != shape->u.size() || f.v.size() != shape->v.size())
         throw std::runtime_error("yuv frame sizes differ");
   size_t n = std::min(src.size(), dec.size());
   r.frames.resize(n);
@@ -382,13 +398,17 @@ std::vector<std::pair<long long, long long>> read_timestamps(const std::string& 
     if (l.find_first_not_of(" \t\r") == std::string::npos) continue;
     long long pts = 1, num = 0, den = 1;
     char tail = 0;
+    auto where = [&]() { return path + ":" + std::to_string(line) + ": "; };
+    errno = 0;
     if (std::sscanf(l.c_str(), "%lld %lld/%lld %c", &pts, &num, &den, &tail) == 3) {
+      if (num <= 0) throw std::runtime_error(where() + "the time base must be positive");
     } else if (std::sscanf(l.c_str(), "%lld/%lld %c", &num, &den, &tail) == 2) {
       pts = 1;
     } else {
-      throw std::runtime_error(path + ":" + std::to_string(line) + ": expected 'PTS NUM/DEN' or 'NUM/DEN'");
+      throw std::runtime_error(where() + "expected 'PTS NUM/DEN' or 'NUM/DEN'");
     }
-    if (den <= 0) throw std::runtime_error(path + ":" + std::to_string(line) + ": denominator must be positive");
+    if (errno == ERANGE) throw std::runtime_error(where() + "a value is out of range");
+    if (den <= 0) throw std::runtime_error(where() + "the denominator must be positive");
     __int128 n = __int128(pts) * num, d = den;
     __int128 a = n < 0 ? -n : n, g = d;
     while (a) {
@@ -396,8 +416,11 @@ std::vector<std::pair<long long, long long>> read_timestamps(const std::string& 
       g = a;
       a = t;
     }
-    if (g == 0) g = 1;
-    out.push_back({(long long)(n / g), (long long)(d / g)});
+    n /= g;
+    d /= g;
+    if (n > __int128(std::numeric_limits<long long>::max()) || n < __int128(std::numeric_limits<long long>::min()))
+      throw std::runtime_error(where() + "the time is out of range");
+    out.push_back({(long long)n, (long long)d});
   }
   return out;
 }
