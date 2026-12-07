@@ -14,8 +14,9 @@ Terms used below. **Fixture:** the scene `examples/foundation_seams/` of `G4`. *
 ## Progress
 
 - [x] (2026-12-07) Residue grilled against the findings and the spike code; split, readings and process confirmed by the Phase 1 composite's session; `A3`'s layout reference changed in the parent on this child's evidence (898fa19).
-- [ ] Composite committed and merged to `main`; buildability review folded; cut and contracts read by the Phase 1 composite's session.
-- [ ] `K0` on trunk.
+- [x] (2026-12-07) Composite committed and merged to `main` (485c999); cut and contracts read and approved by the Phase 1 composite's session, which recorded the sibling-facing contracts in the interface ledger (8354d41).
+- [ ] Buildability review folded.
+- [ ] `K0` on trunk (dispatched 2026-12-07).
 - [ ] `K1`–`K5` on trunk (`G2`, `G3`, `G5` tooling).
 - [ ] `K6`–`K8` on trunk.
 - [ ] `K9` on trunk (`G4`, `G6`).
@@ -247,7 +248,7 @@ Every child inherits root `I1`–`I6`, `P1-D1`–`P1-D8`, the parent's `C1` sect
 - **Contracts:** owns `Y9`.
 - **Design inheritance:** `FD1`, `FD2`.
 - **Required:** required.
-- **Status:** `not-dispatched (dispatchable once the Phase 1 composite's session has read this document)`.
+- **Status:** `in-flight` (dispatched 2026-12-07).
 
 ### K1: IR, evaluation and keys — `spec`
 
@@ -428,11 +429,11 @@ C6 M1 (external) ─► K9.b
 
 ## Tracking Map
 
-> **Approved baseline commit:** recorded when the Phase 1 composite's session has read the cut and contracts. The section's split was pre-authorised by the parent; the owner gates nothing here.
+> **Approved baseline commit:** `485c999`, read and approved by the Phase 1 composite's session on 2026-12-07. The section's split was pre-authorised by the parent; the owner gates nothing here.
 
 | Child | Grain | Base SHA | Artifact | Status | Notes |
 |---|---|---|---|---|---|
-| `K0` | `direct` | — | this document, `K0` | not-dispatched | — |
+| `K0` | `direct` | `0686495` | this document, `K0`; branch `c1/k0-skeleton`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k0-report.md` | in-flight | L4 checks held until the L4 is back from its driver update |
 | `K1` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k1-ir-eval.md` | not-dispatched | — |
 | `K2` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k2-gpu-substrate.md` | not-dispatched | — |
 | `K3` | `spec` | — | `docs/doperpowers/plans/2026-12-05-p1-c1-k3-typeset-daemon.md` | not-dispatched | — |
