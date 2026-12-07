@@ -58,7 +58,7 @@ add_custom_target(pld_ir_generated DEPENDS
 
 pld_library(pld_ir
   SOURCES src/hash.cpp src/reflect.cpp src/container.cpp src/node_id.cpp src/diagnostics.cpp
-          "${_gen}/binary_schema.cpp"
+          src/snapshot.cpp "${_gen}/binary_schema.cpp"
   DEPS BLAKE3::blake3
   PUBLIC_DEPS flatbuffers::flatbuffers)
 add_dependencies(pld_ir pld_ir_generated)
@@ -76,7 +76,8 @@ target_link_libraries(pld-ir PRIVATE pld_ir_build)
 
 pld_test(pld_ir_test
   SOURCES tests/hash_test.cpp tests/sensitivity_test.cpp tests/container_test.cpp
-          tests/node_id_test.cpp tests/diagnostics_test.cpp tests/test_support.cpp
+          tests/node_id_test.cpp tests/diagnostics_test.cpp tests/snapshot_test.cpp
+          tests/test_support.cpp
   DEPS pld_ir_build BLAKE3::blake3)
 target_compile_definitions(pld_ir_test PRIVATE
   PALLADION_SCHEMA_FINGERPRINT="${PALLADION_SCHEMA_FINGERPRINT}")
