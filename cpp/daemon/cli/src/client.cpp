@@ -41,6 +41,13 @@ namespace {
 
 std::string errno_text(int e) { return std::strerror(e); }
 
+// A duration as people write it: 0.5, 30.
+std::string secs(double seconds) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%g", seconds);
+  return b;
+}
+
 Clock::time_point after(double seconds) {
   return Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
 }
@@ -255,7 +262,7 @@ int Client::try_connect() {
     return int(std::max<long long>(
         0, std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count()));
   };
-  int fd = -1, flags = 0, rc = -1;
+  int fd = -1, rc = -1;
   for (;;) {
     fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) throw DaemonError("socket: " + errno_text(errno));
@@ -264,8 +271,7 @@ int Client::try_connect() {
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
-    flags = fcntl(fd, F_GETFL);
-    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     rc = ::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
     if (rc != 0 && errno == EAGAIN) {  // Linux: the backlog is full; try again until the budget ends
       ::close(fd);
@@ -293,7 +299,8 @@ int Client::try_connect() {
     if (e == ENOENT || e == ECONNREFUSED) return -1;
     throw DaemonError("cannot connect to " + socket_.string() + ": " + errno_text(e));
   }
-  fcntl(fd, F_SETFL, flags);
+  // It stays non-blocking: every read waits in poll, and on macOS a large send on a blocking
+  // Unix socket sleeps in the kernel whatever MSG_DONTWAIT says, past any stall bound.
   int pid = 0;
   uid_t uid = 0;
   if (!peer(fd, pid, uid) || uid != getuid()) {
@@ -309,15 +316,30 @@ int Client::start() {
   const std::string lock_path = socket_.string() + ".lock";
   const int lock = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_APPEND, 0600);
   if (lock < 0) throw DaemonError("cannot open the start lock " + lock_path + ": " + errno_text(errno));
-  while (flock(lock, LOCK_EX) != 0 && errno == EINTR) {
-  }
   struct Unlock {
     int fd;
     ~Unlock() { ::close(fd); }
   } unlock{lock};
+  // Within start_timeout: a starter's daemon holds the lock until it listens, and one that
+  // never listens must not hold every later client for ever.
+  for (const auto end = after(o_.start_timeout); flock(lock, LOCK_EX | LOCK_NB) != 0;) {
+    if (errno != EWOULDBLOCK && errno != EINTR)
+      throw DaemonError("cannot take the start lock " + lock_path + ": " + errno_text(errno));
+    if (Clock::now() > end)
+      throw DaemonError("the start lock " + lock_path + " was held for the whole start timeout (" +
+                        secs(o_.start_timeout) + " s): a daemon is starting and has not listened; see " +
+                        log_path().string());
+    ::usleep(5000);
+  }
   if (const int fd = try_connect(); fd >= 0) return fd;  // another client started it while we waited
-  const bool stale = fs::is_symlink(socket_) || fs::exists(socket_);
-  if (stale) ::unlink(socket_.c_str());
+  struct stat st {};
+  const bool stale = ::lstat(socket_.c_str(), &st) == 0;
+  if (stale) {
+    if (!S_ISSOCK(st.st_mode))
+      throw DaemonError(socket_.string() + " is not a socket; remove it or set PALLADION_RUNTIME_DIR");
+    if (::unlink(socket_.c_str()) != 0 && errno != ENOENT)
+      throw DaemonError("cannot remove the stale socket " + socket_.string() + ": " + errno_text(errno));
+  }
   const int pid = spawn(lock);
   report((stale ? "found no daemon listening at " + socket_.string() + " (removed its stale socket); " : std::string()) +
          "started palladiond pid " + std::to_string(pid) + " (build " + build_id_.substr(0, 16) + ") at " +
@@ -334,6 +356,11 @@ int Client::spawn(int lock_fd) {
   fcntl(p[0], F_SETFD, FD_CLOEXEC);
   const int log = ::open(log_path().c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
   const std::string sock = socket_.string(), ready = std::to_string(p[1]), lockfd = std::to_string(lock_fd);
+  // Built before the fork: the child only calls what is safe after it.
+  std::vector<const char*> argv{o_.daemon.c_str(), "--socket", sock.c_str(), "--detach", "--ready-fd",
+                                ready.c_str(), "--lock-fd", lockfd.c_str()};
+  for (const std::string& x : o_.daemon_args) argv.push_back(x.c_str());
+  argv.push_back(nullptr);
   const pid_t child = fork();
   if (child < 0) throw DaemonError("fork: " + errno_text(errno));
   if (child == 0) {
@@ -344,8 +371,7 @@ int Client::spawn(int lock_fd) {
       dup2(log, 1);
       dup2(log, 2);
     }
-    execl(o_.daemon.c_str(), o_.daemon.c_str(), "--socket", sock.c_str(), "--detach", "--ready-fd", ready.c_str(),
-          "--lock-fd", lockfd.c_str(), static_cast<char*>(nullptr));
+    execv(o_.daemon.c_str(), const_cast<char* const*>(argv.data()));
     _exit(127);
   }
   ::close(p[1]);
@@ -371,7 +397,7 @@ int Client::spawn(int lock_fd) {
   while (line.empty() || line.back() != '\n') {
     pollfd q{p[0], POLLIN, 0};
     const int n = poll(&q, 1, ms_until(end));
-    if (n == 0) throw DaemonError("palladiond did not listen within " + std::to_string(int(o_.start_timeout)) + " s: " + log_tail());
+    if (n == 0) throw DaemonError("palladiond did not listen within " + secs(o_.start_timeout) + " s: " + log_tail());
     if (n < 0) {
       if (errno == EINTR) continue;
       throw DaemonError("poll: " + errno_text(errno));
@@ -392,14 +418,17 @@ int Client::spawn(int lock_fd) {
 
 std::string Client::unresponsive(const std::string& what) const {
   return "palladiond at " + socket_.string() + " (build " + build_id_ + ") did not answer " + what + " within " +
-         std::to_string(int(o_.hello_timeout)) + " s: its loop is hung, a daemon defect (see " + log_path().string() +
+         secs(o_.hello_timeout) + " s: its loop is hung, a daemon defect (see " + log_path().string() +
          "). Only an explicit stop recovers it: `palladion daemon stop`";
 }
 
 // ------------------------------------------------------------------ frames
 
+// Bounded by stall_timeout without progress, measured from the last byte written: on macOS a
+// Unix socket can poll writable while every send still says EAGAIN.
 void Client::send(std::span<const std::uint8_t> bytes) {
   std::size_t off = 0;
+  auto stall_end = after(o_.stall_timeout);
   while (off < bytes.size()) {
 #ifdef __APPLE__
     const ssize_t n = ::send(fd_, bytes.data() + off, bytes.size() - off, MSG_DONTWAIT);
@@ -408,23 +437,31 @@ void Client::send(std::span<const std::uint8_t> bytes) {
 #endif
     if (n > 0) {
       off += std::size_t(n);
+      stall_end = after(o_.stall_timeout);
       continue;
     }
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      if (Clock::now() >= stall_end) throw Stalled{};
       pollfd p{fd_, POLLOUT, 0};
-      const int r = poll(&p, 1, int(o_.stall_timeout * 1000));
-      if (r == 0) throw Stalled{};
+      const int r = poll(&p, 1, std::max(1, ms_until(stall_end)));
+      if (r > 0 && !(p.revents & (POLLERR | POLLHUP))) ::usleep(1000);  // writable in name only: don't spin
       continue;
     }
     throw Broken{};
   }
 }
 
+// With neither `end` nor `stall`, the wait for a frame's first byte is unbounded and, once a
+// frame has begun, bounded by stall_timeout without progress (Y8: from the Result's first byte
+// on, only the stall bound applies).
 void Client::fill(std::size_t need, std::optional<Clock::time_point> end, double stall) {
   while (rbuf_.size() < need) {
     pollfd p{fd_, POLLIN, 0};
-    const int timeout = end ? ms_until(*end) : (stall > 0 ? int(stall * 1000) : -1);
+    const int timeout = end         ? ms_until(*end)
+                        : stall > 0 ? int(stall * 1000)
+                        : rbuf_.empty() ? -1
+                                        : int(o_.stall_timeout * 1000);
     const int r = poll(&p, 1, timeout);
     if (r == 0) {
       if (end) throw Timeout{};
@@ -560,7 +597,7 @@ bool Client::drained_without_started(std::uint64_t request) {
       const wire::Message* m = ipc::verify_message(body, error);
       if (!m) return false;
       if (const auto* s = m->body_as_Started(); s && s->request() == request) return false;
-      if (m->body_as_Result()) return false;
+      if (m->body_as_Result() || m->body_as_ProtocolError()) return false;
     }
   } catch (const Lost&) {
     return true;
@@ -574,11 +611,21 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
   int lost_queued = 0;
   std::vector<int> died_running;
   std::vector<std::uint64_t> sizes;
-  for (const auto& r : resources) sizes.push_back(r.size());
+  for (const auto& r : resources) {
+    if (r.size() > ipc::kMaxResourceBytes)
+      throw DaemonError(K::Protocol, "a resource of job " + job + " is " + std::to_string(r.size()) +
+                                         " bytes, over the limit of " + std::to_string(ipc::kMaxResourceBytes) +
+                                         "; nothing was sent");
+    sizes.push_back(r.size());
+  }
   for (;;) {
     connect();
     const std::uint64_t request = ++request_;
     const std::vector<std::uint8_t> frame = submit(request, job, o_.roots, payload, sizes);
+    if (frame.size() - ipc::kHeaderSize > ipc::kMaxMessageBytes)
+      throw DaemonError(K::Protocol, "the request for job " + job + " is " + std::to_string(frame.size() - ipc::kHeaderSize) +
+                                         " bytes, over the limit of " + std::to_string(ipc::kMaxMessageBytes) +
+                                         "; nothing was sent");
     bool lost = false, running = false;
     try {
       try {
@@ -590,9 +637,14 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
         }
       } catch (const Stalled&) {
         close();
+        report("sending job " + job + " to palladiond at " + socket_.string() + " stopped making progress for " +
+               secs(o_.stall_timeout) + " s; nothing was killed");
         throw DaemonError(K::OutcomeUnknown, "sending job " + job + " to palladiond at " + socket_.string() +
-                                                 " made no progress for " + std::to_string(int(o_.stall_timeout)) +
-                                                 " s; whether it ran is unknown, and it is not sent again");
+                                                 " (build " + build_id_ + ") stopped making progress for " +
+                                                 secs(o_.stall_timeout) +
+                                                 " s: the daemon is not reading. Whether the job ran is unknown; it "
+                                                 "is not sent again, and nothing was killed. If the daemon is hung, "
+                                                 "an explicit stop recovers it: `palladion daemon stop`");
       } catch (const Broken&) {
         if (!drained_without_started(request)) {
           close();
@@ -624,6 +676,11 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
     }
     const int dead = pid_;
     close();
+    if (job == "shutdown") {  // the daemon is down, as asked; nothing is started
+      report("palladiond pid " + std::to_string(dead) + " went away while job shutdown was " +
+             (running ? "running" : "queued") + ": it is down, as asked");
+      return {};
+    }
     if (lost && !running) {
       if (++lost_queued > 3)
         throw DaemonError("the daemon at " + socket_.string() + " went away " + std::to_string(lost_queued) +
@@ -651,16 +708,44 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
 
 Reply Client::await(const std::string& job, std::uint64_t request) {
   bool started = false;
+  auto tell = [&](const char* what, std::uint64_t ahead) {
+    if (!o_.progress) return;
+    try {
+      o_.progress(what, ahead);
+    } catch (...) {
+      close();  // withdraws a queued job; a started one runs on unanswered
+      throw;
+    }
+  };
   try {
     for (;;) {
-      const std::vector<std::uint8_t> body =
-          recv_frame(std::nullopt, 1, 0, 0);  // no deadline: this client waits for ever
+      std::vector<std::uint8_t> body;
+      try {
+        body = recv_frame(std::nullopt, 1, 0, 0);  // no deadline: unbounded until a frame begins
+      } catch (const Stalled&) {
+        const int pid = pid_;
+        close();
+        if (started) {
+          report("job " + job + "'s answer from palladiond pid " + std::to_string(pid) +
+                 " began and then stopped; the job is over, so nothing was killed");
+          throw DaemonError(K::AnswerStalled, "job " + job + "'s answer began and then stopped making progress for " +
+                                                  secs(o_.stall_timeout) + " s; nothing was killed");
+        }
+        throw DaemonError(K::OutcomeUnknown, "a message from palladiond pid " + std::to_string(pid) + " at " +
+                                                 socket_.string() + " began and then stopped before job " + job +
+                                                 " started; whether it ran is unknown, it is not sent again, and "
+                                                 "nothing was killed");
+      }
       std::string error;
       const wire::Message* m = ipc::verify_message(body, error);
       if (!m) throw DaemonError(K::Protocol, error);
-      if (const auto* q = m->body_as_Queued(); q && q->request() == request) continue;
+      if (const auto* q = m->body_as_Queued(); q && q->request() == request) {
+        tell("queued", q->ahead());
+        continue;
+      }
       if (const auto* s = m->body_as_Started(); s && s->request() == request) {
         started = true;
+        tell("started", 0);
         continue;
       }
       if (const auto* r = m->body_as_Result(); r && r->request() == request) {
@@ -702,14 +787,16 @@ void Client::stop(double wait) {
   check_runtime_dir(false);
   const auto end = after(wait);
   int fd = -1;
+  const double saved_hello = o_.hello_timeout;
+  o_.hello_timeout = wait;
   try {
-    const double saved = o_.hello_timeout;
-    o_.hello_timeout = wait;
     fd = try_connect();
-    o_.hello_timeout = saved;
   } catch (const DaemonError& e) {
+    o_.hello_timeout = saved_hello;
+    report(std::string(e.what()) + "; nothing was killed");
     throw DaemonError(std::string(e.what()) + "; nothing was killed");
   }
+  o_.hello_timeout = saved_hello;
   if (fd < 0) {
     report("no palladiond listens at " + socket_.string() + ": nothing to stop");
     return;
@@ -721,8 +808,10 @@ void Client::stop(double wait) {
   } closer{this};
   int pid = 0;
   uid_t uid = 0;
-  if (!peer(fd, pid, uid) || pid <= 0 || uid != getuid())
+  if (!peer(fd, pid, uid) || pid <= 0 || uid != getuid()) {
+    report("cannot tell which process of this user listens at " + socket_.string() + "; nothing was killed");
     throw DaemonError("cannot tell which process of this user listens at " + socket_.string() + "; nothing was killed");
+  }
   // Pipelined: a hung loop reads neither, and the wait below still ends.
   std::vector<std::uint8_t> both = hello(build_id_, "palladion pid " + std::to_string(getpid()) + " (stop)");
   const std::vector<std::uint8_t> s = submit(1, "shutdown", Roots{}, {}, {});
@@ -806,7 +895,7 @@ void Client::stop(double wait) {
   }
   ::kill(pid, SIGKILL);
   report("killed palladiond pid " + std::to_string(pid) + " at " + socket_.string() + ": it did not stop within " +
-         std::to_string(int(wait)) + " s (stop)");
+         secs(wait) + " s (stop)");
   try {
     for (;;) recv_frame(after(30), 1, 0, 0);  // until the connection closes
   } catch (const Timeout&) {

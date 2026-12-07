@@ -14,6 +14,9 @@
 //   again, at most three times; a write that fails proves nothing unless the stream then drains
 //   to its end with no Started; anything else is OutcomeUnknown and the job is not sent again;
 // - a job lost after its Started is run again once if the daemon registered it Replay::Yes;
+//   a `shutdown` that loses its daemon has what it asked for, and nothing is started;
+// - from a frame's first byte on, an answer is bounded by stall_timeout without progress;
+// - a request over the frame limits is refused before anything is sent;
 // - this client sets no deadline, so it never kills a daemon for a job: only stop() kills, and
 //   only the process the kernel names at the other end of stop's own connection.
 //
@@ -55,8 +58,13 @@ struct Roots {
 struct ClientOptions {
   fs::path daemon;  // palladiond; default_daemon() when empty
   fs::path socket;  // socket_path(build id) when empty
+  std::vector<std::string> daemon_args;  // appended to a started daemon's command line
   Roots roots;
   std::function<void(const std::string&)> report;  // stderr when empty
+  /// ("queued", ahead) and ("started", 0) for the call in flight. One that throws abandons the
+  /// call: the connection is closed (a queued job is withdrawn; a started one runs on
+  /// unanswered), nothing is sent again, and the exception propagates.
+  std::function<void(const std::string&, std::uint64_t)> progress;
   double start_timeout = 60, hello_timeout = 30, stall_timeout = 30;
   bool replay = true;
 };
