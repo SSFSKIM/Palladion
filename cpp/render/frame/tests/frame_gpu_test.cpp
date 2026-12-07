@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -26,6 +27,7 @@
 #include "closedform_render.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/reference/closedform_kit.h"
+#include "palladion/reference/ocio_check.h"
 #include "palladion/render/frame/frame.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
@@ -653,6 +655,43 @@ TEST_P(FrameGpuTest, ATwoDOnlyFrameEqualsTheSameOverlayBesideThreeDContent) {
   EXPECT_GT(differ_inside, 0u);
 }
 
+// FD10 and FD15: each OpenColorIO view of the table within one 8-bit code of OpenColorIO's CPU
+// processor (K4.a's comparison) on K4's registered patch set, every patch an opaque emissive pixel
+// rendered through the frame entry point (radiance as the 3D pass stores it, in half floats).
+TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPatchSet) {
+  namespace oc = palladion::reference::ocio;
+  // As K4's tone_map() names them (closedform.cpp); a view added to the table needs its line here.
+  const std::map<std::string, oc::View> cpu = {
+      {"AgX", {PLD_FRAME_COLOUR_DIR "/agx.ocio", "Linear Rec.709 (sRGB)", "sRGB - Display", "AgX"}},
+      {"ACES 2.1",
+       {"ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6", "Linear Rec.709 (sRGB)", "sRGB - Display", "ACES 2.0 - SDR 100 nits (Rec.709)"}}};
+  const std::vector<oc::Patch> patches = oc::patches();
+  const uint32_t W = oc::kPatchWidth, H = uint32_t(patches.size()) / W;
+  kit::Scene s(W, H, 1);
+  for (uint32_t i = 0; i < patches.size(); ++i) {
+    const double x = i % W, y = i / W;
+    const cf::Rgb e{patches[i].rgb[0], patches[i].rgb[1], patches[i].rgb[2]};
+    s.draw(s.quad_mesh({x, y, x + 1, y + 1}, 10), 0, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, e);
+  }
+  size_t seen = 0;
+  for (const fr::ViewTransformEntry& v : fr::view_transforms()) {
+    if (v.kind != fr::ViewTransformKind::OpenColorIO) continue;
+    ++seen;
+    const auto it = cpu.find(std::string(v.name));
+    ASSERT_NE(it, cpu.end()) << v.name << " has no CPU view in this test";
+    cf::Built b;
+    s.finish(b, std::string(v.name), 4);
+    const fr::CpuFrame f = render(*dev_, b);
+    const oc::Comparison c = oc::compare(oc::expected_codes(it->second), palladion::reference::ImageU8{int(W), int(H), 4, f.rgba8});
+    EXPECT_LE(c.max_abs_code, 1) << v.name << ": worst patch " << c.worst_patch << " ("
+                                 << patches[size_t(c.worst_patch)].group << "), " << c.patches_beyond_1 << " beyond one code";
+    EXPECT_EQ(c.patches_compared, patches.size());
+    std::printf("[ view ] %s: %zu patches, largest difference %d codes\n", std::string(v.name).c_str(), c.patches_compared,
+                c.max_abs_code);
+  }
+  EXPECT_EQ(seen, cpu.size());
+}
+
 TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
   auto refused = [&](const cf::Built& b, const std::string& code, const std::string& view = "") {
     S::PresetT p;
@@ -667,17 +706,19 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     }
     ADD_FAILURE() << "not refused: " << code;
   };
-  // A view transform the table lacks: refused only where scene-referred content reads it.
-  refused(fixture("k6-grey-card").build(), "FRAME_VIEW_TRANSFORM_UNAVAILABLE", "AgX");
-  for (const char* n : {"k6-half-white-over-background", "swap-pixel-a-display"}) {
-    const cf::Built b = fixture(n).build();
-    S::PresetT p;
-    flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
-    p.settings->view_transform = "AgX";
-    fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
-    const fr::CpuFrame agx = r.read(r.render(input(b)));
-    EXPECT_EQ(agx.rgba8, render(*dev_, b).rgba8) << n << " under AgX";
-  }
+  // A view transform the table lacks: refused only where scene-referred content reads it. A frame
+  // nothing scene-referred reaches renders the same under every name, in the table or not.
+  refused(fixture("k6-grey-card").build(), "FRAME_VIEW_TRANSFORM_UNAVAILABLE", "no-such-view");
+  for (const char* n : {"k6-half-white-over-background", "swap-pixel-a-display"})
+    for (const char* view : {"AgX", "ACES 2.1", "no-such-view"}) {
+      const cf::Built b = fixture(n).build();
+      S::PresetT p;
+      flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
+      p.settings->view_transform = view;
+      fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
+      const fr::CpuFrame f = r.read(r.render(input(b)));
+      EXPECT_EQ(f.rgba8, render(*dev_, b).rgba8) << n << " under " << view;
+    }
   {  // kernel geometry
     cf::Built b = fixture("k6-grey-card").build();
     S::FrameSnapshotT t = unpack_snapshot(b.snapshot);

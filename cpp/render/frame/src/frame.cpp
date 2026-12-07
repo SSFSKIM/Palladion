@@ -9,9 +9,11 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/frame/view_transform.h"
+#include "ocio_views.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/render/tier0/thread_pool.h"
@@ -43,10 +45,20 @@ static_assert(sizeof(CompositeUniforms) == 64);
   throw Refused(std::move(d));
 }
 
-constexpr ViewTransformEntry kViews[] = {
-    {"test:reinhard-w4", ViewTransformKind::Formula, 1,
-     "per channel clamp(x (1 + x/16) / (1 + x), 0, 1) of pre-exposed radiance x: TM(4) = 1, TM(2) = 0.75"},
-};
+// The formula entry, then the build's OpenColorIO views (ocio_views.h) in shader-id order.
+const std::vector<ViewTransformEntry>& views() {
+  static const std::vector<ViewTransformEntry> v = [] {
+    std::vector<ViewTransformEntry> e{
+        {"test:reinhard-w4", ViewTransformKind::Formula, 1,
+         "per channel clamp(x (1 + x/16) / (1 + x), 0, 1) of pre-exposed radiance x: TM(4) = 1, TM(2) = 0.75"}};
+    for (size_t k = 0; k < detail::kOcio.count; ++k) {
+      const detail::OcioViewRecord& r = detail::kOcio.views[k];
+      e.push_back({r.name, ViewTransformKind::OpenColorIO, r.shader_id, r.source});
+    }
+    return e;
+  }();
+  return v;
+}
 
 // The encoder a capture records into: the frame's, through proxies of the interface passes the
 // capture begins, so that when the capture throws, a pass it left open is ended before the frame's
@@ -121,13 +133,15 @@ tier0::Mode tier0_mode(S::Tier0Mode m) {
 
 }  // namespace
 
-std::span<const ViewTransformEntry> view_transforms() { return kViews; }
+std::span<const ViewTransformEntry> view_transforms() { return views(); }
 
 const ViewTransformEntry* find_view_transform(std::string_view name) {
-  for (const ViewTransformEntry& e : kViews)
+  for (const ViewTransformEntry& e : views())
     if (e.name == name) return &e;
   return nullptr;
 }
+
+std::string_view colour_configuration_hash() { return detail::kOcio.config_hash; }
 
 double reinhard_w4(double x) { return std::clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
 
@@ -152,6 +166,7 @@ struct FrameRenderer::Impl {
   ComputePipeline* composite3d = nullptr;
   Buffer* dummy_ro = nullptr;
   Buffer* dummy_rw[4] = {};
+  Buffer* view_tables = nullptr;  // the OpenColorIO views' tables, written once
   Buffer *run_ow = nullptr, *run_s = nullptr, *frame_out = nullptr;  // shutter steps > 1
   Buffer *read_rgba = nullptr, *read_entity = nullptr;
 
@@ -224,6 +239,8 @@ struct FrameRenderer::Impl {
       c.label = "frame.composite3d";
       if (!(composite3d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
       dummy_ro = buffer(16, kBufStorage, "frame.dummy");
+      view_tables = buffer(detail::kOcio.table_floats * 4, kBufStorage | kBufCopyDst, "frame.view_tables");
+      if (detail::kOcio.table_floats) dev.writeBuffer(view_tables, 0, detail::kOcio.table, detail::kOcio.table_floats * 4);
       for (Buffer*& b : dummy_rw) b = buffer(16, kBufStorage, "frame.dummy.rw");
       if (steps > 1) {
         const uint64_t bytes = uint64_t(width) * height * 16;
@@ -264,7 +281,7 @@ struct FrameRenderer::Impl {
       if (s.entity) dev.destroy(s.entity);
       if (s.uniforms) dev.destroy(s.uniforms);
     }
-    for (Buffer* b : {dummy_ro, dummy_rw[0], dummy_rw[1], dummy_rw[2], dummy_rw[3], run_ow, run_s, frame_out, read_rgba, read_entity})
+    for (Buffer* b : {dummy_ro, dummy_rw[0], dummy_rw[1], dummy_rw[2], dummy_rw[3], view_tables, run_ow, run_s, frame_out, read_rgba, read_entity})
       if (b) dev.destroy(b);
     if (composite2d) dev.destroy(composite2d);
     if (composite3d) dev.destroy(composite3d);
@@ -278,7 +295,7 @@ struct FrameRenderer::Impl {
   void composite(CommandEncoder& enc, Slot& s, uint32_t k) {
     const bool three_d = s.stats.tier1;
     const tier0::GpuOutput& y5 = s.y5;
-    const BindGroupEntry e0[8] = {
+    const BindGroupEntry e0[9] = {
         {0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)},
         {1, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? uint64_t(y5.steps) * width * height * 16 : 0},
         {2, y5.entity ? y5.entity : dummy_ro, 0, y5.entity ? uint64_t(width) * height * 4 : 0},
@@ -286,7 +303,8 @@ struct FrameRenderer::Impl {
         {4, run_s ? run_s : dummy_rw[1]},
         {5, frame_out ? frame_out : dummy_rw[2]},
         {6, nullptr, 0, 0, s.target},
-        {7, s.entity_requested ? s.entity : dummy_rw[3]}};
+        {7, s.entity_requested ? s.entity : dummy_rw[3]},
+        {8, view_tables}};
     BindGroup* g0 = dev.createBindGroup({three_d ? layouts3d[0] : layouts2d[0], e0, "frame.composite"});
     if (!g0) throw std::runtime_error("FrameRenderer: composite bind group");
     s.groups.push_back(g0);

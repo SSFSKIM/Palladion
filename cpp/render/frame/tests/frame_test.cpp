@@ -25,12 +25,26 @@ int code_of(double linear) { return int(std::floor(255.0 * cf::srgb_encode(std::
 
 }  // namespace
 
-TEST(ViewTransforms, TheTableHoldsTheOneFormulaEntryOfK6a) {
-  ASSERT_EQ(fr::view_transforms().size(), 1u);
+TEST(ViewTransforms, TheTableHoldsTheFormulaAndTheOpenColorIOViews) {
+  ASSERT_EQ(fr::view_transforms().size(), 3u);
   const fr::ViewTransformEntry* e = fr::find_view_transform("test:reinhard-w4");
   ASSERT_NE(e, nullptr);
   EXPECT_EQ(e->kind, fr::ViewTransformKind::Formula);
-  EXPECT_EQ(fr::find_view_transform("AgX"), nullptr);
+  EXPECT_EQ(e->shader_id, 1u);
+  uint32_t id = 2;  // composite_common.slang's ids, in the build's order
+  for (const char* n : {"AgX", "ACES 2.1"}) {
+    const fr::ViewTransformEntry* v = fr::find_view_transform(n);
+    ASSERT_NE(v, nullptr) << n;
+    EXPECT_EQ(v->kind, fr::ViewTransformKind::OpenColorIO) << n;
+    EXPECT_EQ(v->shader_id, id++) << n;
+    EXPECT_NE(v->definition.find("OpenColorIO "), std::string_view::npos) << v->definition;
+  }
+  EXPECT_EQ(fr::find_view_transform("no-such-view"), nullptr);
+  // The config named from the checkout's root, so nothing generated names a local directory.
+  EXPECT_NE(fr::find_view_transform("AgX")->definition.find("config cpp/render/frame/colour/agx.ocio,"), std::string_view::npos);
+  const std::string_view h = fr::colour_configuration_hash();
+  EXPECT_EQ(h.size(), 64u);
+  EXPECT_EQ(h.find_first_not_of("0123456789abcdef"), std::string_view::npos);
   EXPECT_EQ(fr::reinhard_w4(4.0), 1.0);
   EXPECT_EQ(fr::reinhard_w4(2.0), 0.75);
   EXPECT_EQ(fr::reinhard_w4(0.0), 0.0);
@@ -53,7 +67,9 @@ TEST(K6Fixtures, AreRegisteredAndPassTheRunnersOwnChecks) {
   for (const cf::Fixture& f : cf::fixtures())
     if (f.name.rfind("k6-", 0) == 0) mine.insert(f.name);
   EXPECT_EQ(mine, (std::set<std::string>{"k6-grey-card", "k6-half-white-over-background", "k6-half-white-over-surface",
-                                         "k6-partial-coverage"}));
+                                         "k6-partial-coverage", "k6-half-white-over-background-agx",
+                                         "k6-half-white-over-surface-agx", "k6-half-white-over-background-aces21",
+                                         "k6-half-white-over-surface-aces21"}));
   for (const std::string& n : mine) {
     const cf::Fixture& f = fixture(n);
     const cf::Built b = f.build();
@@ -63,7 +79,8 @@ TEST(K6Fixtures, AreRegisteredAndPassTheRunnersOwnChecks) {
 }
 
 TEST(K6Fixtures, HalfOpacityWhiteIsCode128OverTheBackgroundAndOverABlackSurface) {
-  for (const char* n : {"k6-half-white-over-background", "k6-half-white-over-surface"}) {
+  for (const char* n : {"k6-half-white-over-background", "k6-half-white-over-surface", "k6-half-white-over-background-agx",
+                        "k6-half-white-over-surface-agx", "k6-half-white-over-background-aces21", "k6-half-white-over-surface-aces21"}) {
     const cf::Built b = fixture(n).build();
     for (const cf::Rgb& v : b.expect.linear) ASSERT_EQ(code_of(v[0]), 128) << n;
   }
