@@ -387,6 +387,47 @@ TEST(Stroke, ACubicCuspIsTheSameWhereverItIs) {
   }
 }
 
+TEST(Stroke, ANearCuspIsSweptWhereverItIs) {
+  // The review's quadratic (0,0), (2,0), (1, 2^-17): its legs are not collinear, so it never
+  // stops; it turns through every direction between in a tiny stretch at (4/3, ~0), and its true
+  // stroke there is a half disc reaching x = 4/3 + 2. The decision depends on the derivative
+  // alone, so every translate keeps the half disc (translations that keep the points exact in
+  // float). A cubic near-cusp likewise: the semicubical parabola with one control point nudged.
+  const float tol = 0.05f;
+  const float e = 0x1p-17f;
+  for (Point d : {Point{0, 0}, Point{6, 0}, Point{1000, 0}, Point{-37.25f, 3}}) {
+    Curve c{{{d.x, d.y}, {2 + d.x, d.y}, {1 + d.x, e + d.y}}};
+    std::string what = "quadratic translated by " + std::to_string(d.x) + "," + std::to_string(d.y);
+    Path p;
+    p.move_to(c.q[0]).quad_to(c.q[1], c.q[2]);
+    Path s = stroke(p, style(4, Cap::Butt, Join::Miter), tol);
+    double right = -1e30;
+    for (Point a : s.points()) right = std::max<double>(right, a.x);
+    EXPECT_NEAR(right - d.x, 4.0 / 3 + 2, tol) << what;
+    EXPECT_NE(curve_test::winding_at(s, d.x + 4.0 / 3 + 1.9, d.y + 0.013), 0) << what;  // in the half disc
+    expect_true_stroke(c, 2, tol, what);
+    if (HasFatalFailure()) return;
+  }
+  double left0 = 0;
+  for (Point d : {Point{0, 0}, Point{4, 4}, Point{1000, -700}}) {
+    // (4 s^2, s^3), s = 3 t - 2, with the second control point moved by 1/64 in y.
+    Curve c{{{16 + d.x, -8 + d.y}, {0 + d.x, 4 + 1.f / 64 + d.y}, {-4 + d.x, -2 + d.y}, {4 + d.x, 1 + d.y}}};
+    std::string what = "cubic translated by " + std::to_string(d.x) + "," + std::to_string(d.y);
+    Path p;
+    p.move_to(c.q[0]).cubic_to(c.q[1], c.q[2], c.q[3]);
+    Path s = stroke(p, style(4, Cap::Butt, Join::Miter), tol);
+    double left = 1e30;
+    for (Point a : s.points()) left = std::min<double>(left, a.x);
+    if (d.x == 0) {
+      left0 = left;
+    } else {
+      EXPECT_NEAR(left - d.x, left0, 1e-3) << what;  // the same outline wherever it is
+    }
+    expect_true_stroke(c, 2, tol, what);
+    if (HasFatalFailure()) return;
+  }
+}
+
 TEST(Stroke, DegenerateCurvesGiveFiniteOutlines) {
   // Coincident control points, straight curves that turn back, and cusps at random t, in every
   // style: every vertex finite, and the outline never winds both ways.

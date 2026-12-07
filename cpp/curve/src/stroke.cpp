@@ -148,22 +148,31 @@ class CurveFlattener {
   }
 
  private:
-  // The interior parameters where the derivative vanishes, up to the inputs' float rounding:
-  // B'(t) is proportional to H(t) = A t^2 + B t + C (a cubic; a quadratic's has A = 0), and a
-  // cusp is a common root of its components. Candidates are each component's roots and the
-  // vertex of its parabola (where a near-double root lies); one is a cusp where |H| is within
-  // 16 float ulps of the largest coordinate, the error rounding the control points to float can
-  // put in H (a convex combination of their differences). Such a curve turns back at a point
-  // up to that rounding; a near-cusp farther from zero turns through the directions between and
-  // is swept (piece()). At most two, sorted; none for a curve within rounding of a point.
+  // The interior parameters where the derivative vanishes. They depend on the derivative alone,
+  // that is on the control points' differences (exact in double for float inputs), so a curve
+  // and its translate have the same ones.
+  //  - A quadratic's B'(t) is proportional to h0 (1 - t) + h1 t, h0 and h1 its legs: it vanishes
+  //    exactly when the legs are collinear and opposite (an exact predicate), at
+  //    t = |h0|^2 / (|h0|^2 - h0.h1).
+  //  - A cubic's is proportional to H(t) = A t^2 + B t + C, and a cusp is a common root of H's
+  //    components. Candidates are each component's roots and the vertex of its parabola (where
+  //    a near-double root lies); one is a cusp where |H| is within 2^-46 of the largest leg,
+  //    the rounding of computing the root and H in double, scaled to the derivative's own size.
+  // A curve that only nearly stops turns through the directions between and is swept
+  // (piece()). At most two, sorted.
   static int cusps(const V2* q, int n, double* at) {
     V2 h0 = q[1] - q[0], h1 = q[2] - q[1], h2 = n == 4 ? q[3] - q[2] : V2{};
-    V2 a = n == 4 ? h0 - h1 * 2.0 + h2 : V2{}, b = n == 4 ? (h1 - h0) * 2.0 : h1 - h0, c = h0;
-    double big = 0, reach = 0;
-    for (int k = 0; k < n; ++k) big = std::max({big, std::fabs(q[k].x), std::fabs(q[k].y)});
+    if (n == 3) {
+      double l0 = dot(h0, h0), k = dot(h0, h1);
+      if (!(cross(h0, h1) == 0 && k < 0 && l0 > 0)) return 0;
+      at[0] = l0 / (l0 - k);
+      return at[0] > 0 && at[0] < 1 ? 1 : 0;
+    }
+    V2 a = h0 - h1 * 2.0 + h2, b = (h1 - h0) * 2.0, c = h0;
+    double reach = 0;
     for (V2 h : {h0, h1, h2}) reach = std::max(reach, std::sqrt(dot(h, h)));
-    const double tol = 16 * 0x1p-24 * big;
-    if (!(reach > tol)) return 0;
+    const double tol = 0x1p-46 * reach;
+    if (!(reach > 0)) return 0;
     double cand[6];
     int nc = 0;
     for (int d = 0; d < 2; ++d) {
