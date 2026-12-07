@@ -34,9 +34,19 @@ class Placement:
     def _has_own_points(self) -> bool:
         return bool(self._carries() and any(len(a) for a, _ in self._point_groups(False)))
 
-    def _geometry_family(self) -> list:
-        return mm.remove_list_redundancies([self] + [m for s in self._geometry_children()
-                                                     for m in s._geometry_family()])
+    def _geo_kids(self, skip: frozenset) -> tuple[list, frozenset]:
+        """The geometry children a walk from here visits, less what `skip` names (the
+        handles an owner the walk passed through draws through another, rigid owner),
+        and the skip set for below."""
+        skip = self._geo_skip(skip)
+        return [c for c in self._geometry_children() if id(c) not in skip], skip
+
+    def _geo_skip(self, skip: frozenset) -> frozenset:
+        return skip
+
+    def _geometry_family(self, skip: frozenset = frozenset()) -> list:
+        kids, skip = self._geo_kids(skip)
+        return mm.remove_list_redundancies([self] + [m for s in kids for m in s._geometry_family(skip)])
 
     def _carriers(self) -> list:
         return [m for m in self._geometry_family() if m._carries()]
@@ -46,11 +56,12 @@ class Placement:
             return [g for m in self._carriers() for g in m._point_groups(True)]
         return self._all_groups()
 
-    def _all_groups(self) -> list:
+    def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
         own = self._point_groups(False) if self._carries() else []
-        return own + [g for s in self._geometry_children() for g in s._all_groups()]
+        kids, skip = self._geo_kids(skip)
+        return own + [g for s in kids for g in s._all_groups(skip)]
 
     def get_points_defining_boundary(self) -> np.ndarray:
         return _stack(self._boundary_groups())
@@ -155,14 +166,14 @@ class Placement:
     def get_nadir(self):
         return self.get_edge_center(C.IN)
 
-    def _reduce_across_dimension(self, take_min: bool, dim: int) -> Lin:
+    def _reduce_across_dimension(self, take_min: bool, dim: int, skip: frozenset = frozenset()) -> Lin:
         own = [g for g in (self._point_groups(False) if self._carries() else []) if len(g[0])]
-        kids = self._geometry_children()
+        kids, skip = self._geo_kids(skip)
         if not kids and not own:
             return Lin(0.0)
         rv = lin_reduce([_end(a, off, dim, take_min) for a, off in own], take_min) if own else None
         for k in kids:
-            v = k._reduce_across_dimension(take_min, dim)
+            v = k._reduce_across_dimension(take_min, dim, skip)
             rv = v if rv is None else lin_reduce([v, rv], take_min)
         return rv
 

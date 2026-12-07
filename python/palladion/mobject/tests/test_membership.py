@@ -181,3 +181,32 @@ def test_an_owner_reads_what_its_node_holds() -> None:
     assert keys(outer.node) == ["in"] and path.node.parent is inner.node
     assert np.allclose(outer.get_center(), inner.get_center()) and outer.get_center()[0] == 4.5
     assert outer.width == inner.width and outer.height == inner.height
+
+
+def test_a_grouping_owner_reads_each_drawn_point_once() -> None:
+    from palladion.plot import Axes
+
+    axis = Axes(tips=False).x_axis
+    base = axis.get_all_points()
+    deco = VMobject().set_points_as_corners([(5, 1, 0), (6, 1, 0), (6, 2, 0)])  # eight points
+    axis.line.add(deco)
+    pts = axis.get_all_points()
+    assert len(pts) == len(base) + 8
+    assert np.allclose(axis.get_center_of_mass(), np.concatenate([base, deco.points]).mean(axis=0))
+
+
+def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+
+    class Grouping(Owner):
+        RIGID = False
+
+    path = tri("p")
+    inner = InWorld(path, key="in").shift(4 * RIGHT)
+    outer = Grouping(CoreGroup(type_name="Grouping"), inner, path)
+    assert keys(outer.node) == ["in"]
+    assert np.allclose(outer.get_center(), inner.get_center()) and outer.width == inner.width
+    assert len(outer.get_all_points()) == len(inner.get_all_points())
+    outer.shift(UP)  # moves the shared path once, through its owner
+    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (0.5, 0.5, 0))

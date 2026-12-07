@@ -116,6 +116,26 @@ def held(owner) -> list:
     return [by_node[id(n)] for n in family_nodes(owner._submobjects, type(owner).__name__) if id(n) in by_node]
 
 
+def drawn_through(owner) -> frozenset:
+    """The ids of the handles reachable from `owner` whose nodes a rigid owner below it
+    holds, by the rule `settle` places them with: geometry a walk of `owner`'s family
+    reads through that rigid owner only."""
+    reach = reachable([owner])
+    owners, _, parent, _ = _resolve(reach, type(owner).__name__)
+    top = id(owner.node)
+    out = set()
+    for h in reach:
+        if h.node is None:
+            continue
+        p = parent.get(id(h.node))
+        while p is not None and p != top:
+            if owners[p].RIGID:
+                out.add(id(h))
+                break
+            p = parent.get(p)
+    return frozenset(out)
+
+
 def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
     """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
     each owner's members under its node, and with `root`, the rest of `handles`' family
@@ -211,4 +231,4 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held"]
+__all__ = ["settle", "reachable", "held", "drawn_through"]

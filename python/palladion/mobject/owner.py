@@ -24,7 +24,7 @@ from palladion.core import Node
 
 from .frame import frame_of
 from .handle import Mobject
-from .membership import held, settle
+from .membership import drawn_through, held, settle
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
@@ -50,8 +50,15 @@ class Owner(Mobject):
 
     def _geometry_children(self) -> list:
         """What a base edit reaches through its own geometry: nothing for a rigid owner
-        (its node's transform carries its members), else the handles its node holds."""
-        return [] if self.RIGID else held(self)
+        (its node's transform carries its members), else its members, walked as Manim
+        walks a VGroup's family (`_geo_skip` leaves out what an inner rigid owner draws)."""
+        return [] if self.RIGID else self.submobjects
+
+    def _geo_skip(self, skip: frozenset) -> frozenset:
+        """A walk of a grouping owner's family leaves out each handle whose node a rigid
+        owner below it holds (by `membership.drawn_through`, the rule that places the
+        nodes): that owner reads and moves it, through its transform."""
+        return skip if self.RIGID else skip | drawn_through(self)
 
     def _held_groups(self, anchors: bool) -> list:
         """The point groups of what this owner's node holds, in its own coordinates."""
