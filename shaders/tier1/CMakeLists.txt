@@ -1,4 +1,3 @@
-# shaders/tier1/ — owner K6 (C1 FD2). A stub from K0: Slang sources here compile
-# through the shader toolchain K2 defines in tools/shaders/ (added before this
-# directory by the top-level build, so its functions are in scope).
-add_custom_target(pld_shaders_tier1)
+# shaders/tier1/ — owner K6 (C1 FD2): Tier 1's shared path (FD10), compiled by K2's toolchain
+# (tools/shaders) into `palladion/shaders/pld_tier1_shaders.h`. half16.slang is included, not a module.
+pld_shader_library(pld_tier1_shaders NAMESPACE palladion::render::tier1::shaders SOURCES tier1.slang)

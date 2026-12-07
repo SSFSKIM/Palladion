@@ -1,8 +1,156 @@
-// Stub from K0; the owner (K6) replaces it.
+// Tier 1's shared path (C1 FD10, gate K6.a) and its output, contract Y10 (owner K6; C4 and C5 take it
+// over through the interface ledger). The frame entry point (palladion/render/frame/frame.h) drives
+// it; nothing else needs to.
+//
+// Per shutter step: an opaque forward pass at 4x with reversed Z (depth 1 near, 0 far, test
+// GreaterEqual so the later of two coincident draws is in front); the transparency variant
+// `abuf_px_cs` (a per-pixel A-buffer, its list resolve fused with the 3D resolve in one compute pass,
+// no count pass; on Metal its build is gated to one sample per fragment); and the 3D resolve of root
+// I4 into Y10.
+//
+// Y10, per pixel of the output size (textures single-sample, sampled and storage, copy source):
+//   ow      RGBA16Float  O3 (rgb), W3 (a)
+//   s       RGBA16Float  S3 (rgb), 0
+//   edge    R32Uint      0 when the pixel's 4 samples are equal, else 1 + its index in `store`
+//   entity  R32Uint      FD5 at 3D sample 0: the frontmost translucent layer with alpha > 0 there,
+//                        else the opaque draw, else 0 (the draw's entity index; never read for colour)
+//   depth   R32Float     the opaque depth at sample 0, reversed (1 at near, 0 far and where nothing is)
+//   store   storage buffer, per unresolved pixel 64 bytes: for each sample s = 0..3, four words of two
+//           halves each: (O.r | O.g << 16), (O.b | W << 16), (S.r | S.g << 16), (S.b)
+// For a sample, in root I4's terms: o_s = O, a_s = 1 - W, (1 - a_s) L_s = S. A pixel whose samples
+// are equal holds them in ow and s as they are; one whose samples differ holds their mean there (in
+// sample order, rounded once) and its samples in the store. Every value is a half rounded to
+// nearest even before it is stored. Units: O is display-linear; S is scene radiance in nits times
+// the exposure 1 / (1.2 x 2^EV100) ("pre-exposed"), so the view transform takes S / W as it is.
+// The background, display-referred and opaque, is the layer behind all 3D content: a sample adds
+// T x dec(background) to O, T its transmittance through the 3D content in front.
+//
+// Shading (thin, FD10; C5 replaces it with OpenPBR): DisplayReferred draws show base_color.rgb as
+// display-linear colour with alpha base_color.a, unlit, emission ignored. A SceneReferred draw's
+// radiance is emission + E_env (c_diff (1 - f0) + f0) + sum over lights of f(l, v) E_l (n . l), with
+// c_diff = base (1 - metalness), f0 = lerp(0.04, base, metalness), alpha = max(roughness^2, 0.002),
+// F = f0 + (1 - f0)(1 - v . h)^5, f = (1 - F) c_diff / pi + F D V, D the GGX distribution and V the
+// height-correlated Smith visibility with 1 / (4 (n . l)(n . v)) folded in, E_l the light's colour
+// times its illuminance in lux, E_env the constant environment's radiance; a translucent draw
+// premultiplies that by base_color.a (straight alpha). An opaque draw ignores base_color.a. v points
+// to the camera's position (perspective) or along the camera's +Z (orthographic). Back faces are
+// culled unless the draw is double-sided, which shades them with the normal flipped.
 #pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
 #include <string_view>
+#include <vector>
+
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/hash.h"
+#include "palladion/ir/schema.h"
+#include "palladion/rhi/preset.h"
+#include "palladion/rhi/rhi.h"
 
 namespace palladion::render::tier1 {
-// The module's name, so the stub library has a symbol its test can link against.
-std::string_view module_name() noexcept;
+
+inline constexpr std::string_view kTransparencyPass = "tier1.transparency";
+inline constexpr std::string_view kAbufPxCs = "abuf_px_cs";
+
+// Registers Tier 1's pass variants and the built-in presets' preference lines (rhi/preset.h):
+// `tier1.transparency` = `abuf_px_cs` on both backends. The tile variant joins at K6.b.
+void registerTier1Variants(rhi::VariantRegistry&);
+
+// The bytes of a resource the snapshot names by hash (a MeshData), or an empty span when absent.
+using ResourceFn = std::function<std::span<const std::uint8_t>(const ir::Hash&)>;
+
+// What Tier 1 refuses, as diagnostics (cpp/ir/diagnostics/k6.toml); thrown by prepare.
+struct Refused : std::exception {
+  explicit Refused(ir::Diagnostics d);
+  const char* what() const noexcept override { return message.c_str(); }
+  ir::Diagnostics diagnostics;
+  std::string message;
+};
+
+// Y10 (header). Owned by the Tier1Pass; valid from the step's record until the next record.
+struct Resolved3D {
+  rhi::Texture* ow = nullptr;
+  rhi::Texture* s = nullptr;
+  rhi::Texture* edge = nullptr;
+  rhi::Texture* entity = nullptr;
+  rhi::Texture* depth = nullptr;
+  rhi::Buffer* store = nullptr;
+  std::uint32_t width = 0, height = 0;
+};
+
+struct Limits {
+  std::uint64_t binding_limit = 0;   // bytes one storage binding may hold, below the device's (0: the device's)
+  std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
+  std::uint64_t initial_store = 0;   // unresolved-sample store, in pixels, to start with (0: 1/16 of the pixels)
+};
+
+// A frame's Tier-1 work after prepare: what record() uploads and draws. Opaque to callers.
+struct Prepared;
+struct PreparedDeleter {
+  void operator()(Prepared*) const;
+};
+using PreparedPtr = std::unique_ptr<Prepared, PreparedDeleter>;
+
+// What a recorded frame asked of the pools, read once its submission completed.
+struct Usage {
+  std::uint64_t nodes = 0;            // the most nodes one band of one step asked for
+  std::uint64_t unresolved = 0;       // the most unresolved pixels of one step
+  std::uint32_t max_layers = 0;       // the most layers composited at one sample
+  bool overflow = false;              // a pool was too small: the frame is not exact and is recorded again
+};
+
+class Tier1Pass {
+ public:
+  // Pipelines for `device` and targets for `width` x `height` (the preset's output); `slots` frames
+  // in flight. Throws std::runtime_error when the device lacks what the pass needs (4x samples,
+  // 32-wide subgroups) or refuses a pipeline.
+  Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {});
+  ~Tier1Pass();
+  Tier1Pass(const Tier1Pass&) = delete;
+  Tier1Pass& operator=(const Tier1Pass&) = delete;
+
+  // Whether the snapshot's Tier-1 section has content (draws or cards): an empty one runs no 3D pass
+  // (FD6), and the caller does not call prepare.
+  static bool has_content(const schema::FrameSnapshot&);
+  // Whether any draw is SceneReferred: only then does a pixel depend on the view transform.
+  static bool reads_view_transform(const schema::FrameSnapshot&);
+  // The background as every pass holds it: dec(background) per channel, display-linear, rounded to
+  // the nearest half, so a pixel no 3D content touches has the same backdrop with and without a 3D
+  // pass (C1 FD9: no pixel changes code on the frame a 3D object appears elsewhere).
+  static std::array<float, 3> background_linear(const schema::ViewSection&);
+
+  // The CPU half of a frame: draw records per step, meshes uploaded (cached by hash), lights and
+  // exposure. `snapshot` has passed validate_snapshot for `shutter_steps`. Throws Refused for what
+  // K6.a does not draw (a KernelGeometry draw, a card with draws, more than 8 lights, more than
+  // 65535 draws) and for a mesh missing or malformed.
+  PreparedPtr prepare(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps, const ResourceFn& resources);
+  // The number of distinct 3D steps: 1 when every per-step vector of the view and the Tier-1
+  // section has length 1 (the 3D result is the same at every step), else the shutter steps.
+  static std::uint32_t steps_3d(const Prepared&);
+
+  // Uploads the frame's records into the slot (call before recording any step of it, and again
+  // before recording it again after an overflow).
+  void begin(std::uint32_t slot, const Prepared&);
+  // Records step `step` (< steps_3d) into the open encoder; returns Y10, which holds that step until
+  // the next record. Writes the step's pool counters into the slot's readback.
+  const Resolved3D& record(rhi::CommandEncoder&, std::uint32_t slot, const Prepared&, std::uint32_t step);
+  // After the frame's last submission completed: what it asked of the pools. On an overflow the
+  // pools grow (or the A-buffer build splits into more horizontal bands) for the next record, and
+  // the capacities carry over to later frames. Throws Refused (TIER1_POOL_EXHAUSTED) when the frame
+  // cannot be made exact within one storage binding.
+  Usage check(std::uint32_t slot);
+
+  const Resolved3D& y10() const;
+  std::uint32_t bands() const;
+  std::uint64_t node_capacity() const;
+  std::uint64_t store_capacity() const;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
 }  // namespace palladion::render::tier1
