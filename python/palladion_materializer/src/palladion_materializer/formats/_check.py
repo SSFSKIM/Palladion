@@ -1,4 +1,10 @@
-"""Small structural checks shared by the manifest and lockfile validators."""
+"""Small structural checks shared by the manifest and lockfile validators.
+
+Every grammar is applied with ``fullmatch``: ``$`` alone would admit a trailing
+newline. Digits are ``[0-9]``, since ``\\d`` matches any Unicode digit in Python.
+The published schemas carry the same patterns with ``$`` written as an
+end-of-input assertion that means the same in ECMA-262 and Python.
+"""
 
 from __future__ import annotations
 
@@ -12,8 +18,8 @@ SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 ID_MAX = 200
 BLOB_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CLIENT_ID_RE = re.compile(r"^pldn-[0-9a-f]{32}$")
-UTC_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$")
-DECIMAL_RE = re.compile(r"^-?(0|[1-9]\d*)(\.\d+)?$")
+UTC_TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$")
+DECIMAL_RE = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
 
 
 class Checker:
@@ -75,7 +81,7 @@ class Checker:
         return value
 
     def match(self, value: Any, where: str, pattern: re.Pattern[str], what: str) -> str:
-        if not isinstance(value, str) or not pattern.match(value):
+        if not isinstance(value, str) or not pattern.fullmatch(value):
             raise self.fail(where, f"{value!r} is not {what}")
         return value
 

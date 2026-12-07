@@ -46,9 +46,10 @@ ALL = frozenset(
 class MaterializerError(Exception):
     """An error carrying one diagnostic code; ``where`` names the file or JSON path."""
 
-    def __init__(self, code: str, message: str, where: str | None = None):
+    def __init__(self, code: str, message: str, where: str | None = None, *, ids: tuple[str, ...] = ()):
         assert code in ALL, code
         self.code = code
         self.message = message
         self.where = where
+        self.ids = ids  # the asset ids a diagnostic names, for callers that act on them
         super().__init__(f"{code}: {where + ': ' if where else ''}{message}")

@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import BinaryIO, Mapping
 
 from ..codes import LOCK_BLOB_MISMATCH, LOCK_BLOB_MISSING, MaterializerError
+from ..durable import fsync_dir, full_fsync, make_dirs
 from ..formats._check import BLOB_ID_RE
-from ..formats.jsonio import fsync_dir, full_fsync
 
 _CHUNK = 1 << 20
 
@@ -40,7 +40,7 @@ def blob_root(blob_root: str | os.PathLike[str] | None = None, env: Mapping[str,
 
 
 def _hex(blob_id: str) -> str:
-    if not isinstance(blob_id, str) or not BLOB_ID_RE.match(blob_id):
+    if not isinstance(blob_id, str) or not BLOB_ID_RE.fullmatch(blob_id):
         raise ValueError(f"not a blob id: {blob_id!r}")
     return blob_id[len("sha256:"):]
 
@@ -109,7 +109,7 @@ class BlobStore:
         ``LOCK_BLOB_MISMATCH`` before anything is renamed into the store.
         """
         tmp_dir = self.root / "tmp"
-        self._mkdirs(tmp_dir)
+        make_dirs(tmp_dir)
         fd, tmp = tempfile.mkstemp(prefix="put-", dir=tmp_dir)
         try:
             h = hashlib.sha256()
@@ -124,7 +124,10 @@ class BlobStore:
             if expect is not None and blob_id != expect:
                 raise MaterializerError(LOCK_BLOB_MISMATCH, f"bytes hash to {blob_id}, expected {expect}")
             final = self.path(blob_id)
-            self._mkdirs(final.parent)
+            make_dirs(final.parent)
+            # The shard may have been created by a concurrent writer that has not
+            # flushed its parent yet: flush it here, so success implies reachability.
+            fsync_dir(final.parent.parent)
             os.replace(tmp, final)
         except BaseException:
             try:
@@ -134,15 +137,3 @@ class BlobStore:
             raise
         fsync_dir(final.parent)
         return blob_id
-
-    def _mkdirs(self, d: Path) -> None:
-        missing = []
-        while not d.is_dir():
-            missing.append(d)
-            d = d.parent
-        for m in reversed(missing):
-            try:
-                m.mkdir()
-            except FileExistsError:
-                continue
-            fsync_dir(m.parent)

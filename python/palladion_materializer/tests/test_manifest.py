@@ -190,6 +190,8 @@ def cond(*roles, source=BLOB):
         (1, cond("first_frame", "first_frame")),
         (1, cond("reference", "reference", "reference")),  # Wan 3.0: one or two reference images
         (1, cond("reference_video", "reference_video")),
+        (1, cond("reference", "reference_video")),  # S4 measured each mode alone, never the mix
+        (1, cond("reference_video", source=RENDER)),  # a rendered frame is not a video
         (3, cond("reference_video")),  # a reference video on a model that has none
         (3, cond("first_frame")),  # image models take references only
         (3, cond(*["reference"] * 17)),  # up to sixteen reference images
@@ -212,7 +214,6 @@ def test_unsupported_conditioning(manifest, index, conditioning):
         (1, cond("reference")),
         (1, cond("reference", "reference")),
         (1, cond("reference_video")),
-        (1, cond("reference", "reference", "reference_video")),
         (3, cond(*["reference"] * 16)),
     ],
 )

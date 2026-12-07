@@ -1,0 +1,84 @@
+"""Durable file-system primitives (standard library only).
+
+A write is durable when its bytes are on stable storage and every directory entry
+leading to it is too: the file is flushed, renamed into place, and each directory
+that gained an entry is flushed. On macOS ``fsync`` does not reach stable storage;
+``F_FULLFSYNC`` does.
+"""
+
+from __future__ import annotations
+
+import errno
+import fcntl
+import os
+import tempfile
+from pathlib import Path
+
+_UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY})
+
+
+def full_fsync(fd: int) -> None:
+    """Flush ``fd`` to stable storage: ``F_FULLFSYNC`` where it exists.
+
+    Falls back to ``fsync`` only when the file system does not support
+    ``F_FULLFSYNC``; any other failure (an I/O error) propagates.
+    """
+    full = getattr(fcntl, "F_FULLFSYNC", None)
+    if full is not None:
+        try:
+            fcntl.fcntl(fd, full)
+            return
+        except OSError as e:
+            if e.errno not in _UNSUPPORTED:
+                raise
+    os.fsync(fd)
+
+
+def fsync_dir(path: str | os.PathLike[str]) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        full_fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def make_dirs(d: str | os.PathLike[str]) -> None:
+    """Create ``d`` and any missing ancestors, flushing the parent of each one created.
+
+    A directory another process creates concurrently is the caller's to flush (see
+    ``BlobStore.put_stream``): this function flushes only what it created.
+    """
+    d = Path(d)
+    missing = []
+    while not d.is_dir():
+        missing.append(d)
+        d = d.parent
+    for m in reversed(missing):
+        try:
+            m.mkdir()
+        except FileExistsError:
+            if not m.is_dir():
+                raise
+            continue
+        fsync_dir(m.parent)
+
+
+def write_atomic(path: str | os.PathLike[str], data: bytes, mode: int = 0o644) -> None:
+    """Write ``data`` to ``path`` durably: flushed temporary file, rename, flushed directories."""
+    path = Path(path)
+    make_dirs(path.parent)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+            full_fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+    fsync_dir(path.parent)

@@ -90,6 +90,43 @@ def test_reader_ignores_temporaries_and_refuses_strays(tmp_path):
         lock.import_names()
 
 
+@pytest.mark.parametrize("sub", ["assets", "imports"])
+def test_entry_directory_that_is_not_a_directory(tmp_path, sub):
+    lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
+    (lock.path / sub).write_text("")
+    with pytest.raises(MaterializerError) as e:
+        lock.load()
+    assert e.value.code == LOCK_INVALID
+
+
+def test_absent_entry_directories_mean_empty(tmp_path):
+    lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
+    assert (lock.load().assets, lock.load().imports) == ({}, {})
+
+
+def test_symlinked_directory_is_refused(tmp_path):
+    lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
+    lock.write_import("a", IMPORT)
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", lock.path / "imports" / "linked")
+    with pytest.raises(MaterializerError) as e:
+        lock.import_names()
+    assert e.value.code == LOCK_INVALID
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads unreadable directories")
+def test_scan_errors_propagate(tmp_path):
+    lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
+    lock.write_import("refs/a", IMPORT)
+    sub = lock.path / "imports" / "refs"
+    os.chmod(sub, 0)
+    try:
+        with pytest.raises(PermissionError):
+            lock.import_names()
+    finally:
+        os.chmod(sub, 0o755)
+
+
 def test_write_refuses_approval_of_another_blob(tmp_path):
     lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
     entry = video_entry()
@@ -135,6 +172,10 @@ def _speech_edits():
         lambda e: e["provenance"]["cost"].update(amount="1e3"),
         lambda e: e["provenance"].update(note="x"),
         lambda e: e.update(extra=1),
+        lambda e: e["provenance"].update(generated_request_hash=H),
+        lambda e: e["provenance"].update(generated_rendition={"output_format": "mp3_44100_128"}),
+        lambda e: e["speech"]["words"][0].update(c0=False),  # bool is not an integer
+        lambda e: e["speech"]["words"][1].update(c1=True, c0=False),
     ]
 
 
@@ -160,6 +201,11 @@ def test_speech_entry_rejections(store, edit):
         lambda e: e.update(accepted=[{"by": "o", "at": "2026-12-07T10:00:00Z"}]),
         lambda e: e["rendition"].update(size=[1, 2]),
         lambda e: e.update(speech={}),
+        lambda e: e.update(go_ahead=None),  # final tier without its go-ahead
+        lambda e: e["go_ahead"].update(request_hash=H),
+        lambda e: e.update(rendition={"resolution": "720p"}),  # pin moved with no accept
+        lambda e: _rehash(e, prompt="edited"),
+        lambda e: (_rehash(e, prompt="edited"), e.update(accepted=[])),
     ],
 )
 def test_video_entry_rejections(edit):
@@ -169,6 +215,28 @@ def test_video_entry_rejections(edit):
     with pytest.raises(MaterializerError) as e:
         validate_entry(entry)
     assert e.value.code == LOCK_INVALID
+
+
+def _rehash(entry, **spec):
+    entry["request"]["spec"].update(spec)
+    entry["request_hash"] = identity_hash(entry["request"])
+
+
+def test_accept_lets_the_pin_move_but_not_the_go_ahead():
+    entry = video_entry()
+    _rehash(entry, prompt="edited")
+    entry["rendition"] = {"resolution": "720p"}
+    entry["accepted"] = [{"by": "owner", "at": "2026-12-08T10:00:00Z", "from_request_hash": entry["provenance"]["generated_request_hash"]}]
+    validate_entry(entry)
+    entry["go_ahead"]["request_hash"] = entry["request_hash"]  # the go-ahead binds what was generated
+    with pytest.raises(MaterializerError):
+        validate_entry(entry)
+
+
+def test_draft_entry_needs_no_go_ahead():
+    entry = video_entry()
+    entry.update(tier="draft", go_ahead=None)
+    validate_entry(entry)
 
 
 def test_reference_video_pin_has_no_size():

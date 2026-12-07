@@ -25,6 +25,9 @@ class ModelCapabilities:
     max_inputs: Mapping[str, int] = field(default_factory=dict)
     # Whether first/last frames may be combined with reference inputs.
     frames_with_references: bool = False
+    # Whether reference images may be combined with a reference video. S4 measured
+    # each mode on its own and never the mix, so it is refused until measured.
+    images_with_reference_video: bool = False
     # Whether the provider's own word timestamps can be used (eleven_v3's cannot, S4).
     provider_timestamps: bool = True
 
@@ -34,8 +37,9 @@ _GPT_IMAGE = ModelCapabilities(kind="image", max_inputs={"reference": 16})
 
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
     {
-        # Wan 3.0: first frame; first + last; 1-2 reference images; a reference video.
-        # "last alone" and "frames + references" are rejected by the provider (400).
+        # Wan 3.0, the modes S4 measured: text only; first frame; first + last; one or two
+        # reference images; one reference video. "Last alone" and "frames + references"
+        # are rejected by the provider (400).
         ("openrouter", "alibaba/wan-3.0"): ModelCapabilities(
             kind="video",
             max_inputs={"first_frame": 1, "last_frame": 1, "reference": 2, "reference_video": 1},

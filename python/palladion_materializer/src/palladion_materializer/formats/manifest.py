@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..codes import CONDITIONING_UNSUPPORTED, MANIFEST_INVALID
+from ..durable import write_atomic
 from . import capabilities as caps
 from ._check import Checker
-from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads, write_atomic
+from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
 
 FORMAT = "palladion.requests/1"
 KINDS = ("speech", "image", "video")
@@ -98,6 +99,11 @@ def _check_conditioning(
         raise unsupported.fail(where, "last_frame requires a first_frame")
     if not model_caps.frames_with_references and caps.FRAME_ROLES & set(roles) and caps.REFERENCE_ROLES & set(roles):
         raise unsupported.fail(where, f"{label} does not accept reference inputs together with first/last frames")
+    if not model_caps.images_with_reference_video and "reference" in roles and "reference_video" in roles:
+        raise unsupported.fail(where, f"{label} does not accept reference images together with a reference video")
+    for j, item in enumerate(cond):
+        if item["role"] == "reference_video" and item["source"]["kind"] == "render":
+            raise unsupported.fail(f"{where}[{j}]", "a reference_video needs a video (blob or asset), not a rendered frame")
 
 
 def validate_manifest(

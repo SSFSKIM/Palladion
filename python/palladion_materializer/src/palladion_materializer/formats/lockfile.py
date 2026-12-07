@@ -13,10 +13,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..codes import APPROVAL_HASH_MISMATCH, LOCK_BLOB_MISMATCH, LOCK_INVALID, MaterializerError
+from ..codes import (
+    APPROVAL_HASH_MISMATCH,
+    LOCK_BLOB_MISMATCH,
+    LOCK_INVALID,
+    MaterializerError,
+)
+from ..durable import write_atomic
 from . import capabilities as caps
 from ._check import CLIENT_ID_RE, Checker
-from .jsonio import JsonFormatError, dump_bytes, dumps, loads, write_atomic
+from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
 from .manifest import KINDS, SOURCE_KINDS, TIERS, identity_hash
 from .speech import WAV_HEADER_SIZE, samples_to_flicks, tokens
 
@@ -119,6 +125,9 @@ def _speech(ck: Checker, entry: dict) -> None:
     for i, (word, (c0, c1, tok)) in enumerate(zip(words, expected, strict=True)):
         w = f"$.speech.words[{i}]"
         ck.obj(word, w, required=("c0", "c1", "t0", "t1", "w"))
+        ck.integer(word["c0"], f"{w}.c0", lo=0)
+        ck.integer(word["c1"], f"{w}.c1", lo=1)
+        ck.string(word["w"], f"{w}.w")
         if (word["c0"], word["c1"], word["w"]) != (c0, c1, tok):
             raise ck.fail(w, f"expected token {tok!r} at [{c0}, {c1})")
         t0 = ck.integer(word["t0"], f"{w}.t0", lo=0)
@@ -210,7 +219,28 @@ def validate_entry(entry: Any, *, file: str | None = None) -> dict:
     ck.utc_time(prov["delivered_at"], "$.provenance.delivered_at")
     ck.blob_id(prov["generated_request_hash"], "$.provenance.generated_request_hash")
     ck.scalars_obj(prov["generated_rendition"], "$.provenance.generated_rendition")
+    _pin_against_provenance(ck, entry)
     return entry
+
+
+def _pin_against_provenance(ck: Checker, entry: dict) -> None:
+    """The pin equals what the provider was asked, except after an accept (C6-D10).
+
+    Speech is never accepted, so its pin always equals its provenance. A final-tier
+    image or video was paid for under a go-ahead for the request it generated.
+    """
+    prov = entry["provenance"]
+    accepted = entry["kind"] != "speech" and bool(entry.get("accepted"))
+    if not accepted:
+        if entry["request_hash"] != prov["generated_request_hash"]:
+            raise ck.fail("$.request_hash", "differs from provenance.generated_request_hash with no accept recorded")
+        if canonical_bytes(entry["rendition"]) != canonical_bytes(prov["generated_rendition"]):
+            raise ck.fail("$.rendition", "differs from provenance.generated_rendition with no accept recorded")
+    if entry["kind"] != "speech" and entry["tier"] == "final":
+        if entry["go_ahead"] is None:
+            raise ck.fail("$.go_ahead", "a final-tier image or video needs the go-ahead it was generated under")
+        if entry["go_ahead"]["request_hash"] != prov["generated_request_hash"]:
+            raise ck.fail("$.go_ahead.request_hash", "differs from provenance.generated_request_hash")
 
 
 def validate_import(entry: Any, *, file: str | None = None) -> dict:
@@ -344,10 +374,24 @@ class LockDirectory:
         return loads(data, LOCK_INVALID, str(p))
 
     def _names(self, base: Path) -> list[str]:
-        if not base.is_dir():
+        """Entry names under ``assets/`` or ``imports/``; only an absent directory means none.
+
+        Scan errors propagate. Symbolic links to directories are refused rather than
+        skipped, so no entry is silently left out.
+        """
+        if not base.exists() and not base.is_symlink():
             return []
+        if base.is_symlink() or not base.is_dir():
+            raise MaterializerError(LOCK_INVALID, "not a directory", str(base))
+
+        def fail(err: OSError) -> None:
+            raise err
+
         names = []
-        for dirpath, dirnames, filenames in os.walk(base):
+        for dirpath, dirnames, filenames in os.walk(base, onerror=fail):
+            for d in dirnames:
+                if Path(dirpath, d).is_symlink():
+                    raise MaterializerError(LOCK_INVALID, "symbolic link to a directory", str(Path(dirpath, d)))
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for fn in filenames:
                 if fn.startswith("."):

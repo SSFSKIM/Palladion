@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .drift import check_speech_drift, speech_requests
 from .jsonio import canonical_bytes, dump_bytes, dumps, loads
 from .lockfile import (
     Lock,
@@ -52,6 +53,7 @@ __all__ = [
     "LockDirectory",
     "SCHEMAS",
     "canonical_bytes",
+    "check_speech_drift",
     "dump_bytes",
     "dump_manifest",
     "dumps",
@@ -66,6 +68,7 @@ __all__ = [
     "request_identity",
     "schema_path",
     "sha256_id",
+    "speech_requests",
     "submission_hash",
     "validate_entry",
     "validate_header",
