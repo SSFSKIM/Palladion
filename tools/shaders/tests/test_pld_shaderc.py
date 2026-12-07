@@ -148,17 +148,24 @@ ParameterBlock<A> gA;
 
 def test_an_entry_named_like_an_attribute_is_read_from_its_own_signature(tmp_path):
     # `buffer` also appears inside csUse's parameter list as `[[buffer(0)]]`: the entry function is the identifier
-    # before a signature's parameter list, never a token inside one. SPIRV-Cross names the function `_buffer`.
-    out, cpp = compile_src(tmp_path, ATTRIBUTE_NAMED)
-    assert '{"buffer", kStageFragment, {1, 1, 1}, std::span<const ShaderBindingUse>(kUses1, 0), 0x1u}' in cpp
-    cross = re.search(r'const char kCross1\[\] =\n(.*?)\)pldmsl";\n', cpp, re.S).group(1)
-    assert " _buffer(" in cross
-    assert shaderc.metal_declared_groups("mod", cross, "buffer", [{"block": "gA"}], cross=True) == {0}
-    # A SPIRV-Cross text whose one entry function bears another name, or that has none, is refused.
-    with pytest.raises(shaderc.ShaderError, match="SPIRV-Cross named entry point 'fsTwo''s function '_buffer'"):
-        shaderc.metal_declared_groups("mod", cross, "fsTwo", [{"block": "gA"}], cross=True)
+    # before a signature's parameter list, never a token inside one.
+    with pytest.raises(shaderc.ShaderError):  # SPIRV-Cross renames `buffer` (below)
+        compile_src(tmp_path, ATTRIBUTE_NAMED)
+    msl = (tmp_path / "out" / "mod.metal").read_text()  # Slang's MSL, written before the SPIRV-Cross route runs
+    assert shaderc.metal_declared_groups("mod", msl, "buffer", [{"block": "gA"}]) == {0}
+    assert shaderc.metal_declared_groups("mod", msl, "csUse", [{"block": "gA"}]) == {0}
+    cross = "fragment _buffer_out _buffer(constant spvDescriptorSetBuffer0& spvDescriptorSet0 [[buffer(0)]])\n{\n}\n"
     with pytest.raises(shaderc.ShaderError, match="no entry function"):
         shaderc.metal_declared_groups("mod", "struct S {};\n", "buffer", [{"block": "gA"}], cross=True)
+    with pytest.raises(shaderc.ShaderError, match="SPIRV-Cross named entry point 'fsTwo''s function '_buffer'"):
+        shaderc.metal_declared_groups("mod", cross, "fsTwo", [{"block": "gA"}], cross=True)
+
+
+def test_an_entry_name_spirv_cross_renames_is_refused(tmp_path):
+    # SPIRV-Cross names `buffer`'s function `_buffer` (a name MSL reserves), and the Metal backend looks a function up
+    # by its entry point's name: on that route the pipeline could not be made.
+    with pytest.raises(shaderc.ShaderError, match="SPIRV-Cross named entry point 'buffer''s function '_buffer'"):
+        compile_src(tmp_path, ATTRIBUTE_NAMED)
 
 
 ONE_UNUSED = """
