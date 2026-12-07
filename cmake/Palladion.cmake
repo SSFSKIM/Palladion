@@ -69,13 +69,20 @@ endif()
 
 enable_testing()
 if(PALLADION_SANITIZE)
-  # GoogleTest built with ASan (deps.lock, googletest-sanitize): libc++ marks a
-  # vector's spare capacity only in instrumented code, so an uninstrumented
-  # GoogleTest growing a vector this binary also instantiates is reported as a
-  # container overflow that is not one.
-  find_package(GTest CONFIG REQUIRED PATHS "${PALLADION_ENV_PALLADION_GTEST_SANITIZE_DIR}" NO_DEFAULT_PATH)
+  # GoogleTest compiled here, with this build's compiler and sanitizer flags
+  # (deps.lock, googletest-src): libc++ marks a vector's spare capacity only in
+  # instrumented code, so an uninstrumented GoogleTest growing a vector this
+  # binary also instantiates is reported as a container overflow that is not one.
+  if(NOT IS_DIRECTORY "${PALLADION_ENV_PALLADION_GTEST_SOURCE_DIR}")
+    message(FATAL_ERROR "The dependency install has no googletest-src: run tools/bootstrap")
+  endif()
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  set(BUILD_GMOCK ON CACHE BOOL "" FORCE)
+  add_subdirectory("${PALLADION_ENV_PALLADION_GTEST_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_googletest" EXCLUDE_FROM_ALL SYSTEM)
+  set(PALLADION_GTEST_INSTRUMENTED ON)
 else()
   find_package(GTest CONFIG REQUIRED)
+  set(PALLADION_GTEST_INSTRUMENTED OFF)
 endif()
 
 function(pld_library name)
