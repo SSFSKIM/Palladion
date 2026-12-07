@@ -14,7 +14,9 @@
 // n > 1 equal entries is invalid: one frame has one encoding, since an optional
 // collapse would let the same pixels carry two frame keys. Each vector collapses on
 // its own, so a held camera and a moving draw are one view step and n model
-// matrices. A length-1 vector holds for every step; steps weigh equally.
+// matrices. A length-1 vector holds for every step; steps weigh equally. Step
+// equality is canonical-encoding equality, so entity ids do not distinguish steps;
+// a collapsed step's entity ids are those of the first step.
 //
 // Required fields (binding, same reason): the three sections are always present.
 // An empty Tier-1 section is present with no lights, draws or cards and a zero
