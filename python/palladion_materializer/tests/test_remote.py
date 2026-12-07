@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -121,6 +122,30 @@ def test_push_blob_reports_whether_its_own_put_created_the_object(tmp_path, remo
         monkeypatch.setattr(remote, "_confirmed", race)
     assert remote.push_blob(theirs, a.get(theirs)) is False
     assert remote.has_blob(theirs) == 5000
+
+
+def test_without_hard_links_a_directory_push_never_claims_creation(tmp_path, monkeypatch):
+    """Where links are unsupported the publish is a replacing rename: a writer landing between
+    any check and the rename would be overwritten unseen, so the push does not claim the object."""
+    remote = DirectoryRemote(tmp_path / "remote")
+    a, other = BlobStore(tmp_path / "a"), BlobStore(tmp_path / "other")
+    blob = a.put_bytes(os.urandom(5000))
+    other.put_bytes(a.get(blob).read_bytes())
+
+    real_replace = os.replace
+
+    def no_links(src, dst):  # as on exFAT
+        raise OSError(errno.EPERM, "links unsupported")
+
+    def replace(src, dst):  # the other writer publishes just before this push's rename
+        monkeypatch.undo()
+        DirectoryRemote(remote.root).push_blob(blob, other.get(blob))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "link", no_links)
+    monkeypatch.setattr(os, "replace", replace)
+    assert remote.push_blob(blob, a.get(blob)) is False
+    assert remote.has_blob(blob) == 5000
 
 
 def test_presign_is_fetchable(tmp_path, s3_remote):

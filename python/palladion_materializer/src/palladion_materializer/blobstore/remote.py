@@ -98,8 +98,9 @@ class DirectoryRemote:
                 except OSError as e:
                     if e.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
                         raise
-                    # No hard links here (exFAT and the like): created unless present before the rename.
-                    created = not dest.exists()
+                    # No hard links here (exFAT and the like): the publish is a replacing rename, which
+                    # cannot tell whether another writer got there first, so it never claims creation.
+                    created = False
                     os.replace(tmp, dest)
             finally:
                 try:
