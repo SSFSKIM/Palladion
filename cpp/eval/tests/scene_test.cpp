@@ -1319,7 +1319,7 @@ TEST(SceneEvaluation, AHeldCurveIsReusedWithItsBounds) {
 
 TEST(SceneEvaluation, AVerticalEndTangentIsCertifiedByTheValueBox) {
   // (t, sqrt t) on [0, 1] and (t, arcsin t) on [-1, 1]: the derivative is unbounded
-  // at an end at every depth, but the curve lies in the box the interval evaluator
+  // (or, for a length through the origin, undefined) at an end at every depth, but the curve lies in the box the interval evaluator
   // encloses it in, and that box comes within the tolerance of the chord.
   struct Case {
     const char* name;
@@ -1330,6 +1330,11 @@ TEST(SceneEvaluation, AVerticalEndTangentIsCertifiedByTheValueBox) {
   const Case cases[] = {
       {"sqrt", 0, 1, [](E t) { return sqrt(t); }, [](double u) { return std::sqrt(u); }},
       {"arcsin", -1, 1, [](E t) { return t.b->op(ExprOp::Asin, t); }, [](double u) { return std::asin(u); }},
+      // A length through the origin: the derivative holds 0 x inf there (no
+      // enclosure at all), and the value box alone certifies the straight line.
+      {"sqrt(t t)", 0, 1, [](E t) { return sqrt(t * t); }, [](double u) { return u; }},
+      {"length", 0, 1, [](E t) { return sqrt(t * t + (t * 2.0) * (t * 2.0)); },
+       [](double u) { return std::sqrt(5.0) * u; }},
   };
   for (const Case& c : cases) {
     Package s;

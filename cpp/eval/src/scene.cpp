@@ -251,8 +251,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     range[0] = Interval::of(lo, hi);
     program.evaluate(Box{Interval::point(seconds), input_box, range}, std::span<IntervalDual>(enclosure, 2));
     for (const IntervalDual& e : enclosure)
-      if (e.v.empty() || e.v.may_jump || e.v.may_be_nan || e.d.empty() || e.d.may_be_nan) return false;
-    const Interval &dx = enclosure[0].d, &dy = enclosure[1].d;
+      if (e.v.empty() || e.v.may_jump || e.v.may_be_nan) return false;
     // The chord, from the lower parameter's end.
     const Sample &p = a.t < b.t ? a : b, &q = a.t < b.t ? b : a;
     const double cx = q.xy[0] - p.xy[0], cy = q.xy[1] - p.xy[1], length = std::hypot(cx, cy);
@@ -269,6 +268,11 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
         }
       if (farthest <= tolerance) return true;
     }
+    // The derivative-based certificates need a derivative enclosure; the value box
+    // above does not (a length through the origin holds 0 x inf in its derivative).
+    for (const IntervalDual& e : enclosure)
+      if (e.d.empty() || e.d.may_be_nan) return false;
+    const Interval &dx = enclosure[0].d, &dy = enclosure[1].d;
     // The mean-value bound, where the derivative's enclosure is finite.
     double mean_value = std::numeric_limits<double>::infinity();
     const bool bounded = std::isfinite(dx.lo) && std::isfinite(dx.hi) && std::isfinite(dy.lo) && std::isfinite(dy.hi);
