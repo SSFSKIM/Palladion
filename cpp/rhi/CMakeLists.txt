@@ -3,7 +3,7 @@
 # Metal 4 on macOS.
 find_package(Vulkan REQUIRED)
 
-set(_rhi_sources src/common.cpp src/vulkan/device_vk.cpp)
+set(_rhi_sources src/common.cpp src/frames.cpp src/vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _rhi_sources src/metal/device_mtl.mm)
 endif()
@@ -22,5 +22,8 @@ target_compile_options(pld_rhi PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=
 # The rules both backends share, without a GPU.
 pld_test(pld_rhi_rules_test SOURCES tests/rules_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_rules_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+# Derived synchronisation, without a GPU.
+pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp DEPS pld_rhi)
+target_compile_options(pld_rhi_sync_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 add_subdirectory(tests/battery)

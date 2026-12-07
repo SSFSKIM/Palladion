@@ -63,7 +63,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs"}
-HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots"}
+HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb"}
 KEEP_RUNS_DAYS = 14
 
 
@@ -114,6 +114,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
     for h, spec in hosts.items():
         if not NAME_RE.match(h) or set(spec) - HOST_KEYS:
             raise GateError(f"ci/hosts.toml: bad host {h!r} or keys {sorted(set(spec) - HOST_KEYS)}")
+        floor = spec.get("min_free_gb", 0)
+        if type(floor) not in (int, float) or floor < 0:
+            raise GateError(f"ci/hosts.toml: {h}: min_free_gb is a number of GB, not {floor!r}")
     entries: list[Entry] = []
     for path in sorted(k for k in sources if k.startswith("ci/jobs.d/")):
         try:
@@ -430,6 +433,20 @@ class Machine:
         self.synced = False
         self.blobs_there: set[str] = set()  # blobs this run found or put in the machine's store
 
+    def space_problem(self, need_gb: float, host: str) -> str:
+        """Why the machine's home disk is too full for this run's jobs, or ""."""
+        if self.ssh is None:  # the volume the checkout, and so its build directories, live on
+            free = shutil.disk_usage(ROOT).free
+        else:
+            r = bounded([*SSH, self.ssh, 'mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1'], 120)
+            try:
+                free = int(r.stdout.split()[3]) * 1024
+            except (IndexError, ValueError):
+                return f"could not read the free space on {host}'s machine: {r.stderr.strip()}"
+        if free < need_gb * 1e9:
+            return f"host {host} has {free / 1e9:.0f} GB free, needs {need_gb:g} (ci/hosts.toml min_free_gb)"
+        return ""
+
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
                  slots: int) -> tuple[str, str]:
         if self.ssh is None:
@@ -653,6 +670,19 @@ def cmd_run(a) -> int:
         return all(nodes[d].status in ("pass", "fail", "skip") for d in n.deps)
 
     def worker(mkey: str, m: Machine) -> None:
+        mine_all = [nodes[k] for k in order if machine_of[k] == mkey and nodes[k].status == "pending"]
+        need = max((float(cfg.hosts[n.host].get("min_free_gb", 0)) for n in mine_all), default=0)
+        try:
+            why = m.space_problem(need, mine_all[0].host) if mine_all and need else ""
+        except Exception as e:  # a probe that cannot run fails the machine's jobs, never strands them
+            why = f"could not check the free space on {mine_all[0].host}'s machine: {e!r}"
+        if why:  # fail fast: a build that dies of a full disk half-way reads as a defect of the change
+            with cv:
+                for n in mine_all:
+                    n.status, n.reason = "fail", why
+                    report(n)
+                cv.notify_all()
+            return
         while True:
             with cv:
                 while True:
