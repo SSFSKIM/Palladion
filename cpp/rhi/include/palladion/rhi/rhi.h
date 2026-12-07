@@ -12,9 +12,14 @@
 //     storage-texture binding is a write; a writable storage-buffer binding is a write. (A native pass, which K2.c
 //     adds, names each resource with its access and the stages that touch it; resource tables, which K2.c adds, may
 //     hold only resources no pass writes once they are uploaded, and are not tracked.)
+//     The backends derive, per resource, only the dependencies a hazard needs (read after write, write after write,
+//     write after read, Vulkan layout changes), at the stages that touch it, and nothing where there is none; across
+//     the copy queue they derive the waits of one queue on the other the same way. Device::syncCounters shows what
+//     they recorded. DeviceOptions::sync keeps the conservative oracle mode, against which every path is tested for
+//     bit-identical frames (synchronisation validation cannot see what a wrong derivation misses).
 //  2. Device::submit returns a serial and never blocks. Completion is waited on (wait) or notified (notifyCompleted)
 //     per serial. GPU timestamps belong to the submission whose encoder wrote them and are readable only once that
-//     serial has completed. Frame slots belong to the renderer, not to this interface.
+//     serial has completed. Frame slots belong to the renderer, which holds them with palladion/rhi/frames.h.
 //  3. A hand-off to a hardware encoder states which side holds a surface or buffer when (C1 FD12; K2.c adds the
 //     primitives).
 //
@@ -356,7 +361,7 @@ public:
 
 // One CommandEncoder becomes one submission. A device records one encoder at a time (beginCommands while another is
 // open is an error). Passes are recorded one at a time (a pass is valid until its end()); copies and timestamps are
-// recorded between passes.
+// recorded between passes. An encoder of Queue::Copy records copies only (a pass is an error) and no timestamps.
 class CommandEncoder {
 public:
     virtual ~CommandEncoder() = default;
@@ -392,9 +397,39 @@ struct Caps {
     uint32_t sampleCounts = 1;  // bit value == count: the counts usable for colour, integer and depth attachments
                                 // and per-sample loads
     uint64_t maxStorageBufferBindingSize = 0;
+    bool copyQueue = false;     // Queue::Copy runs on a queue of its own (DeviceOptions::copyQueue, and a device with a
+                                // transfer-only queue: the L4; not Apple GPUs, where a second queue has no engine of
+                                // its own). Otherwise copy encoders run on the main queue, with the same results.
 };
 
 using SubmitSerial = uint64_t;  // 0 is never a submission
+
+// The queue an encoder's submission runs on. Work on the two queues is ordered by what the passes and copies declare,
+// like work on one: the backend derives the waits.
+enum class Queue : uint8_t { Main, Copy };
+
+// How the backend synchronises (C1 FD7: synchronisation is proved by identity). Everything but Derived is for tests.
+enum class SyncMode : uint8_t {
+    Derived,         // derived from the declarations: stage-precise dependencies only where a hazard is
+    Oracle,          // conservative: a full barrier before every pass and copy, every submission completed before
+                     // submit returns (one frame in flight), one queue (Caps::copyQueue is false)
+    DropBarriers,    // negative control: derived, but no dependency is recorded (layout changes are, unsynchronised)
+    DropQueueWaits,  // negative control: derived, but no queue waits on the other
+};
+
+// What the backend recorded to synchronise (Device::syncCounters), by kind. Counted when recorded.
+struct SyncCounters {
+    uint64_t passes = 0;                 // passes and copies recorded
+    uint64_t barriers = 0;               // barriers recorded before passes, copies and uploads (on Vulkan one
+                                         // vkCmdPipelineBarrier2, on Metal one queue barrier)
+    uint64_t fullBarriers = 0;           // of those, from every stage to every stage (oracle mode only)
+    uint64_t memoryDependencies = 0;     // stage-precise dependencies that make writes visible
+    uint64_t executionDependencies = 0;  // stage-precise dependencies that only order (write after read)
+    uint64_t layoutTransitions = 0;      // Vulkan image layout changes
+    uint64_t hostBarriers = 0;           // GPU writes made visible to mapRead at the end of a submission
+    uint64_t queueWaits = 0;             // submissions that wait for the other queue
+    uint64_t stagingChunks = 0;          // upload staging chunks allocated (pooled: flat once frames repeat)
+};
 
 struct DeviceOptions {
     bool validation = true;  // Vulkan: Khronos validation + synchronisation validation. Metal: requires the debug
@@ -403,6 +438,9 @@ struct DeviceOptions {
     const char* adapter = "";  // Vulkan: substring of the wanted device name ("": the first discrete GPU, else the first)
     // Receives each error's message (also counted by errorCount), on any thread. Unset: the first 50 go to stderr.
     std::function<void(const char* message)> onError;
+    SyncMode sync = SyncMode::Derived;
+    bool copyQueue = false;  // a copy queue where the device has one (Caps::copyQueue); output-neutral, like frames
+                             // in flight, and proved so by the battery
 };
 
 class Device {
@@ -436,10 +474,10 @@ public:
     virtual void writeBuffer(Buffer*, uint64_t offset, const void* data, uint64_t size) = 0;
     virtual void writeTexture(Texture*, const void* data, uint32_t bytesPerRow) = 0;
 
-    // The encoder is consumed by submit, which returns its serial (increasing) and never blocks.
-    virtual CommandEncoder* beginCommands() = 0;
+    // The encoder is consumed by submit, which returns its serial (increasing over both queues) and never blocks.
+    virtual CommandEncoder* beginCommands(Queue queue = Queue::Main) = 0;
     virtual SubmitSerial submit(CommandEncoder*) = 0;
-    virtual bool completed(SubmitSerial) = 0;  // that submission and every earlier one have completed
+    virtual bool completed(SubmitSerial) = 0;  // that submission and every earlier one (on either queue) have completed
     virtual void wait(SubmitSerial) = 0;       // blocks until completed(serial)
     // Calls fn once, on a device-owned thread, after completed(serial), without blocking the caller. fn must not call
     // into the Device. Callbacks run one at a time; callbacks registered in serial order run in that order.
@@ -454,6 +492,8 @@ public:
 
     // Validation, device and interface-rule errors seen so far. A conformance run requires 0.
     virtual uint32_t errorCount() = 0;
+    // What the backend has recorded to synchronise so far (instrumentation; no pass needs it).
+    virtual SyncCounters syncCounters() const = 0;
 };
 
 // The backends compiled into this build: Vulkan everywhere, Metal on macOS.
