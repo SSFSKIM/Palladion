@@ -8,7 +8,9 @@ set -o pipefail
 D="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$D"
 src/encode/linux/setup.sh || exit 1
-cmake -S src -B build -G Ninja -DCMAKE_CXX_COMPILER=g++-14 -DS3_METAL=OFF > cmake.log 2>&1 && ninja -C build 2>&1 | grep -E 'error|FAILED' ; [ -x build/encode/linux/s3enc ] || { echo "s3enc did not build"; exit 1; }
+cmake -S src -B build -G Ninja -DCMAKE_CXX_COMPILER=g++-14 -DS3_METAL=OFF > cmake.log 2>&1 || { echo "cmake failed (see $D/cmake.log)"; exit 1; }
+ninja -C build > ninja.log 2>&1 || { grep -E 'error|FAILED' ninja.log | head -20; echo "build failed (see $D/ninja.log)"; exit 1; }
+[ -x build/encode/linux/s3enc ] || { echo "s3enc did not build"; exit 1; }
 OUT="$D/runs/$(hostname)-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$OUT"
 cd "$OUT"
@@ -20,7 +22,7 @@ say "== $(hostname) $(nvidia-smi --query-gpu=name,driver_version --format=csv,no
 if [ "${ONLY:-}" != timing ]; then
   say "== correctness: 1080p, every path, both codecs, pre-rendered frames"
   $B/battery.sh 1920x1080 2>&1 | tee -a "$LOG"
-  say "== correctness: race test (GPU work delayed ~4 ms behind each submission; none must fail, the others pass)"
+  say "== correctness: race test (GPU work delayed ~4 ms behind each submission; zc-nv12:none is expected to FAIL, the others to PASS)"
   EXTRA="--gpu-delay 150" $B/battery.sh 1920x1080 zc-nv12:none,zc-nv12,zc-nv12:semdefault,zc-nv12:cpu hevc 2>&1 | tee -a "$LOG"
   say "== correctness: end to end with the renderer on W-3d"
   SOURCES=w3d FRAMES=30 $B/battery.sh 1920x1080 rb-nv12,zc-nv12,zc-rgba,vv 2>&1 | tee -a "$LOG"

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <cassert>
 #include <cstdio>
@@ -282,11 +283,15 @@ public:
     std::atomic<SubmitSerial> completedSerial{0};   // wait() may run on another thread than recording
     bool exportOn = false, videoOn = false;
     uint32_t encodeFamily = ~0u;
-    VkQueue encodeQueue = VK_NULL_HANDLE;
+    // Every queue of the encode family (up to 4), handed to video encoders round-robin, each with its own submit mutex:
+    // the driver runs one queue's encodes on one engine (observed on the L4), so sessions on one queue never overlap.
+    std::vector<VkQueue> encodeQueues;
+    std::unique_ptr<std::mutex[]> encodeQueueMutexes;
+    uint32_t nextEncodeQueue = 0;
     VkQueryPool tsPool = VK_NULL_HANDLE;
     double tsPeriodNs = 1.0;
     bool hasMemoryBudget = false;
-    uint32_t errors = 0;
+    std::atomic<uint32_t> errors{0};   // the validation callback can run on the encoder threads too
     MemoryStats stats;
 
     struct PendingPool { VkCommandPool pool; SubmitSerial serial; };
@@ -303,8 +308,7 @@ public:
     static VKAPI_ATTR VkBool32 VKAPI_CALL debugCb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
         auto* self = static_cast<VkDeviceImpl*>(user);
         if (sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
-            self->errors++;
-            if (self->errors <= 20) fprintf(stderr, "[vulkan][validation error] %s\n", data->pMessage);
+            if (++self->errors <= 20) fprintf(stderr, "[vulkan][validation error] %s\n", data->pMessage);
         } else if (getenv("S3_VK_WARNINGS")) {
             fprintf(stderr, "[vulkan][validation warning] %s\n", data->pMessage);
         }
@@ -471,9 +475,11 @@ public:
         qci[0].queueFamilyIndex = queueFamily;
         qci[0].queueCount = 1;
         qci[0].pQueuePriorities = &prio;
+        const uint32_t nEncodeQueues = videoOn ? std::min(4u, qf[encodeFamily].queueCount) : 0;
+        const float prios[4] = {1.0f, 1.0f, 1.0f, 1.0f};
         qci[1].queueFamilyIndex = encodeFamily;
-        qci[1].queueCount = 1;
-        qci[1].pQueuePriorities = &prio;
+        qci[1].queueCount = std::max(1u, nEncodeQueues);
+        qci[1].pQueuePriorities = prios;
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dci.pNext = &e2;
         dci.queueCreateInfoCount = videoOn ? 2 : 1;
@@ -482,7 +488,9 @@ public:
         dci.ppEnabledExtensionNames = dext.data();
         VK_CHECK(vkCreateDevice(phys, &dci, nullptr, &dev));
         vkGetDeviceQueue(dev, queueFamily, 0, &queue);
-        if (videoOn) vkGetDeviceQueue(dev, encodeFamily, 0, &encodeQueue);
+        encodeQueues.resize(nEncodeQueues);
+        for (uint32_t i = 0; i < nEncodeQueues; ++i) vkGetDeviceQueue(dev, encodeFamily, i, &encodeQueues[i]);
+        encodeQueueMutexes.reset(new std::mutex[std::max(1u, nEncodeQueues)]);
 
         // ---- shared objects
         VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048}, {VK_DESCRIPTOR_TYPE_SAMPLER, 256}};
@@ -855,7 +863,7 @@ public:
         uint32_t before = errors;
         VkResult r = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p->pipeline);
         if (r != VK_SUCCESS || errors != before) {
-            fprintf(stderr, "[vulkan] render pipeline '%s' rejected (result %d, %u validation errors)\n", d.label, int(r), errors - before);
+            fprintf(stderr, "[vulkan] render pipeline '%s' rejected (result %d, %u validation errors)\n", d.label, int(r), errors.load() - before);
             if (r != VK_SUCCESS) { delete p; return nullptr; }
         }
         return p;
@@ -1056,7 +1064,6 @@ public:
     uint32_t errorCount() override { return errors; }
 
     bool videoMaint1 = false;
-    std::mutex encodeQueueMutex;
     bool exportMemory(Buffer* b, ExportedMemory& out) override {
         auto* x = static_cast<VkBufferImpl*>(b);
         if (!exportOn || !(x->desc.usage & kBufExport)) return false;
@@ -1088,9 +1095,10 @@ public:
         c.dev = dev;
         c.graphicsFamily = queueFamily;
         c.encodeFamily = encodeFamily;
-        c.encodeQueue = encodeQueue;
+        const uint32_t q = nextEncodeQueue++ % uint32_t(encodeQueues.size());
+        c.encodeQueue = encodeQueues[q];
         c.timeline = timeline;
-        c.queueMutex = &encodeQueueMutex;
+        c.queueMutex = &encodeQueueMutexes[q];
         c.memProps = &memProps;
         c.nativeBuffer = &VkDeviceImpl::nativeBuffer;
         return vkx::createVideoEncoder(c, d);

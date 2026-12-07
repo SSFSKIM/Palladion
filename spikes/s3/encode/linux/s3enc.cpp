@@ -112,6 +112,8 @@ int main(int argc, char** argv) {
     const bool rgba = path == "rb-rgba" || path == "zc-rgba";
     const bool zc = path.rfind("zc-", 0) == 0, rb = path.rfind("rb-", 0) == 0, vv = path == "vv", none = path == "none";
     const bool cheap = source == "cheap";
+    if (verify && !cheap && path == "rb-rgba") { fprintf(stderr, "--verify with --source w3d needs a path other than rb-rgba (no NV12 reference there)\n"); return 2; }
+    if (verify && outPath.empty()) { fprintf(stderr, "--verify needs --out\n"); return 2; }
     if (!(zc || rb || vv || none) || (none && source == "cheap") || (W % 4) || (H % 2) || atoi(argValue(argc, argv, "--slots", "4")) < 2) { fprintf(stderr, "bad --path or size (W %% 4, H %% 2)\n"); return 2; }
     const VideoCodec codec = codecName == "av1" ? VideoCodec::AV1 : VideoCodec::HEVC;
     const uint32_t total = N * R;
@@ -501,6 +503,7 @@ int main(int argc, char** argv) {
 
     // ---- verify: decode every session's stream with FFmpeg, compare every frame with its source
     std::string verifyLines;
+    bool verifyFailed = false;
     if (verify && !outPath.empty()) {
         for (auto& sp : sessions) {
             Session& se = *sp;
@@ -526,7 +529,7 @@ int main(int argc, char** argv) {
                 pack(*e, ex);
                 double y = psnr(dec.data(), ex.data(), ySize), c = psnr(dec.data() + ySize, ex.data() + ySize, cSize);
                 pY.add(y); pC.add(c);
-                if (y < 35.0) below++;
+                if (y < 35.0 || c < 35.0) below++;   // either plane: a stale or swapped chroma plane fails too
                 for (int64_t g : {f - 1, f + 1}) {
                     const auto* o = expectedOf(g);
                     if (!o || o == e) continue;
@@ -536,8 +539,9 @@ int main(int argc, char** argv) {
                     if (yo >= y) { orderFail++; if (orderFail <= 5) fprintf(stderr, "[verify] session %u frame %lld matches neighbour %lld better (%.2f vs %.2f dB)\n", se.index, (long long)f, (long long)g, yo, y); }
                 }
             }
-            pclose(p);
-            const bool pass = decoded == total && orderFail == 0 && below == 0 && pY.n == total;
+            const int decStatus = pclose(p);
+            const bool pass = decStatus == 0 && decoded == total && orderFail == 0 && below == 0 && pY.n == total;
+            verifyFailed |= !pass;
             char v[512];
             snprintf(v, sizeof v, "path=%s codec=%s size=%ux%u session=%u/%u decoded=%u/%u psnrY=%s psnrCbCr=%s below35dB=%u order_failures=%u min_margin_dB=%.2f %s", path.c_str(), codecName.c_str(),
                      W, H, se.index, nSess, decoded, total, pY.str(2).c_str(), pC.str(2).c_str(), below, orderFail, minMargin, pass ? "PASS" : "FAIL");
@@ -574,5 +578,5 @@ int main(int argc, char** argv) {
     }
     fflush(stdout);
     TRACE("[s3enc] exiting\n");
-    return dev->errorCount() == 0 && !failed ? 0 : 1;
+    return dev->errorCount() == 0 && !failed && !verifyFailed ? 0 : 1;
 }

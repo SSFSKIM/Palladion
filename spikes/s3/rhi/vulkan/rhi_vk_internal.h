@@ -14,7 +14,7 @@ struct VideoContext {
     VkDevice dev = VK_NULL_HANDLE;
     uint32_t graphicsFamily = 0;
     uint32_t encodeFamily = ~0u;
-    VkQueue encodeQueue = VK_NULL_HANDLE;    // shared by the video encoders of this device: submit under queueMutex
+    VkQueue encodeQueue = VK_NULL_HANDLE;    // this encoder's queue (possibly shared with other encoders): submit under queueMutex
     std::mutex* queueMutex = nullptr;
     VkSemaphore timeline = VK_NULL_HANDLE;   // the device's completion timeline: value = SubmitSerial
     const VkPhysicalDeviceMemoryProperties* memProps = nullptr;
