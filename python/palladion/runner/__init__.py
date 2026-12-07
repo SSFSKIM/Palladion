@@ -20,12 +20,14 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     report.json        each job's result, diagnostics, timings, and the client's report lines
 
-Every run first writes `<out>/requests.json`, the scene's request manifest
+A run first writes `<out>/requests.json`, the scene's request manifest
 (`palladion.requests/1`, through `palladion_materializer.formats`), before anything else can
-fail (C1 FD3). When the scene needs a speech asset its lock directory does not bind, the run
-stops there: it reports the unbound requests and exits 4. Its project id is the lock
-directory's when it has one, else $PALLADION_PROJECT; with neither, or the two disagreeing,
-the run refuses (status 2).
+fail (C1 FD3), whenever the scene has something a project scopes (a request or a lock
+directory; a lock with no requests left gets `requests: []`). A scene with neither writes no
+manifest and removes one an earlier run left. When the scene needs a speech asset its lock
+directory does not bind, the run stops there: it reports the unbound requests and exits 4. The
+project id comes from one function (`_project_id`, C6's rule); when it cannot be found the run
+refuses (status 2).
 
 Exit status: 0 done; 1 the build or a job reported an error; 2 a usage error; 3 the daemon
 could not be reached or lost the job (its message names the socket, the build id and what
@@ -116,27 +118,24 @@ class ProjectUnknown(ValueError):
     """The request manifest's project cannot be decided (it keys what C6 pays for)."""
 
 
-def _project_id(scene) -> str:
-    """The manifest's project: the lock directory's when it has one, else $PALLADION_PROJECT;
-    a lock directory and an environment that disagree, or neither when the scene has requests,
-    are refused (a manifest with no request says "unset"). A value that could differ between
-    two checkouts of one project never decides it."""
-    env = os.environ.get("PALLADION_PROJECT") or None
+def _project_id(scene) -> str | None:
+    """The project that scopes the scene's requests (C6's rule), or None when the scene has
+    nothing a project scopes: no request, no lock directory beside it (and, once the vocabulary
+    references files, no file reference). Until C6's `formats.find_project` is on trunk, the id
+    is the lock directory's lock.json project; with requests and no lock.json the run refuses
+    (PROJECT_NOT_FOUND). Never a directory name, never the environment. This function is the
+    one place C6's `find_project` replaces."""
     lock_dir = getattr(scene, "lock_dir", None)
-    if lock_dir is not None and (Path(lock_dir) / "lock.json").is_file():
+    has_lock = lock_dir is not None and Path(lock_dir).is_dir()
+    needs = bool(list(getattr(scene, "speech_requests", ()))) or has_lock or bool(getattr(scene, "files", ()))
+    if not needs:
+        return None
+    if has_lock and (Path(lock_dir) / "lock.json").is_file():
         from palladion_materializer.formats import LockDirectory
-        locked = LockDirectory(lock_dir).header()["project"]
-        if env is not None and env != locked:
-            raise ProjectUnknown(f"the lock directory {lock_dir} is for project {locked!r} and $PALLADION_PROJECT "
-                                 f"is {env!r}: unset the variable, or use the lock directory of that project")
-        return locked
-    if env is None and not list(getattr(scene, "speech_requests", ())):
-        return "unset"  # a manifest with no request keys nothing C6 pays for
-    if env is None:
-        raise ProjectUnknown("the request manifest needs the project's id, and the scene has no lock directory "
-                             "to read it from: set $PALLADION_PROJECT, or create the lock directory's lock.json "
-                             "(palladion-materializer does when it first locks an asset)")
-    return env
+        return LockDirectory(lock_dir).header()["project"]
+    raise ProjectUnknown("PROJECT_NOT_FOUND: the scene has requests or a lock directory, so its request manifest "
+                         "needs the project's id, and nothing states it: the lock directory's lock.json does "
+                         "(palladion-materializer writes it when it first locks an asset)")
 
 
 def write_requests(scene, path: Path, *, project: str, scene_id: str) -> dict:
@@ -331,9 +330,13 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     status = EXIT_OK
     try:
         project = _project_id(scene)
-        doc = write_requests(scene, out / "requests.json", project=project, scene_id=_segment(stem))
-        runner.report["requests"] = {"file": "requests.json", "project": project,
-                                     "ids": [r["id"] for r in doc["requests"]]}
+        if project is None:
+            # Nothing is requested: no manifest, and none an earlier build left (C6 spends from it).
+            (out / "requests.json").unlink(missing_ok=True)
+        else:
+            doc = write_requests(scene, out / "requests.json", project=project, scene_id=_segment(stem))
+            runner.report["requests"] = {"file": "requests.json", "project": project,
+                                         "ids": [r["id"] for r in doc["requests"]]}
         unbound = list(getattr(scene, "unbound", ()))
         if unbound:
             try:

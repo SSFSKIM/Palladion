@@ -36,14 +36,18 @@ def scene(lock_dir: Path, store: BlobStore):
 
 
 @needs_daemon
-def test_two_builds(tmp_path, runtime, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("PALLADION_PROJECT", "k9-test")
+def test_two_builds(tmp_path, runtime):  # noqa: F811
     store = BlobStore(tmp_path / "blobs")
     lock_dir = tmp_path / "scene.lock"
     out = tmp_path / "out"
     argv = ["--out", str(out), "--blob-root", str(store.root)]
 
-    # First build: no lock directory. The manifest is written, the run stops with status 4.
+    # First build: the lock directory holds only its header (the project's id, until C6's
+    # find_project reads palladion.json; then this build runs with no lock directory at all).
+    # The manifest is written, the run stops with status 4.
+    lock_dir.mkdir()
+    (lock_dir / "lock.json").write_text(json.dumps({"format": "palladion.lock/1", "project": "k9-test",
+                                                    "scene": "scene"}))
     s, n = scene(lock_dir, store)
     assert not n.bound
     assert runner.run(s, argv, script=tmp_path / "scene.py") == runner.EXIT_UNBOUND
@@ -55,8 +59,6 @@ def test_two_builds(tmp_path, runtime, monkeypatch):  # noqa: F811
 
     # The materializer's work, stood in for: the entry locked under this id, the audio stored.
     (lock_dir / "assets" / "narr").mkdir(parents=True)
-    (lock_dir / "lock.json").write_text(json.dumps({"format": "palladion.lock/1", "project": "k9-test",
-                                                    "scene": "scene"}))
     shutil.copy(FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json", lock_dir / "assets" / "narr" / "seams.json")
     digest = ENTRY["blob"].removeprefix("sha256:")
     stored = store.root / "sha256" / digest[:2] / digest
@@ -80,15 +82,38 @@ def test_two_builds(tmp_path, runtime, monkeypatch):  # noqa: F811
 
 def test_project_is_never_guessed(tmp_path, monkeypatch):
     store = BlobStore(tmp_path / "blobs")
-    monkeypatch.delenv("PALLADION_PROJECT", raising=False)
+    monkeypatch.setenv("PALLADION_PROJECT", "from-the-environment")  # never read
     s, _ = scene(tmp_path / "scene.lock", store)
     out = tmp_path / "out"
     assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_USAGE
     assert not (out / "requests.json").exists(), "a scene with a request never gets a placeholder project"
-    # A lock directory of another project than the environment names is refused too.
+
+
+@needs_daemon
+def test_no_manifest_without_requests_and_a_stale_one_is_removed(tmp_path, runtime):  # noqa: F811
+    import palladion as P
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "requests.json").write_text("{}")  # left by an earlier build
+    s = P.Scene(fps=30)
+    s.lock_dir = tmp_path / "no.lock"
+    s.timeline = P.Wait(0.5)
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_OK
+    assert not (out / "requests.json").exists()
+
+
+@needs_daemon
+def test_a_lock_with_no_requests_left_writes_an_empty_manifest(tmp_path, runtime):  # noqa: F811
+    import palladion as P
+
     lock = tmp_path / "scene.lock"
     lock.mkdir()
-    (lock / "lock.json").write_text(json.dumps({"format": "palladion.lock/1", "project": "one", "scene": "scene"}))
-    monkeypatch.setenv("PALLADION_PROJECT", "other")
-    s, _ = scene(lock, store)
-    assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_USAGE
+    (lock / "lock.json").write_text(json.dumps({"format": "palladion.lock/1", "project": "k9-test", "scene": "scene"}))
+    s = P.Scene(fps=30)
+    s.lock_dir = lock
+    s.timeline = P.Wait(0.5)
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "scene.py") == runner.EXIT_OK
+    m = load_manifest(out / "requests.json")
+    assert m["requests"] == [] and m["project"] == "k9-test"
