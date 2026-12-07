@@ -681,8 +681,25 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
         gen.write_text(text)
     if depfile:
         # slangc names its own output; the build tracks the generated source.
-        deps = [str((base / d).resolve()) for d in dep.read_text().split(":", 1)[1].replace("\\\n", " ").split()]
-        Path(depfile).write_text(f"{gen}: " + " ".join(d.replace(" ", "\\ ") for d in deps) + "\n")
+        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())]
+        Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
+
+
+def make_prerequisites(text: str) -> list[str]:
+    """The prerequisites of every rule in a Makefile-style dependency file, unescaped, each once."""
+    out: list[str] = []
+    for raw in re.findall(r"(?:\\.|[^\s\\])+", text.replace("\\\n", " ")):
+        if raw.endswith(":") and not raw.endswith("\\:"):  # a rule's target
+            continue
+        word = re.sub(r"\\([ #:\\])", r"\1", raw)
+        if word not in out:
+            out.append(word)
+    return out
+
+
+def make_escape(path: str) -> str:
+    """A path as one word of a Makefile rule."""
+    return path.replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
 
 
 def main(argv: list[str]) -> int:

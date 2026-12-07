@@ -125,4 +125,16 @@ std::unique_ptr<ResolveVariant> makeTileResolve(Device& d, const ResolveScene& s
     return v;
 }
 
+bool nativeCopyWithinMetal(CommandEncoder* enc, Buffer* b, uint64_t src, uint64_t dst, uint64_t size) {
+    const NativeUse uses[] = {{nullptr, b, Access::Write, kNativeCopy}};
+    NativePass* np = enc->beginNativePass({uses, "native copy within a buffer"});
+    if (!np) return false;
+    id<MTL4ComputeCommandEncoder> ce = [metal::commandBuffer(np) computeCommandEncoder];
+    metal::beginEncoder(np, ce);
+    [ce copyFromBuffer:metal::buffer(b) sourceOffset:src toBuffer:metal::buffer(b) destinationOffset:dst size:size];
+    [ce endEncoding];
+    np->end();
+    return true;
+}
+
 }  // namespace battery

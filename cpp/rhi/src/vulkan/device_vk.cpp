@@ -354,7 +354,13 @@ public:
     VkPhysicalDeviceMemoryProperties memProps{};
     VkQueryPool queryPool = VK_NULL_HANDLE;
     double tsPeriodNs = 1.0;
-    std::vector<VkDescriptorPool> descPools;          // shared; the last has room
+    // Shared pools with their live sets: an allocation tries the newest first, then the others (freed sets leave room);
+    // a pool whose sets are all freed is destroyed, unless it is the newest.
+    struct SharedPool {
+        VkDescriptorPool pool;
+        uint32_t live;
+    };
+    std::vector<SharedPool> descPools;
     std::unordered_set<VkDescriptorPool> groupPools;  // large groups' own pools, until the group is destroyed
     std::vector<uint32_t> sharingFamilies;  // with a copy queue: resources are shared concurrently by these
     // The pipeline cache (DeviceOptions::pipelineCache): read at creation, written at destruction.
@@ -554,6 +560,14 @@ public:
                 groupPools.erase(pool);
             } else {
                 vkFreeDescriptorSets(dev, pool, 1, &set);
+                for (size_t i = 0; i < descPools.size(); ++i)
+                    if (descPools[i].pool == pool) {
+                        if (--descPools[i].live == 0 && i + 1 < descPools.size()) {
+                            vkDestroyDescriptorPool(dev, pool, nullptr);
+                            descPools.erase(descPools.begin() + std::ptrdiff_t(i));
+                        }
+                        break;
+                    }
             }
         });
         delete x;
@@ -597,6 +611,12 @@ public:
     SubmitSerial submit(CommandEncoder*) override;
     // Every submission up to s has completed, on both queues.
     bool completed(SubmitSerial s) override { return s <= completedSerial.load() || s <= refreshCompleted(); }
+    // Whether main-queue submission `s` has completed, whatever the copy queue is doing (its timeline reaches s).
+    bool mainCompleted(SubmitSerial s) {
+        if (s <= completedSerial.load()) return true;
+        uint64_t v = 0;
+        return vkGetSemaphoreCounterValue(dev, queues[0].timeline, &v) == VK_SUCCESS && s <= v;
+    }
     // The serial through which every submission has completed.
     SubmitSerial refreshCompleted() {
         uint64_t v[kQueues] = {};
@@ -1105,7 +1125,7 @@ VkDev::~VkDev() {
     for (auto& c : chunks) freeChunk(c);
     for (auto& c : busyChunks) freeChunk(c);
     for (auto& c : freeChunks) freeChunk(c);
-    for (VkDescriptorPool p : descPools) vkDestroyDescriptorPool(dev, p, nullptr);
+    for (const SharedPool& p : descPools) vkDestroyDescriptorPool(dev, p.pool, nullptr);
     for (VkDescriptorPool p : groupPools) vkDestroyDescriptorPool(dev, p, nullptr);
     if (queryPool) vkDestroyQueryPool(dev, queryPool, nullptr);
     if (pipelineCache) {
@@ -1402,14 +1422,22 @@ BindGroup* VkDev::createBindGroup(const BindGroupDesc& d) {
         g->ownsPool = true;
         groupPools.insert(ai.descriptorPool);
         r = vkAllocateDescriptorSets(dev, &ai, &g->set);
-    } else if (!descPools.empty()) {
-        ai.descriptorPool = descPools.back();
-        r = vkAllocateDescriptorSets(dev, &ai, &g->set);
-    }
-    if (!large && (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL)) {
-        ai.descriptorPool = newPool(1024);
-        descPools.push_back(ai.descriptorPool);
-        r = vkAllocateDescriptorSets(dev, &ai, &g->set);
+    } else {
+        for (size_t i = descPools.size(); i-- > 0;) {  // the newest first
+            ai.descriptorPool = descPools[i].pool;
+            r = vkAllocateDescriptorSets(dev, &ai, &g->set);
+            if (r == VK_SUCCESS) {
+                ++descPools[i].live;
+                break;
+            }
+            if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) break;
+        }
+        if (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL) {
+            ai.descriptorPool = newPool(1024);
+            descPools.push_back({ai.descriptorPool, 0});
+            r = vkAllocateDescriptorSets(dev, &ai, &g->set);
+            if (r == VK_SUCCESS) ++descPools.back().live;
+        }
     }
     VK_CHECK(r);
     g->pool = ai.descriptorPool;
@@ -2091,7 +2119,9 @@ void VkDev::collect() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 bool VkEnc::barrier(const char* what) {
-    if (!admitUses(dev->errors, uses, stateOf, what, queue == 1)) return false;
+    // An exported buffer is the main queue's: refused in a copy-only encoder whichever queue runs it (oracle mode or a
+    // device without a copy queue runs copy-only encoders on the main queue).
+    if (!admitUses(dev->errors, uses, stateOf, what, copyOnly)) return false;
     dev->tally([](SyncCounters& k) { ++k.passes; });
     if (dev->oracle()) {
         oracleBarrier(what);
@@ -2339,7 +2369,9 @@ void VkEnc::handOff(Buffer* b) {
 void VkEnc::takeBack(Buffer* b) {
     auto* x = static_cast<VkBuf*>(b);
     if (!outsidePass("takeBack") || !passAllowed("takeBack")) return;
-    if (!x || !x->sync.held || !x->sync.heldFrom || !dev->completed(x->sync.heldFrom)) {
+    // The hand-off's submission is the main queue's: its own timeline says it completed, not the serial through which
+    // both queues have (a long copy-queue submission before it would hold that back).
+    if (!x || !x->sync.held || !x->sync.heldFrom || !dev->mainCompleted(x->sync.heldFrom)) {
         errors().report("takeBack: buffer '%s' is not handed off by a submission that has completed",
                         b ? b->desc.label : "(null)");
         return;
@@ -2440,11 +2472,12 @@ void VkRPass::end() {
 }
 
 void VkCPass::setPipeline(ComputePipeline* p) {
-    pipe = static_cast<VkCPipe*>(p);
-    if (!pipe) {
+    auto* next = static_cast<VkCPipe*>(p);
+    if (!next) {  // refused: the pass keeps the pipeline it had, as its rules do
         enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
         return;
     }
+    pipe = next;
     enc->rules.setComputePipeline(pipe);
     vkCmdBindPipeline(enc->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe->pipeline);
 }

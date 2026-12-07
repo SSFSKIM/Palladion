@@ -100,6 +100,29 @@ def test_layouts_types_visibility_and_threads_come_from_reflection(tmp_path):
     assert "mod.slang" in (tmp_path / "dep.d").read_text()
 
 
+def make_tokens(text: str) -> list[str]:
+    """A Makefile rule's words as make reads them: backslash-newline joins lines, a backslash escapes a space."""
+    text = text.replace("\\\n", " ")
+    return [re.sub(r"\\(.)", r"\1", t) for t in re.findall(r"(?:\\.|[^\s\\])+", text)]
+
+
+def test_the_dependency_file_keeps_paths_with_spaces(tmp_path):
+    root = tmp_path / "dir with space"
+    (root / "inc dir").mkdir(parents=True)
+    (root / "inc dir" / "helper.slang").write_text("uint twice(uint x) { return x * 2; }\n")
+    src = root / "mod.slang"
+    src.write_text('#include "inc dir/helper.slang"\n'
+                   "struct P { RWStructuredBuffer<uint> o; };\nParameterBlock<P> gP;\n"
+                   + CS_BODY % "gP.o[0] = twice(3);")
+    out = root / "out"
+    dep = root / "dep.d"
+    shaderc.compile_module(src, out, "test::shaders", [], SLANGC, SPIRV_VAL, str(dep))
+    words = make_tokens(dep.read_text())
+    assert words[0] == f"{out / 'mod.gen.cpp'}:"
+    assert str((root / "inc dir" / "helper.slang").resolve()) in words[1:]
+    assert str(src.resolve()) in words[1:]
+
+
 def test_a_regenerated_source_is_rewritten_only_when_it_changes(tmp_path):
     out, _ = compile_src(tmp_path, TWO_BLOCKS)
     gen = out / "mod.gen.cpp"

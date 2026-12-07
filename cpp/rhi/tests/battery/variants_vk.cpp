@@ -61,6 +61,20 @@ private:
 
 }  // namespace
 
+bool nativeCopyWithin(Device& d, CommandEncoder* enc, Buffer* b, uint64_t src, uint64_t dst, uint64_t size) {
+#ifdef __APPLE__
+    if (d.caps().backend == Backend::Metal) return nativeCopyWithinMetal(enc, b, src, dst, size);
+#endif
+    if (d.caps().backend != Backend::Vulkan) return false;
+    const NativeUse uses[] = {{nullptr, b, Access::Write, kNativeCopy}};
+    NativePass* np = enc->beginNativePass({uses, "native copy within a buffer"});
+    if (!np) return false;
+    const VkBufferCopy region{src, dst, size};
+    vkCmdCopyBuffer(vulkan::commandBuffer(np), vulkan::buffer(b), vulkan::buffer(b), 1, &region);
+    np->end();
+    return true;
+}
+
 std::unique_ptr<ResolveVariant> makeNativeComputeResolve(Device& d, const ResolveScene& s) {
     if (d.caps().backend != Backend::Vulkan) return nullptr;
     auto v = std::make_unique<NativeComputeResolve>(d, s);

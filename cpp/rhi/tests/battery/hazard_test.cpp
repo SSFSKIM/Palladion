@@ -6,6 +6,7 @@
 // counted pass by pass.
 #include "battery.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
+#include "variants.h"
 
 #include <cstring>
 #include <map>
@@ -62,6 +63,19 @@ public:
         constBehindDepth = render("vsFullscreen", "fsConst", 1, {}, CompareOp::Less, false);
         writeStorage = render("vsFullscreen", "fsWriteStorage", 1, {}, CompareOp::Always, false, 0);
         sample = render("vsFullscreen", "fsSample", 2);
+        // The resource table of resources.slang (group 3), read by csTable.
+        for (uint32_t g = 0; g < 4; ++g) lt[g] = keep(createBindGroupLayout(d, sh::resources(), g));
+        tableMod = keep(createShaderModule(d, sh::resources()));
+        if (tableMod) {
+            ComputePipelineDesc cd;
+            cd.compute = {tableMod, "csTable"};
+            cd.bindGroupLayouts = lt;
+            cd.label = "csTable";
+            readTable = keep(d.createComputePipeline(cd));
+        }
+        tableTexel = keep(d.createTexture({Format::RGBA8Unorm, 1, 1, 1, kTexSampled | kTexCopyDst, "table texel"}));
+        tableSampler = keep(d.createSampler({}));
+        if (tableTexel) d.writeTexture(tableTexel, kTableTexel, 4);
         dummyData = storage();
         dummyImage = image();
         dummyIds = target();
@@ -71,7 +85,8 @@ public:
         for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
     }
     bool ok() const {
-        return lw && lr && mod && writeBuffer && writeImage && writeGeometry && readBuffer && readImage && readIds &&
+        return lw && lr && mod && readTable && tableTexel && tableSampler &&
+               writeBuffer && writeImage && writeGeometry && readBuffer && readImage && readIds &&
                cells && storageCells && spinWord && spinWordDepth && constSquare && constBehindDepth && writeStorage &&
                sample;
     }
@@ -109,6 +124,17 @@ public:
                                     bindBuffer(4, out ? out : dummyOut)};
         return keep(d.createBindGroup({lr, e, "reader"}));
     }
+
+    // A table of 256 copies of the texel, three copies of `data` and the sampler, written into `out` by csTable.
+    BindGroup* table(Buffer* data, Buffer* out) {
+        std::vector<BindGroupEntry> e;
+        for (uint32_t i = 0; i < 256; ++i) e.push_back(bindTexture(0, tableTexel)), e.back().arrayElement = i;
+        for (uint32_t i = 0; i < 3; ++i) e.push_back(bindBuffer(1, data)), e.back().arrayElement = i;
+        for (uint32_t i = 0; i < 2; ++i) e.push_back(bindSampler(2, tableSampler)), e.back().arrayElement = i;
+        e.push_back(bindBuffer(3, out));
+        return keep(d.createBindGroup({lt[3], e, "table"}));
+    }
+    static constexpr uint8_t kTableTexel[4] = {1, 2, 3, 4};
 
     // Recording.
     void dispatch(CommandEncoder* enc, ComputePipeline* p, BindGroup* g, uint32_t index, uint32_t x, uint32_t y = 1) {
@@ -166,8 +192,11 @@ public:
         return std::vector<uint32_t>(p, p + words);
     }
 
-    BindGroupLayout *lw = nullptr, *lr = nullptr;
-    ShaderModule* mod = nullptr;
+    BindGroupLayout *lw = nullptr, *lr = nullptr, *lt[4] = {};
+    ShaderModule *mod = nullptr, *tableMod = nullptr;
+    ComputePipeline* readTable = nullptr;
+    Texture* tableTexel = nullptr;
+    Sampler* tableSampler = nullptr;
     ComputePipeline *writeBuffer, *writeImage, *writeGeometry, *readBuffer, *readImage, *readIds;
     RenderPipeline *cells, *storageCells, *spinWord, *spinWordDepth, *constSquare, *constBehindDepth, *writeStorage,
         *sample;
@@ -460,7 +489,95 @@ Results runCases(Rig& r) {
         enc->clearBuffer(x, 0, kWords * 4);
         out["write-after-read, next submission"] = {readWords(enc, o), words(31, 256, 0, times3)};
     }
-    (void)same;
+    {  // two readers of one write, each its own pass (on Metal, its own encoder): a slow write, then two fast reads
+        Buffer* x = r.storage();
+        Buffer* o1 = r.storage();
+        Buffer* o2 = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(32, 256, ws), x), 0, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, 0), x, nullptr, nullptr, o1), 1, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, 0), x, nullptr, nullptr, o2), 1, 4);
+        enc->copyBufferToBuffer(o2, 0, o1, 1024 * 4, 1024 * 4);  // both answers in one buffer
+        std::vector<uint32_t> want = words(32, 256, ws, times3);
+        std::copy(want.begin(), want.begin() + 1024, want.begin() + 1024);
+        out["two readers>separate passes"] = {readWords(enc, o1), want};
+    }
+    // Two readers of different kinds, each in its own encoder and submission after the writer's (three in all, no wait
+    // between them): compute then the vertex shader, and the vertex shader then compute. Both outputs are read back.
+    for (const bool computeFirst : {true, false}) {
+        const uint32_t seed = computeFirst ? 35 : 36;
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(seed, 64, ws), x), 0, 1);
+        r.d.submit(enc);
+        auto computeReader = [&] {
+            CommandEncoder* e = r.d.beginCommands();
+            r.dispatch(e, r.readBuffer, r.reader(r.uniform(0, 64, 0), x, nullptr, nullptr, o), 1, 1);
+            r.d.submit(e);
+        };
+        auto renderReader = [&] {
+            CommandEncoder* e = r.d.beginCommands();
+            r.draw(e, {.pipe = r.storageCells,
+                       .target = t,
+                       .group = r.reader(r.uniform(0, 64, 0), x, nullptr, nullptr, nullptr),
+                       .groupIndex = 1,
+                       .count = 384});
+            r.d.submit(e);
+        };
+        if (computeFirst) computeReader(), renderReader();
+        else renderReader(), computeReader();
+        Buffer* ro = r.readback();
+        Buffer* rt = r.readback();
+        enc = r.d.beginCommands();
+        enc->copyBufferToBuffer(o, 0, ro, 0, kWords * 4);
+        enc->copyTextureToBuffer(t, rt, 0, kRowBytes);
+        std::vector<uint32_t> got = r.finish(enc, ro);
+        const auto* tp = static_cast<const uint32_t*>(r.d.mapRead(rt));
+        got.insert(got.end(), tp, tp + kWords);
+        std::vector<uint32_t> want = words(seed, 64, ws, times3);
+        const uint32_t acc = spin(seed, ws);
+        const std::vector<uint32_t> cells =
+            pixels([&](uint32_t px, uint32_t py) { return word(seed, (py / 8) * 8 + px / 8, acc); });
+        want.insert(want.end(), cells.begin(), cells.end());
+        out[computeFirst ? "two readers>compute then vertex, three submissions"
+                         : "two readers>vertex then compute, three submissions"] = {got, want};
+    }
+    {  // a slow write into a table's buffer, then two dispatches through the table, each its own pass
+        Buffer* x = r.storage();
+        Buffer* o1 = r.storage();
+        Buffer* o2 = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(33, 256, ws), x), 0, 4);
+        BindGroup* t1 = r.table(x, o1);  // made after the write was recorded: its first pass waits for it
+        BindGroup* t2 = r.table(x, o2);
+        for (BindGroup* t : {t1, t2}) {
+            BindGroup* gs[] = {t};
+            ComputePass* c = enc->beginComputePass({gs, "table"});
+            c->setPipeline(r.readTable);
+            c->setBindGroup(3, t);
+            c->dispatch(4);
+            c->end();
+        }
+        enc->copyBufferToBuffer(o2, 0, o1, 1024 * 4, 1024 * 4);
+        const uint32_t acc = spin(33, ws);
+        std::vector<uint32_t> want(kWords, 0);
+        for (uint32_t i = 0; i < 1024; ++i)  // codes(texel) + the buffer's first four words, per element
+            want[i] = want[1024 + i] = Rig::kTableTexel[i % 4] + word(33, i % 4, acc);
+        out["table>two passes"] = {readWords(enc, o1), want};
+    }
+    {  // compute writes a buffer, then a native pass copies within it (it reads what it writes)
+        Buffer* x = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(34, 256, ws), x), 0, 4);
+        const bool recorded = nativeCopyWithin(r.d, enc, x, 0, 2048 * 4, 256 * 4);
+        std::vector<uint32_t> want = words(34, 256, ws, same);
+        std::copy(want.begin(), want.begin() + 256, want.begin() + 2048);
+        std::vector<uint32_t> got = readWords(enc, x);
+        if (!recorded) got.clear();
+        out["compute>native copy within the buffer"] = {got, want};
+    }
     return out;
 }
 
@@ -531,7 +648,8 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
 }
 
 // Pass by pass, the barriers derived synchronisation records: none where nothing is pending, one stage-precise
-// barrier where something is, never a full one.
+// barrier where something is, never a full one. On Metal a second reader of a write, in its own encoder, waits for it
+// again with an execution-only barrier (its memory is already visible).
 TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
     const ShaderSource& src = sh::syncstats();
     BindGroupLayout* l0 = layout(src, 0);
@@ -573,7 +691,8 @@ TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
         {"fill x (nothing pending)", 0, 0, 0, 0},
         {"fill y (another resource)", 0, 0, 0, 0},
         {"copy x to o1 (read after write)", 1, 1, 0, 0},
-        {"copy x to o2 (already visible)", 0, 0, 0, 0},
+        // Visible already; Metal's barrier orders only the encoder it is in, so this pass's encoder waits again.
+        {"copy x to o2 (already visible)", layouts ? 0u : 1u, 0, layouts ? 0u : 1u, 0},
         {"o1 to readback (read after write, by a copy)", 1, 1, 0, 0},
         {"fill x again (write after write and read)", 1, 1, 0, 0},
         {"copy y to o3 (read after write)", 1, 1, 0, 0},

@@ -489,7 +489,8 @@ public:
     virtual ~CommandEncoder() = default;
     virtual RenderPass* beginRenderPass(const RenderPassDesc&) = 0;
     virtual ComputePass* beginComputePass(const ComputePassDesc&) = 0;
-    // Whole single-sample texture -> buffer rows of bytesPerRow (a multiple of 256) from dstOffset.
+    // Whole single-sample texture -> buffer rows of bytesPerRow (a multiple of 256) from dstOffset (a multiple of the
+    // texel size; of 4 for depth).
     virtual void copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) = 0;
     virtual void copyBufferToBuffer(Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size) = 0;
     // Zero-fill; offset and size multiples of 4.

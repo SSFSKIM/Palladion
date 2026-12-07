@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 
 namespace palladion::rhi {
 
@@ -221,6 +222,14 @@ bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g, uint32_t maxAr
     g->hasTable = false;
     std::vector<BindGroupLayoutEntry> sorted = layout->entries;
     std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.binding < b.binding; });
+    // The entries by binding and element: one lookup each, however large a table.
+    std::unordered_map<uint64_t, const BindGroupEntry*> given;
+    given.reserve(d.entries.size());
+    for (const BindGroupEntry& x : d.entries)
+        if (!given.emplace(uint64_t(x.binding) << 32 | x.arrayElement, &x).second) {
+            err.report("bind group '%s': binding %u element %u is given twice", d.label, x.binding, x.arrayElement);
+            return false;
+        }
     for (const BindGroupLayoutEntry& le : sorted) {
         if (le.arrayCount) {
             if (le.type != BindingType::Texture && le.type != BindingType::StorageBufferReadOnly &&
@@ -237,15 +246,8 @@ bool fillGroup(Errors& err, const BindGroupDesc& d, GroupBase* g, uint32_t maxAr
             g->hasTable = true;
         }
         for (uint32_t el = 0; el < std::max(1u, le.arrayCount); ++el) {
-            const BindGroupEntry* e = nullptr;
-            for (const BindGroupEntry& x : d.entries)
-                if (x.binding == le.binding && x.arrayElement == el) {
-                    if (e) {
-                        err.report("bind group '%s': binding %u element %u is given twice", d.label, le.binding, el);
-                        return false;
-                    }
-                    e = &x;
-                }
+            const auto found = given.find(uint64_t(le.binding) << 32 | el);
+            const BindGroupEntry* e = found == given.end() ? nullptr : found->second;
             if (!e) {
                 err.report("bind group '%s': binding %u element %u of its layout is not given", d.label, le.binding, el);
                 return false;
@@ -345,11 +347,14 @@ bool checkCopyTextureToBuffer(Errors& err, Texture* src, Buffer* dst, uint64_t d
         err.report("copyTextureToBuffer: buffer '%s' needs copy-destination usage", dst->desc.label);
         return false;
     }
-    if (bytesPerRow % 256 || bytesPerRow % formatInfo(t.format).bytesPerTexel ||
-        bytesPerRow < t.width * formatInfo(t.format).bytesPerTexel ||
-        dstOffset > dst->desc.size || uint64_t(bytesPerRow) * t.height > dst->desc.size - dstOffset) {
+    // The offset is a whole texel (Vulkan VUID 07975), and a multiple of 4 for depth (07978).
+    const FormatInfo& f = formatInfo(t.format);
+    const uint32_t offsetAlign = f.depth ? 4u : f.bytesPerTexel;
+    if (bytesPerRow % 256 || bytesPerRow % f.bytesPerTexel || bytesPerRow < t.width * f.bytesPerTexel ||
+        dstOffset % offsetAlign || dstOffset > dst->desc.size ||
+        uint64_t(bytesPerRow) * t.height > dst->desc.size - dstOffset) {
         err.report("copyTextureToBuffer: rows of %u bytes from %llu do not fit texture '%s' into buffer '%s' "
-                   "(a multiple of 256, at least a row)",
+                   "(a multiple of 256, at least a row, from an offset that is a whole texel, 4 bytes for depth)",
                    bytesPerRow, (unsigned long long)dstOffset, t.label, dst->desc.label);
         return false;
     }
@@ -476,7 +481,9 @@ bool appendNativeUses(Errors& err, std::vector<Use>& out, const NativePassDesc& 
             u.access |= kAccShaderRead | (n.buffer ? kAccUniform : 0u) | (write ? kAccShaderWrite : 0u);
         if (n.stages & kNativeColorAttachment) u.stages |= kUseColorAttachment, u.access |= kAccColorRead | (write ? kAccColorWrite : 0u);
         if (n.stages & kNativeDepthAttachment) u.stages |= kUseDepthAttachment, u.access |= kAccDepthRead | (write ? kAccDepthWrite : 0u);
-        if (n.stages & kNativeCopy) u.stages |= kUseCopy, u.access |= write ? kAccTransferWrite : kAccTransferRead;
+        // Write lets the pass read as well: a copy within one buffer reads what it writes.
+        if (n.stages & kNativeCopy)
+            u.stages |= kUseCopy, u.access |= kAccTransferRead | (write ? kAccTransferWrite : 0u);
         if (u.texture) {
             // One state for the whole pass, as for interface passes.
             const uint32_t shader = n.stages & (kNativeVertex | kNativeFragment | kNativeCompute | kNativeTile);
@@ -627,12 +634,27 @@ bool noLayouts(TextureState, TextureState) { return true; }
 
 Texture* mergeUses(std::vector<Use>& uses) {
     std::vector<Use> out;
+    out.reserve(uses.size());
     Texture* conflict = nullptr;
+    // Indexed by resource once there are many (a table's first declaration); a scan is cheaper below that.
+    constexpr size_t kScan = 32;
+    std::unordered_map<const void*, size_t> index;
+    if (uses.size() > kScan) index.reserve(uses.size());
     for (const Use& u : uses) {
-        auto it = std::find_if(out.begin(), out.end(), [&](const Use& o) {
-            return u.texture ? o.texture == u.texture : (!o.texture && o.buffer == u.buffer);
-        });
-        if (it == out.end()) {
+        const void* key = u.texture ? static_cast<const void*>(u.texture) : static_cast<const void*>(u.buffer);
+        Use* it = nullptr;
+        if (uses.size() > kScan) {
+            auto [at, added] = index.emplace(key, out.size());
+            if (!added) it = &out[at->second];
+        } else {
+            for (Use& o : out)
+                if ((u.texture ? static_cast<const void*>(o.texture) : static_cast<const void*>(o.buffer)) == key &&
+                    !o.texture == !u.texture) {
+                    it = &o;
+                    break;
+                }
+        }
+        if (!it) {
             out.push_back(u);
             continue;
         }
@@ -689,7 +711,8 @@ void addWait(Derived& out, uint64_t batch, uint32_t stages) {
 }
 
 // One merged use of queue q, batch `batch`, against `st`; advances st.
-void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayout same, SyncCore& st) {
+void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayout same, SyncCore& st,
+               uint64_t scope) {
     const uint32_t p = 1 - q;
     SyncLocal& L = st.local[q];
     // A layout change rewrites the texture, so it is a write here even under a read.
@@ -736,6 +759,14 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         if (L.writeStages && !L.covers(u.stages, u.access)) {
             out.add({L.writeStages, L.writeAccess, u.stages, u.access});
             L.addVisible(u.stages, u.access);
+        } else if (L.writeStages && scope) {
+            // Visible, but a barrier of another encoder does not order this one.
+            const uint32_t ordered = L.queueOrdered | (L.scope == scope ? L.scopeOrdered : 0u);
+            if (u.stages & ~ordered) out.add({L.writeStages, 0, u.stages, 0});
+        }
+        if (L.writeStages && scope) {
+            if (L.scope != scope) L.scope = scope, L.scopeOrdered = 0;
+            L.scopeOrdered |= u.stages;
         }
         L.readStages |= u.stages;
     }
@@ -756,7 +787,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
 }  // namespace
 
 void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout same,
-            StateOf stateOf) {
+            StateOf stateOf, uint64_t scope) {
     for (const Use& u : merged) {
         SyncState& s = stateOf(u);
         if (encoder && s.encoderBatch != batch) {
@@ -766,7 +797,7 @@ void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t 
             s.encoderStages = s.encoderAccess = 0;
             s.encoderWrote = false;
         }
-        deriveOne(out, u, queue, batch, same, s.now);
+        deriveOne(out, u, queue, batch, same, s.now, scope);
         if (encoder) {
             s.encoderStages |= u.stages;
             s.encoderAccess |= u.access;
@@ -781,7 +812,7 @@ void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encode
     SyncCore& base = encoderUsed ? s.beforeEncoder : s.now;
     Derived d;
     const bool intra = base.writeBatch == batch;  // an earlier upload of this batch wrote it
-    deriveOne(d, u, 0, batch, same, base);
+    deriveOne(d, u, 0, batch, same, base, 0);  // an upload is a write: nothing to order per encoder
     if (intra) {
         out.intra = out.intra || d.barrier();
     } else {
@@ -810,6 +841,7 @@ void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encode
     if (q == 0) {
         st.local[0].readStages = s.encoderStages;
         st.local[0].addVisible(s.encoderStages, s.encoderAccess);
+        st.local[0].queueOrdered = s.encoderStages;  // by the trailing dependency, for every later encoder
     }
 }
 
@@ -823,6 +855,10 @@ void PassRules::beginRender(Errors& err, const RenderPassDesc& d) {
     depthReadOnly_ = d.depth.texture && d.depth.readOnly;
     vertexBuffers_.assign(d.vertexBuffers.begin(), d.vertexBuffers.end());
     indexBuffers_.assign(d.indexBuffers.begin(), d.indexBuffers.end());
+    for (Buffer* b : vertexBuffers_)
+        if (!b) err.report("pass '%s': a null vertex buffer is declared", label_);
+    for (Buffer* b : indexBuffers_)
+        if (!b) err.report("pass '%s': a null index buffer is declared", label_);
     uint32_t w = 0, h = 0, samples = 0;
     auto attachment = [&](Texture* t, const char* what) {
         if (!t) return;

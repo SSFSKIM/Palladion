@@ -286,6 +286,67 @@ TEST_F(Rules, CopiesAreCheckedAgainstUsageAndBounds) {
     EXPECT_EQ(err.count(), 5u);
 }
 
+// Many uses (a table's first declaration) merge through an index by resource: the same result as the scan, in the
+// order each resource first appears, and a texture in two layout classes still reported.
+TEST_F(Rules, ManyUsesMergeByResource) {
+    std::vector<std::unique_ptr<Buf>> bufs;
+    for (int i = 0; i < 40; ++i) bufs.push_back(std::make_unique<Buf>(buf("b", kBufStorage)));
+    Tex t{tex("t", kTexSampled | kTexStorage)};
+    std::vector<Use> uses;
+    for (int pass = 0; pass < 2; ++pass)
+        for (auto& b : bufs) {
+            Use u;
+            u.buffer = b.get();
+            u.stages = pass ? kUseFragmentShader : kUseVertexShader;
+            u.access = kAccShaderRead;
+            uses.push_back(u);
+        }
+    Use sampled;
+    sampled.texture = &t;
+    sampled.stages = kUseFragmentShader;
+    sampled.state = TextureState::Sampled;
+    Use storage = sampled;
+    storage.state = TextureState::CopyDst;
+    storage.write = true;
+    uses.push_back(sampled);
+    uses.push_back(storage);
+    EXPECT_EQ(mergeUses(uses), &t) << "a texture in two layout classes";
+    ASSERT_EQ(uses.size(), 41u);
+    for (size_t i = 0; i < 40; ++i) {
+        EXPECT_EQ(uses[i].buffer, bufs[i].get());
+        EXPECT_EQ(uses[i].stages, uint32_t(kUseVertexShader | kUseFragmentShader));
+    }
+    EXPECT_TRUE(uses[40].write);
+}
+
+TEST_F(Rules, ANullVertexOrIndexBufferIsRefusedAtPassBegin) {
+    Buffer* vbs[] = {&verts, nullptr};
+    Buffer* ibs[] = {nullptr};
+    ColorAttachment ca[1];
+    ca[0].texture = &color;
+    RenderPassDesc rp;
+    rp.color = ca;
+    rp.vertexBuffers = vbs;
+    rp.indexBuffers = ibs;
+    rp.label = "p";
+    PassRules rules;
+    rules.beginRender(err, rp);
+    EXPECT_EQ(err.count(), 2u) << "one null vertex buffer and one null index buffer";
+}
+
+TEST_F(Rules, ACopyToABufferStartsAtAWholeTexel) {
+    Buf dst{buf("dst", kBufCopyDst | kBufReadback, 512 * 64)};
+    Tex half{tex("half", kTexCopySrc, 1, Format::RGBA16Float)};
+    Tex r8{tex("r8", kTexCopySrc, 1, Format::R8Unorm)};
+    Tex depth{tex("depth", kTexRenderAttachment | kTexCopySrc, 1, Format::Depth32Float)};
+    EXPECT_TRUE(checkCopyTextureToBuffer(err, &half, &dst, 8, 512));
+    EXPECT_FALSE(checkCopyTextureToBuffer(err, &half, &dst, 4, 512));  // half an 8-byte texel
+    EXPECT_TRUE(checkCopyTextureToBuffer(err, &r8, &dst, 1, 256));
+    EXPECT_TRUE(checkCopyTextureToBuffer(err, &depth, &dst, 4, 256));
+    EXPECT_FALSE(checkCopyTextureToBuffer(err, &depth, &dst, 2, 256));  // depth: multiples of 4
+    EXPECT_EQ(err.count(), 2u);
+}
+
 TEST_F(Rules, ADepthWritingPipelineIsRefusedInAReadOnlyDepthPass) {
     Tex depth{tex("depth", kTexRenderAttachment, 1, Format::Depth32Float)};
     ColorAttachment c;

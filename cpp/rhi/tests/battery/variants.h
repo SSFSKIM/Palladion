@@ -51,4 +51,11 @@ inline bool dropNativeBarrier = false;
 std::unique_ptr<ResolveVariant> makeTileResolve(Device&, const ResolveScene&);
 std::unique_ptr<ResolveVariant> makeNativeComputeResolve(Device&, const ResolveScene&);
 
+// A native pass on `d`'s backend (vkCmdCopyBuffer; a Metal blit) that copies `size` bytes within `b` from `srcOffset`
+// to `dstOffset`, declared as one Write use at the copy stage (which lets it read as well). False if refused.
+bool nativeCopyWithin(Device& d, CommandEncoder*, Buffer* b, uint64_t srcOffset, uint64_t dstOffset, uint64_t size);
+#ifdef __APPLE__
+bool nativeCopyWithinMetal(CommandEncoder*, Buffer*, uint64_t srcOffset, uint64_t dstOffset, uint64_t size);
+#endif
+
 }  // namespace battery

@@ -40,6 +40,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -128,6 +129,7 @@ struct MtlTex final : TextureBase {
     id<MTLTexture> tex;        // the texture, or the view
     uint64_t encoderUse = 0;   // a root's
     SyncState sync;            // a root's
+    std::pair<const void*, uint32_t> plane{};  // an imported root's IOSurface and plane
 };
 struct MtlBuf final : Buffer {
     id<MTLBuffer> buf;
@@ -260,6 +262,11 @@ struct MtlEnc final : CommandEncoder {
     void barrier(id<MTL4CommandEncoder> enc, std::vector<Use>& uses, MTLStages stages) {
         plan(uses, stages).encode(enc);
     }
+    // A table's first declaration orders only its own encoder, so its stages count as synced (no further declaration
+    // of the table's uses) only once the submission holding that encoder has completed: every later encoder then
+    // runs after the writes.
+    void settleTables(std::span<BindGroup* const> groups);
+    void markTablesPending(std::span<BindGroup* const> groups, uint32_t stages);
     // A compute encoder for a copy, or nil when its uses are refused (admitUses).
     id<MTL4ComputeCommandEncoder> copyEncoder(const char* label, std::vector<Use>& uses) {
         if (!admitUses(errors(), uses, stateOf, label, false)) return nil;
@@ -317,11 +324,41 @@ public:
     id<MTL4ArgumentTable> renderTable, computeTable;
     id<MTLBuffer> bindArena;
     uint64_t bindArenaUsed = 0;
-    std::vector<std::pair<uint64_t, uint64_t>> freeBindRanges;  // (offset, slots)
+    std::map<uint64_t, uint64_t> freeBindRanges;  // offset -> slots, coalesced, all below bindArenaUsed
+    // Returns a range to the free list, merged with its neighbours, or to the top of the arena when it reaches it.
+    void freeBindRange(uint64_t offset, uint64_t slots) {
+        auto next = freeBindRanges.lower_bound(offset);
+        if (next != freeBindRanges.end() && offset + slots * 8 == next->first) {
+            slots += next->second;
+            next = freeBindRanges.erase(next);
+        }
+        if (next != freeBindRanges.begin()) {
+            auto prev = std::prev(next);
+            if (prev->first + prev->second * 8 == offset) {
+                offset = prev->first;
+                slots += prev->second;
+                freeBindRanges.erase(prev);
+            }
+        }
+        if (offset + slots * 8 == bindArenaUsed)
+            bindArenaUsed = offset;
+        else
+            freeBindRanges[offset] = slots;
+    }
     double nsPerTick = 1.0;
 
     SubmitSerial lastSerial = 0;
     uint64_t encoderIds = 0;
+    // One texture per IOSurface plane at a time, so one SyncState tracks its bytes. A destroyed import's state passes
+    // to the next import of the plane until the work it knew of has completed.
+    std::map<std::pair<const void*, uint32_t>, MtlTex*> livePlanes;
+    struct RetiredPlane {
+        SyncState sync;
+        uint64_t encoderUse;
+        SubmitSerial until;
+    };
+    std::map<std::pair<const void*, uint32_t>, RetiredPlane> retiredPlanes;
+    uint64_t scopes = 0;  // one per Metal encoder whose barrier derive plans (derive's `scope`)
     MtlEnc* open = nullptr;
 
     struct Pending {
@@ -461,6 +498,10 @@ public:
             --x->root->views;
             garbage.push_back({nextSerial(), nil, x->tex});  // a view: no allocation of its own
         } else {
+            if (x->imported) {
+                livePlanes.erase(x->plane);
+                retiredPlanes[x->plane] = {x->sync, x->encoderUse, nextSerial()};
+            }
             garbage.push_back({nextSerial(), x->tex, nil});
         }
         delete x;
@@ -777,6 +818,12 @@ Texture* MtlDev::importTexture(const TextureDesc& d, const ExternalImage& e) {
                       d.label, d.width, d.height);
         return nullptr;
     }
+    const std::pair<const void*, uint32_t> key{surface, e.plane};
+    if (auto live = livePlanes.find(key); live != livePlanes.end()) {
+        errors.report("importTexture '%s': plane %u of this surface is already imported as '%s' (one texture per "
+                      "plane at a time)", d.label, e.plane, live->second->desc.label);
+        return nullptr;
+    }
     MTLTextureDescriptor* td = [MTLTextureDescriptor new];
     td.textureType = MTLTextureType2D;
     td.pixelFormat = toMtl(d.format);
@@ -795,6 +842,13 @@ Texture* MtlDev::importTexture(const TextureDesc& d, const ExternalImage& e) {
     t->desc = d;
     t->tex = tex;
     t->imported = true;
+    t->plane = key;
+    if (auto r = retiredPlanes.find(key); r != retiredPlanes.end()) {
+        t->sync = r->second.sync;
+        t->encoderUse = r->second.encoderUse;
+        retiredPlanes.erase(r);
+    }
+    livePlanes[key] = t;
     return t;
 }
 
@@ -842,13 +896,14 @@ BindGroup* MtlDev::createBindGroup(const BindGroupDesc& d) {
         delete g;
         return nullptr;
     }
-    markTables(*g, stateOf);
     const uint32_t slots = argumentSlots(*g->layout);
     collect();
-    auto it = std::find_if(freeBindRanges.begin(), freeBindRanges.end(), [&](auto& r) { return r.second == slots; });
-    if (it != freeBindRanges.end()) {
+    auto it = std::find_if(freeBindRanges.begin(), freeBindRanges.end(), [&](auto& r) { return r.second >= slots; });
+    if (it != freeBindRanges.end()) {  // the first that fits; the rest of it stays free
         g->offset = it->first;
+        const uint64_t rest = it->second - slots;
         freeBindRanges.erase(it);
+        if (rest) freeBindRanges[g->offset + uint64_t(slots) * 8] = rest;
     } else {
         if (bindArenaUsed + uint64_t(slots) * 8 > kBindArenaBytes) {
             errors.report("bind group '%s': the bind-group arena is full", d.label);
@@ -871,6 +926,7 @@ BindGroup* MtlDev::createBindGroup(const BindGroupDesc& d) {
             p[slot] = static_cast<MtlSamp*>(e.sampler)->sampler.gpuResourceID._impl;
     }
     g->address = bindArena.gpuAddress + g->offset;
+    markTables(*g, stateOf);  // only once the group exists: a refused group freezes nothing
     return g;
 }
 
@@ -1282,7 +1338,7 @@ MtlBarrier MtlEnc::plan(std::vector<Use>& uses, MTLStages stages) {
         dev->tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
     } else {
         Derived d;
-        derive(d, uses, 0, encoderId, true, noLayouts, stateOf);
+        derive(d, uses, 0, encoderId, true, noLayouts, stateOf, ++dev->scopes);  // each plan opens one encoder
         b = dev->plan(d);
     }
     uses.clear();
@@ -1319,9 +1375,11 @@ void MtlDev::collect() {
         busyChunks.pop_front();
     }
     while (!pendingRanges.empty() && pendingRanges.front().first <= done) {
-        freeBindRanges.push_back(pendingRanges.front().second);
+        freeBindRange(pendingRanges.front().second.first, pendingRanges.front().second.second);
         pendingRanges.pop_front();
     }
+    for (auto r = retiredPlanes.begin(); r != retiredPlanes.end();)
+        r = r->second.until <= done ? retiredPlanes.erase(r) : std::next(r);
     while (!garbage.empty() && garbage.front().serial <= done) {
         if (garbage.front().allocation) {
             [residency removeAllocation:garbage.front().allocation];
@@ -1335,6 +1393,24 @@ void MtlDev::collect() {
 // Recording
 // ---------------------------------------------------------------------------------------------------------------------
 
+void MtlEnc::settleTables(std::span<BindGroup* const> groups) {
+    for (BindGroup* g : groups) {
+        const auto* x = static_cast<const GroupBase*>(g);
+        if (x && x->tablePending && dev->completed(x->tablePendingSerial)) {
+            x->tableSynced |= x->tablePending;
+            x->tablePending = 0;
+        }
+    }
+}
+void MtlEnc::markTablesPending(std::span<BindGroup* const> groups, uint32_t stages) {
+    for (BindGroup* g : groups) {
+        const auto* x = static_cast<const GroupBase*>(g);
+        if (!x->hasTable || !(stages & ~x->tableSynced)) continue;
+        x->tablePending |= stages & ~x->tableSynced;
+        x->tablePendingSerial = dev->nextSerial();  // the open encoder's submission
+    }
+}
+
 RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     if (!outsidePass("beginRenderPass") || !passAllowed("beginRenderPass")) return nullptr;
     const uint32_t before = errors().count();
@@ -1344,12 +1420,13 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
         return nullptr;
     }
     std::vector<Use> uses;
+    settleTables(d.bindGroups);
     appendRenderPassUses(uses, d);
     if (!admitUses(errors(), uses, stateOf, d.label, false)) {
         rules.end();
         return nullptr;
     }
-    markTablesSynced(d.bindGroups, kStageVertex | kStageFragment);
+    markTablesPending(d.bindGroups, kStageVertex | kStageFragment);
     MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
     for (size_t i = 0; i < d.color.size(); ++i) {
         const ColorAttachment& c = d.color[i];
@@ -1391,12 +1468,13 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
         return nullptr;
     }
     std::vector<Use> uses;
+    settleTables(d.bindGroups);
     appendComputePassUses(uses, d);
     if (!admitUses(errors(), uses, stateOf, d.label, false)) {
         rules.end();
         return nullptr;
     }
-    markTablesSynced(d.bindGroups, kStageCompute);
+    markTablesPending(d.bindGroups, kStageCompute);
     cp.ce = [cmd computeCommandEncoder];
     cp.ce.label = str(d.label);
     cp.pipe = nullptr;
@@ -1584,11 +1662,12 @@ void MtlRPass::end() {
 }
 
 void MtlCPass::setPipeline(ComputePipeline* p) {
-    pipe = static_cast<MtlCPipe*>(p);
-    if (!pipe) {
+    auto* next = static_cast<MtlCPipe*>(p);
+    if (!next) {  // refused: the pass keeps the pipeline it had, as its rules do
         enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
         return;
     }
+    pipe = next;
     enc->rules.setComputePipeline(pipe);
     [ce setComputePipelineState:pipe->state];
 }

@@ -81,6 +81,10 @@ struct GroupBase : BindGroup {
                                            // or buffer)
     bool hasTable = false;
     mutable uint32_t tableSynced = 0;  // ShaderStage bits whose earlier writes to the table's resources are waited for
+    // Metal: stages declared by a pass of submission `tablePendingSerial`, whose barrier ordered only its own encoder.
+    // They join tableSynced once that submission has completed; until then every pass declares the table's uses.
+    mutable uint32_t tablePending = 0;
+    mutable SubmitSerial tablePendingSerial = 0;
 };
 
 struct RenderPipelineBase : RenderPipeline {
@@ -227,6 +231,11 @@ struct SyncLocal {
     };
     Visible visible[4];  // stage and access pairs the last write is already visible to
     uint8_t visibleCount = 0;
+    // Where a barrier orders only the encoder that encodes it (Metal 4's consumer barrier; derive's `scope`): the
+    // stages ordered after the last write for every later encoder (`queueOrdered`, a producer barrier's), and for
+    // encoder `scope` only (`scopeOrdered`). Visibility is memory's and holds for all; ordering is per encoder.
+    uint32_t queueOrdered = 0, scopeOrdered = 0;
+    uint64_t scope = 0;
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
 };
@@ -304,9 +313,12 @@ bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 void markTables(const GroupBase&, StateOf);
 
 // What a pass of batch `batch` on queue `queue` needs before it, given its merged uses; advances their states. With
-// `encoder`, the uses are the open encoder's (so a later upload knows what the encoder did).
+// `encoder`, the uses are the open encoder's (so a later upload knows what the encoder did). `scope` 0: a barrier
+// orders all later work on the queue (Vulkan's pipeline barrier). Otherwise it orders only the encoder it is encoded
+// in (Metal 4's consumer barrier), `scope` naming that encoder uniquely: a reader in another encoder waits for the
+// write again (an execution dependency; the memory is already visible).
 void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout,
-            StateOf);
+            StateOf, uint64_t scope = 0);
 
 // An upload (uploadUse) of upload batch `batch` (main queue) while encoder batch `encoderBatch` on `encoderQueue` is
 // open (0: none). The upload runs after every earlier submission and before the open encoder, so its dependencies go

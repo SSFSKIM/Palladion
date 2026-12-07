@@ -77,6 +77,32 @@ TEST_F(Sync, ReadAfterWriteIsOneStagePreciseMemoryDependency) {
     EXPECT_EQ(f.memory[0].dstStages, uint32_t(kUseFragmentShader));
 }
 
+// Where a barrier orders only its own encoder (Metal 4), each further encoder reading the write waits for it again:
+// an execution dependency, the memory being visible already. Within one encoder, and with queue-wide barriers
+// (scope 0), once is enough.
+TEST_F(Sync, AnEncoderScopedBarrierIsRepeatedPerReadingEncoder) {
+    auto read = [&](uint64_t scope) {
+        std::vector<Use> uses = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
+        Derived d;
+        derive(d, uses, 0, batch, true, noLayouts, stateOf, scope);
+        return d;
+    };
+    pass({kWriteX(&x)}, 0, noLayouts);
+    Derived first = read(1);
+    ASSERT_EQ(first.memory.size(), 1u);
+    EXPECT_NE(first.memory[0].srcAccess, 0u) << "the first reader makes the write visible";
+    EXPECT_FALSE(read(1).barrier()) << "the same encoder is ordered already";
+    Derived second = read(2);
+    ASSERT_EQ(second.memory.size(), 1u) << "another encoder is not ordered by the first one's barrier";
+    EXPECT_EQ(second.memory[0].srcStages, uint32_t(kUseComputeShader));
+    EXPECT_EQ(second.memory[0].srcAccess, 0u) << "execution only: the memory is visible";
+    EXPECT_EQ(second.memory[0].dstAccess, 0u);
+    EXPECT_FALSE(read(0).barrier()) << "a queue-wide reader of a visible write needs nothing";
+    pass({kWriteX(&x)}, 0, noLayouts);
+    EXPECT_TRUE(read(3).barrier());
+    EXPECT_TRUE(read(4).barrier()) << "after the next write, each encoder waits again";
+}
+
 TEST_F(Sync, WriteAfterReadOnlyOrders) {
     pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});  // read, never written
     Derived d = pass({copyDestinationUse(&x)});

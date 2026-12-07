@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <unistd.h>
 
@@ -49,7 +50,7 @@ uint32_t spinSteps(const Device& d) { return d.caps().backend == Backend::Metal 
 // The producer: the chain, then the frame, into an imported surface's planes (Metal) or an exported buffer (Vulkan).
 struct Producer {
     Device& d;
-    std::vector<std::function<void()>> cleanup;
+    std::vector<std::pair<const void*, std::function<void()>>> cleanup;
     BindGroupLayout* layouts[3] = {};
     ShaderModule* mod = nullptr;
     ComputePipeline *spin = nullptr, *writeSurface = nullptr, *writeBuffer = nullptr;
@@ -69,12 +70,21 @@ struct Producer {
         spinGroup = keep(d.createBindGroup({layouts[0], se, "spin"}));
     }
     ~Producer() {
-        for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
+        for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) it->second();
     }
     template <class T>
     T* keep(T* x) {
-        if (x) cleanup.push_back([this, x] { d.destroy(x); });
+        if (x) cleanup.emplace_back(x, [this, x] { d.destroy(x); });
         return x;
+    }
+    // Destroys a kept object now.
+    void drop(const void* x) {
+        for (auto it = cleanup.begin(); it != cleanup.end(); ++it)
+            if (it->first == x) {
+                it->second();
+                cleanup.erase(it);
+                return;
+            }
     }
     ComputePipeline* pipeline(const char* entry, uint32_t groups) {
         ComputePipelineDesc cd;
@@ -320,6 +330,11 @@ public:
         if (importSemaphoreFd_(dev_, &ii) == VK_SUCCESS) return true;
         close(fd);
         return false;
+    }
+    // Blocks until the imported timeline reaches `value` (ten seconds at most).
+    bool waitTimeline(uint64_t value) {
+        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, 1, &timeline_, &value};
+        return vkWaitSemaphores(dev_, &wi, 10'000'000'000ull) == VK_SUCCESS;
     }
     // Takes ownership of the memory's descriptor. The importing buffer matches the exporter's (size, usage, exclusive
     // sharing, the opaque fd handle type) and the allocation its size and memory type, as a dedicated import requires.
@@ -581,6 +596,42 @@ TEST_F(HandOff, ASurfaceTakenBackIsUploadedIntoAndHandedOffAgain) {
     EXPECT_EQ(oracle->errorCount(), 0u);
 }
 
+// One texture per surface plane at a time: a second live import of a plane is refused (two handles would track the
+// same bytes apart), another plane is not, and a plane can be imported again once its texture is destroyed, the new
+// texture knowing what the old one's work left pending (a read of its write waits).
+TEST(HandOffRules, APlaneIsImportedOnceAtATime) {
+    NegativeDevice n;
+    if (!n.create()) GTEST_SKIP() << "no device";
+    Device& d = *n.dev;
+    if (!d.caps().externalImages) GTEST_SKIP() << "Metal only";
+    Producer p(d);
+    Surface s;
+    ASSERT_TRUE(p.ok() && s.create(p));
+    const uint32_t before = d.errorCount();
+    EXPECT_EQ(d.importTexture({Format::R8Unorm, kW, kH, 1, kTexSampled, "luma again"}, {s.io, 0}), nullptr);
+    EXPECT_EQ(d.errorCount() - before, 1u);
+    // A frame written into the planes, then the luma texture destroyed and the plane imported anew.
+    CommandEncoder* enc = d.beginCommands();
+    ASSERT_TRUE(p.record(enc, 0, 1, s.group));
+    p.drop(s.group);
+    p.drop(s.luma);
+    Texture* again = d.importTexture({Format::R8Unorm, kW, kH, 1, kTexSampled | kTexCopySrc, "luma again"}, {s.io, 0});
+    ASSERT_TRUE(again);
+    EXPECT_EQ(d.errorCount() - before, 1u);
+    Buffer* rb = d.createBuffer({256 * kH, kBufReadback | kBufCopyDst, "luma readback"});
+    const uint64_t barriers = d.syncCounters().barriers;
+    enc->copyTextureToBuffer(again, rb, 0, 256);
+    EXPECT_GT(d.syncCounters().barriers, barriers) << "the new import's read did not wait for the old one's write";
+    d.wait(d.submit(enc));
+    const auto* rows = static_cast<const uint8_t*>(d.mapRead(rb));
+    const Nv12 want = expected(0);
+    uint32_t wrong = 0;
+    for (uint32_t y = 0; y < kH; ++y) wrong += std::memcmp(rows + y * 256, want.data() + y * kW, kW) != 0;
+    EXPECT_EQ(wrong, 0u) << "rows of the frame the re-imported plane read back wrong";
+    d.destroy(rb);
+    d.destroy(again);
+}
+
 // Controls: reading at submit (an early hand-off), and reusing a surface the consumer has not yet read (taken back
 // after completion but before the consumer released it). Both read a wrong frame, every frame.
 TEST_F(HandOff, AnEarlyHandOffAndASurfaceReusedEarlyAreCaught) {
@@ -733,6 +784,47 @@ TEST_F(HandOff, ABufferTakenBackIsUploadedIntoAndHandedOffAgain) {
     EXPECT_EQ(oracle->errorCount(), 0u);
 }
 
+// The hand-off's completion is the main queue's: a long copy-queue submission made just before it does not hold back
+// taking the buffer back once the main queue's submission has completed (seen on the exported main timeline).
+TEST_F(HandOff, ATakeBackWaitsForTheMainQueueOnly) {
+    if (!dev().caps().externalMemory) GTEST_SKIP() << "Vulkan with external memory only";
+    DeviceOptions o;
+    o.copyQueue = true;
+    std::unique_ptr<Device> d = makeDevice(o);
+    ASSERT_TRUE(d);
+    if (!d->caps().copyQueue) {
+        if (requireCopyQueue()) FAIL() << "no copy queue, and PALLADION_REQUIRE_COPY_QUEUE=1";
+        GTEST_SKIP() << "no copy queue";
+    }
+    Consumer c;
+    ASSERT_TRUE(c.init(d->caps().deviceUuid) && c.importTimeline(d->exportTimeline()));
+    constexpr uint64_t kBig = 256ull << 20;
+    Buffer* buf = d->createBuffer({kNv12, kBufExport | kBufStorage, "nv12"});
+    Buffer* big = d->createBuffer({kBig, kBufCopySrc, "big"});
+    Buffer* big2 = d->createBuffer({kBig, kBufCopyDst, "big copy"});
+    ASSERT_TRUE(buf && big && big2);
+    CommandEncoder* copy = d->beginCommands(Queue::Copy);
+    for (int i = 0; i < 16; ++i) copy->copyBufferToBuffer(big, 0, big2, 0, kBig);
+    const SubmitSerial copySerial = d->submit(copy);
+    CommandEncoder* enc = d->beginCommands();
+    enc->handOff(buf);
+    const SubmitSerial serial = d->submit(enc);
+    ASSERT_TRUE(c.waitTimeline(serial)) << "the main queue's submission";
+    const bool copyRunning = !d->completed(copySerial);
+    recordObservation("handoff.take_back_while_copy_queue_busy", copyRunning ? "yes" : "no (the copy finished first)");
+    const uint32_t before = d->errorCount();
+    enc = d->beginCommands();
+    enc->takeBack(buf);
+    EXPECT_EQ(d->errorCount(), before) << "takeBack refused while only the copy queue was busy";
+    d->wait(d->submit(enc));
+    EXPECT_TRUE(copyRunning) << "the copy finished before the hand-off did: the case saw nothing";
+    d->destroy(buf);
+    d->destroy(big);
+    d->destroy(big2);
+    EXPECT_EQ(d->errorCount(), 0u);
+    EXPECT_EQ(c.errors(), 0u) << "the consumer's validation errors";
+}
+
 // Controls: the consumer's copy without its wait on the timeline (a dropped CUDA wait), and the buffer taken back as
 // soon as the producer finished and rewritten before the consumer copied it. Both read a wrong frame, every frame.
 TEST_F(HandOff, ADroppedWaitAndABufferTakenBackEarlyAreCaught) {
@@ -834,6 +926,17 @@ TEST(HandOffRules, AHandedOffResourceIsTheConsumersUntilTakenBack) {
 #endif
     ASSERT_TRUE(g);
     auto errorsSince = [&](uint32_t before) { return d.errorCount() - before; };
+#ifndef __APPLE__
+    {
+        // An exported buffer is the main queue's: a copy-only encoder refuses it whichever queue runs that encoder
+        // (this device has no copy queue, so the main queue would).
+        const uint32_t before = d.errorCount();
+        CommandEncoder* copy = d.beginCommands(Queue::Copy);
+        copy->copyBufferToBuffer(buf, 0, rb, 0, kNv12);
+        d.wait(d.submit(copy));
+        EXPECT_EQ(errorsSince(before), 1u) << "an exported buffer in a copy-only encoder";
+    }
+#endif
     // A table holding a resource that can be handed off is refused; the same table of plain resources is not.
     auto tableOf = [&](Texture* t, Buffer* b) {
         std::vector<BindGroupEntry> e;
