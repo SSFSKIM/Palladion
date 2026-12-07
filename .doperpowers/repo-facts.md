@@ -27,6 +27,18 @@ requirements and never relaxes a plan.
   `python/palladion_materializer/src` on `PYTHONPATH`.
 - Build: `tools/env cmake --preset release && tools/env cmake --build --preset release`.
   The sanitizer build is the `sanitize` preset (address and undefined-behaviour).
+  Under it, ASan's container-overflow detection stays on for our code.
+  - On macOS, libc++ marks a `std::vector`'s unused capacity for ASan only in code built with
+    ASan.
+  - If a test links a C++ library built without ASan, and that library grows a container whose
+    instantiation the test also uses, ASan reports a `heap-buffer-overflow` that is not one.
+  - Tests under the preset link GoogleTest built with ASan (`googletest-sanitize` in
+    `deps.lock`) for this reason.
+  - If your test links another such library that hands containers to our code, ask the C1
+    session to add a `-sanitize` variant of it the same way. Do not turn the detection off.
+  - Only while you wait for that variant may you scope
+    `ASAN_OPTIONS=detect_container_overflow=0` to that one test on Apple, with the reason in a
+    comment.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
