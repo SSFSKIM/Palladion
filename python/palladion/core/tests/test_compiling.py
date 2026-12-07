@@ -51,6 +51,7 @@ def test_a_raising_compile_leaves_the_scene_as_it_was() -> None:
             s.cue("late", 2)
             s.runtime_input("k")
             s.blob("cd" * 32)
+            s.timeline = s.seq(s.timeline, s.narration("ef" * 32, size=8, duration_flicks=23520000))
             s.background = (1.0, 1.0, 1.0)
             p.opacity = 0.1
             p.stroke_width = 0.2

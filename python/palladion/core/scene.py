@@ -178,7 +178,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_inputs", "_blobs")
+                 "_inputs", "_blobs", "_narrations")
     _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
 
     @contextlib.contextmanager
