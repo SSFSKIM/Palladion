@@ -139,3 +139,20 @@ def test_a_vectorized_point_is_an_invisible_anchor() -> None:
     assert np.allclose(v.get_center(), (0, -1, 0))
     p = tri().set_fill("#FC6255", 0.5).get_point_mobject()
     assert np.allclose(p.get_center(), (0.5, 0.5, 0)) and p.get_fill_opacity() == 0.5
+
+
+@pytest.mark.parametrize("kind", ["path", "collection"])
+def test_matching_a_style_gives_the_same_full_style(kind) -> None:
+    src = tri().set_fill("#58C4DD", 0.6).set_stroke("#FC6255", 7, 0.5)
+    dst = tri() if kind == "path" else VGroup()
+    dst.match_style(src)
+    for simple in (True, False):
+        want, got = src.get_style(simple), dst.get_style(simple)
+        assert sorted(want) == sorted(got)
+        for k, v in want.items():
+            assert type(got[k]) is type(v) and np.shape(got[k]) == np.shape(v), k
+            if isinstance(v, list):
+                assert [tuple(c) for c in got[k]] == [tuple(c) for c in v], k
+            elif v is not None:
+                assert np.allclose(np.asarray(got[k], dtype=float), np.asarray(v, dtype=float)), k
+    assert dst.get_fill_opacity() == 0.6 and dst.get_fill_opacities().shape == (1,)

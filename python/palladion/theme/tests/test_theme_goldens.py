@@ -66,3 +66,22 @@ def test_new_paths_collections_and_scenes_read_the_current_theme() -> None:
     finally:
         T.set_theme(previous)
     assert VMobject().get_stroke_color() == T.WHITE and Scene().core.frame_size[1] == 8.0
+
+
+def test_a_scene_renders_the_frame_placement_reads() -> None:
+    import dataclasses
+    from fractions import Fraction
+
+    from palladion.timeline import Scene
+
+    with pytest.raises(ValueError, match=r"set_theme\(dataclasses.replace\(current_theme\(\), frame_height=6"):
+        Scene(frame_height=6.0)
+    with pytest.raises(ValueError, match="pixel_width"):
+        Scene(aspect=Fraction(4, 3))
+    Scene(frame_height=8.0, aspect=16 / 9)  # the theme's own frame, given explicitly
+    previous = T.set_theme(dataclasses.replace(T.current_theme(), frame_height=6.0, pixel_width=1440))
+    try:
+        s = Scene(frame_height=6.0, aspect=Fraction(4, 3))
+        assert s.core.frame_size == (8.0, 6.0)
+    finally:
+        T.set_theme(previous)

@@ -49,6 +49,10 @@ V = fb.PathVerb
 _NONE3 = (None, None, None)
 
 
+def _identity(node) -> bool:
+    return tuple(node.rotation) == (0.0, 0.0, 0.0, 1.0) and node.angle == 0 and tuple(node.scale) == (1, 1, 1)
+
+
 def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
     """Manim's `consider_points_equals_2d`, over rows."""
     rtol = 1.0e-5
@@ -96,43 +100,62 @@ class VMobject(VectorFamily, Mobject):
         return self.n_points_per_cubic_curve
 
     # -- the base state ----------------------------------------------------------------
-    # The node's properties are the state: an author may set its translation, turn or
-    # scale directly. A constant translation and any constant linear part are folded
-    # into the points before the points are read, so the node keeps only an expression
-    # translation and the arithmetic stays Manim's on Manim's arrays.
-    def _sync(self) -> tuple:
+    # The node's properties are the state at every moment: an author may set its
+    # translation, turn or scale directly. A read maps the control points through them
+    # and changes nothing. A base edit first folds the constant translation and linear
+    # part the node holds into the points (the drawn shape unchanged), so the node keeps
+    # only an expression translation and the edit is Manim's arithmetic on the points
+    # Manim would hold; whether a read happened before it makes no difference.
+    def _view(self) -> tuple[np.ndarray, tuple]:
+        """The points with the node's constant transform applied (the path's own array
+        when that is the identity), and the translation's expression parts."""
         node = self.node
-        if not (tuple(node.rotation) == (0.0, 0.0, 0.0, 1.0) and node.angle == 0 and tuple(node.scale) == (1, 1, 1)):
-            M = linear_of(node)
-            self._pts = self._pts @ M.T
-            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
-            self._lower_to_node()
-        T, moved = [], False
+        T, c = [], np.zeros(3)
         for i, v in enumerate(node.translation):
-            e, c = split_constant(v)
-            if c != 0:
-                self._pts[:, i] += c
-                moved = True
+            e, c[i] = split_constant(v)
             T.append(e)
-        T = tuple(T)
-        if moved:
-            node.translation = tuple(0.0 if c is None else c for c in T)
+        A = self._pts
+        if not _identity(node):
+            A = A @ linear_of(node).T
+        if c.any():
+            A = A + c
+        return A, tuple(T)
+
+    def _clear_transform(self) -> None:
+        """Leaves the node only its translation's expression parts."""
+        node = self.node
+        if not _identity(node):
+            node.rotation, node.angle, node.scale = (0.0, 0.0, 0.0, 1.0), 0.0, (1.0, 1.0, 1.0)
+        T, constant_part = [], False
+        for v in node.translation:
+            e, c = split_constant(v)
+            T.append(e)
+            constant_part = constant_part or c != 0
+        if constant_part:
+            node.translation = tuple(0.0 if e is None else e for e in T)
+
+    def _fold(self) -> None:
+        """Before an edit: the node's constant transform goes into the points."""
+        A, _ = self._view()
+        if A is not self._pts:
+            self._pts = A
+            self._clear_transform()
             self._lower_to_node()
-        return T
 
     @property
     def _points(self) -> np.ndarray:
-        self._sync()
-        return self._pts
+        return self._view()[0]
 
     @_points.setter
     def _points(self, value) -> None:
+        """Points as they read (the node's constant transform applied) become the path's own."""
+        self._clear_transform()
         self._pts = value
 
     @property
     def _T(self) -> tuple:
         """The node's translation where it is an expression (None where it is not)."""
-        return self._sync()
+        return self._view()[1]
 
     @_T.setter
     def _T(self, T) -> None:
@@ -167,7 +190,7 @@ class VMobject(VectorFamily, Mobject):
     def _set_points(self, points) -> VMobject:
         p = np.array(points, dtype=float)
         self._points = p.reshape(-1, 3) if p.size else np.zeros((0, 3))
-        self._write()
+        self._lower_to_node()
         return self
 
     def _append_points(self, new_points) -> VMobject:
@@ -198,10 +221,6 @@ class VMobject(VectorFamily, Mobject):
         if a.dtype != object and self._T == _NONE3:
             return a.astype(float).reshape(-1, 3)
         return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
-
-    def _write(self) -> None:
-        self._sync()
-        self._lower_to_node()
 
     def _lower_to_node(self) -> None:
         node = self.node
@@ -239,14 +258,16 @@ class VMobject(VectorFamily, Mobject):
         return [(self._anchor_array() if anchors else self._points, self._T)]
 
     def _shift_own(self, v) -> None:
+        self._fold()
         if v.dtype != object and self._T == _NONE3:
             self._points = self._points.astype("float")
             self._points += v
-            self._write()
+            self._lower_to_node()
             return
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
 
     def _affine_own(self, func, L, about) -> None:
+        self._fold()
         if about.dtype != object and self._T == _NONE3:
             points = self._points - about
             points = func(points)

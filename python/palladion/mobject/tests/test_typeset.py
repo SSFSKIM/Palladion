@@ -187,7 +187,7 @@ def test_an_edit_of_control_points_that_would_reach_glyphs_is_refused_before_any
     eq = MathTex("a+b")
     for edit in (lambda: eq.make_smooth(), lambda: VGroup(path, eq).make_smooth(),
                  lambda: VGroup(path, eq).apply_function(lambda p: p * 2)):
-        with pytest.raises(TypeError, match="has none of its own"):
+        with pytest.raises(NotImplementedError, match="not available yet"):
             edit()
     assert np.array_equal(path.points, before)
     VGroup(path, eq).scale(2, scale_stroke=True)  # what a VMobject does to its family reaches both

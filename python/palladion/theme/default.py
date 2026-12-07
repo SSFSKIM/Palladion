@@ -9,11 +9,11 @@ class reads yet).
 
 The current theme is one source, as Manim's `config` is: placement reads its frame
 (`to_edge`, `to_corner`, `align_on_border`), a new path and a new collection take
-its paint when not told theirs, and a `Scene` not told its background, frame height
-or aspect takes the theme's. Set it before building the objects it should reach. A
-`Scene` given another frame explicitly renders that frame while placement still
-reads the theme's: set a theme with that frame instead. `MathTex` and `Text` take
-their sizes and colours from their constructors (AD12).
+its paint when not told theirs, and a `Scene` takes its frame (and, when not told
+another, its background). A `Scene` given a frame other than the theme's is refused
+at the author's line, so what is rendered is the frame placement reads. Set the
+theme before building the objects it should reach. `MathTex` and `Text` take their
+sizes and colours from their constructors (AD12).
 """
 
 from __future__ import annotations

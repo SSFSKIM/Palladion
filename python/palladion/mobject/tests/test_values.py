@@ -161,11 +161,22 @@ def test_reads_of_a_path_hand_out_copies() -> None:
         sq.points[0, 0] = 5.0
 
 
-def test_the_nodes_translation_is_the_state_a_path_edit_starts_from() -> None:
-    sq = square().shift(RIGHT)
+def test_the_nodes_transform_is_the_state_reads_observe_and_edits_start_from() -> None:
+    sq = square()  # centred at (0.5, 0.5)
     sq.node.translation = (4.0, 0.0, 0.0)  # written on the node directly
-    sq.shift(UP)
-    assert np.allclose(sq.get_center(), (5.5, 1.5, 0)) and sq.node.translation == (0.0, 0.0, 0.0)
-    assert np.allclose(sq.node.points.reshape(-1, 2)[0], (5, 1))
+    assert np.allclose(sq.get_center(), (4.5, 0.5, 0)) and sq.node.translation == (4.0, 0.0, 0.0)
+    sq.node.translation = (2.0, 0.0, 0.0)
+    assert np.allclose(sq.get_center(), (2.5, 0.5, 0))  # the read before changed nothing
     sq.node.angle = math.pi / 2
-    assert np.allclose(sq.get_center(), (-1.5, 5.5, 0)) and sq.node.angle == 0.0
+    assert np.allclose(sq.get_center(), (1.5, 0.5, 0)) and sq.node.angle == math.pi / 2
+    sq.shift(UP)  # an edit folds the node's constant transform into the points first
+    assert np.allclose(sq.get_center(), (1.5, 1.5, 0)) and sq.node.angle == 0.0
+    assert sq.node.translation == (0.0, 0.0, 0.0) and np.allclose(sq.node.points.reshape(-1, 2)[0], (2, 1))
+    twin = square()
+    twin.node.translation = (4.0, 0.0, 0.0)
+    twin.shift(UP)  # the same edit with no read in between
+    other = square()
+    other.node.translation = (4.0, 0.0, 0.0)
+    other.get_center()
+    other.shift(UP)
+    assert np.array_equal(twin.points, other.points)

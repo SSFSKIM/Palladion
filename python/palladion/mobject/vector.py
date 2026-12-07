@@ -9,8 +9,9 @@ direction, and the edits of control points over `family_members_with_points()`
 here either: each edit reaches its members.
 
 A typeset handle's members with points are its glyphs, whose outlines the build
-draws: an edit of control points that would reach them is refused, before anything
-changes, naming the member (Manim would bend the glyphs' outlines).
+draws. An edit of control points that would reach them (Manim bends the glyphs'
+outlines) is not available yet: the engine's warp (AD8) will carry it. Until then it
+is refused before anything changes, naming the member.
 """
 
 from __future__ import annotations
@@ -43,13 +44,13 @@ class VectorFamily:
         return self
 
     def _paths(self, what: str) -> list:
-        """The family's members with points, each a path, or a TypeError naming the first
-        that is not (before anything changes)."""
+        """The family's members with points, each a path; one that is not is refused
+        before anything changes."""
         members = self.family_members_with_points()
         for m in members:
             if not getattr(m, "_PATH", False):
-                raise TypeError(f"{what} edits control points, and {m!r} has none of its own: the build draws its "
-                                "outlines; apply it to the paths alone")
+                raise NotImplementedError(f"{what} would edit the outlines of {m!r}, which the build draws: that is "
+                                          "not available yet (the engine's warp, C3 AD8, will carry it)")
         return members
 
     def change_anchor_mode(self, mode: str):

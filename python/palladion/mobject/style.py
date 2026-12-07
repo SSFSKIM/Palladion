@@ -61,6 +61,18 @@ def _paint_color(c) -> Color:
     return _color(c)
 
 
+def _one_value(v, name: str):
+    """A number or an expression, as a node's property takes it: Manim's arrays of one
+    (`get_fill_opacities()`, what `match_style` passes) give their one value."""
+    if isinstance(v, (np.ndarray, list, tuple)):
+        a = np.asarray(v, dtype=object).reshape(-1)
+        if a.size != 1:
+            raise NotImplementedError(f"{name}: {a.size} values across one shape (a gradient) is not drawn by the "
+                                      "package yet")
+        v = a[0]
+    return float(v) if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool) else v
+
+
 def _or_none(color: Color, opacity):
     """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
     transparent reads as no colour."""
@@ -104,6 +116,8 @@ class StyleMixin:
     def _set_paint(self, name: str, value) -> None:
         if name.endswith("color"):
             value = _paint_color(value)
+        else:
+            value = _one_value(value, name)
         if self._paints():
             apply_style(self.node, **{name: value})
         else:
@@ -132,7 +146,7 @@ class StyleMixin:
             if width is not None:
                 self._background["width"] = float(width)
             if opacity is not None:
-                self._background["opacity"] = opacity
+                self._background["opacity"] = _one_value(opacity, "background stroke opacity")
             return self
         if color is not None:
             self._set_paint("stroke_color", color)
