@@ -136,6 +136,7 @@ class S3Remote:
         client: Any = None,
     ):
         self.bucket = bucket
+        self._endpoint = endpoint  # identifies an account: kept out of messages
         if client is None:
             import boto3
             from botocore.config import Config
@@ -170,9 +171,12 @@ class S3Remote:
         except ClientError as e:
             if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
                 raise KeyError(kw.get("Key")) from None
-            raise RemoteError(f"{self.describe()} {op}: {e}") from e
+            raise RemoteError(self._scrub(f"{self.describe()} {op}: {e}")) from None
         except BotoCoreError as e:
-            raise RemoteError(f"{self.describe()} {op}: {e}") from e
+            raise RemoteError(self._scrub(f"{self.describe()} {op}: {e}")) from None
+
+    def _scrub(self, message: str) -> str:
+        return message.replace(self._endpoint, "<endpoint>") if self._endpoint else message
 
     def _head(self, key: str) -> dict | None:
         try:
@@ -255,13 +259,13 @@ def open_remote(spec: Mapping[str, Any] | None) -> Remote | None:
         return DirectoryRemote(spec["path"])
     if spec.get("kind") == "s3":
 
-        def secret(name: str) -> str | None:
+        def secret(name: str) -> str | None:  # read only here, where it is used; never logged
             f = spec.get(name + "_file")
             return Path(f).expanduser().read_text().strip() if f else None
 
         return S3Remote(
             spec["bucket"],
-            endpoint=spec.get("endpoint"),
+            endpoint=spec.get("endpoint") or secret("endpoint"),
             region=spec.get("region"),
             access_key_id=secret("access_key_id"),
             secret_access_key=secret("secret_access_key"),

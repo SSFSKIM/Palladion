@@ -61,3 +61,32 @@ _EXAMPLE = example_manifest_text()
 def manifest():
     """C6-D6's example manifest, read from the execution document."""
     return json.loads(_EXAMPLE)
+
+
+@pytest.fixture(scope="session")
+def s3_server():
+    """A local S3 server (moto's server mode) for the S3 remote; ``{"endpoint", "make_bucket"}``."""
+    import logging
+    import socket
+    import uuid
+
+    import boto3
+    from moto.server import ThreadedMotoServer
+
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=port, verbose=False)
+    server.start()
+    endpoint = f"http://127.0.0.1:{port}"
+    creds = {"aws_access_key_id": "test", "aws_secret_access_key": "test"}
+
+    def make_bucket() -> str:
+        name = "pldn-" + uuid.uuid4().hex[:12]
+        boto3.client("s3", endpoint_url=endpoint, region_name="us-east-1", **creds).create_bucket(Bucket=name)
+        return name
+
+    yield {"endpoint": endpoint, "make_bucket": make_bucket, "port": port, "creds": creds, "server": server}
+    server.stop()

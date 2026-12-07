@@ -434,7 +434,7 @@ class Materializer:
                 continue  # a candidate awaiting a person, or a lock write awaiting a named checkout
             before = row.state
             o = self._drive(row.id, wait=False)
-            if self.ledger.get(row.id).state != before:
+            if self.ledger.get(row.id).state != before or o.code:
                 report.walked.append(o)
         return report
 
@@ -552,6 +552,7 @@ class Materializer:
         r, _adapter = prepared
         deadline = time.monotonic() + self.wait_s
         while True:
+            faults.point("reserve:before")
             res = self.ledger.reserve(r)
             if not isinstance(res, L.Busy) or time.monotonic() >= deadline:
                 break

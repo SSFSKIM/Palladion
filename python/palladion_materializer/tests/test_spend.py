@@ -1,0 +1,326 @@
+"""Spend (C6 M2; the A5 bullet against the mock): operating-system processes, real kills."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+from palladion_materializer.formats import dump_bytes, read_lock
+
+from helpers import Env, image, manifest, outcomes, speech, tree, video
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+def _candidate_blob(env, asset):
+    rows = [r for r in env.rows() if r["asset"] == asset and r["state"] == "DELIVERED"]
+    assert len(rows) == 1, rows
+    return rows[0]["blob"]
+
+
+def _approve(env, lock, asset, blob=None, **kw):
+    return env.cli("approve", "--lock-dir", lock, asset, blob or _candidate_blob(env, asset), "--by", "owner", **kw)
+
+
+def test_two_processes_racing_for_one_remaining_attempt_make_one_call(env):
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    gates = [env.root / f"go-{i}" for i in range(2)]
+    procs = [
+        env.spawn("materialize", "--manifest", m, "--lock-dir", lock, faults=f"reserve:before=wait:{gate}")
+        for gate in gates
+    ]
+    deadline = time.monotonic() + 30
+    while not all(gate.with_name(gate.name + ".reached").exists() for gate in gates):
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+    for gate in gates:  # both processes are at the reservation: release them together
+        gate.touch()
+    results = [p.communicate(timeout=60) for p in procs]
+    assert [p.returncode for p in procs] == [0, 0], results
+    assert len(env.calls()) == 1
+    for out, _err in results:
+        assert json.loads(out)["outcomes"][0]["outcome"] == "candidate"
+
+
+def test_beyond_the_cap_is_refused_with_no_call(env):
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
+    env.cli("reject", "--lock-dir", lock, "gen/sketch", _candidate_blob(env, "gen/sketch"), "--by", "owner")
+    for extra in ((), ("--regenerate",)):
+        p = env.materialize(m, lock, "gen/sketch", extra=extra)
+        assert p.returncode == 1
+        assert outcomes(p)["gen/sketch"]["code"] == "ATTEMPT_CAP_EXCEEDED"
+    assert len(env.calls()) == 1
+
+
+def test_final_without_a_go_ahead_or_with_one_for_another_request_is_refused(env):
+    m, lock = env.checkout("a", manifest(image(tier="final")))
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["code"] == "GO_AHEAD_REQUIRED"
+    assert env.cli("go-ahead", "--manifest", m, "--lock-dir", lock, "gen/sketch", "--by", "owner").returncode == 0
+    m.write_bytes(dump_bytes(manifest(image(tier="final", prompt="an edited prompt"))))
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["code"] == "GO_AHEAD_REQUIRED"
+    assert env.calls() == [] and env.rows() == []
+
+
+def test_approval_is_by_hash_and_nothing_else_writes_the_entry(env):
+    m, lock = env.checkout("a", manifest(image()))
+    env.materialize(m, lock)
+    before = tree(lock)
+    assert list(before) == ["lock.json"]
+    wrong = "sha256:" + "0" * 64
+    p = _approve(env, lock, "gen/sketch", wrong)
+    assert p.returncode == 1 and "APPROVAL_HASH_MISMATCH" in p.stderr
+    assert tree(lock) == before
+    blob = _candidate_blob(env, "gen/sketch")
+    assert outcomes(_approve(env, lock, "gen/sketch", blob))["gen/sketch"]["outcome"] == "locked"
+    entry = read_lock(lock).assets["gen/sketch"]
+    assert entry["blob"] == entry["approval"]["blob"] == blob and entry["approval"]["by"] == "owner"
+    prov = entry["provenance"]
+    assert prov["account"] == "mock:local" and prov["client_request_id"].startswith("pldn-") and prov["cost"] == {"amount": "0.01", "unit": "USD"}
+
+
+def test_a_dropped_reply_stays_unknown_and_no_run_calls_again(env):
+    m, lock = env.checkout("a", manifest(image()))
+    p = env.materialize(m, lock, mock_faults="drop_reply")
+    assert outcomes(p)["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    for extra in ((), ("--regenerate",), ("--regenerate",)):
+        p = env.materialize(m, lock, "gen/sketch", extra=extra)
+        assert outcomes(p)["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    p = env.cli("reconcile")  # exit 1: an outcome still needs a person
+    assert p.returncode == 1 and outcomes(p)["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    assert len(env.calls()) == 1 and env.states() == ["UNKNOWN_PENDING_RECONCILE"]
+    p = env.cli("resolve", "gen/sketch", "--charged-lost", "--by", "owner", "--note", "provider shows a charge")
+    assert outcomes(p)["gen/sketch"]["outcome"] == "lost"
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
+    assert len(env.calls()) == 2
+
+
+# Kill points after the provider accepted the call, in order, for the recoverable mock.
+AFTER_ACCEPT = [
+    "mock:accepted",  # before the job id is stored or the reply journaled
+    "journal:after-write",
+    "SUBMITTED:before-commit",
+    "SUBMITTED:after-commit",
+    "fetch:after-put",
+    "FETCHED:before-commit",
+    "FETCHED:after-commit",
+    "push:after",
+    "receipt:after",
+    "DELIVERED:before-commit",
+    "DELIVERED:after-commit",
+]
+APPROVE_POINTS = [
+    "approval:after-commit",
+    "intent:after-commit",
+    "lockfile:after-write",  # immediately before the commit of LOCKED
+    "LOCKED:before-commit",
+    "LOCKED:after-commit",
+]
+
+
+def _finish(env, m, lock, asset):
+    """Rerun until the asset is LOCKED: a plain run (the walk), then an approval if one is still needed."""
+    env.materialize(m, lock)
+    if not any(r["state"] == "LOCKED" for r in env.rows()):
+        assert outcomes(_approve(env, lock, asset))[asset]["outcome"] == "locked"
+
+
+@pytest.mark.parametrize("point", AFTER_ACCEPT)
+def test_recoverable_kill_after_acceptance_loses_nothing(env, point):
+    m, lock = env.checkout("a", manifest(image(model="recoverable/image")))
+    p = env.materialize(m, lock, faults=point)
+    assert p.returncode == -9, (p.returncode, p.stderr)
+    _finish(env, m, lock, "gen/sketch")
+    assert len(env.calls()) == 1
+    assert env.states() == ["LOCKED"]
+    entry = read_lock(lock).assets["gen/sketch"]
+    assert entry["provenance"]["client_request_id"] == env.calls()[0]["client_request_id"]
+
+
+@pytest.mark.parametrize("point", APPROVE_POINTS)
+def test_kill_around_the_lock_acknowledgement_loses_nothing(env, point):
+    m, lock = env.checkout("a", manifest(image(model="recoverable/image")))
+    env.materialize(m, lock)
+    p = _approve(env, lock, "gen/sketch", faults=point)
+    assert p.returncode == -9, (p.returncode, p.stderr)
+    _finish(env, m, lock, "gen/sketch")
+    assert len(env.calls()) == 1 and env.states() == ["LOCKED"]
+    entry = read_lock(lock).assets["gen/sketch"]
+    assert entry["approval"]["blob"] == entry["blob"]
+
+
+def test_recoverable_video_kill_before_the_job_id_is_stored(env):
+    m, lock = env.checkout("a", manifest(video()))
+    assert env.materialize(m, lock, faults="mock:accepted").returncode == -9
+    assert env.states() == ["SUBMITTING"]
+    assert outcomes(env.materialize(m, lock))["gen/clip"]["outcome"] == "candidate"
+    assert len(env.calls()) == 1 and env.states() == ["DELIVERED"]
+    assert outcomes(_approve(env, lock, "gen/clip"))["gen/clip"]["outcome"] == "locked"
+    assert read_lock(lock).assets["gen/clip"]["media"]["frames"] == 60
+
+
+@pytest.mark.parametrize("model", ["recoverable/image", "unrecoverable/image"])
+def test_kill_after_submitting_commits_before_the_call_is_sent(env, model):
+    m, lock = env.checkout("a", manifest(image(model=model)))
+    assert env.materialize(m, lock, faults="SUBMITTING:after-commit").returncode == -9
+    for _ in range(3):
+        p = env.materialize(m, lock)
+        assert outcomes(p)["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+        assert env.calls() == [] and env.states() == ["UNKNOWN_PENDING_RECONCILE"]
+    p = env.cli("resolve", "gen/sketch", "--not-created", "--by", "owner", "--note", "the mock's log shows no call")
+    assert outcomes(p)["gen/sketch"]["outcome"] == "failed"
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
+    assert len(env.calls()) == 1
+
+
+def test_non_recoverable_kill_after_the_reply_is_journaled_loses_nothing(env):
+    m, lock = env.checkout("a", manifest(speech()))
+    assert env.materialize(m, lock, faults="journal:after-write").returncode == -9
+    assert env.states() == ["SUBMITTING"]
+    assert outcomes(env.materialize(m, lock))["narr/intro"]["outcome"] == "locked"
+    assert len(env.calls()) == 1 and env.states() == ["LOCKED"]
+    entry = read_lock(lock).assets["narr/intro"]
+    assert entry["approval"]["by"] == "policy:speech-auto" and entry["speech"]["words"][0]["w"] == "Here"
+
+
+def test_a_kill_before_submitting_abandons_the_reservation_without_counting(env):
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 1})))
+    assert env.materialize(m, lock, faults="RESERVED:after-commit").returncode == -9
+    assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
+    assert env.states() == ["ABANDONED", "DELIVERED"] and len(env.calls()) == 1
+
+
+def test_a_plain_rerun_reports_the_candidate_and_regenerate_makes_one_more(env):
+    m, lock = env.checkout("a", manifest(image(cap={"draft": 2})))
+    env.materialize(m, lock)
+    first = _candidate_blob(env, "gen/sketch")
+    o = outcomes(env.materialize(m, lock))["gen/sketch"]
+    assert o["outcome"] == "candidate" and o["blob"] == first
+    assert len(env.calls()) == 1
+    o = outcomes(env.materialize(m, lock, "gen/sketch", extra=("--regenerate",)))["gen/sketch"]
+    assert o["outcome"] == "candidate" and o["blob"] != first
+    assert len(env.calls()) == 2
+    o = outcomes(env.materialize(m, lock, "gen/sketch", extra=("--regenerate",)))["gen/sketch"]
+    assert o["code"] == "ATTEMPT_CAP_EXCEEDED" and len(env.calls()) == 2
+
+
+@pytest.mark.parametrize("make", [image, speech])
+def test_a_second_checkout_adopts_the_locked_entry_with_no_call(env, make):
+    doc = manifest(make())
+    asset = doc["requests"][0]["id"]
+    m_a, lock_a = env.checkout("a", doc)
+    m_b, lock_b = env.checkout("b", doc)
+    env.materialize(m_a, lock_a)
+    if make is image:
+        _approve(env, lock_a, asset)
+    o = outcomes(env.materialize(m_b, lock_b))[asset]
+    assert o["outcome"] == "adopted"
+    assert len(env.calls()) == 1
+    path = f"assets/{asset}.json"
+    assert tree(lock_b)[path] == tree(lock_a)[path]
+
+
+def test_kill_before_locked_then_a_run_elsewhere_commits_from_the_first_checkout(env):
+    doc = manifest(image(), speech())
+    m_a, lock_a = env.checkout("a", doc)
+    m_b, lock_b = env.checkout("b", doc)
+    env.materialize(m_a, lock_a, "gen/sketch")
+    assert _approve(env, lock_a, "gen/sketch", faults="lockfile:after-write").returncode == -9
+    written = tree(lock_a)["assets/gen/sketch.json"]
+    env.materialize(m_b, lock_b, "narr/intro")  # a run from the other checkout
+    assert "assets/gen/sketch.json" not in tree(lock_b)
+    assert [r["state"] for r in env.rows() if r["asset"] == "gen/sketch"] == ["LOCKED"]
+    assert tree(lock_a)["assets/gen/sketch.json"] == written
+
+
+def test_kill_before_locked_with_the_entry_replaced_stays_pending(env):
+    doc = manifest(image(), speech())
+    m_a, lock_a = env.checkout("a", doc)
+    m_b, lock_b = env.checkout("b", doc)
+    env.materialize(m_a, lock_a, "gen/sketch")
+    assert _approve(env, lock_a, "gen/sketch", faults="lockfile:after-write").returncode == -9
+    # Another binding replaces the first checkout's entry (here: the same take, approved by someone else).
+    path = lock_a / "assets/gen/sketch.json"
+    other = json.loads(path.read_text())
+    other["approval"]["by"] = "someone-else"
+    path.chmod(0o644)
+    path.write_bytes(dump_bytes(other))
+    replaced = path.read_bytes()
+    p = env.materialize(m_b, lock_b, "narr/intro")
+    walked = {o["asset"]: o for o in json.loads(p.stdout)["walked"]}
+    assert walked["gen/sketch"]["code"] == "LOCK_WRITE_PENDING"
+    assert path.read_bytes() == replaced and "assets/gen/sketch.json" not in tree(lock_b)
+    row = [r for r in env.rows() if r["asset"] == "gen/sketch"][0]
+    assert (row["state"], row["lock_pending"]) == ("DELIVERED", 1)
+    env.materialize(m_a, lock_a, "narr/intro")  # further runs leave it pending
+    assert path.read_bytes() == replaced
+    # Rerunning approve against a named checkout completes it there.
+    assert outcomes(_approve(env, lock_b, "gen/sketch", row["blob"]))["gen/sketch"]["outcome"] == "locked"
+    assert json.loads(tree(lock_b)["assets/gen/sketch.json"])["approval"]["by"] == "owner"
+    assert len([c for c in env.calls() if c["kind"] == "image"]) == 1
+
+
+def _entry_with_attempts(env, lock, m, n):
+    """Lock the n-th draft take of gen/sketch in ``lock``."""
+    env.materialize(m, lock)
+    for _ in range(n - 1):
+        env.materialize(m, lock, "gen/sketch", extra=("--regenerate",))
+    rows = [r for r in env.rows() if r["state"] == "DELIVERED"]
+    last = max(rows, key=lambda r: r["ordinal"])
+    _approve(env, lock, "gen/sketch", last["blob"])
+    entry = read_lock(lock).assets["gen/sketch"]
+    assert entry["provenance"]["attempt"] == n
+    return entry
+
+
+def test_the_entry_of_the_same_tier_is_a_floor_on_the_cap(tmp_path):
+    first = Env(tmp_path / "host1")
+    m, lock = first.checkout("a", manifest(image(cap={"draft": 3})))
+    _entry_with_attempts(first, lock, m, 3)
+    fresh = Env(tmp_path / "host2")  # an empty ledger, the same remote
+    fresh.remote = first.remote
+    p = fresh.materialize(m, lock, "gen/sketch", extra=("--regenerate",))
+    assert outcomes(p)["gen/sketch"]["code"] == "ATTEMPT_CAP_EXCEEDED"
+    assert fresh.calls() == []
+
+
+def test_a_draft_entry_is_no_floor_on_the_final_cap(tmp_path):
+    first = Env(tmp_path / "host1")
+    m, lock = first.checkout("a", manifest(image(cap={"draft": 3, "final": 3})))
+    _entry_with_attempts(first, lock, m, 3)
+    fresh = Env(tmp_path / "host2")
+    fresh.remote = first.remote
+    m.write_bytes(dump_bytes(manifest(image(tier="final", cap={"draft": 3, "final": 3}))))
+    assert fresh.cli("go-ahead", "--manifest", m, "--lock-dir", lock, "gen/sketch", "--by", "owner").returncode == 0
+    o = outcomes(fresh.materialize(m, lock))["gen/sketch"]
+    assert o["outcome"] == "candidate" and o["tier"] == "final"
+    assert len(fresh.calls()) == 1 and fresh.rows()[0]["ordinal"] == 1
+
+
+def test_with_the_remote_failing_nothing_passes_fetched(env, tmp_path):
+    m, lock = env.checkout("a", manifest(speech()))
+    broken = tmp_path / "not-a-directory"
+    broken.write_text("")
+    for _ in range(2):
+        p = env.materialize(m, lock, remote=f"file://{broken}")
+        assert outcomes(p)["narr/intro"]["outcome"] == "pending-remote"
+        assert env.states() == ["FETCHED"] and list(tree(lock)) == ["lock.json"]
+    assert outcomes(env.materialize(m, lock))["narr/intro"]["outcome"] == "locked"
+    assert len(env.calls()) == 1 and env.states() == ["LOCKED"]
+
+
+def test_two_project_directories_share_attempt_counts_through_one_ledger(env):
+    doc = manifest(image(cap={"draft": 1}))
+    m_a, lock_a = env.checkout("project-a", doc)
+    m_b, lock_b = env.checkout("project-b", doc)
+    env.materialize(m_a, lock_a)
+    env.cli("reject", "--lock-dir", lock_a, "gen/sketch", _candidate_blob(env, "gen/sketch"), "--by", "owner")
+    assert outcomes(env.materialize(m_b, lock_b))["gen/sketch"]["code"] == "ATTEMPT_CAP_EXCEEDED"
+    assert len(env.calls()) == 1
+    ledger = env.home / "ledger.sqlite3"
+    assert ledger.exists() and not ledger.is_relative_to(m_a.parent) and not ledger.is_relative_to(m_b.parent)
