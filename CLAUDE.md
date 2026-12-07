@@ -7,6 +7,16 @@ Automated AI-studio 2D/3D/math/generative-media animation engine: agents write d
 - `docs/doperpowers/specs/` — composite living specs (root 5-phase architecture and active phase cuts).
 - `docs/doperpowers/plans/` — standalone execution plans for leaf children of composite specs.
 - `docs/doperpowers/ledgers/` — execution ledgers and spike findings.
+- `cpp/` — the engine in C++23: `ir/`, `eval/` (IR, evaluation, keys), `curve/` (2D geometry), `rhi/` (RHI with Vulkan and Metal 4 backends), `render/{tier0,tier1,frame,expr,delegate}/`, `media/`, `daemon/{core,ipc,jobs,lint,cli}/`. Each directory builds a library and its tests.
+- `rust/palladion_typeset/` — the typesetting and layout library the daemon links. `shaders/` — single-source Slang. `tools/shaders/` — the shader toolchain.
+- `python/palladion/` — the authoring SDK; `python/palladion_materializer/` — the materializer (its own package and tests).
+- `tests/reference/` — the reference harness; `tests/deps/`, `tests/gpu/` — probes of the dependency install and the GPU. `examples/` — real scenes (`examples/SUPPORTED` is what the gate runs). `perf/` — workloads and the performance record.
+- `tools/` — `bootstrap`, `env`, `on`, `gate`, `land` (commands in `.doperpowers/repo-facts.md`); `cmake/`, `CMakePresets.json`, `deps.lock`, `ci/` — the build, the dependency lock, the gate's hosts and job files. Path ownership between children is in the C1 composite's `FD2`.
+
+## Traps
+
+- The repository is public: no session approves a fork's workflow run (the fork controls its own copy of the workflow), and nothing posted or uploaded names the owner's machines beyond the aliases `mini` and `palladion-l4`.
+- Code reaches `main` only through `tools/land`; every writer to `main`, documents included, holds `.git/palladion-land.lock` while it commits and pushes (`.doperpowers/repo-facts.md`).
 
 ## Core Invariants
 

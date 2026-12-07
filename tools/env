@@ -56,7 +56,9 @@ if [ -f "$install_dir/env.sh" ]; then
 elif [ "${1:-}" != "--print" ]; then
   echo "tools/env: no dependency install for this lock at $install_dir (run tools/bootstrap); continuing without it" >&2
 fi
-# Build tools that are not in the install: Homebrew's on macOS, rustup's cargo.
+# Build tools that are not in the install: the pinned uv tools/bootstrap runs on
+# (C6's package uses it), Homebrew's on macOS, rustup's cargo.
+for uv_dir in "$deps_root/$platform"/tools/uv-*; do [ -x "$uv_dir/uv" ] && PATH="$PATH:$uv_dir"; done
 [ -d /opt/homebrew/bin ] && PATH="$PATH:/opt/homebrew/bin"
 [ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin"
 export PATH
