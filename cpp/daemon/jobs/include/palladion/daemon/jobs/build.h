@@ -5,7 +5,7 @@
 //   from_wire, validate_stage                          K1
 //   typeset_stage                                      here: Y6 through pld_typeset
 //   solve_stage, resolve_stage                         K1
-//   (layout of key poses: K9.b)
+//   layout_stage                                       here: Y6's layout at key poses
 //   bake_stage                                         K1
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
@@ -33,6 +33,12 @@ std::uint64_t typeset_calls();
 /// frame units. A request the library refuses is a TYPESET_* error naming the node and its
 /// source line, with the library's message. The one writer of `baked.typeset`.
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
+
+/// Lays out every flex and grid container at its key poses with the library's layout (Y6) and
+/// writes `baked.layout`: what an item's box is, the coordinates, and what a key pose is are in
+/// src/layout.cpp's header. Refusals are LAYOUT_UNSUPPORTED or TYPESET_*, naming the node.
+/// Makes one counted call into the library for every pose of every container, or none.
+bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
 /// One blob a package names (its `blobs` table), and what the blob store holds for it.
 struct BlobEntry {

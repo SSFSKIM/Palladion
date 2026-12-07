@@ -36,3 +36,8 @@ fix = "Report the source string with the message; meanwhile rewrite the equation
 severity = "warning"
 summary = "A visible Screen element lies wholly outside the frame for the time range given."
 fix = "Move it into the frame (its translation, or its container's), hide it for that range, or remove it."
+
+[LAYOUT_UNSUPPORTED]
+severity = "error"
+summary = "A flex or grid container holds an item, or asks for an alignment, that the build's layout does not lay out yet (it lays out Text, Equation, Path with path data, and nested containers, each as a box with no baseline)."
+fix = "Put the item in a form the layout takes (or place it by its transform outside the container), or align the items start, center, end or stretch; the message names the node."

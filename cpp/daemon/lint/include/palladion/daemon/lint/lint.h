@@ -6,8 +6,9 @@
 //   file:line and time range: a visible, non-transparent Screen node with geometry whose bounds
 //   lie wholly outside the frame, over each maximal run of frames where that holds.
 // - the layout dump `palladion.layout/0`: per timestamp, per node, its entity, NodeId, file:line,
-//   world bounds, declared visibility, paint order and opacity, as JSON. C8 publishes the schema
-//   that replaces version 0.
+//   world bounds, declared visibility, paint order and opacity, as JSON; and `layout`, every
+//   layout box the build baked (node, pose frame, minimum corner, size, origin, baseline, in
+//   the container's local coordinates). C8 publishes the schema that replaces version 0.
 #pragma once
 #include <cstdint>
 #include <span>

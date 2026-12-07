@@ -9,25 +9,22 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion_typeset.h"
+#include "typeset_call.h"
 
 namespace palladion::daemon::jobs {
 
 namespace S = palladion::schema;
 
 namespace {
-
 std::atomic<std::uint64_t> g_typeset_calls{0};
+}  // namespace
 
-// The one place this process calls into the typesetting library from a build.
+namespace detail {
+
 std::int32_t typeset(const PldTsRequest* requests, std::size_t count, PldTsResults** out) {
   g_typeset_calls.fetch_add(1, std::memory_order_relaxed);
   return pld_typeset(requests, count, out);
 }
-
-struct Arena {
-  PldTsResults* r = nullptr;
-  ~Arena() { pld_typeset_free(r); }
-};
 
 const ir::DiagnosticCode& code_of(std::int32_t status) {
   switch (status) {
@@ -51,6 +48,15 @@ const char* status_name(std::int32_t status) {
     default: return "PLD_TS_ERR";
   }
 }
+
+}  // namespace detail
+
+namespace {
+
+using detail::Arena;
+using detail::code_of;
+using detail::status_name;
+using detail::typeset;
 
 // What one Text or Equation node asks of the library, copied out of the package (object()
 // invalidates the view the strings point into).
@@ -272,6 +278,7 @@ std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire
   if (!typeset_stage(*build, d)) return std::nullopt;
   if (!ir::solve_stage(*build, d)) return std::nullopt;
   if (!ir::resolve_stage(*build, d)) return std::nullopt;
+  if (!layout_stage(*build, d)) return std::nullopt;
   if (!ir::bake_stage(*build, d, options.threads)) return std::nullopt;
   if (!blob_stage(*build, options.blob_root, d)) return std::nullopt;
   if (!ir::entity_stage(*build, d)) return std::nullopt;

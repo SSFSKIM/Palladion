@@ -135,6 +135,21 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
     }
     o += "\n    ]}";
   }
+  // The build's layout poses as baked (src/layout.cpp of cpp/daemon/jobs): per item and pose,
+  // its box (minimum corner and size) and the origin written for it, in its container's local
+  // coordinates, y up.
+  o += "\n  ],\n  \"layout\": [";
+  if (const auto* boxes = pkg.baked() ? pkg.baked()->layout() : nullptr)
+    for (std::uint32_t k = 0; k < boxes->size(); ++k) {
+      const S::LayoutBox* b = boxes->Get(k);
+      const double x0 = b->min() ? b->min()->x() : 0, y0 = b->min() ? b->min()->y() : 0;
+      const double x1 = b->max() ? b->max()->x() : 0, y1 = b->max() ? b->max()->y() : 0;
+      o += std::string(k ? "," : "") + "\n    {\"node\": " + std::to_string(b->node()) + ", \"frame\": " +
+           std::to_string(b->frame()) + ", \"min\": [" + num(x0) + ", " + num(y0) + "], \"size\": [" +
+           num(x1 - x0) + ", " + num(y1 - y0) + "], \"origin\": " +
+           (b->origin() ? "[" + num(b->origin()->x()) + ", " + num(b->origin()->y()) + "]" : std::string("null")) +
+           ", \"baseline\": " + num(b->baseline()) + "}";
+    }
   return o + "\n  ]\n}\n";
 }
 
