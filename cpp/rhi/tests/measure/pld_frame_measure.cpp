@@ -3,22 +3,26 @@
 // for them, to compare synchronisation rules on real frames (K2.d's rule B against the narrower rules).
 //
 // What it measures. Each registered closed-form fixture (K4.b's registry: S3's and K6's) is rendered through a
-// FrameRenderer `--warm` times, then `--reps` times. The device is wrapped so that every submission carries one GPU
-// timestamp right after its encoder begins and one right before it is submitted; a frame's GPU time is that pair of
-// its last submission (the frame's own, or the re-render after a pool overflow), so it brackets the frame's GPU work
-// and not the CPU's. Validation is off unless `--validation`. The SyncCounters are differenced over the measured
-// frames and given per frame. The fixture's frame is then judged as K6's runner judges it (a failure exits 1).
+// FrameRenderer `--warm` times, then `--reps` times. The device is wrapped so that every encoder carries one GPU
+// timestamp right after it begins and one right before it is submitted. A frame's time is the interval between the
+// two of its main submission (the frame's own, or the re-render after a pool overflow): GPU time, not the CPU's, and
+// not the whole frame. On Vulkan it leaves out the uploads (the frame's uniforms among them), which run in a command
+// buffer prepended to the submission; on Metal, work may begin before the first marker. Rules compared with it are
+// compared on the same interval. Validation is off unless `--validation` (which fails when it is not active). The
+// SyncCounters are differenced over the measured frames and given per frame. The fixture's frame is then judged as
+// K6's runner judges it (a failure exits 1).
 //
 //   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [NAME...]
 //
-// One line per fixture, `MEAS <name> key=value ...`: steps, 3D steps, overlay steps, renders, nodes, bands; gpu_med,
-// gpu_min, gpu_max (ns over the measured frames); per frame passes, barriers, full, mem, exec, transitions,
-// layout_barriers ("na" on a tree whose SyncCounters lacks it), waits, host; gpu_all (every frame's ns). Then
+// One line per fixture, `MEAS <name> key=value ...`: steps, 3D steps, overlay steps, renders, nodes, bands;
+// gpu_submit_med, gpu_submit_min, gpu_submit_max (ns over the measured frames, "na" without usable timestamps, as on
+// KosmicKrisp); per frame passes, barriers, full, mem, exec, transitions, layout_barriers ("na" on a tree whose
+// SyncCounters lacks it), waits, host; gpu_submit_all (every frame's ns, or "na"). Then
 // `DONE <fixtures>, <failed> failed, <errors> backend errors`.
 //
-// To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment
-// (`flock ~/locks/measure build/release/bin/pld-frame-measure f12` on the L4), recording the load beside each run;
-// compare the medians of runs against the spread between repeated runs of one rule. Frame times can be bimodal
+// To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment (`flock
+// ~/locks/measure build/release/bin/pld-frame-measure f12` on the L4), recording the load beside each run; compare the
+// median of gpu_submit_med over runs against the spread between repeated runs of one rule. Frame times can be bimodal
 // (f12 on the L4: about 4.2 and 5.0 ms, independent of the rule), so judge within a mode or over enough frames.
 #include <algorithm>
 #include <cstdio>
@@ -159,6 +163,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "no %s device\n", rhi::backendName(backend));
         return 2;
     }
+    if (validation && !real->caps().validation) {
+        std::fprintf(stderr, "validation is not active on the %s device\n", rhi::backendName(backend));
+        return 2;
+    }
     Timed dev(std::move(real));
     std::printf("device %s, timestamps %d, copy queue %d, validation %d\n", dev.caps().adapter.c_str(),
                 int(dev.caps().timestamps), int(dev.caps().copyQueue), int(dev.caps().validation));
@@ -179,29 +187,33 @@ int main(int argc, char** argv) {
             fr::FrameOutput out;
             for (int w = 0; w < warm; ++w) out = r.render(fi);
             std::vector<unsigned long long> ns;
+            bool timed = dev.caps().timestamps;
             const rhi::SyncCounters k0 = dev.syncCounters();
             for (int i = 0; i < reps; ++i) {
                 out = r.render(fi);
                 uint64_t t[2] = {};
-                ns.push_back(dev.caps().timestamps && dev.readTimestamps(dev.last, t) ? t[1] - t[0] : 0);
+                timed = timed && dev.readTimestamps(dev.last, t);
+                ns.push_back(t[1] - t[0]);
             }
             const rhi::SyncCounters k1 = dev.syncCounters();
             std::vector<unsigned long long> sorted = ns;
             std::sort(sorted.begin(), sorted.end());
+            auto ts = [timed](unsigned long long v) { return timed ? std::to_string(v) : std::string("na"); };
             const double n = double(reps);
-            std::printf("MEAS %s steps=%u steps3d=%u overlay=%u renders=%u nodes=%llu bands=%u gpu_med=%llu "
-                        "gpu_min=%llu gpu_max=%llu passes=%.1f barriers=%.1f full=%.1f mem=%.1f exec=%.1f "
-                        "transitions=%.1f layout_barriers=%s waits=%.1f host=%.1f gpu_all=",
+            std::printf("MEAS %s steps=%u steps3d=%u overlay=%u renders=%u nodes=%llu bands=%u gpu_submit_med=%s "
+                        "gpu_submit_min=%s gpu_submit_max=%s passes=%.1f barriers=%.1f full=%.1f mem=%.1f "
+                        "exec=%.1f transitions=%.1f layout_barriers=%s waits=%.1f host=%.1f gpu_submit_all=",
                         in.name.c_str(), out.stats.steps, out.stats.steps_3d, out.stats.overlay_steps,
                         out.stats.renders, (unsigned long long)out.stats.nodes, out.stats.bands,
-                        sorted[sorted.size() / 2], sorted.front(), sorted.back(), (k1.passes - k0.passes) / n,
+                        ts(sorted[sorted.size() / 2]).c_str(), ts(sorted.front()).c_str(), ts(sorted.back()).c_str(),
+                        (k1.passes - k0.passes) / n,
                         (k1.barriers - k0.barriers) / n, (k1.fullBarriers - k0.fullBarriers) / n,
                         (k1.memoryDependencies - k0.memoryDependencies) / n,
                         (k1.executionDependencies - k0.executionDependencies) / n,
                         (k1.layoutTransitions - k0.layoutTransitions) / n,
                         layoutBarriersPerFrame(k0, k1, n).c_str(), (k1.queueWaits - k0.queueWaits) / n,
                         (k1.hostBarriers - k0.hostBarriers) / n);
-            for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%llu", i ? "," : "", ns[i]);
+            for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
             std::printf("\n");
             fr::CpuFrame f = r.read(out);
             cf::Rendered rendered;

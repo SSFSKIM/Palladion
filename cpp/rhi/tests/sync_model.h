@@ -99,6 +99,9 @@ struct Barrier {
     // contents discarded, with `discard`); its access scopes are limited to the image.
     int image = -1;
     bool discard = false;
+    // Vulkan: another entry of the vkCmdPipelineBarrier2 of the Sync command before it. The entries of one command
+    // sit at one place in submission order: its scopes reach the commands before and after it, not its other entries.
+    bool sameCommand = false;
 };
 
 struct Command {

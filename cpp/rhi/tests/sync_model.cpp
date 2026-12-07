@@ -134,7 +134,10 @@ std::vector<Violation> check(const Program& p) {
                 continue;
             }
             Node n;
-            n.event = e, n.command = c, n.queue = s.queue, n.pos = ++pos[s.queue], n.encoder = encoder;
+            const bool sibling = cmd.kind == Command::Sync && cmd.barrier.sameCommand && c > 0 &&
+                                 s.commands[c - 1].kind == Command::Sync;
+            n.event = e, n.command = c, n.queue = s.queue, n.encoder = encoder;
+            n.pos = sibling ? pos[s.queue] : ++pos[s.queue];
             if (cmd.kind == Command::Access) {
                 n.kind = Node::Operation;
                 n.op = cmd.op;

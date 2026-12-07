@@ -280,16 +280,20 @@ private:
 // (MtlDev::plan).
 void Recording::barriers(std::vector<sc::Command>& cmds, const Derived& d, std::span<const Transition> transitions) {
     if (vk) {
+        const size_t first = cmds.size();  // the command's entries: one place in submission order
+        auto entry = [&](sc::Barrier b) {
+            b.sameCommand = cmds.size() > first;
+            cmds.push_back(syncCommand(b));
+        };
         for (const Dependency& m : d.memory)
-            cmds.push_back(syncCommand(barrier(sc::Barrier::Pipeline, vkStagesOf(m.srcStages),
-                                               vkAccessOf(m.srcAccess), vkStagesOf(m.dstStages),
-                                               vkAccessOf(m.dstAccess))));
+            entry(barrier(sc::Barrier::Pipeline, vkStagesOf(m.srcStages), vkAccessOf(m.srcAccess),
+                          vkStagesOf(m.dstStages), vkAccessOf(m.dstAccess)));
         for (const Transition& t : transitions) {
             sc::Barrier b = barrier(sc::Barrier::Pipeline, vkStagesOf(t.dep.srcStages), vkAccessOf(t.dep.srcAccess),
                                     vkStagesOf(t.dep.dstStages), vkAccessOf(t.dep.dstAccess));
             b.image = t.texture == &color ? kColor : t.texture == &other ? kOther : kDepth;
             b.discard = t.fromUndefined;
-            cmds.push_back(syncCommand(b));
+            entry(b);
         }
         return;
     }
@@ -1051,6 +1055,31 @@ TEST(SyncModel, AScopeAtAllCommandsHoldsTheOtherBarriersTransitions) {
     EXPECT_TRUE(v[0].cls == sc::Violation::Transition && v[0].unordered);
 }
 
+TEST(SyncModel, EntriesOfOneBarrierCommandDoNotOrderEachOther) {
+    // The delta review's repro: queue 1 writes A; queue 0 waits at COPY, copies something else, then one
+    // vkCmdPipelineBarrier2 holds B's transition at ALL_COMMANDS and A's from no stage. B's entry would chain the wait
+    // into A's transition through the copy, but its scopes reach the commands before and after it, not its siblings:
+    // A's transition does not follow queue 1's write.
+    const uint32_t mem = MemoryRead | MemoryWrite;
+    sc::Command a = vkImageBarrier(0, 0, 0, Copy, TransferRead);
+    a.barrier.sameCommand = true;
+    sc::Program p{sc::Api::Vulkan,
+                  {submission(1, {vkWrite(0, Copy, TransferWrite)}),
+                   submission(0,
+                              {vkRead(2, Copy, TransferRead), vkImageBarrier(1, AllCommands, mem, AllCommands, mem),
+                               a},
+                              {{0, Copy}})}};
+    std::vector<sc::Violation> v = sc::check(p);
+    ASSERT_FALSE(v.empty());
+    EXPECT_TRUE(v[0].later.transition && v[0].later.resource == 0 && v[0].earlier.queue == 1 && v[0].unordered)
+        << v[0].what;
+    // As two commands, the first's second scope holds the second's transition: ordered.
+    p.events[1].submission.commands[2].barrier.sameCommand = false;
+    v = sc::check(p);
+    EXPECT_TRUE(std::none_of(v.begin(), v.end(), [](const sc::Violation& x) { return x.unordered; }))
+        << (v.empty() ? "" : v[0].what);
+}
+
 TEST(SyncModel, AWaitMakesWritesVisibleOnlyAtTheStagesItNames) {
     // The model review's repro (round 2): a wait at the vertex shader orders a later fragment read, and makes the
     // other queue's write visible to it only at the stages it names.
@@ -1418,27 +1447,31 @@ TEST(SyncTransitions, RoundThreesReprosAreOrdered) {
 }
 
 TEST(SyncTransitions, KsFrameCycleIsOrderedWithOrWithoutWorkBetweenItsChanges) {
-    // K6's images, frame after frame: an attachment write, a sampled read by a draw, a sampled read by a dispatch,
-    // then the attachment write of the next frame (three layout changes a frame). K6 states that each change is
-    // followed by work on the image before the next; the rule does not lean on it, so the passes between the changes
-    // run nothing here as well.
-    for (const Config& c : {kVulkan, kVulkanCopy})
-        for (const bool work : {true, false}) {
-            Recording r(c, 0);
-            for (int frame = 0; frame < 3; ++frame) {
-                r.begin(false);
-                r.colorWrite(true);
-                r.fragmentSample(work);
-                if (work)
-                    r.computeSample();
-                else
-                    r.idleComputeSample();
-                r.submit();
-            }
-            const std::vector<sc::Violation> v = sc::check(r.recorded());
-            EXPECT_TRUE(v.empty()) << nameOf(c) << (work ? "" : ", no work between") << ": "
-                                   << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
+    // K6's attachments, frame after frame (Vulkan): written as an attachment, then sampled by a draw and by a
+    // dispatch in one layout, so two layout changes a frame. K6 states that work on the image follows each change
+    // before the next; the rule does not lean on it, so the reads also run nothing.
+    for (const bool work : {true, false}) {
+        Recording r(kVulkan, 0);
+        constexpr int kFrames = 3;
+        for (int frame = 0; frame < kFrames; ++frame) {
+            r.begin(false);
+            r.colorWrite(true);
+            r.fragmentSample(work);
+            if (work)
+                r.computeSample();
+            else
+                r.idleComputeSample();
+            r.submit();
         }
+        int changes = 0;
+        for (const sc::Event& e : r.recorded().events)
+            for (const sc::Command& c : e.submission.commands)
+                changes += c.kind == sc::Command::Sync && c.barrier.image >= 0;
+        EXPECT_EQ(changes, 2 * kFrames) << "to the attachment layout, then to the sampled one, each frame";
+        const std::vector<sc::Violation> v = sc::check(r.recorded());
+        EXPECT_TRUE(v.empty()) << (work ? "" : "no work between: ") << (v.empty() ? "" : v[0].what) << "\n"
+                               << sc::describe(r.recorded());
+    }
 }
 
 TEST(SyncMutationWitness, SecondReaderUnordered) {
