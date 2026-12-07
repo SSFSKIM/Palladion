@@ -252,6 +252,16 @@ bool checkCopyTextureToBuffer(Errors& err, Texture* src, Buffer* dst, uint64_t d
     return true;
 }
 
+bool checkCopyQueueTextureToBuffer(Errors& err, Texture* src, uint64_t dstOffset) {
+    if (formatInfo(src->desc.format).depth || dstOffset % 4) {
+        err.report("copyTextureToBuffer: a copy encoder copies colour textures to offsets that are multiples of 4 "
+                   "(texture '%s' at %llu; use an encoder of Queue::Main)",
+                   src->desc.label, (unsigned long long)dstOffset);
+        return false;
+    }
+    return true;
+}
+
 bool checkCopyBufferToBuffer(Errors& err, Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
     if (!src || !dst || !(src->desc.usage & kBufCopySrc) || !(dst->desc.usage & kBufCopyDst)) {
         err.report("copyBufferToBuffer: needs a copy-source and a copy-destination buffer");
@@ -318,6 +328,9 @@ void appendGroupUses(std::vector<Use>& out, const GroupBase& g, uint32_t shaderS
         u.stages = stages;
         u.write = r.type == BindingType::StorageBuffer || r.type == BindingType::StorageTexture;
         u.state = r.type == BindingType::StorageTexture ? TextureState::Storage : TextureState::Sampled;
+        u.access = r.type == BindingType::UniformBuffer ? kAccUniform
+                   : u.write                            ? kAccShaderRead | kAccShaderWrite
+                                                        : kAccShaderRead;
         out.push_back(u);
     }
 }
@@ -330,11 +343,13 @@ void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d) {
         u.write = true;
         u.discard = c.load != LoadOp::Load;
         u.state = TextureState::ColorAttachment;
+        u.access = kAccColorRead | kAccColorWrite;  // blending reads, whatever the load
         out.push_back(u);
         if (c.resolveTarget) {
             Use r = u;
             r.texture = c.resolveTarget;
             r.discard = true;
+            r.access = kAccColorWrite;
             out.push_back(r);
         }
     }
@@ -345,15 +360,230 @@ void appendRenderPassUses(std::vector<Use>& out, const RenderPassDesc& d) {
         u.write = !d.depth.readOnly;
         u.discard = !d.depth.readOnly && d.depth.load != LoadOp::Load;
         u.state = d.depth.readOnly ? TextureState::DepthReadOnly : TextureState::DepthAttachment;
+        u.access = d.depth.readOnly ? kAccDepthRead : kAccDepthRead | kAccDepthWrite;
         out.push_back(u);
     }
     for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageVertex | kStageFragment);
-    for (Buffer* b : d.vertexBuffers) out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled});
-    for (Buffer* b : d.indexBuffers) out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled});
+    for (Buffer* b : d.vertexBuffers)
+        out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccVertexAttribute});
+    for (Buffer* b : d.indexBuffers)
+        out.push_back({nullptr, b, kUseVertexInput, false, false, TextureState::Sampled, kAccIndex});
 }
 
 void appendComputePassUses(std::vector<Use>& out, const ComputePassDesc& d) {
     for (BindGroup* g : d.bindGroups) appendGroupUses(out, *static_cast<const GroupBase*>(g), kStageCompute);
+}
+
+Use copySourceUse(Texture* t) { return {t, nullptr, kUseCopy, false, false, TextureState::CopySrc, kAccTransferRead}; }
+Use copySourceUse(Buffer* b) { return {nullptr, b, kUseCopy, false, false, TextureState::Sampled, kAccTransferRead}; }
+Use copyDestinationUse(Buffer* b) {
+    return {nullptr, b, kUseCopy, true, false, TextureState::Sampled, kAccTransferWrite};
+}
+Use clearUse(Buffer* b) { return {nullptr, b, kUseClear, true, false, TextureState::Sampled, kAccTransferWrite}; }
+Use uploadUse(Buffer* b) { return {nullptr, b, kUseCopy, true, false, TextureState::Sampled, kAccTransferWrite}; }
+Use uploadUse(Texture* t) { return {t, nullptr, kUseCopy, true, true, TextureState::CopyDst, kAccTransferWrite}; }
+
+uint8_t layoutClass(TextureState s) {
+    switch (s) {
+        case TextureState::Sampled:
+        case TextureState::DepthReadOnly: return 0;  // read-only
+        case TextureState::Storage: return 1;        // general
+        case TextureState::ColorAttachment:
+        case TextureState::DepthAttachment: return 2;  // attachment
+        case TextureState::CopySrc: return 3;
+        case TextureState::CopyDst: break;
+    }
+    return 4;
+}
+bool sameVulkanLayout(TextureState a, TextureState b) { return layoutClass(a) == layoutClass(b); }
+bool noLayouts(TextureState, TextureState) { return true; }
+
+Texture* mergeUses(std::vector<Use>& uses) {
+    std::vector<Use> out;
+    Texture* conflict = nullptr;
+    for (const Use& u : uses) {
+        auto it = std::find_if(out.begin(), out.end(), [&](const Use& o) {
+            return u.texture ? o.texture == u.texture : (!o.texture && o.buffer == u.buffer);
+        });
+        if (it == out.end()) {
+            out.push_back(u);
+            continue;
+        }
+        if (u.texture && layoutClass(it->state) != layoutClass(u.state) && !conflict) conflict = u.texture;
+        it->stages |= u.stages;
+        it->access |= u.access;
+        it->write = it->write || u.write;
+        it->discard = it->discard && u.discard;
+        if (u.write && u.texture) it->state = u.state;  // a written state wins (one layout class either way)
+    }
+    uses.swap(out);
+    return conflict;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool SyncLocal::covers(uint32_t stages, uint32_t access) const {
+    for (uint8_t i = 0; i < visibleCount; ++i)
+        if ((visible[i].stages & stages) == stages && (visible[i].access & access) == access) return true;
+    return false;
+}
+void SyncLocal::addVisible(uint32_t stages, uint32_t access) {
+    for (uint8_t i = 0; i < visibleCount; ++i)
+        if (visible[i].stages == stages) {
+            visible[i].access |= access;
+            return;
+        }
+    if (visibleCount < std::size(visible)) {
+        visible[visibleCount++] = {stages, access};
+    } else {
+        visible[std::size(visible) - 1] = {stages, access};  // forgetting one only costs a later barrier
+    }
+}
+
+void Derived::add(const Dependency& d) {
+    for (Dependency& m : memory)
+        if (m.srcStages == d.srcStages && m.dstStages == d.dstStages) {
+            m.srcAccess |= d.srcAccess;
+            m.dstAccess |= d.dstAccess;
+            return;
+        }
+    memory.push_back(d);
+}
+
+namespace {
+
+void addWait(Derived& out, uint64_t batch, uint32_t stages) {
+    for (QueueWait& w : out.waits)
+        if (w.batch == batch) {
+            w.dstStages |= stages;
+            return;
+        }
+    out.waits.push_back({batch, stages});
+}
+
+// One merged use of queue q, batch `batch`, against `st`; advances st.
+void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayout same, SyncCore& st) {
+    const uint32_t p = 1 - q;
+    SyncLocal& L = st.local[q];
+    // A layout change rewrites the texture, so it is a write here even under a read.
+    const bool transition = u.texture && same != noLayouts && (!st.initialized || !same(st.state, u.state));
+    // The other queue. Its last write, before this queue's first use since (later uses chain from that one's wait),
+    // or its reads since the last write, before a write: a wait on its batch, which also makes the memory visible.
+    const bool waitedWrite = st.writeBatch && st.writeQueue == p && !L.writeStages && !L.readStages;
+    if (waitedWrite) addWait(out, st.writeBatch, u.stages);
+    const bool waitedRead = (u.write || transition) && st.readBatch[p];
+    if (waitedRead) addWait(out, st.readBatch[p], u.stages);
+
+    if (transition) {
+        Transition t;
+        t.texture = u.texture;
+        t.fromUndefined = !st.initialized || u.discard;
+        t.from = st.state;
+        t.to = u.state;
+        // After a wait, from the wait's stages, so the change follows it.
+        t.dep.srcStages = L.writeStages | L.readStages | (waitedWrite || waitedRead ? u.stages : 0u);
+        t.dep.srcAccess = L.writeAccess;
+        t.dep.dstStages = u.stages;
+        t.dep.dstAccess = u.access;
+        out.transitions.push_back(t);
+        // The change is a write: later users wait for it.
+        L = {};
+        L.writeStages = u.stages;
+        if (u.write) {
+            L.writeAccess = u.access & kAccWrites;
+        } else {
+            L.readStages = u.stages;
+            L.addVisible(u.stages, u.access);
+        }
+    } else if (u.write) {
+        const uint32_t src = L.writeStages | L.readStages;
+        if (src) out.add({src, L.writeAccess, u.stages, u.access});
+        L = {};
+        L.writeStages = u.stages;
+        L.writeAccess = u.access & kAccWrites;
+    } else if (waitedWrite) {
+        L.writeStages = u.stages;  // later uses on this queue chain from the wait
+        L.addVisible(u.stages, ~0u);
+        L.readStages = u.stages;
+    } else {
+        if (L.writeStages && !L.covers(u.stages, u.access)) {
+            out.add({L.writeStages, L.writeAccess, u.stages, u.access});
+            L.addVisible(u.stages, u.access);
+        }
+        L.readStages |= u.stages;
+    }
+
+    if (u.texture) {
+        st.initialized = true;
+        st.state = u.state;
+    }
+    if (u.write || transition) {
+        st.writeQueue = q;
+        st.writeBatch = batch;
+        st.readBatch[q] = st.readBatch[p] = 0;
+        st.local[p] = {};
+    }
+    if (!u.write) st.readBatch[q] = batch;
+}
+
+}  // namespace
+
+void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout same,
+            StateOf stateOf) {
+    for (const Use& u : merged) {
+        SyncState& s = stateOf(u);
+        if (encoder && s.encoderBatch != batch) {
+            s.encoderBatch = batch;
+            s.beforeEncoder = s.now;
+            s.encoderQueue = queue;
+            s.encoderStages = s.encoderAccess = 0;
+            s.encoderWrote = false;
+        }
+        deriveOne(out, u, queue, batch, same, s.now);
+        if (encoder) {
+            s.encoderStages |= u.stages;
+            s.encoderAccess |= u.access;
+            s.encoderWrote = s.encoderWrote || u.write;
+        }
+    }
+}
+
+void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encoderBatch, SameLayout same,
+                  SyncState& s) {
+    const bool encoderUsed = encoderBatch && s.encoderBatch == encoderBatch;
+    SyncCore& base = encoderUsed ? s.beforeEncoder : s.now;
+    Derived d;
+    const bool intra = base.writeBatch == batch;  // an earlier upload of this batch wrote it
+    deriveOne(d, u, 0, batch, same, base);
+    if (intra) {
+        out.intra = out.intra || d.barrier();
+    } else {
+        for (const Dependency& m : d.memory) out.leading.add(m);
+        out.leading.transitions.insert(out.leading.transitions.end(), d.transitions.begin(), d.transitions.end());
+    }
+    for (const QueueWait& w : d.waits) addWait(out.leading, w.batch, w.dstStages);
+    if (!encoderUsed) return;
+    // The encoder's earlier use runs after this upload.
+    out.encoderUsed = true;
+    if (s.encoderQueue == 0) {
+        out.trailingStages |= s.encoderStages;
+        out.trailingAccess |= s.encoderAccess;
+    }
+    if (s.encoderWrote) return;  // the encoder's write stays the last one
+    // The upload is the last write; the encoder's reads follow it (made visible by the trailing dependency or, on the
+    // copy queue, by its wait for the uploads' submission).
+    SyncCore& st = s.now;
+    const uint32_t q = s.encoderQueue;
+    st.writeQueue = 0;
+    st.writeBatch = batch;
+    st.readBatch[1 - q] = 0;
+    st.local[0] = {};
+    st.local[0].writeStages = kUseCopy;
+    st.local[0].writeAccess = kAccTransferWrite;
+    if (q == 0) {
+        st.local[0].readStages = s.encoderStages;
+        st.local[0].addVisible(s.encoderStages, s.encoderAccess);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

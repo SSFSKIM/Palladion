@@ -71,6 +71,14 @@ void writeManifest() {
     j += "  \"driver\": " + jsonString(c.driverVersion) + ",\n";
     j += std::string("  \"validation\": ") + (c.validation ? "true" : "false") + ",\n";
     j += "  \"errors\": " + std::to_string(r.dev->errorCount()) + ",\n";
+    const SyncCounters k = r.dev->syncCounters();
+    j += "  \"sync\": {\"passes\": " + std::to_string(k.passes) + ", \"barriers\": " + std::to_string(k.barriers) +
+         ", \"full_barriers\": " + std::to_string(k.fullBarriers) +
+         ", \"memory_dependencies\": " + std::to_string(k.memoryDependencies) +
+         ", \"execution_dependencies\": " + std::to_string(k.executionDependencies) +
+         ", \"layout_transitions\": " + std::to_string(k.layoutTransitions) +
+         ", \"host_barriers\": " + std::to_string(k.hostBarriers) + ", \"queue_waits\": " + std::to_string(k.queueWaits) +
+         ", \"staging_chunks\": " + std::to_string(k.stagingChunks) + "},\n";
     j += "  \"gpu_ns\": {";
     const char* sep = "\n";
     for (auto& [k, v] : r.gpuNs) {
@@ -96,6 +104,15 @@ void writeManifest() {
 }  // namespace
 
 Device* device() { return run().dev.get(); }
+
+std::unique_ptr<Device> makeDevice(DeviceOptions o) {
+    o.validation = run().validation;
+    return createDevice(run().backend, o);
+}
+bool requireCopyQueue() {
+    const char* v = std::getenv("PALLADION_REQUIRE_COPY_QUEUE");
+    return v && std::strcmp(v, "1") == 0;
+}
 
 void recordGpuTime(const std::string& name, uint64_t ns) { run().gpuNs[name] = ns; }
 void recordObservation(const std::string& key, const std::string& value) { run().observations[key] = value; }
@@ -328,6 +345,14 @@ int main(int argc, char** argv) {
     if (r.dev) {
         errors = int(r.dev->errorCount());
         writeManifest();
+        const SyncCounters k = r.dev->syncCounters();
+        std::printf("[battery] %s: %llu passes and copies, %llu barriers (%llu full), %llu queue waits\n",
+                    backendName(r.backend), (unsigned long long)k.passes, (unsigned long long)k.barriers,
+                    (unsigned long long)k.fullBarriers, (unsigned long long)k.queueWaits);
+        if (k.fullBarriers) {
+            std::fprintf(stderr, "[battery] derived synchronisation recorded a full barrier\n");
+            ++errors;
+        }
         std::printf("[battery] %s: %d backend errors\n", backendName(r.backend), errors);
         r.dev.reset();
     }
