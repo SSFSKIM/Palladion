@@ -17,7 +17,7 @@ which lands with V1's schema.
 The node is a core `Path` whose verbs and 2D points are written from the control
 points on every edit: a move to each subpath's start, a cubic per curve, and a close
 where a subpath ends where it began, as Cairo is told. Reading `points` gives the
-constant array; assigning it is a Manim idiom (M4's diagnostic).
+constant array; assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
 style defaults to `super().__init__` as Manim's classes do, and builds its points
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion.compat import idioms
 from palladion.core import Path
 from palladion.ir import schema_fb as fb
 from palladion.theme import constants as C
@@ -174,8 +175,7 @@ class VMobject(VectorFamily, Mobject):
 
     @points.setter
     def points(self, value) -> None:
-        raise TypeError("a path's points are not assigned: build them with the path methods "
-                        "(set_points_as_corners, add_line_to, ...), or morph to another shape")
+        idioms.idiom("Mobject", "points")
 
     def _world(self, a: np.ndarray):
         """Points in scene coordinates, detached from the path's own array."""
@@ -594,7 +594,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _become_partial(self, vmobject: VMobject, a: float, b: float) -> VMobject:
         """Manim's `pointwise_become_partial`: the part of `vmobject` from proportion `a`
-        to `b` of its curves. Internal: the public name is a Manim idiom (M4)."""
+        to `b` of its curves. Internal: the public name is a Manim idiom (compat/)."""
         if a <= 0 and b >= 1:
             self._T = vmobject._T
             return self._set_points(vmobject._points)

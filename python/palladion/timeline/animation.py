@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
+from palladion.compat import idioms
 from palladion.expr import call_site
 from palladion.rate import linear, smooth
 
@@ -90,6 +91,10 @@ class Animation(Item):
     # solve, relative to other leaves.
     weight = 1.0
 
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        idioms.check_subclass(cls, "Animation")  # Manim's per-frame hooks: a function of progress here
+
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, key: str | None = None):
         super().__init__()
         self.mobjects = mobjects
@@ -109,6 +114,10 @@ class Animation(Item):
 
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval)."""
+
+
+# Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
+idioms.install(Animation, "Animation")
 
 
 class Wait(Animation):

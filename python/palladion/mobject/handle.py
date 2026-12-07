@@ -37,6 +37,7 @@ import random
 
 import numpy as np
 
+from palladion.compat import idioms
 from palladion.core import Node
 
 from . import manim_math as mm
@@ -55,15 +56,34 @@ class Mobject(Placement, StyleMixin):
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
 
-    def __init__(self, node: Node | None):
+    def __init__(self, node: Node | None = None, **manim_kwargs):
+        """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
+        `Group` here (MANIM_IDIOM)."""
+        if node is None:
+            idioms.idiom("top", "Mobject")
         if not isinstance(node, Node):
             raise TypeError(f"a handle stands for a core node, not {type(node).__name__}")
+        if manim_kwargs:
+            raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        idioms.check_subclass(cls, "Mobject")  # Manim's hooks that have no counterpart here
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
         self._style_init()
+
+    @property
+    def points(self):
+        raise AttributeError(f"{type(self).__name__} has no control points of its own: get_all_points() reads "
+                             "its family's")
+
+    @points.setter
+    def points(self, value) -> None:
+        idioms.idiom("Mobject", "points")
 
     @property
     def key(self) -> str | None:
@@ -243,6 +263,11 @@ class Mobject(Placement, StyleMixin):
         from .copying import copy_handle
 
         return copy_handle(self, memo)
+
+
+# Manim's methods and attributes that rest on mutable state or per-frame Python: each
+# raises MANIM_IDIOM on every handle, naming the form to write (compat/).
+idioms.install(Mobject, "Mobject")
 
 
 def _without(members: list, mobjects) -> list:

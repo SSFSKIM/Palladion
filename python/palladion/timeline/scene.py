@@ -15,6 +15,7 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
+from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
 from palladion.core import timing as T
@@ -28,6 +29,10 @@ INT64_MAX = T.INT64_MAX
 
 
 class Scene:
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        idioms.check_subclass(cls, "Scene")  # `construct` and its kin: a scene is a value here
+
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
@@ -172,6 +177,11 @@ class Scene:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+# Manim's `play`, `wait`, scene updaters and the rest of its stateful scene: each raises
+# MANIM_IDIOM, naming the timeline form (compat/).
+idioms.install(Scene, "Scene")
 
 
 class _Journal:

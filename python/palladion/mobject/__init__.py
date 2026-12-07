@@ -19,6 +19,5 @@ from .typeset import (MeasureProvider, RecordedBoxes, Typeset, TypesetRequest, m
 from .values import Vector, as_point, point
 from .vmobject import VectorizedPoint, VMobject
 
-__all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "Owner", "LayoutOwner", "InWorld", "Typeset", "TypesetRequest",
-           "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider", "using_measure_provider",
-           "Vector", "point", "as_point", "family_nodes", "STROKE_WIDTH_UNIT", "apply_style"]
+# What `from palladion import *` gives authors (vocabulary.py); the rest is imported by name.
+__all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "InWorld"]
