@@ -1,12 +1,32 @@
-"""Manim's style keywords on a handle's node (C3 AD12).
+"""Style: Manim's setters and getters of paint, on a handle's node (C3 AD1, AD4; the `style` family).
 
-`color` sets fill and stroke colour, as Manim's `set_color` does; the others set one
-property each. Manim's `stroke_width` w is w · 0.01 units at the default frame (AD4).
+Ported from `manim/mobject/mobject.py` and `manim/mobject/types/vectorized_mobject.py`
+of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file): which
+members a setter reaches (`family=True` reaches the submobjects first), the defaults
+(white paint, no fill, strokes of width 4), `get_color` (the stroke's colour while
+the fill is transparent), `fade`, `fade_to` and the gradient across a family, with
+colour arithmetic in encoded sRGB.
+
+A handle whose node is a 2D shape (a path, a typeset node) keeps its paint on the
+node: `color`, `fill_color`, `fill_opacity`, `stroke_color`, `stroke_width` and
+`stroke_opacity`, a value being a number or an `Expr`. Manim's `stroke_width` w is
+`w · 0.01` units at the default frame (AD4). Any other handle (a collection, an
+owner) keeps the values it was given, as Manim's groups do, and passes them on.
+
+Differences, named: `set_fill`, `set_stroke` and `set_opacity` on a `Group` reach its
+members (Manim's `Group` has no such methods and sets an unused attribute). Paint
+that the package cannot draw yet raises at the author's line: a gradient of colours
+on one shape, sheen, a background stroke, and a cap style (with V1's stroke fields).
 """
 
 from __future__ import annotations
 
+import numpy as np
+
+from palladion.theme.colors import Color, WHITE
 from palladion.theme.colors import color as _color
+
+from . import manim_math as mm
 
 STROKE_WIDTH_UNIT = 0.01
 
@@ -17,11 +37,11 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
                 stroke_opacity=None):
     """Sets the given style keywords on a core shape node; returns it."""
     if color is not None:
-        node.fill_color = node.stroke_color = _color(color)
+        node.fill_color = node.stroke_color = _paint_color(color)
     if fill_color is not None:
-        node.fill_color = _color(fill_color)
+        node.fill_color = _paint_color(fill_color)
     if stroke_color is not None:
-        node.stroke_color = _color(stroke_color)
+        node.stroke_color = _paint_color(stroke_color)
     if fill_opacity is not None:
         node.fill_opacity = fill_opacity
     if stroke_opacity is not None:
@@ -29,3 +49,296 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
     if stroke_width is not None:
         node.stroke_width = stroke_width * STROKE_WIDTH_UNIT
     return node
+
+
+def _paint_color(c) -> Color:
+    if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
+        if len(c) == 1:
+            return _color(c[0])
+        raise NotImplementedError("a gradient of colours across one shape is not drawn by the package yet: "
+                                  "colour its parts, or use set_color_by_gradient on a group")
+    return _color(c)
+
+
+def _pending(what: str, who: str):
+    raise NotImplementedError(f"{what} is not in the package yet ({who})")
+
+
+class StyleMixin:
+    def _style_init(self) -> None:
+        self._style = {"fill_color": WHITE, "fill_opacity": 0.0, "stroke_color": WHITE, "stroke_width": 4.0,
+                       "stroke_opacity": 1.0}
+        self._z_index = 0
+        self.sheen_direction = np.array((-1.0, 1.0, 0.0))
+
+    def _paints(self) -> bool:
+        node = self.node
+        return node is not None and hasattr(type(node), "fill_color")
+
+    def _get_paint(self, name: str):
+        if not self._paints():
+            return self._style[name]
+        v = getattr(self.node, name)
+        if name == "stroke_width":
+            return v / STROKE_WIDTH_UNIT if isinstance(v, float) else v * (1 / STROKE_WIDTH_UNIT)
+        if name.endswith("color"):
+            return Color(tuple(v))
+        return v
+
+    def _set_paint(self, name: str, value) -> None:
+        if name.endswith("color"):
+            value = _paint_color(value)
+        if self._paints():
+            apply_style(self.node, **{name: value})
+        else:
+            self._style[name] = value
+
+    # -- setters ---------------------------------------------------------------------------
+    def set_fill(self, color=None, opacity=None, family: bool = True):
+        if family:
+            for s in self.submobjects:
+                s.set_fill(color, opacity, family)
+        if color is not None:
+            self._set_paint("fill_color", color)
+        if opacity is not None:
+            self._set_paint("fill_opacity", opacity)
+        return self
+
+    def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
+        if background:
+            if width is not None and width != 0:
+                _pending("a background stroke", "C2's stroke layers")
+            return self
+        if family:
+            for s in self.submobjects:
+                s.set_stroke(color, width, opacity, background, family)
+        if color is not None:
+            self._set_paint("stroke_color", color)
+        if width is not None:
+            self._set_paint("stroke_width", width)
+        if opacity is not None:
+            self._set_paint("stroke_opacity", opacity)
+        return self
+
+    def set_background_stroke(self, **kwargs):
+        kwargs["background"] = True
+        return self.set_stroke(**kwargs)
+
+    def set_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_width=None, stroke_opacity=None,
+                  background_stroke_color=None, background_stroke_width=None, background_stroke_opacity=None,
+                  sheen_factor=None, sheen_direction=None, background_image=None, family: bool = True):
+        self.set_fill(color=fill_color, opacity=fill_opacity, family=family)
+        self.set_stroke(color=stroke_color, width=stroke_width, opacity=stroke_opacity, family=family)
+        self.set_background_stroke(color=background_stroke_color, width=background_stroke_width,
+                                   opacity=background_stroke_opacity, family=family)
+        if sheen_factor:
+            self.set_sheen(sheen_factor, sheen_direction, family=family)
+        if background_image:
+            _pending("a background image", "C2's image layers")
+        return self
+
+    def get_style(self, simple: bool = False) -> dict:
+        ret = {"stroke_opacity": self.get_stroke_opacity(), "stroke_width": self.get_stroke_width()}
+        if simple:
+            ret["fill_color"] = self.get_fill_color()
+            ret["fill_opacity"] = self.get_fill_opacity()
+            ret["stroke_color"] = self.get_stroke_color()
+        else:
+            ret["fill_color"] = self.get_fill_colors()
+            ret["fill_opacity"] = self.get_fill_opacities()
+            ret["stroke_color"] = self.get_stroke_colors()
+        return ret
+
+    def match_style(self, vmobject, family: bool = True):
+        style = vmobject.get_style(simple=True)
+        self.set_style(**style, family=False)
+        if family:
+            submobs1, submobs2 = self.submobjects, vmobject.submobjects
+            if len(submobs1) == 0:
+                return self
+            if len(submobs2) == 0:
+                submobs2 = [vmobject]
+            for sm1, sm2 in zip(*mm.make_even(submobs1, submobs2), strict=True):
+                sm1.match_style(sm2)
+        return self
+
+    def set_color(self, color, family: bool = True):
+        self.set_fill(color, family=family)
+        self.set_stroke(color, family=family)
+        return self
+
+    def set_opacity(self, opacity, family: bool = True):
+        self.set_fill(opacity=opacity, family=family)
+        self.set_stroke(opacity=opacity, family=family)
+        return self
+
+    def fade(self, darkness: float = 0.5, family: bool = True):
+        factor = 1.0 - darkness
+        self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
+        self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
+        if family:
+            for s in self.submobjects:
+                s.fade(darkness, family)
+        return self
+
+    def fade_to(self, color, alpha: float, family: bool = True):
+        if self.get_num_points() > 0:
+            new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
+            self.set_color(Color(new_color), family=False)
+        if family:
+            for s in self.submobjects:
+                s.fade_to(color, alpha)
+        return self
+
+    def set_color_by_gradient(self, *colors):
+        self.set_submobject_colors_by_gradient(*colors)
+        return self
+
+    def set_submobject_colors_by_gradient(self, *colors):
+        if len(colors) == 0:
+            raise ValueError("Need at least one color")
+        if len(colors) == 1:
+            return self.set_color(*colors)
+        mobs = self.family_members_with_points()
+        new_colors = mm.color_gradient([_color(c) for c in colors], len(mobs))
+        for mob, c in zip(mobs, new_colors, strict=True):
+            mob.set_color(Color(c), family=False)
+        return self
+
+    def set_z_index(self, z_index_value, family: bool = True):
+        if family:
+            for s in self.submobjects:
+                s.set_z_index(z_index_value, family=family)
+        self.z_index = z_index_value
+        return self
+
+    @property
+    def z_index(self):
+        return self._z_index
+
+    @z_index.setter
+    def z_index(self, value) -> None:
+        self._z_index = value
+        if self.node is not None:
+            self.node.z_index = value
+
+    def set_sheen(self, factor, direction=None, family: bool = True):
+        if factor:
+            _pending("sheen (a gradient of the paint)", "C2's paint")
+        if direction is not None:
+            self.set_sheen_direction(direction, family=family)
+        return self
+
+    def set_sheen_direction(self, direction, family: bool = True):
+        mobs = self.get_family() if family else [self]
+        for m in mobs:
+            m.sheen_direction = np.array(direction, dtype=float)
+        return self
+
+    def get_sheen_direction(self) -> np.ndarray:
+        return np.array(self.sheen_direction)
+
+    def get_sheen_factor(self) -> float:
+        return 0.0
+
+    def set_cap_style(self, cap_style):
+        _pending("a stroke cap style", "V1's stroke fields, C3 AD6")
+
+    # -- getters ---------------------------------------------------------------------------
+    def get_fill_color(self) -> Color:
+        return self._get_paint("fill_color")
+
+    def get_fill_opacity(self):
+        return self._get_paint("fill_opacity")
+
+    def get_fill_colors(self) -> list:
+        return [self.get_fill_color()]
+
+    def get_fill_opacities(self) -> np.ndarray:
+        return np.array([self.get_fill_opacity()])
+
+    def get_stroke_color(self, background: bool = False) -> Color:
+        return self._get_paint("stroke_color")
+
+    def get_stroke_width(self, background: bool = False):
+        if background:
+            return 0.0
+        w = self._get_paint("stroke_width")
+        return max(0.0, w) if isinstance(w, float) else w
+
+    def get_stroke_opacity(self, background: bool = False):
+        return self._get_paint("stroke_opacity")
+
+    def get_stroke_colors(self, background: bool = False) -> list:
+        return [self.get_stroke_color()]
+
+    def get_stroke_opacities(self, background: bool = False) -> np.ndarray:
+        return np.array([self.get_stroke_opacity()])
+
+    def get_color(self) -> Color:
+        if np.all(np.array([float(self.get_fill_opacity())]) == 0):
+            return self.get_stroke_color()
+        return self.get_fill_color()
+
+    def get_gradient_start_and_end_points(self):
+        direction = self.get_sheen_direction()
+        c = self.get_center()
+        bases = np.array([self.get_edge_center(vect) - c for vect in [np.array((1.0, 0, 0)), np.array((0, 1.0, 0)),
+                                                                      np.array((0, 0, 1.0))]]).transpose()
+        offset = np.dot(bases, direction)
+        return (c - offset, c + offset)
+
+    # Manim's attribute forms.
+    @property
+    def color(self) -> Color:
+        return self.get_color()
+
+    @color.setter
+    def color(self, value) -> None:
+        self.set_color(value)
+
+    @property
+    def fill_color(self) -> Color:
+        return self.get_fill_color()
+
+    @fill_color.setter
+    def fill_color(self, value) -> None:
+        self.set_fill(value)
+
+    @property
+    def stroke_color(self) -> Color:
+        return self.get_stroke_color()
+
+    @stroke_color.setter
+    def stroke_color(self, value) -> None:
+        self.set_stroke(value)
+
+    @property
+    def fill_opacity(self):
+        return self.get_fill_opacity()
+
+    @fill_opacity.setter
+    def fill_opacity(self, value) -> None:
+        self.set_fill(opacity=value, family=False)
+
+    @property
+    def stroke_opacity(self):
+        return self.get_stroke_opacity()
+
+    @stroke_opacity.setter
+    def stroke_opacity(self, value) -> None:
+        self.set_stroke(opacity=value, family=False)
+
+    @property
+    def stroke_width(self):
+        return self.get_stroke_width()
+
+    @stroke_width.setter
+    def stroke_width(self, value) -> None:
+        self.set_stroke(width=value, family=False)
+
+    def match_color(self, mobject):
+        return self.set_color(mobject.get_color())
+
+
+__all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]

@@ -1,0 +1,143 @@
+"""A node's transform as a base state (C3 AD2): how a typeset node, an owner and a
+wrapped node take Manim's base edits.
+
+Such a handle's geometry is drawn by the engine under its node's transform, so a base
+edit composes onto it: the point map `x -> M x + t` becomes `x -> L (M x + t - c) + c`
+for an edit of linear part `L` about `c`. `M` is constant; `t` may hold expressions.
+The node's local transform is `T · R · Rz(angle) · S` (the evaluator's
+`local_transform`), so `M` is written back as a rotation and a scale: about the
+z-axis as `angle`, otherwise as the quaternion `rotation`. A stretch of a turned node
+is a shear, which that transform cannot hold, and is refused.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .values import fold, is_expr, split_constant
+
+_TOL = 1e-12
+
+
+def quaternion_matrix(q) -> np.ndarray:
+    x, y, z, w = (float(c) for c in q)
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def matrix_quaternion(R: np.ndarray) -> tuple[float, float, float, float]:
+    """The unit quaternion (x, y, z, w) of a rotation matrix (Shepperd's method)."""
+    tr = R[0, 0] + R[1, 1] + R[2, 2]
+    if tr > 0:
+        s = math.sqrt(tr + 1.0) * 2
+        q = ((R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s, 0.25 * s)
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        s = math.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2
+        q = (0.25 * s, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s, (R[2, 1] - R[1, 2]) / s)
+    elif R[1, 1] > R[2, 2]:
+        s = math.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2
+        q = ((R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s, (R[0, 2] - R[2, 0]) / s)
+    else:
+        s = math.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2
+        q = ((R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s, (R[1, 0] - R[0, 1]) / s)
+    n = math.sqrt(sum(c * c for c in q))
+    return tuple(c / n for c in q)
+
+
+def add(a, b):
+    """`a + b` for numbers and expressions, adding no node for a zero."""
+    a, b = fold(a), fold(b)
+    if not is_expr(a) and a == 0:
+        return b
+    if not is_expr(b) and b == 0:
+        return a
+    return fold(a + b)
+
+
+def affine_vector(L: np.ndarray, v, about):
+    """`L (v - about) + about`, componentwise, where `v` and `about` may hold expressions."""
+    d = [add(v[j], -about[j]) for j in range(3)]
+    out = []
+    for i in range(3):
+        acc = 0.0
+        for j in range(3):
+            if L[i, j] != 0:
+                acc = add(acc, L[i, j] * d[j] if L[i, j] != 1 else d[j])
+        out.append(add(acc, about[i]))
+    return out
+
+
+class Frame:
+    """A node's transform as `x -> M x + t`, kept in step with the node."""
+
+    def __init__(self, node):
+        self.node = node
+        R = quaternion_matrix(node.rotation)
+        a = float(node.angle)
+        c, s = math.cos(a), math.sin(a)
+        Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        self.M = (R @ Rz) * np.array([float(k) for k in node.scale])
+        self.t = [fold(c) for c in node.translation]
+        self._linear_written = False
+
+    def map_groups(self, groups):
+        """Point groups in the node's coordinates, mapped to its parent's."""
+        out = []
+        for a, off in groups:
+            mapped = a @ self.M.T
+            exprs = []
+            for i in range(3):
+                v = self.t[i]
+                for j in range(3):
+                    if off[j] is not None and self.M[i, j] != 0:
+                        v = add(v, self.M[i, j] * off[j])
+                e, c = split_constant(v)
+                mapped[:, i] += c
+                exprs.append(e)
+            out.append((mapped, tuple(exprs)))
+        return out
+
+    def edit(self, L, about, v) -> None:
+        if v is not None:
+            self.t = [add(self.t[i], v[i]) for i in range(3)]
+        else:
+            self.t = affine_vector(L, self.t, about)
+            self.M = L @ self.M
+        self.write()
+
+    def write(self) -> None:
+        node = self.node
+        node.translation = tuple(self.t)
+        if not self._linear_written and np.array_equal(self.M, np.identity(3)):
+            return
+        self._linear_written = True
+        M = self.M
+        s = np.linalg.norm(M, axis=0)
+        if np.linalg.det(M) < 0:
+            s[2] = -s[2]
+        if np.any(s == 0):
+            raise ValueError(f"{node.type_name}: a scale by 0 leaves nothing to draw")
+        Q = M / s
+        if np.max(np.abs(Q.T @ Q - np.identity(3))) > 1e-9:
+            raise TypeError(f"{node.type_name}: this stretch of a turned node is a shear, which a node's transform "
+                            "cannot hold: stretch it before turning it")
+        if abs(Q[2, 2] - 1) < _TOL and abs(Q[0, 2]) < _TOL and abs(Q[1, 2]) < _TOL:
+            node.rotation = (0.0, 0.0, 0.0, 1.0)
+            node.angle = math.atan2(Q[1, 0], Q[0, 0])
+        else:
+            node.rotation = matrix_quaternion(Q)
+            node.angle = 0.0
+        node.scale = tuple(float(k) for k in s)
+
+
+def frame_of(handle) -> Frame:
+    f = handle.__dict__.get("_node_frame")
+    if f is None:
+        f = handle._node_frame = Frame(handle.node)
+    return f
+
+
+__all__ = ["Frame", "frame_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]

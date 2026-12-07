@@ -1,0 +1,119 @@
+"""Handles, collections and owners (C3 AD2, Z4): what a scene and the timeline receive,
+how a path's control points reach its node, and what a copy is."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion.animation import FadeIn
+from palladion.core import Path as CorePath
+from palladion.ir import schema_fb as fb
+from palladion.layout import Flex
+from palladion.mobject import Group, InWorld, Mobject, VGroup, VMobject, point
+from palladion.plot import Axes
+from palladion.theme import DOWN, ORIGIN, RIGHT, UP
+from palladion.timeline import Scene
+
+V = fb.PathVerb
+
+
+def tri(key=None) -> VMobject:
+    return VMobject(key=key).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+
+
+def test_a_path_reaches_its_node_as_cairo_is_told() -> None:
+    p = VMobject(key="p")
+    p.start_new_path((0, 0, 0)).add_cubic_bezier_curve_to((0.4, 2.2, 0), (1.7, -1.6, 0), (2, 0.3, 0))
+    p.start_new_path((3, 0, 0)).add_line_to((4, 0, 0)).add_line_to((4, 1, 0)).close_path()
+    n = p.node
+    assert isinstance(n, CorePath) and n.type_name == "VMobject" and n.key == "p"
+    assert list(n.verbs) == [V.MoveTo, V.CubicTo, V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo, V.Close]
+    pts = n.points.reshape(-1, 2)
+    assert np.allclose(pts[:4], [(0, 0), (0.4, 2.2), (1.7, -1.6), (2, 0.3)]) and np.allclose(pts[4], (3, 0))
+    p.shift(UP)
+    assert np.allclose(n.points.reshape(-1, 2)[0], (0, 1))
+
+
+def test_manims_style_defaults_and_keywords() -> None:
+    p = VMobject()
+    assert (p.get_fill_opacity(), p.get_stroke_width(), p.get_stroke_opacity()) == (0.0, 4.0, 1.0)
+    q = VMobject(color="#58C4DD", fill_opacity=0.5, stroke_width=2)
+    assert q.node.fill_color == q.node.stroke_color and q.node.stroke_width == pytest.approx(0.02)
+    q.set_stroke(width=8)
+    assert q.node.stroke_width == pytest.approx(0.08) and q.stroke_width == pytest.approx(8)
+
+
+def test_a_collection_has_no_node_and_the_scene_takes_its_members() -> None:
+    a, b, c = tri("a"), tri("b"), tri("c")
+    a.add(c)  # a family of handles: c's node stays a top-level node
+    g = VGroup(a, b)
+    assert g.node is None and c.node.parent is None
+    s = Scene()
+    s.add(g, Group(b))
+    assert [n.key for n in s.root.children] == ["a", "c", "b"]
+    with pytest.raises(TypeError, match="VMobject"):
+        VGroup(Mobject(CorePath([], [])))
+    with pytest.raises(ValueError, match="itself"):
+        g.add(g)
+
+
+def test_the_timeline_acts_on_a_collections_members() -> None:
+    a, b = tri("a"), tri("b")
+    fade = FadeIn(VGroup(a, b))
+    assert fade.introduces() == [a.node, b.node]
+
+
+def test_an_owner_brings_its_members_with_its_node() -> None:
+    a, b = tri("a"), tri("b")
+    world = InWorld(a, VGroup(b), key="w")
+    row = Flex(tri("c"), key="row")
+    s = Scene()
+    s.add(world, row)
+    assert [n.key for n in s.root.children] == ["w", "row"]
+    assert [n.key for n in world.node.children] == ["a", "b"]
+    world.shift(RIGHT).rotate(np.pi / 2, about_point=ORIGIN)  # it places the plane
+    assert np.allclose(world.node.translation, (0, 1, 0)) and world.node.angle == pytest.approx(np.pi / 2)
+    assert np.allclose(a.get_anchors()[1], (1, 0, 0))  # members keep their own coordinates
+    assert np.allclose(world.get_corner(DOWN + RIGHT), (0, 1, 0))  # reads map them
+    with pytest.raises(TypeError, match="solved at build"):
+        row.get_center()
+
+
+def test_a_wrapped_node_moves_by_its_transform() -> None:
+    w = Mobject(CorePath([V.MoveTo, V.LineTo], [(0, 0), (1, 0)]))
+    w.shift(UP).scale(2, about_point=ORIGIN)
+    assert np.allclose(w.node.translation, (0, 2, 0)) and np.allclose(w.node.scale, (2, 2, 2))
+    with pytest.raises(TypeError, match="the build's"):
+        w.get_center()
+
+
+def test_a_copy_is_new_nodes_with_the_same_values() -> None:
+    a, b = tri("a"), tri("b")
+    a.add(b)
+    g = VGroup(a, b)
+    h = g.copy()
+    a2, b2 = h.submobjects
+    assert a2.submobjects[0] is b2  # the family's sharing is kept
+    assert a2.node is not a.node and a2.node.key is None and a2.node.verbs is not a.node.verbs
+    h.shift(RIGHT)
+    assert np.allclose(a.get_center(), tri().get_center()) and np.allclose(a2.get_center() - a.get_center(), RIGHT)
+    ax = Axes(x_range=(0, 2, 1), y_range=(0, 2, 1), x_length=2, y_length=2, key="ax")
+    ax2 = ax.copy().shift(RIGHT)
+    assert np.allclose(ax2.c2p(1, 1) - ax.c2p(1, 1), RIGHT)
+    assert ax2.node.children[0] is ax2.x_axis.node and ax2.x_axis.node.parent is ax2.node
+
+
+def test_split_iteration_and_slicing_are_manims() -> None:
+    a, b = tri(), tri()
+    g = VGroup(a, b)
+    assert len(a) == 1 and a[0] is a and list(g) == [a, b] and isinstance(g[0:1], VGroup)
+    assert len(VMobject()) == 0
+
+
+def test_an_expression_translation_reaches_the_node() -> None:
+    s = Scene()
+    r = s.core.runtime_input("x", 0.0, min=-1, max=1)
+    p = tri().shift(point([r, 0, 0]))
+    assert p.node.translation[0] is r and p.node.translation[1:] == (0.0, 0.0)
+    assert p.points.dtype == object

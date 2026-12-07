@@ -33,6 +33,7 @@ class Scene:
                               key=key)
         self.timeline: Item | None = None
         self.narrations: list = []
+        self._handles: list = []  # what `add` was given, for the hand-over
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
         # beside the scene's script); set it before `narrate` to read another.
@@ -63,10 +64,12 @@ class Scene:
         return self.core.frame_rate
 
     def add(self, *mobjects) -> Scene:
-        """Puts `mobjects` on screen from frame 0, painted in this order after what is there."""
-        from palladion.mobject.handle import nodes_of
+        """Puts `mobjects` (each with its family; a collection's members) on screen from
+        frame 0, painted in this order after what is there."""
+        from palladion.mobject.handle import scene_nodes
 
-        self.core.add(*nodes_of(mobjects, "Scene.add"))
+        self.core.add(*scene_nodes(mobjects, "Scene.add"))
+        self._handles.extend(mobjects)
         return self
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
@@ -98,12 +101,33 @@ class Scene:
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
+        self._hand_over()
         journal = _Journal(self.core)
         try:
             _Compiler(self, journal).compile()
             return self.core.to_wire()
         finally:
             journal.restore()
+
+    def _hand_over(self) -> None:
+        """Settles what a handle leaves until it is needed (a typeset node's centring on
+        its ink box), for every handle the scene was given or the timeline names."""
+        seen: set[int] = set()
+        stack = list(self._handles)
+        items = [self.timeline] if self.timeline is not None else []
+        while items:
+            it = items.pop()
+            stack.extend(getattr(it, "mobjects", ()))
+            items.extend(getattr(it, "items", ()))
+        while stack:
+            m = stack.pop()
+            if id(m) in seen:
+                continue
+            seen.add(id(m))
+            hand_over = getattr(m, "_hand_over", None)
+            if hand_over is not None:
+                hand_over()
+            stack.extend(getattr(m, "submobjects", ()))
 
     def write_wire(self, path) -> None:
         data = self.to_wire()

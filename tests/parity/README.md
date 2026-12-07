@@ -7,7 +7,7 @@ repository or of any test.
 - `goldens/<name>.json` is `{"manim": "0.20.1", "generator": "<repository path of the
   script>", "cases": [...]}`. Each case is an object of the generator's own fields.
   An array of numbers is `{"f64le": "<base64>", "shape": [...]}`, little-endian
-  float64, exact. Decode it with
+  float64, exact (a number is an array of shape `[1]`). Decode it with
   `numpy.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])`.
 - `generators/<name>.py` makes `goldens/<name>.json` offline, under the pinned
   release's venv:
@@ -17,3 +17,8 @@ repository or of any test.
 - Inputs are composed for the mechanism under test, never taken from the owner's
   material. Keep a file under about 1 MB; a larger one is a gate blob
   (`tools/gate blobs add`, `.doperpowers/repo-facts.md`).
+
+Goldens here: `rate_functions` (V3), `placement` (V3: the `place`, `read`, `path`,
+`style`, `group` and `copy` families, as programs both sides interpret),
+`typeset_em` (V3: the em of `MathTex` and `Text`), `theme` (V3: constants, colours
+and the default frame).

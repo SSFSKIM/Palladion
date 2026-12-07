@@ -1,0 +1,174 @@
+"""Values and points (C3 AD3): a quantity is a number or an `Expr`; a point is three of them.
+
+A point whose components are numbers is a float64 numpy array, as in Manim. A point
+with an expression among its components is a `Vector`: a numpy array of objects whose
+arithmetic, indexing and numpy ufuncs (those `palladion.expr.UFUNCS` traces) give
+expressions, and whose constant components stay numbers. `float()` of a component
+obeys root I1's escape rule: a constant reads as a number, a time-varying or
+runtime-input value raises its diagnostic.
+
+Base reads reduce a handle's points plus its translation (AD2, AD4). Inside a
+reduction a value is held as `Lin(c, e)`, the number `c` plus the expression `e`
+(or `None`), so the points of one handle, which share its translation, reduce to an
+exact number plus that translation, and a width taken over them is a number however
+the handle was moved.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.expr import Expr
+from palladion.ir.schema_fb import ExprOp
+
+
+def fold(v):
+    """A number for a number or a constant expression; the expression otherwise."""
+    if isinstance(v, Expr):
+        return v.value if v.op == ExprOp.Const else v
+    if isinstance(v, (bool, np.bool_)):
+        return v
+    return float(v) if isinstance(v, (int, float, np.integer, np.floating)) else v
+
+
+def is_expr(v) -> bool:
+    return isinstance(v, Expr)
+
+
+class Vector(np.ndarray):
+    """A point or vector with expressions among its components."""
+
+    def __new__(cls, components):
+        a = np.empty(len(components), dtype=object)
+        a[:] = [fold(c) for c in components]
+        return a.view(cls)
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        if method != "__call__" or kwargs:
+            return NotImplemented
+        fn = X.UFUNCS.get(ufunc)
+        if fn is None:
+            raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
+        arrays = np.broadcast_arrays(*[np.asarray(i, dtype=object) if isinstance(i, np.ndarray) else
+                                       np.array(i, dtype=object) for i in inputs])
+        out = [fold(fn(*args)) if any(isinstance(a, Expr) for a in args) else ufunc(*args)
+               for args in zip(*[a.reshape(-1) for a in arrays], strict=True)]
+        shape = arrays[0].shape
+        return point(out) if len(shape) == 1 else np.array(out, dtype=object).reshape(shape)
+
+    def __repr__(self) -> str:
+        return f"Vector({list(self)!r})"
+
+
+def point(components):
+    """A float64 array when every component is a number; else a `Vector`."""
+    comps = [fold(c) for c in components]
+    if any(isinstance(c, Expr) for c in comps):
+        return Vector(comps)
+    return np.array(comps, dtype=float)
+
+
+def as_point(v, what: str = "a point"):
+    """`v` as a 3-component point: a numpy array, a `Vector`, or a sequence of 2 or 3."""
+    if isinstance(v, Vector):
+        comps = list(v)
+    elif isinstance(v, np.ndarray) and v.dtype != object:
+        comps = list(v.astype(float).reshape(-1))
+    else:
+        try:
+            comps = list(v)
+        except TypeError:
+            raise TypeError(f"{what}: a point of 2 or 3 numbers or expressions, not {type(v).__name__}") from None
+    if len(comps) == 2:
+        comps.append(0.0)
+    if len(comps) != 3:
+        raise ValueError(f"{what}: a point has 2 or 3 components, got {len(comps)}")
+    return point(comps)
+
+
+def constant(v, what: str) -> float:
+    """A number the arithmetic needs as one (a factor, an angle): a constant
+    expression folds; a varying one raises root I1's diagnostic at the author's line."""
+    v = fold(v)
+    if isinstance(v, Expr):
+        return float(v)
+    return float(v)
+
+
+def split_constant(v) -> tuple[Expr | None, float]:
+    """`v` as `(core, c)` with `v == core + c`, the constant terms of its sums, products
+    by constants and negations gathered into `c`: so a position written as an
+    expression plus offsets (placing one object next to another that an expression
+    moves) shares the other's expression, and a reduction over both stays exact."""
+    v = fold(v)
+    if not isinstance(v, Expr):
+        return None, float(v)
+    op, args = v.op, v.args
+    if op in (ExprOp.Add, ExprOp.Sub):
+        (ea, ca), (eb, cb) = split_constant(args[0]), split_constant(args[1])
+        if op == ExprOp.Sub:
+            eb, cb = (None if eb is None else -eb), -cb
+        core = ea if eb is None else (eb if ea is None else ea + eb)
+        return core, ca + cb
+    if op == ExprOp.Mul and (args[0].op == ExprOp.Const or args[1].op == ExprOp.Const):
+        k, x = (args[0].value, args[1]) if args[0].op == ExprOp.Const else (args[1].value, args[0])
+        e, c = split_constant(x)
+        return (None if e is None else (e if k == 1 else k * e)), k * c
+    if op == ExprOp.Neg:
+        e, c = split_constant(args[0])
+        return (None if e is None else -e), -c
+    return v, 0.0
+
+
+class Lin:
+    """The value `c + e`: a number plus an expression (or `None`)."""
+
+    __slots__ = ("c", "e")
+
+    def __init__(self, c: float, e: Expr | None = None):
+        self.c, self.e = float(c), e
+
+    def value(self):
+        if self.e is None:
+            return self.c
+        return self.e if self.c == 0 else fold(self.e + self.c)
+
+    @staticmethod
+    def of(v) -> Lin:
+        v = fold(v)
+        return Lin(0.0, v) if isinstance(v, Expr) else Lin(v)
+
+
+def lin_reduce(values: list[Lin], take_min: bool) -> Lin:
+    """The min or max of `values`: exact among values that share an expression."""
+    by_e: dict[int, Lin] = {}
+    for v in values:
+        k = id(v.e)
+        cur = by_e.get(k)
+        if cur is None or (v.c < cur.c if take_min else v.c > cur.c):
+            by_e[k] = v
+    best = list(by_e.values())
+    if len(best) == 1:
+        return best[0]
+    f = X.minimum if take_min else X.maximum
+    out = best[0].value()
+    for v in best[1:]:
+        out = f(out, v.value())
+    return Lin.of(out)
+
+
+def lin_mid(lo: Lin, hi: Lin) -> Lin:
+    if lo.e is hi.e:
+        return Lin((lo.c + hi.c) / 2, lo.e)
+    return Lin.of((lo.value() + hi.value()) / 2)
+
+
+def lin_sub(a: Lin, b: Lin) -> Lin:
+    if a.e is b.e:
+        return Lin(a.c - b.c)
+    return Lin.of(a.value() - b.value())
+
+
+__all__ = ["Vector", "point", "as_point", "fold", "constant", "is_expr", "split_constant", "Lin", "lin_reduce",
+           "lin_mid", "lin_sub"]

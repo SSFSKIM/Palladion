@@ -1,0 +1,53 @@
+"""`palladion.theme` holds Manim CE 0.20.1's constants and colours by value, and its
+default frame (C3 AD1; golden `tests/parity/goldens/theme.json`)."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import palladion.theme as T
+
+GOLDEN = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "theme.json").read_text())
+
+
+def decode(v) -> np.ndarray:
+    return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
+
+
+@pytest.mark.parametrize("case", [c for c in GOLDEN["cases"] if "constant" in c], ids=lambda c: c["constant"])
+def test_constant(case) -> None:
+    assert np.array_equal(np.asarray(getattr(T, case["constant"]), dtype=float).reshape(-1), decode(case["value"]))
+
+
+def test_every_colour_constant() -> None:
+    colours = {c["color"]: decode(c["rgb"]) for c in GOLDEN["cases"] if "color" in c}
+    missing = sorted(n for n in colours if not hasattr(T, n))
+    assert not missing, f"colours Manim defines that theme/ lacks: {missing}"
+    for name, rgb in colours.items():
+        assert np.allclose(getattr(T, name), rgb, rtol=0, atol=1e-15), name
+
+
+def test_the_default_frame_is_manims() -> None:
+    cfg = {c["config"]: float(decode(c["value"])[0]) for c in GOLDEN["cases"] if "config" in c}
+    th = T.DEFAULT_THEME
+    assert (th.frame_height, th.frame_width, th.frame_x_radius, th.frame_y_radius) == (
+        cfg["frame_height"], cfg["frame_width"], cfg["frame_x_radius"], cfg["frame_y_radius"])
+
+
+def test_placement_reads_the_current_theme() -> None:
+    from palladion.mobject import VMobject
+
+    sq = VMobject().set_points_as_corners([T.ORIGIN, T.RIGHT, T.UR, T.UP, T.ORIGIN])
+    previous = T.set_theme(T.Theme(frame_height=4.0))
+    try:
+        sq.to_edge(T.UP, buff=0)
+        assert sq.get_top()[1] == 2.0
+    finally:
+        T.set_theme(previous)
+    sq.to_edge(T.UP, buff=0)
+    assert sq.get_top()[1] == 4.0

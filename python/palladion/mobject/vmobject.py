@@ -1,0 +1,606 @@
+"""`VMobject`: a path that holds Manim's cubic control points (C3 AD2, AD4; the `path` family).
+
+Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT,
+licence in MANIM-LICENSE.txt beside this file): the point-building methods, their
+curve segmentation (four points per cubic curve, subpaths split where a curve does
+not start where the last ended), the reads of curves, anchors and subpaths, and how
+Cairo draws the points (`Camera.set_cairo_context_path`), operation for operation.
+
+The base state (Z4, settled before M2) is Manim's control points as a constant n×3
+array plus a translation, the node's, which may be an `Expr`. While the translation
+is constant it is folded into the points, so every edit is Manim's arithmetic on
+Manim's arrays. A shift by an expression moves the translation; an affine base edit
+with a constant linear part then transforms the points and maps the translation.
+A linear part that is an expression is refused, naming the expression path (AD6),
+which lands with V1's schema.
+
+The node is a core `Path` whose verbs and 2D points are written from the control
+points on every edit: a move to each subpath's start, a cubic per curve, and a close
+where a subpath ends where it began, as Cairo is told. Reading `points` gives the
+constant array; assigning it is a Manim idiom (M4's diagnostic).
+
+**How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
+style defaults to `super().__init__` as Manim's classes do, and builds its points
+either in `generate_points()` (called by the constructor, as Manim's `Mobject`
+calls it) or after `super().__init__` with the path methods. A class that makes
+handles of its own (a label, a tip) keys each `child_key(role)`, which is `None` for
+an unkeyed parent and `"<key>.<role>"` otherwise, so a keyed object's parts keep
+their identity across edits of the scene.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from palladion.core import Path
+from palladion.ir import schema_fb as fb
+from palladion.theme import constants as C
+from palladion.theme.colors import WHITE
+
+from . import manim_math as mm
+from .frame import add, affine_vector
+from .handle import Mobject, _stack
+from .values import as_point, fold, point, split_constant
+
+V = fb.PathVerb
+_NONE3 = (None, None, None)
+
+
+def _equal_2d(p0: np.ndarray, p1: np.ndarray, atol: float) -> np.ndarray:
+    """Manim's `consider_points_equals_2d`, over rows."""
+    rtol = 1.0e-5
+    return ((np.abs(p0[:, 0] - p1[:, 0]) <= atol + rtol * np.abs(p1[:, 0]))
+            & (np.abs(p0[:, 1] - p1[:, 1]) <= atol + rtol * np.abs(p1[:, 1])))
+
+
+class VMobject(Mobject):
+    _BOUNDARY_ANCHORS = True
+    _VECTOR = True
+    n_points_per_cubic_curve = 4
+    tolerance_for_point_equality = 1e-6
+    pre_function_handle_to_anchor_scale_factor = 0.01
+    make_smooth_after_applying_functions = False
+
+    def __init__(self, fill_color=None, fill_opacity=0.0, stroke_color=None, stroke_opacity=1.0,
+                 stroke_width=C.DEFAULT_STROKE_WIDTH, *, color=WHITE, z_index=0, key: str | None = None):
+        Mobject.__init__(self, Path([], [], key=key, type_name=type(self).__name__))
+        self._points = np.zeros((0, 3))
+        self._T = _NONE3
+        self._translation_written = False
+        self.set_color(color, family=False)
+        self.set_fill(fill_color, fill_opacity, family=False)
+        self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
+        if z_index:
+            self.z_index = z_index
+        self.generate_points()
+
+    def generate_points(self) -> None:
+        """Builds the points of a shape class (Manim's hook); a plain path has none."""
+
+    def child_key(self, role: str) -> str | None:
+        return None if self.key is None else f"{self.key}.{role}"
+
+    def get_group_class(self):
+        from .collection import VGroup
+
+        return VGroup
+
+    @property
+    def n_points_per_curve(self) -> int:
+        return self.n_points_per_cubic_curve
+
+    # -- the base state ----------------------------------------------------------------
+    @property
+    def points(self) -> np.ndarray:
+        """The control points, n×3 (scene coordinates, the translation applied)."""
+        if self._T == _NONE3:
+            a = self._points.copy()
+            a.flags.writeable = False
+            return a
+        return self._world(self._points)
+
+    @points.setter
+    def points(self, value) -> None:
+        raise TypeError("a path's points are not assigned: build them with the path methods "
+                        "(set_points_as_corners, add_line_to, ...), or morph to another shape")
+
+    def _world(self, a: np.ndarray):
+        return a if self._T == _NONE3 else _stack([(a, self._T)])
+
+    def _set_points(self, points) -> VMobject:
+        p = np.array(points, dtype=float)
+        self._points = p.reshape(-1, 3) if p.size else np.zeros((0, 3))
+        self._write()
+        return self
+
+    def _append_points(self, new_points) -> VMobject:
+        new_points = np.asarray(new_points, dtype=float).reshape(-1, 3)
+        n = len(self._points)
+        points = np.empty((n + len(new_points), 3))
+        points[:n] = self._points
+        points[n:] = new_points
+        return self._set_points(points)
+
+    def _clear_points(self) -> None:
+        self._set_points(np.zeros((0, 3)))
+
+    def _local(self, p) -> np.ndarray:
+        """A point an author gives, in the frame of the constant points (the expression
+        translation taken off); a control point is a number."""
+        p = as_point(p)
+        if self._T != _NONE3:
+            p = point([fold(p[i] - self._T[i]) if self._T[i] is not None else p[i] for i in range(3)])
+        if p.dtype == object:
+            raise TypeError(f"{type(self).__name__}: control points are numbers, and a point given here would vary "
+                            "with an expression: that is an expression path (C3 AD6), which lands with V1's schema; "
+                            "build the path from numbers, then move it")
+        return p
+
+    def _local_array(self, points) -> np.ndarray:
+        a = np.asarray(points)
+        if a.dtype != object and self._T == _NONE3:
+            return a.astype(float).reshape(-1, 3)
+        return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
+
+    def _write(self) -> None:
+        node = self.node
+        verbs, pts = self._lower()
+        node.verbs = verbs
+        node.points = pts
+        if self._T != _NONE3 or self._translation_written:
+            self._translation_written = True
+            node.translation = tuple(0.0 if c is None else c for c in self._T)
+
+    def _lower(self) -> tuple[np.ndarray, np.ndarray]:
+        P = self._points
+        if len(P) == 0:
+            return np.zeros(0, dtype=np.uint8), np.zeros(0)
+        idx = np.arange(4, len(P), 4)
+        cut = idx[~_equal_2d(P[idx - 1], P[idx], self.tolerance_for_point_equality)] if idx.size else idx
+        bounds = [0, *cut.tolist(), len(P)]
+        verbs, out = [], []
+        for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True):
+            if i2 - i1 < 4:
+                continue
+            sub = P[i1:i2]
+            m = len(sub) // 4
+            quads = sub[: 4 * m].reshape(m, 4, 3)
+            verbs.append([V.MoveTo] + [V.CubicTo] * m)
+            out.append(sub[0:1, :2])
+            out.append(quads[:, 1:, :2].reshape(-1, 2))
+            if _equal_2d(sub[0:1], sub[-1:], self.tolerance_for_point_equality)[0]:
+                verbs.append([V.Close])
+        return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
+                np.concatenate(out).reshape(-1) if out else np.zeros(0))
+
+    # -- the primitives of placement ---------------------------------------------------
+    def _carries(self) -> bool:
+        return len(self._points) > 0
+
+    def _point_groups(self, anchors: bool) -> list:
+        if len(self._points) == 0:
+            return []
+        return [(self._anchor_array() if anchors else self._points, self._T)]
+
+    def _shift_own(self, v) -> None:
+        if v.dtype != object and self._T == _NONE3:
+            self._points = self._points.astype("float")
+            self._points += v
+            self._write()
+            return
+        self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
+
+    def _affine_own(self, func, L, about) -> None:
+        if about.dtype != object and self._T == _NONE3:
+            points = self._points - about
+            points = func(points)
+            points += about
+            self._set_points(points)
+            return
+        if L is None:
+            raise TypeError(f"{type(self).__name__}: a map that is not linear cannot move a path whose position "
+                            "is an expression")
+        self._points = func(self._points.copy())
+        self._move_translation(affine_vector(L, [0.0 if c is None else c for c in self._T], about))
+
+    def _move_translation(self, t) -> None:
+        """Sets the translation, folding its constant components into the points."""
+        T = []
+        for i, v in enumerate(t):
+            e, c = split_constant(v)
+            if c != 0:
+                self._points[:, i] += c
+            T.append(e)
+        self._T = tuple(T)
+        self._write()
+
+    def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None) -> VMobject:
+        if scale_stroke:
+            self.set_stroke(width=abs(scale_factor) * self.get_stroke_width())
+        return super().scale(scale_factor, about_point=about_point, about_edge=about_edge)
+
+    def _repeat_points(self, count: int) -> None:
+        self._set_points(np.concatenate([self._points] * count))
+
+    def _reverse_points(self) -> None:
+        self._set_points(self._points[::-1])
+
+    def _anchor_array(self) -> np.ndarray:
+        if self._points.shape[0] == 1:
+            return self._points
+        s, e = self._points[::4], self._points[3::4]
+        return np.array(list(zip(s, e, strict=True))).reshape(-1, 3)
+
+    # -- building points (Manim's names) ------------------------------------------------
+    def set_anchors_and_handles(self, anchors1, handles1, handles2, anchors2) -> VMobject:
+        assert len(anchors1) == len(handles1) == len(handles2) == len(anchors2)
+        points = np.empty((4 * len(anchors1), 3))
+        for index, array in enumerate([anchors1, handles1, handles2, anchors2]):
+            points[index::4] = array
+        return self._set_points(points)
+
+    def start_new_path(self, point) -> VMobject:
+        point = self._local(point)
+        n_points = len(self._points)
+        if n_points % 4 != 0:
+            last_anchor = self.get_start_anchors_local()[-1]
+            closure = [last_anchor] * (4 - (n_points % 4))
+            return self._append_points(closure + [point])
+        return self._append_points([point])
+
+    def add_cubic_bezier_curve(self, anchor1, handle1, handle2, anchor2) -> None:
+        self._append_points(self._local_array([anchor1, handle1, handle2, anchor2]))
+
+    def add_cubic_bezier_curves(self, curves) -> None:
+        self._append_points(self._local_array(curves))
+
+    def add_cubic_bezier_curve_to(self, handle1, handle2, anchor) -> VMobject:
+        self.throw_error_if_no_points()
+        return self._curve_to(self._local(handle1), self._local(handle2), self._local(anchor))
+
+    def _curve_to(self, handle1, handle2, anchor) -> VMobject:
+        if self.has_new_path_started():
+            return self._append_points([handle1, handle2, anchor])
+        return self._append_points([self._points[-1], handle1, handle2, anchor])
+
+    def add_quadratic_bezier_curve_to(self, handle, anchor) -> VMobject:
+        handle, anchor = self._local(handle), self._local(anchor)
+        self.throw_error_if_no_points()
+        last = self._points[-1]
+        return self._curve_to(2 / 3 * handle + 1 / 3 * last, 2 / 3 * handle + 1 / 3 * anchor, anchor)
+
+    def add_line_to(self, point) -> VMobject:
+        return self._line_to(self._local(point))
+
+    def _line_to(self, point) -> VMobject:
+        self.throw_error_if_no_points()
+        last = self._points[-1]
+        return self._curve_to(*(mm.interpolate(last, point, t) for t in np.linspace(0, 1, 4)[1:]))
+
+    def add_smooth_curve_to(self, *points) -> VMobject:
+        if len(points) == 1:
+            handle2 = None
+            new_anchor = self._local(points[0])
+        elif len(points) == 2:
+            handle2, new_anchor = self._local(points[0]), self._local(points[1])
+        else:
+            raise ValueError("Only call add_smooth_curve_to with 1 or 2 points")
+        if self.has_new_path_started():
+            return self._line_to(new_anchor)
+        self.throw_error_if_no_points()
+        last_h2, last_a2 = self._points[-2:]
+        last_tangent = last_a2 - last_h2
+        handle1 = last_a2 + last_tangent
+        if handle2 is None:
+            to_anchor_vect = new_anchor - last_a2
+            new_tangent = mm.rotate_vector(last_tangent, C.PI, axis=to_anchor_vect)
+            handle2 = new_anchor - new_tangent
+        return self._append_points([last_a2, handle1, handle2, new_anchor])
+
+    def has_new_path_started(self) -> bool:
+        return len(self._points) % 4 == 1
+
+    def get_last_point(self):
+        return self._world(self._points[-1:])[0]
+
+    def is_closed(self) -> bool:
+        return self.consider_points_equals(self._points[0], self._points[-1])
+
+    def close_path(self) -> None:
+        if not self.is_closed():
+            self.add_line_to(self.get_subpaths()[-1][0])
+
+    def add_points_as_corners(self, points) -> VMobject:
+        self.throw_error_if_no_points()
+        points = self._local_array(points)
+        num_points = points.shape[0]
+        if num_points == 0:
+            return self
+        start_corners = np.empty((num_points, 3))
+        start_corners[0] = self._points[-1]
+        start_corners[1:] = points[:-1]
+        end_corners = points
+        if self.has_new_path_started():
+            self._points = self._points[:-1]
+        new_points = np.empty((4 * start_corners.shape[0], 3))
+        new_points[::4] = start_corners
+        new_points[3::4] = end_corners
+        for i, t in enumerate(np.linspace(0, 1, 4)):
+            new_points[i::4] = mm.interpolate(start_corners, end_corners, t)
+        return self._append_points(new_points)
+
+    def set_points_as_corners(self, points) -> VMobject:
+        points = self._local_array(points)
+        return self.set_anchors_and_handles(*(mm.interpolate(points[:-1], points[1:], t) for t in np.linspace(0, 1, 4)))
+
+    def set_points_smoothly(self, points) -> VMobject:
+        self.set_points_as_corners(points)
+        self.make_smooth()
+        return self
+
+    def change_anchor_mode(self, mode: str) -> VMobject:
+        assert mode in ["jagged", "smooth"], 'mode must be either "jagged" or "smooth"'
+        for submob in self.family_members_with_points():
+            subpaths = submob._subpaths_local()
+            new = []
+            for subpath in subpaths:
+                anchors = np.append(subpath[::4], subpath[-1:], 0)
+                if mode == "smooth":
+                    h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors)
+                else:
+                    a1, a2 = anchors[:-1], anchors[1:]
+                    h1 = mm.interpolate(a1, a2, 1.0 / 3)
+                    h2 = mm.interpolate(a1, a2, 2.0 / 3)
+                new_subpath = np.array(subpath)
+                new_subpath[1::4] = h1
+                new_subpath[2::4] = h2
+                new.append(new_subpath)
+            submob._set_points(np.concatenate(new) if new else np.zeros((0, 3)))
+        return self
+
+    def make_smooth(self) -> VMobject:
+        return self.change_anchor_mode("smooth")
+
+    def make_jagged(self) -> VMobject:
+        return self.change_anchor_mode("jagged")
+
+    def add_subpath(self, points) -> VMobject:
+        assert len(points) % 4 == 0
+        return self._append_points(self._local_array(points))
+
+    def append_vectorized_mobject(self, vectorized_mobject: VMobject) -> None:
+        if vectorized_mobject._T != self._T:
+            raise TypeError("append_vectorized_mobject: the two paths are placed by different expressions")
+        if self.has_new_path_started():
+            self._points = self._points[:-1]
+        self._append_points(vectorized_mobject._points)
+
+    def scale_handle_to_anchor_distances(self, factor: float) -> VMobject:
+        for submob in self.family_members_with_points():
+            if len(submob._points) < 4:
+                continue
+            a1, h1, h2, a2 = [submob._points[i::4] for i in range(4)]
+            submob.set_anchors_and_handles(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2)
+        return self
+
+    def apply_function(self, function, *, about_point=None, about_edge=None) -> VMobject:
+        if any(m._T != _NONE3 for m in self.family_members_with_points()):
+            raise TypeError("apply_function maps the points through a Python function, which cannot move a "
+                            "path whose position is an expression: a warp does (C3 AD8)")
+        factor = self.pre_function_handle_to_anchor_scale_factor
+        self.scale_handle_to_anchor_distances(factor)
+        if about_point is None and about_edge is None:
+            about_point = C.ORIGIN
+        self.apply_points_function_about_point(lambda points: np.apply_along_axis(function, 1, points), about_point,
+                                               about_edge)
+        self.scale_handle_to_anchor_distances(1.0 / factor)
+        if self.make_smooth_after_applying_functions:
+            self.make_smooth()
+        return self
+
+    def apply_complex_function(self, function, *, about_point=None, about_edge=None) -> VMobject:
+        def R3_func(point):
+            x, y, z = point
+            xy_complex = function(complex(x, y))
+            return [xy_complex.real, xy_complex.imag, z]
+
+        return self.apply_function(R3_func, about_point=about_point, about_edge=about_edge)
+
+    # -- reading points (Manim's names) -------------------------------------------------
+    def consider_points_equals(self, p0, p1) -> bool:
+        return np.allclose(p0, p1, atol=self.tolerance_for_point_equality)
+
+    def consider_points_equals_2d(self, p0, p1) -> bool:
+        rtol = 1.0e-5
+        atol = self.tolerance_for_point_equality
+        if abs(p0[0] - p1[0]) > atol + rtol * abs(p1[0]):
+            return False
+        return abs(p0[1] - p1[1]) <= atol + rtol * abs(p1[1])
+
+    def gen_cubic_bezier_tuples_from_points(self, points) -> tuple:
+        remainder = len(points) % 4
+        points = points[: len(points) - remainder]
+        return tuple(points[i:i + 4] for i in range(0, len(points), 4))
+
+    def get_cubic_bezier_tuples_from_points(self, points) -> np.ndarray:
+        return np.array(self.gen_cubic_bezier_tuples_from_points(points))
+
+    def get_cubic_bezier_tuples(self) -> np.ndarray:
+        return self.get_cubic_bezier_tuples_from_points(self.points)
+
+    def _gen_subpaths_from_points(self, points, filter_func):
+        filtered = filter(filter_func, range(4, len(points), 4))
+        split_indices = [0] + list(filtered) + [len(points)]
+        return (points[i1:i2] for i1, i2 in zip(split_indices[:-1], split_indices[1:], strict=True) if (i2 - i1) >= 4)
+
+    def get_subpaths_from_points(self, points) -> list:
+        return list(self._gen_subpaths_from_points(
+            points, lambda n: not self.consider_points_equals(points[n - 1], points[n])))
+
+    def gen_subpaths_from_points_2d(self, points):
+        return self._gen_subpaths_from_points(
+            points, lambda n: not self.consider_points_equals_2d(points[n - 1], points[n]))
+
+    def _subpaths_local(self) -> list:
+        return self.get_subpaths_from_points(self._points)
+
+    def get_subpaths(self) -> list:
+        return [self._world(s) for s in self._subpaths_local()]
+
+    def get_nth_curve_points(self, n: int):
+        assert n < self.get_num_curves()
+        return self._world(self._points[4 * n:4 * (n + 1)])
+
+    def get_nth_curve_function(self, n: int):
+        return self._curve_function(n)
+
+    def _curve_function(self, n: int):
+        f = mm.bezier(self._points[4 * n:4 * (n + 1)])
+        if self._T == _NONE3:
+            return f
+        return lambda t: self._world(np.array([f(t)]))[0]
+
+    def get_nth_curve_length_pieces(self, n: int, sample_points: int | None = None) -> np.ndarray:
+        if sample_points is None:
+            sample_points = 10
+        curve = mm.bezier(self._points[4 * n:4 * (n + 1)])
+        points = np.array([curve(a) for a in np.linspace(0, 1, sample_points)])
+        diffs = points[1:] - points[:-1]
+        return np.linalg.norm(diffs, axis=1)
+
+    def get_nth_curve_length(self, n: int, sample_points: int | None = None) -> float:
+        return np.sum(self.get_nth_curve_length_pieces(n, sample_points=sample_points))
+
+    def get_nth_curve_function_with_length(self, n: int, sample_points: int | None = None):
+        return self._curve_function(n), self.get_nth_curve_length(n, sample_points)
+
+    def get_num_curves(self) -> int:
+        return len(self._points) // 4
+
+    def get_curve_functions(self):
+        for n in range(self.get_num_curves()):
+            yield self._curve_function(n)
+
+    def get_curve_functions_with_lengths(self, **kwargs):
+        for n in range(self.get_num_curves()):
+            yield self.get_nth_curve_function_with_length(n, **kwargs)
+
+    def point_from_proportion(self, alpha: float):
+        if alpha < 0 or alpha > 1:
+            raise ValueError(f"Alpha {alpha} not between 0 and 1.")
+        self.throw_error_if_no_points()
+        if alpha == 1:
+            return self.get_last_point()
+        curves_and_lengths = tuple((mm.bezier(self._points[4 * n:4 * (n + 1)]), self.get_nth_curve_length(n))
+                                   for n in range(self.get_num_curves()))
+        target_length = alpha * sum(length for _, length in curves_and_lengths)
+        current_length = 0
+        for curve, length in curves_and_lengths:
+            if current_length + length >= target_length:
+                residue = (target_length - current_length) / length if length != 0 else 0
+                return self._world(np.array([curve(residue)]))[0]
+            current_length += length
+        raise Exception("point_from_proportion found no curve")
+
+    def proportion_from_point(self, point) -> float:
+        self.throw_error_if_no_points()
+        p = self._local(point)
+        num_curves = self.get_num_curves()
+        total_length = self.get_arc_length()
+        target_length = 0
+        for n in range(num_curves):
+            control_points = self._points[4 * n:4 * (n + 1)]
+            length = self.get_nth_curve_length(n)
+            proportions = mm.proportions_along_bezier_curve_for_point(p, control_points)
+            if len(proportions) > 0:
+                target_length += length * max(proportions)
+                break
+            target_length += length
+        else:
+            raise ValueError(f"Point {point} does not lie on this curve.")
+        return target_length / total_length
+
+    def get_anchors_and_handles(self) -> list:
+        return [self._world(self._points[i::4]) for i in range(4)]
+
+    def get_start_anchors_local(self) -> np.ndarray:
+        return self._points[::4]
+
+    def get_start_anchors(self):
+        return self._world(self._points[::4])
+
+    def get_end_anchors(self):
+        return self._world(self._points[3::4])
+
+    def get_anchors(self):
+        return self._world(self._anchor_array())
+
+    def get_arc_length(self, sample_points_per_curve: int | None = None) -> float:
+        return sum(self.get_nth_curve_length(n, sample_points_per_curve) for n in range(self.get_num_curves()))
+
+    def get_num_points(self) -> int:
+        return len(self._points)
+
+    def insert_n_curves(self, n: int) -> VMobject:
+        new_path_point = self._points[-1] if self.has_new_path_started() else None
+        new_points = self.insert_n_curves_to_point_list(n, self._points)
+        if new_path_point is not None:
+            new_points = np.concatenate([new_points, [new_path_point]])
+        return self._set_points(new_points)
+
+    def insert_n_curves_to_point_list(self, n: int, points) -> np.ndarray:
+        if len(points) == 1:
+            return np.repeat(points, 4 * n, 0)
+        bezier_tuples = self.get_cubic_bezier_tuples_from_points(points)
+        new_bezier_tuples = mm.bezier_remap(bezier_tuples, len(bezier_tuples) + n)
+        return new_bezier_tuples.reshape(-1, 3)
+
+    def _become_partial(self, vmobject: VMobject, a: float, b: float) -> VMobject:
+        """Manim's `pointwise_become_partial`: the part of `vmobject` from proportion `a`
+        to `b` of its curves. Internal: the public name is a Manim idiom (M4)."""
+        if a <= 0 and b >= 1:
+            self._T = vmobject._T
+            return self._set_points(vmobject._points)
+        num_curves = vmobject.get_num_curves()
+        if num_curves == 0:
+            return self
+        lower_index, lower_residue = mm.integer_interpolate(0, num_curves, a)
+        upper_index, upper_residue = mm.integer_interpolate(0, num_curves, b)
+        vp = vmobject._points.copy()
+        if lower_index == upper_index:
+            points = mm.partial_bezier_points(vp[4 * lower_index:4 * (lower_index + 1)], lower_residue, upper_residue)
+        else:
+            points = np.empty((4 * (upper_index - lower_index + 1), 3))
+            points[:4] = mm.partial_bezier_points(vp[4 * lower_index:4 * (lower_index + 1)], lower_residue, 1)
+            points[4:-4] = vp[4 * (lower_index + 1):4 * upper_index]
+            points[-4:] = mm.partial_bezier_points(vp[4 * upper_index:4 * (upper_index + 1)], 0, upper_residue)
+        self._T = vmobject._T
+        return self._set_points(points)
+
+    def get_subcurve(self, a: float, b: float) -> VMobject:
+        if self.is_closed() and a > b:
+            vmob = self.copy()
+            vmob._become_partial(self, a, 1)
+            vmob2 = self.copy()
+            vmob2._become_partial(self, 0, b)
+            vmob.append_vectorized_mobject(vmob2)
+        else:
+            vmob = self.copy()
+            vmob._become_partial(self, a, b)
+        return vmob
+
+    def get_direction(self) -> str:
+        return mm.shoelace_direction(self._points[::4])
+
+    def reverse_direction(self) -> VMobject:
+        return self._set_points(self._points[::-1])
+
+    def force_direction(self, target_direction: str) -> VMobject:
+        if target_direction not in ("CW", "CCW"):
+            raise ValueError('Invalid input for force_direction. Use "CW" or "CCW"')
+        if self.get_direction() != target_direction:
+            self.reverse_direction()
+        return self
+
+
+__all__ = ["VMobject"]
