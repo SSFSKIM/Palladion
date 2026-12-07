@@ -5,6 +5,11 @@
 // test only: pld_eval never links it).
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <map>
 
 #include "palladion/eval/glyph_nodes.h"
@@ -384,6 +389,106 @@ TEST(GlyphNodes, TheWireLeavesAGlyphsItemUnbound) {
   ir::Diagnostics d;
   EXPECT_FALSE(ir::PackageBuild::from_wire(s.wire(), d));
   EXPECT_NE(messages(d).find("only the build writes"), std::string::npos) << messages(d);
+}
+
+}  // namespace
+}  // namespace palladion::eval::test
+
+namespace palladion::eval::test {
+namespace {
+
+// The cost of glyph nodes at scale (composite, Empirical unknowns: 1e4-1e5 glyphs): build,
+// evaluator creation, one frame's snapshot and Tier 0 at 1080p, whole-node form against glyph
+// form. A measurement, run by hand under the machine's measurement lock:
+//   PLD_GLYPH_EQUATIONS=300 pld_eval_paths_test --gtest_also_run_disabled_tests --gtest_filter=*GlyphCost*
+TEST(GlyphCost, DISABLED_ManyEquations) {
+  using Clock = std::chrono::steady_clock;
+  const char* env = std::getenv("PLD_GLYPH_EQUATIONS");
+  const int count = env ? std::atoi(env) : 300;
+  Typeset ts(kTex);
+  const int cols = int(std::ceil(std::sqrt(count * 16.0 / 9.0)));
+  const int rows = (count + cols - 1) / cols;
+  const double cell = std::min(8.0 * 16 / 9 / cols, 8.0 / rows);
+  const double scale = cell / (kEm * ts.content().width * 1.1);
+  auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+  for (bool glyphs : {false, true}) {
+    Package s;
+    std::vector<std::uint32_t> eqs;
+    for (int i = 0; i < count; ++i) {
+      const double x = -8.0 * 16 / 18 + cell * (i % cols), y = 4 - cell * (i / cols + 0.5);
+      const auto e = equation(s, kTex, ts, glyphs, "eq" + std::to_string(i), {x, y});
+      s.base(e, P::Scale, constant({scale, scale, 1}));
+      eqs.push_back(e);
+    }
+    const auto t0 = Clock::now();
+    const auto wire = s.wire();
+    const auto t1 = Clock::now();
+    ir::Diagnostics d;
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+                ir::bake_stage(*pb, d))
+        << messages(d);
+    const auto ta = Clock::now();
+    for (auto e : eqs) ASSERT_TRUE(typeset_stage(*pb, e, ts, d)) << messages(d);  // the stand-in, timed apart
+    const auto tb = Clock::now();
+    ASSERT_TRUE(ir::entity_stage(*pb, d));
+    auto built = pb->finish(d);
+    ASSERT_TRUE(built) << messages(d);
+    const auto t2 = Clock::now();
+    Built b;
+    b.file = std::move(built->file);
+    b.container = ir::parse_container(b.file, ir::Verify::Full, d);
+    ASSERT_TRUE(b.container);
+    auto ev = SceneEvaluator::create(*b.container, d);
+    ASSERT_TRUE(ev) << messages(d);
+    const auto t3 = Clock::now();
+    // One frame, six times: the first warms the pool and the caches, the median of the rest is reported.
+    std::array<std::vector<double>, 4> frame;  // snapshot, display list, strips, resolve
+    std::uint32_t draws = 0;
+    std::map<std::string, std::span<const std::uint8_t>> by_hash;
+    for (std::size_t i = 0; i < b.container->resources.size(); ++i)
+      by_hash[b.container->resources[i].hash.hex()] = b.container->resource(i);
+    render::tier0::ThreadPool pool(0);
+    for (int rep = 0; rep < 6; ++rep) {
+      const auto t3a = Clock::now();
+      const auto snap = snapshot_of(*ev, 0);
+      const auto t4 = Clock::now();
+      render::tier0::OverlayLists lists;
+      render::tier0::overlay_lists(
+          root(snap), 1920, 1080,
+          [&](const S::Hash256& hh) {
+            ir::Hash x;
+            std::copy(hh.bytes()->begin(), hh.bytes()->end(), x.bytes.begin());
+            return by_hash.at(x.hex());
+          },
+          render::tier0::kFlattenTolerance, lists);
+      const auto t5 = Clock::now();
+      render::tier0::StripBuilder builder(pool);
+      render::tier0::StripBuffer sb;
+      builder.build(lists.steps.at(0), {render::tier0::Mode::Hybrid64, 64, nullptr}, sb);
+      const auto t6 = Clock::now();
+      render::tier0::Overlay o;
+      render::tier0::resolve(sb, pool, o);
+      const auto t7 = Clock::now();
+      draws = root(snap).overlay()->steps()->Get(0)->draws()->size();
+      if (rep == 0) continue;
+      frame[0].push_back(ms(t3a, t4));
+      frame[1].push_back(ms(t4, t5));
+      frame[2].push_back(ms(t5, t6));
+      frame[3].push_back(ms(t6, t7));
+    }
+    auto median = [](std::vector<double> v) {
+      std::sort(v.begin(), v.end());
+      return v[v.size() / 2];
+    };
+    std::printf(
+        "%s: %d equations, %zu nodes, %u draws, package %zu bytes | wire %.1f ms, build %.1f ms (typeset stand-in "
+        "%.1f ms apart), evaluator %.1f ms, "
+        "and per frame (median of 5) snapshot %.1f ms, display list %.1f ms, strips %.1f ms, resolve %.1f ms\n",
+        glyphs ? "glyph form" : "whole form", count, s.pkg->composition->nodes.size(),
+        draws, b.file.size(), ms(t0, t1), ms(t1, ta) + ms(tb, t2), ms(ta, tb), ms(t2, t3), median(frame[0]),
+        median(frame[1]), median(frame[2]), median(frame[3]));
+  }
 }
 
 }  // namespace
