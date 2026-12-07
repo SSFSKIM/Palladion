@@ -19,6 +19,10 @@ const FormatInfo& formatInfo(Format f) {
         /* RG32Float      */ {8, false, false, true, "rg32float"},
         /* RGBA32Float    */ {16, false, false, true, "rgba32float"},
         /* Depth32Float   */ {4, true, false, false, "depth32float"},
+        /* BGRA8Unorm     */ {4, false, false, false, "bgra8unorm"},
+        /* RG8Unorm       */ {2, false, false, false, "rg8unorm"},
+        /* R16Unorm       */ {2, false, false, false, "r16unorm"},
+        /* RG16Unorm      */ {4, false, false, false, "rg16unorm"},
     };
     return table[static_cast<uint32_t>(f)];
 }

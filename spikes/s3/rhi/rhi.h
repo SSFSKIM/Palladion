@@ -18,6 +18,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -34,6 +35,10 @@ enum class Format : uint32_t {
     R16Uint, RG16Uint, R16Float, RG16Float, RGBA16Float,
     R32Uint, R32Float, RG32Float, RGBA32Float,
     Depth32Float,
+    // Video-surface layouts (enc-mac): what hardware video encoders read. BGRA8Unorm is the 8-bit RGB surface (CoreVideo
+    // 'BGRA'); R8Unorm + RG8Unorm and R16Unorm + RG16Unorm are the Y' and CbCr planes of 8-bit and 10-bit 4:2:0
+    // biplanar Y'CbCr ('420v', 'x420': 10-bit codes in the high bits of 16).
+    BGRA8Unorm, RG8Unorm, R16Unorm, RG16Unorm,
 };
 
 struct FormatInfo {
@@ -265,6 +270,13 @@ struct MemoryStats {
 
 using SubmitSerial = uint64_t;
 
+// Memory owned outside the device that another engine of the machine reads without a copy: the hardware video
+// encoder's input surfaces. Metal: `handle` is an IOSurfaceRef and `plane` one of its planes.
+struct ExternalImage {
+    void* handle = nullptr;
+    uint32_t plane = 0;
+};
+
 class Device {
 public:
     virtual ~Device() = default;
@@ -279,6 +291,18 @@ public:
     virtual RenderPipeline* createRenderPipeline(const RenderPipelineDesc&) = 0;   // null + message on stderr if rejected
     virtual ComputePipeline* createComputePipeline(const ComputePipelineDesc&) = 0;
 
+    // Wraps an external image as a single-sample texture (render attachment, sampled, copy source, storage, as desc.usage
+    // says; never kTexCopyDst). desc.format and size must match the plane's layout, which the backend checks. The texture
+    // references the image's memory, not its owner's recycling, so it may be created once per image and kept across the
+    // owner's reuse cycles. Contract of a hand-off to the image's consumer (the hardware encoder):
+    //  * the renderer writes the texture only while it holds the image from its owner (a surface acquired from the
+    //    encoder's pool and not yet handed off); the texture alone does not keep the image out of the pool;
+    //  * the image is handed to the consumer only after the last submission writing it completed (wait or
+    //    notifyCompleted): the consumer takes no GPU fence;
+    //  * the image is written again only after the owner hands it out again (the consumer releases it when done reading).
+    // Null if the backend has no import for this kind of image.
+    virtual Texture* importTexture(const TextureDesc&, const ExternalImage&) { return nullptr; }
+
     // Destruction is deferred until every submission made so far has completed.
     virtual void destroy(Texture*) = 0;
     virtual void destroy(Buffer*) = 0;
@@ -292,6 +316,11 @@ public:
     virtual CommandEncoder* beginCommands() = 0;
     virtual SubmitSerial submit(CommandEncoder*) = 0;
     virtual void wait(SubmitSerial) = 0;          // blocks until that submission and all earlier ones completed
+    // Calls fn on a device-owned thread once that submission and all earlier ones completed, without blocking the
+    // caller: the hand-off of a finished frame to a consumer outside the GPU queue (the hardware encoder). fn must not
+    // call into the Device. Callbacks run one at a time, each once, in no promised order across serials (a consumer that
+    // needs order keeps its own queue: when serial s completed, so did every earlier one). Default: wait, then call.
+    virtual void notifyCompleted(SubmitSerial s, std::function<void()> fn) { wait(s); fn(); }
 
     // Readback: valid after wait() on the submission that wrote the buffer; unmap before reusing it as a copy target.
     virtual const void* mapRead(Buffer*) = 0;
@@ -309,6 +338,7 @@ public:
 struct DeviceOptions {
     bool validation = true;     // Vulkan: Khronos validation + synchronization validation when the layer is present
     const char* adapterHint = "";  // Vulkan: substring of the wanted device name ("" = first discrete, else first)
+    bool timestamps = true;     // false: caps().timestamps is false (no GPU timing, so callers that wait to read timestamps do not)
 };
 
 // Each backend translation unit defines one of these; a build links the ones its platform has.
