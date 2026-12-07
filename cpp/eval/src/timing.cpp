@@ -1,0 +1,484 @@
+// The timing solve's build stage: the package's timing as an integer problem on the
+// frame grid, its feasibility in continuous time and on the grid, and diagnostics
+// that name the requirements of a conflicting cycle (timing.h).
+#include "palladion/eval/timing.h"
+
+#include <cinttypes>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <numeric>
+#include <string>
+
+#include "palladion/eval/time.h"
+
+namespace palladion::eval {
+
+using timing::Int128;
+
+namespace {
+
+namespace S = palladion::schema;
+
+constexpr std::int64_t kMinFlicks = std::numeric_limits<std::int64_t>::min();
+constexpr std::int64_t kMaxFlicks = std::numeric_limits<std::int64_t>::max();
+constexpr std::int64_t kLimit = std::int64_t(1) << 48;
+constexpr std::int64_t kMaxRateTerm = std::int64_t(1) << 20;
+constexpr std::uint32_t kMaxIntervals = 1u << 20;
+constexpr double kMaxWeight = 256.0;
+constexpr Int128 kInf = Int128(1) << 124;
+
+/// Why a difference bound exists, for naming a conflicting cycle.
+enum class Why : std::uint8_t {
+  IntervalMin,    // an interval lasts at least its min (or 0)
+  IntervalMax,    // ... at most its max
+  ParallelEnd,    // a parallel group ends at or after a child (index: the child)
+  AfterStart,     // an interval's start is at or after the scene start
+  CueAt,          // a cue sits at its frame (both directions)
+  ConstraintLo,   // t_b - t_a >= lo
+  ConstraintHi,   // t_b - t_a <= hi
+};
+
+/// x[b] - x[a] <= weight, in ticks (exact, continuous) and in frames (the grid).
+struct Arc {
+  std::uint32_t a, b;
+  Int128 ticks;
+  std::int64_t frames;
+  Why why;
+  std::uint32_t index;  // the interval, cue or constraint
+  std::uint32_t group = 0;  // ParallelEnd: the group
+};
+
+struct UnionFind {
+  std::vector<std::uint32_t> parent;
+  explicit UnionFind(std::uint32_t n) : parent(n) { std::iota(parent.begin(), parent.end(), 0u); }
+  std::uint32_t find(std::uint32_t v) {
+    while (parent[v] != v) v = parent[v] = parent[parent[v]];
+    return v;
+  }
+  void unite(std::uint32_t a, std::uint32_t b) {
+    a = find(a);
+    b = find(b);
+    if (a != b) parent[std::max(a, b)] = std::min(a, b);  // the smaller anchor represents
+  }
+};
+
+bool unbounded(std::int64_t v) { return v == kMinFlicks || v == kMaxFlicks; }
+bool in_limit(std::int64_t v) { return v >= -kLimit && v <= kLimit; }
+
+std::string seconds(std::int64_t flicks) {
+  char buf[48];
+  std::snprintf(buf, sizeof buf, "%.9g s", FrameGrid::seconds(flicks));
+  return buf;
+}
+
+std::string frames(std::int64_t n) { return std::to_string(n) + (n == 1 ? " frame" : " frames"); }
+
+class Solver {
+ public:
+  Solver(const S::ScenePackage& pkg, ir::Diagnostics& d)
+      : pkg_(pkg), d_(d), grid_(pkg.frame_rate()->num(), pkg.frame_rate()->den()) {}
+
+  std::optional<SolvedTiming> run();
+
+ private:
+  const S::Timing* timing() const { return pkg_.composition()->timing(); }
+  const S::Interval& interval(std::uint32_t i) const { return *timing()->intervals()->Get(i); }
+  std::uint32_t interval_count() const {
+    return timing() && timing()->intervals() ? timing()->intervals()->size() : 0;
+  }
+  std::uint32_t start_of(std::uint32_t i) const { return 1 + 2 * i; }
+  std::uint32_t end_of(std::uint32_t i) const { return 2 + 2 * i; }
+
+  bool invalid(const std::string& what, const S::Provenance* where = nullptr) {
+    ir::Diagnostic& diag = d_.add(ir::code("PACKAGE_INVALID"), "timing: " + what);
+    locate(diag, where, -1);
+    return false;
+  }
+  void locate(ir::Diagnostic& diag, const S::Provenance* where, std::int32_t node) const {
+    if (where) {
+      if (where->file()) diag.file = where->file()->str();
+      diag.line = where->line();
+    }
+    const auto* nodes = pkg_.composition()->nodes();
+    if (node >= 0 && nodes && std::uint32_t(node) < nodes->size()) diag.node_id = nodes->Get(node)->id();
+  }
+
+  bool check();
+  std::optional<std::uint32_t> anchor(const S::TimeAnchor& a, bool bounded, const S::Constraint& c);
+  void build();
+  /// Shortest paths in y = -x from the scene start; a negative cycle as arcs, in order.
+  std::optional<std::vector<Int128>> paths(bool on_grid, std::vector<std::uint32_t>& cycle) const;
+
+  std::string name_interval(std::uint32_t i) const;
+  std::string name_anchor(const S::TimeAnchor& a) const;
+  std::string describe(const Arc& arc) const;
+  const S::Provenance* provenance(const Arc& arc, std::int32_t& node) const;
+  void report(const std::vector<std::uint32_t>& cycle, bool grid);
+
+  const S::ScenePackage& pkg_;
+  ir::Diagnostics& d_;
+  FrameGrid grid_;
+  std::int64_t q_ = 1, r_ = 1;  // a frame is q ticks, a Flick r ticks
+  std::uint32_t anchors_ = 1;
+  std::vector<std::int64_t> cue_frame_;  // per cue, when used
+  std::vector<std::uint32_t> var_;       // anchor -> variable
+  std::uint32_t variables_ = 0;
+  std::vector<Arc> arcs_;
+  timing::Problem problem_;
+};
+
+bool Solver::check() {
+  const std::int64_t num = grid_.num(), den = grid_.den();
+  const std::string rate = std::to_string(num) + "/" + std::to_string(den);
+  if (num > kMaxRateTerm || den > kMaxRateTerm)
+    return invalid("the frame rate " + rate + " has a term above 2^20; reduce the fraction");
+  if (num < den || num > 1000 * den) return invalid("the frame rate " + rate + " is outside [1, 1000] fps");
+  if (num / std::gcd(kFlicksPerSecond * den, num) > 1024)
+    return invalid("a frame at " + rate + " fps is not a whole number of 1/1024 Flicks");
+  const std::uint32_t n = interval_count();
+  if (n > kMaxIntervals) return invalid("more than 2^20 intervals");
+  if (n == 0) return true;
+  if (timing()->root() >= n) return invalid("the root interval " + std::to_string(timing()->root()) + " does not exist");
+  std::vector<std::int64_t> parent(n, -1);
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::Interval& iv = interval(i);
+    const auto* where = iv.provenance();
+    const std::string who = name_interval(i);
+    if (!(unbounded(iv.min()) || in_limit(iv.min())) || iv.min() == kMaxFlicks ||
+        !(unbounded(iv.max()) || in_limit(iv.max())) || iv.max() == kMinFlicks)
+      return invalid(who + ": a bound beyond +-2^48 Flicks; leave it unbounded instead", where);
+    if (iv.preferred() < 0 || iv.preferred() > kLimit)
+      return invalid(who + ": the preferred duration is outside [0, 2^48] Flicks", where);
+    if (iv.min() > iv.preferred() || iv.preferred() > iv.max())
+      return invalid(who + ": the bounds do not satisfy min <= preferred <= max", where);
+    if (!(iv.weight() >= 0.0 && iv.weight() <= kMaxWeight))
+      return invalid(who + ": the weight is not in [0, 256]", where);
+    const auto* children = iv.children();
+    if (iv.group() == S::IntervalGroup::Leaf && children && children->size() > 0)
+      return invalid(who + " is a leaf with children", where);
+    if (iv.group() != S::IntervalGroup::Leaf && iv.group() != S::IntervalGroup::Sequential &&
+        iv.group() != S::IntervalGroup::Parallel)
+      return invalid(who + ": unknown group kind", where);
+    if (children)
+      for (std::uint32_t c : *children) {
+        if (c >= n) return invalid(who + ": child " + std::to_string(c) + " does not exist", where);
+        if (parent[c] >= 0 || c == timing()->root() || c == i)
+          return invalid(name_interval(c) + " has two parents, is the root's child or its own", where);
+        parent[c] = i;
+      }
+  }
+  // Each interval has at most one parent and the root none: a cycle would never reach a parentless one.
+  for (std::uint32_t i = 0; i < n; ++i) {
+    std::int64_t v = i;
+    for (std::uint32_t steps = 0; v >= 0; ++steps, v = parent[v])
+      if (steps > n) return invalid("the groups of " + name_interval(i) + " contain each other", interval(i).provenance());
+  }
+  if (const auto* cs = timing()->constraints())
+    for (const S::Constraint* c : *cs) {
+      if (!(unbounded(c->lo()) || in_limit(c->lo())) || c->lo() == kMaxFlicks ||
+          !(unbounded(c->hi()) || in_limit(c->hi())) || c->hi() == kMinFlicks)
+        return invalid("a constraint bound beyond +-2^48 Flicks; leave it unbounded instead", c->provenance());
+    }
+  return true;
+}
+
+std::optional<std::uint32_t> Solver::anchor(const S::TimeAnchor& a, bool bounded, const S::Constraint& c) {
+  switch (a.kind()) {
+    case S::TimeAnchorKind::SceneStart: return 0u;
+    case S::TimeAnchorKind::IntervalStart:
+    case S::TimeAnchorKind::IntervalEnd:
+      if (a.index() >= interval_count()) break;
+      return a.kind() == S::TimeAnchorKind::IntervalStart ? start_of(a.index()) : end_of(a.index());
+    case S::TimeAnchorKind::Cue: {
+      const auto* cues = pkg_.composition()->cues();
+      if (!cues || a.index() >= cues->size()) break;
+      const std::int64_t t = cues->Get(a.index())->time();
+      if (bounded && !in_limit(t)) {
+        invalid("cue '" + (cues->Get(a.index())->name() ? cues->Get(a.index())->name()->str() : "") +
+                    "' is beyond +-2^48 Flicks and a bounded constraint reads it",
+                c.provenance());
+        return std::nullopt;
+      }
+      return 1 + 2 * interval_count() + a.index();
+    }
+    default: break;
+  }
+  invalid("a constraint names a time anchor that does not exist", c.provenance());
+  return std::nullopt;
+}
+
+void Solver::build() {
+  const std::uint32_t n = interval_count();
+  const std::uint32_t cues = pkg_.composition()->cues() ? pkg_.composition()->cues()->size() : 0;
+  anchors_ = 1 + 2 * n + cues;
+  const std::int64_t num = grid_.num(), den = grid_.den();
+  const std::int64_t g = std::gcd(kFlicksPerSecond * den, num);
+  q_ = kFlicksPerSecond * den / g;
+  r_ = num / g;
+
+  // Which cues a bounded constraint reads: only those become variables.
+  std::vector<char> cue_used(cues, 0);
+  struct Ends {
+    std::uint32_t a, b;
+  };
+  std::vector<std::optional<Ends>> ends;
+  if (const auto* cs = timing()->constraints())
+    for (const S::Constraint* c : *cs) {
+      const bool bounded = c->lo() != kMinFlicks || c->hi() != kMaxFlicks;
+      const auto a = anchor(*c->a(), bounded, *c), b = anchor(*c->b(), bounded, *c);
+      ends.push_back(a && b ? std::optional<Ends>(Ends{*a, *b}) : std::nullopt);
+      for (const S::TimeAnchor* t : {c->a(), c->b()})
+        if (bounded && a && b && t->kind() == S::TimeAnchorKind::Cue) cue_used[t->index()] = 1;
+    }
+
+  // Anchors the structure makes equal share one variable.
+  UnionFind uf(anchors_);
+  if (n > 0) uf.unite(0, start_of(timing()->root()));
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::Interval& iv = interval(i);
+    const auto* ch = iv.children();
+    if (!ch) continue;
+    if (iv.group() == S::IntervalGroup::Sequential) {
+      std::uint32_t at = start_of(i);
+      for (std::uint32_t c : *ch) {
+        uf.unite(at, start_of(c));
+        at = end_of(c);
+      }
+      uf.unite(at, end_of(i));
+    } else if (iv.group() == S::IntervalGroup::Parallel) {
+      for (std::uint32_t c : *ch) uf.unite(start_of(i), start_of(c));
+    }
+  }
+  var_.assign(anchors_, 0);
+  std::vector<std::int64_t> number(anchors_, -1);
+  variables_ = 0;
+  for (std::uint32_t a = 0; a < anchors_; ++a) {
+    if (a > 2 * n && !cue_used[a - 1 - 2 * n]) continue;  // an unused cue
+    const std::uint32_t root = uf.find(a);
+    if (number[root] < 0) number[root] = variables_++;
+    var_[a] = std::uint32_t(number[root]);
+  }
+
+  auto add = [&](std::uint32_t a, std::uint32_t b, Int128 ticks, std::int64_t frames, Why why, std::uint32_t index,
+                 std::uint32_t group = 0) { arcs_.push_back({var_[a], var_[b], ticks, frames, why, index, group}); };
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::Interval& iv = interval(i);
+    const std::int64_t lo = std::max<std::int64_t>(iv.min(), 0);
+    // A duration bound is whole frames by definition (the nearest), in continuous time too.
+    const std::int64_t lo_frames = grid_.nearest_frame(lo);
+    add(end_of(i), start_of(i), -Int128(lo_frames) * q_, -lo_frames, Why::IntervalMin, i);
+    if (iv.max() != kMaxFlicks) {
+      const std::int64_t hi_frames = grid_.nearest_frame(iv.max());
+      add(start_of(i), end_of(i), Int128(hi_frames) * q_, hi_frames, Why::IntervalMax, i);
+    }
+    add(start_of(i), 0, 0, 0, Why::AfterStart, i);
+    if (iv.group() == S::IntervalGroup::Parallel && iv.children())
+      for (std::uint32_t c : *iv.children()) add(end_of(i), end_of(c), 0, 0, Why::ParallelEnd, c, i);
+  }
+  if (const auto* cs = timing()->constraints())
+    for (std::uint32_t k = 0; k < cs->size(); ++k) {
+      if (!ends[k]) continue;
+      const S::Constraint& c = *cs->Get(k);
+      const auto [a, b] = *ends[k];
+      if (c.lo() != kMinFlicks) add(b, a, -Int128(c.lo()) * r_, -grid_.frames_ceil(c.lo()), Why::ConstraintLo, k);
+      if (c.hi() != kMaxFlicks) add(a, b, Int128(c.hi()) * r_, grid_.frames_floor(c.hi()), Why::ConstraintHi, k);
+    }
+  cue_frame_.assign(cues, 0);
+  for (std::uint32_t j = 0; j < cues; ++j) {
+    if (!cue_used[j]) continue;
+    const std::int64_t f = grid_.nearest_frame(pkg_.composition()->cues()->Get(j)->time());
+    cue_frame_[j] = f;
+    const std::uint32_t at = 1 + 2 * n + j;
+    add(0, at, Int128(f) * q_, f, Why::CueAt, j);
+    add(at, 0, -Int128(f) * q_, -f, Why::CueAt, j);
+  }
+
+  problem_.variables = variables_;
+  problem_.scale = q_;
+  for (const Arc& arc : arcs_) problem_.bounds.push_back({arc.a, arc.b, arc.frames});
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::Interval& iv = interval(i);
+    const std::int64_t w = std::llround(iv.weight() * 65536.0);
+    if (w == 0 || var_[start_of(i)] == var_[end_of(i)]) continue;
+    problem_.terms.push_back({var_[start_of(i)], var_[end_of(i)], w, Int128(iv.preferred()) * r_});
+  }
+}
+
+std::optional<std::vector<Int128>> Solver::paths(bool on_grid, std::vector<std::uint32_t>& cycle) const {
+  // y = -x: x[b] - x[a] <= w is y[a] <= y[b] + w, an arc b -> a.
+  const std::uint32_t n = variables_;
+  std::vector<Int128> y(n, kInf);
+  std::vector<std::uint32_t> pred(n, 0);
+  y[0] = 0;
+  std::int64_t last = -1;
+  for (std::uint32_t pass = 0; pass <= n; ++pass) {
+    last = -1;
+    for (std::uint32_t k = 0; k < arcs_.size(); ++k) {
+      const Arc& arc = arcs_[k];
+      const Int128 w = on_grid ? Int128(arc.frames) : arc.ticks;
+      if (y[arc.b] != kInf && y[arc.b] + w < y[arc.a]) {
+        y[arc.a] = y[arc.b] + w;
+        pred[arc.a] = k;
+        last = arc.a;
+      }
+    }
+    if (last < 0) return y;
+  }
+  // Still relaxing after n passes: walk back n steps into the cycle, then around it.
+  std::uint32_t v = std::uint32_t(last);
+  for (std::uint32_t i = 0; i < n; ++i) v = arcs_[pred[v]].b;
+  const std::uint32_t start = v;
+  do {
+    cycle.push_back(pred[v]);
+    v = arcs_[pred[v]].b;
+  } while (v != start);
+  std::reverse(cycle.begin(), cycle.end());  // in the direction the requirements chain
+  return std::nullopt;
+}
+
+std::string Solver::name_interval(std::uint32_t i) const {
+  const S::Interval& iv = interval(i);
+  std::string s = iv.label() && iv.label()->size() ? "interval '" + iv.label()->str() + "'"
+                                                   : "interval " + std::to_string(i);
+  if (const auto* p = iv.provenance(); p && p->file()) s += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
+  return s;
+}
+
+std::string Solver::name_anchor(const S::TimeAnchor& a) const {
+  switch (a.kind()) {
+    case S::TimeAnchorKind::SceneStart: return "the scene start";
+    case S::TimeAnchorKind::IntervalStart: return "the start of " + name_interval(a.index());
+    case S::TimeAnchorKind::IntervalEnd: return "the end of " + name_interval(a.index());
+    case S::TimeAnchorKind::Cue: {
+      const auto* c = pkg_.composition()->cues()->Get(a.index());
+      return "cue '" + (c->name() ? c->name()->str() : "") + "'";
+    }
+    default: return "?";
+  }
+}
+
+std::string Solver::describe(const Arc& arc) const {
+  switch (arc.why) {
+    case Why::IntervalMin: {
+      const S::Interval& iv = interval(arc.index);
+      return iv.min() > 0 ? name_interval(arc.index) + " lasts at least " + frames(-arc.frames) + " (min " +
+                                seconds(iv.min()) + ", to the nearest frame)"
+                          : name_interval(arc.index) + " ends no earlier than it starts";
+    }
+    case Why::IntervalMax:
+      return name_interval(arc.index) + " lasts at most " + frames(arc.frames) + " (max " +
+             seconds(interval(arc.index).max()) + ", to the nearest frame)";
+    case Why::ParallelEnd:
+      return "parallel group " + name_interval(arc.group) + " ends no earlier than its child " + name_interval(arc.index);
+    case Why::AfterStart: return name_interval(arc.index) + " starts at or after the scene start";
+    case Why::CueAt: {
+      const auto* c = pkg_.composition()->cues()->Get(arc.index);
+      return "cue '" + (c->name() ? c->name()->str() : "") + "' is at frame " + std::to_string(cue_frame_[arc.index]) +
+             " (" + seconds(c->time()) + ", to the nearest frame)";
+    }
+    case Why::ConstraintLo:
+    case Why::ConstraintHi: {
+      const S::Constraint& c = *timing()->constraints()->Get(arc.index);
+      std::string s = c.label() && c.label()->size() ? "constraint '" + c.label()->str() + "'"
+                                                     : "constraint " + std::to_string(arc.index);
+      if (const auto* p = c.provenance(); p && p->file()) s += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
+      s += ": " + name_anchor(*c.b()) + " minus " + name_anchor(*c.a());
+      s += arc.why == Why::ConstraintLo ? " is at least " + seconds(c.lo()) : " is at most " + seconds(c.hi());
+      return s;
+    }
+  }
+  return "?";
+}
+
+const S::Provenance* Solver::provenance(const Arc& arc, std::int32_t& node) const {
+  node = -1;
+  switch (arc.why) {
+    case Why::ConstraintLo:
+    case Why::ConstraintHi: return timing()->constraints()->Get(arc.index)->provenance();
+    case Why::CueAt: return nullptr;
+    default: {
+      const S::Interval& iv = interval(arc.why == Why::ParallelEnd ? arc.group : arc.index);
+      node = iv.node();
+      return iv.provenance();
+    }
+  }
+}
+
+void Solver::report(const std::vector<std::uint32_t>& cycle, bool grid) {
+  // Point at a constraint of the cycle if it has one (on the grid, a rounded one).
+  auto rounded = [&](const Arc& arc) { return Int128(arc.frames) * q_ != arc.ticks; };
+  std::int64_t at = -1;
+  for (int pass = 0; pass < 2 && at < 0; ++pass)
+    for (std::uint32_t k : cycle) {
+      const Arc& arc = arcs_[k];
+      const bool constraint = arc.why == Why::ConstraintLo || arc.why == Why::ConstraintHi;
+      if ((!grid || rounded(arc)) && (constraint || pass == 1)) {
+        at = k;
+        break;
+      }
+    }
+  if (at < 0) at = cycle.front();
+  std::string message;
+  if (grid) {
+    char rate[64];
+    std::snprintf(rate, sizeof rate, "%" PRId64 "/%" PRId64, grid_.num(), grid_.den());
+    message = std::string("on the frame grid of ") + rate +
+              " fps these requirements cannot all hold, though they can in continuous time, because a "
+              "constraint's bounds round inward to whole frames:";
+  } else {
+    message = "these timing requirements contradict each other:";
+  }
+  for (std::uint32_t k : cycle) {
+    message += "\n  - " + describe(arcs_[k]);
+    if (grid && rounded(arcs_[k])) message += " [not a whole number of frames]";
+  }
+  ir::Diagnostic& diag = d_.add(grid ? ir::code("GRID_INFEASIBLE") : ir::code("TIMING_CONFLICT"), message);
+  std::int32_t node = -1;
+  const S::Provenance* where = provenance(arcs_[at], node);
+  locate(diag, where, node);
+}
+
+std::optional<SolvedTiming> Solver::run() {
+  if (!pkg_.composition()) return SolvedTiming{};
+  if (!check()) return std::nullopt;
+  const std::uint32_t n = interval_count();
+  if (n == 0) return SolvedTiming{};
+  const std::size_t before = d_.items().size();
+  build();
+  if (d_.items().size() != before) return std::nullopt;
+
+  std::vector<std::uint32_t> cycle;
+  if (!paths(false, cycle)) {
+    report(cycle, false);
+    return std::nullopt;
+  }
+  std::optional<std::vector<Int128>> y = paths(true, cycle);
+  if (!y) {
+    report(cycle, true);
+    return std::nullopt;
+  }
+  std::vector<std::int64_t> x(variables_);
+  for (std::uint32_t v = 0; v < variables_; ++v) x[v] = -std::int64_t((*y)[v]);  // every variable is reached
+  x = timing::optimize(problem_, std::move(x));
+  const std::int64_t last = grid_.frames_floor(kLimit);
+  for (std::int64_t v : x)
+    if (v > last) {
+      invalid("the solved timeline reaches beyond 2^48 Flicks (about 4.6 days)");
+      return std::nullopt;
+    }
+
+  SolvedTiming out;
+  out.intervals.reserve(n);
+  for (std::uint32_t i = 0; i < n; ++i) out.intervals.emplace_back(x[var_[start_of(i)]], x[var_[end_of(i)]]);
+  out.duration = out.intervals[timing()->root()].end();
+  return out;
+}
+
+}  // namespace
+
+std::optional<SolvedTiming> solve_timing(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) {
+  return Solver(package, diagnostics).run();
+}
+
+}  // namespace palladion::eval

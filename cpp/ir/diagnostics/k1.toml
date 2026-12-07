@@ -14,6 +14,11 @@ severity = "error"
 summary = "The timing constraints can be met in continuous time but not on the scene's frame grid."
 fix = "Widen the named constraint by at least one frame, or make its offset a whole number of frames at the scene's frame rate."
 
+[TIMING_CONFLICT]
+severity = "error"
+summary = "The scene's hard timing requirements contradict each other: the named cycle of them cannot all hold."
+fix = "Relax one requirement of the cycle: widen a constraint's or an interval's bounds, or remove a constraint."
+
 [AMBIGUOUS_PREDECESSOR]
 severity = "error"
 summary = "from_current() has two latest writers that end at or before the clip's start and are not ordered."

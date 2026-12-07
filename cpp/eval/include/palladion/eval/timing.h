@@ -1,0 +1,100 @@
+// The timing solve (root I3; C1 FD3 step 4, FD6): a build stage that places every
+// timing interval of a package on the scene's frame grid, once, so a closed package
+// carries solved times and nothing downstream solves (FD3).
+//
+// The problem. Each interval has a start and an end; the scene start is 0. A
+// Sequential group's children run back to back from its start and it ends with the
+// last; a Parallel group starts its children with itself and ends at or after each
+// of them (at the last child's end unless a requirement holds it later, the gap a
+// hold). Every time is at or after the scene start, every interval ends no earlier
+// than it starts, the root interval starts at the scene start, and a cue sits at the
+// frame nearest its time.
+//   - A constraint t_b - t_a in [lo, hi] is hard and exact: on the grid its bounds
+//     round inward (ceil lo, floor hi frames).
+//   - An interval's [min, max] is hard, each bound taken to the nearest frame: a
+//     duration is a visual event's length, which is whole frames, the way a cue's
+//     time is the nearest frame. So only a constraint's rounding can make timing that
+//     holds in continuous time fail on the grid.
+//   - Minimised: sum over intervals of weight * (duration - preferred)^2, durations
+//     in whole frames and `preferred` exact in frames. Weights are taken in steps of
+//     2^-16 and must lie in [0, 256].
+//   - Ties: the result is the earliest optimal placement, the optimum every time of
+//     which is as early as any optimum allows. It exists and is unique because the
+//     optimal set of this problem is closed under taking the earlier of two optima
+//     time by time (it is L-natural-convex). Deciding ties one time at a time in
+//     ascending NodeId order, each as early as it can be, gives exactly this result,
+//     and so does any other order: the answer depends on the timing alone, never on
+//     input order or ids.
+// Failures: TIMING_CONFLICT names a cycle of requirements that contradict each other
+// in continuous time (durations and cues already on the grid); GRID_INFEASIBLE names
+// the rounded constraints of a cycle that holds in continuous time but not on the
+// grid (a hard half-frame offset is the smallest case); PACKAGE_INVALID a malformed table or a bound outside the limits
+// below. Arithmetic is exact (integers, 128-bit where needed).
+//
+// Limits, which keep every product within 128 bits: a finite bound, a preferred
+// duration, a cue a bounded constraint reads and the solved timeline are within
+// +-2^48 Flicks (about 4.6 days), the extremes of int64 being unbounded; the frame
+// rate is 1 to 1000 fps, num and den at most 2^20, its frame a whole number of
+// 1/1024 Flicks (every standard rate's is a whole number of Flicks); at most 2^20
+// intervals.
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+struct SolvedTiming {
+  /// Parallel to Timing.intervals: [start, end) in frames.
+  std::vector<schema::SolvedInterval> intervals;
+  /// The root interval's end, in frames; 0 for a scene without intervals.
+  std::int64_t duration = 0;
+};
+
+std::optional<SolvedTiming> solve_timing(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// The integer problem the solve reduces a package's timing to, for the solver's
+/// own tests (optimality against exhaustive search).
+namespace timing {
+
+using Int128 = __int128;
+
+/// A hard requirement x[b] - x[a] <= c, frames.
+struct Bound {
+  std::uint32_t a = 0, b = 0;
+  std::int64_t c = 0;
+};
+
+/// weight * (x[end] - x[start] - target / scale)^2, the cost of one interval's
+/// duration; target / scale is the preferred duration in frames.
+struct Term {
+  std::uint32_t start = 0, end = 0;
+  std::int64_t weight = 0;
+  Int128 target = 0;
+};
+
+struct Problem {
+  std::uint32_t variables = 1;  // variable 0 is fixed at 0
+  std::vector<Bound> bounds;
+  std::vector<Term> terms;
+  std::int64_t scale = 1;
+};
+
+/// scale^2 times the cost of `x` (exact for the small instances tests enumerate).
+Int128 objective(const Problem& problem, std::span<const std::int64_t> x);
+bool feasible(const Problem& problem, std::span<const std::int64_t> x);
+
+/// The earliest optimum, from a feasible point with x[0] = 0.
+std::vector<std::int64_t> optimize(const Problem& problem, std::vector<std::int64_t> x);
+
+/// The earliest feasible point (x[0] = 0, every variable reachable from 0), or
+/// nothing when the bounds contradict each other.
+std::optional<std::vector<std::int64_t>> earliest(const Problem& problem);
+
+}  // namespace timing
+
+}  // namespace palladion::eval

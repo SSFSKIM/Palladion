@@ -1,0 +1,606 @@
+// The timing solve (K1.c, G2): the fixtures of G2 (a conflicting cycle named,
+// GRID_INFEASIBLE on a hard half-frame offset, whole frames in the odd-sum case, two
+// runs equal), optimality against exhaustive search, invariance under input order,
+// and the earliest optimum as the tie-break.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <random>
+
+#include "palladion/eval/time.h"
+#include "palladion/eval/timing.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+namespace {
+
+namespace S = palladion::schema;
+using timing::Int128;
+
+constexpr std::int64_t kUnboundedLo = std::numeric_limits<std::int64_t>::min();
+constexpr std::int64_t kUnboundedHi = std::numeric_limits<std::int64_t>::max();
+
+/// A package with a timing table, at `fps` frames per second.
+struct Timeline {
+  std::unique_ptr<S::ScenePackageT> pkg = std::make_unique<S::ScenePackageT>();
+  std::int64_t frame;  // Flicks per frame
+
+  explicit Timeline(std::int64_t fps = 60) : frame(kFlicksPerSecond / fps) {
+    pkg->schema_version = ir::kSchemaVersion;
+    pkg->frame_rate = std::make_unique<S::Rational>(fps, 1);
+    pkg->composition = std::make_unique<S::CompositionT>();
+    pkg->composition->timing = std::make_unique<S::TimingT>();
+  }
+  S::TimingT& t() { return *pkg->composition->timing; }
+
+  std::uint32_t interval(std::int64_t min, std::int64_t pref, std::int64_t max, double weight = 1.0,
+                         S::IntervalGroup group = S::IntervalGroup::Leaf, std::vector<std::uint32_t> children = {},
+                         std::string label = {}) {
+    auto iv = std::make_unique<S::IntervalT>();
+    iv->min = min;
+    iv->preferred = pref;
+    iv->max = max;
+    iv->weight = weight;
+    iv->group = group;
+    iv->children = std::move(children);
+    iv->label = std::move(label);
+    iv->provenance = std::make_unique<S::ProvenanceT>();
+    iv->provenance->file = "scene.py";
+    iv->provenance->line = 100 + std::uint32_t(t().intervals.size());
+    t().intervals.push_back(std::move(iv));
+    return std::uint32_t(t().intervals.size() - 1);
+  }
+  std::uint32_t fixed(std::int64_t flicks, std::string label = {}) {
+    return interval(flicks, flicks, flicks, 1.0, S::IntervalGroup::Leaf, {}, std::move(label));
+  }
+  std::uint32_t elastic(std::int64_t pref, std::string label = {}, double weight = 1.0) {
+    return interval(0, pref, kUnboundedHi, weight, S::IntervalGroup::Leaf, {}, std::move(label));
+  }
+  std::uint32_t seq(std::vector<std::uint32_t> children, std::string label = {}) {
+    return interval(0, 0, kUnboundedHi, 0.0, S::IntervalGroup::Sequential, std::move(children), std::move(label));
+  }
+  std::uint32_t par(std::vector<std::uint32_t> children, std::string label = {}) {
+    return interval(0, 0, kUnboundedHi, 0.0, S::IntervalGroup::Parallel, std::move(children), std::move(label));
+  }
+  void constrain(S::TimeAnchor a, S::TimeAnchor b, std::int64_t lo, std::int64_t hi, std::string label = {},
+                 std::uint32_t line = 7) {
+    auto c = std::make_unique<S::ConstraintT>();
+    c->a = std::make_unique<S::TimeAnchor>(a);
+    c->b = std::make_unique<S::TimeAnchor>(b);
+    c->lo = lo;
+    c->hi = hi;
+    c->label = std::move(label);
+    c->provenance = std::make_unique<S::ProvenanceT>();
+    c->provenance->file = "scene.py";
+    c->provenance->line = line;
+    t().constraints.push_back(std::move(c));
+  }
+  std::uint32_t cue(std::string name, std::int64_t time) {
+    auto c = std::make_unique<S::CueT>();
+    c->name = std::move(name);
+    c->time = time;
+    pkg->composition->cues.push_back(std::move(c));
+    return std::uint32_t(pkg->composition->cues.size() - 1);
+  }
+
+  std::optional<SolvedTiming> solve(ir::Diagnostics& d) {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::ScenePackage::Pack(fbb, pkg.get()));
+    bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+    return solve_timing(*S::GetScenePackage(bytes.data()), d);
+  }
+  std::vector<std::uint8_t> bytes;
+};
+
+S::TimeAnchor start(std::uint32_t i) { return S::TimeAnchor(S::TimeAnchorKind::IntervalStart, i); }
+S::TimeAnchor end(std::uint32_t i) { return S::TimeAnchor(S::TimeAnchorKind::IntervalEnd, i); }
+S::TimeAnchor scene_start() { return S::TimeAnchor(S::TimeAnchorKind::SceneStart, 0); }
+S::TimeAnchor cue_at(std::uint32_t j) { return S::TimeAnchor(S::TimeAnchorKind::Cue, j); }
+
+std::vector<std::pair<std::int64_t, std::int64_t>> spans(const SolvedTiming& s) {
+  std::vector<std::pair<std::int64_t, std::int64_t>> out;
+  for (const auto& iv : s.intervals) out.emplace_back(iv.start(), iv.end());
+  return out;
+}
+using Spans = std::vector<std::pair<std::int64_t, std::int64_t>>;
+
+TEST(TimingSolve, SequenceOfFixedBeats) {
+  Timeline tl;
+  const auto a = tl.fixed(kFlicksPerSecond), b = tl.fixed(kFlicksPerSecond / 2);
+  tl.t().root = tl.seq({a, b});
+  ir::Diagnostics d;
+  const auto s = tl.solve(d);
+  ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+  EXPECT_EQ(spans(*s), (Spans{{0, 60}, {60, 90}, {0, 90}}));
+  EXPECT_EQ(s->duration, 90);
+}
+
+TEST(TimingSolve, ADurationRoundsToTheNearestFrame) {
+  Timeline tl(24);  // 0.1 s is 2.4 frames, 0.15 s is 3.6
+  const auto a = tl.fixed(kFlicksPerSecond / 10), b = tl.fixed(kFlicksPerSecond * 15 / 100);
+  tl.t().root = tl.seq({a, b});
+  ir::Diagnostics d;
+  const auto s = tl.solve(d);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(spans(*s), (Spans{{0, 2}, {2, 6}, {0, 6}}));
+}
+
+TEST(TimingSolve, AConflictingCycleIsNamed) {
+  Timeline tl;
+  const auto a = tl.fixed(kFlicksPerSecond, "intro"), b = tl.fixed(kFlicksPerSecond, "proof");
+  tl.t().root = tl.seq({a, b}, "chapter");
+  tl.constrain(start(a), end(b), kUnboundedLo, 3 * kFlicksPerSecond / 2, "tight", 42);
+  ir::Diagnostics d;
+  EXPECT_FALSE(tl.solve(d));
+  ASSERT_EQ(d.items().size(), 1u);
+  const ir::Diagnostic& diag = d.items()[0];
+  EXPECT_EQ(diag.code->code, "TIMING_CONFLICT");
+  EXPECT_EQ(diag.file, "scene.py");
+  EXPECT_EQ(diag.line, 42u);  // the constraint of the cycle
+  for (const char* part : {"constraint 'tight' (scene.py:42)", "is at most 1.5 s", "interval 'intro' (scene.py:100) lasts at least 60 frames (min 1 s",
+                           "interval 'proof' (scene.py:101) lasts at least 60 frames"})
+    EXPECT_NE(diag.message.find(part), std::string::npos) << part << "\n" << diag.message;
+}
+
+TEST(TimingSolve, AHardHalfFrameOffsetIsGridInfeasible) {
+  Timeline tl;
+  const auto a = tl.elastic(kFlicksPerSecond, "a"), b = tl.fixed(kFlicksPerSecond, "b");
+  tl.t().root = tl.seq({a, b});
+  tl.constrain(scene_start(), end(a), tl.frame / 2, tl.frame / 2, "half", 9);
+  ir::Diagnostics d;
+  EXPECT_FALSE(tl.solve(d));
+  ASSERT_EQ(d.items().size(), 1u);
+  const ir::Diagnostic& diag = d.items()[0];
+  EXPECT_EQ(diag.code->code, "GRID_INFEASIBLE");
+  EXPECT_EQ(diag.line, 9u);
+  EXPECT_NE(diag.message.find("constraint 'half' (scene.py:9)"), std::string::npos) << diag.message;
+  EXPECT_NE(diag.message.find("[not a whole number of frames]"), std::string::npos) << diag.message;
+
+  // The same offset as a whole frame solves.
+  tl.t().constraints[0]->lo = tl.t().constraints[0]->hi = tl.frame;
+  ir::Diagnostics ok;
+  const auto s = tl.solve(ok);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(spans(*s), (Spans{{0, 1}, {1, 61}, {0, 61}}));
+}
+
+TEST(TimingSolve, AnOddSumSplitsInWholeFramesEarliestFirst) {
+  // Two equally preferred elastic beats of 2.5 frames that must sum to 5: the
+  // continuous optimum splits at a half; the solve gives whole frames, and of the two
+  // optima (2, 3) and (3, 2) the earliest placement, the shorter beat first.
+  Timeline tl(10);
+  const auto a = tl.elastic(tl.frame * 5 / 2, "a"), b = tl.elastic(tl.frame * 5 / 2, "b");
+  const auto root = tl.seq({a, b});
+  tl.t().root = root;
+  tl.constrain(start(root), end(root), 5 * tl.frame, 5 * tl.frame);
+  ir::Diagnostics d;
+  const auto s1 = tl.solve(d), s2 = tl.solve(d);
+  ASSERT_TRUE(s1 && s2);
+  EXPECT_EQ(spans(*s1), (Spans{{0, 2}, {2, 5}, {0, 5}}));
+  EXPECT_EQ(spans(*s1), spans(*s2));  // two runs equal
+
+  // Node ids, and which interval is listed first, do not move it.
+  tl.pkg->composition->nodes.clear();
+  for (std::uint64_t id : {0x9000ull, 0x1000ull}) {
+    auto n = std::make_unique<S::NodeT>();
+    n->id = id;
+    tl.pkg->composition->nodes.push_back(std::move(n));
+  }
+  tl.t().intervals[a]->node = 0;
+  tl.t().intervals[b]->node = 1;
+  ir::Diagnostics d2;
+  EXPECT_EQ(spans(*tl.solve(d2)), spans(*s1));
+}
+
+TEST(TimingSolve, PreferredDurationsWeighed) {
+  // A span of 10 frames shared by elastic beats a and b preferring 4 and 8 frames:
+  // minimise wa (x-4)^2 + wb (2-x)^2 over a's whole-frame length x. With weights 1
+  // and 3, x = 2 and x = 3 both cost 4: a tie, and the earliest placement ends a at 2.
+  Timeline tl(10);
+  const auto a = tl.elastic(4 * tl.frame, "a", 1.0), b = tl.elastic(8 * tl.frame, "b", 3.0);
+  const auto root = tl.seq({a, b});
+  tl.t().root = root;
+  tl.constrain(start(root), end(root), 10 * tl.frame, 10 * tl.frame);
+  ir::Diagnostics d;
+  auto s = tl.solve(d);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(spans(*s)[a], (std::pair<std::int64_t, std::int64_t>{0, 2}));
+  // Weight 4 on b breaks the tie: x=2: 4, x=3: 1+4 = 5.
+  tl.t().intervals[b]->weight = 4.0;
+  s = tl.solve(d);
+  EXPECT_EQ(spans(*s)[a], (std::pair<std::int64_t, std::int64_t>{0, 2}));
+  tl.t().intervals[b]->weight = 2.0;  // x=2: 4+2=6, x=3: 1+2=3
+  s = tl.solve(d);
+  EXPECT_EQ(spans(*s)[a], (std::pair<std::int64_t, std::int64_t>{0, 3}));
+}
+
+TEST(TimingSolve, AParallelGroupEndsWithItsLastChildUnlessHeld) {
+  Timeline tl(10);
+  const auto a = tl.fixed(3 * tl.frame), b = tl.fixed(5 * tl.frame);
+  const auto p = tl.par({a, b});
+  const auto c = tl.fixed(2 * tl.frame);
+  tl.t().root = tl.seq({p, c});
+  ir::Diagnostics d;
+  auto s = tl.solve(d);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(spans(*s), (Spans{{0, 3}, {0, 5}, {0, 5}, {5, 7}, {0, 7}}));
+  // A cue at 1 s that c must start on holds the group open to frame 10.
+  const auto q = tl.cue("go", kFlicksPerSecond);
+  tl.constrain(cue_at(q), start(c), 0, 0);
+  s = tl.solve(d);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(spans(*s), (Spans{{0, 3}, {0, 5}, {0, 10}, {10, 12}, {0, 12}}));
+}
+
+TEST(TimingSolve, ACueMapsToTheNearestFrame) {
+  Timeline tl(10);
+  const auto a = tl.elastic(tl.frame), b = tl.fixed(tl.frame);
+  tl.t().root = tl.seq({a, b});
+  const auto q = tl.cue("word", 34 * tl.frame / 10);  // 3.4 frames -> 3
+  tl.constrain(cue_at(q), start(b), 0, 0);
+  ir::Diagnostics d;
+  auto s = tl.solve(d);
+  ASSERT_TRUE(s);
+  EXPECT_EQ(spans(*s)[b], (std::pair<std::int64_t, std::int64_t>{3, 4}));
+}
+
+TEST(TimingSolve, MalformedTablesAreRefused) {
+  {
+    Timeline tl;
+    const auto a = tl.fixed(kFlicksPerSecond);
+    tl.seq({a});
+    tl.t().root = tl.seq({a});  // a in two groups
+    ir::Diagnostics d;
+    EXPECT_FALSE(tl.solve(d));
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+  }
+  {
+    Timeline tl;
+    tl.t().root = tl.interval(0, 1, std::int64_t(1) << 50);
+    ir::Diagnostics d;
+    EXPECT_FALSE(tl.solve(d));
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+  }
+  {
+    Timeline tl;
+    tl.t().root = tl.interval(0, 1, 2, -1.0);
+    ir::Diagnostics d;
+    EXPECT_FALSE(tl.solve(d));
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+  }
+}
+
+TEST(TimingSolve, AnUnboundedConstraintOnAFarCueIsInert) {
+  Timeline tl;
+  const auto a = tl.fixed(kFlicksPerSecond);
+  tl.t().root = a;
+  const auto q = tl.cue("far", kUnboundedLo + 1);
+  tl.constrain(end(a), cue_at(q), kUnboundedLo, kUnboundedHi);
+  ir::Diagnostics d;
+  ASSERT_TRUE(tl.solve(d));
+}
+
+// ---------------------------------------------------------------- optimality
+
+/// Every point of [0, h]^n with x[0] = 0, by brute force: the optimal value and the
+/// componentwise least optimum.
+struct Brute {
+  Int128 best = -1;
+  std::vector<std::int64_t> least;
+  bool any = false;
+};
+Brute brute(const timing::Problem& p, std::int64_t h) {
+  Brute out;
+  std::vector<std::int64_t> x(p.variables, 0);
+  std::function<void(std::uint32_t)> rec = [&](std::uint32_t v) {
+    if (v == p.variables) {
+      if (!timing::feasible(p, x)) return;
+      const Int128 f = timing::objective(p, x);
+      if (!out.any || f < out.best) {
+        out.any = true;
+        out.best = f;
+        out.least = x;
+      } else if (f == out.best) {
+        for (std::size_t i = 0; i < x.size(); ++i) out.least[i] = std::min(out.least[i], x[i]);
+      }
+      return;
+    }
+    for (std::int64_t value = 0; value <= h; ++value) {
+      x[v] = value;
+      rec(v + 1);
+    }
+  };
+  rec(1);
+  return out;
+}
+
+TEST(TimingOptimize, MatchesExhaustiveSearch) {
+  std::mt19937_64 rng(20261207);
+  int solved = 0;
+  for (int trial = 0; trial < 4000; ++trial) {
+    timing::Problem p;
+    const std::int64_t h = 3 + std::int64_t(rng() % 5);
+    p.variables = 2 + std::uint32_t(rng() % 4);
+    p.scale = 1 + std::int64_t(rng() % 4);
+    for (std::uint32_t v = 1; v < p.variables; ++v) {
+      p.bounds.push_back({v, 0, 0});  // x[v] >= 0
+      p.bounds.push_back({0, v, h});  // x[v] <= h
+    }
+    const int extra = int(rng() % 5);
+    for (int k = 0; k < extra; ++k) {
+      const std::uint32_t a = std::uint32_t(rng() % p.variables), b = std::uint32_t(rng() % p.variables);
+      p.bounds.push_back({a, b, std::int64_t(rng() % (2 * h + 1)) - h});
+    }
+    const int terms = 1 + int(rng() % 4);
+    for (int k = 0; k < terms; ++k) {
+      timing::Term t;
+      t.start = std::uint32_t(rng() % p.variables);
+      t.end = std::uint32_t(rng() % p.variables);
+      t.weight = std::int64_t(rng() % 4) * 65536 + (rng() % 3 == 0 ? std::int64_t(rng() % 65536) : 0);
+      t.target = Int128(std::int64_t(rng() % (2 * h * p.scale + 1)) - h * p.scale);
+      p.terms.push_back(t);
+    }
+    const Brute b = brute(p, h);
+    const auto start = timing::earliest(p);
+    ASSERT_EQ(b.any, start.has_value()) << "trial " << trial;
+    if (!start) continue;
+    ++solved;
+    const auto x = timing::optimize(p, *start);
+    ASSERT_TRUE(timing::feasible(p, x)) << "trial " << trial;
+    ASSERT_TRUE(timing::objective(p, x) == b.best) << "trial " << trial;
+    ASSERT_EQ(x, b.least) << "trial " << trial;
+  }
+  EXPECT_GT(solved, 1500);
+}
+
+// ---------------------------------------------------------------- packages: brute force and input order
+
+/// A random timing tree of 2-4 leaves under one root, with constraints, at 10 fps,
+/// bounded to `h` frames by a constraint on the root.
+void random_timeline(Timeline& tl, std::mt19937_64& rng, std::int64_t h) {
+  const std::int64_t f = tl.frame;
+  auto flicks = [&](std::int64_t lo_halves, std::int64_t hi_halves) {  // a multiple of half a frame, sometimes off grid
+    const std::int64_t halves = lo_halves + std::int64_t(rng() % std::uint64_t(hi_halves - lo_halves + 1));
+    return halves * f / 2 + (rng() % 7 == 0 ? f / 5 : 0);
+  };
+  std::vector<std::uint32_t> pool;
+  const int leaves = 2 + int(rng() % 3);
+  for (int k = 0; k < leaves; ++k) {
+    const std::int64_t pref = flicks(0, 6);
+    const std::int64_t lo = rng() % 3 == 0 ? pref : std::max<std::int64_t>(0, pref - flicks(0, 4));
+    const std::int64_t hi = rng() % 3 == 0 ? pref : (rng() % 2 ? kUnboundedHi : pref + flicks(0, 4));
+    pool.push_back(tl.interval(lo, pref, hi, double(rng() % 3) + (rng() % 2 ? 0.5 : 0.0)));
+  }
+  while (pool.size() > 1) {  // group two or three of the pool
+    const std::size_t take = std::min<std::size_t>(pool.size(), 2 + rng() % 2);
+    std::vector<std::uint32_t> children;
+    for (std::size_t k = 0; k < take; ++k) {
+      const std::size_t at = rng() % pool.size();
+      children.push_back(pool[at]);
+      pool.erase(pool.begin() + std::ptrdiff_t(at));
+    }
+    pool.push_back(rng() % 2 ? tl.seq(children) : tl.par(children));
+  }
+  tl.t().root = pool[0];
+  tl.constrain(scene_start(), end(pool[0]), kUnboundedLo, h * f);
+  const std::uint32_t n = std::uint32_t(tl.t().intervals.size());
+  if (rng() % 2) tl.cue("c", flicks(0, 2 * h));
+  const int constraints = int(rng() % 3);
+  for (int k = 0; k < constraints; ++k) {
+    auto anchor = [&]() {
+      const int kind = int(rng() % 6);
+      if (kind == 0) return scene_start();
+      if (kind == 1 && !tl.pkg->composition->cues.empty()) return cue_at(0);
+      const std::uint32_t i = std::uint32_t(rng() % n);
+      return kind % 2 ? start(i) : end(i);
+    };
+    const S::TimeAnchor a = anchor(), b = anchor();
+    const std::int64_t lo = rng() % 3 == 0 ? kUnboundedLo : flicks(-4, 6);
+    const std::int64_t hi = rng() % 3 == 0 ? kUnboundedHi : std::max(lo == kUnboundedLo ? 0 : lo, flicks(-2, 8));
+    tl.constrain(a, b, lo, hi);
+  }
+}
+
+/// Brute force over every anchor in [0, h] frames, from the semantics of timing.h
+/// written out again here: the least optimum's intervals, or nothing.
+std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
+  const S::TimingT& t = *tl.pkg->composition->timing;
+  const FrameGrid grid(tl.pkg->frame_rate->num(), tl.pkg->frame_rate->den());
+  const std::uint32_t n = std::uint32_t(t.intervals.size());
+  // Requirements as x[b] - x[a] in [lo, hi] over anchors 0 (scene start), 1+2i, 2+2i, cue 1+2n.
+  struct Req {
+    std::uint32_t a, b;
+    std::int64_t lo, hi;
+  };
+  std::vector<Req> reqs;
+  constexpr std::int64_t kBig = std::int64_t(1) << 40;
+  auto st = [](std::uint32_t i) { return 1 + 2 * i; };
+  auto en = [](std::uint32_t i) { return 2 + 2 * i; };
+  reqs.push_back({0, st(t.root), 0, 0});
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const S::IntervalT& iv = *t.intervals[i];
+    reqs.push_back({st(i), en(i), std::max<std::int64_t>(0, iv.min > 0 ? grid.nearest_frame(iv.min) : 0),
+                    iv.max == kUnboundedHi ? kBig : grid.nearest_frame(iv.max)});
+    reqs.push_back({0, st(i), 0, kBig});
+    if (iv.group == S::IntervalGroup::Sequential) {
+      std::uint32_t at = st(i);
+      for (std::uint32_t c : iv.children) {
+        reqs.push_back({at, st(c), 0, 0});
+        at = en(c);
+      }
+      reqs.push_back({at, en(i), 0, 0});
+    } else if (iv.group == S::IntervalGroup::Parallel) {
+      for (std::uint32_t c : iv.children) {
+        reqs.push_back({st(i), st(c), 0, 0});
+        reqs.push_back({en(c), en(i), 0, kBig});
+      }
+    }
+  }
+  const std::uint32_t cue_anchor = 1 + 2 * n;
+  std::int64_t cue_frame = 0;
+  if (!tl.pkg->composition->cues.empty()) cue_frame = grid.nearest_frame(tl.pkg->composition->cues[0]->time);
+  auto anchor = [&](const S::TimeAnchor& a) -> std::uint32_t {
+    switch (a.kind()) {
+      case S::TimeAnchorKind::SceneStart: return 0;
+      case S::TimeAnchorKind::IntervalStart: return st(a.index());
+      case S::TimeAnchorKind::IntervalEnd: return en(a.index());
+      default: return cue_anchor;
+    }
+  };
+  for (const auto& c : t.constraints)
+    reqs.push_back({anchor(*c->a), anchor(*c->b), c->lo == kUnboundedLo ? -kBig : grid.frames_ceil(c->lo),
+                    c->hi == kUnboundedHi ? kBig : grid.frames_floor(c->hi)});
+  const std::int64_t num = tl.pkg->frame_rate->num(), den = tl.pkg->frame_rate->den();
+  const std::int64_t g = std::gcd(kFlicksPerSecond * den, num), q = kFlicksPerSecond * den / g, r = num / g;
+
+  // Enumerate the scene start, then each interval's anchors from the last interval
+  // (the groups, the root) down, checking a requirement once both its anchors are set.
+  std::vector<std::uint32_t> order{0};
+  for (std::uint32_t i = n; i-- > 0;) {
+    order.push_back(st(i));
+    order.push_back(en(i));
+  }
+  std::vector<std::uint32_t> position(cue_anchor + 1, 0);
+  for (std::uint32_t k = 0; k < order.size(); ++k) position[order[k]] = k;
+  std::vector<std::vector<const Req*>> check(order.size());
+  for (const Req& rq : reqs)
+    check[std::max(rq.a == cue_anchor ? 0 : position[rq.a], rq.b == cue_anchor ? 0 : position[rq.b])].push_back(&rq);
+  std::vector<std::int64_t> x(cue_anchor + 1, 0);
+  x[cue_anchor] = cue_frame;
+  bool any = false;
+  Int128 best = 0;
+  std::vector<std::int64_t> least;
+  std::function<void(std::uint32_t)> rec = [&](std::uint32_t k) {
+    if (k == order.size()) {
+      Int128 f = 0;
+      for (std::uint32_t i = 0; i < n; ++i) {
+        const S::IntervalT& iv = *t.intervals[i];
+        const Int128 dev = Int128(x[en(i)] - x[st(i)]) * q - Int128(iv.preferred) * r;
+        f += Int128(std::llround(iv.weight * 65536.0)) * dev * dev;
+      }
+      if (!any || f < best) {
+        any = true;
+        best = f;
+        least = x;
+      } else if (f == best) {
+        for (std::size_t i = 0; i < x.size(); ++i) least[i] = std::min(least[i], x[i]);
+      }
+      return;
+    }
+    const std::uint32_t v = order[k];
+    for (std::int64_t value = 0; value <= (v == 0 ? 0 : h); ++value) {
+      x[v] = value;
+      bool ok = true;
+      for (const Req* rq : check[k]) {
+        const std::int64_t diff = x[rq->b] - x[rq->a];
+        if (diff < rq->lo || diff > rq->hi) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) rec(k + 1);
+    }
+  };
+  rec(0);
+  if (!any) return std::nullopt;
+  Spans out;
+  for (std::uint32_t i = 0; i < n; ++i) out.emplace_back(least[st(i)], least[en(i)]);
+  return out;
+}
+
+TEST(TimingSolve, PackagesMatchExhaustiveSearch) {
+  std::mt19937_64 rng(7);
+  int solved = 0, refused = 0;
+  for (int trial = 0; trial < 2000; ++trial) {
+    Timeline tl(10);
+    const std::int64_t h = 6;
+    random_timeline(tl, rng, h);
+    ir::Diagnostics d;
+    const auto s = tl.solve(d);
+    const auto b = brute_package(tl, h);
+    ASSERT_EQ(s.has_value(), b.has_value()) << "trial " << trial << (d.items().empty() ? "" : ": " + d.items()[0].message);
+    if (s) {
+      ++solved;
+      ASSERT_EQ(spans(*s), *b) << "trial " << trial;
+    } else {
+      ++refused;
+      ASSERT_EQ(d.items().size(), 1u);
+      ASSERT_TRUE(d.contains("TIMING_CONFLICT") || d.contains("GRID_INFEASIBLE")) << d.items()[0].message;
+    }
+  }
+  EXPECT_GT(solved, 800);
+  EXPECT_GT(refused, 100);
+}
+
+TEST(TimingSolve, InvariantUnderInputOrder) {
+  std::mt19937_64 rng(11);
+  int compared = 0;
+  for (int trial = 0; trial < 1000; ++trial) {
+    Timeline tl(10);
+    random_timeline(tl, rng, 6);
+    ir::Diagnostics d1;
+    const auto s1 = tl.solve(d1);
+    // Permute the intervals (renumbering every reference), the constraints and each
+    // parallel group's children.
+    S::TimingT& t = tl.t();
+    const std::uint32_t n = std::uint32_t(t.intervals.size());
+    std::vector<std::uint32_t> perm(n);  // new index of old interval i
+    std::iota(perm.begin(), perm.end(), 0u);
+    std::shuffle(perm.begin(), perm.end(), rng);
+    std::vector<std::unique_ptr<S::IntervalT>> moved(n);
+    for (std::uint32_t i = 0; i < n; ++i) {
+      for (std::uint32_t& c : t.intervals[i]->children) c = perm[c];
+      if (t.intervals[i]->group == S::IntervalGroup::Parallel)
+        std::shuffle(t.intervals[i]->children.begin(), t.intervals[i]->children.end(), rng);
+      moved[perm[i]] = std::move(t.intervals[i]);
+    }
+    t.intervals = std::move(moved);
+    t.root = perm[t.root];
+    for (auto& c : t.constraints)
+      for (auto* a : {c->a.get(), c->b.get()})
+        if (a->kind() == S::TimeAnchorKind::IntervalStart || a->kind() == S::TimeAnchorKind::IntervalEnd)
+          *a = S::TimeAnchor(a->kind(), perm[a->index()]);
+    std::shuffle(t.constraints.begin(), t.constraints.end(), rng);
+    ir::Diagnostics d2;
+    const auto s2 = tl.solve(d2);
+    ASSERT_EQ(s1.has_value(), s2.has_value()) << "trial " << trial;
+    if (!s1) {
+      ASSERT_EQ(d1.items()[0].code, d2.items()[0].code);
+      continue;
+    }
+    ++compared;
+    for (std::uint32_t i = 0; i < n; ++i) {
+      ASSERT_EQ(s1->intervals[i].start(), s2->intervals[perm[i]].start()) << "trial " << trial;
+      ASSERT_EQ(s1->intervals[i].end(), s2->intervals[perm[i]].end()) << "trial " << trial;
+    }
+    ASSERT_EQ(s1->duration, s2->duration);
+  }
+  EXPECT_GT(compared, 400);
+}
+
+TEST(TimingSolve, ALongTimelineSolvesQuickly) {
+  // A narration-length scene: 2,000 elastic beats in sequence, every 50th pinned to a
+  // cue, at 60 fps.
+  Timeline tl(60);
+  std::vector<std::uint32_t> beats;
+  for (int k = 0; k < 2000; ++k) beats.push_back(tl.interval(tl.frame * 10, tl.frame * (20 + k % 7) + tl.frame / 3,
+                                                            tl.frame * 60, 1.0 + (k % 3)));
+  tl.t().root = tl.seq(beats);
+  for (int k = 50; k < 2000; k += 50) {
+    const auto q = tl.cue("w", std::int64_t(k) * 23 * tl.frame + tl.frame / 4);
+    tl.constrain(cue_at(q), start(beats[std::size_t(k)]), 0, 0);
+  }
+  ir::Diagnostics d;
+  const auto s = tl.solve(d);
+  ASSERT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
+  for (int k = 50; k < 2000; k += 50)
+    EXPECT_EQ(s->intervals[beats[std::size_t(k)]].start(),
+              FrameGrid(60, 1).nearest_frame(std::int64_t(k) * 23 * tl.frame + tl.frame / 4));
+}
+
+}  // namespace
+}  // namespace palladion::eval
