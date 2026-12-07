@@ -18,7 +18,8 @@ if [ "$(uname -s)" = Darwin ]; then
   # Vulkan on macOS is KosmicKrisp, the pre-flight driver (C1 FD2).
   VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD" "$bin" --backend vulkan --out "$out" || rc=1
 else
-  # Linux is the L4, which has a copy queue: its copy-queue cases must run, not skip.
-  PALLADION_REQUIRE_COPY_QUEUE=1 "$bin" --backend vulkan --out "$out" || rc=1
+  # Linux is the L4, which has a copy queue and exports memory to CUDA: its copy-queue and hand-off cases must run,
+  # not skip.
+  PALLADION_REQUIRE_COPY_QUEUE=1 PALLADION_REQUIRE_HANDOFF=1 "$bin" --backend vulkan --out "$out" || rc=1
 fi
 exit "$rc"

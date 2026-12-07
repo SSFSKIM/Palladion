@@ -3,16 +3,19 @@
 # under its validation. Not a ctest: it needs a GPU and its validation
 # environment, and writes the frames the cross-backend comparison reads.
 pld_shader_library(pld_rhi_battery_shaders NAMESPACE palladion::rhi::battery
-  SOURCES smoke.slang basics.slang portability.slang coverage.slang hazard.slang syncstats.slang inflight.slang resources.slang bias.slang variants.slang)
+  SOURCES smoke.slang basics.slang portability.slang coverage.slang hazard.slang syncstats.slang inflight.slang resources.slang bias.slang variants.slang
+  handoff.slang)
 
 add_executable(pld_rhi_battery
   battery_main.cpp smoke_test.cpp basics_test.cpp portability_test.cpp negative_test.cpp hazard_test.cpp inflight_test.cpp
-  resources_test.cpp cache_test.cpp variants_test.cpp variants_vk.cpp)
+  resources_test.cpp cache_test.cpp variants_test.cpp variants_vk.cpp
+  handoff_test.cpp)
 # Vulkan structures are initialised as {sType} with the rest zeroed.
-set_source_files_properties(variants_vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
+set_source_files_properties(variants_vk.cpp handoff_test.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)
   target_sources(pld_rhi_battery PRIVATE variants_mtl.mm)
   set_source_files_properties(variants_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(pld_rhi_battery PRIVATE "-framework CoreVideo" "-framework IOSurface" "-framework CoreFoundation")
 endif()
 target_compile_options(pld_rhi_battery PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_link_libraries(pld_rhi_battery PRIVATE pld_rhi_battery_shaders pld_rhi_preset GTest::gtest)
