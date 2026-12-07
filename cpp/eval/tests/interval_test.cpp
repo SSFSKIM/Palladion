@@ -1,7 +1,9 @@
 // The interval evaluator (K1.b): enclosures contain every value the f64 evaluator
 // produces on random boxes, for each operation and for S5's 20 expressions, and the
 // "may be discontinuous" mark sits where FD's notes put it (floor, tan, division,
-// comparisons) and nowhere a function is continuous over the box.
+// comparisons) and nowhere a function is continuous over the box; the derivative's
+// enclosure holds every forward-mode derivative and every difference quotient where
+// the value is marked continuous.
 #include <gtest/gtest.h>
 
 #include <array>
@@ -262,6 +264,93 @@ TEST(Intervals, ComposedExpressionsContainTheirSampledValues) {
   }
   EXPECT_EQ(failures, 0);
   EXPECT_GT(checked, 100000);
+}
+
+/// The derivative's enclosure (with respect to Param 0, Param 1 held at a point):
+/// at each sampled point the forward-mode derivative lies in it, and where the
+/// value is marked continuous and defined, so does the difference quotient between
+/// any two points (the mean value theorem, corners included), up to the rounding of
+/// the two values.
+TEST(Intervals, DerivativeEnclosuresHoldDerivativesAndDifferenceQuotients) {
+  std::mt19937_64 rng(20261208);
+  int failures = 0, derivatives = 0, quotients = 0;
+  auto fail = [&](const Graph& g, std::uint32_t node, const std::string& what, const Interval& d,
+                  const std::vector<Interval>& box) {
+    if (++failures <= 10)
+      ADD_FAILURE() << describe(g, node) << ": " << what << " is outside [" << d.lo << ", " << d.hi << "] over x in ["
+                    << box[0].lo << ", " << box[0].hi << "], y = " << box[1].lo;
+  };
+  for (int trial = 0; trial < 10000 && failures < 10; ++trial) {
+    Builder b;
+    RandomExprs gen(b, rng);
+    gen.number(1 + static_cast<int>(rng() % 6));
+    std::vector<std::uint32_t> outputs;
+    for (std::uint32_t i = 0; i < b.graph.nodes.size(); ++i) outputs.push_back(i);
+    std::string error;
+    auto p = Program::compile(b.graph, outputs, 2, 0, error);
+    ASSERT_TRUE(p) << error;
+    for (int box_trial = 0; box_trial < 4; ++box_trial) {
+      Interval y = composed_box(rng);
+      y = Interval::point(std::isfinite(y.lo) ? y.lo : y.hi);
+      const std::vector<Interval> box{composed_box(rng), y};
+      std::vector<IntervalDual> iv(outputs.size());
+      p->evaluate(Box{Interval::point(0), {}, box}, iv);
+      std::vector<Dual> dv(outputs.size());
+      std::vector<std::pair<double, std::vector<double>>> values;
+      for (auto pt : points_in(box, rng, 24)) {
+        pt[1] = y.lo;  // held, its zero's sign included
+        p->evaluate(Point{0, {}, pt}, dv);
+        std::vector<double> v(outputs.size());
+        for (std::size_t k = 0; k < v.size(); ++k) {
+          v[k] = dv[k].v;
+          const Interval& d = iv[k].d;
+          if (std::isnan(dv[k].d[0]) || d.may_be_nan || iv[k].v.may_be_nan) continue;
+          ++derivatives;
+          if (!d.contains(dv[k].d[0]))
+            fail(b.graph, outputs[k], "the derivative " + std::to_string(dv[k].d[0]) + " at x = " + std::to_string(pt[0]),
+                 d, box);
+        }
+        values.emplace_back(pt[0], std::move(v));
+      }
+      // The largest finite magnitude among the program's values over the box: the
+      // f64 values round at that scale (1e300 - x is flat in f64 near x = 0).
+      double scale = 1;
+      for (const IntervalDual& e : iv)
+        for (double m : {e.v.lo, e.v.hi})
+          if (std::isfinite(m)) scale = std::max(scale, std::fabs(m));
+      for (std::size_t i = 0; i + 1 < values.size(); ++i) {
+        const auto& [x0, v0] = values[i];
+        const auto& [x1, v1] = values[i + 1];
+        // Points far enough apart that the values' rounding (in their
+        // intermediate results too) is small beside the quotient, and no zero
+        // changing sign between them: an interval does not track a zero's sign, so
+        // a zero whose sign varies (x * 0) may flip a later result (atan2's cut)
+        // unmarked.
+        const double dx = std::fabs(x1 - x0);
+        if (!std::isfinite(dx) || dx < 1e-3 * std::max({1.0, std::fabs(x0), std::fabs(x1)})) continue;
+        bool flips = false;
+        for (std::size_t j = 0; j < outputs.size(); ++j)
+          flips |= v0[j] == 0 && v1[j] == 0 && std::signbit(v0[j]) != std::signbit(v1[j]);
+        if (flips) continue;
+        for (std::size_t k = 0; k < outputs.size(); ++k) {
+          const IntervalDual& e = iv[k];
+          if (e.v.empty() || e.v.may_jump || e.v.may_be_nan || e.d.empty() || e.d.may_be_nan) continue;
+          if (!std::isfinite(v0[k]) || !std::isfinite(v1[k])) continue;
+          const double q = (v1[k] - v0[k]) / (x1 - x0);
+          const double slack = 1e-9 * std::max({1.0, std::fabs(q), scale / dx});
+          if (!std::isfinite(q)) continue;
+          ++quotients;
+          if (!(e.d.lo - slack <= q && q <= e.d.hi + slack))
+            fail(b.graph, outputs[k],
+                 "the difference quotient " + std::to_string(q) + " over [" + std::to_string(x0) + ", " + std::to_string(x1) + "]",
+                 e.d, box);
+        }
+      }
+    }
+  }
+  EXPECT_EQ(failures, 0);
+  EXPECT_GT(derivatives, 100000);
+  EXPECT_GT(quotients, 10000);
 }
 
 /// The two reported escapes: a signed zero consumed by division, and a NaN operand

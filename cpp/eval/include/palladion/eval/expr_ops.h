@@ -1,12 +1,13 @@
 // The ExprIR operation table (C1 FD4, contract Y7): for every ExprOp, its value
 // rule, forward-mode derivative rule, interval rule and first-order f32 error-bound
-// rule. The CPU evaluators (expr_program.h) run these rules and nothing else; the
+// rule, and an interval derivative rule (the derivative's enclosure over a box, which
+// certifies a plot's chords). The CPU evaluators (expr_program.h) run these rules and nothing else; the
 // Python tracer is checked against the table (`pld-ir ops`, cpp/eval/tests/py).
 //
 // Rows are in op-id order and every ExprOp has one: `op_table()[id].op == id`.
 // K8's lowering table keys on the same ids, and its joined test enumerates this
 // table. Adding an op means appending it to the schema's ExprOp, adding its row
-// here (the table test fails until all four rules exist) and its row in K8's table.
+// here (the table test fails until every rule exists) and its row in K8's table.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -72,6 +73,18 @@ struct Interval {
   static constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 };
 
+/// An enclosure of a value over a box (`v`, the interval rule's) and of its
+/// derivative with respect to Param 0 there (`d`, forward mode over intervals).
+/// `d` holds the derivative at each point of the box where the value is
+/// differentiable, and both one-sided derivatives at a corner (abs, min, max), so
+/// where `v` marks no jump and no NaN the value is Lipschitz over the box and moves
+/// by (b - a) times some member of `d` between any two of its points a < b. A `d`
+/// that is empty or may be NaN bounds nothing.
+struct IntervalDual {
+  Interval v;
+  Interval d;
+};
+
 /// What a rule reads of its node besides its operands.
 struct OpContext {
   double constant = 0;  // Const's value
@@ -96,6 +109,8 @@ using IntervalRule = Interval (*)(const Interval* x, const OpContext& n);
 /// `x` and `e`: the operands' values (with tangents) and error bounds; `r` the result.
 using BoundRule = Err (*)(const Dual* x, const Err* e, const Dual& r, const OpContext& n);
 using DecideRule = Decision (*)(const double* x);
+/// `x`: the operands' enclosures with their derivatives'; `r` the result's enclosure.
+using IntervalDerivativeRule = Interval (*)(const IntervalDual* x, const Interval& r, const OpContext& n);
 
 /// How a row's operands are typed.
 enum class Operand : std::uint8_t { F64, Bool, Any, Tuple };
@@ -122,6 +137,7 @@ struct OpRow {
   IntervalRule interval;
   BoundRule f32_bound;
   DecideRule decide;  // decision ops only
+  IntervalDerivativeRule interval_derivative;
 };
 
 /// Every op, in id order.

@@ -1,4 +1,4 @@
-// The operation table: four CPU rules per ExprOp (C1 FD4). See expr_ops.h.
+// The operation table: the CPU rules of each ExprOp (C1 FD4). See expr_ops.h.
 //
 // Value rules are the f64 semantics of ExprIR, and they are NumPy's where the
 // tracer maps a NumPy function onto an op (IEEE arithmetic, C's libm, NaN-propagating
@@ -1045,6 +1045,141 @@ Err b_select(const Dual* x, const Err* e, const Dual&, const OpContext&) {
   return o;
 }
 
+// ------------------------------------------------------------------ interval derivatives
+
+// The chain rule over enclosures: each rule's factor is formed by the interval
+// rules of the ops that would compute it, so it holds every point's factor (up to
+// the half ulp each correctly rounded operation may move a real value; overflow is
+// rounded outward); a zero tangent stays zero (a constant operand contributes
+// nothing even where the factor is infinite, as in the forward-mode rules).
+
+const Interval kZero = Interval::point(0.0);
+bool zero(const Interval& d) { return d.lo == 0 && d.hi == 0 && !d.may_be_nan; }
+bool finite(const Interval& a) { return !a.empty() && std::isfinite(a.lo) && std::isfinite(a.hi); }
+/// The enclosures enclose the f64 operations' results, which round to nearest; a
+/// factor's overflow from finite operands is rounded outward instead, so that its
+/// real value stays enclosed (x^2 + y^2 at 1e300 is at least DBL_MAX, not +inf, and
+/// a quotient by it is not 0).
+Interval outward(Interval r, std::initializer_list<Interval> operands) {
+  for (const Interval& a : operands)
+    if (!finite(a)) return r;
+  if (r.lo == kInf) r.lo = std::numeric_limits<double>::max();
+  if (r.hi == -kInf) r.hi = -std::numeric_limits<double>::max();
+  return r;
+}
+Interval iadd(Interval a, Interval b) {
+  const Interval x[2] = {a, b};
+  return outward(i_add(x, {}), {a, b});
+}
+Interval isub(Interval a, Interval b) {
+  const Interval x[2] = {a, b};
+  return outward(i_sub(x, {}), {a, b});
+}
+Interval imul(Interval a, Interval b) {
+  const Interval x[2] = {a, b};
+  return outward(i_mul(x, {}), {a, b});
+}
+Interval idiv(Interval a, Interval b) {
+  const Interval x[2] = {a, b};
+  return outward(i_div(x, {}), {a, b});
+}
+Interval ineg(Interval a) { return i_neg(&a, {}); }
+/// a * a, as the forward-mode rules form a square (correctly rounded, so monotone in |a|).
+Interval isq(Interval a) {
+  if (a.empty()) return inherit(Interval::nan(), {a});
+  Interval r = hull({a.lo * a.lo, a.hi * a.hi});
+  if (contains_zero(a)) r.lo = 0;
+  return outward(inherit(r, {a}), {a});
+}
+Interval one() { return Interval::point(1.0); }
+/// factor * tangent; a zero tangent stays zero.
+Interval ichain(const Interval& factor, const Interval& d) { return zero(d) ? kZero : imul(factor, d); }
+
+/// A leaf's derivative is seeded by the evaluator (1 for Param 0); loop states carry theirs.
+Interval di_pass(const IntervalDual* x, const Interval&, const OpContext&) { return x[0].d; }
+/// Piecewise constant (floor, ceil) and Bool results: zero wherever there is a
+/// derivative (their jumps are marked on the value).
+Interval di_zero(const IntervalDual*, const Interval&, const OpContext&) { return kZero; }
+
+Interval di_add(const IntervalDual* x, const Interval&, const OpContext&) { return iadd(x[0].d, x[1].d); }
+Interval di_sub(const IntervalDual* x, const Interval&, const OpContext&) { return isub(x[0].d, x[1].d); }
+Interval di_neg(const IntervalDual* x, const Interval&, const OpContext&) { return ineg(x[0].d); }
+Interval di_mul(const IntervalDual* x, const Interval&, const OpContext&) {
+  return iadd(ichain(x[1].v, x[0].d), ichain(x[0].v, x[1].d));
+}
+Interval di_div(const IntervalDual* x, const Interval& r, const OpContext&) {
+  // (a' - q b') / b
+  if (zero(x[0].d) && zero(x[1].d)) return kZero;
+  return idiv(isub(x[0].d, ichain(r, x[1].d)), x[1].v);
+}
+Interval di_pow(const IntervalDual* x, const Interval& r, const OpContext&) {
+  // b a^(b-1) a' + a^b ln(a) b'; a^0 is 1 for every a.
+  const IntervalDual &a = x[0], &b = x[1];
+  const bool b_zero = b.v.is_point() && b.v.lo == 0 && !b.v.may_be_nan;
+  const Interval ta = zero(a.d) || b_zero ? kZero : ichain(imul(b.v, [&] {
+                        const Interval e[2] = {a.v, isub(b.v, one())};
+                        return i_pow(e, {});
+                      }()), a.d);
+  const Interval tb = zero(b.d) ? kZero : ichain(imul(r, i_log(&a.v, {})), b.d);
+  return iadd(ta, tb);
+}
+Interval di_sin(const IntervalDual* x, const Interval&, const OpContext&) { return ichain(i_cos(&x[0].v, {}), x[0].d); }
+Interval di_cos(const IntervalDual* x, const Interval&, const OpContext&) {
+  return ichain(ineg(i_sin(&x[0].v, {})), x[0].d);
+}
+Interval di_tan(const IntervalDual* x, const Interval& r, const OpContext&) {
+  return ichain(iadd(one(), isq(r)), x[0].d);
+}
+Interval di_asin(const IntervalDual* x, const Interval&, const OpContext&) {
+  const Interval k = isub(one(), isq(x[0].v));
+  return ichain(idiv(one(), i_sqrt(&k, {})), x[0].d);
+}
+Interval di_acos(const IntervalDual* x, const Interval& r, const OpContext& n) { return ineg(di_asin(x, r, n)); }
+Interval di_atan(const IntervalDual* x, const Interval&, const OpContext&) {
+  return ichain(idiv(one(), iadd(one(), isq(x[0].v))), x[0].d);
+}
+Interval di_atan2(const IntervalDual* x, const Interval&, const OpContext&) {
+  // (x y' - y x') / (x^2 + y^2), y = x[0] and x = x[1].
+  const IntervalDual &y = x[0], &xx = x[1];
+  if (zero(y.d) && zero(xx.d)) return kZero;
+  return idiv(isub(ichain(xx.v, y.d), ichain(y.v, xx.d)), iadd(isq(xx.v), isq(y.v)));
+}
+Interval di_sinh(const IntervalDual* x, const Interval&, const OpContext&) { return ichain(i_cosh(&x[0].v, {}), x[0].d); }
+Interval di_cosh(const IntervalDual* x, const Interval&, const OpContext&) { return ichain(i_sinh(&x[0].v, {}), x[0].d); }
+Interval di_tanh(const IntervalDual* x, const Interval& r, const OpContext&) {
+  return ichain(isub(one(), isq(r)), x[0].d);
+}
+Interval di_exp(const IntervalDual* x, const Interval& r, const OpContext&) { return ichain(r, x[0].d); }
+Interval di_log(const IntervalDual* x, const Interval&, const OpContext&) { return ichain(idiv(one(), x[0].v), x[0].d); }
+Interval di_sqrt(const IntervalDual* x, const Interval& r, const OpContext&) {
+  return ichain(idiv(Interval::point(0.5), r), x[0].d);
+}
+Interval di_abs(const IntervalDual* x, const Interval&, const OpContext&) {
+  const Interval &a = x[0].v, &d = x[0].d;
+  if (zero(d)) return kZero;
+  if (a.empty()) return Interval::nan();
+  if (a.lo > 0) return d;
+  if (a.hi < 0) return ineg(d);
+  return join(d, ineg(d));  // a corner at 0 (and either sign of zero)
+}
+/// min and max: the operand surely taken, or either.
+Interval di_min(const IntervalDual* x, const Interval&, const OpContext&) {
+  if (x[0].v.hi < x[1].v.lo) return x[0].d;
+  if (x[1].v.hi < x[0].v.lo) return x[1].d;
+  return join(x[0].d, x[1].d);
+}
+Interval di_max(const IntervalDual* x, const Interval&, const OpContext&) {
+  if (x[0].v.lo > x[1].v.hi) return x[0].d;
+  if (x[1].v.lo > x[0].v.hi) return x[1].d;
+  return join(x[0].d, x[1].d);
+}
+Interval di_select(const IntervalDual* x, const Interval&, const OpContext&) {
+  const Interval& c = x[0].v;
+  if (c.lo == 1) return x[1].d;
+  if (c.hi == 0) return x[2].d;
+  return join(x[1].d, x[2].d);
+}
+
 // ------------------------------------------------------------------ the table
 
 using O = Operand;
@@ -1055,54 +1190,54 @@ constexpr std::array<Operand, 3> kSel{O::Bool, O::Any, O::Any};
 constexpr std::array<Operand, 3> kTup{O::Tuple, O::F64, O::F64};
 
 #define LEAF(OP, BOUND) \
-  OpRow { ExprOp::OP, #OP, 0, kNone3, O::F64, kLeaf, v_leaf, d_leaf, i_leaf, BOUND, nullptr }
+  OpRow { ExprOp::OP, #OP, 0, kNone3, O::F64, kLeaf, v_leaf, d_leaf, i_leaf, BOUND, nullptr, di_pass }
 #define UNARY(OP, F, FLAGS) \
-  OpRow { ExprOp::OP, #OP, 1, kF1, O::F64, FLAGS, v_##F, d_##F, i_##F, b_##F, nullptr }
+  OpRow { ExprOp::OP, #OP, 1, kF1, O::F64, FLAGS, v_##F, d_##F, i_##F, b_##F, nullptr, di_##F }
 
 constexpr std::array kTable = {
-    OpRow{ExprOp::Const, "Const", 0, kNone3, O::Any, kLeaf, v_leaf, d_leaf, i_leaf, b_input, nullptr},
+    OpRow{ExprOp::Const, "Const", 0, kNone3, O::Any, kLeaf, v_leaf, d_leaf, i_leaf, b_input, nullptr, di_pass},
     LEAF(Time, b_input),
     LEAF(RuntimeInput, b_input),
     LEAF(Param, b_input),
-    OpRow{ExprOp::Add, "Add", 2, kF1, O::F64, 0, v_add, d_add, i_add, b_addsub, nullptr},
-    OpRow{ExprOp::Sub, "Sub", 2, kF1, O::F64, 0, v_sub, d_sub, i_sub, b_addsub, nullptr},
-    OpRow{ExprOp::Mul, "Mul", 2, kF1, O::F64, 0, v_mul, d_mul, i_mul, b_mul, nullptr},
-    OpRow{ExprOp::Div, "Div", 2, kF1, O::F64, kMayJump, v_div, d_div, i_div, b_div, nullptr},
-    OpRow{ExprOp::Neg, "Neg", 1, kF1, O::F64, 0, v_neg, d_neg, i_neg, b_same, nullptr},
-    OpRow{ExprOp::Pow, "Pow", 2, kF1, O::F64, kMayJump, v_pow, d_pow, i_pow, b_pow, nullptr},
+    OpRow{ExprOp::Add, "Add", 2, kF1, O::F64, 0, v_add, d_add, i_add, b_addsub, nullptr, di_add},
+    OpRow{ExprOp::Sub, "Sub", 2, kF1, O::F64, 0, v_sub, d_sub, i_sub, b_addsub, nullptr, di_sub},
+    OpRow{ExprOp::Mul, "Mul", 2, kF1, O::F64, 0, v_mul, d_mul, i_mul, b_mul, nullptr, di_mul},
+    OpRow{ExprOp::Div, "Div", 2, kF1, O::F64, kMayJump, v_div, d_div, i_div, b_div, nullptr, di_div},
+    OpRow{ExprOp::Neg, "Neg", 1, kF1, O::F64, 0, v_neg, d_neg, i_neg, b_same, nullptr, di_neg},
+    OpRow{ExprOp::Pow, "Pow", 2, kF1, O::F64, kMayJump, v_pow, d_pow, i_pow, b_pow, nullptr, di_pow},
     UNARY(Sin, sin, 0),
     UNARY(Cos, cos, 0),
     UNARY(Tan, tan, kMayJump),
     UNARY(Asin, asin, 0),
     UNARY(Acos, acos, 0),
     UNARY(Atan, atan, 0),
-    OpRow{ExprOp::Atan2, "Atan2", 2, kF1, O::F64, kMayJump, v_atan2, d_atan2, i_atan2, b_atan2, nullptr},
+    OpRow{ExprOp::Atan2, "Atan2", 2, kF1, O::F64, kMayJump, v_atan2, d_atan2, i_atan2, b_atan2, nullptr, di_atan2},
     UNARY(Sinh, sinh, 0),
     UNARY(Cosh, cosh, 0),
     UNARY(Tanh, tanh, 0),
     UNARY(Exp, exp, 0),
     UNARY(Log, log, 0),
     UNARY(Sqrt, sqrt, 0),
-    OpRow{ExprOp::Abs, "Abs", 1, kF1, O::F64, kDecision, v_abs, d_abs, i_abs, b_abs, c_abs},
-    OpRow{ExprOp::Floor, "Floor", 1, kF1, O::F64, kDecision | kMayJump, v_floor, d_floor, i_floor, b_step, c_floor},
-    OpRow{ExprOp::Ceil, "Ceil", 1, kF1, O::F64, kDecision | kMayJump, v_ceil, d_ceil, i_ceil, b_step, c_ceil},
-    OpRow{ExprOp::Min, "Min", 2, kF1, O::F64, kDecision, v_min, d_min, i_min, b_min, c_min},
-    OpRow{ExprOp::Max, "Max", 2, kF1, O::F64, kDecision, v_max, d_max, i_max, b_max, c_max},
-    OpRow{ExprOp::Lt, "Lt", 2, kF1, O::Bool, kDecision | kMayJump, v_lt, d_lt, i_lt, b_compare, c_lt},
-    OpRow{ExprOp::Le, "Le", 2, kF1, O::Bool, kDecision | kMayJump, v_le, d_le, i_le, b_compare, c_le},
-    OpRow{ExprOp::Eq, "Eq", 2, kF1, O::Bool, kDecision | kMayJump, v_eq, d_eq, i_eq, b_compare, c_eq},
-    OpRow{ExprOp::Not, "Not", 1, kB, O::Bool, 0, v_not, d_not, i_not, b_same, nullptr},
-    OpRow{ExprOp::And, "And", 2, kB, O::Bool, 0, v_and, d_and, i_and, b_logic, nullptr},
-    OpRow{ExprOp::Or, "Or", 2, kB, O::Bool, 0, v_or, d_or, i_or, b_logic, nullptr},
-    OpRow{ExprOp::Select, "Select", 3, kSel, O::Any, kMayJump, v_select, d_select, i_select, b_select, nullptr},
+    OpRow{ExprOp::Abs, "Abs", 1, kF1, O::F64, kDecision, v_abs, d_abs, i_abs, b_abs, c_abs, di_abs},
+    OpRow{ExprOp::Floor, "Floor", 1, kF1, O::F64, kDecision | kMayJump, v_floor, d_floor, i_floor, b_step, c_floor, di_zero},
+    OpRow{ExprOp::Ceil, "Ceil", 1, kF1, O::F64, kDecision | kMayJump, v_ceil, d_ceil, i_ceil, b_step, c_ceil, di_zero},
+    OpRow{ExprOp::Min, "Min", 2, kF1, O::F64, kDecision, v_min, d_min, i_min, b_min, c_min, di_min},
+    OpRow{ExprOp::Max, "Max", 2, kF1, O::F64, kDecision, v_max, d_max, i_max, b_max, c_max, di_max},
+    OpRow{ExprOp::Lt, "Lt", 2, kF1, O::Bool, kDecision | kMayJump, v_lt, d_lt, i_lt, b_compare, c_lt, di_zero},
+    OpRow{ExprOp::Le, "Le", 2, kF1, O::Bool, kDecision | kMayJump, v_le, d_le, i_le, b_compare, c_le, di_zero},
+    OpRow{ExprOp::Eq, "Eq", 2, kF1, O::Bool, kDecision | kMayJump, v_eq, d_eq, i_eq, b_compare, c_eq, di_zero},
+    OpRow{ExprOp::Not, "Not", 1, kB, O::Bool, 0, v_not, d_not, i_not, b_same, nullptr, di_zero},
+    OpRow{ExprOp::And, "And", 2, kB, O::Bool, 0, v_and, d_and, i_and, b_logic, nullptr, di_zero},
+    OpRow{ExprOp::Or, "Or", 2, kB, O::Bool, 0, v_or, d_or, i_or, b_logic, nullptr, di_zero},
+    OpRow{ExprOp::Select, "Select", 3, kSel, O::Any, kMayJump, v_select, d_select, i_select, b_select, nullptr, di_select},
     OpRow{ExprOp::LoopIndex, "LoopIndex", 0, kNone3, O::F64, kLeaf | kLoop, v_leaf, d_leaf, i_leaf, b_input,
-          nullptr},
+          nullptr, di_pass},
     OpRow{ExprOp::LoopState, "LoopState", 0, kNone3, O::Any, kLeaf | kLoop, v_leaf, d_leaf, i_leaf, b_pass,
-          nullptr},
+          nullptr, di_pass},
     // A loop's rules carry each state's update into the next iteration unchanged;
     // the iteration itself is the evaluator's (expr_program.cpp).
-    OpRow{ExprOp::Loop, "Loop", 0, kNone3, O::Tuple, kLoop | kVariadic, v_leaf, d_leaf, i_leaf, b_pass, nullptr},
-    OpRow{ExprOp::LoopResult, "LoopResult", 1, kTup, O::Any, kLoop, v_leaf, d_leaf, i_leaf, b_pass, nullptr},
+    OpRow{ExprOp::Loop, "Loop", 0, kNone3, O::Tuple, kLoop | kVariadic, v_leaf, d_leaf, i_leaf, b_pass, nullptr, di_pass},
+    OpRow{ExprOp::LoopResult, "LoopResult", 1, kTup, O::Any, kLoop, v_leaf, d_leaf, i_leaf, b_pass, nullptr, di_pass},
 };
 
 #undef LEAF

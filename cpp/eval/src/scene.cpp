@@ -164,19 +164,45 @@ double lerp(double a, double b, std::uint32_t i, std::uint32_t n) { return a + (
 constexpr std::uint32_t kCurveSegments = 64;  // uniform segments per continuous piece
 constexpr int kCurveDepth = 10;               // bisections of a segment at most
 
+/// How far g strays from 0 over an interval of length h where g is 0 at both ends
+/// and its slope lies in the finite interval `slope`: below the tent
+/// min((t - a) hi, (b - t) (-lo)), whose peak is h hi (-lo) / (hi - lo) (0 when the
+/// slope keeps one sign: then g is 0 throughout).
+double tent(const Interval& slope, double h) {
+  const double up = slope.hi, down = -slope.lo;
+  if (!(up > 0 && down > 0)) return 0;
+  return h * (up * down / (up + down));
+}
+
+/// {k lo, k hi} ordered, for a finite interval and a finite k.
+Interval scaled(const Interval& a, double k) {
+  return k >= 0 ? Interval::of(k * a.lo, k * a.hi) : Interval::of(k * a.hi, k * a.lo);
+}
+Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + b.lo, a.hi + b.hi); }
+
 /// A ParametricCurve sampled for display (FD11): its pieces between the
 /// discontinuities the interval evaluator finds (plot.h), each sampled uniformly and
-/// bisected, at most kCurveDepth times, while the curve leaves its chord by more
-/// than `tolerance` (local units) at any of three interior probes (the quarter
-/// points and the midpoint), or may make an excursion between them: the interval
-/// evaluator's enclosure of the segment reaches beyond the probes by more than the
-/// tolerance, and its overshoot over each half is more than three quarters of the
-/// whole's. Interval arithmetic's own overshoot of a smooth curve shrinks about in
-/// proportion to the width, so it is not an excursion; an oscillation the probes
-/// miss overshoots by its amplitude at any width. The path is incomplete when an
-/// excursion remains at the depth limit, or the break search ran out of budget; a
-/// segment still off its chord there with no excursion (a steep run, as near a
-/// pole) is drawn as its chord.
+/// bisected, at most kCurveDepth times, until each segment's chord is certified:
+/// shown to stay within `tolerance` (local units) of the curve. A certificate reads
+/// the interval evaluator's enclosure of the curve's derivative over the segment
+/// (expr_ops.h, IntervalDual), where it marks the curve continuous and defined:
+///
+/// - mean value: with g the curve's offset from the point moving uniformly along the
+///   chord (0 at both ends), each component of g' lies in the derivative's
+///   enclosure less the chord's own slope, so g stays below the tent of that
+///   interval (`tent`). Across the chord: n . g' = n . f'. Along it: none where the
+///   curve advances along the chord throughout (it cannot pass an end), else the
+///   tent of u . f' less the chord's speed. Smooth curves certify in a few
+///   bisections: the enclosure's width, and so the tent, shrinks with the segment.
+/// - a monotone box: where neither component's derivative changes sign, the curve
+///   stays in the box its ends span, within w h / hypot(w, h) of its diagonal, the
+///   chord (a steep run beside a pole, where the derivative grows without bound).
+///
+/// A segment certified by neither is bisected; one still uncertified at the depth
+/// limit (an oscillation finer than the bisections reach) leaves the path
+/// incomplete, as does a break search that ran out of budget. A probe of the
+/// midpoint off the chord by more than the tolerance splits at once: no certificate
+/// can hold there.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds, std::span<const double> inputs,
                            double tolerance) {
   EvaluatedPath out;
@@ -202,28 +228,6 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     at(t, x.xy);
     return x;
   };
-  // Per axis, how far the interval evaluator's enclosure of the curve over [a, b]
-  // reaches beyond the probes' range; infinite where the enclosure may jump or be
-  // NaN.
-  Interval range[1], enclosure[2];
-  auto excess = [&](std::initializer_list<const Sample*> probes) {
-    const Sample& a = **probes.begin();
-    const Sample& b = **(probes.end() - 1);
-    range[0] = Interval::of(std::min(a.t, b.t), std::max(a.t, b.t));
-    program.evaluate(Box{Interval::point(seconds), input_box, range}, std::span<Interval>(enclosure, 2));
-    double out = 0;
-    for (int j = 0; j < 2; ++j) {
-      const Interval& e = enclosure[j];
-      if (e.empty() || e.may_jump || e.may_be_nan) return std::numeric_limits<double>::infinity();
-      double lo = a.xy[j], hi = a.xy[j];
-      for (const Sample* p : probes) {
-        lo = std::min(lo, p->xy[j]);
-        hi = std::max(hi, p->xy[j]);
-      }
-      out = std::max({out, e.hi - hi, lo - e.lo});
-    }
-    return out;
-  };
   // A point's distance from the chord ab (from a when the chord is a point).
   auto off = [](const Sample& a, const Sample& b, const Sample& q) {
     const double dx = b.xy[0] - a.xy[0], dy = b.xy[1] - a.xy[1];
@@ -231,33 +235,56 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     const double length = std::hypot(dx, dy);
     return length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
   };
+  Interval range[1];
+  IntervalDual enclosure[2];
+  // Whether the chord ab is within the tolerance of the curve between a and b.
+  auto certified = [&](const Sample& a, const Sample& b) {
+    for (int j = 0; j < 2; ++j)
+      if (!std::isfinite(a.xy[j]) || !std::isfinite(b.xy[j])) return false;
+    const double lo = std::min(a.t, b.t), hi = std::max(a.t, b.t), h = hi - lo;
+    range[0] = Interval::of(lo, hi);
+    program.evaluate(Box{Interval::point(seconds), input_box, range}, std::span<IntervalDual>(enclosure, 2));
+    for (const IntervalDual& e : enclosure)
+      if (e.v.empty() || e.v.may_jump || e.v.may_be_nan || e.d.empty() || e.d.may_be_nan) return false;
+    const Interval &dx = enclosure[0].d, &dy = enclosure[1].d;
+    // The chord, from the lower parameter's end.
+    const Sample &p = a.t < b.t ? a : b, &q = a.t < b.t ? b : a;
+    const double cx = q.xy[0] - p.xy[0], cy = q.xy[1] - p.xy[1], length = std::hypot(cx, cy);
+    // The mean-value bound, where the derivative's enclosure is finite.
+    double mean_value = std::numeric_limits<double>::infinity();
+    const bool bounded = std::isfinite(dx.lo) && std::isfinite(dx.hi) && std::isfinite(dy.lo) && std::isfinite(dy.hi);
+    if (bounded && length > 0) {
+      const double ux = cx / length, uy = cy / length;
+      const double across = tent(sum(scaled(dx, -uy), scaled(dy, ux)), h);
+      const Interval speed = sum(scaled(dx, ux), scaled(dy, uy));
+      const double along = speed.lo >= 0 ? 0 : tent(Interval::of(speed.lo - length / h, speed.hi - length / h), h);
+      mean_value = std::hypot(across, along);
+    } else if (bounded) {
+      mean_value = std::hypot(tent(dx, h), tent(dy, h));
+    }
+    if (mean_value <= tolerance) return true;
+    auto monotone = [](const Interval& d) { return d.lo >= 0 || d.hi <= 0; };
+    if (monotone(dx) && monotone(dy)) {
+      const double w = std::abs(cx), v = std::abs(cy);
+      return w == 0 || v == 0 || w * v / std::hypot(w, v) <= tolerance;
+    }
+    return false;
+  };
   PolylineWriter w{out};
-  // A segment from a to b, its midpoint m already probed.
-  std::function<void(const Sample&, const Sample&, const Sample&, int)> segment =
-      [&](const Sample& a, const Sample& m, const Sample& b, int depth) {
-        const Sample q1 = probe(a.t + (m.t - a.t) * 0.5), q3 = probe(m.t + (b.t - m.t) * 0.5);
-        // Off its chord at any of three interior probes: finer.
-        bool split = !(off(a, b, q1) <= tolerance && off(a, b, m) <= tolerance && off(a, b, q3) <= tolerance);
-        bool hidden = false;
-        if (!split) {
-          // An excursion between the probes: the enclosure overshoots them by more
-          // than the tolerance, and the overshoot does not shrink with the halves as
-          // interval arithmetic's own overshoot of a smooth curve does (about in
-          // proportion to the width): an oscillation's is its amplitude at any width.
-          const double whole = excess({&a, &q1, &m, &q3, &b});
-          if (whole > tolerance) {
-            const double halves = std::max(excess({&a, &q1, &m}), excess({&m, &q3, &b}));
-            hidden = !(halves <= 0.75 * whole);
-          }
-        }
-        if (depth < kCurveDepth && (split || hidden)) {
-          segment(a, q1, m, depth + 1);
-          segment(m, q3, b, depth + 1);
-          return;
-        }
-        if (hidden) out.complete = false;
-        w.point(b.xy[0], b.xy[1]);
-      };
+  std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
+    const Sample m = probe(a.t + (b.t - a.t) * 0.5);
+    if (!(off(a, b, m) > tolerance) && certified(a, b)) {
+      w.point(b.xy[0], b.xy[1]);
+      return;
+    }
+    if (depth < kCurveDepth) {
+      segment(a, m, depth + 1);
+      segment(m, b, depth + 1);
+      return;
+    }
+    out.complete = false;
+    w.point(b.xy[0], b.xy[1]);
+  };
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
     if (!(piece.t0 < piece.t1)) continue;
@@ -269,8 +296,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     }
     w.lift();
     w.point(samples[0].xy[0], samples[0].xy[1]);
-    for (std::uint32_t i = 0; i < kCurveSegments; ++i)
-      segment(samples[i], probe(samples[i].t + (samples[i + 1].t - samples[i].t) * 0.5), samples[i + 1], 0);
+    for (std::uint32_t i = 0; i < kCurveSegments; ++i) segment(samples[i], samples[i + 1], 0);
   }
   return out;
 }

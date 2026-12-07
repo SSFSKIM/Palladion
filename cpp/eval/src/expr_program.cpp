@@ -124,6 +124,9 @@ struct DualD {
 struct IntervalD {
   using T = Interval;
 };
+struct IntervalDualD {
+  using T = IntervalDual;
+};
 struct BoundD {
   struct T {
     Dual v;
@@ -261,6 +264,8 @@ struct Run {
     if constexpr (std::is_same_v<D, ValueD>) return row.value(&s, ctx);
     else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&s, ctx);
     else if constexpr (std::is_same_v<D, IntervalD>) return row.interval(&s, ctx);
+    else if constexpr (std::is_same_v<D, IntervalDualD>)
+      return T{row.interval(&s.v, ctx), row.interval_derivative(&s, s.v, ctx)};
     else return T{row.derivative(&s.v, ctx), row.f32_bound(&s.v, &s.e, s.v, ctx)};
   }
 
@@ -270,9 +275,12 @@ struct Run {
     } else if constexpr (std::is_same_v<D, DualD>) {
       return row.derivative(x, ctx);
     } else if constexpr (std::is_same_v<D, IntervalD>) {
-      Interval r = row.interval(x, ctx);
-      if (r.is_point() && !r.may_be_nan) r.may_jump = false;  // constant over the box
-      return r;
+      return enclose(row, x, ctx);
+    } else if constexpr (std::is_same_v<D, IntervalDualD>) {
+      Interval v[3];
+      for (int k = 0; k < 3; ++k) v[k] = x[k].v;
+      const Interval r = enclose(row, v, ctx);
+      return T{r, row.interval_derivative(x, r, ctx)};
     } else {
       Dual xd[3];
       Err xe[3];
@@ -289,9 +297,15 @@ struct Run {
     }
   }
 
+  static Interval enclose(const OpRow& row, const Interval* x, const OpContext& ctx) {
+    Interval r = row.interval(x, ctx);
+    if (r.is_point() && !r.may_be_nan) r.may_jump = false;  // constant over the box
+    return r;
+  }
+
   /// A leaf's binding, then its rule.
   T leaf(const Node& n, const OpRow& row, const OpContext& ctx, const Frame& f) {
-    if constexpr (std::is_same_v<D, IntervalD>) {
+    if constexpr (std::is_same_v<D, IntervalD> || std::is_same_v<D, IntervalDualD>) {
       Interval b;
       switch (n.op) {
         case ExprOp::Const: b = Interval::point(n.value); break;
@@ -300,7 +314,12 @@ struct Run {
         case ExprOp::Param: b = box->params[n.index]; break;
         default: b = Interval::point(f.k); break;  // LoopIndex
       }
-      return row.interval(&b, ctx);
+      if constexpr (std::is_same_v<D, IntervalD>) {
+        return row.interval(&b, ctx);
+      } else {
+        const IntervalDual seeded{b, Interval::point(n.op == ExprOp::Param && n.index == 0 ? 1.0 : 0.0)};
+        return T{row.interval(&b, ctx), row.interval_derivative(&seeded, b, ctx)};
+      }
     } else {
       Dual b;
       switch (n.op) {
@@ -340,6 +359,13 @@ void Program::evaluate(const Point& pt, std::span<Dual> out, Decisions* decision
 
 void Program::evaluate(const Box& b, std::span<Interval> out) const {
   Run<IntervalD> r(*this);
+  r.box = &b;
+  r.top();
+  for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];
+}
+
+void Program::evaluate(const Box& b, std::span<IntervalDual> out) const {
+  Run<IntervalDualD> r(*this);
   r.box = &b;
   r.top();
   for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];

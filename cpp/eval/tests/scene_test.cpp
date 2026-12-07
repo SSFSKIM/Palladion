@@ -1044,6 +1044,26 @@ TEST(SceneEvaluation, ASampledCurveEvaluatesFromItsResource) {
   EXPECT_EQ(inline_path->points()->Get(1)->y(), 0.25f);
 }
 
+/// The farthest the curve strays from a path's polyline: for each chord, at 15
+/// points between its ends, the distance to the chord. `curve` gives the point at a
+/// parameter, `param` the parameter of a polyline point's x.
+template <class Curve, class Param>
+double stray(const EvaluatedPath& p, Curve curve, Param param) {
+  double worst = 0;
+  for (std::size_t i = 1; i < p.verbs.size(); ++i) {
+    if (p.verbs[i] != std::uint8_t(V::LineTo)) continue;
+    const double ax = p.points[2 * i - 2], ay = p.points[2 * i - 1], bx = p.points[2 * i], by = p.points[2 * i + 1];
+    const double cx = bx - ax, cy = by - ay, length2 = cx * cx + cy * cy;
+    const double u0 = param(ax), u1 = param(bx);
+    for (int j = 1; j < 16; ++j) {
+      const std::array<double, 2> xy = curve(u0 + (u1 - u0) * (j / 16.0));
+      const double along = length2 > 0 ? std::clamp(((xy[0] - ax) * cx + (xy[1] - ay) * cy) / length2, 0.0, 1.0) : 0;
+      worst = std::max(worst, std::hypot(xy[0] - ax - along * cx, xy[1] - ay - along * cy));
+    }
+  }
+  return worst;
+}
+
 TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   Package s;
   const E t = s.b.param(0);
@@ -1062,19 +1082,11 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   EXPECT_LT(starts[1], -std::numbers::pi / 2 + 1e-6);
   EXPECT_GT(starts[1], -std::numbers::pi / 2);
   EXPECT_GT(starts[2], std::numbers::pi / 2);
-  // Every point is on the curve; within the frame, the curve at each chord's middle
-  // is within the tolerance of the chord (the frame's 8 units * 2^-16).
+  // Every point is on the curve, and the curve is within the tolerance of the
+  // polyline throughout (the frame's 8 units * 2^-16), steep runs by the poles too.
+  for (std::size_t k = 0; k < p.verbs.size(); ++k) EXPECT_EQ(p.points[2 * k + 1], std::tan(p.points[2 * k]));
   const double tolerance = 8 * 0x1p-16;
-  for (std::size_t k = 0; k < p.verbs.size(); ++k) {
-    const double x = p.points[2 * k], y = p.points[2 * k + 1];
-    EXPECT_EQ(y, std::tan(x));
-    if (k == 0 || p.verbs[k] != std::uint8_t(V::LineTo)) continue;
-    const double x0 = p.points[2 * k - 2], y0 = p.points[2 * k - 1];
-    if (std::abs(y) > 4 || std::abs(y0) > 4) continue;
-    const double xm = x0 + (x - x0) * 0.5, ym = std::tan(xm);
-    const double off = std::abs((x - x0) * (ym - y0) - (y - y0) * (xm - x0)) / std::hypot(x - x0, y - y0);
-    EXPECT_LE(off, tolerance) << "between " << x0 << " and " << x;
-  }
+  EXPECT_LE(stray(p, [](double u) { return std::array{u, std::tan(u)}; }, [](double x) { return x; }), tolerance);
   EXPECT_LT(p.verbs.size(), 20000u);
 }
 
@@ -1194,12 +1206,38 @@ TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {
   const EvaluatedPath& p = *path;
   EXPECT_TRUE(p.complete);
   const double tolerance = 8 * 0x1p-16;
-  for (std::size_t k = 1; k < p.verbs.size(); ++k) {
-    const double x0 = p.points[2 * k - 2], y0 = p.points[2 * k - 1], x = p.points[2 * k], y = p.points[2 * k + 1];
-    const double xm = x0 + (x - x0) * 0.5, ym = xm * std::sin(xm);
-    EXPECT_LE(std::abs((x - x0) * (ym - y0) - (y - y0) * (xm - x0)) / std::hypot(x - x0, y - y0), tolerance);
-  }
+  EXPECT_LE(stray(p, [](double u) { return std::array{u, u * std::sin(u)}; }, [](double x) { return x; }), tolerance);
   EXPECT_LT(p.verbs.size(), 200000u);
+}
+
+TEST(SceneEvaluation, AWaveEveryProbeMissesIsCertifiedNotGuessed) {
+  // (8 (t - 8), t (16 - t) - 64 + 0.04 sin(512 pi t)) over [8, 9]: a parabola with a
+  // wave of 256 periods whose zeros fall on every probe of the first bisections.
+  // A chord stands only where a bound shows the curve within the tolerance of it,
+  // so the wave is drawn: everywhere between the points, the curve is within the
+  // tolerance of the polyline.
+  Package s;
+  const E t = s.b.param(0);
+  const double k = 512 * std::numbers::pi;
+  const auto plot = s.curve(0, (t - 8.0) * 8.0, t * (16.0 - t) - 64.0 + sin(t * k) * 0.04, 8, 9);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedPath& p = *path;
+  EXPECT_TRUE(p.complete);
+  double wave = 0;
+  for (std::size_t i = 0; i < p.points.size(); i += 2) {
+    const double u = p.points[i] / 8 + 8;
+    wave = std::max(wave, std::abs(p.points[i + 1] - (u * (16 - u) - 64)));
+  }
+  EXPECT_GT(wave, 0.039);
+  const double tolerance = 8 * 0x1p-16;
+  EXPECT_LE(stray(
+                p, [&](double u) { return std::array{8 * (u - 8), u * (16 - u) - 64 + 0.04 * std::sin(u * k)}; },
+                [](double x) { return x / 8 + 8; }),
+            tolerance);
 }
 
 TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
