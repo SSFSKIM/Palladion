@@ -410,7 +410,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 
 - **Purpose:** Speed is the first priority and has no pass/fail number, so it needs an owner. This child measures, tracks and pushes it across the whole path from Python to encoded master.
 - **Acceptance:**
-  - **Harness:** the pinned workloads in `perf/`, moved from Wave-0 display lists to real scenes of the same composition as the engine becomes able to render them; one command produces the performance record of `A2` on either reference machine.
+  - **Harness:** the pinned workloads in `perf/`, moved from Wave-0 display lists to real scenes of the same composition as the engine becomes able to render them; one command produces the performance record of `A2` on any reference machine, the speed-ceiling machine included.
   - **Tracking:** the workloads run on every merge; a slowdown beyond measurement noise is reported to the child whose merge caused it.
   - **Rounds:** profile, find what limits each workload, change it through the child that owns the code, measure again. The edit loop and the incremental rebuild are workloads like the others. If a profile shows frame transfer or encode staging limiting throughput, zero-copy encode is pulled into Phase 1.
   - **Convergence:** the rule of `A2`; the final record states what limits each workload on each machine, and the speedup over Manim CE.
