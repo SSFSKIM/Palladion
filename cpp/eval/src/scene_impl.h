@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -67,6 +68,8 @@ struct NodePrep {
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
   std::uint32_t entity = 0;
+  /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
+  std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;
 
   // Geometry fixed for the evaluator, with its local bounds.
   NodeGeometry geometry;

@@ -422,6 +422,22 @@ bool Preparer::run(std::span<const double> inputs) {
   bool ok = true;
   for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
   if (!ok) return false;
+  if (baked && baked->layout()) {
+    for (const S::LayoutBox* box : *baked->layout()) {
+      if (box->node() >= count) return invalid("a layout box names a node out of range");
+      const std::int32_t at = std::int32_t(box->node());
+      if (box->origin() == nullptr) return invalid(node_name(box->node()) + ": a layout box has no origin", at);
+      e_.nodes[box->node()].layout.push_back({box->frame(), {box->origin()->x(), box->origin()->y()}});
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+      auto& poses = e_.nodes[i].layout;
+      std::stable_sort(poses.begin(), poses.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      for (std::size_t k = 1; k < poses.size(); ++k)
+        if (poses[k].first == poses[k - 1].first)
+          return invalid(node_name(i) + ": two layout boxes at frame " + std::to_string(poses[k].first),
+                         std::int32_t(i));
+    }
+  }
   if (!tracks()) return false;
 
   bool three_d = false;
@@ -929,6 +945,7 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
   scene.time = t;
   scene.nodes.resize(nodes.size());
   const double seconds = FrameGrid::seconds(t);
+  const std::int64_t frame = grid.frame_at(t);
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     const NodePrep& p = nodes[i];
     EvaluatedNode& n = scene.nodes[i];
@@ -940,7 +957,16 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
         read(p.base[k], t, inputs, info.components, n.properties[k]);
     }
     const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
-    const Mat4 local = local_transform(n);
+    Mat4 local = local_transform(n);
+    if (!p.layout.empty()) {
+      // The pose in force (the first before it), as a translation before the
+      // authored transform: T(origin) * local.
+      auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), frame,
+                                   [](std::int64_t f, const auto& box) { return f < box.first; });
+      const auto& origin = (pose == p.layout.begin() ? pose : std::prev(pose))->second;
+      local[12] = local[12] + origin[0];
+      local[13] = local[13] + origin[1];
+    }
     n.world = parent ? multiply(parent->world, local) : local;
     n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
     n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];

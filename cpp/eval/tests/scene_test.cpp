@@ -6,7 +6,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <functional>
 #include <cmath>
 #include <map>
 #include <numbers>
@@ -128,6 +130,103 @@ struct Beat {
     s.light();
   }
 };
+
+/// K9's layout stage, as far as evaluation reads it: one LayoutBox per (node, frame).
+struct Box {
+  std::uint32_t node;
+  std::int64_t frame;
+  std::array<double, 2> origin, min, max;
+};
+std::function<void(ir::PackageBuild&)> layout(std::vector<Box> boxes, bool with_origin = true) {
+  return [boxes = std::move(boxes), with_origin](ir::PackageBuild& pb) {
+    auto& baked = pb.object().baked;
+    for (const Box& x : boxes) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = x.node;
+      box->frame = x.frame;
+      box->min = std::make_unique<S::Vec2>(x.min[0], x.min[1]);
+      box->max = std::make_unique<S::Vec2>(x.max[0], x.max[1]);
+      if (with_origin) box->origin = std::make_unique<S::Vec2>(x.origin[0], x.origin[1]);
+      baked->layout.push_back(std::move(box));
+    }
+  };
+}
+
+TEST(SceneEvaluation, LayoutBoxesPlaceNodesAtTheirKeyPoses) {
+  // A row at (1, 2) of three leaves (unit squares): `plain`; `offset`, with an
+  // authored translation and a quarter turn; `padded`, whose content origin lies
+  // inside its border box. Two key poses, frames 10 and 40; `free` has no box.
+  Package s;
+  S::NodeKindUnion flex;
+  flex.Set(S::FlexContainerT{});
+  const auto row = s.add(std::move(flex), 0, "Row");
+  s.base(row, P::Translation, constant({1, 2, 0}));
+  const auto plain = s.path(row, unit_square());
+  const auto offset = s.path(row, unit_square());
+  s.base(offset, P::Translation, constant({0.25, 0.5, 0}));
+  s.base(offset, P::Angle, constant({std::numbers::pi / 2}));
+  const auto padded = s.path(row, unit_square());
+  const auto free = s.path(row, unit_square());
+  s.base(free, P::Translation, constant({5, 5, 0}));
+  s.t().root = s.frames(60);
+  auto b = build(s, layout({
+                        {plain, 10, {1, 0}, {0, -1}, {2, 1}},
+                        {offset, 10, {4, 0}, {3, -1}, {5, 1}},
+                        {padded, 10, {7.5, -0.5}, {6, -1.5}, {9, 1.5}},
+                        {plain, 40, {1, 0}, {0, -1}, {2, 1}},
+                        {offset, 40, {4.5, 0}, {3.5, -1}, {5.5, 1}},
+                        {padded, 40, {8.5, -0.5}, {7, -1.5}, {10, 1.5}},
+                    }));
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  auto at = [&](std::int64_t t, std::uint32_t n) {
+    const Mat4 w = e->evaluate(t).nodes[n].world;
+    return std::array<double, 2>{w[12], w[13]};
+  };
+  using XY = std::array<double, 2>;
+  const std::int64_t f = s.frame;
+  // Before the first pose the first applies; a pose holds, unblended, until the next.
+  for (std::int64_t t : {std::int64_t(0), 10 * f, 25 * f, 40 * f - 1}) {
+    EXPECT_EQ(at(t, plain), (XY{2, 2})) << t;
+    EXPECT_EQ(at(t, padded), (XY{8.5, 1.5})) << t;
+    // Container, then the origin, then the authored translation and turn.
+    EXPECT_EQ(at(t, offset), (XY{5.25, 2.5})) << t;
+  }
+  for (std::int64_t t : {40 * f, 59 * f}) {
+    EXPECT_EQ(at(t, plain), (XY{2, 2})) << t;
+    EXPECT_EQ(at(t, padded), (XY{9.5, 1.5})) << t;
+    EXPECT_EQ(at(t, offset), (XY{5.75, 2.5})) << t;
+  }
+  EXPECT_EQ(at(25 * f, free), (XY{6, 7}));
+  // The authored turn is about the node's local origin, which sits at `origin`.
+  const EvaluatedScene sc = e->evaluate(0);
+  EXPECT_NEAR(sc.nodes[offset].world[0], 0, 1e-15);
+  EXPECT_DOUBLE_EQ(sc.nodes[offset].world[1], 1);
+  // Bounds follow the placed geometry, not [min, max]: the padded square at 8.5.
+  EXPECT_DOUBLE_EQ(sc.nodes[padded].bounds.min[0], 7.5);
+  EXPECT_DOUBLE_EQ(sc.nodes[padded].bounds.max[1], 2.5);
+  // The snapshot follows: a held pose keeps its key, a new pose changes it.
+  EXPECT_EQ(key_of(*e, 0), key_of(*e, 25));
+  EXPECT_NE(key_of(*e, 39), key_of(*e, 40));
+}
+
+TEST(SceneEvaluation, MalformedLayoutBoxesAreRefused) {
+  auto refused = [](bool with_origin, std::vector<Box> boxes) {
+    Package s;
+    const auto leaf = s.path(0, unit_square());
+    for (Box& x : boxes)
+      if (x.node == 1) x.node = leaf;
+    auto b = build(s, layout(std::move(boxes), with_origin));
+    if (!b) return std::string("no build");
+    ir::Diagnostics d;
+    EXPECT_FALSE(SceneEvaluator::create(*b->container, d, {}));
+    return messages(d);
+  };
+  EXPECT_NE(refused(true, {{1, 0, {}, {}, {}}, {1, 0, {}, {}, {}}}).find("two layout boxes"), std::string::npos);
+  EXPECT_NE(refused(false, {{1, 0, {}, {}, {}}}).find("no origin"), std::string::npos);
+  EXPECT_NE(refused(true, {{7, 0, {}, {}, {}}}).find("out of range"), std::string::npos);
+}
 
 TEST(SceneEvaluation, TracksFollowRootI3OnSolvedSpans) {
   Beat f(3);
@@ -584,7 +683,7 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   return snapshot_of(*e, 3, 2);
 }
 
-TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKey) {
+TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot) {
   Package s;
   std::unique_ptr<Built> b;
   std::optional<SceneEvaluator> e;
@@ -602,21 +701,34 @@ TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKey) {
   std::set<const reflection::Object*> seen;
   reachable(ir::object_of<S::FrameSnapshot>(), all, seen);
   for (const std::string& f : all) EXPECT_TRUE(fields.count(f)) << f << " is not held by the test's frame";
+  // Every snapshot field is semantic but the entity ids (snapshot.fbs).
+  const std::set<std::string> entity_ids = {"palladion.schema.Draw2D.entity", "palladion.schema.Tier1Draw.entity",
+                                            "palladion.schema.InWorldCard.entity"};
+  std::set<std::string> non_semantic;
   for (const std::string& f : all) {
     const reflection::Object& o = ir::object(f.substr(0, f.rfind('.')));
     for (const reflection::Field* field : *o.fields())
-      if (field->name()->str() == f.substr(f.rfind('.') + 1))
-        EXPECT_FALSE(ir::has_attribute(*field, "non_semantic")) << f << ": a snapshot field is semantic";
+      if (field->name()->str() == f.substr(f.rfind('.') + 1) && ir::has_attribute(*field, "non_semantic"))
+        non_semantic.insert(f);
   }
+  EXPECT_EQ(non_semantic, entity_ids);
 
-  std::size_t checks = 0;
+  // Each stored byte flipped: a semantic one changes the key; an entity id changes
+  // the bytes and leaves the key.
+  std::size_t checks = 0, entity_checks = 0;
   for (const auto& [where, offset] : positions) {
     std::vector<std::uint8_t> changed = bytes;
     changed[offset] ^= 0x01;
-    EXPECT_NE(ir::frame_key(root(changed)), base) << where << " does not change the frame key";
-    ++checks;
+    if (where.find(".entity[") != std::string::npos) {
+      EXPECT_EQ(ir::frame_key(root(changed)), base) << where << " changes the frame key";
+      ++entity_checks;
+    } else {
+      EXPECT_NE(ir::frame_key(root(changed)), base) << where << " does not change the frame key";
+      ++checks;
+    }
   }
   EXPECT_GT(checks, 1000u);
+  EXPECT_GE(entity_checks, 3u * 4u);  // each of the three fields, every byte, at least once
 }
 
 // ------------------------------------------------------------------ from the package alone
