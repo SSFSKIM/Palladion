@@ -304,3 +304,27 @@ def test_nice_is_a_niceness_and_timed_a_boolean(repo):
     write(repo, "ci/hosts.toml", HOSTS)
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimed = "yes"\n')
     assert "timed is true or false" in gate(repo, "list").stderr
+
+
+def test_a_niced_job_raises_a_running_sccache_server_to_its_niceness(repo, tmp_path):
+    import socket
+    import sys
+    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = subprocess.Popen([sys.executable, "-c", "import socket, time; s = socket.socket(); "
+                               f"s.bind(('127.0.0.1', {port})); s.listen(); print(flush=True); time.sleep(60)"],
+                              stdout=subprocess.PIPE, text=True)  # stands in for a server a hand build started
+    try:
+        server.stdout.readline()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+        env.update(PALLADION_GATE_SLOTS_DIR=str(repo / ".slots"), SCCACHE_SERVER_PORT=str(port))
+        r = subprocess.run([str(repo / "tools/gate"), "run", "x", "--as", "a,b,c", "--run-dir", str(tmp_path / "run")],
+                           cwd=repo, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert os.getpriority(os.PRIO_PROCESS, server.pid) == max(10, os.nice(0))
+    finally:
+        server.kill()
+        server.wait()

@@ -321,12 +321,38 @@ def write_status(d: Path, status: dict) -> None:
 
 def job_command(root: Path, e: Entry, nice: int) -> list[str]:
     """An entry's command. On a host that sets `nice` it runs at that niceness (or the
-    one it inherits, if higher), and everything it starts inherits it. Not yet the
-    compilers behind a cache miss: sccache's shared server runs them at the priority
-    it was started with. A timed entry is left at the priority it inherits."""
+    one it inherits, if higher), and everything it starts inherits it; the compilers
+    of a cache miss run in sccache's server, which execute_here raises to the same
+    niceness. A timed entry is left at the priority it inherits."""
     cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run]
     here = os.nice(0)
     return ["nice", "-n", str(nice - here), *cmd] if nice and not e.timed and here < nice else cmd
+
+
+SCCACHE_CHECK_SECONDS = 30
+
+
+def raise_sccache(root: Path, target: int, log) -> None:
+    """Raise this install's sccache server, if one is listening on its pinned port, to
+    nice `target`: it runs the compilers of every cache miss, and they inherit its
+    niceness. Ours alone listens there; raising a niceness needs no privilege."""
+    port = subprocess.run([str(root / "tools/env"), "printenv", "SCCACHE_SERVER_PORT"], capture_output=True,
+                          text=True).stdout.strip()
+    if not port.isdigit():
+        return
+    try:
+        out = subprocess.run(["lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"=== could not look for the sccache server on port {port}: {e}\n")
+        return
+    for pid in sorted({int(x) for x in out.split() if x.isdigit()}):
+        try:
+            if os.getpriority(os.PRIO_PROCESS, pid) < target:
+                os.setpriority(os.PRIO_PROCESS, pid, target)
+                log(f"=== the sccache server on port {port} (pid {pid}) now runs at nice {target}\n")
+        except OSError as e:
+            log(f"=== could not raise the sccache server on port {port} (pid {pid}) to nice {target}: {e}\n")
 
 
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log, run_id: str,
@@ -362,6 +388,8 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
         cmd = job_command(root, e, nice)
         niced = f" (nice {max(nice, os.nice(0))})" if nice and not e.timed else ""
         log(f"=== {job}@{host} [{e.source}]{niced} $ {e.run}\n")
+        if niced:  # the compilers too, whoever started sccache's server and when
+            raise_sccache(root, max(nice, os.nice(0)), log)
         proc = subprocess.Popen(cmd, cwd=root,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         expired = threading.Event()
@@ -375,11 +403,20 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
 
         killer = threading.Timer(e.timeout * 60, expire)
         killer.start()
+        done = threading.Event()
+        if niced:  # and a server started while the job runs
+            target = max(nice, os.nice(0))
+
+            def keep_niced():
+                while not done.wait(SCCACHE_CHECK_SECONDS):
+                    raise_sccache(root, target, log)
+            threading.Thread(target=keep_niced, daemon=True).start()
         try:
             for line in iter(proc.stdout.readline, b""):
                 log(line.decode(errors="replace"))
             rc = proc.wait()
         finally:
+            done.set()
             killer.cancel()
         if expired.is_set():
             return "fail", f"timed out after {e.timeout:g} min ({e.source})"
