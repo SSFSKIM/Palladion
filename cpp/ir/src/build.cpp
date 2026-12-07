@@ -2,8 +2,13 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <numeric>
 
+#include "palladion/eval/bake.h"
+#include "palladion/eval/time.h"
+#include "palladion/eval/timing.h"
+#include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
 #include "palladion/ir/node_id.h"
 #include "palladion/ir/reflect.h"
@@ -24,6 +29,13 @@ bool check_structure(const schema::ScenePackage& pkg, Diagnostics& diagnostics) 
   const schema::Rational* fps = pkg.frame_rate();
   if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0)
     return invalid(diagnostics, "the frame rate is missing or not positive");
+  // A frame is a whole number of Flicks (every standard rate's is), so frame f starts
+  // at exactly f frames' worth of Flicks and a whole-frame shift moves every time
+  // within a clip or a bake by the same amount (C1 FD6).
+  if (fps->num() > (std::int64_t(1) << 20) || fps->den() > (std::int64_t(1) << 20) ||
+      __int128(eval::kFlicksPerSecond) * fps->den() % fps->num() != 0)
+    return invalid(diagnostics, "the frame rate " + std::to_string(fps->num()) + "/" + std::to_string(fps->den()) +
+                                    " does not give a whole number of Flicks per frame");
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return invalid(diagnostics, "the package has no composition");
   if (const auto* nodes = comp->nodes()) {
@@ -64,19 +76,70 @@ bool check_structure(const schema::ScenePackage& pkg, Diagnostics& diagnostics) 
   return true;
 }
 
-std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Diagnostics& diagnostics) {
+namespace {
+
+/// Calls `visit` on every resource reference of a packed IR buffer, which it may rewrite.
+void each_resource_ref(std::vector<std::uint8_t>& ir, const std::function<void(std::uint32_t&)>& visit) {
+  for_each_resource_ref(object_of<schema::ScenePackage>(),
+                        *reinterpret_cast<flatbuffers::Table*>(flatbuffers::GetMutableRoot<schema::ScenePackage>(ir.data())),
+                        visit);
+}
+
+std::vector<std::uint8_t> pack(const schema::ScenePackageT& pkg, std::size_t hint) {
+  flatbuffers::FlatBufferBuilder fbb(hint + 1024);
+  fbb.ForceDefaults(true);
+  fbb.Finish(schema::ScenePackage::Pack(fbb, &pkg), schema::ScenePackageIdentifier());
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+}  // namespace
+
+std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t> wire, Diagnostics& diagnostics) {
   std::optional<Container> c = parse_container(wire, Verify::Structure, diagnostics);
   if (!c) return std::nullopt;
   if (c->built()) {
     invalid(diagnostics, "the input is a built package, not the wire form");
     return std::nullopt;
   }
-  const std::size_t count = c->resources.size();
   if (!check_structure(*c->package(), diagnostics)) return std::nullopt;
+  std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
+  bool refs_ok = true;
+  each_resource_ref(ir, [&](std::uint32_t& index) { refs_ok = refs_ok && index < c->resources.size(); });
+  if (!refs_ok) {
+    invalid(diagnostics, "a resource reference is out of range");
+    return std::nullopt;
+  }
+  PackageBuild b;
+  b.package_.reset(schema::GetScenePackage(ir.data())->UnPack());
+  for (std::size_t i = 0; i < c->resources.size(); ++i) b.resources_.push_back(c->resource(i));
+  if (!assign_node_ids(*b.package_->composition, diagnostics)) return std::nullopt;
+  return b;
+}
 
+schema::ScenePackageT& PackageBuild::object() {
+  stale_ = true;
+  return *package_;
+}
+
+const schema::ScenePackage& PackageBuild::view() {
+  if (stale_) {
+    packed_ = pack(*package_, packed_.size());
+    stale_ = false;
+  }
+  return *schema::GetScenePackage(packed_.data());
+}
+
+std::uint32_t PackageBuild::add_resource(std::vector<std::uint8_t> bytes) {
+  owned_.push_back(std::move(bytes));
+  resources_.push_back(owned_.back());
+  return std::uint32_t(resources_.size() - 1);
+}
+
+std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
   // Resources: hash, sort by hash, merge equal ones, and rewrite every reference.
+  const std::size_t count = resources_.size();
   std::vector<Hash> hashes(count);
-  for (std::size_t i = 0; i < count; ++i) hashes[i] = blake3(c->resource(i));
+  for (std::size_t i = 0; i < count; ++i) hashes[i] = blake3(resources_[i]);
   std::vector<std::uint32_t> order(count);
   std::iota(order.begin(), order.end(), 0u);
   std::stable_sort(order.begin(), order.end(), [&](auto a, auto b) { return hashes[a] < hashes[b]; });
@@ -86,48 +149,113 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
     if (kept.empty() || hashes[kept.back()] != hashes[old]) kept.push_back(old);
     remap[old] = static_cast<std::uint32_t>(kept.size() - 1);
   }
-  std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
+  view();
   bool refs_ok = true;
-  for_each_resource_ref(object_of<schema::ScenePackage>(),
-                        *reinterpret_cast<flatbuffers::Table*>(flatbuffers::GetMutableRoot<schema::ScenePackage>(ir.data())),
-                        [&](std::uint32_t& index) {
-                          if (index >= count) {
-                            refs_ok = false;
-                            return;
-                          }
-                          index = remap[index];
-                        });
+  each_resource_ref(packed_, [&](std::uint32_t& index) {
+    if (index >= count) {
+      refs_ok = false;
+      return;
+    }
+    index = remap[index];
+  });
   if (!refs_ok) {
     invalid(diagnostics, "a resource reference is out of range");
     return std::nullopt;
   }
-
-  std::unique_ptr<schema::ScenePackageT> pkg(schema::GetScenePackage(ir.data())->UnPack());
-  pkg->resources.clear();
+  package_.reset(schema::GetScenePackage(packed_.data())->UnPack());
+  package_->resources.clear();
   std::vector<std::span<const std::uint8_t>> resources;
   std::vector<Hash> sorted_hashes;
   for (std::uint32_t old : kept) {
     auto entry = std::make_unique<schema::ResourceEntryT>();
     entry->hash = std::make_unique<schema::Hash256>(flatbuffers::span<const std::uint8_t, 32>(hashes[old].bytes));
-    entry->size = c->resources[old].size;
-    pkg->resources.push_back(std::move(entry));
-    resources.push_back(c->resource(old));
+    entry->size = resources_[old].size();
+    package_->resources.push_back(std::move(entry));
+    resources.push_back(resources_[old]);
     sorted_hashes.push_back(hashes[old]);
   }
-  if (!assign_node_ids(*pkg->composition, diagnostics)) return std::nullopt;
-
-  flatbuffers::FlatBufferBuilder fbb(ir.size() + 1024);
-  fbb.ForceDefaults(true);
-  fbb.Finish(schema::ScenePackage::Pack(fbb, pkg.get()), schema::ScenePackageIdentifier());
-  std::span<const std::uint8_t> packed(fbb.GetBufferPointer(), fbb.GetSize());
-  // Expressions and binding times, on the packed IR so diagnostics carry node ids.
-  if (!eval::validate_expressions(*schema::GetScenePackage(packed.data()), diagnostics)) return std::nullopt;
-
+  stale_ = true;
+  const schema::ScenePackage& packed = view();
   BuiltPackage out;
-  out.ir_hash = canonical_hash(*schema::GetScenePackage(packed.data()));
+  out.ir_hash = canonical_hash(packed);
   out.package_hash = package_hash(out.ir_hash);
-  out.file = serialize_container(packed, resources, sorted_hashes, kFlagBuilt, out.package_hash);
+  out.file = serialize_container(packed_, resources, sorted_hashes, kFlagBuilt, out.package_hash);
   return out;
+}
+
+namespace {
+
+std::span<const schema::SolvedInterval> solved_of(const schema::ScenePackage& pkg) {
+  const auto* v = pkg.baked() ? pkg.baked()->solved() : nullptr;
+  return v && v->size() ? std::span<const schema::SolvedInterval>(v->Get(0), v->size())
+                         : std::span<const schema::SolvedInterval>{};
+}
+
+schema::BakedT& baked(PackageBuild& build) {
+  auto& b = build.object().baked;
+  if (!b) b = std::make_unique<schema::BakedT>();
+  return *b;
+}
+
+}  // namespace
+
+bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
+  const bool expressions = eval::validate_expressions(build.view(), diagnostics);
+  const bool tracks = eval::check_tracks(build.view(), diagnostics);
+  return expressions && tracks;
+}
+
+bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
+  const auto solved = eval::solve_timing(build.view(), diagnostics);
+  if (!solved) return false;
+  baked(build).solved = solved->intervals;
+  return true;
+}
+
+bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
+  const schema::ScenePackage& pkg = build.view();
+  const auto from = eval::resolve_tracks(pkg, solved_of(pkg), diagnostics);
+  if (!from) return false;
+  auto& out = baked(build).resolved_from;
+  out.clear();
+  for (const eval::Predecessor& p : *from) {
+    auto r = std::make_unique<schema::ResolvedFromT>();
+    r->track = p.track;
+    r->clip = p.clip;
+    r->predecessor = p.predecessor;
+    out.push_back(std::move(r));
+  }
+  return true;
+}
+
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
+  const schema::ScenePackage& pkg = build.view();
+  std::vector<eval::Predecessor> from;
+  if (pkg.baked() && pkg.baked()->resolved_from())
+    for (const schema::ResolvedFrom* r : *pkg.baked()->resolved_from()) from.push_back({r->track(), r->clip(), r->predecessor()});
+  auto bakes = eval::bake_stateful(pkg, solved_of(pkg), from, threads, diagnostics);
+  if (!bakes) return false;
+  std::vector<std::unique_ptr<schema::BakedTrackT>> tracks;
+  for (eval::Bake& b : *bakes) {
+    auto t = std::make_unique<schema::BakedTrackT>();
+    t->track = b.track;
+    t->clip = b.clip;
+    t->data = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(b.data)));
+    tracks.push_back(std::move(t));
+  }
+  baked(build).tracks = std::move(tracks);
+  return true;
+}
+
+std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Diagnostics& diagnostics,
+                                          const BuildOptions& options) {
+  std::optional<PackageBuild> build = PackageBuild::from_wire(wire, diagnostics);
+  if (!build) return std::nullopt;
+  if (!validate_stage(*build, diagnostics)) return std::nullopt;
+  if (!solve_stage(*build, diagnostics)) return std::nullopt;
+  if (!resolve_stage(*build, diagnostics)) return std::nullopt;
+  if (!bake_stage(*build, diagnostics, options.threads)) return std::nullopt;
+  return build->finish(diagnostics);
 }
 
 }  // namespace palladion::ir

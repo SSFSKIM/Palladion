@@ -18,6 +18,11 @@ struct Run {
     Backend backend = Backend::Vulkan;
     bool validation = true;
     bool requireGpu = false;
+    bool spirvCross = false;  // Metal through SPIRV-Cross (root I6's fallback route)
+    // Metal with the debug layer (API validation) and without shader validation, for the pipeline cache's case: an
+    // archive of shader-validated pipelines does not load again, so the cache is off under shader validation.
+    bool apiValidationOnly = false;
+    uint32_t consumerErrors = 0;  // validation errors of the hand-off case's own Vulkan consumer device
     std::string out;  // "": no files
     std::unique_ptr<Device> dev;
     std::map<std::string, uint64_t> gpuNs;
@@ -29,7 +34,8 @@ Run& run() {
     return r;
 }
 
-std::string backendDir() { return run().out + "/" + backendName(run().backend); }
+std::string runName() { return std::string(backendName(run().backend)) + (run().spirvCross ? "-spirv-cross" : ""); }
+std::string backendDir() { return run().out + "/" + runName(); }
 
 std::string jsonString(const std::string& s) {
     std::string o = "\"";
@@ -67,10 +73,12 @@ void writeManifest() {
     const Caps& c = r.dev->caps();
     std::string j = "{\n";
     j += "  \"backend\": " + jsonString(backendName(r.backend)) + ",\n";
+    const char* route = r.backend != Backend::Metal ? "null" : c.spirvCrossMsl ? "\"spirv-cross\"" : "\"slang\"";
+    j += std::string("  \"msl_route\": ") + route + ",\n";
     j += "  \"adapter\": " + jsonString(c.adapter) + ",\n";
     j += "  \"driver\": " + jsonString(c.driverVersion) + ",\n";
     j += std::string("  \"validation\": ") + (c.validation ? "true" : "false") + ",\n";
-    j += "  \"errors\": " + std::to_string(r.dev->errorCount()) + ",\n";
+    j += "  \"errors\": " + std::to_string(r.dev->errorCount() + r.consumerErrors) + ",\n";
     const SyncCounters k = r.dev->syncCounters();
     j += "  \"sync\": {\"passes\": " + std::to_string(k.passes) + ", \"barriers\": " + std::to_string(k.barriers) +
          ", \"full_barriers\": " + std::to_string(k.fullBarriers) +
@@ -79,6 +87,13 @@ void writeManifest() {
          ", \"layout_transitions\": " + std::to_string(k.layoutTransitions) +
          ", \"host_barriers\": " + std::to_string(k.hostBarriers) + ", \"queue_waits\": " + std::to_string(k.queueWaits) +
          ", \"staging_chunks\": " + std::to_string(k.stagingChunks) + "},\n";
+    j += "  \"capabilities\": {";
+    const char* csep = "\n";
+    for (auto& [k, v] : c.manifest) {
+        j += csep + std::string("    ") + jsonString(k) + ": " + jsonString(v);
+        csep = ",\n";
+    }
+    j += "\n  },\n";
     j += "  \"gpu_ns\": {";
     const char* sep = "\n";
     for (auto& [k, v] : r.gpuNs) {
@@ -104,9 +119,12 @@ void writeManifest() {
 }  // namespace
 
 Device* device() { return run().dev.get(); }
+bool validating() { return run().validation; }
+void recordConsumerErrors(uint32_t n) { run().consumerErrors += n; }
 
 std::unique_ptr<Device> makeDevice(DeviceOptions o) {
     o.validation = run().validation;
+    o.spirvCrossMsl = run().spirvCross;
     return createDevice(run().backend, o);
 }
 bool requireCopyQueue() {
@@ -251,9 +269,17 @@ BindGroupLayout* Case::layout(const ShaderSource& s, uint32_t g) {
     return l;
 }
 BindGroup* Case::group(BindGroupLayout* l, std::initializer_list<BindGroupEntry> entries, const char* label) {
-    BindGroup* g = dev_->createBindGroup({l, std::span<const BindGroupEntry>(entries.begin(), entries.size()), label});
+    return group(l, std::span<const BindGroupEntry>(entries.begin(), entries.size()), label);
+}
+BindGroup* Case::group(BindGroupLayout* l, std::span<const BindGroupEntry> entries, const char* label) {
+    BindGroup* g = dev_->createBindGroup({l, entries, label});
     if (g) cleanup_.push_back([d = dev_, g] { d->destroy(g); });
     return g;
+}
+Texture* Case::view(Texture* t, const TextureViewDesc& vd) {
+    Texture* v = dev_->createTextureView(t, vd);
+    if (v) cleanup_.push_back([d = dev_, v] { d->destroy(v); });
+    return v;
 }
 ShaderModule* Case::module(const ShaderSource& s) {
     ShaderModule* m = createShaderModule(*dev_, s);
@@ -276,11 +302,35 @@ Sampler* Case::sampler(const SamplerDesc& sd) {
     return s;
 }
 
+void Case::identicalUnderOracle(const std::function<void(std::vector<uint8_t>&)>& body) {
+    std::vector<uint8_t> derived, oracle;
+    body(derived);
+    if (HasFatalFailure()) return;
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    std::unique_ptr<Device> od = makeDevice(o);
+    ASSERT_TRUE(od) << "the oracle's device";
+    Device* saved = dev_;
+    const size_t mark = cleanup_.size();
+    dev_ = od.get();
+    body(oracle);
+    while (cleanup_.size() > mark) {  // its objects go before it does
+        cleanup_.back()();
+        cleanup_.pop_back();
+    }
+    dev_ = saved;
+    EXPECT_EQ(od->errorCount(), 0u) << "errors on the oracle's device";
+    size_t first = 0;
+    while (first < derived.size() && first < oracle.size() && derived[first] == oracle[first]) ++first;
+    EXPECT_TRUE(derived == oracle) << "derived synchronisation differs from the oracle: " << derived.size() << " and "
+                                   << oracle.size() << " bytes, first difference at byte " << first;
+}
+
 SubmitSerial Case::submitTimed(CommandEncoder* enc, const std::string& name, uint32_t first) {
     const uint32_t last = enc->writeTimestamp();
     const SubmitSerial s = dev_->submit(enc);
     dev_->wait(s);
-    if (dev_->caps().timestamps && first != ~0u && last != ~0u) {
+    if (onRunDevice() && dev_->caps().timestamps && first != ~0u && last != ~0u) {
         std::vector<uint64_t> ts(last + 1);
         if (dev_->readTimestamps(s, ts)) recordGpuTime(name, ts[last] - ts[first]);
     }
@@ -291,6 +341,7 @@ bool NegativeDevice::create() {
     DeviceOptions o;
     o.validation = run().validation;
     o.onError = [this](const char* m) { messages.emplace_back(m); };
+    o.spirvCrossMsl = run().spirvCross;
     dev = createDevice(run().backend, o);
     return dev != nullptr;
 }
@@ -316,26 +367,45 @@ int main(int argc, char** argv) {
             r.out = argv[++i];
         } else if (a == "--no-validation") {
             r.validation = false;
+        } else if (a == "--spirv-cross") {
+            r.spirvCross = true;
+        } else if (a == "--api-validation-only") {
+            r.apiValidationOnly = true;
+            r.validation = false;  // the device's validation option asks for shader validation too
         } else {
             std::fprintf(stderr, "unknown argument %s\n", a.c_str());
             return 2;
         }
     }
     if (!backendGiven) {
-        std::fprintf(stderr, "usage: %s --backend metal|vulkan [--out DIR] [--no-validation]\n", argv[0]);
+        std::fprintf(stderr,
+                     "usage: %s --backend metal|vulkan [--out DIR] [--no-validation | --api-validation-only] "
+                     "[--spirv-cross]\n",
+                     argv[0]);
+        return 2;
+    }
+    if ((r.spirvCross || r.apiValidationOnly) && r.backend != Backend::Metal) {
+        std::fprintf(stderr, "--spirv-cross and --api-validation-only are Metal's\n");
         return 2;
     }
     const char* req = std::getenv("PALLADION_REQUIRE_GPU");
     r.requireGpu = req && std::strcmp(req, "1") == 0;
     DeviceOptions o;
     o.validation = r.validation;
+    o.spirvCrossMsl = r.spirvCross;
     r.dev = createDevice(r.backend, o);
     if (r.dev) {
         const Caps& c = r.dev->caps();
-        std::printf("[battery] %s on %s (%s), validation %s\n", backendName(r.backend), c.adapter.c_str(),
-                    c.driverVersion.c_str(), c.validation ? "on" : "off");
-        if (r.validation && !c.validation) {
-            std::fprintf(stderr, "[battery] validation was requested and is not active\n");
+        std::string validation = c.validation ? "on" : "off";
+        for (auto& [k, v] : c.manifest)
+            if (k == "validation" && !c.validation) validation = v;  // Metal's debug layer alone: "api"
+        std::printf("[battery] %s on %s (%s), validation %s\n", runName().c_str(), c.adapter.c_str(),
+                    c.driverVersion.c_str(), validation.c_str());
+        std::string m;
+        for (auto& [k, v] : c.manifest) m += (m.empty() ? "" : ", ") + k + "=" + v;
+        std::printf("[battery] capability manifest: %s\n", m.c_str());
+        if ((r.validation && !c.validation) || (r.apiValidationOnly && validation != "api")) {
+            std::fprintf(stderr, "[battery] the requested validation is not active (%s)\n", validation.c_str());
             return 1;
         }
         if (!r.out.empty()) std::filesystem::create_directories(backendDir() + "/frames");
@@ -343,17 +413,17 @@ int main(int argc, char** argv) {
     const int rc = RUN_ALL_TESTS();
     int errors = 0;
     if (r.dev) {
-        errors = int(r.dev->errorCount());
+        errors = int(r.dev->errorCount() + r.consumerErrors);
         writeManifest();
         const SyncCounters k = r.dev->syncCounters();
         std::printf("[battery] %s: %llu passes and copies, %llu barriers (%llu full), %llu queue waits\n",
-                    backendName(r.backend), (unsigned long long)k.passes, (unsigned long long)k.barriers,
+                    runName().c_str(), (unsigned long long)k.passes, (unsigned long long)k.barriers,
                     (unsigned long long)k.fullBarriers, (unsigned long long)k.queueWaits);
         if (k.fullBarriers) {
             std::fprintf(stderr, "[battery] derived synchronisation recorded a full barrier\n");
             ++errors;
         }
-        std::printf("[battery] %s: %d backend errors\n", backendName(r.backend), errors);
+        std::printf("[battery] %s: %d backend errors\n", runName().c_str(), errors);
         r.dev.reset();
     }
     return rc != 0 || errors != 0 ? 1 : 0;

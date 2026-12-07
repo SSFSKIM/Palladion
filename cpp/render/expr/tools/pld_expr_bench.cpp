@@ -1,0 +1,244 @@
+// pld-expr-bench: K8's FD16 measurements of the expression pre-pass, by S5's protocol.
+//
+//  * frame: GPU time of the pre-pass (evaluation and fix-up passes, by GPU timestamps) per
+//    2^20 samples in grid mode (surfaces 1024 x 1024 with the index stream, plots and
+//    curves 2^20 x 1), median of --reps dispatches, per expression and evaluator, without
+//    the derivative stream (the frame path) and with it.
+//  * edit: wall clock from a graph the process and driver have never seen (a fresh nonce
+//    in every kernel) to its first dispatch completed and read back on the CPU, warm (the
+//    device open and the toolchain used once), median over --edits edits per expression.
+//
+//   pld-expr-bench --backend metal|vulkan --out FILE.jsonl [--reps 30] [--edits 5] [--only frame|edit]
+//
+// Timing is valid only on a device with real timestamps (not KosmicKrisp), run under the
+// machine's measurement lock (tools/run_bench.sh), with validation off.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/testing/reference_exprs.h"
+#include "palladion/render/expr/prepass.h"
+
+namespace pe = palladion::eval;
+namespace rhi = palladion::rhi;
+using namespace palladion::render::expr;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+double median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  const std::size_t n = v.size();
+  return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+}
+
+std::string loadavg() {
+  double l[3] = {0, 0, 0};
+  getloadavg(l, 3);
+  char b[64];
+  std::snprintf(b, sizeof b, "[%.2f,%.2f,%.2f]", l[0], l[1], l[2]);
+  return b;
+}
+
+PrepassOptions options(Evaluator e) {
+  PrepassOptions o;
+  o.evaluator = e;
+  return o;
+}
+
+const char* name(Evaluator e) { return e == Evaluator::Tape ? "tape" : "kernel"; }
+
+std::vector<float> leaves_of(const pe::testing::ReferenceExpr& e) {
+  std::size_t n = 0;
+  for (const auto& node : e.graph.nodes) n += node.op == pe::ExprOp::Time || node.op == pe::ExprOp::RuntimeInput;
+  return std::vector<float>(n, static_cast<float>(e.time));
+}
+
+Grid grid_of(const pe::testing::ReferenceExpr& e, std::uint32_t side) {
+  Grid g;
+  g.u0 = static_cast<float>(e.u0), g.u1 = static_cast<float>(e.u1);
+  if (e.params == 2) {
+    g.u = g.v = side;
+    g.v0 = static_cast<float>(e.v0), g.v1 = static_cast<float>(e.v1);
+  } else {
+    g.u = side * side;
+    g.v = 1;
+  }
+  return g;
+}
+
+struct Bench {
+  rhi::Device& dev;
+  std::ofstream& out;
+  int reps, edits;
+
+  /// Median GPU ms of (evaluation + fix-up, evaluation, fix-up) over `reps` dispatches.
+  std::array<double, 3> frame(Prepass& pp, const pe::testing::ReferenceExpr& e, bool derivatives) {
+    std::string err;
+    SurfaceOptions so;
+    so.derivative_stream = derivatives;
+    auto s = pp.prepare(e.graph, e.outputs, e.params, err, so);
+    if (!s) {
+      std::fprintf(stderr, "%s: %s\n", e.id.c_str(), err.c_str());
+      std::exit(1);
+    }
+    const Grid g = grid_of(e, 1024);
+    const auto leaves = leaves_of(e);
+    std::vector<double> total, eval, fix;
+    for (int r = -2; r < reps; ++r) {  // two warm-up dispatches
+      rhi::CommandEncoder* enc = dev.beginCommands();
+      const Outputs o = pp.record(*enc, *s, g, leaves);
+      const rhi::SubmitSerial serial = dev.submit(enc);
+      dev.wait(serial);
+      std::uint64_t t[4];  // before evaluate, fix-up, flags; after
+      if (!dev.readTimestamps(serial, t)) std::exit(1);
+      (void)o;
+      if (r < 0) continue;
+      total.push_back((t[3] - t[0]) * 1e-6);
+      eval.push_back((t[1] - t[0]) * 1e-6);
+      fix.push_back((t[3] - t[1]) * 1e-6);  // fix-up and flags
+    }
+    return {median(total), median(eval), median(fix)};
+  }
+
+  /// Wall ms from the graph to its first dispatch read back, a kernel never seen:
+  /// the total, then prepare (lowering, tape or kernel emission), record (CPU, including
+  /// the kernel's creation and the surface's buffers), and submit to readback.
+  /// `pp` was made with bench.nonce, so every prepare is a kernel never seen; the surface
+  /// before it is gone, as in an edit loop.
+  std::array<double, 4> edit(Prepass& pp_, const pe::testing::ReferenceExpr& e) {
+    Prepass* pp = &pp_;
+    std::string err;
+    const Grid g = grid_of(e, 64);
+    const auto leaves = leaves_of(e);
+    rhi::Buffer* rb = dev.createBuffer({64, rhi::kBufReadback | rhi::kBufCopyDst, "bench readback"});
+    const pe::Graph graph = e.graph;  // the changed graph, in memory
+    auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    const auto t0 = Clock::now();
+    auto s = pp->prepare(graph, e.outputs, e.params, err);
+    const auto t1 = Clock::now();
+    rhi::CommandEncoder* enc = dev.beginCommands();
+    const Outputs o = pp->record(*enc, *s, g, leaves);
+    enc->copyBufferToBuffer(o.buffer, 0, rb, 0, 64);
+    const auto t2 = Clock::now();
+    dev.wait(dev.submit(enc));
+    volatile std::uint32_t sink = static_cast<const std::uint32_t*>(dev.mapRead(rb))[0];
+    (void)sink;
+    const auto t3 = Clock::now();
+    dev.destroy(rb);
+    return {ms(t0, t3), ms(t0, t1), ms(t1, t2), ms(t2, t3)};
+  }
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  rhi::Backend backend = rhi::Backend::Vulkan;
+  std::string out_path, only;
+  int reps = 30, edits = 5;
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
+    if (a == "--backend") backend = next() == "metal" ? rhi::Backend::Metal : rhi::Backend::Vulkan;
+    else if (a == "--out") out_path = next();
+    else if (a == "--reps") reps = std::atoi(next().c_str());
+    else if (a == "--edits") edits = std::atoi(next().c_str());
+    else if (a == "--only") only = next();
+    else {
+      std::fprintf(stderr, "usage: pld-expr-bench --backend metal|vulkan --out FILE [--reps N] [--edits N] [--only frame|edit]\n");
+      return 2;
+    }
+  }
+  if (out_path.empty() || reps < 1 || edits < 1) {
+    std::fprintf(stderr, "--out is required; --reps and --edits are at least 1\n");
+    return 2;
+  }
+  rhi::DeviceOptions dopt;
+  dopt.validation = false;
+  auto dev = rhi::createDevice(backend, dopt);
+  if (!dev) {
+    std::fprintf(stderr, "no device\n");
+    return 1;
+  }
+  if (!dev->caps().timestamps) {
+    std::fprintf(stderr, "this device's timestamps do not bracket work: not valid for timing\n");
+    return 1;
+  }
+  std::ofstream out(out_path, std::ios::app);
+  out << "{\"event\":\"meta\",\"backend\":\"" << rhi::backendName(backend) << "\",\"adapter\":\"" << dev->caps().adapter
+      << "\",\"driver\":\"" << dev->caps().driverVersion << "\",\"load_start\":" << loadavg() << "}\n";
+  Bench b{*dev, out, reps, edits};
+  auto exprs = pe::testing::reference_expressions();
+  exprs.push_back(pe::testing::epicycles(200));
+
+  std::map<std::string, std::vector<double>> summary;
+  if (only.empty() || only == "frame") {
+    for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+      PrepassOptions po = options(ev);
+      po.bench.timestamps = true;
+      std::string err;
+      auto pp = Prepass::create(*dev, po, err);
+      for (const auto& e : exprs)
+        for (bool derivatives : {false, true}) {
+          const auto f = b.frame(*pp, e, derivatives);
+          std::ostringstream line;
+          line << "{\"event\":\"frame\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << e.id
+               << "\",\"samples\":1048576,\"surface\":" << (e.params == 2 ? "true" : "false")
+               << ",\"derivative_stream\":" << (derivatives ? "true" : "false") << ",\"total_ms\":" << f[0]
+               << ",\"eval_ms\":" << f[1] << ",\"fixup_ms\":" << f[2] << "}";
+          out << line.str() << "\n";
+          if (e.id[0] == 'E') {
+            const std::string k = std::string(name(ev)) + (derivatives ? " with derivatives" : "");
+            summary[k + " frame ms"].push_back(f[0]);
+            if (e.params == 2) summary[k + " fixup ms (surfaces)"].push_back(f[2]);
+          }
+          std::printf("%s\n", line.str().c_str());
+          std::fflush(stdout);
+        }
+    }
+  }
+  if (only.empty() || only == "edit") {
+    const std::uint32_t nonce = 0x5eed0000u ^ static_cast<std::uint32_t>(Clock::now().time_since_epoch().count());
+    for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+      PrepassOptions po = options(ev);
+      po.bench.nonce = nonce;
+      std::string err;
+      auto pp = Prepass::create(*dev, po, err);
+      if (!pp) return 1;
+      b.edit(*pp, exprs[0]);  // warm: the toolchain used once
+      for (const auto& e : exprs) {
+        std::vector<double> ms, prep, rec, wait;
+        for (int r = 0; r < edits; ++r) {
+          const auto t = b.edit(*pp, e);
+          ms.push_back(t[0]), prep.push_back(t[1]), rec.push_back(t[2]), wait.push_back(t[3]);
+        }
+        const double m = median(ms);
+        std::ostringstream line;
+        line << "{\"event\":\"edit\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << e.id << "\",\"edits\":" << edits
+             << ",\"median_ms\":" << m << ",\"min_ms\":" << *std::min_element(ms.begin(), ms.end())
+             << ",\"max_ms\":" << *std::max_element(ms.begin(), ms.end()) << ",\"prepare_ms\":" << median(prep)
+             << ",\"record_ms\":" << median(rec) << ",\"submit_to_readback_ms\":" << median(wait) << "}";
+        out << line.str() << "\n";
+        if (e.id[0] == 'E') summary[std::string(name(ev)) + " edit ms"].push_back(m);
+        std::printf("%s\n", line.str().c_str());
+        std::fflush(stdout);
+      }
+    }
+  }
+  std::ostringstream s;
+  s << "{\"event\":\"summary\",\"load_end\":" << loadavg();
+  for (const auto& [k, v] : summary) s << ",\"" << k << " (median over E01-E20)\":" << median(v);
+  s << "}";
+  out << s.str() << "\n";
+  std::printf("%s\n", s.str().c_str());
+  return dev->errorCount() == 0 ? 0 : 1;
+}
