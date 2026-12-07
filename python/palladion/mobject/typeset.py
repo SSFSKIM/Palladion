@@ -2,10 +2,12 @@
 
 Python never typesets: a typeset handle's ink box comes from a **measure provider**,
 asked at first need (a read, a placement, or the hand-over of the scene, since Manim
-centres an equation or a text at construction). The provider answers a
-`TypesetRequest` with the ink box `(x0, y0, x1, y1)` in em, y up, in the node's own
-coordinates as the build draws it at the identity transform. The default provider is
-the daemon's `measure` once K9 wires the client; until then, and in unit tests, a
+centres an equation or a text at construction). A provider is an object with one
+method per question it answers about a typesetting request; M2 asks one,
+`ink_box(request)`: the ink box `(x0, y0, x1, y1)` of a `TypesetRequest` in em, y up,
+in the node's own coordinates as the build draws it at the identity transform (V6
+adds the structure of `AD9` as further methods). The default provider is the
+daemon's `measure` once K9 wires the client; until then, and in unit tests, a
 provider of recorded boxes (`RecordedBoxes`) stands in. Asking with none set raises,
 naming what to set.
 
@@ -42,9 +44,10 @@ class TypesetRequest:
 
 
 class MeasureProvider:
-    """Answers `measure(request)` with the ink box `(x0, y0, x1, y1)` in em."""
+    """Answers questions about a typesetting request, one method each: here
+    `ink_box(request)`, the ink box `(x0, y0, x1, y1)` in em."""
 
-    def measure(self, request: TypesetRequest) -> tuple[float, float, float, float]:
+    def ink_box(self, request: TypesetRequest) -> tuple[float, float, float, float]:
         raise NotImplementedError
 
 
@@ -56,7 +59,7 @@ class RecordedBoxes(MeasureProvider):
         self.boxes = dict(boxes or {})
         self.default = default
 
-    def measure(self, request: TypesetRequest):
+    def ink_box(self, request: TypesetRequest):
         for k in (request, (request.kind, request.source), request.source):
             if k in self.boxes:
                 return tuple(float(v) for v in self.boxes[k])
@@ -71,8 +74,8 @@ _provider: MeasureProvider | None = None
 def set_measure_provider(provider: MeasureProvider | None) -> MeasureProvider | None:
     """Sets the provider typeset handles ask for their ink boxes; returns the previous one."""
     global _provider
-    if provider is not None and not callable(getattr(provider, "measure", None)):
-        raise TypeError("a measure provider has a measure(request) method")
+    if provider is not None and not callable(getattr(provider, "ink_box", None)):
+        raise TypeError("a measure provider answers ink_box(request)")
     previous, _provider = _provider, provider
     return previous
 
@@ -115,7 +118,7 @@ class Typeset(Mobject):
                                    "and none is set: set one with palladion.mobject.set_measure_provider(provider) "
                                    "(the daemon's measure once K9 wires the client; RecordedBoxes in tests)")
             em = self.node.style.font_size
-            x0, y0, x1, y1 = _provider.measure(self._request())
+            x0, y0, x1, y1 = _provider.ink_box(self._request())
             box = self._ink = (x0 * em, y0 * em, x1 * em, y1 * em)
         return box
 
@@ -131,12 +134,20 @@ class Typeset(Mobject):
                 raise TypeError(f"{type(self).__name__} {self.node.source!r} is an item of a layout container, "
                                 "which places it at build: read its box from the finished container (V8)")
             return frame_of(self)
-        f = self.__dict__.get("_node_frame")
-        if f is None:
-            f = frame_of(self)
-            x0, y0, x1, y1 = self.ink_box()
-            f.edit(np.identity(3), None, (-(x0 + x1) / 2, -(y0 + y1) / 2, 0.0))
-        return f
+        self._center_on_ink()
+        return frame_of(self)
+
+    def _center_on_ink(self) -> None:
+        """Centres the node on its ink box, once: before any edit it was given (Manim
+        centres at construction), so the centring is composed beneath them. A failed
+        measurement changes nothing, and the next need asks again."""
+        if self.__dict__.get("_centred"):
+            return
+        x0, y0, x1, y1 = self.ink_box()
+        f = frame_of(self)
+        c = f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
+        f.edit(np.identity(3), None, -c)
+        self._centred = True
 
     def _hand_over(self) -> None:
         if not self._in_container():
@@ -165,8 +176,7 @@ class Typeset(Mobject):
     def font_size(self) -> float:
         """The size it was made at times the scale base edits have given it (Manim reads it
         off the height); setting it scales about the centre, as Manim's setter does."""
-        f = self.__dict__.get("_node_frame")
-        return self._font_size if f is None else self._font_size * float(np.linalg.norm(f.M[:, 1]))
+        return self._font_size * float(np.linalg.norm(frame_of(self).M[:, 1]))
 
     @font_size.setter
     def font_size(self, value) -> None:

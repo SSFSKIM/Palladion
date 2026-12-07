@@ -70,16 +70,23 @@ def affine_vector(L: np.ndarray, v, about):
     return out
 
 
+def linear_of(node) -> np.ndarray:
+    """The node's linear part `R · Rz(angle) · S`, read from its properties now."""
+    R = quaternion_matrix(node.rotation)
+    a = float(node.angle)
+    c, s = math.cos(a), math.sin(a)
+    Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    return (R @ Rz) * np.array([float(k) for k in node.scale])
+
+
 class Frame:
-    """A node's transform as `x -> M x + t`, kept in step with the node."""
+    """A node's transform as `x -> M x + t`, read from the node when made: the node's
+    properties are the state (an author may set them directly), so a frame is made
+    for each read or edit and holds nothing between them."""
 
     def __init__(self, node):
         self.node = node
-        R = quaternion_matrix(node.rotation)
-        a = float(node.angle)
-        c, s = math.cos(a), math.sin(a)
-        Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-        self.M = (R @ Rz) * np.array([float(k) for k in node.scale])
+        self.M = linear_of(node)
         self.t = [fold(c) for c in node.translation]
 
     def map_groups(self, groups):
@@ -100,21 +107,18 @@ class Frame:
         return out
 
     def edit(self, L, about, v) -> None:
+        """Composes a base edit onto the node, writing only what it changes: a shift
+        the translation, a linear edit the translation, turn and scale."""
+        node = self.node
         if v is not None:
             self.t = [add(self.t[i], v[i]) for i in range(3)]
-        else:
-            M = L @ self.M
-            self._linear = _decompose(M, self.node.type_name)  # refuses before anything changes
-            self.t = affine_vector(L, self.t, about)
-            self.M = M
-        self.write()
-
-    def write(self) -> None:
-        node = self.node
-        node.translation = tuple(self.t)
-        linear = self.__dict__.get("_linear")
-        if linear is None:
+            node.translation = tuple(self.t)
             return
+        M = L @ self.M
+        linear = _decompose(M, node.type_name)  # refuses before anything changes
+        self.t = affine_vector(L, self.t, about)
+        self.M = M
+        node.translation = tuple(self.t)
         node.rotation, node.angle, node.scale = linear
 
 
@@ -136,10 +140,7 @@ def _decompose(M: np.ndarray, what: str):
 
 
 def frame_of(handle) -> Frame:
-    f = handle.__dict__.get("_node_frame")
-    if f is None:
-        f = handle._node_frame = Frame(handle.node)
-    return f
+    return Frame(handle.node)
 
 
-__all__ = ["Frame", "frame_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]
+__all__ = ["Frame", "frame_of", "linear_of", "add", "affine_vector", "quaternion_matrix", "matrix_quaternion"]

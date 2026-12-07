@@ -126,7 +126,7 @@ def test_an_owners_members_follow_add_and_remove_and_the_scene_takes_the_owner()
     assert [n.key for n in world.node.children] == ["a", "b"] and world.submobjects == [a, b]
     world.remove(a)
     assert [n.key for n in world.node.children] == ["b"] and a.node.parent is None
-    with pytest.raises(ValueError, match="add its owner"):
+    with pytest.raises(ValueError, match="add the InWorld instead"):
         Scene().add(b)
 
 

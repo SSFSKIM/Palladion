@@ -129,3 +129,53 @@ def test_a_refused_edit_changes_nothing(boxes) -> None:
         eq.stretch(2, 0)
     assert np.allclose(eq.get_center(), before[0]) and eq.width == before[1]
     assert (eq.node.angle, eq.node.scale) == before[2:]
+
+
+def test_a_failed_measurement_is_asked_again_and_then_centres() -> None:
+    previous = set_measure_provider(None)
+    try:
+        s = Scene()
+        eq = MathTex("a+b")
+        s.add(eq)
+        with pytest.raises(RuntimeError, match="set_measure_provider"):
+            s.to_wire()
+        assert eq.node.translation == (0.0, 0.0, 0.0)  # nothing changed
+        set_measure_provider(BOXES)
+        s.to_wire()
+        em = eq.node.style.font_size
+        assert np.allclose(eq.node.translation, (-1.0 * em, -0.25 * em, 0.0))
+    finally:
+        set_measure_provider(previous)
+
+
+def test_a_container_item_taken_out_is_centred_beneath_its_edits(boxes) -> None:
+    eq = MathTex("a+b")
+    row = Flex(eq)
+    eq.scale(2, about_point=ORIGIN).shift(RIGHT)  # edits while the layout places it: not centred
+    row.remove(eq)
+    assert np.allclose(eq.get_center(), RIGHT)  # as if centred when made, as Manim does
+    assert eq.width == pytest.approx(4 * eq.node.style.font_size)
+
+
+def test_a_provider_answers_one_method_per_question() -> None:
+    class Unit:
+        def ink_box(self, request):
+            return (0.0, 0.0, 1.0, 1.0)
+
+    with using_measure_provider(Unit()):
+        assert MathTex("x").height == pytest.approx(MathTex("x").node.style.font_size)
+    with pytest.raises(TypeError, match="ink_box"):
+        set_measure_provider(object())
+
+
+def test_the_nodes_transform_is_the_state_an_edit_starts_from(boxes) -> None:
+    eq = MathTex("a+b")
+    eq.shift(RIGHT)
+    t = eq.node.translation
+    eq.node.translation = (4.0, t[1], 0.0)  # written on the node directly
+    eq.shift(UP)
+    assert np.allclose(eq.node.translation, (4.0, t[1] + 1, 0.0))
+    eq.node.scale = (2.0, 2.0, 2.0)
+    eq.scale(3, about_point=eq.get_center())
+    assert np.allclose(eq.node.scale, (6, 6, 6))
+    assert eq.font_size == pytest.approx(48 * 6)

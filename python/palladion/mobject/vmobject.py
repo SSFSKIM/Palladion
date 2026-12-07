@@ -39,7 +39,8 @@ from palladion.theme.colors import BLACK, WHITE
 
 from . import manim_math as mm
 from .frame import add, affine_vector
-from .handle import Mobject, _stack
+from .handle import Mobject
+from .placement import _stack
 from .values import as_point, fold, point, split_constant
 
 V = fb.PathVerb

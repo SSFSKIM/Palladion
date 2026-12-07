@@ -20,7 +20,8 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.core import Group, ParametricCurve, SampledCurve
-from palladion.mobject.handle import Mobject, _numbers, scene_nodes
+from palladion.mobject.handle import Mobject
+from palladion.mobject.placement import _numbers
 from palladion.mobject.owner import Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.values import as_point
@@ -69,7 +70,7 @@ class NumberLine(Owner):
 
     def __init__(self, line: VMobject, tip: VMobject | None, ticks: VMobject | None, lo: float, line_end: float):
         parts = [p for p in (line, tip, ticks) if p is not None]
-        super().__init__(Group(*scene_nodes(parts, "NumberLine"), type_name="NumberLine"), *parts)
+        super().__init__(Group(type_name="NumberLine"), *parts)
         self.line, self.tip, self.ticks = line, tip, ticks
         self._lo, self._line_end = lo, line_end
 
@@ -97,7 +98,7 @@ class Axes(Owner):
         cx = self._c2p0(_origin_shift(x0, x1), 0)[0]
         x_axis = self._axis(self.x_range, lambda v: (self._c2p0(v, 0)[0], cy), (1.0, 0.0), self._unit[0])
         y_axis = self._axis(self.y_range, lambda v: (cx, self._c2p0(0, v)[1]), (0.0, 1.0), self._unit[1])
-        super().__init__(Group(*scene_nodes((x_axis, y_axis), "Axes"), key=key, type_name="Axes"), x_axis, y_axis)
+        super().__init__(Group(key=key, type_name="Axes"), x_axis, y_axis)
         self.x_axis, self.y_axis = x_axis, y_axis
 
     def _axis(self, r, at, d, unit) -> NumberLine:

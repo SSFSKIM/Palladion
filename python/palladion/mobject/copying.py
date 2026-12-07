@@ -16,8 +16,6 @@ import numpy as np
 from palladion.core import Node
 from palladion.expr import call_site
 
-from .frame import Frame
-
 
 def copy_node(node: Node, memo: dict) -> Node:
     got = memo.get(id(node))
@@ -50,12 +48,6 @@ def _copy_value(v, memo: dict):
         return copy_node(v, memo)
     if isinstance(v, np.ndarray):
         return v.copy()
-    if isinstance(v, Frame):
-        f = copy.copy(v)
-        f.node = copy_node(v.node, memo)
-        f.M = v.M.copy()
-        f.t = list(v.t)
-        return f
     if isinstance(v, list):
         return [_copy_value(x, memo) for x in v]
     if isinstance(v, tuple) and any(isinstance(x, (Mobject, Node)) for x in v):

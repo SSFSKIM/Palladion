@@ -11,7 +11,7 @@
 
 from .collection import Group, VGroup
 from .embed import InWorld
-from .handle import Mobject, family_nodes, node_of, scene_nodes
+from .handle import Mobject, expand, family_nodes
 from .owner import LayoutOwner, Owner
 from .style import STROKE_WIDTH_UNIT, apply_style
 from .typeset import (MeasureProvider, RecordedBoxes, Typeset, TypesetRequest, measure_provider,
@@ -21,4 +21,4 @@ from .vmobject import VectorizedPoint, VMobject
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "Owner", "LayoutOwner", "InWorld", "Typeset", "TypesetRequest",
            "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider", "using_measure_provider",
-           "Vector", "point", "as_point", "family_nodes", "scene_nodes", "node_of", "STROKE_WIDTH_UNIT", "apply_style"]
+           "Vector", "point", "as_point", "family_nodes", "expand", "STROKE_WIDTH_UNIT", "apply_style"]

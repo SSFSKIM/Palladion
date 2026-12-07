@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from palladion.core import Group
 
-from .handle import Mobject, scene_nodes
+from .handle import Mobject
 from .owner import Owner
 
 
 class InWorld(Owner):
     def __init__(self, *children: Mobject, key: str | None = None):
-        super().__init__(Group(*scene_nodes(children, "InWorld"), key=key, type_name="InWorld",
+        super().__init__(Group(key=key, type_name="InWorld",
                                embedding="planar_in_world"), *children)

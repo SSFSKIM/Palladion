@@ -33,7 +33,8 @@ class Scene:
                               key=key)
         self.timeline: Item | None = None
         self.narrations: list = []
-        self._handles: list = []  # what `add` was given, for the hand-over
+        self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
+        self._placed: set[int] = set()  # the root's children those handles put there
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
         # beside the scene's script); set it before `narrate` to read another.
@@ -65,15 +66,27 @@ class Scene:
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
-        frame 0, painted in this order after what is there."""
-        from palladion.mobject.handle import Mobject, scene_nodes
+        frame 0, painted in this order after what is there; a handle added again moves
+        to the top, as in Manim. The scene keeps the handles, so its root's children
+        follow their families (`expand`): now, and again at the hand-over."""
+        from palladion.mobject.handle import family_nodes
 
-        for m in mobjects:
-            if isinstance(m, Mobject) and m.node is not None and m.node.parent is not None:
-                raise ValueError(f"{m!r} is a member of a {m.node.parent.type_name}: add its owner to the scene")
-        self.core.add(*scene_nodes(mobjects, "Scene.add"))
-        self._handles.extend(mobjects)
+        family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
+        old = self._handles
+        self._handles = [h for h in old if not any(h is m for m in mobjects)] + list(mobjects)
+        try:
+            self._sync_root()
+        except BaseException:
+            self._handles = old
+            raise
         return self
+
+    def _sync_root(self) -> None:
+        from palladion.mobject.handle import expand, set_children
+
+        nodes = expand(self._handles, self.core.root, "Scene.add")
+        set_children(self.core.root, nodes, managed=self._placed | {id(n) for n in nodes})
+        self._placed = {id(n) for n in nodes}
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
@@ -114,7 +127,8 @@ class Scene:
 
     def _hand_over(self) -> None:
         """Settles what a handle leaves until it is needed (a typeset node's centring on
-        its ink box), for every handle the scene was given or the timeline names."""
+        its ink box, an owner's members' nodes), for every handle the scene was given or
+        the timeline names, then puts the scene's handles' families on its root."""
         seen: set[int] = set()
         stack = list(self._handles)
         items = [self.timeline] if self.timeline is not None else []
@@ -122,15 +136,19 @@ class Scene:
             it = items.pop()
             stack.extend(getattr(it, "mobjects", ()))
             items.extend(getattr(it, "items", ()))
+        order = []
         while stack:
             m = stack.pop()
             if id(m) in seen:
                 continue
             seen.add(id(m))
+            order.append(m)
+            stack.extend(getattr(m, "submobjects", ()))
+        for m in reversed(order):  # members before what holds them
             hand_over = getattr(m, "_hand_over", None)
             if hand_over is not None:
                 hand_over()
-            stack.extend(getattr(m, "submobjects", ()))
+        self._sync_root()
 
     def write_wire(self, path) -> None:
         data = self.to_wire()
