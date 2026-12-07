@@ -319,8 +319,10 @@ def synced_commit() -> str:
 
 
 def take_slot(slots: int):
-    """One of the machine's gate slots, shared by every session's gate runs."""
-    sdir = RUNS_ROOT.parent / "slots"
+    """One of the machine's gate slots, shared by every session's gate runs.
+    $PALLADION_GATE_SLOTS_DIR points elsewhere (the gate's own tests, which run
+    inside a gate job that already holds a slot)."""
+    sdir = Path(os.environ.get("PALLADION_GATE_SLOTS_DIR") or RUNS_ROOT.parent / "slots")
     sdir.mkdir(parents=True, exist_ok=True)
     said = False
     while True:
