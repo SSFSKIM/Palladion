@@ -328,6 +328,18 @@ bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 // Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
 void markTables(const GroupBase&, StateOf);
 
+// Test-only: each value reinstates one known hole of the derivation, which the symbolic checker (sync_check_test.cpp)
+// and the GPU differential test must catch. Never set outside them.
+enum class SyncMutation : uint8_t {
+    None,
+    SecondReaderUnordered,      // a reader in another encoder counts the first encoder's barrier (Metal)
+    DeclaredWriteReplaces,      // a write replaces the earlier writes and reads instead of joining them
+    LateUploadDropped,          // an upload staged after the open encoder wrote the resource does not join
+    CompletionRetiresWrites,    // completion drops a queue's writes as well as its reads (H1)
+    DeclaredWriteDropsWait,     // a write drops the other queue's obligations (H2)
+    OwnWriteMasksOtherQueue,    // a queue with writes of its own skips the wait for the other queue's (H3)
+};
+
 // What a backend's barriers order, for the producer path below. The defaults are Vulkan's pipeline barrier, with sets
 // whose reads are not dropped.
 struct Ordering {
@@ -336,6 +348,7 @@ struct Ordering {
     uint64_t scope = 0;
     SubmitSerial serial = 0;     // the submission the uses belong to (0: reads are not dropped)
     SubmitSerial completed = 0;  // every submission through this one has completed
+    SyncMutation mutation = SyncMutation::None;
 };
 
 // The producer path. Every event that puts content into a resource enters its queue's obligations here, with its

@@ -736,6 +736,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         const Dependency d = consume(st, q, batch, u.stages, u.access, u.write, o, out);
         if (d.srcStages) out.add(d);
         if (u.write) produce(L, u.stages, u.access, batch, o);
+        if (u.write && o.mutation == SyncMutation::DeclaredWriteDropsWait) st.local[1 - q] = {};
     }
     if (u.texture) {
         st.initialized = true;
@@ -747,6 +748,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
 
 void produce(SyncLocal& L, uint32_t stages, uint32_t access, uint64_t batch, const Ordering& o) {
     L.through = std::max(L.through, o.serial);
+    if (o.mutation == SyncMutation::DeclaredWriteReplaces) L.writeStages = L.writeAccess = L.readStages = 0;
     // A new write: no consumer is covered for it yet.
     L.visibleCount = 0;
     L.scope = 0;
@@ -760,7 +762,8 @@ Dependency consume(SyncLocal& L, uint32_t stages, uint32_t access, bool write, u
     if (write) return {L.writeStages | L.readStages, L.writeAccess, stages, access};
     Dependency d{0, 0, stages, access};
     if (L.writeStages) {
-        const bool inScope = L.scope == o.scope;  // a per-encoder barrier covers its own encoder only
+        // A per-encoder barrier covers its own encoder only.
+        const bool inScope = L.scope == o.scope || o.mutation == SyncMutation::SecondReaderUnordered;
         if (!inScope || !L.covers(stages, access)) {
             d.srcStages = L.writeStages;
             d.srcAccess = L.writeAccess;
@@ -780,7 +783,7 @@ Dependency consume(SyncCore& st, uint32_t q, uint64_t batch, uint32_t stages, ui
     bool any = false;
     // The other queue's writes: a wait on the latest batch that wrote, at the stages not yet covered (its signal follows
     // every earlier batch of that queue; the wait covers every later command here at its stages).
-    if (P.writeStages) {
+    if (P.writeStages && !(o.mutation == SyncMutation::OwnWriteMasksOtherQueue && L.writeStages)) {
         if (L.waitFor != P.writeBatch) L.waitFor = P.writeBatch, L.waitStages = 0;
         if (stages & ~L.waitStages) {
             addWait(out, P.writeBatch, stages);
@@ -799,7 +802,10 @@ Dependency consume(SyncCore& st, uint32_t q, uint64_t batch, uint32_t stages, ui
 
 void retire(SyncCore& st, const Ordering& o) {
     for (SyncLocal& L : st.local)
-        if (L.through && L.through <= o.completed) L.readStages = 0, L.readBatch = 0;
+        if (L.through && L.through <= o.completed) {
+            if (o.mutation == SyncMutation::CompletionRetiresWrites) L = {};
+            L.readStages = 0, L.readBatch = 0;
+        }
 }
 
 void retire(SyncCore& st) { st = SyncCore{}; }
@@ -858,7 +864,8 @@ void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encode
     }
     // In the live obligations the upload is a write like any other, though it runs before the encoder's uses.
     SyncLocal& L = s.now.local[0];
-    produce(L, kUseCopy, kAccTransferWrite, batch, o);
+    if (!(o.mutation == SyncMutation::LateUploadDropped && s.encoderWrote))
+        produce(L, kUseCopy, kAccTransferWrite, batch, o);
     // Where the encoder only read it on this queue, its reads follow the upload, made visible to them by the trailing
     // dependency, whose second scope is every later command (a per-encoder consumer never counts this coverage).
     if (!s.encoderWrote && s.encoderQueue == 0) L.addVisible(s.encoderStages, s.encoderAccess);

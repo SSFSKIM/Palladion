@@ -5,6 +5,8 @@
 // serials, orderings, upload batches, the wait each submission makes), laid out as the commands each backend records,
 // and judged by the model. The harness mirrors the backends' recording; it is the one place that knows both the
 // derivation's types and the model's.
+//
+// Every SyncMutation reinstates one known hole; the sweep must find a hazard under each.
 #include "../src/common.h"
 #include "sync_model.h"
 
@@ -113,6 +115,7 @@ sc::Barrier barrier(sc::Barrier::Kind kind, uint32_t srcStages, uint32_t srcAcce
 struct Config {
     sc::Api api = sc::Api::Vulkan;
     bool copyQueue = false;  // Vulkan: copy-queue encoders run on a queue of their own
+    SyncMutation mutation = SyncMutation::None;
 };
 
 // One random recording, derived and laid out.
@@ -165,8 +168,8 @@ private:
     int resourceOf(const Use& u) const { return u.texture ? 2 : u.buffer == &buf[0] ? 0 : 1; }
     // Vulkan: one ordering for the device (device_vk.cpp VkDev::ordering). Metal: per encoder (MtlDev::ordering).
     Ordering ordering(uint64_t scope) const {
-        if (vk) return {0, lastSerial + 2, completed};
-        return {scope, lastSerial + 1, completed};
+        if (vk) return {0, lastSerial + 2, completed, cfg.mutation};
+        return {scope, lastSerial + 1, completed, cfg.mutation};
     }
     SameLayout same() const { return vk ? sameVulkanLayout : noLayouts; }
 
@@ -693,6 +696,31 @@ TEST(SyncCheck, EveryHazardOfTheDerivationIsOrdered) {
         ::testing::Test::RecordProperty(std::string(nameOf(c)) + "_programs_with_transition_findings", programs);
     }
 }
+
+// Each known hole, reinstated, is found within the sweep (on the configurations where it is a hole).
+class SyncMutations : public ::testing::TestWithParam<SyncMutation> {};
+TEST_P(SyncMutations, AreFound) {
+    for (Config c : kConfigs) {
+        c.mutation = GetParam();
+        for (uint32_t seed = 1; seed <= kSeeds; ++seed)
+            if (judge(c, seed).hazards) {
+                ::testing::Test::RecordProperty("found_by", std::string(nameOf(c)) + " seed " + std::to_string(seed));
+                return;
+            }
+    }
+    ADD_FAILURE() << "no recording shows the hole";
+}
+std::string mutationName(const ::testing::TestParamInfo<SyncMutation>& i) {
+    static const char* names[] = {"None", "SecondReaderUnordered", "DeclaredWriteReplaces", "LateUploadDropped",
+                                  "CompletionRetiresWrites", "DeclaredWriteDropsWait", "OwnWriteMasksOtherQueue"};
+    return names[int(i.param)];
+}
+INSTANTIATE_TEST_SUITE_P(Holes, SyncMutations,
+                         ::testing::Values(SyncMutation::SecondReaderUnordered, SyncMutation::DeclaredWriteReplaces,
+                                           SyncMutation::LateUploadDropped, SyncMutation::CompletionRetiresWrites,
+                                           SyncMutation::DeclaredWriteDropsWait,
+                                           SyncMutation::OwnWriteMasksOtherQueue),
+                         mutationName);
 
 }  // namespace
 }  // namespace palladion::rhi::detail
