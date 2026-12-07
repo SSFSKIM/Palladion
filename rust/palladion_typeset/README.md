@@ -25,7 +25,8 @@ typesets.
   embeds it from `$PALLADION_LATIN_MODERN`, so the crate builds only inside `tools/env`.
 - `layout/score_manim.py` — equation layout against Manim's own output (`S2`'s
   second-registration measure), over a drawn sample of the owner's Tex cache read in
-  place; local only, and only its figures are committed.
+  place; `layout/draw_manim.py` rebuilds `S2`'s population and draws `FD15`'s holdout.
+  Local only, and only their figures are committed.
 - `corpus/` — the 20 amsmath equations and 100 malformed strings (written for Palladion);
   the public corpus is a blob (`ci/blobs/k3.json`), see `corpus/README.md`.
 - `gen/gen_texclass.py` — writes `src/texclass_table.rs` from LaTeX's own mathcode and
@@ -65,5 +66,9 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
 - `python3 layout/score_manim.py SAMPLE_JSON --bin .../pld-typeset-corpus [--rows]` — the
   layout figure against Manim, printed as aggregates; `--rows` also writes per-string
   results into a fresh private directory under `~/.local/share/palladion-k3/`.
+- `python3 layout/draw_manim.py check|holdout` — rebuild `S2`'s second-registration
+  population and check it reproduces `S2`'s count and draw; `holdout` draws `FD15`'s holdout
+  once into `~/.local/share/palladion-k3/holdout-20261209/sample.json` and prints its
+  identity. Both exit 77 (skipped) without the owner's data.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
   `fonts/make_palladion_math.py` and `gen/gen_texclass.py` regenerate their outputs.
