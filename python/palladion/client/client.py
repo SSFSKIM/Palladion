@@ -626,10 +626,15 @@ class Client:
             self.connect()
             self._request += 1
             request = self._request
+            # Encoded before anything is sent: a request over the limits raises ProtocolError
+            # here, plainly, and was never sent.
+            submit = protocol.submit(request, job, roots, payload, [len(r) for r in resources])
+            headers = [protocol.header(protocol.RESOURCE, len(r)) for r in resources]
             try:
-                self._send(protocol.submit(request, job, roots, payload, [len(r) for r in resources]))
-                for r in resources:
-                    self._send(protocol.frame(protocol.RESOURCE, r))
+                self._send(submit)
+                for h, r in zip(headers, resources):
+                    self._send(h)
+                    self._send(r)
                 return self._await(job, request, deadline, queue_timeout)
             except ProtocolError as e:
                 self.close()
@@ -804,47 +809,95 @@ class Client:
         self.connect()
 
     def stop(self, wait: float = 10.0) -> None:
-        """Stops the daemon at this client's socket, responsive or hung: asks it to shut
-        down (after the jobs queued ahead), waits up to `wait` seconds for it to exit,
-        and then kills the process at the other end of a connection this call opened,
-        as the kernel names it. If the kernel names none, it kills nothing and raises.
-        It starts nothing. An explicit act of whoever runs it, so FD14's deadline rule
-        does not bind it; whatever it interrupts loses its daemon (contract Y8)."""
+        """Stops the daemon at this client's socket, responsive or hung, within one budget
+        of `wait` seconds for connecting, asking and waiting. It asks the daemon to shut
+        down (after the jobs queued ahead) on a connection of its own; that connection's
+        end of stream means the daemon exited, and is reported. If the budget runs out
+        with the connection still open, it kills the process at the other end of it, as
+        the kernel names it, at once. A daemon of another build refuses, and is reported,
+        not killed; nor is a process the kernel does not name. It starts nothing. An
+        explicit act of whoever runs it, so FD14's deadline rule does not bind it;
+        whatever it interrupts loses its daemon (contract Y8)."""
         self.close()
-        sock = self._try_connect()
-        if sock is None:
+        end = time.monotonic() + wait
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(wait)
+            sock.connect(str(self.socket))
+        except (FileNotFoundError, ConnectionRefusedError):
+            sock.close()
             self.report(f"no palladiond listens at {self.socket}: nothing to stop")
             return
-        with sock:
-            pid = _attested_peer(sock)
-            if pid is None:
-                raise DaemonError(f"cannot tell which process listens at {self.socket}: nothing was killed")
-            end = time.monotonic() + wait
-            try:
-                # Pipelined: a hung loop reads neither, and the wait below still ends.
-                sock.sendall(protocol.hello(self.build_id, f"python pid {os.getpid()} (stop)")
-                             + protocol.submit(1, "shutdown", {}, b"", []))
-                while True:  # the daemon closes the connection as it exits
-                    sock.settimeout(max(end - time.monotonic(), 0.001))
-                    if not sock.recv(1 << 16):
-                        break
-            except OSError:  # a timeout, or a connection that failed: the exit is checked below
-                pass
-        while _alive(pid) and time.monotonic() < end:
-            time.sleep(0.01)
-        if not _alive(pid):
-            self.report(f"stopped palladiond pid {pid} at {self.socket}")
-            return
+        except OSError as e:
+            sock.close()
+            raise DaemonError(f"cannot connect to {self.socket} within {wait} s to stop it ({e}); nothing was "
+                              "killed") from None
+        self._sock = sock
         try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        self.report(f"killed palladiond pid {pid} at {self.socket}: it did not stop within {wait} s (stop)")
-        end = time.monotonic() + 30.0
-        while _alive(pid):
-            if time.monotonic() > end:
-                raise DaemonError(f"palladiond pid {pid} at {self.socket} is still alive 30 s after SIGKILL")
-            time.sleep(0.01)
+            pid = _attested_peer(sock)
+            if pid is None or _peer(sock)[1] != os.getuid():
+                raise DaemonError(f"cannot tell which process of this user listens at {self.socket}; nothing was "
+                                  "killed")
+            left = end - time.monotonic()
+            if left > 0:
+                try:  # pipelined: a hung loop reads neither, and the wait below still ends
+                    sock.settimeout(left)
+                    sock.sendall(protocol.hello(self.build_id, f"python pid {os.getpid()} (stop)")
+                                 + protocol.submit(1, "shutdown", {}, b"", []))
+                except OSError:
+                    pass  # timed out, or the peer is gone: what it sent and its end of stream are read below
+            while True:
+                try:
+                    msg = self._recv_message(end)
+                except _Lost:
+                    self.report(f"stopped palladiond pid {pid} at {self.socket}")
+                    return
+                except _Timeout:
+                    break
+                except (_Broken, ProtocolError) as e:
+                    raise DaemonError(f"the connection to palladiond pid {pid} at {self.socket} failed while "
+                                      f"stopping it ({e!r}); nothing was killed") from None
+                if isinstance(msg, protocol.Refused):
+                    self.report(f"palladiond pid {pid} at {self.socket} is build {msg.build_id} and refused this "
+                                f"client: {msg.reason}; nothing was killed")
+                    raise BuildMismatch(f"palladiond at {self.socket} is build {msg.build_id}, not this client's "
+                                        f"{self.build_id}: {msg.reason}; it was not stopped")
+                if isinstance(msg, protocol.ErrorMessage):
+                    raise DaemonError(f"palladiond pid {pid} at {self.socket} refused the stop: {msg.message}; "
+                                      "nothing was killed")
+            # The budget is spent and the connection is open, so its peer is still `pid`.
+            if self._peer_gone():
+                self.report(f"stopped palladiond pid {pid} at {self.socket}")
+                return
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            self.report(f"killed palladiond pid {pid} at {self.socket}: it did not stop within {wait} s (stop)")
+            try:
+                while True:
+                    self._recv_frame(time.monotonic() + 30.0)  # until the connection closes
+            except (_Lost, _Broken, ProtocolError):
+                pass
+            except _Timeout:
+                raise DaemonError(f"palladiond pid {pid} still holds the connection 30 s after SIGKILL") from None
+        finally:
+            self.close()
+
+    def _peer_gone(self) -> bool:
+        """Reads what is waiting without blocking: True at the peer's end of stream."""
+        assert self._sock is not None
+        self._sock.setblocking(False)
+        try:
+            while self._sock.recv(1 << 16):
+                pass
+            return True
+        except (BlockingIOError, InterruptedError):
+            return False
+        except OSError as e:
+            return e.errno == errno.ECONNRESET
+        finally:
+            self._sock.setblocking(True)
 
     def measure(self, items: Sequence[Math | Text], *, deadline: float | None = 60.0) -> list[Measurement]:
         """Intrinsic sizes through the typesetting library, cached under the cache root."""

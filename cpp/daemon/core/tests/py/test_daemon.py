@@ -29,8 +29,8 @@ import flatbuffers
 import pytest
 
 from palladion.client import (AnswerStalled, BuildMismatch, Client, DaemonDied, DaemonError, DeadlineExceeded,
-                              JobFailed, Math, OutcomeUnknown, QueueTimeout, Roots, Text, build_id_of, protocol,
-                              socket_path)
+                              JobFailed, Math, OutcomeUnknown, ProtocolError, QueueTimeout, Roots, Text, build_id_of,
+                              protocol, socket_path)
 from palladion.client.client import MAX_SOCKET_PATH
 from palladion.client import wire_fb as w
 from palladion.client.client import encode_measure
@@ -215,6 +215,11 @@ def test_a_daemon_of_another_build_is_refused(rt):
         mine.connect()
     assert not mine.started and mine.pid is None
     assert alive(stranger.pid)  # refused, not killed
+    # Nor does stop kill it: it reads the refusal and reports it.
+    with pytest.raises(BuildMismatch, match=f"is build {stranger.build_id}"):
+        mine.stop(wait=WAIT)
+    assert any(f"is build {stranger.build_id} and refused this client" in e for e in mine.events), mine.events
+    assert alive(stranger.pid) and not kills(mine.events)
     assert stranger.measure([Math("x")])[0].ok
 
 
@@ -608,6 +613,9 @@ if not mode.startswith("mute"):
         assert w.Message.GetRootAs(read_frame(conn), 0).BodyType() == w.Body.Withdraw
         conn.sendall(frame[3:])  # ... and the rest arrives after its Withdraw
         conn.sendall(result(w.JobStatus.Withdrawn, b""))
+if mode == "mute-exit":  # hung, then gone on its own
+    time.sleep(float(sys.argv[4]))
+    sys.exit(0)
 if mode == "mute-after-queued":
     read_frame(conn)  # Hello
     conn.sendall(welcome())
@@ -703,12 +711,30 @@ def test_stop_kills_only_the_process_at_the_other_end_of_its_connection(rt):
         assert not c.started
 
 
+def test_stop_reports_a_daemon_that_exits_on_its_own_and_kills_nothing(rt):
+    with Fake(rt, "mute-exit", "0.5") as fake:
+        c = rt.client(sock=fake.path)
+        c.stop(wait=WAIT)
+        assert fake.proc.wait(WAIT) == 0
+        assert c.events == [f"stopped palladiond pid {fake.proc.pid} at {fake.path}"], c.events
+
+
+def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt):
+    c = rt.client()
+    c.connect()
+    with pytest.raises(ProtocolError, match="over the limit") as e:
+        c.call("test.echo", bytes(protocol.MAX_MESSAGE + 1))
+    assert not isinstance(e.value, OutcomeUnknown)
+    assert c.call("test.echo", b"x").payload == b"x" and len(c.started) == 1
+
+
 def test_stop_shuts_a_responsive_daemon_down(rt):
     a, b = rt.client(rt.roots("a")), rt.client(rt.roots("b"))
     a.connect()
     daemon = a.pid
     b.stop()
-    assert not alive(daemon) and not kills(b.events) and not b.started
+    wait_dead(daemon)  # its end of stream came as it exited
+    assert not kills(b.events) and not b.started
     assert any(e == f"stopped palladiond pid {daemon} at {rt.socket}" for e in b.events), b.events
     b.stop()
     assert b.events[-1] == f"no palladiond listens at {rt.socket}: nothing to stop"
@@ -723,7 +749,7 @@ def test_stop_kills_a_daemon_hung_in_a_job(rt):
     assert started.wait(WAIT)
     daemon = owner.pid
     b.stop(wait=0.5)
-    assert not alive(daemon)
+    wait_dead(daemon)
     assert any(e.startswith(f"killed palladiond pid {daemon} at {rt.socket}: it did not stop within 0.5 s")
                for e in b.events), b.events
     t.join(WAIT)

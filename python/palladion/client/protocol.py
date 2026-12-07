@@ -42,12 +42,17 @@ def protocol_id() -> str:
     return hashlib.sha256((SCHEMA_DIR / "daemon.fbs").read_bytes() + (SCHEMA_DIR / "measure.fbs").read_bytes()).hexdigest()
 
 
+def header(kind: int, length: int) -> bytes:
+    """The header of an outgoing frame; ProtocolError when the body is over its limit."""
+    if kind == MESSAGE and length > MAX_MESSAGE:
+        raise ProtocolError(f"a message of {length} bytes is over the limit of {MAX_MESSAGE}")
+    if length > MAX_RESOURCE:
+        raise ProtocolError(f"a frame of {length} bytes is over 4 GiB")
+    return HEADER.pack(length, kind, RESERVED)
+
+
 def frame(kind: int, body: bytes) -> bytes:
-    if kind == MESSAGE and len(body) > MAX_MESSAGE:
-        raise ProtocolError(f"a message of {len(body)} bytes is over the limit of {MAX_MESSAGE}")
-    if len(body) > MAX_RESOURCE:
-        raise ProtocolError(f"a frame of {len(body)} bytes is over 4 GiB")
-    return HEADER.pack(len(body), kind, RESERVED) + body
+    return header(kind, len(body)) + body
 
 
 def check_header(header: bytes, expect: tuple[int, int] | None = None) -> tuple[int, int]:
