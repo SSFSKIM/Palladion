@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""pld_shaderc — compile one Slang module for both backends and generate its C++ (C1 FD7).
+
+  pld_shaderc.py compile --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]...
+                 [--slangc PATH] [--spirv-val PATH] [--depfile PATH]
+  pld_shaderc.py header --out <file.h> --namespace <ns> <module name>...
+
+`compile` runs the pinned slangc on the whole module (every `[shader(...)]` entry point) twice:
+  -target spirv -O2      the Vulkan payload, validated with spirv-val (Vulkan 1.3)
+  -target metal -O2      Metal Shading Language, compiled at run time through MTL4Compiler
+and writes <out-dir>/<name>.spv, <name>.metal, <name>.json (reflection) and <name>.gen.cpp, which defines
+`const palladion::rhi::ShaderSource& <ns>::<name>()` with both payloads, the entry points (stage, threads per group)
+and one bind-group layout per ParameterBlock, all taken from Slang's reflection and the SPIR-V itself.
+
+Rules the module must follow, checked here so a pass never meets them at run time (S3 section 6, Metal rule 6):
+  * every global shader parameter is a ParameterBlock<S>; group g is the g-th block declared;
+  * every field of S is a resource (ConstantBuffer<T>, [RW]StructuredBuffer<T>, [RW]ByteAddressBuffer,
+    Texture2D<T>, Texture2DMS<T>, RWTexture2D<T>, SamplerState): binding b is field b, and on Metal field b sits at
+    byte 8*b of the block's argument buffer, which the Metal backend relies on;
+  * entry points are vertex, fragment or compute.
+A binding's visibility is the set of stages whose entry points in this module touch it (from the SPIR-V entry-point
+interfaces).
+
+A module that only one backend can run (it uses a capability the other lacks) says so with `//! targets spirv`; its
+Metal payload is then empty and createShaderModule refuses it on Metal.
+
+Patches: a line `//! patch <entry> <kind>` or `//! patch <block>.<field> <kind>` in the module applies what Slang
+cannot express to the emitted code (the S3 patch step):
+  post_depth_coverage        entry: SPIR-V PostDepthCoverage; MSL [[sample_mask, post_depth_coverage]]
+  sample_interlock           entry: SPIR-V pixel interlock -> sample interlock (ordered)
+  pixel_interlock_unordered  entry: SPIR-V ordered pixel interlock -> unordered
+  coherent                   binding: SPIR-V Coherent decoration (globallycoherent)
+  raster_order_group         binding: MSL [[raster_order_group(0)]] on the argument-buffer member
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+
+class ShaderError(Exception):
+    pass
+
+
+# ----------------------------------------------------------------------------------------------- SPIR-V
+
+OP_NAME, OP_EXTENSION, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE, OP_CAPABILITY = 5, 10, 14, 15, 16, 17
+OP_DECORATE = 71
+DEC_COHERENT, DEC_BINDING, DEC_DESCRIPTOR_SET = 23, 33, 34
+EXEC_MODEL_STAGE = {0: "vertex", 4: "fragment", 5: "compute"}
+CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE = 4447
+CAP_FRAGMENT_SHADER_SAMPLE_INTERLOCK = 5363
+MODE_POST_DEPTH_COVERAGE = 4446
+MODE_PIXEL_INTERLOCK_ORDERED, MODE_PIXEL_INTERLOCK_UNORDERED, MODE_SAMPLE_INTERLOCK_ORDERED = 5366, 5367, 5368
+
+
+def spirv_words(data: bytes) -> list[int]:
+    if len(data) % 4 or len(data) < 20:
+        raise ShaderError("not a SPIR-V module")
+    words = list(struct.unpack(f"<{len(data) // 4}I", data))
+    if words[0] != 0x07230203:
+        raise ShaderError("not a little-endian SPIR-V module")
+    return words
+
+
+def spirv_instructions(words: list[int]):
+    """(index of the first word, opcode, operands) for every instruction."""
+    i = 5
+    while i < len(words):
+        n, op = words[i] >> 16, words[i] & 0xFFFF
+        if n == 0:
+            raise ShaderError("malformed SPIR-V")
+        yield i, op, words[i + 1:i + n]
+        i += n
+
+
+def spirv_string(operands: list[int]) -> tuple[str, int]:
+    """A literal string at the start of operands, and how many words it takes."""
+    raw = b"".join(struct.pack("<I", w) for w in operands)
+    end = raw.index(b"\0")
+    return raw[:end].decode(), end // 4 + 1
+
+
+def spirv_interface(words: list[int]) -> dict[str, dict]:
+    """Entry point name -> {stage, id, bindings: {(set, binding)}} from OpEntryPoint interfaces and decorations."""
+    sets, bindings, entries = {}, {}, {}
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_DECORATE and len(ops) >= 3 and ops[1] == DEC_DESCRIPTOR_SET:
+            sets[ops[0]] = ops[2]
+        elif op == OP_DECORATE and len(ops) >= 3 and ops[1] == DEC_BINDING:
+            bindings[ops[0]] = ops[2]
+        elif op == OP_ENTRY_POINT:
+            name, n = spirv_string(ops[2:])
+            entries[name] = {"stage": EXEC_MODEL_STAGE.get(ops[0]), "id": ops[1], "interface": ops[2 + n:]}
+    for e in entries.values():
+        e["bindings"] = {(sets[v], bindings[v]) for v in e["interface"] if v in sets and v in bindings}
+    return entries
+
+
+def instruction(op: int, operands: list[int]) -> list[int]:
+    return [((len(operands) + 1) << 16) | op] + operands
+
+
+def string_operands(s: str) -> list[int]:
+    raw = s.encode() + b"\0"
+    raw += b"\0" * (-len(raw) % 4)
+    return list(struct.unpack(f"<{len(raw) // 4}I", raw))
+
+
+def patch_spirv(words: list[int], entry_patches: dict[str, list[str]], binding_patches: dict[tuple, list[str]]) -> list[int]:
+    entries = spirv_interface(words)
+    insts = list(spirv_instructions(words))
+    caps = {ops[0] for _, op, ops in insts if op == OP_CAPABILITY}
+    exts = set()
+    for _, op, ops in insts:
+        if op == OP_EXTENSION:
+            exts.add(spirv_string(ops)[0])
+    add_caps, add_exts, add_modes, add_decorations, replace_modes = [], [], [], [], {}
+    for entry, kinds in entry_patches.items():
+        if entry not in entries:
+            raise ShaderError(f"patch names entry point {entry!r}, which the module does not have")
+        eid = entries[entry]["id"]
+        for kind in kinds:
+            if kind == "post_depth_coverage":
+                add_caps.append(CAP_SAMPLE_MASK_POST_DEPTH_COVERAGE)
+                add_exts.append("SPV_KHR_post_depth_coverage")
+                add_modes.append((eid, MODE_POST_DEPTH_COVERAGE))
+            elif kind == "sample_interlock":
+                add_caps.append(CAP_FRAGMENT_SHADER_SAMPLE_INTERLOCK)
+                replace_modes[(eid, MODE_PIXEL_INTERLOCK_ORDERED)] = MODE_SAMPLE_INTERLOCK_ORDERED
+            elif kind == "pixel_interlock_unordered":
+                replace_modes[(eid, MODE_PIXEL_INTERLOCK_ORDERED)] = MODE_PIXEL_INTERLOCK_UNORDERED
+            elif kind in ("coherent", "raster_order_group"):
+                raise ShaderError(f"patch {kind} names a binding (<block>.<field>), not an entry point")
+            else:
+                raise ShaderError(f"unknown patch {kind!r}")
+    var_of = {}
+    sets, binds = {}, {}
+    for _, op, ops in insts:
+        if op == OP_DECORATE and ops[1] == DEC_DESCRIPTOR_SET:
+            sets[ops[0]] = ops[2]
+        elif op == OP_DECORATE and ops[1] == DEC_BINDING:
+            binds[ops[0]] = ops[2]
+    for v in sets:
+        if v in binds:
+            var_of[(sets[v], binds[v])] = v
+    for key, kinds in binding_patches.items():
+        for kind in kinds:
+            if kind == "coherent":
+                if key not in var_of:
+                    raise ShaderError(f"patch coherent: no SPIR-V variable at set {key[0]} binding {key[1]} (unused?)")
+                add_decorations.append(instruction(OP_DECORATE, [var_of[key], DEC_COHERENT]))
+            elif kind != "raster_order_group":
+                raise ShaderError(f"unknown binding patch {kind!r}")
+
+    seen_modes = set()
+    out = words[:5]
+    last_cap = max(i for i, (_, op, _) in enumerate(insts) if op == OP_CAPABILITY)
+    modes_after = {}
+    for i, (_, op, ops) in enumerate(insts):
+        if op == OP_EXECUTION_MODE:
+            modes_after[ops[0]] = i
+    first_decorate = next((i for i, (_, op, _) in enumerate(insts) if op == OP_DECORATE), None)
+    last_entry = max(i for i, (_, op, _) in enumerate(insts) if op == OP_ENTRY_POINT)
+    for i, (start, op, ops) in enumerate(insts):
+        n = words[start] >> 16
+        inst = words[start:start + n]
+        if i == first_decorate:
+            for d in add_decorations:
+                out += d
+        if op == OP_EXECUTION_MODE and (ops[0], ops[1]) in replace_modes:
+            inst = instruction(OP_EXECUTION_MODE, [ops[0], replace_modes[(ops[0], ops[1])]] + list(ops[2:]))
+            seen_modes.add((ops[0], ops[1]))
+        out += inst
+        if i == last_cap:
+            for c in dict.fromkeys(add_caps):
+                if c not in caps:
+                    out += instruction(OP_CAPABILITY, [c])
+            for e in dict.fromkeys(add_exts):
+                if e not in exts:
+                    out += instruction(OP_EXTENSION, string_operands(e))
+        for eid, mode in add_modes:
+            if modes_after.get(eid, last_entry) == i:
+                out += instruction(OP_EXECUTION_MODE, [eid, mode])
+    for key in replace_modes:
+        if key not in seen_modes:
+            raise ShaderError("patch: the entry point has no ordered pixel interlock to change")
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- reflection
+
+BINDING_TYPE = {
+    "UniformBuffer": "UniformBuffer", "StorageBufferReadOnly": "StorageBufferReadOnly",
+    "StorageBuffer": "StorageBuffer", "Texture": "Texture", "StorageTexture": "StorageTexture", "Sampler": "Sampler",
+}
+
+
+def field_binding_type(module: str, block: str, field: dict) -> tuple[str, bool]:
+    t = field["type"]
+    kind = t.get("kind")
+    where = f"{module}: {block}.{field['name']}"
+    if kind == "constantBuffer":
+        return "UniformBuffer", False
+    if kind == "samplerState":
+        if t.get("comparison"):
+            raise ShaderError(f"{where}: comparison samplers arrive with K2.c")
+        return "Sampler", False
+    if kind == "resource":
+        shape, access = t.get("baseShape"), t.get("access", "read")
+        writable = access != "read"  # readWrite, write, rasterOrdered, append, consume
+        if shape in ("structuredBuffer", "byteAddressBuffer"):
+            return ("StorageBuffer" if writable else "StorageBufferReadOnly"), False
+        if shape == "texture2D":
+            if t.get("array"):
+                raise ShaderError(f"{where}: texture arrays arrive with K2.c")
+            if writable:
+                if t.get("multisample"):
+                    raise ShaderError(f"{where}: a storage texture is single-sample")
+                return "StorageTexture", False
+            return "Texture", bool(t.get("multisample"))
+        raise ShaderError(f"{where}: resource shape {shape!r} is not supported yet (K2.c adds cubes, arrays, 3D)")
+    if kind == "array":
+        raise ShaderError(f"{where}: array bindings (resource tables) arrive with K2.c")
+    raise ShaderError(f"{where}: a ParameterBlock field must be a resource; put uniform data in a ConstantBuffer<T> "
+                      f"field (found {kind!r})")
+
+
+def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: dict[str, dict]) -> tuple[list, list]:
+    """(groups, entries) from the SPIR-V and Metal reflection (None: no Metal target) and the SPIR-V interfaces."""
+    groups = []
+    msl_params = {p["name"]: p for p in msl_refl.get("parameters", [])} if msl_refl is not None else None
+    for g, p in enumerate(spv_refl.get("parameters", [])):
+        name = p["name"]
+        if p["type"].get("kind") != "parameterBlock":
+            raise ShaderError(f"{module}: global parameter {name!r} is not a ParameterBlock; declare every resource in "
+                              f"a ParameterBlock (S3 Metal rule 6)")
+        b = p["binding"]
+        if b.get("kind") != "subElementRegisterSpace" or b.get("index") != g:
+            raise ShaderError(f"{module}: ParameterBlock {name!r} has SPIR-V binding {b}, expected descriptor set {g}")
+        elem = p["type"]["elementType"]
+        mfields = None
+        if msl_params is not None:
+            mb = msl_params.get(name, {}).get("binding", {})
+            if mb.get("kind") != "constantBuffer" or mb.get("index") != g:
+                raise ShaderError(f"{module}: ParameterBlock {name!r} is not at Metal buffer {g} ({mb})")
+            mfields = {f["name"]: f for f in msl_params[name]["type"]["elementType"]["fields"]}
+        entries = []
+        for i, f in enumerate(elem.get("fields", [])):
+            btype, ms = field_binding_type(module, name, f)
+            fb = f.get("binding", {})
+            if fb.get("kind") != "descriptorTableSlot" or fb.get("index") != i:
+                raise ShaderError(f"{module}: {name}.{f['name']} has SPIR-V binding {fb}, expected {i}")
+            mfb = mfields.get(f["name"], {}).get("binding", {}) if mfields is not None else {"offset": 8 * i, "size": 8}
+            if mfb.get("offset") != 8 * i or mfb.get("size") != 8:
+                raise ShaderError(f"{module}: {name}.{f['name']} sits at Metal argument-buffer offset "
+                                  f"{mfb.get('offset')} (size {mfb.get('size')}), expected {8 * i} (8)")
+            used = {e["stage"] for e in interface.values() if (g, i) in e["bindings"]}
+            vis = [s for s in ("vertex", "fragment", "compute") if s in used]
+            entries.append({"binding": i, "name": f["name"], "type": btype, "multisampled": ms, "visibility": vis})
+        if not entries:
+            raise ShaderError(f"{module}: ParameterBlock {name!r} has no fields")
+        groups.append({"block": name, "type": elem.get("name", ""), "entries": entries})
+    if len(groups) > 4:
+        raise ShaderError(f"{module}: {len(groups)} ParameterBlocks; a pipeline takes at most 4 bind groups")
+    entries = []
+    for e in spv_refl.get("entryPoints", []):
+        stage = e["stage"]
+        if stage not in ("vertex", "fragment", "compute"):
+            raise ShaderError(f"{module}: entry point {e['name']!r} has stage {stage!r}")
+        if e["name"] not in interface:
+            raise ShaderError(f"{module}: entry point {e['name']!r} missing from the SPIR-V")
+        for prm in e.get("parameters", []):
+            if prm.get("binding", {}).get("kind") not in (None, "varyingInput", "varyingOutput"):
+                raise ShaderError(f"{module}: entry point {e['name']!r} takes uniform parameter {prm['name']!r}; "
+                                  f"declare it in a ParameterBlock")
+        tpg = e.get("threadGroupSize", [1, 1, 1]) if stage == "compute" else [1, 1, 1]
+        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg]})
+    if not entries:
+        raise ShaderError(f"{module}: no [shader(...)] entry points")
+    return groups, entries
+
+
+# ----------------------------------------------------------------------------------------------- MSL patches
+
+def patch_msl(text: str, module: str, entry_patches: dict, binding_patches: dict, groups: list) -> str:
+    for entry, kinds in entry_patches.items():
+        for kind in kinds:
+            if kind != "post_depth_coverage":
+                continue
+            # The signature is on the `[[fragment]]` line or the one after it (other attributes come first).
+            lines = text.split("\n")
+            sig = next((k for j, l in enumerate(lines) if l.startswith("[[fragment]]")
+                        for k in (j, j + 1) if k < len(lines) and re.search(r"\b" + re.escape(entry) + r"\(", lines[k])),
+                       None)
+            if sig is None or "[[sample_mask]]" not in lines[sig]:
+                raise ShaderError(f"{module}: patch post_depth_coverage: {entry} has no [[sample_mask]] input")
+            lines[sig] = lines[sig].replace("[[sample_mask]]", "[[sample_mask, post_depth_coverage]]")
+            text = "\n".join(lines)
+    for (g, b), kinds in binding_patches.items():
+        if "raster_order_group" not in kinds:
+            continue
+        struct_name, field = groups[g]["type"], groups[g]["entries"][b]["name"]
+        s = re.search(r"\nstruct " + re.escape(struct_name) + r"_\w+\n\{\n(.*?)\n\};", text, re.S)
+        if not s:
+            raise ShaderError(f"{module}: patch raster_order_group: argument-buffer struct of {struct_name} not found")
+        body, n = re.subn(r"(\b" + re.escape(field) + r"_\d+)\s*;", r"\1 [[raster_order_group(0)]];", s.group(1), count=1)
+        if n != 1:
+            raise ShaderError(f"{module}: patch raster_order_group: member {field} not found in {struct_name}")
+        text = text[:s.start(1)] + body + text[s.end(1):]
+    return text
+
+
+PATCH_RE = re.compile(r"^//! patch ([\w.]+) (\w+)\s*$", re.M)
+TARGETS_RE = re.compile(r"^//! targets ([\w,]+)\s*$", re.M)
+
+
+def read_targets(module: str, source: str) -> set[str]:
+    found = TARGETS_RE.findall(source)
+    if not found:
+        return {"spirv", "metal"}
+    targets = set(found[-1].split(","))
+    if targets - {"spirv", "metal"} or "spirv" not in targets:
+        raise ShaderError(f"{module}: //! targets takes spirv or spirv,metal (layouts come from the SPIR-V)")
+    return targets
+
+
+def read_patches(source: str) -> tuple[dict, dict]:
+    entry, binding = {}, {}
+    for target, kind in PATCH_RE.findall(source):
+        if "." in target:
+            binding.setdefault(target, []).append(kind)
+        else:
+            entry.setdefault(target, []).append(kind)
+    return entry, binding
+
+
+def resolve_binding_patches(module: str, named: dict, groups: list) -> dict:
+    out = {}
+    for target, kinds in named.items():
+        block, field = target.split(".", 1)
+        for g, grp in enumerate(groups):
+            if grp["block"] != block:
+                continue
+            for e in grp["entries"]:
+                if e["name"] == field:
+                    out[(g, e["binding"])] = kinds
+                    break
+            else:
+                raise ShaderError(f"{module}: patch names {target}, which has no such field")
+            break
+        else:
+            raise ShaderError(f"{module}: patch names {target}, which has no such ParameterBlock")
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- C++
+
+STAGE_BIT = {"vertex": "kStageVertex", "fragment": "kStageFragment", "compute": "kStageCompute"}
+
+
+def cpp_bytes(data: bytes) -> str:
+    lines = []
+    for i in range(0, len(data), 24):
+        lines.append("    " + ",".join(f"0x{b:02x}" for b in data[i:i + 24]) + ",")
+    return "\n".join(lines)
+
+
+def cpp_msl(text: str) -> str:
+    # Adjacent raw literals, each well below every compiler's limit for one literal.
+    delim = "pldmsl"
+    while f"){delim}\"" in text:
+        delim += "x"
+    chunks = [text[i:i + 8192] for i in range(0, len(text), 8192)] or [""]
+    return "\n".join(f'    R"{delim}({c}){delim}"' for c in chunks)
+
+
+def emit_cpp(name: str, namespace: str, spirv: bytes, msl: str, groups: list, entries: list, version: str) -> str:
+    ns = namespace.replace(".", "::")
+    out = [f"// Generated by tools/shaders/pld_shaderc.py from {name}.slang (Slang {version}). Do not edit.",
+           '#include "palladion/rhi/shader.h"', "", "namespace {", "using namespace palladion::rhi;", ""]
+    out.append(f"alignas(4) const uint8_t kSpirv[] = {{\n{cpp_bytes(spirv)}\n}};")
+    out.append(f"const char kMsl[] =\n{cpp_msl(msl)};")
+    out.append("const ShaderEntryPoint kEntries[] = {")
+    for e in entries:
+        t = e["threads"]
+        out.append(f'    {{"{e["name"]}", {STAGE_BIT[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}}},')
+    out.append("};")
+    for g, grp in enumerate(groups):
+        out.append(f"const BindGroupLayoutEntry kGroup{g}[] = {{")
+        for e in grp["entries"]:
+            vis = " | ".join(STAGE_BIT[s] for s in e["visibility"]) or "0"
+            ms = "true" if e["multisampled"] else "false"
+            out.append(f"    {{{e['binding']}, uint32_t({vis}), BindingType::{e['type']}, {ms}}},  // {e['name']}")
+        out.append("};")
+    out.append("const ShaderGroupLayout kGroups[] = {")
+    for g, grp in enumerate(groups):
+        out.append(f'    {{"{grp["block"]}", "{grp["type"]}", kGroup{g}}},')
+    if not groups:
+        out.append("    {}")
+    out.append("};")
+    out += ["}  // namespace", "", f"namespace {ns} {{", f"const ShaderSource& {name}() {{",
+            "    static const ShaderSource source{",
+            f'        "{name}", kSpirv, std::string_view(kMsl, sizeof kMsl - 1), kEntries,',
+            f"        std::span<const ShaderGroupLayout>(kGroups, {len(groups)}), \"{version}\"}};",
+            "    return source;", "}", f"}}  // namespace {ns}", ""]
+    return "\n".join(out)
+
+
+def emit_header(namespace: str, names: list[str]) -> str:
+    ns = namespace.replace(".", "::")
+    out = ["// Generated by tools/shaders/pld_shaderc.py. Do not edit.", "#pragma once",
+           '#include "palladion/rhi/shader.h"', "", f"namespace {ns} {{"]
+    out += [f"const palladion::rhi::ShaderSource& {n}();" for n in names]
+    out += [f"}}  // namespace {ns}", ""]
+    return "\n".join(out)
+
+
+# ----------------------------------------------------------------------------------------------- driver
+
+def run(cmd: list[str]) -> str:
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise ShaderError(f"{' '.join(Path(c).name if i == 0 else c for i, c in enumerate(cmd))} failed "
+                          f"({p.returncode}):\n{(p.stdout + p.stderr).strip()}")
+    return p.stdout + p.stderr
+
+
+def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str], slangc: str, spirv_val: str,
+                   depfile: str | None) -> None:
+    name = src.stem
+    if not re.match(r"^[a-z_][a-z0-9_]*$", name):
+        raise ShaderError(f"{src.name}: a module's file stem is a C++ identifier in lower case")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    spv, msl, refl, mrefl = (out_dir / f"{name}{s}" for s in (".spv", ".metal", ".json", ".metal.json"))
+    common = [slangc, str(src), "-O2", "-matrix-layout-column-major", "-fvk-use-entrypoint-name"]
+    for inc in includes:
+        common += ["-I", inc]
+    dep = out_dir / f"{name}.slang.d"
+    source = src.read_text()
+    targets = read_targets(name, source)
+    run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)])
+    if "metal" in targets:
+        run(common + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)])
+    else:
+        msl.write_text("")
+    version = run([slangc, "-version"]).strip()
+    entry_patches, named_binding_patches = read_patches(source)
+    spv_refl = json.loads(refl.read_text())
+    msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
+    words = spirv_words(spv.read_bytes())
+    groups, entries = build_layout(name, spv_refl, msl_refl, spirv_interface(words))
+    binding_patches = resolve_binding_patches(name, named_binding_patches, groups)
+    if entry_patches or binding_patches:
+        words = patch_spirv(words, entry_patches, binding_patches)
+        spv.write_bytes(struct.pack(f"<{len(words)}I", *words))
+    run([spirv_val, "--target-env", "vulkan1.3", str(spv)])
+    msl_text = patch_msl(msl.read_text(), name, entry_patches, binding_patches, groups) if "metal" in targets else ""
+    msl.write_text(msl_text)
+    gen = out_dir / f"{name}.gen.cpp"
+    text = emit_cpp(name, namespace, spv.read_bytes(), msl_text, groups, entries, version)
+    if not gen.exists() or gen.read_text() != text:
+        gen.write_text(text)
+    if depfile:
+        # slangc names its own output; the build tracks the generated source.
+        deps = dep.read_text().split(":", 1)[1].replace("\\\n", " ").split()
+        Path(depfile).write_text(f"{gen}: " + " ".join(d.replace(" ", "\\ ") for d in deps) + "\n")
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="pld_shaderc")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("compile")
+    c.add_argument("--src", required=True, type=Path)
+    c.add_argument("--out-dir", required=True, type=Path)
+    c.add_argument("--namespace", required=True)
+    c.add_argument("-I", dest="includes", action="append", default=[])
+    c.add_argument("--slangc", default=os.environ.get("SLANGC", "slangc"))
+    c.add_argument("--spirv-val", default=os.environ.get("SPIRV_VAL", "spirv-val"))
+    c.add_argument("--depfile")
+    h = sub.add_parser("header")
+    h.add_argument("--out", required=True, type=Path)
+    h.add_argument("--namespace", required=True)
+    h.add_argument("names", nargs="*")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "compile":
+            compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile)
+        else:
+            text = emit_header(a.namespace, a.names)
+            if not a.out.exists() or a.out.read_text() != text:
+                a.out.parent.mkdir(parents=True, exist_ok=True)
+                a.out.write_text(text)
+    except ShaderError as e:
+        print(f"pld_shaderc: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

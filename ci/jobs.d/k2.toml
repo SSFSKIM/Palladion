@@ -1,0 +1,13 @@
+# K2's jobs (C1 FD2, FD7): the GPU substrate's gates.
+
+[[job]]
+# Gate K2.a: the RHI conformance battery on every backend of the host, under
+# validation, with zero backend errors: Metal and KosmicKrisp on the mini,
+# Vulkan on the L4. Frames (PNG) and manifests land in the artifacts under
+# <backend>/ for K2's xbackend member.
+name = "rhi-battery"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/rhi/tests/battery/run_battery.sh "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 15

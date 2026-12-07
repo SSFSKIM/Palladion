@@ -1,0 +1,76 @@
+// The RHI conformance battery (gate K2.a): one process runs every case on one backend's device, under validation,
+// and requires zero backend errors. Frames go to <out>/<backend>/<case>.png and a manifest (adapter, driver, GPU time
+// per case, observed controls) to <out>/<backend>/manifest.json, for the cross-backend comparison.
+//
+//   pld_rhi_battery --backend metal|vulkan [--out DIR] [--no-validation] [gtest flags]
+//
+// Without a device the cases skip, unless PALLADION_REQUIRE_GPU=1.
+#pragma once
+
+#include "palladion/rhi/rhi.h"
+#include "palladion/rhi/shader.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace battery {
+
+using namespace palladion::rhi;
+
+Device* device();  // null when the backend has no device here
+
+// Frames and measurements for the manifest.
+void recordGpuTime(const std::string& name, uint64_t ns);
+void recordFrame(const std::string& name, uint32_t width, uint32_t height, const uint8_t* rgba8, size_t rowBytes);
+void recordObservation(const std::string& key, const std::string& value);
+
+// Every positive case: a device, and no error added by the case.
+class Case : public ::testing::Test {
+protected:
+    void SetUp() override;
+    void TearDown() override;
+    ~Case() override;
+    Device& dev() { return *dev_; }
+
+    // Created objects are destroyed when the case ends.
+    Buffer* buffer(uint64_t size, uint32_t usage, const char* label, const void* init = nullptr);
+    Texture* texture(const TextureDesc&);
+    BindGroupLayout* layout(const ShaderSource&, uint32_t group);
+    BindGroup* group(BindGroupLayout*, std::initializer_list<BindGroupEntry>, const char* label);
+    ShaderModule* module(const ShaderSource&);
+    RenderPipeline* pipeline(const RenderPipelineDesc&);
+    ComputePipeline* pipeline(const ComputePipelineDesc&);
+    Sampler* sampler(const SamplerDesc& = {});
+    // Submits, waits, and records the GPU time between the encoder's first and last timestamps under `name`.
+    SubmitSerial submitTimed(CommandEncoder*, const std::string& name, uint32_t firstTimestamp);
+    template <class T>
+    const T* read(Buffer* b) {
+        return static_cast<const T*>(dev_->mapRead(b));
+    }
+
+private:
+    Device* dev_ = nullptr;
+    uint32_t errorsBefore_ = 0;
+    std::vector<std::function<void()>> cleanup_;
+};
+
+// Errors of a deliberately wrong call, on its own device: the messages it reported.
+struct NegativeDevice {
+    std::unique_ptr<Device> dev;
+    std::vector<std::string> messages;
+    bool create();
+};
+
+BindGroupEntry bindBuffer(uint32_t binding, Buffer*);
+BindGroupEntry bindTexture(uint32_t binding, Texture*);
+BindGroupEntry bindSampler(uint32_t binding, Sampler*);
+
+float halfToFloat(uint16_t);
+// The PNG of an 8-bit RGBA image (stored, uncompressed).
+std::vector<uint8_t> encodePng(uint32_t width, uint32_t height, const uint8_t* rgba8, size_t rowBytes);
+
+}  // namespace battery
