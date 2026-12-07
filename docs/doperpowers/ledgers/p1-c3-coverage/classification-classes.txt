@@ -93,7 +93,7 @@ ArrowSquareFilledTip | same | C3 | ArrowSquareFilledTip |
 StealthTip | same | C3 | StealthTip |
 # -- graphs
 GenericGraph | general | C3 | Graph | the shared base of `Graph` and `DiGraph`, not built by authors
-Graph | better | C3 | Graph | Manim's layouts by name (spring, circular, kamada_kawai, planar, random, shell, spectral, spiral, tree, partite) computed at build with no networkx at render, plus a layered layout with routed edges that Manim lacks
+Graph | better | C3 | Graph | Manim's layouts by name (spring, circular, kamada_kawai, planar, random, shell, spectral, spiral, tree, partite), computed once at build by the library Manim calls (networkx, a dependency of the builder only: positions are baked and nothing of it runs at render), plus a layered layout with routed edges that Manim lacks. A layout that draws random numbers takes seed 0 when none is given, so a build is reproducible where Manim draws a new layout each run. The positions of a solver layout (spring, spectral, kamada_kawai) are that library's on the build host, as Manim's are: two hosts agree to rounding on well-conditioned graphs only
 DiGraph | better | C3 | DiGraph | as `Graph`; edges end at the node's outline and are routed around other nodes
 # -- coordinate systems and plots
 Axes | same | C3 | Axes |
@@ -232,8 +232,8 @@ Wiggle | same | C3 | Wiggle |
 Circumscribe | same | C3 | Circumscribe |
 Blink | same | C3 | Blink |
 # -- movement
-Homotopy | same | C3 | Homotopy | the map `(x, y, z, t)` is traced and applied to control points as Manim applies it
-SmoothedVectorizedHomotopy | same | C3 | SmoothedVectorizedHomotopy |
+Homotopy | same | C3 | Homotopy | the map `(x, y, z, t)` is traced and applied as Manim applies it: anchors go through the map, and each handle is carried with its anchor (pulled to 0.01 of its distance, mapped, pushed back), so tangents survive
+SmoothedVectorizedHomotopy | better | C3 | SmoothedVectorizedHomotopy | the pinned release raises `NameError` at this animation's first frame (its module imports `VMobject` for type checking only); the counterpart does what the class is written to do, the homotopy followed by Manim's smoothing of the handles at every frame
 ComplexHomotopy | same | C3 | ComplexHomotopy |
 PhaseFlow | same | C3 | PhaseFlow | Manim advances the object by one Euler step per frame, so its result depends on the frame rate; the build takes the same steps at the scene's frame rate once and the package plays them back
 MoveAlongPath | same | C3 | MoveAlongPath |
