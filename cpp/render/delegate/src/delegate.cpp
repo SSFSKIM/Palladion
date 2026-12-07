@@ -34,6 +34,23 @@ std::string join(const ir::Diagnostics& d) {
 
 }  // namespace
 
+std::uint32_t max_texture_dimension(const rhi::Caps& device) {
+  for (const auto& [name, value] : device.manifest)
+    if (name == "max_image_dimension_2d") {
+      std::uint64_t v = 0;
+      if (value.empty() || value.size() > 10) break;
+      for (char c : value) {
+        if (c < '0' || c > '9') return 0;
+        v = v * 10 + std::uint64_t(c - '0');
+      }
+      return v <= 0xFFFFFFFFu ? std::uint32_t(v) : 0;
+    }
+  // The Metal backend reports no figure: every device it accepts is of the Apple7 family or
+  // later, whose 2D textures Apple's feature set tables bound at 16384 a side. A Vulkan device
+  // that reports none gets the core specification's guaranteed minimum.
+  return device.backend == rhi::Backend::Metal ? 16384u : 4096u;
+}
+
 const rhi::VariantRegistry& registry() {
   static const rhi::VariantRegistry r = [] {
     rhi::VariantRegistry x;
@@ -57,6 +74,18 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
   if (width != 0 && height != 0 && p->settings) {
     p->settings->output_width = width;
     p->settings->output_height = height;
+  }
+  // The output is a 2D render target: a side the device cannot allocate is refused here, as
+  // the preset is resolved and before any renderer is made, rather than failing the allocation.
+  if (p->settings) {
+    const std::uint32_t limit = max_texture_dimension(device), w = p->settings->output_width,
+                        h = p->settings->output_height;
+    if (w == 0 || h == 0 || w > limit || h > limit) {
+      if (error)
+        *error = "output size " + std::to_string(w) + "x" + std::to_string(h) + " is outside this device's " +
+                 "2D texture limit: each side from 1 to " + std::to_string(limit) + " pixels";
+      return std::nullopt;
+    }
   }
   return rhi::resolvePreset(*p, registry(), device, error);
 }

@@ -1,5 +1,6 @@
 // palladiond's render-side K9 jobs in process, on this host's device: what a render leaves when
-// it stops part way, and the sheet's size bounds against an output's aspect.
+// it stops part way, the sheet's size bounds against an output's aspect, and an output size the
+// device cannot allocate.
 #include <gtest/gtest.h>
 
 #include <cstdlib>
@@ -77,6 +78,30 @@ TEST(JobsGpu, ASheetOfANarrowPortraitIsRefused) {
   const auto* r = daemon.call<W::SheetReply>("sheet", normal);
   EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
   EXPECT_TRUE(fs::exists(out));
+}
+
+TEST(JobsGpu, AnOutputLargerThanTheDeviceAllowsIsAJobError) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  const fs::path out = daemon.dir / "render";
+  for (const auto& [w, h] : {std::pair{0xFFFFFFFFu, 36u}, std::pair{64u, 1u << 20}}) {
+    flatbuffers::FlatBufferBuilder r;
+    r.Finish(W::CreateRenderRequestDirect(r, schema_id(), pkg.c_str(), size(r, w, h), out.c_str(), nullptr, true,
+                                          false, hash.c_str()));
+    expect_refused([&] { daemon.call<W::RenderReply>("render", r); }, "2D texture limit");
+    flatbuffers::FlatBufferBuilder s;
+    s.Finish(W::CreateSheetRequestDirect(s, schema_id(), pkg.c_str(), size(s, w, h), out.c_str(), 12, 4, 480,
+                                         hash.c_str()));
+    expect_refused([&] { daemon.call<W::SheetReply>("sheet", s); }, "2D texture limit");
+  }
+  EXPECT_FALSE(fs::exists(out));
+  // The daemon is still there: a size it can allocate renders.
+  flatbuffers::FlatBufferBuilder ok;
+  ok.Finish(W::CreateRenderRequestDirect(ok, schema_id(), pkg.c_str(), size(ok, 64, 36), out.c_str(), nullptr, true,
+                                         false, hash.c_str()));
+  EXPECT_TRUE(daemon.call<W::RenderReply>("render", ok)->outcome()->ok());
 }
 
 }  // namespace

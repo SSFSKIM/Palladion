@@ -2,6 +2,8 @@
 // refusals and its frames.
 #include <gtest/gtest.h>
 
+#include <tuple>
+
 #include "palladion/render/delegate/delegate.h"
 #include "skeleton_package.h"
 
@@ -37,6 +39,27 @@ TEST(Delegate, UnknownPresetIsNamed) {
   std::string error;
   EXPECT_FALSE(dl::resolve_builtin("no-such-preset", caps(rhi::Backend::Metal, "GPU", "1"), 0, 0, &error));
   EXPECT_NE(error.find("preview"), std::string::npos) << error;
+}
+
+TEST(Delegate, AnOutputSizeBeyondTheDevicesTextureLimitIsRefused) {
+  rhi::Caps vk = caps(rhi::Backend::Vulkan, "GPU", "1");
+  vk.manifest = {{"max_array_count", "64"}, {"max_image_dimension_2d", "4096"}};
+  EXPECT_EQ(dl::max_texture_dimension(vk), 4096u);
+  const rhi::Caps mtl = caps(rhi::Backend::Metal, "GPU", "1");
+  EXPECT_EQ(dl::max_texture_dimension(mtl), 16384u);
+  for (const auto& [device, w, h] : {std::tuple{vk, 4097u, 64u}, std::tuple{vk, 64u, 4097u},
+                                     std::tuple{mtl, 16385u, 64u}, std::tuple{mtl, 0xFFFFFFFFu, 0xFFFFFFFFu}}) {
+    std::string error;
+    EXPECT_FALSE(dl::resolve_builtin("preview", device, w, h, &error)) << w << "x" << h;
+    EXPECT_NE(error.find("2D texture limit"), std::string::npos) << error;
+  }
+  // At the limit the size is not what refuses (these devices are stand-ins: the preset's
+  // own resolution may refuse them for other reasons).
+  for (const auto& [device, w, h] : {std::tuple{vk, 4096u, 4096u}, std::tuple{mtl, 16384u, 9u}}) {
+    std::string error;
+    dl::resolve_builtin("preview", device, w, h, &error);
+    EXPECT_EQ(error.find("2D texture limit"), std::string::npos) << error;
+  }
 }
 
 TEST(Delegate, PackageSideRefusesWhatIsNotABuiltPackage) {
