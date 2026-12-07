@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 791514a38e1b671cfd59953c7be8fb183291ae9e (sha256:a6709a7b6a195a318f4ac2d7df29c5f692487b7891a84becfb38ce4b0a63984e)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 7128ca0b4d6b8b8664d3ca65bcd00b4e40f175ba (sha256:d6b8cd43a1660f4f1157227f095d723ae2a98d830f47c36b06fdf2eb8c069a78)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -35,10 +35,10 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
    - an opaque display-referred sRGB colour is byte-identical on sRGB-encoded output, and within ΔE2000 of 1 under the declared output transform on Rec.709 video, Display P3 and PQ HDR10, on `Screen` and `PlanarInWorld`;
    - GPU colour matches OpenColorIO's CPU processor for AgX and ACES 2.1 within one code value at 8 bits;
    - a 12-layer translucent stack equals sorted back-to-front compositing, including coplanar layers from distinct draws; a preview that caps layers reports `PEEL_CAP_EXCEEDED`;
-   - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair gives `0.50` and `1.00` both when read as two shutter steps and when read as the two halves of one pixel; a 2D shape whose edge runs along a bright 3D outline, and an opaque overlay exactly covering a 3D shape that fills 90% of a pixel, stay within the per-sample-count tolerance registered in `C9`'s plan against the reference, and the error falls as 3D samples are added; a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
+   - the resolve fixtures pass: `TM(mean L)` with no overlay; the swapped-backdrop pair gives `0.50` and `1.00` in display-linear light when read as two shutter steps, and code values 128 and 255 when read as the two halves of one pixel (coverage inside a pixel blends in sRGB-encoded values, root `I4`); a 2D shape whose edge runs along a bright 3D outline, and an opaque overlay exactly covering a 3D shape that fills 90% of a pixel, stay within the per-sample-count tolerance registered in `C9`'s plan against the reference, and the error falls as 3D samples are added; a label riding a moving emissive object leaves no leak along the trail; a display-referred in-world card at 2-of-4 samples on a silhouette;
    - a large circle of confusion renders as smooth bokeh with no ghosting;
    - analytic 3D fixtures (white furnace, Lambert sphere, grey card at known EV) pass; Khronos glTF sample models and the in-scope resvg tests pass at tolerances registered in `C9`'s plan before its first run; equation layout stays within the tolerance and bar registered in `S2`'s section, measured against the pinned Manim CE's own classic-`latex` output (`S2`'s second registration: ink boxes, baseline-aligned), since parity is with Manim CE (root `I1`); plots of `tan x`, `1/x` and `floor x` do not connect across discontinuities;
-   - **Manim CE parity** (root `I1`): the parity scenes registered in `C3`'s plan, rendered by the pinned Manim CE release and by Palladion, agree within one pixel at 1080p on rate-function values and on positions and sizes at the registered frames; a white shape at half opacity over black reads code value 128 ± 1 on sRGB output; the owner sees the side-by-side renders;
+   - **Manim CE parity** (root `I1`): the parity scenes registered in `C3`'s plan, rendered by the pinned Manim CE release and by Palladion, agree within one pixel at 1080p on what is exactly defined, rate-function values and the positions and sizes of shapes placed by coordinates, at the registered frames; positions that depend on typeset text and `Transform`'s in-between shapes are judged by the side-by-side renders alone (owner's ruling, 2026-12-07; typeset text has its own layout bar above); a white shape at half opacity over black reads code value 128 ± 1 on sRGB output; the owner sees the side-by-side renders;
    - `DISPLAY_BEHIND_TRANSMISSIVE` is detected;
    - the two native backends agree with each other on every fixture within the tolerance registered in `C9`'s plan.
 4. **A4 — Reproducibility and portability.**
@@ -132,6 +132,8 @@ Dated rulings by the owner.
 | Remaining spec-v4 items | all adopted: reference strategy without a CPU Tier-1 oracle, frame and render keys, no-visible-seam across hosts, versioned wire format, phase edges, tiers and approval records, cap outside the agent's reach and ledger outside the repository, timing idiom, priorities, invariants as properties | 2026-12-06 |
 | Second Mac | an M2 Pro with 16 GB is available over SSH | 2026-12-06 |
 | Manim parity | the rendered look and the motion of mathematics scenes match a pinned Manim CE release (not ManimGL); not pixel identity | 2026-12-06 |
+| Manim CE coverage | the whole public visual vocabulary of the pinned Manim CE release, classified item by item (same result, deliberately better, general mechanism, or excluded with a reason); speed and quality bound how an item is built, not whether; usage counts order the work ("공개 어휘 전체", after the owner's "단순히 '자주 쓰는것 우선'보다는 더 기술적으로 정당화되는 목적이 필요") | 2026-12-07 |
+| Manim parity, numeric part | one pixel at 1080p only on what is exactly defined (rate-function values, positions and sizes of shapes placed by coordinates); positions that depend on text or equations and `Transform`'s in-between shapes are judged by eye in the side-by-side renders ("텍스트·수식에 의존하는 위치, Transform의 중간 모양은 필요가 없지 않나 싶다") | 2026-12-07 |
 | Manim parity source data | the owner's existing Manim CE videos, supplied outside the repository (337 videos, indexed in `~/.local/share/palladion-manim-ref/INDEX.md`); they fix the pinned parity release at Manim CE 0.20.1 | 2026-12-06 |
 | Blending of 2D layers | among themselves in sRGB-encoded values, as Manim does; 3D and the overlay-over-scene composite stay linear (the overlay-over-scene part superseded on 2026-12-07, next row) | 2026-12-06 |
 | Overlays over 3D | Manim-style everywhere: overlays meet the scene in sRGB-encoded values too, decoded before a pixel's samples and shutter steps are averaged, so a fade reads the same over 3D, over 2D and in Manim (half-opacity white over black is code 128, not 188). Accepted with it: translucent 2D over 3D mixes as Manim mixes rather than as light does, and dims HDR highlights more; in-world 2D and 3D translucency stay linear (root `I4`) | 2026-12-07 |
@@ -278,6 +280,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Image layers:** raster images place, transform, mask and mesh-warp, colour-managed from their tags, and are read from the blob store by hash.
   - **Themes:** design tokens and tactile styles restyle a scene without touching its structure.
   - **Rigs:** bones, analytic two-bone IK, baked iterative IK and follow-through springs, bendy limb strokes, cage warp on vectors and images; a moving rig passes same-host shard parity.
+  - **Manim CE entries:** the entries `C3`'s coverage table routes here (text, SVG and image mobjects among them) are built to their classification.
   - Illustrated scenes join `examples/`; throughput on `W-illus` is reported at each milestone. Once layers and filters land, `S1`'s provisional 4K `W-illus` margins are repeated on production Tier 0, on the Macs at low load and on the L4 (`C1`'s `K5` reruns only `S1`'s own binaries, since `W-illus` needs this child's layers and filters).
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I2`, `I3`, `I4`, `I6`.
@@ -290,17 +293,18 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
 - **Purpose:** The complete agent-facing API for mathematics, layout and charts.
 - **Acceptance:**
   - **Surface:** the API of root `I1`; a diagnostic naming the fix for accidental Manim CE idioms and for each misuse the guards below catch.
-  - **Manim CE parity:** the default theme and the core animation set of root `I1`, the set taken from `S2`'s usage ranking; parity scenes are drawn first from the owner's own Manim CE videos (scripts, renders, version and settings, kept outside the repository in `~/.local/share/palladion-manim-ref/`), which `S2`'s harvest also includes; the parity scenes and their frames are registered in this child's plan before the first comparison, and pass `A3`'s parity bullet.
+  - **Manim CE coverage** (root `I1`, owner's ruling 2026-12-07): a coverage table generated from the pinned Manim CE 0.20.1 source lists every public `Mobject` and `Animation` subclass, rate function and camera capability that changes what is on screen (the public corpus uses 142 mobject classes, 66 animation classes and 46 rate functions; the owner's videos 80, 42 and 20). Each entry is classified as the same result, deliberately better (the difference named), expressed through a general Palladion mechanism (named), or excluded with a reason; no entry is unclassified, and translating the scenes of the owner's 337 videos meets no missing construct. Entries owned by other children are classified here and built there (text, SVG and image mobjects in `C2`; 3D mobjects and the 3D camera in `C5`). `S2`'s usage ranking orders the work and the parity scenes, not the extent.
+  - **Manim CE parity:** the default theme and every animation the coverage table builds to the same result; parity scenes are drawn first from the owner's own Manim CE videos (scripts, renders, version and settings, kept outside the repository in `~/.local/share/palladion-manim-ref/`), which `S2`'s harvest also includes; the parity scenes and their frames are registered in this child's plan before the first comparison, and pass `A3`'s parity bullet.
   - **Authoring guards:** the five-case `float()`/`bool()` matrix of `A5` passes in the production SDK, with the permitted `Constant` and static-geometry reads as controls.
   - **Mathematics:** `MathTex` with structural morphing (repeated terms, reordering, many-to-one and one-to-many), term highlight, braces, and the `engine="tex"` opt-in, whose cold-cache width read raises `UNMATERIALIZED_EXTERNAL_TEX` and whose measured width feeds layout; `Axes`; `NumberPlane` stable at 1,000× zoom; `ParametricCurve` with traced and build-time-sampled functions, and plots that break at discontinuities; `ParametricSurface` with derivative normals; `RiemannRectangles`, `VectorField`, `MatrixTransform`, `Graph`.
   - **Layout:** flex and grid containers; key-pose avoidance valid over the swept interval; continuous anchoring; layered flowchart and graph layout with routed edges.
   - **Charts:** animated bar, line, scatter and pie charts, flowcharts and node graphs with automatic ticks and collision-free labels.
   - Mathematics scenes join `examples/` as trunk becomes able to render them.
-- **Edges:** `blocked-by: C1` (may dispatch when `G2` is on trunk); `blocks: C10`.
+- **Edges:** `blocked-by: C1` (may dispatch when `G2` is on trunk); `blocks: C10`. Its coverage acceptance closes when the entries it routes to `C2` and `C5` have landed there.
 - **Contracts:** root `I1`, `I2`, `I3`, `I5`.
 - **Design inheritance:** root `I1`; `S2` verdict; `A1`, `A5`.
 - **Required:** required for parent acceptance.
-- **Status:** `not-dispatched (blocked-by C1)`.
+- **Status:** `not-dispatched (blocked-by C1)`. Its grain is settled at dispatch against the coverage table: a `plan`, or a decomposing run if the table trips the split signals.
 
 #### C4: Frame Pipeline — Colour, Shutter Resolve, Overlay Composite, Output Transforms — `plan`
 
@@ -328,6 +332,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Depth of field:** small circles of confusion by lens jitter and large ones by the scene-referred gather pass; the large-bokeh fixture of `A3` passes.
   - **Assets:** glTF import with axis conversion, its files read from the blob store by hash; the Khronos sample subset within the registered tolerance; the importer fuzzed.
   - **Diagnostics:** an entity-id buffer on every Tier-1 pipeline.
+  - **Manim CE entries:** the entries `C3`'s coverage table routes here (3D mobjects and the 3D camera among them) are built to their classification, rendered through Tier 1.
   - Throughput on `W-3d` is reported at each milestone, per transparency implementation where a backend has more than one.
 - **Edges:** `blocked-by: C1`; closes after `C4`'s resolve milestone; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
