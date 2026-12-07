@@ -115,14 +115,22 @@ def _amount(value: Any) -> str | None:
     return None
 
 
+_URL = re.compile(r"https?://[^\s,;)]*")
+
+
+def _scrub(message: object) -> str:
+    """A provider's message without the URLs it quotes: a presigned URL is a bearer secret and names the account."""
+    return _URL.sub("<url>", str(message))
+
+
 def _snippet(body: bytes) -> str:
     try:
         err = json.loads(body).get("error", {})
         if isinstance(err, dict) and err.get("message"):
-            return str(err["message"])[:300]
+            return _scrub(err["message"])[:300]
     except (ValueError, AttributeError):
         pass
-    return body[:300].decode("utf-8", "replace")
+    return _scrub(body[:300].decode("utf-8", "replace"))
 
 
 class _OpenRouter:
@@ -284,7 +292,7 @@ class OpenRouterVideo(_OpenRouter):
             if not isinstance(job, str) or not JOB_ID.match(job):
                 return Ambiguous(f"the submit reply's job id is malformed: {job!r}")
             if reply.get("status") in FAILED_STATES:
-                return Failed(f"openrouter: job {reply.get('status')}: {reply.get('error')}", {"job": job})
+                return Failed(f"openrouter: job {reply.get('status')}: {_scrub(reply.get('error'))}", {"job": job})
             return Running({"job": job})
         r = self._call("GET", f"/videos/{job}")
         if r.status == 404:  # OpenRouter no longer serves it: the archive may still hold the result
@@ -296,7 +304,7 @@ class OpenRouterVideo(_OpenRouter):
         if status == "completed":
             return Ready({"job": job})
         if status in FAILED_STATES:
-            return Failed(f"openrouter: job {status}: {p.get('error')}", {"job": job})
+            return Failed(f"openrouter: job {status}: {_scrub(p.get('error'))}", {"job": job})
         if status == "expired":
             return Ready({"job": job}) if self._archived(view, job) else Ambiguous(f"openrouter: job {job} expired")
         return Running({"job": job})

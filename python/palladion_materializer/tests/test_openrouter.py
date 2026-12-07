@@ -205,3 +205,10 @@ def test_a_spec_key_the_adapter_cannot_send_is_refused_before_anything_is_sent(e
     m, lock = env.checkout("a", manifest(req))
     assert outcomes(env.materialize(m, lock))["gen/plate"]["outcome"] == "failed"
     assert o.charged() == [] and env.rows()[0]["not_created"] == 1
+
+
+def test_a_provider_error_quoting_a_url_is_recorded_without_it():
+    from palladion_materializer.adapters.openrouter import _scrub
+
+    msg = "Failed to download media (media[1], url: https://acct.r2.example/b/sha256/00?X-Amz-Signature=abc)"
+    assert _scrub(msg) == "Failed to download media (media[1], url: <url>)"
