@@ -318,9 +318,7 @@ public:
         if (!g) return;
         auto* x = static_cast<MtlGroup*>(g);
         // The arena range is reused only after the work that may read it completed.
-        const uint64_t offset = x->offset, slots = x->slots;
-        garbage.push_back({nextSerial(), nil, nil});
-        pendingRanges.push_back({nextSerial(), {offset, slots}});
+        pendingRanges.push_back({nextSerial(), {x->offset, x->slots}});
         delete x;
     }
     std::deque<std::pair<SubmitSerial, std::pair<uint64_t, uint64_t>>> pendingRanges;
