@@ -126,5 +126,6 @@ def wait(read, now, sleep, nice: int, say, longest: float = 300) -> None:
         w, until = b
         if (w.text, until) not in told:
             told.add((w.text, until))
-            say(f"quiet line in force until {until:%Y-%m-%dT%H:%MZ}, waiting: {w.text}")
+            end = f"{until:%Y-%m-%dT%H:%M:%SZ}" if until.second else f"{until:%Y-%m-%dT%H:%MZ}"
+            say(f"quiet line in force until {end}, waiting: {w.text}")
         sleep(max(1.0, min((until - now()).total_seconds(), longest)))

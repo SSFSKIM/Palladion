@@ -33,6 +33,10 @@ def test_seconds_are_accepted_and_an_unplaced_line_stops_everything():
     assert problems == []
     assert ws[0].until(at("2026-12-07T16:33:29")) == at("2026-12-07T16:33:30")
     assert ws[1].until(at("2026-12-07T23:00:14")) is None and ws[1].until(at("2026-12-07T23:00:15")) is not None
+    clock, said = Clock(at("2026-12-07T16:00")), []
+    gate_quiet.wait(lambda: "2026-12-07T15:43:00Z 2026-12-07T16:33:30Z gate\n", clock.now, clock.sleep, 10,
+                    said.append)
+    assert said[0].startswith("quiet line in force until 2026-12-07T16:33:30Z,")
     for bad in ("2026-12-07T15:43Z-2026-12-07T16:33Z gate", "15:43Z to 16:33Z", "15:43Z"):
         try:
             gate_quiet.placed(f"# ok\n23:00Z 23:50Z fine\n{bad}\n")
