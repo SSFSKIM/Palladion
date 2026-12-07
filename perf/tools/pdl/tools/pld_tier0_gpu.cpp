@@ -177,7 +177,8 @@ std::string blake3_hex(const void* a, size_t na, const void* b, size_t nb) {
 perf::pdl::File read_input(const std::string& path, size_t index) {
   const std::string which = "input " + std::to_string(index + 1);
   std::vector<uint8_t> bytes;
-  std::FILE* fp = fs::is_regular_file(path) ? std::fopen(path.c_str(), "rb") : nullptr;
+  std::error_code ec;  // the throwing overload's message would name the path (a symlink loop, say)
+  std::FILE* fp = fs::is_regular_file(path, ec) && !ec ? std::fopen(path.c_str(), "rb") : nullptr;
   if (!fp) throw std::runtime_error(which + " is not a readable file");
   uint8_t tmp[1 << 16];
   for (size_t k; (k = std::fread(tmp, 1, sizeof tmp, fp)) > 0;) bytes.insert(bytes.end(), tmp, tmp + k);

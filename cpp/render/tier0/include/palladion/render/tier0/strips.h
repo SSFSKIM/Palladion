@@ -98,9 +98,9 @@ struct StripBuffer {
 struct Config {
   Mode mode = Mode::Hybrid64;
   // 8, 16, 32 or 64: an output-neutral tuning field (FD8), outside the preset key, so each backend
-  // may pick its own. Every bit of the strip build's result past `tiles` and of the resolve is the
-  // same at every width; Determinism.AcrossWideTileWidths, the GPU resolve test and the gate's
-  // tier0-gpu job hold it.
+  // may pick its own. The strip buffer's bytes differ by width (commands are relative to their wide
+  // tile); the resolved output (Y5, and the mirror's planes) is bit-identical at every width:
+  // Determinism.AcrossWideTileWidths, the GPU resolve test and the gate's tier0-gpu job hold it.
   int wide_w = 64;
   const SamplePattern* pattern = nullptr;  // 4 3D sample positions; null: standard_pattern()
   float tolerance = kFlattenTolerance;  // flattening, device pixels: at most 0.1 (FD9)

@@ -48,7 +48,8 @@ TEST(Overlay, FrameUnitsMapToPixelsFromTheCentreWithYUp) {
 TEST(Overlay, AStrokeIsTheNonZeroFillOfItsOutline) {
   // The width is in frame units after the draw's transform: a transform that scales by 3 does not
   // widen the line. A horizontal line at y = 0 of width 0.5 covers rows 85..94 at 20 px per unit.
-  // A stroked draw holds NonZero (the schema's ruling; K1's validator refuses EvenOdd on one).
+  // A stroked draw holds NonZero: the schema owner's ruling (ledger ec99576), which K1's validator
+  // is to enforce (pending there); Tier 0 ignores fill_rule on a stroke either way.
   SnapshotScene line(16, 9);
   auto d = inline_draw(Outline().move(-1, 0).line(1, 0).line(-0.5f, 0), {1, 1, 1, 1}, 1, 2);  // doubles back
   d->transform = affine2f(3, 0, 0, 3, 0, 0);

@@ -14,7 +14,7 @@ def run(*args):
     return subprocess.run([TOOL, *map(str, args)], capture_output=True, text=True, timeout=60)
 
 
-@pytest.mark.parametrize('kind', ['missing', 'directory', 'malformed'])
+@pytest.mark.parametrize('kind', ['missing', 'directory', 'malformed', 'symlink-loop'])
 @pytest.mark.parametrize('cmd', ['check', 'replay'])
 def test_a_bad_input_is_named_by_position_and_no_path_is_printed(tmp_path, kind, cmd):
     d = tmp_path / SECRET
@@ -22,6 +22,8 @@ def test_a_bad_input_is_named_by_position_and_no_path_is_printed(tmp_path, kind,
     bad = d / 'W-scene.pdl'
     if kind == 'directory':
         bad.mkdir()
+    elif kind == 'symlink-loop':  # stat fails with ELOOP: the error must still name no path
+        bad.symlink_to(bad.name)
     elif kind == 'malformed':
         bad.write_bytes(b'PDL\0' + bytes(40))
     out = d / 'out'
