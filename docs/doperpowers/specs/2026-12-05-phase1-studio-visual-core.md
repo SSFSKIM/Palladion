@@ -318,6 +318,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Authored colour:** the byte-identity and ΔE2000 bullets of `A3` on sRGB-encoded output, Rec.709 video, Display P3 and PQ HDR10 at 203-nit graphics white.
   - **Video output convention:** a test of tagged patterns in the players the videos are watched in (at least a browser on YouTube-style playback, QuickTime and VLC) fixes the default video transform and tags; the owner sees the comparison.
   - **Resolve:** shutter-step accumulation with the correlated formula of root `I4`; an interface through which a 3D pass supplies its resolved buffers and the unresolved samples of pixels whose samples differ; the per-sample `Screen` composite of root `I4`; the fixtures `TM(mean L)` and the swapped-backdrop pair (in both readings) pass against a synthetic scene-referred backdrop. 2D motion blur costs in proportion to screen velocity.
+  - **Manim CE entries:** the camera entries `C3`'s coverage table routes here with `C2` (a scene seen through a second camera and shown in a layer: `MultiCamera`, `ImageMobjectFromCamera`, `SplitScreenCamera`) are built to their classification.
   - Throughput on `W-math`, with and without motion blur, is reported at each milestone.
 - **Edges:** `blocked-by: C1`; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
@@ -504,7 +505,7 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
 | `C1` | `composite` (`K0`–`K9`) | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` (on trunk: `K0`, `K4`, `K1.a`, `K2.a`, `K3.a`) | dispatched 2026-12-07; composite document 485c999 |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
-| `C3` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` | `in-flight` (dispatched 2026-12-07; coverage table first, grain settled against it) | — |
+| `C3` | `decompose` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` (its own composite) | `in-flight` (dispatched 2026-12-07; coverage table on trunk 0bcd121, `docs/doperpowers/ledgers/2026-12-05-p1-c3-coverage.md`; composite being written) | — |
 | `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-frame-pipeline.md` | `not-dispatched (blocked-by C1)` | — |
 | `C5` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c5-tier1-3d.md` | `not-dispatched (blocked-by C1)` | — |
 | `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md` | `in-flight` (M1 on trunk a3d3378, M2 7b2c57d) | dispatched 2026-12-07 |
