@@ -44,6 +44,11 @@ bool Renderer::submitFrame(uint32_t frame) {
         return false;
     }
     const uint32_t F = std::max(1u, opt_.framesInFlight);
+    if (opt_.encodeHook && (opt_.copyQueue || opt_.asyncCompute)) {
+        // With the hook nothing is read back, so a copy queue has nothing to move (and its per-slot final targets are not sampleable).
+        fprintf(stderr, "[renderer] frames in flight with an encode hook: without --copy-queue / --async-compute\n");
+        return false;
+    }
     if ((opt_.copyQueue || opt_.asyncCompute) && opt_.gpuTiming && dev_->caps().timestamps) {
         fprintf(stderr, "[renderer] --copy-queue / --async-compute need --no-gpu-timing (phases would span queues)\n");
         return false;
@@ -169,7 +174,11 @@ bool Renderer::submitFrame(uint32_t frame) {
         p->draw(3);
         p->end();
     }
-    if (!opt_.copyQueue) {
+    if (opt_.encodeHook) {   // integ: the caller's conversion pass and hand-off, in place of the readback
+        mark(e, "encode");
+        opt_.encodeHook(e, final_);
+        pf.serial = submit(e, false);
+    } else if (!opt_.copyQueue) {
         mark(e, "readback");
         e->copyTextureToBuffer(final_, fs.finalRead, 0, finalRowBytes_);
         e->copyTextureToBuffer(resEntity_, fs.entityRead, 0, entityRowBytes_);
@@ -217,6 +226,10 @@ bool Renderer::finishFrame(FrameOutput& out, FrameStats& stats) {
         nodes = std::max(nodes, stepNodes);
         dev_->unmap(fs.stepRead[j]);
     }
+    if (overflow && opt_.encodeHook) {   // the frame was already handed to the encoder: no second rendering
+        fprintf(stderr, "[renderer] A-buffer overflow in frame %u with an encode hook in flight; raise --abuf-mib or --bands\n", pf.frame);
+        return false;
+    }
     if (overflow) {
         // The pool was too small for this frame (and maybe for the frames behind it, which will say so in turn).
         // Everything in flight completes first: renderFrame reuses slot 0's step uniforms and timestamp range.
@@ -241,6 +254,8 @@ bool Renderer::finishFrame(FrameOutput& out, FrameStats& stats) {
             }
     }
 
+    stats.wallMs = nowMs() - pf.t0;
+    if (opt_.encodeHook) return dev_->errorCount() == 0;
     out.rgba8.resize(size_t(W) * H * 4);
     const uint8_t* fp = static_cast<const uint8_t*>(dev_->mapRead(fs.finalRead));
     for (uint32_t y = 0; y < H; ++y) memcpy(&out.rgba8[size_t(y) * W * 4], fp + size_t(y) * finalRowBytes_, size_t(W) * 4);
