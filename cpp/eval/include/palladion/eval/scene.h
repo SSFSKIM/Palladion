@@ -115,6 +115,11 @@ struct EvaluatedNode {
 struct EvaluatedScene {
   std::int64_t time = 0;             // Flicks
   std::vector<EvaluatedNode> nodes;  // parallel to Composition.nodes
+  /// The value of each read (Composition.reads, C3 AD6) that some step took, at this
+  /// instant; `has_read` marks which. A read no expression of the scene takes live
+  /// (a captured one, say) holds 0 and is unmarked.
+  std::vector<double> reads;
+  std::vector<char> has_read;
 };
 
 class SceneEvaluator {

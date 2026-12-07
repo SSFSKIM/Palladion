@@ -44,6 +44,7 @@ std::vector<std::uint8_t> serialize(const Graph& graph);
 struct NodeFacts {
   bool has_time = false;           // binding times (root I2), transitive
   bool has_runtime_input = false;
+  bool has_read = false;           // reads another node (a Read leaf, C3 AD6), transitive
   bool free = false;               // depends on a loop leaf not bound inside it
   std::uint32_t params = 0;        // 1 + the highest Param index it reads, or 0
   std::uint32_t states = 0;        // Loop: its state count m
