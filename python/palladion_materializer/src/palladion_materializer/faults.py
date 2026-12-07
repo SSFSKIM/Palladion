@@ -12,7 +12,11 @@ transition (inside the transaction, so a kill before the commit rolls it back);
 ``reserve:before``; ``drive:waiting`` (first wait on an attempt another process
 drives); ``mock:accepted`` (the provider created and charged the job,
 the reply has not reached the client); ``journal:after-write``; ``fetch:after-put``;
-``push:after``; ``receipt:after``; ``approval:after-commit`` (approval and lock-write intent, one transaction);
+``push:after``; ``receipt:after``; ``openrouter:sent`` (the request is sent, its reply not yet
+read), ``openrouter:replied`` (the reply is read, not yet journaled), ``openrouter:registered``
+(the relay holds the client id, nothing sent), ``openrouter:content`` (before the result's
+download from OpenRouter); ``elevenlabs:sent``, ``elevenlabs:replied`` (as for OpenRouter);
+``approval:after-commit`` (approval and lock-write intent, one transaction);
 ``intent:after-commit`` (an adoption's or accept's intent); ``lockfile:after-rename``
 (renamed, directories not yet flushed); ``lockfile:after-write`` (the entry is
 written, ``LOCKED`` is not committed).

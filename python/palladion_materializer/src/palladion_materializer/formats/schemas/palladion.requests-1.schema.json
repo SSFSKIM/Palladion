@@ -198,7 +198,7 @@
   "$id": "urn:palladion:schema:palladion.requests/1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "What a scene declares: one manifest per build, written by the builder, not committed. Every value is a constant. Shape: C6-D6. JSON floats never appear: fractional values are decimal strings. A JSON Schema 'integer' also admits 1.0; the library's reader rejects any float literal. The library also checks what a schema cannot: unique ids, asset sources naming a request of the right kind without cycles, and conditioning combinations per model (CONDITIONING_UNSUPPORTED).",
+  "description": "What a scene declares: one manifest per build, written by the builder, not committed. Every value is a constant. Shape: C6-D6. JSON floats never appear: fractional values are decimal strings. A JSON Schema 'integer' also admits 1.0; the library's reader rejects any float literal. This schema is structural: a document it refuses, the library refuses too. Per-model capability checks are the library's alone, since its model table is extended at run time: the spec fields and renditions a model takes, and conditioning combinations per model (CONDITIONING_UNSUPPORTED). The library also checks unique ids and asset sources naming a request of the right kind without cycles.",
   "properties": {
     "format": {"const": "palladion.requests/1"},
     "project": {"$ref": "#/$defs/name"},
