@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -242,38 +243,49 @@ void Client::check_runtime_dir(bool create) {
   }
 }
 
-// A connected socket of this user's daemon, or -1 when nobody listens. Bounded by hello_timeout.
+// A connected socket of this user's daemon, or -1 when nobody listens. A listener that accepts
+// nothing within hello_timeout (its backlog is full: on Linux a non-blocking connect then fails
+// with EAGAIN and is retried; on macOS it is in progress and polled) is unresponsive, not dead.
 int Client::try_connect() {
-  const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-  if (fd < 0) throw DaemonError("socket: " + errno_text(errno));
-  fcntl(fd, F_SETFD, FD_CLOEXEC);
-#ifdef __APPLE__
-  int one = 1;
-  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-#endif
   sockaddr_un a{};
   a.sun_family = AF_UNIX;
   std::memcpy(a.sun_path, socket_.c_str(), socket_.native().size());
-  const int flags = fcntl(fd, F_GETFL);
-  fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-  int rc = ::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
-  if (rc != 0 && (errno == EINPROGRESS || errno == EAGAIN)) {
-    // A listener whose backlog is full: wait for it to accept, at most hello_timeout.
-    pollfd p{fd, POLLOUT, 0};
-    const int n = poll(&p, 1, int(o_.hello_timeout * 1000));
-    if (n == 0) {
+  const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(o_.hello_timeout);
+  auto left_ms = [&] {
+    return int(std::max<long long>(
+        0, std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count()));
+  };
+  int fd = -1, flags = 0, rc = -1;
+  for (;;) {
+    fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) throw DaemonError("socket: " + errno_text(errno));
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef __APPLE__
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    flags = fcntl(fd, F_GETFL);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    rc = ::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    if (rc != 0 && errno == EAGAIN) {  // Linux: the backlog is full; try again until the budget ends
       ::close(fd);
-      throw DaemonError(unresponsive("a connection"));
+      if (left_ms() == 0) throw DaemonError(unresponsive("a connection") + "; nothing was killed");
+      ::usleep(20'000);
+      continue;
     }
-    int err = 0;
-    socklen_t len = sizeof err;
-    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
-    if (err == EAGAIN) {  // still full: try once more, blocking for the rest of the budget
-      ::close(fd);
-      throw DaemonError(unresponsive("a connection"));
+    if (rc != 0 && errno == EINPROGRESS) {
+      pollfd p{fd, POLLOUT, 0};
+      if (poll(&p, 1, left_ms()) <= 0) {
+        ::close(fd);
+        throw DaemonError(unresponsive("a connection") + "; nothing was killed");
+      }
+      int err = 0;
+      socklen_t len = sizeof err;
+      getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
+      rc = err == 0 ? 0 : -1;
+      errno = err;
     }
-    rc = err == 0 ? 0 : -1;
-    errno = err;
+    break;
   }
   if (rc != 0) {
     const int e = errno;

@@ -114,6 +114,8 @@ def main() -> int:
         finally:
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env={**os.environ,
                            "PALLADION_RUNTIME_DIR": str(runtime)}, capture_output=True)
+            for log in runtime.glob("*.log"):  # the daemons' logs, kept beside the results
+                shutil.copy(log, out / log.name)
     (out / "replay.json").write_text(json.dumps(results, indent=2) + "\n")
     ok = all(not r["failures"] for r in results)
     for r in results:

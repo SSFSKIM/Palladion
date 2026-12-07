@@ -33,6 +33,17 @@ namespace lint = palladion::daemon::lint;
 std::string_view jobs_schema_id() noexcept { return kJobsSchemaId; }
 
 namespace {
+// Until K6 fixes Tier 0's resolve on Metal (it reads the entity buffer when it was not given
+// one: "Buffer binding at index 1 for gE_1 was never set" under shader validation), every
+// render on Metal draws the entity buffer; it is written only where a request asks for it.
+#ifdef __APPLE__
+constexpr bool kEntityAlways = true;
+#else
+constexpr bool kEntityAlways = false;
+#endif
+}  // namespace
+
+namespace {
 
 // ------------------------------------------------------------------ the daemon's GPU
 
@@ -286,7 +297,7 @@ JobReply render_job(const JobRequest& q) {
                   ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" +
                   ir::render_key(f.frame_key, delegate.preset().key, epoch).hex() + "\", \"blake3\": \"" +
                   ir::blake3(f.pixels->rgba8).hex() + "\", \"rendered\": " + (f.rendered ? "true" : "false") + "}";
-    }, r.entity(), r.reuse());
+    }, r.entity() || kEntityAlways, r.reuse());
   } catch (const render::frame::Refused& e) {
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
@@ -368,7 +379,7 @@ JobReply sheet_job(const JobRequest& q) {
       const std::uint32_t col = index % columns, row = index / columns;
       downscale(*f.pixels, cw, ch, sheet, sw, gap + col * (cw + gap), gap + row * (ch + gap));
       ++index;
-    }, false, true);
+    }, kEntityAlways, true);
   } catch (const render::frame::Refused& e) {
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
