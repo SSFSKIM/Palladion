@@ -145,11 +145,13 @@ Aligned align_manim(std::span<const double> source, std::span<const double> targ
 // each pair to the same curves by arc length, and gives a contour with no partner a point to grow
 // from or shrink to, chosen so that it crosses no contour already placed:
 //
-// 1. Each contour has a signed area (an open one's as the renderer fills it, closed by a line
-//    back to its start), a bounding box and a parent, the smallest closed contour of its shape
-//    that contains it. When the two shapes' closed contours sum to areas of different sign, every
-//    contour of the target is reversed, open ones too: no fill changes, and paired closed
-//    contours turn the same way.
+// 1. Each contour is taken as the renderer draws it: a curve that joins the one before within
+//    Manim's tolerance starts at that curve's end. It has a signed area (an open one's as it is
+//    filled, closed by a line back to its start), a bounding box and a parent, the smallest
+//    closed contour of its shape that contains it. When the two shapes' closed contours sum to
+//    areas of different sign, every contour of the target is reversed, open ones too: no fill
+//    changes, and paired closed contours turn the same way. Nothing is ever reversed alone: an
+//    open contour fills what it encloses even where its signed area is nothing.
 // 2. Pairing goes level by level, top-level contours first, then the children of each matched
 //    pair. A pair needs the same role (closed and turning the same way, or open). Its cost is the
 //    squared distance between the corners of the two bounding boxes, the source's box first
@@ -161,8 +163,8 @@ Aligned align_manim(std::span<const double> source, std::span<const double> targ
 //    kMerge of each other are one cut; two anchors of one contour never are. For closed contours
 //    the target's start is first turned to the one of kStarts evenly spaced starts that minimizes
 //    the summed squared travel of kStarts samples, each contour taken about its samples' mean
-//    (a target that closes only within Manim's tolerance keeps its start). Of an open pair, a
-//    contour that encloses nothing is reversed when that shortens the travel.
+//    (a target that closes only within Manim's tolerance keeps its start). An open pair meets
+//    start to start.
 // 4. A contour with no partner meets a null contour at a point P, so both ends of the morph are
 //    the two shapes exactly. Candidates for P, in order: the contour's own interior point carried
 //    by its level's box map; then the anchors of the matched pairs at its level and of its parent
@@ -173,7 +175,14 @@ Aligned align_manim(std::span<const double> source, std::span<const double> targ
 // 5. A child of a contour with no partner goes to its parent's point: the same scaling keeps
 //    them nested.
 //
-// The output lists the source's contours in their order, then the target's that have no partner.
+// 6. The output lists the source's contours in their order, then the target's that have no
+//    partner, except where one would then be drawn as one subpath with the next: Manim's layout
+//    marks a new subpath only by a curve that does not start at the last one's end. A contour
+//    that would join the one before it at some progress waits for a place where it does not;
+//    when there is none, a null curve a few tolerances off the joint is put between the two
+//    (about 1e-3 of a unit at coordinates near ten: inside the first one's stroke).
+//    A null contour may follow whatever ends at its point: its curves add nothing there, as
+//    Manim's null subpath adds nothing to the subpath before it.
 //
 // Subpaths, and whether one is closed, are read with Manim's tolerance, as the renderer reads
 // them. Nothing else is: a curve is dropped only when it is a point, and no curve is skipped.
@@ -269,13 +278,6 @@ struct Contour {
 
 int role(const Contour& c) { return !c.closed ? 2 : c.area > 0 ? 1 : c.area < 0 ? -1 : 0; }
 
-// An open contour that encloses nothing a fill would show (a line, or as good as one): its
-// direction is free.
-bool encloses_nothing(const Contour& c) {
-  const double w = c.box.x1 - c.box.x0, h = c.box.y1 - c.box.y0;
-  return !c.closed && std::fabs(c.area) <= 1e-9 * (w * w + h * h);
-}
-
 // Whether the contour ends on its start up to the rounding of its own coordinates: 16 units in
 // the last place of the largest.
 bool closes_exactly(const Contour& c) {
@@ -367,6 +369,10 @@ Shape shape_of(std::span<const double> p) {
     const Range r = without_null_end(p, whole);
     Contour c;
     c.pts.assign(p.begin() + std::ptrdiff_t(2 * r.begin), p.begin() + std::ptrdiff_t(2 * r.end));
+    // As drawn: the renderer starts each curve at the end of the one before and never reads the
+    // start it was given, which may differ within the tolerance. Turned round, that start would
+    // become an end and be drawn.
+    for (std::size_t k = 8; k + 8 <= c.pts.size(); k += 8) c.pts[k] = c.pts[k - 2], c.pts[k + 1] = c.pts[k - 1];
     measure(c);
     s.box.add(c.box);
     if (c.closed) s.closed_area = s.closed_area + c.area;
@@ -417,6 +423,7 @@ struct Motion {
   Points a, b;
   std::vector<double> va, vb;
   bool closed = false;
+  int null_side = -1;  // 0 when `a` is a point (a contour only the target has), 1 when `b` is
 };
 
 void sample(Motion& m) {
@@ -564,31 +571,23 @@ void cut_into(const ByLength& c, const std::vector<Cut>& cuts, int side, Points&
 // Step 3: one pair cut to the same curves.
 Motion align_pair(const Contour& source, const Contour& target) {
   const bool closed = source.closed && target.closed;
-  Points sp = source.pts, tp = target.pts;
-  if (closed ? closes_exactly(target) : encloses_nothing(source) || encloses_nothing(target)) {
+  const Points& sp = source.pts;
+  Points tp = target.pts;
+  if (closed && closes_exactly(target)) {
     const ByLength s(sp), t(tp);
     std::vector<double> ps, pt;
-    const int last = closed ? kStarts : kStarts - 1;  // an open contour's samples include its end
     for (int i = 0; i < kStarts; ++i) {
-      const Point2 a = s.point(s.total * (double(i) / last)), b = t.point(t.total * (double(i) / last));
+      const Point2 a = s.point(s.total * (double(i) / kStarts)), b = t.point(t.total * (double(i) / kStarts));
       ps.insert(ps.end(), {a[0], a[1]});
       pt.insert(pt.end(), {b[0], b[1]});
     }
-    if (closed) {
-      double least = INFINITY;
-      std::size_t turn = 0;
-      for (std::size_t k = 0; k < std::size_t(kStarts); ++k) {
-        const double sum = travel(ps, pt, [k](std::size_t i) { return (i + k) % std::size_t(kStarts); });
-        if (sum < least) least = sum, turn = k;
-      }
-      if (turn) tp = turned(t, t.total * (double(turn) / kStarts));
-    } else if (travel(ps, pt, [](std::size_t i) { return std::size_t(kStarts) - 1 - i; }) <
-               travel(ps, pt, [](std::size_t i) { return i; })) {
-      if (encloses_nothing(target))
-        tp = reversed(tp);
-      else
-        sp = reversed(sp);
+    double least = INFINITY;
+    std::size_t turn = 0;
+    for (std::size_t k = 0; k < std::size_t(kStarts); ++k) {
+      const double sum = travel(ps, pt, [k](std::size_t i) { return (i + k) % std::size_t(kStarts); });
+      if (sum < least) least = sum, turn = k;
     }
+    if (turn) tp = turned(t, t.total * (double(turn) / kStarts));
   }
   const ByLength s(sp), t(tp);
   // The cuts: both starts, then the anchors of both in the order of their fractions.
@@ -612,6 +611,66 @@ Motion align_pair(const Contour& source, const Contour& target) {
     for (std::size_t k = 8; k + 8 <= p->size(); k += 8) (*p)[k] = (*p)[k - 2], (*p)[k + 1] = (*p)[k - 1];
   sample(m);
   return m;
+}
+
+// Manim's tolerance for equal points at the coordinates of a joint, doubled for a margin.
+double joint_tolerance(const Motion& before, const Motion& after) {
+  double size = 0;
+  for (const double* q : {&before.a[before.a.size() - 2], &before.b[before.b.size() - 2], &after.a[0], &after.b[0]})
+    size = std::max({size, std::fabs(q[0]), std::fabs(q[1])});
+  return 2 * (1e-6 + 1e-5 * size);
+}
+
+// Whether the point d0 + t (d1 - d0) is within tol of zero on both axes at some t in [0, 1].
+bool passes_zero(Point2 d0, Point2 d1, double tol) {
+  double lo = 0, hi = 1;
+  for (int k = 0; k < 2; ++k) {
+    const double step = d1[std::size_t(k)] - d0[std::size_t(k)];
+    if (step == 0) {
+      if (std::fabs(d0[std::size_t(k)]) > tol) return false;
+      continue;
+    }
+    const double t0 = (-tol - d0[std::size_t(k)]) / step, t1 = (tol - d0[std::size_t(k)]) / step;
+    lo = std::max(lo, std::min(t0, t1));
+    hi = std::min(hi, std::max(t0, t1));
+  }
+  return lo <= hi;
+}
+
+// The gap from the end of one contour to the start of the next, at the source and at the target.
+std::array<Point2, 2> gap(const Motion& before, const Motion& after) {
+  const double* ea = &before.a[before.a.size() - 2];
+  const double* eb = &before.b[before.b.size() - 2];
+  return {Point2{after.a[0] - ea[0], after.a[1] - ea[1]}, Point2{after.b[0] - eb[0], after.b[1] - eb[1]}};
+}
+
+// Whether `after`, emitted next to `before`, would at some progress start where `before` ends
+// and so be drawn as one subpath with it. A null contour may follow whatever ends at its point.
+bool chains(const Motion& before, const Motion& after) {
+  const double tol = joint_tolerance(before, after);
+  const auto d = gap(before, after);
+  if (!passes_zero(d[0], d[1], tol)) return false;
+  const bool at_source = passes_zero(d[0], d[0], tol), at_target = passes_zero(d[1], d[1], tol);
+  if (after.null_side == 0 && at_source && !at_target) return false;
+  if (after.null_side == 1 && at_target && !at_source) return false;
+  return true;
+}
+
+// The point of a null curve put between two contours that chain, at the source (x, y) and at
+// the target (x, y): four of the doubled tolerances from the end of the first, on the side where
+// it never meets the start of the second.
+std::array<double, 4> parting(const Motion& before, const Motion& after) {
+  const double tol = joint_tolerance(before, after), off = 4 * tol;
+  const auto d = gap(before, after);
+  Point2 v = {off, off};
+  for (const Point2& w : {Point2{off, 0}, Point2{0, off}, Point2{-off, 0}, Point2{0, -off}}) {
+    if (passes_zero({d[0][0] - w[0], d[0][1] - w[1]}, {d[1][0] - w[0], d[1][1] - w[1]}, tol)) continue;
+    v = w;
+    break;
+  }
+  const double* ea = &before.a[before.a.size() - 2];
+  const double* eb = &before.b[before.b.size() - 2];
+  return {ea[0] + v[0], ea[1] + v[1], eb[0] + v[0], eb[1] + v[1]};
 }
 
 struct Topology {
@@ -670,6 +729,7 @@ struct Topology {
     for (std::size_t i = 0; i < null.size(); i += 2) null[i] = at[0], null[i + 1] = at[1];
     m.a = side == 0 ? c.pts : null;
     m.b = side == 0 ? null : c.pts;
+    m.null_side = side == 0 ? 1 : 0;
     sample(m);
     return m;
   }
@@ -814,15 +874,56 @@ Aligned align_topology(std::span<const double> source, std::span<const double> t
   nest(t.shape[1]);
   t.pair_level(t.shape[0].top, t.shape[1].top, BoxMap::between(t.shape[0].box, t.shape[1].box), -1);
   t.place_unmatched();
+  // Step 6: the order of emission, in which no contour is drawn as one subpath with the next.
+  std::vector<int> sequence, order, waiting;
+  std::vector<char> parted(t.motions.size(), 0);  // a null curve goes before this one
+  for (const Contour& c : t.shape[0].contours) sequence.push_back(c.motion);
+  for (const Contour& c : t.shape[1].contours)
+    if (c.partner < 0) sequence.push_back(c.motion);
+  auto joins = [&](int before, int after) {
+    return chains(t.motions[std::size_t(before)], t.motions[std::size_t(after)]);
+  };
+  for (std::size_t next = 0; next < sequence.size() || !waiting.empty();) {
+    bool placed = false;
+    for (std::size_t i = 0; i < waiting.size() && !placed; ++i) {
+      if (!order.empty() && joins(order.back(), waiting[i])) continue;
+      order.push_back(waiting[i]);
+      waiting.erase(waiting.begin() + std::ptrdiff_t(i));
+      placed = true;
+    }
+    while (!placed && next < sequence.size()) {
+      const int m = sequence[next++];
+      if (order.empty() || !joins(order.back(), m))
+        order.push_back(m), placed = true;
+      else
+        waiting.push_back(m);
+    }
+    if (placed) continue;
+    // Nothing left can follow the last one: the first waiting goes wherever it joins neither
+    // neighbour, or after the last behind a null curve.
+    const int m = waiting.front();
+    waiting.erase(waiting.begin());
+    std::size_t at = 0;
+    while (at < order.size() && ((at > 0 && joins(order[at - 1], m)) || joins(m, order[at]))) ++at;
+    if (at == order.size())
+      parted[std::size_t(m)] = 1;
+    else
+      parted[std::size_t(order[at])] = 0;  // what stood there now follows `m`, which it does not join
+    order.insert(order.begin() + std::ptrdiff_t(at), m);
+  }
   Aligned out;
-  auto emit = [&](const Contour& c) {
-    const Motion& m = t.motions[std::size_t(c.motion)];
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    const Motion& m = t.motions[std::size_t(order[i])];
+    if (parted[std::size_t(order[i])]) {
+      const auto null = parting(t.motions[std::size_t(order[i - 1])], m);
+      for (int k = 0; k < 4; ++k) {
+        out.source.insert(out.source.end(), {null[0], null[1]});
+        out.target.insert(out.target.end(), {null[2], null[3]});
+      }
+    }
     out.source.insert(out.source.end(), m.a.begin(), m.a.end());
     out.target.insert(out.target.end(), m.b.begin(), m.b.end());
-  };
-  for (const Contour& c : t.shape[0].contours) emit(c);
-  for (const Contour& c : t.shape[1].contours)
-    if (c.partner < 0) emit(c);
+  }
   return out;
 }
 
@@ -877,19 +978,31 @@ int sign_of_sum(const double* terms, int count) {
 
 int orientation(const double* a, const double* b, const double* c) {
   // The filter: the determinant in plain arithmetic, trusted when it is larger than the bound
-  // on its rounding error (Shewchuk's ccwerrboundA, with epsilon = 2^-53).
+  // on its rounding error (Shewchuk's ccwerrboundA, with epsilon = 2^-53). The bound holds
+  // where the products neither overflow nor underflow, so it is used only well inside.
   const double left = (a[0] - c[0]) * (b[1] - c[1]), right = (a[1] - c[1]) * (b[0] - c[0]);
-  const double det = left - right;
-  const double epsilon = 0x1p-53, bound = (3 + 16 * epsilon) * epsilon * (std::fabs(left) + std::fabs(right));
-  if (std::fabs(det) > bound) return det > 0 ? 1 : -1;
-  // Exactly: ax by - ax cy + bx cy - bx ay + cx ay - cx by, each product in two doubles.
+  const double det = left - right, size = std::fabs(left) + std::fabs(right);
+  const double epsilon = 0x1p-53;
+  if (size >= 0x1p-900 && size <= 0x1p900 && std::fabs(det) > (3 + 16 * epsilon) * epsilon * size)
+    return det > 0 ? 1 : -1;
+  // Exactly, on the points scaled by a power of two so the largest coordinate is near one (the
+  // sign does not change, and no product overflows):
+  // ax by - ax cy + bx cy - bx ay + cx ay - cx by, each product in two doubles.
+  const double largest =
+      std::max({std::fabs(a[0]), std::fabs(a[1]), std::fabs(b[0]), std::fabs(b[1]), std::fabs(c[0]), std::fabs(c[1])});
+  if (!(largest > 0) || !std::isfinite(largest)) return 0;
+  int exponent = 0;
+  std::frexp(largest, &exponent);
+  const double ax = std::ldexp(a[0], -exponent), ay = std::ldexp(a[1], -exponent);
+  const double bx = std::ldexp(b[0], -exponent), by = std::ldexp(b[1], -exponent);
+  const double cx = std::ldexp(c[0], -exponent), cy = std::ldexp(c[1], -exponent);
   double terms[12];
-  two_product(a[0], b[1], terms[0], terms[1]);
-  two_product(-a[0], c[1], terms[2], terms[3]);
-  two_product(b[0], c[1], terms[4], terms[5]);
-  two_product(-b[0], a[1], terms[6], terms[7]);
-  two_product(c[0], a[1], terms[8], terms[9]);
-  two_product(-c[0], b[1], terms[10], terms[11]);
+  two_product(ax, by, terms[0], terms[1]);
+  two_product(-ax, cy, terms[2], terms[3]);
+  two_product(bx, cy, terms[4], terms[5]);
+  two_product(-bx, ay, terms[6], terms[7]);
+  two_product(cx, ay, terms[8], terms[9]);
+  two_product(-cx, by, terms[10], terms[11]);
   return sign_of_sum(terms, 12);
 }
 

@@ -362,15 +362,6 @@ TEST(MorphTopology, ReversalKeepsTheFill) {
   EXPECT_EQ(winding_at(out.target, 0, -0.5), 0);
   EXPECT_NE(winding_at(out.source, 1.5, 1.5), 0);
   EXPECT_NE(winding_at(out.source, 0, -0.5), 0);
-  // A stroke that encloses nothing is free to keep its direction: a line beside the squares
-  // still runs left to right at both ends, so it does not shrink to a point on the way.
-  const auto line = polyline_points({{-1, 5}, {1, 5}}), moved = polyline_points({{-1, 6}, {1, 6}});
-  const Aligned with_line = align(joined({source, line}), joined({square_points(0, 0, 2), moved}), MorphRule::Topology);
-  const auto half = morph_points(with_line, 0.5);
-  double longest = 0;
-  for (std::size_t k = 0; k + 8 <= half.size(); k += 8)
-    if (half[k + 1] > 5.25) longest = std::max(longest, std::fabs(half[k + 6] - half[k]));
-  EXPECT_NEAR(longest, 2.0, 1e-12);
 }
 
 // An open contour's polygon reaches its last point: a contour with no partner is checked against
@@ -442,9 +433,10 @@ TEST(MorphCheck, ExactContacts) {
   EXPECT_FALSE(morph_check::segments_meet({1, 5}, {-0.25, -1.25}, {e, 5 * e + std::ldexp(1.0, -102)}, {e, 1}));
 }
 
-// Alignment is near linear in the count of curves: a hundred thousand segments a side, which a
-// scan from the start for every cut took some eight seconds over.
-TEST(MorphTopology, LongContoursAlignInLinearTime) {
+// Long contours: a hundred thousand segments a side come out whole, in as many curves as the two
+// hold between them. The time is printed, not asserted (a unit test runs on loaded hosts and
+// under sanitizers); the report has it as a benchmark.
+TEST(MorphTopology, LongContours) {
   std::vector<double> a, b;
   const int n = 100000;
   for (int i = 0; i < n; ++i) {
@@ -456,8 +448,15 @@ TEST(MorphTopology, LongContoursAlignInLinearTime) {
   const auto begin = std::chrono::steady_clock::now();
   const Aligned out = align(a, b, MorphRule::Topology);
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+  ASSERT_EQ(out.source.size(), out.target.size());
   EXPECT_GE(out.source.size(), a.size());
-  EXPECT_LT(seconds, 2.0);
+  EXPECT_LE(out.source.size(), a.size() + b.size());
+  EXPECT_EQ(out.source[0], a[0]);
+  EXPECT_EQ(out.source[out.source.size() - 2], a[a.size() - 2]);
+  EXPECT_EQ(out.target[1], b[1]);
+  EXPECT_EQ(out.target.back(), b.back());
+  EXPECT_NEAR(measure(out.source).length, measure(a).length, 1e-6);
+  EXPECT_NEAR(measure(out.target).length, measure(b).length, 1e-6);
   std::printf("two contours of %d segments aligned in %.3f s\n", n, seconds);
 }
 
@@ -474,5 +473,102 @@ TEST(Morph, ManimRuleBeyondManimsOverflow) {
   for (std::size_t k = 0; k + 8 <= out.source.size(); k += 8) {
     EXPECT_NEAR(out.source[k], 1 + double(k / 8) / 1291, 1e-12);
     EXPECT_NEAR(out.source[k + 6], 1 + double(k / 8 + 1) / 1291, 1e-12);
+  }
+}
+
+namespace {
+
+int subpaths_drawn(const std::vector<double>& points) { return count(path_of_manim_points(points), Verb::Move); }
+
+}  // namespace
+
+// Contours that were separate subpaths are drawn as separate subpaths, whatever order they are
+// emitted in and whichever way they are turned: two lines that share a point do not become one
+// bent line whose fill is a triangle.
+TEST(MorphTopology, ContoursStaySeparateSubpaths) {
+  // Reversed with the whole shape, the first line ends where the second starts.
+  const auto corner =
+      joined({square_points(0, 0, 2), polyline_points({{5, 0}, {6, 0}}), polyline_points({{5, 1}, {5, 0}})});
+  ASSERT_EQ(subpaths_drawn(corner), 3);
+  const Aligned turned = align(square_points(0, 0, 2, true), corner, MorphRule::Topology);
+  EXPECT_EQ(subpaths_drawn(turned.target), 3);
+  EXPECT_EQ(winding_at(turned.target, 5.25, 0.25), 0);
+  for (int k = 1; k <= 64; ++k) EXPECT_EQ(subpaths_drawn(morph_points(turned, k / 64.0)), 3) << "at t = " << k << "/64";
+  // Emitted in the source's order, a line would follow the one it shares a point with.
+  const auto source = joined({polyline_points({{0, -3}, {1, -3}}), polyline_points({{1.2, -3}, {1.2, -2}}),
+                              polyline_points({{5, 2}, {6, 2}})});
+  const auto target =
+      joined({polyline_points({{0, 0}, {1, 0}}), polyline_points({{5, 5}, {6, 5}}), polyline_points({{1, 0}, {1, 1}})});
+  ASSERT_EQ(subpaths_drawn(target), 3);
+  const Aligned ordered = align(source, target, MorphRule::Topology);
+  EXPECT_EQ(winding_at(ordered.target, 0.75, 0.25), 0);
+  for (int k = 0; k <= 64; ++k)
+    EXPECT_EQ(subpaths_drawn(morph_points(ordered, k / 64.0)), 3) << "at t = " << k << "/64";
+  EXPECT_NEAR(measure(ordered.target).length, measure(target).length, 1e-12);
+  // No order keeps these two apart: the second starts where the first ends in the source, and
+  // the first starts where the second ends in the target. A null curve goes between them, and
+  // each is drawn alone at every progress.
+  const auto first = joined({polyline_points({{0, 0}, {1, 0}}), polyline_points({{5, 5}, {0, 0}})});
+  const auto second = joined({polyline_points({{10, 5}, {13, 0}}), polyline_points({{10, 0}, {10, 5}})});
+  ASSERT_EQ(subpaths_drawn(first), 2);
+  ASSERT_EQ(subpaths_drawn(second), 2);
+  const Aligned parted = align(first, second, MorphRule::Topology);
+  ASSERT_EQ(parted.source.size(), 24u);  // two lines and the null curve between them
+  for (int k = 0; k <= 64; ++k) {
+    const auto shape = morph_points(parted, k / 64.0);
+    EXPECT_EQ(subpaths_drawn(shape), 3) << "at t = " << k << "/64";
+    // The null curve is the middle one, within a hair of the end of the line before it.
+    for (std::size_t j = 0; j < 8; j += 2) {
+      EXPECT_EQ(shape[8 + j], shape[8]);
+      EXPECT_EQ(shape[9 + j], shape[9]);
+    }
+    EXPECT_GT(std::hypot(shape[8] - shape[6], shape[9] - shape[7]), 1e-5);
+    EXPECT_LT(std::hypot(shape[8] - shape[6], shape[9] - shape[7]), 2e-3);
+  }
+  EXPECT_NEAR(measure(parted.source).length, measure(first).length, 1e-12);
+  EXPECT_NEAR(measure(parted.target).length, measure(second).length, 1e-12);
+}
+
+// An open contour is turned only with its whole shape. One whose lobes cancel has no net area
+// and still fills: turned alone inside a square, its lobe and its hole would change places.
+TEST(MorphTopology, OpenContoursTurnOnlyWithTheWholeShape) {
+  const auto wave = polyline_points({{0, 0}, {1, 1}, {2, -1}, {3, 0}});
+  const auto back = polyline_points({{3, 0}, {2, -1}, {1, 1}, {0, 0}});
+  const auto target = joined({square_points(1.5, 0, 4), wave});
+  const Aligned out = align(joined({square_points(1.5, 0, 4), back}), target, MorphRule::Topology);
+  ASSERT_NE(winding_at(target, 0.9, 0.4) == 0, winding_at(target, 2.1, -0.4) == 0);  // one lobe fills, one is a hole
+  EXPECT_EQ(winding_at(out.target, 0.9, 0.4) == 0, winding_at(target, 0.9, 0.4) == 0);
+  EXPECT_EQ(winding_at(out.target, 2.1, -0.4) == 0, winding_at(target, 2.1, -0.4) == 0);
+}
+
+// Where two curves join within Manim's tolerance the renderer draws the second from the first's
+// end and never sees its own start. Turning the shape round keeps that: what is drawn is the
+// same curves, the other way.
+TEST(MorphTopology, ReversalKeepsWhatIsDrawn) {
+  const auto loose =
+      joined({polyline_points({{100000, -1}, {100000, 0}}), polyline_points({{100000.5, 0}, {100000.5, 1}})});
+  ASSERT_EQ(subpaths_drawn(loose), 1);
+  const auto target = joined({square_points(0, 0, 2), loose});
+  const Aligned out = align(square_points(0, 0, 2, true), target, MorphRule::Topology);
+  EXPECT_NEAR(measure(out.target).length, measure(target).length, 1e-9);
+  // The start the renderer discards is not a point of the result.
+  for (std::size_t i = 0; i + 2 <= out.target.size(); i += 2)
+    EXPECT_FALSE(out.target[i] == 100000.5 && out.target[i + 1] == 0);
+}
+
+// The turn stays exact where products of coordinates leave the range of doubles: the points are
+// brought to unit size first.
+TEST(MorphCheck, OrientationAcrossTheExponentRange) {
+  const double s = std::ldexp(1.0, -510), u = std::ldexp(1.0, -562);
+  const double a[2] = {0, 0}, b[2] = {s, u}, c[2] = {u, 0};  // the determinant is -u * u, below the smallest double
+  EXPECT_EQ(orientation(a, b, c), -1);
+  EXPECT_EQ(orientation(a, c, b), 1);
+  for (int e : {-1000, -600, 600, 1000}) {
+    const double k = std::ldexp(1.0, e);
+    const double p[2] = {k, 5 * k}, q[2] = {-0.25 * k, -1.25 * k}, on[2] = {0.5 * k, 2.5 * k};
+    const double off[2] = {0.5 * k, std::nextafter(2.5 * k, INFINITY)};
+    EXPECT_EQ(orientation(p, q, on), 0) << e;
+    EXPECT_EQ(orientation(q, p, off), -orientation(p, q, off)) << e;
+    EXPECT_NE(orientation(p, q, off), 0) << e;
   }
 }
