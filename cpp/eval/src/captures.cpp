@@ -227,7 +227,15 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
 }
 
 bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
-  // Depth first over every computation; one on the path found again is a cycle.
+  // Every need leads to the same instant or an earlier one, so a cycle lies at one
+  // instant; and it holds a Capture, since without one each need between clips of
+  // different tracks follows the read graph (acyclic) and each within a track a
+  // predecessor (acyclic too). So: depth first from every Capture, along needs at
+  // the same instant; one on the path found again is a cycle.
+  auto instant = [&](const Memo& m) {
+    const Clip& c = clip(m.track, m.clip);
+    return m.kind == Memo::Kind::End ? c.end : c.start;
+  };
   std::vector<std::uint32_t> first(tracks_.size() + 1, 0);
   for (std::size_t t = 0; t < tracks_.size(); ++t) first[t + 1] = first[t] + std::uint32_t(tracks_[t].clips.size());
   auto id = [&](const Memo& m) { return (first[m.track] + m.clip) * 3 + std::uint32_t(m.kind); };
@@ -238,71 +246,70 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
     std::size_t next = 0;
   };
   for (std::uint32_t t = 0; t < tracks_.size(); ++t)
-    for (std::uint32_t k = 0; k < tracks_[t].clips.size(); ++k)
-      for (Memo::Kind kind : {Memo::Kind::Start, Memo::Kind::End, Memo::Kind::Capture}) {
-        const Memo root{kind, t, k};
-        if (state[id(root)]) continue;
-        std::vector<Frame> path;
-        path.push_back({root, plan(root).needs});
-        state[id(root)] = 1;
-        while (!path.empty()) {
-          Frame& f = path.back();
-          if (f.next == f.needs.size()) {
-            state[id(f.memo)] = 2;
-            path.pop_back();
-            continue;
-          }
-          const Memo n = f.needs[f.next++];
-          if (state[id(n)] == 2) continue;
-          if (state[id(n)] == 0) {
-            state[id(n)] = 1;
-            path.push_back({n, plan(n).needs});
-            continue;
-          }
-          // A cycle: from n's frame on the path to the top.
-          std::size_t from = 0;
-          while (!(path[from].memo.track == n.track && path[from].memo.clip == n.clip &&
-                   path[from].memo.kind == n.kind))
-            ++from;
-          const S::Composition& comp = *pkg.composition();
-          auto name = [&](std::uint32_t node) {
-            const S::Node& nd = *comp.nodes()->Get(node);
-            std::string s = nd.type_name() ? nd.type_name()->str() : "node";
-            if (nd.key()) s += "[" + nd.key()->str() + "]";
-            return s + " (node " + std::to_string(node) + ")";
-          };
-          std::string what;
-          for (std::size_t k = from; k < path.size(); ++k) {
-            const Memo& m = path[k].memo;
-            const Track& tr = tracks_[m.track];
-            const Clip& c = tr.clips[m.clip];
-            what += (what.empty() ? "" : "; ") + name(tr.node) + "'s " +
-                    std::string(property_info(tr.property) ? property_info(tr.property)->name : "?") + " clip " +
-                    std::to_string(m.clip) + " [" + std::to_string(c.start) + ", " + std::to_string(c.end) +
-                    "), " + kind_name(m.kind);
-          }
-          const Memo& m0 = path[from].memo;
-          const Clip& c0 = clip(m0.track, m0.clip);
-          const std::int64_t at = m0.kind == Memo::Kind::End ? c0.end : c0.start;
-          ir::Diagnostic& diag = d.add(
-              ir::code("EXPR_READ_CYCLE"),
-              "at frame " + std::to_string(at) + " these clips need one another's values: " + what +
-                  ". A capture is taken before activation, but a step at that instant, and a clip that ends "
-                  "then, is in it: steps at one instant that capture one another, or an end that reads what "
-                  "captures it, have no order.");
-          const S::Node& nd = *comp.nodes()->Get(tracks_[m0.track].node);
-          diag.node_id = nd.id();
-          const S::Clip& sc = *comp.tracks()->Get(m0.track)->clips()->Get(m0.clip);
-          const auto* prov = sc.provenance() ? sc.provenance() : nd.provenance();
-          if (prov) {
-            if (prov->file()) diag.file = prov->file()->str();
-            diag.line = prov->line();
-          }
-          if (pkg.frame_rate() && pkg.frame_rate()->num() > 0 && pkg.frame_rate()->den() > 0)
-            diag.time_start = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).frame_start(at);
-          return false;
+    for (std::uint32_t k = 0; k < tracks_[t].clips.size(); ++k) {
+      const Memo root{Memo::Kind::Capture, t, k};
+      if (!tracks_[t].clips[k].captures() || state[id(root)]) continue;
+      std::vector<Frame> path;
+      path.push_back({root, plan(root).needs});
+      state[id(root)] = 1;
+      while (!path.empty()) {
+        Frame& f = path.back();
+        if (f.next == f.needs.size()) {
+          state[id(f.memo)] = 2;
+          path.pop_back();
+          continue;
         }
+        const Memo n = f.needs[f.next++];
+        if (state[id(n)] == 2 || instant(n) != instant(f.memo)) continue;
+        if (state[id(n)] == 0) {
+          state[id(n)] = 1;
+          path.push_back({n, plan(n).needs});
+          continue;
+        }
+        // A cycle: from n's frame on the path to the top.
+        std::size_t from = 0;
+        while (!(path[from].memo.track == n.track && path[from].memo.clip == n.clip &&
+                 path[from].memo.kind == n.kind))
+          ++from;
+        const S::Composition& comp = *pkg.composition();
+        auto name = [&](std::uint32_t node) {
+          const S::Node& nd = *comp.nodes()->Get(node);
+          std::string s = nd.type_name() ? nd.type_name()->str() : "node";
+          if (nd.key()) s += "[" + nd.key()->str() + "]";
+          return s + " (node " + std::to_string(node) + ")";
+        };
+        std::string what;
+        for (std::size_t q = from; q < path.size(); ++q) {
+          const Memo& m = path[q].memo;
+          const Track& tr = tracks_[m.track];
+          const Clip& c = tr.clips[m.clip];
+          what += (what.empty() ? "" : "; ") + name(tr.node) + "'s " +
+                  std::string(property_info(tr.property) ? property_info(tr.property)->name : "?") + " clip " +
+                  std::to_string(m.clip) + " [" + std::to_string(c.start) + ", " + std::to_string(c.end) +
+                  "), " + kind_name(m.kind);
+        }
+        const Memo& m0 = path[from].memo;
+        const Clip& c0 = clip(m0.track, m0.clip);
+        const std::int64_t at = m0.kind == Memo::Kind::End ? c0.end : c0.start;
+        ir::Diagnostic& diag = d.add(
+            ir::code("EXPR_READ_CYCLE"),
+            "at frame " + std::to_string(at) + " these clips need one another's values: " + what +
+                ". A capture is taken before activation, but a step at that instant, and a clip that ends "
+                "then, is in it: steps at one instant that capture one another, or an end that reads what "
+                "captures it, have no order.");
+        const S::Node& nd = *comp.nodes()->Get(tracks_[m0.track].node);
+        diag.node_id = nd.id();
+        const S::Clip& sc = *comp.tracks()->Get(m0.track)->clips()->Get(m0.clip);
+        const auto* prov = sc.provenance() ? sc.provenance() : nd.provenance();
+        if (prov) {
+          if (prov->file()) diag.file = prov->file()->str();
+          diag.line = prov->line();
+        }
+        if (pkg.frame_rate() && pkg.frame_rate()->num() > 0 && pkg.frame_rate()->den() > 0)
+          diag.time_start = FrameGrid(pkg.frame_rate()->num(), pkg.frame_rate()->den()).frame_start(at);
+        return false;
       }
+    }
   return true;
 }
 
