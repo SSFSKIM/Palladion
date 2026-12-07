@@ -1,0 +1,42 @@
+#include "palladion/daemon/core/jobs.h"
+
+namespace palladion::daemon {
+namespace {
+
+std::vector<JobRegistrar>& registrars() {
+  static std::vector<JobRegistrar> list;
+  return list;
+}
+
+}  // namespace
+
+void JobRegistry::add(std::string name, PayloadVerifier verify, JobFunction run) {
+  if (name.empty()) throw std::logic_error("a job needs a name");
+  if (!verify || !run) throw std::logic_error("job " + name + " needs a verifier and a function");
+  if (jobs_.contains(name)) throw std::logic_error("job " + name + " is registered twice");
+  jobs_.emplace(std::move(name), Job{std::move(verify), std::move(run)});
+}
+
+const JobRegistry::Job* JobRegistry::find(std::string_view name) const {
+  const auto it = jobs_.find(name);
+  return it == jobs_.end() ? nullptr : &it->second;
+}
+
+std::vector<std::string> JobRegistry::names() const {
+  std::vector<std::string> out;
+  for (const auto& [name, job] : jobs_) out.push_back(name);
+  return out;
+}
+
+bool any_payload(std::span<const std::uint8_t>) noexcept { return true; }
+
+int add_registrar(JobRegistrar registrar) noexcept {
+  registrars().push_back(registrar);
+  return 0;
+}
+
+void run_registrars(JobRegistry& registry) {
+  for (JobRegistrar r : registrars()) r(registry);
+}
+
+}  // namespace palladion::daemon

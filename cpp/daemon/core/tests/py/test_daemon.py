@@ -1,0 +1,588 @@
+"""K3.c: palladiond as a process, through the Python client (C1 FD14, contract Y8).
+
+ctest runs this with PALLADION_DAEMON naming the build's palladiond, so the sanitize
+build runs every daemon here under its sanitizers. Each test starts its own daemons on
+private sockets in a fresh directory, and waits on events (files a job creates, the
+client's progress callbacks, a process's exit) rather than on guessed durations; where a
+test must let time pass (a deadline that queue time must not consume), it waits a
+margin past the deadline it tests.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import flatbuffers
+import pytest
+
+from palladion.client import (BuildMismatch, Client, DaemonDied, DeadlineExceeded, JobFailed, Math, ProtocolError,
+                              QueueTimeout, Roots, Text, build_id_of, protocol, socket_path)
+from palladion.client import wire_fb as w
+
+DAEMON = Path(os.environ["PALLADION_DAEMON"]).resolve()
+# Generous: the shared Mac runs at high load, and the sanitize build is several times slower.
+WAIT = 120.0
+
+
+def wait_for(predicate, what: str, timeout: float = WAIT, step: float = 0.005):
+    end = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > end:
+            raise AssertionError(f"timed out after {timeout} s waiting for {what}")
+        time.sleep(step)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def wait_dead(pid: int) -> None:
+    wait_for(lambda: not alive(pid), f"pid {pid} to exit")
+
+
+class Runtime:
+    """A private directory for sockets, logs and roots, and the clients a test makes."""
+
+    def __init__(self, directory: Path):
+        self.dir = directory
+        self.socket = socket_path(build_id_of(DAEMON), directory)
+        self.log = self.socket.with_name(self.socket.name + ".log")
+
+    def roots(self, name: str) -> Roots:
+        (self.dir / name).mkdir(exist_ok=True)
+        return Roots(project=self.dir / name, cache=self.dir / name / "cache")
+
+    def client(self, roots: Roots | None = None, *, daemon: Path = DAEMON, sock: Path | None = None,
+               **kwargs) -> Client:
+        events: list[str] = []
+        c = Client(roots=roots or self.roots("default"), daemon=daemon, socket=sock or self.socket,
+                   daemon_args=("--test-jobs", "--idle-exit", "900"), report=events.append, **kwargs)
+        c.events = events
+        return c
+
+    def daemon_pids(self) -> set[int]:
+        pids = set()
+        for log in self.dir.glob("*.log"):
+            pids |= {int(p) for p in re.findall(r"palladiond\[(\d+)\]: serving", log.read_text(errors="replace"))}
+        return pids
+
+
+@pytest.fixture
+def rt():
+    # A short path: a socket's path is limited to 103 bytes.
+    directory = Path(tempfile.mkdtemp(prefix="pld-", dir="/tmp"))
+    runtime = Runtime(directory)
+    try:
+        yield runtime
+    finally:
+        for pid in runtime.daemon_pids():
+            if alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        reports = []
+        for log in directory.glob("*.log"):
+            text = log.read_text(errors="replace")
+            if re.search(r"AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:", text):
+                reports.append(text[-4000:])
+        shutil.rmtree(directory, ignore_errors=True)
+        assert not reports, "a daemon's log holds a sanitizer report:\n" + "\n".join(reports)
+
+
+def typeset_entries(roots: Roots) -> dict[str, bytes]:
+    """Every finished entry under the cache root's typeset/, by key; a torn or misnamed
+    entry fails the test."""
+    out = {}
+    base = roots.cache / "typeset"
+    if not base.exists():
+        return out
+    for path in base.rglob("*"):
+        if not path.is_file() or path.name.endswith(".tmp"):
+            continue
+        data = path.read_bytes()
+        entry = w.TypesetCacheEntry.GetRootAs(data, 0)
+        key = bytes(entry.Key(i) for i in range(entry.KeyLength())).hex()
+        assert key == path.name and path.parent.name == key[:2], f"entry {path} names key {key}"
+        assert entry.Result() is not None, f"entry {path} has no result"
+        out[key] = data
+    return out
+
+
+# ---------------------------------------------------------------------------- measure
+
+
+def test_measure_answers_through_the_library_and_caches_by_content(rt):
+    roots = rt.roots("a")
+    c = rt.client(roots)
+    items = [Math(r"\frac{a}{b} + x^2"), Text("Hello"), Text("bad", wrap_width=-1.0), Math(r"\notacommand{")]
+    first = c.measure(items)
+    assert first[0].ok and first[0].width > 1.0 and first[0].depth > 0.2
+    assert first[1].ok and first[1].width > 1.0
+    assert first[2].status == 1  # PLD_TS_ERR_INVALID
+    assert not first[3].ok and first[3].message
+    entries = typeset_entries(roots)
+    assert len(entries) == 4
+    assert c.measure(items) == first
+    assert typeset_entries(roots) == entries
+    assert c.started and {"measure", "shutdown", "test.echo", "test.hang", "test.hold"} <= set(c.jobs)
+
+
+def test_requests_carry_resources_and_bad_requests_leave_the_connection_usable(rt):
+    c = rt.client()
+    blobs = [b"", bytes(range(256)) * 4096, b"x"]
+    reply = c.call("test.echo", b"payload", blobs)
+    assert reply.payload == b"payload" and reply.resources == tuple(blobs)
+    with pytest.raises(JobFailed) as unknown:
+        c.call("no.such.job")
+    assert unknown.value.status == w.JobStatus.UnknownJob
+    with pytest.raises(JobFailed) as bad:
+        c.call("measure", b"not a flatbuffer")
+    assert bad.value.status == w.JobStatus.BadPayload
+    assert c.measure([Math("x")])[0].ok
+    assert len(c.started) == 1
+
+
+# --------------------------------------------------------------------------- identity
+
+
+def other_build(rt) -> Path:
+    other = rt.dir / "palladiond-other"
+    shutil.copyfile(DAEMON, other)
+    with open(other, "ab") as f:
+        f.write(b"\0another build")
+    other.chmod(0o755)
+    assert build_id_of(other) != build_id_of(DAEMON)
+    return other
+
+
+def test_a_daemon_of_another_build_is_refused(rt):
+    # A daemon of another build listening where this build's daemon belongs.
+    stranger = rt.client(daemon=other_build(rt))
+    stranger.connect()
+    assert stranger.started
+    mine = rt.client()
+    with pytest.raises(BuildMismatch, match="expects build"):
+        mine.connect()
+    assert not mine.started and mine.pid is None
+    assert alive(stranger.pid)  # refused, not killed
+    assert stranger.measure([Math("x")])[0].ok
+
+
+def test_the_client_checks_the_build_the_daemon_announces(rt):
+    # A daemon that accepts any Hello but announces another build: the client's own check.
+    path = rt.dir / "liar.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(1)
+
+    def serve():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(65536)
+            b = flatbuffers.Builder(128)
+            build, proto = b.CreateString("0" * 64), b.CreateString(protocol.protocol_id())
+            w.WelcomeStart(b)
+            w.WelcomeAddBuildId(b, build)
+            w.WelcomeAddProtocol(b, proto)
+            w.WelcomeAddPid(b, 1)
+            conn.sendall(protocol._message(b, w.Body.Welcome, w.WelcomeEnd(b)))
+
+    t = threading.Thread(target=serve)
+    t.start()
+    c = rt.client(sock=path)
+    with pytest.raises(BuildMismatch, match="is build 0000"):
+        c.connect()
+    t.join(WAIT)
+    server.close()
+    assert not c.started
+
+
+# ----------------------------------------------------------------- queue and deadlines
+
+
+def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the_other(rt):
+    a_roots, b_roots = rt.roots("a"), rt.roots("b")
+    a, b = rt.client(a_roots), rt.client(b_roots)
+    a.measure([Math("a")])
+    daemon = a.pid
+    release = rt.dir / "release"
+
+    a_result: list = []
+    ta = threading.Thread(target=lambda: a_result.append(a.call("test.hold", str(release).encode(), deadline=WAIT)))
+    ta.start()
+    wait_for(lambda: (rt.dir / "release.started").exists(), "A's long job to start")
+
+    b_deadline = 2.0
+    queued = threading.Event()
+    b.progress = lambda what, ahead: queued.set() if what == "queued" and ahead >= 1 else None
+    b_result: list = []
+    b_items = [Math("b_1"), Math("b_2"), Text("b")]
+    tb = threading.Thread(target=lambda: b_result.append(b.measure(b_items, deadline=b_deadline)))
+    tb.start()
+    assert queued.wait(WAIT), "B's job was never queued behind A's"
+    # B's deadline passes while it waits in the queue: it must neither give up nor kill.
+    time.sleep(b_deadline + 1.5)
+    assert tb.is_alive() and not b_result
+    assert alive(daemon)
+
+    release.touch()
+    ta.join(WAIT)
+    tb.join(WAIT)
+    assert a_result and a_result[0].payload == b""
+    assert b_result and all(m.ok for m in b_result[0])
+    assert a.pid == b.pid == daemon and alive(daemon)
+    assert len(a.started) == 1 and not b.started
+    assert not [e for e in a.events + b.events if "kill" in e]
+    # Each job wrote under its own roots.
+    assert len(typeset_entries(a_roots)) == 1
+    assert len(typeset_entries(b_roots)) == 3
+
+
+def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt):
+    holder, a, b = rt.client(rt.roots("h")), rt.client(rt.roots("a")), rt.client(rt.roots("b"))
+    b_roots = b.roots
+    release = rt.dir / "release"
+    # The holder's job keeps the queue busy until A's hang and B's measure are both queued
+    # behind it, so B is queued behind the hang when A's deadline kills the daemon.
+    th = threading.Thread(target=lambda: holder.call("test.hold", str(release).encode(), deadline=WAIT))
+    th.start()
+    wait_for(lambda: (rt.dir / "release.started").exists(), "the holder's job to start")
+    hung = holder.pid
+
+    a_queued, b_queued = threading.Event(), threading.Event()
+    a.progress = lambda what, ahead: a_queued.set() if what == "queued" else None
+    b.progress = lambda what, ahead: b_queued.set() if what == "queued" and ahead >= 2 else None
+    a_error: list = []
+    b_result: list = []
+
+    def run_a():
+        try:
+            a.call("test.hang", deadline=1.0)
+        except DeadlineExceeded as e:
+            a_error.append(e)
+
+    ta = threading.Thread(target=run_a)
+    ta.start()
+    assert a_queued.wait(WAIT)
+    tb = threading.Thread(target=lambda: b_result.append(b.measure([Math("y")], deadline=WAIT)))
+    tb.start()
+    assert b_queued.wait(WAIT), "B was not queued behind the hang"
+    release.touch()
+    th.join(WAIT)
+    ta.join(WAIT)
+    tb.join(WAIT)
+
+    assert a_error, "the hanging job did not end in DeadlineExceeded"
+    wait_dead(hung)
+    assert any(f"killing palladiond pid {hung}" in e for e in a.events)
+    assert a.pid != hung and alive(a.pid)
+    # B killed nothing; its queued request went to the daemon that replaced the hung one.
+    assert not [e for e in b.events if "kill" in e]
+    assert any("was queued; sending it again" in e for e in b.events)
+    assert b_result and b_result[0][0].ok and b.pid == a.pid
+    assert len(typeset_entries(b_roots)) == 1
+    assert a.measure([Math("z")])[0].ok
+    assert rt.daemon_pids() == {hung, a.pid}
+
+
+def test_a_client_that_gives_up_while_queued_withdraws_and_kills_nothing(rt):
+    a, b = rt.client(rt.roots("a")), rt.client(rt.roots("b"))
+    release = rt.dir / "release"
+    ta = threading.Thread(target=lambda: a.call("test.hold", str(release).encode(), deadline=WAIT))
+    ta.start()
+    wait_for(lambda: (rt.dir / "release.started").exists(), "A's long job to start")
+    daemon = a.pid
+    from palladion.client.client import encode_measure
+    with pytest.raises(QueueTimeout):
+        b.call("measure", encode_measure([Math("never measured")]), queue_timeout=1.0)
+    release.touch()
+    ta.join(WAIT)
+    # The queue is empty again: a job submitted now runs at once, and B's never ran.
+    assert a.measure([Math("a")])[0].ok
+    assert typeset_entries(b.roots) == {}
+    assert a.pid == daemon and alive(daemon)
+    assert not [e for e in a.events + b.events if "kill" in e]
+
+
+# ------------------------------------------------------------------ dead daemon, races
+
+RACER = r"""
+import json, os, sys, time
+from pathlib import Path
+from palladion.client import Client
+d = Path(sys.argv[1])
+events = []
+c = Client(daemon=Path(os.environ["PALLADION_DAEMON"]), socket=Path(sys.argv[2]),
+           daemon_args=("--test-jobs", "--idle-exit", "900"), report=events.append)
+(d / ("ready-" + sys.argv[3])).touch()
+while not (d / "go").exists():
+    time.sleep(0.001)
+c.connect()
+print(json.dumps({"pid": c.pid, "started": c.started, "events": events}))
+"""
+
+
+def race(rt) -> list[dict]:
+    """Two client processes that connect at the same instant."""
+    for f in rt.dir.glob("ready-*"):
+        f.unlink()
+    (rt.dir / "go").unlink(missing_ok=True)
+    procs = [subprocess.Popen([sys.executable, "-c", RACER, str(rt.dir), str(rt.socket), str(i)],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(2)]
+    wait_for(lambda: all((rt.dir / f"ready-{i}").exists() for i in range(2)), "both clients to be ready")
+    (rt.dir / "go").touch()
+    out = []
+    for p in procs:
+        stdout, stderr = p.communicate(timeout=WAIT)
+        assert p.returncode == 0, stderr
+        out.append(json.loads(stdout))
+    return out
+
+
+def test_two_clients_that_find_no_daemon_start_exactly_one(rt):
+    first, second = race(rt)
+    assert first["pid"] == second["pid"] and alive(first["pid"])
+    assert sorted([len(first["started"]), len(second["started"])]) == [0, 1]
+    assert rt.daemon_pids() == {first["pid"]}
+
+
+def test_two_clients_that_find_the_daemon_dead_start_exactly_one(rt):
+    c = rt.client()
+    c.connect()
+    current = c.pid
+    seen = {current}
+    for _ in range(3):
+        os.kill(current, signal.SIGKILL)
+        wait_dead(current)
+        assert rt.socket.exists()  # the stale socket a killed daemon leaves
+        first, second = race(rt)
+        current = first["pid"]
+        assert second["pid"] == current and alive(current) and current not in seen
+        starters = [r for r in (first, second) if r["started"]]
+        assert len(starters) == 1
+        assert any("found no daemon listening" in e for e in starters[0]["events"])
+        seen.add(current)
+        assert rt.daemon_pids() == seen
+
+
+# --------------------------------------------------------------- kill at a random instant
+
+
+def test_a_kill_at_a_random_instant_loses_no_cache_entry(rt):
+    seed = int(os.environ.get("PLD_KILL_SEED", time.time_ns() % 1_000_000))
+    rng = random.Random(seed)
+    roots = rt.roots("k")
+    c = rt.client(roots)
+    base = [Math(rf"x_{{{i}}}^2 + \frac{{{i}}}{{y}}") for i in range(32)]
+    base_values = c.measure(base, deadline=WAIT)
+    kept = typeset_entries(roots)
+    assert len(kept) == len(base)
+
+    # Size the long job to about half a second in this build.
+    t0 = time.monotonic()
+    c.measure([Math(rf"\sqrt{{{i}}} + q_{{{i}}}") for i in range(128)], deadline=WAIT)
+    per_item = (time.monotonic() - t0) / 128
+    n = max(256, min(6000, int(0.6 / per_item)))
+
+    killed = 0
+    for round_ in range(40):
+        if killed == 3:
+            break
+        kept = typeset_entries(roots)
+        items = [Math(rf"\sum_{{k={round_}}}^{{{i}}} k^{{{i % 7}}} \cdot z_{{{i}}}") for i in range(n)]
+        started = threading.Event()
+        c.progress = lambda what, ahead: started.set() if what == "started" else None
+        outcome: list = []
+
+        def run():
+            try:
+                outcome.append(c.measure(items, deadline=WAIT))
+            except DaemonDied as e:
+                outcome.append(e)
+
+        t = threading.Thread(target=run)
+        t.start()
+        assert started.wait(WAIT)
+        victim = c.pid
+        time.sleep(rng.uniform(0.0, n * per_item * 0.9))
+        os.kill(victim, signal.SIGKILL)
+        t.join(WAIT)
+        c.progress = None
+        if not isinstance(outcome[0], DaemonDied):
+            continue  # the job finished before the kill landed; draw again
+        killed += 1
+        wait_dead(victim)
+        # Every entry left is whole and names its own key, and every earlier entry survives.
+        entries = typeset_entries(roots)
+        assert all(entries.get(k) == v for k, v in kept.items()), f"seed {seed}: an earlier entry changed or vanished"
+        assert len(entries) <= len(kept) + n
+        # The next job is served, from what survived and what it computes, with the
+        # values a daemon with an empty cache computes.
+        assert c.measure(base, deadline=WAIT) == base_values
+        fresh = rt.client(Roots(cache=rt.dir / f"fresh-{killed}"))
+        sample = rng.sample(items, 64)
+        assert c.measure(sample, deadline=WAIT) == fresh.measure(sample, deadline=WAIT), f"seed {seed}"
+    assert killed == 3, f"seed {seed}: the job finished before every kill in 40 rounds"
+
+
+# --------------------------------------------------------------------- malformed frames
+
+
+def raw_connect(rt) -> socket.socket:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(str(rt.socket))
+    s.settimeout(WAIT)
+    return s
+
+
+def read_message(s: socket.socket):
+    """The next message, or None when the daemon closed the connection."""
+    head = b""
+    while len(head) < 8:
+        chunk = s.recv(8 - len(head))
+        if not chunk:
+            return None
+        head += chunk
+    length, kind = protocol.HEADER.unpack(head)
+    body = b""
+    while len(body) < length:
+        chunk = s.recv(length - len(body))
+        assert chunk, "the daemon closed the connection mid-frame"
+        body += chunk
+    assert kind == protocol.MESSAGE
+    return protocol.parse(body)
+
+
+def hello_frame(build_id: str | None = None) -> bytes:
+    return protocol.hello(build_id or build_id_of(DAEMON), "raw test")
+
+
+def submit_frame(job="test.echo", payload=b"", sizes=()) -> bytes:
+    return protocol.submit(1, job, {}, payload, list(sizes))
+
+
+def message_frame(body: bytes) -> bytes:
+    return protocol.HEADER.pack(len(body), protocol.MESSAGE) + body
+
+
+def unknown_body_message() -> bytes:
+    b = flatbuffers.Builder(64)
+    w.StartedStart(b)
+    w.StartedAddRequest(b, 1)
+    body = w.StartedEnd(b)
+    w.MessageStart(b)
+    w.MessageAddBodyType(b, 200)
+    w.MessageAddBody(b, body)
+    b.Finish(w.MessageEnd(b), file_identifier=protocol.IDENTIFIER)
+    return protocol.frame(protocol.MESSAGE, bytes(b.Output()))
+
+
+def queued_frame() -> bytes:
+    b = flatbuffers.Builder(64)
+    w.QueuedStart(b)
+    w.QueuedAddRequest(b, 1)
+    return protocol._message(b, w.Body.Queued, w.QueuedEnd(b))
+
+
+MALFORMED = {
+    "frame type 0": (False, struct.pack("<IB3x", 4, 0) + b"abcd"),
+    "frame type 9": (False, struct.pack("<IB3x", 4, 9) + b"abcd"),
+    "reserved bytes": (False, struct.pack("<IBBBB", 4, 1, 0, 7, 0) + b"abcd"),
+    "oversized message": (False, struct.pack("<IB3x", protocol.MAX_MESSAGE + 1, 1)),
+    "garbage body": (False, message_frame(os.urandom(64))),
+    "empty body": (False, message_frame(b"")),
+    "foreign identifier": (False, message_frame(b"\x10\x00\x00\x00XXXX" + bytes(24))),
+    "unknown body type": (False, unknown_body_message()),
+    "submit before hello": (False, submit_frame()),
+    "resource before hello": (False, protocol.frame(protocol.RESOURCE, b"x")),
+    "unannounced resource": (True, protocol.frame(protocol.RESOURCE, b"x")),
+    "resource of the wrong size": (True, submit_frame(sizes=[10]) + protocol.frame(protocol.RESOURCE, b"12345")),
+    "message where a resource is due": (True, submit_frame(sizes=[3]) + submit_frame()),
+    "a second hello": (True, hello_frame()),
+    "a daemon's message from a client": (True, queued_frame()),
+}
+
+
+@pytest.mark.parametrize("case", sorted(MALFORMED))
+def test_malformed_frames_are_rejected_without_a_crash(rt, case):
+    c = rt.client()
+    c.connect()
+    daemon = c.pid
+    greet, data = MALFORMED[case]
+    s = raw_connect(rt)
+    if greet:
+        s.sendall(hello_frame())
+        assert isinstance(read_message(s), protocol.Welcome)
+    s.sendall(data)
+    answer = read_message(s)
+    assert isinstance(answer, protocol.ErrorMessage), answer
+    assert read_message(s) is None  # and the daemon closed the connection
+    s.close()
+    assert alive(daemon)
+    assert c.measure([Math("x")])[0].ok and c.pid == daemon and len(c.started) == 1
+
+
+def test_truncated_frames_and_abrupt_closes_leave_the_daemon_serving(rt):
+    c = rt.client()
+    c.connect()
+    daemon = c.pid
+    for data in (struct.pack("<IB3x", 100, 1) + b"short", b"\x01\x02\x03", hello_frame()[:20],
+                 hello_frame() + submit_frame(sizes=[1 << 20]) + protocol.HEADER.pack(1 << 20, 2) + bytes(1000)):
+        s = raw_connect(rt)
+        s.sendall(data)
+        s.close()
+    # A connection whose client never reads: the daemon still serves everyone else.
+    silent = raw_connect(rt)
+    silent.sendall(hello_frame() + submit_frame(payload=bytes(4 << 20)))
+    assert c.measure([Math("x")])[0].ok and c.pid == daemon
+    silent.close()
+    s = raw_connect(rt)
+    s.sendall(hello_frame("f" * 64))
+    refused = read_message(s)
+    assert isinstance(refused, protocol.Refused) and "expects build ffff" in refused.reason
+    assert read_message(s) is None
+    assert c.measure([Math("y")])[0].ok and c.pid == daemon and alive(daemon)
+
+
+def test_the_daemon_refuses_relative_roots(rt):
+    c = rt.client()
+    c.connect()
+    s = raw_connect(rt)
+    from palladion.client.client import encode_measure
+    s.sendall(hello_frame() + protocol.submit(5, "measure", {"cache": "relative/cache"},
+                                              encode_measure([Math("x")]), []))
+    assert isinstance(read_message(s), protocol.Welcome)
+    result = read_message(s)
+    assert isinstance(result, protocol.Result) and result.status == w.JobStatus.BadPayload
+    assert "not absolute" in result.message
+    s.close()
+
+
+# --------------------------------------------------------------------------- shutdown
+
+
+def test_shutdown_stops_the_daemon_and_the_next_client_starts_another(rt):
+    c = rt.client()
+    c.connect()
+    first = c.pid
+    c.shutdown()
+    wait_dead(first)
+    assert not rt.socket.exists()
+    assert "exiting on the shutdown job" in rt.log.read_text()
+    d = rt.client()
+    assert d.measure([Math("x")])[0].ok and d.pid != first and d.started == [d.pid]
