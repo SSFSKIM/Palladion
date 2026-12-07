@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -254,8 +255,9 @@ protected:
     }
     // The hardware sink's stream with `fault`, `inFlight` frames in flight and `delay` chain steps a frame, judged.
     Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay, bool kept = false,
-                       uint32_t depth = HardwareSinkOptions{}.depth) {
+                       uint32_t depth = HardwareSinkOptions{}.depth, std::vector<int64_t>* surfaceHistory = nullptr) {
         HardwareSinkOptions o;
+        o.surfaceHistory = surfaceHistory;
         o.depth = depth;
         o.format = kHardware;
         o.output = g.out + "/" + name + ".mp4";
@@ -437,14 +439,15 @@ long shown(const ref::DecodeCompare::Frame& f, size_t own) {
 
 // What each frame of a control's stream shows, as its fault predicts it (sink.h).
 enum class Shows {
-    Past,    // read before its writes were submitted, from a pool surface: an earlier frame; the first, a fresh surface
+    Past,    // read before its writes were submitted, from a pool surface: the frame that surface last held; a surface
+             // new to the sink, not the frame's own
     Behind,  // read before its writes were submitted, from a ring of `depth` buffers: frame i - depth, or no frame
     Next,    // read after the next frame's writes completed: frame i + 1; the last frame, which nothing overwrites,
              // itself
 };
-bool asPredicted(Shows s, long shows, size_t i, size_t depth) {
+bool asPredicted(Shows s, long shows, size_t i, size_t depth, const std::vector<int64_t>& history) {
     switch (s) {
-        case Shows::Past: return i == 0 ? shows != 0 : shows >= 0 && shows < long(i);
+        case Shows::Past: return i < history.size() && (history[i] >= 0 ? shows == history[i] : shows != long(i));
         case Shows::Behind: return i >= depth ? shows == long(i - depth) : shows != long(i);
         case Shows::Next: return shows == long(i + 1 < kFrames ? i + 1 : i);
     }
@@ -477,17 +480,21 @@ TEST_F(Encode, EveryNegativeControlIsCaught) {
             const Judged kept = hardwareRun(std::string(name) + "-kept-" + std::to_string(inFlight), fault, inFlight, delay, true);
             EXPECT_TRUE(kept.pass) << name << " with the rule kept, " << inFlight << " in flight:\n" << kept.summary();
             EXPECT_EQ(kept.wrong, 0u) << name << " with the rule kept";
-            const Judged j = hardwareRun(std::string(name) + "-" + std::to_string(inFlight), fault, inFlight, delay);
+            std::vector<int64_t> history;
+            const Judged j = hardwareRun(std::string(name) + "-" + std::to_string(inFlight), fault, inFlight, delay, false,
+                                         HardwareSinkOptions{}.depth, &history);
             EXPECT_FALSE(j.pass) << name << ", " << inFlight << " in flight: the decode check passed, so it did not see the fault";
             // Caught by what the frames show, not by frames gone missing.
             EXPECT_EQ(j.d.decoded_frames, kFrames) << name;
             EXPECT_EQ(j.wrong, wrong) << name << ", " << inFlight << " in flight";
             std::string unexpected;
             for (size_t i = 0; i < j.d.frames.size(); ++i)
-                if (const long s = shown(j.d.frames[i], i); !asPredicted(shows, s, i, depth))
+                if (const long s = shown(j.d.frames[i], i); !asPredicted(shows, s, i, depth, history))
                     unexpected += " " + std::to_string(i) + "->" + std::to_string(s);
             EXPECT_EQ(unexpected, "") << name << ", " << inFlight << " in flight: frames that show (->) other than the "
                                       << "fault predicts (-1: no source)";
+            if (shows == Shows::Past)  // the prediction is exact only on reuse, so there must be some
+                EXPECT_GT(std::count_if(history.begin(), history.end(), [](int64_t h) { return h >= 0; }), 0) << name;
             std::printf("[ control  ] %s, %u in flight: %u of %u frames wrong\n", name, inFlight, j.wrong, kFrames);
         }
     if (metal) {  // the withheld frame at the smallest depth: back-pressure must not wait for it

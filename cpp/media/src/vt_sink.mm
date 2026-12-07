@@ -158,7 +158,8 @@ public:
             CVPixelBufferRelease(pb);
             return false;
         }
-        s->lastUsed = recorded_;
+        if (o_.surfaceHistory) o_.surfaceHistory->push_back(s->written ? int64_t(s->lastUsed) : -1);
+        s->lastUsed = recorded_, s->written = true;
         // The pool handed this surface out again, so the encoder has let go of it: it returns to the renderer.
         if (s->handedOff) {
             if (!dev_.completed(s->handedOff)) dev_.wait(s->handedOff);  // only an early hand-off gets here unfinished
@@ -276,6 +277,7 @@ private:
         BindGroup* group = nullptr;
         SubmitSerial handedOff = 0;  // the submission that handed it off, until taken back
         uint64_t lastUsed = 0;       // the frame that last wrote it
+        bool written = false;        // by this sink
     };
     struct Open {
         CVPixelBufferRef pb = nullptr;

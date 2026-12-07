@@ -110,6 +110,9 @@ struct HardwareSinkOptions {
     // encoder, and its output collected, as soon as the sink has it) with the rule kept: each frame goes to the encoder
     // once its submission completed (on Vulkan: behind the timeline wait), and is released before it is written again.
     bool controlKept = false;
+    // Test-only, VideoToolbox: for each frame, the frame its surface last held when it was handed out (-1: a surface
+    // new to the sink), so encode-check knows what the early hand-off's read must show.
+    std::vector<int64_t>* surfaceHistory = nullptr;
 };
 // HEVC in MP4 through the platform's hardware encoder, zero-copy: VideoToolbox on a Metal device, NVENC through CUDA on
 // a Vulkan device with external memory. Null, with the reason in *error, where the device or host has neither.
