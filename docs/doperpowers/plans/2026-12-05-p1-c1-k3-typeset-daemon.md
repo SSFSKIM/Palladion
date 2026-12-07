@@ -22,7 +22,7 @@ When `K3` is on trunk, C++ can hand the Rust library a batch of LaTeX equations,
 
 ### M2 — The daemon shell (gate `K3.c`)
 
-- **Goal and observable result:** the tests of `K3.c`: a daemon of another build is refused; a kill at a random instant loses no cache entry and the next job is served; a hanging job ends in a restart; malformed frames are rejected; `measure` answers through the library.
+- **Goal and observable result:** the tests of `K3.c`: a daemon of another build is refused; two clients with different roots share one daemon, and a short job queued behind a long one neither times out into a kill nor is killed; two clients that find the daemon dead start exactly one; a kill at a random instant loses no cache entry and the next job is served; a hanging job ends in a restart; malformed frames are rejected; `measure` answers through the library.
 - **Interfaces it exposes:** `Y8`: the framed protocol, the job-registration interface that `K9` adds jobs to, and the Python client.
 - **Scope boundary:** the build, render and review jobs are `K9`'s; this milestone registers `measure` and `shutdown` only. No GPU device in the daemon yet.
 
@@ -41,7 +41,7 @@ When `K3` is on trunk, C++ can hand the Rust library a batch of LaTeX equations,
 - **Hang classes** (`S2` section 7): self-recursive macros need a budget inside the `mitex` fork; nesting depth needs a check before parsing; stack overflows begin near 15,000 nested braces on an 8 MB stack.
 - **`taffy`** rounds to whole units unless rounding is disabled, and its leaf layout drops the first baseline (`S2` section 8).
 - **The font's licence** decides whether the patched New Computer Modern Math must be renamed; check it before bundling.
-- **Daemon identity:** many sessions and worktrees on this Mac will each run their own build; a socket shared by build id is what keeps a test from talking to a stranger's daemon (`FD14`).
+- **Daemon identity and recovery:** many sessions and worktrees on this Mac will each run their own build; a socket keyed by build id keeps a test from talking to a stranger's daemon, and since identical builds do share one, jobs carry their roots, deadlines run from execution start, and only the executing job's client may kill (`FD14`).
 
 ## Acceptance & Verification
 
