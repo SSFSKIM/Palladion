@@ -180,13 +180,47 @@ TEST(BakedSinks, EveryMarkedFieldIsCoveredAndWalkable) {
   EXPECT_EQ(std::set<std::string>(fields.begin(), fields.end()),
             (std::set<std::string>{"FlexContainer.gap", "FlexContainer.padding", "GridContainer.column_gap",
                                    "GridContainer.row_gap", "Spring.target"}));
-  // A sink holds expressions through ExprRefs: a table or a union field.
+  // A sink names expressions in a form the walk reads: a table or union field
+  // (holding ExprRefs), or a field naming ExprGraph nodes directly.
+  const std::vector<std::string> direct = direct_expression_fields();
+  const std::set<std::string> direct_set(direct.begin(), direct.end());
   for (const reflection::Object* o : *ir::schema().objects())
     for (const reflection::Field* f : *o->fields())
       if (ir::has_attribute(*f, "baked_sink")) {
+        std::string n = o->name()->str();
+        n = n.substr(n.rfind('.') + 1) + "." + f->name()->str();
         const auto t = f->type()->base_type();
-        EXPECT_TRUE(t == reflection::Union || t == reflection::Obj) << o->name()->str() << "." << f->name()->str();
+        EXPECT_TRUE(t == reflection::Union || t == reflection::Obj || direct_set.contains(n)) << n;
       }
+  // Every direct form names a field of the schema, an index or a vector of indices.
+  for (const std::string& n : direct) {
+    const auto dot = n.find('.');
+    const reflection::Object& o = ir::object("palladion.schema." + n.substr(0, dot));
+    const reflection::Field* f = o.fields()->LookupByKey(n.substr(dot + 1).c_str());
+    ASSERT_NE(f, nullptr) << n;
+    const auto t = f->type()->base_type();
+    EXPECT_TRUE(t == reflection::UInt || (t == reflection::Vector && f->type()->element() == reflection::UInt)) << n;
+  }
+}
+
+/// Marking ExprRef.outputs itself (only the rule changes) refuses a slider in
+/// every ExprRef, a property's included.
+TEST(BakedSinks, MarkingExprRefOutputsReachesEveryReference) {
+  Pkg p;
+  S::NodeT& n = p.node(group(), 1);
+  auto prop = std::make_unique<S::PropertyT>();
+  prop->id = S::PropertyId::Opacity;
+  prop->value = p.ref(p.b.runtime_input(0));
+  n.properties.push_back(std::move(prop));
+  EXPECT_TRUE(p.validate().items().empty());
+  const SinkRule outputs_marked = [](const reflection::Object& o, const reflection::Field& f) {
+    return ir::has_attribute(f, "baked_sink") ||
+           (o.name()->string_view() == "palladion.schema.ExprRef" && f.name()->string_view() == "outputs");
+  };
+  const ir::Diagnostics d = p.validate(&outputs_marked);
+  ASSERT_EQ(d.items().size(), 1u);
+  EXPECT_EQ(d.items()[0].code->code, "RUNTIME_INPUT_IN_BAKED_SINK");
+  EXPECT_NE(d.items()[0].message.find("ExprRef.outputs is baked"), std::string::npos) << d.items()[0].message;
 }
 
 TEST(BakedSinks, RuntimeInputsAreFineWhereValuesAreEvaluatedAtRunTime) {

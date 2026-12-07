@@ -47,6 +47,11 @@ struct BakedSink {
 /// Every baked-sink field in the package whose value holds an ExprRef.
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& package);
 
+/// The fields that name ExprGraph nodes themselves, as "Table.field": ExprRef.outputs
+/// and the node indices of ParametricCurve, ParametricSurface and Tween.rate. A
+/// sink is one of these, or a table or union field holding ExprRefs.
+std::vector<std::string> direct_expression_fields();
+
 /// Every field of the schema marked `baked_sink`, as "Table.field".
 std::vector<std::string> baked_sink_fields();
 

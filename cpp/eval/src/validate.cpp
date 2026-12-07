@@ -32,6 +32,22 @@ const reflection::Object* union_member(const reflection::Schema& s, const reflec
   return nullptr;
 }
 
+/// The tables whose fields name ExprGraph nodes directly, with their domains.
+struct DirectRef {
+  std::string_view table;
+  std::vector<const char*> fields;
+  std::uint32_t params;
+  bool last_optional;  // a 2D curve's z, a linear tween's rate: `none` when absent
+};
+const std::vector<DirectRef>& direct_refs() {
+  static const std::vector<DirectRef> refs = {
+      {"ParametricCurve", {"x", "y", "z"}, 1, true},
+      {"ParametricSurface", {"x", "y", "z"}, 2, false},
+      {"Tween", {"rate"}, 1, true},
+  };
+  return refs;
+}
+
 /// Where a value sits: for diagnostics and for its consumer's rules.
 struct Context {
   std::string path;
@@ -58,10 +74,11 @@ class Walker {
 
   void table(const reflection::Object& o, const flatbuffers::Table& t, Context ctx) {
     if (&o == expr_ref_) {
-      const auto* outputs = t.GetPointer<const flatbuffers::Vector<std::uint32_t>*>(
-          field_named(o, "outputs")->offset());
+      const reflection::Field* of = field_named(o, "outputs");
+      const auto* outputs = t.GetPointer<const flatbuffers::Vector<std::uint32_t>*>(of->offset());
       std::vector<std::uint32_t> out;
       if (outputs) out.assign(outputs->begin(), outputs->end());
+      if (ctx.sink.empty() && is_sink_(o, *of)) ctx.sink = "ExprRef.outputs";
       visit_(out, ctx);
       return;
     }
@@ -119,23 +136,19 @@ class Walker {
   /// Fields that name ExprGraph nodes directly, with their domains.
   void raw_indices(const reflection::Object& o, const flatbuffers::Table& t, const Context& ctx) {
     const std::string_view name = short_name(o);
-    std::vector<const char*> fields;
-    std::uint32_t params = 0;
-    bool last_optional = false;  // a 2D curve's z, a linear tween's rate: `none` when absent
-    if (name == "ParametricCurve") fields = {"x", "y", "z"}, params = 1, last_optional = true;
-    else if (name == "ParametricSurface") fields = {"x", "y", "z"}, params = 2;
-    else if (name == "Tween") fields = {"rate"}, params = 1, last_optional = true;
-    else return;
-    for (const char* fname : fields) {
-      const reflection::Field* f = field_named(o, fname);
-      const auto v = static_cast<std::uint32_t>(flatbuffers::GetAnyFieldI(t, *f));
-      if (v == kNone && last_optional && fname == fields.back()) continue;
-      Context c = ctx;
-      c.path += std::string(".") + fname;
-      c.params = params;
-      if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(name) + "." + fname;
-      const std::uint32_t one[1] = {v};
-      visit_(one, c);
+    for (const DirectRef& r : direct_refs()) {
+      if (r.table != name) continue;
+      for (const char* fname : r.fields) {
+        const reflection::Field* f = field_named(o, fname);
+        const auto v = static_cast<std::uint32_t>(flatbuffers::GetAnyFieldI(t, *f));
+        if (v == kNone && r.last_optional && fname == r.fields.back()) continue;
+        Context c = ctx;
+        c.path += std::string(".") + fname;
+        c.params = r.params;
+        if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(name) + "." + fname;
+        const std::uint32_t one[1] = {v};
+        visit_(one, c);
+      }
     }
   }
 
@@ -246,6 +259,13 @@ std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {
     out.push_back({prefix, ctx.sink, {outputs.begin(), outputs.end()}});
   }, baked_sink_attribute);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
+  return out;
+}
+
+std::vector<std::string> direct_expression_fields() {
+  std::vector<std::string> out{"ExprRef.outputs"};
+  for (const DirectRef& r : direct_refs())
+    for (const char* f : r.fields) out.push_back(std::string(r.table) + "." + f);
   return out;
 }
 

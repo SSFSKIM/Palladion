@@ -113,7 +113,11 @@ void check_derivative(const Program& p, std::span<const double> at, int axis, do
       continue;
     }
     ++stats.checked;
-    EXPECT_LE(std::fabs(fd - want), 1e-6 * std::max(1.0, std::fabs(want)))
+    // The reference resolved: forward mode is finite, and within FD15's tolerance
+    // scaled by the reference's magnitude.
+    EXPECT_TRUE(std::isfinite(want)) << what << " output " << o << " d/dp" << axis << " at " << at[0]
+                                     << ": forward mode " << want << ", finite differences " << fd;
+    EXPECT_LE(std::fabs(fd - want), 1e-6 * std::max(1.0, std::fabs(fd)))
         << what << " output " << o << " d/dp" << axis << " at (" << at[0] << (at.size() > 1 ? ", " + std::to_string(at[1]) : "")
         << "): forward mode " << want << ", finite differences " << fd << " (+-" << err << ")";
   }
@@ -385,6 +389,32 @@ int check_bound(const Graph& g, std::span<const std::uint32_t> outputs, const Pr
   return checked;
 }
 
+/// The two reported misses, pinned: (c - x)^2 at x = 1 is 0 in f64 and 1 in f32,
+/// which only the joint term bounds; (x 1e20) 1e20 at x = 0 has the finite f64
+/// tangent 1e40, an f32 overflow, so no finite bound.
+TEST(F32Bound, JointErrorsAndTangentOverflow) {
+  Builder b;
+  const E x = b.param(0);
+  const E c = (b.constant(1e8) + x) - 1e8 - x;
+  const E sq = c * c, big = (x * 1e20) * 1e20;
+  std::string error;
+  const std::uint32_t outs[2] = {sq.id, big.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(2);
+  std::vector<Err> err(2);
+  const double one[1] = {1.0}, zero[1] = {0.0};
+  p->bound(Point{0, {}, one}, v, err);
+  const F32Eval f(b.graph, 0, one);
+  EXPECT_EQ(v[0].v, 0.0);
+  EXPECT_EQ(f[sq.id].v, 1.0f);
+  EXPECT_FALSE(err[0].unbounded);
+  EXPECT_GE(err[0].v, 1.0);
+  p->bound(Point{0, {}, zero}, v, err);
+  EXPECT_EQ(v[1].d[0], 1e40);
+  EXPECT_TRUE(err[1].unbounded);
+}
+
 TEST(F32Bound, HoldsForAnF32EvaluationOnTheCpu) {
   std::vector<ReferenceExpr> exprs = testing::reference_expressions();
   exprs.push_back(testing::epicycles(200));
@@ -426,6 +456,8 @@ TEST(F32Bound, CoversCancellationThresholdsAndPoles) {
       {"sqrt of c - 1.25", sqrt(c - 1.25), true},
       {"log of c - 1.25", log(c - 1.25), true},
       {"tan near its pole", tan(c * 1.2566370614359172), true},  // 1.25 * that is pi/2
+      {"(c - x)^2: the joint error", (c - x) * (c - x), false},     // f64 0, f32 x^2
+      {"x 1e20 1e20: the tangent overflows f32", (x * 1e20) * 1e20, true},
   };
   for (const Case& k : cases) {
     std::string error;
@@ -442,12 +474,16 @@ TEST(F32Bound, CoversCancellationThresholdsAndPoles) {
     std::vector<Err> err(1);
     p->bound(Point{0, {}, at}, v, err);
     EXPECT_EQ(err[0].unbounded, k.unbounded_at_125) << k.what;
+    for (double extra : {0.0, 1.0}) {  // the reported points: (c - x)^2 at 1, the overflow at 0
+      const double pt[1] = {extra};
+      checked += check_bound(b.graph, out, *p, 0, pt, 1, unbounded, k.what);
+    }
     // A pole within reach at every point of the sweep leaves the whole sweep to the
     // CPU; a threshold never does.
     if (k.unbounded_at_125)
       EXPECT_GT(checked + unbounded, 600) << k.what;
     else
-      EXPECT_EQ(checked, 601) << k.what;
+      EXPECT_EQ(checked, 603) << k.what;
   }
 }
 

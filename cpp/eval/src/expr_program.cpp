@@ -221,10 +221,15 @@ struct Run {
     return -1;
   }
 
-  /// A value whose reach leaves f32's range overflows there, and a bound that came
-  /// out NaN bounds nothing: neither has a finite bound.
+  /// No finite bound where a bound is not a finite number (inf, or NaN from an
+  /// indeterminate product), where the f64 value or a tangent is infinite, or where
+  /// the reach of the value or of a tangent leaves f32's range (an f32 overflow).
   static Err finish(Err e, const Dual& r) {
-    if (std::isnan(e.v) || (std::isfinite(r.v) && std::fabs(r.v) + e.v > FLT_MAX)) e.unbounded = true;
+    auto escapes = [](double v, double err) {
+      return !std::isfinite(err) || std::isinf(v) || (std::isfinite(v) && std::fabs(v) + err > FLT_MAX);
+    };
+    e.unbounded |= escapes(r.v, e.v);
+    for (int i = 0; i < kTangents; ++i) e.unbounded |= escapes(r.d[i], e.d[i]);
     if (e.unbounded) {
       e.v = INFINITY;
       e.d.fill(INFINITY);

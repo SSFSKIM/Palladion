@@ -192,14 +192,21 @@ bool has_tangent(const Dual& a) {
   return false;
 }
 
-/// S5's unary error rule: r = f(a), r' = k(a) a', with |f'| = fp, value error ef,
-/// factor k = kv, |k'| = kp, factor error ek.
+/// S5's unary error rule, made to hold beyond first order: r = f(a), r' = k(a) a'.
+/// The caller passes the largest values over the operand's reach [a - ea, a + ea]
+/// (the mean value theorem then bounds the differences, and no product of errors
+/// is dropped): fp = max |f'|, kv = max |k|, kp = max |k'|; and the f32 path's own
+/// errors in the value (ef) and in the factor (ek). The f32 tangent is
+/// (k(a') + dk)(a'_d) rounded, so its error is at most
+/// kp ea |a_d| + (kv + ek) ea_d + ek |a_d|, plus the rounding of the product.
 /// An error that is zero propagates as zero through an infinite factor (sqrt at 0).
 Err unary(const Dual& A, const Err& EA, const Dual& O, double fp, double ef, double kv, double kp, double ek) {
   Err e;
   e.v = tmul(fp, EA.v) + ef;
-  for (int i = 0; i < kTangents; ++i)
-    e.d[i] = tmul(std::fabs(kv), EA.d[i]) + tmul(tmul(kp, EA.v) + ek, std::fabs(A.d[i])) + kU * std::fabs(O.d[i]);
+  for (int i = 0; i < kTangents; ++i) {
+    const double err = tmul(std::fabs(kv) + ek, EA.d[i]) + tmul(tmul(kp, EA.v) + ek, std::fabs(A.d[i]));
+    e.d[i] = err + kU * (std::fabs(O.d[i]) + err);
+  }
   return e;
 }
 
@@ -228,9 +235,14 @@ Interval i_add(const Interval* x, const OpContext&) {
   return corners(x[0], x[1], [](double a, double b) { return a + b; }, true);
 }
 Err b_addsub(const Dual*, const Err* e, const Dual& r, const OpContext&) {
+  // The f32 sum is rounded once, at its own value: within the operands' errors of r.
   Err o;
-  o.v = e[0].v + e[1].v + kU * std::fabs(r.v);
-  for (int i = 0; i < kTangents; ++i) o.d[i] = e[0].d[i] + e[1].d[i] + kU * std::fabs(r.d[i]);
+  const double ev = e[0].v + e[1].v;
+  o.v = ev + kU * (std::fabs(r.v) + ev);
+  for (int i = 0; i < kTangents; ++i) {
+    const double ed = e[0].d[i] + e[1].d[i];
+    o.d[i] = ed + kU * (std::fabs(r.d[i]) + ed);
+  }
   return o;
 }
 
@@ -263,14 +275,21 @@ Interval i_mul(const Interval* x, const OpContext&) {
   return r;
 }
 Err b_mul(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
+  // (a + da)(b + db) - ab = b da + a db + da db: the joint term too, and roundings
+  // at the f32 operands' magnitudes (|a| + ea, |b| + eb).
   const Dual &A = x[0], &B = x[1];
   const Err &EA = e[0], &EB = e[1];
+  const double ma = std::fabs(A.v) + EA.v, mb = std::fabs(B.v) + EB.v;
   Err o;
-  o.v = std::fabs(B.v) * EA.v + std::fabs(A.v) * EB.v + kU * std::fabs(r.v);
-  for (int i = 0; i < kTangents; ++i)
-    o.d[i] = std::fabs(B.v) * EA.d[i] + std::fabs(A.d[i]) * EB.v + std::fabs(A.v) * EB.d[i] +
-             std::fabs(B.d[i]) * EA.v + kU * (std::fabs(tmul(B.v, A.d[i])) + std::fabs(tmul(A.v, B.d[i]))) +
-             kU * std::fabs(r.d[i]);
+  o.v = std::fabs(B.v) * EA.v + std::fabs(A.v) * EB.v + EA.v * EB.v + kU * ma * mb;
+  for (int i = 0; i < kTangents; ++i) {
+    // r' = a' b + a b': each product's error with its joint term, each product's
+    // rounding, and the sum's.
+    const double lin = mb * EA.d[i] + std::fabs(A.d[i]) * EB.v + ma * EB.d[i] + std::fabs(B.d[i]) * EA.v;
+    const double products = mb * (std::fabs(A.d[i]) + EA.d[i]) + ma * (std::fabs(B.d[i]) + EB.d[i]);
+    const double err = lin + kU * products;
+    o.d[i] = err + kU * (std::fabs(r.d[i]) + err);
+  }
   return o;
 }
 
@@ -315,10 +334,16 @@ Err b_div(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   // |a'/b' - a/b| <= (|a' - a| + |q| |b' - b|) / |b'|, with |b'| >= |b| - EB.
   const double q = r.v, bi = 1.0 / (std::fabs(B.v) - EB.v);
   Err o;
-  o.v = (EA.v + std::fabs(q) * EB.v) * bi + 3 * kU * std::fabs(q);
-  for (int i = 0; i < kTangents; ++i)
-    o.d[i] = (EA.d[i] + std::fabs(q) * EB.d[i] + std::fabs(B.d[i]) * o.v) * bi + std::fabs(r.d[i]) * EB.v * bi +
-             4 * kU * std::fabs(r.d[i]) + kU * std::fabs(tmul(q, B.d[i])) * bi;
+  const double lin = (EA.v + std::fabs(q) * EB.v) * bi;
+  o.v = lin + 3 * kU * (std::fabs(q) + lin);
+  for (int i = 0; i < kTangents; ++i) {
+    // r' = (a' - q b') / b. The numerator's error: ea' + |q' - q| |b'_d| + |q| eb',
+    // with |b'_d| <= |b_d| + eb'; then 1/b' against 1/b moves r' by |r'| eb bi.
+    const double num = EA.d[i] + o.v * (std::fabs(B.d[i]) + EB.d[i]) + std::fabs(q) * EB.d[i];
+    const double err = num * bi + std::fabs(r.d[i]) * EB.v * bi +
+                       kU * (std::fabs(q) + o.v) * (std::fabs(B.d[i]) + EB.d[i]) * bi;
+    o.d[i] = err + 4 * kU * (std::fabs(r.d[i]) + err);
+  }
   return o;
 }
 
@@ -401,26 +426,33 @@ Interval i_pow(const Interval* x, const OpContext&) {
   return r;
 }
 Err b_pow(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  // As exp(b ln|a|): ln's error, scaled by b, feeds exp's (S5's exp and log models).
+  // As exp(y), y = b ln|a| (S5's exp and log models), bounded over the operands'
+  // reach rather than linearized: |y' - y| <= ey, so |r' - r| <= |r| (e^ey - 1).
   const Dual &A = x[0], &B = x[1];
   const Err &EA = e[0], &EB = e[1];
   if (B.v == 0 && EB.v == 0 && !has_tangent(B)) return {};  // a^0 = 1 for every a
   if (A.v == 0 && EA.v == 0 && !has_tangent(A) && B.v - EB.v > 0) return {};  // 0^b = 0 for every b > 0
   if (std::fabs(A.v) <= EA.v) return unbounded();  // the base may reach zero: log's pole
   if (A.v < 0 && (EB.v > 0 || has_tangent(B))) return unbounded();  // a negative base needs an exact integer exponent
-  const double la = std::log(std::fabs(A.v)), y = B.v * la, ar = std::fabs(r.v);
-  const double ka = B.v * r.v / A.v, kb = r.v * la;  // dr/da, dr/db
-  const double own = ar * (std::fabs(B.v) * (kTA + 3 * kU * std::fabs(la)) + kU * std::fabs(y) +
-                           kU * (2 + 1.2 * std::fabs(y)));
+  const double aa = std::fabs(A.v), low = aa - EA.v, la = std::log(aa), ar = std::fabs(r.v);
+  const double dl = EA.v / low;                      // |ln|a'| - ln|a||
+  const double lm = std::fabs(la) + dl;              // max |ln|a'||
+  const double bm = std::fabs(B.v) + EB.v;           // max |b'|
+  const double ey = std::fabs(B.v) * dl + EB.v * lm;  // |y' - y|
+  const double ym = std::fabs(B.v * la) + ey;        // max |y'|
+  // The fast path's own relative error: ln's absolute error scaled by b, exp's.
+  const double own = bm * (kTA + 3 * kU * lm) + kU * ym + kU * (2 + 1.2 * ym);
+  const double rel = std::expm1(ey) + own * std::exp(ey);  // |r' - r| / |r|, rounding included
   Err o;
-  o.v = std::fabs(ka) * EA.v + std::fabs(kb) * EB.v + own;
-  const double rel = ar == 0 ? 0 : o.v / ar;
+  o.v = ar * rel;
   for (int i = 0; i < kTangents; ++i) {
-    const double eka = std::fabs(ka) * (rel + (A.v == 0 ? 0 : EA.v / std::fabs(A.v)) +
-                                        (B.v == 0 ? 0 : EB.v / std::fabs(B.v)) + 2 * kU);
-    const double ekb = std::fabs(kb) * rel + ar * (kTA + (A.v == 0 ? 0 : EA.v / std::fabs(A.v)));
-    o.d[i] = (A.d[i] == 0 ? 0 : std::fabs(ka) * EA.d[i] + std::fabs(A.d[i]) * eka) +
-             (B.d[i] == 0 ? 0 : std::fabs(kb) * EB.d[i] + std::fabs(B.d[i]) * ekb) + kU * std::fabs(r.d[i]);
+    if (A.d[i] == 0 && B.d[i] == 0) continue;
+    // r' = r g, g = b a_d / a + b_d ln|a|; |g' - g| over the reach:
+    const double g = std::fabs(B.v * A.d[i] / A.v) + std::fabs(B.d[i] * la);
+    const double eg = (EB.v * (std::fabs(A.d[i]) + EA.d[i]) + std::fabs(B.v) * EA.d[i]) / low +
+                      std::fabs(B.v * A.d[i]) * EA.v / (aa * low) + EB.d[i] * lm + std::fabs(B.d[i]) * dl;
+    const double err = ar * rel * (g + eg) + ar * eg;
+    o.d[i] = err + 2 * kU * (std::fabs(r.d[i]) + err);
   }
   return o;
 }
@@ -449,17 +481,20 @@ Interval trig(const Interval& a, bool is_sin) {
 double v_sin(const double* x, const OpContext&) { return lsin(x[0]); }
 Dual d_sin(const Dual* x, const OpContext&) { return chain(x[0], lsin(x[0].v), lcos(x[0].v)); }
 Interval i_sin(const Interval* x, const OpContext&) { return trig(x[0], true); }
+/// sin and cos are 1-Lipschitz, so over the reach |sin| <= |sin a| + ea (and cos).
 Err b_sin(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double s = lsin(x[0].v), c = lcos(x[0].v), ta = sin_cos_abs_error(x[0].v);
-  return unary(x[0], e[0], r, std::fabs(c), ta, c, std::fabs(s), ta);
+  const double a = x[0].v, ea = e[0].v, ta = sin_cos_abs_error(std::fabs(a) + ea);
+  const double sm = std::min(1.0, std::fabs(lsin(a)) + ea), cm = std::min(1.0, std::fabs(lcos(a)) + ea);
+  return unary(x[0], e[0], r, cm, ta, cm, sm, ta);
 }
 
 double v_cos(const double* x, const OpContext&) { return lcos(x[0]); }
 Dual d_cos(const Dual* x, const OpContext&) { return chain(x[0], lcos(x[0].v), -lsin(x[0].v)); }
 Interval i_cos(const Interval* x, const OpContext&) { return trig(x[0], false); }
 Err b_cos(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double s = lsin(x[0].v), c = lcos(x[0].v), ta = sin_cos_abs_error(x[0].v);
-  return unary(x[0], e[0], r, std::fabs(s), ta, s, std::fabs(c), ta);
+  const double a = x[0].v, ea = e[0].v, ta = sin_cos_abs_error(std::fabs(a) + ea);
+  const double sm = std::min(1.0, std::fabs(lsin(a)) + ea), cm = std::min(1.0, std::fabs(lcos(a)) + ea);
+  return unary(x[0], e[0], r, sm, ta, sm, cm, ta);
 }
 
 double v_tan(const double* x, const OpContext&) { return std::tan(x[0]); }
@@ -485,10 +520,10 @@ Err b_tan(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   if (!std::isfinite(a) || hits(a - ea, a + ea, kPi / 2, kPi)) return unbounded();  // a pole within reach
   // sec^2 is convex between poles: its largest value within reach is at an end.
   const double t = r.v, tl = std::tan(a - ea), th = std::tan(a + ea);
-  const double k = 1 + std::max({t * t, tl * tl, th * th}), c = lcos(a);
-  const double ta = kTA * std::max(1.0, std::fabs(a) / kPi);
-  const double et = (ta + std::fabs(t) * ta) / std::fabs(c) + 4 * kU * std::fabs(t);
-  const double tm = std::sqrt(k - 1);
+  const double k = 1 + std::max({t * t, tl * tl, th * th}), tm = std::sqrt(k - 1);
+  const double ta = kTA * std::max(1.0, (std::fabs(a) + ea) / kPi);
+  // tan = sin / cos: their errors over the least |cos| within reach, 1 / sqrt(k).
+  const double et = (ta + tm * ta) * std::sqrt(k) + 4 * kU * tm;
   return unary(x[0], e[0], r, k, et, k, 2 * tm * k, 2 * tm * et + 2 * kU * k);
 }
 
@@ -519,7 +554,7 @@ Err inverse_sine_bound(const Dual* x, const Err* e, const Dual& r) {
   const double m = std::fabs(x[0].v) + e[0].v;
   if (!(m < 1)) return unbounded();
   const double k = 1.0 / std::sqrt(1.0 - m * m);
-  return unary(x[0], e[0], r, k, inverse_trig_error(r.v), k, m * k * k * k, 4 * kU * k);
+  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, m * k * k * k, 4 * kU * k);
 }
 Err b_asin(const Dual* x, const Err* e, const Dual& r, const OpContext&) { return inverse_sine_bound(x, e, r); }
 
@@ -538,8 +573,11 @@ Interval i_atan(const Interval* x, const OpContext&) {
   return monotone(x[0], [](double v) { return std::atan(v); }, false);
 }
 Err b_atan(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double k = 1.0 / (1.0 + x[0].v * x[0].v);
-  return unary(x[0], e[0], r, k, inverse_trig_error(r.v), k, 2 * std::fabs(x[0].v) * k * k, 3 * kU * k);
+  // k = 1 / (1 + x^2) is largest at the least |x| within reach; |k'| = 2|x| k^2
+  // never exceeds 3 sqrt(3) / 8 < 0.65.
+  const double lo = std::max(std::fabs(x[0].v) - e[0].v, 0.0), hi = std::fabs(x[0].v) + e[0].v;
+  const double k = 1.0 / (1.0 + lo * lo), kp = std::min(0.65, 2 * hi * k * k);
+  return unary(x[0], e[0], r, k, inverse_trig_error(std::fabs(r.v) + k * e[0].v), k, kp, 3 * kU * k);
 }
 
 double v_atan2(const double* x, const OpContext&) { return std::atan2(x[0], x[1]); }
@@ -575,7 +613,6 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   const Dual &Y = x[0], &X = x[1];
   const Err &EY = e[0], &EX = e[1];
   if (std::fabs(X.v) <= EX.v && std::fabs(Y.v) <= EY.v) return unbounded();  // the origin within reach
-  const double s = X.v * X.v + Y.v * Y.v;
   // The value's slope over the reach: |x'| |dy| + |y'| |dx| over the least x'^2 + y'^2.
   const double gx = std::max(std::fabs(X.v) - EX.v, 0.0), gy = std::max(std::fabs(Y.v) - EY.v, 0.0);
   Err o;
@@ -583,12 +620,17 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
         inverse_trig_error(r.v);
   // The cut along the negative x axis: y may change sign where x may be negative.
   if (EY.v > 0 && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
-  const double es = 2 * std::fabs(X.v) * EX.v + 2 * std::fabs(Y.v) * EY.v + kU * s;
+  // r' = (x y_d - y x_d) / s over s' >= the least s within reach, the products'
+  // joint terms and roundings at the f32 operands' magnitudes included.
+  const double smin = gx * gx + gy * gy, mx = std::fabs(X.v) + EX.v, my = std::fabs(Y.v) + EY.v;
+  const double es = 2 * std::fabs(X.v) * EX.v + EX.v * EX.v + 2 * std::fabs(Y.v) * EY.v + EY.v * EY.v + 2 * kU * (mx * mx + my * my);
   for (int i = 0; i < kTangents; ++i) {
     if (X.d[i] == 0 && Y.d[i] == 0) continue;
-    const double en = std::fabs(Y.d[i]) * EX.v + std::fabs(X.v) * EY.d[i] + std::fabs(X.d[i]) * EY.v +
-                      std::fabs(Y.v) * EX.d[i] + kU * (std::fabs(X.v * Y.d[i]) + std::fabs(Y.v * X.d[i]));
-    o.d[i] = en / s + std::fabs(r.d[i]) * es / s + 2 * kU * std::fabs(r.d[i]);
+    const double en = (std::fabs(Y.d[i]) + EY.d[i]) * EX.v + std::fabs(X.v) * EY.d[i] +
+                      (std::fabs(X.d[i]) + EX.d[i]) * EY.v + std::fabs(Y.v) * EX.d[i] +
+                      kU * (mx * (std::fabs(Y.d[i]) + EY.d[i]) + my * (std::fabs(X.d[i]) + EX.d[i]));
+    const double err = en / smin + std::fabs(r.d[i]) * es / smin;
+    o.d[i] = err + 2 * kU * (std::fabs(r.d[i]) + err);
   }
   return o;
 }
@@ -601,10 +643,12 @@ Dual d_sinh(const Dual* x, const OpContext&) { return chain(x[0], std::sinh(x[0]
 Interval i_sinh(const Interval* x, const OpContext&) {
   return monotone(x[0], [](double v) { return std::sinh(v); }, false);
 }
+/// sinh, cosh: |sinh| and cosh grow with |x|, so their largest values within reach
+/// are at |a| + ea.
 Err b_sinh(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double c = std::cosh(x[0].v), s = r.v;
-  const double ef = exp_error(x[0].v, c) + kU * std::fabs(s);
-  return unary(x[0], e[0], r, c, ef, c, std::fabs(s), ef);
+  const double m = std::fabs(x[0].v) + e[0].v, c = std::cosh(m), s = std::sinh(m);
+  const double ef = exp_error(m, c) + kU * s;
+  return unary(x[0], e[0], r, c, ef, c, s, ef);
 }
 
 double v_cosh(const double* x, const OpContext&) { return std::cosh(x[0]); }
@@ -618,9 +662,9 @@ Interval i_cosh(const Interval* x, const OpContext&) {
   return monotone(a, [](double v) { return std::cosh(v); }, false);
 }
 Err b_cosh(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double s = std::sinh(x[0].v), c = r.v;
-  const double ef = exp_error(x[0].v, c) + kU * std::fabs(c);
-  return unary(x[0], e[0], r, std::fabs(s), ef, s, std::fabs(c), ef);
+  const double m = std::fabs(x[0].v) + e[0].v, c = std::cosh(m), s = std::sinh(m);
+  const double ef = exp_error(m, c) + kU * c;
+  return unary(x[0], e[0], r, s, ef, s, c, ef);
 }
 
 double v_tanh(const double* x, const OpContext&) { return std::tanh(x[0]); }
@@ -632,9 +676,12 @@ Interval i_tanh(const Interval* x, const OpContext&) {
   return monotone(x[0], [](double v) { return std::tanh(v); }, false);
 }
 Err b_tanh(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double t = r.v, k = 1 - t * t;
-  const double ef = kU * (3 * std::fabs(t) + (2 + 2.4 * std::fabs(x[0].v)) * k);
-  return unary(x[0], e[0], r, k, ef, k, 2 * std::fabs(t) * k, ef * 2 * std::fabs(t) + 2 * kU * k);
+  // k = 1 - tanh^2 is largest at the least |x| within reach; |k'| = 2|t| k never
+  // exceeds 4 / (3 sqrt(3)) < 0.77.
+  const double lo = std::max(std::fabs(x[0].v) - e[0].v, 0.0), m = std::fabs(x[0].v) + e[0].v;
+  const double tl = std::tanh(lo), tm = std::tanh(m), k = 1 - tl * tl;
+  const double ef = kU * (3 * tm + (2 + 2.4 * m) * k);
+  return unary(x[0], e[0], r, k, ef, k, std::min(0.77, 2 * tm * k), ef * 2 * tm + 2 * kU * k);
 }
 
 double v_exp(const double* x, const OpContext&) { return std::exp(x[0]); }
@@ -646,8 +693,9 @@ Interval i_exp(const Interval* x, const OpContext&) {
   return monotone(x[0], [](double v) { return std::exp(v); }, false);
 }
 Err b_exp(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double ee = exp_error(x[0].v, r.v);
-  return unary(x[0], e[0], r, std::fabs(r.v), ee, r.v, std::fabs(r.v), ee);
+  const double v = std::exp(x[0].v + e[0].v);  // the largest value within reach
+  const double ee = exp_error(std::fabs(x[0].v) + e[0].v, v);
+  return unary(x[0], e[0], r, v, ee, v, v, ee);
 }
 
 double v_log(const double* x, const OpContext&) { return std::log(x[0]); }
@@ -665,7 +713,7 @@ Interval i_log(const Interval* x, const OpContext&) {
 Err b_log(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   if (e[0].v >= x[0].v) return unbounded();  // zero within reach: the pole
   const double ia = 1.0 / (x[0].v - e[0].v);  // the steepest slope within reach
-  return unary(x[0], e[0], r, ia, kTA + 3 * kU * std::fabs(r.v), ia, ia * ia, 3 * kU * ia);
+  return unary(x[0], e[0], r, ia, kTA + 3 * kU * (std::fabs(r.v) + ia * e[0].v), ia, ia * ia, 3 * kU * ia);
 }
 
 double v_sqrt(const double* x, const OpContext&) { return std::sqrt(x[0]); }
@@ -689,7 +737,7 @@ Err b_sqrt(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   if (a < ea || (a <= ea && has_tangent(x[0]))) return unbounded();
   // |sqrt(a') - sqrt(a)| = |a' - a| / (sqrt(a') + sqrt(a)), with a' >= a - ea.
   const double s = r.v, low = std::sqrt(a - ea), k = 0.5 / low;
-  return unary(x[0], e[0], r, 1.0 / (low + s), 3 * kU * std::fabs(s), k, k / (2 * (a - ea)), 4 * kU * k);
+  return unary(x[0], e[0], r, 1.0 / (low + s), 3 * kU * std::sqrt(a + ea), k, k / (2 * (a - ea)), 4 * kU * k);
 }
 
 // ------------------------------------------------------------------ piecewise (decisions)
