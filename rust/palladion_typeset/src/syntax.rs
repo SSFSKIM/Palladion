@@ -1,0 +1,207 @@
+//! The syntax tree a math result carries: mitex's tree with source offsets, each
+//! character of a text run as its own node (each is an atom in TeX), and scripts
+//! re-attached to their last atom as TeX attaches them (`= c^2` parses with the base
+//! `= c`; the tree gives `=` and then `c^2`, C1 FD13, S2 section 5).
+use std::collections::HashMap;
+
+use mitex_parser::syntax::{SyntaxElement as El, SyntaxKind as K, SyntaxNode};
+
+use crate::emitter::OffsetMap;
+
+pub(crate) const NONE: u32 = u32::MAX;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SyntaxNodeOut {
+    pub parent: u32,
+    /// Byte range in the LaTeX source.
+    pub start: u32,
+    pub end: u32,
+    pub kind: &'static str,
+}
+
+/// The node table and the lookup from a source-map record (CST range and kind) to it.
+pub(crate) struct Tree {
+    pub nodes: Vec<SyntaxNodeOut>,
+    index: HashMap<(u32, u32, &'static str), u32>,
+}
+
+impl Tree {
+    pub(crate) fn lookup(&self, cst_start: u32, cst_end: u32, kind: &str) -> Option<u32> {
+        self.index.get(&(cst_start, cst_end, kind_name_str(kind)?)).copied()
+    }
+}
+
+/// Kinds that carry no ink and no structure.
+fn skipped(k: K) -> bool {
+    matches!(
+        k,
+        K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::ItemBlockComment
+            | K::TokenLBrace | K::TokenRBrace | K::TokenDollar
+    )
+}
+
+pub(crate) fn kind_name(k: K) -> &'static str {
+    macro_rules! names {
+        ($($v:ident),* $(,)?) => {
+            match k { $(K::$v => stringify!($v),)* }
+        };
+    }
+    names!(
+        TokenError, TokenLineBreak, TokenWhiteSpace, TokenComment, TokenLBrace, TokenRBrace,
+        TokenLBracket, TokenRBracket, TokenLParen, TokenRParen, TokenComma, TokenTilde,
+        TokenSlash, TokenApostrophe, TokenAmpersand, TokenHash, TokenAsterisk, TokenAtSign,
+        TokenUnderscore, TokenCaret, TokenDitto, TokenSemicolon, TokenDollar, TokenBeginMath,
+        TokenEndMath, TokenWord, TokenCommandSym, ClauseCommandName, ClauseArgument, ClauseLR,
+        ItemNewLine, ItemText, ItemCurly, ItemBracket, ItemParen, ItemCmd, ItemEnv, ItemLR,
+        ItemBegin, ItemEnd, ItemBlockComment, ItemTypstCode, ItemAttachComponent, ItemFormula,
+        ScopeRoot,
+    )
+}
+
+/// The static name of a kind written as a string (the emitter records kinds by name).
+fn kind_name_str(s: &str) -> Option<&'static str> {
+    const CHAR: &str = "Char";
+    if s == CHAR {
+        return Some(CHAR);
+    }
+    KINDS.iter().find(|k| **k == s).copied()
+}
+
+const KINDS: &[&str] = &[
+    "TokenError", "TokenLineBreak", "TokenWhiteSpace", "TokenComment", "TokenLBrace",
+    "TokenRBrace", "TokenLBracket", "TokenRBracket", "TokenLParen", "TokenRParen", "TokenComma",
+    "TokenTilde", "TokenSlash", "TokenApostrophe", "TokenAmpersand", "TokenHash",
+    "TokenAsterisk", "TokenAtSign", "TokenUnderscore", "TokenCaret", "TokenDitto",
+    "TokenSemicolon", "TokenDollar", "TokenBeginMath", "TokenEndMath", "TokenWord",
+    "TokenCommandSym", "ClauseCommandName", "ClauseArgument", "ClauseLR", "ItemNewLine",
+    "ItemText", "ItemCurly", "ItemBracket", "ItemParen", "ItemCmd", "ItemEnv", "ItemLR",
+    "ItemBegin", "ItemEnd", "ItemBlockComment", "ItemTypstCode", "ItemAttachComponent",
+    "ItemFormula", "ScopeRoot",
+];
+
+struct Builder<'a> {
+    om: &'a OffsetMap,
+    tree: Tree,
+}
+
+impl Builder<'_> {
+    fn push(&mut self, parent: u32, cst: (u32, u32), src: (u32, u32), kind: &'static str) -> u32 {
+        let id = self.tree.nodes.len() as u32;
+        self.tree.nodes.push(SyntaxNodeOut { parent, start: src.0, end: src.1.max(src.0), kind });
+        self.tree.index.insert((cst.0, cst.1, kind), id);
+        id
+    }
+
+    /// A node's source range: from its first token's start to its last token's end,
+    /// when its tokens appear in the source in that order; otherwise (a node built by a
+    /// macro from reordered pieces) `(NONE, NONE)`, unknown, since no one range of the
+    /// source holds exactly its pieces.
+    fn src(&self, cst: (u32, u32)) -> (u32, u32) {
+        if !self.om.in_order(cst.0, cst.1) {
+            return (NONE, NONE);
+        }
+        let a = self.om.start(cst.0);
+        (a, self.om.end(cst.1).max(a))
+    }
+
+    /// The atoms of a text run: one per character of each word, one per other token.
+    fn atoms(text: &SyntaxNode) -> Vec<((u32, u32), &'static str)> {
+        let mut out = Vec::new();
+        for t in text.children_with_tokens() {
+            if skipped(t.kind()) {
+                continue;
+            }
+            let r = t.text_range();
+            let s: u32 = r.start().into();
+            match &t {
+                El::Token(tok) if tok.kind() == K::TokenWord => {
+                    for (o, ch) in tok.text().char_indices() {
+                        out.push(((s + o as u32, s + (o + ch.len_utf8()) as u32), "Char"));
+                    }
+                }
+                _ => out.push(((s, r.end().into()), kind_name(t.kind()))),
+            }
+        }
+        out
+    }
+
+    fn element(&mut self, e: &El, parent: u32) {
+        if skipped(e.kind()) {
+            return;
+        }
+        let r = e.text_range();
+        let cst: (u32, u32) = (r.start().into(), r.end().into());
+        match e {
+            El::Token(t) if t.kind() == K::TokenWord => {
+                // a word's characters are atoms of the enclosing list
+                let me = self.push(parent, cst, self.src(cst), "TokenWord");
+                let s = cst.0;
+                for (o, ch) in t.text().char_indices() {
+                    let c = (s + o as u32, s + (o + ch.len_utf8()) as u32);
+                    self.push(me, c, self.src(c), "Char");
+                }
+            }
+            El::Token(t) => {
+                self.push(parent, cst, self.src(cst), kind_name(t.kind()));
+            }
+            El::Node(n) if n.kind() == K::ItemAttachComponent => self.attach(n, parent, cst),
+            El::Node(n) => {
+                let me = self.push(parent, cst, self.src(cst), kind_name(n.kind()));
+                for c in n.children_with_tokens() {
+                    self.element(&c, me);
+                }
+            }
+        }
+    }
+
+    /// `= c^2`: mitex's base is the whole text run `= c`; TeX attaches the script to `c`
+    /// alone. The run's leading atoms become siblings before the attachment, which then
+    /// starts at its last atom.
+    fn attach(&mut self, n: &SyntaxNode, parent: u32, cst: (u32, u32)) {
+        let base_arg = n.first_child().filter(|a| a.kind() == K::ClauseArgument);
+        let base_text = base_arg.as_ref().and_then(|a| {
+            let mut kids = a.children_with_tokens().filter(|c| !skipped(c.kind()));
+            match (kids.next(), kids.next()) {
+                (Some(El::Node(t)), None) if t.kind() == K::ItemText => Some(t),
+                _ => None,
+            }
+        });
+        let atoms = base_text.as_ref().map(Self::atoms).unwrap_or_default();
+        if atoms.len() < 2 {
+            let me = self.push(parent, cst, self.src(cst), "ItemAttachComponent");
+            for c in n.children_with_tokens() {
+                self.element(&c, me);
+            }
+            return;
+        }
+        let (last, last_kind) = atoms[atoms.len() - 1];
+        for &(c, kind) in &atoms[..atoms.len() - 1] {
+            self.push(parent, c, self.src(c), kind);
+        }
+        let whole = self.src(cst);
+        let attach_src = if whole.0 == NONE { whole } else { (self.om.start(last.0), whole.1) };
+        let me = self.push(parent, cst, attach_src, "ItemAttachComponent");
+        let (Some(arg), Some(text)) = (base_arg, base_text) else { return };
+        let ar = arg.text_range();
+        let arg_cst = (ar.start().into(), ar.end().into());
+        let arg_id = self.push(me, arg_cst, (attach_src.0, self.src(arg_cst).1), "ClauseArgument");
+        let tr = text.text_range();
+        let text_cst = (tr.start().into(), tr.end().into());
+        let text_id = self.push(arg_id, text_cst, (attach_src.0, self.src(text_cst).1), "ItemText");
+        self.push(text_id, last, self.src(last), last_kind);
+        for c in n.children_with_tokens().skip_while(|c| !matches!(c.kind(), K::TokenCaret | K::TokenUnderscore | K::TokenApostrophe)) {
+            self.element(&c, me);
+        }
+    }
+}
+
+/// Build the node table of a parsed equation (pre-order: parents precede children).
+pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, source_len: u32) -> Tree {
+    let mut b = Builder { om, tree: Tree { nodes: Vec::new(), index: HashMap::new() } };
+    b.element(&El::Node(root.clone()), NONE);
+    // the root holds the whole source, whatever order macros put its pieces in
+    if let Some(r) = b.tree.nodes.first_mut() {
+        (r.start, r.end) = (0, source_len);
+    }
+    b.tree
+}

@@ -1,0 +1,1866 @@
+//! The provenance emitter: LaTeX math (mitex's syntax tree) to Typst math markup with a
+//! source map from every emitted byte range to the LaTeX syntax element that produced it.
+//!
+//! Forked from mitex-rs/mitex crates/mitex/src/converter.rs at
+//! 23ab8dffda5c94f0b69350a060020102a097dc36 (Apache-2.0, ../vendor/mitex/LICENSE) through
+//! P1.S2's spike (`spikes/s2/typeset/src/emitter.rs` at c709ff2). Beyond upstream:
+//! - the sink records the source map, and an offset map takes CST offsets back to the
+//!   LaTeX source (mitex's lexer is not offset-faithful);
+//! - mark-synthesizing commands (fractions, radicals, braces, delimiters, operators,
+//!   lone symbols) are emitted as native Typst calls, so the marks they draw carry a span
+//!   at the call site (C1 FD13);
+//! - TeX's spacing and the closed list of S2 3.5, as decided by `texspace`.
+use core::fmt;
+use std::fmt::Write;
+
+use mitex_parser::spec::*;
+
+use mitex_parser::syntax::CmdItem;
+use mitex_parser::syntax::EnvItem;
+use mitex_parser::syntax::FormulaItem;
+use mitex_parser::syntax::SyntaxNode;
+use rowan::ast::AstNode;
+
+/// One source-map record: Typst output bytes [t0, t1) were produced while converting the
+/// LaTeX syntax element at [l0, l1) of kind `kind`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SpanRec {
+    pub t0: u32,
+    pub t1: u32,
+    pub l0: u32,
+    pub l1: u32,
+    pub kind: String,
+}
+
+#[derive(Default)]
+pub struct Out {
+    pub buf: String,
+    pub map: Vec<SpanRec>,
+}
+
+impl fmt::Write for Out {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.buf.push_str(s);
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub enum LaTeXMode {
+    #[default]
+    Text,
+    Math,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+enum LaTeXEnv {
+    #[default]
+    // Text mode
+    None,
+    Figure,
+    Table,
+    Itemize,
+    Enumerate,
+    // Math mode
+    Math,
+    Matrix,
+    Cases,
+    SubStack,
+    MathCurlyGroup,
+}
+
+pub struct Converter {
+    mode: LaTeXMode,
+    env: LaTeXEnv,
+    // indent for itemize and enumerate
+    indent: usize,
+    // label for block equation
+    label: Option<String>,
+    // skip the space at the beginning of the line
+    skip_next_space: bool,
+    // TeX spacing decisions (texspace)
+    tex: crate::texspace::Decisions,
+    // S2: suppress source whitespace right after a text-mode command
+    after_text: bool,
+    // alignment points seen in the current row of an aligned block (amsmath's column pairs)
+    align_amp: usize,
+    // where the last row strut ends: whitespace right after it is dropped
+    strut_end: Option<usize>,
+}
+
+/// (Typst turns whitespace next to a box in math into a word space, so a strut is a call
+/// that ends where the row's first atom starts, and the whitespace after it is dropped.)
+/// TeX's row model for amsmath's `aligned` family and Manim's `align*` bodies: every row
+/// carries `\strut` (0.7 and 0.3 of the 12pt baselineskip at 10pt), and `\jot` (3pt)
+/// separates rows; with the document's 0.3em leading, rows whose content fits the strut
+/// sit 1.5em apart, as in TeX. Taller rows are 0.3em apart where TeX's `\lineskip` puts
+/// 0.4em.
+const ALIGN_STRUT: &str = "pldnstrut()";
+/// amsmath's `cases` is an `array` with `\arraystretch` 1.2: struts 1.2 times the above,
+/// and rows abut (Typst's gap is set to zero).
+const CASES_STRUT: &str = "pldnarraystrut()";
+/// Between column pairs of `aligned` (`\minalignsep`) and between the columns of `cases`
+/// (`@{\quad}`).
+const COLUMN_SEP: &str = "&#h(1em) ";
+
+impl Converter {
+    fn new(mode: LaTeXMode) -> Self {
+        Self {
+            mode,
+            env: LaTeXEnv::default(),
+            indent: 0,
+            label: None,
+            skip_next_space: true,
+            tex: crate::texspace::Decisions::default(),
+            after_text: false,
+            align_amp: 0,
+            strut_end: None,
+        }
+    }
+
+    #[must_use]
+    fn enter_mode(&mut self, context: LaTeXMode) -> LaTeXMode {
+        let prev = self.mode;
+        self.mode = context;
+        prev
+    }
+
+    fn exit_mode(&mut self, prev: LaTeXMode) {
+        self.mode = prev;
+    }
+
+    #[must_use]
+    fn enter_env(&mut self, context: LaTeXEnv) -> LaTeXEnv {
+        let prev = self.env;
+        self.env = context;
+        if matches!(self.env, LaTeXEnv::Itemize | LaTeXEnv::Enumerate) {
+            self.indent += 2;
+        }
+        prev
+    }
+
+    fn exit_env(&mut self, prev: LaTeXEnv) {
+        if matches!(self.env, LaTeXEnv::Itemize | LaTeXEnv::Enumerate) {
+            self.indent -= 2;
+        }
+        self.env = prev;
+    }
+}
+
+// fn empty_node() -> GreenNode {
+//     rowan::GreenNode::new(LatexSyntaxKind::TEXT.into(), [])
+// }
+
+use mitex_parser::syntax::SyntaxElement as LatexSyntaxElem;
+use mitex_parser::syntax::SyntaxKind as LatexSyntaxKind;
+// use mitex_parser::syntax::SyntaxNode as LatexSyntaxNode;
+
+#[derive(Debug)]
+enum ConvertError {
+    Fmt(fmt::Error),
+    Str(String),
+}
+
+impl fmt::Display for ConvertError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Fmt(e) => write!(f, "fmt: {}", e),
+            Self::Str(e) => write!(f, "error: {}", e),
+        }
+    }
+}
+
+impl From<fmt::Error> for ConvertError {
+    fn from(e: fmt::Error) -> Self {
+        Self::Fmt(e)
+    }
+}
+
+impl From<String> for ConvertError {
+    fn from(e: String) -> Self {
+        Self::Str(e)
+    }
+}
+
+impl From<&str> for ConvertError {
+    fn from(e: &str) -> Self {
+        Self::Str(e.to_owned())
+    }
+}
+
+impl Converter {
+    fn convert(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        let t0 = f.buf.len() as u32;
+        let r = elem.text_range();
+        let kind = format!("{:?}", elem.kind());
+        self.convert_elem(f, elem, spec)?;
+        let t1 = f.buf.len() as u32;
+        if t1 > t0 {
+            f.map.push(SpanRec { t0, t1, l0: r.start().into(), l1: r.end().into(), kind });
+        }
+        Ok(())
+    }
+
+    fn convert_elem(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        use LatexSyntaxKind::*;
+
+        match elem.kind() {
+            TokenWhiteSpace => {}
+            _ => {
+                self.skip_next_space = false;
+            }
+        }
+        if matches!(elem.kind(), TokenWhiteSpace | TokenLineBreak) && self.strut_end == Some(f.buf.len()) {
+            return Ok(());
+        }
+        if !matches!(elem.kind(), TokenWhiteSpace | TokenLineBreak) && !matches!(elem.kind(), ClauseArgument) {
+            self.after_text = false;
+        }
+        let ext_key: u32 = elem.text_range().start().into();
+        if matches!(self.mode, LaTeXMode::Math) {
+            // before the outermost element that starts at the atom
+            if let Some(w) = self.tex.gap.remove(&ext_key) {
+                write!(f, "#h({w:.6}em) ")?;
+            }
+            if let Some(w) = self.tex.space.get(&ext_key).copied() {
+                if matches!(elem.kind(), ItemCmd | TokenCommandSym | TokenTilde) {
+                    write!(f, "#h({:.6}em) ", w)?;
+                    return Ok(());
+                }
+            }
+        }
+        match elem.kind() {
+            TokenError => Err(match elem {
+                LatexSyntaxElem::Node(node) => format!("error unexpected: {:?}", node.text()),
+                LatexSyntaxElem::Token(token) => format!("error unexpected: {:?}", token.text()),
+            })?,
+            ItemLR | ClauseArgument | ScopeRoot | ItemText | ItemBracket | ItemParen => {
+                for child in elem.as_node().unwrap().children_with_tokens() {
+                    self.convert(f, child, spec)?;
+                }
+            }
+            ItemFormula => {
+                self.convert_formula(f, elem, spec)?;
+            }
+            ItemCurly => {
+                self.convert_curly_group(f, elem, spec)?;
+            }
+            ClauseLR => {
+                self.convert_clause_lr(f, elem, spec)?;
+            }
+            ItemAttachComponent => {
+                self.convert_attach_component(f, elem, spec)?;
+            }
+            ClauseCommandName => Err("command name outside of command".to_owned())?,
+            ItemBegin | ItemEnd => Err("clauses outside of environment".to_owned())?,
+            TokenWord => {
+                if matches!(self.mode, LaTeXMode::Math) {
+                    // break up words into individual characters and add a space
+                    let text = elem.as_token().unwrap().text().to_string();
+                    let base: u32 = elem.text_range().start().into();
+                    for (off, prev) in text.char_indices() {
+                        let cls = self.tex.class.get(&(base + off as u32)).copied();
+                        if let Some(c) = cls {
+                            write!(f, "class(\"{}\", ", c)?;
+                        }
+                        let t0 = f.buf.len() as u32;
+                        f.write_char(prev)?;
+                        let t1 = f.buf.len() as u32;
+                        if cls.is_some() {
+                            f.write_char(')')?;
+                        }
+                        let l0 = base + off as u32;
+                        f.map.push(SpanRec { t0, t1, l0, l1: l0 + prev.len_utf8() as u32, kind: "Char".into() });
+                        f.write_char(' ')?;
+                    }
+                } else {
+                    // write the word directly in text mode
+                    f.write_str(elem.as_token().unwrap().text())?;
+                }
+            }
+            // do nothing
+            TokenLBrace | TokenRBrace | TokenDollar | TokenBeginMath | TokenEndMath
+            | TokenComment | ItemBlockComment => {}
+            // space identical
+            TokenWhiteSpace => {
+                if self.after_text && matches!(self.mode, LaTeXMode::Math) {
+                    return Ok(());
+                }
+                // indent for itemize and enumerate
+                if self.skip_next_space {
+                    self.skip_next_space = false;
+                    return Ok(());
+                }
+                write!(f, "{}", elem.as_token().unwrap().text())?;
+            }
+            TokenLineBreak => {
+                write!(f, "{}", elem.as_token().unwrap().text())?;
+                // indent for itemize and enumerate
+                for _ in 0..self.indent {
+                    f.write_char(' ')?;
+                }
+                self.skip_next_space = true;
+            }
+            // escapes
+            TokenApostrophe => {
+                f.write_char('\'')?;
+            }
+            TokenComma => {
+                f.write_str("\\,")?;
+            }
+            TokenSlash => {
+                f.write_str("\\/")?;
+            }
+            TokenCaret => {
+                f.write_str("\\^")?;
+            }
+            TokenUnderscore => {
+                f.write_str("\\_")?;
+            }
+            TokenHash => {
+                f.write_str("\\#")?;
+            }
+            TokenAsterisk => {
+                f.write_str("\\*")?;
+            }
+            TokenAtSign => {
+                f.write_str("\\@")?;
+            }
+            TokenDitto => {
+                f.write_str("\\\"")?;
+            }
+            TokenSemicolon => {
+                f.write_str("\\;")?;
+            }
+            TokenLParen => {
+                f.write_str("\\(")?;
+            }
+            TokenRParen => {
+                f.write_str("\\)")?;
+            }
+            TokenLBracket => {
+                f.write_str("\\[")?;
+            }
+            TokenRBracket => {
+                f.write_str("\\]")?;
+            }
+            TokenTilde => {
+                if matches!(self.mode, LaTeXMode::Math) {
+                    f.write_str("space.nobreak ")?;
+                } else {
+                    f.write_str("\\~")?;
+                }
+            }
+            TokenAmpersand => match self.env {
+                LaTeXEnv::Matrix => f.write_str("zws ,")?,
+                LaTeXEnv::Cases => f.write_str(COLUMN_SEP)?,
+                LaTeXEnv::Math | LaTeXEnv::None if matches!(self.mode, LaTeXMode::Math) => {
+                    // the second, fourth, ... point of a row starts a new column pair
+                    self.align_amp += 1;
+                    f.write_str(if self.align_amp % 2 == 0 { COLUMN_SEP } else { "&" })?;
+                }
+                _ => f.write_str("&")?,
+            },
+            ItemNewLine => {
+                // a final `\\` starts no row in TeX: no strut for it
+                let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token())
+                    .any(|e| !e.kind().is_trivia() && !matches!(e.kind(), ItemEnd | ItemNewLine));
+                match self.env {
+                    LaTeXEnv::Matrix => f.write_str("zws ;")?,
+                    LaTeXEnv::Cases => {
+                        f.write_str(",")?;
+                        if more {
+                            f.write_str(CASES_STRUT)?;
+                self.strut_end = Some(f.buf.len());
+                        }
+                    }
+                    LaTeXEnv::MathCurlyGroup => {}
+                    LaTeXEnv::Math | LaTeXEnv::None if matches!(self.mode, LaTeXMode::Math) => {
+                        f.write_str("\\ ")?;
+                        self.align_amp = 0;
+                        if more {
+                            f.write_str(ALIGN_STRUT)?;
+                self.strut_end = Some(f.buf.len());
+                        }
+                    }
+                    _ => f.write_str("\\ ")?,
+                }
+            }
+            TokenCommandSym => {
+                let pad = self.pad_before(f, ext_key)?;
+                let at = f.buf.len();
+                self.convert_command_sym(f, elem, spec)?;
+                self.wrap_class(f, at, ext_key);
+                self.pad_after(f, pad)?;
+            }
+            ItemCmd => {
+                let cmd = CmdItem::cast(elem.as_node().unwrap().clone()).unwrap();
+                let name = cmd.name_tok().unwrap();
+                let name = name.text();
+                // remove prefix \
+                let name = &name[1..];
+
+                match name {
+                    "item" => {
+                        self.convert_command_item(f)?;
+                    }
+                    "label" => {
+                        self.convert_command_label(f, &cmd)?;
+                    }
+                    "includegraphics" => {
+                        self.convert_command_includegraphics(f, &cmd)?;
+                    }
+                    // TODO(testset): replace this preamble-only no-op with proper
+                    // command/environment disambiguation for \array.
+                    "array" => {}
+                    "color" | "textcolor" | "colorbox" => {
+                        self.convert_command_color(f, &cmd, spec)?;
+                    }
+                    _ => {
+                        let zero_arg = !cmd.syntax().children().any(|c| c.kind() == ClauseArgument);
+                        let pad = if zero_arg { self.pad_before(f, ext_key)? } else { None };
+                        let at = f.buf.len();
+                        self.convert_normal_command(f, elem, spec)?;
+                        if zero_arg {
+                            self.wrap_class(f, at, ext_key);
+                        }
+                        self.pad_after(f, pad)?;
+                    }
+                }
+            }
+            ItemEnv => {
+                self.convert_env(f, elem, spec)?;
+            }
+            ItemTypstCode => {
+                write!(f, "{}", elem.as_node().unwrap().text())?;
+            }
+        };
+
+        Ok(())
+    }
+
+    /// Convert formula like `$x$` or `$$x$$`
+    fn convert_formula(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        let formula = FormulaItem::cast(elem.as_node().unwrap().clone()).unwrap();
+        if !formula.is_valid() {
+            Err("formula is not valid".to_owned())?
+        }
+        if matches!(self.mode, LaTeXMode::Text) {
+            if formula.is_inline() {
+                f.write_str("#math.equation(block: false, $")?;
+            } else {
+                f.write_str("$ ")?;
+            }
+        }
+        let prev = self.enter_mode(LaTeXMode::Math);
+        for child in elem.as_node().unwrap().children_with_tokens() {
+            self.convert(f, child, spec)?;
+        }
+        self.exit_mode(prev);
+        if matches!(self.mode, LaTeXMode::Text) {
+            if formula.is_inline() {
+                f.write_str("$);")?;
+            } else {
+                f.write_str(" $")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Convert curly group like `{abc}`
+    fn convert_curly_group(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        use LatexSyntaxKind::*;
+        // deal with case like `\begin{pmatrix}x{\\}x\end{pmatrix}`
+        let mut prev = LaTeXEnv::None;
+        let mut enter_new_env = false;
+        // hack for \substack{abc \\ bcd}
+        if matches!(self.mode, LaTeXMode::Math) && !matches!(self.env, LaTeXEnv::SubStack) {
+            prev = self.enter_env(LaTeXEnv::MathCurlyGroup);
+            enter_new_env = true;
+        }
+        // whether to add zws for empty curly group
+        let mut zws = true;
+        for child in elem.as_node().unwrap().children_with_tokens() {
+            match &child.kind() {
+                TokenWhiteSpace | TokenLineBreak | TokenLBrace | TokenRBrace => {}
+                _ => {
+                    zws = false;
+                }
+            }
+            self.convert(f, child, spec)?;
+        }
+        if matches!(self.mode, LaTeXMode::Math) {
+            if zws {
+                // deal with case like `{}_1^2x_3^4`
+                f.write_str("zws ")?;
+            }
+            if enter_new_env {
+                self.exit_env(prev);
+            }
+        }
+        Ok(())
+    }
+
+    /// Convert \left and \right
+    fn convert_clause_lr(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        let name_and_args = elem
+            .as_node()
+            .unwrap()
+            .children_with_tokens()
+            .collect::<Vec<_>>();
+        let name = name_and_args[0].as_token().unwrap().text();
+        // remove prefix \
+        let name = &name[1..];
+        let args = name_and_args[1..].to_owned();
+        if name == "left" {
+            // TeX's delimiter rule: the delimiter covers at least \delimiterfactor (901/1000)
+            // of twice the body's extent about the axis. Typst sizes lr's delimiters to
+            // `size` of that extent less a short fall of 0.1em, so 90.1% + 0.1em leaves
+            // exactly TeX's requirement. (TeX's second bound, 2δ - \delimitershortfall,
+            // only wins for bodies taller than about 5 em.)
+            f.write_str("pldnlr(size: #(90.1% + 0.1em), ")?;
+        }
+        for arg in args {
+            match arg {
+                LatexSyntaxElem::Node(node) => {
+                    self.convert(f, LatexSyntaxElem::Node(node), spec)?;
+                }
+                LatexSyntaxElem::Token(token) => match token.kind() {
+                    LatexSyntaxKind::TokenWord if token.text() == "." => {}
+                    _ => self.convert(f, rowan::NodeOrToken::Token(token), spec)?,
+                },
+            }
+            // add space
+            f.write_char(' ')?;
+        }
+        if name == "right" {
+            f.write_char(')')?;
+        }
+        Ok(())
+    }
+
+    /// Convert attach component like `x_1^2`
+    fn convert_attach_component(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        if matches!(self.mode, LaTeXMode::Math) && self.convert_primed_scripts(f, &elem, spec)? {
+            return Ok(());
+        }
+        if matches!(self.mode, LaTeXMode::Math) {
+            // if there is already a base, if not, we need to add zws, like `_1^2`
+            let mut based = false;
+            // is the first non-empty element
+            let mut first = true;
+            for child in elem.as_node().unwrap().children_with_tokens() {
+                if first {
+                    let kind = child.as_token().map(|n| n.kind());
+                    // the underscore _ or caret ^ is the split point
+                    if matches!(
+                        kind,
+                        Some(LatexSyntaxKind::TokenUnderscore | LatexSyntaxKind::TokenCaret)
+                    ) {
+                        if !based {
+                            f.write_str("zws")?;
+                        }
+                        write!(f, "{}(", child.as_token().unwrap().text())?;
+                        first = false;
+                        continue;
+                    } else if !matches!(kind, Some(LatexSyntaxKind::TokenWhiteSpace)) {
+                        based = true;
+                    }
+                }
+                self.convert(f, child, spec)?;
+            }
+            if !first {
+                f.write_char(')')?;
+            }
+        } else {
+            // convert directly in text mode
+            for child in elem.as_node().unwrap().children_with_tokens() {
+                self.convert(f, child, spec)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `x_0'`: TeX's prime is a superscript of the nucleus, so the scripts of a chain
+    /// such as `x_0'^2` all attach to `x`. mitex nests the components (the prime's base is
+    /// `x_0`), and Typst would attach the prime to the subscript group, so the chain is
+    /// emitted as Typst's `x'_(0)^(2)`: the base, its primes, then its scripts in source
+    /// order. Returns Ok(false) when no prime follows a script.
+    fn convert_primed_scripts(&mut self, f: &mut Out, elem: &LatexSyntaxElem, spec: &CommandSpec) -> Result<bool, ConvertError> {
+        use LatexSyntaxKind::*;
+        let Some(node) = elem.as_node() else { return Ok(false) };
+        // The chain, outermost first: each component's operator and its base argument.
+        let mut chain: Vec<SyntaxNode> = Vec::new();
+        let mut cur = node.clone();
+        let base = loop {
+            chain.push(cur.clone());
+            let Some(arg) = cur.first_child().filter(|a| a.kind() == ClauseArgument) else { break None };
+            let mut kids = arg.children_with_tokens().filter(|c| !c.kind().is_trivia());
+            match (kids.next(), kids.next()) {
+                (Some(rowan::NodeOrToken::Node(n)), None) if n.kind() == ItemAttachComponent => cur = n,
+                _ => break Some(arg),
+            }
+        };
+        chain.reverse();
+        let op = |n: &SyntaxNode| {
+            n.children_with_tokens()
+                .find(|c| matches!(c.kind(), TokenApostrophe | TokenUnderscore | TokenCaret))
+        };
+        let mut seen_script = false;
+        let mut primed = false;
+        for c in &chain {
+            match op(c).map(|t| t.kind()) {
+                Some(TokenApostrophe) => primed |= seen_script,
+                Some(_) => seen_script = true,
+                None => return Ok(false),
+            }
+        }
+        if !primed {
+            return Ok(false);
+        }
+        match base {
+            Some(arg) => self.convert(f, rowan::NodeOrToken::Node(arg), spec)?,
+            None => f.write_str("zws")?,
+        }
+        for c in &chain {
+            if let Some(t) = op(c).filter(|t| t.kind() == TokenApostrophe) {
+                self.convert(f, t, spec)?;
+            }
+        }
+        for c in &chain {
+            let Some(t) = op(c).filter(|t| t.kind() != TokenApostrophe) else { continue };
+            write!(f, "{}(", t.as_token().unwrap().text())?;
+            for k in c.children_with_tokens().skip_while(|k| k.kind() != t.kind()).skip(1) {
+                self.convert(f, k, spec)?;
+            }
+            f.write_char(')')?;
+        }
+        Ok(true)
+    }
+
+    /// Convert command symbol like `\alpha`
+    fn convert_command_sym(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        let name = elem.as_token().unwrap().text();
+        // remove prefix \
+        let name = &name[1..];
+        // get cmd_shape and arg_shape from spec
+        let cmd_shape = spec
+            .get_cmd(name)
+            .ok_or_else(|| format!("unknown command: \\{}", name))?;
+        // typst alias name
+        let typst_name = cmd_shape.alias.as_deref().unwrap_or(name);
+        // S2: Typst's predefined operators are detached content; emit them as `op(...)`
+        // calls so their glyphs carry a span in the equation file.
+        if matches!(self.mode, LaTeXMode::Math) {
+            if let Some((text, limits)) = typst_op(typst_name) {
+                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                return Ok(());
+            }
+        }
+        // S2: a lone symbol identifier passed as a function argument reaches layout as
+        // detached content (Typst casts the Symbol value without a span), so symbols are
+        // emitted as their character, which keeps a span.
+        if matches!(self.mode, LaTeXMode::Math) {
+            if let Some(c) = typst_sym_char(typst_name) {
+                if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
+                    write!(f, "\\{} ", c)?;
+                } else {
+                    write!(f, "{} ", c)?;
+                }
+                return Ok(());
+            }
+        }
+        // write to output
+        write!(f, "{}", typst_name)?;
+        Ok(())
+    }
+
+    /// Convert command `\item` for itemize and enumerate
+    fn convert_command_item(&mut self, f: &mut Out) -> Result<(), ConvertError> {
+        if matches!(self.env, LaTeXEnv::Itemize | LaTeXEnv::Enumerate) {
+            f.write_char('\n')?;
+            for _ in 0..(self.indent - 2) {
+                f.write_char(' ')?;
+            }
+            if matches!(self.env, LaTeXEnv::Itemize) {
+                f.write_str("- ")?;
+            } else {
+                f.write_str("+ ")?;
+            }
+        } else {
+            Err("item command outside of itemize or enumerate".to_owned())?;
+        }
+        Ok(())
+    }
+
+    /// Convert command `\label`
+    fn convert_command_label(
+        &mut self,
+        f: &mut Out,
+        cmd: &CmdItem,
+    ) -> Result<(), ConvertError> {
+        let arg = cmd.arguments().next().ok_or("\\label needs an argument")?;
+        // remove { and } then trim
+        let label = arg.text().to_string();
+        let label = unbrace(&label).trim();
+        match self.env {
+            LaTeXEnv::None | LaTeXEnv::Itemize | LaTeXEnv::Enumerate => {
+                if matches!(self.mode, LaTeXMode::Text) {
+                    f.write_char('<')?;
+                    f.write_str(label)?;
+                    f.write_char('>')?;
+                }
+            }
+            _ => {
+                self.label = Some(label.to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// Convert command `\includegraphics[width=0.5\textwidth]{example-image}`
+    fn convert_command_includegraphics(
+        &mut self,
+        f: &mut Out,
+        cmd: &CmdItem,
+    ) -> Result<(), ConvertError> {
+        let first_kind = |arg: &SyntaxNode| arg.first_child().map(|c| c.kind());
+        let opt_arg = cmd.arguments().find(|arg| first_kind(arg) == Some(LatexSyntaxKind::ItemBracket));
+        let arg = cmd
+            .arguments()
+            .find(|arg| first_kind(arg) == Some(LatexSyntaxKind::ItemCurly))
+            .ok_or("\\includegraphics needs an argument")?;
+        // remove { and } then trim
+        let body = arg.text().to_string();
+        let body = unbrace(&body).trim();
+        f.write_str("#image(")?;
+        // optional arguments
+        if let Some(opt_arg) = opt_arg {
+            let arg_text = opt_arg.text().to_string();
+            let arg_text = unbrace(&arg_text).trim();
+            // example: \includegraphics[width=0.5\textwidth, height=3cm,
+            // angle=45]{example-image} split by comma and convert
+            // to key-value pairs
+            let args = arg_text.split(',').collect::<Vec<_>>();
+            let args = args
+                .iter()
+                .map(|arg| {
+                    let arg = arg.trim();
+                    let arg = arg.split('=').collect::<Vec<_>>();
+                    let key = arg[0].trim();
+                    let value = if arg.len() == 2 { arg[1].trim() } else { "" };
+                    (key, value)
+                })
+                .collect::<Vec<_>>();
+            for (key, value) in args.iter() {
+                if matches!(key, &"width" | &"height") {
+                    f.write_str(key)?;
+                    f.write_char(':')?;
+                    f.write_char(' ')?;
+                    if value.ends_with("\\textwidth") {
+                        let value = value.trim_end_matches("\\textwidth");
+                        f.write_str(value)?;
+                        f.write_str(" * 100%")?;
+                    } else if value.ends_with("\\textheight") {
+                        let value = value.trim_end_matches("\\textheight");
+                        f.write_str(value)?;
+                        f.write_str(" * 100%")?;
+                    } else {
+                        f.write_str(value)?;
+                    }
+                    f.write_char(',')?;
+                    f.write_char(' ')?;
+                }
+            }
+        }
+        // image path
+        f.write_char('"')?;
+        f.write_str(body)?;
+        f.write_char('"')?;
+        f.write_char(')')?;
+        Ok(())
+    }
+
+    // \color, \textcolor, \colorbox commands
+    fn convert_command_color(
+        &mut self,
+        f: &mut Out,
+        cmd: &CmdItem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        let cmd_name = cmd
+            .name_tok()
+            .map(|t| t.text().to_string())
+            .unwrap_or_default();
+        let alias = spec
+            .get_cmd(cmd_name.strip_prefix('\\').unwrap_or(""))
+            .and_then(|s| s.alias.as_deref())
+            .unwrap_or("mitexcolor");
+
+        // Parse arguments: (model, color, body)
+        let (model, color, body) = if cmd_name == "\\color" {
+            let root = cmd.arguments().next().ok_or("\\color needs an argument")?;
+            let mut iter = root.children_with_tokens().peekable();
+
+            // Skip trivia
+            while iter.peek().is_some_and(|e| e.kind().is_trivia()) {
+                iter.next();
+            }
+
+            // Parse optional [model]
+            // Check for TokenLBracket directly because in greedy mode,
+            // optional args like [rgb] are not automatically grouped.
+            let model = if iter
+                .peek()
+                .is_some_and(|e| e.kind() == LatexSyntaxKind::TokenLBracket)
+            {
+                iter.next(); // Eat '['
+                let mut s = String::new();
+                // Collect text until ']'
+                // Use by_ref() to keep the iterator alive for subsequent use
+                for e in iter.by_ref() {
+                    if e.kind() == LatexSyntaxKind::TokenRBracket {
+                        break;
+                    }
+                    match e {
+                        LatexSyntaxElem::Node(n) => s.push_str(&n.text().to_string()),
+                        LatexSyntaxElem::Token(t) => s.push_str(t.text()),
+                    }
+                }
+                Some(s)
+            } else {
+                None
+            };
+
+            // Skip trivia after [model]
+            while iter.peek().is_some_and(|e| e.kind().is_trivia()) {
+                iter.next();
+            }
+            (model, iter.next(), iter.collect::<Vec<_>>())
+        } else {
+            // \textcolor, \colorbox
+            let mut args = cmd.arguments();
+            let first = args.next();
+
+            // Check if the first argument is an optional [model]
+            let is_model = first.as_ref().is_some_and(|n| {
+                let t = n.text().to_string();
+                t.starts_with('[') && t.ends_with(']') && t.len() >= 2
+            });
+
+            if is_model {
+                let text = first.unwrap().text().to_string();
+                // Remove brackets safely
+                let model = text.get(1..text.len() - 1).map(String::from);
+                (
+                    model,
+                    args.next().map(LatexSyntaxElem::Node),
+                    args.map(LatexSyntaxElem::Node).collect::<Vec<_>>(),
+                )
+            } else {
+                (
+                    None,
+                    first.map(LatexSyntaxElem::Node),
+                    args.map(LatexSyntaxElem::Node).collect::<Vec<_>>(),
+                )
+            }
+        };
+
+        write!(f, "{}(", alias)?;
+
+        // Arg 1: Model
+        match model {
+            Some(m) => write!(f, "[{}], ", m)?,
+            None => f.write_str("none, ")?,
+        }
+
+        // Arg 2: Color
+        f.write_char('[')?;
+        if let Some(c) = color {
+            let prev = self.enter_mode(LaTeXMode::Text);
+            self.convert(f, c, spec)?;
+            self.exit_mode(prev);
+        } else {
+            f.write_str("black")?;
+        }
+        f.write_str("]")?;
+        f.write_char(')')?;
+
+        // Arg 3: Body
+        f.write_char('[')?;
+        for elem in body {
+            if matches!(self.mode, LaTeXMode::Math) {
+                f.write_char('$')?;
+                self.convert(f, elem, spec)?;
+                f.write_char('$')?;
+            } else {
+                self.convert(f, elem, spec)?;
+            }
+        }
+        f.write_char(']')?;
+        if matches!(self.mode, LaTeXMode::Text) {
+            f.write_char(';')?;
+        }
+
+        Ok(())
+    }
+
+    /// amsmath's `\;` padding of `\iff`-style relations: the space before the atom, as
+    /// `texspace` sized it (explicit plus TeX's automatic spacing); returns the space after.
+    fn pad_before(&mut self, f: &mut Out, key: u32) -> Result<Option<f64>, ConvertError> {
+        if !matches!(self.mode, LaTeXMode::Math) {
+            return Ok(None);
+        }
+        let Some(&(before, after)) = self.tex.pad.get(&key) else { return Ok(None) };
+        write!(f, "#h({before:.6}em) ")?;
+        Ok(Some(after))
+    }
+
+    fn pad_after(&mut self, f: &mut Out, after: Option<f64>) -> Result<(), ConvertError> {
+        if let Some(after) = after {
+            write!(f, " #h({after:.6}em) ")?;
+        }
+        Ok(())
+    }
+
+    /// Force a TeX class onto the atom emitted since `at`.
+    fn wrap_class(&mut self, f: &mut Out, at: usize, key: u32) {
+        if !matches!(self.mode, LaTeXMode::Math) {
+            return;
+        }
+        if let Some(c) = self.tex.class.get(&key).copied() {
+            let body = f.buf[at..].trim_end().to_string();
+            if body.is_empty() {
+                return;
+            }
+            let prefix = format!("class(\"{}\", ", c);
+            f.buf.truncate(at);
+            f.buf.push_str(&prefix);
+            f.buf.push_str(&body);
+            // Typst casts a lone symbol argument to a Symbol without a span; a trailing
+            // `#none` keeps it content, so its glyph stays attributed.
+            f.buf.push_str(if lone_symbol(&body) { " #none) " } else { ") " });
+            // Records are pushed as their elements end, so those that start at or after
+            // `at` are a suffix of the map: shift only that suffix (each wrap costs the
+            // atom's own records, not the whole equation's).
+            let shift = prefix.len() as u32;
+            for r in f.map.iter_mut().rev() {
+                if (r.t0 as usize) < at {
+                    break;
+                }
+                r.t0 += shift;
+                r.t1 += shift;
+            }
+        }
+    }
+
+    /// S2: native emission of commands whose mitex-scope handler is a Typst closure that
+    /// synthesizes marks (bars, radicals, braces). Returns Ok(true) when handled.
+    fn try_native(
+        &mut self,
+        f: &mut Out,
+        name: &str,
+        args: &[LatexSyntaxElem],
+        spec: &CommandSpec,
+    ) -> Result<bool, ConvertError> {
+        use LatexSyntaxKind::*;
+        let cargs: Vec<SyntaxNode> = args
+            .iter()
+            .filter_map(|a| a.as_node())
+            .filter(|n| n.kind() == ClauseArgument)
+            .cloned()
+            .collect();
+        let is_bracket = |n: &SyntaxNode| n.first_child().map(|c| c.kind() == ItemBracket).unwrap_or(false);
+        match name {
+            "frac" | "dfrac" | "tfrac" | "cfrac" | "over" if cargs.len() == 2 => {
+                let (pre, post) = match name {
+                    "dfrac" | "cfrac" => ("pldndisplay(pldnfrac(", "))"),
+                    "tfrac" => ("pldninline(pldnfrac(", "))"),
+                    _ => ("pldnfrac(", ")"),
+                };
+                f.write_str(pre)?;
+                self.convert(f, rowan::NodeOrToken::Node(cargs[0].clone()), spec)?;
+                f.write_str(", ")?;
+                self.convert(f, rowan::NodeOrToken::Node(cargs[1].clone()), spec)?;
+                f.write_str(post)?;
+                Ok(true)
+            }
+            "sqrt" => {
+                let opt = cargs.iter().find(|n| is_bracket(n));
+                let body = cargs.iter().find(|n| !is_bracket(n));
+                let Some(body) = body else { return Ok(false) };
+                if let Some(opt) = opt {
+                    f.write_str("pldnroot(")?;
+                    let br = opt.first_child().unwrap();
+                    for c in br.children_with_tokens() {
+                        if matches!(c.kind(), TokenLBracket | TokenRBracket) {
+                            continue;
+                        }
+                        self.convert(f, c, spec)?;
+                    }
+                    f.write_str(", ")?;
+                } else {
+                    f.write_str("pldnsqrt(")?;
+                }
+                self.convert(f, rowan::NodeOrToken::Node(body.clone()), spec)?;
+                f.write_str(")")?;
+                Ok(true)
+            }
+            "overbrace" | "underbrace" | "overbracket" | "underbracket" if cargs.len() == 1 => {
+                write!(f, "pldnlimits(pldn{}(", name)?;
+                self.convert(f, rowan::NodeOrToken::Node(cargs[0].clone()), spec)?;
+                f.write_str("))")?;
+                Ok(true)
+            }
+            // amsmath's \big family: a delimiter of a fixed size with the class its name
+            // sets (\big is braced, so ordinary), emitted natively so that the delimiter
+            // keeps its span. Sizes as mitex's scope sets them (1.2, 1.8, 2.4 and 3 em,
+            // cmex's four big sizes).
+            _ if crate::texspace::big_delimiter(name) && cargs.len() == 1 => {
+                let size = match name.trim_end_matches(['l', 'r', 'm']) {
+                    "big" => "1.2em",
+                    "Big" => "1.8em",
+                    "bigg" => "2.4em",
+                    _ => "3em",
+                };
+                let class = match name.chars().last() {
+                    Some('l') => "opening",
+                    Some('r') => "closing",
+                    Some('m') => "relation",
+                    _ => "normal",
+                };
+                // The `#none` keeps the delimiter's span: Typst detaches the span of a
+                // delimiter that is an lr's whole body.
+                write!(f, "pldnclass(\"{class}\", pldnlr(size: #{size}, ")?;
+                self.convert(f, rowan::NodeOrToken::Node(cargs[0].clone()), spec)?;
+                f.write_str(" #none)) ")?;
+                Ok(true)
+            }
+            // braket's \bra, \ket, \braket (fixed size) and \Bra, \Ket, \Braket (sized),
+            // as mitex's scope defines them; the delimiters are written here so that they
+            // keep the command's span.
+            "bra" | "ket" | "braket" | "Bra" | "Ket" | "Braket" if cargs.len() == 1 => {
+                // Identifiers, not characters: Typst's parser takes `⟩` for a closing
+                // delimiter of the call.
+                // `|` is ordinary in TeX; Typst would take it for a fence.
+                const BAR: &str = "pldnclass(\"normal\", | #none)";
+                let (l, r) = match name.to_ascii_lowercase().as_str() {
+                    "bra" => ("chevron.l", BAR),
+                    "ket" => (BAR, "chevron.r"),
+                    _ => ("chevron.l", "chevron.r"),
+                };
+                let sized = name.starts_with(char::is_uppercase);
+                f.write_str(if sized { "pldnlr(" } else { "pldnclass(\"normal\", " })?;
+                write!(f, "{l} ")?;
+                self.convert(f, rowan::NodeOrToken::Node(cargs[0].clone()), spec)?;
+                write!(f, " {r})")?;
+                Ok(true)
+            }
+            // amsmath's extensible arrows: the arrow stretched under (and over) its labels.
+            _ if x_arrow(name).is_some() && !cargs.is_empty() => {
+                let arrow = x_arrow(name).unwrap_or_default();
+                let below = cargs.iter().find(|n| is_bracket(n));
+                let above = cargs.iter().find(|n| !is_bracket(n));
+                write!(f, "pldnlimits(pldnstretch({arrow}))")?;
+                if let Some(b) = below {
+                    f.write_str("_(")?;
+                    let br = b.first_child().unwrap();
+                    for c in br.children_with_tokens() {
+                        if !matches!(c.kind(), TokenLBracket | TokenRBracket) {
+                            self.convert(f, c, spec)?;
+                        }
+                    }
+                    f.write_str(")")?;
+                }
+                if let Some(a) = above {
+                    f.write_str("^(")?;
+                    self.convert(f, rowan::NodeOrToken::Node(a.clone()), spec)?;
+                    f.write_str(")")?;
+                }
+                f.write_char(' ')?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Convert normal command
+    fn convert_normal_command(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        let cmd = CmdItem::cast(elem.as_node().unwrap().clone()).unwrap();
+        let name = cmd.name_tok().unwrap();
+        let name = name.text();
+        // remove prefix \
+        let name = &name[1..];
+        let args = elem
+            .as_node()
+            .unwrap()
+            .children_with_tokens()
+            .filter(|node| node.kind() != LatexSyntaxKind::ClauseCommandName)
+            .collect::<Vec<_>>();
+
+        if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, &args, spec)? {
+            return Ok(());
+        }
+
+        // get cmd_shape and arg_shape from spec
+        let cmd_shape = spec
+            .get_cmd(name)
+            .ok_or_else(|| format!("unknown command: \\{}", name))?;
+        let arg_shape = &cmd_shape.args;
+        if matches!(self.mode, LaTeXMode::Math) {
+            let alias = cmd_shape.alias.as_deref().unwrap_or(name);
+            if let (Some((text, limits)), ArgShape::Right { pattern: ArgPattern::None }) = (typst_op(alias), arg_shape) {
+                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                return Ok(());
+            }
+            if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
+                if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
+                    write!(f, "\\{} ", c)?;
+                } else {
+                    write!(f, "{} ", c)?;
+                }
+                return Ok(());
+            }
+        }
+
+        // typst alias name
+        let mut typst_name = cmd_shape.alias.as_deref().unwrap_or(name);
+
+        // hack for textbf and textit
+        if matches!(self.mode, LaTeXMode::Text) {
+            if name == "textbf" {
+                typst_name = "#strong";
+            } else if name == "textit" {
+                typst_name = "#emph";
+            }
+        }
+
+        if matches!(self.mode, LaTeXMode::Math) && typst_name.starts_with('#') {
+            // Typst turns source whitespace next to a text frame into a space; TeX ignores
+            // spaces in math, so drop it on both sides.
+            let mut keep = f.buf.trim_end().len();
+            if f.buf[..keep].ends_with('\\') && keep < f.buf.len() {
+                keep += 1; // keep the space that ends an escape such as Typst's `\ ` linebreak
+            }
+            f.buf.truncate(keep);
+            // record ends never decrease in push order: only a suffix reaches past `keep`
+            for r in f.map.iter_mut().rev() {
+                if r.t1 as usize <= keep {
+                    break;
+                }
+                r.t1 = keep as u32;
+                r.t0 = r.t0.min(r.t1);
+            }
+            self.after_text = true;
+        }
+        // normal command
+        write!(f, "{}", typst_name)?;
+
+        // hack for \substack{abc \\ bcd}
+        let mut prev = LaTeXEnv::None;
+        if typst_name == "substack" {
+            prev = self.enter_env(LaTeXEnv::SubStack);
+        }
+
+        if let ArgShape::Right {
+            pattern: ArgPattern::None,
+        } = arg_shape
+        {
+            f.write_char(' ')?
+        } else if let ArgShape::Right {
+            pattern: ArgPattern::Greedy,
+        } = arg_shape
+        {
+            f.write_char('(')?;
+            // there is only one arg in greedy
+            let args = args
+                .first()
+                .and_then(|a| a.as_node())
+                .ok_or_else(|| format!("\\{name} needs its argument"))?
+                .children_with_tokens()
+                .collect::<Vec<_>>();
+            let mut cnt = 0;
+            let args_len = args.len();
+            for arg in args {
+                cnt += 1;
+                let kind = arg.kind();
+                self.convert(f, arg, spec)?;
+                if matches!(kind, LatexSyntaxKind::ItemCurly) && cnt != args_len {
+                    f.write_char(',')?;
+                }
+            }
+
+            f.write_char(')')?;
+        } else if matches!(self.mode, LaTeXMode::Math) && !typst_name.starts_with('#') {
+            f.write_char('(')?;
+
+            let mut cnt = 0;
+            let args_len = args.len();
+            for arg in args {
+                cnt += 1;
+                let kind = arg.kind();
+                self.convert(f, arg, spec)?;
+                if matches!(kind, LatexSyntaxKind::ClauseArgument) && cnt != args_len {
+                    f.write_char(',')?;
+                }
+            }
+
+            f.write_char(')')?;
+        } else {
+            // Text mode
+            for arg in args {
+                let kind = arg.kind();
+                if matches!(kind, LatexSyntaxKind::ClauseArgument) {
+                    f.write_char('[')?;
+                    let prev_mode = self.enter_mode(LaTeXMode::Text);
+                    self.convert(f, arg, spec)?;
+                    self.exit_mode(prev_mode);
+                    f.write_char(']')?;
+                }
+            }
+            f.write_char(';')?;
+        }
+
+        // hack for \substack{abc \\ bcd}
+        if typst_name == "substack" {
+            self.exit_env(prev);
+        }
+
+        Ok(())
+    }
+
+    /// Convert environments
+    fn convert_env(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+    ) -> Result<(), ConvertError> {
+        let env = EnvItem::cast(elem.as_node().unwrap().clone()).unwrap();
+        let name = env.name_tok().ok_or("an environment needs a name")?.text().to_string();
+        let name = name.trim();
+        let args = env.arguments();
+
+        let env_shape = spec
+            .get_env(name)
+            .ok_or_else(|| format!("unknown environment: \\{}", name))?;
+        let typst_name = env_shape.alias.as_deref().unwrap_or(name);
+
+        let env_kind = match env_shape.ctx_feature {
+            ContextFeature::None => LaTeXEnv::None,
+            ContextFeature::IsMath => LaTeXEnv::Math,
+            ContextFeature::IsMatrix => LaTeXEnv::Matrix,
+            ContextFeature::IsCases => LaTeXEnv::Cases,
+            ContextFeature::IsFigure => LaTeXEnv::Figure,
+            ContextFeature::IsTable => LaTeXEnv::Table,
+            ContextFeature::IsItemize => LaTeXEnv::Itemize,
+            ContextFeature::IsEnumerate => LaTeXEnv::Enumerate,
+        };
+
+        // hack for itemize and enumerate
+        if matches!(env_kind, LaTeXEnv::Itemize | LaTeXEnv::Enumerate) {
+            let prev = self.enter_env(env_kind);
+
+            for child in elem.as_node().unwrap().children_with_tokens() {
+                if matches!(
+                    child.kind(),
+                    LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd
+                ) {
+                    continue;
+                }
+
+                self.convert(f, child, spec)?;
+            }
+
+            self.exit_env(prev);
+
+            return Ok(());
+        }
+
+        // is environment for math
+        let is_math_env = matches!(
+            env_kind,
+            // math environments
+            LaTeXEnv::Math
+                | LaTeXEnv::Matrix
+                | LaTeXEnv::Cases
+                | LaTeXEnv::SubStack
+                | LaTeXEnv::MathCurlyGroup
+        );
+
+        // convert math environments into functions like `mat(a, b; c, d)`
+        if is_math_env {
+            // text mode to math mode with $ ... $
+            let with_dollar = matches!(self.mode, LaTeXMode::Text) && is_math_env;
+            let prev = self.enter_env(env_kind);
+            let prev_mode = self.enter_mode(LaTeXMode::Math);
+            if with_dollar {
+                f.write_str("$ ")?;
+            }
+
+            // amsmath's aligned family: rows in a block whose middle sits on the math axis
+            // (TeX's \vcenter; NewCM's axis is 0.25em), in display style. Measured against
+            // LaTeX: two rows are 1.6em above the baseline and 1.1em below, as in TeX.
+            let aligned = matches!(env_kind, LaTeXEnv::Math) && matches!(typst_name, "aligned" | "alignedat");
+            let prev_amp = std::mem::replace(&mut self.align_amp, 0);
+            if aligned {
+                // (paragraph-line edges at the bounds, so the first and last rows keep
+                // their strut's height and depth)
+                f.write_str("#std.box(baseline: 50% - 0.25em, std.block(std.text(top-edge: \"bounds\", bottom-edge: \"bounds\", $pldndisplay(")?;
+                f.write_str(ALIGN_STRUT)?;
+                self.strut_end = Some(f.buf.len());
+            } else {
+                // environment name
+                f.write_str(typst_name)?;
+
+                f.write_char('(')?;
+                if matches!(env_kind, LaTeXEnv::Matrix) {
+                    // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
+                    f.write_str("column-gap: #1em, ")?;
+                }
+                if matches!(env_kind, LaTeXEnv::Cases) {
+                    f.write_str("gap: #0em, ")?;
+                    f.write_str(CASES_STRUT)?;
+                self.strut_end = Some(f.buf.len());
+                }
+                // named args
+                for (index, arg) in args.enumerate() {
+                    f.write_str(format!("arg{}: ", index).as_str())?;
+                    self.convert(f, rowan::NodeOrToken::Node(arg), spec)?;
+                    f.write_char(',')?;
+                }
+            }
+
+            for child in elem.as_node().unwrap().children_with_tokens() {
+                // skip \begin and \end commands
+                if matches!(
+                    child.kind(),
+                    LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd
+                ) {
+                    continue;
+                }
+                self.convert(f, child, spec)?;
+            }
+
+            f.write_str(if aligned { ")$))) " } else { ")" })?;
+            self.align_amp = prev_amp;
+
+            self.exit_env(prev);
+
+            if with_dollar {
+                f.write_str(" $")?;
+                self.exit_mode(prev_mode);
+            }
+        } else {
+            // convert text environments
+            // 1. \begin{quote}xxx\end{quote} -> #quote(block: true)[xxx]
+            //    \begin{abstract}xxx\end{abstract} -> #quote(block: true)[xxx]
+            // 2. \begin{figure}xxx\end{figure} -> #figure(image(), caption: [])
+            //    \begin{table}xxx\end{table} -> #figure(table(), caption: [])
+            // 3. \begin{tabular}xxx\end{tabular}
+            // environment name
+            match env_kind {
+                LaTeXEnv::Figure => {
+                    self.convert_env_figure(f, elem, spec, env_kind, typst_name)?;
+                }
+                LaTeXEnv::Table => {
+                    self.convert_env_table(f, elem, spec, env_kind, typst_name)?;
+                }
+                _ => {
+                    // normal environment
+                    let prev = self.enter_env(env_kind);
+                    f.write_char('#')?;
+                    f.write_str(typst_name)?;
+                    f.write_char('[')?;
+                    for child in elem.as_node().unwrap().children_with_tokens() {
+                        // skip \begin and \end commands
+                        if matches!(
+                            child.kind(),
+                            LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd
+                        ) {
+                            continue;
+                        }
+                        self.convert(f, child, spec)?;
+                    }
+                    f.write_str("];")?;
+                    self.exit_env(prev);
+                }
+            }
+        }
+
+        // handle label, only add <label> for text mode
+        if matches!(self.mode, LaTeXMode::Text) {
+            if let Some(label) = self.label.take() {
+                f.write_char('<')?;
+                f.write_str(label.as_str())?;
+                f.write_char('>')?;
+                self.label = None;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Convert figure environment
+    fn convert_env_figure(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+        env_kind: LaTeXEnv,
+        typst_name: &str,
+    ) -> Result<(), ConvertError> {
+        fn is_named_arg(child: &LatexSyntaxElem) -> bool {
+            matches!(
+                child.kind(),
+                LatexSyntaxKind::ItemCmd
+                    if matches!(
+                        CmdItem::cast(child.as_node().unwrap().clone())
+                            .unwrap()
+                            .name_tok()
+                            .unwrap()
+                            .text(),
+                        "\\caption" | "\\centering"
+                    )
+            )
+        }
+        // collect named args
+        let mut caption = None;
+        for child in elem.as_node().unwrap().children_with_tokens() {
+            if is_named_arg(&child) {
+                let cmd = CmdItem::cast(child.as_node().unwrap().clone()).unwrap();
+                let name = cmd.name_tok().unwrap();
+                let name = name.text();
+                // remove prefix \
+                let name = &name[1..];
+                if name == "caption" {
+                    let arg = cmd.arguments().next().ok_or("\\caption needs an argument")?;
+                    caption = Some(arg);
+                }
+            }
+        }
+        // convert to #figure
+        let prev = self.enter_env(env_kind);
+        f.write_char('#')?;
+        f.write_str(typst_name)?;
+        f.write_char('(')?;
+        if let Some(caption) = caption {
+            f.write_str("caption: [")?;
+            self.convert(f, caption.into(), spec)?;
+            f.write_str("],")?;
+        }
+        f.write_str(")[")?;
+        for child in elem.as_node().unwrap().children_with_tokens() {
+            // skip \begin and \end commands
+            if matches!(
+                child.kind(),
+                LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd
+            ) || matches!(child.kind(), LatexSyntaxKind::ItemCmd) && is_named_arg(&child)
+            {
+                continue;
+            }
+            self.convert(f, child, spec)?;
+        }
+        f.write_str("];")?;
+        self.exit_env(prev);
+
+        Ok(())
+    }
+
+    /// Convert tabular environment
+    fn convert_env_table(
+        &mut self,
+        f: &mut Out,
+        elem: LatexSyntaxElem,
+        spec: &CommandSpec,
+        env_kind: LaTeXEnv,
+        typst_name: &str,
+    ) -> Result<(), ConvertError> {
+        let env = EnvItem::cast(elem.as_node().unwrap().clone()).unwrap();
+        let arg = env.arguments().next().ok_or("tabular needs a column specification")?;
+        let arg = arg.text().to_string();
+        // remove { and } then trim
+        let arg = unbrace(&arg).trim();
+        // split arg to get alignments and vertical lines
+        let mut alignments: Vec<char> = vec![];
+        let mut vlines: Vec<usize> = vec![];
+        let mut index = 0;
+        for ch in arg.chars() {
+            match ch {
+                'l' | 'c' | 'r' => {
+                    alignments.push(ch);
+                    index += 1;
+                }
+                '|' => {
+                    vlines.push(index);
+                }
+                _ => {
+                    // unknown character
+                    Err(format!("unknown alignment: {}", ch))?;
+                }
+            }
+        }
+        // convert to #figure
+        let prev = self.enter_env(env_kind);
+        f.write_char('#')?;
+        f.write_str(typst_name)?;
+        f.write_char('(')?;
+        // stroke: none,
+        f.write_str("stroke: none,\n")?;
+        // columns: 2,
+        f.write_str(format!("columns: {},\n", alignments.len()).as_str())?;
+        // align: (left, center, right, ),
+        f.write_str("align: (")?;
+        for align in alignments {
+            match align {
+                'l' => f.write_str("left, ")?,
+                'c' => f.write_str("center, ")?,
+                'r' => f.write_str("right, ")?,
+                _ => {}
+            }
+        }
+        f.write_str("),\n")?;
+        // table.vline(x: 1),
+        for vline in vlines {
+            f.write_str(format!("table.vline(stroke: .5pt, x: {}), ", vline).as_str())?;
+        }
+        f.write_str("\n")?;
+        let mut exterior = true;
+        for child in elem.as_node().unwrap().children_with_tokens() {
+            // skip \begin and \end commands
+            if matches!(
+                child.kind(),
+                LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd
+            ) {
+                continue;
+            }
+            // preprocess if exterior
+            if exterior {
+                match child.kind() {
+                    LatexSyntaxKind::TokenWhiteSpace | LatexSyntaxKind::TokenLineBreak => {}
+                    LatexSyntaxKind::TokenAmpersand => {
+                        // write `[],` for empty exterior when encountering &
+                        f.write_str("[], ")?;
+                    }
+                    LatexSyntaxKind::ItemNewLine => {
+                        // write `[],\n` for empty exterior when encountering //
+                        f.write_str("[],\n")?;
+                    }
+                    LatexSyntaxKind::ItemCmd => {
+                        let cmd_name = CmdItem::cast(child.as_node().unwrap().clone())
+                            .unwrap()
+                            .name_tok()
+                            .unwrap();
+                        let cmd_name = &cmd_name.text()[1..];
+                        match cmd_name {
+                            "hline" => {
+                                f.write_str("table.hline(stroke: .5pt),\n")?;
+                            }
+                            "toprule" => {
+                                f.write_str("table.hline(stroke: 1pt),\n")?;
+                            }
+                            "midrule" => {
+                                f.write_str("table.hline(stroke: .5pt),\n")?;
+                            }
+                            "bottomrule" => {
+                                f.write_str("table.hline(stroke: 1pt),\n")?;
+                            }
+                            _ => {
+                                // enter interior for normal commands
+                                exterior = false;
+                                f.write_char('[')?;
+                            }
+                        }
+                    }
+                    _ => {
+                        // enter interior for normal text
+                        exterior = false;
+                        f.write_char('[')?;
+                    }
+                }
+            }
+            // process if interior
+            if !exterior {
+                match child.kind() {
+                    LatexSyntaxKind::TokenAmpersand => {
+                        // write `[],` when encountering &
+                        f.write_str("], ")?;
+                        exterior = true;
+                    }
+                    LatexSyntaxKind::ItemNewLine => {
+                        // write `[],\n` when encountering //
+                        f.write_str("],\n")?;
+                        exterior = true;
+                    }
+                    _ => {
+                        self.convert(f, child, spec)?;
+                    }
+                }
+            }
+        }
+        f.write_str(");")?;
+        self.exit_env(prev);
+        Ok(())
+    }
+}
+
+/// Resolve a Typst `sym` name such as `arrow.r` to its character (codex, Typst's table),
+/// only where emitting the character is layout-neutral: one code point, not whitespace,
+/// and not a fence (Typst auto-scales matched literal fences, which identifiers avoid).
+fn typst_sym_char(name: &str) -> Option<&'static str> {
+    let c = typst_sym_char_raw(name)?;
+    let mut it = c.chars();
+    let ch = it.next()?;
+    if it.next().is_some() || ch.is_whitespace() || "()[]{}⟨⟩⟦⟧⌈⌉⌊⌋|‖⦀⟮⟯⦃⦄⟪⟫⦇⦈".contains(ch) {
+        return None;
+    }
+    Some(c)
+}
+
+/// An argument's text without its delimiters (`{x}`, `[x]`); malformed input such as a
+/// one-character argument yields what is left rather than panicking.
+fn unbrace(s: &str) -> &str {
+    let s = s.strip_prefix(['{', '[']).unwrap_or(s);
+    s.strip_suffix(['}', ']']).unwrap_or(s)
+}
+
+/// A body that Typst would read as one symbol: an identifier, a shorthand or an escape.
+fn lone_symbol(body: &str) -> bool {
+    !body.is_empty() && !body.contains(|c: char| c.is_whitespace() || "()[]\"#,".contains(c)) || (body.starts_with('\\') && body.chars().count() == 2)
+}
+
+/// The arrow of amsmath's and mathtools' extensible arrows (mitex's `arrow-handle` list).
+fn x_arrow(name: &str) -> Option<&'static str> {
+    const ARROWS: &[(&str, &str)] = &[
+        ("xleftarrow", "arrow.l"), ("xrightarrow", "arrow.r"), ("xLeftarrow", "arrow.l.double"),
+        ("xRightarrow", "arrow.r.double"), ("xleftrightarrow", "arrow.l.r"),
+        ("xLeftrightarrow", "arrow.l.r.double"), ("xhookleftarrow", "arrow.l.hook"),
+        ("xhookrightarrow", "arrow.r.hook"), ("xtwoheadleftarrow", "arrow.l.twohead"),
+        ("xtwoheadrightarrow", "arrow.r.twohead"), ("xleftharpoonup", "harpoon.lt"),
+        ("xrightharpoonup", "harpoon.rt"), ("xleftharpoondown", "harpoon.lb"),
+        ("xrightharpoondown", "harpoon.rb"), ("xleftrightharpoons", "harpoons.ltrb"),
+        ("xrightleftharpoons", "harpoons.rtlb"), ("xtofrom", "arrows.rl"), ("xmapsto", "arrow.r.bar"),
+        ("xlongequal", "eq"),
+    ];
+    let (_, sym) = ARROWS.iter().find(|(n, _)| *n == name)?;
+    typst_sym_char_raw(sym)
+}
+
+fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
+    let mut parts = name.splitn(2, '.');
+    let head = parts.next()?;
+    let rest = parts.next().unwrap_or("");
+    let codex::Def::Module(sym) = codex::ROOT.get("sym")?.def else { return None };
+    let codex::Def::Symbol(s) = sym.get(head)?.def else { return None };
+    s.get(codex::ModifierSet::from_raw_dotted(rest)).map(|(c, _)| c)
+}
+
+/// Typst's predefined math operators (typst-library math/op.rs): name -> (text, limits).
+fn typst_op(name: &str) -> Option<(&'static str, bool)> {
+    const OPS: &[(&str, &str, bool)] = &[
+        ("arccos", "arccos", false), ("arcsin", "arcsin", false), ("arctan", "arctan", false),
+        ("arg", "arg", false), ("cos", "cos", false), ("cosh", "cosh", false), ("cot", "cot", false),
+        ("coth", "coth", false), ("csc", "csc", false), ("csch", "csch", false), ("ctg", "ctg", false),
+        ("deg", "deg", false), ("det", "det", true), ("dim", "dim", false), ("exp", "exp", false),
+        ("gcd", "gcd", true), ("lcm", "lcm", true), ("hom", "hom", false), ("id", "id", false),
+        ("im", "im", false), ("inf", "inf", true), ("ker", "ker", false), ("lg", "lg", false),
+        ("lim", "lim", true), ("liminf", "lim inf", true), ("limsup", "lim sup", true),
+        ("ln", "ln", false), ("log", "log", false), ("max", "max", true), ("min", "min", true),
+        ("mod", "mod", false), ("Pr", "Pr", true), ("sec", "sec", false), ("sech", "sech", false),
+        ("sin", "sin", false), ("sinc", "sinc", false), ("sinh", "sinh", false), ("sup", "sup", true),
+        ("tan", "tan", false), ("tanh", "tanh", false), ("tg", "tg", false), ("tr", "tr", false),
+    ];
+    OPS.iter().find(|o| o.0 == name).map(|o| (o.1, o.2))
+}
+
+/// Map from mitex CST offsets to offsets in the original LaTeX, from the parser's record
+/// of where each token was read (`TokenOrigin`). mitex's lexer is not offset-faithful:
+/// a `\\begin{env}` / `\\end{env}` token carries only `env` as its text (it is widened to the
+/// whole `\\begin{env}` here), and macro expansion splices in tokens of the macro's
+/// definition and its arguments, which keep their own places in the input. Tokens of
+/// built-in macros, which are not in the input, get an empty range where the last placed
+/// token ended.
+pub struct OffsetMap {
+    toks: Vec<(u32, u32, u32, u32)>, // cst_start, cst_end, orig_start, orig_end
+    /// `backward[i]`: how many of tokens 1..i start before the previous token ends in
+    /// the source (a reordered macro argument, a macro body replayed after its use).
+    backward: Vec<u32>,
+}
+
+impl OffsetMap {
+    pub fn new(input: &str, root: &SyntaxNode, origins: &[mitex_parser::TokenOrigin]) -> Self {
+        let env_names: std::collections::HashSet<u32> = root
+            .descendants_with_tokens()
+            .filter_map(|e| {
+                let t = e.as_token()?;
+                let pk = t.parent().map(|p| p.kind());
+                (matches!(pk, Some(LatexSyntaxKind::ItemBegin | LatexSyntaxKind::ItemEnd))
+                    && t.kind() == LatexSyntaxKind::TokenCommandSym)
+                    .then(|| t.text_range().start().into())
+            })
+            .collect();
+        let mut toks = Vec::with_capacity(origins.len());
+        let mut last = 0u32;
+        for o in origins {
+            if o.len == 0 {
+                continue;
+            }
+            let (cs, ce) = (o.cst, o.cst + o.len);
+            let (os, oe) = match o.input {
+                Some(os) if env_names.contains(&cs) => {
+                    let (a, b) = (os as usize, (os + o.len) as usize);
+                    let st = input[..a].rfind('\\').unwrap_or(a);
+                    let en = input[b..].find('}').map_or(b, |q| b + q + 1);
+                    (st as u32, en as u32)
+                }
+                Some(os) => (os, os + o.len),
+                None => (last, last),
+            };
+            last = oe;
+            toks.push((cs, ce, os, oe));
+        }
+        let mut backward = Vec::with_capacity(toks.len() + 1);
+        backward.push(0);
+        for i in 0..toks.len() {
+            let back = i > 0 && toks[i].2 < toks[i - 1].3;
+            backward.push(backward[i] + u32::from(back));
+        }
+        OffsetMap { toks, backward }
+    }
+
+    /// Whether the tokens of CST range [c0, c1) appear in the source in the same order,
+    /// so that the range from the first one's start to the last one's end is honest.
+    pub fn in_order(&self, c0: u32, c1: u32) -> bool {
+        let i0 = self.toks.partition_point(|t| t.0 <= c0);
+        let i1 = self.toks.partition_point(|t| t.0 < c1);
+        // tokens i0..i1 (exclusive) follow the first token of the range
+        i1 <= i0 || self.backward[i1] == self.backward[i0]
+    }
+
+    /// Token containing `off` (tokens are disjoint and sorted by CST start).
+    fn find_start(&self, off: u32) -> Option<&(u32, u32, u32, u32)> {
+        let i = self.toks.partition_point(|t| t.0 <= off);
+        if i == 0 { return None; }
+        let t = &self.toks[i - 1];
+        (off < t.1).then_some(t)
+    }
+
+    fn find_end(&self, off: u32) -> Option<&(u32, u32, u32, u32)> {
+        let i = self.toks.partition_point(|t| t.0 < off);
+        if i == 0 { return None; }
+        let t = &self.toks[i - 1];
+        (off <= t.1).then_some(t)
+    }
+
+    pub fn start(&self, off: u32) -> u32 {
+        match self.find_start(off) {
+            Some(&(cs, ce, os, oe)) if ce - cs == oe - os => os + (off - cs),
+            Some(&(_, _, os, _)) => os,
+            None => self.toks.last().map(|t| t.3).unwrap_or(off),
+        }
+    }
+
+    pub fn end(&self, off: u32) -> u32 {
+        match self.find_end(off) {
+            Some(&(cs, ce, os, oe)) if ce - cs == oe - os => os + (off - cs),
+            Some(&(_, _, _, oe)) => oe,
+            None => self.start(off),
+        }
+    }
+}
+
+/// LaTeX converted to Typst math markup. `map` is in CST offsets; `offsets` takes them
+/// back to the LaTeX source.
+pub(crate) struct Converted {
+    pub typst: String,
+    pub map: Vec<SpanRec>,
+    pub tree: SyntaxNode,
+    pub offsets: OffsetMap,
+}
+
+pub(crate) enum ConvertFailure {
+    /// The input ran out of a hardening limit (macro budget, nesting depth).
+    Limit(mitex_parser::ParseLimit),
+    /// The LaTeX is not understood (unknown command, malformed construct).
+    Convert(String),
+}
+
+/// The class Typst would infer for a command's symbol: its shorthand or `sym` character.
+fn sym_char(name: &str) -> Option<char> {
+    let alias = crate::spec::spec()
+        .get_cmd(name)
+        .and_then(|c| c.alias.as_deref())
+        .unwrap_or(name);
+    if let Some((_, c)) = typst::syntax::ast::MathShorthand::LIST.iter().find(|(k, _)| *k == alias) {
+        return Some(*c);
+    }
+    let s = typst_sym_char_raw(alias)?;
+    let mut it = s.chars();
+    let c = it.next()?;
+    it.next().is_none().then_some(c)
+}
+
+/// Convert LaTeX math (a `MathTex` body, display style) to Typst math markup with a
+/// source map, under the parser's hardening limits.
+pub(crate) fn convert(input: &str) -> Result<Converted, ConvertFailure> {
+    let spec = crate::spec::spec();
+    let (node, origins) = mitex_parser::parse_limited(input, spec.clone()).map_err(ConvertFailure::Limit)?;
+    let offsets = OffsetMap::new(input, &node, &origins);
+    let mut ctx = Converter::new(LaTeXMode::Math);
+    ctx.tex = crate::texspace::analyze(&node, &sym_char);
+    let mut out = Out::default();
+    // Manim sets a MathTex body in `align*`: a body with several rows gets its row model
+    fn row_break(n: &SyntaxNode) -> bool {
+        n.children_with_tokens().any(|c| match c {
+            rowan::NodeOrToken::Node(c) => c.kind() == LatexSyntaxKind::ItemNewLine || (c.kind() == LatexSyntaxKind::ItemText && row_break(&c)),
+            rowan::NodeOrToken::Token(t) => t.kind() == LatexSyntaxKind::ItemNewLine,
+        })
+    }
+    if row_break(&node) {
+        out.buf.push_str(ALIGN_STRUT);
+        ctx.strut_end = Some(out.buf.len());
+    }
+    ctx.convert(&mut out, LatexSyntaxElem::Node(node.clone()), spec)
+        .map_err(|e| ConvertFailure::Convert(e.to_string()))?;
+    Ok(Converted { typst: out.buf, map: out.map, tree: node, offsets })
+}
