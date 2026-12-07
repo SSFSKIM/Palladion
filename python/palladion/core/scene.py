@@ -588,21 +588,4 @@ class _Emitter:
                                                     or e.index >= len(self.s._inputs)):
                 raise ValueError(f"{e!r} is not a runtime input declared by this scene "
                                  "(declare it with Scene.runtime_input)")
-        NONE = Graph.NONE
-        offs = []
-        index = {id(e): i for i, e in enumerate(self.graph.nodes)}
-        for e in self.graph.nodes:
-            a = [index[id(x)] for x in e.args] + [NONE] * (3 - len(e.args))
-            fb.ExprNodeStart(b)
-            fb.ExprNodeAddOp(b, e.op)
-            fb.ExprNodeAddType(b, e.type)
-            fb.ExprNodeAddA(b, a[0])
-            fb.ExprNodeAddB(b, a[1])
-            fb.ExprNodeAddC(b, a[2])
-            fb.ExprNodeAddValue(b, e.value)
-            fb.ExprNodeAddIndex(b, e.index)
-            offs.append(fb.ExprNodeEnd(b))
-        vec = self.vector(fb.ExprGraphStartNodesVector, offs)
-        fb.ExprGraphStart(b)
-        fb.ExprGraphAddNodes(b, vec)
-        return fb.ExprGraphEnd(b)
+        return self.graph.write(b)

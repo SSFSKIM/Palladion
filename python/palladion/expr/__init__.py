@@ -9,6 +9,14 @@ Leaves: `time()` (absolute scene time in seconds), `param(i)` (a domain paramete
 whose meaning the consumer states: a curve's t, a surface's u and v, a rate
 function's progress), runtime inputs (`Scene.runtime_input`), and constants.
 
+`loop(count, init, body)` is a bounded loop with a constant trip count, one node
+however many iterations (C1 FD4): a sum of 200 terms stays small, where a Python
+`for` over traced values unrolls into 200 copies of its body.
+
+Every op the tracer emits has the semantics of the operation table (cpp/eval:
+`pld-ir ops`), which follows NumPy where a NumPy function maps onto an op; the
+constant evaluator behind `float()` applies the same rules.
+
 The float/bool escape rule (root I1): `float()`, `int()` and `bool()` succeed on a
 constant expression and raise `TIME_VARYING_READ` or `RUNTIME_INPUT_READ` on a value
 that varies with time or a runtime input, before the script can branch on it.
@@ -34,7 +42,8 @@ from palladion.ir.schema_fb import ExprType as Type
 __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
-    "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph",
+    "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
+    "summation",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -67,7 +76,7 @@ class Expr:
     """An ExprIR node. Build with the module's functions and Python operators."""
 
     __slots__ = ("op", "type", "args", "value", "index", "owner", "has_time", "has_runtime_input", "has_param",
-                 "__weakref__")
+                 "has_loop", "__weakref__")
     __array_priority__ = 1000  # numpy defers binary operators to Expr
 
     op: int
@@ -89,11 +98,19 @@ class Expr:
         e.has_time = op == Op.Time or any(a.has_time for a in args)
         e.has_runtime_input = op == Op.RuntimeInput or any(a.has_runtime_input for a in args)
         e.has_param = op == Op.Param or any(a.has_param for a in args)
+        # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
+        # initial values belong to the enclosing body.
+        if op in (Op.LoopIndex, Op.LoopState):
+            e.has_loop = True
+        elif op == Op.Loop:
+            e.has_loop = any(a.has_loop for a in args[:len(args) // 2])
+        else:
+            e.has_loop = any(a.has_loop for a in args)
         _INTERN[key] = e
         return e
 
     def __setattr__(self, name, value):
-        if hasattr(self, "has_param"):  # fully built: immutable
+        if hasattr(self, "has_loop"):  # fully built: immutable
             raise AttributeError("an Expr is immutable")
         object.__setattr__(self, name, value)
 
@@ -101,8 +118,15 @@ class Expr:
         name = _OP_NAMES[self.op]
         if self.op == Op.Const:
             return repr(self.value)
-        if self.op in (Op.Param, Op.RuntimeInput):
+        if self.op in (Op.Param, Op.RuntimeInput, Op.LoopState):
             return f"{name}({self.index})"
+        if self.op == Op.LoopIndex:
+            return "loop_index"
+        if self.op == Op.Loop:
+            m = len(self.args) // 2
+            return f"Loop({self.index}, init={self.args[:m]!r}, update={self.args[m:]!r})"
+        if self.op == Op.LoopResult:
+            return f"LoopResult({self.args[0]!r}, {self.index})"
         if self.op == Op.Time:
             return "time"
         return f"{name}({', '.join(map(repr, self.args))})"
@@ -118,6 +142,9 @@ class Expr:
                                   file, line)
         if self.has_param:
             raise TypeError(f"{what} of an expression of a domain parameter ({self!r}): it has no single value")
+        if self.has_loop:
+            raise TypeError(f"{what} of an expression of a loop variable: it differs per iteration "
+                            "(use where() instead of a Python if)")
         return _evaluate(self)
 
     def __float__(self) -> float:
@@ -330,6 +357,106 @@ ARRAY_FUNCTIONS: dict[Callable, Callable] = {
 }
 
 
+# -- bounded loops (C1 FD4) ---------------------------------------------------------
+
+_ACTIVE_LOOPS: list[object] = []  # loops whose bodies are being traced, innermost last
+
+
+def loop(count: int, init, body: Callable):
+    """Runs `body(k, *state)` for k = 0, 1, ..., count - 1, starting from `init` (a
+    value, or a tuple of values: the state), and returns the final state in the same
+    shape. `k` is the iteration number as a number; the body returns the next state.
+
+    The loop is one node of the graph whatever `count` is; a Python `for` over traced
+    values unrolls instead. The body may read anything in scope, an enclosing loop's
+    `k` and state included; it may not branch on `k` in Python (use `where()`).
+    """
+    if isinstance(count, bool) or not isinstance(count, (int, np.integer)) or not 0 <= count < 2 ** 24:
+        raise ValueError(f"a loop's trip count is a constant integer in [0, 2^24), not {count!r}")
+    single = not isinstance(init, (tuple, list))
+    inits = [lift(v) for v in ((init,) if single else init)]
+    if not inits:
+        raise ValueError("a loop carries at least one state")
+    token = object()
+    k = Expr(Op.LoopIndex, Type.F64, owner=token)
+    states = [Expr(Op.LoopState, v.type, (), 0.0, j, token) for j, v in enumerate(inits)]
+    _ACTIVE_LOOPS.append(token)
+    try:
+        out = body(k, *states)
+    finally:
+        _ACTIVE_LOOPS.pop()
+    outs = tuple(out) if isinstance(out, (tuple, list)) else (out,)
+    if len(outs) != len(inits):
+        raise ValueError(f"the loop body returned {len(outs)} value(s) for a state of {len(inits)}")
+    updates = [lift(u) for u in outs]
+    for j, (i, u) in enumerate(zip(inits, updates)):
+        if i.type != u.type:
+            raise TypeError(f"state {j}: the body returns a {'boolean' if u.type == Type.Bool else 'number'} "
+                            f"for a {'boolean' if i.type == Type.Bool else 'number'}")
+    # A loop leaf always means the innermost loop, so an enclosing loop's k or state
+    # read in the body is carried in as a state of this loop.
+    outer = [x for x in _free_leaves(updates) if x.owner is not token]
+    for x in outer:
+        if not any(x.owner is t for t in _ACTIVE_LOOPS):
+            raise ValueError("a loop variable is used outside its loop")
+    m = len(inits)
+    mapping = {id(k): Expr(Op.LoopIndex, Type.F64)}
+    for j, st in enumerate(states):
+        mapping[id(st)] = Expr(Op.LoopState, st.type, (), 0.0, j)
+    for i, x in enumerate(outer):
+        mapping[id(x)] = Expr(Op.LoopState, x.type, (), 0.0, m + i)
+    new_updates = _substitute(updates, mapping) + [mapping[id(x)] for x in outer]
+    node = Expr(Op.Loop, Type.Tuple, tuple(inits + outer + new_updates), 0.0, int(count))
+    results = tuple(Expr(Op.LoopResult, v.type, (node,), 0.0, j) for j, v in enumerate(inits))
+    return results[0] if single else results
+
+
+def summation(count: int, term: Callable) -> Expr:
+    """`term(0) + term(1) + ... + term(count - 1)`, as one loop; `term` takes k."""
+    return loop(count, 0.0, lambda k, s: s + term(k))
+
+
+def _reach(e: Expr) -> tuple[Expr, ...]:
+    """What a node's value reads in its own context: a loop's initial values only."""
+    return e.args[:len(e.args) // 2] if e.op == Op.Loop else e.args
+
+
+def _free_leaves(roots) -> list[Expr]:
+    """The unbound loop leaves `roots` read, in order of first appearance."""
+    out, seen, stack = [], set(), list(reversed(roots))
+    while stack:
+        e = stack.pop()
+        if id(e) in seen or not e.has_loop:
+            continue
+        seen.add(id(e))
+        if e.op in (Op.LoopIndex, Op.LoopState):
+            out.append(e)
+        stack.extend(reversed(_reach(e)))
+    return out
+
+
+def _substitute(roots, mapping: dict[int, Expr]) -> list[Expr]:
+    """`roots` with the leaves in `mapping` replaced (iteratively: bodies can be deep)."""
+    done: dict[int, Expr] = {}
+    stack = [(r, False) for r in reversed(roots)]
+    while stack:
+        e, ready = stack.pop()
+        if id(e) in done:
+            continue
+        if id(e) in mapping:
+            done[id(e)] = mapping[id(e)]
+        elif not e.has_loop:
+            done[id(e)] = e
+        elif not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in _reach(e) if id(a) not in done)
+        else:
+            reach = _reach(e)
+            args = tuple(done[id(a)] for a in reach) + e.args[len(reach):]
+            done[id(e)] = e if args == e.args else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+    return [done[id(r)] for r in roots]
+
+
 def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
     """Calls `fn(param(0), ..., param(arity - 1))` and returns its outputs as Exprs
     (one per component; a number becomes a constant). A function that cannot be
@@ -341,25 +468,80 @@ def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
 
 
 # -- constant evaluation, for float() of a constant -----------------------------
+# The operation table's value rules (cpp/eval/src/expr_ops.cpp) in NumPy float64:
+# IEEE arithmetic, C's libm, NaN-propagating minimum and maximum. A test checks
+# them against the C++ evaluator (cpp/eval/tests/py).
+
+_f = np.float64
+
+
+def _min(a, b):
+    return np.minimum(_f(a), _f(b))
+
+
+def _max(a, b):
+    return np.maximum(_f(a), _f(b))
+
 
 _EVAL = {
-    Op.Add: lambda a, b: a + b, Op.Sub: lambda a, b: a - b, Op.Mul: lambda a, b: a * b,
-    Op.Div: lambda a, b: a / b if b != 0 else math.copysign(math.inf, a) * math.copysign(1.0, b) if a != 0 else math.nan,
-    Op.Neg: lambda a: -a, Op.Pow: lambda a, b: math.pow(a, b),
-    Op.Sin: math.sin, Op.Cos: math.cos, Op.Tan: math.tan, Op.Asin: math.asin, Op.Acos: math.acos,
-    Op.Atan: math.atan, Op.Atan2: math.atan2, Op.Sinh: math.sinh, Op.Cosh: math.cosh, Op.Tanh: math.tanh,
-    Op.Exp: math.exp, Op.Log: math.log, Op.Sqrt: math.sqrt, Op.Abs: abs, Op.Floor: lambda a: float(math.floor(a)),
-    Op.Ceil: lambda a: float(math.ceil(a)), Op.Min: min, Op.Max: max,
-    Op.Lt: lambda a, b: float(a < b), Op.Le: lambda a, b: float(a <= b), Op.Eq: lambda a, b: float(a == b),
-    Op.Not: lambda a: float(not a), Op.And: lambda a, b: float(bool(a) and bool(b)),
-    Op.Or: lambda a, b: float(bool(a) or bool(b)), Op.Select: lambda c, a, b: a if c else b,
+    Op.Add: lambda a, b: _f(a) + _f(b), Op.Sub: lambda a, b: _f(a) - _f(b), Op.Mul: lambda a, b: _f(a) * _f(b),
+    Op.Div: lambda a, b: np.true_divide(_f(a), _f(b)), Op.Neg: lambda a: -_f(a),
+    Op.Pow: lambda a, b: np.power(_f(a), _f(b)),
+    Op.Sin: np.sin, Op.Cos: np.cos, Op.Tan: np.tan, Op.Asin: np.arcsin, Op.Acos: np.arccos, Op.Atan: np.arctan,
+    Op.Atan2: np.arctan2, Op.Sinh: np.sinh, Op.Cosh: np.cosh, Op.Tanh: np.tanh, Op.Exp: np.exp, Op.Log: np.log,
+    Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
+    Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
+    Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
+    Op.Or: lambda a, b: _f(a != 0 or b != 0),
 }
 
 
 def _evaluate(e: Expr) -> float:
-    if e.op == Op.Const:
-        return e.value
-    return _EVAL[e.op](*(_evaluate(a) for a in e.args))
+    """The value of an expression with no free variable (time, inputs, parameters
+    and loop leaves bound inside their loops only)."""
+    with np.errstate(all="ignore"):
+        return float(_Eval().value(e, None))
+
+
+class _Eval:
+    def __init__(self) -> None:
+        self.memo: dict[int, np.float64] = {}  # nodes that read no loop leaf
+
+    def value(self, e: Expr, frame) -> np.float64:
+        """`frame` is (k, states, memo) inside a loop's iteration, else None."""
+        free = e.has_loop
+        memo = frame[2] if free else self.memo
+        v = memo.get(id(e))
+        if v is not None:
+            return v
+        if e.op == Op.Const:
+            v = _f(e.value)
+        elif e.op == Op.LoopIndex:
+            v = _f(frame[0])
+        elif e.op == Op.LoopState:
+            v = frame[1][e.index]
+        elif e.op == Op.Select:
+            c = self.value(e.args[0], frame)
+            v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
+        elif e.op == Op.LoopResult:
+            v = self.loop(e.args[0], frame)[e.index]
+        else:
+            v = _f(_EVAL[e.op](*(self.value(a, frame) for a in e.args)))
+        memo[id(e)] = v
+        return v
+
+    def loop(self, e: Expr, frame) -> list:
+        memo = frame[2] if e.has_loop else self.memo
+        key = ("loop", id(e))
+        states = memo.get(key)
+        if states is None:
+            m = len(e.args) // 2
+            states = [self.value(a, frame) for a in e.args[:m]]
+            for k in range(e.index):
+                inner = (k, states, {})
+                states = [self.value(a, inner) for a in e.args[m:]]
+            memo[key] = states
+        return states
 
 
 class Graph:
@@ -367,6 +549,48 @@ class Graph:
     adding `e` and its operands in topological order the first time."""
 
     NONE = 0xFFFFFFFF
+
+    def write(self, b) -> int:
+        """Writes the nodes as an ExprGraph table into the FlatBuffers builder `b`."""
+        from palladion.ir import schema_fb as fb
+
+        index = self._index
+        offs = []
+        for e in self.nodes:
+            if e.op in (Op.LoopIndex, Op.LoopState) and e.owner is not None:
+                raise ValueError("a loop variable is used outside its loop")
+            ops = [index[id(x)] for x in e.args]
+            variadic = e.op == Op.Loop
+            args = b.CreateNumpyVector(np.asarray(ops, dtype=np.uint32)) if variadic else None
+            slots = [self.NONE] * 3 if variadic else ops + [self.NONE] * (3 - len(ops))
+            fb.ExprNodeStart(b)
+            fb.ExprNodeAddOp(b, e.op)
+            fb.ExprNodeAddType(b, e.type)
+            fb.ExprNodeAddA(b, slots[0])
+            fb.ExprNodeAddB(b, slots[1])
+            fb.ExprNodeAddC(b, slots[2])
+            fb.ExprNodeAddValue(b, e.value)
+            fb.ExprNodeAddIndex(b, e.index)
+            if args is not None:
+                fb.ExprNodeAddArgs(b, args)
+            offs.append(fb.ExprNodeEnd(b))
+        fb.ExprGraphStartNodesVector(b, len(offs))
+        for off in reversed(offs):
+            b.PrependUOffsetTRelative(off)
+        vec = b.EndVector()
+        fb.ExprGraphStart(b)
+        fb.ExprGraphAddNodes(b, vec)
+        return fb.ExprGraphEnd(b)
+
+    def to_bytes(self) -> bytes:
+        """The graph as a buffer whose root is ExprGraph (the kernel-resource form,
+        and what `pld-ir eval` reads)."""
+        import flatbuffers
+
+        b = flatbuffers.Builder(1024)
+        b.ForceDefaults(True)
+        b.Finish(self.write(b))
+        return bytes(b.Output())
 
     def __init__(self) -> None:
         self.nodes: list[Expr] = []
