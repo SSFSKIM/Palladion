@@ -503,9 +503,9 @@ Hand-off inside Wave 0: `S1` publishes its resolve shader and a captured buffer 
 | `S3` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s3-findings.md` | `done` | follow-up `516e22b` on `spike/s3` (RHI header `spikes/s3/rhi/rhi.h` there; F9 is the composed stack on the L4); first round `6a5c4a1`; parent impact applied to root `I4`, `I5`, `I6` and `C1`, `C5`, `C7`, `C9` |
 | `S4` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s4-findings.md` | `done` | findings `b7bbecf` on `spike/s4`; parent impact applied to root `I5`, `A1`, `A5`, `C6` |
 | `S5` | `spike` | `docs/doperpowers/ledgers/2026-12-05-p1-s5-findings.md` | `done` | findings `e7e6721` on `spike/s5`; tolerance registered in `1334d5a` before any run; no parent impact |
-| `C1` | `composite` (`K0`–`K9`) | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` (on trunk: `K0`, `K4`, `K1.a`, `K2.a`, `K3.a`) | dispatched 2026-12-07; composite document 485c999 |
+| `C1` | `composite` (`K0`–`K9`) | `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md` | `in-flight` (complete: `K0`, `K1`, `K4`, `K5`, `K7`, `K8`; on trunk in part: `K2` to `K2.c`, `K3` to `K3.e`, `K6.a`; in flight: `K3.c`, `K2.d`, `K6.b`; `K9` dispatches after `K3.c`) | dispatched 2026-12-07; composite document 485c999; trunk at 7339aee |
 | `C2` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c2-2d-illustration.md` | `not-dispatched (blocked-by C1)` | — |
-| `C3` | `decompose` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` (its own composite) | `in-flight` (dispatched 2026-12-07; coverage table on trunk 0bcd121, `docs/doperpowers/ledgers/2026-12-05-p1-c3-coverage.md`; composite being written) | — |
+| `C3` | `composite` | `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` (its own composite) | `in-flight` (dispatched 2026-12-07; coverage table on trunk 0bcd121, `docs/doperpowers/ledgers/2026-12-05-p1-c3-coverage.md`; composite being written) | — |
 | `C4` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c4-frame-pipeline.md` | `not-dispatched (blocked-by C1)` | — |
 | `C5` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c5-tier1-3d.md` | `not-dispatched (blocked-by C1)` | — |
 | `C6` | `plan` | `docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md` | `in-flight` (M1 on trunk a3d3378, M2 7b2c57d) | dispatched 2026-12-07 |
