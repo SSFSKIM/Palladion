@@ -398,6 +398,26 @@ TEST_F(PlanCorpus, ALargeTableStreamsIntoTheHashAcrossItsBuffer) {
   expect_same(object_of<S::OverlayStep>(), buffer, "a large overlay step");
 }
 
+TEST_F(PlanCorpus, ARunAsLongAsTheHashBufferGoesStraightIntoTheHash) {
+  // An inline path whose verbs, one contiguous run, are one byte short of the
+  // 64 KiB buffer, exactly it and one byte over, after a pending header and before
+  // trailing fields.
+  namespace S = palladion::schema;
+  for (std::size_t n : {std::size_t(65535), std::size_t(65536), std::size_t(65537), std::size_t(3 * 65536 + 5)}) {
+    S::Draw2DT draw;
+    S::InlinePathT path;
+    path.verbs.assign(n, 1);
+    path.points = {S::Vec2f(1, 2)};
+    draw.geometry.Set(std::move(path));
+    draw.opacity = 0.25f;
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::Draw2D::Pack(fbb, &draw));
+    const std::vector<std::uint8_t> buffer(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+    expect_same(object_of<S::Draw2D>(), buffer, "verbs of " + std::to_string(n));
+  }
+}
+
 TEST(EncodingPlan, SelfCheckIsOnInDebugBuildsAndCanBeSet) {
   const bool was = self_check();
 #ifndef NDEBUG

@@ -175,8 +175,9 @@ struct Checker {
   }
 
   void draw2d(const At& path, const S::Draw2D& d) {
-    if (!full) {  // what user data can trip: the transform
+    if (!full) {  // what user data can trip: the transform, and the path's fill rule
       if (const S::Affine2f* t = d.transform()) finite(path(".transform"), t->m()->data(), 6);
+      one_of(path(".fill_rule"), d.fill_rule(), {S::FillRule::NonZero, S::FillRule::EvenOdd});
       return;
     }
     if (member(path(".geometry"), d.geometry_type(), d.geometry(),
@@ -215,11 +216,14 @@ struct Checker {
   /// neither the camera nor the exposure shows in the frame.
   void view(const At& at, const S::ViewSection& v, bool tier1_empty) {
     const auto* steps = v.steps();
-    if (!full) {
+    if (!full) {  // what user data can trip: the camera's transform and its projection
       if (tier1_empty || steps == nullptr) return;  // the sentinel camera is the producer's
-      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i)
-        if (const S::Mat4f* m = steps->Get(i)->view_from_world())
-          finite(at(".steps")[i](".view_from_world"), m->m()->data(), 16);
+      const At all = at(".steps");
+      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
+        const S::CameraStep& c = *steps->Get(i);
+        if (const S::Mat4f* m = c.view_from_world()) finite(all[i](".view_from_world"), m->m()->data(), 16);
+        one_of(all[i](".projection"), c.projection(), {S::Projection::Perspective, S::Projection::Orthographic});
+      }
       return;
     }
     present(at(".background"), v.background());
@@ -279,15 +283,25 @@ struct Checker {
         const S::Tier1Draw& d = *t.draws()->Get(i);
         const At draw = draws[i];
         matrices(draw(".model"), d.model());
-        if (full) tier1_draw(draw, d);
+        if (full) {
+          tier1_draw(draw, d);
+        } else {  // what user data can trip: the domain and a kernel's grid
+          if (const S::KernelGeometry* k = d.geometry_as_KernelGeometry()) kernel_grid(draw(".geometry"), *k);
+          domain(draw(".domain"), d.domain());
+        }
       }
     if (has_cards)
       for (flatbuffers::uoffset_t i = 0; i < t.cards()->size(); ++i) {
         const At card = cards[i];
         matrices(card(".plane"), t.cards()->Get(i)->plane());
-        if (full) domain(card(".domain"), t.cards()->Get(i)->domain());
+        domain(card(".domain"), t.cards()->Get(i)->domain());
         draws2d(card(".draws"), t.cards()->Get(i)->draws());
       }
+  }
+
+  void kernel_grid(const At& geometry, const S::KernelGeometry& k) {
+    if (k.u_samples() < 2) fail(geometry(".u_samples"), "fewer than 2: one sample spans no cell");
+    if (k.v_samples() < 2) fail(geometry(".v_samples"), "fewer than 2: one sample spans no cell");
   }
 
   /// A Tier-1 draw's checks but its model's.
@@ -300,8 +314,7 @@ struct Checker {
         present(geometry(".kernel"), k->kernel());
         present(geometry(".domain"), k->domain());
         kernel_params(geometry(".params"), *k);
-        if (k->u_samples() < 2) fail(geometry(".u_samples"), "fewer than 2: one sample spans no cell");
-        if (k->v_samples() < 2) fail(geometry(".v_samples"), "fewer than 2: one sample spans no cell");
+        kernel_grid(geometry, *k);
       }
     }
     domain(at(".domain"), d.domain());
@@ -358,7 +371,10 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
 
 Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_t shutter_steps,
                               SnapshotChecks checks) {
-  if (checks == SnapshotChecks::Full) {
+  // A buffer its producer built verifies, unless it holds more tables than the
+  // verifier admits (a million): each takes at least 4 bytes, so only a buffer of
+  // 4 MB or more can, and that one is verified under either checks.
+  if (checks == SnapshotChecks::Full || buffer.size() >= 4'000'000) {
     flatbuffers::Verifier verifier(buffer.data(), buffer.size());
     if (!verifier.VerifyBuffer<S::FrameSnapshot>(nullptr)) {
       Diagnostics out;

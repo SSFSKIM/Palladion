@@ -143,3 +143,44 @@ def test_a_non_finite_transform_is_named_alike_with_the_full_check_and_without(t
     found = [d for d in diagnostics[False] if d["code"] == "SNAPSHOT_INVALID"]
     assert found, diagnostics[False]
     assert any(f": {field}: holds a non-finite entry" in d["message"] for d in found), found
+
+
+def unlisted(attr: str) -> Scene:
+    """A value the evaluator copies from the package, set to one no snapshot holds."""
+    s = Scene(fps=30)
+    s.timeline = s.beat(1.0)
+    if attr == "fill_rule":
+        p = square()
+        p.fill_opacity = 1.0
+        p.fill_rule = 7
+        s.add(p)
+    elif attr == "projection":
+        c = Camera()
+        c.projection = 7
+        s.add(c, mesh())
+    else:
+        m = mesh()
+        m.domain = 7
+        s.add(Camera(), m)
+    return s
+
+
+@pytest.mark.parametrize("attr, field", [
+    ("fill_rule", "overlay.steps[0].draws[0].fill_rule"),
+    ("projection", "view.steps[0].projection"),
+    ("domain", "tier1.draws[0].domain"),
+])
+def test_an_unlisted_value_from_the_package_is_named_alike_with_the_full_check_and_without(tmp_path, attr, field):
+    wire, pldn = tmp_path / "s.wire", tmp_path / "s.pldn"
+    unlisted(attr).write_wire(wire)
+    built = subprocess.run([PLD_IR, "build", str(wire), "-o", str(pldn)], capture_output=True, text=True)
+    if built.returncode != 0:  # the build refuses it: nothing reaches a snapshot
+        return
+    diagnostics = {}
+    for self_check in (True, False):
+        p = keys(pldn, "--frames", "0:1", self_check=self_check)
+        assert p.returncode != 0
+        diagnostics[self_check] = [json.loads(line) for line in p.stderr.splitlines() if line.startswith("{")]
+    assert diagnostics[True] == diagnostics[False]
+    assert any(d["code"] == "SNAPSHOT_INVALID" and f": {field}: 7, not a value a snapshot holds" in d["message"]
+               for d in diagnostics[False]), diagnostics[False]

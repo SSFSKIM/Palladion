@@ -237,6 +237,10 @@ const Compiler& compiled() {
   return *c;
 }
 
+constexpr std::size_t kHashBuffer = 64 * 1024;
+/// The most a struct writes through Sink::reserve; a larger one goes run by run.
+constexpr std::size_t kContiguous = 4096;
+
 /// Where the encoding goes: a growing vector, or BLAKE3 through a fixed buffer.
 class Sink {
  public:
@@ -421,6 +425,10 @@ class Encoder {
   }
 
   void structure(const StructPlan& plan, const std::uint8_t* p) {
+    if (plan.encoded_size > kContiguous) {  // a struct too large to write in one piece
+      for (const StructPlan::Run& r : plan.runs) out_.bytes((r.literal ? plan.literals.data() : p) + r.offset, r.length);
+      return;
+    }
     std::uint8_t* w = out_.reserve(plan.encoded_size);
     for (const StructPlan::Run& r : plan.runs) {
       std::memcpy(w, (r.literal ? plan.literals.data() : p) + r.offset, r.length);
@@ -451,7 +459,7 @@ Hash plan_hash(const TablePlan& plan, const flatbuffers::Table& table, std::span
   blake3_hasher h;
   blake3_hasher_init(&h);
   blake3_hasher_update(&h, domain.data(), domain.size());
-  std::uint8_t buffer[64 * 1024];
+  std::uint8_t buffer[kHashBuffer];
   Sink sink(h, buffer, sizeof buffer);
   Encoder(sink).table(plan, table);
   sink.finish();

@@ -10,7 +10,7 @@ The timed part holds the machine's measurement lock and the load average is
 recorded beside it. With --profile (Linux), each build is also sampled at 1 and 8
 steps by perf/tools/profile's SIGPROF sampler and the time split by category.
 
-    flock is taken inside; from a checkout root, inside tools/env:
+    The lock is taken inside. From a checkout root, inside tools/env:
     python3 perf/workloads/static_paths/measure.py \\
         --pld-ir before=<old pld-ir> --pld-ir after=build/release/cpp/ir/pld-ir [--profile]
 """
@@ -93,9 +93,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
         built = scenes(tmp, next(iter(builds.values())))
-        lock = open(a.lock, "a") if os.path.exists(os.path.dirname(a.lock)) else None
-        if lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        os.makedirs(os.path.dirname(os.path.abspath(a.lock)), exist_ok=True)
+        lock = open(a.lock, "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
         load_before = os.getloadavg()
         rows = []
         for scene, pldn in built.items():
@@ -116,10 +116,9 @@ def main() -> int:
                     rows.append(row)
                     print(json.dumps(row), flush=True)
         load_after = os.getloadavg()
-        if lock:
-            lock.close()
+        lock.close()
     print(json.dumps({"loadavg_before": load_before, "loadavg_after": load_after, "cpus": os.cpu_count(),
-                      "lock": a.lock if lock else None}))
+                      "lock": a.lock}))
     return 0
 
 

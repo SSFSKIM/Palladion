@@ -298,14 +298,8 @@ std::vector<std::uint8_t> canonical_encoding(const reflection::Object& type, con
 
 Hash canonical_hash(const reflection::Object& type, const flatbuffers::Table& table) {
   const auto domain = std::span(reinterpret_cast<const std::uint8_t*>(kDomain.data()), kDomain.size());
-  if (const detail::TablePlan* plan = detail::table_plan(type)) {
-    if (self_check()) {
-      std::vector<std::uint8_t> planned;
-      detail::plan_encode(*plan, table, planned);
-      check_plan(type, table, planned);
-    }
-    return detail::plan_hash(*plan, table, domain);
-  }
+  const detail::TablePlan* plan = detail::table_plan(type);
+  if (plan != nullptr && !self_check()) return detail::plan_hash(*plan, table, domain);
   const std::vector<std::uint8_t> enc = reflective_canonical_encoding(type, table);
   blake3_hasher h;
   blake3_hasher_init(&h);
@@ -313,6 +307,11 @@ Hash canonical_hash(const reflection::Object& type, const flatbuffers::Table& ta
   blake3_hasher_update(&h, enc.data(), enc.size());
   Hash out;
   blake3_hasher_finalize(&h, out.bytes.data(), out.bytes.size());
+  if (plan != nullptr && detail::plan_hash(*plan, table, domain) != out) {  // under self_check()
+    std::fprintf(stderr, "palladion: the canonical hash by plan of %s differs from the reflective encoder's\n",
+                 type.name()->c_str());
+    std::abort();
+  }
   return out;
 }
 
