@@ -347,10 +347,11 @@ TEST(Captures, DISABLED_ShardCost) {
       s.base(members.back(), P::Translation, constant({double(k) * 0.01, 0, 0}));
     }
     std::vector<std::uint32_t> lanes;
+    // One read entry per box component, as the SDK writes them (a read target once).
+    const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
     for (std::uint32_t k = 0; k < n; ++k) {
       const auto lead = s.frames(k), run = s.frames(10);
       lanes.push_back(s.seq({lead, run}));
-      const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
       progress(s, members[k], P::Translation, run,
                {cx + (s.b.param(1) - cx) * (1.0 - s.b.param(0) * 0.5), s.b.param(2), s.b.param(3)});
     }
