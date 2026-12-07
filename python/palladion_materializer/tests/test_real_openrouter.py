@@ -85,7 +85,7 @@ def wrangler_delete(bucket: str, key: str) -> None:
 def forget_relay(cid: str) -> None:
     """Delete what the relay holds for a client id (it is no lock entry's)."""
     rec = relay().deliveries(cid)
-    keys = [d["key"] for d in rec["deliveries"]] + [f"expect/{cid}.json"]
+    keys = [d["key"] for d in rec["deliveries"]] + [f"expect/{cid}.json", f"pending/{cid}.json"]
     if rec.get("archive"):
         keys += [f"content/{cid}", f"archive/{cid}.json"]
     for k in keys:
