@@ -414,7 +414,7 @@ TEST(Captures, AShardLateInAChainRendersAsFromFrameZero) {
   // Four threads on one fresh evaluator, each from the end down, interleaved.
   auto threaded = evaluator(*built);
   ASSERT_TRUE(threaded);
-  std::vector<std::vector<std::uint8_t>> mine(std::size_t(frames));
+  std::vector<std::vector<std::uint8_t>> mine(static_cast<std::size_t>(frames));
   std::vector<std::thread> pool;
   for (std::int64_t k = 0; k < 4; ++k)
     pool.emplace_back([&, k] {
