@@ -43,6 +43,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <thread>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -466,6 +467,7 @@ public:
         if (lastSerial) wait(lastSerial);
         drainFeedback(lastSerial);  // the GPU errors of every submission
         collect();
+        awaitMetalsReleases();
         if (serializer && !cachePath.empty()) {
             // Written beside, then moved over the old archive: a reader never sees half of one.
             NSString* tmp = [NSString stringWithFormat:@"%s.%d.tmp", cachePath.c_str(), getpid()];
@@ -480,6 +482,29 @@ public:
                              written ? "replacing it" : "writing it", code);
             }
         }
+    }
+
+    // Metal's completion and submission queues drop their holds on the queue, the command allocators and buffers and
+    // the residency set in blocks that can run after the completion `wait` saw. A block holding the last reference
+    // would deallocate the object on Metal's thread with no pool in place, where its dealloc autoreleases (the pools
+    // test caught it under load). So the destructor waits, up to 2 s, until only the device's own references remain:
+    // one on each object, and the queue's on the residency set (retain counts measured idle on macOS 27). Its release
+    // is then the last, inside the destroying delete's pool. The counts are a hint only: past the bound the device goes
+    // on, and a count that drops early releases as before. Under the debug layer the device holds the layer's wrappers,
+    // whose counts do not show Metal's holds on the objects inside them, so there the race remains.
+    void awaitMetalsReleases() {
+        auto count = [](__unsafe_unretained id o) { return o ? CFGetRetainCount((__bridge CFTypeRef)o) : CFIndex(0); };
+        auto held = [&] {
+            if (count(queue) > 1 || count(residency) > (queue ? 2 : 1)) return true;
+            for (size_t i = 0; i < freeAllocators.size(); ++i)
+                if (count(freeAllocators[i]) > 1) return true;
+            for (size_t i = 0; i < freeCommandBuffers.size(); ++i)
+                if (count(freeCommandBuffers[i]) > 1) return true;
+            return false;
+        };
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (held() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
 
     // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes, one per SubmitSerial. The

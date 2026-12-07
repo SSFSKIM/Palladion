@@ -432,9 +432,11 @@ TEST_F(MetalPools, NoThreadMissesAPool) {
         std::string output = runChild(metalEnv, status);
         // A pool missing from the backend's code reports on every run: it is per call and per frame. Metal has one
         // source of its own that does not: when a device is destroyed just after its last submission completes, the
-        // IOGPU completion-notification block that holds that submission's queue and allocator can be the last to
+        // IOGPU completion and submission blocks that hold that submission's queue and allocator can be the last to
         // release them, and they are deallocated on Metal's thread with no pool in place (seen on a heavily loaded
-        // host). The gate's hosts are shared, so a child that reports runs once more, and only two reporting runs fail.
+        // host). The device waits for those releases (MtlDev::awaitMetalsReleases), which ends it as the renderer
+        // runs; under the debug layer it cannot see them. So a child that reports runs once more, and only two
+        // reporting runs fail.
         std::string first;
         if (reports(output)) {
             first = output.substr(0, 4000);
