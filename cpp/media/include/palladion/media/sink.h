@@ -23,6 +23,7 @@
 // reads the target, in the encoder record() was given.
 #pragma once
 
+#include "palladion/media/process.h"
 #include "palladion/media/video.h"
 #include "palladion/rhi/rhi.h"
 
@@ -92,7 +93,7 @@ enum class SinkFault : uint8_t {
 struct HardwareSinkOptions {
     VideoFormat format;
     std::string output;               // the MP4 file written (HEVC Main, 8-bit, 4:2:0, kVideoTags)
-    std::string ffmpeg = "ffmpeg";    // the pinned binary (tools/env puts it on PATH), run as the muxer
+    std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
     uint32_t keyframeInterval = 0;    // frames between key frames (0: two seconds)
     double quality = 0.8;             // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]
     uint32_t qp = 20;                 // NVENC's constant QP
@@ -119,7 +120,7 @@ enum class FrameLayout : uint8_t {
 struct ReadbackSinkOptions {
     VideoFormat format;
     std::string output;               // the file written by ffmpeg
-    std::string ffmpeg = "ffmpeg";
+    std::string ffmpeg = pinnedTool("ffmpeg");
     // The layout read back and given to ffmpeg: the GPU's NV12 (tagged with kVideoTags), or the target's RGBA8.
     FrameLayout layout = FrameLayout::Nv12;
     // The ffmpeg encoder and its options for the frames read back; empty: FFV1 (lossless; output in Matroska), in

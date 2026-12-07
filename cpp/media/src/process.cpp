@@ -1,6 +1,7 @@
 #include "palladion/media/process.h"
 
 #include <cerrno>
+#include <cstdlib>
 #include <condition_variable>
 #include <csignal>
 #include <cstring>
@@ -286,6 +287,14 @@ RunResult run(const std::string& exe, const std::vector<std::string>& args) {
     const int status = waitFor(pid);
     r.status = status >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return r;
+}
+
+std::string pinnedTool(const std::string& name) {
+    if (const char* install = std::getenv("PALLADION_INSTALL"); install && *install) {
+        const std::string path = std::string(install) + "/bin/" + name;
+        if (access(path.c_str(), X_OK) == 0) return path;
+    }
+    return name;
 }
 
 }  // namespace palladion::media

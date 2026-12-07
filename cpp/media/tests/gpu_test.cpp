@@ -119,7 +119,7 @@ std::string writeFile(const std::string& name, const std::vector<uint8_t>& bytes
 
 // ffprobe's view of the video stream, as key=value.
 std::map<std::string, std::string> probe(const std::string& file) {
-    const RunResult r = run("ffprobe", {"-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+    const RunResult r = run(pinnedTool("ffprobe"), {"-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
                                         "stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,"
                                         "nb_read_frames,color_range,color_space,color_transfer,color_primaries,chroma_location,"
                                         "time_base",
@@ -153,7 +153,7 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
 // The decoded frames, as NV12, concatenated.
 std::vector<ref::YuvFrame> decode(const std::string& file) {
     const std::string raw = file + ".nv12";
-    const RunResult r = run("ffmpeg", {"-v", "error", "-y", "-i", file, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "nv12", raw});
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", file, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "nv12", raw});
     EXPECT_EQ(r.status, 0) << r.err;
     auto frames = ref::read_yuv_frames(raw, kW, kH, ref::YuvLayout::NV12);
     std::filesystem::remove(raw);
@@ -162,7 +162,7 @@ std::vector<ref::YuvFrame> decode(const std::string& file) {
 
 // Presentation times: the decoded stream's frames (pts in its time base), and the sources' i / rate.
 std::string decodedTimestamps(const std::string& file) {
-    const RunResult r = run("ffprobe", {"-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts:stream=time_base",
+    const RunResult r = run(pinnedTool("ffprobe"), {"-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts:stream=time_base",
                                         "-of", "csv=p=0", file});
     EXPECT_EQ(r.status, 0) << r.err;
     std::istringstream in(r.out);
@@ -382,7 +382,7 @@ TEST_F(Encode, TheReadbackSinkIsLosslessInRgba) {
     ASSERT_TRUE(feed(dev(), *sink, 3, 0, &why)) << why;
     sink.reset();
     const std::string raw = o.output + ".rgba";
-    const RunResult r = run("ffmpeg", {"-v", "error", "-y", "-i", o.output, "-fps_mode", "passthrough", "-f", "rawvideo",
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", o.output, "-fps_mode", "passthrough", "-f", "rawvideo",
                                        "-pix_fmt", "rgba", raw});
     ASSERT_EQ(r.status, 0) << r.err;
     std::ifstream in(raw, std::ios::binary);
