@@ -416,6 +416,36 @@ cf::Built two_steps(uint32_t W, uint32_t H, bool overlay_moves) {
   return b;
 }
 
+// A frame of `n` shutter steps whose overlay differs in every step (so Y5 has n steps), each step
+// with overlapping translucent rectangles at fractional positions (simple and complex wide tiles,
+// so both resolve kernels run), beside opaque and translucent 3D quads when `with_3d`.
+cf::Built shutter_frame(uint32_t W, uint32_t H, uint32_t n, bool with_3d) {
+  kit::Scene s(W, H, n);
+  s.snapshot().view->background = std::make_unique<S::Vec3f>(0.10f, 0.15f, 0.25f);
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> ux(0, W), uy(0, H), uc(0, 1);
+  if (with_3d)
+    for (int i = 0; i < 6; ++i) {
+      const double x0 = ux(rng) * 0.7, y0 = uy(rng) * 0.7;
+      const kit::PixelRect r{x0 + 0.41, y0 + 0.23, x0 + 0.41 + W / 4.0, y0 + 0.23 + H / 4.0};
+      const bool translucent = i % 2 == 1;
+      s.draw(s.quad_mesh(r, 2.0 + 20.0 * uc(rng)), uint32_t(i + 1), S::RadiometricDomain::SceneReferred, translucent, {0, 0, 0},
+             translucent ? 0.5 : 1.0, {2 * uc(rng), 2 * uc(rng), 2 * uc(rng)});
+    }
+  for (int i = 0; i < 4; ++i) {
+    const double x0 = ux(rng) * 0.6, y0 = uy(rng) * 0.6, w = W / 3.0 * (0.3 + uc(rng)), h = H / 3.0 * (0.3 + uc(rng));
+    const cf::Rgb c{uc(rng), uc(rng), uc(rng)};
+    for (uint32_t k = 0; k < n; ++k) {
+      const double dx = k * W / 11.0;
+      s.overlay_rect(k, {std::min<double>(W, x0 + 0.3 + dx), y0 + 0.7, std::min<double>(W, x0 + 0.3 + w + dx), std::min<double>(H, y0 + 0.7 + h)},
+                     c, 0.3 + 0.6 * uc(rng), uint32_t(100 + i));
+    }
+  }
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  return b;
+}
+
 class FrameGpuTest : public ::testing::TestWithParam<rhi::Backend> {
  protected:
   void SetUp() override {
@@ -624,6 +654,49 @@ TEST_P(FrameGpuTest, ATwoDOnlyFrameEqualsTheSameOverlayBesideThreeDContent) {
     }
   EXPECT_EQ(differ_outside, 0u);
   EXPECT_GT(differ_inside, 0u);
+}
+
+// A frame without the entity buffer (FrameInput::entity = false, the default) declares no entity
+// binding in any pass, at 1 and at 3 shutter steps, and its colour is the frame's with the buffer.
+// Each frame without it renders first on a device of its own: Metal keeps a compute binding set by
+// an earlier pass on the same device, which would hide a pass that declares a binding nobody set.
+static void expect_no_entity_binding(rhi::Backend backend, bool with_3d) {
+  for (uint32_t n : {1u, 3u}) {
+    const cf::Built b = shutter_frame(157, 93, n, with_3d);
+    const std::string what = std::string(with_3d ? "with Tier-1 content" : "2D-only") + ", " + std::to_string(n) + " steps";
+    fr::CpuFrame without, with;
+    {
+      auto dev = device(backend);
+      ASSERT_TRUE(dev) << what;
+      fr::FrameRenderer r(*dev, fr::testing::resolve(b.preset, dev->caps()), options());
+      const fr::FrameOutput out = r.render(input(b, false));
+      EXPECT_EQ(out.stats.tier1, with_3d) << what;
+      EXPECT_EQ(out.stats.steps, n) << what;
+      EXPECT_EQ(out.stats.overlay_steps, n) << what;
+      EXPECT_EQ(out.entity, nullptr) << what;
+      EXPECT_EQ(out.overlay.entity, nullptr) << what;
+      without = r.read(out);
+      EXPECT_EQ(dev->errorCount(), 0u) << what;
+    }
+    {
+      auto dev = device(backend);
+      ASSERT_TRUE(dev) << what;
+      fr::FrameRenderer r(*dev, fr::testing::resolve(b.preset, dev->caps()), options());
+      with = r.read(r.render(input(b, true)));
+      EXPECT_EQ(dev->errorCount(), 0u) << what;
+    }
+    EXPECT_TRUE(without.entity.empty()) << what;
+    EXPECT_FALSE(with.entity.empty()) << what;
+    EXPECT_EQ(without.rgba8, with.rgba8) << what << ": colour differs with the entity buffer";
+  }
+}
+
+TEST_P(FrameGpuTest, ATwoDOnlyFrameWithoutTheEntityBufferDeclaresNoEntityBinding) {
+  expect_no_entity_binding(GetParam(), false);
+}
+
+TEST_P(FrameGpuTest, AFrameWithTierOneContentWithoutTheEntityBufferDeclaresNoEntityBinding) {
+  expect_no_entity_binding(GetParam(), true);
 }
 
 TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {

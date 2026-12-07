@@ -1,6 +1,8 @@
 # K3's jobs (C1 FD2, FD15): the typesetting library's corpus checks. Its unit tests (the
 # C interface from C++, and the crate's own tests) join `unit` and `unit-sanitize`
-# through ctest.
+# through ctest, and so do palladiond's (cpp/daemon/{core,ipc}/tests/, including the
+# daemon as a process through the Python client); the client's own tests
+# (python/palladion/client/tests/) run in `unit`'s pytest.
 
 [[job]]
 # FD15 on S2's corpora: the 12,093-string public corpus (a blob, never committed) and
