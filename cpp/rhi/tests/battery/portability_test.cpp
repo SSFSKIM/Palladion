@@ -70,7 +70,7 @@ TEST_F(Portability, DepthPlaneGivesSampleDepthUnderSampleRateShading) {
     Buffer* samplesRead = buffer(W * H * 8 * 4, kBufReadback | kBufCopyDst, "samples-read");
     BindGroup* g0 = group(l0, {bindBuffer(0, ubo), bindBuffer(1, counters)}, "port");
     BindGroup* g1 = group(l1, {bindTexture(0, planeDepth), bindTexture(1, positionDepth), bindBuffer(2, samples)}, "gather");
-    const ColorTargetState targets[] = {{.format = Format::R32Float}, {.format = Format::R32Float}};
+    const ColorTargetState targets[] = {colorTarget(Format::R32Float), colorTarget(Format::R32Float)};
     RenderPipeline* depthPipe = fullscreen("vsPlane", "fsDepth", targets, 4);
     BindGroupLayout* layouts[] = {l0, l1};
     ComputePipelineDesc cd;
@@ -100,7 +100,7 @@ TEST_F(Portability, DepthPlaneGivesSampleDepthUnderSampleRateShading) {
 
     const float sp[4][2] = {{0.375f, 0.125f}, {0.875f, 0.375f}, {0.125f, 0.625f}, {0.625f, 0.875f}};
     const auto* got = read<float>(samplesRead);
-    uint32_t planeOff = 0, positionOff = 0;
+    uint32_t planeOff = 0, positionOff = 0, positionAtCentre = 0;
     double planeWorst = 0;
     for (uint32_t y = 0; y < H; ++y)
         for (uint32_t x = 0; x < W; ++x)
@@ -111,10 +111,13 @@ TEST_F(Portability, DepthPlaneGivesSampleDepthUnderSampleRateShading) {
                 planeWorst = std::max(planeWorst, std::fabs(px[s] - want));
                 planeOff += std::fabs(px[s] - want) > 1e-5;
                 positionOff += std::fabs(px[4 + s] - want) > 1e-5;
+                const double cx = (x + 0.5) / W * 2 - 1, cy = 1 - (y + 0.5) / H * 2;
+                positionAtCentre += std::fabs(px[4 + s] - (0.5 + 0.2 * cx - 0.15 * cy)) <= 1e-5;
             }
     EXPECT_EQ(planeOff, 0u) << "samples whose depth-plane depth is off the closed form (worst " << planeWorst << ")";
-    recordObservation("depth.control.sv-position-samples-off", std::to_string(positionOff) + " of " +
-                                                                    std::to_string(W * H * 4));
+    recordObservation("depth.control.sv-position-z", std::to_string(positionOff) + " of " + std::to_string(W * H * 4) +
+                                                         " samples off their depth, " + std::to_string(positionAtCentre) +
+                                                         " at the pixel centre's");
 }
 
 // Rule 4 (Apple GPUs): after a device-memory atomic under multisampling, side effects are gated to one sample.
@@ -127,7 +130,7 @@ TEST_F(Portability, AtomicTailRunsOncePerFragment) {
     Buffer* readGated = buffer(16, kBufReadback | kBufCopyDst, "read-gated");
     BindGroup* gp = group(l0, {bindBuffer(0, ubo), bindBuffer(1, plain)}, "plain");
     BindGroup* gg = group(l0, {bindBuffer(0, ubo), bindBuffer(1, gated)}, "gated");
-    const ColorTargetState targets[] = {{.format = Format::RGBA8Unorm}};
+    const ColorTargetState targets[] = {colorTarget(Format::RGBA8Unorm)};
     RenderPipeline* pPlain = fullscreen("vsTriangle", "fsAtomic", targets, 4);
     RenderPipeline* pGated = fullscreen("vsTriangle", "fsAtomicGated", targets, 4);
     ASSERT_TRUE(target && gp && gg && pPlain && pGated);
@@ -190,7 +193,7 @@ TEST_F(Portability, ReturnEndsAFragmentWithSideEffects) {
     Buffer* counters = buffer(16, kBufStorage | kBufCopySrc | kBufCopyDst, "counters");
     Buffer* readBack = buffer(16, kBufReadback | kBufCopyDst, "counters-read");
     BindGroup* g = group(l0, {bindBuffer(0, ubo), bindBuffer(1, counters)}, "discard");
-    const ColorTargetState targets[] = {{.format = Format::RGBA8Unorm}};
+    const ColorTargetState targets[] = {colorTarget(Format::RGBA8Unorm)};
     RenderPipeline* pReturn = fullscreen("vsFullscreen", "fsReturn", targets, 1);
     RenderPipeline* pDiscard = fullscreen("vsFullscreen", "fsDiscard", targets, 1);
     ASSERT_TRUE(target && g && pReturn && pDiscard);

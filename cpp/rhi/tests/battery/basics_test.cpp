@@ -140,7 +140,7 @@ TEST_F(Basics, ApiResolveAveragesCoveredSamples) {
     ShaderModule* mod = module(sh::basics());
     const VertexAttribute attrs[] = {{0, VertexFormat::Float2, 0}, {1, VertexFormat::Float4, 8}};
     const VertexBufferLayout vl[] = {{sizeof(V), StepMode::Vertex, attrs}};
-    const ColorTargetState targets[] = {{.format = Format::RGBA8Unorm}};
+    const ColorTargetState targets[] = {colorTarget(Format::RGBA8Unorm)};
     RenderPipelineDesc pd;
     pd.vertex = {mod, "vsColor"};
     pd.fragment = {mod, "fsColor"};

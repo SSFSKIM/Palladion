@@ -65,6 +65,11 @@ struct NegativeDevice {
     bool create();
 };
 
+inline ColorTargetState colorTarget(Format f) {
+    ColorTargetState c;
+    c.format = f;
+    return c;
+}
 BindGroupEntry bindBuffer(uint32_t binding, Buffer*);
 BindGroupEntry bindTexture(uint32_t binding, Texture*);
 BindGroupEntry bindSampler(uint32_t binding, Sampler*);

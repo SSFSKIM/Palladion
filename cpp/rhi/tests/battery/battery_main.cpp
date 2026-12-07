@@ -2,6 +2,7 @@
 #include "battery.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

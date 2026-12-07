@@ -85,7 +85,7 @@ TEST_F(Smoke, FrameMatchesClosedForm) {
     const VertexAttribute vattrs[] = {{0, VertexFormat::Float3, 0}, {1, VertexFormat::Float2, 12}};
     const VertexAttribute iattrs[] = {{2, VertexFormat::Uint, 0}};
     const VertexBufferLayout vlayouts[] = {{sizeof(V), StepMode::Vertex, vattrs}, {4, StepMode::Instance, iattrs}};
-    const ColorTargetState sceneTargets[] = {{.format = Format::RGBA16Float}, {.format = Format::RG16Uint}};
+    const ColorTargetState sceneTargets[] = {colorTarget(Format::RGBA16Float), colorTarget(Format::RG16Uint)};
     BindGroupLayout* sceneLayouts[] = {frameLayout};
     RenderPipelineDesc sp;
     sp.vertex = {mod, "vsScene"};
@@ -96,7 +96,7 @@ TEST_F(Smoke, FrameMatchesClosedForm) {
     sp.depth = {Format::Depth32Float, CompareOp::Greater, true};
     sp.sampleCount = 4;
     sp.label = "scene";
-    const ColorTargetState resolveTargets[] = {{.format = Format::RGBA16Float}};
+    const ColorTargetState resolveTargets[] = {colorTarget(Format::RGBA16Float)};
     BindGroupLayout* resolveLayouts[] = {frameLayout, resolveLayout};
     RenderPipelineDesc rpd;
     rpd.vertex = {mod, "vsFullscreen"};

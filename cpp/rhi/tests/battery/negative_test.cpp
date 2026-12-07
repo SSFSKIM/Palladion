@@ -83,7 +83,7 @@ TEST_F(Rules, DrawingFromAnUndeclaredVertexBufferIsAnError) {
     ShaderModule* m = createShaderModule(*d, sh::basics());
     const VertexAttribute attrs[] = {{0, VertexFormat::Float2, 0}, {1, VertexFormat::Float4, 8}};
     const VertexBufferLayout vl[] = {{24, StepMode::Vertex, attrs}};
-    const ColorTargetState targets[] = {{.format = Format::RGBA8Unorm}};
+    const ColorTargetState targets[] = {colorTarget(Format::RGBA8Unorm)};
     RenderPipelineDesc pd;
     pd.vertex = {m, "vsColor"};
     pd.fragment = {m, "fsColor"};
