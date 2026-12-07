@@ -2,7 +2,7 @@
 // sequence (one cheap compute pass a frame, so the sink is the work), at 1080p and 4K, with one and three frames in
 // flight. Validation off. Run under the machine's measurement lock by tools/run_bench.sh.
 //
-//   pld-media-bench --backend metal|vulkan --out FILE.jsonl [--paths a,b,..] [--sizes 1080p,4k] [--reps N]
+//   pld-media-bench --backend metal|vulkan --out FILE.jsonl [--paths a,b,..] [--sizes 1080p,4k] [--reps N] [--depth D]
 //
 // Paths: hardware (the zero-copy sink: VideoToolbox or NVENC, HEVC in MP4); readback-hevc (NV12 read back and fed to
 // the pinned ffmpeg's hardware HEVC encoder, the readback path F5 compares against); readback-ffv1 (the lossless path);
@@ -89,6 +89,7 @@ public:
     bool ok() const { return false; }
     double txMB = 0, rxMB = 0;
 #else
+    ~Pcie() { stop(); }
     void start() {
         lib_ = dlopen("libnvidia-ml.so.1", RTLD_NOW);
         if (!lib_) return;
@@ -141,21 +142,26 @@ struct Result {
     std::string error;
     double setupMs = 0, streamMs = 0, framesMs = 0, cpu = 0, child = 0, service = 0;
     SinkStats stats;
-    Pcie pcie;
+    bool pcieOk = false;
+    double pcieTxMB = 0, pcieRxMB = 0;
 };
+
+uint32_t gDepth = 8;
 
 Result measure(rhi::Device& d, const std::string& path, const VideoFormat& f, uint32_t frames, uint32_t inFlight,
                const std::string& file) {
     Result r;
     const bool metal = d.caps().backend == rhi::Backend::Metal;
     const double cpu0 = cpuMs(RUSAGE_SELF), child0 = cpuMs(RUSAGE_CHILDREN), svc0 = serviceCpuMs("VTEncoderXPCService");
-    r.pcie.start();
+    Pcie pcie;
+    pcie.start();
     const auto t0 = Clock::now();
     std::unique_ptr<FrameSink> sink;
     if (path == "hardware") {
         HardwareSinkOptions o;
         o.format = f;
         o.output = file + ".mp4";
+        o.depth = gDepth;
         sink = createHardwareSink(d, o, &r.error);
     } else if (path == "readback-hevc" || path == "readback-ffv1") {
         ReadbackSinkOptions o;
@@ -204,7 +210,8 @@ Result measure(rhi::Device& d, const std::string& path, const VideoFormat& f, ui
     const auto t3 = Clock::now();
     r.stats = sink->stats();
     sink.reset();
-    r.pcie.stop();
+    pcie.stop();
+    r.pcieOk = pcie.ok(), r.pcieTxMB = pcie.txMB, r.pcieRxMB = pcie.rxMB;
     r.setupMs = ms(t1 - t0);
     r.framesMs = ms(t2 - t1);
     r.streamMs = ms(t3 - t1);
@@ -229,6 +236,7 @@ int main(int argc, char** argv) {
         else if (a == "--paths") paths = v;
         else if (a == "--sizes") sizes = v;
         else if (a == "--reps") reps = std::stoi(v);
+        else if (a == "--depth") gDepth = uint32_t(std::stoi(v));
         else {
             std::fprintf(stderr, "unknown flag %s\n", a.c_str());
             return 2;
@@ -253,19 +261,19 @@ int main(int argc, char** argv) {
                     Result r = measure(*d, path, f, frames, inFlight, tmp);
                     char line[1024];
                     std::snprintf(line, sizeof line,
-                                  "{\"adapter\": \"%s\", \"path\": \"%s\", \"size\": \"%s\", \"in_flight\": %u, \"rep\": %d, "
+                                  "{\"adapter\": \"%s\", \"path\": \"%s\", \"size\": \"%s\", \"in_flight\": %u, \"depth\": %u, \"rep\": %d, "
                                   "\"timed\": %s, \"ok\": %s, \"frames\": %u, \"setup_ms\": %.1f, \"fps_end_to_end\": %.2f, "
                                   "\"fps_frames\": %.2f, \"cpu_ms_per_frame\": %.3f, \"child_cpu_ms_per_frame\": %.3f, "
                                   "\"service_cpu_ms_per_frame\": %.3f, \"cpu_frame_bytes\": %llu, \"surfaces\": %llu, "
                                   "\"encoder_flushes\": %llu, \"pcie_tx_mb_per_frame\": %s, \"pcie_rx_mb_per_frame\": %s, "
                                   "\"load_before\": %s, \"load_after\": %s, \"error\": \"%s\"}",
-                                  c.adapter.c_str(), path.c_str(), size.c_str(), inFlight, rep, rep ? "true" : "false",
+                                  c.adapter.c_str(), path.c_str(), size.c_str(), inFlight, gDepth, rep, rep ? "true" : "false",
                                   r.ok ? "true" : "false", frames, r.setupMs, frames / (r.streamMs * 1e-3),
                                   frames / (r.framesMs * 1e-3), r.cpu, r.child, r.service,
                                   (unsigned long long)r.stats.cpuFrameBytes, (unsigned long long)r.stats.surfaces,
                                   (unsigned long long)r.stats.encoderFlushes,
-                                  r.pcie.ok() ? std::to_string(r.pcie.txMB / frames).c_str() : "null",
-                                  r.pcie.ok() ? std::to_string(r.pcie.rxMB / frames).c_str() : "null", load0.c_str(),
+                                  r.pcieOk ? std::to_string(r.pcieTxMB / frames).c_str() : "null",
+                                  r.pcieOk ? std::to_string(r.pcieRxMB / frames).c_str() : "null", load0.c_str(),
                                   loadAverage().c_str(), r.error.substr(0, 200).c_str());
                     std::puts(line);
                     log << line << "\n";

@@ -38,8 +38,7 @@ public:
 
     bool record(CommandEncoder& enc, Texture& src) override {
         if (!ok() || finished_) return false;
-        if (src.desc.width != o_.format.width || src.desc.height != o_.format.height)
-            return fail("the final target's size differs from the sink's");
+        if (std::string why = checkFinalTarget(src, o_.format); !why.empty()) return fail(why);
         Slot& s = slots_[next_ % slots_.size()];
         // The encoder returns this buffer's previous frame and lets go of it before the renderer writes it again
         // (the control takes it back early, while its encode is still to come).

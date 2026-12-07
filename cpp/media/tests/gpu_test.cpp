@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -348,6 +349,58 @@ TEST_F(Encode, TheReadbackSinkIsLossless) {
         EXPECT_TRUE(j.pass) << inFlight << " in flight:\n" << j.summary();
         record("{\"case\": \"readback-" + std::to_string(inFlight) + "\", \"backend\": \"" +
                rhi::backendName(dev().caps().backend) + "\", \"bit_exact\": " + (j.d.bit_exact ? "true" : "false") + "}");
+    }
+}
+
+// The lossless path in the final target's own layout: FFV1 of RGBA8 frames decodes to them bit for bit.
+TEST_F(Encode, TheReadbackSinkIsLosslessInRgba) {
+    const auto rgba = rawFrames(dev(), FrameLayout::Rgba8, 1);
+    ReadbackSinkOptions o;
+    o.format = kLossless;
+    o.layout = FrameLayout::Rgba8;
+    o.output = g.out + "/readback-rgba.mkv";
+    std::string why;
+    auto sink = createReadbackSink(dev(), o, &why);
+    ASSERT_TRUE(sink) << why;
+    ASSERT_TRUE(feed(dev(), *sink, 3, 0, &why)) << why;
+    sink.reset();
+    const std::string raw = o.output + ".rgba";
+    const RunResult r = run("ffmpeg", {"-v", "error", "-y", "-i", o.output, "-fps_mode", "passthrough", "-f", "rawvideo",
+                                       "-pix_fmt", "rgba", raw});
+    ASSERT_EQ(r.status, 0) << r.err;
+    std::ifstream in(raw, std::ios::binary);
+    const std::vector<uint8_t> decoded((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::filesystem::remove(raw);
+    EXPECT_EQ(decoded.size(), rgba.size());
+    EXPECT_TRUE(decoded == rgba) << "FFV1 of RGBA8 frames is not bit-exact";
+    auto m = probe(o.output);
+    EXPECT_EQ(m["nb_read_frames"], std::to_string(kFrames));
+    EXPECT_EQ(m["color_primaries"], kVideoTags.primariesName);
+    EXPECT_EQ(m["color_transfer"], kVideoTags.transferName);
+}
+
+// record() accepts one kind of final target and refuses every other loudly (sink.h).
+TEST_F(Encode, AnyOtherFinalTargetIsRefused) {
+    const rhi::TextureDesc good{rhi::Format::RGBA8Unorm, kW, kH, 1, rhi::kTexSampled | rhi::kTexCopySrc, "target"};
+    rhi::TextureDesc bgra = good, unsampled = good, small = good;
+    bgra.format = rhi::Format::BGRA8Unorm;
+    unsampled.usage = rhi::kTexCopySrc;
+    small.width = kW / 2;
+    const std::pair<rhi::TextureDesc, const char*> cases[] = {
+        {bgra, "format is bgra8unorm"}, {unsampled, "lacks kTexSampled"}, {small, "320x360"}};
+    for (const auto& [desc, reason] : cases) {
+        rhi::Texture* t = dev().createTexture(desc);
+        ASSERT_TRUE(t);
+        RawSinkOptions o;
+        o.format = kLossless;
+        o.deliver = [](uint64_t, std::span<const uint8_t>) {};
+        auto sink = createRawSink(dev(), o);
+        ASSERT_TRUE(sink);
+        rhi::CommandEncoder* enc = dev().beginCommands();
+        EXPECT_FALSE(sink->record(*enc, *t)) << reason;
+        EXPECT_NE(sink->error().find(reason), std::string::npos) << sink->error();
+        dev().wait(dev().submit(enc));
+        dev().destroy(t);
     }
 }
 

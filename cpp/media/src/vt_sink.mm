@@ -116,8 +116,7 @@ public:
 
     bool record(CommandEncoder& enc, Texture& src) override {
         if (!ok() || finished_) return false;
-        if (src.desc.width != o_.format.width || src.desc.height != o_.format.height)
-            return fail("the final target's size differs from the sink's");
+        if (std::string why = checkFinalTarget(src, o_.format); !why.empty()) return fail(why);
         {
             // Back-pressure: the encoder's queue stays bounded. The frames still on the GPU reach the encoder without
             // us; if it then holds them all and waits for more (the hardware encoders refuse a frame-delay limit),

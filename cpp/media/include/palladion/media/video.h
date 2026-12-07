@@ -44,7 +44,8 @@ struct ColourTags {
 };
 inline constexpr ColourTags kVideoTags{1, 13, 1, false, "bt709", "iec61966-2-1", "bt709", "tv", 0.2126, 0.0722};
 
-// ffmpeg output options that tag a stream with kVideoTags (container and codec parameters).
+// ffmpeg options that tag a stream with kVideoTags, in the order primaries, transfer, matrix, range (an RGB stream
+// takes the first two).
 std::vector<std::string> ffmpegTagArgs();
 // The bitstream filter that writes kVideoTags into an HEVC stream's VUI, whatever the encoder wrote.
 std::string hevcMetadataFilter();

@@ -9,6 +9,23 @@ std::unique_ptr<FrameSink> createVtSink(rhi::Device&, const HardwareSinkOptions&
 std::unique_ptr<FrameSink> createNvencSink(rhi::Device&, const HardwareSinkOptions&, std::string* error);
 #endif
 
+std::string checkFinalTarget(const rhi::Texture& t, const VideoFormat& f, bool copySource) {
+    const rhi::TextureDesc& d = t.desc;
+    std::string why;
+    if (d.format != rhi::Format::RGBA8Unorm)
+        why = std::string("its format is ") + rhi::formatInfo(d.format).name + ", and a sink accepts RGBA8Unorm";
+    else if (d.sampleCount != 1 || d.mipLevels != 1 || d.arrayLayers != 1 || d.dimension != rhi::TextureDimension::D2)
+        why = "it is not one single-sample 2D image";
+    else if (!(d.usage & rhi::kTexSampled))
+        why = "it lacks kTexSampled";
+    else if (copySource && !(d.usage & rhi::kTexCopySrc))
+        why = "it lacks kTexCopySrc, which a raw sink of RGBA8 frames copies from";
+    else if (d.width != f.width || d.height != f.height)
+        why = "it is " + std::to_string(d.width) + "x" + std::to_string(d.height) + " and the sink's frames are " +
+              std::to_string(f.width) + "x" + std::to_string(f.height);
+    return why.empty() ? why : std::string("final target '") + d.label + "' refused: " + why;
+}
+
 std::unique_ptr<FrameSink> createHardwareSink(rhi::Device& dev, const HardwareSinkOptions& o, std::string* error) {
     if (std::string why = validate(o.format); !why.empty()) {
         if (error) *error = why;

@@ -16,9 +16,11 @@
 //    submission's serial before NVENC reads it. The buffer is taken back only after the encoder has returned that
 //    frame's bitstream and unmapped its input: the timeline proves the producer finished, not that the encoder did.
 //
-// The frame given to record() is the renderer's final target: single-sample RGBA8Unorm (or BGRA8Unorm) holding
-// sRGB-encoded values, with kTexSampled, of the sink's format's size. The sink only reads it, in the encoder record()
-// was given.
+// What record() accepts as the final target, and nothing else (C1 FD15 fixes this child's frames as 8-bit and
+// display-encoded): a single-sample, single-mip 2D RGBA8Unorm texture holding sRGB-encoded values, with kTexSampled
+// (and kTexCopySrc for a raw sink of RGBA8 frames), of the sink's format's size. Anything else is refused with the
+// reason, so a later target format (10-bit, another layout) is an extension and never a silent misread. The sink only
+// reads the target, in the encoder record() was given.
 #pragma once
 
 #include "palladion/media/video.h"
@@ -57,6 +59,9 @@ public:
     virtual SinkStats stats() const = 0;
     virtual std::string error() const = 0;
 };
+
+// Why `t` is not a final target a sink accepts for `format` (empty if it is). `copySource`: the sink copies it.
+std::string checkFinalTarget(const rhi::Texture& t, const VideoFormat& format, bool copySource = false);
 
 // Test-only faults, each breaking one rule of the hand-off contract on purpose: encode-check's negative controls
 // (FD12), which it must catch. Like rhi::SyncMode's controls, never set outside a test.
@@ -102,11 +107,14 @@ struct ReadbackSinkOptions {
     VideoFormat format;
     std::string output;               // the file written by ffmpeg
     std::string ffmpeg = "ffmpeg";
-    // The ffmpeg encoder and its options for the NV12 frames read back; empty: FFV1 (lossless; output in Matroska).
+    // The layout read back and given to ffmpeg: the GPU's NV12 (tagged with kVideoTags), or the target's RGBA8.
+    FrameLayout layout = FrameLayout::Nv12;
+    // The ffmpeg encoder and its options for the frames read back; empty: FFV1 (lossless; output in Matroska), in
+    // yuv420p for NV12 and in bgra for RGBA8, each a repacking ffmpeg does bit-exactly.
     std::vector<std::string> codecArgs;
     uint32_t buffers = 4;             // readback buffers in rotation (more than the frames in flight)
 };
-// Frames read back as NV12 and fed to the ffmpeg binary over a pipe: FFV1, the lossless path, by default.
+// Frames read back and fed to the ffmpeg binary over a pipe: FFV1, the lossless path, by default.
 std::unique_ptr<FrameSink> createReadbackSink(rhi::Device&, const ReadbackSinkOptions&, std::string* error = nullptr);
 
 struct RawSinkOptions {
