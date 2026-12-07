@@ -19,6 +19,8 @@ What was ported into cpp/curve, and where:
   manim.utils.bezier.interpolate; the subpath and close rule of
   Camera.set_cairo_context_path. Changed: points are x and y only; a shape with no points is
   given its null curve at the origin directly; the matrix product is summed in a fixed order.
+  The topology-aware rule in the same file is not Manim's; it uses Manim's subpaths, its
+  dropping of useless end points and its null subpath for a contour with no partner.
 
 The licence texts of the release follow.
 
