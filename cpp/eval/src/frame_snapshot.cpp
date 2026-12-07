@@ -61,8 +61,8 @@ class Realizer {
     }
   }
 
-  /// The scene at each shutter step.
-  std::span<const EvaluatedScene> scenes() const { return scenes_; }
+  /// The curves a draw of run() read while they were incomplete: (node, Flicks).
+  const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
 
   std::unique_ptr<S::FrameSnapshotT> run() const {
     auto s = std::make_unique<S::FrameSnapshotT>();
@@ -139,10 +139,18 @@ class Realizer {
 
   /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
   /// identity for the screen).
-  void draws(const EvaluatedNode& n, std::uint32_t i, const Mat4& transform,
+  void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out) const {
     const float opacity = f32(clamp01(n.opacity));
     if (!(opacity > 0)) return;
+    const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
+    const float width = f32(n[S::PropertyId::StrokeWidth][0]);
+    const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
+    if (!(fill > 0) && !(width > 0 && stroke > 0)) return;
+    if (n.geometry.path && !n.geometry.path->complete) {
+      unresolved_.emplace_back(i, time);
+      return;
+    }
     const auto geom = geometry(n);
     if (!geom) return;
     const std::array<double, 6> a = affine2(transform);
@@ -160,14 +168,11 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
     if (fill > 0) {
       auto d = make(S::PropertyId::FillColor, fill);
       d->fill_rule = prep(i).fill_rule;
       out.push_back(std::move(d));
     }
-    const float width = f32(n[S::PropertyId::StrokeWidth][0]);
-    const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
     if (width > 0 && stroke > 0) {
       auto d = make(S::PropertyId::StrokeColor, stroke);
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
@@ -186,7 +191,7 @@ class Realizer {
       auto step = std::make_unique<S::OverlayStepT>();
       paint(sc, e_.roots, [&](std::uint32_t i) {
         if (prep(i).draws_2d() && prep(i).embedding == S::Embedding::Screen)
-          draws(sc.nodes[i], i, sc.nodes[i].world, step->draws);
+          draws(sc.nodes[i], i, sc.time, sc.nodes[i].world, step->draws);
       });
       if (steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -315,7 +320,7 @@ class Realizer {
     const std::uint32_t self[1] = {root};
     paint(s0, self, [&](std::uint32_t i) {
       if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-        draws(s0.nodes[i], i, in_card_frame(s0, i, root), c->draws);
+        draws(s0.nodes[i], i, s0.time, in_card_frame(s0, i, root), c->draws);
     });
     if (c->draws.empty()) return nullptr;
     c->entity = prep(root).entity;
@@ -373,6 +378,7 @@ class Realizer {
 
   const SceneEvaluator::Impl& e_;
   std::vector<EvaluatedScene> scenes_;
+  mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
 };
 
@@ -391,18 +397,15 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
   const Realizer realizer(*impl_, times);
-  bool resolved = true;
-  for (const EvaluatedScene& sc : realizer.scenes())
-    for (std::size_t i = 0; i < sc.nodes.size(); ++i)
-      if (sc.nodes[i].geometry.path && !sc.nodes[i].geometry.path->complete && sc.nodes[i].visible) {
-        diagnostics.add(ir::code("PLOT_UNRESOLVED"),
-                        "frame " + std::to_string(frame) + ", node " + std::to_string(i) +
-                            ": its curve was not resolved within the sampling limits at t = " +
-                            std::to_string(sc.time) + " Flicks");
-        resolved = false;
-      }
-  if (!resolved) return std::nullopt;
   const auto snapshot = realizer.run();
+  // A curve's points stand only where they are complete: a draw that would read an
+  // unresolved curve refuses the frame (geometry nothing draws does not).
+  for (const auto& [node, time] : realizer.unresolved())
+    diagnostics.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " +
+                                                     std::to_string(node) +
+                                                     ": its curve was not resolved within the sampling limits at t = " +
+                                                     std::to_string(time) + " Flicks");
+  if (!realizer.unresolved().empty()) return std::nullopt;
   flatbuffers::FlatBufferBuilder fbb(4096);
   fbb.ForceDefaults(true);
   fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));

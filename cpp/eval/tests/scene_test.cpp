@@ -1203,6 +1203,31 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
   EXPECT_NE(stairs.find("PLOT_UNRESOLVED"), std::string::npos) << stairs;
 }
 
+TEST(FrameSnapshot, OnlyGeometryADrawUsesMustBeResolved) {
+  // A curve unresolved at a time no draw reads it: a zero-opacity overlay curve, and
+  // a card's curve at step 1 (a card's content is read at the shutter's opening).
+  // Both frames snapshot; the same card curve unresolved at step 0 does not.
+  const double f = std::ldexp(std::numbers::pi, 20);
+  auto snap = [&](bool on_card, double from_step) {
+    Package s;
+    s.camera();
+    const E t = s.b.param(0);
+    // Unresolved from `from_step` (in 1/120 s steps) on: before it, a plain line.
+    const E on = floor(s.b.time() * 120.0 + 0.5) - (from_step - 1.0);
+    const E bad = sin(t * f) * max(on, s.b.constant(0.0));
+    const auto parent = on_card ? s.group(0, S::Embedding::PlanarInWorld) : 0u;
+    const auto c = s.curve(parent, t, bad, 0, 1);
+    if (!on_card) s.base(c, P::Opacity, constant({0}));
+    auto b = build(s);
+    auto e = evaluator(*b);
+    ir::Diagnostics d;
+    return e->snapshot(0, 2, d).has_value();
+  };
+  EXPECT_TRUE(snap(false, 0));  // unresolved at both steps, but drawn at neither
+  EXPECT_TRUE(snap(true, 1));   // unresolved at step 1 only, read at step 0
+  EXPECT_FALSE(snap(true, 0));  // unresolved at step 0, drawn
+}
+
 TEST(SceneEvaluation, AnUnboundedSurfaceHasInfiniteBoundsNotNone) {
   // (u, 1/(u - 1/2), v) over u in [0, 1] has a pole: y is unbounded. The bounds keep
   // the finite axes finite and the unbounded one infinite, under the identity, a
