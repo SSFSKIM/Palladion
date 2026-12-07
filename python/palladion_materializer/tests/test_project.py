@@ -131,3 +131,50 @@ def test_a_lock_directory_that_agrees_passes(tmp_path):
 def test_the_speech_fixture_is_its_own_project():
     project = find_project(FIXTURE / "riemann.py")  # the script need not exist: only its place and stem matter
     assert project == ("palladion-fixtures", FIXTURE)
+
+
+def test_a_script_reached_through_a_symlinked_directory_has_the_project_of_its_real_place(tmp_path):
+    _project_file(tmp_path / "series", "series")
+    _project_file(tmp_path / "other", "other")
+    script = _scene(tmp_path / "series" / "videos")
+    (tmp_path / "other" / "borrowed").symlink_to(tmp_path / "series" / "videos", target_is_directory=True)
+    assert find_project(tmp_path / "other" / "borrowed" / "riemann.py") == find_project(script) == ("series", tmp_path / "series")
+
+
+@pytest.mark.parametrize("kind", ["directory", "dangling-symlink", "symlink", "misspelled"])
+def test_a_project_file_that_is_not_a_regular_file_of_that_exact_name_is_refused_where_it_is(tmp_path, kind):
+    _project_file(tmp_path)  # a valid file higher up must not be used instead
+    inner = tmp_path / "inner"
+    script = _scene(inner)
+    marker = inner / "palladion.json"
+    if kind == "directory":
+        marker.mkdir()
+    elif kind == "dangling-symlink":
+        marker.symlink_to(inner / "nowhere.json")
+    elif kind == "symlink":
+        marker.symlink_to(tmp_path / "palladion.json")
+    else:  # found on a case-folding file system, invisible on a case-sensitive one: refused on both
+        (inner / "Palladion.json").write_text((tmp_path / "palladion.json").read_text(), encoding="utf-8")
+    with pytest.raises(MaterializerError) as e:
+        find_project(script)
+    assert e.value.code == codes.PROJECT_NOT_FOUND
+    assert str(inner) in str(e.value)
+
+
+def test_a_lock_directory_without_its_header_is_refused(tmp_path):
+    _project_file(tmp_path)
+    script = _scene(tmp_path)
+    (tmp_path / "riemann.lock" / "assets").mkdir(parents=True)
+    with pytest.raises(MaterializerError) as e:
+        find_project(script)
+    assert e.value.code == codes.LOCK_INVALID
+
+
+def test_a_number_too_long_to_parse_is_a_format_error(tmp_path):
+    script = _scene(tmp_path)
+    (tmp_path / "palladion.json").write_text(
+        '{"format": "palladion.project/1", "project": ' + "7" * 5000 + "}", encoding="utf-8"
+    )
+    with pytest.raises(MaterializerError) as e:
+        find_project(script)
+    assert e.value.code == codes.PROJECT_NOT_FOUND

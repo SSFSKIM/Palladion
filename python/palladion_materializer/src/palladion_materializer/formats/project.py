@@ -9,6 +9,7 @@ holds the file is the project root that ``resolve_asset`` judges "outside the pr
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 from typing import NamedTuple
 
@@ -30,9 +31,12 @@ def _read(path: Path) -> str:
     """The id a project file names. Keys other than ``format`` and ``project`` belong to whoever added them."""
     ck = Checker(PROJECT_NOT_FOUND, str(path))
     try:
-        doc = ck.open_obj(loads(path.read_bytes(), PROJECT_NOT_FOUND, str(path)), "$")
+        if not stat.S_ISREG(os.lstat(path).st_mode):  # as for lock entries: no symlink, no directory
+            raise ck.fail("$", "not a regular file")
+        data = path.read_bytes()
     except OSError as e:
         raise ck.fail("$", f"cannot be read ({e.strerror})") from None
+    doc = ck.open_obj(loads(data, PROJECT_NOT_FOUND, str(path)), "$")
     for key in ("format", "project"):
         if key not in doc:
             raise ck.fail("$", f"missing key {key!r}; a project file is "
@@ -47,13 +51,23 @@ def project_of_directory(directory: str | os.PathLike[str]) -> Project:
 
     The walk ends at a repository root (a directory holding ``.git``, as a checkout's
     directory or a worktree's file): a file above the repository never names the project.
+    It follows the directory's real path, so a place reached through a symlink has one
+    project. A name that differs from ``palladion.json`` only in case is refused, since a
+    case-folding file system would read it and a case-sensitive one walk past it.
     """
-    start = Path(os.path.abspath(directory))
+    start = Path(os.path.realpath(directory))
     for d in (start, *start.parents):
-        candidate = d / PROJECT_FILE
-        if candidate.is_file():
-            return Project(_read(candidate), d)
-        if (d / ".git").exists():
+        try:
+            names = [n for n in os.listdir(d) if n.casefold() == PROJECT_FILE]
+        except OSError as e:
+            raise MaterializerError(PROJECT_NOT_FOUND, f"cannot be searched ({e.strerror})", str(d)) from None
+        if names == [PROJECT_FILE]:
+            return Project(_read(d / PROJECT_FILE), d)
+        if names:
+            raise MaterializerError(
+                PROJECT_NOT_FOUND, f"the project file must be named exactly {PROJECT_FILE}", str(d / names[0])
+            )
+        if os.path.lexists(d / ".git"):
             stopped = f"up to the repository root {d}"
             break
     else:
@@ -71,12 +85,14 @@ def find_project(scene_script: str | os.PathLike[str]) -> Project:
 
     The project file is the truth and ``<scene>.lock/lock.json`` a copy of it: a lock
     directory naming another project, or a scene other than the script's stem, is refused.
-    Nothing is created; a fresh project needs only its project file.
+    A lock directory with no readable ``lock.json`` is ``LOCK_INVALID``, as for every reader.
+    The script's real path is what counts. Nothing is created; a fresh project needs only
+    its project file.
     """
-    script = Path(os.path.abspath(scene_script))
+    script = Path(os.path.realpath(scene_script))
     project = project_of_directory(script.parent)
     lock = LockDirectory(lock_dir_for(script))
-    if lock.header_path.exists():
+    if os.path.lexists(lock.path):
         header = lock.header()
         if (header["project"], header["scene"]) != (project.id, script.stem):
             raise MaterializerError(
