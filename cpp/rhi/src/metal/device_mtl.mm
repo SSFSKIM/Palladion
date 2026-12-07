@@ -297,10 +297,13 @@ public:
     id<MTLDevice> device;
     id<MTL4CommandQueue> queue;
     id<MTL4Compiler> compiler;
-    // The pipeline cache: pipelines found in the archive the last device wrote, and every pipeline compiled here
-    // captured for the next one (DeviceOptions::pipelineCache).
+    // The pipeline cache (DeviceOptions::pipelineCache): the archive the last device wrote, and the serializer that
+    // captures every pipeline this device creates for the next one. The serializer captures only what the compiler
+    // builds, so a pipeline found in the archive is also built through the compiler, which looks it up there
+    // (taskOptions) rather than compiling it: the archive written holds every pipeline of the device's life.
     id<MTL4Archive> archive;
     id<MTL4PipelineDataSetSerializer> serializer;
+    MTL4CompilerTaskOptions* taskOptions;
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0};
     id<MTLResidencySet> residency;
@@ -563,7 +566,9 @@ bool MtlDev::init(const DeviceOptions& opt) {
     NSError* err = nil;
     queue = [device newMTL4CommandQueue];
     MTL4CompilerDescriptor* cd = [MTL4CompilerDescriptor new];
-    if (opt.pipelineCache && *opt.pipelineCache) {
+    // Shader validation instruments every pipeline, and an archive of instrumented binaries does not load again
+    // ("not compatible with current OS"): the cache is off under it.
+    if (opt.pipelineCache && *opt.pipelineCache && !caps_.validation) {
         // One archive per GPU and OS build (pipeline binaries are not portable beyond them).
         std::string key = device.name.UTF8String;
         key += std::string("-") + NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
@@ -574,9 +579,13 @@ bool MtlDev::init(const DeviceOptions& opt) {
         if ([NSFileManager.defaultManager fileExistsAtPath:url.path]) {
             archive = [device newArchiveWithURL:url error:&err];
             if (!archive)
-                std::fprintf(stderr, "[rhi][metal] pipeline cache unreadable, ignored: %s\n",
-                             err ? err.localizedDescription.UTF8String : "unknown");
+                std::fprintf(stderr, "[rhi][metal] pipeline cache unreadable, ignored (error %ld)\n",
+                             err ? long(err.code) : 0L);  // its description names the file
             err = nil;
+            if (archive) {
+                taskOptions = [MTL4CompilerTaskOptions new];
+                taskOptions.lookupArchives = @[ archive ];
+            }
         }
         MTL4PipelineDataSetSerializerDescriptor* sd = [MTL4PipelineDataSetSerializerDescriptor new];
         sd.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
@@ -956,13 +965,10 @@ RenderPipeline* MtlDev::createRenderPipeline(const RenderPipelineDesc& d) {
         a.writeMask = wm;
     }
     NSError* err = nil;
-    id<MTLRenderPipelineState> state = archive ? [archive newRenderPipelineStateWithDescriptor:pd error:nil] : nil;
-    if (state) {
-        ++cacheHits;
-    } else {
-        if (archive || serializer) ++cacheMisses;
-        state = [compiler newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&err];
-    }
+    if (serializer)
+        ++([archive newRenderPipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    id<MTLRenderPipelineState> state = [compiler newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:taskOptions
+                                                                                error:&err];
     if (!state) {
         errors.report("render pipeline '%s' rejected: %s", d.label, err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -999,13 +1005,11 @@ ComputePipeline* MtlDev::createComputePipeline(const ComputePipelineDesc& d) {
     pd.label = str(d.label);
     pd.computeFunctionDescriptor = function(cs, d.compute.entryPoint);
     NSError* err = nil;
-    id<MTLComputePipelineState> state = archive ? [archive newComputePipelineStateWithDescriptor:pd error:nil] : nil;
-    if (state) {
-        ++cacheHits;
-    } else {
-        if (archive || serializer) ++cacheMisses;
-        state = [compiler newComputePipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&err];
-    }
+    if (serializer)
+        ++([archive newComputePipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    id<MTLComputePipelineState> state = [compiler newComputePipelineStateWithDescriptor:pd
+                                                                   compilerTaskOptions:taskOptions
+                                                                                 error:&err];
     if (!state) {
         errors.report("compute pipeline '%s' rejected: %s", d.label, err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;

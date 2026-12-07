@@ -579,7 +579,8 @@ struct DeviceOptions {
     bool copyQueue = false;  // a copy queue where the device has one (Caps::copyQueue); output-neutral, like frames
                              // in flight, and proved so by the battery
     // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed
-    // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver.
+    // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
+    // shader validation, whose instrumented pipelines do not archive.
     const char* pipelineCache = "";
     // Metal: shader modules use ShaderSource::mslSpirvCross (SPIR-V through SPIRV-Cross, root I6's fallback) instead of
     // Slang's own Metal output.

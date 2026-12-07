@@ -7,6 +7,6 @@ pld_shader_library(pld_rhi_battery_shaders NAMESPACE palladion::rhi::battery
 
 add_executable(pld_rhi_battery
   battery_main.cpp smoke_test.cpp basics_test.cpp portability_test.cpp negative_test.cpp hazard_test.cpp inflight_test.cpp
-  resources_test.cpp)
+  resources_test.cpp cache_test.cpp)
 target_compile_options(pld_rhi_battery PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_link_libraries(pld_rhi_battery PRIVATE pld_rhi_battery_shaders pld_rhi GTest::gtest)
