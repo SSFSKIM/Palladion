@@ -4,9 +4,11 @@
 // dot products, GGX, Fresnel, sky, colour, premultiplication) runs in half, and the colour is packed from the half
 // values directly (the float build rounds its binary32 colour to half when it packs the node).
 //
-// Two rules keep binary16 safe on every backend (each was a failure on the L4 first): denominators are clamped to the
-// smallest normal half (2^-14), not below, since 1/x of a smaller value overflows; and a product that can overflow
-// is bounded with min(), because Vulkan lets the compiler reassociate it.
+// Vulkan lets the compiler reassociate and turn x/y into x*(1/y) (AllowReassoc/AllowRecip are assumed for every
+// operation not decorated NoContraction), so binary16 code must not overflow under those rewrites: denominators are
+// clamped to the smallest normal half (2^-14), since 1/y of anything smaller overflows (with 1e-5 the L4 turned
+// 0.5 / max(gv + gl, 1e-5) into inf and inf * (n.l = 0) into NaN: 2,122 black pixels on W-3d), and the one product
+// that could overflow if reassociated (D * V) is bounded with min(), a barrier no rewrite crosses.
 // GGX's D term uses the form 1 - (n.h)^2 = |n x h|^2 (Filament's mediump formulation): written as
 // a2 / (pi * ((n.h)^2 (a2 - 1) + 1)^2) it cancels catastrophically in binary16 near the highlight. D is clamped to the
 // largest half (65504), which a binary32 D exceeds only for alpha below about 0.004; W-3d's lit translucent draws have
@@ -52,10 +54,8 @@ half4 shadeFragmentHalf(Surface i, bool frontFacing, float2 emsPerPixel, out boo
         half a = max(r * r, half(0.002));
         half x = half(1.0) - vh, x2 = x * x;
         half f = half(0.04) + half(0.96) * (x2 * x2 * x);
-        // Overflow-safe under any reassociation: Vulkan assumes AllowReassoc/AllowRecip for operations not decorated
-        // NoContraction (Vulkan spec, "Precision and Operation of SPIR-V Instructions"), and the L4's compiler reorders
-        // D * F * (V * n.l) so that D * V overflows binary16 (inf * (n.l = 0) = NaN: 2,122 black pixels on W-3d).
-        // min() is a barrier no reassociation crosses; V * n.l <= 0.5 / alpha holds exactly, so it changes nothing else.
+        // V reaches 8192 at grazing angles and D * V would overflow if a compiler reassociated D * F * (V * n.l); the
+        // min() keeps V * n.l <= 0.5 / alpha, which holds exactly in real arithmetic, so it changes no result.
         half visNl = min(smithVHalf(nv, nl, a) * nl, half(0.5) / a);
         half specNl = ggxDHalf(n, h, nh, a) * f * visNl;
         const half3 sun = half3(3.0, 2.9, 2.7);
