@@ -1250,8 +1250,8 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const { return run
 EvaluatedScene SceneEvaluator::Impl::run(std::int64_t t, std::size_t stop) const {
   EvaluatedScene scene;
   scene.time = t;
-  // A property no node sets, animates or reads keeps the blank node's unset value
-  // and costs nothing per frame: evaluation has no step for it.
+  // A property no node sets, animates or reads keeps the blank node's unset value:
+  // no row visit or evaluation per frame: it has no step (its storage is copied with the node).
   scene.nodes.assign(nodes.size(), blank);
   scene.reads.assign(read_entries.size(), 0.0);
   scene.has_read.assign(read_entries.size(), 0);
