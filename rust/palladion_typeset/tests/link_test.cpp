@@ -55,7 +55,7 @@ TEST(TypesetC, AbiVersionMatchesHeader) { EXPECT_EQ(pld_typeset_abi_version(), P
 TEST(TypesetC, BatchOfMathTextAndErrors) {
   constexpr std::string_view quadratic = "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}";
   const char bad_utf8[] = {'\xff', 'x'};
-  PldTsRequest reqs[4] = {math(quadratic), text("Hello, world"), math("\\frac{a}{"), math("x")};
+  PldTsRequest reqs[4] = {math(quadratic), text("Hello, world"), math("\\begin{nosuchenv}x\\end{nosuchenv}"), math("x")};
   reqs[3].source = PldTsStr{bad_utf8, sizeof bad_utf8};
 
   PldTsResults* out = nullptr;
@@ -97,8 +97,8 @@ TEST(TypesetC, BatchOfMathTextAndErrors) {
   EXPECT_GT(t.content.item_count, 9u);
   expect_well_formed(out, t.content);
 
-  // Malformed LaTeX and invalid UTF-8 are per-request errors with a message.
-  EXPECT_NE(out->results[2].status, PLD_TS_OK);
+  // LaTeX the converter does not know and invalid UTF-8 are per-request errors.
+  EXPECT_EQ(out->results[2].status, PLD_TS_ERR_CONVERT);
   EXPECT_FALSE(view(out->results[2].message).empty());
   EXPECT_EQ(out->results[3].status, PLD_TS_ERR_INVALID);
   EXPECT_EQ(out->results[3].content.item_count, 0u);
