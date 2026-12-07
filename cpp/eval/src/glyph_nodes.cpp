@@ -12,7 +12,7 @@ TypesetIndex::TypesetIndex(const schema::ScenePackage& package) {
   by_node_.assign(nodes ? nodes->size() : 0, nullptr);
   if (package.baked() && package.baked()->typeset())
     for (const schema::TypesetResult* r : *package.baked()->typeset())
-      if (r->node() < by_node_.size() && by_node_[r->node()] == nullptr) by_node_[r->node()] = r;
+      if (r->node() < by_node_.size()) by_node_[r->node()] = r;  // the last, as the scan before it took
 }
 const schema::TypesetResult* TypesetIndex::of(std::uint32_t node) const {
   return node < by_node_.size() ? by_node_[node] : nullptr;
