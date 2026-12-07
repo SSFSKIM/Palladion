@@ -7,7 +7,7 @@
 //   s3 s1       --backend B --shader-dir D [--shaders V] --capture X.s1cap --expected X.expected.rgba8 --expected-b4 X.expected-b4.rgba8 [--repeat R] [--out PNG]
 // render also takes --s1-overlay X.s1cap: the Screen overlay is S1's Tier-0 resolve of that capture.
 // Techniques: peel, peelkey, dual, abuf, abufpix; on Metal 4 also tile, tiler, tilec (Apple tile memory, renderer/tile_step.h)
-// with [--tile-k K] [--tile-nearest] [--tile-stored]; their overflow pool is --abuf-mib (default 256).
+// with [--tile-k K] [--tile-block N] [--tile-nearest] [--tile-stored]; their overflow pool is --abuf-mib (default 256).
 #include "common.h"
 #include "renderer/renderer.h"
 #include "renderer/s1_overlay.h"
@@ -71,6 +71,7 @@ int cmdRender(int argc, char** argv) {
     opt.abufBands = uint32_t(atoi(app::argValue(argc, argv, "--bands", "1")));
     opt.edgeFraction = float(atof(app::argValue(argc, argv, "--edge-fraction", "1.0")));
     opt.tileK = uint32_t(atoi(app::argValue(argc, argv, "--tile-k", "0")));
+    opt.tileBlock = uint32_t(atoi(app::argValue(argc, argv, "--tile-block", "4")));
     opt.tileNearest = app::argFlag(argc, argv, "--tile-nearest");
     opt.tileStored = app::argFlag(argc, argv, "--tile-stored");
     uint32_t first = 0, count = 1, stride = 1;

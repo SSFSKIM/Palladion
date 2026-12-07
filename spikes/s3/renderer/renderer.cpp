@@ -224,11 +224,13 @@ void Renderer::createTargets() {
         abufNodes_ = newBuffer({budget, kBufStorage, "abuf nodes"});
     }
     if (isTileTechnique(t)) {
-        // The overflow lists of the tile techniques: 20-byte nodes, as the per-sample A-buffer's. The head of a
-        // sample's list lives in the tile, so there is no head buffer to clear.
+        // The overflow lists of the tile techniques: blocks of tileBlock fragments (renderer/tile_step.h). The head
+        // of a sample's list lives in the tile, so there is no head buffer to clear.
+        opt_.tileBlock = std::max(1u, std::min(opt_.tileBlock, 8u));
+        const uint64_t blockBytes = 4 + 16ull * opt_.tileBlock;
         uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : (256ull << 20);
-        budget = std::min({budget, maxBind, (uint64_t(1) << 29) * 20 - 20}) / 20 * 20;   // a head is 29 bits in store mode
-        abufCapacity_ = uint32_t(budget / 20);
+        budget = std::min({budget, maxBind, ((uint64_t(1) << 26) - 1) * blockBytes}) / blockBytes * blockBytes;   // a head is 26 bits in store mode
+        abufCapacity_ = uint32_t(budget / blockBytes);
         abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "tile overflow counter"});
         abufNodes_ = newBuffer({budget, kBufStorage, "tile overflow nodes"});
         tileStats_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "tile stats"});
@@ -383,7 +385,9 @@ void Renderer::createPipelines() {
             dummy.writeMask = 0;
             pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {dummy}, {});
         } else
-        pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
+        // S3_EXP_ABUF_ONCE=1 (experiment, Metal): the per-pixel build with its writes guarded to run once per fragment
+        // (shaders/abuffer_once.slang).
+        pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : getenv("S3_EXP_ABUF_ONCE") ? "fsABuildPixelOnce" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
         pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, 4);
     }
     if (!tileOnePass_) pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
@@ -395,6 +399,7 @@ void Renderer::createPipelines() {
         td.mode = t == Technique::Tile ? TileMode::Store : t == Technique::TileResolve ? TileMode::Resolve : TileMode::Composite;
         td.width = opt_.width; td.height = opt_.height;
         td.k = opt_.tileK;
+        td.blockFragments = opt_.tileBlock;
         td.nearestInTile = opt_.tileNearest;
         td.writeResolved = storedRep_;
         memcpy(td.background, opt_.background, sizeof td.background);
@@ -411,8 +416,8 @@ void Renderer::createPipelines() {
         td.accumOW = accumOW_; td.accumS = accumS_;
         tile_ = createTileStep(dev_, td);
         if (!tile_) { ok_ = false; return; }
-        printf("TILE mode=%s k=%u policy=%s bytesPerSample=%u tile=%ux%u storedRepresentation=%d overflowPoolMiB=%.0f\n", techniqueName(t), tile_->k(), opt_.tileNearest ? "nearest" : "first",
-               tile_->bytesPerSample(), tile_->tileWidth(), tile_->tileHeight(), int(storedRep_), double(abufCapacity_) * 20.0 / 1048576.0);
+        printf("TILE mode=%s k=%u policy=%s bytesPerSample=%u tile=%ux%u block=%u storedRepresentation=%d overflowPoolMiB=%.0f\n", techniqueName(t), tile_->k(), opt_.tileNearest ? "nearest" : "first",
+               tile_->bytesPerSample(), tile_->tileWidth(), tile_->tileHeight(), opt_.tileBlock, int(storedRep_), double(abufCapacity_) * double(4 + 16 * opt_.tileBlock) / 1048576.0);
     }
     pFinal_ = fsq(nullptr, "fsFinal", {lScene_, lFinal_}, {{Format::RGBA8Unorm}}, 1);
     if (opt_.s1Overlay) {
@@ -1037,7 +1042,7 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         if (!tileOnePass_) stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
         stats.edgePixels = r[2];
         dev_->unmap(smallRead_);
-        stats.edgeOverflow = stats.edgePixels > edgeCapacity_;
+        stats.edgeOverflow = storedRep_ && stats.edgePixels > edgeCapacity_;   // without the stored form there is no store to overflow
         if (peeling && opt_.layerCap != 0) stats.peelCapExceeded = stats.maxDepthComplexity > opt_.layerCap;
     }
     out.rgba8.resize(size_t(W) * H * 4);

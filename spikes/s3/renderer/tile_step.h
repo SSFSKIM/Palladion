@@ -7,9 +7,9 @@
 // Tile layout, per sample (implicit imageblock: the pass's colour attachments read back by framebuffer fetch):
 //   up to K fragments of 16 bytes (depth, key = draw id << 16 | sub-id, colour as four halves), the number of
 //   fragments that arrived, and the head of the sample's overflow list. A fragment that arrives when the K slots
-//   are taken goes to the overflow list in device memory (20 bytes: next, depth, key, colour). The resolve gathers
-//   the slots and the list and sorts them by (depth, draw id, sub-id), so the result does not depend on which
-//   fragments happened to stay in the tile.
+//   are taken goes to the overflow list in device memory, a chain of blocks of `blockFragments` fragments each
+//   (4 + 16 * blockFragments bytes). The resolve gathers the slots and the list and sorts them by
+//   (depth, draw id, sub-id), so the result does not depend on which fragments happened to stay in the tile.
 #pragma once
 #include "rhi/rhi.h"
 #include "w3d_format.h"
@@ -22,15 +22,16 @@ namespace app { class ShaderLib; }
 namespace s3 {
 
 enum class TileMode {
-    Store,      // transparency only: writes the multisampled accumulation targets every technique writes (K <= 5)
-    Resolve,    // opaque + transparency + 3D resolve in one pass; stores the resolved representation (K <= 7)
-    Composite,  // the same + the Screen composite and the shutter accumulation in the pass (K <= 7)
+    Store,      // transparency only: writes the multisampled accumulation targets every technique writes (K <= 5, default 2)
+    Resolve,    // opaque + transparency + 3D resolve in one pass; stores the resolved representation (K <= 7, default 3)
+    Composite,  // the same + the Screen composite and the shutter accumulation in the pass (K <= 7, default 3)
 };
 
 struct TileStepDesc {
     TileMode mode = TileMode::Store;
     uint32_t width = 0, height = 0;
-    uint32_t k = 0;                    // fragments per sample kept in the tile; 0 = the mode's maximum
+    uint32_t k = 0;                    // fragments per sample kept in the tile; 0 = the mode's default (2 or 3)
+    uint32_t blockFragments = 4;       // fragments per overflow block, 1..8
     bool nearestInTile = false;        // eviction policy: false = the first K to arrive stay; true = the nearest K stay
     bool writeResolved = true;         // Composite: also write resolvedOW / resolvedS / edgeIndex and the unresolved store
     float background[3] = {0, 0, 0};
@@ -39,8 +40,8 @@ struct TileStepDesc {
     std::string sharedMslPath;         // <shader dir>/metal/fsTileShared.metal
 
     rhi::Buffer *vertices = nullptr, *indices = nullptr;
-    rhi::Buffer *nodes = nullptr, *nodeCounter = nullptr;   // overflow lists: 20 bytes per node; [0] = nodes requested
-    uint32_t nodeCapacity = 0;
+    rhi::Buffer *nodes = nullptr, *nodeCounter = nullptr;   // overflow blocks; [0] = blocks requested
+    uint32_t nodeCapacity = 0;         // in blocks (block 0 is never used)
     // Store: inputs and outputs are the first-round multisampled targets.
     rhi::Texture *opaqueDepth = nullptr, *accScene = nullptr, *accDisplay = nullptr, *frontKey = nullptr;
     // Resolve / Composite: single-sample outputs (kTexStorage) and the unresolved-sample store.

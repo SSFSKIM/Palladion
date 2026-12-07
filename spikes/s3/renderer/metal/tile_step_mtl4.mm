@@ -100,20 +100,29 @@ static inline bool tileInFront(TileFrag a, TileFrag b) {
 static inline bool tileSameKey(TileFrag a, TileFrag b) { return a.z == b.z && a.key == b.key; }
 static inline TileFrag tileSlot(uint4 w) { TileFrag f; f.z = as_type<float>(w.x); f.key = w.y; f.rg = w.z; f.ba = w.w; return f; }
 static inline uint4 tileWords(TileFrag f) { return uint4(as_type<uint>(f.z), f.key, f.rg, f.ba); }
-static inline TileFrag tileNode(const device uint* nodes, uint n, thread uint& next) {
-    const device uint* p = nodes + n * 5u;
-    next = p[0];
-    TileFrag f; f.z = as_type<float>(p[1]); f.key = p[2]; f.rg = p[3]; f.ba = p[4];
+// A sample's overflow list is a chain of blocks in device memory: word 0 = the next block, then TILE_BLOCK
+// fragments of four words. A block belongs to one sample and is reached only through that sample's head in the
+// tile, so nothing but the allocation counter is shared between samples. Block 0 is never allocated: a head of 0
+// means "no overflow".
+#define TILE_BLOCK_WORDS (1u + 4u * uint(TILE_BLOCK))
+static inline TileFrag tileBlockFrag(const device uint* block, uint i) {
+    const device uint* p = block + 1u + i * 4u;
+    TileFrag f; f.z = as_type<float>(p[0]); f.key = p[1]; f.rg = p[2]; f.ba = p[3];
     return f;
 }
-// Appends a fragment to a sample's overflow list. Returns the new head, or the old one when the pool is exhausted
-// (the counter then exceeds the capacity, which the renderer reads back and answers with more bands).
-static inline uint tilePushNode(TileFrag f, uint head, device atomic_uint* counter, device uint* nodes, uint capacity) {
-    uint idx = atomic_fetch_add_explicit(counter, 1u, memory_order_relaxed) + 1u;
-    if (idx >= capacity) return head;
-    device uint* p = nodes + idx * 5u;
-    p[0] = head; p[1] = as_type<uint>(f.z); p[2] = f.key; p[3] = f.rg; p[4] = f.ba;
-    return idx;
+// Appends a fragment to a sample's overflow list: `slot` is the fragment's position in the newest block (0 opens a
+// new block). Returns the head afterwards; when the pool is exhausted the head stays, and the counter, which
+// then exceeds the capacity, tells the renderer to redo the work in more bands.
+static inline uint tilePush(TileFrag f, uint head, uint slot, device atomic_uint* counter, device uint* nodes, uint capacity) {
+    uint blk = head;
+    if (slot == 0u) {
+        blk = atomic_fetch_add_explicit(counter, 1u, memory_order_relaxed) + 1u;
+        if (blk >= capacity) return head;
+        nodes[blk * TILE_BLOCK_WORDS] = head;
+    }
+    device uint* p = nodes + blk * TILE_BLOCK_WORDS + 1u + slot * 4u;
+    p[0] = as_type<uint>(f.z); p[1] = f.key; p[2] = f.rg; p[3] = f.ba;
+    return blk;
 }
 
 struct TileAcc { float4 scene; float4 display; uint frontKey; bool any; };
@@ -125,7 +134,8 @@ static inline void tileUnderFrag(thread TileAcc& o, TileFrag f, KernelContext_0 
 // One sample's exact resolve: the fragments in the tile slots and in the overflow list, sorted front to back,
 // coinciding fragments of one key counted once, composited under one another. Same algorithm and bounds as
 // abuffer_resolve.slang (lists up to TILE_LOCAL sorted in registers, longer ones by repeated selection).
-static TileAcc tileResolveList(array<uint4, TILE_K> slots, uint inTile, uint head, const device uint* nodes, KernelContext_0 thread* kc) {
+// headCount = fragments in the newest block.
+static TileAcc tileResolveList(array<uint4, TILE_K> slots, uint inTile, uint head, uint headCount, const device uint* nodes, KernelContext_0 thread* kc) {
     TileAcc o; o.scene = float4(0.0f); o.display = float4(0.0f); o.frontKey = 0u; o.any = false;
     if (inTile == 0u) return o;
     TileFrag local[TILE_LOCAL];
@@ -138,16 +148,19 @@ static TileAcc tileResolveList(array<uint4, TILE_K> slots, uint inTile, uint hea
         ++n;
     }
     bool longList = false;
-    uint cur = head;
-    for (int guard = 0; guard < TILE_MAX_WALK && cur != 0u; ++guard) {
-        uint next;
-        TileFrag f = tileNode(nodes, cur, next);
-        cur = next;
-        if (n == TILE_LOCAL) { longList = true; break; }
-        int j = n;
-        while (j > 0 && tileInFront(f, local[j - 1])) { local[j] = local[j - 1]; --j; }
-        local[j] = f;
-        ++n;
+    uint cur = head, count = headCount;
+    for (int guard = 0; guard < TILE_MAX_WALK && cur != 0u && !longList;) {
+        const device uint* block = nodes + cur * TILE_BLOCK_WORDS;
+        for (uint i = 0u; i < count; ++i, ++guard) {
+            if (n == TILE_LOCAL) { longList = true; break; }
+            TileFrag f = tileBlockFrag(block, i);
+            int j = n;
+            while (j > 0 && tileInFront(f, local[j - 1])) { local[j] = local[j - 1]; --j; }
+            local[j] = f;
+            ++n;
+        }
+        cur = block[0];
+        count = uint(TILE_BLOCK);
     }
     if (!longList) {
         for (int k = 0; k < n; ++k) {
@@ -166,12 +179,16 @@ static TileAcc tileResolveList(array<uint4, TILE_K> slots, uint inTile, uint hea
             if (!found || tileInFront(f, best)) { best = f; found = true; }
         }
         cur = head;
-        for (int guard = 0; guard < TILE_MAX_WALK && cur != 0u; ++guard) {
-            uint next;
-            TileFrag f = tileNode(nodes, cur, next);
-            cur = next;
-            if (!tileInFront(last, f) || (layer > 0 && tileSameKey(f, last))) continue;
-            if (!found || tileInFront(f, best)) { best = f; found = true; }
+        count = headCount;
+        for (int guard = 0; guard < TILE_MAX_WALK && cur != 0u;) {
+            const device uint* block = nodes + cur * TILE_BLOCK_WORDS;
+            for (uint i = 0u; i < count; ++i, ++guard) {
+                TileFrag f = tileBlockFrag(block, i);
+                if (!tileInFront(last, f) || (layer > 0 && tileSameKey(f, last))) continue;
+                if (!found || tileInFront(f, best)) { best = f; found = true; }
+            }
+            cur = block[0];
+            count = uint(TILE_BLOCK);
         }
         if (!found) break;
         tileUnderFrag(o, best, kc);
@@ -210,6 +227,7 @@ struct TileOpaqueOut { uint4 h [[color(0)]]; };
     TileFbOut o;
     o.depth = f.z;
     uint n = fb.h.z, head = fb.h.w;
+    const uint ovSlot = n >= uint(TILE_K) ? (n - uint(TILE_K)) % uint(TILE_BLOCK) : 0u;   // position in the newest block
     TILE_APPEND
     o.h = uint4(fb.h.x, fb.h.y, n + 1u, head);
     return o;
@@ -239,7 +257,8 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
         TileBlk f = blk.read(lid, s, imageblock_data_rate::sample);
         const uint n = f.h.z;
         array<uint4, TILE_K> slots = TILE_SLOT_ARRAY;
-        TileAcc a = tileResolveList(slots, min(n, uint(TILE_K)), f.h.w, nodes, &kc);
+        const uint headCount = n > uint(TILE_K) ? (n - uint(TILE_K) - 1u) % uint(TILE_BLOCK) + 1u : 0u;
+        TileAcc a = tileResolveList(slots, min(n, uint(TILE_K)), f.h.w, headCount, nodes, &kc);
         float4 d = tileAsHalf4_0(a.display, TILE_STORE_TOWARD_ZERO != 0), sc = tileAsHalf4_0(a.scene, TILE_STORE_TOWARD_ZERO != 0);
         float3 L = tileResolveSample_0(d, sc, f.h.x, f.h.y, &sumO, &sumS);
         e[s] = tileEdgeWords_0(d, L);
@@ -286,7 +305,8 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
 )msl";
 
 // Store mode. Attachments 0 and 1 are the accumulation targets, 2 is the frontmost key and, while the lists are
-// built, the sample's (fragments arrived, saturating at K + 1 : 3 bits | overflow head : 29 bits); 3..3+K-1 the slots.
+// built, the sample's (fragments in the tile: 3 bits | fragments in the newest overflow block modulo TILE_BLOCK:
+// 3 bits | overflow head: 26 bits); 3..3+K-1 the slots.
 const char* kMslStore = R"msl(
 // Translucent geometry, tested against the opaque depth texture in the shader as abuffer.slang does. Once per pixel:
 // the depth plane, whether any covered sample is visible, and shading only if one is. Per sample: test and append.
@@ -309,10 +329,12 @@ const char* kMslStore = R"msl(
     TileSbOut o;
     TILE_PASS_THROUGH
     const uint word = uint(fb.k.x) | (uint(fb.k.y) << 16);
-    uint n = word & 7u, head = word >> 3;
+    uint n = word & 7u, head = word >> 6;
+    const uint ovSlot = (word >> 3) & 7u;
     if (f.z >= opaqueDepth.read(p, sid).x) {
         TILE_APPEND
-        const uint w2 = min(n + 1u, uint(TILE_K) + 1u) | (head << 3);
+        const uint fill = n >= uint(TILE_K) ? (ovSlot + 1u) % uint(TILE_BLOCK) : 0u;
+        const uint w2 = min(n + 1u, uint(TILE_K)) | (fill << 3) | (head << 6);
         o.k = uint2(w2 & 0xFFFFu, w2 >> 16);
     }
     return o;
@@ -325,7 +347,8 @@ struct TileSrOut { float4 scene [[color(0)]]; float4 display [[color(1)]]; uint2
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
     const uint word = uint(fb.k.x) | (uint(fb.k.y) << 16);
     array<uint4, TILE_K> slots = TILE_SLOT_ARRAY_FB;
-    TileAcc a = tileResolveList(slots, min(word & 7u, uint(TILE_K)), word >> 3, nodes, &kc);
+    const uint fill = (word >> 3) & 7u;
+    TileAcc a = tileResolveList(slots, word & 7u, word >> 6, fill == 0u ? uint(TILE_BLOCK) : fill, nodes, &kc);
     TileSrOut o;
     o.scene = a.scene;
     o.display = a.display;
@@ -343,7 +366,7 @@ std::string appendCode(uint32_t K, bool nearest) {
     if (!nearest) {
         // The first K to arrive stay; a later one goes to the overflow list.
         for (uint32_t i = 0; i < K; ++i) s += "        o.s" + num(i) + " = n == " + num(i) + "u ? tileWords(f) : fb.s" + num(i) + ";\n";
-        s += "        if (n >= " + num(K) + "u) head = tilePushNode(f, head, nodeCounter, nodes, tp.nodeCapacity);\n";
+        s += "        if (n >= " + num(K) + "u) head = tilePush(f, head, ovSlot, nodeCounter, nodes, tp.nodeCapacity);\n";
     } else {
         // The nearest K stay: when the slots are taken, the farthest of the K + 1 goes to the overflow list.
         s += "        uint4 w[" + num(K) + "] = {";
@@ -355,7 +378,7 @@ std::string appendCode(uint32_t K, bool nearest) {
              "            for (uint i = 1u; i < " + num(K) + "u; ++i) if (tileInFront(tileSlot(w[far]), tileSlot(w[i]))) far = i;\n"
              "            TileFrag out = f;\n"
              "            if (tileInFront(f, tileSlot(w[far]))) { out = tileSlot(w[far]); w[far] = tileWords(f); }\n"
-             "            head = tilePushNode(out, head, nodeCounter, nodes, tp.nodeCapacity);\n"
+             "            head = tilePush(out, head, ovSlot, nodeCounter, nodes, tp.nodeCapacity);\n"
              "        }\n";
         for (uint32_t i = 0; i < K; ++i) s += "        o.s" + num(i) + " = w[" + num(i) + "];\n";
     }
@@ -367,14 +390,14 @@ void replaceAll(std::string& s, const std::string& from, const std::string& to) 
     for (size_t at = 0; (at = s.find(from, at)) != std::string::npos; at += to.size()) s.replace(at, from.size(), to);
 }
 
-std::string buildMsl(const std::string& shared, TileMode mode, uint32_t K, bool nearest, bool stored, bool composite) {
+std::string buildMsl(const std::string& shared, TileMode mode, uint32_t K, uint32_t block, bool nearest, bool stored, bool composite) {
     // Where the store-then-resolve path stores a float in an RGBA16Float attachment, the one-pass modes round it to a
     // half themselves, and by default the way this GPU's attachment store does (toward zero), so that their frames
     // equal the A-buffer's bit for bit. S3_TILE_ROUND_NEAREST=1 rounds to nearest even instead (what a renderer
     // without the other path to agree with would do).
     const bool towardZero = getenv("S3_TILE_ROUND_NEAREST") == nullptr;
     std::string defs = "#define TILE_K " + num(K) + "\n#define TILE_LOCAL 16\n#define TILE_MAX_WALK 4096\n#define TILE_STORED " + num(stored) + "\n#define TILE_COMPOSITE " + num(composite) +
-                       "\n#define TILE_STORE_TOWARD_ZERO " + num(towardZero) + "\n";
+                       "\n#define TILE_STORE_TOWARD_ZERO " + num(towardZero) + "\n#define TILE_BLOCK " + num(block) + "\n";
     std::string structs, body;
     std::string slotArray = "{", slotArrayFb = "{";
     for (uint32_t i = 0; i < K; ++i) {
@@ -428,8 +451,10 @@ public:
     MtlTileStep(Device* dv, const TileStepDesc& desc) : dev(dv), d(desc) {
         device = mtl4::device(dev);
         const bool store = d.mode == TileMode::Store;
+        // Slots are read and rewritten by every fragment of the sample, so more of them is not faster: the default
+        // keeps the pass at 64 bytes per sample or less, above which the M2 Pro slows down sharply (notes/apple-tile.md).
         const uint32_t maxK = store ? 5 : 7;
-        K = d.k == 0 ? maxK : std::min(d.k, maxK);
+        K = d.k == 0 ? (store ? 2 : 3) : std::min(d.k, maxK);
         if (![device supportsFamily:MTLGPUFamilyApple4] || !device.areRasterOrderGroupsSupported) { fail("this device has no tile shaders, imageblocks or raster order groups"); return; }
 
         // Attachments and the tile size they allow at 4x. A 16x16 tile holds up to 128 bytes per sample (131,072 bytes
@@ -447,7 +472,7 @@ public:
         std::vector<uint8_t> shared = app::readFile(d.sharedMslPath, false);
         if (shared.empty()) { fail(("missing " + d.sharedMslPath + " (the tile pass needs the Slang-direct Metal output of tile_shared.slang)").c_str()); return; }
         const bool composite = d.mode == TileMode::Composite, stored = d.mode == TileMode::Resolve || (composite && d.writeResolved);
-        const std::string src = buildMsl(std::string(shared.begin(), shared.end()), d.mode, K, d.nearestInTile, stored, composite);
+        const std::string src = buildMsl(std::string(shared.begin(), shared.end()), d.mode, K, d.blockFragments, d.nearestInTile, stored, composite);
         if (getenv("S3_TILE_DUMP_MSL")) { FILE* f = fopen(getenv("S3_TILE_DUMP_MSL"), "w"); if (f) { fwrite(src.data(), 1, src.size(), f); fclose(f); } }
         MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
         ld.source = [[NSString alloc] initWithBytes:src.data() length:src.size() encoding:NSUTF8StringEncoding];

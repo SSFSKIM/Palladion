@@ -3,8 +3,9 @@
 # w3d.bin, with the Metal debug layer on:
 #   tile_battery.sh <s3 binary> <shader dir> <run dir>
 # 1. fixtures with tile, tiler, tilec at their default K, then with K forced down (overflow path), with the
-#    nearest-K eviction policy, and with a node pool so small that the band retry runs (K=1 also runs the
-#    32x16 tile, K >= 2 the 16x16 tile);
+#    nearest-K eviction policy, with overflow blocks of 1, 2 and 8 fragments, and with a pool so small that the
+#    band retry runs (K=1 also runs the 32x16 tile, K >= 2 the 16x16 tile); the per-pixel A-buffer with its
+#    writes guarded to run once per fragment (S3_EXP_ABUF_ONCE, an experiment);
 # 2. W-3d frame 60 (one shutter step, 1080p): peel, abuf, and every tile configuration, each compared with peel
 #    (the gate: no pixel off by more than one code) and with abuf (expected: identical frames);
 # 3. the same frame five times per technique: one hash;
@@ -26,6 +27,10 @@ fix K=2 tile,tiler,tilec S3_FIX_TILE_K=2
 fix K=3,nearest tile,tiler,tilec S3_FIX_TILE_K=3 S3_FIX_TILE_NEAREST=1
 fix nearest tile,tiler,tilec S3_FIX_TILE_NEAREST=1
 fix K=1,pool=48MiB tile,tiler,tilec S3_FIX_TILE_K=1 S3_FIX_ABUF_MIB=48
+fix block=1 tile,tiler,tilec S3_FIX_TILE_BLOCK=1
+fix block=2,K=1 tile,tiler,tilec S3_FIX_TILE_BLOCK=2 S3_FIX_TILE_K=1
+fix block=8 tile,tiler,tilec S3_FIX_TILE_BLOCK=8
+fix abufpix,once abufpix S3_EXP_ABUF_ONCE=1
 fix tilec,stored tilec S3_FIX_TILE_STORED=1
 fix round-nearest tiler,tilec S3_TILE_ROUND_NEAREST=1
 
@@ -47,7 +52,7 @@ cmp() { # a b
 echo "== W-3d frame 60, one step"
 render ref peel --steps 1 --frames 60:1:1
 render ref abuf --steps 1 --frames 60:1:1
-for cfg in "d" "k1 --tile-k 1" "k3 --tile-k 3" "k3n --tile-k 3 --tile-nearest" "k1p --tile-k 1 --abuf-mib 24"; do
+for cfg in "d" "k1 --tile-k 1" "k5 --tile-k 5" "k2n --tile-k 2 --tile-nearest" "k1p --tile-k 1 --abuf-mib 24" "b1 --tile-block 1" "b8k1 --tile-block 8 --tile-k 1"; do
   set -- $cfg; tag=$1; shift
   for t in tile tiler tilec; do
     render $tag $t --steps 1 --frames 60:1:1 "$@"
@@ -58,6 +63,8 @@ for cfg in "d" "k1 --tile-k 1" "k3 --tile-k 3" "k3n --tile-k 3 --tile-nearest" "
 done
 render st tilec --steps 1 --frames 60:1:1 --tile-stored
 cmp ref_metal4_abuf_f060 st_metal4_tilec_f060
+S3_EXP_ABUF_ONCE=1 render once abufpix --steps 1 --frames 60:1:1
+cmp ref_metal4_abuf_f060 once_metal4_abufpix_f060
 echo "== same frame five times"
 for t in tile tiler tilec; do
   for i in 1 2 3 4 5; do

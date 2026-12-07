@@ -45,7 +45,8 @@ struct RenderOptions {
     uint64_t abufNodeBytes = 0;    // 0 = as much as one storage binding allows (capped at 2 GiB)
     uint32_t abufBands = 1;        // initial horizontal bands for the A-buffer build (doubles on overflow)
     // Tile techniques. Their overflow pool and bands use abufNodeBytes (0 = 256 MiB) and abufBands.
-    uint32_t tileK = 0;            // fragments per sample kept in tile memory; 0 = the mode's maximum (5 or 7)
+    uint32_t tileK = 0;            // fragments per sample kept in tile memory; 0 = the mode's default (tile: 2, tiler/tilec: 3)
+    uint32_t tileBlock = 4;        // fragments per overflow block (1..8)
     bool tileNearest = false;      // eviction policy: the nearest K stay in the tile instead of the first K to arrive
     bool tileStored = false;       // TileComposite: also write the stored representation (static-view reuse)
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
