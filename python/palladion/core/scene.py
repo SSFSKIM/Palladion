@@ -39,8 +39,8 @@ class Scene:
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
-        self.frame = T.frame_flicks(rate)  # Flicks per frame
-        self.frame_rate = rate
+        self._frame = T.frame_flicks(rate)  # Flicks per frame
+        self._frame_rate = rate
         bg = N.coerce(background, 3, "Scene.background")
         if not all(isinstance(c, float) for c in bg):
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
@@ -55,6 +55,17 @@ class Scene:
         self._inputs: list[tuple[str, float, float, float, str]] = []
         self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
+
+    @property
+    def frame_rate(self) -> Fraction:
+        """Frames per second, fixed for the scene's lifetime: its beats' windows are
+        whole frames at this rate."""
+        return self._frame_rate
+
+    @property
+    def frame(self) -> int:
+        """Flicks per frame."""
+        return self._frame
 
     # -- content ---------------------------------------------------------------
     def add(self, *nodes: N.Node) -> Scene:

@@ -255,3 +255,16 @@ def test_weights_are_stored_on_the_wire_grid_or_refused() -> None:
             s.beat(1, weight=w)
     with pytest.raises(TypeError):
         s.beat(1, weight="heavy")
+
+
+def test_the_frame_rate_is_fixed_for_a_scenes_lifetime() -> None:
+    # A beat's default window is whole frames at the scene's rate, so the rate the
+    # package carries is the one the beats were made at.
+    s = Scene(fps=60)
+    s.beat(1 / 60)
+    with pytest.raises(AttributeError):
+        s.frame_rate = 24
+    with pytest.raises(AttributeError):
+        s.frame = 1
+    pkg, _ = package(s)
+    assert (pkg.FrameRate().Num(), pkg.FrameRate().Den()) == (60, 1)

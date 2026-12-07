@@ -12,7 +12,7 @@ fix = "Make the value independent of the runtime input (a constant or a Time-onl
 [GRID_INFEASIBLE]
 severity = "error"
 summary = "The timing constraints can be met in continuous time but not on the scene's frame grid."
-fix = "Widen the named constraint by at least one frame, or make its offset a whole number of frames at the scene's frame rate."
+fix = "Widen the named bound (a constraint's offset or an interval's min or max) by at least one frame, or make it a whole number of frames at the scene's frame rate."
 
 [TIMING_CONFLICT]
 severity = "error"

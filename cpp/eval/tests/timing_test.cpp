@@ -93,6 +93,33 @@ struct Timeline {
     bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
     return solve_timing(*S::GetScenePackage(bytes.data()), d);
   }
+  /// The same, with every interval's children vector written, empty ones included
+  /// (the object API above leaves an empty vector out, as a build's repack does).
+  std::optional<SolvedTiming> solve_with_empty_vectors(ir::Diagnostics& d) {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    std::vector<flatbuffers::Offset<S::Interval>> intervals;
+    for (const auto& iv : t().intervals)
+      intervals.push_back(S::CreateIntervalDirect(fbb, iv->min, iv->preferred, iv->max, iv->weight, iv->group,
+                                                  &iv->children, iv->node));
+    std::vector<flatbuffers::Offset<S::Constraint>> constraints;
+    for (const auto& c : t().constraints) constraints.push_back(S::CreateConstraint(fbb, c.get()));
+    std::vector<flatbuffers::Offset<S::Cue>> cues;
+    for (const auto& c : pkg->composition->cues) cues.push_back(S::CreateCueDirect(fbb, c->name.c_str(), c->time));
+    const auto timing = S::CreateTiming(fbb, fbb.CreateVector(intervals), fbb.CreateVector(constraints), t().root);
+    const auto cue_vector = fbb.CreateVector(cues);
+    S::CompositionBuilder comp(fbb);
+    comp.add_timing(timing);
+    comp.add_cues(cue_vector);
+    const auto composition = comp.Finish();
+    S::ScenePackageBuilder root(fbb);
+    root.add_schema_version(pkg->schema_version);
+    root.add_frame_rate(pkg->frame_rate.get());
+    root.add_composition(composition);
+    fbb.Finish(root.Finish());
+    bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+    return solve_timing(*S::GetScenePackage(bytes.data()), d);
+  }
   std::vector<std::uint8_t> bytes;
 };
 
@@ -307,8 +334,8 @@ Spans solve_then(Timeline& tl, std::uint32_t group, std::int64_t pin) {
   if (pin >= 0) tl.constrain(cue_at(tl.cue("pin", pin * tl.frame)), start(c), 0, 0);
   ir::Diagnostics d;
   const auto s = tl.solve(d);
-  EXPECT_TRUE(s) << (d.items().empty() ? "" : d.items()[0].message);
-  return s ? spans(*s) : Spans{};
+  if (!s) ADD_FAILURE() << (d.items().empty() ? "no solve" : d.items()[0].message);
+  return s ? spans(*s) : Spans(tl.t().intervals.size(), Span{-1, -1});  // never indexed out of range
 }
 
 TEST(TimingHold, APinnedSuccessorStretchesTheNamedChildAndNotItsShorterSibling) {
@@ -401,6 +428,24 @@ TEST(TimingHold, NestedGroupsHoldAtTheOuterLevel) {
     EXPECT_EQ(s[inner], (Span{0, 3})) << parallel;
     EXPECT_EQ(s[outer], (Span{0, 6})) << parallel;
   }
+}
+
+TEST(TimingHold, AnEmptyGroupHoldsFromItsStartWhetherItsChildrenAreAbsentOrEmpty) {
+  for (bool parallel : {false, true})
+    for (bool elastic : {false, true}) {  // an elastic neighbour stretches instead
+      Timeline tl(10);
+      const auto a = elastic ? tl.elastic(2 * tl.frame) : tl.fixed(2 * tl.frame);
+      const auto g = parallel ? tl.par({}) : tl.seq({});
+      const auto c = tl.fixed(2 * tl.frame);
+      tl.t().root = tl.seq({a, g, c});
+      tl.constrain(cue_at(tl.cue("pin", 5 * tl.frame)), start(c), 0, 0);
+      ir::Diagnostics d1, d2;
+      const auto absent = tl.solve(d1), present = tl.solve_with_empty_vectors(d2);
+      ASSERT_TRUE(absent && present) << parallel << elastic;
+      EXPECT_EQ(spans(*absent), spans(*present)) << parallel << elastic;
+      EXPECT_EQ(spans(*absent)[g], (elastic ? Span{5, 5} : Span{2, 5})) << parallel << elastic;
+      EXPECT_EQ(spans(*absent)[a], (elastic ? Span{0, 5} : Span{0, 2})) << parallel << elastic;
+    }
 }
 
 TEST(TimingHold, AParallelTieNamesTheFirstChild) {
@@ -681,7 +726,7 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
         reqs.push_back({at, st(c), 0, 0});
         at = en(c);
       }
-      reqs.push_back({at, en(i), 0, iv.children.empty() ? 0 : kBig});
+      reqs.push_back({at, en(i), 0, kBig});
     } else if (iv.group == S::IntervalGroup::Parallel) {
       for (std::uint32_t c : iv.children) {
         reqs.push_back({st(i), st(c), 0, 0});
@@ -730,17 +775,21 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
     if (iv.children.empty()) return iv.preferred;
     return iv.group == S::IntervalGroup::Sequential ? sum : longest;
   };
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> holds;  // (group, child)
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> holds;  // (from, to) anchors
   for (std::uint32_t i = 0; i < n; ++i) {
     const S::IntervalT& iv = *t.intervals[i];
-    if (iv.children.empty()) continue;
+    if (iv.group == S::IntervalGroup::Leaf) continue;
+    if (iv.children.empty()) {  // an empty group holds from its start
+      holds.emplace_back(st(i), en(i));
+      continue;
+    }
     std::uint32_t named = iv.children.back();
     if (iv.group == S::IntervalGroup::Parallel) {
       named = iv.children[0];
       for (std::uint32_t c : iv.children)
         if (preferred(c) > preferred(named)) named = c;
     }
-    holds.emplace_back(i, named);
+    holds.emplace_back(en(named), en(i));
   }
   std::vector<std::int64_t> x(cue_anchor + 1, 0);
   x[cue_anchor] = cue_frame;
@@ -750,7 +799,7 @@ std::optional<Spans> brute_package(const Timeline& tl, std::int64_t h) {
   std::function<void(std::uint32_t)> rec = [&](std::uint32_t k) {
     if (k == order.size()) {
       timing::Cost f;  // the total hold first, then the weighted deviations
-      for (auto [g, c] : holds) f.hold += x[en(g)] - x[en(c)];
+      for (auto [from, to] : holds) f.hold += x[to] - x[from];
       for (std::uint32_t i = 0; i < n; ++i) {
         const S::IntervalT& iv = *t.intervals[i];
         const Int128 dev = Int128(x[en(i)] - x[st(i)]) * q - Int128(iv.preferred) * r;
@@ -858,11 +907,12 @@ TEST(TimingSolve, InvariantUnderInputOrder) {
     const auto s2 = tl.solve(d2);
     ASSERT_EQ(s1.has_value(), s2.has_value()) << "trial " << trial;
     if (!s1) {
-      // The same requirement named, wherever the tables list it.
+      // The same requirements named in the same words, wherever the tables list them.
       ASSERT_EQ(d1.items()[0].code, d2.items()[0].code) << "trial " << trial;
       ASSERT_EQ(d1.items()[0].line, d2.items()[0].line) << "trial " << trial << "\n"
                                                         << d1.items()[0].message << "\n" << d2.items()[0].message;
       ASSERT_EQ(d1.items()[0].file, d2.items()[0].file);
+      ASSERT_EQ(d1.items()[0].message, d2.items()[0].message) << "trial " << trial;  // the same text, too
       continue;
     }
     ++compared;

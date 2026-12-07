@@ -256,7 +256,6 @@ void Solver::build() {
         uf.unite(at, start_of(c));
         at = end_of(c);
       }
-      if (ch->size() == 0) uf.unite(start_of(i), end_of(i));  // an empty sequence lasts nothing
     } else if (iv.group() == S::IntervalGroup::Parallel) {
       for (std::uint32_t c : *ch) uf.unite(start_of(i), start_of(c));
     }
@@ -315,10 +314,14 @@ void Solver::build() {
     if (w == 0 || var_[start_of(i)] == var_[end_of(i)]) continue;
     problem_.terms.push_back({var_[start_of(i)], var_[end_of(i)], w, Int128(iv.preferred()) * r_});
   }
+  // A group holds from its named child's end; an empty group (its children absent
+  // or empty, alike) from its own start, so all of its length is hold.
   const std::vector<std::int64_t> named = named_children();
-  for (std::uint32_t i = 0; i < n; ++i)
-    if (named[i] >= 0 && var_[end_of(std::uint32_t(named[i]))] != var_[end_of(i)])
-      problem_.holds.push_back({var_[end_of(std::uint32_t(named[i]))], var_[end_of(i)]});
+  for (std::uint32_t i = 0; i < n; ++i) {
+    if (interval(i).group() == S::IntervalGroup::Leaf) continue;
+    const std::uint32_t from = named[i] >= 0 ? var_[end_of(std::uint32_t(named[i]))] : var_[start_of(i)];
+    if (from != var_[end_of(i)]) problem_.holds.push_back({from, var_[end_of(i)]});
+  }
 }
 
 std::vector<std::int64_t> Solver::named_children() const {
@@ -452,12 +455,24 @@ std::optional<std::vector<Int128>> Solver::paths(bool on_grid, std::vector<std::
   return std::nullopt;
 }
 
+std::string where_text(const S::Provenance* p) {
+  return p && p->file() ? " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")" : "";
+}
+
 std::string Solver::name_interval(std::uint32_t i) const {
+  // What the author wrote (label, line, node), never a table index, so the text
+  // does not depend on input order.
   const S::Interval& iv = interval(i);
-  std::string s = iv.label() && iv.label()->size() ? "interval '" + iv.label()->str() + "'"
-                                                   : "interval " + std::to_string(i);
-  if (const auto* p = iv.provenance(); p && p->file()) s += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
-  return s;
+  const std::string at = where_text(iv.provenance());
+  if (iv.label() && iv.label()->size()) return "interval '" + iv.label()->str() + "'" + at;
+  if (!at.empty()) return "the interval" + at;
+  const auto* nodes = pkg_.composition()->nodes();
+  if (iv.node() >= 0 && nodes && std::uint32_t(iv.node()) < nodes->size()) {
+    char id[32];
+    std::snprintf(id, sizeof id, "%016" PRIx64, nodes->Get(iv.node())->id());
+    return std::string("the interval of node ") + id;
+  }
+  return "an unlabelled interval";
 }
 
 std::string Solver::name_anchor(const S::TimeAnchor& a) const {
@@ -493,9 +508,8 @@ std::string Solver::describe(const Arc& arc) const {
     case Why::ConstraintLo:
     case Why::ConstraintHi: {
       const S::Constraint& c = *timing()->constraints()->Get(arc.index);
-      std::string s = c.label() && c.label()->size() ? "constraint '" + c.label()->str() + "'"
-                                                     : "constraint " + std::to_string(arc.index);
-      if (const auto* p = c.provenance(); p && p->file()) s += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
+      std::string s = (c.label() && c.label()->size() ? "constraint '" + c.label()->str() + "'" : "the constraint") +
+                      where_text(c.provenance());
       s += ": " + name_anchor(*c.b()) + " minus " + name_anchor(*c.a());
       s += arc.why == Why::ConstraintLo ? " is at least " + seconds(c.lo()) : " is at most " + seconds(c.hi());
       return s;

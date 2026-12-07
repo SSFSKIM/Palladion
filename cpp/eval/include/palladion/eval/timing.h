@@ -7,7 +7,8 @@
 // starts them together. A group ends at or after each child's end: at its named
 // child's end (a Sequential group's last child; a Parallel group's child with the
 // latest preferred end, the first such in order), or later where a requirement
-// holds it, the gap being its hold. A child's preferred end is its preferred
+// holds it, the gap being its hold. A group without children (an absent children
+// vector or an empty one, alike) ends at its start unless held, all its length hold. A child's preferred end is its preferred
 // duration (a group's: its children's, summed for Sequential, the longest for
 // Parallel). Every time is at or after the scene start, every interval ends no
 // earlier than it starts, the root interval starts at the scene start, and a cue
@@ -44,8 +45,9 @@
 // in continuous time; GRID_INFEASIBLE names a cycle that holds in continuous time but
 // not on the grid, pointing at a bound that is not whole frames (a hard half-frame
 // offset is the smallest case); PACKAGE_INVALID a malformed table or a value outside
-// the limits below. The cycle named, and where it points, do not depend on input
-// order. Cues and the constraints between them are checked even with no interval.
+// the limits below. The cycle named, its wording (labels and source lines, never
+// table indices) and where it points do not depend on input order. Cues and the
+// constraints between them are checked even with no interval.
 // Arithmetic is exact (integers, 128-bit where needed).
 //
 // Limits, which keep every product within 128 bits: a finite bound, a preferred
