@@ -88,10 +88,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--by", required=True)
     s.add_argument("--note", required=True)
     s.add_argument("--attempt", help="the attempt's client request id, when several match")
-    s.add_argument("--cost", help="with --charged-lost: what the provider charged, a decimal in the attempt's unit "
-                                  "(USD, credits); default the reserve estimate")
-    s = sub.add_parser("ledger", help="spend per provider account and period")
-    s.add_argument("what", choices=("report",))
+    s.add_argument("--cost", help="with --charged-lost (required there): what the provider charged, a decimal in the "
+                                  "attempt's unit (USD, credits), read off the account")
+    s = sub.add_parser("ledger", help="spend per provider account and period; settle a lost attempt's charge")
+    ls = s.add_subparsers(dest="ledger_cmd", required=True)
+    ls.add_parser("report")
+    t = ls.add_parser("settle", help="set the measured charge of a LOST attempt (an audited event)")
+    t.add_argument("--attempt", required=True, help="the attempt's client request id")
+    t.add_argument("--cost", required=True, help="what the provider charged, a decimal in the attempt's unit")
+    t.add_argument("--by", required=True)
+    t.add_argument("--note", required=True)
 
     s = sub.add_parser("blob", help="the blob store")
     bs = s.add_subparsers(dest="blob_cmd", required=True)
@@ -212,6 +218,11 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         return _outcomes(args, rep.walked)
     if args.cmd == "resolve":
         return _outcomes(args, [m.resolve(args.asset, args.outcome, args.by, args.note, client_request_id=args.attempt, cost=args.cost)])
+    if args.cmd == "ledger" and args.ledger_cmd == "settle":
+        row = m.settle_lost(args.attempt, args.cost, args.by, args.note)
+        _out(args, {"attempt": row.client_request_id, "state": row.state, "cost": {"amount": row.cost_amount, "unit": row.cost_unit}},
+             f"{row.client_request_id} {row.state} {row.cost_amount} {row.cost_unit}")
+        return 0
     if args.cmd == "ledger":
         rows = m.ledger.report()
         _out(args, rows, "\n".join(

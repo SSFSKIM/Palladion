@@ -16,7 +16,8 @@ only the aligner's alphabet (``a``-``z`` and ``'``):
   ``lowercase`` or ``uppercase``;
 - a digit is spelled as its name (text written as spoken has none);
 - anything else is lower-cased and stripped of accents and of characters outside
-  the alphabet. A unit left empty is not aligned.
+  the alphabet. A unit of letters or digits left empty (another script) is
+  unspeakable: forced alignment refuses such a text (``unspeakable``).
 
 Standard library only.
 """
@@ -89,3 +90,9 @@ def units(text: str) -> list[Unit]:
             previous = run
             i = j
     return out
+
+
+def unspeakable(text: str) -> list[str]:
+    """The units with letters or digits the lexicon gives no spoken form (other scripts): the
+    aligner cannot place them, so forced alignment refuses the text rather than invent timing."""
+    return [u.text for u in units(text) if not u.spoken and any(ch.isalnum() for ch in u.text)]

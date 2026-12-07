@@ -227,6 +227,12 @@ def validate_manifest(
                     f"{w}.spec.timestamps",
                     f"{model!r} word timestamps are not usable; request \"timestamps\": \"forced_alignment\"",
                 )
+            if mode == "forced_alignment":
+                from ..align.lexicon import unspeakable  # standard library only
+
+                bad = unspeakable(spec["text"])
+                if bad:
+                    raise ck.fail(f"{w}.spec.text", f"forced alignment cannot time {', '.join(map(repr, bad[:5]))}")
         else:
             ck.string(spec.get("prompt"), f"{w}.spec.prompt")
             if kind == "video":

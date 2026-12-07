@@ -17,13 +17,17 @@ within 100 ms, so ``caption``: a cue on these words raises ``UNTRUSTED_WORD_TIME
 
 from __future__ import annotations
 
-from .lexicon import LEXICON_ID, Unit, units
+from .lexicon import LEXICON_ID, Unit, units, unspeakable
 
 TRUST = "caption"
 
 
 class AlignerUnavailable(OSError):
     """The ``align`` extra (torch, torchaudio) is not installed here."""
+
+
+class UnsupportedText(ValueError):
+    """Text forced alignment cannot time: it is diagnosed, never locked with invented timing."""
 
 
 def words_from_units(text: str, spans: list[tuple[int, int] | None], unit_list: list[Unit]) -> list[dict]:
@@ -50,17 +54,29 @@ def words_from_units(text: str, spans: list[tuple[int, int] | None], unit_list: 
 
 def forced_alignment(pcm: bytes, sample_rate: int, text: str) -> tuple[dict, bytes]:
     """``(speech block without alignment_blob, aligner output bytes)`` for s16le mono ``pcm``."""
+    bad = unspeakable(text)
+    if bad:
+        raise UnsupportedText(f"forced alignment cannot time {', '.join(map(repr, bad[:5]))} (no spoken form in "
+                              f"{LEXICON_ID}); the utterance is not locked")
     try:
         from . import mms
     except ImportError as e:
         raise AlignerUnavailable(f"forced alignment needs the 'align' extra (torch, torchaudio): {e}") from None
     unit_list = units(text)
     spans, output = mms.align(pcm, sample_rate, unit_list)
+    words = words_from_units(text, spans, unit_list)
+    degenerate = [w["w"] for w in words if w["t1"] <= w["t0"] and any(ch.isalnum() for ch in w["w"])]
+    if degenerate:
+        raise UnsupportedText(f"forced alignment gave no time to {', '.join(map(repr, degenerate[:5]))}; "
+                              "the utterance is not locked")
     speech = {
         "timestamps": {"source": "forced_alignment", "trust": TRUST, "aligner": mms.aligner_id(), "lexicon": LEXICON_ID},
-        "words": words_from_units(text, spans, unit_list),
+        "words": words,
     }
     return speech, output
 
 
-__all__ = ["LEXICON_ID", "TRUST", "AlignerUnavailable", "forced_alignment", "units", "words_from_units"]
+__all__ = [
+    "LEXICON_ID", "TRUST", "AlignerUnavailable", "UnsupportedText", "forced_alignment", "units", "unspeakable",
+    "words_from_units",
+]

@@ -122,8 +122,30 @@ def real(tmp_path):
             if r["provider"] == "openrouter" and r["kind"] == "video":
                 forget_relay(r["client_request_id"])
         evidence(test="cleanup", deleted=delete_run_keys(remote, keys))
+        keep_ledger(env, tmp_path)
     finally:
         remote.close()
+
+
+LEDGERS = Path("~/.local/share/palladion-c6/ledgers").expanduser()
+
+
+def keep_ledger(env: Env, tmp_path: Path) -> None:
+    """Keep the test's ledger beside the evidence: its rows are what the spend agreement is checked
+    against, and a lost attempt's charge may be settled on it later (``ledger settle``)."""
+    src = env.home / "ledger.sqlite3"
+    if src.exists():
+        import sqlite3
+
+        LEDGERS.mkdir(parents=True, exist_ok=True)
+        dst = LEDGERS / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{tmp_path.name}.sqlite3"
+        a, b = sqlite3.connect(src), sqlite3.connect(dst)
+        try:
+            a.backup(b)
+        finally:
+            a.close()
+            b.close()
+        evidence(test="ledger-kept", path=str(dst))
 
 
 def put(env: Env, path: Path) -> str:

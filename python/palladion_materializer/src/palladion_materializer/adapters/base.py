@@ -123,6 +123,10 @@ class View:
     provider_ids: Mapping[str, str]
     journal: bytes | None  # the submit reply as received, if one was
     submitted_at: str | None = None  # when SUBMITTING was committed (UTC ISO-8601): recovery by time window
+    # For ``recover`` only: the other attempts on this provider account that may have made a
+    # call (reached SUBMITTING, not proven uncreated), so a provider-side match already bound
+    # to, or possibly made by, another attempt is not taken for this one's.
+    others: tuple["View", ...] = ()
 
 
 @dataclass(frozen=True)

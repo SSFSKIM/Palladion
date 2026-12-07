@@ -251,7 +251,7 @@ def test_an_image_draft_is_delivered_and_a_lost_image_reply_stays_unknown(env, f
         p = env.materialize(m, lock, "gen/lost")
         assert outcomes(p)["gen/lost"]["code"] == "UNKNOWN_PENDING_RECONCILE"
     assert len(o.charged()) == 2
-    p = env.cli("resolve", "gen/lost", "--charged-lost", "--by", "owner", "--note", "image reply lost")
+    p = env.cli("resolve", "gen/lost", "--charged-lost", "--cost", "0.015465", "--by", "owner", "--note", "image reply lost")
     assert outcomes(p)["gen/lost"]["outcome"] == "lost"
 
 

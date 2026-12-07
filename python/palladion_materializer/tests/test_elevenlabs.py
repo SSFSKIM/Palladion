@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 import wave
 from decimal import Decimal
 
@@ -115,8 +116,9 @@ def test_a_discarded_reply_is_recovered_from_speech_history_and_locked(env, fake
         while not TEXT[last].isalnum():
             last -= 1
         assert (w["t0"], w["t1"]) == (seconds_to_flicks(starts[first]), seconds_to_flicks(ends[last]))
-    stored = _blob(env, entry["speech"]["alignment_blob"]).read_bytes()
-    assert json.loads(stored)["history_item_id"] == item["history_item_id"]  # the history item as delivered
+    # The alignment blob is the item's nested alignment, sliced from the bytes as delivered (durations and all).
+    durations = dict(al, character_end_times_seconds=[e - st for st, e in zip(starts, ends)])
+    assert _blob(env, entry["speech"]["alignment_blob"]).read_bytes() == alignment_json(durations).encode()
     query = fake.queries[-1]
     assert f"voice_id={VOICE}" in query and "model_id=eleven_multilingual_v2" in query and "date_after_unix=" in query
 
@@ -160,6 +162,40 @@ def test_a_history_item_still_processing_is_waited_on(env, fake):
     fake.faults.update(drop=True, history_lag=True)
     m, lock = env.checkout("a", manifest(narr()))
     assert outcomes(env.materialize(m, lock))["narr/intro"]["outcome"] == "locked"
+
+
+def test_a_matching_item_made_before_the_call_was_sent_is_not_taken_for_it(env, fake):
+    """Offline, a restart must not adopt a take another call made before this one's SUBMITTING commit."""
+    fake.add_item(TEXT, VOICE, "eleven_multilingual_v2", at=time.time() - 10, settings={"stability": 0.5})
+    fake.faults["drop_uncreated"] = True  # this call created nothing
+    m, lock = env.checkout("a", manifest(narr()))
+    assert outcomes(env.materialize(m, lock))["narr/intro"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    fake.faults.clear()
+    for _ in range(2):
+        assert outcomes(env.cli("reconcile"))["narr/intro"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    assert fake.charged() == [] and env.states() == ["UNKNOWN_PENDING_RECONCILE"]
+
+
+@pytest.mark.parametrize("fault", ["bad_audio", "no_cost"])
+def test_an_unusable_reply_is_recovered_from_the_history_id_it_carries(env, fake, fault):
+    fake.faults[fault] = True
+    m, lock = env.checkout("a", manifest(narr()))
+    # A second item of the same request inside the window: a search would be ambiguous, the reply's id is not.
+    fake.add_item(TEXT, VOICE, "eleven_multilingual_v2", at=time.time() + 5, settings={"stability": 0.5})
+    p = env.materialize(m, lock)
+    assert outcomes(p)["narr/intro"]["outcome"] == "locked", p.stdout + p.stderr
+    assert len(fake.charged()) == 1
+    ids = read_lock(lock).assets["narr/intro"]["provenance"]["provider_ids"]
+    assert ids["source"] == "history" and ids["history-item-id"] == "hist0002"  # the call's item, not the decoy hist0001
+
+
+def test_a_known_history_item_answering_404_is_left_to_a_person_and_never_resent(env, fake):
+    fake.faults.update(bad_audio=True, vanish=True)
+    m, lock = env.checkout("a", manifest(narr()))
+    for _ in range(3):
+        o = outcomes(env.materialize(m, lock))["narr/intro"]
+        assert o["code"] == "UNKNOWN_PENDING_RECONCILE"
+    assert len(fake.charged()) == 1 and env.states() == ["UNKNOWN_PENDING_RECONCILE"]
 
 
 @pytest.mark.parametrize("status", [429, 401, 422])
@@ -219,10 +255,11 @@ def adapter_env(monkeypatch, fake):
     return calls
 
 
-@pytest.mark.parametrize("case", ["v3", "asked", "late", "unmapped"])
+@pytest.mark.parametrize("case", ["v3", "asked", "late", "unmapped", "zero", "shuffled"])
 def test_forced_alignment_takes_over_where_provider_timestamps_are_unusable(tmp_path, fake, adapter_env, case):
-    kwargs = {"v3": dict(model="eleven_v3", timestamps="forced_alignment"), "asked": dict(timestamps="forced_alignment"),
-              "late": dict(faults=("late_alignment",)), "unmapped": {}}[case]
+    kwargs = {"v3": {"model": "eleven_v3", "timestamps": "forced_alignment"}, "asked": {"timestamps": "forced_alignment"},
+              "late": {"faults": ("late_alignment",)}, "unmapped": {}, "zero": {"faults": ("zero_alignment",)},
+              "shuffled": {"faults": ("shuffled",)}}[case]
     a, view = _view(tmp_path, fake, **kwargs)
     if case == "unmapped":  # an alignment of other characters than the text's
         head, _, body = view.journal.partition(b"\r\n\r\n")
@@ -289,3 +326,27 @@ def test_the_journal_holds_the_reply_as_received():
     r = Response(200, {"request-id": "r1", "history-item-id": "h1", "set-cookie": "s"}, b'{"audio_base64":""}')
     assert journal_bytes(r) == b'HTTP/1.1 200\r\nrequest-id: r1\r\nhistory-item-id: h1\r\n\r\n{"audio_base64":""}'
     assert base64 and Decimal  # imported for the cases above
+
+
+def test_recovery_never_binds_an_item_bound_to_or_possibly_made_by_another_attempt(tmp_path, fake, monkeypatch):
+    from palladion_materializer.adapters import Found
+    from palladion_materializer.ledger import now
+
+    monkeypatch.setenv("PALLADION_ELEVENLABS_API", fake.url)
+    key = tmp_path / "k"
+    key.write_text(KEY)
+    a = ElevenLabsSpeech(BlobStore(tmp_path / "b"), key, "elevenlabs:test")
+    spec = {"provider": "elevenlabs", "model": "eleven_multilingual_v2", "voice": VOICE, "text": TEXT, "settings": {"stability": "0.5"}}
+    call = Call("pldn-" + "1" * 32, "speech", "final", spec, {"output_format": "pcm_24000"})
+    at = now()
+    item = fake.add_item(TEXT, VOICE, "eleven_multilingual_v2", settings={"stability": 0.5})
+    mine = View(call, {}, None, at)
+    assert a.recover(mine) == Found({"history-item-id": item["history_item_id"], "request-id": item["request_id"]})
+    other_call = Call("pldn-" + "2" * 32, "speech", "final", spec, {"output_format": "pcm_24000"})
+    bound = View(other_call, {"history-item-id": item["history_item_id"]}, None, at)
+    assert a.recover(View(call, {}, None, at, others=(bound,))) is None  # already another attempt's
+    unaccounted = View(other_call, {}, None, at)  # the same request, sent in the window, its call unaccounted for
+    assert a.recover(View(call, {}, None, at, others=(unaccounted,))) is None
+    elsewhere = View(Call("pldn-" + "3" * 32, "speech", "final", dict(spec, text="Another line."), {"output_format": "pcm_24000"}),
+                     {}, None, at)
+    assert isinstance(a.recover(View(call, {}, None, at, others=(elsewhere,))), Found)  # another request is no rival

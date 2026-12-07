@@ -26,7 +26,17 @@ pytestmark = pytest.mark.real
 
 API = "https://api.elevenlabs.io"
 VOICE = "JBFqnCBsd6RMkjVDRZzb"  # S4's voice (premade)
-NUMBERS = ("three", "four", "five", "six", "seven", "eight", "nine", "eleven", "twelve")
+NUMBERS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+           "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty")
+
+
+def nonce() -> str:
+    """Five spoken numbers (3.2 million choices): the text, so the audio and its alignment, are this run's alone.
+
+    Same text and seed gave the same alignment bytes on two runs (measured), and the
+    bucket's clean-up deletes only content unique to the run (``tests/r2.py``).
+    """
+    return " ".join(random.choice(NUMBERS) for _ in range(5))
 
 
 def el(path: str, timeout: float = 120):
@@ -45,7 +55,7 @@ def speech_env(real):  # noqa: F811
     (real.home / "config.json").write_text(json.dumps({"accounts": {"openrouter": "main", "elevenlabs": "studio"}}))
     real.credits_before = credits_used()
     yield real
-    for r in real.rows():  # the alignment blob was pushed too; the ``real`` fixture deletes what this test created
+    for r in real.rows():  # the alignment blob was pushed too; unique to the run (the text carries a nonce)
         if r["speech"]:
             real.extra_blobs.append(json.loads(r["speech"])["alignment_blob"])
     report = json.loads(real.cli("ledger", "report").stdout or "[]")
@@ -78,8 +88,8 @@ def _history(item_id: str) -> dict:
 
 
 def test_an_utterance_is_locked_as_audio_alignment_and_words_in_one_entry(speech_env):
-    text = ("Here is the graph of f of x equals x squared. At x equals two, the slope of the tangent line is four, "
-            "and the curve keeps bending upward.")
+    text = (f"Check {nonce()}. Here is the graph of f of x equals x squared. At x equals two, the slope of the "
+            "tangent line is four.")
     m, lock = speech_env.checkout("a", manifest(narration("narr/slope", text)))
     p = speech_env.cli("materialize", "--manifest", m, "--lock-dir", lock)
     assert outcomes(p)["narr/slope"]["outcome"] == "locked", p.stdout + p.stderr
@@ -106,8 +116,7 @@ def test_an_utterance_is_locked_as_audio_alignment_and_words_in_one_entry(speech
 
 
 def test_a_discarded_speech_reply_is_recovered_from_history_and_locked(speech_env):
-    nonce = " ".join(random.choice(NUMBERS) for _ in range(2))
-    text = f"Recovery check {nonce}: from x equals zero to x equals one, the area under the line y equals x is one half."
+    text = f"Recovery check {nonce()}: from x equals zero to x equals one, the area under the line y equals x is one half."
     m, lock = speech_env.checkout("a", manifest(narration("narr/recover", text)))
     p = speech_env.cli("materialize", "--manifest", m, "--lock-dir", lock, faults="elevenlabs:replied")
     assert p.returncode == -9  # killed with the reply received and never read

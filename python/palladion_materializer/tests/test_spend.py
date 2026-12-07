@@ -101,7 +101,7 @@ def test_a_dropped_reply_stays_unknown_and_no_run_calls_again(env):
     p = env.cli("reconcile")  # exit 1: an outcome still needs a person
     assert p.returncode == 1 and outcomes(p)["gen/sketch"]["code"] == "UNKNOWN_PENDING_RECONCILE"
     assert len(env.calls()) == 1 and env.states() == ["UNKNOWN_PENDING_RECONCILE"]
-    p = env.cli("resolve", "gen/sketch", "--charged-lost", "--by", "owner", "--note", "provider shows a charge")
+    p = env.cli("resolve", "gen/sketch", "--charged-lost", "--cost", "0.01", "--by", "owner", "--note", "provider shows a charge")
     assert outcomes(p)["gen/sketch"]["outcome"] == "lost"
     assert outcomes(env.materialize(m, lock))["gen/sketch"]["outcome"] == "candidate"
     assert len(env.calls()) == 2
@@ -534,11 +534,11 @@ def test_retries_of_proven_non_creations_are_bounded_inside_one_invocation(env, 
 
 
 def test_a_charged_lost_ruling_records_the_amount_the_provider_charged(env):
-    """The ledger settles a lost attempt at what the account was charged when the person names it."""
+    """Spend is booked at what the account was charged: --charged-lost needs the amount, never the estimate."""
     m, lock = env.checkout("a", manifest(image()))
     env.materialize(m, lock, mock_faults="drop_reply")
     resolve = ("resolve", "gen/sketch", "--by", "owner", "--note", "charged per the provider's activity log")
-    for bad in (("--not-created", "--cost", "0.008"), ("--charged-lost", "--cost", "-1"),
+    for bad in (("--charged-lost",), ("--not-created", "--cost", "0.008"), ("--charged-lost", "--cost", "-1"),
                 ("--charged-lost", "--cost", "1e3"), ("--charged-lost", "--cost", "0.0.1")):
         p = env.cli(*resolve, *bad)
         assert p.returncode == 2, (bad, p.stdout, p.stderr)
@@ -549,3 +549,25 @@ def test_a_charged_lost_ruling_records_the_amount_the_provider_charged(env):
     assert (row["cost_amount"], row["cost_unit"], row["estimate_amount"]) == ("0.008", "USD", "0.01")
     (report,) = json.loads(env.cli("ledger", "report").stdout)
     assert report["settled"] == {"USD": "0.008"} and report["states"] == {"LOST": 1}
+
+
+def test_a_lost_attempts_charge_is_settled_by_a_named_audited_act(env):
+    m, lock = env.checkout("a", manifest(image()))
+    env.materialize(m, lock, mock_faults="drop_reply")
+    (row,) = env.rows()
+    cid = row["client_request_id"]
+    settle = ("ledger", "settle", "--attempt", cid, "--by", "owner", "--note", "the account's activity shows 0.0075")
+    assert env.cli(*settle, "--cost", "0.0075").returncode == 2  # only a LOST attempt is settled this way
+    env.cli("resolve", "gen/sketch", "--charged-lost", "--cost", "0.01", "--by", "owner", "--note", "first reading")
+    assert env.cli(*settle, "--cost", "x").returncode == 2
+    assert env.cli("ledger", "settle", "--attempt", "pldn-" + "0" * 32, "--cost", "1", "--by", "o", "--note", "n").returncode == 2
+    p = env.cli(*settle, "--cost", "0.0075")
+    assert p.returncode == 0 and json.loads(p.stdout)["cost"] == {"amount": "0.0075", "unit": "USD"}
+    (report,) = json.loads(env.cli("ledger", "report").stdout)
+    assert report["settled"] == {"USD": "0.0075"} and report["states"] == {"LOST": 1}
+    import sqlite3
+
+    db = sqlite3.connect(env.home / "ledger.sqlite3")
+    by, note = db.execute("SELECT by, note FROM events WHERE from_state = 'LOST' AND to_state = 'LOST'").fetchone()
+    db.close()
+    assert by == "owner" and "0.0075 USD (was 0.01)" in note and "activity shows" in note

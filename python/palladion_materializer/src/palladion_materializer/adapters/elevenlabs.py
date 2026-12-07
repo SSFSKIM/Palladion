@@ -85,7 +85,9 @@ SPEC_KEYS = frozenset({"provider", "model", "voice", "text", "language", "seed",
 DECIMAL_SETTINGS = frozenset({"stability", "similarity_boost", "style", "speed"})
 BOOL_SETTINGS = frozenset({"use_speaker_boost"})
 MAX_PROCESSING_S = 300  # S4: 1.3 s for 882 characters; generous for the longest request
-WINDOW_SLACK_S = 120  # clock difference between this host and the provider's history timestamps
+# After the call's window (its longest processing time): the provider's clock may run ahead of this host's.
+# The window opens at the attempt's SUBMITTING commit: an item from before it was made by another call.
+WINDOW_SLACK_S = 120
 MAX_HISTORY_PAGES = 10
 VOICE_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
 
@@ -154,6 +156,20 @@ def _sample_rate(rendition: Mapping[str, Any]) -> int:
 
 def _epoch(at: str) -> float:
     return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+def plausible(words: list[dict], duration_flicks: int) -> bool:
+    """Provider word timing that can be trusted as timing: every word inside the audio with a
+    positive length, and onsets that never go back (in-bounds spans alone are not enough:
+    all-zero or shuffled times fit inside the audio too)."""
+    if not words:
+        return False
+    last = 0
+    for w in words:
+        if not (last <= w["t0"] < w["t1"] <= duration_flicks):
+            return False
+        last = w["t0"]
+    return True
 
 
 class ElevenLabsSpeech:
@@ -241,8 +257,13 @@ class ElevenLabsSpeech:
             raise NotCreated(f"HTTP {r.status} at submit: {_snippet(r.body)}")
         raise OutcomeUnknown(f"HTTP {r.status} at submit: {_snippet(r.body)}")
 
-    def _reply(self, view: View) -> tuple[dict[str, str], bytes, dict] | None:
-        """The journaled reply ``(headers, body, parsed)`` when it carries audio and an alignment."""
+    def _reply(self, view: View) -> tuple[dict[str, str], bytes, dict, bytes] | None:
+        """The journaled reply ``(headers, body, parsed, pcm)`` when every part of it can be used.
+
+        A reply that cannot (no 2xx, not JSON, audio that does not decode to whole 16-bit
+        samples, no ``character-cost``) is unusable: what it says of the call is its
+        ``history-item-id`` header (``_journal_ids``), from which the call is recovered.
+        """
         if view.journal is None:
             return None
         try:
@@ -250,9 +271,32 @@ class ElevenLabsSpeech:
             reply = _json(body)
             if not (200 <= status < 300 and isinstance(reply, dict) and isinstance(reply.get("audio_base64"), str)):
                 return None
+            pcm = base64.b64decode(reply["audio_base64"], validate=True)
         except (ValueError, KeyError, TypeError, IndexError):
             return None
-        return headers, body, reply
+        if not pcm or len(pcm) % 2 or not headers.get("character-cost", "").isdigit():
+            return None
+        return headers, body, reply, pcm
+
+    @staticmethod
+    def _journal_ids(view: View) -> dict[str, str]:
+        """The provider ids the journaled reply's headers carry, whatever its body."""
+        if view.journal is None:
+            return {}
+        try:
+            _, headers, _ = parse_journal(view.journal)
+        except (ValueError, IndexError):
+            return {}
+        return {k: headers[k] for k in ("history-item-id", "request-id") if headers.get(k)}
+
+    def _item(self, item_id: str) -> tuple[bytes, dict] | None:
+        """The history item as delivered and parsed; ``None`` when the provider answers 404 (it is gone)."""
+        r = self._get(f"/v1/history/{quote(item_id)}")
+        if r.status == 404:
+            return None
+        if r.status != 200:  # transient: the row is parked and asked again
+            raise OSError(f"elevenlabs /v1/history/{item_id}: HTTP {r.status}")
+        return r.body, _json(r.body)
 
     def poll(self, view: View) -> Running | Ready | Failed | Ambiguous:
         got = self._reply(view)
@@ -260,12 +304,12 @@ class ElevenLabsSpeech:
             headers = got[0]
             return Ready({k: headers[k] for k in ("request-id", "history-item-id") if headers.get(k)})
         item_id = view.provider_ids.get("history-item-id")
-        if item_id is None:
-            return Ambiguous("the reply carries no audio")
-        r = self._get(f"/v1/history/{quote(item_id)}")
-        if r.status != 200:
-            raise OSError(f"elevenlabs /v1/history/{item_id}: HTTP {r.status}")
-        state = _json(r.body).get("state")
+        if item_id is None:  # recovery reads the history id the reply's headers carry, if any
+            return Ambiguous("the reply cannot be used (no usable audio or no character cost)")
+        found = self._item(item_id)
+        if found is None:
+            return Ambiguous(f"history item {item_id} answers 404: a person decides (resolve)")
+        state = found[1].get("state")
         if state == "created":
             return Ready({"history-item-id": item_id})
         if state == "processing":
@@ -277,33 +321,33 @@ class ElevenLabsSpeech:
         rate = _sample_rate(call.rendition)
         got = self._reply(view)
         if got is not None:
-            headers, body, reply = got
-            pcm = base64.b64decode(reply["audio_base64"], validate=True)
+            headers, body, reply, pcm = got
             alignment_bytes = member_bytes(body, "alignment") if reply.get("alignment") is not None else None
             alignment = reply.get("alignment")
             ends_are_durations = False
-            cost = headers.get("character-cost")
+            cost = headers["character-cost"]
             ids = {k: headers[k] for k in ("request-id", "history-item-id") if headers.get(k)}
         else:  # recovered: the audio and the alignment from speech history
             item_id = view.provider_ids["history-item-id"]
-            r = self._get(f"/v1/history/{quote(item_id)}")
-            if r.status != 200:
-                raise OSError(f"elevenlabs /v1/history/{item_id}: HTTP {r.status}")
-            item = _json(r.body)
+            found = self._item(item_id)
+            if found is None:
+                raise OSError(f"history item {item_id} answers 404")
+            body, item = found
             a = self._get(f"/v1/history/{quote(item_id)}/audio", timeout=600)
             if a.status != 200:
                 raise OSError(f"elevenlabs /v1/history/{item_id}/audio: HTTP {a.status}")
             if item.get("output_format") != call.rendition["output_format"]:
                 raise OSError(f"history item {item_id} is {item.get('output_format')!r}, not {call.rendition['output_format']!r}")
             pcm = a.body
-            alignment_bytes = r.body  # the history item as delivered
             alignment = (item.get("alignments") or {}).get("alignment")
+            # The nested alignment, sliced from the item as delivered; its end field holds durations.
+            alignment_bytes = member_bytes(body, "alignments", "alignment") if alignment is not None else None
             ends_are_durations = True
             cost = str(item["character_count_change_to"] - item["character_count_change_from"])
             ids = {"history-item-id": item_id, "source": "history"}
             if item.get("request_id"):
                 ids["request-id"] = item["request_id"]
-        if cost is None or not cost.isdigit():
+        if not cost.isdigit():
             raise OSError(f"no character cost for this call (got {cost!r})")
         media = speech_media(len(pcm), rate)
         speech, alignment_out = self._timestamps(call, pcm, rate, media, alignment, ends_are_durations, alignment_bytes)
@@ -325,7 +369,7 @@ class ElevenLabsSpeech:
                 words = words_from_alignment(text, alignment["characters"], starts, ends)
             except (KeyError, TypeError, ValueError, ArithmeticError):
                 words = None
-            if words is not None and all(0 <= w["t0"] <= w["t1"] <= media["duration_flicks"] for w in words):
+            if words is not None and plausible(words, media["duration_flicks"]):
                 return {"timestamps": {"source": "provider", "trust": "cue", "aligner": None, "lexicon": None},
                         "words": words}, alignment_bytes
         from ..align import forced_alignment
@@ -333,14 +377,33 @@ class ElevenLabsSpeech:
         return forced_alignment(pcm, rate, text)
 
     def recover(self, view: View) -> Found | NotCreated | None:
-        """Find the call in speech history: one item with this exact text, voice, model and format in the window."""
+        """Find this attempt's call in speech history; ``None`` (a person decides) unless it is certain.
+
+        A known history id is preferred: the one recovery already bound, else the one the
+        journaled reply's headers carry; it is checked, never replaced by a search, and an
+        id that answers 404 is left to a person. Otherwise one item in the window from
+        this attempt's ``SUBMITTING`` commit must match the exact text, voice, model,
+        format and settings, must not be bound to another attempt, and must not fall in
+        the window of another attempt of the same request whose call is unaccounted for.
+        Absence proves nothing about whether a call was made.
+        """
         call = view.call
+        known = {**self._journal_ids(view), **dict(view.provider_ids)}
+        if known.get("history-item-id"):
+            found = self._item(known["history-item-id"])
+            if found is None:
+                return None  # gone: charged or not, only a person can say
+            ids = {"history-item-id": known["history-item-id"]}
+            rid = found[1].get("request_id") or known.get("request-id")
+            if rid:
+                ids["request-id"] = rid
+            return Found(ids)
         if view.submitted_at is None:
             return None
-        sent = _epoch(view.submitted_at)
+        sent = int(_epoch(view.submitted_at))
         query = {
             "page_size": 100, "voice_id": call.spec["voice"], "model_id": call.model, "source": "TTS",
-            "date_after_unix": int(sent - WINDOW_SLACK_S), "date_before_unix": int(sent + MAX_PROCESSING_S + WINDOW_SLACK_S),
+            "date_after_unix": sent, "date_before_unix": sent + MAX_PROCESSING_S + WINDOW_SLACK_S,
         }
         items: list[dict] = []
         for _ in range(MAX_HISTORY_PAGES):
@@ -354,19 +417,33 @@ class ElevenLabsSpeech:
             query["start_after_history_item_id"] = page["last_history_item_id"]
         else:
             return None  # more calls in the window than this reads: a person decides
-        matches = [
-            h for h in items
-            if h.get("text") == call.spec["text"] and h.get("voice_id") == call.spec["voice"]
-            and h.get("model_id") == call.model and h.get("output_format") == call.rendition["output_format"]
-            and h.get("state") != "deleted" and self._settings_match(call, h.get("settings") or {})
-        ]
+        bound = {o.provider_ids["history-item-id"] for o in view.others if o.provider_ids.get("history-item-id")}
+        matches = [h for h in items if self._same_call(call, h) and h.get("history_item_id") not in bound
+                   and sent <= h.get("date_unix", -1)]
         if len(matches) != 1:
             return None  # none (no proof of non-creation) or ambiguous: a person decides
         h = matches[0]
+        for o in view.others:  # an unaccounted call of the same request that could have made this item
+            if o.provider_ids.get("history-item-id") or o.submitted_at is None or not self._same_request(call, o.call):
+                continue
+            o_sent = int(_epoch(o.submitted_at))
+            if o_sent <= h["date_unix"] < o_sent + MAX_PROCESSING_S + WINDOW_SLACK_S:
+                return None
         ids = {"history-item-id": h["history_item_id"]}
         if h.get("request_id"):
             ids["request-id"] = h["request_id"]
         return Found(ids)
+
+    def _same_call(self, call: Call, h: Mapping[str, Any]) -> bool:
+        return (h.get("text") == call.spec["text"] and h.get("voice_id") == call.spec["voice"]
+                and h.get("model_id") == call.model and h.get("output_format") == call.rendition["output_format"]
+                and h.get("state") != "deleted" and self._settings_match(call, h.get("settings") or {}))
+
+    @staticmethod
+    def _same_request(a: Call, b: Call) -> bool:
+        keys = ("text", "voice", "model", "settings")
+        return (a.provider == b.provider and all(a.spec.get(k) == b.spec.get(k) for k in keys)
+                and a.rendition.get("output_format") == b.rendition.get("output_format"))
 
     @staticmethod
     def _settings_match(call: Call, recorded: Mapping[str, Any]) -> bool:

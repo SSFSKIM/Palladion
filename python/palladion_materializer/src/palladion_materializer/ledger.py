@@ -512,6 +512,17 @@ class Ledger:
             self._set(db, attempt_id, row.state, release, fields)
         return self.get(attempt_id)
 
+    def settle_lost(self, attempt_id: int, cost: str, by: str, note: str) -> Row:
+        """Set the charged amount of a ``LOST`` row; recorded as an event (``by``, the amount replaced, ``note``)."""
+        with self.tx() as db:
+            row = self.get(attempt_id)
+            if row.state != LOST:
+                raise StateConflict(f"attempt {row.client_request_id} is {row.state}; only a LOST attempt is settled this way")
+            db.execute("UPDATE attempts SET cost_amount = ?, updated_at = ? WHERE id = ?", (cost, now(), attempt_id))
+            self._event(db, attempt_id, LOST, LOST, by,
+                        f"charge settled at {cost} {row.cost_unit} (was {row.cost_amount}): {note}")
+        return self.get(attempt_id)
+
     def release(self, attempt_id: int) -> None:
         with self.tx() as db:
             db.execute("UPDATE attempts SET owner = NULL WHERE id = ? AND owner = ?", (attempt_id, self.owner.token))

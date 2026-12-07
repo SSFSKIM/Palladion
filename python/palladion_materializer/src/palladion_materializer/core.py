@@ -225,6 +225,13 @@ class Materializer:
     def _view(self, row: L.Row) -> View:
         return View(Call.from_json(row.call), row.provider_ids, self._read_journal(row.id), row.submitted_at)
 
+    def _others(self, row: L.Row) -> tuple[View, ...]:
+        """Other attempts on the row's provider account that may have made a call (for recovery)."""
+        rows = self.ledger.find("provider = ? AND account = ? AND id != ? AND submitted_at IS NOT NULL",
+                                (row.provider, row.account, row.id))
+        return tuple(View(Call.from_json(r.call), r.provider_ids, None, r.submitted_at) for r in rows
+                     if not (r.state == L.FAILED and r.not_created))
+
     # --- driving one attempt ------------------------------------------------------
 
     def _outcome(self, row: L.Row, note: str = "") -> Outcome:
@@ -329,7 +336,7 @@ class Materializer:
                 return True, ""
             return self._fetch(row, adapter, res.provider_ids)
         if s == L.UNKNOWN:
-            rec = adapter.recover(self._view(row))
+            rec = adapter.recover(replace(self._view(row), others=self._others(row)))
             if isinstance(rec, Found):
                 ids = {**row.provider_ids, **rec.provider_ids}
                 if ids != row.provider_ids:
@@ -806,9 +813,11 @@ class Materializer:
                 cost: str | None = None) -> Outcome:
         """A person's ruling on an unknown outcome: ``not-created`` (FAILED) or ``charged-lost`` (LOST).
 
-        ``cost`` (charged-lost only) is what the provider charged, in the attempt's unit; the
-        ledger settles the lost attempt at it, else at the reserve estimate.
+        ``charged-lost`` needs ``cost``, what the provider charged in the attempt's unit (read
+        off the account): an estimate is never booked as spend.
         """
+        if outcome == "charged-lost" and cost is None:
+            raise UsageError("--charged-lost needs --cost: the amount the provider charged, in the attempt's unit")
         if cost is not None and (outcome != "charged-lost" or not _DECIMAL.match(cost)):
             raise UsageError("--cost is a non-negative decimal (\"0.015245\") and goes with --charged-lost")
         rows = [r for r in self.ledger.find("asset = ? AND state = ?", (asset, L.UNKNOWN))
@@ -823,12 +832,27 @@ class Materializer:
             row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec, not_created=1)
         elif outcome == "charged-lost":
             row = self.ledger.transition(row.id, L.UNKNOWN, L.LOST, release=True, by=by, note=note, resolution=rec,
-                                         cost_amount=row.estimate_amount if cost is None else cost,
-                                         cost_unit=row.estimate_unit)
+                                         cost_amount=cost, cost_unit=row.estimate_unit)
         else:
             self.ledger.release(row.id)
             raise UsageError(f"unknown resolution {outcome!r}")
         return self._outcome(row)
+
+    def settle_lost(self, client_request_id: str, cost: str, by: str, note: str) -> L.Row:
+        """Set the measured charge of a ``LOST`` attempt (one booked at an estimate, or corrected later).
+
+        The row stays ``LOST``; the change is an event naming who made it, the amount it
+        replaced and why.
+        """
+        if not _DECIMAL.match(cost):
+            raise UsageError("--cost is a non-negative decimal (\"0.015245\")")
+        rows = self.ledger.find("client_request_id = ?", (client_request_id,))
+        if not rows:
+            raise UsageError(f"no attempt {client_request_id} in this ledger")
+        try:
+            return self.ledger.settle_lost(rows[0].id, cost, by, note)
+        except L.StateConflict as e:
+            raise UsageError(str(e)) from None
 
     def accept(self, manifest: Mapping[str, Any], asset: str, by: str, lock_dir: str | os.PathLike[str]) -> Outcome:
         """Re-pin a stale image or video entry to the current conditioning; no attempt, no spend."""

@@ -9,7 +9,10 @@ with them, its ``/audio`` the delivered PCM. ``faults``: ``submit_status`` (refu
 with that status before creating anything, or, for a 5xx, create the item and answer
 the status), ``drop`` (create the item, then close the connection), ``drop_uncreated``
 (close the connection creating nothing), ``late_alignment`` (the last word ends 0.5 s
-after the audio), ``history_lag`` (the history item appears ``processing`` first).
+after the audio), ``history_lag`` (the history item appears ``processing`` first),
+``bad_audio`` (the reply's audio is not base64), ``no_cost`` (no ``character-cost`` header),
+``vanish`` (the item answers 404 once the reply is sent), ``zero_alignment`` (every time
+0), ``shuffled`` (the third word stamped at 0, before the second).
 """
 
 from __future__ import annotations
@@ -111,6 +114,12 @@ class _ElevenLabsHandler(_Handler):
             return
         text = body["text"]
         pcm, al = synthesize(text, body.get("seed", 0))
+        if s.faults.get("zero_alignment"):
+            al = dict(al, character_start_times_seconds=[Decimal(0)] * len(text),
+                      character_end_times_seconds=[Decimal(0)] * len(text))
+        if s.faults.get("shuffled"):
+            sp = text.index(" ", text.index(" ") + 1)
+            al["character_start_times_seconds"][sp + 1] = Decimal(0)
         if s.faults.get("late_alignment"):
             for i in (-2, -1):
                 al["character_end_times_seconds"][i] += Decimal("0.5")
@@ -127,10 +136,15 @@ class _ElevenLabsHandler(_Handler):
             self.close_connection = True
             self.connection.shutdown(2)
             return
-        reply = ('{"audio_base64":"' + base64.b64encode(pcm).decode() + '","alignment":' + alignment_json(al)
+        audio = "@@not base64@@" if s.faults.get("bad_audio") else base64.b64encode(pcm).decode()
+        reply = ('{"audio_base64":"' + audio + '","alignment":' + alignment_json(al)
                  + ',"normalized_alignment":' + alignment_json(dict(al, characters=list(text))) + "}")
-        self._send(200, reply, {"request-id": item["request_id"], "history-item-id": item["history_item_id"],
-                                "character-cost": str(len(text)), "content-type": "application/json"})
+        headers = {"request-id": item["request_id"], "history-item-id": item["history_item_id"],
+                   "character-cost": str(len(text)), "content-type": "application/json"}
+        if s.faults.get("no_cost"):
+            del headers["character-cost"]
+        item["_gone"] = bool(s.faults.get("vanish"))
+        self._send(200, reply, headers)
 
     def do_GET(self):
         s: FakeElevenLabs = self.s
@@ -140,7 +154,7 @@ class _ElevenLabsHandler(_Handler):
         if u.path == "/v1/history":
             s.queries.append(u.query)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
-            items = sorted(s.items.values(), key=lambda i: -i["date_unix"])
+            items = sorted((i for i in s.items.values() if not i.get("_gone")), key=lambda i: -i["date_unix"])
             items = [i for i in items if q.get("voice_id") in (None, i["voice_id"]) and q.get("model_id") in (None, i["model_id"])
                      and int(q.get("date_after_unix", 0)) <= i["date_unix"] < int(q.get("date_before_unix", 1 << 40))]
             after = q.get("start_after_history_item_id")
@@ -152,7 +166,7 @@ class _ElevenLabsHandler(_Handler):
             return self._send(200, {"history": [_public(i) for i in page], "has_more": len(items) > size,
                                     "last_history_item_id": page[-1]["history_item_id"] if page else None})
         m = re.match(r"^/v1/history/([^/]+)(/audio)?$", u.path)
-        if m and m.group(1) in s.items:
+        if m and m.group(1) in s.items and not s.items[m.group(1)].get("_gone"):
             item = s.items[m.group(1)]
             if m.group(2):
                 return self._send(200, item["_pcm"], {"content-type": "audio/pcm"})
