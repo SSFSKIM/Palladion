@@ -383,6 +383,10 @@ public:
     std::deque<Chunk> busyChunks;   // submitted
     std::vector<Chunk> freeChunks;  // reusable
 
+    // Native objects destroyed by the caller, released once the work that may use them has completed. Work recorded
+    // before the next submit (the open encoder, the pending uploads) may use them, and one submit can be two
+    // submissions (a copy-queue encoder's uploads go first, on the main queue), so a release is stamped by the next
+    // submit with its final serial (0 until then: unstamped releases are a suffix of the queue).
     struct Garbage {
         SubmitSerial serial;
         std::function<void()> release;
@@ -415,11 +419,7 @@ public:
         std::fprintf(stderr, "[rhi][vulkan] no memory type\n");
         std::abort();
     }
-    SubmitSerial nextSerial() {
-        std::lock_guard lock(serialMutex);
-        return lastSerial + 1;
-    }
-    void later(std::function<void()> fn) { garbage.push_back({nextSerial(), std::move(fn)}); }
+    void later(std::function<void()> fn) { garbage.push_back({0, std::move(fn)}); }
     void tally(void (*fn)(SyncCounters&)) {
         std::lock_guard lock(countersMutex);
         fn(counters);
@@ -1657,6 +1657,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         if (uploaded) uploadsSubmitted(serial);
     }
     batches.push_back({e->id, e->queue, serial});
+    for (auto it = garbage.rbegin(); it != garbage.rend() && !it->serial; ++it) it->serial = serial;
     open = nullptr;
     delete e;
     if (oracle()) wait(serial);  // one frame in flight
@@ -1692,7 +1693,7 @@ void VkDev::collect() {
         freeChunks.push_back(busyChunks.front());
         busyChunks.pop_front();
     }
-    while (!garbage.empty() && garbage.front().serial <= done) {
+    while (!garbage.empty() && garbage.front().serial && garbage.front().serial <= done) {
         garbage.front().release();
         garbage.pop_front();
     }

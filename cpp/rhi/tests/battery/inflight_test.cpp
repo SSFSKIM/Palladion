@@ -386,6 +386,45 @@ TEST_F(CopyQueue, ALayoutChangeWaitsForTheOtherQueuesReads) {
     for (BindGroupLayout* l : {lf, lc, li, ls}) d.destroy(l);
 }
 
+// A buffer destroyed after a copy-queue encoder recorded a read of it, with its upload still pending, is released
+// only once that read has completed. The submit is two submissions (the upload on the main queue, then the copy on the
+// copy queue); cleanups run between their completions, so a release tied to the first would free the buffer under
+// the copy (the validation layer reports it, and the copy may read freed memory).
+TEST_F(CopyQueue, AResourceDestroyedBeforeACopyQueueReadOutlivesTheRead) {
+    std::unique_ptr<Device> cd = copyDevice(SyncMode::Derived);
+    ASSERT_TRUE(cd);
+    if (!cd->caps().copyQueue) {
+        if (requireCopyQueue()) FAIL() << "this host has a copy queue";
+        GTEST_SKIP() << "no copy queue here";
+    }
+    Device& d = *cd;
+    constexpr uint64_t kBytes = 256ull << 20;  // a copy long enough for cleanups to run while it is in flight
+    std::vector<uint32_t> v(kBytes / 4);
+    for (size_t i = 0; i < v.size(); ++i) v[i] = uint32_t(i) * 2654435761u + 1u;
+    Buffer* x = d.createBuffer({kBytes, kBufCopySrc | kBufCopyDst, "destroyed-source"});
+    Buffer* y = d.createBuffer({kBytes, kBufCopySrc | kBufCopyDst, "destination"});
+    Buffer* rb = d.createBuffer({4096, kBufReadback | kBufCopyDst, "destination-read"});
+    ASSERT_TRUE(x && y && rb);
+    d.writeBuffer(x, 0, v.data(), kBytes);  // pending: it goes with the copy encoder's submit
+    CommandEncoder* c = d.beginCommands(Queue::Copy);
+    c->copyBufferToBuffer(x, 0, y, 0, kBytes);
+    d.destroy(x);
+    const SubmitSerial copied = d.submit(c);
+    uint32_t cleanups = 0;
+    while (!d.completed(copied)) {  // each beginCommands collects what has completed
+        d.submit(d.beginCommands());
+        ++cleanups;
+    }
+    CommandEncoder* m = d.beginCommands();
+    m->copyBufferToBuffer(y, kBytes - 4096, rb, 0, 4096);
+    d.wait(d.submit(m));
+    EXPECT_EQ(std::memcmp(d.mapRead(rb), v.data() + (kBytes - 4096) / 4, 4096), 0);
+    EXPECT_GT(cleanups, 0u) << "the copy completed before any cleanup ran";
+    EXPECT_EQ(d.errorCount(), 0u);
+    d.destroy(rb);
+    d.destroy(y);
+}
+
 // The negative control: the copy queue does not wait for the frame it reads back. Synchronisation validation does not
 // see it (S3); the comparison with oracle mode must. The post pass spins, so the copy overtakes it every time.
 TEST_F(CopyQueue, ADroppedQueueWaitIsCaught) {
