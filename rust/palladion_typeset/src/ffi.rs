@@ -6,7 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{Batch, Content, ErrorKind, LayoutNode, Leaf, Output, Request, TextRequest};
 
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 pub const PLD_TS_MATH: u32 = 1;
 pub const PLD_TS_TEXT: u32 = 2;
@@ -20,6 +20,7 @@ pub const PLD_TS_ERR_CONVERT: i32 = 2;
 pub const PLD_TS_ERR_COMPILE: i32 = 3;
 pub const PLD_TS_ERR_LIMIT: i32 = 4;
 pub const PLD_TS_ERR_INTERNAL: i32 = 5;
+pub const PLD_TS_ERR_GLYPH: i32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -183,6 +184,7 @@ fn status(kind: ErrorKind) -> i32 {
         ErrorKind::Compile => PLD_TS_ERR_COMPILE,
         ErrorKind::Limit => PLD_TS_ERR_LIMIT,
         ErrorKind::Internal => PLD_TS_ERR_INTERNAL,
+        ErrorKind::Glyph => PLD_TS_ERR_GLYPH,
     }
 }
 
@@ -463,7 +465,7 @@ pub unsafe extern "C" fn pld_typeset(requests: *const PldTsRequest, count: usize
             })
             .collect();
         let kinds: Vec<u32> = reqs.iter().map(|r| r.kind).collect();
-        Box::into_raw(pack(&batch, &kinds))
+        Box::into_raw(crate::phases::timed(crate::phases::Phase::Pack, || pack(&batch, &kinds)))
     });
     match catch_unwind(run) {
         Ok(arena) => {

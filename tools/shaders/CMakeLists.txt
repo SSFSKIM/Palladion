@@ -5,13 +5,15 @@
 #   pld_shader_library(<target> NAMESPACE <c++ namespace> SOURCES <module.slang>...)
 #
 # Each module is compiled by pld_shaderc.py (pinned slangc -> SPIR-V, validated,
-# and Metal Shading Language) into generated C++; <target> is a static library
+# and Metal Shading Language; and SPIR-V -> SPIRV-Cross MSL, root I6's fallback
+# route) into generated C++; <target> is a static library
 # whose header <target>.h (include as "palladion/shaders/<target>.h") declares
 # `const palladion::rhi::ShaderSource& <namespace>::<module>()` for each module.
 # shaders/common is always on the include path.
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 find_program(PLD_SLANGC slangc PATHS "${PALLADION_ENV_SLANG_DIR}/bin" REQUIRED NO_DEFAULT_PATH)
 find_program(PLD_SPIRV_VAL spirv-val PATHS "${PALLADION_ENV_VULKAN_SDK}/bin" REQUIRED NO_DEFAULT_PATH)
+find_program(PLD_SPIRV_CROSS spirv-cross PATHS "${PALLADION_ENV_VULKAN_SDK}/bin" REQUIRED NO_DEFAULT_PATH)
 # Cached: the function runs in other directories' scopes.
 set(PLD_PYTHON "${Python3_EXECUTABLE}" CACHE INTERNAL "")
 set(PLD_SHADERC "${CMAKE_CURRENT_SOURCE_DIR}/pld_shaderc.py" CACHE INTERNAL "")
@@ -29,7 +31,8 @@ function(pld_shader_library target)
     add_custom_command(OUTPUT "${gen}"
       COMMAND "${PLD_PYTHON}" "${PLD_SHADERC}" compile --src "${abs}" --out-dir "${out}"
               --namespace "${A_NAMESPACE}" -I "${PLD_SHADERS_COMMON}"
-              --slangc "${PLD_SLANGC}" --spirv-val "${PLD_SPIRV_VAL}" --depfile "${out}/${name}.d"
+              --slangc "${PLD_SLANGC}" --spirv-val "${PLD_SPIRV_VAL}"
+              --spirv-cross "${PLD_SPIRV_CROSS}" --depfile "${out}/${name}.d"
       DEPENDS "${abs}" "${PLD_SHADERC}"
       DEPFILE "${out}/${name}.d"
       COMMENT "pld_shaderc ${name}.slang"
