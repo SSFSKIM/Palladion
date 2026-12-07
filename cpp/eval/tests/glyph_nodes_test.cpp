@@ -167,11 +167,15 @@ bool typeset_stage(ir::PackageBuild& b, std::uint32_t node, const Typeset& ts, i
   return true;
 }
 
-std::unique_ptr<Built> build_typeset(Package& s, std::uint32_t node, const Typeset& ts, ir::Diagnostics& d) {
+std::unique_ptr<Built> build_typeset(Package& s, std::vector<std::uint32_t> nodes, const Typeset& ts,
+                                     ir::Diagnostics& d) {
   auto pb = ir::PackageBuild::from_wire(s.wire(), d);
   if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
-      !ir::bake_stage(*pb, d) || !typeset_stage(*pb, node, ts, d) || !ir::entity_stage(*pb, d))
+      !ir::bake_stage(*pb, d))
     return nullptr;
+  for (auto node : nodes)
+    if (!typeset_stage(*pb, node, ts, d)) return nullptr;
+  if (!ir::entity_stage(*pb, d)) return nullptr;
   auto built = pb->finish(d);
   if (!built) return nullptr;
   auto out = std::make_unique<Built>();
@@ -255,8 +259,8 @@ Forms forms(const std::string& tex, const Typeset& ts) {
   const auto nw = equation(whole, tex, ts, false, "eq");
   f.node = equation(split, tex, ts, true, "eq");
   ir::Diagnostics d;
-  f.whole = build_typeset(whole, nw, ts, d);
-  f.split = build_typeset(split, f.node, ts, d);
+  f.whole = build_typeset(whole, {nw}, ts, d);
+  f.split = build_typeset(split, {f.node}, ts, d);
   EXPECT_TRUE(f.whole && f.split) << messages(d);
   if (f.whole && f.split) {
     f.ew = evaluator(*f.whole);
@@ -311,6 +315,30 @@ TEST(GlyphNodes, DrawPixelEqualToTheWholeNodeWithSubElementsPerGlyph) {
   }
 }
 
+TEST(GlyphNodes, AScenePixelEqualWhenOneEquationSwitchesForm) {
+  // The two forms mix freely in a scene: one equation switching form between builds changes no
+  // pixel, its neighbour's included.
+  Typeset ts(kTex);
+  Forms f;
+  Package whole, mixed;
+  const auto a = equation(whole, kTex, ts, false, "a", {-3, 1}), b = equation(whole, kTex, ts, false, "b", {-3, -1});
+  const auto ma = equation(mixed, kTex, ts, false, "a", {-3, 1}), mb = equation(mixed, kTex, ts, true, "b", {-3, -1});
+  ir::Diagnostics d;
+  f.whole = build_typeset(whole, {a, b}, ts, d);
+  f.split = build_typeset(mixed, {ma, mb}, ts, d);
+  ASSERT_TRUE(f.whole && f.split) << messages(d);
+  f.ew = evaluator(*f.whole);
+  f.es = evaluator(*f.split);
+  ASSERT_TRUE(f.ew && f.es);
+  const auto snap = snapshot_of(*f.es, 0);
+  EXPECT_EQ(root(snap).overlay()->steps()->Get(0)->draws()->size(), 1 + ts.content().item_count);
+  for (auto mode : kModes) {
+    std::size_t inked = 0;
+    EXPECT_EQ(differing(f, mode, &inked).size(), 0u) << render::tier0::mode_name(mode);
+    EXPECT_GT(inked, 1000u);
+  }
+}
+
 TEST(GlyphNodes, OverlappingItemsDifferOnlyWhereTheyOverlap) {
   // A radical and its bar overlap where they join: drawn as two nodes they composite as two
   // paints, drawn as one path their union is filled once, and the tiles they share are resolved
@@ -345,7 +373,7 @@ TEST(GlyphNodes, AGlyphIsANodeThatMoves) {
   s.t().root = s.seq({iv});
   s.tween(first, P::Translation, iv, constant({0, 0, 0}), constant({1, 2, 0}));
   ir::Diagnostics d;
-  auto b = build_typeset(s, e, ts, d);
+  auto b = build_typeset(s, {e}, ts, d);
   ASSERT_TRUE(b) << messages(d);
   auto ev = evaluator(*b);
   ASSERT_TRUE(ev);
@@ -360,7 +388,7 @@ TEST(GlyphNodes, AStaleDeclarationIsRefused) {
   Package s;
   const auto e = equation(s, kTex, other, true, "eq");  // declared from another source
   ir::Diagnostics d;
-  EXPECT_FALSE(build_typeset(s, e, ts, d));
+  EXPECT_FALSE(build_typeset(s, {e}, ts, d));
   EXPECT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << messages(d);
 }
 
@@ -445,6 +473,7 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
     // One frame, six times: the first warms the pool and the caches, the median of the rest is reported.
     std::array<std::vector<double>, 4> frame;  // snapshot, display list, strips, resolve
     std::uint32_t draws = 0;
+    std::string refused;
     std::map<std::string, std::span<const std::uint8_t>> by_hash;
     for (std::size_t i = 0; i < b.container->resources.size(); ++i)
       by_hash[b.container->resources[i].hash.hex()] = b.container->resource(i);
@@ -463,14 +492,18 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
           },
           render::tier0::kFlattenTolerance, lists);
       const auto t5 = Clock::now();
+      draws = root(snap).overlay()->steps()->Get(0)->draws()->size();
       render::tier0::StripBuilder builder(pool);
       render::tier0::StripBuffer sb;
-      builder.build(lists.steps.at(0), {render::tier0::Mode::Hybrid64, 64, nullptr}, sb);
+      try {
+        builder.build(lists.steps.at(0), {render::tier0::Mode::Hybrid64, 64, nullptr}, sb);
+      } catch (const std::exception& x) {  // Tier 0's own limits, reported as the measurement's result
+        refused = x.what();
+      }
       const auto t6 = Clock::now();
       render::tier0::Overlay o;
-      render::tier0::resolve(sb, pool, o);
+      if (refused.empty()) render::tier0::resolve(sb, pool, o);
       const auto t7 = Clock::now();
-      draws = root(snap).overlay()->steps()->Get(0)->draws()->size();
       if (rep == 0) continue;
       frame[0].push_back(ms(t3a, t4));
       frame[1].push_back(ms(t4, t5));
@@ -488,6 +521,7 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
         glyphs ? "glyph form" : "whole form", count, s.pkg->composition->nodes.size(),
         draws, b.file.size(), ms(t0, t1), ms(t1, ta) + ms(tb, t2), ms(ta, tb), ms(t2, t3), median(frame[0]),
         median(frame[1]), median(frame[2]), median(frame[3]));
+    if (!refused.empty()) std::printf("  Tier 0 refused the frame: %s\n", refused.c_str());
   }
 }
 
