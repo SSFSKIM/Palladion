@@ -1,0 +1,198 @@
+#include "palladion/ir/container.h"
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <system_error>
+
+#include <blake3.h>
+#include <unistd.h>
+
+#include "palladion/ir/hash.h"
+
+namespace palladion::ir {
+
+namespace {
+
+template <class T>
+T load(const std::uint8_t* p) {
+  T v;
+  std::memcpy(&v, p, sizeof v);
+  return v;
+}
+
+template <class T>
+void store(std::uint8_t* p, T v) {
+  std::memcpy(p, &v, sizeof v);
+}
+
+std::uint64_t align_up(std::uint64_t v) { return (v + kAlignment - 1) / kAlignment * kAlignment; }
+
+std::optional<Container> invalid(Diagnostics& diagnostics, std::string message) {
+  diagnostics.add(code("PACKAGE_INVALID"), std::move(message));
+  return std::nullopt;
+}
+
+bool in_bounds(std::uint64_t offset, std::uint64_t size, std::uint64_t file_size) {
+  return offset <= file_size && size <= file_size - offset;
+}
+
+}  // namespace
+
+Hash package_hash(const Hash& ir_hash) {
+  static constexpr std::string_view kDomain{"palladion.package.v1", sizeof("palladion.package.v1")};
+  blake3_hasher h;
+  blake3_hasher_init(&h);
+  blake3_hasher_update(&h, kDomain.data(), kDomain.size());
+  const std::uint32_t version = kContainerVersion;
+  blake3_hasher_update(&h, &version, 4);
+  blake3_hasher_update(&h, ir_hash.bytes.data(), ir_hash.bytes.size());
+  Hash out;
+  blake3_hasher_finalize(&h, out.bytes.data(), out.bytes.size());
+  return out;
+}
+
+std::optional<Container> parse_container(std::span<const std::uint8_t> file, Verify verify,
+                                         Diagnostics& diagnostics) {
+  if (file.size() < kHeaderSize || std::memcmp(file.data(), kContainerMagic, 4) != 0)
+    return invalid(diagnostics, "not a .pldn container (bad magic or truncated header)");
+  const std::uint8_t* h = file.data();
+  const auto version = load<std::uint32_t>(h + 4);
+  if (version != kContainerVersion)
+    return invalid(diagnostics, "container version " + std::to_string(version) + ", this build reads " +
+                                    std::to_string(kContainerVersion));
+  Container c;
+  c.file = file;
+  c.flags = load<std::uint32_t>(h + 8);
+  const auto count = load<std::uint32_t>(h + 12);
+  const auto ir_offset = load<std::uint64_t>(h + 16);
+  const auto ir_size = load<std::uint64_t>(h + 24);
+  const auto table_offset = load<std::uint64_t>(h + 32);
+  const auto file_size = load<std::uint64_t>(h + 40);
+  std::memcpy(c.package_hash.bytes.data(), h + 48, 32);
+  if ((c.flags & ~kFlagBuilt) != 0) return invalid(diagnostics, "unknown container flags");
+  for (std::size_t i = 80; i < kHeaderSize; ++i)
+    if (h[i] != 0) return invalid(diagnostics, "reserved header bytes are not zero");
+  if (file_size != file.size())
+    return invalid(diagnostics, "the header's file size disagrees with the file (truncated or padded)");
+  if (ir_offset % kAlignment != 0 || !in_bounds(ir_offset, ir_size, file_size))
+    return invalid(diagnostics, "the IR buffer is misaligned or out of bounds");
+  if (!in_bounds(table_offset, std::uint64_t(count) * kResourceEntrySize, file_size))
+    return invalid(diagnostics, "the resource table is out of bounds");
+  c.ir = file.subspan(ir_offset, ir_size);
+  c.resources.resize(count);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::uint8_t* e = h + table_offset + std::uint64_t(i) * kResourceEntrySize;
+    ResourceSlot& r = c.resources[i];
+    std::memcpy(r.hash.bytes.data(), e, 32);
+    r.offset = load<std::uint64_t>(e + 32);
+    r.size = load<std::uint64_t>(e + 40);
+    if (r.offset % kAlignment != 0 || !in_bounds(r.offset, r.size, file_size))
+      return invalid(diagnostics, "resource " + std::to_string(i) + " is misaligned or out of bounds");
+  }
+
+  flatbuffers::Verifier::Options options;
+  options.max_tables = 1u << 30;
+  options.max_depth = 128;
+  flatbuffers::Verifier verifier(c.ir.data(), c.ir.size(), options);
+  if (!schema::VerifyScenePackageBuffer(verifier)) return invalid(diagnostics, "the IR buffer does not verify");
+  const schema::ScenePackage& pkg = *c.package();
+  const std::size_t listed = pkg.resources() ? pkg.resources()->size() : 0;
+  if (listed != count)
+    return invalid(diagnostics, "the IR lists " + std::to_string(listed) + " resources, the container holds " +
+                                    std::to_string(count));
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const schema::ResourceEntry& e = *pkg.resources()->Get(i);
+    const bool hash_equal = e.hash() && std::memcmp(e.hash()->bytes()->data(), c.resources[i].hash.bytes.data(), 32) == 0;
+    if (!hash_equal || e.size() != c.resources[i].size)
+      return invalid(diagnostics, "resource " + std::to_string(i) + ": the IR and the container table disagree");
+  }
+  if (c.built()) {
+    for (std::uint32_t i = 1; i < count; ++i)
+      if (!(c.resources[i - 1].hash < c.resources[i].hash))
+        return invalid(diagnostics, "a built package's resources are not sorted by hash and unique");
+  } else if (!c.package_hash.is_zero()) {
+    return invalid(diagnostics, "a wire container carries a package hash");
+  }
+  if (verify == Verify::Full && c.built()) {
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (blake3(c.resource(i)) != c.resources[i].hash)
+        return invalid(diagnostics, "resource " + std::to_string(i) + "'s bytes do not match its hash");
+    if (package_hash(canonical_hash(pkg)) != c.package_hash)
+      return invalid(diagnostics, "the package hash does not match the package");
+  }
+  return c;
+}
+
+std::vector<std::uint8_t> serialize_container(std::span<const std::uint8_t> ir,
+                                              std::span<const std::span<const std::uint8_t>> resources,
+                                              std::span<const Hash> resource_hashes, std::uint32_t flags,
+                                              const Hash& package_hash) {
+  const std::uint64_t table_offset = kHeaderSize;
+  const std::uint64_t ir_offset = align_up(table_offset + resources.size() * kResourceEntrySize);
+  std::uint64_t end = ir_offset + ir.size();
+  std::vector<std::uint64_t> offsets;
+  for (auto r : resources) {
+    offsets.push_back(align_up(end));
+    end = offsets.back() + r.size();
+  }
+  std::vector<std::uint8_t> out(end, 0);
+  std::uint8_t* h = out.data();
+  std::memcpy(h, kContainerMagic, 4);
+  store<std::uint32_t>(h + 4, kContainerVersion);
+  store<std::uint32_t>(h + 8, flags);
+  store<std::uint32_t>(h + 12, static_cast<std::uint32_t>(resources.size()));
+  store<std::uint64_t>(h + 16, ir_offset);
+  store<std::uint64_t>(h + 24, ir.size());
+  store<std::uint64_t>(h + 32, table_offset);
+  store<std::uint64_t>(h + 40, end);
+  std::memcpy(h + 48, package_hash.bytes.data(), 32);
+  for (std::size_t i = 0; i < resources.size(); ++i) {
+    std::uint8_t* e = h + table_offset + i * kResourceEntrySize;
+    if (!resource_hashes.empty()) std::memcpy(e, resource_hashes[i].bytes.data(), 32);
+    store<std::uint64_t>(e + 32, offsets[i]);
+    store<std::uint64_t>(e + 40, resources[i].size());
+    if (!resources[i].empty()) std::memcpy(h + offsets[i], resources[i].data(), resources[i].size());
+  }
+  if (!ir.empty()) std::memcpy(h + ir_offset, ir.data(), ir.size());
+  return out;
+}
+
+std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path, std::string& error) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    error = "cannot open " + path.string();
+    return std::nullopt;
+  }
+  std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (in.bad()) {
+    error = "cannot read " + path.string();
+    return std::nullopt;
+  }
+  return bytes;
+}
+
+bool write_file_atomic(const std::filesystem::path& path, std::span<const std::uint8_t> bytes, std::string& error) {
+  const std::filesystem::path tmp = path.string() + ".tmp." + std::to_string(::getpid());
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    out.flush();
+    if (!out) {
+      error = "cannot write " + tmp.string();
+      std::error_code ec;
+      std::filesystem::remove(tmp, ec);
+      return false;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) {
+    error = "cannot rename " + tmp.string() + " to " + path.string() + ": " + ec.message();
+    std::filesystem::remove(tmp, ec);
+    return false;
+  }
+  return true;
+}
+
+}  // namespace palladion::ir

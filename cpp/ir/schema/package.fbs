@@ -1,0 +1,422 @@
+// The closed IR: ScenePackage (root I2, C1 FD4, contract Y1).
+//
+// A `.pldn` holds one ScenePackage buffer and the resources it names (see
+// cpp/ir/include/palladion/ir/container.h). The wire form the Python builder
+// writes is the same container with node ids 0, resource hashes 0 and no
+// `baked`; the build (pld-ir) fills them. No field can hold a Python callable,
+// a pickle or a URL: external bytes are blob digests, large arrays are resources.
+
+include "common.fbs";
+include "expr.fbs";
+
+namespace palladion.schema;
+
+// ---------------------------------------------------------------- values
+
+/// A constant: one float64 per component (a colour is 3, a quaternion 4).
+table Constant { values:[double] (id: 0); }
+
+/// One ExprGraph node per component, indices into Composition.expr.
+table ExprRef { outputs:[uint] (id: 0); }
+
+/// The value of the property's latest writer that ends at or before this clip
+/// starts, resolved at build (root I3, `from_current()`). Valid only as Tween.from.
+table FromCurrent {}
+
+/// A property's value: a constant, an expression, or (in a clip) the current value.
+/// Later sources (a value tracker's reading, a sampled track) are appended members.
+union Value { Constant, ExprRef, FromCurrent }
+
+/// Animatable properties. Component count and meaning in the comment; the evaluator
+/// (K1.d) composes a node's local transform as T * R * Rz(angle) * S.
+enum PropertyId : ushort {
+  Translation = 0,    // 3: metres in world; frame units for Screen content (z orders nothing)
+  Rotation = 1,       // 4: unit quaternion x, y, z, w
+  Angle = 2,          // 1: radians about local +Z, after Rotation (2D rotation that may exceed a turn)
+  Scale = 3,          // 3
+  Opacity = 4,        // 1: multiplies the subtree's alpha
+  Visible = 5,        // 1: 0 hides the subtree, any other value shows it
+  ZIndex = 6,         // 1: 2D paint order among siblings; ties keep node order
+  FillColor = 7,      // 3: sRGB-encoded, display-referred 2D colour
+  FillOpacity = 8,    // 1
+  StrokeColor = 9,    // 3: sRGB-encoded
+  StrokeOpacity = 10, // 1
+  StrokeWidth = 11,   // 1: frame units, applied after the transform
+  BaseColor = 12,     // 3: linear reflectance, sRGB primaries
+  Metalness = 13,     // 1
+  Roughness = 14,     // 1
+  Emission = 15,      // 3: scene-linear radiance
+  LightColor = 16,    // 3: linear
+  Illuminance = 17,   // 1: lux (directional), or radiance scale (environment)
+  VerticalFov = 18,   // 1: radians (perspective camera)
+  OrthoHeight = 19,   // 1: metres (orthographic camera)
+  NearClip = 20,      // 1: metres
+  FarClip = 21,       // 1: metres
+  ExposureEv100 = 22, // 1
+}
+
+/// A property's base value. A node's properties are sorted by id, unique.
+table Property {
+  id:PropertyId (id: 0);
+  value:Value (id: 2);
+}
+
+// ---------------------------------------------------------------- node kinds
+
+table Group {}
+
+/// Static path data: a PathData resource.
+table PathResource { data:ResourceRef (id: 0); }
+
+/// A curve traced to ExprIR: point (x, y[, z]) as functions of Param 0 = t over
+/// [t_min, t_max]. Sampling for display, with breaks at discontinuities, happens on
+/// the CPU at evaluation (FD11). `z` is `none` for a 2D curve.
+table ParametricCurve {
+  x:uint (id: 0);
+  y:uint (id: 1);
+  z:uint = 4294967295 (id: 2);
+  t_min:double (id: 3);
+  t_max:double (id: 4);
+}
+
+/// A function the builder could not trace, sampled in Python at build time
+/// (root I2 closure): a SampledFunction resource, read as y = f(x).
+table SampledCurve { data:ResourceRef (id: 0); }
+
+/// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
+/// is an appended member, and what a path is does not change.
+union PathSource { PathResource, ParametricCurve, SampledCurve }
+
+table Path2D {
+  source:PathSource (id: 1);
+  fill_rule:FillRule (id: 2);
+}
+
+table TextStyle {
+  font_family:string (id: 0);
+  font_size:double (id: 1);    // frame units
+  weight:ushort = 400 (id: 2);
+  italic:bool (id: 3);
+}
+
+/// Text, typeset at build (K3); its outlines arrive in Baked.typeset.
+table Text {
+  source:string (id: 0);
+  style:TextStyle (id: 1);
+}
+
+enum TexEngine : ubyte { Typst = 0, Tex = 1 }
+
+/// A LaTeX-syntax equation, typeset at build (`engine` Tex is root I1's opt-in path).
+table Equation {
+  source:string (id: 0);
+  style:TextStyle (id: 1);
+  engine:TexEngine (id: 2);
+}
+
+enum FlexDirection : ubyte { Row = 0, Column = 1 }
+enum FlexAlign : ubyte { Start = 0, Center = 1, End = 2, Stretch = 3, Baseline = 4 }
+enum FlexJustify : ubyte { Start = 0, Center = 1, End = 2, SpaceBetween = 3, SpaceAround = 4, SpaceEvenly = 5 }
+
+/// A flex container; its children are its items, laid out at key poses at build.
+table FlexContainer {
+  direction:FlexDirection (id: 0);
+  wrap:bool (id: 1);
+  align:FlexAlign (id: 2);
+  justify:FlexJustify (id: 3);
+  gap:Value (id: 5, baked_sink);      // frame units; layout is baked
+  padding:Value (id: 7, baked_sink);  // frame units
+}
+
+/// A grid container, children placed row-major.
+table GridContainer {
+  columns:uint (id: 0);
+  rows:uint (id: 1);
+  column_gap:Value (id: 3, baked_sink);
+  row_gap:Value (id: 5, baked_sink);
+}
+
+/// A surface traced to ExprIR: point (x, y, z) of Param 0 = u and Param 1 = v.
+table ParametricSurface {
+  x:uint (id: 0);
+  y:uint (id: 1);
+  z:uint (id: 2);
+  u_min:double (id: 3);
+  u_max:double (id: 4);
+  v_min:double (id: 5);
+  v_max:double (id: 6);
+  u_samples:uint (id: 7);   // grid vertices along u
+  v_samples:uint (id: 8);
+}
+
+/// A triangle mesh: a MeshData resource.
+table MeshResource { data:ResourceRef (id: 0); }
+
+union SurfaceSource { ParametricSurface, MeshResource }
+
+/// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
+table Surface {
+  source:SurfaceSource (id: 1);
+  double_sided:bool (id: 2);
+}
+
+enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
+
+/// A camera looks along its local -Z with +Y up; the scene's camera is the first
+/// Camera node in node order.
+table Camera { projection:Projection (id: 0); }
+
+enum LightKind : ubyte { Directional = 0, Environment = 1 }
+
+/// A directional light shines along its local -Z; an environment light is constant.
+table Light { kind:LightKind (id: 0); }
+
+// Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
+table SubdivMesh {}
+table VolumeField {}
+table PointSplatCloud {}
+table ImplicitExpr {}
+table Sliced4D {}
+table SpaceDescriptor {}
+table AudioStemNode {}
+
+union NodeKind {
+  Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
+  SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
+}
+
+/// How 2D content sits in the frame. Inherit takes the parent's; a root that
+/// inherits is Screen. PlanarInWorld content lies on the plane of its nearest
+/// PlanarInWorld ancestor (an in-world card), placed by that ancestor's world
+/// transform; Curve3D draws a path through 3D space.
+enum Embedding : ubyte { Inherit = 0, Screen = 1, PlanarInWorld = 2, Curve3D = 3 }
+
+table Node {
+  /// NodeId (FD5): 64 bits of BLAKE3(parent's id, local key), computed by the
+  /// build, never by Python; 0 in the wire form.
+  id:ulong (id: 0);
+  /// Index of the parent node, lower than this node's; -1 for a root.
+  parent:int = -1 (id: 1);
+  /// The author's `key=`; absent when unkeyed.
+  key:string (id: 2);
+  /// The authoring type name (`Circle`, `MathTex`, ...). An unkeyed node's local
+  /// key is this name and its ordinal among unkeyed siblings of the same name.
+  type_name:string (id: 3);
+  kind:NodeKind (id: 5);
+  embedding:Embedding (id: 6);
+  domain:RadiometricDomain (id: 7);
+  properties:[Property] (id: 8);
+  provenance:Provenance (id: 9, non_semantic);
+  label:string (id: 10, non_semantic);
+}
+
+// ---------------------------------------------------------------- time
+
+/// Duration bounds are integer Flicks (1/705,600,000 s); a bound of
+/// -2^63 or 2^63-1 is unbounded on that side.
+enum IntervalGroup : ubyte { Leaf = 0, Sequential = 1, Parallel = 2 }
+
+/// A timing interval. A Sequential group runs its children back to back from its
+/// start; a Parallel group starts them together and ends with the last.
+table Interval {
+  min:long (id: 0);
+  preferred:long (id: 1);
+  max:long (id: 2);
+  /// Weight of the squared deviation from `preferred` in the solve (FD6).
+  weight:double = 1.0 (id: 3);
+  group:IntervalGroup (id: 4);
+  children:[uint] (id: 5);
+  /// The node this interval belongs to, for the solve's tie-break and diagnostics; -1 for none.
+  node:int = -1 (id: 6);
+  label:string (id: 7, non_semantic);
+  provenance:Provenance (id: 8, non_semantic);
+}
+
+enum TimeAnchorKind : ubyte { SceneStart = 0, IntervalStart = 1, IntervalEnd = 2, Cue = 3 }
+
+/// A point in time: an interval's edge or a cue (`index` into the matching table).
+struct TimeAnchor { kind:TimeAnchorKind; index:uint; }
+
+/// A hard relative constraint t_b - t_a in [lo, hi], Flicks.
+table Constraint {
+  a:TimeAnchor (id: 0);
+  b:TimeAnchor (id: 1);
+  lo:long (id: 2);
+  hi:long (id: 3);
+  label:string (id: 4, non_semantic);
+  provenance:Provenance (id: 5, non_semantic);
+}
+
+/// A narration cue at a constant time (Flicks), mapped to the nearest frame.
+table Cue {
+  name:string (id: 0);
+  time:long (id: 1);
+}
+
+table Timing {
+  intervals:[Interval] (id: 0);
+  constraints:[Constraint] (id: 1);
+  /// The scene's root interval; its solved end is the scene's duration.
+  root:uint (id: 2);
+}
+
+// ---------------------------------------------------------------- tracks
+
+enum ClipMode : ubyte { Absolute = 0, Additive = 1 }
+
+/// How overlapping absolute clips on one (node, property) combine; None makes an
+/// overlap PROPERTY_CONFLICT.
+enum ClipBlend : ubyte { None = 0 }
+
+/// From `from` to `to` (componentwise), with progress shaped by a rate function:
+/// an ExprGraph node of Param 0 = linear progress in [0, 1]; `none` is linear.
+table Tween {
+  from:Value (id: 1);
+  to:Value (id: 3);
+  rate:uint = 4294967295 (id: 4);
+}
+
+/// The property follows an expression of Param 0 = clip-local time in seconds.
+table ExprClip { value:ExprRef (id: 0); }
+
+/// The property follows `target` as a critically or under-damped spring, starting
+/// from the current value at rest. A stateful domain: baked at build (FD6).
+table Spring {
+  target:Value (id: 1, baked_sink);
+  stiffness:double (id: 2);
+  damping:double (id: 3);
+  mass:double = 1.0 (id: 4);
+}
+
+union ClipContent { Tween, ExprClip, Spring }
+
+/// A clip spans the solved [start, end) of its timing interval, half-open; a
+/// track's last clip holds its end value.
+table Clip {
+  interval:uint (id: 0);
+  mode:ClipMode (id: 1);
+  blend:ClipBlend (id: 2);
+  content:ClipContent (id: 4);
+  provenance:Provenance (id: 5, non_semantic);
+}
+
+/// The clips of one (node, property), over the property's base value.
+table Track {
+  node:uint (id: 0);
+  property:PropertyId (id: 1);
+  clips:[Clip] (id: 2);
+}
+
+// ---------------------------------------------------------------- package
+
+table Composition {
+  nodes:[Node] (id: 0);
+  expr:ExprGraph (id: 1);
+  tracks:[Track] (id: 2);
+  timing:Timing (id: 3);
+  cues:[Cue] (id: 4);
+  /// The scene's one background colour: sRGB-encoded, display-referred, opaque (FD9).
+  background:Vec3 (id: 5);
+  /// The 2D frame in units (Manim's is 8 high): Screen content's coordinates,
+  /// origin at the centre, +X right, +Y up.
+  frame_size:Vec2 (id: 6);
+}
+
+/// A run-time input (root I2): a slider the player sets; never baked.
+table RuntimeInputSlot {
+  name:string (id: 0);
+  default_value:double (id: 1);
+  min:double (id: 2);
+  max:double (id: 3);
+  label:string (id: 4, non_semantic);
+}
+
+/// A resource of the package. Its bytes live in the container; `hash` is their
+/// BLAKE3-256, written by the build (0 in the wire form).
+table ResourceEntry {
+  hash:Hash256 (id: 0);
+  size:ulong (id: 1);
+}
+
+/// An external blob the package reads (narration audio, generated media), by its
+/// blob-store digest. The table is sorted by digest and unique.
+table Blob {
+  digest:BlobDigest (id: 0);
+  size:ulong (id: 1);
+  role:string (id: 2, non_semantic);
+}
+
+/// An entry of the entity table (FD5): what an entity-id buffer value names.
+/// Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1.
+table Entity {
+  node:uint (id: 0);
+  node_id:ulong (id: 1);
+  sub_element:int = -1 (id: 2);
+  provenance:Provenance (id: 3, non_semantic);
+}
+
+/// A timing interval's solved bounds, in frames on the scene's grid.
+struct SolvedInterval { start:long; end:long; }
+
+/// Which clip a FromCurrent resolved to: the clip index on the same track, or -1
+/// for the property's base value.
+table ResolvedFrom {
+  track:uint (id: 0);
+  clip:uint (id: 1);
+  predecessor:int (id: 2);
+}
+
+/// A stateful domain's bake: a BakedTrackData resource sampled by domain-local time.
+table BakedTrack {
+  track:uint (id: 0);
+  clip:uint (id: 1);
+  data:ResourceRef (id: 2);
+}
+
+/// A typeset Text or Equation (K3's outlines as package resources).
+table TypesetResult {
+  node:uint (id: 0);
+  outlines:ResourceRef (id: 1);   // PathData, frame units, origin at the first baseline
+  provenance_map:ResourceRef (id: 2);
+  width:double (id: 3);
+  height:double (id: 4);
+  depth:double (id: 5);
+}
+
+/// A node's laid-out box at a key pose (frame on the grid).
+table LayoutBox {
+  node:uint (id: 0);
+  frame:long (id: 1);
+  min:Vec2 (id: 2);
+  max:Vec2 (id: 3);
+  baseline:double (id: 4);
+}
+
+/// What the build bakes (FD3): absent in the wire form.
+table Baked {
+  solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
+  resolved_from:[ResolvedFrom] (id: 1);
+  tracks:[BakedTrack] (id: 2);
+  typeset:[TypesetResult] (id: 3);
+  layout:[LayoutBox] (id: 4);
+}
+
+table BuildInfo {
+  sdk:string (id: 0);       // the SDK that wrote the wire form
+  script:string (id: 1);
+}
+
+table ScenePackage {
+  /// The schema version this package was built with; a reader refuses another.
+  schema_version:uint (id: 0);
+  /// The output frame rate: part of the package hash (root I3).
+  frame_rate:Rational (id: 1);
+  composition:Composition (id: 2);
+  runtime_inputs:[RuntimeInputSlot] (id: 3);
+  resources:[ResourceEntry] (id: 4);
+  blobs:[Blob] (id: 5);
+  entities:[Entity] (id: 6);
+  baked:Baked (id: 7);
+  build_info:BuildInfo (id: 8, non_semantic);
+}
+

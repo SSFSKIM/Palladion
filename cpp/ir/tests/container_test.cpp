@@ -1,0 +1,242 @@
+// The C++ half of G2's round trip: a package with awkward values goes through the
+// wire form, the build and a reload bit for bit; plus the container's refusals.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+#include "palladion/ir/build.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/reflect.h"
+#include "test_support.h"
+
+namespace palladion::ir {
+namespace {
+
+namespace S = palladion::schema;
+using test::bits;
+using test::bits_of;
+
+constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
+constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
+
+const std::vector<std::uint64_t> kAwkward = {
+    0x8000000000000000ull,  // -0.0
+    0x7ff8000000000123ull,  // quiet NaN with a payload
+    0xfff0000000000001ull,  // signalling NaN, sign set
+    0x0000000000000001ull,  // smallest denormal
+    0x800fffffffffffffull,  // largest negative denormal
+    0x7ff0000000000000ull,  // +inf
+    0x7fefffffffffffffull,  // max double
+};
+
+std::vector<std::uint8_t> bytes_of(std::string_view s) { return {s.begin(), s.end()}; }
+
+/// A scene exercising the value paths: properties, expression constants, Flicks
+/// extremes, strings, three resources of which two are equal.
+std::unique_ptr<S::ScenePackageT> awkward_package() {
+  auto pkg = test::minimal_package();
+  pkg->frame_rate = std::make_unique<S::Rational>(24000, 1001);
+  auto& comp = *pkg->composition;
+  comp.background = std::make_unique<S::Vec3>(bits(kAwkward[0]), 0.5, 1.0);
+  comp.frame_size = std::make_unique<S::Vec2>(8.0 * 16 / 9, 8.0);
+
+  comp.nodes.push_back(test::node(-1, "Scene"));
+  for (std::uint32_t r = 0; r < 3; ++r) {
+    auto n = test::node(0, "Path", "", 20 + r);
+    S::Path2DT path;
+    S::PathResourceT src;
+    src.data = std::make_unique<S::ResourceRef>(r);
+    path.source.Set(std::move(src));
+    path.fill_rule = S::FillRule::EvenOdd;
+    n->kind.Set(std::move(path));
+    S::PropertyT p;
+    p.id = S::PropertyId::FillColor;
+    S::ConstantT c;
+    for (std::uint64_t b : kAwkward) c.values.push_back(bits(b));
+    p.value.Set(std::move(c));
+    n->properties.push_back(std::make_unique<S::PropertyT>(std::move(p)));
+    comp.nodes.push_back(std::move(n));
+  }
+  auto text = test::node(0, "MathTex", "eq");
+  S::EquationT eq;
+  eq.source = "e^{i\\pi} + 1 = 0 \xcf\x80";
+  text->kind.Set(std::move(eq));
+  comp.nodes.push_back(std::move(text));
+
+  comp.expr = std::make_unique<S::ExprGraphT>();
+  for (std::uint64_t b : kAwkward) {
+    auto e = std::make_unique<S::ExprNodeT>();
+    e->op = S::ExprOp::Const;
+    e->value = bits(b);
+    comp.expr->nodes.push_back(std::move(e));
+  }
+
+  comp.timing = std::make_unique<S::TimingT>();
+  auto iv = std::make_unique<S::IntervalT>();
+  iv->min = kMin;
+  iv->preferred = -1;
+  iv->max = kMax;
+  iv->weight = bits(kAwkward[3]);
+  comp.timing->intervals.push_back(std::move(iv));
+  auto cue = std::make_unique<S::CueT>();
+  cue->name = "riemann";
+  cue->time = kMin + 1;
+  comp.cues.push_back(std::move(cue));
+
+  auto slot = std::make_unique<S::RuntimeInputSlotT>();
+  slot->name = "k";
+  slot->default_value = bits(kAwkward[0]);
+  slot->min = -std::numeric_limits<double>::infinity();
+  slot->max = bits(kAwkward[6]);
+  pkg->runtime_inputs.push_back(std::move(slot));
+  return pkg;
+}
+
+const std::vector<std::vector<std::uint8_t>> kResources = {bytes_of("path B"), bytes_of("path A"), bytes_of("path B")};
+
+BuiltPackage build_ok(const std::vector<std::uint8_t>& w) {
+  Diagnostics d;
+  auto built = build_package(w, d);
+  EXPECT_FALSE(d.has_errors());
+  for (const auto& x : d.items()) ADD_FAILURE() << x.to_json();
+  return built ? *built : BuiltPackage{};
+}
+
+TEST(Container, RoundTripIsBitExact) {
+  const auto w = test::wire(*awkward_package(), kResources);
+  const BuiltPackage built = build_ok(w);
+  ASSERT_FALSE(built.file.empty());
+
+  Diagnostics d;
+  auto c = parse_container(built.file, Verify::Full, d);
+  ASSERT_TRUE(c) << (d.items().empty() ? "" : d.items()[0].to_json());
+  EXPECT_TRUE(c->built());
+  EXPECT_EQ(c->package_hash, built.package_hash);
+  const S::ScenePackage& pkg = *c->package();
+  EXPECT_EQ(canonical_hash(pkg), built.ir_hash);
+  EXPECT_EQ(pkg.frame_rate()->num(), 24000);
+  EXPECT_EQ(pkg.frame_rate()->den(), 1001);
+
+  const auto* comp = pkg.composition();
+  EXPECT_EQ(bits_of(comp->background()->x()), kAwkward[0]);
+  for (std::uint32_t n = 1; n <= 3; ++n) {
+    const auto* values = comp->nodes()->Get(n)->properties()->Get(0)->value_as_Constant()->values();
+    ASSERT_EQ(values->size(), kAwkward.size());
+    for (std::size_t i = 0; i < kAwkward.size(); ++i) EXPECT_EQ(bits_of(values->Get(i)), kAwkward[i]) << i;
+  }
+  for (std::size_t i = 0; i < kAwkward.size(); ++i)
+    EXPECT_EQ(bits_of(comp->expr()->nodes()->Get(std::uint32_t(i))->value()), kAwkward[i]);
+  const auto* iv = comp->timing()->intervals()->Get(0);
+  EXPECT_EQ(iv->min(), kMin);
+  EXPECT_EQ(iv->max(), kMax);
+  EXPECT_EQ(iv->preferred(), -1);
+  EXPECT_EQ(bits_of(iv->weight()), kAwkward[3]);
+  EXPECT_EQ(comp->cues()->Get(0)->time(), kMin + 1);
+  EXPECT_EQ(bits_of(pkg.runtime_inputs()->Get(0)->default_value()), kAwkward[0]);
+  EXPECT_EQ(comp->nodes()->Get(4)->kind_as_Equation()->source()->str(), "e^{i\\pi} + 1 = 0 \xcf\x80");
+
+  // Resources: hashed, sorted, the two equal ones merged, references rewritten.
+  ASSERT_EQ(c->resources.size(), 2u);
+  EXPECT_LT(c->resources[0].hash, c->resources[1].hash);
+  for (std::uint32_t n = 1; n <= 3; ++n) {
+    const auto idx = comp->nodes()->Get(n)->kind_as_Path2D()->source_as_PathResource()->data()->index();
+    auto bytes = c->resource(idx);
+    EXPECT_EQ(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), kResources[n - 1]) << n;
+  }
+
+  // Ids are assigned; the build is deterministic.
+  for (const auto* n : *comp->nodes()) EXPECT_NE(n->id(), 0u);
+  EXPECT_EQ(build_ok(w).file, built.file);
+}
+
+TEST(Container, ReloadedPackageRebuildsToTheSameHash) {
+  // A package's IR wrapped back into the wire form builds to the same IR hash.
+  const BuiltPackage built = build_ok(test::wire(*awkward_package(), kResources));
+  Diagnostics d;
+  auto c = parse_container(built.file, Verify::Full, d);
+  ASSERT_TRUE(c);
+  std::unique_ptr<S::ScenePackageT> again(c->package()->UnPack());
+  std::vector<std::vector<std::uint8_t>> res;
+  for (std::size_t i = 0; i < c->resources.size(); ++i) res.emplace_back(c->resource(i).begin(), c->resource(i).end());
+  EXPECT_EQ(build_ok(test::wire(*again, res)).ir_hash, built.ir_hash);
+}
+
+TEST(Container, FrameRateIsInThePackageHash) {
+  auto a = awkward_package();
+  auto b = awkward_package();
+  b->frame_rate = std::make_unique<S::Rational>(30000, 1001);
+  EXPECT_NE(build_ok(test::wire(*a, kResources)).package_hash, build_ok(test::wire(*b, kResources)).package_hash);
+}
+
+TEST(Container, NonSemanticEditsKeepTheHash) {
+  auto a = awkward_package();
+  auto b = awkward_package();
+  b->composition->nodes[1]->provenance->line = 999;
+  b->composition->nodes[1]->label = "renamed";
+  b->build_info = std::make_unique<S::BuildInfoT>();
+  b->build_info->sdk = "palladion 0.0.0";
+  EXPECT_EQ(build_ok(test::wire(*a, kResources)).package_hash, build_ok(test::wire(*b, kResources)).package_hash);
+}
+
+TEST(Container, RefusesMalformedInput) {
+  const auto w = test::wire(*awkward_package(), kResources);
+  auto refused = [](std::span<const std::uint8_t> bytes, Verify v = Verify::Structure) {
+    Diagnostics d;
+    const bool ok = parse_container(bytes, v, d).has_value();
+    return !ok && d.contains("PACKAGE_INVALID");
+  };
+  EXPECT_TRUE(refused(std::span(w).first(w.size() - 1)));  // truncated
+  auto bad_magic = w;
+  bad_magic[0] = 'X';
+  EXPECT_TRUE(refused(bad_magic));
+  auto bad_ir = w;
+  std::uint64_t ir_offset;
+  std::memcpy(&ir_offset, w.data() + 16, 8);
+  bad_ir[ir_offset] ^= 0xff;  // the root offset
+  EXPECT_TRUE(refused(bad_ir));
+
+  // A built package whose resource bytes changed passes the structural check only.
+  auto built = build_ok(w).file;
+  Diagnostics d;
+  auto c = parse_container(built, Verify::Full, d);
+  ASSERT_TRUE(c);
+  const std::uint64_t off = c->resources[0].offset;
+  built[off] ^= 1;
+  EXPECT_FALSE(refused(built, Verify::Structure));
+  EXPECT_TRUE(refused(built, Verify::Full));
+}
+
+TEST(Container, BuildRefusesBadReferencesVersionsAndPackages) {
+  auto expect_refused = [](const std::vector<std::uint8_t>& w, const char* why) {
+    Diagnostics d;
+    EXPECT_FALSE(build_package(w, d)) << why;
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << why;
+  };
+  auto pkg = awkward_package();
+  expect_refused(test::wire(*pkg, {bytes_of("only one")}), "a reference past the resource table");
+  auto old = awkward_package();
+  old->schema_version = kSchemaVersion + 1;
+  expect_refused(test::wire(*old, kResources), "another schema version");
+  auto orphan = awkward_package();
+  orphan->composition->nodes[1]->parent = 3;
+  expect_refused(test::wire(*orphan, kResources), "a parent after its child");
+  expect_refused(build_ok(test::wire(*awkward_package(), kResources)).file, "a built package as input");
+}
+
+TEST(Container, DumpShowsExactBits) {
+  const auto built = build_ok(test::wire(*awkward_package(), kResources));
+  Diagnostics d;
+  auto c = parse_container(built.file, Verify::Full, d);
+  ASSERT_TRUE(c);
+  const std::string json = dump_json(object_of<S::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(*c->package()));
+  EXPECT_NE(json.find("\"f64:7ff8000000000123\""), std::string::npos);
+  EXPECT_NE(json.find("\"f64:8000000000000000\""), std::string::npos);
+  EXPECT_NE(json.find("-9223372036854775808"), std::string::npos);
+  EXPECT_NE(json.find("9223372036854775807"), std::string::npos);
+  EXPECT_NE(json.find("{\"type\":\"PathResource\""), std::string::npos) << json.substr(0, 2000);
+}
+
+}  // namespace
+}  // namespace palladion::ir

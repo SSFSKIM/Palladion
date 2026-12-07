@@ -1,4 +1,68 @@
-# cpp/ir/ — owner K1 (C1 FD2). A stub from K0: replace it freely; keep the
-# directory building with `pld_library` / `pld_test` (cmake/Palladion.cmake).
-pld_library(pld_ir SOURCES ir.cpp)
-pld_test(pld_ir_test SOURCES tests/ir_test.cpp DEPS pld_ir)
+# cpp/ir/ — owner K1 (C1 FD2): the schema, canonical hash, container, node ids,
+# diagnostics registry and the build stages, with the `pld-ir` driver (FD3, FD4, FD5).
+find_package(flatbuffers CONFIG REQUIRED)
+find_package(blake3 CONFIG REQUIRED)
+find_program(PALLADION_PYTHON3 python3 REQUIRED)
+
+set(_schema_dir "${CMAKE_CURRENT_SOURCE_DIR}/schema")
+set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(GLOB _schema_files CONFIGURE_DEPENDS "${_schema_dir}/*.fbs")
+
+# The schema version and the fingerprint its test checks (schema/version.toml).
+file(STRINGS "${_schema_dir}/version.toml" _version_line REGEX "^version = [0-9]+$")
+string(REGEX REPLACE "^version = " "" PALLADION_SCHEMA_VERSION "${_version_line}")
+file(STRINGS "${_schema_dir}/version.toml" _fp_line REGEX "^fingerprint = \"[0-9a-f]+\"$")
+string(REGEX REPLACE "^fingerprint = \"([0-9a-f]+)\"$" "\\1" PALLADION_SCHEMA_FINGERPRINT "${_fp_line}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_dir}/version.toml")
+
+# C++ accessors with the object API, and the binary schema (reflection) the
+# canonical hash, the dump and the sensitivity test are driven by.
+add_custom_command(
+  OUTPUT "${_gen}/palladion/schema/palladion_generated.h" "${_gen}/palladion.bfbs"
+  COMMAND flatbuffers::flatc --cpp --gen-object-api --gen-all --scoped-enums --gen-name-strings
+          -o "${_gen}/palladion/schema" "${_schema_dir}/palladion.fbs"
+  COMMAND flatbuffers::flatc --binary --schema --bfbs-builtins --bfbs-filenames "${_schema_dir}"
+          -o "${_gen}" "${_schema_dir}/palladion.fbs"
+  DEPENDS ${_schema_files}
+  COMMENT "flatc: palladion schema"
+  VERBATIM)
+add_custom_command(
+  OUTPUT "${_gen}/binary_schema.cpp"
+  COMMAND "${CMAKE_COMMAND}" -DIN=${_gen}/palladion.bfbs -DOUT=${_gen}/binary_schema.cpp
+          -DNAME=kBinarySchema -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+  DEPENDS "${_gen}/palladion.bfbs" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+  VERBATIM)
+
+# The diagnostics registry: every child's file under diagnostics/, one generator
+# shared with the Python table (python/palladion/ir/diagnostics.py).
+file(GLOB _registry_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics/*.toml")
+set(_registry_py "${CMAKE_SOURCE_DIR}/python/palladion/ir/diagnostics.py")
+add_custom_command(
+  OUTPUT "${_gen}/palladion/ir/diagnostic_table.h"
+  COMMAND "${PALLADION_PYTHON3}" "${_registry_py}" --dir "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics"
+          --emit-cpp "${_gen}/palladion/ir/diagnostic_table.h"
+  DEPENDS ${_registry_files} "${_registry_py}"
+  COMMENT "diagnostics registry"
+  VERBATIM)
+add_custom_target(pld_ir_generated DEPENDS
+  "${_gen}/palladion/schema/palladion_generated.h" "${_gen}/palladion/ir/diagnostic_table.h")
+
+pld_library(pld_ir
+  SOURCES src/hash.cpp src/reflect.cpp src/container.cpp src/node_id.cpp src/diagnostics.cpp
+          src/build.cpp "${_gen}/binary_schema.cpp"
+  DEPS BLAKE3::blake3
+  PUBLIC_DEPS flatbuffers::flatbuffers)
+add_dependencies(pld_ir pld_ir_generated)
+target_include_directories(pld_ir PUBLIC "${_gen}")
+target_compile_definitions(pld_ir PUBLIC PALLADION_SCHEMA_VERSION=${PALLADION_SCHEMA_VERSION})
+
+add_executable(pld-ir tools/pld_ir.cpp)
+target_compile_options(pld-ir PRIVATE -Wall -Wextra)
+target_link_libraries(pld-ir PRIVATE pld_ir)
+
+pld_test(pld_ir_test
+  SOURCES tests/hash_test.cpp tests/sensitivity_test.cpp tests/container_test.cpp
+          tests/node_id_test.cpp tests/diagnostics_test.cpp tests/test_support.cpp
+  DEPS pld_ir BLAKE3::blake3)
+target_compile_definitions(pld_ir_test PRIVATE
+  PALLADION_SCHEMA_FINGERPRINT="${PALLADION_SCHEMA_FINGERPRINT}")

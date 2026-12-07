@@ -1,0 +1,48 @@
+// ExprIR (root I2, C1 FD4): a pure, typed expression DAG.
+//
+// A graph is a flat node array in topological order (every operand index is lower
+// than its user's) and hash-consed: no two nodes are equal. Binding-time flags
+// (has_time, has_runtime_input) are computed by the validator, never stored.
+//
+// ExprOp ids are stable and append-only: K1's operation table (value, derivative,
+// interval and f32-bound rules per op, contract Y7) and K8's lowering table key on them.
+
+include "common.fbs";
+
+namespace palladion.schema;
+
+enum ExprOp : ushort {
+  // Leaves.
+  Const = 0,         // `value`
+  Time = 1,          // absolute scene time in seconds (FD6: the only way it enters)
+  RuntimeInput = 2,  // `index`: a slot of ScenePackage.runtime_inputs
+  Param = 3,         // `index`: a domain parameter, whose meaning the using field states
+                     // (curve t, surface u and v, a rate function's progress, ...)
+  // Arithmetic.
+  Add = 4, Sub = 5, Mul = 6, Div = 7, Neg = 8, Pow = 9,
+  // Elementary functions.
+  Sin = 10, Cos = 11, Tan = 12, Asin = 13, Acos = 14, Atan = 15, Atan2 = 16,
+  Sinh = 17, Cosh = 18, Tanh = 19, Exp = 20, Log = 21, Sqrt = 22,
+  // Piecewise.
+  Abs = 23, Floor = 24, Ceil = 25, Min = 26, Max = 27,
+  // Comparisons and logic (Bool results); Select(cond, if_true, if_false).
+  Lt = 28, Le = 29, Eq = 30, Not = 31, And = 32, Or = 33, Select = 34,
+}
+
+enum ExprType : ubyte { F64 = 0, Bool = 1 }
+
+/// Operand slots that an op does not use hold `none`.
+table ExprNode {
+  op:ExprOp (id: 0);
+  type:ExprType (id: 1);
+  a:uint = 4294967295 (id: 2);
+  b:uint = 4294967295 (id: 3);
+  c:uint = 4294967295 (id: 4);
+  value:double (id: 5);   // Const only
+  index:uint (id: 6);     // RuntimeInput, Param
+}
+
+/// Also the root of an expression-kernel resource named by a FrameSnapshot.
+table ExprGraph {
+  nodes:[ExprNode] (id: 0);
+}

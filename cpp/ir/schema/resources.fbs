@@ -1,0 +1,39 @@
+// Resource payloads (FD4): arrays that can grow large travel as resources named by
+// hash, never as vectors inside the IR buffer. Each resource is one FlatBuffer whose
+// root type the field that names it states. Python builds them from numpy arrays.
+
+include "common.fbs";
+
+namespace palladion.schema;
+
+/// A path: verbs (PathVerb) and their points, x and y interleaved, in local units.
+table PathData {
+  verbs:[ubyte] (id: 0);
+  points:[double] (id: 1);
+}
+
+/// Uniform samples of a function over [domain_min, domain_max], both ends
+/// included: `values` holds count * dims float64, sample-major.
+table SampledFunction {
+  domain_min:double (id: 0);
+  domain_max:double (id: 1);
+  dims:uint (id: 2);
+  values:[double] (id: 3);
+}
+
+/// A triangle mesh in metres, counter-clockwise front faces.
+table MeshData {
+  positions:[double] (id: 0);   // x, y, z per vertex
+  normals:[float] (id: 1);      // per vertex, or empty
+  uvs:[float] (id: 2);          // per vertex, or empty
+  indices:[uint] (id: 3);       // three per triangle
+}
+
+/// A stateful domain's bake (FD6): samples every `step` Flicks of domain-local time
+/// from 0, values and derivatives (per second) for cubic Hermite interpolation.
+table BakedTrackData {
+  step:long (id: 0);
+  dims:uint (id: 1);
+  values:[double] (id: 2);
+  derivatives:[double] (id: 3);
+}
