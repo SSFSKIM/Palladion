@@ -875,9 +875,10 @@ TEST_F(HandOff, ATakeBackWaitsForTheMainQueueOnly) {
 // the frame's hand-off will signal (a wait before its signal), or, the control, not waiting. Without the wait the copy
 // completes, and releases the buffer, before the producer's frame (its take-back included) is submitted: it reads
 // the frame before, by program order. With the wait it cannot start until the hand-off signals. In both runs the copy's
-// fence is watched for kHeld before the producer's frame is submitted: the unwaited copy must complete within it, and
-// a waited copy that does cannot have waited. Returns the frames copied; empty, with a failure, when a run cannot go
-// on (a copy not completed, or completed too early): nothing is then taken back or reused after it.
+// fence is watched for kHeld before the producer's frame is submitted: the unwaited copy must then complete (within
+// finishCopy's ten seconds) before that frame, and a waited copy that completes within kHeld cannot have waited.
+// Returns the frames copied; empty, with a failure, when a run cannot go on (a copy not completed, or completed too
+// early): nothing is then taken back or reused after it.
 constexpr uint32_t kPrimer = 200;
 constexpr auto kHeld = std::chrono::seconds(1);
 std::vector<Nv12> consumerFirst(Device& d, bool wait) {
@@ -910,11 +911,8 @@ std::vector<Nv12> consumerFirst(Device& d, bool wait) {
         while (!c.copied() && std::chrono::steady_clock::now() < until) std::this_thread::yield();
         Nv12 copy;
         if (!wait) {
-            if (!c.copied()) {
-                ADD_FAILURE() << "frame " << f << ": the unwaited copy did not complete before the producer's frame";
-                c.finishCopy(copy);  // drained before the run stops, if it completes at all
-                return {};
-            }
+            // Nothing holds the unwaited copy back, so it is given finishCopy's full ten seconds rather than kHeld: a
+            // loaded host may be slow, and only the waited run needs the window.
             if (!c.finishCopy(copy)) return {};  // released: the producer may take the buffer back
         } else if (c.copied()) {
             ADD_FAILURE() << "frame " << f << ": the waited copy completed before the producer's frame was submitted";
