@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 
@@ -88,6 +90,17 @@ TEST(CompositeVariants, EachDeclaresExactlyTheWritesOfItsStep) {
       for (const auto& e : m.groups[1].entries)
         EXPECT_TRUE(e.type != BindingType::StorageTexture && e.type != BindingType::StorageBuffer) << m.name << " Y10 binding " << e.binding;
   }
+}
+
+// The build's depfile for the views names each config file and each LUT the configs read, so
+// replacing agx_contrast.spi1d rebuilds and rehashes the views (shaders/frame/CMakeLists.txt).
+TEST(ViewTransforms, TheBuildRebuildsTheViewsWhenAFileAConfigReadsChanges) {
+  std::ifstream in(PLD_FRAME_VIEWS_DEPFILE);
+  ASSERT_TRUE(in) << PLD_FRAME_VIEWS_DEPFILE;
+  const std::string d{std::istreambuf_iterator<char>(in), {}};
+  EXPECT_NE(d.find("view_transforms.slang:"), std::string::npos) << d;
+  EXPECT_NE(d.find("cpp/render/frame/colour/agx.ocio"), std::string::npos) << d;
+  EXPECT_NE(d.find("cpp/render/frame/colour/agx_contrast.spi1d"), std::string::npos) << d;
 }
 
 TEST(Diagnostics, EveryCodeTheFramePipelineRaisesIsRegistered) {

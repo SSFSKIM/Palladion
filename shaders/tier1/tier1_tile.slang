@@ -7,7 +7,8 @@
 //
 // The MSL calls these by their emitted names (`<name>_0`, a trailing KernelContext_0 pointer when
 // they read gScene or gCard; the MSL binds gScene at buffer 0 and gCard, tier1_card.slang's, at 1). Hence: every export takes and returns scalars and vectors only (Slang passes a
-// struct by pointer and renames its fields), is [noinline], and has a name unique in the module; one
+// struct by pointer and renames its fields), is [noinline] (tileSampleDepth aside), and has a name
+// unique in the module; one
 // called from the tile kernel takes no derivative.
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
@@ -33,7 +34,9 @@ float tileCentreDepth(float4 clip, float2 slope, int2 p) {
     return depthAt(dp, float2(p) + 0.5);
 }
 
-[noinline]
+// Left to the Metal compiler to inline, unlike the other exports: called from the hand-written
+// fsTileCard as a function of its own, it makes Metal's shader validation abort the process inside
+// MetalTools (a nil inserted while decoding a report, K6.b report), though it touches no memory.
 float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
 
 // A translucent fragment as the build stores it: (key, colour rg, colour ba), the colour
@@ -46,13 +49,14 @@ uint3 tileTranslucent(float4 pos, float4 clip, float3 world, float3 nrm, uint dr
     return uint3(draw << 16, packHalf2(c.r, c.g), packHalf2(c.b, c.a));
 }
 
-// A card fragment as the build stores it: (key, colour rg, colour ba, the card's draw), its colour
-// tier1_card.slang's cardColour. d: ddx(local), ddy(local), taken in the fragment function's own body.
+// A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
+// (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour. d: ddx(local),
+// ddy(local), taken in the fragment function's own body.
 [noinline]
 uint4 tileCard(uint gi, float2 local, float4 d, float3 world, bool front) {
     float4 c = cardColour(gi, local, d, world, front);
-    uint draw = gCard.glyphs[gi].meta.x;
-    return uint4((draw << 16) | gCard.glyphs[gi].meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), draw);
+    uint4 meta = gCard.glyphs[gi].meta;
+    return uint4((meta.x << 16) | meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cardLayerKept(c) ? 1u : 0u);
 }
 
 // An opaque fragment as the tile header keeps it: its colour as the opaque pass's target would hold

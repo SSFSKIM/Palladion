@@ -159,7 +159,8 @@ struct TileCardVaryings {
 };
 
 // A card's glyph (tier1_card.slang): Slug's coverage of the pixel around its centre, the derivatives taken here.
-// A sample of no coverage adds nothing and is no entity (FD5), as tier1_card_build.slang decides.
+// A fragment that adds no layer (tier1_card.slang's cardLayerKept) leaves the sample as it was and is no
+// entity (FD5), as in tier1_card_build.slang.
 [[fragment]] TileOut fsTileCard(TileCardVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
                                 SceneParams_default_0 constant* gScene [[buffer(0)]], CardParams_default_0 constant* gCard [[buffer(1)]],
                                 device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
@@ -170,8 +171,8 @@ struct TileCardVaryings {
     const float zc = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kc);
     const uint4 t = tileCard_0(in.glyph, in.local, d, in.world, front, &kc);
     const float zs = tileSampleDepth_0(zc, slope, sid);
-    if ((t.z >> 16) == 0u) { TileOut o; o.h = fb.h; o.s0 = fb.s0; o.depth = zs; return o; }  // alpha 0: unchanged
-    return tileAppend(fb, zs, t.w, t.xyz, stripes, nodes, pos.xy, &kc);
+    if (t.w == 0u) { TileOut o; o.h = fb.h; o.s0 = fb.s0; o.depth = zs; return o; }  // no layer: unchanged
+    return tileAppend(fb, zs, t.x >> 16, t.xyz, stripes, nodes, pos.xy, &kc);
 }
 
 // One sample's list, sorted front to back by tileInFront, coinciding fragments of one key once,
@@ -384,10 +385,11 @@ class MtlTilePass final : public TilePass {
         {b.y10->entity, nullptr, Access::Write, kNativeTile},
         {b.depth, nullptr, Access::Write, kNativeDepthAttachment},
     };
+    // Each buffer once: a mesh's index buffer unless it is its vertex buffer; the pre-pass's streams
+    // (after the meshes', Prepared::mesh_buffers) hold both.
     for (Buffer* v : p.vertex_buffers) uses.push_back({nullptr, v, Access::Read, kNativeVertexInput});
-    for (Buffer* i : p.index_buffers)
-      if (std::find(p.vertex_buffers.begin(), p.vertex_buffers.end(), i) == p.vertex_buffers.end())
-        uses.push_back({nullptr, i, Access::Read, kNativeVertexInput});
+    for (size_t j = 0; j < p.mesh_buffers; ++j)
+      if (p.index_buffers[j] != p.vertex_buffers[j]) uses.push_back({nullptr, p.index_buffers[j], Access::Read, kNativeVertexInput});
     NativePass* np = enc.beginNativePass({uses, "tier1.tile"});
     if (!np) throw std::runtime_error("Tier1Pass: the tile pass was refused");
     @autoreleasepool {  // the pass's own Metal calls (native.h)
@@ -414,6 +416,11 @@ class MtlTilePass final : public TilePass {
       da.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
 
       id<MTL4RenderCommandEncoder> re = [metal::commandBuffer(np) renderCommandEncoderWithDescriptor:pd];
+      if (!re) {
+        np->end();
+        metal::reportError(dev_, "Tier1Pass (tile): Metal refused the tile pass's render encoder");
+        throw std::runtime_error("Tier1Pass: the tile pass's render encoder was refused");
+      }
       re.label = @"tier1.tile";
       metal::beginEncoder(np, re);
       [table_ setAddress:metal::bindGroupAddress(b.scene) atIndex:kBufScene];

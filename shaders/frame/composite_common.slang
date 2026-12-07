@@ -120,12 +120,14 @@ OverlayRec overlayAt(uint step, uint pix) {
 }
 
 // One run's contribution before its share: B, then the encoded overlay composite with its two identities.
+// An opaque overlay returns before the backdrop is computed, and the view runs only where the run
+// has scene weight (W' > 0; elsewhere its term is 0 times the view, which is 0): the same values.
 float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
-    float m = s.w;
-    float3 L = ow.w > 0.0 ? s.xyz / ow.w : float3(0);
-    float3 B = ow.xyz / m + (ow.w / m) * toneMap(L);
-    if (ov.a == 0.0) return B;
     if (ov.a == 1.0) return srgbDecode(ov.o);
+    float m = s.w;
+    float3 B = ow.xyz / m;
+    if (ow.w > 0.0) B += (ow.w / m) * toneMap(s.xyz / ow.w);
+    if (ov.a == 0.0) return B;
     return srgbDecode(ov.o + (1.0 - ov.a) * srgbEncode(B));
 }
 

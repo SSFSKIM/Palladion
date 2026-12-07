@@ -7,12 +7,14 @@
 //   Reference pixel shader for the Slug algorithm. This code is made available under the MIT
 //   License. Copyright 2017, by Eric Lengyel. (https://github.com/EricLengyel/Slug, MIT OR
 //   Apache-2.0; NOTICE: "Slug shader code Copyright 2017 by Eric Lengyel." The patent on the
-//   algorithm is dedicated to the public domain.)
+//   algorithm is dedicated to the public domain.) The MIT License's full text, with that notice, is
+//   in LICENSE-Slug.txt beside this file.
 // Changes from the reference: curves and bands come from linear storage buffers (one float4 pair a
 // curve, band headers and lists as words) instead of textures; the footprint of a pixel in path
 // units is an argument, taken by the fragment function in its own body (see tier1_tile.slang);
 // both fill rules; no SLUG_WEIGHT; a pixel's coverage averaged over sub-pixels for small glyphs
-// (slugPixelCoverage). The CPU builds the data (cpp/render/tier1/src/slug.cpp).
+// (slugPixelCoverage); the test for a curve that is a line relative to its own size (slugLinear).
+// The CPU builds the data (cpp/render/tier1/src/slug.cpp).
 #pragma once
 #include "tier1_geometry.slang"
 
@@ -45,27 +47,42 @@ uint slugRootCode(float y1, float y2, float y3) {
     return ((0x2E74U >> shift) & 0x0101U);
 }
 
+// Whether a curve is a line along the solved axis: its second difference a (p1 - 2 p2 + p3) small
+// against its two first differences b1 (p1 - p2) and b2 (p2 - p3), so the test is the same at any
+// scale of the path's units (Slug's reference compares a with 1/65536 in em units). A line's root
+// is p1 / (2 b1); where b1 is 0 the line lies along the ray (a = 0 and b2 = 0 with it: its root
+// code is 0) and t = 0 stands in.
+bool slugLinear(float a, float b1, float b2) { return abs(a) <= (1.0 / 65536.0) * max(abs(b1), abs(b2)); }
+
 float2 slugSolveHoriz(float4 p12, float2 p3) {
     float2 a = p12.xy - p12.zw * 2.0 + p3;
     float2 b = p12.xy - p12.zw;
-    float ra = 1.0 / a.y;
-    float rb = 0.5 / b.y;
-    float d = sqrt(max(b.y * b.y - a.y * p12.y, 0.0));
-    float t1 = (b.y - d) * ra;
-    float t2 = (b.y + d) * ra;
-    if (abs(a.y) < 1.0 / 65536.0) { t1 = p12.y * rb; t2 = t1; }
+    float t1, t2;
+    if (slugLinear(a.y, b.y, p12.w - p3.y)) {
+        t1 = b.y != 0.0 ? p12.y * (0.5 / b.y) : 0.0;
+        t2 = t1;
+    } else {
+        float ra = 1.0 / a.y;
+        float d = sqrt(max(b.y * b.y - a.y * p12.y, 0.0));
+        t1 = (b.y - d) * ra;
+        t2 = (b.y + d) * ra;
+    }
     return float2((a.x * t1 - b.x * 2.0) * t1 + p12.x, (a.x * t2 - b.x * 2.0) * t2 + p12.x);
 }
 
 float2 slugSolveVert(float4 p12, float2 p3) {
     float2 a = p12.xy - p12.zw * 2.0 + p3;
     float2 b = p12.xy - p12.zw;
-    float ra = 1.0 / a.x;
-    float rb = 0.5 / b.x;
-    float d = sqrt(max(b.x * b.x - a.x * p12.x, 0.0));
-    float t1 = (b.x - d) * ra;
-    float t2 = (b.x + d) * ra;
-    if (abs(a.x) < 1.0 / 65536.0) { t1 = p12.x * rb; t2 = t1; }
+    float t1, t2;
+    if (slugLinear(a.x, b.x, p12.z - p3.x)) {
+        t1 = b.x != 0.0 ? p12.x * (0.5 / b.x) : 0.0;
+        t2 = t1;
+    } else {
+        float ra = 1.0 / a.x;
+        float d = sqrt(max(b.x * b.x - a.x * p12.x, 0.0));
+        t1 = (b.x - d) * ra;
+        t2 = (b.x + d) * ra;
+    }
     return float2((a.y * t1 - b.y * 2.0) * t1 + p12.y, (a.y * t2 - b.y * 2.0) * t2 + p12.y);
 }
 
@@ -179,12 +196,19 @@ float slugPixelCoverage(CardGlyph g, float2 local, float4 d) {
 // A card fragment's premultiplied colour (display-linear, or pre-exposed radiance lit as a surface
 // of the paint's colour with the card's normal, roughness 1 and no metal), alpha = paint alpha x
 // coverage. d: ddx(local), ddy(local), taken by the fragment function in its own body (an Apple
-// GPU's derivatives are wrong inside a non-inlined callee of a per-sample fragment function).
+// GPU's derivatives are wrong inside a non-inlined callee of a per-sample fragment function). A
+// glyph whose path-to-card map mirrors (negative determinant) has its quad wound the other way, so
+// the rasteriser's facing is turned back to the card's before lighting.
 float4 cardColour(uint gi, float2 local, float4 d, float3 world, bool front) {
     CardGlyph g = gCard.glyphs[gi];
     float a = g.color.a * slugPixelCoverage(g, local, d);
-    DrawRec d = gScene.draws[g.meta.x];
-    if ((d.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
-    d.base = float4(g.color.rgb, 1.0);
-    return float4(sceneRadiance(d, world, d.normal[2].xyz, front) * a, a);
+    DrawRec r = gScene.draws[g.meta.x];
+    if ((r.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
+    r.base = float4(g.color.rgb, 1.0);
+    bool mirrored = g.xf.x * g.xf.w - g.xf.z * g.xf.y < 0.0;
+    return float4(sceneRadiance(r, world, r.normal[2].xyz, front != mirrored) * a, a);
 }
+
+// Whether a card fragment adds a layer (and so may be an entity, FD5): its alpha as the layer stores
+// it, a half, is not zero. Both variants decide by this, at this precision.
+bool cardLayerKept(float4 c) { return f2h(c.a) != 0u; }

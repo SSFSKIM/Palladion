@@ -10,8 +10,6 @@
 set(_pld_views
   "AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX"
   "ACES 2.1|ocio://cg-config-v5.0.0_aces-v2.1_ocio-v2.6|Linear Rec.709 (sRGB)|sRGB - Display|ACES 2.0 - SDR 100 nits (Rec.709)")
-set(_pld_view_inputs "${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio"
-                     "${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx_contrast.spi1d")
 
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(_view_args "")
@@ -41,9 +39,11 @@ add_custom_command(
   OUTPUT "${_gen}/view_transforms.slang" "${_gen}/ocio_views.gen.cpp" ${_wrappers}
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${_gen}"
   COMMAND pld-ocio-views --root "${CMAKE_SOURCE_DIR}" --slang "${_gen}/view_transforms.slang"
-          --cpp "${_gen}/ocio_views.gen.cpp" ${_view_args}
+          --cpp "${_gen}/ocio_views.gen.cpp" --depfile "${_gen}/views.d" ${_view_args}
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_wrapper_inputs} "${_gen}"
-  DEPENDS pld-ocio-views ${_pld_view_inputs} ${_wrapper_inputs}
+  DEPENDS pld-ocio-views ${_wrapper_inputs}
+  # Every config file and LUT the views read (pld-ocio-views --depfile), so a changed one rebuilds them.
+  DEPFILE "${_gen}/views.d"
   COMMENT "pld-ocio-views: the frame pipeline's view transforms"
   VERBATIM)
 

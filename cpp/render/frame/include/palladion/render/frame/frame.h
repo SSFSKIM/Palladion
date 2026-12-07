@@ -132,9 +132,11 @@ struct FrameStats {
   std::uint64_t unresolved = 0;    // unresolved pixels of the busiest step
   std::uint32_t max_layers = 0;    // most translucent layers at one sample
   std::uint32_t bands = 0;         // A-buffer bands of the last recording
-  std::uint64_t cpu_submit_ns = 0; // CPU time in submit: validation, Tier-1 preparation, Tier 0's strips, recording
-  std::uint64_t gpu_ns = 0;        // GPU time of the last recording, its first command to its last (0 when the
-                                   // device's timestamps do not bracket work: rhi Caps::timestamps)
+  std::uint64_t cpu_submit_ns = 0; // CPU time in submit: validation, Tier-1 preparation, Tier 0's strips,
+                                   // recording, and the device's submit
+  std::uint64_t gpu_ns = 0;        // GPU time of the last recording, its first command to its last: only with
+                                   // FrameOptions::profile on a device whose timestamps bracket work (rhi
+                                   // Caps::timestamps), else 0
   std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)
 };
 
@@ -157,6 +159,11 @@ struct FrameOptions {
   int worker_threads = -1;          // Tier 0's strip builder; -1: the preset's tuning.worker_threads (0: one per core)
   tier1::Limits limits;             // Tier 1's pool sizes and binding limit (tests provoke overflow with small ones)
   std::uint64_t overlay_binding_limit = 0;  // Tier 0's binding limit (0: the device's)
+  // GPU timestamps around each recording, for FrameStats::gpu_ns (timing tools: pld-w3d). Off by
+  // default, so timing never touches rendering: a frame finished after 256 later submissions of the
+  // device has lost its timestamps (rhi.h, readTimestamps), and reading them then counts a device
+  // error; with this off nothing is read.
+  bool profile = false;
 };
 
 // A frame read back to the CPU (tests, readback sinks).

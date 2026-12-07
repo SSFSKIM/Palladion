@@ -165,6 +165,7 @@ struct FrameRenderer::Impl {
   std::string variant;
   uint32_t width, height, steps;
   FrameOptions opt;
+  bool profile = false;  // FrameOptions::profile on a device whose timestamps bracket work
 
   tier0::ThreadPool pool;
   tier0::StripBuilder builder;
@@ -202,6 +203,7 @@ struct FrameRenderer::Impl {
     FrameStats stats;
     std::array<float, 3> background{};
     uint32_t view_id = 0;
+    uint32_t ts_first = ~0u, ts_last = ~0u;  // the last recording's timestamps (FrameOptions::profile)
   };
   std::vector<Slot> slot;
   uint32_t next_slot = 0;  // the slot FrameSlots::acquire hands out next (its rotation, frames.h)
@@ -225,6 +227,7 @@ struct FrameRenderer::Impl {
         frame_slots(d, slots_of(p, o)) {
     if (!p.table.settings) throw std::invalid_argument("FrameRenderer: the resolved preset has no settings");
     settings = *p.table.settings;
+    profile = o.profile && d.caps().timestamps;
     variant = std::string(p.variant(tier1::kTransparencyPass));
     width = settings.output_width;
     height = settings.output_height;
@@ -475,11 +478,13 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   // As acquire() would: the slot's last frame has completed before Tier 0 uploads into its buffers.
   if (const SubmitSerial last = I.frame_slots.serial(index)) I.dev.wait(last);
   CommandEncoder* enc = I.dev.beginCommands();
-  if (I.dev.caps().timestamps) enc->writeTimestamp();
+  const uint32_t ts_first = I.profile ? enc->writeTimestamp() : ~0u;
   tier0::GpuOutput y5;
   try {
+    // The pre-pass first: it may refuse a KernelGeometry, and it writes only the frame's own
+    // surfaces, so a refused frame leaves the slot (its Y5 included) as the last frame left it.
+    if (prepared) I.tier1->prepass(*enc, *prepared);
     y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
-    if (prepared) I.tier1->prepass(*enc, *prepared);  // may refuse a KernelGeometry: before the slot is taken
   } catch (const tier0::Y5TooLarge& e) {
     I.dev.submit(enc);  // empty: Tier 0 records nothing for a frame it refuses
     refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
@@ -510,9 +515,10 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     s.capture = nullptr;
     throw;
   }
-  if (I.dev.caps().timestamps) enc->writeTimestamp();
-  s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
+  s.ts_first = ts_first;
+  s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
   s.serial = I.dev.submit(enc);
+  s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
   I.frame_slots.release(index, s.serial);
   s.finished = false;
   s.frame = ++I.frames;
@@ -541,7 +547,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
         if (!u.overflow) break;
         ++s.stats.renders;
         CommandEncoder* enc = I.dev.beginCommands();
-        if (I.dev.caps().timestamps) enc->writeTimestamp();
+        s.ts_first = I.profile ? enc->writeTimestamp() : ~0u;
         try {
           I.tier1->prepass(*enc, *s.prepared);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
@@ -549,7 +555,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
           I.dev.wait(I.dev.submit(enc));
           throw;
         }
-        if (I.dev.caps().timestamps) enc->writeTimestamp();
+        s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
         s.serial = I.dev.submit(enc);
         I.dev.wait(s.serial);
       }
@@ -559,9 +565,10 @@ FrameOutput FrameRenderer::finish(Ticket t) {
     }
   }
   end();
-  if (I.dev.caps().timestamps) {
-    uint64_t ns[2] = {0, 0};
-    if (I.dev.readTimestamps(s.serial, ns)) s.stats.gpu_ns = ns[1] - ns[0];
+  if (I.profile && s.ts_last != ~0u) {
+    // By the indices the recording's own writes returned: a capture may write timestamps between them.
+    std::vector<uint64_t> ns(size_t(s.ts_last) + 1, 0);
+    if (I.dev.readTimestamps(s.serial, ns)) s.stats.gpu_ns = ns[s.ts_last] - ns[s.ts_first];
   }
   if (I.tier1) s.stats.tier1_bytes = I.tier1->device_bytes();
   FrameOutput o;

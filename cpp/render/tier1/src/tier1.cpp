@@ -142,7 +142,7 @@ PathRef path_of(const S::Draw2D& d, const ResourceFn& resources, const std::stri
   PathRef r;
   if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) {
     std::memcpy(r.hash.bytes.data(), g->path()->bytes()->data(), 32);
-    const std::span<const uint8_t> bytes = resources(r.hash);
+    const std::span<const uint8_t> bytes = resources ? resources(r.hash) : std::span<const uint8_t>();
     if (bytes.empty()) detail::refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": its path is not among the frame's resources");
     flatbuffers::Verifier v(bytes.data(), bytes.size());
     if (!v.VerifyBuffer<S::PathData>(nullptr)) detail::refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": its path is not a PathData");
@@ -299,7 +299,7 @@ struct Tier1Pass::Impl {
   RenderPipeline* card_build = nullptr;
   // The tile variant: its native pass, its scene layout, and the copy of its depth into Y10.
   std::unique_ptr<detail::TilePass> tile_pass;
-  ShaderModule *tile_module = nullptr, *tile_depth_module = nullptr;
+  ShaderModule* tile_depth_module = nullptr;
   BindGroupLayout* tile_layouts[2] = {};  // the scene, the cards
   BindGroupLayout* tile_depth_layouts[2] = {};
   ComputePipeline* tile_depth = nullptr;
@@ -404,7 +404,10 @@ struct Tier1Pass::Impl {
       return m;
     };
     if (tile) {
-      tile_module = module(shaders::tier1_tile(), tile_layouts, 2);
+      // The tile pass compiles tier1_tile's Metal output itself, with its own entry points appended
+      // (tile_mtl.mm); here only its groups' layouts, from the module's reflection.
+      for (uint32_t g = 0; g < 2; ++g)
+        if (!(tile_layouts[g] = createBindGroupLayout(dev, shaders::tier1_tile(), g))) throw std::runtime_error("Tier1Pass: bind-group layout");
       tile_depth_module = module(shaders::tier1_tile_depth(), tile_depth_layouts, 2);
       ComputePipelineDesc c;
       c.compute = {tile_depth_module, "csTileDepth"};
@@ -529,7 +532,7 @@ struct Tier1Pass::Impl {
     if (tile_depth) dev.destroy(tile_depth);
     for (BindGroupLayout* l : {tile_layouts[0], tile_layouts[1], tile_depth_layouts[0], tile_depth_layouts[1]})
       if (l) dev.destroy(l);
-    for (ShaderModule* m : {tile_module, tile_depth_module})
+    for (ShaderModule* m : {tile_depth_module})
       if (m) dev.destroy(m);
     for (RenderPipeline* p : opaque)
       if (p) dev.destroy(p);
@@ -598,11 +601,13 @@ struct Tier1Pass::Impl {
         const auto& m = *d->transform()->m();
         g.xf[0] = m[0], g.xf[1] = m[1], g.xf[2] = m[2], g.xf[3] = m[3];
         g.xfe[0] = m[4], g.xfe[1] = m[5];
-        // The quad: the curves' bounds and 1.5 pixels around them at the steps' cameras, for the
-        // coverage filter's half pixel and the four samples' spread, at most half the shape's size.
+        // The quad: the curves' bounds and 1.5 pixels around them at every step's camera, for the
+        // coverage filter's half pixel and the four samples' spread: the margin the step that needs
+        // the most path units takes, at most half the shape's size.
         const float* b = shape->box;
         const double size = std::max(double(b[2]) - b[0], double(b[3]) - b[1]);
-        double pad = 0.5 * size;
+        double need = 0;
+        bool seen = false;
         for (uint32_t k = 0; k < PVs.size(); ++k) {
           const M4 P = of(*card->plane()->Get(std::min<uint32_t>(k, card->plane()->size() - 1)));
           const M4 T = mul(PVs[k], P);
@@ -621,8 +626,9 @@ struct Tier1Pass::Impl {
           double ppu = INFINITY;
           if (b[2] > b[0]) ppu = std::min(ppu, std::hypot(px[1][0] - px[0][0], px[1][1] - px[0][1]) / (double(b[2]) - b[0]));
           if (b[3] > b[1]) ppu = std::min(ppu, std::hypot(px[3][0] - px[0][0], px[3][1] - px[0][1]) / (double(b[3]) - b[1]));
-          if (ppu > 0 && std::isfinite(ppu)) pad = std::min(pad, 1.5 / ppu);
+          if (ppu > 0 && std::isfinite(ppu)) need = std::max(need, 1.5 / ppu), seen = true;
         }
+        double pad = seen ? std::min(need, 0.5 * size) : 0.5 * size;
         if (!std::isfinite(pad)) pad = 0;
         g.box[0] = float(b[0] - pad), g.box[1] = float(b[1] - pad), g.box[2] = float(b[2] + pad), g.box[3] = float(b[3] + pad);
         g.band[0] = shape->band_scale[0], g.band[1] = shape->band_scale[1];

@@ -5,6 +5,9 @@
 //           [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b,...]]
 //   pld-w3d --fixture NAME [--frames N] [...]   the same timing of a closed-form fixture (K4.b's registry), its
 //                                               one frame rendered N times at its own size and preset
+//   pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]   one opaque quad over the whole
+//                                               frame, scene-referred (the view runs at every pixel) or
+//                                               display-referred (no view runs): the view's cost is the difference
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
 // frame from the frame pipeline's own timestamps (median and 90th percentile), the CPU time of
@@ -28,6 +31,7 @@
 #include <memory>
 
 #include "closedform_render.h"
+#include "palladion/reference/closedform_kit.h"
 #include "palladion/ir/schema.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/perf/w3d.h"
@@ -46,7 +50,7 @@ namespace {
 
 struct Args {
   uint32_t width = 1920, height = 1080, frames = 120, slots = 3, steps = 8;
-  std::string transparency = "abuf_px_cs", sync = "derived", backend, png, view = "AgX", fixture;
+  std::string transparency = "abuf_px_cs", sync = "derived", backend, png, view = "AgX", fixture, flat;
   std::vector<uint32_t> png_frames = {0, 60};
   bool entity = false, validation = false;
 };
@@ -55,7 +59,8 @@ struct Args {
   std::fprintf(stderr,
                "pld-w3d: %s\nusage: pld-w3d [--size 1080p|4k|WxH] [--frames N] [--steps N] [--transparency abuf_px_cs|tile] [--sync derived|oracle]\n"
                "               [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b]]\n"
-               "       pld-w3d --fixture NAME [--frames N] [...]\n",
+               "       pld-w3d --fixture NAME [--frames N] [...]\n"
+               "       pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]\n",
                why.c_str());
   std::exit(2);
 }
@@ -77,6 +82,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--steps") a.steps = uint32_t(std::stoul(value()));
     else if (k == "--view") a.view = value();
     else if (k == "--fixture") a.fixture = value();
+    else if (k == "--flat") a.flat = value();
     else if (k == "--transparency") a.transparency = value();
     else if (k == "--sync") a.sync = value();
     else if (k == "--slots") a.slots = uint32_t(std::stoul(value()));
@@ -95,6 +101,7 @@ Args parse(int argc, char** argv) {
     else usage("unknown argument " + k);
   }
   if (a.sync != "derived" && a.sync != "oracle") usage("--sync is derived or oracle");
+  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display") usage("--flat is scene or display");
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
   return a;
 }
@@ -134,7 +141,18 @@ int main(int argc, char** argv) try {
   std::vector<uint8_t> preset;
   const std::map<Hash, std::vector<uint8_t>>* res = nullptr;
   cf::Built fixture;
-  if (a.fixture.empty()) {
+  if (!a.flat.empty()) {
+    namespace kit = cf::kit;
+    kit::Scene sc(a.width, a.height, a.steps);
+    const bool scene = a.flat == "scene";
+    sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0), 1,
+            scene ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred, false, {0.5, 0.4, 0.3}, 1,
+            scene ? cf::Rgb{2.0, 1.5, 1.0} : cf::Rgb{0, 0, 0});
+    sc.finish(fixture, a.view, 4);
+    snapshots.assign(a.frames, fixture.snapshot);
+    preset = fixture.preset;
+    res = &fixture.resources;
+  } else if (a.fixture.empty()) {
     work = std::make_unique<w3d::Workload>(wo);
     for (uint32_t f = 0; f < a.frames; ++f) snapshots.push_back(work->snapshot(f));
     preset = work->preset(a.width, a.height, a.view);
@@ -169,6 +187,7 @@ int main(int argc, char** argv) try {
   if (a.validation && !dev->caps().validation) throw std::runtime_error("validation is not active");
 
   fr::FrameOptions fo;
+  fo.profile = true;  // FrameStats::gpu_ns
   fo.slots = a.slots;
   fr::FrameRenderer r(*dev, fr::testing::resolve(preset, dev->caps(), a.transparency), fo);
   auto input = [&](uint32_t f) {
@@ -239,7 +258,7 @@ int main(int argc, char** argv) try {
       "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
       "\"triangles\": %llu, \"build_s\": %.2f, \"warm_s\": %.2f, \"backend_messages\": %llu, \"load\": %s}\n",
-      a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
+      !a.flat.empty() ? (a.flat == "scene" ? "flat scene" : "flat display") : a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
       a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames, median(gpu),
       percentile(gpu, 0.9), gpu.empty() ? 0.0 : *std::min_element(gpu.begin(), gpu.end()),

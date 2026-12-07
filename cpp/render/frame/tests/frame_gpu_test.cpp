@@ -16,6 +16,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -79,6 +80,27 @@ std::unique_ptr<rhi::Device> device(rhi::Backend b, rhi::SyncMode sync = rhi::Sy
   o.onError = [](const char* m) { ADD_FAILURE() << "backend error: " << m; };
   return rhi::createDevice(b, o);
 }
+
+// One Vulkan device for the whole process, so the driver stays loaded between the tests' own
+// devices: the loader unloads the ICD with the last instance, and NVIDIA's driver, loaded again,
+// takes static TLS that glibc does not give back, so a process that creates a few dozen devices one
+// after another fails to load it ("cannot allocate memory in static TLS block", seen on the L4).
+class KeepTheDriverLoaded : public ::testing::Environment {
+ public:
+  void SetUp() override {
+    for (rhi::Backend b : backends())
+      if (b == rhi::Backend::Vulkan) {
+        rhi::DeviceOptions o;
+        o.validation = false;
+        held_ = rhi::createDevice(b, o);
+      }
+  }
+  void TearDown() override { held_.reset(); }
+
+ private:
+  std::unique_ptr<rhi::Device> held_;
+};
+[[maybe_unused]] const auto* const kKeepTheDriverLoaded = ::testing::AddGlobalTestEnvironment(new KeepTheDriverLoaded);
 
 template <class T>
 cf::Bytes pack(const T& t) {
@@ -470,13 +492,14 @@ cf::Built shutter_frame(uint32_t W, uint32_t H, uint32_t n, bool with_3d) {
 // black at `px_per_em`, turned by `degrees` in the card's plane, under an orthographic camera whose
 // world unit is one pixel; with the exact-area coverage of the same outlines, as delivered (cubic),
 // in the same pixels (K4's reference, flattened at 0.001 px). Glyph j carries entity 100 + j when j
-// is odd and none (the card's, 5) when it is even.
+// is odd and none (the card's, 5) when it is even. `path_scale`: each path's points times it and each
+// glyph's map's linear part divided by it, the same card in other path units.
 struct SlugCard {
   cf::Built built;
   palladion::reference::CoverageResult oracle;
   std::vector<uint32_t> entity;  // per glyph
 };
-SlugCard slug_card(const std::string& text, double px_per_em, double degrees) {
+SlugCard slug_card(const std::string& text, double px_per_em, double degrees, double path_scale = 1.0) {
   PldTsRequest rq{};
   rq.kind = PLD_TS_TEXT;
   rq.source = {text.data(), text.size()};
@@ -523,7 +546,7 @@ SlugCard slug_card(const std::string& text, double px_per_em, double degrees) {
     const PldTsOutline& o = res->outlines[it.outline];
     S::PathDataT pd;
     pd.verbs.assign(res->verbs + o.first_verb, res->verbs + o.first_verb + o.verb_count);
-    for (uint32_t q = 0; q < o.point_count * 2; ++q) pd.points.push_back(double(res->points[size_t(o.first_point) * 2 + q]));
+    for (uint32_t q = 0; q < o.point_count * 2; ++q) pd.points.push_back(double(res->points[size_t(o.first_point) * 2 + q]) * path_scale);
     const cf::Bytes bytes = pack(pd);
     const Hash h = palladion::ir::blake3(bytes);
     paths.emplace(h, bytes);
@@ -538,7 +561,8 @@ SlugCard slug_card(const std::string& text, double px_per_em, double degrees) {
     g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
     d->geometry.Set(std::move(g));
     const float mf[6] = {float(m[0]), float(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5])};
-    d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(mf));
+    const float ms[6] = {float(m[0] / path_scale), float(m[1] / path_scale), float(m[2] / path_scale), float(m[3] / path_scale), mf[4], mf[5]};
+    d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(ms));
     d->fill_rule = S::FillRule::NonZero;
     S::SolidPaintT paint;
     paint.color = std::make_unique<S::Vec4f>(1.0f, 1.0f, 1.0f, 1.0f);
@@ -565,6 +589,62 @@ SlugCard slug_card(const std::string& text, double px_per_em, double degrees) {
   for (auto& [h, bytes] : paths) out.built.resources.emplace(h, std::move(bytes));
   out.oracle = palladion::reference::exact_coverage(dl, 0, 1.0);
   return out;
+}
+
+// A card of unit-square glyphs (the path (0, 0)-(1, 1), its own resource) over a black background:
+// `planes` the card's plane per shutter step (plane units -> pixels from the frame's lower-left
+// corner, as slug_card's), each glyph a map, a paint and an opacity; scene-referred cards lit by
+// one light from the camera's side of `lux`; `backdrop`: an opaque scene-referred wall behind the card.
+struct SquareGlyph {
+  std::array<float, 6> map;
+  cf::Rgb colour;
+  float opacity = 1;
+};
+cf::Built square_card(uint32_t W, uint32_t H, const std::vector<std::array<double, 3>>& planes, S::RadiometricDomain domain,
+                      const std::vector<SquareGlyph>& glyphs, float lux = 0, bool backdrop = false) {
+  kit::Scene sc(W, H, uint32_t(planes.size()));
+  sc.snapshot().view->background = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
+  if (backdrop)
+    sc.draw(sc.quad_mesh({0, 0, double(W), double(H)}, 20.0), 1, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, {0.05, 0.05, 0.05});
+  S::PathDataT pd;
+  pd.verbs = {uint8_t(S::PathVerb::MoveTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo),
+              uint8_t(S::PathVerb::Close)};
+  pd.points = {0, 0, 1, 0, 1, 1, 0, 1};
+  const cf::Bytes bytes = pack(pd);
+  const Hash h = palladion::ir::blake3(bytes);
+  auto card = std::make_unique<S::InWorldCardT>();
+  card->entity = 5;
+  card->domain = domain;
+  for (const auto& [scale, ox, oy] : planes) {  // pixels a plane unit, the plane's origin in pixels
+    const float m[16] = {float(scale), 0, 0, 0, 0, float(scale), 0, 0, 0, 0, 1, 0, float(ox - W / 2.0), float(oy - H / 2.0), -10, 1};
+    card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+  }
+  for (size_t j = 0; j < glyphs.size(); ++j) {
+    auto d = std::make_unique<S::Draw2DT>();
+    d->entity = uint32_t(100 + j);
+    S::PathGeometryT g;
+    g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
+    d->geometry.Set(std::move(g));
+    d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(glyphs[j].map));
+    d->fill_rule = S::FillRule::NonZero;
+    S::SolidPaintT paint;
+    paint.color = std::make_unique<S::Vec4f>(float(glyphs[j].colour[0]), float(glyphs[j].colour[1]), float(glyphs[j].colour[2]), 1.0f);
+    d->paint.Set(std::move(paint));
+    d->opacity = glyphs[j].opacity;
+    card->draws.push_back(std::move(d));
+  }
+  sc.snapshot().tier1->cards.push_back(std::move(card));
+  if (lux > 0) {
+    auto light = std::make_unique<S::DirectionalLightT>();
+    light->direction = std::make_unique<S::Vec3f>(0.0f, 0.0f, 1.0f);
+    light->color = std::make_unique<S::Vec3f>(1.0f, 1.0f, 1.0f);
+    light->illuminance = lux;
+    sc.snapshot().tier1->lights.push_back(std::move(light));
+  }
+  cf::Built b;
+  sc.finish(b, "test:reinhard-w4", 4);
+  b.resources.emplace(h, bytes);
+  return b;
 }
 
 // A backend and the transparency variant of tier1.transparency the test renders with.
@@ -1489,6 +1569,176 @@ TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverag
               (unsigned long long)quad_changes);
 }
 
+// Card glyphs of alpha about and below a half's least: 2^-22 to 2^-24, kept, then 2^-26 to 2^-30,
+// whose stored alpha rounds to 0 whatever the coverage (2^-25, the tie, is left out: an interior
+// pixel's coverage is 1 or a rounding below it), lit hard over a lit wall, so that their premultiplied
+// radiance is far above their alpha.
+cf::Built tiny_alpha_card(int glyphs) {
+  std::vector<SquareGlyph> g;
+  for (int j = 0; j < glyphs; ++j)
+    g.push_back({{8, 0, 0, 8, float(2 + 9 * j), 4}, {1, 0.8, 0.6}, float(std::ldexp(1.0, j < 3 ? -22 - j : -23 - j))});
+  return square_card(80, 16, {{1, 0.37, 0.21}}, S::RadiometricDomain::SceneReferred, g, 1e6f, true);
+}
+
+// A card fragment whose alpha, as its layer would store it (a half), is 0 adds no layer in either
+// variant (tier1_card.slang, cardLayerKept): the frame and its A-buffer nodes are those of the same
+// card without those glyphs.
+TEST_P(FrameGpuTest, ACardLayerWhoseStoredAlphaIsZeroIsNotAdded) {
+  fr::FrameStats with_stats, without_stats;
+  const fr::CpuFrame with = render(*dev_, tiny_alpha_card(8), options(), &with_stats);
+  const fr::CpuFrame without = render(*dev_, tiny_alpha_card(3), options(), &without_stats);
+  expect_same(with, without, "glyphs of stored alpha 0 against none");
+  EXPECT_EQ(with_stats.nodes, without_stats.nodes);
+}
+
+// A glyph whose path-to-card map mirrors (negative determinant) is lit as the card's front: its quad
+// winds the other way, which the rasteriser's facing would otherwise report as the card's back.
+TEST_P(FrameGpuTest, ACardGlyphMirroredByItsMapIsLitAsTheCardsFront) {
+  const float s = 20;
+  const cf::Built b = square_card(64, 32, {{1, 0.37, 0.21}}, S::RadiometricDomain::SceneReferred,
+                                  {{{s, 0, 0, s, 6, 6}, {0.8, 0.6, 0.4}}, {{-s, 0, 0, s, 38 + s, 6}, {0.8, 0.6, 0.4}}}, 2.0f);
+  const fr::CpuFrame f = render(*dev_, b);
+  // Pixels wholly inside each square: x 7..25 and 39..57, rows (from the top) 32 - 26 .. 32 - 7.
+  size_t differ = 0, lit = 0;
+  for (uint32_t row = 7; row < 25; ++row)
+    for (uint32_t x = 7; x < 25; ++x) {
+      const size_t a = (size_t(row) * 64 + x) * 4, m = (size_t(row) * 64 + x + 32) * 4;
+      for (int c = 0; c < 3; ++c) differ += f.rgba8[a + c] != f.rgba8[m + c];
+      lit += f.rgba8[a] > 100;
+    }
+  EXPECT_GT(lit, 300u) << "the unmirrored square is lit from the front";
+  EXPECT_EQ(differ, 0u) << "the mirrored square is lit as the unmirrored one";
+}
+
+// A glyph's quad covers its coverage at every shutter step: its margin is the one the step where it
+// is smallest on screen needs (in path units, the largest), not the one of the step where it is
+// largest. Two steps, the square 40 pixels a side in one (left) and 4 in the other (right): every
+// pixel of the small square within FD15's mean of its exact area coverage.
+TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
+  const uint32_t W = 128, H = 64;
+  const double big[3] = {40, 6.37, 10.21}, small[3] = {4, 100.37, 20.21};
+  const cf::Built b = square_card(W, H, {{big[0], big[1], big[2]}, {small[0], small[1], small[2]}}, S::RadiometricDomain::DisplayReferred,
+                                  {{{1, 0, 0, 1, 0, 0}, {1, 1, 1}}});
+  const fr::CpuFrame f = render(*dev_, b);
+  // The right half sees only the small square: the frame there is half its coverage.
+  double sum = 0, most = 0;
+  size_t n = 0;
+  for (uint32_t row = 0; row < H; ++row)
+    for (uint32_t x = 64; x < W; ++x) {
+      const double y0 = H - row - 1.0;
+      const double ix = std::max(0.0, std::min(x + 1.0, small[1] + small[0]) - std::max(double(x), small[1]));
+      const double iy = std::max(0.0, std::min(y0 + 1.0, small[2] + small[0]) - std::max(y0, small[2]));
+      const double want = ix * iy;
+      const double got = 2 * cf::srgb_decode(f.rgba8[(size_t(row) * W + x) * 4] / 255.0);
+      if (want > 0 || got > 0) {
+        sum += std::abs(got - want);
+        most = std::max(most, std::abs(got - want));
+        ++n;
+      }
+    }
+  ASSERT_GT(n, 16u);
+  EXPECT_LE(sum / double(n), 0.01) << "largest " << most;
+}
+
+// Slug's test for a curve that is a line is relative to the curve, so a path and the same path in
+// other units (its points scaled by k, its map by 1 / k: here powers of two, so every product is
+// exact) render the same.
+TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
+  const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
+  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16)}) {
+    const fr::CpuFrame f = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0, k).built);
+    ASSERT_EQ(f.rgba8.size(), base.rgba8.size());
+    int most = 0;
+    for (size_t i = 0; i < f.rgba8.size(); ++i) most = std::max(most, std::abs(int(f.rgba8[i]) - int(base.rgba8[i])));
+    EXPECT_LE(most, 1) << "path units x " << k;
+  }
+}
+
+// A card whose path is a resource, in a frame given no resource callback: refused with its code.
+TEST_P(FrameGpuTest, ACardPathWithoutAResourceCallbackIsRefused) {
+  const cf::Built b = square_card(32, 32, {{1, 0, 0}}, S::RadiometricDomain::DisplayReferred, {{{8, 0, 0, 8, 4, 4}, {1, 1, 1}}});
+  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+  fr::FrameInput in = input(b);
+  in.resources = nullptr;
+  try {
+    r.submit(in);
+    ADD_FAILURE() << "not refused";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("TIER1_RESOURCE_INVALID")) << e.what();
+  }
+  expect_same(r.read(r.render(input(b))), render(*dev_, b), "after the refusal");
+}
+
+// A frame refused for a KernelGeometry job the pre-pass will not run leaves the slot as the last
+// frame left it: its Y5 (the overlay's records, in the slot's buffers) still the finished frame's.
+TEST_P(FrameGpuTest, ARefusedKernelJobLeavesTheSlotsOverlayAsItWas) {
+  namespace pe = palladion::eval;
+  pe::Builder gb;
+  const auto u = gb.param(0), v = gb.param(1);
+  const auto z = -1.0 * (20.0 + 0.001 * u);
+  const std::vector<uint32_t> outs = {u.id, v.id, z.id};
+  const std::vector<uint8_t> graph_bytes = pe::serialize(gb.graph);
+  const Hash kernel = palladion::ir::blake3(graph_bytes);
+  auto built = [&](uint32_t grid_u, uint32_t grid_v, const kit::PixelRect& rect) {
+    kit::Scene sc(64, 64, 1);
+    sc.draw(sc.quad_mesh({0, 0, 1, 1}, 5.0), 3, S::RadiometricDomain::DisplayReferred, false, {0.6, 0.5, 0.4}, 1, {0, 0, 0});
+    sc.overlay_rect(0, rect, {0.9, 0.2, 0.1}, 0.7, 11);
+    cf::Built b;
+    sc.finish(b, "test:reinhard-w4", 4);
+    S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+    S::KernelGeometryT k;
+    k.kernel = std::make_unique<S::Hash256>(flatbuffers::span<const uint8_t, 32>(kernel.bytes.data(), 32));
+    k.outputs = outs;
+    k.leaf_count = 0;
+    k.u_samples = grid_u;
+    k.v_samples = grid_v;
+    k.domain = std::make_unique<S::Vec4f>(-20.0f, 20.0f, -20.0f, 20.0f);
+    t.tier1->draws[0]->geometry.Set(std::move(k));
+    b.resources[kernel] = graph_bytes;
+    b.snapshot = pack(t);
+    return b;
+  };
+  const cf::Built a = built(8, 8, {4, 4, 30, 30});
+  const cf::Built oversized = built(2049, 2048, {34, 34, 60, 60});  // over abi.h's samples a step
+  fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), options(1));
+  const fr::FrameOutput out = r.render(input(a));
+  ASSERT_NE(out.overlay.overlay, nullptr);
+  const uint64_t bytes = uint64_t(64) * 64 * 16;
+  const std::vector<uint32_t> before = read_buffer(*dev_, out.overlay.overlay, bytes);
+  try {
+    r.submit(input(oversized));
+    ADD_FAILURE() << "not refused";
+  } catch (const fr::Refused& e) {
+    EXPECT_TRUE(e.diagnostics.contains("TIER1_KERNEL_GEOMETRY_INVALID")) << e.what();
+  }
+  EXPECT_EQ(read_buffer(*dev_, out.overlay.overlay, bytes), before) << "the slot's Y5 changed under a refused frame";
+}
+
+// Profiling (FrameStats::gpu_ns) is opt-in. Off, nothing is read, so a frame finished after more
+// submissions than the device keeps timestamps for raises nothing; on, gpu_ns spans the recording
+// by its own timestamps' indices, past those a capture writes.
+TEST_P(FrameGpuTest, ProfilingIsOptInAndReadsTheRecordingsOwnTimestamps) {
+  const cf::Built b = fixture("f12").build();
+  {
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    const fr::Ticket t = r.submit(input(b));
+    for (int i = 0; i < 300; ++i) dev_->submit(dev_->beginCommands());
+    const fr::FrameOutput out = r.finish(t);
+    EXPECT_EQ(out.stats.gpu_ns, 0u);
+    EXPECT_GT(out.stats.cpu_submit_ns, 0u);
+  }
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  fr::FrameOptions o = options();
+  o.profile = true;
+  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+  fr::FrameInput in = input(b);
+  in.capture = [](rhi::CommandEncoder& e, const fr::StepCapture&) {
+    for (int i = 0; i < 3; ++i) e.writeTimestamp();
+  };
+  const fr::FrameOutput out = r.render(in);
+  EXPECT_GT(out.stats.gpu_ns, 0u);
+}
+
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and
 // the entity buffers identical (K6.b). Run under the tile parameter, against abuf_px_cs.
 TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuffer) {
@@ -1500,6 +1750,7 @@ TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuf
   frames.emplace_back("stress", stress(331, 197));
   frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
   frames.emplace_back("slug card", slug_card("Sphinx of black quartz, judge my vow", 23.0, 4.0).built);
+  frames.emplace_back("card of tiny alpha, high radiance", tiny_alpha_card(8));
   for (const auto& [name, b] : frames) {
     const fr::CpuFrame tile = render(*dev_, b);
     g_transparency = std::string(palladion::render::tier1::kAbufPxCs);

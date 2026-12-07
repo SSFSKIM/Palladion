@@ -10,7 +10,7 @@ void buildCard(CardVSOut i, bool front, uint coverage, DepthPlane dp, float4 d) 
     uint m = buildMask(p, draw, coverage, dp);
     if (m == 0) return;
     float4 c = cardColour(i.glyph, i.local, d, i.world, front);
-    if (c.a <= 0.0) return;
+    if (!cardLayerKept(c)) return;
     buildWrite(p, (draw << 16) | gCard.glyphs[i.glyph].meta.y, c, dp, m);
 }
 

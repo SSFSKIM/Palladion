@@ -27,5 +27,5 @@ for v in $variants; do
     run --size "$size" --frames "$frames" --transparency "$v" --sync oracle --slots 1
   done
   run --size 1080p --frames "$frames" --transparency "$v" --steps 1 --slots 3
-  run --fixture f12 --frames "$frames" --transparency "$v" --slots 3
+  for slots in 1 3; do run --fixture f12 --frames "$frames" --transparency "$v" --slots "$slots"; done
 done
