@@ -1807,6 +1807,7 @@ using detail::Pool;
 
 id<MTLDevice> device(Device& d) { return static_cast<MtlDev&>(d).device; }
 id<MTL4Compiler> compiler(Device& d) { return static_cast<MtlDev&>(d).compiler; }
+id<MTL4CommandQueue> queue(Device& d) { return static_cast<MtlDev&>(d).queue; }
 id<MTLTexture> texture(Texture* t) { return t ? static_cast<detail::MtlTex*>(t)->tex : nil; }
 id<MTLBuffer> buffer(Buffer* b) { return b ? static_cast<detail::MtlBuf*>(b)->buf : nil; }
 MTLGPUAddress bindGroupAddress(BindGroup* g) { return g ? static_cast<detail::MtlGroup*>(g)->address : 0; }

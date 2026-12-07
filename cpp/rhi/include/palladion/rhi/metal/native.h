@@ -24,6 +24,9 @@ namespace palladion::rhi::metal {
 
 id<MTLDevice> device(Device&);
 id<MTL4Compiler> compiler(Device&);
+// The queue every submission goes to (Queue::Main and Queue::Copy alike). A wait encoded on it (waitForEvent) holds
+// every later submission: the conformance battery gates a producer's frame on the CPU with it.
+id<MTL4CommandQueue> queue(Device&);
 
 id<MTLTexture> texture(Texture*);  // the texture, or the view
 id<MTLBuffer> buffer(Buffer*);

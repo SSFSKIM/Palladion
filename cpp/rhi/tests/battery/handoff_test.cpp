@@ -3,9 +3,10 @@
 // second device on the same GPU (CUDA's place) imports the exported buffer and timeline and copies the frame after
 // waiting on the timeline for the serial. Each producer frame runs a deliberately long chain before it writes. The
 // negative controls (an early hand-off and a surface reused early on Metal; a dropped wait and a buffer taken back
-// early on Vulkan) read a wrong frame every time: the early hand-off counts only the attempts where the completion
-// timeline proves its race was constructed (RaceControl), the others are ordered so that no race is left.
+// early on Vulkan) are ordered so that their faulty read precedes, or follows, the producer's frame by program order,
+// not by the scheduler: each reads a wrong frame every time, on any load.
 #include "battery.h"
+#include "gate.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 
 #include <vulkan/vulkan.h>
@@ -16,7 +17,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <chrono>
 #include <mutex>
+#include <thread>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -59,9 +62,8 @@ struct Producer {
     Buffer *u = nullptr, *acc = nullptr;
     BindGroup* spinGroup = nullptr;
     bool timed = false;
-    uint32_t steps;  // of the chain, per frame (the race controls double it)
 
-    explicit Producer(Device& dev) : d(dev), steps(spinSteps(dev)) {
+    explicit Producer(Device& dev) : d(dev) {
         mod = keep(createShaderModule(d, sh::handoff()));
         for (uint32_t g = 0; g < 3; ++g) layouts[g] = keep(createBindGroupLayout(d, sh::handoff(), g));
         spin = keep(pipeline("csSpin", 1));
@@ -107,11 +109,7 @@ struct Producer {
     }
     // Records frame f into what `g` writes (index 1: a surface, 2: a buffer). False when the encoder refuses a pass.
     bool record(CommandEncoder* enc, uint32_t f, uint32_t index, BindGroup* g) {
-        return recordChain(enc, f) && recordWrite(enc, index, g);
-    }
-    // The chain of frame f, then (in this encoder or a later one) its writes.
-    bool recordChain(CommandEncoder* enc, uint32_t f) {
-        const uint32_t p[4] = {f, steps, kW, kH};
+        const uint32_t p[4] = {f, spinSteps(d), kW, kH};
         d.writeBuffer(u, 0, p, 16);
         const uint32_t t0 = enc->writeTimestamp();
         BindGroup* sg[] = {spinGroup};
@@ -124,11 +122,8 @@ struct Producer {
         const uint32_t t1 = enc->writeTimestamp();
         firstTimestamp = t0;
         spinTimestamp = t1;
-        return true;
-    }
-    bool recordWrite(CommandEncoder* enc, uint32_t index, BindGroup* g) {
         BindGroup* wg[] = {g};
-        ComputePass* c = enc->beginComputePass({wg, "write frame"});
+        c = enc->beginComputePass({wg, "write frame"});
         if (!c) return false;
         c->setPipeline(index == 1 ? writeSurface : writeBuffer);
         c->setBindGroup(index, g);
@@ -158,41 +153,6 @@ uint32_t wrongFrames(const std::vector<Nv12>& got, uint32_t first = 0) {
     for (uint32_t f = 0; f < got.size(); ++f) n += got[f] != expected(first + f);
     return n;
 }
-
-// A control that races a reader against the producer: the fault (a read that does not wait) shows only if the read
-// runs while the producer's submission is still incomplete, which a loaded host need not give. So the scheduler does
-// not decide: an attempt counts only when the device's completion timeline proves it raced, read just before the
-// unwaited read is issued and just after it has finished (Device::completed, the shared event's signaled value), both
-// short of the producer's serial. An unconstructed attempt doubles the producer's chain for the next one. kRaced constructed attempts are required; kUnconstructed unconstructed ones give
-// up, with their own failure. Worst case: unconstructed attempts at 1, 2, 4 and 8 times the chain, and kRaced + 1
-// constructed ones at up to 8 times, under 47 times the chain (90-140 ms on Apple GPUs under validation): 7 s at most.
-struct RaceControl {
-    static constexpr uint32_t kRaced = 3, kUnconstructed = 4;
-    uint32_t raced = 0, unconstructed = 0, wrong = 0;
-    bool done() const { return raced >= kRaced; }
-    bool givenUp() const { return unconstructed >= kUnconstructed; }
-    // One attempt: `racing` (the timeline before and after the read), `ok` (the read saw the producer's frame).
-    void attempt(Producer& p, bool racing, bool ok) {
-        if (racing) {
-            ++raced;
-            wrong += !ok;
-        } else {
-            ++unconstructed;
-            p.steps *= 2;
-        }
-    }
-    // The verdict: the race constructed kRaced times and the fault seen each time.
-    void check(const std::string& name, const char* missed) const {
-        recordObservation("handoff." + name + "_attempts", std::to_string(raced) + " constructed, " +
-                                                               std::to_string(unconstructed) + " not");
-        if (!done()) {
-            ADD_FAILURE() << "the race could not be constructed (" << raced + unconstructed << " attempts, " << raced
-                          << " constructed)";
-            return;
-        }
-        EXPECT_EQ(wrong, raced) << missed;
-    }
-};
 
 #ifdef __APPLE__
 
@@ -413,10 +373,13 @@ public:
     // Empty (and a test failure) when the consumer's submission fails or its fence is not signalled within ten
     // seconds. That bounds this read only: teardown's vkDeviceWaitIdle can still block, and the gate's job timeout is
     // the backstop for a hung GPU.
-    Nv12 read(int i, uint64_t serial, bool wait) {
+    Nv12 read(int i, uint64_t serial, bool wait) { return submitCopy(i, serial, wait) ? finishCopy() : Nv12{}; }
+    // read() in two halves: the copy is submitted (waiting for `serial` even if no submission will signal it yet: a
+    // timeline wait may come before its signal), then waited for.
+    bool submitCopy(int i, uint64_t serial, bool wait) {
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
                                     VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-        if (vkBeginCommandBuffer(cmd_, &bi) != VK_SUCCESS) return fail("vkBeginCommandBuffer");
+        if (vkBeginCommandBuffer(cmd_, &bi) != VK_SUCCESS) return failed("vkBeginCommandBuffer");
         VkBufferMemoryBarrier2 acquire{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
         acquire.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
         acquire.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
@@ -446,14 +409,19 @@ public:
         dep.memoryBarrierCount = 1;
         dep.pMemoryBarriers = &host;
         vkCmdPipelineBarrier2(cmd_, &dep);
-        if (vkEndCommandBuffer(cmd_) != VK_SUCCESS) return fail("vkEndCommandBuffer");
+        if (vkEndCommandBuffer(cmd_) != VK_SUCCESS) return failed("vkEndCommandBuffer");
         // ALL_COMMANDS: the wait must cover the acquire, a queue-family ownership transfer, which is not a
         // transfer-stage operation.
         const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         VkTimelineSemaphoreSubmitInfo ts{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, nullptr, 1, &serial, 0, nullptr};
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, wait ? &ts : nullptr, wait ? 1u : 0u, &timeline_, &stage, 1, &cmd_,
                         0, nullptr};
-        if (vkQueueSubmit(queue_, 1, &si, fence_) != VK_SUCCESS) return fail("vkQueueSubmit");
+        if (vkQueueSubmit(queue_, 1, &si, fence_) != VK_SUCCESS) return failed("vkQueueSubmit");
+        return true;
+    }
+    // Whether the submitted copy has completed (without waiting).
+    bool copied() { return vkGetFenceStatus(dev_, fence_) == VK_SUCCESS; }
+    Nv12 finishCopy() {
         const VkResult r = vkWaitForFences(dev_, 1, &fence_, VK_TRUE, 10'000'000'000ull);
         if (r != VK_SUCCESS) return fail(r == VK_TIMEOUT ? "the copy did not complete within 10 s" : "vkWaitForFences");
         if (vkResetFences(dev_, 1, &fence_) != VK_SUCCESS) return fail("vkResetFences");
@@ -469,6 +437,10 @@ private:
     Nv12 fail(const char* what) {
         ADD_FAILURE() << "the consumer: " << what;
         return {};
+    }
+    bool failed(const char* what) {
+        ADD_FAILURE() << "the consumer: " << what;
+        return false;
     }
     static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT,
                                                     VkDebugUtilsMessageTypeFlagsEXT,
@@ -687,16 +659,19 @@ TEST(HandOffRules, APlaneIsImportedOnceAtATime) {
 }
 
 // Controls: reading at submit (an early hand-off), and reusing a surface the consumer has not yet read (taken back
-// after completion but before the consumer released it). The early hand-off races the producer (RaceControl). The
-// reuse does not: its read follows the completion of the frame that overwrote the surface, so it is wrong every time.
+// after completion but before the consumer released it). Both read a wrong frame, every frame. The early read is
+// made while a gate closed on the queue holds the frame's submission, and the gate opens only after it: the read
+// precedes the producer's writes by program order. The reused surface is read after the frame that overwrote it
+// completed.
 TEST_F(HandOff, AnEarlyHandOffAndASurfaceReusedEarlyAreCaught) {
     if (!dev().caps().externalImages) GTEST_SKIP() << "Metal only";
     Producer p(dev());
     Surface s;
     ASSERT_TRUE(p.ok() && s.create(p));
-    RaceControl early;
-    uint32_t reused = 0, reusedWrong = 0;
-    for (uint32_t f = 0; !(early.done() && reused >= RaceControl::kRaced) && !early.givenUp(); ++f) {
+    QueueGate gate(dev());
+    constexpr uint32_t kFrames = 3;
+    std::vector<Nv12> early, reused;
+    for (uint32_t f = 0; f < kFrames + 1; ++f) {
         CommandEncoder* enc = dev().beginCommands();
         if (f) {
             enc->takeBack(s.luma);  // as soon as the producer finished: the consumer has not read frame f - 1 yet
@@ -705,27 +680,23 @@ TEST_F(HandOff, AnEarlyHandOffAndASurfaceReusedEarlyAreCaught) {
         EXPECT_TRUE(p.record(enc, f, 1, s.group));
         enc->handOff(s.luma);
         enc->handOff(s.chroma);
+        gate.close();
         const SubmitSerial serial = dev().submit(enc);
-        const bool before = !dev().completed(serial);
-        const Nv12 got = s.read();  // the consumer at submit time
-        early.attempt(p, before && !dev().completed(serial), got == expected(f));
+        if (f < kFrames) early.push_back(s.read());  // the consumer at submit time, before the frame can start
+        gate.open();
         dev().wait(serial);
-        if (f) {
-            ++reused;
-            reusedWrong += s.read() != expected(f - 1);  // the slow consumer's read of frame f - 1
-        }
+        if (f) reused.push_back(s.read());  // the slow consumer's read of frame f - 1
     }
     CommandEncoder* enc = dev().beginCommands();
     enc->takeBack(s.luma);
     enc->takeBack(s.chroma);
     dev().wait(dev().submit(enc));
-    recordObservation("handoff.early_hand_off_frames_wrong", std::to_string(early.wrong) + " of " +
-                                                                 std::to_string(early.raced) + " raced");
+    const uint32_t earlyWrong = wrongFrames(early), reusedWrong = wrongFrames(reused);
+    recordObservation("handoff.early_hand_off_frames_wrong", std::to_string(earlyWrong) + " of " + std::to_string(kFrames));
     recordObservation("handoff.surface_reused_early_frames_wrong",
-                      std::to_string(reusedWrong) + " of " + std::to_string(reused));
-    early.check("early_hand_off", "a read at submit, during the producer's submission, saw the frame: the control did not see the early "
-                "hand-off");
-    EXPECT_EQ(reusedWrong, reused) << "the reused surface still held its frame: the control saw nothing";
+                      std::to_string(reusedWrong) + " of " + std::to_string(kFrames));
+    EXPECT_EQ(earlyWrong, kFrames) << "a read at submit saw the frame: the control did not see the early hand-off";
+    EXPECT_EQ(reusedWrong, kFrames) << "the reused surface still held its frame: the control saw nothing";
 }
 
 #endif
@@ -886,13 +857,62 @@ TEST_F(HandOff, ATakeBackWaitsForTheMainQueueOnly) {
     EXPECT_EQ(c.errors(), 0u) << "the consumer's validation errors";
 }
 
+// The consumer's copy of frames 0..2 in a protocol that leaves nothing to the scheduler: the buffer starts handed off
+// with a frame of its own (kPrimer), and each frame's copy is submitted first, waiting on the timeline for the serial
+// the frame's hand-off will signal (a wait before its signal), or, the control, not waiting. Without the wait the copy
+// completes, and releases the buffer, before the producer's frame (its take-back included) is submitted: it reads
+// the frame before, by program order. With the wait it cannot start until the hand-off signals. Returns the frames
+// copied, and adds a failure if an unwaited copy had not completed before the producer's submission.
+constexpr uint32_t kPrimer = 200;
+std::vector<Nv12> consumerFirst(Device& d, bool wait) {
+    Producer p(d);
+    Consumer c;
+    Buffer* buf = p.keep(d.createBuffer({kNv12, kBufExport | kBufStorage, "nv12"}));
+    BindGroup* g = buf ? p.bufferGroup(buf) : nullptr;
+    if (!p.ok() || !g || !c.init(d.caps().deviceUuid) || !c.importTimeline(d.exportTimeline())) {
+        ADD_FAILURE() << "the producer, its buffer, or the consumer and its timeline";
+        return {};
+    }
+    const int imported = c.importBuffer(d.exportMemory(buf), kNv12);
+    if (imported < 0) {
+        ADD_FAILURE() << "the consumer's import";
+        return {};
+    }
+    CommandEncoder* enc = d.beginCommands();
+    EXPECT_TRUE(p.record(enc, kPrimer, 2, g));
+    enc->handOff(buf);
+    SubmitSerial serial = d.submit(enc);
+    EXPECT_EQ(c.read(imported, serial, true), expected(kPrimer)) << "the primer";  // the buffer is the consumer's
+    d.wait(serial);
+    std::vector<Nv12> got;
+    for (uint32_t f = 0; f < 3; ++f) {
+        const SubmitSerial next = serial + 1;  // the producer's next submission (it alone submits here)
+        if (!c.submitCopy(imported, next, wait)) return {};
+        if (!wait) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!c.copied() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+            EXPECT_TRUE(c.copied()) << "the unwaited copy did not complete before the producer's frame was submitted";
+        }
+        enc = d.beginCommands();
+        enc->takeBack(buf);  // the consumer has released it (waited copy: it will only after the hand-off below)
+        EXPECT_TRUE(p.record(enc, f, 2, g));
+        enc->handOff(buf);
+        serial = d.submit(enc);
+        EXPECT_EQ(serial, next) << "another submission came between: the copy waited for the wrong serial";
+        got.push_back(c.finishCopy());
+        d.wait(serial);
+    }
+    enc = d.beginCommands();
+    enc->takeBack(buf);
+    d.wait(d.submit(enc));
+    EXPECT_EQ(c.errors(), 0u) << "the consumer's validation errors";
+    return got;
+}
+
 // Controls: the consumer's copy without its wait on the timeline (a dropped CUDA wait), and the buffer taken back as
-// soon as the producer finished and rewritten before the consumer copied it. Neither is left to the scheduler. The
-// unwaited copy runs, and completes, between the frame's chain and its writes, which are submitted only after it: a
-// consumer that does not wait reads before the frame lands. (A race with the writes in flight cannot be constructed
-// on the L4: the consumer's device does not run alongside the producer's, so its copy lands after the producer's
-// work, before or after the writes as the driver switches between them.) The early take-back's copy follows the completion of the frame that
-// overwrote the buffer. Both read a wrong frame, every frame.
+// soon as the producer finished and rewritten before the consumer copied it. Both read a wrong frame, every frame:
+// the dropped wait by consumerFirst's ordering, whose waited run (the same protocol with the wait) reads every frame
+// right; the early take-back because the consumer's copy follows the completion of the frame that overwrote it.
 TEST_F(HandOff, ADroppedWaitAndABufferTakenBackEarlyAreCaught) {
     if (!dev().caps().externalMemory) GTEST_SKIP() << "Vulkan with external memory only";
     Producer p(dev());
@@ -906,27 +926,28 @@ TEST_F(HandOff, ADroppedWaitAndABufferTakenBackEarlyAreCaught) {
     const int imported = c.importBuffer(dev().exportMemory(buf), kNv12);
     ASSERT_GE(imported, 0);
     constexpr uint32_t kFrames = 3;
-    uint32_t droppedWrong = 0, earlyWrong = 0;
+    std::vector<Nv12> early;
     SubmitSerial previous = 0;
     for (uint32_t f = 0; f < kFrames + 1; ++f) {
         CommandEncoder* enc = dev().beginCommands();
         if (f) enc->takeBack(buf);  // as soon as the producer finished: the consumer has not copied frame f - 1 yet
-        EXPECT_TRUE(p.recordChain(enc, f));
-        dev().submit(enc);
-        // No wait on the timeline: the copy completes before the frame's writes are submitted.
-        if (f < kFrames) droppedWrong += c.read(imported, 0, false) != expected(f);
-        enc = dev().beginCommands();
-        EXPECT_TRUE(p.recordWrite(enc, 2, g));
+        EXPECT_TRUE(p.record(enc, f, 2, g));
         enc->handOff(buf);
         const SubmitSerial serial = dev().submit(enc);
         dev().wait(serial);
-        if (f) earlyWrong += c.read(imported, previous, true) != expected(f - 1);  // the slow consumer's copy of f - 1
+        if (f) early.push_back(c.read(imported, previous, true));  // the slow consumer's copy of frame f - 1
         previous = serial;
     }
     CommandEncoder* enc = dev().beginCommands();
     enc->takeBack(buf);
     dev().wait(dev().submit(enc));
     EXPECT_EQ(c.errors(), 0u) << "the consumer's validation errors";
+    const std::vector<Nv12> dropped = consumerFirst(dev(), false), waited = consumerFirst(dev(), true);
+    ASSERT_EQ(dropped.size(), kFrames);
+    ASSERT_EQ(waited.size(), kFrames);
+    const uint32_t droppedWrong = wrongFrames(dropped), earlyWrong = wrongFrames(early), waitedWrong = wrongFrames(waited);
+    recordObservation("handoff.waited_copy_frames_wrong", std::to_string(waitedWrong) + " of " + std::to_string(kFrames));
+    EXPECT_EQ(waitedWrong, 0u) << "the same protocol with the wait read a wrong frame";
     recordObservation("handoff.dropped_wait_frames_wrong", std::to_string(droppedWrong) + " of " + std::to_string(kFrames));
     recordObservation("handoff.taken_back_early_frames_wrong", std::to_string(earlyWrong) + " of " + std::to_string(kFrames));
     EXPECT_EQ(droppedWrong, kFrames) << "a copy without the wait saw the frame: the control did not see the dropped wait";
