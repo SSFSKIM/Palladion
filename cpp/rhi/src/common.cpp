@@ -748,11 +748,16 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         t.dep.dstStages |= users.dstStages;
         t.dep.dstAccess |= users.dstAccess;
         out.transitions.push_back(t);
+        // The wider scope covers a later use only if this change's barrier orders every obligation before it. It does
+        // not order an earlier layout change on this queue (a change is in no stage, and two changes order no other
+        // command between them), so after one, later uses keep their own barriers from the producers' stages.
+        const bool alone = !L.layoutChanged;
+        L.layoutChanged = true;
         produce(L, u.stages, u.write ? u.access : 0u, batch, o);  // the change is a write: later users wait for it
         if (!u.write) {
             L.readStages |= u.stages;
             L.readBatch = batch;
-            L.addVisible(u.stages | users.dstStages, u.access | users.dstAccess);
+            L.addVisible(u.stages | (alone ? users.dstStages : 0u), u.access | (alone ? users.dstAccess : 0u));
         }
     } else {
         const Dependency d = consume(st, q, batch, u.stages, u.access, u.write, o, out);

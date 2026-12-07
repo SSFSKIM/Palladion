@@ -255,6 +255,8 @@ struct SyncLocal {
     // The same for the other queue's reads, for writers on this queue: a wait on its batch `readWaitFor`.
     uint64_t readWaitFor = 0;
     uint32_t readWaitStages = 0;
+    // Textures with layouts: a layout change on this queue is among the obligations (it stays one, as writes do).
+    bool layoutChanged = false;
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
 };

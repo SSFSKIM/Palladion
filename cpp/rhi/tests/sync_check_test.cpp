@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <map>
 #include <optional>
-#include <random>
 #include <set>
 #include <span>
 #include <string>
@@ -173,6 +172,12 @@ public:
     int idleFragmentWrite(int b);  // a render pass that declares a fragment-stage write of b and draws nothing
     int idleNativeFragmentWrite(int b);  // the same, from an empty native pass
     int copyBuffer(int from, int to);
+    // The colour texture (sampled, no storage usage): an empty native pass declaring it a colour attachment, or
+    // sampled by the fragment stage; a compute pass sampling it.
+    int idleNativeColorAttachment();
+    int idleNativeFragmentSample();
+    int computeSample();
+    int depthWrite();  // a render pass that tests and writes the depth attachment
     int upload(int r);  // r: a buffer, or 2 for the colour texture
     void submit();
     int observe(int through);  // the event it adds
@@ -182,7 +187,15 @@ private:
     static constexpr int kColor = 2, kDepth = 3;  // resources: buffers 0 and 1, then the two textures
     const Config cfg;
     const bool vk;
-    std::mt19937 rng;
+    // splitmix64, mapped to choices by integer arithmetic: the same recording for a seed on every standard library
+    // (the standard's distributions are not specified bit for bit).
+    uint64_t rng;
+    uint64_t next() {
+        uint64_t z = (rng += 0x9E3779B97F4A7C15ull);
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    }
     sc::Program program;
     CBuf buf[2];
     CTex color, depth;
@@ -223,8 +236,8 @@ private:
         std::vector<Place> places;
     };
 
-    bool coin(double p) { return std::uniform_real_distribution<double>(0, 1)(rng) < p; }
-    int pick(int n) { return std::uniform_int_distribution<int>(0, n - 1)(rng); }
+    bool coin(double p) { return double(next() >> 11) * 0x1.0p-53 < p; }
+    int pick(int n) { return int((next() >> 32) * uint64_t(n) >> 32); }
     // Vulkan: one ordering for the device (device_vk.cpp VkDev::ordering). Metal: per encoder (MtlDev::ordering).
     Ordering ordering(uint64_t scope) const {
         if (vk) return {0, lastSerial + 2, completed, cfg.mutation};
@@ -544,14 +557,14 @@ void Recording::nativePass() {
     pass(parts, ran, true);
 }
 
-// A copy or clear (rhi.h: copies only on a copy-queue encoder, and only of buffers there). The declaration is what the
-// backends declare (the same helpers); the trace is the command's: a copy reads its source and writes its destination
-// in Vulkan's COPY stage (vkCmdCopyBuffer, vkCmdCopyImageToBuffer), a clear writes in the CLEAR stage
+// A copy or clear (rhi.h: a copy-queue encoder records copies only, of buffers and colour textures). The declaration
+// is what the backends declare (the same helpers); the trace is the command's: a copy reads its source and writes its
+// destination in Vulkan's COPY stage (vkCmdCopyBuffer, vkCmdCopyImageToBuffer), a clear writes in the CLEAR stage
 // (vkCmdFillBuffer); on Metal both are blit work.
 void Recording::copy() {
     const Place reads = place(kTransfer, sc::vk::Copy, sc::vk::TransferRead, 0, sc::mtl::Blit);
     const Place writes = place(kTransfer, sc::vk::Copy, 0, sc::vk::TransferWrite, sc::mtl::Blit);
-    switch (pick(open->copyOnly ? 2 : 3)) {
+    switch (pick(3)) {
         case 0: {
             const int s = pick(2);
             pass({{copySourceUse(&buf[s]), s, {reads}}, {copyDestinationUse(&buf[1 - s]), 1 - s, {writes}}},
@@ -564,8 +577,8 @@ void Recording::copy() {
                  kTransfer);
             break;
         }
-        default: {
-            const bool fromDepth = coin(0.3);
+        default: {  // a copy-queue encoder copies colour textures only
+            const bool fromDepth = !open->copyOnly && coin(0.3);
             const int b = pick(2);
             pass({{copySourceUse(fromDepth ? static_cast<Texture*>(&depth) : &color), fromDepth ? kDepth : kColor,
                    {reads}},
@@ -706,6 +719,7 @@ int Recording::observe(int through) {
 
 void Recording::begin(bool copyOnly) {
     exact = true;
+    texStorage = false;
     Enc e;
     e.id = ++batchIds;
     e.copyOnly = copyOnly;
@@ -737,6 +751,34 @@ int Recording::idleNativeFragmentWrite(int b) {
     u.stages = kUseFragmentShader;
     u.access = kAccShaderRead | kAccUniform | kAccShaderWrite;  // appendNativeUses' shape
     pass({{u, b, {shaderPlace(kFragmentShading, true, false, true)}}}, 0, true);
+    return passes;
+}
+int Recording::idleNativeColorAttachment() {
+    pass({{declared(&color, kUseColorAttachment, kAccColorRead | kAccColorWrite, true, TextureState::ColorAttachment),
+           kColor,
+           {place(kColorOutput, sc::vk::ColorAttachmentOutput, sc::vk::ColorAttachmentRead,
+                  sc::vk::ColorAttachmentWrite, sc::mtl::Fragment)}}},
+         0, true);
+    return passes;
+}
+int Recording::idleNativeFragmentSample() {
+    pass({{declared(&color, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled), kColor,
+           {shaderPlace(kFragmentShading, false, false, false)}}},
+         0, true);
+    return passes;
+}
+int Recording::computeSample() {
+    pass({{declared(&color, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled), kColor,
+           {shaderPlace(kComputeShading, false, false, false)}}},
+         kComputeShading);
+    return passes;
+}
+int Recording::depthWrite() {
+    pass({{declared(&depth, kUseDepthAttachment, kAccDepthRead | kAccDepthWrite, true, TextureState::DepthAttachment),
+           kDepth,
+           {place(kDepthTests, sc::vk::EarlyFragmentTests, sc::vk::DepthStencilRead, sc::vk::DepthStencilWrite,
+                  sc::mtl::Fragment)}}},
+         kDepthTests);
     return passes;
 }
 int Recording::copyBuffer(int from, int to) {
@@ -1147,6 +1189,25 @@ void expectWitness(Config c, SyncMutation m, Script script) {
     }
 }
 using K = sc::Violation;
+
+TEST(SyncTransitions, AWiderScopeCoversALaterUseOnlyWithoutAnEarlierChange) {
+    // The branch review's repro (round 1): upload the colour texture; an empty native pass declares it a colour
+    // attachment; another samples it in the fragment stage; a depth attachment is written; compute samples the colour
+    // texture. The second change's wider scope covers compute, but the first change is ordered before the compute read
+    // only through the depth work and a barrier from the attachment stages, which the read must keep.
+    for (const Config& c : {kVulkan, kVulkanCopy}) {
+        Recording r(c, 0);
+        r.begin(false);
+        r.upload(2);
+        r.idleNativeColorAttachment();
+        r.idleNativeFragmentSample();
+        r.depthWrite();
+        r.computeSample();
+        r.submit();
+        const std::vector<sc::Violation> v = sc::check(r.recorded());
+        EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
+    }
+}
 
 TEST(SyncMutationWitness, SecondReaderUnordered) {
     // Metal: a compute write, then two readers, each in an encoder of its own. The second reader, not the first, is
