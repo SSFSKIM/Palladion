@@ -175,12 +175,14 @@ OTHER_DESIGN = {("cmsy", p) for p in (0o073, 0o074, 0o075, 0o064, 0o065, 0o161, 
 
 FAMILY = "Palladion Math"
 POSTSCRIPT = "PalladionMath-Regular"
+NOTICES = {0, 7}  # name records: copyright, trademark notice
+SOURCE_NAMES = ("New Computer Modern", "NewComputerModern", "NewCM", "Computer Modern")
 NAMES = {
     1: FAMILY,
     2: "Regular",
-    3: "PalladionMath-Regular;4.0;derived from NewComputerModernMath-Regular",
+    3: "PalladionMath-Regular;4.0",
     4: FAMILY + " Regular",
-    5: "Version 4.0; Palladion: Computer Modern's script parameters, primes, ring and delimiter sizes",
+    5: "Version 4.0",
     6: POSTSCRIPT,
     16: FAMILY,
     17: "Regular",
@@ -484,6 +486,10 @@ def main(src, dst, record_path):
     for record in list(name.names):
         if record.nameID in NAMES:
             name.setName(NAMES[record.nameID], record.nameID, record.platformID, record.platEncID, record.langID)
+    # Every identity-bearing record is renamed; only the notices may name the source.
+    for record in name.names:
+        if record.nameID not in NOTICES and any(n in record.toUnicode() for n in SOURCE_NAMES):
+            sys.exit(f"make_palladion_math.py: name {record.nameID} is {record.toUnicode()!r}")
     cff = font["CFF "].cff
     cff.fontNames = [POSTSCRIPT]
     top = cff.topDictIndex[0]

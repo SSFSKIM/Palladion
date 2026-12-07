@@ -97,7 +97,9 @@ METAFONT sources.
   7. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
-     names). The copyright notice (name record 0) is unchanged.
+     names; none of them names the original or its source, which the
+     generator checks). The copyright notice (name record 0) and the
+     trademark notice (record 7) are unchanged.
 Every other glyph, metric and table is untouched.
 
 This file is not the original New Computer Modern Math and must not be

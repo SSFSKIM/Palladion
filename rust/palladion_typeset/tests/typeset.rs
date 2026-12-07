@@ -957,6 +957,27 @@ fn palladion_text_names_no_latin_modern() {
     }
 }
 
+#[test]
+fn palladion_math_names_no_new_computer_modern() {
+    // The same for the math face: outside the copyright (0) and trademark (7) notices, no
+    // name record names its source.
+    let path = format!("{}/fonts/PalladionMath-Regular.otf", env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(&path).unwrap();
+    let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
+    let mut checked = 0;
+    for name in face.names() {
+        if matches!(name.name_id, 0 | 7) {
+            continue;
+        }
+        let text = name.to_string().unwrap_or_else(|| String::from_utf8_lossy(name.name).into_owned());
+        for source in ["New Computer Modern", "NewComputerModern", "NewCM", "Computer Modern"] {
+            assert!(!text.contains(source), "name {} is {text:?}", name.name_id);
+        }
+        checked += 1;
+    }
+    assert!(checked >= 8, "{checked} records");
+}
+
 fn pairs_in(table: &std::collections::HashMap<(&str, String, String), f32>, style: &str) -> usize {
     table.keys().filter(|k| k.0 == style).count()
 }
