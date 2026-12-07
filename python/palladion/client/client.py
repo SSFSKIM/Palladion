@@ -612,28 +612,27 @@ class Client:
         return protocol.parse(self._recv_frame(end, None, stall))
 
     def _answer_begun(self) -> bool:
-        """The deadline rule, on bytes: drain the socket; any byte past the last complete
-        frame taken (the Started) means the Result has begun, since the daemon sends
-        nothing else after Started. End of stream raises _Lost."""
+        """The deadline rule, on bytes: any byte past the last complete frame taken (the
+        Started) means the Result has begun, since the daemon sends nothing else after
+        Started. One read without blocking decides, so a peer that never stops sending
+        cannot hold the check; the rest is read as the answer. End of stream with
+        nothing buffered raises _Lost."""
         assert self._sock is not None
         self._sock.setblocking(False)
         try:
-            while True:
-                chunk = self._sock.recv(1 << 16)
-                if not chunk:
-                    if self._rbuf:
-                        return True  # what arrived is the Result's beginning; the loss shows when it is read
-                    raise _Lost()
-                self._rbuf += chunk
-        except (BlockingIOError, InterruptedError):
-            pass
+            chunk = self._sock.recv(1 << 16)
+        except BlockingIOError:
+            return bool(self._rbuf)
         except OSError as e:
             if self._rbuf:
                 return True
             raise _ended(e) from e
         finally:
             self._sock.setblocking(True)
-        return bool(self._rbuf)
+        if not chunk and not self._rbuf:
+            raise _Lost()
+        self._rbuf += chunk  # what arrived is the Result's beginning; a loss shows when it is read
+        return True
 
     # --------------------------------------------------------------------- jobs
 

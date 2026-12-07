@@ -901,6 +901,27 @@ def test_the_last_read_of_a_stop_takes_a_bounded_amount(rt):
         theirs.close()
 
 
+def test_the_deadline_check_after_started_reads_a_bounded_amount(rt):
+    # At the deadline the connection already holds more than one read takes: the check
+    # needs one byte to know the answer has begun, so it takes one read and leaves the
+    # rest to be read as the answer. (Reading until the connection is empty would hold a
+    # client whose peer never stops sending past its deadline.)
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        theirs.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        ours.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        frame = queued_frame()
+        theirs.setblocking(False)
+        theirs.sendall(frame * ((128 << 10) // len(frame) + 1))  # all of it buffered, or this raises
+        c = rt.client()
+        c._sock = ours
+        assert c._answer_begun()
+        assert 0 < len(c._rbuf) <= 1 << 16, len(c._rbuf)
+    finally:
+        ours.close()
+        theirs.close()
+
+
 def refused_frame() -> bytes:
     b = flatbuffers.Builder(256)
     reason, bid, proto = b.CreateString("another build"), b.CreateString("f" * 64), b.CreateString(protocol.protocol_id())
