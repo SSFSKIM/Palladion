@@ -19,3 +19,4 @@ __pycache__/
 .palladion-cache/
 .doperpowers/sde-ledger*
 .DS_Store
+.doperpowers/sde/

@@ -1,0 +1,38 @@
+# Palladion — top-level build. Owned by K0 (C1 FD2): children never edit this
+# file; each owns the CMakeLists.txt of its own directories below.
+cmake_minimum_required(VERSION 3.28)
+project(Palladion LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+endif()
+
+include(cmake/Palladion.cmake)
+
+# tools/shaders first: the shader toolchain's functions must be defined before
+# any shaders/ directory uses them.
+set(PALLADION_DIRECTORIES
+  tools/shaders                                     # K2
+  cpp/ir cpp/eval                                   # K1
+  cpp/rhi                                           # K2
+  cpp/curve cpp/render/tier0                        # K5
+  cpp/render/tier1 cpp/render/frame                 # K6
+  cpp/render/expr                                   # K8
+  cpp/render/delegate                               # K9
+  cpp/media                                         # K7
+  cpp/daemon/core cpp/daemon/ipc                    # K3
+  cpp/daemon/jobs cpp/daemon/lint cpp/daemon/cli    # K9
+  rust/palladion_typeset                            # K3
+  shaders/common                                    # K2
+  shaders/tier0                                     # K5
+  shaders/tier1 shaders/frame                       # K6
+  shaders/media                                     # K7
+  shaders/expr                                      # K8
+  tests/reference                                   # K4
+  tests/deps tests/gpu                              # K0
+  perf/tools/pdl                                    # K5
+  perf/tools/w3d                                    # K6
+  perf                                              # K9
+)
+foreach(dir IN LISTS PALLADION_DIRECTORIES)
+  add_subdirectory(${dir})
+endforeach()

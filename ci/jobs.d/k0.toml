@@ -1,0 +1,66 @@
+# K0's jobs (C1 FD2). Other children add jobs, or entries to these job names,
+# in their own ci/jobs.d/<child>.toml; see tools/lib/gate.py for the keys.
+#
+# Hosts (ci/hosts.toml): `mac` is the mini, `linux` the hosted runner in CI and
+# the L4 in the local loop, `l4` the L4's GPU, `cross` comparisons on the L4.
+
+[[job]]
+name = "build"
+hosts = ["mac", "linux", "l4"]
+run = "cmake --preset release && cmake --build --preset release"
+groups = ["premerge"]
+timeout = 90
+
+[[job]]
+name = "build-sanitize"
+hosts = ["mac", "linux"]
+run = "cmake --preset sanitize && cmake --build --preset sanitize"
+groups = ["premerge"]
+timeout = 90
+
+[[job]]
+name = "unit"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = "ctest --preset release -LE gpu && python3 -m pytest -q && tools/gate ci-workflow --check"
+groups = ["premerge"]
+
+[[job]]
+name = "unit-sanitize"
+hosts = ["mac", "linux"]
+needs = ["build-sanitize"]
+run = "ctest --preset sanitize -LE gpu"
+groups = ["premerge"]
+
+[[job]]
+# A device, a compute pass and a readback under the backend's validation, with
+# zero backend errors: Metal on the mini, Vulkan on the L4 (C1 FD2).
+name = "gpu-smoke"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = "PALLADION_REQUIRE_GPU=1 ctest --preset release -L gpu"
+groups = ["premerge"]
+
+[[job]]
+# Every scene in examples/SUPPORTED, under the preview preset; scenes render, so
+# the hosts are the GPU ones. Children add scenes to the list, not jobs.
+name = "examples"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'python3 tools/lib/run_examples.py --preset preview --out "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+
+# The cross-host plumbing and its self-test: a producer on two machines, a
+# consumer on a third that reads both outputs. xbackend members follow the same
+# shape (a `consumes` from two hosts, hosts = ["cross"]).
+[[job]]
+name = "gate-selftest-produce"
+hosts = ["mac", "l4"]
+run = 'printf "%s\n" "$PALLADION_GATE_HOST" > "$PALLADION_ARTIFACTS/host.txt"'
+
+[[job]]
+name = "gate-selftest"
+hosts = ["cross"]
+consumes = [{ job = "gate-selftest-produce", hosts = ["mac", "l4"] }]
+run = 'test "$(cat "$PALLADION_GATE_INPUTS/gate-selftest-produce/mac/host.txt")" = mac && test "$(cat "$PALLADION_GATE_INPUTS/gate-selftest-produce/l4/host.txt")" = l4'
+groups = ["premerge"]

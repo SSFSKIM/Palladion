@@ -1,0 +1,12 @@
+[package]
+name = "palladion_typeset"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Typesetting and layout for Palladion's daemon (K3). A stub from K0."
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "unwind"   # panics are caught at the C boundary (C1 FD13)

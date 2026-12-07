@@ -1,0 +1,3 @@
+# Scenes the `examples` gate job runs (C1 FD2): one directory under examples/ per
+# line, run as `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`.
+# Children add lines; K0 owns the job that walks this list.
