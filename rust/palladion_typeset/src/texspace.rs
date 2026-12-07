@@ -512,6 +512,8 @@ fn collect(
                 }
             }
             K::TokenComma | K::TokenSemicolon => atoms.push(Atom::plain(start, TC::Punct)),
+            // fontmath.ltx: `*` is cmsy's '003, the asterisk operator the emitter sets
+            K::TokenAsterisk => atoms.push(Atom { typst: Some(from_unicode('\u{2217}')), ..Atom::plain(start, TC::Bin) }),
             K::TokenLParen | K::TokenLBracket => atoms.push(Atom::plain(start, TC::Open)),
             K::TokenRParen | K::TokenRBracket => atoms.push(Atom::plain(start, TC::Close)),
             K::TokenTilde => atoms.push(Atom::space(start, 1.0 / 3.0, None)),

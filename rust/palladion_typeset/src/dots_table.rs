@@ -288,6 +288,8 @@ pub(crate) static DOTS_B: &[&str] = &[
     "uplus",
     "upuparrows",
     "vDash",
+    "varbigtriangledown",
+    "varbigtriangleup",
     "varpropto",
     "varsubsetneq",
     "varsubsetneqq",

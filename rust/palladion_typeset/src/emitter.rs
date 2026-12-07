@@ -371,7 +371,8 @@ impl Converter {
                 f.write_str("\\#")?;
             }
             TokenAsterisk => {
-                f.write_str("\\*")?;
+                // fontmath.ltx: in math, `*` is cmsy's '003, the asterisk operator
+                f.write_str(if matches!(self.mode, LaTeXMode::Math) { "\u{2217} " } else { "\\*" })?;
             }
             TokenAtSign => {
                 f.write_str("\\@")?;

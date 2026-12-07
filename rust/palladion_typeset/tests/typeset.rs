@@ -576,6 +576,40 @@ fn an_operator_before_an_inner_atom_takes_a_thin_space() {
 }
 
 #[test]
+fn every_symbol_takes_its_tfm_width_at_each_size() {
+    // Every command and character LaTeX sets from cmr, cmmi or cmsy (tests/command-slots.tsv,
+    // gen/gen_command_slots.py) reaches the glyph Palladion Math corrected for its position:
+    // one glyph, attributed to it, with the TFM's advance at 10 pt and in both script sizes.
+    let rows: Vec<Vec<&str>> =
+        include_str!("command-slots.tsv").lines().filter(|l| !l.starts_with('#')).map(|l| l.split('\t').collect()).collect();
+    assert!(rows.len() > 200, "{} rows", rows.len());
+    let mut cases = Vec::new();
+    for r in &rows {
+        let key = r[0];
+        for (k, (pre, post, size)) in [("", "", 1.0), ("x^{", "}", 0.7), ("x^{y^{", "}}", 0.5)].into_iter().enumerate() {
+            if let Ok(want) = r[3 + k].parse::<f64>() {
+                cases.push((format!("{pre}{key}{post}"), pre.len(), key.len(), want / 1000.0 * size));
+            }
+        }
+    }
+    let reqs: Vec<Request> = cases.iter().map(|(tex, ..)| Request::Math(tex.as_str())).collect();
+    let b = typeset_batch(&reqs);
+    let mut bad = Vec::new();
+    for ((tex, at, len, want), res) in cases.iter().zip(&b.results) {
+        let Ok(Output::Content(c)) = res else {
+            bad.push(format!("{tex}: {res:?}"));
+            continue;
+        };
+        let mine: Vec<f64> =
+            c.items.iter().filter(|i| i.source == (*at as u32, (at + len) as u32)).map(|i| f64::from(i.advance)).collect();
+        if mine.len() != 1 || !near(mine[0], *want, 0.0015) {
+            bad.push(format!("{tex}: {mine:?}, TFM {want:.4}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} of {}:\n{}", bad.len(), cases.len(), bad.join("\n"));
+}
+
+#[test]
 fn style_commands_set_the_style_of_what_follows() {
     // \displaystyle, \textstyle, \scriptstyle and \scriptscriptstyle select the style the
     // rest of the group is spaced in, math units included. Ink widths measured with latex:
