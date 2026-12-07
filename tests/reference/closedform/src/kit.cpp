@@ -76,7 +76,7 @@ std::uint32_t Scene::draw(const ir::Hash& mesh, std::uint32_t entity, S::Radiome
   if (same) d->model.resize(1);  // the one encoding: equal entries collapse
   d->material = std::make_unique<S::MaterialT>();
   d->material->base_color = std::make_unique<S::Vec4f>(float(base_rgb[0]), float(base_rgb[1]), float(base_rgb[2]), float(alpha));
-  d->material->roughness = 1.0f;
+  d->material->roughness = domain == S::RadiometricDomain::DisplayReferred ? 0.0f : 1.0f;  // unlit: holds zero
   d->material->emission = v3(emission);
   d->translucent = translucent;
   d->domain = domain;
