@@ -15,7 +15,7 @@
 //                                   makes the hook record and refuse (503) deliveries until then.
 //   POST /v1/hook/<cid>     none    404 unless expected; else stores the delivery (signed
 //                                   `urls` removed) and answers 200 once the write resolved
-//   GET  /v1/hook/<cid>     bearer  {expected, deliveries, archive}
+//   GET  /v1/hook/<cid>     bearer  {expected, deliveries, archive}; a delivery names its object `key`
 //   GET  /v1/content/<cid>  bearer  the archived result, or 404
 //   GET  /v1/health         none    200
 //
@@ -60,7 +60,7 @@ async function deliveries(env, cid) {
     const page = await env.BUCKET.list({ prefix: `hooks/${cid}/`, cursor });
     for (const o of page.objects) {
       const obj = await env.BUCKET.get(o.key);
-      if (obj) out.push(await obj.json());
+      if (obj) out.push({ ...(await obj.json()), key: o.key });
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
@@ -89,7 +89,13 @@ async function archive(env, cid, job) {
   const have = await env.BUCKET.get(`archive/${cid}.json`);
   if (have) return have.json();
   if (!env.OPENROUTER_RELAY_KEY || !JOB.test(job)) return null;
-  const g = await provider(env, `/generation?id=${job}`);
+  // /generation answers 404 for a few seconds after a job completes (measured): ask again briefly.
+  let g;
+  for (let i = 0; i < 4; i++) {
+    g = await provider(env, `/generation?id=${job}`);
+    if (g.status !== 404 || i === 3) break;
+    await new Promise((resolve) => setTimeout(resolve, env.GENERATION_RETRY_MS ?? 5000));
+  }
   if (!g.ok) return null;
   const gen = ((await g.json()) || {}).data || {};
   if (gen.session_id !== cid) return null; // a hint that does not belong to this request

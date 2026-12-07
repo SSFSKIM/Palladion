@@ -15,10 +15,15 @@ _REAL_HOME = default_home()
 
 
 def _snapshot(root: Path) -> list[tuple[str, int, int]]:
+    """Everything under the real home except its blob store, which C1's gate fills from other
+    sessions while this one runs (a blob a test wrote there by mistake is caught by
+    ``_isolated_home`` sending every default elsewhere, not by this snapshot)."""
     if not root.exists():
         return []
     out = []
-    for dirpath, _dirs, files in os.walk(root):
+    for dirpath, dirs, files in os.walk(root):
+        if Path(dirpath) == root and "blobs" in dirs:
+            dirs.remove("blobs")
         st = os.stat(dirpath)
         out.append((dirpath, st.st_mtime_ns, -1))
         for f in files:
@@ -39,6 +44,7 @@ def _real_home_untouched():
 def _isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "palladion-home"
     monkeypatch.setenv("PALLADION_HOME", str(home))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))  # the default home's parent, elsewhere
     monkeypatch.delenv("PALLADION_BLOB_ROOT", raising=False)
     return home
 

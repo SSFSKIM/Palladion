@@ -163,6 +163,7 @@ class _OpenRouter:
             raise NotCreated(f"connection never opened: {e}") from None
         except ReplyLost as e:
             raise OutcomeUnknown(str(e)) from None
+        faults.point("openrouter:replied")  # the reply is here and not yet journaled: a kill discards it unread
         if 200 <= r.status < 300:
             return journal_bytes(r)
         if 400 <= r.status < 500 and r.status != 408:

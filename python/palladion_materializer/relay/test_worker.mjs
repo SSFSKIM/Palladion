@@ -34,7 +34,7 @@ globalThis.fetch = async (url, init) => {
   return new Response("no", { status: 404 });
 };
 
-const env = { BUCKET: new Bucket(), RELAY_TOKEN: "t0ken", OPENROUTER_RELAY_KEY: "relay-key" };
+const env = { BUCKET: new Bucket(), RELAY_TOKEN: "t0ken", OPENROUTER_RELAY_KEY: "relay-key", GENERATION_RETRY_MS: 1 };
 const pending = [];
 const ctx = { waitUntil: (p) => pending.push(p) };
 const call = (method, path, { auth = true, body } = {}) =>

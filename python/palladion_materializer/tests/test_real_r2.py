@@ -22,6 +22,7 @@ from palladion_materializer.formats import dump_bytes, load_manifest
 
 from conftest import FIXTURE
 from helpers import Env, image, outcomes, tree
+from r2 import Created
 
 pytestmark = pytest.mark.real
 
@@ -49,6 +50,7 @@ def test_round_trip_and_a_presigned_fetch(tmp_path, r2):
     a, b = BlobStore(tmp_path / "a"), BlobStore(tmp_path / "b")
     blob = a.put_bytes(b"palladion c6 m2 real round trip\n" + os.urandom(256 * 1024))
     key = blob_key(blob)
+    assert remote.has_blob(blob) is None  # created by this test, so this test may delete it
     try:
         assert push(a, remote, [blob]) == [blob]
         head = remote.client.head_object(Bucket=BUCKET, Key=key, ChecksumMode="ENABLED")
@@ -76,6 +78,7 @@ def test_fresh_clone_restores_the_fixture_from_r2(tmp_path, r2):
         "PALLADION_S3_REGION": "auto",
     }
     clone = Env(tmp_path / "host", remote=f"s3://{BUCKET}", extra_env=extra)  # empty ledger and store
+    created = Created(remote)  # the bucket is shared: only keys this test created are deleted
     doc = load_manifest(FIXTURE / "riemann.requests.json")
     m, lock = clone.checkout("clone", doc)
     shutil.copytree(FIXTURE / "riemann.lock", lock)
@@ -85,15 +88,13 @@ def test_fresh_clone_restores_the_fixture_from_r2(tmp_path, r2):
     doc["requests"].append(image("gen/new", prompt="a comet"))
     m.write_bytes(dump_bytes(doc))
     p = clone.materialize(m, lock)
-    created = [r for r in clone.rows() if r["asset"] == "gen/new"]
+    rows = [r for r in clone.rows() if r["asset"] == "gen/new"]
     try:
         res = outcomes(p)
         assert res["narr/seg1"]["outcome"] == "locked" and res["gen/new"]["outcome"] == "candidate"
         assert len(clone.calls()) == 1
         after = tree(lock)
         assert {k: after[k] for k in committed} == committed
-    finally:  # the candidate is named by no committed entry
-        for r in created:
-            if r["blob"]:
-                remote.delete_object(blob_key(r["blob"]))
-            remote.delete_object(receipt_key(r["project"], r["scene"], r["asset"], r["client_request_id"]))
+    finally:  # the candidate is named by no committed entry; the fixture's blobs existed before
+        created.delete([blob_key(r["blob"]) for r in rows if r["blob"]]
+                       + [receipt_key(r["project"], r["scene"], r["asset"], r["client_request_id"]) for r in rows])

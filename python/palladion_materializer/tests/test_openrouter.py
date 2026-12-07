@@ -126,7 +126,7 @@ def test_submit_statuses(env, fakes, tmp_path, status, state, counts):
 def test_a_lost_video_reply_is_recovered_through_the_relay_with_one_charge(env, fakes, tmp_path):
     o, r = fakes
     m, lock = env.checkout("a", manifest(wan(env, tmp_path)))
-    assert env.materialize(m, lock, faults="openrouter:sent").returncode == -9  # the reply is never read
+    assert env.materialize(m, lock, faults="openrouter:replied").returncode == -9  # the reply is never read
     assert env.states() == ["SUBMITTING"] and len(o.charged()) == 1
     p = env.cli("reconcile")
     assert outcomes(p)["gen/clip"]["outcome"] == "candidate", p.stdout
