@@ -44,6 +44,14 @@ struct RenderOptions {
     // into the final submission after the final pass in place of every readback; FrameOutput stays empty and
     // FrameStats::finalSerial names the submission that wrote the final target.
     std::function<void(rhi::CommandEncoder*, rhi::Texture* finalTarget)> encodeHook;
+    // rhi-caps: GPU timing and frames in flight.
+    bool gpuTiming = true;         // timestamps (renderFrame then waits for every submission to read them)
+    bool coarseTiming = false;     // one timestamp pair per submission instead of one per phase (phase "frame")
+    uint32_t framesInFlight = 1;   // slots for submitFrame/finishFrame (renderer/inflight.cpp)
+    bool copyQueue = false;        // submitFrame: the readback copies run on the device's copy queue (per-slot final targets)
+    bool asyncCompute = false;     // submitFrame: the Screen composite runs on the compute queue, overlapping the next step
+    uint32_t samples = 4;          // MSAA count of the 3D targets: 4, or 8 where caps().sampleCounts has it (needs shaders built with -DS3_SAMPLES=8)
+    bool halfShading = false;      // A-buffer build: forward shading in half precision (shaders/abuffer_half.slang)
 };
 
 struct FrameStats {
@@ -84,6 +92,14 @@ public:
     // conversion pass), followed by whatever `after` records, in one submission. Nothing is read back. Waits for that
     // submission only when GPU timing is on. Returns its serial, 0 on a backend error.
     rhi::SubmitSerial renderFrameInto(uint32_t frame, rhi::Texture* target, const std::function<void(rhi::CommandEncoder*)>& after, FrameStats& stats);
+    // Several frames in flight on one queue (rhi-caps, renderer/inflight.cpp). submitFrame records and submits a frame
+    // into the next of RenderOptions::framesInFlight slots without waiting for it, except where the technique must read
+    // a GPU result mid-frame (the layer count of exact peeling); the A-buffer's node budget is checked when the frame
+    // finishes and an overflowed frame is rendered again by renderFrame. finishFrame completes the oldest submitted
+    // frame. Plain peeling (exact or capped) and the two A-buffers.
+    bool submitFrame(uint32_t frame);
+    bool finishFrame(FrameOutput& out, FrameStats& stats);
+    uint32_t framesPending() const { return uint32_t(pending_.size()); }
     const RenderOptions& options() const { return opt_; }
 
 private:
@@ -158,7 +174,23 @@ private:
     rhi::ComputePipeline* pScreenS1_ = nullptr;
     rhi::Buffer *edgeRead_ = nullptr, *edgeStoreRead_ = nullptr, *s1Read_ = nullptr;
 
+    // frames in flight (inflight.cpp)
+    struct FlightSlot {
+        rhi::Buffer *finalRead = nullptr, *entityRead = nullptr;
+        rhi::Texture *final = nullptr, *entity = nullptr;   // copyQueue: this slot's final colour and entity targets
+        std::vector<rhi::Buffer*> stepRead;    // per step: the small readback words of that step
+        std::vector<Phase> phases;
+        uint32_t timestamps = 0;
+    };
+    struct Pending { uint32_t frame, slot, bands; rhi::SubmitSerial serial; FrameStats stats; double t0; };
+    std::vector<FlightSlot> flight_;
+    std::vector<Pending> pending_;
+    uint32_t nextSlot_ = 0;
+    bool skipComposite_ = false;            // asyncCompute: encodeResolveAndComposite leaves the composite to the compute queue
+    rhi::SubmitSerial lastComposite_ = 0;   // asyncCompute: the last composite submitted (compute queue)
+
     std::vector<Phase> phases_;
+    uint32_t tsBase_ = 0;          // first timestamp index of the frame being recorded (frames in flight own ranges)
     uint32_t tsNext_ = 0;
     std::string openPhase_;
     uint32_t openIndex_ = 0;
@@ -169,6 +201,6 @@ struct FixtureResult { bool pass = true; std::string report; };
 std::vector<std::string> fixtureNames();
 // Builds, renders and checks one fixture with the given technique. `dump` receives (name, width, height, rgba8).
 FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderLib* shaders, Technique technique,
-                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump);
+                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump, uint32_t samples = 4);
 
 } // namespace s3

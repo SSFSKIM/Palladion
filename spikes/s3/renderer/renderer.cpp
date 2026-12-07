@@ -69,6 +69,13 @@ Renderer::Renderer(Device* dev, app::ShaderLib* shaders, const w3d::DisplayList*
         ok_ = false;
         return;
     }
+    // 8x: needs the device's 8x for every forward-target format, and is implemented for the exact techniques and the
+    // list's own overlay (S1's Tier-0 output carries the overlay alpha at the four 4x positions only).
+    if (opt_.samples != 4 && (opt_.samples != 8 || !(dev->caps().sampleCounts & opt_.samples) || opt_.technique == Technique::Dual || opt_.s1Overlay)) {
+        fprintf(stderr, "[renderer] %ux multisampling is not available here (device sampleCounts=0x%x; 8x excludes dual and --s1-overlay)\n", opt_.samples, dev->caps().sampleCounts);
+        ok_ = false;
+        return;
+    }
     createStatic();
     createTargets();
     createPipelines();
@@ -116,7 +123,7 @@ void Renderer::createStatic() {
     const BindGroupLayoutEntry ovEntries[] = {{0, kStageVertex | kStageFragment, BindingType::StorageBufferReadOnly}};
     lOverlay_ = dev_->createBindGroupLayout({ovEntries, "overlay"});
 
-    slots_.resize(opt_.steps);
+    slots_.resize(opt_.steps * std::max(1u, opt_.framesInFlight));   // frame slot k uses slots_[k*steps, (k+1)*steps)
     uint32_t nOv = std::max(1u, L.header.overlayCount);
     for (auto& s : slots_) {
         s.ubo = newBuffer({sizeof(StepUniforms), kBufUniform | kBufCopyDst, "step"});
@@ -137,7 +144,7 @@ void Renderer::createStatic() {
 
 void Renderer::createTargets() {
     const uint32_t W = opt_.width, H = opt_.height;
-    auto ms = [&](Format f, const char* label) { return newTexture({f, W, H, 4, kTexRenderAttachment | kTexSampled, label}); };
+    auto ms = [&](Format f, const char* label) { return newTexture({f, W, H, opt_.samples, kTexRenderAttachment | kTexSampled, label}); };
     auto ss = [&](Format f, const char* label, uint32_t extra = 0) { return newTexture({f, W, H, 1, kTexRenderAttachment | kTexSampled | extra, label}); };
     opL_ = ms(Format::RGBA16Float, "opaque radiance");
     opEntity_ = ms(Format::RG16Uint, "opaque entity");
@@ -171,9 +178,10 @@ void Renderer::createTargets() {
 
     const uint64_t maxBind = dev_->caps().maxStorageBufferBindingSize;
     const uint64_t pixels = uint64_t(W) * H;
-    edgeCapacity_ = uint32_t(std::min<uint64_t>(uint64_t(double(pixels) * opt_.edgeFraction), maxBind / 64));
+    const uint64_t edgeRecord = 16ull * opt_.samples;   // per stored pixel: samples x (o.rg, o.b|a, L.rg, L.b) halves
+    edgeCapacity_ = uint32_t(std::min<uint64_t>(uint64_t(double(pixels) * opt_.edgeFraction), maxBind / edgeRecord));
     edgeCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "edge counter"});
-    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * 64, kBufStorage | kBufCopySrc, "unresolved samples"});
+    edgeSamples_ = newBuffer({uint64_t(edgeCapacity_) * edgeRecord, kBufStorage | kBufCopySrc, "unresolved samples"});
     accumOW_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum O,W"});
     accumS_ = newBuffer({pixels * 16, kBufStorage | kBufCopyDst, "accum S"});
     countResult_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "max count"});
@@ -194,7 +202,7 @@ void Renderer::createTargets() {
         uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : std::min<uint64_t>(maxBind, 2ull << 30);
         budget = std::min(budget, maxBind) / nodeBytes * nodeBytes;
         abufCapacity_ = uint32_t(budget / nodeBytes);
-        const uint64_t cells = pixels * (t == Technique::ABufSample ? 4 : 1);
+        const uint64_t cells = pixels * (t == Technique::ABufSample ? opt_.samples : 1);
         abufHeads_ = newBuffer({cells * 4, kBufStorage | kBufCopyDst, "abuf heads"});
         abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "abuf counter"});
         abufNodes_ = newBuffer({budget, kBufStorage, "abuf nodes"});
@@ -290,7 +298,7 @@ void Renderer::createPipelines() {
         d.vertexBuffers = meshLayout;
         d.colorTargets = c;
         d.depth = depth;
-        d.sampleCount = 4;
+        d.sampleCount = opt_.samples;
         d.label = fs;
         RenderPipeline* p = dev_->createRenderPipeline(d);
         if (!p) ok_ = false;
@@ -333,7 +341,7 @@ void Renderer::createPipelines() {
         pPeelKey_ = mesh("fsPeelKey", {lScene_, lPeel_}, {{KEY}}, {D32, CompareOp::GreaterEqual, true});
         pPeelShade_ = mesh("fsPeelShade", {lScene_, lPeel_}, {{HDR}, {HDR}}, {});
     }
-    if (lLayer_) pUnder_ = fsq(nullptr, "fsCompositeUnder", {lScene_, lLayer_}, {blended(HDR, under()), blended(HDR, under())}, 4);
+    if (lLayer_) pUnder_ = fsq(nullptr, "fsCompositeUnder", {lScene_, lLayer_}, {blended(HDR, under()), blended(HDR, under())}, opt_.samples);
     if (t == Technique::Dual) {
         pDualInit_ = mesh("fsDualInit", {lScene_, lDual_}, {blended(Format::RG32Float, maxb())}, {});
         pDualPeel_ = mesh("fsDualPeel", {lScene_, lDual_},
@@ -342,17 +350,18 @@ void Renderer::createPipelines() {
     if (t == Technique::ABufSample || t == Technique::ABufPixel) {
         // S3_EXP_ABUF_COLOR=1 (experiment): give the build pass a colour attachment it never writes, to see whether
         // the absence of one is what makes Apple GPUs run the pixel-rate build shader once per sample.
+        const char* build = t == Technique::ABufSample ? (opt_.halfShading ? "fsABuildSampleHalf" : "fsABuildSample") : (opt_.halfShading ? "fsABuildPixelHalf" : "fsABuildPixel");
         if (getenv("S3_EXP_ABUF_COLOR")) {
             ColorTargetState dummy{Format::R8Unorm};
             dummy.writeMask = 0;
-            pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {dummy}, {});
+            pABuild_ = mesh(build, {lScene_, lABuf_}, {dummy}, {});
         } else
-        pABuild_ = mesh(t == Technique::ABufSample ? "fsABuildSample" : "fsABuildPixel", {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
-        pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, 4);
+        pABuild_ = mesh(build, {lScene_, lABuf_}, {}, {D32, CompareOp::Always, false});
+        pAResolve_ = fsq(nullptr, t == Technique::ABufSample ? "fsAResolveSample" : "fsAResolvePixel", {lScene_, lARes_}, {{HDR}, {HDR}, {KEY}}, opt_.samples);
     }
     pResolve_ = fsq(nullptr, "fsResolve3D", {lScene_, lRes_}, {{HDR}, {HDR}, {Format::R32Uint}, {Format::R32Uint}, {Format::R32Float}}, 1);
     pOvColor_ = fsq("vsOverlayColor", "fsOverlayColor", {lScene_, lOverlay_}, {blended(HDR, over())}, 1);
-    pOvSample_ = fsq("vsOverlaySample", "fsOverlaySample", {lScene_, lOverlay_}, {blended(Format::R8Unorm, over())}, 4);
+    pOvSample_ = fsq("vsOverlaySample", "fsOverlaySample", {lScene_, lOverlay_}, {blended(Format::R8Unorm, over())}, opt_.samples);
     pScreen_ = compute("csScreenComposite", {lScene_, lScreen_});
     pFinal_ = fsq(nullptr, "fsFinal", {lScene_, lFinal_}, {{Format::RGBA8Unorm}}, 1);
     if (opt_.s1Overlay) {
@@ -417,8 +426,12 @@ void Renderer::drawList(RenderPass* p, bool translucent) {
 }
 
 void Renderer::mark(CommandEncoder* e, const char* phase) {
-    if (!dev_->caps().timestamps) return;
-    e->writeTimestamp(tsNext_);
+    if (!dev_->caps().timestamps || !opt_.gpuTiming) return;
+    if (opt_.coarseTiming) {   // one phase per submission: from its first mark to its closing mark
+        if (phase && !openPhase_.empty()) return;
+        if (phase) phase = "frame";
+    }
+    e->writeTimestamp(tsBase_ + tsNext_);
     if (!openPhase_.empty()) phases_.push_back({openPhase_, openIndex_, tsNext_});
     openPhase_ = phase ? phase : "";
     openIndex_ = tsNext_;
@@ -428,7 +441,7 @@ void Renderer::mark(CommandEncoder* e, const char* phase) {
 void Renderer::collectTimes(FrameStats& stats) {
     if (dev_->caps().timestamps && tsNext_ > 0) {
         std::vector<uint64_t> ts(tsNext_);
-        if (dev_->readTimestamps(ts)) {
+        if (dev_->readTimestamps(tsBase_, ts)) {
             for (const Phase& ph : phases_) {
                 if (!ts[ph.begin] || !ts[ph.end] || ts[ph.end] < ts[ph.begin]) continue;
                 double ms = double(ts[ph.end] - ts[ph.begin]) * 1e-6;
@@ -461,6 +474,8 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
         rp.depth.texture = opDepth_;
         rp.depth.clear = 0.0f;       // reversed Z: 0 is the far plane
         rp.label = "opaque";
+        BindGroup* used[] = {s.scene};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pOpaque_);
         p->setBindGroup(0, s.scene);
@@ -474,6 +489,8 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "count";
+        BindGroup* used[] = {s.scene, gCountPass_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pCount_);
         p->setBindGroup(0, s.scene);
@@ -483,7 +500,8 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
     }
     e->clearBuffer(countResult_, 0, 16);
     {
-        ComputePass* c = e->beginComputePass("max count");
+        BindGroup* used[] = {s.scene, gCount_};
+        ComputePass* c = e->beginComputePass(ComputePassDesc{"max count", used});
         c->setPipeline(pMaxCount_);
         c->setBindGroup(0, s.scene);
         c->setBindGroup(1, gCount_);
@@ -532,6 +550,8 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
             rp.depth.texture = outDepth;
             rp.depth.clear = 0.0f;
             rp.label = "peel layer";
+            BindGroup* used[] = {s.scene, prev};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pPeelFull_);
             p->setBindGroup(0, s.scene);
@@ -548,6 +568,8 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
                 rp.depth.texture = outDepth;
                 rp.depth.clear = 0.0f;
                 rp.label = "peel key";
+                BindGroup* used[] = {s.scene, prev};
+                rp.bindGroups = used;
                 RenderPass* p = e->beginRenderPass(rp);
                 p->setPipeline(pPeelKey_);
                 p->setBindGroup(0, s.scene);
@@ -562,10 +584,13 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
                 RenderPassDesc rp;
                 rp.color = ca;
                 rp.label = "peel shade";
+                BindGroup* cur = i == 0 ? gPeelCur_[0] : (i & 1) ? gPeelCur_[1] : gPeelCur_[2];
+                BindGroup* used[] = {s.scene, cur};
+                rp.bindGroups = used;
                 RenderPass* p = e->beginRenderPass(rp);
                 p->setPipeline(pPeelShade_);
                 p->setBindGroup(0, s.scene);
-                p->setBindGroup(1, i == 0 ? gPeelCur_[0] : (i & 1) ? gPeelCur_[1] : gPeelCur_[2]);
+                p->setBindGroup(1, cur);
                 drawList(p, true);
                 p->end();
             }
@@ -577,6 +602,8 @@ void Renderer::encodePeel(CommandEncoder* e, StepSlot& s, uint32_t layers, bool 
             RenderPassDesc rp;
             rp.color = ca;
             rp.label = "peel under";
+            BindGroup* used[] = {s.scene, gLayer_};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pUnder_);
             p->setBindGroup(0, s.scene);
@@ -619,6 +646,8 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "dual init";
+        BindGroup* used[] = {s.scene, gDual_[1]};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pDualInit_);
         p->setBindGroup(0, s.scene);
@@ -637,6 +666,8 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "dual peel";
+        BindGroup* used[] = {s.scene, gDual_[i & 1]};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pDualPeel_);
         p->setBindGroup(0, s.scene);
@@ -651,6 +682,8 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "dual back under front";
+        BindGroup* used[] = {s.scene, gDualBack_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pUnder_);
         p->setBindGroup(0, s.scene);
@@ -662,7 +695,7 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
 
 void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, bool perPixel) {
     mark(e, "peel");
-    const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : 4);
+    const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : opt_.samples);
     e->clearBuffer(abufHeads_, 0, cells * 4);
     for (uint32_t b = 0; b < bands; ++b) {
         const uint32_t y0 = uint32_t(uint64_t(opt_.height) * b / bands), y1 = uint32_t(uint64_t(opt_.height) * (b + 1) / bands);
@@ -678,6 +711,8 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
                 rp.depth.readOnly = true;
             }
             rp.label = "abuf build";
+            BindGroup* used[] = {s.scene, gABuf_};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pABuild_);
             p->setBindGroup(0, s.scene);
@@ -697,6 +732,8 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
             RenderPassDesc rp;
             rp.color = ca;
             rp.label = "abuf resolve";
+            BindGroup* used[] = {s.scene, gARes_};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pAResolve_);
             p->setBindGroup(0, s.scene);
@@ -722,6 +759,8 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "resolve3d";
+        BindGroup* used[] = {s.scene, gRes_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pResolve_);
         p->setBindGroup(0, s.scene);
@@ -738,6 +777,8 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "overlay colour";
+        BindGroup* used[] = {s.scene, s.overlay};
+        if (nOv) rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         if (nOv) {
             p->setPipeline(pOvColor_);
@@ -753,6 +794,8 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "overlay samples";
+        BindGroup* used[] = {s.scene, s.overlay};
+        if (nOv) rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         if (nOv) {
             p->setPipeline(pOvSample_);
@@ -762,9 +805,11 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
         }
         p->end();
     }
+    if (skipComposite_) return;   // rhi-caps: submitFrame encodes it on the compute queue
     mark(e, "screen");
     {
-        ComputePass* c = e->beginComputePass("screen composite");
+        BindGroup* used[] = {s.scene, s1_ ? gScreenS1_ : gScreen_};
+        ComputePass* c = e->beginComputePass(ComputePassDesc{"screen composite", used});
         c->setPipeline(s1_ ? pScreenS1_ : pScreen_);
         c->setBindGroup(0, s.scene);
         c->setBindGroup(1, s1_ ? gScreenS1_ : gScreen_);
@@ -791,7 +836,7 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         mark(e, nullptr);
         SubmitSerial serial = dev_->submit(e);
         stats.submits++;
-        if (mustWait || dev_->caps().timestamps) {
+        if (mustWait || (dev_->caps().timestamps && opt_.gpuTiming)) {
             dev_->wait(serial);
             collectTimes(stats);
         }
@@ -873,6 +918,8 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         RenderPassDesc rp;
         rp.color = ca;
         rp.label = "final";
+        BindGroup* used[] = {slots_[0].scene, gFinal_};
+        rp.bindGroups = used;
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(intoTarget_ ? finalPipeline(intoTarget_->desc.format) : pFinal_);
         p->setBindGroup(0, slots_[0].scene);

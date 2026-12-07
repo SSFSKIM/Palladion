@@ -35,7 +35,7 @@ void fsABuildSample(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInde
     float4 c = display ? sh.display : sh.scene;
     uint idx = gABuf.counter[0].add(1) + 1;
     if (idx >= gScene.step.limits.x) return;                        // out of nodes: the counter records the overflow
-    uint cell = (uint(p.y) * gScene.step.size.x + uint(p.x)) * 4 + s;
+    uint cell = (uint(p.y) * gScene.step.size.x + uint(p.x)) * S3_SAMPLES + s;
     uint prev = gABuf.heads[cell].exchange(idx);
     uint b = idx * 5;
     gABuf.nodes[b + 0] = prev;
@@ -54,7 +54,7 @@ void fsABuildPixel(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Cove
     float zc = depthAt(dp, float2(p) + 0.5);
     float2 dz = dp.slope;
     uint m = 0;
-    for (int s = 0; s < 4; ++s) {
+    for (int s = 0; s < S3_SAMPLES; ++s) {
         float zs = planeSample(zc, dz, s);
         if (((coverage >> uint(s)) & 1u) != 0 && zs >= loadMS(gABuf.opaqueDepth, p, s)) m |= 1u << uint(s);
     }

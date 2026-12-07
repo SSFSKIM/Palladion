@@ -116,7 +116,8 @@ void S1Resolve::encode(CommandEncoder* e) {
     e->clearBuffer(out_, 0, out_->desc.size);   // tiles in neither list hold no content: transparent
     for (int k = 0; k < 2; ++k) {
         if (!groups_[k]) continue;
-        ComputePass* c = e->beginComputePass(k == 0 ? "s1 simple" : "s1 fragment");
+        BindGroup* used[] = {group_[k]};
+        ComputePass* c = e->beginComputePass(ComputePassDesc{k == 0 ? "s1 simple" : "s1 fragment", used});
         c->setPipeline(pipe_[k]);
         c->setBindGroup(0, group_[k]);
         c->dispatch(std::min(groups_[k], 65535u), (groups_[k] + 65534) / 65535, 1);

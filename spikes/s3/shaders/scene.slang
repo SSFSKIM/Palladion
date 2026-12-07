@@ -87,7 +87,24 @@ VSOut vsMesh(VSIn i, uint drawIdx : SV_VulkanInstanceID) {
 // result does not depend on where the implementation chose to evaluate the varying, and it is the same value in
 // every pass that runs the same shader on the same triangle, which is what the peeling key needs.
 // Every technique orders fragments by this depth and tests it against the opaque depth buffer.
+//
+// Sample count: a compile-time constant, S3_SAMPLES (4 unless the shader variant is built with -DS3_SAMPLES=8; see
+// tools/build_shaders.py --samples). kSamplePos is the standard sample-location table of the Vulkan specification
+// (chapter "Rasterization", section "Multisampling", table "Standard Sample Locations"), which a device follows when it
+// reports standardSampleLocations; Metal's default 4x positions are the same (capability manifest).
+#ifndef S3_SAMPLES
+#define S3_SAMPLES 4
+#endif
+#if S3_SAMPLES == 8
+#define S3_INV_SAMPLES 0.125
+static const float2 kSamplePos[8] = { float2(0.5625, 0.3125), float2(0.4375, 0.6875), float2(0.8125, 0.5625), float2(0.3125, 0.1875),
+                                      float2(0.1875, 0.8125), float2(0.0625, 0.4375), float2(0.6875, 0.9375), float2(0.9375, 0.0625) };
+#elif S3_SAMPLES == 4
+#define S3_INV_SAMPLES 0.25
 static const float2 kSamplePos[4] = { float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875) };
+#else
+#error "S3_SAMPLES must be 4 or 8"
+#endif
 
 struct DepthPlane {
     float3 at;      // xy = framebuffer position the varying was evaluated at, z = depth there

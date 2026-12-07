@@ -63,7 +63,7 @@ float4 fsOverlayColor(OvOut i) : SV_Target0 {
     return float4(srgbEncode(it.color.rgb) * a, a);
 }
 
-// Sample pass into R8Unorm 4x: the overlay's alpha at each 3D sample position. Rectangles: pixel-rate, the
+// Sample pass into R8Unorm at S3_SAMPLES: the overlay's alpha at each 3D sample position. Rectangles: pixel-rate, the
 // rasteriser's coverage is the point test. Glyphs: sample-rate, Slug evaluated at the sample position with a
 // 1/64-pixel footprint (a point test of the outline).
 [shader("fragment")]

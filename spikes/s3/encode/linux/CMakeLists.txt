@@ -5,6 +5,7 @@
 # encode/linux/setup.sh puts them next to the build directory (~/<S3_L4_DIR>/third); without them s3enc is skipped.
 set(NVCODEC_INCLUDE "${CMAKE_BINARY_DIR}/../third/nv-codec-headers/include" CACHE PATH "nv-codec-headers include directory")
 file(GLOB ENC_RENDERER_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../renderer/*.cpp)
+list(FILTER ENC_RENDERER_SRC EXCLUDE REGEX "draws_bench\\.cpp$")   # the draw-recording benchmark belongs to the s3 binary
 if(NOT EXISTS ${NVCODEC_INCLUDE}/ffnvcodec/nvEncodeAPI.h)
   message(STATUS "s3enc skipped: no nv-codec-headers in ${NVCODEC_INCLUDE} (run encode/linux/setup.sh)")
 elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/s3enc.cpp)

@@ -16,6 +16,7 @@
 //    timeline is created exportable; the encode queue and the Vulkan Video encoder live in rhi_vk_video.cpp.
 #include "../rhi.h"
 #include "rhi_vk_internal.h"
+#include "sync_vk.h"
 
 #include <vulkan/vulkan.h>
 
@@ -32,6 +33,9 @@
 #include <vector>
 
 namespace rhi {
+void printVulkanManifest(VkPhysicalDevice phys);
+void enableVulkanCapsFeatures(VkPhysicalDevice, VkPhysicalDeviceFeatures2&, VkPhysicalDeviceVulkan11Features&, VkPhysicalDeviceVulkan12Features&,
+                              VkPhysicalDeviceVulkan13Features&, std::vector<const char*>&);
 namespace {
 
 #define VK_CHECK(x)                                                                    \
@@ -117,16 +121,25 @@ struct VkTextureImpl : Texture {
     VkImageLayout rest = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     uint64_t bytes = 0;
+    vksync::State sync;   // SyncMode::Derived
 };
 struct VkBufferImpl : Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* mapped = nullptr;
     uint64_t allocationSize = 0;
+    vksync::State sync;   // SyncMode::Derived
 };
 struct VkSamplerImpl : Sampler { VkSampler sampler = VK_NULL_HANDLE; };
 struct VkBindGroupLayoutImpl : BindGroupLayout { VkDescriptorSetLayout layout = VK_NULL_HANDLE; };
-struct VkBindGroupImpl : BindGroup { VkDescriptorSet set = VK_NULL_HANDLE; };
+// res: what the group lets a shader touch, for SyncMode::Derived (texture or buffer, binding type, visibility).
+// Resource tables (BindGroupLayoutEntry::count > 1) are read-only and left out (draws workstream's rule).
+struct VkBindGroupImpl : BindGroup {
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    struct Res { VkTextureImpl* texture; VkBufferImpl* buffer; BindingType type; uint32_t visibility; };
+    std::vector<Res> res;
+};
 struct VkShaderModuleImpl : ShaderModule { VkShaderModule module = VK_NULL_HANDLE; std::string entry; ShaderStage stage; };
 struct VkRenderPipelineImpl : RenderPipeline { VkPipeline pipeline = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; };
 struct VkComputePipelineImpl : ComputePipeline { VkPipeline pipeline = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; };
@@ -138,15 +151,14 @@ struct VkRenderPassImpl final : RenderPass {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::vector<VkTextureImpl*> attachments;
+    std::vector<BindGroup*> declared;     // SyncMode::Derived
     uint32_t width = 0, height = 0;
     void setPipeline(RenderPipeline* p) override {
         auto* pi = static_cast<VkRenderPipelineImpl*>(p);
         layout = pi->layout;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pi->pipeline);
     }
-    void setBindGroup(uint32_t index, BindGroup* g) override {
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, index, 1, &static_cast<VkBindGroupImpl*>(g)->set, 0, nullptr);
-    }
+    void setBindGroup(uint32_t index, BindGroup* g) override;
     void setVertexBuffer(uint32_t slot, Buffer* b, uint64_t offset) override {
         VkDeviceSize off = offset;
         vkCmdBindVertexBuffers(cmd, slot, 1, &static_cast<VkBufferImpl*>(b)->buffer, &off);
@@ -169,6 +181,9 @@ struct VkRenderPassImpl final : RenderPass {
     void drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t baseVertex, uint32_t firstInstance) override {
         vkCmdDrawIndexed(cmd, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
     }
+    void setPushConstants(const void* data, uint32_t bytes) override {   // draws workstream
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, bytes, data);
+    }
     void end() override;
 };
 
@@ -176,14 +191,13 @@ struct VkComputePassImpl final : ComputePass {
     VkEncoderImpl* enc = nullptr;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
+    std::vector<BindGroup*> declared;     // SyncMode::Derived
     void setPipeline(ComputePipeline* p) override {
         auto* pi = static_cast<VkComputePipelineImpl*>(p);
         layout = pi->layout;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pi->pipeline);
     }
-    void setBindGroup(uint32_t index, BindGroup* g) override {
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, index, 1, &static_cast<VkBindGroupImpl*>(g)->set, 0, nullptr);
-    }
+    void setBindGroup(uint32_t index, BindGroup* g) override;
     void dispatch(uint32_t x, uint32_t y, uint32_t z) override { vkCmdDispatch(cmd, x, y, z); }
     void end() override;
 };
@@ -194,7 +208,48 @@ struct VkEncoderImpl final : CommandEncoder {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkRenderPassImpl rp;
     VkComputePassImpl cp;
-    bool timestampsReset = false;
+    bool derived = false;        // SyncMode::Derived (or Fences, which Vulkan implements the same way)
+    int queue = 0;               // 0 main, 1 copy, 2 compute (rhi-caps: extra queues)
+    bool hostReadPending = false;   // a readback buffer was written: needs a host-read barrier before submission
+    vksync::Batch batch;
+
+    // SyncMode::Derived: the uses of one resource by a pass or copy.
+    static VkPipelineStageFlags2 shaderStages(uint32_t vis) {
+        VkPipelineStageFlags2 s = 0;
+        if (vis & kStageVertex) s |= VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+        if (vis & kStageFragment) s |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        if (vis & kStageCompute) s |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        return s;
+    }
+    void useTexture(VkTextureImpl* t, VkImageLayout want, VkPipelineStageFlags2 stages, VkAccessFlags2 access, bool write, bool discard) {
+        vksync::Use u;
+        u.st = &t->sync; u.image = t->image; u.aspect = t->aspect; u.layout = &t->layout; u.want = want;
+        u.stages = stages; u.access = access; u.write = write; u.discard = discard;
+        batch.add(u);
+    }
+    void useBuffer(VkBufferImpl* b, VkPipelineStageFlags2 stages, VkAccessFlags2 access, bool write) {
+        vksync::Use u;
+        u.st = &b->sync; u.stages = stages; u.access = access; u.write = write;
+        batch.add(u);
+        if (write && b->mapped) hostReadPending = true;
+    }
+    void useGroups(std::span<BindGroup* const> groups, uint32_t stageMask) {
+        for (BindGroup* g : groups) {
+            for (const auto& r : static_cast<VkBindGroupImpl*>(g)->res) {
+                VkPipelineStageFlags2 st = shaderStages(r.visibility & stageMask);
+                if (!st) continue;
+                switch (r.type) {
+                    case BindingType::Texture: useTexture(r.texture, r.texture->rest, st, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, false, false); break;
+                    case BindingType::UniformBuffer: useBuffer(r.buffer, st, VK_ACCESS_2_UNIFORM_READ_BIT, false); break;
+                    case BindingType::StorageBufferReadOnly: useBuffer(r.buffer, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, false); break;
+                    case BindingType::StorageBuffer: useBuffer(r.buffer, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, true); break;
+                    default: break;
+                }
+            }
+        }
+    }
+    void emitBatch();
+    void finish();   // before vkEndCommandBuffer
 
     void fullBarrier() {
         VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -230,13 +285,35 @@ struct VkEncoderImpl final : CommandEncoder {
 
     RenderPass* beginRenderPass(const RenderPassDesc& d) override;
     ComputePass* beginComputePass(const char*) override {
-        fullBarrier();
+        ComputePassDesc d;
+        return beginComputePass(d);
+    }
+    ComputePass* beginComputePass(const ComputePassDesc& d) override {
+        cp.declared.assign(d.bindGroups.begin(), d.bindGroups.end());
+        if (derived) {
+            useGroups(d.bindGroups, kStageCompute);
+            emitBatch();
+        } else {
+            fullBarrier();
+        }
         cp.enc = this;
         cp.cmd = cmd;
         return &cp;
     }
     void copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) override {
         auto* t = static_cast<VkTextureImpl*>(src);
+        if (derived) {
+            useTexture(t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, false, false);
+            useBuffer(static_cast<VkBufferImpl*>(dst), VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
+            emitBatch();
+            VkBufferImageCopy r{};
+            r.bufferOffset = dstOffset;
+            r.bufferRowLength = bytesPerRow / formatInfo(t->desc.format).bytesPerTexel;
+            r.imageSubresource = {t->aspect, 0, 0, 1};
+            r.imageExtent = {t->desc.width, t->desc.height, 1};
+            vkCmdCopyImageToBuffer(cmd, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VkBufferImpl*>(dst)->buffer, 1, &r);
+            return;
+        }
         fullBarrier();
         transition(t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkBufferImageCopy r{};
@@ -249,15 +326,26 @@ struct VkEncoderImpl final : CommandEncoder {
         fullBarrier();
     }
     void copyBufferToBuffer(Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size) override {
-        fullBarrier();
+        if (derived) {
+            useBuffer(static_cast<VkBufferImpl*>(src), VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, false);
+            useBuffer(static_cast<VkBufferImpl*>(dst), VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
+            emitBatch();
+        } else {
+            fullBarrier();
+        }
         VkBufferCopy r{srcOffset, dstOffset, size};
         vkCmdCopyBuffer(cmd, static_cast<VkBufferImpl*>(src)->buffer, static_cast<VkBufferImpl*>(dst)->buffer, 1, &r);
-        fullBarrier();
+        if (!derived) fullBarrier();
     }
     void clearBuffer(Buffer* buf, uint64_t offset, uint64_t size) override {
-        fullBarrier();
+        if (derived) {
+            useBuffer(static_cast<VkBufferImpl*>(buf), VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
+            emitBatch();
+        } else {
+            fullBarrier();
+        }
         vkCmdFillBuffer(cmd, static_cast<VkBufferImpl*>(buf)->buffer, offset, size, 0);
-        fullBarrier();
+        if (!derived) fullBarrier();
     }
     void writeTimestamp(uint32_t index) override;
     void ownership(Buffer* b, bool release);
@@ -265,7 +353,7 @@ struct VkEncoderImpl final : CommandEncoder {
     void takeBack(Buffer* b) override { ownership(b, false); }
 };
 
-constexpr uint32_t kMaxTimestamps = 256;
+constexpr uint32_t kMaxTimestamps = Device::kMaxTimestampIndex;
 
 class VkDeviceImpl final : public Device {
 public:
@@ -293,6 +381,35 @@ public:
     bool hasMemoryBudget = false;
     std::atomic<uint32_t> errors{0};   // the validation callback can run on the encoder threads too
     MemoryStats stats;
+    bool derived = false;              // DeviceOptions::sync != Full
+    vksync::Counters syncCounters;
+
+    // rhi-caps: extra queues (index 1 copy, 2 compute; 0 is the main queue above). Serials are one counter across
+    // queues; each queue's timeline semaphore is signalled with the serials of its own submissions.
+    struct Extra {
+        bool on = false;
+        uint32_t family = 0, index = 0;
+        VkQueue queue = VK_NULL_HANDLE;
+        VkSemaphore timeline = VK_NULL_HANDLE;
+        SubmitSerial last = 0, completed = 0;
+        std::deque<std::pair<VkCommandPool, SubmitSerial>> busy;
+        std::vector<VkCommandPool> free;
+        std::deque<SubmitSerial> serials;   // submitted, not yet known complete
+    } extra[3];
+    std::vector<uint32_t> sharingFamilies;   // non-empty: resources are created VK_SHARING_MODE_CONCURRENT over these
+    SubmitSerial lastMain = 0;
+    int queueOf(SubmitSerial s) const {
+        for (int q = 1; q < 3; ++q)
+            for (SubmitSerial x : extra[q].serials) if (x == s) return q;
+        return 0;
+    }
+    // Every submission with a serial <= s, on every queue, has completed.
+    bool doneAll(SubmitSerial s) const {
+        if (completedSerial < s && completedSerial < lastMain) return false;
+        for (int q = 1; q < 3; ++q)
+            if (extra[q].on && extra[q].completed < s && extra[q].completed < extra[q].last) return false;
+        return true;
+    }
 
     struct PendingPool { VkCommandPool pool; SubmitSerial serial; };
     std::deque<PendingPool> busyPools;
@@ -302,6 +419,7 @@ public:
     VkCommandPool uploadPool = VK_NULL_HANDLE;
     VkCommandBuffer uploadCmd = VK_NULL_HANDLE;
     bool uploadOpen = false;
+    std::vector<VkBuffer> uploadDsts;   // buffers the open upload pre-pass already copies into
     struct Garbage { SubmitSerial serial; VkBuffer buffer; VkDeviceMemory memory; VkImage image; VkImageView view; };
     std::deque<Garbage> garbage;
 
@@ -316,6 +434,7 @@ public:
     }
 
     explicit VkDeviceImpl(const DeviceOptions& opt) {
+        derived = opt.sync != SyncMode::Full;
         // ---- instance
         uint32_t n = 0;
         vkEnumerateInstanceLayerProperties(&n, nullptr);
@@ -465,31 +584,86 @@ public:
         if (caps_.videoEncodeAV1) { eav1.videoEncodeAV1 = VK_TRUE; eav1.pNext = e11.pNext; e11.pNext = &eav1; }
         if (videoMaint1) { evm1.videoMaintenance1 = VK_TRUE; evm1.pNext = e11.pNext; e11.pNext = &evm1; }
 
+        // ---- draws workstream: array bindings (descriptor indexing), enabled only when DeviceOptions::bindingArrays.
+        // A binding with BindGroupLayoutEntry::count > 1 is a sized descriptor array indexed by a dynamically uniform
+        // value (shaderSampledImageArrayDynamicIndexing) and partially bound (descriptorBindingPartiallyBound).
+        bool bindingArrays = opt.bindingArrays && f12.descriptorBindingPartiallyBound && f2.features.shaderSampledImageArrayDynamicIndexing;
+        if (opt.bindingArrays && !bindingArrays) fprintf(stderr, "[vulkan] binding arrays requested but descriptorBindingPartiallyBound / shaderSampledImageArrayDynamicIndexing is missing\n");
+        if (bindingArrays) {
+            e12.descriptorBindingPartiallyBound = VK_TRUE;
+            e2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
+        }
+        if (getenv("S3_VK_MANIFEST")) {
+            VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+            VkPhysicalDeviceProperties2 pp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            pp2.pNext = &p12;
+            vkGetPhysicalDeviceProperties2(phys, &pp2);
+            fprintf(stderr, "[vulkan][manifest] draws: maxPushConstantsSize=%u descriptorIndexing=%d runtimeDescriptorArray=%d partiallyBound=%d variableCount=%d "
+                            "sampledImageUpdateAfterBind=%d sampledImageArrayDynamicIndexing=%d sampledImageArrayNonUniformIndexing=%d(native %d) maxPerStageDescriptorSampledImages=%u "
+                            "maxDescriptorSetSampledImages=%u maxPerStageDescriptorUpdateAfterBindSampledImages=%u maxDescriptorSetUpdateAfterBindSampledImages=%u "
+                            "maxBoundDescriptorSets=%u minUniformBufferOffsetAlignment=%llu\n",
+                    props.limits.maxPushConstantsSize, f12.descriptorIndexing, f12.runtimeDescriptorArray, f12.descriptorBindingPartiallyBound, f12.descriptorBindingVariableDescriptorCount,
+                    f12.descriptorBindingSampledImageUpdateAfterBind, f2.features.shaderSampledImageArrayDynamicIndexing, f12.shaderSampledImageArrayNonUniformIndexing,
+                    p12.shaderSampledImageArrayNonUniformIndexingNative, props.limits.maxPerStageDescriptorSampledImages, props.limits.maxDescriptorSetSampledImages,
+                    p12.maxPerStageDescriptorUpdateAfterBindSampledImages, p12.maxDescriptorSetUpdateAfterBindSampledImages, props.limits.maxBoundDescriptorSets,
+                    (unsigned long long)props.limits.minUniformBufferOffsetAlignment);
+        }
+        // ---- end draws workstream
+
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, nullptr);
         std::vector<VkQueueFamilyProperties> qf(n);
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, qf.data());
         for (uint32_t i = 0; i < n; ++i)
             if ((qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) { queueFamily = i; break; }
-        float prio = 1.0f;
-        VkDeviceQueueCreateInfo qci[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}, {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}};
-        qci[0].queueFamilyIndex = queueFamily;
-        qci[0].queueCount = 1;
-        qci[0].pQueuePriorities = &prio;
+        // rhi-caps: a copy queue from a transfer-only family, a compute queue from a compute-only family; with
+        // S3_VK_EXTRA_SAME_FAMILY=1 both come from the main family instead (then no concurrent sharing is needed).
+        const bool sameFamily = getenv("S3_VK_EXTRA_SAME_FAMILY") != nullptr;
+        uint32_t perFamily[32] = {};
+        perFamily[queueFamily] = 1;
+        for (int q = 1; q < 3; ++q) {
+            if (!(q == 1 ? opt.copyQueue : opt.computeQueue)) continue;
+            for (uint32_t i = 0; i < n && i < 32; ++i) {
+                VkQueueFlags f = qf[i].queueFlags;
+                bool fits = sameFamily ? i == queueFamily
+                          : q == 1 ? ((f & VK_QUEUE_TRANSFER_BIT) && !(f & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
+                                   : ((f & VK_QUEUE_COMPUTE_BIT) && !(f & VK_QUEUE_GRAPHICS_BIT));
+                if (fits && perFamily[i] < qf[i].queueCount) {
+                    extra[q].on = true;
+                    extra[q].family = i;
+                    extra[q].index = perFamily[i]++;
+                    break;
+                }
+            }
+            if (!extra[q].on) fprintf(stderr, "[vulkan] no queue family for the %s queue\n", q == 1 ? "copy" : "compute");
+        }
+        // video encode: every queue of the encode family (up to 4), beyond any this family already gives above
         const uint32_t nEncodeQueues = videoOn ? std::min(4u, qf[encodeFamily].queueCount) : 0;
-        const float prios[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-        qci[1].queueFamilyIndex = encodeFamily;
-        qci[1].queueCount = std::max(1u, nEncodeQueues);
-        qci[1].pQueuePriorities = prios;
+        const uint32_t encodeBase = videoOn && encodeFamily < 32 ? perFamily[encodeFamily] : 0;
+        if (videoOn) perFamily[encodeFamily] = std::min(qf[encodeFamily].queueCount, encodeBase + nEncodeQueues);
+        float prio[8] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        std::vector<VkDeviceQueueCreateInfo> qcis;
+        for (uint32_t i = 0; i < n && i < 32; ++i) {
+            if (!perFamily[i]) continue;
+            VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+            qci.queueFamilyIndex = i;
+            qci.queueCount = perFamily[i];
+            qci.pQueuePriorities = prio;
+            qcis.push_back(qci);
+            if ((i != queueFamily || perFamily[i] > 1) && !(videoOn && i == encodeFamily && encodeBase == 0)) sharingFamilies.push_back(i);
+        }
+        if (sharingFamilies.size() == 1 && sharingFamilies[0] == queueFamily) sharingFamilies.clear();   // extra queues share the main family
+        else if (!sharingFamilies.empty() && std::find(sharingFamilies.begin(), sharingFamilies.end(), queueFamily) == sharingFamilies.end()) sharingFamilies.push_back(queueFamily);
+        enableVulkanCapsFeatures(phys, e2, e11, e12, e13, dext);   // S3_VK_CAPS_FEATURES only (manifest_vk.cpp)
         VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         dci.pNext = &e2;
-        dci.queueCreateInfoCount = videoOn ? 2 : 1;
-        dci.pQueueCreateInfos = qci;
+        dci.queueCreateInfoCount = uint32_t(qcis.size());
+        dci.pQueueCreateInfos = qcis.data();
         dci.enabledExtensionCount = uint32_t(dext.size());
         dci.ppEnabledExtensionNames = dext.data();
         VK_CHECK(vkCreateDevice(phys, &dci, nullptr, &dev));
         vkGetDeviceQueue(dev, queueFamily, 0, &queue);
         encodeQueues.resize(nEncodeQueues);
-        for (uint32_t i = 0; i < nEncodeQueues; ++i) vkGetDeviceQueue(dev, encodeFamily, i, &encodeQueues[i]);
+        for (uint32_t i = 0; i < nEncodeQueues; ++i) vkGetDeviceQueue(dev, encodeFamily, std::min(encodeBase + i, perFamily[encodeFamily] - 1), &encodeQueues[i]);
         encodeQueueMutexes.reset(new std::mutex[std::max(1u, nEncodeQueues)]);
 
         // ---- shared objects
@@ -509,6 +683,13 @@ public:
         VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         sci.pNext = &sti;
         VK_CHECK(vkCreateSemaphore(dev, &sci, nullptr, &timeline));
+        for (int q = 1; q < 3; ++q) {
+            if (!extra[q].on) continue;
+            vkGetDeviceQueue(dev, extra[q].family, extra[q].index, &extra[q].queue);
+            VK_CHECK(vkCreateSemaphore(dev, &sci, nullptr, &extra[q].timeline));
+            fprintf(stderr, "[vulkan] %s queue: family %u index %u%s\n", q == 1 ? "copy" : "compute", extra[q].family, extra[q].index,
+                    sharingFamilies.empty() ? "" : " (resources shared concurrently)");
+        }
 
         bool tsOk = props.limits.timestampComputeAndGraphics && qf[queueFamily].timestampValidBits > 0;
         if (tsOk) {
@@ -552,24 +733,48 @@ public:
         caps_.rg32FloatMsaa = msaa4(VK_FORMAT_R32G32_SFLOAT);
         caps_.maxStorageBufferBindingSize = props.limits.maxStorageBufferRange;
         caps_.maxColorAttachmentBytesPerSample = 0;
-        if (getenv("S3_VK_MANIFEST")) {
-            struct F { const char* name; VkFormat f; bool color; };
-            F fs[] = {{"rgba16float", VK_FORMAT_R16G16B16A16_SFLOAT, true}, {"rg16uint", VK_FORMAT_R16G16_UINT, true}, {"rgba8uint", VK_FORMAT_R8G8B8A8_UINT, true},
-                      {"r32uint", VK_FORMAT_R32_UINT, true}, {"r32float", VK_FORMAT_R32_SFLOAT, true}, {"rg32float", VK_FORMAT_R32G32_SFLOAT, true},
-                      {"rgba32float", VK_FORMAT_R32G32B32A32_SFLOAT, true}, {"r8unorm", VK_FORMAT_R8_UNORM, true}, {"rgba8unorm", VK_FORMAT_R8G8B8A8_UNORM, true}};
-            for (auto& f : fs)
-                fprintf(stderr, "[vulkan][manifest] format %-12s attach=%d blend=%d msaa4=%d\n", f.name, fmtHas(f.f, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT),
-                        fmtHas(f.f, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT), msaa4(f.f));
-            VkImageFormatProperties ip;
-            vkGetPhysicalDeviceImageFormatProperties(phys, VK_FORMAT_D32_SFLOAT, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 0, &ip);
-            fprintf(stderr, "[vulkan][manifest] format depth32float msaa4=%d\n", (ip.sampleCounts & VK_SAMPLE_COUNT_4_BIT) != 0);
-            fprintf(stderr, "[vulkan][manifest] limits standardSampleLocations=%d maxStorageBufferRange=%u maxColorAttachments=%u timestampPeriod=%f\n", props.limits.standardSampleLocations,
-                    props.limits.maxStorageBufferRange, props.limits.maxColorAttachments, props.limits.timestampPeriod);
+        caps_.copyQueue = extra[1].on;
+        caps_.computeQueue = extra[2].on;
+        {   // Multisample counts: the device limits for colour, integer colour and depth attachments and loads, and the
+            // image-format sample counts of every forward-target format (attachment + sampled usage).
+            VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            p2.pNext = &p12;
+            vkGetPhysicalDeviceProperties2(phys, &p2);
+            const VkPhysicalDeviceLimits& L = props.limits;
+            uint32_t mask = L.framebufferColorSampleCounts & L.framebufferDepthSampleCounts & p12.framebufferIntegerColorSampleCounts &
+                            L.sampledImageColorSampleCounts & L.sampledImageIntegerSampleCounts & L.sampledImageDepthSampleCounts;
+            const bool manifest = getenv("S3_VK_MANIFEST") != nullptr;
+            if (manifest)
+                fprintf(stderr, "[vulkan][manifest] samples limits: framebufferColor=0x%x framebufferIntegerColor=0x%x framebufferDepth=0x%x sampledColor=0x%x sampledInteger=0x%x sampledDepth=0x%x storageImage=0x%x (bit value = count)\n",
+                        L.framebufferColorSampleCounts, p12.framebufferIntegerColorSampleCounts, L.framebufferDepthSampleCounts, L.sampledImageColorSampleCounts,
+                        L.sampledImageIntegerSampleCounts, L.sampledImageDepthSampleCounts, L.storageImageSampleCounts);
+            const VkImageUsageFlags CA = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, DA = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            const struct { const char* name; VkFormat f; VkImageUsageFlags u; bool forward; } sf[] = {
+                {"rgba16float", VK_FORMAT_R16G16B16A16_SFLOAT, CA, true}, {"rg16uint", VK_FORMAT_R16G16_UINT, CA, true}, {"r8unorm", VK_FORMAT_R8_UNORM, CA, true},
+                {"depth32float", VK_FORMAT_D32_SFLOAT, DA, true}, {"rg32float", VK_FORMAT_R32G32_SFLOAT, CA, false}, {"r32uint", VK_FORMAT_R32_UINT, CA, false},
+                {"rgba8unorm", VK_FORMAT_R8G8B8A8_UNORM, CA, false}, {"rgba32float", VK_FORMAT_R32G32B32A32_SFLOAT, CA, false}};
+            for (auto& f : sf) {
+                VkImageFormatProperties ip{};
+                const uint32_t c = vkGetPhysicalDeviceImageFormatProperties(phys, f.f, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, f.u, 0, &ip) == VK_SUCCESS ? uint32_t(ip.sampleCounts) : 0u;
+                if (f.forward) mask &= c;
+                if (manifest) fprintf(stderr, "[vulkan][manifest] samples format %-12s sampleCounts=0x%x (2x=%d 4x=%d 8x=%d 16x=%d)%s\n", f.name, c, (c & 2) != 0, (c & 4) != 0, (c & 8) != 0,
+                                      (c & 16) != 0, f.forward ? " forward target" : "");
+            }
+            caps_.sampleCounts = mask & (1 | 4 | 8);   // the counts the renderer has shader variants for
+            if (manifest) fprintf(stderr, "[vulkan][manifest] samples caps.sampleCounts=0x%x (8x %s)\n", caps_.sampleCounts, (caps_.sampleCounts & 8) ? "available" : "absent");
         }
+        caps_.maxPushConstantBytes = props.limits.maxPushConstantsSize;   // draws workstream
+        caps_.maxBindingArrayCount = bindingArrays ? std::min(props.limits.maxPerStageDescriptorSampledImages, props.limits.maxDescriptorSetSampledImages) : 0;
+        if (getenv("S3_VK_MANIFEST")) printVulkanManifest(phys);   // rhi/vulkan/manifest_vk.cpp
     }
 
     ~VkDeviceImpl() override {
         vkDeviceWaitIdle(dev);
+        if (getenv("S3_SYNC_STATS"))
+            fprintf(stderr, "[vulkan][sync] mode=%s passes=%llu without-barrier=%llu barrier-calls=%llu memory-barriers=%llu image-barriers=%llu\n", derived ? "derived" : "full",
+                    (unsigned long long)syncCounters.passes, (unsigned long long)syncCounters.passesWithoutBarrier, (unsigned long long)syncCounters.calls,
+                    (unsigned long long)syncCounters.memoryBarriers, (unsigned long long)syncCounters.imageBarriers);
         // Spike: the process exits right after; objects are reclaimed with the device.
     }
 
@@ -594,13 +799,18 @@ public:
         ci.extent = {d.width, d.height, 1};
         ci.mipLevels = 1;
         ci.arrayLayers = 1;
-        ci.samples = d.sampleCount == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+        ci.samples = VkSampleCountFlagBits(d.sampleCount);   // 1, 4 or 8: the flag bit values are the counts
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
         if (d.usage & kTexRenderAttachment) ci.usage |= fi.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (d.usage & kTexSampled) ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
         if (d.usage & kTexStorage) ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
         if (d.usage & kTexCopySrc) ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         if (d.usage & kTexCopyDst) ci.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (!sharingFamilies.empty()) {   // rhi-caps: extra queues of other families touch it without ownership transfers
+            ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
+            ci.pQueueFamilyIndices = sharingFamilies.data();
+        }
         VK_CHECK(vkCreateImage(dev, &ci, nullptr, &t->image));
         VkMemoryRequirements mr;
         vkGetImageMemoryRequirements(dev, t->image, &mr);
@@ -637,6 +847,10 @@ public:
             ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
             ci.queueFamilyIndexCount = 2;
             ci.pQueueFamilyIndices = families;
+        } else if (!sharingFamilies.empty()) {
+            ci.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
+            ci.pQueueFamilyIndices = sharingFamilies.data();
         }
         VK_CHECK(vkCreateBuffer(dev, &ci, nullptr, &b->buffer));
         VkMemoryRequirements mr;
@@ -711,8 +925,18 @@ public:
         auto* l = new VkBindGroupLayoutImpl;
         l->entries.assign(d.entries.begin(), d.entries.end());
         std::vector<VkDescriptorSetLayoutBinding> bs;
-        for (auto& e : d.entries) bs.push_back({e.binding, descType(e.type), 1, stageFlags(e.visibility), nullptr});
+        std::vector<VkDescriptorBindingFlags> flags;   // draws workstream: array bindings are partially bound
+        bool anyArray = false;
+        for (auto& e : d.entries) {
+            bs.push_back({e.binding, descType(e.type), e.count, stageFlags(e.visibility), nullptr});
+            flags.push_back(e.count > 1 ? VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT : 0);
+            anyArray |= e.count > 1;
+        }
+        VkDescriptorSetLayoutBindingFlagsCreateInfo fi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+        fi.bindingCount = uint32_t(flags.size());
+        fi.pBindingFlags = flags.data();
         VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        if (anyArray) ci.pNext = &fi;
         ci.bindingCount = uint32_t(bs.size());
         ci.pBindings = bs.data();
         VK_CHECK(vkCreateDescriptorSetLayout(dev, &ci, nullptr, &l->layout));
@@ -726,7 +950,13 @@ public:
         ai.descriptorPool = descPool;
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = &l->layout;
-        VK_CHECK(vkAllocateDescriptorSets(dev, &ai, &g->set));
+        g->pool = descPool;
+        VkResult ar = vkAllocateDescriptorSets(dev, &ai, &g->set);
+        if (ar == VK_ERROR_OUT_OF_POOL_MEMORY || ar == VK_ERROR_FRAGMENTED_POOL) {   // draws workstream: grow by another pool
+            g->pool = ai.descriptorPool = growPool(l->entries);
+            ar = vkAllocateDescriptorSets(dev, &ai, &g->set);
+        }
+        VK_CHECK(ar);
         std::vector<VkWriteDescriptorSet> writes(d.entries.size());
         std::vector<VkDescriptorBufferInfo> bi(d.entries.size());
         std::vector<VkDescriptorImageInfo> ii(d.entries.size());
@@ -739,8 +969,10 @@ public:
             w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             w.dstSet = g->set;
             w.dstBinding = e.binding;
+            w.dstArrayElement = e.arrayElement;
             w.descriptorCount = 1;
             w.descriptorType = descType(le->type);
+            if ((e.buffer || e.texture) && le->count <= 1) g->res.push_back({static_cast<VkTextureImpl*>(e.texture), static_cast<VkBufferImpl*>(e.buffer), le->type, le->visibility});
             if (e.buffer) {
                 bi[i] = {static_cast<VkBufferImpl*>(e.buffer)->buffer, e.offset, e.size ? e.size : VK_WHOLE_SIZE};
                 w.pBufferInfo = &bi[i];
@@ -768,12 +1000,37 @@ public:
         return m;
     }
 
-    VkPipelineLayout makeLayout(std::span<BindGroupLayout* const> ls) {
+    // draws workstream: when the descriptor pool runs out, bind groups come from further pools, each sized for at
+    // least 16384 sets and for the layout that did not fit (a resource table can hold 10^5 descriptors).
+    VkDescriptorPool growPool(const std::vector<BindGroupLayoutEntry>& entries) {
+        uint32_t need[4] = {};
+        for (auto& e : entries) {
+            VkDescriptorType t = descType(e.type);
+            need[t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? 0 : t == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ? 1 : t == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ? 2 : 3] += e.count;
+        }
+        const uint32_t kSets = 16384;
+        VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, std::max(kSets, need[0])}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, std::max(kSets, need[1])},
+                                        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, std::max(kSets, need[2])}, {VK_DESCRIPTOR_TYPE_SAMPLER, std::max(kSets, need[3])}};
+        VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        dpi.maxSets = kSets;
+        dpi.poolSizeCount = 4;
+        dpi.pPoolSizes = sizes;
+        VK_CHECK(vkCreateDescriptorPool(dev, &dpi, nullptr, &descPool));
+        return descPool;
+    }
+
+    VkPipelineLayout makeLayout(std::span<BindGroupLayout* const> ls, uint32_t pushConstantBytes = 0) {
         std::vector<VkDescriptorSetLayout> sl;
         for (auto* l : ls) sl.push_back(static_cast<VkBindGroupLayoutImpl*>(l)->layout);
         VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         ci.setLayoutCount = uint32_t(sl.size());
         ci.pSetLayouts = sl.data();
+        VkPushConstantRange pcr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, pushConstantBytes};   // draws workstream
+        if (pushConstantBytes) {
+            ci.pushConstantRangeCount = 1;
+            ci.pPushConstantRanges = &pcr;
+        }
         VkPipelineLayout pl;
         VK_CHECK(vkCreatePipelineLayout(dev, &ci, nullptr, &pl));
         return pl;
@@ -781,7 +1038,7 @@ public:
 
     RenderPipeline* createRenderPipeline(const RenderPipelineDesc& d) override {
         auto* p = new VkRenderPipelineImpl;
-        p->layout = makeLayout(d.bindGroupLayouts);
+        p->layout = makeLayout(d.bindGroupLayouts, d.pushConstantBytes);
         auto* vs = static_cast<VkShaderModuleImpl*>(d.vertex);
         auto* fs = static_cast<VkShaderModuleImpl*>(d.fragment);
         VkPipelineShaderStageCreateInfo stages[2] = {};
@@ -814,7 +1071,7 @@ public:
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;   // with the flipped viewport, CCW in the interface's clip space
         rs.lineWidth = 1.0f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-        ms.rasterizationSamples = d.sampleCount == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+        ms.rasterizationSamples = VkSampleCountFlagBits(d.sampleCount);
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         if (d.depth.format != Format::Undefined) {
             ds.depthTestEnable = VK_TRUE;
@@ -895,9 +1152,10 @@ public:
     }
     void destroy(BindGroup* g) override {
         // Descriptor sets may still be referenced by pending commands; the spike frees them only when idle.
-        wait(lastSerial);
+        wait(lastMain);
+        for (int q = 1; q < 3; ++q) if (extra[q].on) wait(extra[q].last);
         auto* x = static_cast<VkBindGroupImpl*>(g);
-        vkFreeDescriptorSets(dev, descPool, 1, &x->set);
+        vkFreeDescriptorSets(dev, x->pool, 1, &x->set);
         delete x;
     }
 
@@ -912,12 +1170,18 @@ public:
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(uploadCmd, &bi));
         uploadOpen = true;
+        // Derived: the uploads overwrite what earlier submissions may still read or write.
+        if (derived) vksync::memoryBarrier(uploadCmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     }
 
     void writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t size) override {
         auto* x = static_cast<VkBufferImpl*>(b);
         if (x->mapped) { memcpy(static_cast<uint8_t*>(x->mapped) + offset, data, size); return; }
         ensureUpload();
+        // Two uploads to one buffer before a submit: the second copy must wait for the first (write after write).
+        if (std::find(uploadDsts.begin(), uploadDsts.end(), x->buffer) != uploadDsts.end())
+            vksync::memoryBarrier(uploadCmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        else uploadDsts.push_back(x->buffer);
         auto* staging = makeBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
         memcpy(staging->mapped, data, size);
         VkBufferCopy r{0, offset, size};
@@ -946,10 +1210,41 @@ public:
         delete staging;
     }
 
+    CommandEncoder* beginCommands(QueueKind k) override {
+        int q = k == QueueKind::Copy ? 1 : k == QueueKind::Compute ? 2 : 0;
+        if (q == 0) return beginCommands();
+        if (!extra[q].on) return nullptr;
+        collect();
+        auto* e = new VkEncoderImpl;
+        e->dev = this;
+        e->derived = derived;
+        e->queue = q;
+        Extra& x = extra[q];
+        if (!x.free.empty()) {
+            e->pool = x.free.back();
+            x.free.pop_back();
+            VK_CHECK(vkResetCommandPool(dev, e->pool, 0));
+        } else {
+            VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+            cpi.queueFamilyIndex = x.family;
+            VK_CHECK(vkCreateCommandPool(dev, &cpi, nullptr, &e->pool));
+        }
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = e->pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1;
+        VK_CHECK(vkAllocateCommandBuffers(dev, &ai, &e->cmd));
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        VK_CHECK(vkBeginCommandBuffer(e->cmd, &bi));
+        return e;
+    }
+
     CommandEncoder* beginCommands() override {
         collect();
         auto* e = new VkEncoderImpl;
         e->dev = this;
+        e->derived = derived;
         if (!freePools.empty()) {
             e->pool = freePools.back();
             freePools.pop_back();
@@ -970,22 +1265,68 @@ public:
         return e;
     }
 
-    SubmitSerial submit(CommandEncoder* ce) override {
+    SubmitSerial submit(CommandEncoder* ce) override { return submit(ce, {}); }
+    SubmitSerial submit(CommandEncoder* ce, std::span<const SubmitSerial> waitFor) override {
         auto* e = static_cast<VkEncoderImpl*>(ce);
+        e->finish();
         VK_CHECK(vkEndCommandBuffer(e->cmd));
+        // Waits on other queues' timelines (same-queue order needs none).
+        std::vector<VkSemaphore> waitSems;
+        std::vector<uint64_t> waitValues;
+        std::vector<VkPipelineStageFlags> waitStages;
+        for (SubmitSerial w : waitFor) {
+            int q = queueOf(w);
+            if (q == e->queue) continue;
+            waitSems.push_back(q == 0 ? timeline : extra[q].timeline);
+            waitValues.push_back(w);
+            waitStages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        }
+        if (e->queue != 0) {   // extra queue: no uploads ride along
+            SubmitSerial serial = ++lastSerial;
+            Extra& x = extra[e->queue];
+            VkTimelineSemaphoreSubmitInfo ts{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+            ts.waitSemaphoreValueCount = uint32_t(waitValues.size());
+            ts.pWaitSemaphoreValues = waitValues.data();
+            ts.signalSemaphoreValueCount = 1;
+            ts.pSignalSemaphoreValues = &serial;
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.pNext = &ts;
+            si.waitSemaphoreCount = uint32_t(waitSems.size());
+            si.pWaitSemaphores = waitSems.data();
+            si.pWaitDstStageMask = waitStages.data();
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &e->cmd;
+            si.signalSemaphoreCount = 1;
+            si.pSignalSemaphores = &x.timeline;
+            VK_CHECK(vkQueueSubmit(x.queue, 1, &si, VK_NULL_HANDLE));
+            x.busy.push_back({e->pool, serial});
+            x.serials.push_back(serial);
+            x.last = serial;
+            delete e;
+            return serial;
+        }
         VkCommandBuffer cmds[2];
         uint32_t count = 0;
         if (uploadOpen) {
+            // Derived: what the uploads wrote is visible to everything after them (the encoder's passes declare
+            // nothing about uploads).
+            if (derived) vksync::memoryBarrier(uploadCmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT);
             VK_CHECK(vkEndCommandBuffer(uploadCmd));
             cmds[count++] = uploadCmd;
         }
         cmds[count++] = e->cmd;
         SubmitSerial serial = ++lastSerial;
+        lastMain = serial;
         VkTimelineSemaphoreSubmitInfo ts{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+        ts.waitSemaphoreValueCount = uint32_t(waitValues.size());
+        ts.pWaitSemaphoreValues = waitValues.data();
         ts.signalSemaphoreValueCount = 1;
         ts.pSignalSemaphoreValues = &serial;
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.pNext = &ts;
+        si.waitSemaphoreCount = uint32_t(waitSems.size());
+        si.pWaitSemaphores = waitSems.data();
+        si.pWaitDstStageMask = waitStages.data();
         si.commandBufferCount = count;
         si.pCommandBuffers = cmds;
         si.signalSemaphoreCount = 1;
@@ -996,6 +1337,7 @@ public:
             // The upload command buffer lives in its own pool, reset once that submission is done.
             uploadSerial = serial;
             uploadOpen = false;
+            uploadDsts.clear();
         }
         delete e;
         return serial;
@@ -1004,6 +1346,21 @@ public:
 
     // Any thread: only waits. Resources are recycled by collect(), on the recording thread (beginCommands).
     void wait(SubmitSerial s) override {
+        // Extra queues (rhi-caps) are driven from the recording thread only, so this branch may recycle.
+        if (int q = (extra[1].on || extra[2].on) ? queueOf(s) : 0) {
+            Extra& x = extra[q];
+            if (s > x.completed) {
+                VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+                wi.semaphoreCount = 1;
+                wi.pSemaphores = &x.timeline;
+                wi.pValues = &s;
+                VK_CHECK(vkWaitSemaphores(dev, &wi, UINT64_MAX));
+                x.completed = s;
+            }
+            collect();
+            return;
+        }
+        if ((extra[1].on || extra[2].on) && s > lastMain) { collect(); return; }   // an extra queue's serial, already complete (and forgotten)
         if (s > completedSerial.load()) {
             VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
             wi.semaphoreCount = 1;
@@ -1028,7 +1385,16 @@ public:
             VK_CHECK(vkResetCommandPool(dev, uploadPool, 0));
             uploadSerial = 0;
         }
-        while (!garbage.empty() && garbage.front().serial <= completedSerial) {
+        for (int q = 1; q < 3; ++q) {
+            Extra& x = extra[q];
+            if (!x.on) continue;
+            uint64_t v = 0;
+            vkGetSemaphoreCounterValue(dev, x.timeline, &v);
+            x.completed = std::max(x.completed, v);
+            while (!x.busy.empty() && x.busy.front().second <= x.completed) { x.free.push_back(x.busy.front().first); x.busy.pop_front(); }
+            while (!x.serials.empty() && x.serials.front() <= x.completed) x.serials.pop_front();
+        }
+        while (!garbage.empty() && doneAll(garbage.front().serial) && !(uploadOpen && garbage.front().serial > lastMain)) {
             auto& g = garbage.front();
             if (g.view) vkDestroyImageView(dev, g.view, nullptr);
             if (g.image) vkDestroyImage(dev, g.image, nullptr);
@@ -1041,10 +1407,11 @@ public:
     const void* mapRead(Buffer* b) override { return static_cast<VkBufferImpl*>(b)->mapped; }
     void unmap(Buffer*) override {}
 
-    bool readTimestamps(std::span<uint64_t> out) override {
-        if (!tsPool) return false;
+    bool readTimestamps(std::span<uint64_t> out) override { return readTimestamps(0, out); }
+    bool readTimestamps(uint32_t first, std::span<uint64_t> out) override {
+        if (!tsPool || first + out.size() > kMaxTimestamps) return false;
         std::vector<uint64_t> raw(out.size() * 2);
-        VkResult r = vkGetQueryPoolResults(dev, tsPool, 0, uint32_t(out.size()), raw.size() * 8, raw.data(), 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        VkResult r = vkGetQueryPoolResults(dev, tsPool, first, uint32_t(out.size()), raw.size() * 8, raw.data(), 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         if (r != VK_SUCCESS && r != VK_NOT_READY) return false;
         for (size_t i = 0; i < out.size(); ++i) out[i] = raw[2 * i + 1] ? uint64_t(double(raw[2 * i]) * tsPeriodNs) : 0;
         return true;
@@ -1105,17 +1472,82 @@ public:
     }
 };
 
+// S3_SYNC_DROP=1 (negative control): states advance but no barrier is recorded; synchronization validation must object.
+void VkEncoderImpl::emitBatch() {
+    static const bool drop = getenv("S3_SYNC_DROP") != nullptr;
+    if (!drop) {
+        // On an extra queue, earlier uses by other queues are ordered by the semaphore the submission waits on; a
+        // barrier here may only name this queue's stages, so foreign source stages become ALL_COMMANDS (this queue's
+        // earlier work) and their attachment accesses are dropped.
+        if (queue == 1) batch.emit(cmd, dev->syncCounters, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        else if (queue == 2)
+            batch.emit(cmd, dev->syncCounters, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_UNIFORM_READ_BIT |
+                           VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        else batch.emit(cmd, dev->syncCounters);
+        return;
+    }
+    vksync::Counters ignored;
+    batch.emitDry(ignored);
+}
+
+void VkEncoderImpl::finish() {
+    if (derived && hostReadPending) {   // copies into CPU-readable buffers are read after wait()
+        vksync::memoryBarrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        hostReadPending = false;
+    }
+}
+
+void VkRenderPassImpl::setBindGroup(uint32_t index, BindGroup* g) {
+    if (enc->derived && std::find(declared.begin(), declared.end(), g) == declared.end()) {
+        enc->dev->errors++;
+        fprintf(stderr, "[vulkan][sync] render pass sets a bind group it did not declare (RenderPassDesc::bindGroups)\n");
+    }
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, index, 1, &static_cast<VkBindGroupImpl*>(g)->set, 0, nullptr);
+}
+void VkComputePassImpl::setBindGroup(uint32_t index, BindGroup* g) {
+    if (enc->derived && std::find(declared.begin(), declared.end(), g) == declared.end()) {
+        enc->dev->errors++;
+        fprintf(stderr, "[vulkan][sync] compute pass sets a bind group it did not declare (ComputePassDesc::bindGroups)\n");
+    }
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, index, 1, &static_cast<VkBindGroupImpl*>(g)->set, 0, nullptr);
+}
+
 RenderPass* VkEncoderImpl::beginRenderPass(const RenderPassDesc& d) {
-    fullBarrier();
+    if (derived) {
+        // Attachments and declared bind groups -> one batched barrier; layouts move only when a use needs another.
+        constexpr VkPipelineStageFlags2 kColor = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        constexpr VkPipelineStageFlags2 kDepth = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        for (const auto& c : d.color) {
+            bool load = c.load == LoadOp::Load;
+            useTexture(static_cast<VkTextureImpl*>(c.texture), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColor,
+                       VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | (load ? VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT : 0), true, !load);
+            if (c.resolveTarget)
+                useTexture(static_cast<VkTextureImpl*>(c.resolveTarget), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColor, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, true, true);
+        }
+        if (d.depth.texture) {
+            auto* t = static_cast<VkTextureImpl*>(d.depth.texture);
+            if (d.depth.readOnly) useTexture(t, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kDepth, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, false, false);
+            else {
+                bool load = d.depth.load == LoadOp::Load;
+                useTexture(t, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, kDepth, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT, true, !load);
+            }
+        }
+        useGroups(d.bindGroups, kStageVertex | kStageFragment);
+        emitBatch();
+    } else {
+        fullBarrier();
+    }
     rp = VkRenderPassImpl{};
     rp.enc = this;
     rp.cmd = cmd;
+    rp.declared.assign(d.bindGroups.begin(), d.bindGroups.end());
     VkRenderingAttachmentInfo colors[8] = {};
     uint32_t w = 0, h = 0;
     for (size_t i = 0; i < d.color.size(); ++i) {
         const auto& c = d.color[i];
         auto* t = static_cast<VkTextureImpl*>(c.texture);
-        transition(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, c.load != LoadOp::Load);
+        if (!derived) transition(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, c.load != LoadOp::Load);
         rp.attachments.push_back(t);
         auto& a = colors[i];
         a.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -1130,7 +1562,7 @@ RenderPass* VkEncoderImpl::beginRenderPass(const RenderPassDesc& d) {
         }
         if (c.resolveTarget) {
             auto* r = static_cast<VkTextureImpl*>(c.resolveTarget);
-            transition(r, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true);
+            if (!derived) transition(r, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true);
             rp.attachments.push_back(r);
             a.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
             a.resolveImageView = r->view;
@@ -1143,7 +1575,7 @@ RenderPass* VkEncoderImpl::beginRenderPass(const RenderPassDesc& d) {
     if (d.depth.texture) {
         auto* t = static_cast<VkTextureImpl*>(d.depth.texture);
         VkImageLayout l = d.depth.readOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-        transition(t, l, !d.depth.readOnly && d.depth.load != LoadOp::Load);
+        if (!derived) transition(t, l, !d.depth.readOnly && d.depth.load != LoadOp::Load);
         rp.attachments.push_back(t);
         depth.imageView = t->view;
         depth.imageLayout = l;
@@ -1170,10 +1602,11 @@ RenderPass* VkEncoderImpl::beginRenderPass(const RenderPassDesc& d) {
 
 void VkRenderPassImpl::end() {
     vkCmdEndRendering(cmd);
+    if (enc->derived) return;   // the next user's declaration decides the barrier and the layout
     for (auto* t : attachments) enc->transition(t, t->rest);
     enc->fullBarrier();
 }
-void VkComputePassImpl::end() { enc->fullBarrier(); }
+void VkComputePassImpl::end() { if (!enc->derived) enc->fullBarrier(); }
 
 // Queue-family ownership transfer of an exported buffer to / from the importing API (VK_KHR_external_memory, issue 4:
 // the special queue family VK_QUEUE_FAMILY_EXTERNAL carries the cache maintenance a hand-off between APIs needs).
@@ -1200,10 +1633,8 @@ void VkEncoderImpl::ownership(Buffer* b, bool release) {
 
 void VkEncoderImpl::writeTimestamp(uint32_t index) {
     if (!dev->tsPool || index >= kMaxTimestamps) return;
-    if (!timestampsReset) {
-        vkCmdResetQueryPool(cmd, dev->tsPool, 0, kMaxTimestamps);
-        timestampsReset = true;
-    }
+    // Each query is reset just before it is written, so frames in flight can own disjoint ranges of the pool.
+    vkCmdResetQueryPool(cmd, dev->tsPool, index, 1);
     vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, dev->tsPool, index);
 }
 
