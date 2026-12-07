@@ -772,7 +772,7 @@ def test_stop_kills_nothing_that_welcomes_as_another_daemon(rt, kind, error, say
     with Fake(rt, "mute-welcome", kind) as fake:
         c = rt.client(sock=fake.path)
         with pytest.raises(error, match=says) as e:
-            c.stop(wait=0.5)
+            c.stop(wait=WAIT)  # a mis-welcome raises at once; the budget only bounds a descheduled fake
         assert type(e.value) is error
         assert fake.proc.poll() is None and not kills(c.events) and not c.started
         assert any(str(fake.path) in line and f"pid {fake.proc.pid}" in line and "nothing was killed" in line
