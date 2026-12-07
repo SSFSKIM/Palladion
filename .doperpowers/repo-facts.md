@@ -1,0 +1,90 @@
+# Repo facts — Palladion
+
+Facts for executors (C1 `FD1`, `FD2`, contract `Y9`). Owned by K0. This file adds
+requirements and never relaxes a plan.
+
+## Bootstrap (once per machine and lock)
+
+- `tools/bootstrap` builds the dependency install for this checkout's lock
+  (`deps.lock` plus `deps.d/*.lock`) at `~/.local/share/palladion-deps/<platform>/<lock hash>/`
+  (root overridable with `$PALLADION_DEPS`). A second run prints the versions and does
+  nothing. It writes nothing in the repository, and worktrees with the same lock share
+  one install. Packages are built once per recipe under `<platform>/pkgs/`. A published
+  install never changes, so a branch that changes the lock leaves every other install
+  usable.
+- A new dependency goes in your own fragment, `deps.d/<child>.lock`, in `deps.lock`'s
+  format. Never edit `deps.lock` itself.
+- `tools/bootstrap --list` shows installs and packages with their sizes.
+  `tools/bootstrap --gc` removes the ones no current checkout's lock uses.
+- Remote machines need it too: `tools/on mini tools/bootstrap`, `tools/on l4 tools/bootstrap`.
+  Run it as its own `tools/on` call: the environment of one call is fixed when the call starts.
+
+## Environment, build, test
+
+- Every command runs inside `tools/env` (`tools/env <cmd>`, or `eval "$(tools/env --print)"`).
+  It puts the install, the venv's `python3`/`pytest`, the pinned `cmake`/`ninja` (Linux),
+  `slangc`, `flatc`, `ffmpeg` and `$VULKAN_SDK` on the paths, and puts `python/` and
+  `python/palladion_materializer/src` on `PYTHONPATH`.
+- Build: `tools/env cmake --preset release && tools/env cmake --build --preset release`.
+  The sanitizer build is the `sanitize` preset (address and undefined-behaviour).
+  Build directories are `build/<preset>/`.
+- Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
+  GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
+- Each directory's `CMakeLists.txt` uses `pld_library`, `pld_test` and
+  `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
+  `CMakeLists.txt` or `cmake/`.
+- All C, C++ and Objective-C++ code compiles with `-ffp-contract=off -fno-fast-math` (root `I3`).
+- Linux builds and CPU tests run on the L4: `tools/on l4 '<command line>'`. It syncs this
+  worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
+  works for `tools/on mini` (the Metal Mac).
+
+## Gate
+
+- `tools/gate list` shows the jobs. `tools/gate run <job|group>... [--host h1,h2]` runs them.
+  Logs and artifacts go to `~/.local/share/palladion-gate/runs/<id>/`, never into the repository.
+- Hosts (`ci/hosts.toml`):
+  - `mac`: the mini over ssh.
+  - `mini`: the same machine, for runs that must happen there.
+  - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
+  - `l4`: the L4's GPU.
+  - `cross`: comparisons over other hosts' artifacts, on the L4.
+- Jobs are `[[job]]` entries in your own `ci/jobs.d/<child>.toml`. Several files may add
+  entries to one job name. Group membership is set with `groups = ["premerge"]` or
+  `["xbackend"]`. A cross-host comparison is a job on `cross` with
+  `consumes = [{ job = "<job>", hosts = ["mac", "l4"] }]`. It reads
+  `$PALLADION_GATE_INPUTS/<job>/<host>/`.
+- Fixed job names (`FD2`): `build`, `build-sanitize`, `unit`, `unit-sanitize`, `rhi-battery`,
+  `typeset-corpus`, `reference`, `examples`, `replay`, `encode-check`.
+  Fixed groups: `premerge` and `xbackend`.
+- `examples` runs every scene in `examples/SUPPORTED` as
+  `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
+  not a job.
+- A timed job takes the machine's measurement lock (`~/locks/measure`) and records the load average.
+
+## Landing
+
+1. Push the branch and open a pull request into `main`.
+2. Before landing:
+   - merge `main` into the branch and push;
+   - get a clean milestone review;
+   - with a clean worktree at the pushed head, run `tools/gate run premerge --post`. It
+     sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
+     on that exact commit;
+   - wait for the hosted check `premerge (linux)`.
+3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
+   - a main checkout with changes, or a local `main` ahead of `origin/main`;
+   - a head missing any green premerge context;
+   - a head that lacks a commit of `origin/main` touching anything outside `docs/`.
+   It merges with a merge commit pinned to the tested head.
+4. When the L4 is down, `--owe l4` lands without that context. The debt is written on the
+   pull request and must be cleared before the child closes.
+5. Documents go to `main` directly under the same lock:
+   `lockf -t 300 /Users/new/Developer/GitHub/Palladion/.git/palladion-land.lock <command>`.
+
+## Public repository
+
+- No session approves a fork's workflow run. A fork controls its own copy of the
+  workflow, and an approval gives it the hosted runners' compute.
+- Nothing the gate posts, and nothing a workflow prints or uploads, carries a machine's
+  hostname or address (beyond the aliases `mini` and `palladion-l4`), a token, an account
+  identifier or the environment.
