@@ -36,9 +36,16 @@ set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEP
 file(GLOB _pld_lock_fragments CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/deps.d/*.lock")
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_pld_lock_fragments})
 if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INSTALL STREQUAL PALLADION_INSTALL)
-  message(FATAL_ERROR
-    "This build directory was configured against ${PALLADION_CONFIGURED_INSTALL}; the lock now names "
-    "${PALLADION_INSTALL}. Run tools/bootstrap if needed, then reconfigure with `cmake --preset <name> --fresh`.")
+  # Forget every cached path into the old install's packages so find_package
+  # looks again (packages are immutable, so only a changed one moves).
+  get_filename_component(_pld_platform_root "${PALLADION_CONFIGURED_INSTALL}" DIRECTORY)
+  get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
+  foreach(v IN LISTS _pld_cache_vars)
+    if(NOT v MATCHES "^CMAKE_" AND "${${v}}" MATCHES "^${_pld_platform_root}/")
+      unset(${v} CACHE)
+    endif()
+  endforeach()
+  message(STATUS "The lock changed since this build directory was configured: dependencies found again")
 endif()
 set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
 

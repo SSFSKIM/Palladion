@@ -1,0 +1,194 @@
+"""tools/land: lands only a green, up-to-date pull request head, under the lock."""
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from conftest import REPO, sh, write
+
+HOSTS = """
+[host.mac]
+ssh = "mini"
+status = "premerge (mac)"
+[host.linux]
+ci = "ubuntu-22.04"
+"""
+GREEN = {"premerge (mac)": "success"}
+GREEN_CHECKS = {"premerge (linux)": "success"}
+
+
+class World:
+    def __init__(self, tmp: Path):
+        self.tmp = tmp
+        self.origin = tmp / "origin.git"
+        self.main = tmp / "main"
+        self.state = tmp / "gh.json"
+        bindir = tmp / "bin"
+        bindir.mkdir()
+        shutil.copy(REPO / "tools/tests/fake_gh.py", bindir / "gh")
+        (bindir / "gh").chmod((bindir / "gh").stat().st_mode | stat.S_IEXEC)
+        self.env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_GH_STATE": str(self.state),
+                    "PALLADION_LAND_LOCK_TIMEOUT": "20"}
+        self.env.pop("PALLADION_LAND_LOCKED", None)
+        sh("git", "init", "-q", "--bare", "-b", "main", str(self.origin), cwd=tmp)
+        sh("git", "clone", "-q", str(self.origin), str(self.main), cwd=tmp)
+        self.config(self.main)
+        shutil.copytree(REPO / "tools", self.main / "tools", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        write(self.main, "ci/hosts.toml", HOSTS)
+        write(self.main, "ci/jobs.d/k0.toml", '[[job]]\nname = "unit"\nhosts = ["mac", "linux"]\nrun = "true"\n'
+                                              'groups = ["premerge"]\n')
+        write(self.main, "deps.lock", "schema = 1\n")
+        write(self.main, "src.txt", "base\n")
+        write(self.main, "docs/notes.md", "notes\n")
+        self.commit(self.main, "base")
+        sh("git", "push", "-q", "origin", "main", cwd=self.main)
+        self.state.write_text(json.dumps({"origin": str(self.origin), "prs": [], "statuses": {}, "checks": {},
+                                          "comments": []}))
+
+    @staticmethod
+    def config(repo):
+        sh("git", "config", "user.email", "t@example.invalid", cwd=repo)
+        sh("git", "config", "user.name", "t", cwd=repo)
+
+    @staticmethod
+    def commit(repo, msg):
+        sh("git", "add", "-A", cwd=repo)
+        sh("git", "commit", "-q", "-m", msg, cwd=repo)
+        return sh("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+
+    def gh_state(self):
+        return json.loads(self.state.read_text())
+
+    def set_state(self, s):
+        self.state.write_text(json.dumps(s))
+
+    def branch(self, name, path="file.txt", text="x\n"):
+        """A worktree with one commit, pushed, with an open pull request."""
+        wt = self.tmp / name
+        sh("git", "worktree", "add", "-q", "-b", name, str(wt), "origin/main", cwd=self.main)
+        write(wt, path, text)
+        self.commit(wt, f"work on {name}")
+        s = self.gh_state()
+        n = len(s["prs"]) + 1
+        s["prs"].append({"number": n, "branch": name, "state": "OPEN"})
+        self.set_state(s)
+        return self.push(wt, name)
+
+    def push(self, wt, name):
+        n = next(p["number"] for p in self.gh_state()["prs"] if p["branch"] == name)
+        sh("git", "push", "-q", "-f", "origin", f"HEAD:refs/heads/{name}", f"HEAD:refs/pull/{n}/head", cwd=wt)
+        return wt, sh("git", "rev-parse", "HEAD", cwd=wt).stdout.strip()
+
+    def green(self, sha, statuses=GREEN, checks=GREEN_CHECKS):
+        s = self.gh_state()
+        s["statuses"][sha] = dict(statuses)
+        s["checks"][sha] = dict(checks)
+        self.set_state(s)
+
+    def land(self, wt, *args):
+        return subprocess.run([str(wt / "tools/land"), *args], cwd=wt, capture_output=True, text=True, env=self.env)
+
+    def origin_main(self):
+        return sh("git", "--git-dir", str(self.origin), "rev-parse", "main", cwd=self.tmp).stdout.strip()
+
+
+@pytest.fixture
+def world(tmp_path):
+    return World(tmp_path)
+
+
+def test_lands_a_green_head_with_a_merge_commit_and_levels_local_main(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    r = world.land(wt, "a")
+    assert r.returncode == 0, r.stderr + r.stdout
+    merged = world.origin_main()
+    parents = sh("git", "--git-dir", str(world.origin), "rev-list", "--parents", "-n1", merged, cwd=world.tmp).stdout.split()
+    assert parents[2] == head  # a real merge commit, pinned to the tested head
+    assert sh("git", "rev-parse", "main", cwd=world.main).stdout.strip() == merged
+
+
+def test_refuses_without_every_context_green_and_owe_excuses_one(world):
+    wt, head = world.branch("a")
+    world.green(head, statuses={})
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "premerge (mac) (absent)" in r.stderr
+    r = world.land(wt, "a", "--owe", "mac")
+    assert r.returncode == 0, r.stderr
+    assert "Owed: premerge (mac)" in r.stdout
+    assert world.gh_state()["comments"][0][1].startswith("Owed: premerge (mac)")
+
+
+def test_second_candidate_on_one_tip_waits_until_it_merged_main_and_passed_again(world):
+    wt_a, head_a = world.branch("a", "a.txt")
+    wt_b, head_b = world.branch("b", "b.txt")
+    world.green(head_a)
+    world.green(head_b)
+    assert world.land(wt_a, "a").returncode == 0
+    r = world.land(wt_b, "b")
+    assert r.returncode != 0 and "changes outside docs/" in r.stderr and "a.txt" in r.stderr
+    sh("git", "fetch", "-q", "origin", cwd=wt_b)
+    sh("git", "merge", "-q", "--no-edit", "origin/main", cwd=wt_b)
+    wt_b, head_b2 = world.push(wt_b, "b")
+    r = world.land(wt_b, "b")
+    assert r.returncode != 0 and "not green" in r.stderr  # the merged head has not passed yet
+    world.green(head_b2)
+    r = world.land(wt_b, "b")
+    assert r.returncode == 0, r.stderr
+
+
+def test_commits_on_main_that_touch_only_docs_do_not_force_a_retest(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    write(world.main, "docs/notes.md", "more notes\n")
+    world.commit(world.main, "docs only")
+    sh("git", "push", "-q", "origin", "main", cwd=world.main)
+    r = world.land(wt, "a")
+    assert r.returncode == 0, r.stderr
+
+
+def test_refuses_a_dirty_or_ahead_main_checkout_and_fast_forwards_a_behind_one(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    write(world.main, "src.txt", "edited\n")
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "uncommitted changes" in r.stderr
+    world.commit(world.main, "local only")
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "origin/main lacks" in r.stderr
+    sh("git", "reset", "-q", "--hard", "HEAD~1", cwd=world.main)
+    # origin moves ahead (docs only) without the main checkout: land fast-forwards it first
+    other = world.tmp / "other"
+    sh("git", "clone", "-q", str(world.origin), str(other), cwd=world.tmp)
+    World.config(other)
+    write(other, "docs/x.md", "x\n")
+    World.commit(other, "docs elsewhere")
+    sh("git", "push", "-q", "origin", "main", cwd=other)
+    r = world.land(wt, "a")
+    assert r.returncode == 0, r.stderr
+    assert "fast-forwarded local main" in r.stdout
+
+
+@pytest.mark.skipif(not shutil.which("lockf") and not shutil.which("flock"), reason="no lock tool")
+def test_concurrent_lands_serialize_on_the_lock(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    lock = world.main / ".git" / "palladion-land.lock"
+    tool = ["lockf", "-k", str(lock)] if shutil.which("lockf") else ["flock", str(lock)]
+    holder = subprocess.Popen([*tool, "sleep", "4"])
+    try:
+        time.sleep(0.5)
+        env = {**world.env, "PALLADION_LAND_LOCK_TIMEOUT": "1"}
+        r = subprocess.run([str(wt / "tools/land"), "a", "--dry-run"], cwd=wt, capture_output=True, text=True, env=env)
+        assert r.returncode != 0  # could not take the lock within a second
+        t0 = time.time()
+        r = world.land(wt, "a")  # waits for the holder, then lands
+        assert r.returncode == 0, r.stderr
+        assert time.time() - t0 > 1.5
+    finally:
+        holder.wait()

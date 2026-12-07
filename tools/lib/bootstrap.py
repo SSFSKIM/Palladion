@@ -34,7 +34,7 @@ PLATFORMS = ("macos-arm64", "linux-x86_64")
 KNOWN_KEYS = {
     "name", "version", "kind", "platforms", "url", "sha256", "strip", "subdir", "exclude",
     "bin", "path", "prefix_path", "env", "env_prepend", "args", "extra_args", "source_subdir",
-    "after", "python", "packages", "seed_env", "seed_check", *PLATFORMS,
+    "after", "python", "packages", "seed_env", "seed_check", "prefix_dirs", *PLATFORMS,
 }
 
 
@@ -383,11 +383,13 @@ def write_view(ctx: Ctx, deps: list[dict], hashes: dict, lock_hash: str, dest: P
                 raise SystemExit(f"{d['name']}: bin entry {b} does not exist in {p}")
             link.symlink_to(p / b)
         path_dirs += [str(p / x) for x in d.get("path", [])]
-        if d.get("prefix_path", True):
-            prefixes.append(str(p))
-        for sub in ("lib/pkgconfig", "share/pkgconfig"):
-            if (p / sub).is_dir():
-                pcs.append(str(p / sub))
+        for pd in d.get("prefix_dirs", ["."]):
+            q = (p / pd).resolve() if pd != "." else p
+            if d.get("prefix_path", True):
+                prefixes.append(str(q))
+            for sub in ("lib/pkgconfig", "share/pkgconfig"):
+                if (q / sub).is_dir():
+                    pcs.append(str(q / sub))
         for k, v in d.get("env", {}).items():
             env[k] = ctx.template(v, p)
         for k, v in d.get("env_prepend", {}).items():

@@ -1,0 +1,182 @@
+"""tools/gate: job files, plans, dependencies, cross-host consumption, failure."""
+
+import json
+import os
+import subprocess
+
+import pytest
+from conftest import REPO, sh, write
+
+HOSTS = """
+[host.a]
+description = "first"
+[host.b]
+description = "second"
+[host.c]
+description = "where comparisons run"
+"""
+
+
+def gate(root, *args, check=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    return subprocess.run([str(root / "tools/gate"), *args], cwd=root, capture_output=True, text=True, env=env,
+                          check=check)
+
+
+def run(root, tmp_path, *args):
+    rd = tmp_path / "run"
+    r = gate(root, "run", *args, "--as", "a,b,c", "--run-dir", str(rd))
+    summary = json.loads((rd / "summary.json").read_text()) if (rd / "summary.json").exists() else None
+    status = {(n["job"], n["host"]): n["status"] for n in summary["nodes"]} if summary else {}
+    return r, status, rd
+
+
+@pytest.fixture
+def repo(checkout):
+    write(checkout, "ci/hosts.toml", HOSTS)
+    return checkout
+
+
+def test_list_shows_entries_from_several_files(repo):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        run = "true"
+        groups = ["premerge"]
+    """)
+    write(repo, "ci/jobs.d/k1.toml", """
+        [[job]]
+        name = "unit"
+        hosts = ["a", "b"]
+        run = "echo k1"
+    """)
+    r = gate(repo, "list", "--json", check=True)
+    data = json.loads(r.stdout)
+    assert [e["source"] for e in data["jobs"]["unit"]] == ["ci/jobs.d/k0.toml", "ci/jobs.d/k1.toml"]
+    assert data["groups"] == {"premerge": ["unit"]}
+
+
+def test_every_entry_of_a_job_runs_and_a_failure_fails_the_run(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["a"]
+        run = 'echo built > "$PALLADION_ARTIFACTS/out.txt"'
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        needs = ["build"]
+        run = 'test -f "$PALLADION_ARTIFACTS/../../build/artifacts/out.txt"'
+    """)
+    write(repo, "ci/jobs.d/k1.toml", """
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        run = "echo k1 ran; exit 3"
+        [[job]]
+        name = "after"
+        hosts = ["a"]
+        needs = ["unit"]
+        run = "true"
+    """)
+    r, status, rd = run(repo, tmp_path, "unit", "after")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert status == {("build", "a"): "pass", ("unit", "a"): "fail", ("after", "a"): "skip"}
+    log = (rd / "a" / "unit" / "log.txt").read_text()
+    assert "k1 ran" in log  # the k0 entry passed, the k1 entry ran and failed
+    assert "exit 3 (ci/jobs.d/k1.toml)" in r.stdout
+
+
+def test_consumes_artifacts_of_one_job_from_two_hosts(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "produce"
+        hosts = ["a", "b"]
+        run = 'echo "$PALLADION_GATE_HOST" > "$PALLADION_ARTIFACTS/host.txt"'
+        [[job]]
+        name = "compare"
+        hosts = ["c"]
+        consumes = [{ job = "produce", hosts = ["a", "b"] }]
+        groups = ["xbackend"]
+        run = 'test "$(cat $PALLADION_GATE_INPUTS/produce/a/host.txt)" = a && test "$(cat $PALLADION_GATE_INPUTS/produce/b/host.txt)" = b'
+    """)
+    r, status, _ = run(repo, tmp_path, "xbackend")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert status == {("compare", "c"): "pass", ("produce", "a"): "pass", ("produce", "b"): "pass"}
+
+
+def test_consumer_is_skipped_when_a_consumed_host_is_not_run(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "produce"
+        hosts = ["a", "b"]
+        run = "true"
+        [[job]]
+        name = "compare"
+        hosts = ["c"]
+        consumes = [{ job = "produce", hosts = ["a", "b"] }]
+        run = "true"
+    """)
+    r, status, _ = run(repo, tmp_path, "compare", "--host", "a,c")
+    assert status[("compare", "c")] == "skip"
+    assert "b is not among the hosts run" in r.stdout
+    r, status, _ = run(repo, tmp_path, "compare", "--host", "a,c", "--strict")
+    assert r.returncode == 1
+
+
+def test_timeout_fails_the_job(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "slow"
+        hosts = ["a"]
+        timeout = 0.02
+        run = "sleep 30"
+    """)
+    r, status, _ = run(repo, tmp_path, "slow")
+    assert r.returncode == 1 and status[("slow", "a")] == "fail"
+    assert "timed out" in r.stdout
+
+
+def test_resume_skips_nodes_that_already_passed(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "once"
+        hosts = ["a"]
+        run = 'echo x >> "$HOME_COUNTER"'
+    """)
+    counter = tmp_path / "count"
+    os.environ["HOME_COUNTER"] = str(counter)
+    try:
+        run(repo, tmp_path, "once")
+        r, status, _ = run(repo, tmp_path, "once", "--resume")
+    finally:
+        del os.environ["HOME_COUNTER"]
+    assert status[("once", "a")] == "pass"
+    assert counter.read_text().count("x") == 1
+
+
+@pytest.mark.parametrize("text, message", [
+    ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimout = 3\n', "unknown keys"),
+    ('[[job]]\nname = "x"\nhosts = ["zz"]\nrun = "true"\n', "unknown host"),
+    ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nneeds = ["nope"]\n', "needs unknown job"),
+    ('[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\nconsumes = [{job = "x", hosts = ["b"]}]\n', "does not run"),
+    ('[[job]]\nname = "premerge"\nhosts = ["a"]\nrun = "true"\ngroups = ["premerge"]\n', "both a group and a job"),
+])
+def test_job_file_mistakes_are_named(repo, text, message):
+    write(repo, "ci/jobs.d/bad.toml", text)
+    r = gate(repo, "list")
+    assert r.returncode != 0 and message in r.stderr
+
+
+def test_committed_workflow_matches_the_generator():
+    r = subprocess.run([str(REPO / "tools/gate"), "ci-workflow", "--check"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_real_job_files_load():
+    r = subprocess.run([str(REPO / "tools/gate"), "list", "--json"], capture_output=True, text=True, check=True)
+    data = json.loads(r.stdout)
+    for job in ("build", "build-sanitize", "unit", "unit-sanitize", "examples"):
+        assert job in data["jobs"]
+    assert set(data["groups"]["premerge"]) >= {"build", "build-sanitize", "unit", "unit-sanitize", "examples"}
