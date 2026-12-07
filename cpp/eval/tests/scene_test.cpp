@@ -1198,8 +1198,9 @@ TEST(SceneEvaluation, ACurvesToleranceCountsStretchAlongWorldZ) {
   // counts, so it is not flattened at the tolerance of an unscaled curve.
   for (bool varies : {false, true}) {
     Package s;
+    s.camera();
     const E t = s.b.param(0);
-    const auto card = s.group();
+    const auto card = s.group(0, S::Embedding::PlanarInWorld);
     s.base(card, P::Rotation, constant({std::numbers::sqrt2 / 2, 0, 0, std::numbers::sqrt2 / 2}));
     s.base(card, P::Scale, constant({1, 1e5, 1}));
     const E phase = varies ? s.b.time() * 0.0 : s.b.constant(0.0);
@@ -1214,6 +1215,28 @@ TEST(SceneEvaluation, ACurvesToleranceCountsStretchAlongWorldZ) {
     for (std::size_t k = 1; k < p.points.size(); k += 2) hi = std::max(hi, p.points[k] * 1e5);
     EXPECT_GT(hi, 0.999) << varies;
   }
+}
+
+TEST(SceneEvaluation, AnOverlayCurvesToleranceIsThroughItsTwoDAffine) {
+  // A Screen overlay draws through the 2D affine of its world transform (x and y
+  // rows only). (t, 0.01 sin(128 pi t)) turned by the quaternion (0.5, 0.5, 0.5,
+  // 0.5), which takes local y to world z, and scaled 1e4 along local y: its affine
+  // is line-like, so the scale along z must not shrink its tolerance (sampling it
+  // 1e4 times finer would exceed the bisections and refuse the frame).
+  Package s;
+  s.camera();
+  const E t = s.b.param(0);
+  const auto group = s.group();
+  s.base(group, P::Rotation, constant({0.5, 0.5, 0.5, 0.5}));
+  s.base(group, P::Scale, constant({1, 1e4, 1}));
+  const auto plot = s.curve(group, t, sin(t * (128 * std::numbers::pi)) * 0.01, 0, 1);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_TRUE(e->evaluate(0).nodes[plot].geometry.path->complete);
+  ir::Diagnostics d;
+  EXPECT_TRUE(e->snapshot(0, 1, d)) << messages(d);
 }
 
 TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {

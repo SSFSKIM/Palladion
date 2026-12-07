@@ -1069,13 +1069,15 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
     n.geometry = p.geometry;
     Bounds local_bounds = p.local_bounds;
     if (p.curve) {
-      // The frame tolerance in local units, through the largest stretch of the world
-      // transform's map of local x and y into world x, y and z (its largest singular
-      // value: a card turned about X stretches the curve along Z; overlay content's
-      // z row is zero), rounded down to a power of two (never coarser; a few
-      // samplings per curve however the scale moves).
-      const double* u = &n.world[0];  // the images of local x and y: columns 0 and 1
-      const double* v = &n.world[4];
+      // The frame tolerance in local units, through the largest stretch (singular
+      // value) of the map the content is drawn through, rounded down to a power of
+      // two (never coarser; a few samplings per curve however the scale moves). A
+      // Screen overlay is drawn through its world transform's 2D affine, the x and
+      // y rows; card and in-world content through the map of local x and y into
+      // world x, y and z (a card turned about X stretches the curve along Z).
+      const double z = p.embedding == S::Embedding::Screen ? 0.0 : 1.0;
+      const double u[3] = {n.world[0], n.world[1], z * n.world[2]};  // the image of local x
+      const double v[3] = {n.world[4], n.world[5], z * n.world[6]};  // and of local y
       const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
       const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
       const double tr = uu + vv, det = uu * vv - uv * uv;
