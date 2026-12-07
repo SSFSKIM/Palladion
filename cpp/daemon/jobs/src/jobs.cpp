@@ -80,20 +80,25 @@ Gpu& gpu() {
 
 std::uint32_t backend_errors(Gpu& g) { return std::max(g.errors.load(), g.device->errorCount()); }
 
-dl::RenderDelegate& delegate_for(Gpu& g, const W::RenderSettings* s, ir::Diagnostics& d) {
+// The request's preset resolved against this device, before any renderer is made for it.
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
   const std::string name = s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(name, g.device->caps(), w, h, &error);
   if (!preset) throw JobError("preset " + name + ": " + error);
-  const std::string key = preset->key.hex();
+  return std::move(*preset);
+}
+
+dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d) {
+  const std::string key = preset.key.hex();
   auto it = std::find_if(g.delegates.begin(), g.delegates.end(), [&](const auto& e) { return e.first == key; });
   if (it != g.delegates.end()) {
     std::rotate(g.delegates.begin(), it, it + 1);
   } else {
     if (g.delegates.size() >= Gpu::kDelegates) g.delegates.pop_back();  // before the new one takes its memory
     render::frame::FrameOptions o;
-    g.delegates.emplace(g.delegates.begin(), key, std::make_unique<dl::RenderDelegate>(*g.device, std::move(*preset), o));
+    g.delegates.emplace(g.delegates.begin(), key, std::make_unique<dl::RenderDelegate>(*g.device, std::move(preset), o));
   }
   (void)d;
   return *g.delegates.front().second;
@@ -296,7 +301,7 @@ JobReply render_job(const JobRequest& q) {
   const fs::path out = resolve(q, r.out(), "output directory");
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, r.settings(), d);
+  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
 
@@ -404,8 +409,8 @@ JobReply sheet_job(const JobRequest& q) {
 
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, r.settings(), d);
-  const auto& settings = *delegate.preset().table.settings;
+  rhi::ResolvedPreset preset = resolve_preset(g, r.settings());
+  const auto& settings = *preset.table.settings;
   // In 64 bits, and bounded before anything is allocated: the cell's height follows the output's
   // aspect, which a narrow portrait size makes as large as it likes.
   const double cell_h = std::max(1.0, std::round(double(cw) * settings.output_height / std::max(1u, settings.output_width)));
@@ -415,6 +420,8 @@ JobReply sheet_job(const JobRequest& q) {
     throw JobError("the sheet would be larger than " + std::to_string(kSheetSide) + " pixels a side or " +
                    std::to_string(kSheetPixels) + " pixels: ask for fewer or narrower cells");
   const std::uint32_t ch = std::uint32_t(cell_h), sw = std::uint32_t(sw64), sh = std::uint32_t(sh64);
+  // Only a sheet that can be made takes (or evicts) a renderer.
+  dl::RenderDelegate& delegate = delegate_for(g, std::move(preset), d);
   std::vector<std::uint8_t> sheet(std::size_t(sw) * sh * 3, 48);
   std::uint32_t index = 0;
   try {
@@ -570,7 +577,7 @@ JobReply pick_job(const JobRequest& q) {
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, r.settings(), d);
+  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   std::vector<std::uint32_t> entity;
   std::uint32_t width = 0, height = 0;
   try {
@@ -655,7 +662,8 @@ JobReply blobs_job(const JobRequest& q) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw JobError("cannot read the package " + path.string());
     bytes.assign(std::istreambuf_iterator<char>(in), {});
-    c = ir::parse_container(bytes, ir::Verify::Structure, d);
+    // Full: a built container whose package hash describes its IR, as the other readers require.
+    c = ir::parse_container(bytes, ir::Verify::Full, d);
     // The build path's semantic checks (a blob with a digest, the table sorted), which
     // list_blobs relies on.
     if (c && (!ir::check_structure(*c->package(), d) || !same_package(r.package_hash(), c->package_hash, d))) c.reset();
@@ -694,7 +702,9 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, sheet_job);
   registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
   registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job);
-  registry.add_flatbuffer<W::DumpRequest>("dump", Replay::Yes, dump_job);
+  // No: a dump writes each node's provenance (file, line), which the package hash leaves out,
+  // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
+  registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job);
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job);
 }

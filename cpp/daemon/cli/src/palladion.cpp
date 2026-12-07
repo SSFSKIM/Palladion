@@ -162,6 +162,12 @@ std::string package_hash(const Args& a) {
 }
 
 // The descriptors of a keys request's frames file, in order.
+// A descriptor's frame from its literal as written (a double has already rounded 1e-400 to 0).
+std::optional<std::int64_t> descriptor_frame(const cli::json::Value& fr) {
+  if (fr.type != cli::json::Value::Type::Number) return std::nullopt;
+  return cli::args::integer(fr.text);
+}
+
 std::vector<cli::json::Value> descriptors(const fs::path& file) {
   std::ifstream f(file);
   if (!f) throw Usage("cannot read the frames file " + file.string());
@@ -175,7 +181,7 @@ std::vector<cli::json::Value> descriptors(const fs::path& file) {
     const auto* ver = d.get("v");
     const auto* fr = d.get("frame");
     if (d.type != cli::json::Value::Type::Object || !ver || ver->type != cli::json::Value::Type::Number ||
-        ver->number != 1 || !fr || fr->type != cli::json::Value::Type::Number || !cli::args::integral(fr->number))
+        ver->number != 1 || !fr || !descriptor_frame(*fr))
       throw Usage(file.string() + ": each descriptor is {\"v\": 1, \"frame\": <integer>}");
   }
   return v->items;
@@ -297,7 +303,7 @@ int keys(cli::Client& c, const Args& a) {
   if (a.frames.empty()) throw Usage("palladion keys needs --frames FILE");
   const std::vector<cli::json::Value> ds = descriptors(a.frames);
   std::vector<std::int64_t> frames;
-  for (const auto& d : ds) frames.push_back(*cli::args::integral(d.get("frame")->number));
+  for (const auto& d : ds) frames.push_back(*descriptor_frame(*d.get("frame")));
   if (frames.empty()) {
     std::printf("{\"render_epoch\": null, \"preset_key\": null, \"frames\": []}\n");
     return kOk;

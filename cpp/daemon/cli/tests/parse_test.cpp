@@ -46,11 +46,12 @@ TEST(CliArgs, Seconds) {
   for (const char* bad : {"-1", "inf", "nan", "1e999", "3s", "", " 1", "0x10"}) EXPECT_FALSE(args::seconds(bad)) << bad;
 }
 
-TEST(CliArgs, IntegralBeforeConversion) {
-  EXPECT_EQ(args::integral(42.0), 42);
-  EXPECT_EQ(args::integral(-9223372036854775808.0), std::numeric_limits<std::int64_t>::min());
-  for (double bad : {0.5, 9223372036854775808.0, 1e300, -1e300, std::nan(""), HUGE_VAL})
-    EXPECT_FALSE(args::integral(bad)) << bad;
+TEST(CliArgs, IntegerFromTheLiteral) {
+  EXPECT_EQ(args::integer("42"), 42);
+  EXPECT_EQ(args::integer("-3"), -3);
+  EXPECT_EQ(args::integer("-9223372036854775808"), std::numeric_limits<std::int64_t>::min());
+  for (const char* bad : {"1e-400", "0.5", "1e3", "9223372036854775808", "-", "", "+1", "--1", "1.0"})
+    EXPECT_FALSE(args::integer(bad)) << bad;
 }
 
 TEST(CliArgs, PackageHashFromTheHeader) {

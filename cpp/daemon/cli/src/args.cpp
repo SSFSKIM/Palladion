@@ -66,11 +66,12 @@ std::optional<double> seconds(std::string_view text) {
   return v;
 }
 
-std::optional<std::int64_t> integral(double v) {
-  // [-2^63, 2^63): both bounds are exact doubles, so the comparison precedes any conversion.
-  if (!std::isfinite(v) || v != std::trunc(v) || v < -9223372036854775808.0 || v >= 9223372036854775808.0)
-    return std::nullopt;
-  return std::int64_t(v);
+std::optional<std::int64_t> integer(std::string_view text) {
+  if (text.empty() || text[0] != '-') return whole(text);
+  text.remove_prefix(1);
+  if (text == "9223372036854775808") return std::numeric_limits<std::int64_t>::min();
+  const std::optional<std::int64_t> v = whole(text);
+  return v ? std::optional<std::int64_t>(-*v) : std::nullopt;
 }
 
 std::optional<std::string> package_hash(const std::filesystem::path& file, std::string& error) {

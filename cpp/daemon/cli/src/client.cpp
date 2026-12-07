@@ -725,13 +725,16 @@ Reply Client::call(const std::string& job, std::span<const std::uint8_t> payload
     sizes.push_back(r.size());
   }
   for (;;) {
-    connect();
-    const std::uint64_t request = ++request_;
+    // Encoded before connecting, so a request over the limit connects to nothing and starts
+    // nothing; connect() does not change the request number.
+    const std::uint64_t request = request_ + 1;
     const std::vector<std::uint8_t> frame = submit(request, job, o_.roots, payload, sizes);
     if (frame.size() - ipc::kHeaderSize > ipc::kMaxMessageBytes)
       throw DaemonError(K::Protocol, "the request for job " + job + " is " + std::to_string(frame.size() - ipc::kHeaderSize) +
                                          " bytes, over the limit of " + std::to_string(ipc::kMaxMessageBytes) +
                                          "; nothing was sent");
+    connect();
+    request_ = request;
     bool lost = false, running = false;
     try {
       try {

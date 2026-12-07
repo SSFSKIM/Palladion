@@ -629,12 +629,12 @@ def test_resources_travel_whole_and_in_order(rt):
     assert r["resources"] == [2, 0, 4] and r["resources_hex"] == ["6162", "", "63646566"], r
 
 
-@pytest.mark.parametrize("payload, connects", [(protocol.MAX_MESSAGE + 1, False), (protocol.MAX_MESSAGE - 64, True)],
+@pytest.mark.parametrize("payload", [protocol.MAX_MESSAGE + 1, protocol.MAX_MESSAGE - 64],
                          ids=["payload over the limit", "payload under it, request over it"])
-def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt, payload, connects):
+def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt, payload):
     # The fake daemon greets and records every byte that follows the Hello until the client
-    # closes. A payload that alone is over the limit is refused before connecting; one whose
-    # request is over it only with its framing, after the Hello and before the Submit.
+    # closes. Both requests are refused before the client connects at all, so neither can start
+    # a daemon or meet a connection failure first.
     path = rt.dir / "count.sock"
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(path))
@@ -670,7 +670,7 @@ def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt, payload, 
         server.close()
     assert not failures, failures
     assert r["kind"] == "ProtocolError" and "over the limit" in r["error"] and "nothing was sent" in r["error"], r
-    assert after_hello == ([0] if connects else []), after_hello
+    assert after_hello == [], after_hello
 
 
 def test_a_root_that_is_not_absolute_is_refused_and_nothing_is_sent(rt):

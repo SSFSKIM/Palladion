@@ -25,8 +25,9 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> point(std::string_view te
 /// A finite, non-negative number of seconds, the whole token.
 std::optional<double> seconds(std::string_view text);
 
-/// A JSON number that is an integer int64 holds exactly (a frame descriptor's frame).
-std::optional<std::int64_t> integral(double v);
+/// An integer literal as written (an optional '-', then digits) that int64 holds: a frame
+/// descriptor's frame, read from the JSON literal rather than from a double that has rounded it.
+std::optional<std::int64_t> integer(std::string_view text);
 
 /// The package hash in a built .pldn's container header (BuildReply.package_hash), as 64
 /// lowercase hex digits; nothing, with `error` set, for a file that is not a built package.
