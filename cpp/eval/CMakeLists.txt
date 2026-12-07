@@ -1,10 +1,11 @@
 # cpp/eval/ — owner K1 (C1 FD2): ExprIR's operation table and CPU evaluators (value,
 # derivative, interval, f32 bound), the plot-break helper, and what the build stages
 # run: binding-time validation, Flicks and the frame grid, the timing solve, track
-# resolution and stateful bakes (FD3, FD4, FD6, FD11); scene evaluation joins at K1.d.
+# resolution and stateful bakes (FD3, FD4, FD6, FD11); scene evaluation and FrameSnapshot (K1.d).
 pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
+          src/scene.cpp src/frame_snapshot.cpp src/resources.cpp
   PUBLIC_DEPS pld_ir)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -15,6 +16,9 @@ pld_test(pld_eval_test
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
           tests/tracks_test.cpp tests/bake_test.cpp
   DEPS pld_eval_testing)
+
+# Scene evaluation, FrameSnapshot and keys (K1.d), on packages built through K1's stages.
+pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp DEPS pld_ir_build)
 
 # The closed-package slider test (K1.b): the SDK writes the package in a fixture
 # step, and the test reads it in a process with no Python (none on its PATH).
@@ -29,6 +33,20 @@ set_tests_properties(pld_eval_slider_package PROPERTIES
   FIXTURES_SETUP slider_package ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
 add_test(NAME pld_eval_slider COMMAND pld_eval_slider_test "${_slider}")
 set_tests_properties(pld_eval_slider PROPERTIES FIXTURES_REQUIRED slider_package ENVIRONMENT "PATH=")
+
+# From the package alone (K1.d): a build-time-sampled function and a traced curve,
+# written by the SDK in a fixture step, evaluated in a process with no Python.
+add_executable(pld_eval_sampled_test tests/sampled_test.cpp)
+target_compile_options(pld_eval_sampled_test PRIVATE -Wall -Wextra)
+target_link_libraries(pld_eval_sampled_test PRIVATE pld_eval GTest::gtest)
+set(_sampled "${CMAKE_CURRENT_BINARY_DIR}/sampled.pldn")
+add_test(NAME pld_eval_sampled_package
+  COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/py/sampled_scene.py"
+          --pld-ir $<TARGET_FILE:pld-ir> --out "${_sampled}")
+set_tests_properties(pld_eval_sampled_package PROPERTIES
+  FIXTURES_SETUP sampled_package ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
+add_test(NAME pld_eval_sampled COMMAND pld_eval_sampled_test "${_sampled}")
+set_tests_properties(pld_eval_sampled PROPERTIES FIXTURES_REQUIRED sampled_package ENVIRONMENT "PATH=")
 
 # The Python side of the table: the tracer's ops, NumPy faithfulness, constant
 # evaluation and the build's binding-time diagnostics, through pld-ir.

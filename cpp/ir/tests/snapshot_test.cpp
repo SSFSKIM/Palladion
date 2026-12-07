@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cmath>
 #include <initializer_list>
 #include <utility>
 #include <memory>
@@ -218,6 +220,29 @@ TEST(ValidateSnapshot, NEqualEntriesAreRefused) {
   const std::vector<std::string> messages = errors(s, 3);
   ASSERT_FALSE(messages.empty());
   EXPECT_NE(messages[0].find("3 bit-identical entries"), std::string::npos) << messages[0];
+}
+
+TEST(ValidateSnapshot, OverlayStepsThatDifferOnlyInEntityIdsAreEqual) {
+  // Step equality is canonical-encoding equality, which leaves entity ids out:
+  // two steps that differ only there are n equal entries, so they must collapse.
+  Shape s;
+  s.overlay = {0.5f, 0.5f};
+  S::FrameSnapshotT f = snapshot(s);
+  f.overlay->steps[0]->draws[0]->entity = 3;
+  f.overlay->steps[1]->draws[0]->entity = 4;
+  EXPECT_EQ(paths(pack(f), 2), Paths{"overlay.steps"});
+  f.overlay->steps.resize(1);  // collapsed: the first step's ids
+  EXPECT_EQ(paths(pack(f), 2), Paths{});
+}
+
+TEST(ValidateSnapshot, MatricesAndTransformsAreFinite) {
+  // A NaN or infinite transform draws nothing a renderer can agree on.
+  S::FrameSnapshotT f = snapshot(Shape{});
+  f.tier1->cards[0]->draws[0]->transform = std::make_unique<S::Affine2f>(
+      flatbuffers::span<const float, 6>(std::array<float, 6>{1, 0, 0, NAN, 0, 0}));
+  f.tier1->draws[0]->model[0] = S::Mat4f(flatbuffers::span<const float, 16>(
+      std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, INFINITY, 0, 0, 1}));
+  EXPECT_EQ(paths(pack(f), 4), (Paths{"tier1.draws[0].model", "tier1.cards[0].draws[0].transform"}));
 }
 
 TEST(ValidateSnapshot, KernelWithoutLeavesHoldsNoParams) {

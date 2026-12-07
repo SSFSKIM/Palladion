@@ -27,6 +27,9 @@ class FrameGrid {
 
   /// The first Flick of frame `frame`: floor(frame * F).
   std::int64_t frame_start(std::int64_t frame) const;
+  /// Whether the frame's span, frame_start(frame) to frame_start(frame + 1), fits in
+  /// int64 Flicks: frame_start and the shutter's step times are defined only then.
+  bool frame_in_range(std::int64_t frame) const;
   /// The frame that contains `flicks`: the last frame starting at or before it.
   std::int64_t frame_at(std::int64_t flicks) const;
 

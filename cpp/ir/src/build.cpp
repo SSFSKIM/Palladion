@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
@@ -102,6 +103,19 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     return std::nullopt;
   }
   if (!check_structure(*c->package(), diagnostics)) return std::nullopt;
+  {
+    // The wire carries no baked results (FD4): an imported layout or outline would
+    // outlive the build that should have recomputed it.
+    const schema::ScenePackage& pkg = *c->package();
+    auto count = [](const auto* v) { return v ? v->size() : 0u; };
+    const schema::Baked* baked = pkg.baked();
+    if (count(pkg.entities()) ||
+        (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
+                   count(baked->typeset()) || count(baked->layout())))) {
+      invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
+      return std::nullopt;
+    }
+  }
   std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
   bool refs_ok = true;
   each_resource_ref(ir, [&](std::uint32_t& index) { refs_ok = refs_ok && index < c->resources.size(); });
@@ -202,7 +216,10 @@ schema::BakedT& baked(PackageBuild& build) {
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool expressions = eval::validate_expressions(build.view(), diagnostics);
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
-  return expressions && tracks;
+  const bool resources = eval::check_geometry_resources(
+      build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
+      diagnostics);
+  return expressions && tracks && resources;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
@@ -247,6 +264,21 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   return true;
 }
 
+bool entity_stage(PackageBuild& build, Diagnostics&) {
+  schema::ScenePackageT& pkg = build.object();
+  pkg.entities.clear();
+  pkg.entities.push_back(std::make_unique<schema::EntityT>());  // the null entity
+  for (std::uint32_t i = 0; i < pkg.composition->nodes.size(); ++i) {
+    const schema::NodeT& n = *pkg.composition->nodes[i];
+    auto e = std::make_unique<schema::EntityT>();
+    e->node = i;
+    e->node_id = n.id;
+    if (n.provenance) e->provenance = std::make_unique<schema::ProvenanceT>(*n.provenance);
+    pkg.entities.push_back(std::move(e));
+  }
+  return true;
+}
+
 std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Diagnostics& diagnostics,
                                           const BuildOptions& options) {
   std::optional<PackageBuild> build = PackageBuild::from_wire(wire, diagnostics);
@@ -255,6 +287,7 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
   if (!bake_stage(*build, diagnostics, options.threads)) return std::nullopt;
+  if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }
 

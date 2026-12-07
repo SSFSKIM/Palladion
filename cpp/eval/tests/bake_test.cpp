@@ -161,6 +161,22 @@ TEST(Bake, AWholeFrameShiftKeepsAConstantTargetsBake) {
   EXPECT_EQ(data((*b3.bakes)[0]).values()->size(), 165u);
 }
 
+TEST(Bake, TheLastPartialStepReadsNoTargetAfterTheClip) {
+  // One frame at 25 fps is 9.6 steps of 240 Hz: the tenth step's substeps reach past
+  // the clip's end, where sqrt(0.04001 - t) has no value. The target is read no later
+  // than the clip's end, so the bake is finite, and bit-identical across threads.
+  Scene s(25);
+  const auto n = s.node();
+  s.t().root = s.frames(1);
+  s.spring(n, P::Opacity, 0, expr({sqrt(0.04001 - s.b.time()).id}), 300, 20);
+  Baked one = bake(s, 1);
+  ASSERT_TRUE(one.bakes) << (one.d.items().empty() ? "" : one.d.items()[0].message);
+  Baked four = bake(s, 4);
+  ASSERT_TRUE(four.bakes);
+  EXPECT_EQ((*one.bakes)[0].data, (*four.bakes)[0].data);
+  EXPECT_TRUE(std::isfinite(at((*one.bakes)[0], s.frame)[0]));
+}
+
 TEST(Bake, ATooStiffSpringIsRefused) {
   Scene s(60);
   const auto n = s.node();

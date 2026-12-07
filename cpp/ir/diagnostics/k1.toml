@@ -56,5 +56,15 @@ fix = "Keep the value symbolic: pass the expression where a value is expected, a
 
 [SNAPSHOT_INVALID]
 severity = "error"
-summary = "A FrameSnapshot is not in its one encoding: a per-step vector of a length other than 1 or the preset's shutter steps, or of n equal entries; a required section or field absent; or a value the frame cannot show (lights, environment or exposure with no Tier-1 content, an unused camera or stroke parameter) or an unresolved Inherit domain."
+summary = "A FrameSnapshot is not in its one encoding: a per-step vector of a length other than 1 or the preset's shutter steps, or of n equal entries; a required section or field absent; or a value the frame cannot show (lights, environment or exposure with no Tier-1 content, an unused camera or stroke parameter) or an unresolved Inherit domain; a transform that is not finite; or a snapshot asked under zero shutter steps or of a frame outside the Flicks range."
 fix = "Store a per-step value once when every step's value is bit-identical and once per shutter step otherwise (a kernel's params: leaf_count values, or leaf_count times the steps); set every required field; give a value the frame cannot show its zero or default, and resolve every domain (snapshot.fbs header)."
+
+[EVAL_UNSUPPORTED]
+severity = "error"
+summary = "The package holds content that scene evaluation does not support yet: a reserved node kind, Curve3D content, scene-referred Screen 2D content, 2D content whose domain differs from its in-world card's, a 3D curve on a 2D embedding, or 3D content in a scene with no Camera."
+fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D node, display-referred on Screen; PlanarInWorld set on a group of another domain, which makes it a card of its own; a Camera node for any 3D content), or wait for the phase that adds the content."
+
+[PLOT_UNRESOLVED]
+severity = "error"
+summary = "A plotted curve was not resolved within the evaluator's sampling limits: more discontinuities than the break search's budget, or a stretch whose chords no bound certifies within the frame's tolerance by the deepest bisection (an oscillation finer than it, or a function the interval evaluator encloses too loosely)."
+fix = "Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces)."

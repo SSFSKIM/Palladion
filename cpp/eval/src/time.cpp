@@ -1,5 +1,7 @@
 #include "palladion/eval/time.h"
 
+#include <limits>
+
 namespace palladion::eval {
 
 namespace {
@@ -18,6 +20,14 @@ bool FrameGrid::whole_flicks_per_frame() const { return i128(kFlicksPerSecond) *
 
 std::int64_t FrameGrid::frame_start(std::int64_t frame) const {
   return std::int64_t(floor_div(i128(frame) * kFlicksPerSecond * den_, num_));
+}
+
+bool FrameGrid::frame_in_range(std::int64_t frame) const {
+  auto fits = [](i128 v) {
+    return v >= i128(std::numeric_limits<std::int64_t>::min()) && v <= i128(std::numeric_limits<std::int64_t>::max());
+  };
+  const i128 per = i128(kFlicksPerSecond) * den_;
+  return fits(floor_div(i128(frame) * per, num_)) && fits(floor_div((i128(frame) + 1) * per, num_));
 }
 
 std::int64_t FrameGrid::frame_at(std::int64_t flicks) const {
