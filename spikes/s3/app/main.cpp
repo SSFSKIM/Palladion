@@ -408,6 +408,8 @@ int cmdS1(int argc, char** argv) {
 
 } // namespace
 
+namespace s3 { int cmdDraws(int argc, char** argv); }   // renderer/draws_bench.cpp (draws workstream)
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     std::string cmd = argc > 1 ? argv[1] : "";
@@ -415,6 +417,7 @@ int main(int argc, char** argv) {
     if (cmd == "fixtures") return cmdFixtures(argc, argv);
     if (cmd == "diff") return cmdDiff(argc, argv);
     if (cmd == "s1") return cmdS1(argc, argv);
+    if (cmd == "draws") return s3::cmdDraws(argc, argv);
     fprintf(stderr, "usage: s3 render|fixtures|diff ... (see app/main.cpp)\n");
     return 2;
 }
