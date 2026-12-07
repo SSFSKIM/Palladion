@@ -1,0 +1,134 @@
+// What Tier 1's sources share inside the library (tier1.h is the contract): the GPU records, a frame's
+// prepared draws, the mesh cache, and the one loop that draws a list of a frame's draws.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/render/tier1/tier1.h"
+
+namespace palladion::render::tier1::detail {
+
+[[noreturn]] void refuse(const ir::DiagnosticCode& code, std::string message);
+
+// The value a half keeps of f (half16.slang's f2h then h2f, nearest even, clamped to 65504).
+float round_half(float f);
+std::uint16_t half_bits(float f);
+double srgb_decode(double e);
+
+// ---- GPU records (match shaders/tier1/tier1_scene.slang) ----------------------------------------
+
+inline constexpr std::uint32_t kMaxLights = 8;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;
+inline constexpr std::uint64_t kUniformStride = 512;
+
+struct StepUniforms {
+  float camPos[4];
+  float camBack[4];
+  float env[4];
+  float lightDir[kMaxLights][4];
+  float lightE[kMaxLights][4];
+  float background[4];
+  std::uint32_t size[4];
+  std::uint32_t band[4];
+};
+static_assert(sizeof(StepUniforms) == 352 && sizeof(StepUniforms) <= kUniformStride);
+
+struct DrawRecord {
+  float mvp[16];
+  float model[16];
+  float normal[12];
+  float base[4];
+  float emission[4];
+  float params[4];
+  std::uint32_t meta[4];
+};
+static_assert(sizeof(DrawRecord) == 240);
+
+// ---- meshes ---------------------------------------------------------------------------------
+
+// A cached mesh, shared by the cache and every Prepared that draws it (a pin): its buffers go when
+// the last holder lets go (released by the device once the submissions that read them completed).
+struct Mesh {
+  rhi::Device& dev;
+  rhi::Buffer* vertices = nullptr;  // position, normal: 24 bytes a vertex
+  rhi::Buffer* indices = nullptr;   // uint32
+  std::uint32_t index_count = 0;
+  std::uint64_t bytes = 0;
+  std::uint64_t last_used = 0;
+  explicit Mesh(rhi::Device& d) : dev(d) {}
+  Mesh(const Mesh&) = delete;
+  Mesh& operator=(const Mesh&) = delete;
+  ~Mesh();
+};
+
+// MeshData resources by hash, verified and uploaded once, kept up to a byte budget past the frames
+// that drew them. A mesh that a Prepared still pins never leaves.
+class MeshCache {
+ public:
+  MeshCache(rhi::Device& dev, std::uint64_t budget, std::uint32_t slots) : dev_(dev), budget_(budget), slots_(slots) {}
+  // Counts a frame: a mesh unused for more frames than there are slots may be evicted.
+  void next_frame() { ++frame_; }
+  // The mesh `hash` of draw `draw`, from the cache or verified and uploaded from `resources`. Throws
+  // Refused (TIER1_RESOURCE_INVALID) for a mesh missing or malformed.
+  std::shared_ptr<const Mesh> get(const ir::Hash& hash, const ResourceFn& resources, std::uint32_t draw);
+  // Once the cache holds more than its budget, meshes that no Prepared pins and the last frames did
+  // not use leave it.
+  void evict();
+  bool holds(const ir::Hash& h) const { return meshes_.count(h) != 0; }
+  void clear() { meshes_.clear(); }
+
+ private:
+  rhi::Device& dev_;
+  std::uint64_t budget_, bytes_ = 0, frame_ = 0;
+  std::uint32_t slots_;
+  std::map<ir::Hash, std::shared_ptr<Mesh>> meshes_;
+};
+
+// ---- a frame's draws ------------------------------------------------------------------------
+
+// Where a draw's triangles are at one step: a vertex stream (position at 0, normal at 12, stride 24)
+// and a uint32 index stream, each at an offset in its buffer.
+struct DrawGeometry {
+  rhi::Buffer* vertices = nullptr;
+  std::uint64_t vertex_offset = 0;
+  rhi::Buffer* indices = nullptr;
+  std::uint64_t index_offset = 0;
+  std::uint32_t index_count = 0;
+};
+
+}  // namespace palladion::render::tier1::detail
+
+namespace palladion::render::tier1 {
+
+struct Prepared {
+  std::uint32_t draw_count = 0, steps3d = 1;
+  std::vector<detail::StepUniforms> steps;          // per 3D step, band fields filled at begin
+  std::vector<detail::DrawRecord> records;          // step-major: steps3d x draw_count
+  std::vector<std::uint32_t> entities;              // per draw
+  std::vector<std::shared_ptr<const detail::Mesh>> meshes;  // the meshes drawn; pins them in the cache
+  std::vector<detail::DrawGeometry> geometry;       // step-major: steps3d x draw_count
+  std::vector<rhi::CullMode> cull;                  // step-major (a model's winding may change per step)
+  std::vector<std::uint32_t> opaque, translucent;   // draw indices, in draw order
+  std::vector<rhi::Buffer*> vertex_buffers, index_buffers;  // every buffer a draw reads, once
+
+  const detail::DrawGeometry& geom(std::uint32_t step, std::uint32_t draw) const { return geometry[std::size_t(step) * draw_count + draw]; }
+  rhi::CullMode cull_of(std::uint32_t step, std::uint32_t draw) const { return cull[std::size_t(step) * draw_count + draw]; }
+};
+
+namespace detail {
+
+// Records the draws `list` of step `step` into an open render pass, one instance each with
+// firstInstance = the draw's index (the vertex shader reads its record by it). pipelines[c] is the
+// pipeline for CullMode c; on a change of pipeline every group of `groups` is set again (setPipeline
+// unbinds them, rhi.h).
+void draw_list(rhi::RenderPass& pass, const Prepared& p, std::uint32_t step, std::span<const std::uint32_t> list,
+               rhi::RenderPipeline* const pipelines[3], std::span<rhi::BindGroup* const> groups);
+
+}  // namespace detail
+
+}  // namespace palladion::render::tier1

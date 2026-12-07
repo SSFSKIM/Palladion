@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "internal.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
 
@@ -41,11 +42,6 @@ std::string join_messages(const ir::Diagnostics& d) {
   return m;
 }
 
-[[noreturn]] void refuse(const ir::DiagnosticCode& code, std::string message) {
-  ir::Diagnostics d;
-  d.add(code, std::move(message));
-  throw Refused(std::move(d));
-}
 
 // ---- matrices (double, column-major: m[c * 4 + r]) ------------------------------------------
 
@@ -126,35 +122,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
   return p;
 }
 
-// ---- GPU records (match shaders/tier1/tier1_scene.slang) ----------------------------------------
-
-constexpr uint32_t kMaxLights = 8;
-constexpr uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;
 constexpr uint64_t kNodeBytes = 32, kStoreBytesPerPixel = 64;
-constexpr uint64_t kUniformStride = 512;
-
-struct StepUniforms {
-  float camPos[4];
-  float camBack[4];
-  float env[4];
-  float lightDir[kMaxLights][4];
-  float lightE[kMaxLights][4];
-  float background[4];
-  uint32_t size[4];
-  uint32_t band[4];
-};
-static_assert(sizeof(StepUniforms) == 352 && sizeof(StepUniforms) <= kUniformStride);
-
-struct DrawRecord {
-  float mvp[16];
-  float model[16];
-  float normal[12];
-  float base[4];
-  float emission[4];
-  float params[4];
-  uint32_t meta[4];
-};
-static_assert(sizeof(DrawRecord) == 240);
 
 void put(float* dst, const M4& a) {
   for (int i = 0; i < 16; ++i) dst[i] = float(a.m[size_t(i)]);
@@ -164,8 +132,17 @@ uint64_t round_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
 
 uint64_t pow2_at_least(uint64_t v) { return std::bit_ceil(std::max<uint64_t>(v, 1)); }
 
-// The value a half keeps of v (half16.slang's f2h then h2f, nearest even).
-float round_half(float f) {
+}  // namespace
+
+namespace detail {
+
+void refuse(const ir::DiagnosticCode& code, std::string message) {
+  ir::Diagnostics d;
+  d.add(code, std::move(message));
+  throw Refused(std::move(d));
+}
+
+uint16_t half_bits(float f) {
   const uint32_t x = std::bit_cast<uint32_t>(std::min(std::fabs(f), 65504.0f)) | (std::bit_cast<uint32_t>(f) & 0x80000000u);
   const uint32_t sign = (x >> 16) & 0x8000u;
   const int e = int((x >> 23) & 0xFFu) - 112;
@@ -187,6 +164,11 @@ float round_half(float f) {
     if (rem > 0x1000u || (rem == 0x1000u && (h & 1u))) h++;
     h |= sign;
   }
+  return uint16_t(h);
+}
+
+float round_half(float f) {
+  const uint32_t h = half_bits(f);
   const uint32_t s = uint32_t(h & 0x8000u) << 16, he = (h >> 10) & 0x1Fu, hm = h & 0x3FFu;
   if (he == 0) {
     const float v = float(hm) * 5.9604644775390625e-8f;
@@ -200,38 +182,36 @@ double srgb_decode(double e) {
   return e <= 0.04045 ? e / 12.92 : std::pow((e + 0.055) / 1.055, 2.4);
 }
 
-// A cached mesh, shared by the cache and every Prepared that draws it (a pin): its buffers go when
-// the last holder lets go (released by the device once the submissions that read them completed).
-struct Mesh {
-  Device& dev;
-  Buffer* vertices = nullptr;  // position, normal: 24 bytes a vertex
-  Buffer* indices = nullptr;   // uint32
-  uint32_t index_count = 0;
-  uint64_t bytes = 0;
-  uint64_t last_used = 0;
-  explicit Mesh(Device& d) : dev(d) {}
-  Mesh(const Mesh&) = delete;
-  Mesh& operator=(const Mesh&) = delete;
-  ~Mesh() {
-    if (vertices) dev.destroy(vertices);
-    if (indices) dev.destroy(indices);
+void draw_list(RenderPass& pass, const Prepared& p, uint32_t step, std::span<const uint32_t> list, RenderPipeline* const pipelines[3],
+               std::span<BindGroup* const> groups) {
+  RenderPipeline* bound = nullptr;
+  for (uint32_t i : list) {
+    RenderPipeline* pipe = pipelines[int(p.cull_of(step, i))];
+    if (pipe != bound) {
+      pass.setPipeline(pipe);
+      for (uint32_t g = 0; g < groups.size(); ++g) pass.setBindGroup(g, groups[g]);
+      bound = pipe;
+    }
+    const DrawGeometry& g = p.geom(step, i);
+    pass.setVertexBuffer(0, g.vertices, g.vertex_offset);
+    pass.setIndexBuffer(g.indices, IndexType::Uint32, g.index_offset);
+    pass.drawIndexed(g.index_count, 1, 0, 0, i);
   }
-};
+}
 
-}  // namespace
+}  // namespace detail
+
+using detail::DrawRecord;
+using detail::StepUniforms;
+using detail::kMaxLights;
+using detail::kFlagTranslucent;
+using detail::kFlagDisplay;
+using detail::kUniformStride;
+using detail::refuse;
+using detail::round_half;
+using detail::srgb_decode;
 
 Refused::Refused(ir::Diagnostics d) : diagnostics(std::move(d)), message(join_messages(diagnostics)) {}
-
-struct Prepared {
-  uint32_t draw_count = 0, steps3d = 1;
-  std::vector<StepUniforms> steps;          // per 3D step, band fields filled at begin
-  std::vector<DrawRecord> records;          // step-major: steps3d x draw_count
-  std::vector<uint32_t> entities;           // per draw
-  std::vector<std::shared_ptr<const Mesh>> meshes;  // per draw; pins them in the cache
-  std::vector<CullMode> cull;               // step-major: steps3d x draw_count (a model's winding may change per step)
-  std::vector<uint32_t> opaque, translucent;  // draw indices, in draw order
-  std::vector<Buffer*> vertex_buffers, index_buffers;  // every mesh used, once
-};
 
 void PreparedDeleter::operator()(Prepared* p) const { delete p; }
 
@@ -280,8 +260,7 @@ struct Tier1Pass::Impl {
   uint64_t node_cap = 0, store_cap = 0;
   uint32_t bands = 1;
 
-  std::map<ir::Hash, std::shared_ptr<Mesh>> meshes;
-  uint64_t mesh_bytes = 0, mesh_budget = 0, frame_counter = 0;
+  detail::MeshCache meshes;
 
   struct Readback {
     enum Kind : uint8_t { Nodes, Unresolved, Layers, Cut };
@@ -301,8 +280,7 @@ struct Tier1Pass::Impl {
   std::vector<Slot> slot;
 
   Impl(Device& d, uint32_t w, uint32_t h, uint32_t n, const Limits& lim)
-      : dev(d), width(w), height(h), slots(n), metal(d.caps().backend == Backend::Metal) {
-    mesh_budget = lim.mesh_cache_bytes;
+      : dev(d), width(w), height(h), slots(n), metal(d.caps().backend == Backend::Metal), meshes(d, lim.mesh_cache_bytes, n) {
     const Caps& caps = dev.caps();
     if (!w || !h || !n) throw std::invalid_argument("Tier1Pass: zero size or slots");
     if (!(caps.sampleCounts & 4u)) throw std::runtime_error("Tier1Pass: the device has no 4x multisampling");
@@ -442,89 +420,6 @@ struct Tier1Pass::Impl {
     b = nullptr;
     b = buffer(pow2_at_least(size), usage, label);
   }
-
-  std::shared_ptr<const Mesh> mesh(const ir::Hash& h, const ResourceFn& resources, uint32_t draw) {
-    auto it = meshes.find(h);
-    if (it != meshes.end()) {
-      it->second->last_used = frame_counter;
-      return it->second;
-    }
-    const std::span<const uint8_t> bytes = resources ? resources(h) : std::span<const uint8_t>();
-    const std::string where = "tier1.draws[" + std::to_string(draw) + "]: mesh " + h.hex();
-    if (bytes.empty()) refuse(ir::code("TIER1_RESOURCE_INVALID"), where + " is not among the frame's resources");
-    flatbuffers::Verifier v(bytes.data(), bytes.size());
-    if (!v.VerifyBuffer<S::MeshData>(nullptr)) refuse(ir::code("TIER1_RESOURCE_INVALID"), where + " is not a MeshData");
-    const S::MeshData* md = flatbuffers::GetRoot<S::MeshData>(bytes.data());
-    const size_t np = md->positions() ? md->positions()->size() : 0;
-    const size_t nn = md->normals() ? md->normals()->size() : 0;
-    const size_t ni = md->indices() ? md->indices()->size() : 0;
-    if (np == 0 || np % 3 || ni == 0 || ni % 3 || (nn != 0 && nn != np))
-      refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": positions, normals or indices are not whole vertices and triangles");
-    const size_t nv = np / 3;
-    for (size_t i = 0; i < np; ++i)
-      if (!std::isfinite(md->positions()->Get(flatbuffers::uoffset_t(i))))
-        refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": a position is not finite");
-    for (size_t i = 0; i < ni; ++i)
-      if (md->indices()->Get(flatbuffers::uoffset_t(i)) >= nv)
-        refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": an index is past the last vertex");
-    std::vector<float> vb;
-    std::vector<uint32_t> ib;
-    auto pos = [&](size_t i, int c) { return md->positions()->Get(flatbuffers::uoffset_t(3 * i + size_t(c))); };
-    if (nn != 0) {
-      vb.resize(nv * 6);
-      for (size_t i = 0; i < nv; ++i)
-        for (int c = 0; c < 3; ++c) {
-          vb[i * 6 + size_t(c)] = float(pos(i, c));
-          vb[i * 6 + 3 + size_t(c)] = float(md->normals()->Get(flatbuffers::uoffset_t(3 * i + size_t(c))));
-        }
-      ib.assign(md->indices()->begin(), md->indices()->end());
-    } else {  // no normals: each triangle flat, with its face normal (counter-clockwise is the front)
-      vb.resize(ni * 6);
-      ib.resize(ni);
-      for (size_t t = 0; t < ni / 3; ++t) {
-        double p[3][3];
-        for (int k = 0; k < 3; ++k)
-          for (int c = 0; c < 3; ++c) p[k][c] = pos(md->indices()->Get(flatbuffers::uoffset_t(3 * t + size_t(k))), c);
-        const double e1[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
-        const double e2[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
-        double n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-        const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        for (double& c : n) c = len > 0 ? c / len : 0;
-        for (int k = 0; k < 3; ++k) {
-          const size_t o = (3 * t + size_t(k)) * 6;
-          for (int c = 0; c < 3; ++c) {
-            vb[o + size_t(c)] = float(p[k][c]);
-            vb[o + 3 + size_t(c)] = float(n[c]);
-          }
-          ib[3 * t + size_t(k)] = uint32_t(3 * t + size_t(k));
-        }
-      }
-    }
-    auto m = std::make_shared<Mesh>(dev);
-    m->vertices = buffer(vb.size() * 4, kBufVertex | kBufCopyDst, "tier1.mesh.vertices");
-    m->indices = buffer(ib.size() * 4, kBufIndex | kBufCopyDst, "tier1.mesh.indices");
-    dev.writeBuffer(m->vertices, 0, vb.data(), vb.size() * 4);
-    dev.writeBuffer(m->indices, 0, ib.data(), ib.size() * 4);
-    m->index_count = uint32_t(ib.size());
-    m->bytes = (vb.size() + ib.size()) * 4;
-    m->last_used = frame_counter;
-    mesh_bytes += m->bytes;
-    return meshes.emplace(h, std::move(m)).first->second;
-  }
-
-  // Once the cache holds more than its budget, meshes that no Prepared pins and the last frames did
-  // not use leave it (their buffers are released once the submissions that read them completed).
-  void evict() {
-    if (mesh_bytes <= mesh_budget) return;
-    for (auto it = meshes.begin(); it != meshes.end() && mesh_bytes > mesh_budget;) {
-      if (it->second.use_count() == 1 && it->second->last_used + slots < frame_counter) {
-        mesh_bytes -= it->second->bytes;
-        it = meshes.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
 };
 
 Tier1Pass::Tier1Pass(Device& device, uint32_t width, uint32_t height, uint32_t slots, Limits limits)
@@ -535,11 +430,11 @@ const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
 uint32_t Tier1Pass::bands() const { return impl_->bands; }
 uint64_t Tier1Pass::node_capacity() const { return impl_->node_cap; }
 uint64_t Tier1Pass::store_capacity() const { return impl_->store_cap; }
-bool Tier1Pass::caches_mesh(const ir::Hash& h) const { return impl_->meshes.count(h) != 0; }
+bool Tier1Pass::caches_mesh(const ir::Hash& h) const { return impl_->meshes.holds(h); }
 
 PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_steps, const ResourceFn& resources) {
   Impl& I = *impl_;
-  ++I.frame_counter;
+  I.meshes.next_frame();
   const S::Tier1Section& t1 = *snap.tier1();
   const S::ViewSection& view = *snap.view();
   if (t1.cards())
@@ -567,22 +462,23 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const double aspect = double(I.width) / double(I.height);
   const std::array<float, 3> bg = background_linear(view);
 
-  // Meshes, entities, cull modes and the draw lists.
-  std::map<const Mesh*, bool> used;
-  p->meshes.resize(ndraws);
+  // Geometry, entities, cull modes and the draw lists.
   p->entities.resize(ndraws);
   p->cull.resize(size_t(p->steps3d) * ndraws);
+  p->geometry.resize(size_t(p->steps3d) * ndraws);
+  std::map<const detail::Mesh*, bool> used;
   for (uint32_t i = 0; i < ndraws; ++i) {
     const S::Tier1Draw* d = t1.draws()->Get(i);
     ir::Hash h;
     std::memcpy(h.bytes.data(), d->geometry_as_MeshGeometry()->mesh()->bytes()->data(), 32);
-    p->meshes[i] = I.mesh(h, resources, i);
-    const Mesh& m = *p->meshes[i];
-    if (!used[&m]) {
-      used[&m] = true;
-      p->vertex_buffers.push_back(m.vertices);
-      p->index_buffers.push_back(m.indices);
+    std::shared_ptr<const detail::Mesh> m = I.meshes.get(h, resources, i);
+    if (!used[m.get()]) {
+      used[m.get()] = true;
+      p->vertex_buffers.push_back(m->vertices);
+      p->index_buffers.push_back(m->indices);
     }
+    for (uint32_t k = 0; k < p->steps3d; ++k) p->geometry[size_t(k) * ndraws + i] = {m->vertices, 0, m->indices, 0, m->index_count};
+    p->meshes.push_back(std::move(m));
     p->entities[i] = d->entity();
     (d->translucent() ? p->translucent : p->opaque).push_back(i);
   }
@@ -649,7 +545,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       p->cull[size_t(k) * ndraws + i] = d->double_sided() ? CullMode::None : mirrored ? CullMode::Front : CullMode::Back;
     }
   }
-  I.evict();
+  I.meshes.evict();
   return p;
 }
 
@@ -699,21 +595,6 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
   };
   BindGroup* scene0 = scene_group(0, I.opaque_layouts[0]);
 
-  auto draw_list = [&](RenderPass* rp, const std::vector<uint32_t>& list, RenderPipeline* const* pipes, BindGroup* g) {
-    RenderPipeline* bound = nullptr;
-    for (uint32_t i : list) {
-      RenderPipeline* pipe = pipes[int(p.cull[size_t(step) * p.draw_count + i])];
-      if (pipe != bound) {
-        rp->setPipeline(pipe);
-        rp->setBindGroup(0, g);
-        bound = pipe;
-      }
-      rp->setVertexBuffer(0, p.meshes[i]->vertices);
-      rp->setIndexBuffer(p.meshes[i]->indices, IndexType::Uint32);
-      rp->drawIndexed(p.meshes[i]->index_count, 1, 0, 0, i);
-    }
-  };
-
   // Opaque pass: every target cleared, so a frame with no opaque draw still holds "nothing drawn".
   {
     ColorAttachment ca[2];
@@ -730,7 +611,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     rp.label = "tier1.opaque";
     RenderPass* pass = enc.beginRenderPass(rp);
     if (!pass) throw std::runtime_error("Tier1Pass: the opaque pass was refused");
-    draw_list(pass, p.opaque, I.opaque, scene0);
+    detail::draw_list(*pass, p, step, p.opaque, I.opaque, groups);
     pass->end();
   }
 
@@ -770,19 +651,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
       RenderPass* pass = enc.beginRenderPass(rp);
       if (!pass) throw std::runtime_error("Tier1Pass: the build pass was refused");
       pass->setScissor(0, y0, I.width, y1 - y0);
-      RenderPipeline* bound = nullptr;
-      for (uint32_t i : p.translucent) {
-        RenderPipeline* pipe = I.build[int(p.cull[size_t(step) * p.draw_count + i])];
-        if (pipe != bound) {
-          pass->setPipeline(pipe);
-          pass->setBindGroup(0, scene);
-          pass->setBindGroup(1, build_group);
-          bound = pipe;
-        }
-        pass->setVertexBuffer(0, p.meshes[i]->vertices);
-        pass->setIndexBuffer(p.meshes[i]->indices, IndexType::Uint32);
-        pass->drawIndexed(p.meshes[i]->index_count, 1, 0, 0, i);
-      }
+      detail::draw_list(*pass, p, step, p.translucent, I.build, groups);
       pass->end();
       enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 4);
       S.rb.words.push_back(Impl::Readback::Nodes);
