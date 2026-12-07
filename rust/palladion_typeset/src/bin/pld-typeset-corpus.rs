@@ -18,8 +18,9 @@
 //!       Serves JSON lines {"id", "tex"} on stdin with one result line each on stdout.
 //!   pld-typeset-corpus items
 //!       Reads JSON lines {"id", "tex"} on stdin and writes, per line, the equation's ink as
-//!       the layout comparison against Manim's output reads it (layout/score_manim.py): each
-//!       item's ink box, origin, source range, node kind and font, and the syntax tree.
+//!       the layout comparisons read it (layout/score_manim.py, layout/score_lualatex.py):
+//!       the content box, each item's ink box, origin, advance, source range, node kind and
+//!       font, and the syntax tree.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -432,6 +433,7 @@ fn items() -> i32 {
                             "kind": node.map(|n| n.kind),
                             "text": node.filter(|n| n.kind == "Char").and_then(|n| tex.get(n.start as usize..n.end as usize)),
                             "x": t[4],
+                            "adv": (!it.rule).then_some(it.advance),
                             "ink": ink,
                             "font": o.font.as_deref(),
                         }))

@@ -62,6 +62,7 @@ groups = ["xbackend", "premerge"]
 # validation off; the job's output is the figures (perf/tools/pdl/replay.sh).
 name = "tier0-replay"
 hosts = ["mini", "l4"]
+timed = true
 blobs = "ci/blobs/k5.json"
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-tier0-gpu > /dev/null && perf/tools/pdl/replay.sh "$PALLADION_GATE_BLOBS/W-math.pdl" "$PALLADION_ARTIFACTS"'
 timeout = 90

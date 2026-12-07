@@ -1,0 +1,16 @@
+# K7's jobs (C1 FD2, FD12; contract Y11): media.
+
+[[job]]
+# encode-check, FD12's standing gate: the hardware sink (VideoToolbox on the mini, NVENC through CUDA on the L4) and
+# the readback sink each encode the hand-off sequence with one and three frames in flight; every stream is decoded
+# with the pinned ffmpeg and compared frame by frame with its sources by K4's comparator (FD15's decode, decode-scene
+# and lossless profiles), and ffprobe checks frame count, rate and colour tags. The negative controls (an early
+# hand-off and a surface reused early on Metal; a dropped CUDA wait and a buffer taken back early on Vulkan), each
+# under a delayed GPU, must all be caught. Under validation, zero backend errors. Results in the artifacts under
+# <backend>/encode-check.jsonl, with the encoded files.
+name = "encode-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/media/tests/run_encode_check.sh "$PALLADION_ARTIFACTS"'
+groups = ["premerge"]
+timeout = 15

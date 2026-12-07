@@ -91,4 +91,13 @@ if [ "${1:-}" = "--print" ]; then
 fi
 
 [ $# -gt 0 ] || { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+# A shell's startup files must not reorder PATH after this. bash sources
+# ~/.bashrc, even under -c, when it takes itself for a shell sshd started
+# (SSH_CLIENT set, or stdin a socket) at the top level (SHLVL below 2), as the
+# `bash -c` of tools/on is: a host's .bashrc that prepends its own directories
+# would shadow the install. A level of at least 2 here (exec takes one off, the
+# command's bash adds one) keeps it below the top level. A non-interactive bash
+# otherwise sources $BASH_ENV.
+if [ "${SHLVL:-0}" -lt 2 ] 2>/dev/null || ! [ "${SHLVL:-0}" -ge 0 ] 2>/dev/null; then export SHLVL=2; fi
+unset BASH_ENV
 exec "$@"

@@ -34,6 +34,7 @@
 
 #include "../common.h"
 #include "palladion/rhi/metal/native.h"
+#include "test_hooks.h"
 
 #include <unistd.h>
 
@@ -1799,6 +1800,17 @@ std::unique_ptr<Device> createMetalDevice(const DeviceOptions& opt) {
 }
 
 }  // namespace palladion::rhi::detail
+
+// Test-only hooks (test_hooks.h).
+namespace palladion::rhi::metal::test {
+
+void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
+    @autoreleasepool {
+        [static_cast<detail::MtlDev&>(d).queue waitForEvent:event value:value];
+    }
+}
+
+}  // namespace palladion::rhi::metal::test
 
 // The native seam (palladion/rhi/metal/native.h).
 namespace palladion::rhi::metal {

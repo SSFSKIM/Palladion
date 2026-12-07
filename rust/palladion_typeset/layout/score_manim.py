@@ -11,7 +11,8 @@ preamble's packages. S2 drew its 200 strings into such a file; this tool never d
 The owner's material is read where it lies. The tool prints aggregate figures (counts and
 rates, no strings or paths), the only output that may be committed. With --rows it also
 writes per-string results into a fresh private run directory it creates under
-~/.local/share/palladion-k3/; no output path is accepted.
+~/.local/share/palladion-k3/; no output path is accepted. Without the sample, or without
+any of the references it names, the tool says so on stderr and exits with SKIPPED (77).
 
 Measure (S2 findings 3.3 and 3.3a): ink boxes on both sides from curve extrema, origin
 at the ink's left edge and the first line's baseline, em = 10 pt on our side and
@@ -323,7 +324,7 @@ def score(sample, ours):
     for k, s in enumerate(sample):
         t = ours[k]
         rec = {"k": k, "n_groups": len(s["groups"]), "pre": s["pre"], "multiline": "\\\\" in s["tex"]}
-        svg = os.path.realpath(s["rep"])[:-4] + ".svg"
+        svg = reference(s)
         registered = [g for g, _, _ in s["groups"]]
         if t["status"] != "ok" or not t["items"]:
             check_groups(svg_measure(svg), registered, svg)  # the reference must hold even where ours failed
@@ -336,8 +337,9 @@ def score(sample, ours):
         check_groups(sv, registered, svg)
         tm = our_measure(t, s["groups"], centre=sv["base_how"] != "glyph")
         rec["base_how"] = sv["base_how"]
-        dw = abs(tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0
-        dh = abs(tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
+        sw = (tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0  # signed: ours wider is positive
+        sh = (tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
+        dw, dh = abs(sw), abs(sh)
         worst, missing, empty = 0.0, [], 0
         for g in registered:
             if g not in sv["groups"] and g not in tm["groups"]:
@@ -350,7 +352,7 @@ def score(sample, ours):
             worst = max(worst, math.hypot(a[0] - b[0], a[1] - b[1]))
         reasons = [n for n, bad in (("width", dw > TOL_SIZE), ("height", dh > TOL_SIZE),
                                     ("group-position", worst > TOL_POS), ("group-missing", bool(missing))) if bad]
-        rec.update(status="scored", dw=dw, dh=dh, worst_em=worst, missing=missing, empty_groups=empty, reasons=reasons,
+        rec.update(status="scored", dw=dw, dh=dh, sw=sw, sh=sh, worst_em=worst, missing=missing, empty_groups=empty, reasons=reasons,
                    passed=not reasons, fonts=sorted({i["font"] for i in t["items"] if i["font"]}))
         rows.append(rec)
     return rows
@@ -376,19 +378,55 @@ def summarize(population, rows):
         "baseline_from_glyph": sum(1 for r in sc if r.get("base_how") == "glyph"),
         "nonstandard_preamble": sum(1 for r in rows if set(r["pre"]) - {"english", "babel", "amsmath", "amssymb"}),
         "fonts_drawn": dict(collections.Counter(f for r in sc for f in r["fonts"])),
+        "failure_profile": profile(failed),
+    }
+
+
+TEXT_FACE = "PalladionText-"  # the text face's PostScript names (src/world.rs, FACES)
+
+
+def profile(failed):
+    """What the measures say about the failures, without their strings: the direction of
+    each size failure, and the subgroups the failures fall in."""
+    sc = [r for r in failed if r["status"] == "scored"]
+    side = lambda v, pos, neg: pos if v > 0 else neg
+    return {
+        "width": dict(collections.Counter(side(r["sw"], "ours-wider", "ours-narrower") for r in sc if "width" in r["reasons"])),
+        "height": dict(collections.Counter(side(r["sh"], "ours-taller", "ours-shorter") for r in sc if "height" in r["reasons"])),
+        "position_em": dict(collections.Counter(
+            "0.15-0.25" if r["worst_em"] <= 0.25 else "0.25-0.5" if r["worst_em"] <= 0.5 else "over-0.5"
+            for r in sc if "group-position" in r["reasons"])),
+        "set_text": sum(1 for r in sc if any(f.startswith(TEXT_FACE) for f in r["fonts"])),
+        "multiline": sum(1 for r in failed if r["multiline"]),
+        "multi_group": sum(1 for r in failed if r["n_groups"] > 1),
+        "nonstandard_preamble": sum(1 for r in failed if set(r["pre"]) - {"english", "babel", "amsmath", "amssymb"}),
+        "baseline_fallback": sum(1 for r in sc if r.get("base_how") != "glyph"),
     }
 
 
 RUNS = os.path.expanduser("~/.local/share/palladion-k3")
+SKIPPED = 77
 
 
-def make_run_dir(base=RUNS):
+def reference(s):
+    """The .svg Manim rendered beside a sample entry's .tex."""
+    return os.path.realpath(s["rep"])[:-4] + ".svg"
+
+
+def skip(reason):
+    """Without the owner's data there is nothing to score: say so, loudly, and exit 77.
+    (Data that is present but partial or broken still aborts the run: BrokenReference.)"""
+    print(f"SKIPPED: {reason}", file=sys.stderr)
+    raise SystemExit(SKIPPED)
+
+
+def make_run_dir(base=RUNS, prefix="manim"):
     """A fresh private directory (0700) for one run's per-string results, created by
     this tool under `base`; an existing entry is never reused."""
     os.makedirs(base, mode=0o700, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     for n in range(100):
-        d = os.path.join(base, f"manim-{stamp}-{os.getpid()}-{n}")
+        d = os.path.join(base, f"{prefix}-{stamp}-{os.getpid()}-{n}")
         try:
             os.mkdir(d, 0o700)
             return d
@@ -410,8 +448,13 @@ def main(argv):
     if len(args) != 3 or args[1] != "--bin":
         raise SystemExit(__doc__)
     sample_path, binary = args[0], args[2]
-    S = json.load(open(sample_path))
+    if not os.path.isfile(sample_path):
+        skip(f"the sample {os.path.basename(sample_path)} is not on this machine")
+    with open(sample_path) as f:
+        S = json.load(f)
     sample = S["sample"]
+    if sample and not any(os.path.isfile(reference(s)) for s in sample):
+        skip("the owner's Tex cache the sample names is not on this machine")
     lines = "".join(json.dumps({"id": k, "tex": s["tex"]}) + "\n" for k, s in enumerate(sample))
     run = subprocess.run([binary, "items"], input=lines, capture_output=True, text=True, check=True)
     ours = [json.loads(l) for l in run.stdout.splitlines()]

@@ -15,7 +15,7 @@ path = "src/bin/pld-typeset-corpus.rs"
 
 [dependencies]
 typst = "=0.15.1"
-typst-layout = "=0.15.1"
+typst-layout = "=0.15.1"  # patched below
 # mitex at 23ab8dff, vendored with a macro-expansion budget and a nesting-depth limit
 # (vendor/mitex/PATCHES.md).
 mitex-parser = { path = "vendor/mitex/mitex-parser" }
@@ -39,3 +39,7 @@ phases = []
 panic = "unwind"   # panics are caught at the C boundary (C1 FD13)
 
 [workspace]
+
+# Typst's math layout with TeX's rules where Typst's differ (vendor/typst-layout/PATCHES.md).
+[patch.crates-io]
+typst-layout = { path = "vendor/typst-layout" }
