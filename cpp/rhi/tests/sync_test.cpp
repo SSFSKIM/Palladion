@@ -424,5 +424,47 @@ TEST_F(Sync, APrependedUploadDoesNotMaskACopyQueueWrite) {
     EXPECT_TRUE(waited) << "the upload ran before the copy-queue write; the read must wait for that write";
 }
 
+// A copy-queue copy of x into y (batch 1) reads x; two main-queue clears of x (batches 2 and 3) must come after that
+// read. The first waits for batch 1 at CLEAR; that wait's second scope takes in every later command of the main queue
+// at CLEAR, so the second clear needs no wait of its own.
+TEST_F(Sync, AWaitForTheOtherQueuesReadsCoversLaterSubmissions) {
+    std::vector<Use> copy = {copySourceUse(&x), copyDestinationUse(&y)};
+    Derived c;
+    derive(c, copy, 1, 1, true, noLayouts, stateOf);
+    std::vector<Use> clear = {clearUse(&x)};
+    Derived first, second;
+    derive(first, clear, 0, 2, true, noLayouts, stateOf);
+    derive(second, clear, 0, 3, true, noLayouts, stateOf);
+    ASSERT_EQ(first.waits.size(), 1u);
+    EXPECT_EQ(first.waits[0].batch, 1u);
+    EXPECT_EQ(first.waits[0].dstStages, uint32_t(kUseClear));
+    EXPECT_TRUE(second.waits.empty()) << "the first clear's wait covers it";
+    Derived compute;
+    const std::vector<Use> write = {bufferUse(&x, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true)};
+    derive(compute, write, 0, 4, true, noLayouts, stateOf);
+    ASSERT_EQ(compute.waits.size(), 1u) << "a write at another stage waits for it";
+    EXPECT_EQ(compute.waits[0].dstStages, uint32_t(kUseComputeShader));
+}
+
+// A copy-queue write of x (batch 1); on the main queue a compute read of x (batch 2, waiting at COMPUTE);
+// writeBuffer(x) before that encoder is submitted (upload batch 3, in the same submission, waiting at COPY); then a
+// copy of x in the next submission (batch 4). The upload's wait covers it: no second wait at COPY.
+TEST_F(Sync, AnUploadsWaitForTheOtherQueueCoversLaterUses) {
+    Derived c;
+    derive(c, std::vector<Use>{copyDestinationUse(&x)}, 1, 1, true, noLayouts, stateOf);
+    Derived read;
+    const std::vector<Use> computeRead = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
+    derive(read, computeRead, 0, 2, true, noLayouts, stateOf);
+    ASSERT_EQ(read.waits.size(), 1u);
+    UploadSync u;
+    deriveUpload(u, uploadUse(&x), 3, 2, noLayouts, x.sync);
+    ASSERT_EQ(u.leading.waits.size(), 1u);
+    EXPECT_EQ(u.leading.waits[0].dstStages, uint32_t(kUseCopy));
+    Derived later;
+    derive(later, std::vector<Use>{copySourceUse(&x), copyDestinationUse(&y)}, 0, 4, true, noLayouts, stateOf);
+    EXPECT_TRUE(later.waits.empty()) << "the upload's wait at COPY covers the copy";
+    EXPECT_FALSE(later.memory.empty()) << "the copy still needs the barrier after the upload's write";
+}
+
 }  // namespace
 }  // namespace palladion::rhi::detail

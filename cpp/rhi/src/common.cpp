@@ -783,17 +783,22 @@ Dependency consume(SyncCore& st, uint32_t q, uint64_t batch, uint32_t stages, ui
     bool any = false;
     // The other queue's writes: a wait on the latest batch that wrote, at the stages not yet covered (its signal follows
     // every earlier batch of that queue; the wait covers every later command here at its stages).
+    // `any`: this use follows the other queue's work through a wait, emitted now or earlier.
     if (P.writeStages && !(o.mutation == SyncMutation::OwnWriteMasksOtherQueue && L.writeStages)) {
         if (L.waitFor != P.writeBatch) L.waitFor = P.writeBatch, L.waitStages = 0;
         if (stages & ~L.waitStages) {
             addWait(out, P.writeBatch, stages);
             L.waitStages |= stages;
-            any = true;
         }
+        any = true;
     }
-    // Its reads, before a write here.
+    // Its reads, before a write here: a wait on the latest batch that read, at the stages not yet covered.
     if (write && P.readStages) {
-        addWait(out, P.readBatch, stages);
+        if (L.readWaitFor != P.readBatch) L.readWaitFor = P.readBatch, L.readWaitStages = 0;
+        if (stages & ~L.readWaitStages) {
+            addWait(out, P.readBatch, stages);
+            L.readWaitStages |= stages;
+        }
         any = true;
     }
     if (waited) *waited = any;
@@ -855,6 +860,19 @@ void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encode
     for (const QueueWait& w : d.waits) addWait(out.leading, w.batch, w.dstStages);
     if (!encoderUsed) return;  // the upload entered the live obligations above
     out.encoderUsed = true;
+    // The upload's waits on the other queue go before the open encoder's submission (in it, or in the uploads' own
+    // submission ahead of it), so their coverage holds for the live state too, while it names the same batch.
+    SyncLocal& live = s.now.local[0];
+    const SyncLocal& other = s.now.local[1];
+    const SyncLocal& b = base.local[0];
+    if (b.waitFor && b.waitFor == other.writeBatch) {
+        if (live.waitFor != b.waitFor) live.waitFor = b.waitFor, live.waitStages = 0;
+        live.waitStages |= b.waitStages;
+    }
+    if (b.readWaitFor && b.readWaitFor == other.readBatch) {
+        if (live.readWaitFor != b.readWaitFor) live.readWaitFor = b.readWaitFor, live.readWaitStages = 0;
+        live.readWaitStages |= b.readWaitStages;
+    }
     // The encoder's earlier uses run after the upload: they wait for it (a copy-queue encoder waits for the uploads'
     // submission instead).
     if (s.encoderQueue == 0) {

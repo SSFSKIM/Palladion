@@ -252,6 +252,9 @@ struct SyncLocal {
     // `waitStages`. A semaphore wait's second scope is its batch and every later command on its queue, at its stages.
     uint64_t waitFor = 0;
     uint32_t waitStages = 0;
+    // The same for the other queue's reads, for writers on this queue: a wait on its batch `readWaitFor`.
+    uint64_t readWaitFor = 0;
+    uint32_t readWaitStages = 0;
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
 };
