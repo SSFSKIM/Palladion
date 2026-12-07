@@ -115,10 +115,16 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   }
 }
 
-std::vector<std::uint32_t> ClipGraph::closure(std::vector<std::uint32_t> seeds) const {
+std::shared_ptr<const std::vector<std::uint32_t>> ClipGraph::closure(std::vector<std::uint32_t> seeds) const {
+  std::sort(seeds.begin(), seeds.end());
+  seeds.erase(std::unique(seeds.begin(), seeds.end()), seeds.end());
+  {
+    std::lock_guard lock(closures_->mutex);
+    if (auto it = closures_->by_seeds.find(seeds); it != closures_->by_seeds.end()) return it->second;
+  }
   // A step waits only for earlier positions: taken latest first, each position
   // comes out once, after every step that waits for it.
-  std::priority_queue<std::uint32_t> queue(std::less<std::uint32_t>{}, std::move(seeds));
+  std::priority_queue<std::uint32_t> queue(std::less<std::uint32_t>{}, seeds);
   std::vector<std::uint32_t> out;
   while (!queue.empty()) {
     const std::uint32_t s = queue.top();
@@ -128,7 +134,9 @@ std::vector<std::uint32_t> ClipGraph::closure(std::vector<std::uint32_t> seeds) 
     for (std::uint32_t w : steps_.waits[s]) queue.push(w);
   }
   std::reverse(out.begin(), out.end());
-  return out;
+  auto shared = std::make_shared<const std::vector<std::uint32_t>>(std::move(out));
+  std::lock_guard lock(closures_->mutex);
+  return closures_->by_seeds.emplace(std::move(seeds), std::move(shared)).first->second;
 }
 
 void ClipGraph::select(std::uint32_t t, std::int64_t at, const Memo* capturing, std::vector<Memo>& out) const {
@@ -199,7 +207,7 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
       }
       seed(tr.base_live);  // the base value at the clip's start
       out.steps = closure(std::move(seeds));
-      needs_of(out.steps, out.at, nullptr, out.needs);
+      needs_of(*out.steps, out.at, nullptr, out.needs);
       return out;
     case Memo::Kind::End:
       out.at = c.end;
@@ -208,7 +216,7 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
       if (c.kind == S::ClipContent::Spring) return out;  // baked
       seed(c.live);
       out.steps = closure(std::move(seeds));
-      needs_of(out.steps, out.at, nullptr, out.needs);
+      needs_of(*out.steps, out.at, nullptr, out.needs);
       return out;
     case Memo::Kind::Capture:
       out.at = c.start;
@@ -219,7 +227,7 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
         seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
       }
       out.steps = closure(std::move(seeds));
-      needs_of(out.steps, out.at, &m, out.needs);
+      needs_of(*out.steps, out.at, &m, out.needs);
       if (c.kind == S::ClipContent::WarpClip) select(m.track, out.at, &m, out.needs);
       return out;
   }
@@ -375,7 +383,8 @@ class Lease {
 /// first, so none runs inside another's scene (one scratch scene at a time).
 void run_plan(const SceneEvaluator::Impl& e, const ClipGraph::Plan& plan, std::int64_t t,
               const Activation& activation, Lease& lease) {
-  for (std::uint32_t pos : plan.steps) {
+  if (!plan.steps) return;
+  for (std::uint32_t pos : *plan.steps) {
     const std::int32_t s = e.order_of[pos];
     if (s < 0) continue;  // a property evaluation drops: blank
     e.run_step(lease.scene(), std::size_t(s), t, activation);

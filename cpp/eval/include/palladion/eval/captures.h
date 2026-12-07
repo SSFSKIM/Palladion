@@ -28,6 +28,9 @@
 // EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
 #pragma once
 #include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -77,7 +80,7 @@ class ClipGraph {
   /// ascending), at which frame, whether before activation (a Capture), and the
   /// computations those steps and `m` itself need first.
   struct Plan {
-    std::vector<std::uint32_t> steps;
+    std::shared_ptr<const std::vector<std::uint32_t>> steps;
     std::int64_t at = 0;
     bool before_activation = false;
     std::vector<Memo> needs;
@@ -96,7 +99,9 @@ class ClipGraph {
   bool any_capture() const { return any_capture_; }
 
  private:
-  std::vector<std::uint32_t> closure(std::vector<std::uint32_t> seeds) const;
+  /// The steps `seeds` wait for, transitively, with the seeds: ascending. Shared by
+  /// every plan with the same seeds (the clips of a lagged group that capture one box).
+  std::shared_ptr<const std::vector<std::uint32_t>> closure(std::vector<std::uint32_t> seeds) const;
   /// The computations the clips of track `t` selected at `at` need.
   void select(std::uint32_t t, std::int64_t at, const Memo* capturing, std::vector<Memo>& out) const;
   void needs_of(std::span<const std::uint32_t> steps, std::int64_t at, const Memo* capturing,
@@ -107,6 +112,11 @@ class ClipGraph {
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1
   bool any_capture_ = false;
+  struct Closures {
+    std::mutex mutex;
+    std::map<std::vector<std::uint32_t>, std::shared_ptr<const std::vector<std::uint32_t>>> by_seeds;
+  };
+  std::shared_ptr<Closures> closures_ = std::make_shared<Closures>();
 };
 
 /// The build's check (resolve_tracks): EXPR_READ_CYCLE when clips need one
