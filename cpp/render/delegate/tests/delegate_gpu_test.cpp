@@ -57,7 +57,7 @@ struct Rendered {
 };
 
 Rendered render(rhi::Device& dev, const std::vector<std::uint8_t>& package, std::vector<std::int64_t> order,
-           std::uint32_t slots, bool reuse) {
+           std::uint32_t slots, bool reuse, bool entity = true) {
   ir::Diagnostics d;
   auto pkg = dl::PackageFrames::open(std::vector<std::uint8_t>(package), d);
   EXPECT_NE(pkg, nullptr);
@@ -73,7 +73,7 @@ Rendered render(rhi::Device& dev, const std::vector<std::uint8_t>& package, std:
   Rendered run;
   run.stats = dl::render_frames(delegate, *pkg, order, [&](const dl::FrameResult& r) {
     run.frames[r.frame] = r.pixels->rgba8;
-  }, /*entity: a frame without the entity buffer trips Metal shader validation in Tier 0 (sent to C1)*/ true, reuse);
+  }, entity, reuse);
   return run;
 }
 
@@ -107,6 +107,11 @@ TEST(DelegateGpu, SameHostIdentity) {
     auto oracle = device(b, rhi::SyncMode::Oracle);
     ASSERT_NE(oracle, nullptr);
     EXPECT_EQ(render(*oracle, package, {}, 1, false).frames, first.frames) << "derived against oracle mode";
+    // The daemon's normal path renders without the entity buffer. On Metal that path trips
+    // shader validation in Tier 0's resolve until K6's fix is on trunk (sent to C1), so this
+    // checks it on Vulkan only for now.
+    if (b == rhi::Backend::Vulkan)
+      EXPECT_EQ(render(*dev, package, {}, 0, true, false).frames, first.frames) << "without the entity buffer";
     EXPECT_EQ(dev->errorCount(), 0u);
     EXPECT_EQ(oracle->errorCount(), 0u);
   }
