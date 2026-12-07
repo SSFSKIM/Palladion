@@ -82,9 +82,13 @@ struct NodePrep {
   std::shared_ptr<const Program> curve;
   bool curve_varies = false;
   double t_min = 0, t_max = 0;
+  struct Sampling {
+    std::shared_ptr<const EvaluatedPath> path;
+    Bounds bounds;  // the path's, held with it: a frame does not rescan it
+  };
   struct Samplings {
     std::mutex mutex;
-    std::map<int, std::shared_ptr<const EvaluatedPath>> by_exponent;  // tolerance 2^exponent
+    std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.

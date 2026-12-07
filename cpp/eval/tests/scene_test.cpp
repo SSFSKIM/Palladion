@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <functional>
 #include <cmath>
 #include <limits>
@@ -1263,6 +1264,33 @@ TEST(SceneEvaluation, AWaveEveryProbeMissesIsCertifiedNotGuessed) {
                 p, [&](double u) { return std::array{8 * (u - 8), u * (16 - u) - 64 + 0.04 * std::sin(u * k)}; },
                 [](double x) { return x / 8 + 8; }),
             tolerance);
+}
+
+TEST(SceneEvaluation, AHeldCurveCostsNothingPerFrame) {
+  // A constant curve is sampled once per tolerance and held; a frame then costs no
+  // more for a curve of tens of thousands of points than for one of a few hundred
+  // (its bounds are held with it, not rescanned).
+  auto per_frame = [](double cycles) {
+    Package s;
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t, sin(t * (2 * std::numbers::pi * cycles)), 0, 1);
+    auto b = build(s);
+    auto e = evaluator(*b);
+    const std::size_t points = e->evaluate(0).nodes[plot].geometry.path->verbs.size();
+    double best = INFINITY;
+    for (int round = 0; round < 5; ++round) {
+      const auto start = std::chrono::steady_clock::now();
+      for (int i = 0; i < 200; ++i) (void)e->evaluate(i);
+      best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    return std::pair{best, points};
+  };
+  const auto [small, few] = per_frame(1);
+  const auto [large, many] = per_frame(6000);
+  ASSERT_GT(many, 40000u);
+  ASSERT_LT(few, 2000u);
+  EXPECT_LT(large, 4 * small) << large / 200 * 1e3 << " ms a frame for " << many << " points against "
+                              << small / 200 * 1e3 << " ms for " << few;
 }
 
 TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {

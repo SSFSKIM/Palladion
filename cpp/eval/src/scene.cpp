@@ -1065,17 +1065,20 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
       int exponent = 0;
       std::frexp(std::max(local, 0x1p-1000), &exponent);
       const double tolerance = std::ldexp(1.0, exponent - 1);
-      std::shared_ptr<const EvaluatedPath> path;
       if (p.curve_varies) {
-        path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, tolerance));
+        auto path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, tolerance));
+        local_bounds = path_bounds(*path);
+        n.geometry.path = std::move(path);
       } else {
         std::lock_guard lock(p.samplings->mutex);
         auto& slot = p.samplings->by_exponent[exponent];
-        if (!slot) slot = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, 0.0, inputs, tolerance));
-        path = slot;
+        if (!slot.path) {
+          slot.path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, 0.0, inputs, tolerance));
+          slot.bounds = path_bounds(*slot.path);
+        }
+        local_bounds = slot.bounds;
+        n.geometry.path = slot.path;
       }
-      local_bounds = path_bounds(*path);
-      n.geometry.path = std::move(path);
     } else if (p.surface_varies) {
       local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs);
     }
