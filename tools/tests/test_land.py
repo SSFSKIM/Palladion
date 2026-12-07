@@ -225,3 +225,19 @@ def test_concurrent_lands_serialize_on_the_lock(world):
         assert time.time() - t0 > 1.5
     finally:
         holder.wait()
+
+
+def test_a_merge_on_main_whose_own_change_touches_code_forces_a_retest(world):
+    wt, head = world.branch("a")
+    world.green(head)
+    side = world.tmp / "side"
+    sh("git", "worktree", "add", "-q", "-b", "side", str(side), "origin/main", cwd=world.main)
+    write(side, "docs/side.md", "side\n")
+    World.commit(side, "docs on a side branch")
+    sh("git", "merge", "-q", "--no-ff", "--no-commit", "side", cwd=world.main)
+    write(world.main, "src.txt", "changed while merging\n")
+    sh("git", "add", "-A", cwd=world.main)
+    sh("git", "commit", "-q", "-m", "merge side with a code edit", cwd=world.main)
+    sh("git", "push", "-q", "origin", "main", cwd=world.main)
+    r = world.land(wt, "a")
+    assert r.returncode != 0 and "src.txt" in r.stderr

@@ -15,6 +15,11 @@ if(NOT EXISTS "${PALLADION_INSTALL}/env.cmake")
     "Run tools/bootstrap (once per machine and lock).")
 endif()
 include("${PALLADION_INSTALL}/env.cmake")
+# A build directory configured against an install that has since been removed
+# (tools/bootstrap --gc) still names that install's ninja: look for it again.
+if(DEFINED CACHE{CMAKE_MAKE_PROGRAM} AND NOT EXISTS "${CMAKE_MAKE_PROGRAM}")
+  unset(CMAKE_MAKE_PROGRAM CACHE)
+endif()
 list(PREPEND CMAKE_PREFIX_PATH ${PALLADION_PREFIXES})
 list(REMOVE_DUPLICATES CMAKE_PREFIX_PATH)
 

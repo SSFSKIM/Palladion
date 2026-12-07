@@ -157,6 +157,10 @@ class Ctx:
         bins = []
         for name, p in self.pkg_dirs.items():
             spec = self.specs[name]
+            # Programs of build tools (prefix_path = false) and of declared inputs only:
+            # CMake also searches <dir>/.. of every PATH entry for packages.
+            if spec.get("prefix_path", True) and name not in dep.get("after", []):
+                continue
             dirs = {p / "bin"} | {(p / b).parent for b in spec.get("bin", [])}
             bins += [str(x) for x in sorted(dirs) if x.is_dir()]
         pcs, prefixes = [], []
@@ -572,6 +576,8 @@ def main() -> int:
         for d in deps:
             prefix = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
             ctx.specs[d["name"]] = d
+            if prefix.is_dir() and not (prefix / "recipe.json").is_file():
+                shutil.rmtree(prefix)  # left half-built by a bootstrap that built in place
             if not prefix.is_dir():  # a package exists only once published, complete
                 t0 = time.time()
                 log(f"building {d['name']} {d['version']} ({d['kind']}) for {prefix}")

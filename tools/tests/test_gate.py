@@ -172,6 +172,30 @@ def test_group_membership_is_per_entry(repo, tmp_path):
     assert "outside-entry" in (rd / "a" / "unit" / "log.txt").read_text()
 
 
+def test_a_job_named_beside_its_group_runs_every_entry_and_dependencies_run_whole(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["a"]
+        run = "echo build-k0"
+        groups = ["premerge"]
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        needs = ["build"]
+        run = "echo unit-k0"
+        groups = ["premerge"]
+    """)
+    write(repo, "ci/jobs.d/k1.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["a"]
+        run = "echo build-k1"
+    """)
+    r, status, rd = run(repo, tmp_path, "premerge")
+    assert "build-k1" in (rd / "a" / "build" / "log.txt").read_text()  # needed by unit: the whole job
+
+
 def test_post_refuses_filters_and_dirty_trees(repo):
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "u"\nhosts = ["a"]\nrun = "true"\ngroups = ["premerge"]\n')
     r = gate(repo, "run", "premerge", "--post", "--skip-consumers")

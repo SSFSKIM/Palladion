@@ -41,7 +41,7 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
   # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND NOT v STREQUAL "PALLADION_SANITIZE")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|INSTALL)$")
       unset(${v} CACHE)
     endif()
   endforeach()

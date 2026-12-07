@@ -138,8 +138,15 @@ def land(a) -> int:
     want_checks: list[str] = []
     want_statuses: list[str] = []
     owed: list[str] = []
-    for cfg in (config_at("origin/main", main_co), config_at(head, main_co)):
+    trunk_cfg = config_at("origin/main", main_co)
+    for cfg in (trunk_cfg, config_at(head, main_co)):
         if cfg is None:
+            continue
+        if cfg is not trunk_cfg and trunk_cfg is not None:  # waivers resolve on trunk's hosts only
+            for c in gate.required_checks(cfg):
+                want_checks += [c] if c not in want_checks else []
+            for c in gate.required_statuses(cfg):
+                want_statuses += [c] if c not in want_statuses else []
             continue
         for c in gate.required_checks(cfg):
             want_checks += [c] if c not in want_checks else []
@@ -163,7 +170,7 @@ def land(a) -> int:
 
     # Every commit of origin/main the head lacks, one by one, renames as delete + add,
     # so a revert or a move into docs/ cannot hide a change to code.
-    moved = sorted({p for p in git("log", "--no-merges", "--format=", "--name-only", "--no-renames",
+    moved = sorted({p for p in git("log", "--diff-merges=first-parent", "--format=", "--name-only", "--no-renames",
                                    f"{head}..origin/main", cwd=main_co).splitlines()
                     if p and not p.startswith("docs/")})
     if moved:

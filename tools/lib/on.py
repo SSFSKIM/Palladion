@@ -73,7 +73,9 @@ def sync(target: str, commit: str | None) -> None:
             raise SystemExit("tools/on: a path contains a newline")
         lst = Path(tmp) / "files"
         lst.write_text("\n".join(files) + "\n")
-        subprocess.run([*SSH, target, f"mkdir -p {shlex.quote(rdir)}"], check=True)
+        # Invalidate the record first: a gate job checking it sees any sync that has begun.
+        subprocess.run([*SSH, target, f"mkdir -p {shlex.quote(rdir)} && echo syncing > {shlex.quote(rdir)}/.pld-sync-commit"],
+                       check=True)
         # -r -l -p without -t: content decides what is written (-c), unchanged files keep their mtimes.
         subprocess.run(["rsync", "-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"], check=True)
         prune = (f"cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "

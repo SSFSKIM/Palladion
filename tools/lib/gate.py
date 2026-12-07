@@ -164,7 +164,7 @@ class Node:
     entries: list[Entry]
     deps: list[tuple[str, str]] = field(default_factory=list)
     inputs: list[tuple[str, str]] = field(default_factory=list)  # (job, host) whose artifacts it consumes
-    group: str | None = None  # run only the entries in this group (the job came in through it)
+    groups: frozenset | None = None  # run only entries in these groups; None: every entry
     status: str = "pending"  # pending | pass | fail | skip
     reason: str = ""
     seconds: float = 0.0
@@ -174,50 +174,61 @@ class Node:
         return (self.job, self.host)
 
 
-def entries_for(cfg: Config, job: str, host: str, group: str | None) -> list[Entry]:
-    return [e for e in cfg.jobs[job] if host in e.hosts and (group is None or group in e.groups)]
+def entries_for(cfg: Config, job: str, host: str, groups) -> list[Entry]:
+    return [e for e in cfg.jobs[job] if host in e.hosts and (groups is None or set(groups) & set(e.groups))]
+
+
+def selection_key(groups) -> str:
+    return "all" if groups is None else ",".join(sorted(groups))
 
 
 def plan(cfg: Config, names: list[str], hosts: list[str]) -> dict[tuple[str, str], Node]:
-    jobs: list[tuple[str, str | None]] = []  # (job, group it was selected through)
+    # What each (job, host) runs: every entry when the job is named, or when a
+    # dependency names it; the members' entries when it came in through groups.
+    want: dict[tuple[str, str], frozenset | None] = {}
+
+    def select(job: str, host: str, groups) -> None:
+        old = want.get((job, host), frozenset())
+        want[(job, host)] = None if groups is None or old is None else old | groups
+
     for n in names:
         if n in cfg.groups:
-            jobs += [(j, n) for j in cfg.groups[n]]
+            for j in cfg.groups[n]:
+                for h in cfg.job_hosts(j):
+                    if h in hosts and entries_for(cfg, j, h, frozenset([n])):
+                        select(j, h, frozenset([n]))
         elif n in cfg.jobs:
-            jobs.append((n, None))
+            for h in cfg.job_hosts(n):
+                if h in hosts:
+                    select(n, h, None)
         else:
             raise GateError(f"no job or group named {n!r} (tools/gate list)")
-    # A job named explicitly runs all its entries; one selected through a group, its members.
-    jobs = [(j, g) for j, g in jobs if g is None or (j, None) not in jobs]
     nodes: dict[tuple[str, str], Node] = {}
     skipped: dict[tuple[str, str], str] = {}
-
-    def add(job: str, host: str, group: str | None) -> None:
-        if (job, host) in nodes:
-            return
-        entries = entries_for(cfg, job, host, group)
-        if not entries:  # the group has no entry of this job here: run them all
-            group = None
-            entries = entries_for(cfg, job, host, None)
-        node = Node(job, host, entries, group=group)
+    pending = list(want)
+    while pending:  # dependencies name jobs: they run every entry on that host
+        job, host = pending.pop()
+        for e in entries_for(cfg, job, host, want[(job, host)]):
+            deps = [(n, host) for n in e.needs]
+            deps += [(c["job"], ch) for c in e.consumes for ch in c["hosts"] if ch in hosts]
+            for d in deps:
+                if want.get(d, frozenset()) is not None:
+                    want[d] = None
+                    pending.append(d)
+    for (job, host), groups in want.items():
+        node = Node(job, host, entries_for(cfg, job, host, groups), groups=groups)
         nodes[(job, host)] = node
-        for e in entries:
+        for e in node.entries:
             for n in e.needs:
-                add(n, host, group)
-                node.deps.append((n, host))
+                if (n, host) not in node.deps:
+                    node.deps.append((n, host))
             for c in e.consumes:
                 for ch in c["hosts"]:
-                    if ch in hosts:
-                        add(c["job"], ch, group)
+                    if ch not in hosts:
+                        skipped[(job, host)] = f"consumes {c['job']}@{ch}, and {ch} is not among the hosts run"
+                    elif (c["job"], ch) not in node.deps:
                         node.deps.append((c["job"], ch))
                         node.inputs.append((c["job"], ch))
-                    else:
-                        skipped[(job, host)] = f"consumes {c['job']}@{ch}, and {ch} is not among the hosts run"
-
-    for j, g in jobs:
-        for h in cfg.job_hosts(j):
-            if h in hosts and entries_for(cfg, j, h, g):
-                add(j, h, g)
     for k, why in skipped.items():
         nodes[k].status, nodes[k].reason = "skip", why
     # cycle check
@@ -343,7 +354,7 @@ def cmd_exec(a) -> int:
     """Remote half: run one node on this machine (called through tools/on)."""
     check_run_id(a.run_id)
     cfg = load_config(ROOT)
-    entries = entries_for(cfg, a.job, a.host, a.group)
+    entries = entries_for(cfg, a.job, a.host, frozenset(a.group) if a.group else None)
     d = node_dir(RUNS_ROOT / a.run_id, a.host, a.job)
     d.mkdir(parents=True, exist_ok=True)
     slot = take_slot(int(cfg.hosts[a.host].get("slots", 1)))
@@ -411,8 +422,8 @@ class Machine:
                 return "fail", f"could not send {j}@{h}'s artifacts to {self.ssh}"
         timeout = sum(e.timeout for e in node.entries) * 60 + 300
         cmd = [*on, "--no-sync", "tools/gate", "exec", node.job, "--host", node.host, "--run-id", run_id]
-        if node.group:
-            cmd += ["--group", node.group]
+        for g in sorted(node.groups or []):
+            cmd += ["--group", g]
         if self.commit:
             cmd += ["--expect-commit", self.commit]
         cmd = [*on, "--no-sync", " ".join(shlex.quote(x) for x in cmd[len(on) + 1:])]
@@ -444,9 +455,14 @@ TRANSFER_TIMEOUT = 30 * 60
 
 
 def bounded(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
+    """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        out, err = p.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
     except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f} s: {cmd[0]}\n")
 
 
@@ -516,7 +532,8 @@ def cmd_run(a) -> int:
     if a.resume:
         for k, n in nodes.items():
             st = node_dir(run_dir, n.host, n.job) / "status.json"
-            if st.is_file() and json.loads(st.read_text()).get("status") == "pass":
+            if (st.is_file() and json.loads(st.read_text()).get("status") == "pass"
+                    and json.loads(st.read_text()).get("selection") == selection_key(n.groups)):
                 n.status, n.reason = "pass", "resumed"
 
     machines: dict[str, Machine] = {}
@@ -578,7 +595,7 @@ def cmd_run(a) -> int:
             with cv:
                 n.status, n.reason, n.seconds = status, reason, time.time() - t0
                 write_status(d, {"job": n.job, "host": n.host, "status": status, "reason": reason,
-                                 "seconds": n.seconds, "commit": head})
+                                 "seconds": n.seconds, "commit": head, "selection": selection_key(n.groups)})
                 report(n)
                 cv.notify_all()
 
@@ -816,7 +833,7 @@ def main(argv=None) -> int:
     p.add_argument("job")
     p.add_argument("--host", required=True)
     p.add_argument("--run-id", required=True)
-    p.add_argument("--group")
+    p.add_argument("--group", action="append")
     p.add_argument("--expect-commit")
     p.set_defaults(fn=cmd_exec)
     p = sub.add_parser("ci-workflow", help=f"write {WORKFLOW} from ci/hosts.toml")
