@@ -189,6 +189,10 @@ public:
     int idleNativeCopySource();  // an empty native pass declaring the colour texture a copy source
     int clearOther();            // a render pass that clears the other colour texture and draws nothing
     int copyColor(int b);        // the colour texture copied into buffer b
+    // The colour texture written as a render pass's attachment, and sampled by a draw's fragment shader (`ran`: the
+    // draw produced fragments).
+    int colorWrite(bool ran);
+    int fragmentSample(bool ran);
     int upload(int r);  // r: a buffer, or 2 for the colour texture
     void submit();
     int observe(int through);  // the event it adds
@@ -817,6 +821,20 @@ int Recording::clearOther() {
          kColorOutput);
     return passes;
 }
+int Recording::colorWrite(bool ran) {
+    pass({{declared(&color, kUseColorAttachment, kAccColorRead | kAccColorWrite, true, TextureState::ColorAttachment),
+           kColor,
+           {place(kColorOutput, sc::vk::ColorAttachmentOutput, sc::vk::ColorAttachmentRead,
+                  sc::vk::ColorAttachmentWrite, sc::mtl::Fragment)}}},
+         ran ? uint32_t(kColorOutput) : 0u);
+    return passes;
+}
+int Recording::fragmentSample(bool ran) {
+    pass({{declared(&color, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled), kColor,
+           {shaderPlace(kFragmentShading, false, false, false)}}},
+         ran ? uint32_t(kFragmentShading) : 0u);
+    return passes;
+}
 int Recording::copyColor(int b) {
     pass({{copySourceUse(&color), kColor, {place(kTransfer, sc::vk::Copy, sc::vk::TransferRead, 0, sc::mtl::Blit)}},
           {copyDestinationUse(&buf[b]), b, {place(kTransfer, sc::vk::Copy, 0, sc::vk::TransferWrite, sc::mtl::Blit)}}},
@@ -1397,6 +1415,30 @@ TEST(SyncTransitions, RoundThreesReprosAreOrdered) {
         const std::vector<sc::Violation> v = sc::check(r.recorded());
         EXPECT_TRUE(v.empty()) << "copy: " << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
     }
+}
+
+TEST(SyncTransitions, KsFrameCycleIsOrderedWithOrWithoutWorkBetweenItsChanges) {
+    // K6's images, frame after frame: an attachment write, a sampled read by a draw, a sampled read by a dispatch,
+    // then the attachment write of the next frame (three layout changes a frame). K6 states that each change is
+    // followed by work on the image before the next; the rule does not lean on it, so the passes between the changes
+    // run nothing here as well.
+    for (const Config& c : {kVulkan, kVulkanCopy})
+        for (const bool work : {true, false}) {
+            Recording r(c, 0);
+            for (int frame = 0; frame < 3; ++frame) {
+                r.begin(false);
+                r.colorWrite(true);
+                r.fragmentSample(work);
+                if (work)
+                    r.computeSample();
+                else
+                    r.idleComputeSample();
+                r.submit();
+            }
+            const std::vector<sc::Violation> v = sc::check(r.recorded());
+            EXPECT_TRUE(v.empty()) << nameOf(c) << (work ? "" : ", no work between") << ": "
+                                   << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
+        }
 }
 
 TEST(SyncMutationWitness, SecondReaderUnordered) {
