@@ -192,3 +192,20 @@ def test_an_edit_of_control_points_that_would_reach_glyphs_is_refused_before_any
     assert np.array_equal(path.points, before)
     VGroup(path, eq).scale(2, scale_stroke=True)  # what a VMobject does to its family reaches both
     assert path.get_stroke_width() == 8 and eq.get_stroke_width() == 8
+
+
+@pytest.mark.parametrize("group", ["VGroup", "Group"])
+def test_every_family_edit_of_control_points_is_preflighted(boxes, group) -> None:
+    from palladion.mobject import Group
+
+    path = VMobject().set_points_as_corners([ORIGIN, RIGHT, UP])
+    before = path.points.copy()
+    g = (VGroup if group == "VGroup" else Group)(path, MathTex("x"))
+    edits = [lambda: g.reverse_points(), lambda: g.repeat(2)]
+    if group == "VGroup":
+        edits += [lambda: g.make_smooth(), lambda: g.make_jagged(), lambda: g.scale_handle_to_anchor_distances(0.5),
+                  lambda: g.apply_function(lambda p: p), lambda: g.apply_complex_function(lambda z: z)]
+    for edit in edits:
+        with pytest.raises(NotImplementedError, match="not available yet"):
+            edit()
+    assert np.array_equal(path.points, before)

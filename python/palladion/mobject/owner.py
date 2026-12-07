@@ -24,7 +24,7 @@ from palladion.core import Node
 
 from .frame import frame_of
 from .handle import Mobject
-from .membership import settle
+from .membership import held, settle
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
@@ -49,16 +49,27 @@ class Owner(Mobject):
         return self.RIGID
 
     def _geometry_children(self) -> list:
-        return [] if self.RIGID else self.submobjects
+        """What a base edit reaches through its own geometry: nothing for a rigid owner
+        (its node's transform carries its members), else the handles its node holds."""
+        return [] if self.RIGID else held(self)
+
+    def _held_groups(self, anchors: bool) -> list:
+        """The point groups of what this owner's node holds, in its own coordinates."""
+        out = []
+        for h in held(self):
+            if h._owns_members() and not h.RIGID:
+                out.extend(h._held_groups(anchors))
+            elif h._carries():
+                out.extend(h._point_groups(anchors))
+        return out
 
     def _point_groups(self, anchors: bool) -> list:
         if not self.RIGID:
             return []
-        groups = [g for m in self.submobjects for c in m._carriers() for g in c._point_groups(anchors)]
-        return frame_of(self).map_groups(groups)
+        return frame_of(self).map_groups(self._held_groups(anchors))
 
     def _has_own_points(self) -> bool:
-        return self.RIGID and any(m._carriers() for m in self.submobjects)
+        return self.RIGID and any(h._carriers() for h in held(self))
 
 
 class LayoutOwner(Owner):

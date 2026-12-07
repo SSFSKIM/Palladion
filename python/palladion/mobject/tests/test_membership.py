@@ -172,3 +172,12 @@ def test_a_refused_cycle_leaves_the_tree_as_it_was() -> None:
         inner.submobjects = [outer]
     assert inner.submobjects == [a] and a.node.parent is inner.node and keys(inner.node) == ["a"]
     assert inner.node.parent is outer.node and keys(outer.node) == ["in"]
+
+
+def test_an_owner_reads_what_its_node_holds() -> None:
+    path = tri("p")
+    inner = InWorld(path, key="in").shift(4 * RIGHT)
+    outer = InWorld(inner, path, key="out")  # path's node stays the inner owner's
+    assert keys(outer.node) == ["in"] and path.node.parent is inner.node
+    assert np.allclose(outer.get_center(), inner.get_center()) and outer.get_center()[0] == 4.5
+    assert outer.width == inner.width and outer.height == inner.height

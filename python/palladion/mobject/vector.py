@@ -43,19 +43,9 @@ class VectorFamily:
             m.sheen_direction = mm.rotate_vector(m.sheen_direction, angle, axis)
         return self
 
-    def _paths(self, what: str) -> list:
-        """The family's members with points, each a path; one that is not is refused
-        before anything changes."""
-        members = self.family_members_with_points()
-        for m in members:
-            if not getattr(m, "_PATH", False):
-                raise NotImplementedError(f"{what} would edit the outlines of {m!r}, which the build draws: that is "
-                                          "not available yet (the engine's warp, C3 AD8, will carry it)")
-        return members
-
     def change_anchor_mode(self, mode: str):
         assert mode in ["jagged", "smooth"], 'mode must be either "jagged" or "smooth"'
-        for m in self._paths("change_anchor_mode"):
+        for m in self._path_members("change_anchor_mode"):
             m._change_anchor_mode_own(mode)
         return self
 
@@ -66,7 +56,7 @@ class VectorFamily:
         return self.change_anchor_mode("jagged")
 
     def scale_handle_to_anchor_distances(self, factor: float):
-        for m in self._paths("scale_handle_to_anchor_distances"):
+        for m in self._path_members("scale_handle_to_anchor_distances"):
             m._scale_handles_own(factor)
         return self
 
@@ -74,7 +64,7 @@ class VectorFamily:
         """Manim's: `about_point` and `about_edge` are accepted and not used (its
         `VMobject.apply_function` calls `Mobject.apply_function(function)`), so the
         function is applied about the origin."""
-        if any(m._T != (None, None, None) for m in self._paths("apply_function")):
+        if any(m._T != (None, None, None) for m in self._path_members("apply_function")):
             raise TypeError("apply_function maps the points through a Python function, which cannot move a "
                             "path whose position is an expression: a warp does (C3 AD8)")
         factor = self.pre_function_handle_to_anchor_scale_factor

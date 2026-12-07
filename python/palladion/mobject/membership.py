@@ -57,14 +57,12 @@ def reachable(handles) -> list:
     return out
 
 
-def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
-    """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
-    each owner's members under its node, and with `root`, the rest of `handles`' family
-    nodes under it (`placed` are the root's children an earlier settlement put there).
-    Raises before changing anything; returns the root's children it placed."""
+def _resolve(reach: list, what: str):
+    """Who holds what among the owners `reach` holds: each owner's claims (its members'
+    family nodes), and each claimed node's owner, the innermost claimant. Refuses
+    owners that hold one another and a node two unrelated owners claim."""
     from .handle import family_nodes
 
-    reach = reachable(list(handles) + list(also))
     owners = {id(h.node): h for h in reach if h._owns_members()}
     claims: dict[int, list[Node]] = {}
     claimants: dict[int, list[int]] = {}
@@ -99,6 +97,33 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
             raise ValueError(f"{what}: {_label(nodes[nid])} is a member of both {_label(a)} and {_label(b)}, and "
                              "neither holds the other: a node has one owner")
         parent[nid] = inner[0]
+    return owners, claims, parent, nodes
+
+
+def held(owner) -> list:
+    """The handles whose nodes `owner`'s node holds directly, by the rule `settle` places
+    them with (a node shared with an owner among its members is that owner's), in paint
+    order. An owner's geometry is theirs, so what it reads is what it draws."""
+    reach = reachable([owner])
+    _, _, parent, _ = _resolve(reach, type(owner).__name__)
+    oid = id(owner.node)
+    by_node: dict[int, object] = {}
+    for h in reach:
+        if h.node is not None and parent.get(id(h.node)) == oid:
+            by_node.setdefault(id(h.node), h)
+    from .handle import family_nodes
+
+    return [by_node[id(n)] for n in family_nodes(owner._submobjects, type(owner).__name__) if id(n) in by_node]
+
+
+def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset(), also=(), what: str) -> set:
+    """Places the nodes `handles` (and `also`, reached for their owners only) stand for:
+    each owner's members under its node, and with `root`, the rest of `handles`' family
+    nodes under it (`placed` are the root's children an earlier settlement put there).
+    Raises before changing anything; returns the root's children it placed."""
+    from .handle import family_nodes
+
+    owners, claims, parent, nodes = _resolve(reachable(list(handles) + list(also)), what)
 
     def owner_of(nid: int) -> Node:
         return owners[parent[nid]].node
@@ -186,4 +211,4 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable"]
+__all__ = ["settle", "reachable", "held"]

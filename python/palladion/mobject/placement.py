@@ -575,21 +575,26 @@ class Placement:
         self.move_to(start_pos)
         return self
 
+    def _path_members(self, what: str) -> list:
+        """The family's members with points, for an edit of their control points: each
+        must be a path. One whose outlines the build draws (a typeset node, a wrapped
+        node) is refused before any member changes: that edit is not available yet."""
+        members = self.family_members_with_points()
+        for m in members:
+            if not getattr(m, "_PATH", False):
+                raise NotImplementedError(f"{what} would edit the outlines of {m!r}, which the build draws: that is "
+                                          "not available yet (the engine's warp, C3 AD8, will carry it)")
+        return members
+
     def repeat(self, count: int) -> Placement:
-        for m in self.family_members_with_points():
+        for m in self._path_members("repeat"):
             m._repeat_points(count)
         return self
 
-    def _repeat_points(self, count: int) -> None:
-        raise TypeError(f"{type(self).__name__} has no points to repeat")
-
     def reverse_points(self) -> Placement:
-        for m in self.family_members_with_points():
+        for m in self._path_members("reverse_points"):
             m._reverse_points()
         return self
-
-    def _reverse_points(self) -> None:
-        raise TypeError(f"{type(self).__name__} has no points to reverse")
 
     def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
         raise NotImplementedError("add_background_rectangle stands on BackgroundRectangle, which V4 builds")
