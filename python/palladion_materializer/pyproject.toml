@@ -1,0 +1,24 @@
+[project]
+name = "palladion-materializer"
+version = "0.1.0"
+description = "Palladion materializer: request manifests, lockfiles, blob store, spend ledger and provider adapters."
+requires-python = ">=3.10"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "jsonschema>=4.23",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-m", "not real", "--strict-markers"]
+markers = [
+    "real: makes real provider or cloud calls that may spend; opt in with -m real",
+]
+filterwarnings = ["error"]

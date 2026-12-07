@@ -1,0 +1,148 @@
+"""The local blob store: ``<root>/sha256/<2 hex>/<64 hex>``, mode 0444, never modified.
+
+A blob appears only by atomic rename of a fully written and flushed temporary file
+from ``<root>/tmp/``; a corrupt blob is replaced by rename, never repaired in
+place, because the daemon maps blobs read-only. Root: ``--blob-root`` where a tool
+takes one, else ``$PALLADION_BLOB_ROOT``, else ``$PALLADION_HOME/blobs``, with
+``PALLADION_HOME`` defaulting to ``${XDG_DATA_HOME:-$HOME/.local/share}/palladion``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+from pathlib import Path
+from typing import BinaryIO, Mapping
+
+from ..codes import LOCK_BLOB_MISMATCH, LOCK_BLOB_MISSING, MaterializerError
+from ..formats._check import BLOB_ID_RE
+from ..formats.jsonio import fsync_dir, full_fsync
+
+_CHUNK = 1 << 20
+
+
+def default_home(env: Mapping[str, str] | None = None) -> Path:
+    env = os.environ if env is None else env
+    if env.get("PALLADION_HOME"):
+        return Path(env["PALLADION_HOME"])
+    data = env.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return Path(data) / "palladion"
+
+
+def blob_root(blob_root: str | os.PathLike[str] | None = None, env: Mapping[str, str] | None = None) -> Path:
+    if blob_root is not None:
+        return Path(blob_root)
+    env = os.environ if env is None else env
+    if env.get("PALLADION_BLOB_ROOT"):
+        return Path(env["PALLADION_BLOB_ROOT"])
+    return default_home(env) / "blobs"
+
+
+def _hex(blob_id: str) -> str:
+    if not isinstance(blob_id, str) or not BLOB_ID_RE.match(blob_id):
+        raise ValueError(f"not a blob id: {blob_id!r}")
+    return blob_id[len("sha256:"):]
+
+
+class BlobStore:
+    def __init__(self, root: str | os.PathLike[str]):
+        self.root = Path(root)
+
+    @classmethod
+    def default(cls, blob_root_arg: str | os.PathLike[str] | None = None) -> "BlobStore":
+        return cls(blob_root(blob_root_arg))
+
+    def path(self, blob_id: str) -> Path:
+        hx = _hex(blob_id)
+        return self.root / "sha256" / hx[:2] / hx
+
+    def has(self, blob_id: str) -> bool:
+        return self.path(blob_id).is_file()
+
+    def get(self, blob_id: str) -> Path:
+        """The path of a local blob; ``LOCK_BLOB_MISSING`` if it is not in the store."""
+        p = self.path(blob_id)
+        if not p.is_file():
+            raise MaterializerError(LOCK_BLOB_MISSING, f"{blob_id} is not in the blob store", str(self.root))
+        return p
+
+    def check(self, blob_id: str, *, size: int | None = None, digest: bool = False) -> Path:
+        """Existence, then size if given, then the full digest if asked.
+
+        A build checks existence and size; the digest is checked when a blob enters
+        the store, by ``lock verify``, and when the daemon closes a package.
+        """
+        p = self.get(blob_id)
+        if size is not None and p.stat().st_size != size:
+            raise MaterializerError(
+                LOCK_BLOB_MISMATCH, f"{blob_id} is {p.stat().st_size} bytes, expected {size}", str(p)
+            )
+        if digest and not self.verify(blob_id):
+            raise MaterializerError(LOCK_BLOB_MISMATCH, f"{blob_id} does not match its digest", str(p))
+        return p
+
+    def verify(self, blob_id: str) -> bool:
+        """True when the blob is present and its bytes hash to its id."""
+        p = self.path(blob_id)
+        if not p.is_file():
+            return False
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(_CHUNK), b""):
+                h.update(chunk)
+        return h.hexdigest() == _hex(blob_id)
+
+    def put_bytes(self, data: bytes, *, expect: str | None = None) -> str:
+        import io
+
+        return self.put_stream(io.BytesIO(data), expect=expect)
+
+    def put_file(self, path: str | os.PathLike[str], *, expect: str | None = None) -> str:
+        with open(path, "rb") as f:
+            return self.put_stream(f, expect=expect)
+
+    def put_stream(self, stream: BinaryIO, *, expect: str | None = None) -> str:
+        """Store the stream's bytes and return their id.
+
+        With ``expect``, bytes that hash otherwise are discarded and raise
+        ``LOCK_BLOB_MISMATCH`` before anything is renamed into the store.
+        """
+        tmp_dir = self.root / "tmp"
+        self._mkdirs(tmp_dir)
+        fd, tmp = tempfile.mkstemp(prefix="put-", dir=tmp_dir)
+        try:
+            h = hashlib.sha256()
+            with os.fdopen(fd, "wb") as f:
+                for chunk in iter(lambda: stream.read(_CHUNK), b""):
+                    h.update(chunk)
+                    f.write(chunk)
+                f.flush()
+                os.fchmod(f.fileno(), 0o444)
+                full_fsync(f.fileno())
+            blob_id = "sha256:" + h.hexdigest()
+            if expect is not None and blob_id != expect:
+                raise MaterializerError(LOCK_BLOB_MISMATCH, f"bytes hash to {blob_id}, expected {expect}")
+            final = self.path(blob_id)
+            self._mkdirs(final.parent)
+            os.replace(tmp, final)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+            raise
+        fsync_dir(final.parent)
+        return blob_id
+
+    def _mkdirs(self, d: Path) -> None:
+        missing = []
+        while not d.is_dir():
+            missing.append(d)
+            d = d.parent
+        for m in reversed(missing):
+            try:
+                m.mkdir()
+            except FileExistsError:
+                continue
+            fsync_dir(m.parent)

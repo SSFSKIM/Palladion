@@ -1,0 +1,365 @@
+"""Lockfile ``palladion.lock/1`` (C6-D7): the directory ``<scene>.lock/`` beside ``<scene>.py``.
+
+``lock.json`` names the format, project and scene; ``assets/<id>.json`` holds one
+entry per asset id and ``imports/<name>.json`` one per imported file. A write
+touches exactly one entry file, atomically, so parallel worktrees that lock
+different assets merge in git with no conflict.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from ..codes import APPROVAL_HASH_MISMATCH, LOCK_BLOB_MISMATCH, LOCK_INVALID, MaterializerError
+from . import capabilities as caps
+from ._check import CLIENT_ID_RE, Checker
+from .jsonio import JsonFormatError, dump_bytes, dumps, loads, write_atomic
+from .manifest import KINDS, SOURCE_KINDS, TIERS, identity_hash
+from .speech import WAV_HEADER_SIZE, samples_to_flicks, tokens
+
+FORMAT = "palladion.lock/1"
+TIMESTAMP_SOURCES = ("provider", "forced_alignment")
+TRUST = ("cue", "caption")
+
+_ENTRY_REQUIRED = (
+    "kind", "tier", "rendition", "request_hash", "request", "blob", "size", "media",
+    "approval", "go_ahead", "provenance",
+)
+_PROVENANCE_KEYS = (
+    "provider", "account", "attempt", "client_request_id", "provider_ids", "cost",
+    "delivered_at", "generated_request_hash", "generated_rendition",
+)
+_IMPORT_KEYS = ("blob", "size", "media_type", "by", "at", "source_name")
+
+
+def lock_dir_for(scene_script: str | os.PathLike[str]) -> Path:
+    """``riemann.py`` → ``riemann.lock`` beside it."""
+    p = Path(scene_script)
+    return p.with_name(p.stem + ".lock")
+
+
+# --- validation ---------------------------------------------------------------------
+
+
+def _no_floats(ck: Checker, doc: Any) -> None:
+    try:
+        dumps(doc)
+    except JsonFormatError as e:
+        raise ck.fail(e.where, e.message) from None
+
+
+def validate_header(doc: Any, *, file: str | None = None) -> dict:
+    ck = Checker(LOCK_INVALID, file)
+    _no_floats(ck, doc)
+    ck.obj(doc, "$", required=("format", "project", "scene"))
+    if doc["format"] != FORMAT:
+        raise ck.fail("$.format", f"expected {FORMAT!r}, got {doc['format']!r}")
+    ck.segment(doc["project"], "$.project")
+    ck.segment(doc["scene"], "$.scene")
+    return doc
+
+
+def _record(ck: Checker, rec: Any, where: str, binds: str) -> None:
+    ck.obj(rec, where, required=("by", "at", binds))
+    ck.string(rec["by"], f"{where}.by")
+    ck.utc_time(rec["at"], f"{where}.at")
+    ck.blob_id(rec[binds], f"{where}.{binds}")
+
+
+def _media(ck: Checker, entry: dict) -> None:
+    media = ck.open_obj(entry["media"], "$.media")
+    kind = entry["kind"]
+    if kind == "speech":
+        ck.obj(media, "$.media", required=("container", "codec", "sample_rate", "channels", "samples", "duration_flicks"))
+        if media["container"] != "wav" or media["codec"] != "pcm_s16le":
+            raise ck.fail("$.media", "a speech blob is pcm_s16le in a wav container")
+        rate = ck.integer(media["sample_rate"], "$.media.sample_rate", lo=1)
+        channels = ck.integer(media["channels"], "$.media.channels", lo=1)
+        samples = ck.integer(media["samples"], "$.media.samples", lo=0)
+        ck.integer(media["duration_flicks"], "$.media.duration_flicks", lo=0)
+        if entry["size"] != WAV_HEADER_SIZE + 2 * channels * samples:
+            raise ck.fail("$.size", f"size {entry['size']} disagrees with {samples} samples x {channels} channel(s)")
+        if media["duration_flicks"] != samples_to_flicks(samples, rate):
+            raise ck.fail("$.media.duration_flicks", "disagrees with samples / sample_rate")
+    elif kind == "video":
+        for key in ("container", "codec"):
+            ck.string(media.get(key), f"$.media.{key}")
+        for key in ("width", "height", "frames"):
+            ck.integer(media.get(key), f"$.media.{key}", lo=1)
+        ck.integer(media.get("duration_flicks"), "$.media.duration_flicks", lo=0)
+        fr = ck.lst(media.get("frame_rate"), "$.media.frame_rate")
+        if len(fr) != 2:
+            raise ck.fail("$.media.frame_rate", "expected [numerator, denominator]")
+        ck.integer(fr[0], "$.media.frame_rate[0]", lo=1)
+        ck.integer(fr[1], "$.media.frame_rate[1]", lo=1)
+    else:
+        ck.string(media.get("container"), "$.media.container")
+        for key in ("width", "height"):
+            ck.integer(media.get(key), f"$.media.{key}", lo=1)
+
+
+def _speech(ck: Checker, entry: dict) -> None:
+    sp = ck.obj(entry["speech"], "$.speech", required=("timestamps", "alignment_blob", "words"))
+    ts = ck.obj(sp["timestamps"], "$.speech.timestamps", required=("source", "trust", "aligner", "lexicon"))
+    ck.enum(ts["source"], "$.speech.timestamps.source", TIMESTAMP_SOURCES)
+    ck.enum(ts["trust"], "$.speech.timestamps.trust", TRUST)
+    ck.opt_string(ts["aligner"], "$.speech.timestamps.aligner")
+    ck.opt_string(ts["lexicon"], "$.speech.timestamps.lexicon")
+    ck.blob_id(sp["alignment_blob"], "$.speech.alignment_blob")
+    words = ck.lst(sp["words"], "$.speech.words")
+    text = entry["request"]["spec"].get("text")
+    ck.string(text, "$.request.spec.text")
+    expected = tokens(text)
+    if len(words) != len(expected):
+        raise ck.fail("$.speech.words", f"{len(words)} words for {len(expected)} whitespace-delimited tokens of the text")
+    end = entry["media"]["duration_flicks"]
+    for i, (word, (c0, c1, tok)) in enumerate(zip(words, expected, strict=True)):
+        w = f"$.speech.words[{i}]"
+        ck.obj(word, w, required=("c0", "c1", "t0", "t1", "w"))
+        if (word["c0"], word["c1"], word["w"]) != (c0, c1, tok):
+            raise ck.fail(w, f"expected token {tok!r} at [{c0}, {c1})")
+        t0 = ck.integer(word["t0"], f"{w}.t0", lo=0)
+        ck.integer(word["t1"], f"{w}.t1", lo=t0, hi=end)
+
+
+def _conditioning(ck: Checker, entry: dict) -> None:
+    pins = ck.lst(entry["conditioning"], "$.conditioning")
+    wanted = entry["request"]["conditioning"]
+    if len(pins) != len(wanted):
+        raise ck.fail("$.conditioning", f"{len(pins)} pins for {len(wanted)} conditioning inputs of the request")
+    for i, (pin, want) in enumerate(zip(pins, wanted, strict=True)):
+        w = f"$.conditioning[{i}]"
+        image = want["role"] in caps.IMAGE_ROLES
+        ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()))
+        if (pin["role"], pin["kind"]) != (want["role"], want["kind"]):
+            raise ck.fail(w, f"pin is {pin['role']}/{pin['kind']}, request has {want['role']}/{want['kind']}")
+        ck.string(pin["key"], f"{w}.key")
+        ck.blob_id(pin["blob"], f"{w}.blob")
+        if image:
+            ck.integer(pin["width"], f"{w}.width", lo=1)
+            ck.integer(pin["height"], f"{w}.height", lo=1)
+
+
+def validate_entry(entry: Any, *, file: str | None = None) -> dict:
+    """Check an asset entry's structure and internal consistency; returns it unchanged.
+
+    Whether it is honoured (approval names the blob; the blob is present and matches)
+    is ``honour_entry``'s question, since it needs the blob store.
+    """
+    ck = Checker(LOCK_INVALID, file)
+    _no_floats(ck, entry)
+    ck.open_obj(entry, "$")
+    kind = ck.enum(entry.get("kind"), "$.kind", KINDS)
+    if kind == "speech":
+        ck.obj(entry, "$", required=_ENTRY_REQUIRED + ("speech",))
+    else:
+        ck.obj(entry, "$", required=_ENTRY_REQUIRED + ("conditioning",), optional=("accepted",))
+
+    tier = ck.enum(entry["tier"], "$.tier", TIERS)
+    if kind == "speech" and tier != "final":
+        raise ck.fail("$.tier", "speech is not tiered and is locked as final (C6-D1)")
+    ck.scalars_obj(entry["rendition"], "$.rendition")
+
+    req = ck.obj(entry["request"], "$.request", required=("kind", "spec", "conditioning"))
+    if req["kind"] != kind:
+        raise ck.fail("$.request.kind", f"request is {req['kind']!r}, entry is {kind!r}")
+    spec = ck.open_obj(req["spec"], "$.request.spec")
+    ck.string(spec.get("provider"), "$.request.spec.provider")
+    ck.string(spec.get("model"), "$.request.spec.model")
+    for i, c in enumerate(ck.lst(req["conditioning"], "$.request.conditioning")):
+        ck.obj(c, f"$.request.conditioning[{i}]", required=("role", "kind"))
+        ck.enum(c["role"], f"$.request.conditioning[{i}].role", caps.ROLES)
+        ck.enum(c["kind"], f"$.request.conditioning[{i}].kind", SOURCE_KINDS)
+    if kind == "speech" and req["conditioning"]:
+        raise ck.fail("$.request.conditioning", "speech takes no conditioning")
+    ck.blob_id(entry["request_hash"], "$.request_hash")
+    if entry["request_hash"] != identity_hash(req):
+        raise ck.fail("$.request_hash", "does not match the hash of $.request")
+
+    ck.blob_id(entry["blob"], "$.blob")
+    ck.integer(entry["size"], "$.size", lo=0)
+    _media(ck, entry)
+    if kind == "speech":
+        _speech(ck, entry)
+    else:
+        _conditioning(ck, entry)
+        for i, acc in enumerate(ck.lst(entry.get("accepted", []), "$.accepted")):
+            _record(ck, acc, f"$.accepted[{i}]", "from_request_hash")
+
+    _record(ck, entry["approval"], "$.approval", "blob")
+    if entry["go_ahead"] is not None:
+        if kind == "speech":
+            raise ck.fail("$.go_ahead", "speech needs no go-ahead")
+        _record(ck, entry["go_ahead"], "$.go_ahead", "request_hash")
+
+    prov = ck.obj(entry["provenance"], "$.provenance", required=_PROVENANCE_KEYS)
+    ck.string(prov["provider"], "$.provenance.provider")
+    ck.opt_string(prov["account"], "$.provenance.account")
+    ck.integer(prov["attempt"], "$.provenance.attempt", lo=1)
+    if prov["client_request_id"] is not None:
+        ck.match(prov["client_request_id"], "$.provenance.client_request_id", CLIENT_ID_RE, "pldn-<32 hex>")
+    for key, value in ck.open_obj(prov["provider_ids"], "$.provenance.provider_ids").items():
+        ck.string(value, f"$.provenance.provider_ids.{key}")
+    if prov["cost"] is not None:
+        ck.obj(prov["cost"], "$.provenance.cost", required=("amount", "unit"))
+        ck.decimal(prov["cost"]["amount"], "$.provenance.cost.amount")
+        ck.string(prov["cost"]["unit"], "$.provenance.cost.unit")
+    ck.utc_time(prov["delivered_at"], "$.provenance.delivered_at")
+    ck.blob_id(prov["generated_request_hash"], "$.provenance.generated_request_hash")
+    ck.scalars_obj(prov["generated_rendition"], "$.provenance.generated_rendition")
+    return entry
+
+
+def validate_import(entry: Any, *, file: str | None = None) -> dict:
+    ck = Checker(LOCK_INVALID, file)
+    _no_floats(ck, entry)
+    ck.obj(entry, "$", required=_IMPORT_KEYS)
+    ck.blob_id(entry["blob"], "$.blob")
+    ck.integer(entry["size"], "$.size", lo=0)
+    ck.string(entry["media_type"], "$.media_type")
+    ck.string(entry["by"], "$.by")
+    ck.utc_time(entry["at"], "$.at")
+    ck.string(entry["source_name"], "$.source_name")
+    return entry
+
+
+class _Store(Protocol):
+    def check(self, blob_id: str, *, size: int | None = None, digest: bool = False) -> Path: ...
+
+
+def honour_entry(entry: dict, store: _Store, *, digest: bool = False) -> Path:
+    """The path of the entry's blob if the entry is honoured (C6-D7).
+
+    Honoured means: the approval names this blob, and the blob is in the local store
+    with the recorded size (and, with ``digest``, hashes to its id). Otherwise
+    ``LOCK_BLOB_MISMATCH`` or ``LOCK_BLOB_MISSING``.
+    """
+    if entry["approval"]["blob"] != entry["blob"]:
+        raise MaterializerError(
+            LOCK_BLOB_MISMATCH, f"approval names {entry['approval']['blob']}, entry binds {entry['blob']}"
+        )
+    return store.check(entry["blob"], size=entry["size"], digest=digest)
+
+
+# --- the directory ------------------------------------------------------------------
+
+
+@dataclass
+class Lock:
+    """A lock directory read whole."""
+
+    path: Path
+    project: str
+    scene: str
+    assets: dict[str, dict] = field(default_factory=dict)
+    imports: dict[str, dict] = field(default_factory=dict)
+
+
+class LockDirectory:
+    def __init__(self, path: str | os.PathLike[str]):
+        self.path = Path(path)
+
+    @property
+    def header_path(self) -> Path:
+        return self.path / "lock.json"
+
+    @classmethod
+    def create(cls, path: str | os.PathLike[str], project: str, scene: str) -> "LockDirectory":
+        """Open the lock directory, writing ``lock.json`` if absent; an existing one must name the same scene."""
+        lock = cls(path)
+        header = validate_header({"format": FORMAT, "project": project, "scene": scene})
+        if lock.header_path.exists():
+            current = lock.header()
+            if (current["project"], current["scene"]) != (project, scene):
+                raise MaterializerError(
+                    LOCK_INVALID,
+                    f"lock directory is for {current['project']}/{current['scene']}, not {project}/{scene}",
+                    str(lock.header_path),
+                )
+        else:
+            write_atomic(lock.header_path, dump_bytes(header))
+        return lock
+
+    def header(self) -> dict:
+        return validate_header(self._read(self.header_path), file=str(self.header_path))
+
+    def asset_path(self, asset_id: str) -> Path:
+        Checker(LOCK_INVALID).asset_id(asset_id, "asset id")
+        return self.path / "assets" / (asset_id + ".json")
+
+    def import_path(self, name: str) -> Path:
+        Checker(LOCK_INVALID).asset_id(name, "import name")
+        return self.path / "imports" / (name + ".json")
+
+    def asset_ids(self) -> list[str]:
+        return self._names(self.path / "assets")
+
+    def import_names(self) -> list[str]:
+        return self._names(self.path / "imports")
+
+    def read_asset(self, asset_id: str) -> dict | None:
+        p = self.asset_path(asset_id)
+        return validate_entry(self._read(p), file=str(p)) if p.exists() else None
+
+    def read_import(self, name: str) -> dict | None:
+        p = self.import_path(name)
+        return validate_import(self._read(p), file=str(p)) if p.exists() else None
+
+    def write_asset(self, asset_id: str, entry: dict) -> Path:
+        """Write one asset entry atomically. Refuses an approval that names another blob."""
+        p = self.asset_path(asset_id)
+        validate_entry(entry, file=str(p))
+        if entry["approval"]["blob"] != entry["blob"]:
+            raise MaterializerError(
+                APPROVAL_HASH_MISMATCH,
+                f"approval names {entry['approval']['blob']}, entry binds {entry['blob']}",
+                str(p),
+            )
+        write_atomic(p, dump_bytes(entry))
+        return p
+
+    def write_import(self, name: str, entry: dict) -> Path:
+        p = self.import_path(name)
+        write_atomic(p, dump_bytes(validate_import(entry, file=str(p))))
+        return p
+
+    def load(self) -> Lock:
+        header = self.header()
+        return Lock(
+            path=self.path,
+            project=header["project"],
+            scene=header["scene"],
+            assets={i: self.read_asset(i) for i in self.asset_ids()},
+            imports={n: self.read_import(n) for n in self.import_names()},
+        )
+
+    def _read(self, p: Path) -> Any:
+        try:
+            data = p.read_bytes()
+        except FileNotFoundError:
+            raise MaterializerError(LOCK_INVALID, "missing", str(p)) from None
+        return loads(data, LOCK_INVALID, str(p))
+
+    def _names(self, base: Path) -> list[str]:
+        if not base.is_dir():
+            return []
+        names = []
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fn in filenames:
+                if fn.startswith("."):
+                    continue  # temporaries of an interrupted atomic write, .DS_Store
+                rel = Path(dirpath, fn).relative_to(base).as_posix()
+                if not rel.endswith(".json"):
+                    raise MaterializerError(LOCK_INVALID, "not an entry file", str(Path(dirpath, fn)))
+                name = rel[: -len(".json")]
+                Checker(LOCK_INVALID, str(Path(dirpath, fn))).asset_id(name, "name from path")
+                names.append(name)
+        return sorted(names)
+
+
+def read_lock(path: str | os.PathLike[str]) -> Lock:
+    return LockDirectory(path).load()

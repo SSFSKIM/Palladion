@@ -1,0 +1,13 @@
+{
+  "format": "palladion.requests/1",
+  "project": "palladion-fixtures",
+  "requests": [
+    {
+      "attempt_cap": 10,
+      "id": "narr/seg1",
+      "kind": "speech",
+      "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "seed": 42, "text": "Here is a curve, the graph of f of x equals x squared, drawn from x equals zero out to x equals two. Suppose we want the area trapped between this curve and the horizontal axis. There is no rectangle or triangle with that shape, so we cheat. We slice the region into thin vertical strips, each one of width delta x, and we pretend every strip is a rectangle whose height is the value of the function at its right edge. With four strips the rectangles overshoot the curve, and their total area comes out to three point seven five. With eight strips the overshoot shrinks, and the total drops to three point one eight. With a hundred strips the staircase hugs the parabola so tightly that you can barely see the gaps, and the sum is two point six eight. Notice the pattern: every time we double the number of strips, the error is roughly cut in half. That is the signature of a limit.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+    }
+  ],
+  "scene": "riemann"
+}
