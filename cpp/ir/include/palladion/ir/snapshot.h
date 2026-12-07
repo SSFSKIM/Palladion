@@ -14,8 +14,12 @@ namespace palladion::ir {
 /// every Tier-1 draw's model, every card's plane and overlay.steps hold 1 entry or
 /// n entries that are not all bit-identical (tables compared by canonical encoding,
 /// matrices by their stored bits); a kernel's params hold leaf_count or
-/// leaf_count * n values under the same rule, per step slice. An absent view counts
-/// as zero camera steps; absent Tier-1 and overlay sections hold no vectors.
+/// leaf_count * n values under the same rule, per step slice. Checks too that every
+/// required field is present (the three sections; every struct, sub-table and union
+/// field but Draw2D.stroke) and that a Tier-1 section with no draws and no cards has
+/// no lights, a zero environment and a zero view.exposure_ev100; that a camera's
+/// unused projection parameter is zero, a non-Miter stroke's miter_limit its
+/// default, and no domain Inherit (snapshot.fbs header).
 /// Returns one SNAPSHOT_INVALID error per offending field, its message starting
 /// with the field's path ("tier1.draws[2].model: ..."); empty when the form is valid.
 Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps);

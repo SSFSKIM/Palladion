@@ -15,6 +15,24 @@
 // collapse would let the same pixels carry two frame keys. Each vector collapses on
 // its own, so a held camera and a moving draw are one view step and n model
 // matrices. A length-1 vector holds for every step; steps weigh equally.
+//
+// Required fields (binding, same reason): the three sections are always present.
+// An empty Tier-1 section is present with no lights, draws or cards and a zero
+// environment (lights and environment light nothing without draws or cards); an
+// empty overlay is present with one step and no draws. Every struct, sub-table and
+// union field below is required too, except Draw2D.stroke, whose absence means a
+// fill: an absent field would encode the same pixels as some present value. Absent
+// scalars, strings and vectors need no rule: the canonical encoding already reads
+// them as their default and as empty. These are not `(required)` attributes, since
+// the FlatBuffers verifier would then refuse the buffer before the validator could
+// name the field.
+//
+// Values a frame cannot show hold one value too (zero is +0.0): with an empty Tier-1
+// section, view.exposure_ev100 is zero; a camera step's unused parameter
+// (ortho_height when perspective, vertical_fov when orthographic) is zero; a
+// stroke's miter_limit is its default unless its join is Miter. No radiometric
+// domain is Inherit: a snapshot holds resolved values.
+//
 // `validate_snapshot` (palladion/ir/snapshot.h) refuses any other form.
 //
 // The instant of everything else: a field that is not per step holds its value at

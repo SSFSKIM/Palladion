@@ -71,6 +71,112 @@ struct Checker {
     const std::size_t slice = leaves * sizeof(float);
     steps(path, length / leaves, [&](std::size_t i) { return std::memcmp(data + i * slice, data, slice) == 0; });
   }
+
+  static bool zero_bits(float v) {
+    std::uint32_t b;
+    std::memcpy(&b, &v, sizeof b);
+    return b == 0;
+  }
+
+  void domain(const std::string& path, S::RadiometricDomain d) {
+    if (d == S::RadiometricDomain::Inherit)
+      fail(path, "Inherit; a snapshot holds the resolved domain (DisplayReferred or SceneReferred)");
+  }
+
+  /// A field every snapshot carries: absent, it would encode the same pixels as
+  /// some present value.
+  bool present(const std::string& path, const void* field) {
+    if (field == nullptr) fail(path, "absent; the field is required (one frame has one encoding)");
+    return field != nullptr;
+  }
+
+  void draw2d(const std::string& path, const S::Draw2D& d) {
+    if (d.geometry_type() == S::Geometry2D::NONE)
+      fail(path + ".geometry", "absent; the field is required (one frame has one encoding)");
+    if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) present(path + ".geometry.path", g->path());
+    present(path + ".transform", d.transform());
+    if (d.paint_type() == S::Paint2D::NONE)
+      fail(path + ".paint", "absent; the field is required (one frame has one encoding)");
+    if (const S::SolidPaint* p = d.paint_as_SolidPaint()) present(path + ".paint.color", p->color());
+    if (const S::Stroke* st = d.stroke(); st != nullptr && st->join() != S::LineJoin::Miter && st->miter_limit() != 4.0f)
+      fail(path + ".stroke.miter_limit", "set with a join that is not Miter; it holds its default, 4");
+  }
+
+  void draws2d(const std::string& path, const flatbuffers::Vector<flatbuffers::Offset<S::Draw2D>>* v) {
+    if (v == nullptr) return;
+    for (flatbuffers::uoffset_t i = 0; i < v->size(); ++i) draw2d(path + "[" + std::to_string(i) + "]", *v->Get(i));
+  }
+
+  void view(const S::ViewSection& v) {
+    present("view.background", v.background());
+    present("view.frame_size", v.frame_size());
+    tables<S::CameraStep>("view.steps", v.steps());
+    if (const auto* steps = v.steps())
+      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
+        const S::CameraStep& c = *steps->Get(i);
+        const std::string at = "view.steps[" + std::to_string(i) + "]";
+        present(at + ".view_from_world", c.view_from_world());
+        const bool perspective = c.projection() == S::Projection::Perspective;
+        if (!zero_bits(perspective ? c.ortho_height() : c.vertical_fov()))
+          fail(at + (perspective ? ".ortho_height" : ".vertical_fov"),
+               "set on a camera that does not use it; it holds zero");
+      }
+  }
+
+  void tier1(const S::Tier1Section& t, const S::ViewSection* v) {
+    const bool has_lights = t.lights() != nullptr && t.lights()->size() != 0;
+    const bool has_draws = t.draws() != nullptr && t.draws()->size() != 0;
+    const bool has_cards = t.cards() != nullptr && t.cards()->size() != 0;
+    if (present("tier1.environment", t.environment()) && !has_draws && !has_cards) {
+      static constexpr std::uint8_t kZero[sizeof(S::Vec3f)] = {};
+      if (std::memcmp(t.environment(), kZero, sizeof kZero) != 0)
+        fail("tier1.environment", "not zero in a section with no draws and no cards; the empty Tier-1 section "
+                                  "has no lights and a zero environment");
+    }
+    if (has_lights && !has_draws && !has_cards)
+      fail("tier1.lights", "lights in a section with no draws and no cards; the empty Tier-1 section has no lights");
+    if (v != nullptr && !has_draws && !has_cards && !zero_bits(v->exposure_ev100()))
+      fail("view.exposure_ev100", "not zero with an empty Tier-1 section, which it cannot expose; it holds zero");
+    if (has_lights)
+      for (flatbuffers::uoffset_t i = 0; i < t.lights()->size(); ++i) {
+        const std::string at = "tier1.lights[" + std::to_string(i) + "]";
+        present(at + ".direction", t.lights()->Get(i)->direction());
+        present(at + ".color", t.lights()->Get(i)->color());
+      }
+    if (has_draws)
+      for (flatbuffers::uoffset_t i = 0; i < t.draws()->size(); ++i) {
+        const S::Tier1Draw& d = *t.draws()->Get(i);
+        const std::string at = "tier1.draws[" + std::to_string(i) + "]";
+        matrices(at + ".model", d.model());
+        if (d.geometry_type() == S::Tier1Geometry::NONE)
+          fail(at + ".geometry", "absent; the field is required (one frame has one encoding)");
+        if (const S::MeshGeometry* m = d.geometry_as_MeshGeometry()) present(at + ".geometry.mesh", m->mesh());
+        if (const S::KernelGeometry* k = d.geometry_as_KernelGeometry()) {
+          present(at + ".geometry.kernel", k->kernel());
+          present(at + ".geometry.domain", k->domain());
+          kernel_params(at + ".geometry.params", *k);
+        }
+        domain(at + ".domain", d.domain());
+        if (const S::Material* m = d.material(); present(at + ".material", m)) {
+          present(at + ".material.base_color", m->base_color());
+          present(at + ".material.emission", m->emission());
+        }
+      }
+    if (has_cards)
+      for (flatbuffers::uoffset_t i = 0; i < t.cards()->size(); ++i) {
+        const std::string at = "tier1.cards[" + std::to_string(i) + "]";
+        matrices(at + ".plane", t.cards()->Get(i)->plane());
+        domain(at + ".domain", t.cards()->Get(i)->domain());
+        draws2d(at + ".draws", t.cards()->Get(i)->draws());
+      }
+  }
+
+  void overlay(const S::OverlaySection& o) {
+    tables<S::OverlayStep>("overlay.steps", o.steps());
+    if (const auto* steps = o.steps())
+      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i)
+        draws2d("overlay.steps[" + std::to_string(i) + "].draws", steps->Get(i)->draws());
+  }
 };
 
 }  // namespace
@@ -82,21 +188,9 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
     return out;
   }
   Checker c{out, shutter_steps};
-  c.tables<S::CameraStep>("view.steps", snapshot.view() == nullptr ? nullptr : snapshot.view()->steps());
-  if (const S::Tier1Section* t = snapshot.tier1()) {
-    if (const auto* draws = t->draws()) {
-      for (flatbuffers::uoffset_t i = 0; i < draws->size(); ++i) {
-        const S::Tier1Draw& d = *draws->Get(i);
-        const std::string at = "tier1.draws[" + std::to_string(i) + "]";
-        c.matrices(at + ".model", d.model());
-        if (const S::KernelGeometry* k = d.geometry_as_KernelGeometry()) c.kernel_params(at + ".geometry.params", *k);
-      }
-    }
-    if (const auto* cards = t->cards())
-      for (flatbuffers::uoffset_t i = 0; i < cards->size(); ++i)
-        c.matrices("tier1.cards[" + std::to_string(i) + "].plane", cards->Get(i)->plane());
-  }
-  if (const S::OverlaySection* o = snapshot.overlay()) c.tables<S::OverlayStep>("overlay.steps", o->steps());
+  if (c.present("view", snapshot.view())) c.view(*snapshot.view());
+  if (c.present("tier1", snapshot.tier1())) c.tier1(*snapshot.tier1(), snapshot.view());
+  if (c.present("overlay", snapshot.overlay())) c.overlay(*snapshot.overlay());
   return out;
 }
 
