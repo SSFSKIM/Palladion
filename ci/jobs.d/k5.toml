@@ -24,9 +24,10 @@ groups = ["premerge"]
 
 [[job]]
 # The Mac's NEON build and the L4's AVX2 build write identical strip buffers (FD1, FD9). 1154 lines:
-# 2 patterns + 4 fixtures x 4 frames x 2 scales x 3 modes x 4 widths x 3 thread counts.
+# 2 patterns + 4 fixtures x 4 frames x 2 scales x 3 modes x 4 widths x 3 thread counts. The
+# comparison prints no input path, whatever fails (tier0_hashes.py --compare).
 name = "tier0-strip-identity"
 hosts = ["cross"]
 consumes = [{ job = "tier0-strip-hashes", hosts = ["mac", "l4"] }]
-run = 'm="$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" && l="$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" && test "$(wc -l < "$m")" -eq 1154 && { cmp -s "$m" "$l" || { echo "hashes differ between mac and l4"; exit 1; }; } && echo "$(wc -l < "$m") hashes equal on mac and l4"'
+run = 'python3 perf/tools/pdl/tier0_hashes.py --compare "$PALLADION_GATE_INPUTS/tier0-strip-hashes/mac/hashes.tsv" "$PALLADION_GATE_INPUTS/tier0-strip-hashes/l4/hashes.tsv" --lines 1154'
 groups = ["premerge"]

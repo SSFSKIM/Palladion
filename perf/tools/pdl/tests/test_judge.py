@@ -71,3 +71,25 @@ def test_the_hash_driver_takes_the_same_path(tmp_path, capsys, monkeypatch):
     out, err = capsys.readouterr()
     assert err == 'tier0_hashes: generate.py exited 1\n'
     no_leak(out + err, tmp_path)
+
+
+def test_the_host_comparison_prints_no_path(tmp_path, capsys):
+    secret = tmp_path / 'some one' / 'private dir'
+    secret.mkdir(parents=True)
+    a, b = secret / 'mac.tsv', secret / 'l4.tsv'
+    a.write_text('x\ty\n' * 3)
+    b.write_text('x\ty\n' * 3)
+    cases = [
+        ([a, b], 3, 0, '', '3 hashes equal on both hosts\n'),
+        ([a, secret / 'missing.tsv'], 3, 1, 'tier0_hashes: hash file 2 of 2 cannot be read\n', ''),
+        ([a, b], 4, 1, 'tier0_hashes: 3 and 3 lines, expected 4\n', ''),
+    ]
+    for files, lines, code, want_err, want_out in cases:
+        assert tier0_hashes.main(['--compare', str(files[0]), str(files[1]), '--lines', str(lines)]) == code
+        out, err = capsys.readouterr()
+        assert (out, err) == (want_out, want_err)
+    b.write_text('x\ty\n' * 2 + 'x\tz\n')
+    assert tier0_hashes.main(['--compare', str(a), str(b), '--lines', '3']) == 1
+    out, err = capsys.readouterr()
+    assert err == 'tier0_hashes: the hash files differ\n'
+    no_leak(out + err, tmp_path)
