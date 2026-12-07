@@ -128,13 +128,21 @@ int cmdRender(int argc, char** argv) {
     std::map<std::string, Spread> phase;
     Spread gpu, wall;
     bool ok = true;
-    // Throughput: frames handed out per second of wall clock over repeats >= 1 (the per-frame work below, hashing and
-    // the stats line, included). With --inflight the pipeline is drained before the clock starts.
+    // Throughput: steady-state frames handed out per second of wall clock, from the first hand-out of a repeat >= 1 to
+    // the last hand-out (the per-frame work below, hashing and the stats line, included); the pipeline is not drained
+    // between repeats, so with --inflight it stays full.
     double tStart = 0;
     uint32_t timedFrames = 0;
     auto nowMs = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    Spread interval;
+    double lastOut = 0;
     auto report = [&](uint32_t rep, uint32_t frame, FrameOutput& out, FrameStats& st) {
-            if (rep > 0) timedFrames++;
+            if (rep > 0) {
+                double t = nowMs();
+                if (tStart == 0) tStart = t;
+                else { timedFrames++; interval.add(t - lastOut); }
+                lastOut = t;
+            }
             std::string phases;
             for (auto& [name, ms] : st.gpuMs) {
                 char b[96];
@@ -179,7 +187,6 @@ int cmdRender(int argc, char** argv) {
     };
     if (!inflight) {
         for (uint32_t rep = 0; rep < repeat; ++rep) {
-            if (rep == 1) tStart = nowMs();
             for (uint32_t k = 0; k < count; ++k) {
                 uint32_t frame = first + k * stride;
                 if (frame >= list.header.frameCount) break;
@@ -202,7 +209,6 @@ int cmdRender(int argc, char** argv) {
             order.erase(order.begin());
         };
         for (uint32_t rep = 0; rep < repeat && ok; ++rep) {
-            if (rep == 1) { while (r.framesPending()) finishOne(); tStart = nowMs(); }
             for (uint32_t k = 0; k < count && ok; ++k) {
                 uint32_t frame = first + k * stride;
                 if (frame >= list.header.frameCount) break;
@@ -214,9 +220,9 @@ int cmdRender(int argc, char** argv) {
         while (r.framesPending()) finishOne();
     }
     if (timedFrames && tStart > 0) {
-        double ms = nowMs() - tStart;
-        printf("THROUGHPUT technique=%s %ux%u steps=%u inflight=%u frames=%u wallMs=%.1f fps=%.2f\n", techniqueName(o.technique), o.width, o.height, o.steps, inflight,
-               timedFrames, ms, 1000.0 * timedFrames / ms);
+        double ms = lastOut - tStart;
+        printf("THROUGHPUT technique=%s %ux%u steps=%u inflight=%u frames=%u wallMs=%.1f fps=%.2f interval mean=%.2f min=%.2f max=%.2f ms\n", techniqueName(o.technique), o.width,
+               o.height, o.steps, inflight, timedFrames, ms, 1000.0 * timedFrames / ms, interval.mean(), interval.mn, interval.mx);
     }
     if (sf) fclose(sf);
     if (gpu.n) {
