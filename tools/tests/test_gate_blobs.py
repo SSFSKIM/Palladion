@@ -1,0 +1,224 @@
+"""tools/gate: blobs named by a manifest, delivered to each host's store.
+
+A fake `ssh` on PATH runs the remote side on this machine under another HOME,
+so the whole path runs here: tools/on's sync, the store status, the streamed
+transfer and the job reading $PALLADION_GATE_BLOBS.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+
+import pytest
+from conftest import REPO, sh, write
+
+HOSTS = """
+[host.a]
+description = "this machine"
+[host.r]
+description = "a machine over ssh"
+ssh = "fake"
+[host.hosted]
+description = "the hosted runner"
+ci = "ubuntu-22.04"
+"""
+
+FAKE_SSH = r"""#!/usr/bin/env bash
+# ssh [options] target command...: run the command here, in the fake remote's home.
+while [ $# -gt 0 ]; do
+  case "$1" in -o|-p|-l|-i|-F|-J|-b|-c|-E|-S|-W) shift 2 ;; -*) shift ;; *) break ;; esac
+done
+shift
+unset PALLADION_BLOB_ROOT PALLADION_HOME XDG_DATA_HOME
+export HOME="$FAKE_REMOTE_HOME"
+cd "$HOME" && exec bash -c "$*"
+"""
+
+
+@pytest.fixture
+def repo(checkout, tmp_path):
+    shutil.copytree(REPO / "python/palladion_materializer/src/palladion_materializer",
+                    checkout / "python/palladion_materializer/src/palladion_materializer",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    write(checkout, "ci/hosts.toml", HOSTS)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "ssh").write_text(FAKE_SSH)
+    (bin_dir / "ssh").chmod(0o755)
+    (tmp_path / "remote-home").mkdir()
+    return checkout
+
+
+def env_for(tmp_path, **extra):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PALLADION_GATE", "PALLADION_BLOB", "PALLADION_HOME")) and k != "GITHUB_ACTIONS"}
+    env.update(PATH=f"{tmp_path / 'bin'}:{env['PATH']}", FAKE_REMOTE_HOME=str(tmp_path / "remote-home"),
+               PALLADION_BLOB_ROOT=str(tmp_path / "local-store"), PALLADION_GATE_SLOTS_DIR=str(tmp_path / "slots"))
+    env.update(extra)
+    return env
+
+
+def gate(root, tmp_path, *args, **extra):
+    return subprocess.run([str(root / "tools/gate"), *args], cwd=root, capture_output=True, text=True,
+                          env=env_for(tmp_path, **extra))
+
+
+def run(root, tmp_path, job, **extra):
+    rd = tmp_path / "run"
+    shutil.rmtree(rd, ignore_errors=True)
+    r = gate(root, tmp_path, "run", job, "--as", "a", "--run-dir", str(rd), **extra)
+    summary = json.loads((rd / "summary.json").read_text())
+    return r, {n["host"]: n for n in summary["nodes"]}, rd
+
+
+def add_blob(root, tmp_path, data: bytes, name="data.bin", manifest="ci/blobs/t.json"):
+    f = tmp_path / f"src-{name}"
+    f.write_bytes(data)
+    r = gate(root, tmp_path, "blobs", "add", manifest, name, str(f))
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)["blob"]
+
+
+def store_path(store, blob):
+    hx = blob.split(":")[1]
+    return store / "sha256" / hx[:2] / hx
+
+
+REMOTE_STORE = "remote-home/.local/share/palladion/blobs"
+
+
+def job(hosts, check='test "$(cat "$PALLADION_GATE_BLOBS/data.bin")" = hello-blob'):
+    return f"""
+        [[job]]
+        name = "reads"
+        hosts = {json.dumps(hosts)}
+        blobs = "ci/blobs/t.json"
+        run = '{check}'
+    """
+
+
+def regular_files(d):
+    for base, _, files in os.walk(d):
+        for f in files:
+            p = os.path.join(base, f)
+            if not os.path.islink(p):
+                yield p
+
+
+def test_a_remote_host_gets_the_blob_once_and_the_job_reads_it(repo, tmp_path):
+    blob = add_blob(repo, tmp_path, b"hello-blob")
+    write(repo, "ci/jobs.d/t.toml", job(["r"]))
+    r, nodes, rd = run(repo, tmp_path, "reads")
+    assert nodes["r"]["status"] == "pass", r.stdout + (rd / "r/reads/log.txt").read_text()
+    log = (rd / "r/reads/log.txt").read_text()
+    assert "sending data.bin" in log
+    there = store_path(tmp_path / REMOTE_STORE, blob)
+    assert there.read_bytes() == b"hello-blob" and not there.stat().st_mode & stat.S_IWUSR
+    r, nodes, rd = run(repo, tmp_path, "reads")
+    assert nodes["r"]["status"] == "pass" and "sending" not in (rd / "r/reads/log.txt").read_text()
+    # The bytes live only in the stores: run directories hold links.
+    for d in (rd, tmp_path / "remote-home/.local/share/palladion-gate"):
+        for p in regular_files(d):
+            assert b"hello-blob" != open(p, "rb").read(), p
+
+
+def test_a_blob_missing_here_fails_before_anything_is_sent(repo, tmp_path):
+    write(repo, "ci/blobs/t.json", json.dumps({"format": "palladion.gate-blobs/1", "blobs": [
+        {"name": "data.bin", "blob": "sha256:" + hashlib.sha256(b"absent").hexdigest(), "size": 6}]}))
+    write(repo, "ci/jobs.d/t.toml", job(["r"]))
+    r, nodes, rd = run(repo, tmp_path, "reads")
+    assert r.returncode == 1 and nodes["r"]["status"] == "fail"
+    assert "data.bin" in nodes["r"]["reason"] and "nothing was sent" in nodes["r"]["reason"]
+    assert not (tmp_path / REMOTE_STORE).exists()
+
+
+def test_a_partial_transfer_resumes_and_bad_copies_are_replaced(repo, tmp_path):
+    data = os.urandom(3 << 20)
+    blob = add_blob(repo, tmp_path, data)
+    write(repo, "ci/jobs.d/t.toml", job(["r"], check=f'test "$(shasum -a 256 < "$PALLADION_GATE_BLOBS/data.bin" '
+                                                      f'| cut -c1-64)" = {blob[7:]}'))
+    tmp = tmp_path / REMOTE_STORE / "tmp"
+    tmp.mkdir(parents=True)
+    part = tmp / f"gate-{blob[7:]}.part"
+    part.write_bytes(data[:(1 << 20) + 5])
+    r, nodes, rd = run(repo, tmp_path, "reads")
+    log = (rd / "r/reads/log.txt").read_text()
+    assert nodes["r"]["status"] == "pass", r.stdout + log
+    assert f"resuming after {(1 << 20) + 5}" in log and not part.exists()
+
+    there = store_path(tmp_path / REMOTE_STORE, blob)  # a corrupt copy in the remote store
+    there.chmod(0o644)
+    there.write_bytes(bytes(len(data)))
+    r, nodes, rd = run(repo, tmp_path, "reads")
+    log = (rd / "r/reads/log.txt").read_text()
+    assert nodes["r"]["status"] == "pass" and "does not hash to its id there" in log
+    assert there.read_bytes() == data
+
+    there.unlink()  # a partial whose prefix is wrong: discarded at the end, sent again whole
+    part.write_bytes(bytes(1 << 20))
+    r, nodes, rd = run(repo, tmp_path, "reads")
+    log = (rd / "r/reads/log.txt").read_text()
+    assert nodes["r"]["status"] == "pass", log
+    assert "do not hash to the blob's id" in log and there.read_bytes() == data
+
+
+def test_this_machine_checks_its_own_store(repo, tmp_path):
+    blob = add_blob(repo, tmp_path, b"hello-blob")
+    write(repo, "ci/jobs.d/t.toml", job(["a"]))
+    r, nodes, _ = run(repo, tmp_path, "reads")
+    assert nodes["a"]["status"] == "pass", r.stdout
+    here = store_path(tmp_path / "local-store", blob)
+    here.chmod(0o644)
+    here.write_bytes(b"jello-blob")
+    r, nodes, _ = run(repo, tmp_path, "reads")
+    assert nodes["a"]["status"] == "fail" and "data.bin" in nodes["a"]["reason"]
+    assert "does not hash to its id" in nodes["a"]["reason"]
+
+
+def test_never_on_the_hosted_runner(repo, tmp_path):
+    add_blob(repo, tmp_path, b"hello-blob")
+    write(repo, "ci/jobs.d/t.toml", job(["a", "hosted"]))
+    r = gate(repo, tmp_path, "list")
+    assert r.returncode != 0 and "never runs on the hosted runner" in r.stderr
+    write(repo, "ci/jobs.d/t.toml", job(["a"]))
+    r, nodes, _ = run(repo, tmp_path, "reads", GITHUB_ACTIONS="true")
+    assert nodes["a"]["status"] == "fail" and "never runs on the hosted runner" in nodes["a"]["reason"]
+
+
+def test_the_same_command_outside_the_gate(repo, tmp_path):
+    add_blob(repo, tmp_path, b"hello-blob")
+    r = gate(repo, tmp_path, "blobs", "link", "ci/blobs/t.json", "--dir", str(tmp_path / "links"))
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "links/data.bin").read_bytes() == b"hello-blob"
+    (tmp_path / "local-store").rename(tmp_path / "elsewhere")
+    r = gate(repo, tmp_path, "blobs", "link", "ci/blobs/t.json", "--dir", str(tmp_path / "links"))
+    assert r.returncode == 1 and "data.bin" in r.stderr and "missing" in r.stderr
+
+
+B = "sha256:" + "0" * 64
+
+
+@pytest.mark.parametrize("manifest, message", [
+    ({"format": "other", "blobs": []}, "expected"),
+    ({"format": "palladion.gate-blobs/1", "blobs": [{"name": "a/b", "blob": B, "size": 1}]}, "one path segment"),
+    ({"format": "palladion.gate-blobs/1", "blobs": [{"name": "..", "blob": B, "size": 1}]}, "one path segment"),
+    ({"format": "palladion.gate-blobs/1", "blobs": [{"name": "x", "blob": B, "size": 1},
+                                                    {"name": "x", "blob": B, "size": 1}]}, "appears twice"),
+    ({"format": "palladion.gate-blobs/1", "blobs": [{"name": "x", "blob": "sha256:AB", "size": 1}]}, "64 lowercase"),
+    ({"format": "palladion.gate-blobs/1", "blobs": [{"name": "x", "blob": B, "size": True}]}, "byte count"),
+    ({"format": "palladion.gate-blobs/1", "blobs": [{"name": "x", "blob": B}]}, "{name, blob, size}"),
+])
+def test_manifest_mistakes_are_named(repo, tmp_path, manifest, message):
+    write(repo, "ci/blobs/t.json", json.dumps(manifest))
+    write(repo, "ci/jobs.d/t.toml", job(["a"]))
+    r = gate(repo, tmp_path, "list")
+    assert r.returncode != 0 and message in r.stderr, r.stderr
+
+
+def test_the_manifest_path_stays_in_the_repository(repo, tmp_path):
+    write(repo, "ci/jobs.d/t.toml", job(["a"]).replace("ci/blobs/t.json", "../t.json"))
+    r = gate(repo, tmp_path, "list")
+    assert r.returncode != 0 and "repository-relative" in r.stderr

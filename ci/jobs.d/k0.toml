@@ -64,3 +64,13 @@ hosts = ["cross"]
 consumes = [{ job = "gate-selftest-produce", hosts = ["mac", "l4"] }]
 run = 'test "$(cat "$PALLADION_GATE_INPUTS/gate-selftest-produce/mac/host.txt")" = mac && test "$(cat "$PALLADION_GATE_INPUTS/gate-selftest-produce/l4/host.txt")" = l4'
 groups = ["premerge"]
+
+# The blob path and its self-test: a manifest naming a blob in the blob store,
+# delivered to each host's store and read at $PALLADION_GATE_BLOBS/<name>. The
+# blob is regenerable: `tools/lib/py tools/lib/gate_blob_selftest.py put`.
+[[job]]
+name = "gate-blobs-selftest"
+hosts = ["mac", "l4"]
+blobs = "ci/blobs/gate-selftest.json"
+run = 'python3 tools/lib/gate_blob_selftest.py check "$PALLADION_GATE_BLOBS/selftest.bin"'
+groups = ["premerge"]
