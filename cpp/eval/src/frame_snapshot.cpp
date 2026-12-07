@@ -410,7 +410,9 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   fbb.ForceDefaults(true);
   fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
   std::vector<std::uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
-  // Every snapshot leaves in its one encoding: a failure here is the evaluator's defect.
+  // Every snapshot leaves in its one encoding. A non-finite transform is the scene's (an
+  // overflowing scale, a camera of zero scale), checked in every build; any other failure
+  // is the evaluator's defect, checked in full under the self-check (ir/self_check.h).
   ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps, ir::producer_snapshot_checks());
   if (invalid.has_errors()) {
     for (const ir::Diagnostic& d : invalid.items())
