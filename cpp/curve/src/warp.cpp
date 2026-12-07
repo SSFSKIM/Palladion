@@ -43,7 +43,7 @@ bool smooth_as_closed(const double* first, const double* last) {
 
 // get_smooth_cubic_bezier_handle_points: `anchors` holds N + 1 points for N curves; h1 and h2
 // receive N handles each.
-void smooth_handles(std::span<const double> anchors, std::vector<double>& h1, std::vector<double>& h2) {
+void smooth_handle_points(std::span<const double> anchors, std::vector<double>& h1, std::vector<double>& h2) {
   const std::size_t n = anchors.size() / 2 - 1;
   h1.assign(2 * n, 0);
   h2.assign(2 * n, 0);
@@ -107,7 +107,7 @@ void smooth_subpath(std::vector<double>& p, std::size_t first, std::size_t count
   anchors.clear();
   for (std::size_t k = 0; k < count; ++k) anchors.insert(anchors.end(), {p[8 * (first + k)], p[8 * (first + k) + 1]});
   anchors.insert(anchors.end(), {p[8 * (first + count) - 2], p[8 * (first + count) - 1]});
-  smooth_handles(anchors, h1, h2);
+  smooth_handle_points(anchors, h1, h2);
   for (std::size_t k = 0; k < count; ++k) {
     double* c = &p[8 * (first + k)];
     c[2] = h1[2 * k], c[3] = h1[2 * k + 1];
@@ -125,15 +125,11 @@ void carry(std::span<double> p, const BatchMap& map) {
   for (std::size_t k = 0; k + 8 <= p.size(); k += 8) scale_handles(&p[k], 1.0 / kHandleScale);
 }
 
-std::vector<double> warp_points_batch(std::span<const double> manim_xy, const BatchMap& map, WarpHandles handles) {
+std::vector<double> warp_points_batch(std::span<const double> manim_xy, const BatchMap& map, bool smooth_handles) {
   if (manim_xy.size() % 8) throw std::invalid_argument("warp: points are not four per curve");
   std::vector<double> out(manim_xy.begin(), manim_xy.end());
-  if (handles == WarpHandles::Mapped) {
-    map(out);
-    return out;
-  }
   carry(out, map);
-  if (handles == WarpHandles::Smooth) make_smooth(out);
+  if (smooth_handles) make_smooth(out);
   return out;
 }
 
@@ -152,22 +148,17 @@ void make_smooth(std::vector<double>& p) {
   }
 }
 
-std::vector<double> warp_points(std::span<const double> manim_xy, const PointMap& map, WarpHandles handles) {
-  return warp_points_batch(manim_xy, batch_of(map), handles);
+std::vector<double> warp_points(std::span<const double> manim_xy, const PointMap& map, bool smooth_handles) {
+  return warp_points_batch(manim_xy, batch_of(map), smooth_handles);
 }
 
-PathD warp(const PathD& path, const PointMap& map, WarpHandles handles) {
-  return warp_batch(path, batch_of(map), handles);
+PathD warp(const PathD& path, const PointMap& map, bool smooth_handles) {
+  return warp_batch(path, batch_of(map), smooth_handles);
 }
 
-PathD warp_batch(const PathD& path, const BatchMap& map, WarpHandles handles) {
+PathD warp_batch(const PathD& path, const BatchMap& map, bool smooth_handles) {
   (void)Spline::of(path);  // the path's own checks
   PathD out;
-  if (handles == WarpHandles::Mapped) {
-    out = path;
-    map(out.points);
-    return out;
-  }
   // The path as Manim holds it: whole cubics, in `curves`; `ops` is what to emit.
   struct Op {
     Verb verb;
@@ -230,7 +221,7 @@ PathD warp_batch(const PathD& path, const BatchMap& map, WarpHandles handles) {
   owed_move();
   carry(curves, map);
   map(lone);
-  if (handles == WarpHandles::Smooth) {
+  if (smooth_handles) {
     std::vector<double> anchors, h1, h2;
     std::size_t first = 0, count = 0;
     for (const Op& op : ops) {

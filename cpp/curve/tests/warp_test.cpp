@@ -33,6 +33,12 @@ double max_diff(const std::vector<double>& a, const std::vector<double>& b) {
   return m;
 }
 
+// The bound CarriedHandlesAgreeWithAMatrixOnEveryControlPoint asserts, in units in the last place
+// of the largest coordinate: 2.8e-14 of it. The test measures 116.4. A handle is the anchor plus
+// a hundred times a difference of two mapped points, each right to about half a unit, so a
+// little over a hundred is what the rule costs.
+constexpr double kAffineBoundUlps = 128;
+
 PathD path_of(std::initializer_list<std::uint8_t> verbs, std::initializer_list<double> points) {
   PathD p;
   p.verbs = verbs;
@@ -57,11 +63,10 @@ TEST(WarpParity, ManimHomotopy) {
     SCOPED_TRACE(c["shape"].s + " " + c["kind"].s + " t=" + std::to_string(t));
     const auto points = c["points"].numbers(), want = c["warped"].numbers();
     const PointMap map = [t](double x, double y) { return homotopy(x, y, t); };
-    const WarpHandles handles = smoothed ? WarpHandles::Smooth : WarpHandles::Carried;
     // On Manim's points, and on the path they draw (moves, cubics and closes).
-    const double on_points = max_diff(warp_points(points, map, handles), want);
+    const double on_points = max_diff(warp_points(points, map, smoothed), want);
     const PathD path = path_of_manim_points(points);
-    const PathD warped = warp(path, map, handles);
+    const PathD warped = warp(path, map, smoothed);
     const double on_path = max_diff(manim_points(warped), want);
     EXPECT_LE(on_points, 1e-12);
     EXPECT_LE(on_path, 1e-12);
@@ -79,34 +84,66 @@ TEST(WarpParity, ManimHomotopy) {
   std::printf("largest deviation from Manim's Homotopy: %.3g units\n", worst);
 }
 
-TEST(Warp, MappedKeepsVerbsAndMapsEveryPoint) {
-  const PathD path = path_of({0, 1, 2, 3, 4, 0, 1}, {0, 0, 2, 0, 3, 1, 2, 2, 1, 3, -1, 3, -1, 1, 5, 5, 6, 7});
-  const PointMap map = [](double x, double y) { return homotopy(x, y, 0.7); };
-  const PathD out = warp(path, map, WarpHandles::Mapped);
-  EXPECT_EQ(out.verbs, path.verbs);
-  ASSERT_EQ(out.points.size(), path.points.size());
-  for (std::size_t i = 0; i < path.points.size(); i += 2) {
-    const auto q = homotopy(path.points[i], path.points[i + 1], 0.7);
-    EXPECT_EQ(out.points[i], q[0]);
-    EXPECT_EQ(out.points[i + 1], q[1]);
-  }
-  // The batch form is the same map.
-  const BatchMap batch = [](std::span<double> xy) {
-    for (std::size_t i = 0; i < xy.size(); i += 2) {
-      const auto q = homotopy(xy[i], xy[i + 1], 0.7);
-      xy[i] = q[0], xy[i + 1] = q[1];
-    }
+// Under an affine map a carried handle is the map of the handle, as it is of an anchor: the
+// engine's one rule agrees with a matrix applied to every control point. The agreement is up to
+// rounding that the hundredfold push enlarges; it is measured here in units in the last place of
+// the largest coordinate, and held under a bound.
+TEST(Warp, CarriedHandlesAgreeWithAMatrixOnEveryControlPoint) {
+  const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v2_warp.json");
+  struct Matrix {
+    double a, b, c, d, e, f;  // x' = a x + c y + e, y' = b x + d y + f
   };
-  for (WarpHandles h : {WarpHandles::Mapped, WarpHandles::Carried, WarpHandles::Smooth})
-    EXPECT_EQ(warp_batch(path, batch, h), warp(path, map, h));
+  const Matrix maps[] = {{1, 0, 0.5, 1, 0, 0},          // a shear
+                         {0.6, 0.8, -0.8, 0.6, 0, 0},   // a turn
+                         {2.5, 0, 0, -0.4, 0, 0},       // an uneven scale with a flip
+                         {1.3, 0.7, -0.2, 0.9, 3, -2},  // any of them, moved
+                         {1, 0, 0, 1, 1000, 1000},      // far from the origin
+                         {1e-3, 0, 0, 1e3, 0, 0}};
+  double worst = 0;  // in ulps of the largest coordinate a case holds, before or after
+  int cases = 0;
+  for (const auto& c : g["cases"].a) {
+    if (c["t"].n != 0 || c["kind"].s != "homotopy") continue;  // each outline once
+    const auto points = c["points"].numbers();
+    for (const Matrix& m : maps) {
+      const PointMap map = [m](double x, double y) {
+        return std::array<double, 2>{m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f};
+      };
+      double size = 0;
+      auto through = [&](std::vector<double> p) {
+        for (std::size_t i = 0; i < p.size(); i += 2) {
+          const auto q = map(p[i], p[i + 1]);
+          size = std::max({size, std::fabs(p[i]), std::fabs(p[i + 1]), std::fabs(q[0]), std::fabs(q[1])});
+          p[i] = q[0], p[i + 1] = q[1];
+        }
+        return p;
+      };
+      const auto every = through(points);
+      const auto carried = warp_points(points, map, false);
+      worst = std::max(worst, max_diff(carried, every) / std::ldexp(size, -52));
+      // Anchors are the map itself, bit for bit.
+      for (std::size_t k = 0; k < carried.size(); k += 8) {
+        EXPECT_EQ(carried[k], every[k]);
+        EXPECT_EQ(carried[k + 7], every[k + 7]);
+      }
+      // And on a path, where lines and quadratics are raised first: raising commutes with the map.
+      const PathD path = path_of({0, 1, 2, 3, 4}, {0.5, -1, 2, 0.25, 3, 1, 2, 2, 1, 3, -1, 3, -1.5, 1});
+      size = 0;
+      const auto mapped = through(manim_points(path));
+      worst = std::max(worst, max_diff(manim_points(warp(path, map, false)), mapped) / std::ldexp(size, -52));
+      ++cases;
+    }
+  }
+  EXPECT_EQ(cases, 24);
+  EXPECT_LE(worst, kAffineBoundUlps);
+  std::printf("carried handles under affine maps: within %.1f ulps of the largest coordinate\n", worst);
 }
 
-TEST(Warp, CarriedRaisesLinesAndKeepsCurveCounts) {
+TEST(Warp, RaisesLinesAndKeepsCurveCounts) {
   // A triangle of lines closed by its close, a quadratic, and a lone move.
   const PathD path = path_of({0, 1, 1, 4, 0, 2, 0}, {0, 0, 2, 0, 1, 2, 5, 5, 6, 7, 7, 5, 9, 9});
   const PointMap bend = [](double x, double y) { return homotopy(x, y, 1.0); };
-  for (WarpHandles h : {WarpHandles::Carried, WarpHandles::Smooth}) {
-    const PathD out = warp(path, bend, h);
+  for (bool smooth : {false, true}) {
+    const PathD out = warp(path, bend, smooth);
     // Lines and the quadratic are cubics, the line the close draws is a curve before it, and the
     // lone move stays.
     EXPECT_EQ(out.verbs, (std::vector<std::uint8_t>{0, 3, 3, 3, 4, 0, 3, 0}));
@@ -124,20 +161,22 @@ TEST(Warp, CarriedRaisesLinesAndKeepsCurveCounts) {
     EXPECT_EQ(out.points.back(), q[1]);
   }
   // A straight edge bends under a map that bends. The map sends the edge x = 0 to the parabola
-  // x = y^2 / 4: the carried curve's middle is on it within 1e-3 (a handle pulled to a
-  // hundredth is a finite difference, not the derivative), where the chord of the mapped ends
-  // stays at 0.25.
+  // x = y^2 / 4: the warped curve's middle is on it within 1e-3 (a handle pulled to a hundredth
+  // is a finite difference, not the derivative), where the chord of the mapped ends is at 0.25.
   const PathD edge = path_of({0, 1}, {0, -1, 0, 1});
-  const PathD bent = warp(edge, bend, WarpHandles::Carried);
+  const PathD bent = warp(edge, bend, false);
+  EXPECT_EQ(bent.verbs, (std::vector<std::uint8_t>{0, 3}));
   EXPECT_NEAR(curve_point(Spline::of(bent).curves()[0], 0.5)[0], 0.0, 1e-3);
-  const PathD chord = warp(edge, bend, WarpHandles::Mapped);
-  EXPECT_EQ(chord.verbs, edge.verbs);
-  EXPECT_EQ(curve_point(Spline::of(chord).curves()[0], 0.5)[0], 0.25);
-  // Under an affine map carrying handles is mapping them, up to the rounding of the hundredfold.
-  const PointMap shear = [](double x, double y) { return std::array<double, 2>{x + 0.5 * y + 1, 0.25 * x - y}; };
-  const PathD cubic = path_of({0, 3, 3}, {0, 0, 1, 2, 3, 2, 4, 0, 5, -3, 2, -3, 0, 0});
-  EXPECT_LE(max_diff(warp(cubic, shear, WarpHandles::Carried).points, warp(cubic, shear, WarpHandles::Mapped).points),
-            1e-13);
+  EXPECT_EQ(bent.points[0], 0.25);
+  EXPECT_EQ(bent.points[6], 0.25);
+  // The batch form is the same map.
+  const BatchMap batch = [](std::span<double> xy) {
+    for (std::size_t i = 0; i < xy.size(); i += 2) {
+      const auto q = homotopy(xy[i], xy[i + 1], 1.0);
+      xy[i] = q[0], xy[i + 1] = q[1];
+    }
+  };
+  for (bool smooth : {false, true}) EXPECT_EQ(warp_batch(path, batch, smooth), warp(path, bend, smooth));
 }
 
 TEST(Warp, SmoothHandles) {
@@ -163,8 +202,6 @@ TEST(Warp, SmoothHandles) {
   EXPECT_NEAR(one[4], 2, 1e-15);
   EXPECT_EQ(one[3], 0);
   EXPECT_THROW(make_smooth(one = {0, 0, 1, 1}), std::invalid_argument);
-  EXPECT_THROW(warp_points(
-                   std::vector<double>{0, 0, 1, 1}, [](double x, double y) { return std::array<double, 2>{x, y}; },
-                   WarpHandles::Carried),
-               std::invalid_argument);
+  const PointMap same = [](double x, double y) { return std::array<double, 2>{x, y}; };
+  EXPECT_THROW(warp_points(std::vector<double>{0, 0, 1, 1}, same, false), std::invalid_argument);
 }

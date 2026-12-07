@@ -1,20 +1,21 @@
-// Warp (C3 V2, composite AD8): a map of the plane applied to a path's control points, ahead of
+// Warp (C3 V2, composite AD8): a map of the plane applied to a path's geometry, ahead of
 // flattening. The map is a callable; evaluating a clip's expression is the evaluator's.
 //
-// Three ways to carry a curve's handles, because Manim's own pointwise animations do not map
-// them as they map anchors:
-// - Mapped: every control point goes through the map, and verbs are kept as they are. This is
-//   what the method Mobject.apply_matrix does, and it is exact for an affine map.
-// - Carried: Manim's VMobject.apply_function, which Homotopy and ApplyWave run at each progress
-//   and from which ApplyPointwiseFunction, ApplyMatrix and ApplyComplexFunction build the target
-//   they then interpolate to. Each handle is first pulled to a hundredth of its distance from
-//   its anchor, the points are mapped, and the handle is pushed back out a hundredfold, so a
-//   handle follows the map's derivative at its anchor and tangents stay tangent. Every curve is
-//   a cubic in Manim, so a line or a quadratic is raised to one (as manim_points does) and a
-//   line that a close draws becomes a curve before the close: a straight edge bends under a map
-//   that bends. Subpaths, and the count of curves trim and dash address, are kept.
-// - Smooth: Carried, then Manim's make_smooth: the handles of each subpath are recomputed from
-//   its mapped anchors (get_smooth_cubic_bezier_handle_points).
+// There is one handle rule, Manim's (VMobject.apply_function, which Homotopy and ApplyWave run at
+// each progress and from which ApplyPointwiseFunction, ApplyMatrix and ApplyComplexFunction build
+// the target they interpolate to):
+// - Anchors are mapped.
+// - Handles are carried: each is first pulled to a hundredth of its distance from its anchor
+//   (Manim's pre_function_handle_to_anchor_scale_factor, fixed here), mapped with the anchors,
+//   and pushed back out a hundredfold. A handle so follows the map's derivative at its anchor,
+//   and tangents stay tangent. Under an affine map that is the map applied to the handle, up to
+//   the rounding the hundredfold enlarges (warp_test.cpp measures it).
+// - Every curve is a cubic in Manim, so lines and quadratics are raised to cubics first (as
+//   manim_points raises them), and the line a close draws becomes a curve before the close: a
+//   straight edge bends under a map that bends.
+// - Subpaths are kept, and so is the count of curves that trim and dash address.
+// With `smooth_handles`, the handles of each subpath are then recomputed from its mapped anchors
+// by Manim's make_smooth (get_smooth_cubic_bezier_handle_points).
 //
 // Everything is IEEE float64 arithmetic, without contraction (root I3), given a map that is.
 #pragma once
@@ -33,17 +34,15 @@ using PointMap = std::function<std::array<double, 2>(double x, double y)>;
 // runs an expression over arrays supplies.
 using BatchMap = std::function<void(std::span<double> xy)>;
 
-enum class WarpHandles : std::uint8_t { Mapped = 0, Carried = 1, Smooth = 2 };
-
 // The path warped. Throws std::invalid_argument for a path Spline::of refuses.
-PathD warp(const PathD& path, const PointMap& map, WarpHandles handles);
-PathD warp_batch(const PathD& path, const BatchMap& map, WarpHandles handles);
+PathD warp(const PathD& path, const PointMap& map, bool smooth_handles);
+PathD warp_batch(const PathD& path, const BatchMap& map, bool smooth_handles);
 
-// The same on points in Manim's layout (four per cubic, x and y interleaved; shape_key.h), where
-// Carried is VMobject.apply_function exactly and Smooth finds subpaths as Manim does, by curves
-// that start where the last ended. A count of points that is not a multiple of four throws
-// std::invalid_argument.
-std::vector<double> warp_points(std::span<const double> manim_xy, const PointMap& map, WarpHandles handles);
+// The same on points in Manim's layout (four per cubic, x and y interleaved; shape_key.h): this
+// is VMobject.apply_function exactly, and `smooth_handles` finds subpaths as Manim does, by
+// curves that start where the last ended. A count of points that is not a multiple of four
+// throws std::invalid_argument.
+std::vector<double> warp_points(std::span<const double> manim_xy, const PointMap& map, bool smooth_handles);
 
 // VMobject.make_smooth on points in Manim's layout: anchors stay, handles are recomputed so each
 // subpath is smooth. Manim smooths a subpath as a closed curve only when its last anchor is
