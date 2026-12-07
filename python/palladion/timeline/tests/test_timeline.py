@@ -211,17 +211,46 @@ def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
     got = by_label(pld_ir.spans())
     words = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())["speech"]["words"]
 
-    def frame_of(word: str, occurrence: int = 1) -> int:
+    frame = FLICKS // 30
+
+    def frame_of(word: str, occurrence: int = 1) -> int:  # nearest frame, ties to the later
         t0 = [w["t0"] for w in words if w["w"].strip(",.").lower() == word][occurrence - 1]
-        return round(t0 * 30 / FLICKS)
+        return (2 * t0 + frame) // (2 * frame)
 
     assert got["eq_in"] == (0, 30)
     assert got["label_in"][0] == frame_of("curve", 2)
     assert got["spring"][0] == frame_of("strips")
-    duration = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())["media"]
     n0, n1 = got[req["id"]]
-    assert n0 == 0 and abs((n1 - n0) - duration["duration_flicks"] * 30 / FLICKS) <= 1
+    assert n0 == 0 and n1 == -(-entry["media"]["duration_flicks"] // frame)  # the audio's length, rounded up
     dump = json.loads(subprocess.run([pld_ir.exe, "dump", str(pld_ir.tmp / "scene.pldn")], capture_output=True,
                                      text=True, check=True).stdout)
     assert [(bytes(b["digest"]["bytes"]).hex(), b["size"], b["role"]) for b in dump["blobs"]] == [
         (entry["blob"].removeprefix("sha256:"), entry["size"], "narration")]
+    (clip,) = dump["composition"]["narrations"]
+    assert clip["duration"] == entry["media"]["duration_flicks"]
+    assert not dump["composition"].get("cues")  # no word reaches the package as a cue
+
+
+def test_a_word_half_a_frame_past_a_frame_pins_to_the_later_frame(pld_ir, tmp_path) -> None:
+    import shutil
+
+    lock = tmp_path / "riemann.lock"
+    shutil.copytree(FIXTURE / "riemann.lock", lock)
+    path = lock / "assets" / "narr" / "seg1.json"
+    entry = json.loads(path.read_text())
+    frame = FLICKS // 30
+    entry["speech"]["words"][1]["t0"] = 7 * frame + frame // 2  # "is", exactly between frames 7 and 8
+    path.write_text(json.dumps(entry))
+    req = json.loads((FIXTURE / "riemann.requests.json").read_text())["requests"][0]
+    s = Scene(fps=30)
+    s.lock_dir, s.blob_store = lock, BlobStore(tmp_path / "blobs")
+    blob = s.blob_store.path(entry["blob"])
+    blob.parent.mkdir(parents=True)
+    with open(blob, "wb") as f:
+        f.truncate(entry["size"])
+    narr = s.narrate(req["id"], req["spec"]["text"], **{k: v for k, v in req["spec"].items() if k != "text"})
+    s.timeline = Parallel(Sequential(Wait(1), narr), FadeIn(square("a"), key="A").at(narr.cue("is")))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got[req["id"]][0] == 30 and got["A"][0] == 30 + 8
