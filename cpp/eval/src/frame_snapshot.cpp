@@ -139,13 +139,13 @@ class Realizer {
 
   /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
   /// identity for the screen).
-  void draws(const EvaluatedNode& n, std::uint32_t i, const Mat4* frame,
+  void draws(const EvaluatedNode& n, std::uint32_t i, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out) const {
     const float opacity = f32(clamp01(n.opacity));
     if (!(opacity > 0)) return;
     const auto geom = geometry(n);
     if (!geom) return;
-    const std::array<double, 6> a = affine2(frame ? multiply(*frame, n.world) : n.world);
+    const std::array<double, 6> a = affine2(transform);
     float m[6];
     for (int k = 0; k < 6; ++k) m[k] = f32(a[k]);
     auto make = [&](S::PropertyId color, float alpha) {
@@ -186,7 +186,7 @@ class Realizer {
       auto step = std::make_unique<S::OverlayStepT>();
       paint(sc, e_.roots, [&](std::uint32_t i) {
         if (prep(i).draws_2d() && prep(i).embedding == S::Embedding::Screen)
-          draws(sc.nodes[i], i, nullptr, step->draws);
+          draws(sc.nodes[i], i, sc.nodes[i].world, step->draws);
       });
       if (steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -297,15 +297,25 @@ class Realizer {
     return d;
   }
 
+  /// Node i's transform in the frame of its ancestor `root`: the local transforms
+  /// from just below the root down to i, composed (the identity for the root),
+  /// never an inverse, which a flattened card (a zero scale) does not have.
+  Mat4 in_card_frame(const EvaluatedScene& sc, std::uint32_t i, std::uint32_t root) const {
+    static constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Mat4 m = kIdentity;
+    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = multiply(sc.nodes[j].local, m);
+    return m;
+  }
+
   /// An in-world card: its root's plane per step, and the 2D content on it at step 0
   /// in plane units.
   std::unique_ptr<S::InWorldCardT> card(std::uint32_t root) const {
     const EvaluatedScene& s0 = scenes_[0];
-    const Mat4 plane_inverse = inverse(s0.nodes[root].world);
     auto c = std::make_unique<S::InWorldCardT>();
     const std::uint32_t self[1] = {root};
     paint(s0, self, [&](std::uint32_t i) {
-      if (prep(i).draws_2d() && prep(i).card == std::int32_t(root)) draws(s0.nodes[i], i, &plane_inverse, c->draws);
+      if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
+        draws(s0.nodes[i], i, in_card_frame(s0, i, root), c->draws);
     });
     if (c->draws.empty()) return nullptr;
     c->entity = prep(root).entity;

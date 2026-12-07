@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <array>
+
 #include <initializer_list>
 #include <utility>
 #include <memory>
@@ -231,6 +233,16 @@ TEST(ValidateSnapshot, OverlayStepsThatDifferOnlyInEntityIdsAreEqual) {
   EXPECT_EQ(paths(pack(f), 2), Paths{"overlay.steps"});
   f.overlay->steps.resize(1);  // collapsed: the first step's ids
   EXPECT_EQ(paths(pack(f), 2), Paths{});
+}
+
+TEST(ValidateSnapshot, MatricesAndTransformsAreFinite) {
+  // A NaN or infinite transform draws nothing a renderer can agree on.
+  S::FrameSnapshotT f = snapshot(Shape{});
+  f.tier1->cards[0]->draws[0]->transform = std::make_unique<S::Affine2f>(
+      flatbuffers::span<const float, 6>(std::array<float, 6>{1, 0, 0, NAN, 0, 0}));
+  f.tier1->draws[0]->model[0] = S::Mat4f(flatbuffers::span<const float, 16>(
+      std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, INFINITY, 0, 0, 1}));
+  EXPECT_EQ(paths(pack(f), 4), (Paths{"tier1.draws[0].model", "tier1.cards[0].draws[0].transform"}));
 }
 
 TEST(ValidateSnapshot, KernelWithoutLeavesHoldsNoParams) {

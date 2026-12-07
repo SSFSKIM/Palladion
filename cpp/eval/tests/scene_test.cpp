@@ -770,6 +770,38 @@ TEST(FrameSnapshot, OverlayStepsThatDifferOnlyInEntityIdsCollapseToTheFirst) {
   EXPECT_TRUE(e->evaluate(e->step_times(0, 2)[1]).nodes[b_node].visible);
 }
 
+TEST(FrameSnapshot, ACardFlattenedAlongZStillPlacesItsDraws) {
+  // A card of scale (1, 1, 0) has a singular world matrix; its draws' card-plane
+  // transforms are their transforms relative to the card, composed down from it,
+  // never an inverse: the label at (2, 0) scaled by 3, and the root's own draw at
+  // the identity.
+  Package s;
+  s.camera();
+  const auto card = s.path(0, unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+  s.base(card, P::Scale, constant({1, 1, 0}));
+  s.base(card, P::FillOpacity, constant({1}));
+  const auto group = s.group(card);
+  s.base(group, P::Translation, constant({2, 0, 0}));
+  const auto label = s.path(group, unit_square());
+  s.base(label, P::Scale, constant({3, 3, 1}));
+  s.base(label, P::FillOpacity, constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  ASSERT_FALSE(bytes.empty());
+  const S::InWorldCard& c = *root(bytes).tier1()->cards()->Get(0);
+  ASSERT_EQ(count(c.draws()), 4u);  // fill and stroke of each
+  auto affine = [&](std::uint32_t k) {
+    std::array<float, 6> a{};
+    for (int j = 0; j < 6; ++j) a[j] = c.draws()->Get(k)->transform()->m()->Get(j);
+    return a;
+  };
+  EXPECT_EQ(affine(0), (std::array<float, 6>{1, 0, 0, 1, 0, 0}));
+  EXPECT_EQ(affine(2), (std::array<float, 6>{3, 0, 0, 3, 2, 0}));
+}
+
 TEST(FrameSnapshot, ADrawWhoseDomainDiffersFromItsCardsIsNamed) {
   // A card carries one domain for all its draws, so a label inside a display-referred
   // card that is itself scene-referred cannot be represented: it is refused.

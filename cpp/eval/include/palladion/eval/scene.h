@@ -94,6 +94,9 @@ struct NodeGeometry {
 
 struct EvaluatedNode {
   Mat4 world{};
+  /// The node's transform in its parent's frame (its layout origin included):
+  /// world = parent's world * local.
+  Mat4 local{};
   /// Every property's value (properties.h order), the unset value where none is set;
   /// a property of n components uses the first n entries.
   std::array<std::array<double, 4>, kPropertyCount> properties{};
@@ -144,7 +147,10 @@ class SceneEvaluator {
 
   /// The FrameSnapshot of `frame` under the preset's `shutter_steps`, serialized
   /// (root FrameSnapshot), which validate_snapshot accepts; nothing, with the
-  /// diagnostics, otherwise (a defect of the evaluator, never of the package).
+  /// diagnostics, otherwise: a frame out of range or zero steps (SNAPSHOT_INVALID),
+  /// a plot not resolved (PLOT_UNRESOLVED), a transform that is not finite at this
+  /// frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
+  /// the field), or else a defect of the evaluator.
   std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, std::uint32_t shutter_steps,
                                                     ir::Diagnostics& diagnostics) const;
 

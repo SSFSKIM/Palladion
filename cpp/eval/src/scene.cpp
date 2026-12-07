@@ -1011,6 +1011,7 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
       local[12] = local[12] + origin[0];
       local[13] = local[13] + origin[1];
     }
+    n.local = local;
     n.world = parent ? multiply(parent->world, local) : local;
     n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
     n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
