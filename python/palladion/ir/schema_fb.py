@@ -6521,7 +6521,7 @@ class KernelGeometry(object):
         return o == 0
 
     # The leaf values per shutter step, step-major: step s's value of leaf i (the
-    # graph's Time and RuntimeInput nodes in node order) at s * leaf_count + i. The
+    # graph's Time, RuntimeInput and Read nodes in node order) at s * leaf_count + i. The
     # steps collapse as every per-step vector does (header): leaf_count values when
     # every step's values are bit-identical, leaf_count * n otherwise, so an animated
     # surface moves within the shutter as Tier1Draw.model does. How K8's pre-pass
