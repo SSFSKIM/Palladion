@@ -793,8 +793,8 @@ Dependency consume(SyncCore& st, uint32_t q, uint64_t batch, uint32_t stages, ui
     SyncLocal& L = st.local[q];
     const SyncLocal& P = st.local[1 - q];
     bool any = false;
-    // The other queue's writes: a wait on the latest batch that wrote, at the stages not yet covered (its signal follows
-    // every earlier batch of that queue; the wait covers every later command here at its stages).
+    // The other queue's writes: a wait on the latest batch that wrote, at the stages not yet covered (its signal
+    // follows every earlier batch of that queue; the wait covers every later command here at its stages).
     // `any`: this use follows the other queue's work through a wait, emitted now or earlier.
     if (P.writeStages && !(o.mutation == SyncMutation::OwnWriteMasksOtherQueue && L.writeStages)) {
         if (L.waitFor != P.writeBatch) L.waitFor = P.writeBatch, L.waitStages = 0;
