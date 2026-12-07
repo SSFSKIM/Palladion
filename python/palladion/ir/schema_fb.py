@@ -2279,7 +2279,8 @@ class Node(object):
             return self._tab.Get(flatbuffers.number_types.Int32Flags, o + self._tab.Pos)
         return -1
 
-    # The author's `key=`; absent when unkeyed.
+    # The author's `key=`; absent when unkeyed. Never empty: the build refuses an
+    # empty key, since an absent string and an empty one hash alike.
     # Node
     def Key(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -4711,14 +4712,14 @@ class MeshData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         if o != 0:
             a = self._tab.Vector(o)
-            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
         return 0
 
     # MeshData
     def NormalsAsNumpy(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         if o != 0:
-            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
         return 0
 
     # MeshData
@@ -4738,14 +4739,14 @@ class MeshData(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
         if o != 0:
             a = self._tab.Vector(o)
-            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
         return 0
 
     # MeshData
     def UvsAsNumpy(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
         if o != 0:
-            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
         return 0
 
     # MeshData
@@ -4800,13 +4801,13 @@ def MeshDataAddNormals(builder, normals):
     builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(normals), 0)
 
 def MeshDataStartNormalsVector(builder, numElems):
-    return builder.StartVector(4, numElems, 4)
+    return builder.StartVector(8, numElems, 8)
 
 def MeshDataAddUvs(builder, uvs):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(uvs), 0)
 
 def MeshDataStartUvsVector(builder, numElems):
-    return builder.StartVector(4, numElems, 4)
+    return builder.StartVector(8, numElems, 8)
 
 def MeshDataAddIndices(builder, indices):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(indices), 0)
@@ -5558,8 +5559,16 @@ class Tier1Draw(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # Draw back faces too (Surface.double_sided); otherwise back faces are culled.
+    # Tier1Draw
+    def DoubleSided(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def Tier1DrawStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def Tier1DrawAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -5584,6 +5593,9 @@ def Tier1DrawAddTranslucent(builder, translucent):
 
 def Tier1DrawAddDomain(builder, domain):
     builder.PrependUint8Slot(6, domain, 0)
+
+def Tier1DrawAddDoubleSided(builder, doubleSided):
+    builder.PrependBoolSlot(7, doubleSided, 0)
 
 def Tier1DrawEnd(builder):
     return builder.EndObject()

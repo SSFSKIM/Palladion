@@ -78,6 +78,8 @@ table Tier1Draw {
   material:Material (id: 4);
   translucent:bool (id: 5);
   domain:RadiometricDomain (id: 6);
+  /// Draw back faces too (Surface.double_sided); otherwise back faces are culled.
+  double_sided:bool (id: 7);
 }
 
 /// A path resource (PathData) in its local units.

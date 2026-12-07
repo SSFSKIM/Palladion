@@ -52,9 +52,8 @@ def coerce(value, components: int, what: str):
     if all(type(v) is float or (type(v) is int) for v in items):  # the common case, without Exprs
         return tuple(float(v) for v in items)
     exprs = [lift(v) for v in items]
-    if any(e.op != fb.ExprOp.Const for e in exprs):
-        return tuple(exprs)
-    return tuple(e.value for e in exprs)
+    # Constant components stay numbers, so a component reads as what was written.
+    return tuple(e.value if e.op == fb.ExprOp.Const else e for e in exprs)
 
 
 class Prop:
@@ -72,10 +71,35 @@ class Prop:
         if any(c.prop is self for c in node._clips):
             return Tracked(node, self)
         v = node._props.get(self.pid)
-        return v[0] if v is not None and self.components == 1 else v
+        if v is None or isinstance(v, FromCurrent):
+            return v
+        return v[0] if self.components == 1 else Components(v)
 
     def __set__(self, node, value):
         node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
+
+
+class Components(tuple):
+    """A multi-component property value. Components read freely; a concrete read
+    of the whole (bool(), ==) obeys root I1's escape rule when a component varies."""
+
+    def _guard(self, what: str) -> None:
+        for c in self:
+            if isinstance(c, Expr) and (c.has_time or c.has_runtime_input):
+                c._concrete(what)  # raises TIME_VARYING_READ or RUNTIME_INPUT_READ
+
+    def __bool__(self) -> bool:
+        self._guard("bool()")
+        return len(self) > 0
+
+    def __eq__(self, other) -> bool:
+        self._guard("==")
+        return tuple.__eq__(self, other)
+
+    def __ne__(self, other) -> bool:
+        return not self.__eq__(other)
+
+    __hash__ = tuple.__hash__
 
 
 class Tracked:
@@ -148,6 +172,11 @@ class Node:
                 raise TypeError(f"{type(c).__name__} is not a Node")
             if c.parent is not None:
                 raise ValueError(f"{c.type_name} already has a parent")
+            a = self
+            while a is not None:  # a node cannot contain its own ancestor
+                if a is c:
+                    raise ValueError(f"adding {c.type_name} under {self.type_name} would make a cycle")
+                a = a.parent
             c.parent = self
             self.children.append(c)
         return self

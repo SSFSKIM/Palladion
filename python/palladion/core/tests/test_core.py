@@ -145,13 +145,67 @@ def test_an_interval_joins_one_group() -> None:
         s.par(b)
 
 
-def test_undeclared_runtime_input_is_refused() -> None:
+@pytest.mark.parametrize("where", ["property", "nested", "curve", "rate"])
+def test_runtime_inputs_of_another_scene_are_refused(where) -> None:
+    other = Scene()
+    k = other.runtime_input("k")  # slot 0 of `other`
     s = Scene()
-    g = Group()
-    g.opacity = E.runtime_input(3)
+    s.runtime_input("mine")  # slot 0 of `s`: not the same slider
+    g = Path([0, 1], [[0, 0], [1, 1]])
+    beat = s.beat(1)
+    if where == "property":
+        g.opacity = k
+    elif where == "nested":
+        g.opacity = E.sin(E.time() + 2 * k) * 0.5 + 0.5  # the leaf deep inside a larger expression
+    elif where == "curve":
+        s.add(ParametricCurve(lambda t: (t, E.cos(t * k)), (0, 1)))
+    else:
+        g.animate("opacity", to=0.0, during=beat, rate=lambda a: a ** (1 + k))
     s.add(g)
-    with pytest.raises(ValueError, match="not declared"):
+    with pytest.raises(ValueError, match="not a runtime input declared by this scene"):
         s.to_wire()
+    # Undeclared slots and owner-less leaves are refused the same way.
+    t = Scene()
+    h = Group()
+    h.opacity = E.runtime_input(0) * 2
+    t.add(h)
+    with pytest.raises(ValueError, match="not a runtime input declared by this scene"):
+        t.to_wire()
+
+
+def test_vector_properties_guard_concrete_reads() -> None:
+    s = Scene()
+    k = s.runtime_input("k")
+    g = Group()
+    g.translation = (1.0, E.time(), 0.0)
+    assert g.translation[0] == 1.0 and isinstance(g.translation[1], E.Expr)  # components read freely
+    with pytest.raises(DiagnosticError) as info:
+        bool(g.translation)
+    assert info.value.code == "TIME_VARYING_READ"
+    with pytest.raises(DiagnosticError):
+        g.translation == (1.0, 0.0, 0.0)
+    g.translation = (k, 0.0, 0.0)
+    with pytest.raises(DiagnosticError) as info:
+        bool(g.translation)
+    assert info.value.code == "RUNTIME_INPUT_READ"
+    g.translation = (1.0, 2.0, 3.0)
+    assert bool(g.translation) and g.translation == (1.0, 2.0, 3.0)
+
+
+def test_cycles_are_refused() -> None:
+    s = Scene()
+    a, b = Group(), Group()
+    s.add(a)
+    a.add(b)
+    with pytest.raises(ValueError, match="cycle"):
+        b.add(s.root)
+    c = Group()
+    with pytest.raises(ValueError, match="cycle"):
+        c.add(c)
+    beat = s.beat(1)
+    with pytest.raises(ValueError, match="twice"):
+        s.seq(beat, beat)
+    s.seq(beat)  # still free: the refused call changed nothing
 
 
 def test_background_is_one_constant_colour() -> None:

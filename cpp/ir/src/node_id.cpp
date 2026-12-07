@@ -74,7 +74,7 @@ bool assign_node_ids(schema::CompositionT& composition, Diagnostics& diagnostics
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     schema::NodeT& n = *nodes[i];
     const std::uint64_t parent_id = n.parent < 0 ? kRootParentId : nodes[std::size_t(n.parent)]->id;
-    if (!n.key.empty()) {
+    if (!n.key.empty()) {  // the build refused a present empty key before this runs
       auto [it, fresh] = keys.try_emplace({n.parent, n.key}, i);
       n.id = keyed_node_id(parent_id, n.key);
       if (!fresh) {

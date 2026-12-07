@@ -23,9 +23,9 @@ struct BuiltPackage {
 
 std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Diagnostics& diagnostics);
 
-/// Structural checks every IR buffer passes before any stage reads it: the schema
-/// version, the frame rate, parents before children, expressions in topological
-/// order, the blob table sorted. Resource references are range-checked as the build
+/// Structural checks every IR buffer passes before any stage reads it (the schema
+/// version is parse_container's): the frame rate, parents before children, no empty
+/// key, expressions in topological order, the blob table sorted. Resource references are range-checked as the build
 /// rewrites them; each later stage checks the indices it reads.
 bool check_structure(const schema::ScenePackage& package, Diagnostics& diagnostics);
 

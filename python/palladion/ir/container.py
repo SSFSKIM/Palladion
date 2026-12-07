@@ -54,15 +54,26 @@ class Container:
 
 
 def read(data: bytes) -> Container:
-    """Parses a container (bounds only; `pld-ir verify` checks a package fully)."""
+    """Parses a container, checking alignment and bounds; `pld-ir verify` checks a
+    built package fully (FlatBuffers verification, hashes)."""
     if len(data) < HEADER_SIZE or data[:4] != MAGIC:
         raise ValueError("not a .pldn container")
     _, version, flags, count, ir_offset, ir_size, table_offset, size = struct.unpack_from("<4sIIIQQQQ", data, 0)
     if version != VERSION or size != len(data):
         raise ValueError("unsupported container version or wrong size")
+
+    def check(what: str, off: int, n: int, aligned: bool = True) -> None:
+        if aligned and off % ALIGNMENT:
+            raise ValueError(f"{what} is misaligned")
+        if off > size or n > size - off:
+            raise ValueError(f"{what} is out of bounds")
+
+    check("IR", ir_offset, ir_size)
+    check("resource table", table_offset, count * ENTRY_SIZE, aligned=False)
     resources = []
     for i in range(count):
         e = table_offset + i * ENTRY_SIZE
         off, n = struct.unpack_from("<QQ", data, e + 32)
+        check(f"resource {i}", off, n)
         resources.append((bytes(data[e:e + 32]), bytes(data[off:off + n])))
     return Container(flags, bytes(data[ir_offset:ir_offset + ir_size]), resources, bytes(data[48:80]))

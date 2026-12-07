@@ -97,6 +97,10 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
   flatbuffers::Verifier verifier(c.ir.data(), c.ir.size(), options);
   if (!schema::VerifyScenePackageBuffer(verifier)) return invalid(diagnostics, "the IR buffer does not verify");
   const schema::ScenePackage& pkg = *c.package();
+  // A package is rebuilt across schema versions, never read under another (FD4).
+  if (pkg.schema_version() != kSchemaVersion)
+    return invalid(diagnostics, "schema version " + std::to_string(pkg.schema_version()) + ", this build reads " +
+                                    std::to_string(kSchemaVersion));
   const std::size_t listed = pkg.resources() ? pkg.resources()->size() : 0;
   if (listed != count)
     return invalid(diagnostics, "the IR lists " + std::to_string(listed) + " resources, the container holds " +

@@ -12,6 +12,9 @@
 //   and fields by id, and telling an absent sub-table from an empty one. An absent
 //   string or vector means the same as an empty one (object APIs lose the
 //   difference), so no field gives that difference meaning.
+// - A struct is hashed whole: its type name, then every member in declaration
+//   order by exact bits (padding excluded). Struct members carry no attribute
+//   (`non_semantic`, `baked_sink` and `id` are for table fields; a test enforces it).
 
 namespace palladion.schema;
 

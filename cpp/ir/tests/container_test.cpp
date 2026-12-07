@@ -225,6 +225,67 @@ TEST(Container, BuildRefusesBadReferencesVersionsAndPackages) {
   expect_refused(build_ok(test::wire(*awkward_package(), kResources)).file, "a built package as input");
 }
 
+TEST(Container, ReaderRefusesAnotherSchemaVersion) {
+  // A built package, hashes all correct, written under another schema version.
+  const auto built = build_ok(test::wire(*awkward_package(), kResources));
+  Diagnostics d;
+  auto c = parse_container(built.file, Verify::Full, d);
+  ASSERT_TRUE(c);
+  std::unique_ptr<S::ScenePackageT> pkg(c->package()->UnPack());
+  pkg->schema_version = kSchemaVersion + 1;
+  const auto ir = test::pack(*pkg);
+  std::vector<std::span<const std::uint8_t>> res;
+  std::vector<Hash> hashes;
+  for (std::size_t i = 0; i < c->resources.size(); ++i) {
+    res.push_back(c->resource(i));
+    hashes.push_back(c->resources[i].hash);
+  }
+  const Hash ir_hash = canonical_hash(*S::GetScenePackage(ir.data()));
+  const auto file = serialize_container(ir, res, hashes, kFlagBuilt, package_hash(ir_hash));
+  for (Verify v : {Verify::Structure, Verify::Full}) {
+    Diagnostics e;
+    EXPECT_FALSE(parse_container(file, v, e));
+    ASSERT_TRUE(e.contains("PACKAGE_INVALID"));
+    EXPECT_NE(e.items()[0].message.find("schema version"), std::string::npos) << e.items()[0].message;
+  }
+}
+
+TEST(Container, BuildRefusesAPresentEmptyKey) {
+  // The object API omits an empty string, so the wire is written by hand here.
+  auto wire_with_key = [](const char* key) {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    std::vector<flatbuffers::Offset<S::Node>> nodes;
+    for (int i = 0; i < 2; ++i) {
+      auto k = key ? fbb.CreateString(key) : flatbuffers::Offset<flatbuffers::String>();
+      auto type = fbb.CreateString("Circle");
+      auto group = S::CreateGroup(fbb);
+      S::NodeBuilder n(fbb);
+      n.add_parent(-1);
+      n.add_key(k);
+      n.add_type_name(type);
+      n.add_kind_type(S::NodeKind::Group);
+      n.add_kind(group.Union());
+      nodes.push_back(n.Finish());
+    }
+    auto comp = S::CreateComposition(fbb, fbb.CreateVector(nodes));
+    S::Rational fps(60, 1);
+    S::ScenePackageBuilder p(fbb);
+    p.add_schema_version(kSchemaVersion);
+    p.add_frame_rate(&fps);
+    p.add_composition(comp);
+    fbb.Finish(p.Finish(), S::ScenePackageIdentifier());
+    std::span<const std::uint8_t> ir(fbb.GetBufferPointer(), fbb.GetSize());
+    return serialize_container(ir, {}, {}, 0, Hash{});
+  };
+  Diagnostics ok;
+  EXPECT_TRUE(build_package(wire_with_key(nullptr), ok)) << "two unkeyed roots are fine";
+  Diagnostics d;
+  EXPECT_FALSE(build_package(wire_with_key(""), d));
+  ASSERT_TRUE(d.contains("PACKAGE_INVALID"));
+  EXPECT_NE(d.items()[0].message.find("empty key"), std::string::npos);
+}
+
 TEST(Container, DumpShowsExactBits) {
   const auto built = build_ok(test::wire(*awkward_package(), kResources));
   Diagnostics d;

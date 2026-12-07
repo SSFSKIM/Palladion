@@ -35,13 +35,22 @@ add_custom_command(
 
 # The diagnostics registry: every child's file under diagnostics/, one generator
 # shared with the Python table (python/palladion/ir/diagnostics.py).
+# The glob re-runs configure when a file appears or disappears; the manifest then
+# changes (it is rewritten only when its content does), so the table is regenerated
+# even for a removed file or an added one with an old timestamp.
 file(GLOB _registry_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics/*.toml")
+list(SORT _registry_files)
+set(_registry_manifest "${_gen}/diagnostics_files.txt")
+string(REPLACE ";" "\n" _registry_list "${_registry_files}")
+file(WRITE "${_registry_manifest}.tmp" "${_registry_list}\n")
+file(COPY_FILE "${_registry_manifest}.tmp" "${_registry_manifest}" ONLY_IF_DIFFERENT)
+file(REMOVE "${_registry_manifest}.tmp")
 set(_registry_py "${CMAKE_SOURCE_DIR}/python/palladion/ir/diagnostics.py")
 add_custom_command(
   OUTPUT "${_gen}/palladion/ir/diagnostic_table.h"
   COMMAND "${PALLADION_PYTHON3}" "${_registry_py}" --dir "${CMAKE_CURRENT_SOURCE_DIR}/diagnostics"
           --emit-cpp "${_gen}/palladion/ir/diagnostic_table.h"
-  DEPENDS ${_registry_files} "${_registry_py}"
+  DEPENDS ${_registry_files} "${_registry_manifest}" "${_registry_py}"
   COMMENT "diagnostics registry"
   VERBATIM)
 add_custom_target(pld_ir_generated DEPENDS

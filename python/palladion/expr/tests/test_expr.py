@@ -40,12 +40,27 @@ def test_numpy_ufuncs_and_allowlisted_functions_trace() -> None:
     assert np.greater(x, 1).op == Op.Lt  # swapped operands
     assert np.where(x > 0, x, -x).op == Op.Select
     assert np.clip(x, 0, 1).op == Op.Min
-    s = np.select([x < 0, x < 1], [0.0, x], 1.0)
-    assert s.op == Op.Select and s.args[2].op == Op.Select
     arr = np.sin(np.array([x, E.time()], dtype=object))
     assert [e.op for e in arr] == [Op.Sin, Op.Sin]
     with pytest.raises(TypeError, match="no ExprIR form"):
         np.cumsum(x)
+
+
+@pytest.mark.parametrize("call", [
+    lambda x: np.select([x < 0, x < 1], [0.0, x], 1.0),
+    lambda x: np.hypot(x, 1.0),
+    lambda x: np.fmin(x, 1.0),
+    lambda x: np.fmax(x, 1.0),
+])
+def test_functions_not_traced_faithfully_are_refused(call) -> None:
+    with pytest.raises(TypeError, match="no ExprIR form"):
+        call(E.param(0))
+
+
+def test_runtime_inputs_of_different_owners_differ() -> None:
+    a, b = object(), object()
+    assert E.runtime_input(0, a) is not E.runtime_input(0, b)
+    assert E.runtime_input(0, a) is E.runtime_input(0, a)
 
 
 def test_float_and_bool_of_constants_succeed() -> None:

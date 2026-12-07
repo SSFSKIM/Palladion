@@ -141,10 +141,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"diagnostics registry: {e}", file=sys.stderr)
         return 1
     if a.emit_cpp:
-        text = emit_cpp(codes)
-        if not a.emit_cpp.exists() or a.emit_cpp.read_text() != text:
-            a.emit_cpp.parent.mkdir(parents=True, exist_ok=True)
-            a.emit_cpp.write_text(text)
+        a.emit_cpp.parent.mkdir(parents=True, exist_ok=True)
+        a.emit_cpp.write_text(emit_cpp(codes))  # always: the build compares timestamps
     else:
         for c in codes.values():
             print(f"{c.code}\t{c.severity}\t{c.source}")

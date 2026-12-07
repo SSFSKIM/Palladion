@@ -197,7 +197,8 @@ table Node {
   id:ulong (id: 0);
   /// Index of the parent node, lower than this node's; -1 for a root.
   parent:int = -1 (id: 1);
-  /// The author's `key=`; absent when unkeyed.
+  /// The author's `key=`; absent when unkeyed. Never empty: the build refuses an
+  /// empty key, since an absent string and an empty one hash alike.
   key:string (id: 2);
   /// The authoring type name (`Circle`, `MathTex`, ...). An unkeyed node's local
   /// key is this name and its ordinal among unkeyed siblings of the same name.

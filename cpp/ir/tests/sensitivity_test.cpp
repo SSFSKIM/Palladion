@@ -26,6 +26,8 @@ enum class Change {
   Absent,  // a sub-table, struct or union is absent
   Member,  // a union holds another member
   Length,  // a vector has another length
+  Child,   // the content of a sub-table, of a vector's first table or of a union's
+           // member differs, with presence, length and union tag unchanged
 };
 
 struct Mutation {
@@ -41,11 +43,58 @@ std::vector<std::uint8_t> pattern(std::size_t size, std::uint8_t seed) {
   return b;
 }
 
+constexpr int kMaxDepth = 6;
+
+std::vector<const reflection::Object*> union_members(const reflection::Field& f) {
+  const reflection::Schema& s = schema();
+  std::vector<const reflection::Object*> out;
+  for (const reflection::EnumVal* v : *s.enums()->Get(f.type()->index())->values())
+    if (v->value() != 0) out.push_back(s.objects()->Get(v->union_type()->index()));
+  return out;
+}
+
+/// Whether a table of `o` can hold content that the canonical hash must see: a
+/// semantic field reaching a scalar, string, struct, or a table that can.
+bool has_content(const reflection::Object& o, int depth = 0) {
+  if (depth > kMaxDepth) return false;
+  const reflection::Schema& s = schema();
+  for (const reflection::Field* f : fields_by_id(o)) {
+    if (has_attribute(*f, "non_semantic")) continue;
+    const reflection::Type& t = *f->type();
+    switch (t.base_type()) {
+      case reflection::UType: break;
+      case reflection::Obj:
+        if (s.objects()->Get(t.index())->is_struct() || has_content(*s.objects()->Get(t.index()), depth + 1)) return true;
+        break;
+      case reflection::Vector:
+        if (t.element() != reflection::Obj || s.objects()->Get(t.index())->is_struct() ||
+            has_content(*s.objects()->Get(t.index()), depth + 1))
+          return true;
+        break;
+      case reflection::Union:
+        for (const reflection::Object* m : union_members(*f))
+          if (has_content(*m, depth + 1)) return true;
+        break;
+      default: return true;
+    }
+  }
+  return false;
+}
+
+/// The member a union holds in the base buffer: the first that can hold content.
+const reflection::Object* base_member(const reflection::Field& f) {
+  auto members = union_members(f);
+  for (const reflection::Object* m : members)
+    if (has_content(*m)) return m;
+  return members.front();
+}
+
 class FullBuilder {
  public:
   FullBuilder() : s_(schema()) { fbb_.ForceDefaults(true); }
 
-  /// A table of `o` with every field present, with `m` applied to one of its fields.
+  /// A table of `o` with every field present, its sub-tables populated, with `m`
+  /// applied to one of its fields.
   std::vector<std::uint8_t> build(const reflection::Object& o, const Mutation& m) {
     fbb_.Clear();
     fbb_.Finish(flatbuffers::Offset<void>(table(o, m)));
@@ -53,16 +102,71 @@ class FullBuilder {
   }
 
  private:
-  Offset empty_table() { return fbb_.EndTable(fbb_.StartTable()); }
-
-  const reflection::Object* first_member(const reflection::Field& f, int skip) {
-    const reflection::Enum* e = s_.enums()->Get(f.type()->index());
-    for (const reflection::EnumVal* v : *e->values()) {
-      if (v->value() == 0) continue;
-      if (skip-- == 0) return s_.objects()->Get(v->union_type()->index());
+  /// A table of `o` whose first content-bearing field is populated; `alt` changes
+  /// that content (and only that) deep down.
+  Offset child(const reflection::Object& o, bool alt, int depth = 0) {
+    const reflection::Field* f = nullptr;
+    if (depth <= kMaxDepth) {
+      for (const reflection::Field* g : fields_by_id(o)) {
+        if (g->type()->base_type() == reflection::UType || has_attribute(*g, "non_semantic")) continue;
+        const reflection::Type& t = *g->type();
+        const bool table_like = t.base_type() == reflection::Union ||
+                                (t.base_type() == reflection::Obj && !s_.objects()->Get(t.index())->is_struct()) ||
+                                (t.base_type() == reflection::Vector && t.element() == reflection::Obj &&
+                                 !s_.objects()->Get(t.index())->is_struct());
+        if (table_like) {
+          const reflection::Object* sub = t.base_type() == reflection::Union ? base_member(*g)
+                                                                             : s_.objects()->Get(t.index());
+          if (!has_content(*sub, depth + 1)) continue;
+        }
+        f = g;
+        break;
+      }
     }
+    if (f == nullptr) return empty_table();
+    const reflection::Type& t = *f->type();
+    const auto bt = t.base_type();
+    Offset off = 0;
+    const reflection::Object* member = nullptr;
+    if (bt == reflection::String) {
+      off = fbb_.CreateString(alt ? "B" : "A").o;
+    } else if (bt == reflection::Vector) {
+      off = vector(t, std::uint8_t(f->id() + 3), alt ? Change::Child : Change::None, 0, depth + 1);
+    } else if (bt == reflection::Union) {
+      member = base_member(*f);
+      off = child(*member, alt, depth + 1);
+    } else if (bt == reflection::Obj && !s_.objects()->Get(t.index())->is_struct()) {
+      off = child(*s_.objects()->Get(t.index()), alt, depth + 1);
+    }
+    const Offset start = fbb_.StartTable();
+    if (scalar(bt)) {
+      const std::size_t size = flatbuffers::GetTypeSize(bt);
+      std::vector<std::uint8_t> b = pattern(size, std::uint8_t(f->id() + 3));
+      if (bt == reflection::Bool) b[0] = alt ? 0 : 1;
+      else if (alt) b[0] ^= 0x5a;
+      push(*f, b.data(), size, size);
+    } else if (bt == reflection::Obj && s_.objects()->Get(t.index())->is_struct()) {
+      const reflection::Object& st = *s_.objects()->Get(t.index());
+      std::vector<std::uint8_t> b = pattern(st.bytesize(), std::uint8_t(f->id() + 3));
+      if (alt) b[0] ^= 0x01;
+      push(*f, b.data(), b.size(), std::size_t(st.minalign()));
+    } else {
+      if (member != nullptr) {
+        const std::uint8_t tag = member_value(*f, member);
+        push(*detail_type_field(o, *f), &tag, 1, 1);
+      }
+      fbb_.AddOffset(f->offset(), flatbuffers::Offset<void>(off));
+    }
+    return fbb_.EndTable(start);
+  }
+
+  static const reflection::Field* detail_type_field(const reflection::Object& o, const reflection::Field& value) {
+    for (const reflection::Field* g : *o.fields())
+      if (g->id() + 1 == value.id() && g->type()->base_type() == reflection::UType) return g;
     return nullptr;
   }
+
+  Offset empty_table() { return fbb_.EndTable(fbb_.StartTable()); }
 
   std::uint8_t member_value(const reflection::Field& f, const reflection::Object* member) {
     const reflection::Enum* e = s_.enums()->Get(f.type()->index());
@@ -77,23 +181,30 @@ class FullBuilder {
     std::map<const reflection::Field*, const reflection::Object*> members;
     for (const reflection::Field* f : fields) {
       const bool mutated = m.field == f;
+      const Change change = mutated ? m.change : Change::None;
       const reflection::Type& type = *f->type();
       switch (type.base_type()) {
         case reflection::String:
           offsets[f] = fbb_.CreateString(mutated ? "changed" : "text").o;
           break;
         case reflection::Vector:
-          offsets[f] = vector(type, std::uint8_t(f->id()), mutated ? m.change : Change::None, m.byte);
+          offsets[f] = vector(type, std::uint8_t(f->id()), change, m.byte, 0);
           break;
         case reflection::Obj:
-          if (!s_.objects()->Get(type.index())->is_struct() && !(mutated && m.change == Change::Absent))
-            offsets[f] = empty_table();
+          if (!s_.objects()->Get(type.index())->is_struct() && change != Change::Absent)
+            offsets[f] = child(*s_.objects()->Get(type.index()), change == Change::Child);
           break;
         case reflection::Union: {
-          if (mutated && m.change == Change::Absent) break;
-          const reflection::Object* member = first_member(*f, mutated && m.change == Change::Member ? 1 : 0);
+          if (change == Change::Absent) break;
+          const reflection::Object* member = base_member(*f);
+          if (change == Change::Member)
+            for (const reflection::Object* other : union_members(*f))
+              if (other != member) {
+                member = other;
+                break;
+              }
           members[f] = member;
-          offsets[f] = empty_table();
+          offsets[f] = child(*member, change == Change::Child);
           break;
         }
         default: break;
@@ -137,7 +248,9 @@ class FullBuilder {
     fbb_.TrackField(f.offset(), fbb_.GetSize());
   }
 
-  Offset vector(const reflection::Type& type, std::uint8_t seed, Change change, std::size_t byte) {
+  /// One element (two for Length); Value flips `byte` of the first element; Child
+  /// changes the first table element's content.
+  Offset vector(const reflection::Type& type, std::uint8_t seed, Change change, std::size_t byte, int depth) {
     const std::size_t n = change == Change::Length ? 2 : 1;
     const auto et = type.element();
     if (scalar(et) || (et == reflection::Obj && s_.objects()->Get(type.index())->is_struct())) {
@@ -145,15 +258,17 @@ class FullBuilder {
       const std::size_t elem = st ? st->bytesize() : flatbuffers::GetTypeSize(et);
       const std::size_t align = st ? std::size_t(st->minalign()) : elem;
       std::vector<std::uint8_t> b = pattern(n * elem, seed);
-      if (change == Change::Value) b[byte] ^= 0x01;
+      if (change == Change::Value || change == Change::Child) b[byte] ^= 0x01;
       fbb_.StartVector(n, elem, align);
       fbb_.PushBytes(b.data(), b.size());
       return fbb_.EndVector(n);
     }
     std::vector<flatbuffers::Offset<void>> elems;
-    for (std::size_t i = 0; i < n; ++i)
-      elems.emplace_back(et == reflection::String ? fbb_.CreateString(change == Change::Value ? "x" : "e").o
-                                                  : empty_table());
+    for (std::size_t i = 0; i < n; ++i) {
+      const bool alt = i == 0 && (change == Change::Value || change == Change::Child);
+      elems.emplace_back(et == reflection::String ? fbb_.CreateString(alt ? "x" : "e").o
+                                                  : child(*s_.objects()->Get(type.index()), alt, depth));
+    }
     return fbb_.CreateVector(elems).o;
   }
 
@@ -191,7 +306,7 @@ void leaves(const reflection::Object& st, std::size_t base, std::string prefix,
 TEST(HashSensitivity, EveryFieldOfEveryTable) {
   const reflection::Schema& s = schema();
   FullBuilder b;
-  std::size_t tables = 0, checks = 0;
+  std::size_t tables = 0, checks = 0, child_checks = 0;
   std::set<std::string> struct_members;
   for (const reflection::Object* o : *s.objects()) {
     if (o->is_struct()) continue;
@@ -213,7 +328,12 @@ TEST(HashSensitivity, EveryFieldOfEveryTable) {
         case reflection::String: expect({f, Change::Value}, "another value"); break;
         case reflection::Vector:
           expect({f, Change::Length}, "another length");
-          if (t.element() == reflection::Obj && s.objects()->Get(t.index())->is_struct()) {
+          if (t.element() == reflection::Obj && !s.objects()->Get(t.index())->is_struct()) {
+            if (has_content(*s.objects()->Get(t.index()))) {
+              expect({f, Change::Child}, "the first element's content");
+              ++child_checks;
+            }
+          } else if (t.element() == reflection::Obj) {
             const reflection::Object& sub = *s.objects()->Get(t.index());
             std::vector<std::pair<std::string, std::size_t>> members;
             leaves(sub, 0, sub.name()->str(), members);
@@ -227,11 +347,19 @@ TEST(HashSensitivity, EveryFieldOfEveryTable) {
           break;
         case reflection::Union:
           expect({f, Change::Absent}, "absent");
-          if (s.enums()->Get(t.index())->values()->size() > 2) expect({f, Change::Member}, "another member");
+          if (union_members(*f).size() > 1) expect({f, Change::Member}, "another member");
+          if (has_content(*base_member(*f))) {
+            expect({f, Change::Child}, "the member's content, same tag");
+            ++child_checks;
+          }
           break;
         case reflection::Obj: {
           const reflection::Object& sub = *s.objects()->Get(t.index());
           expect({f, Change::Absent}, "absent");
+          if (!sub.is_struct() && has_content(sub)) {
+            expect({f, Change::Child}, "the sub-table's content, still present");
+            ++child_checks;
+          }
           if (sub.is_struct()) {
             std::vector<std::pair<std::string, std::size_t>> members;
             leaves(sub, 0, sub.name()->str(), members);
@@ -256,6 +384,17 @@ TEST(HashSensitivity, EveryFieldOfEveryTable) {
   }
   EXPECT_GT(tables, 50u);
   EXPECT_GT(checks, 300u);
+  EXPECT_GT(child_checks, 60u);
+}
+
+TEST(HashSensitivity, StructMembersCarryNoAttribute) {
+  // Structs are hashed whole (common.fbs): an attribute on a member would be ignored.
+  for (const reflection::Object* o : *schema().objects()) {
+    if (!o->is_struct()) continue;
+    for (const reflection::Field* f : *o->fields())
+      for (const char* a : {"non_semantic", "baked_sink"})
+        EXPECT_FALSE(has_attribute(*f, a)) << o->name()->str() << "." << f->name()->str() << " has " << a;
+  }
 }
 
 TEST(HashSensitivity, FieldIdsAreContiguousFromZero) {

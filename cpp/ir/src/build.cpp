@@ -19,9 +19,7 @@ bool invalid(Diagnostics& diagnostics, std::string message) {
 }  // namespace
 
 bool check_structure(const schema::ScenePackage& pkg, Diagnostics& diagnostics) {
-  if (pkg.schema_version() != kSchemaVersion)
-    return invalid(diagnostics, "schema version " + std::to_string(pkg.schema_version()) + ", this build reads " +
-                                    std::to_string(kSchemaVersion));
+  // The schema version is checked by parse_container, which every reader goes through.
   const schema::Rational* fps = pkg.frame_rate();
   if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0)
     return invalid(diagnostics, "the frame rate is missing or not positive");
@@ -29,10 +27,14 @@ bool check_structure(const schema::ScenePackage& pkg, Diagnostics& diagnostics) 
   if (comp == nullptr) return invalid(diagnostics, "the package has no composition");
   if (const auto* nodes = comp->nodes()) {
     for (std::uint32_t i = 0; i < nodes->size(); ++i) {
-      const std::int32_t p = nodes->Get(i)->parent();
+      const schema::Node* n = nodes->Get(i);
+      const std::int32_t p = n->parent();
       if (p < -1 || p >= std::int32_t(i))
         return invalid(diagnostics, "node " + std::to_string(i) + "'s parent " + std::to_string(p) +
                                         " does not precede it");
+      // Absent means unkeyed; an empty key would hash and repack as absent.
+      if (n->key() != nullptr && n->key()->size() == 0)
+        return invalid(diagnostics, "node " + std::to_string(i) + " has an empty key (an unkeyed node has none)");
     }
   }
   if (const schema::ExprGraph* g = comp->expr(); g && g->nodes()) {

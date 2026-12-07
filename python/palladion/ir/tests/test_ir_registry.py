@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -81,11 +82,27 @@ def test_generated_schema_module_is_current() -> None:
 
 
 def test_wire_container_layout() -> None:
-    data = container.write_wire(b"IR" * 3, [b"abc", b""])
+    data = container.write_wire(b"IR" * 3, [b"abc", b"defg"])
+    magic, version, flags, count, ir_offset, ir_size, table_offset, size = struct.unpack_from("<4sIIIQQQQ", data)
+    assert (magic, version, flags, count) == (b"PLDN", 1, 0, 2)
+    assert table_offset == container.HEADER_SIZE and size == len(data)
+    assert ir_offset == 256 and ir_size == 6  # 128 + 2 * 48 = 224, aligned up to 64
+    offsets = [struct.unpack_from("<QQ", data, table_offset + i * container.ENTRY_SIZE + 32) for i in range(2)]
+    assert offsets == [(320, 3), (384, 4)]
+    assert data[80:128] == bytes(48) and data[48:80] == bytes(32)
     c = container.read(data)
     assert not c.built and c.ir == b"IR" * 3
-    assert c.resources == [(bytes(32), b"abc"), (bytes(32), b"")]
-    assert c.package_hash == bytes(32)
-    assert len(data) % 1 == 0 and data[:4] == b"PLDN"
-    with pytest.raises(ValueError):
+    assert c.resources == [(bytes(32), b"abc"), (bytes(32), b"defg")]
+    with pytest.raises(ValueError, match="wrong size"):
         container.read(data[:-1])
+
+
+def test_container_read_checks_bounds() -> None:
+    data = bytearray(container.write_wire(b"IR", [b"abc"]))
+    struct.pack_into("<Q", data, container.HEADER_SIZE + 32, (len(data) // 64 + 1) * 64)  # an aligned offset past the end
+    with pytest.raises(ValueError, match="resource 0 is out of bounds"):
+        container.read(bytes(data))
+    data = bytearray(container.write_wire(b"IR", []))
+    struct.pack_into("<Q", data, 24, 10**6)  # IR size
+    with pytest.raises(ValueError, match="IR is out of bounds"):
+        container.read(bytes(data))

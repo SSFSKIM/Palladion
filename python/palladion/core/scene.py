@@ -52,6 +52,7 @@ class Scene:
         self._constraints: list[T.Constraint] = []
         self._cues: list[T.Cue] = []
         self._inputs: list[tuple[str, float, float, float, str]] = []
+        self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
 
     # -- content ---------------------------------------------------------------
@@ -63,7 +64,7 @@ class Scene:
                       label: str = "") -> Expr:
         """Declares a run-time input (root I2: a slider the player sets) and returns its Expr."""
         self._inputs.append((name, float(default), float(min), float(max), label))
-        return runtime_input(len(self._inputs) - 1)
+        return runtime_input(len(self._inputs) - 1, self._input_owner)
 
     def blob(self, sha256: str, *, size: int = 0, role: str = "") -> None:
         """Names an external blob by its SHA-256 digest (C6's blob store) in the
@@ -81,6 +82,8 @@ class Scene:
         return iv
 
     def _group(self, kind: int, items, label: str) -> T.Interval:
+        if len({id(it) for it in items}) != len(items):
+            raise ValueError("an interval appears twice in one group")
         for it in items:
             if not isinstance(it, T.Interval) or not any(it is x for x in self._intervals):
                 raise ValueError("a group's children are intervals of this scene")
@@ -179,8 +182,6 @@ class _Emitter:
         return off
 
     def expr_index(self, e: Expr) -> int:
-        if e.op == fb.ExprOp.RuntimeInput and e.index >= len(self.s._inputs):
-            raise ValueError(f"runtime input slot {e.index} is not declared by this scene")
         return self.graph.index(e)
 
     def value(self, v) -> tuple[int, int]:
@@ -581,6 +582,12 @@ class _Emitter:
 
     def expr_graph(self) -> int:
         b = self.b
+        # Every runtime-input leaf reachable from what is emitted is this scene's.
+        for e in self.graph.nodes:
+            if e.op == fb.ExprOp.RuntimeInput and (e.owner is not self.s._input_owner
+                                                    or e.index >= len(self.s._inputs)):
+                raise ValueError(f"{e!r} is not a runtime input declared by this scene "
+                                 "(declare it with Scene.runtime_input)")
         NONE = Graph.NONE
         offs = []
         index = {id(e): i for i, e in enumerate(self.graph.nodes)}

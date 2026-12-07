@@ -66,7 +66,8 @@ _INTERN: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 class Expr:
     """An ExprIR node. Build with the module's functions and Python operators."""
 
-    __slots__ = ("op", "type", "args", "value", "index", "has_time", "has_runtime_input", "has_param", "__weakref__")
+    __slots__ = ("op", "type", "args", "value", "index", "owner", "has_time", "has_runtime_input", "has_param",
+                 "__weakref__")
     __array_priority__ = 1000  # numpy defers binary operators to Expr
 
     op: int
@@ -75,13 +76,16 @@ class Expr:
     value: float
     index: int
 
-    def __new__(cls, op: int, type_: int, args: tuple = (), value: float = 0.0, index: int = 0) -> Expr:
-        key = (op, type_, args, _bits(value), index)
+    def __new__(cls, op: int, type_: int, args: tuple = (), value: float = 0.0, index: int = 0,
+                owner: object = None) -> Expr:
+        # `owner` tells apart runtime-input slots of different scenes: slot 0 of one
+        # scene is not slot 0 of another.
+        key = (op, type_, args, _bits(value), index, owner)
         e = _INTERN.get(key)
         if e is not None:
             return e
         e = object.__new__(cls)
-        e.op, e.type, e.args, e.value, e.index = op, type_, args, float(value), index
+        e.op, e.type, e.args, e.value, e.index, e.owner = op, type_, args, float(value), index, owner
         e.has_time = op == Op.Time or any(a.has_time for a in args)
         e.has_runtime_input = op == Op.RuntimeInput or any(a.has_runtime_input for a in args)
         e.has_param = op == Op.Param or any(a.has_param for a in args)
@@ -220,9 +224,10 @@ def param(i: int = 0) -> Expr:
     return Expr(Op.Param, Type.F64, (), 0.0, int(i))
 
 
-def runtime_input(slot: int) -> Expr:
-    """The value of runtime-input slot `slot` (use `Scene.runtime_input`, which declares it)."""
-    return Expr(Op.RuntimeInput, Type.F64, (), 0.0, int(slot))
+def runtime_input(slot: int, owner: object = None) -> Expr:
+    """The value of runtime-input slot `slot` of `owner`. Use `Scene.runtime_input`,
+    which declares the slot; a scene emits only its own slots."""
+    return Expr(Op.RuntimeInput, Type.F64, (), 0.0, int(slot), owner)
 
 
 def _f64(x) -> Expr:
@@ -291,15 +296,7 @@ def _clip(a, a_min, a_max, **kwargs):
     return minimum(maximum(a, a_min), a_max)
 
 
-def _np_select(condlist, choicelist, default=0.0):
-    out = lift(default)
-    for c, v in reversed(list(zip(condlist, choicelist))):
-        out = where(c, v, out)
-    return out
-
-
 def _square(a): return _binary(Op.Mul, a, a)
-def _hypot(a, b): return sqrt(_square(a) + _square(b))
 
 
 UFUNCS: dict[np.ufunc, Callable] = {
@@ -315,7 +312,7 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.sin: sin, np.cos: cos, np.tan: tan, np.arcsin: arcsin, np.arccos: arccos, np.arctan: arctan,
     np.arctan2: arctan2, np.sinh: sinh, np.cosh: cosh, np.tanh: tanh, np.exp: exp, np.log: log,
     np.sqrt: sqrt, np.floor: floor, np.ceil: ceil, np.minimum: minimum, np.maximum: maximum,
-    np.fmin: minimum, np.fmax: maximum, np.square: _square, np.hypot: _hypot,
+    np.square: _square,
     np.less: lambda a, b: _compare(Op.Lt, a, b),
     np.less_equal: lambda a, b: _compare(Op.Le, a, b),
     np.greater: lambda a, b: _compare(Op.Lt, b, a),
@@ -324,10 +321,12 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.logical_not: logical_not, np.logical_and: logical_and, np.logical_or: logical_or,
 }
 
+# Only what traces to the same result as NumPy. Left out until traced faithfully:
+# np.select (broadcasting and mismatched lists), np.hypot (overflow and underflow of
+# sqrt(x*x + y*y)), np.fmin/np.fmax (NaN rules differ from minimum/maximum).
 ARRAY_FUNCTIONS: dict[Callable, Callable] = {
     np.where: where,
     np.clip: _clip,
-    np.select: _np_select,
 }
 
 
