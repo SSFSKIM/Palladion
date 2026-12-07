@@ -11,7 +11,7 @@ pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld
 pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp
-  DEPS pld_eval pld_eval_testing)
+  DEPS pld_eval_testing)
 
 # The closed-package slider test (K1.b): the SDK writes the package in a fixture
 # step, and the test reads it in a process with no Python (none on its PATH).

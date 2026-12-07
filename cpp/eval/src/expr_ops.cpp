@@ -28,6 +28,12 @@ bool Interval::contains(double v) const {
 
 namespace {
 
+// Every rule's value is the value rule's, bit for bit. Clang fuses sin(x) and cos(x)
+// in one function into one sincos call, whose results differ from sin's and cos's in
+// the last bit on Apple's libm; calling them through these keeps each call separate.
+[[gnu::noinline]] double lsin(double x) { return std::sin(x); }
+[[gnu::noinline]] double lcos(double x) { return std::cos(x); }
+
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kU = 0x1p-24;   // f32 unit roundoff
@@ -335,7 +341,7 @@ Err b_pow(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
 double sin_cos_abs_error(double a) { return kTA * std::max(1.0, std::fabs(a) / kPi) + 2 * kU; }
 
 Interval trig(const Interval& a, bool is_sin) {
-  auto f = [is_sin](double v) { return is_sin ? std::sin(v) : std::cos(v); };
+  auto f = [is_sin](double v) { return is_sin ? lsin(v) : lcos(v); };
   if (a.empty()) return inherit(Interval::nan(), {a});
   if (a.is_point()) return inherit(Interval::point(f(a.lo)), {a});
   Interval r = Interval::of(-1, 1);
@@ -351,19 +357,19 @@ Interval trig(const Interval& a, bool is_sin) {
   return inherit(r, {a});
 }
 
-double v_sin(const double* x, const OpContext&) { return std::sin(x[0]); }
-Dual d_sin(const Dual* x, const OpContext&) { return chain(x[0], std::sin(x[0].v), std::cos(x[0].v)); }
+double v_sin(const double* x, const OpContext&) { return lsin(x[0]); }
+Dual d_sin(const Dual* x, const OpContext&) { return chain(x[0], lsin(x[0].v), lcos(x[0].v)); }
 Interval i_sin(const Interval* x, const OpContext&) { return trig(x[0], true); }
 Err b_sin(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double s = std::sin(x[0].v), c = std::cos(x[0].v), ta = sin_cos_abs_error(x[0].v);
+  const double s = lsin(x[0].v), c = lcos(x[0].v), ta = sin_cos_abs_error(x[0].v);
   return unary(x[0], e[0], r, std::fabs(c), ta, c, std::fabs(s), ta);
 }
 
-double v_cos(const double* x, const OpContext&) { return std::cos(x[0]); }
-Dual d_cos(const Dual* x, const OpContext&) { return chain(x[0], std::cos(x[0].v), -std::sin(x[0].v)); }
+double v_cos(const double* x, const OpContext&) { return lcos(x[0]); }
+Dual d_cos(const Dual* x, const OpContext&) { return chain(x[0], lcos(x[0].v), -lsin(x[0].v)); }
 Interval i_cos(const Interval* x, const OpContext&) { return trig(x[0], false); }
 Err b_cos(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double s = std::sin(x[0].v), c = std::cos(x[0].v), ta = sin_cos_abs_error(x[0].v);
+  const double s = lsin(x[0].v), c = lcos(x[0].v), ta = sin_cos_abs_error(x[0].v);
   return unary(x[0], e[0], r, std::fabs(s), ta, s, std::fabs(c), ta);
 }
 
@@ -386,7 +392,7 @@ Interval i_tan(const Interval* x, const OpContext&) {
   return monotone(a, [](double v) { return std::tan(v); }, true, false);
 }
 Err b_tan(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
-  const double t = r.v, k = 1 + t * t, c = std::cos(x[0].v);
+  const double t = r.v, k = 1 + t * t, c = lcos(x[0].v);
   const double ta = kTA * std::max(1.0, std::fabs(x[0].v) / kPi);
   const double et = (ta + std::fabs(t) * ta) / std::fabs(c) + 4 * kU * std::fabs(t);
   return unary(x[0], e[0], r, k, et, k, 2 * std::fabs(t) * k, 2 * std::fabs(t) * et + 2 * kU * k);
