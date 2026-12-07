@@ -288,7 +288,9 @@ impl Converter {
                         f.write_char(prev)?;
                         let t1 = f.buf.len() as u32;
                         if cls.is_some() {
-                            f.write_char(')')?;
+                            // as in wrap_class: a lone symbol argument would be cast to a
+                            // Symbol without a span; `#none` keeps it content, attributed
+                            f.write_str(" #none)")?;
                         }
                         let l0 = base + off as u32;
                         f.map.push(SpanRec { t0, t1, l0, l1: l0 + prev.len_utf8() as u32, kind: "Char".into() });

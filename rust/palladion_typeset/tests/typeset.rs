@@ -519,9 +519,24 @@ fn bmod_is_spaced_as_amsmath_defines_it() {
     // amsmath: \nonscript\mskip-\medmuskip\mkern5mu\mathbin{mod}\penalty900\mkern5mu
     // \nonscript\mskip-\medmuskip: 5 mu each side in every style. Ink widths measured
     // with latex:
-    for (tex, w) in [(r"a \bmod b", 3.376), (r"x^{a \bmod b}", 3.280), (r"\bmod b", 2.355), (r"a\bmod b = c", 5.153)] {
+    for (tex, w) in [
+        (r"a \bmod b", 3.376),
+        (r"x^{a \bmod b}", 3.280),
+        (r"\bmod b", 2.355),
+        (r"a\bmod b = c", 5.153),
+        // between binary atoms \bmod is ordinary (rule 5), the + after it binary
+        (r"x+\bmod+y", 5.505),
+        // a + or - after an explicit space is binary when TeX's rules make it so
+        (r"a\,+b", 2.293),
+        (r"2\!-1", 1.925),
+    ] {
         let got = ink_width(tex);
         assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+    // a character whose class is forced keeps its source
+    for (tex, op) in [(r"a\,+b", "+"), (r"p\;-\;q", "-")] {
+        let v = inks(tex);
+        assert_eq!(ink_of(&v, op).len(), 1, "{tex}: {v:?}");
     }
 }
 

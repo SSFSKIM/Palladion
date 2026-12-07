@@ -462,7 +462,9 @@ fn push_command(
     atoms.push(Atom {
         key: start,
         tc: cmd_class(name, ch),
-        typst: ch.map(from_unicode),
+        // the emitter sets \bmod in the binary class, so where TeX's rule 5 makes it
+        // ordinary (after another binary atom) the class is overridden
+        typst: if !has_args && name == "bmod" { Some(TC::Bin) } else { ch.map(from_unicode) },
         fence,
         vary: false,
         space: None,
@@ -651,9 +653,10 @@ fn apply(atoms: &mut [Atom], style: Style, d: &mut Decisions) {
             true // Typst pairs fences into lr(); TeX treats them as ordinary atoms
         } else if ty == Bin {
             let prev = if k > 0 { Some(atoms[idx[k - 1]].tc) } else { None };
-            // Typst: a Vary char (+, -) is binary only after an ordinary-like atom; a
-            // Binary char always is.
-            let typst_bin = !a.vary || matches!(prev, Some(Ord) | Some(Close) | Some(Inner));
+            // Typst: a Vary char (+, -) is binary only right after an ordinary-like atom
+            // (an explicit space between them leaves it unary); a Binary char always is.
+            let spaced = i > 0 && atoms[i - 1].space.is_some();
+            let typst_bin = !a.vary || (!spaced && matches!(prev, Some(Ord) | Some(Close) | Some(Inner)));
             let tex_bin = a.tc == Bin;
             tex_bin != typst_bin || (!tex_bin && a.tc != Ord)
         } else {
