@@ -22,12 +22,14 @@ description = "Apple Silicon with Metal: the mini"
 ssh = "mini"
 status = "premerge (mac)"
 slots = 1
+min_free_gb = 15
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"
 ssh = "mini"
 status = "premerge (mac)"
 slots = 1
+min_free_gb = 15
 
 [host.linux]
 description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
@@ -35,15 +37,18 @@ ssh = "palladion-l4"
 local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"
 slots = 2
+min_free_gb = 8
 
 [host.l4]
 description = "the NVIDIA L4 (Vulkan, NVENC)"
 ssh = "palladion-l4"
 status = "premerge (l4)"
 slots = 2
+min_free_gb = 15
 
 [host.cross]
 description = "cross-host comparisons over other hosts' artifacts: the L4"
 ssh = "palladion-l4"
 status = "premerge (cross)"
 slots = 2
+min_free_gb = 15
