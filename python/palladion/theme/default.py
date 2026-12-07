@@ -1,0 +1,71 @@
+"""The default theme: what Manim CE 0.20.1 gives a scene and a shape it is not told (C3 AD1, AD4, AD6).
+
+A `Theme` is plain values. `DEFAULT_THEME` is Manim's at its default configuration:
+a black background; a frame 8 units high at 16:9, its width computed as Manim's
+`config` computes it (from 1920 by 1080 pixels); white paint with no fill and strokes
+of width 4 (`w · 0.01` units, AD4); Cairo's stroke defaults as Manim leaves them
+(miter joins limited at 10, butt caps; recorded for V1's stroke fields, which no
+class reads yet).
+
+The current theme is one source, as Manim's `config` is: placement reads its frame
+(`to_edge`, `to_corner`, `align_on_border`), a new path and a new collection take
+its paint when not told theirs, and a `Scene` takes its frame (and, when not told
+another, its background). A `Scene` given a frame other than the theme's is refused
+at the author's line, so what is rendered is the frame placement reads. Set the
+theme before building the objects it should reach. `MathTex` and `Text` take their
+sizes and colours from their constructors (AD12).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .colors import BLACK, WHITE, Color
+
+
+@dataclass(frozen=True)
+class Theme:
+    background: Color = BLACK
+    frame_height: float = 8.0
+    pixel_width: int = 1920
+    pixel_height: int = 1080
+    color: Color = WHITE
+    fill_opacity: float = 0.0
+    stroke_width: float = 4.0
+    stroke_opacity: float = 1.0
+    line_join: str = "miter"
+    miter_limit: float = 10.0
+    line_cap: str = "butt"
+
+    @property
+    def frame_width(self) -> float:
+        return self.frame_height * self.pixel_width / self.pixel_height
+
+    @property
+    def frame_x_radius(self) -> float:
+        return self.frame_width / 2
+
+    @property
+    def frame_y_radius(self) -> float:
+        return self.frame_height / 2
+
+
+DEFAULT_THEME = Theme()
+_current = DEFAULT_THEME
+
+
+def current_theme() -> Theme:
+    return _current
+
+
+def set_theme(theme: Theme) -> Theme:
+    """Makes `theme` the one placement, new paths and collections, and new scenes read;
+    returns the previous one. Objects already built keep what they took."""
+    global _current
+    if not isinstance(theme, Theme):
+        raise TypeError(f"set_theme takes a Theme, not {type(theme).__name__}")
+    previous, _current = _current, theme
+    return previous
+
+
+__all__ = ["Theme", "DEFAULT_THEME", "current_theme", "set_theme"]
