@@ -201,13 +201,14 @@ std::vector<Violation> check(const Program& p) {
                 const Node& X = g.nodes[x];
                 if (X.queue != B.queue || X.event < B.event) continue;
                 if (X.kind == Node::Operation && (X.op.stage & dst)) g.edge(b, x);
-                // V4b. The layout transition of an image barrier whose source stages meet the wait's stages follows the
-                // wait with nothing run between: cmdbuffers, the note on pWaitDstStageMask, where a wait at
-                // COLOR_ATTACHMENT_OUTPUT and an image barrier from COLOR_ATTACHMENT_OUTPUT, "the first operation
-                // submitted to the queue", accomplish "a dependency chain ... with the layout transition performed in
-                // between". The note is informative and its case is the transition, so only the transition is
-                // carried: the barrier's other dependencies chain through operations, as the normative definition
-                // (sync, "synchronization-dependencies-chains") has it. Stricter than practice.
+                // V4b, an assumption from an informative note (sync_model.h): the layout transition of an image barrier
+                // whose source stages meet the wait's stages follows the wait with nothing run between. cmdbuffers, the
+                // note on pWaitDstStageMask: a wait at COLOR_ATTACHMENT_OUTPUT and an image barrier from
+                // COLOR_ATTACHMENT_OUTPUT, "the first operation submitted to the queue", accomplish "a dependency chain
+                // ... with the layout transition performed in between". By the letter a transition is in no stage, so
+                // in no wait's second scope. Only the transition is carried, the note's case: the barrier's other
+                // dependencies chain through operations, as the normative definition (sync, "synchronization-
+                // dependencies-chains") has it, which is stricter than practice.
                 if (X.kind == Node::Transition && (dst & andEarlier(api, X.barrier.srcStages))) g.edge(b, x);
             }
         }

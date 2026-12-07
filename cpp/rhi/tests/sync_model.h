@@ -7,21 +7,24 @@
 // Its limits:
 // - It judges the dependencies as a backend records them (barriers, semaphore waits). Not whether a backend records
 //   what the derivation emits faithfully, nor what a GPU does: that is the battery's and the differential generator's.
-// - Two assumptions, each marked where its rule is (sync_model.cpp):
+// - Three assumptions, each marked where its rule is (sync_model.cpp):
 //   - V5: a submission the host has seen complete happens-before every later submission. The specifications state
 //     that for a fence; for a host query of a timeline semaphore (Vulkan) or of a shared event (Metal) they state
 //     nothing.
 //   - M4: on Metal, only a barrier with MTL4VisibilityOptionDevice makes a write visible, to the work that barrier
 //     orders after it. The header says MTL4VisibilityOptionNone "turns it into an execution barrier" and documents no
 //     other visibility operation (completion included).
+//   - V4b: a semaphore wait orders the layout transition of a later image barrier whose source stages meet the
+//     wait's stages, with nothing run between. Taken from an informative note (cmdbuffers, on pWaitDstStageMask): a
+//     transition is in no pipeline stage, so the letter puts it in no wait's second scope.
 // - The derivation leans on V5 for one thing only: it drops the reads of submissions the host saw complete, so a
 //   later write does not wait for them. It does not lean on V6's reading that the next submission makes completed
 //   writes visible (Vulkan's host write ordering): it keeps every write until a dependency names it, on both backends.
 // - Where the model is stricter than practice by following the letter of a specification, its rule says so
 //   ("stricter than practice"): chains form only through operations that ran; a layout transition is in no pipeline
-//   stage; the order of two transitions carries no other command; a semaphore wait chains into a later barrier only
-//   for that barrier's layout transition (V4b); a Metal consumer barrier orders its own encoder's work only (M1, the
-//   header's scope; Apple's online article is wider).
+//   stage; the order of two transitions carries no other command; a semaphore wait chains into no later barrier
+//   beyond V4b's transition; a Metal consumer barrier orders its own encoder's work only (M1, the header's scope;
+//   Apple's online article is wider).
 #pragma once
 
 #include <cstdint>
