@@ -1,6 +1,6 @@
 # Phase 1 — Studio Visual Core (2026-12-05)
 
-> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 7128ca0b4d6b8b8664d3ca65bcd00b4e40f175ba (sha256:d6b8cd43a1660f4f1157227f095d723ae2a98d830f47c36b06fdf2eb8c069a78)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
+> **Parent:** `docs/doperpowers/specs/2026-12-05-palladion-design.md`, child `P1`, `parent-pin: 30ba3568365ab944239c03206684fee0ef2077a5 (sha256:c7f5500244e0ba977dc281b8866f509172e3e16f964356cf957f8beec001ceb3)`. **Level name:** Phase 1. Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, spike findings, ledger, PR, or ticket) opens by citing this document (path + child id + parent pin).
 
 ## Purpose
 
@@ -336,7 +336,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - Throughput on `W-3d` is reported at each milestone, per transparency implementation where a backend has more than one.
 - **Edges:** `blocked-by: C1`; closes after `C4`'s resolve milestone; `blocks: C10`.
 - **Contracts:** root `I3`, `I4`, `I6`.
-- **Design inheritance:** root `I4`, `I6`; `S3` verdict (findings F3, F4: the Vulkan and Metal transparency passes and the Apple resolve and composite in tile memory; not yet built there: `S1`'s overlay inside the tile pass, automatic choice of the list capacity, a chunked stripe allocator); `A3`. From `C1`'s `K2` (advisory): KosmicKrisp runs a fragment shader per sample after a device atomic under multisampling, so a pass with atomics under multisampling does not match the L4 there, and KosmicKrisp cannot stand in for the L4 on the transparency pass.
+- **Design inheritance:** root `I4`, `I6`; `S3` verdict (findings F3, F4: the Vulkan and Metal transparency passes and the Apple resolve and composite in tile memory; not yet built there: `S1`'s overlay inside the tile pass, automatic choice of the list capacity, a chunked stripe allocator); `A3`. From `C1`'s `K2` (advisory): KosmicKrisp runs a fragment shader per sample after a device atomic under multisampling, so a pass with atomics under multisampling does not match the L4 there, and KosmicKrisp cannot stand in for the L4 on the transparency pass. Root `I4`'s Background bullet (30ba356): translucent 3D content over the bare display-referred background is tone-mapped on its own coverage, and an effect that spreads light beyond 3D coverage (bloom, glow halos) carries coverage with the light it spreads; how `C5`'s effects do that is settled at its dispatch.
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
