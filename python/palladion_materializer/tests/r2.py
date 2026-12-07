@@ -1,38 +1,46 @@
-"""Clean-up for the opt-in real tests: delete only what this run created in ``palladion-blobs``.
+"""Clean-up for the opt-in real tests in the shared ``palladion-blobs`` bucket.
 
 The bucket is shared with ``C1``, whose test data lives under the same
 ``sha256/<hex>`` keys, named by committed ``palladion.gate-blobs/1`` manifests rather
-than lock entries. A test therefore never deletes a key because nothing of ours
-names it, and never deletes one that existed before it ran: it records what was
-there first (``Created``) and deletes only keys it named that were absent then.
+than lock entries. Neither a key's absence when a test began nor the absence of a
+reference of ours proves the test created it: a push of existing bytes is a no-op,
+and another session may upload the same bytes meanwhile. So a test deletes only
+keys whose content is unique to its run: what a provider delivered to it, receipts
+(named by its fresh client ids), and inputs it salted with random bytes
+(``salted_png``, ``salted_video``). Shared content (S4's frames and clips) is never
+pushed as is, so never deleted.
 """
 
 from __future__ import annotations
 
-from typing import Iterable
-
-PREFIXES = ("sha256/", "receipts/")
-
-
-def _keys(remote, prefix: str) -> set[str]:
-    out: set[str] = set()
-    for page in remote.client.get_paginator("list_objects_v2").paginate(Bucket=remote.bucket, Prefix=prefix):
-        out.update(o["Key"] for o in page.get("Contents", []))
-    return out
+import os
+import subprocess
+from pathlib import Path
 
 
-class Created:
-    """The keys present when the test began; ``delete(keys)`` removes only those it created since."""
+def salted_png(src: Path, dst: Path) -> Path:
+    """``src`` with one corner pixel set to random values: a frame no other run has."""
+    from PIL import Image
 
-    def __init__(self, remote, prefixes: Iterable[str] = PREFIXES):
-        self.remote = remote
-        self.before = set().union(*(_keys(remote, p) for p in prefixes))
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+        im.putpixel((0, 0), tuple(os.urandom(3)))
+        im.save(dst, format="PNG")
+    return dst
 
-    def delete(self, keys: Iterable[str]) -> list[str]:
-        done = []
-        for k in sorted(set(keys)):
-            if k in self.before or self.remote._head(k) is None:
-                continue  # not ours to delete, or not there
-            self.remote.delete_object(k)
+
+def salted_video(src: Path, dst: Path) -> Path:
+    """``src`` remuxed with a random comment: the same frames in bytes no other run has."""
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-c", "copy", "-metadata", f"comment={os.urandom(8).hex()}",
+                    "-y", str(dst)], check=True, capture_output=True)
+    return dst
+
+
+def delete_run_keys(remote, keys) -> list[str]:
+    """Delete keys whose content is unique to this run (see the module note); returns those that existed."""
+    done = []
+    for k in sorted(set(keys)):
+        if remote._head(k) is not None:
+            remote.delete_object(k)
             done.append(k)
-        return done
+    return done

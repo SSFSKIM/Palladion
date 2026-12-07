@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from conftest import PACKAGE
 from helpers import Env, manifest, outcomes
-from r2 import Created
+from r2 import delete_run_keys, salted_png, salted_video
 
 from palladion_materializer.adapters.http import request
 from palladion_materializer.blobstore.remote import blob_key, open_remote, receipt_key
@@ -104,23 +104,24 @@ def real(tmp_path):
     env = Env(tmp_path / "host", remote="s3://palladion-blobs", extra_env=extra)
     env.home.mkdir(parents=True)
     (env.home / "config.json").write_text(json.dumps({"accounts": {"openrouter": "main"}}))
-    env.extra_blobs = []
+    env.extra_blobs = []  # blobs whose content is unique to this run (tests/r2.py), beside what providers delivered
+    env.inputs_salted = False  # True once every conditioning source the test used is salted
     remote = open_remote({"kind": "s3", "bucket": "palladion-blobs", "region": "auto",
                           "endpoint_file": str(files["PALLADION_S3_ENDPOINT_FILE"]),
                           "access_key_id_file": str(files["PALLADION_S3_ACCESS_KEY_ID_FILE"]),
                           "secret_access_key_file": str(files["PALLADION_S3_SECRET_ACCESS_KEY_FILE"])})
     try:
-        created = Created(remote)  # the bucket is shared: only keys this test created are deleted
         yield env
-        keys = []
+        keys = [blob_key(b) for b in env.extra_blobs]
         for r in env.rows():
-            call = json.loads(r["call"])
-            ids = {r["blob"], *env.extra_blobs} | {i["blob"] for i in call["inputs"]} | {i["sent"] for i in call["inputs"]}
-            keys += [blob_key(b) for b in ids if b]
+            if r["blob"]:  # what a provider delivered to this run
+                keys.append(blob_key(r["blob"]))
+            if env.inputs_salted:  # frozen inputs of salted sources: pushed by this run, unique to it
+                keys += [blob_key(i["blob"]) for i in json.loads(r["call"])["inputs"]]
             keys.append(receipt_key(r["project"], r["scene"], r["asset"], r["client_request_id"]))
             if r["provider"] == "openrouter" and r["kind"] == "video":
                 forget_relay(r["client_request_id"])
-        evidence(test="cleanup", deleted=created.delete(keys))
+        evidence(test="cleanup", deleted=delete_run_keys(remote, keys))
     finally:
         remote.close()
 
@@ -154,8 +155,10 @@ def wan_request(env: Env, rid: str = "gen/clip", conditioning: list | None = Non
 
 def test_video_draft_with_first_and_last_frames_and_the_relay_key(real):
     """Video acceptance, and the empirical unknown: can the relay's key read the main key's job?"""
-    first, last = put(real, S4 / "frames/IllusFirst.png"), put(real, S4 / "frames/IllusLast.png")
-    real.extra_blobs += [first, last]
+    # Salted copies of S4's frames: the frozen inputs this run pushes are its own to delete.
+    first = put(real, salted_png(S4 / "frames/IllusFirst.png", real.root / "first.png"))
+    last = put(real, salted_png(S4 / "frames/IllusLast.png", real.root / "last.png"))
+    real.inputs_salted = True
     req = wan_request(real, conditioning=[{"role": "first_frame", "source": {"kind": "blob", "blob": first}},
                                           {"role": "last_frame", "source": {"kind": "blob", "blob": last}}])
     m, lock = real.checkout("a", manifest(req))
@@ -299,8 +302,8 @@ def test_the_relay_refuses_an_unexpected_id_and_stores_nothing():
 
 
 def test_a_reference_video_is_sent_as_a_presigned_url_of_a_pushed_blob(real):
-    clip = put(real, S4 / "videos/w30_fl_illus_480_d2.mp4")
-    real.extra_blobs.append(clip)
+    clip = put(real, salted_video(S4 / "videos/w30_fl_illus_480_d2.mp4", real.root / "clip.mp4"))
+    real.inputs_salted = True
     req = wan_request(real, "gen/continue", [{"role": "reference_video", "source": {"kind": "blob", "blob": clip}}])
     req["spec"]["prompt"] = ("Continue this flat Kurzgesagt-style illustrated shot: the camera keeps pushing in toward "
                              "the teal ringed planet, same art style, same colours, same objects.")

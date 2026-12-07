@@ -10,3 +10,7 @@ workers_dev = true
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "palladion-relay"
+
+# Owed archives (pending/) are retried every five minutes until OpenRouter's retention passes.
+[triggers]
+crons = ["*/5 * * * *"]

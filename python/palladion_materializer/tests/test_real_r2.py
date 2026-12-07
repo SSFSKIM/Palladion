@@ -22,7 +22,7 @@ from palladion_materializer.formats import dump_bytes, load_manifest
 
 from conftest import FIXTURE
 from helpers import Env, image, outcomes, tree
-from r2 import Created
+from r2 import delete_run_keys
 
 pytestmark = pytest.mark.real
 
@@ -78,7 +78,6 @@ def test_fresh_clone_restores_the_fixture_from_r2(tmp_path, r2):
         "PALLADION_S3_REGION": "auto",
     }
     clone = Env(tmp_path / "host", remote=f"s3://{BUCKET}", extra_env=extra)  # empty ledger and store
-    created = Created(remote)  # the bucket is shared: only keys this test created are deleted
     doc = load_manifest(FIXTURE / "riemann.requests.json")
     m, lock = clone.checkout("clone", doc)
     shutil.copytree(FIXTURE / "riemann.lock", lock)
@@ -95,6 +94,6 @@ def test_fresh_clone_restores_the_fixture_from_r2(tmp_path, r2):
         assert len(clone.calls()) == 1
         after = tree(lock)
         assert {k: after[k] for k in committed} == committed
-    finally:  # the candidate is named by no committed entry; the fixture's blobs existed before
-        created.delete([blob_key(r["blob"]) for r in rows if r["blob"]]
-                       + [receipt_key(r["project"], r["scene"], r["asset"], r["client_request_id"]) for r in rows])
+    finally:  # the mock's candidate depends on its fresh client id, so it and its receipt are this run's alone
+        delete_run_keys(remote, [blob_key(r["blob"]) for r in rows if r["blob"]]
+                        + [receipt_key(r["project"], r["scene"], r["asset"], r["client_request_id"]) for r in rows])

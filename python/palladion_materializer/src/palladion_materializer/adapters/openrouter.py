@@ -9,7 +9,10 @@ Behaviour measured by ``S4`` (docs/doperpowers/ledgers/2026-12-05-p1-s4-findings
   ``callback_url``, and recovery binds a job id the relay recorded only after
   OpenRouter confirms it (``/generation?id=`` echoes the client id as ``session_id``).
   The result is fetched from OpenRouter while it serves it, else from the relay's
-  archive (``GET /v1/content/<client_id>``), and hashed either way.
+  archive (``GET /v1/content/<client_id>``), and hashed either way; when OpenRouter's
+  reads fail, the relay's confirmed archive also stands in for its job status and
+  cost, but never against a session mismatch OpenRouter reports. A relay with no
+  record of the client id proves nothing: the attempt stays unknown.
 - **Images** (``POST /images``) are synchronous; the reply carries the image and the
   only id is the ``x-generation-id`` header. A lost reply cannot be found again
   (recovery class ``none``).

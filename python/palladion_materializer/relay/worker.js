@@ -4,26 +4,35 @@
 // R2 bucket binding BUCKET (palladion-relay), secrets RELAY_TOKEN (the read token)
 // and OPENROUTER_RELAY_KEY (a dedicated low-limit key; the main key never enters
 // Cloudflare). Layout:
-//   expect/<cid>.json           {at[, refuse_until]}: a callback is expected
-//   hooks/<cid>/<at>-<rand>.json  {received_at, headers, body[, answered]}: one per delivery
-//   content/<cid>               the archived result
-//   archive/<cid>.json          {job, session_id, size, sha256, cost, archived_at}
+//   expect/<cid>.json        {at[, refuse_until]}: a callback is expected
+//   hooks/<cid>/<NN>.json    {received_at, headers, body[, answered]}: delivery slot NN (00..49)
+//   pending/<cid>.json       {job, first_at, tries, last_at[, gave_up_at]}: an archive still owed
+//   content/<cid>            the archived result
+//   archive/<cid>.json       {job, session_id, size, sha256, cost, archived_at}
 //
 // Routes:
 //   PUT  /v1/expect/<cid>   bearer  201 once the write resolved. Body (optional, for
 //                                   measuring a sender's retries): {"refuse_until": ISO}
 //                                   makes the hook record and refuse (503) deliveries until then.
 //   POST /v1/hook/<cid>     none    404 unless expected; else stores the delivery (signed
-//                                   `urls` removed) and answers 200 once the write resolved
+//                                   `urls` removed) once the write resolved; a completion
+//                                   is answered 200 only once its result is archived, else 503
+//                                   (the delivery stays recorded and the sender retries)
 //   GET  /v1/hook/<cid>     bearer  {expected, deliveries, archive}; a delivery names its object `key`
 //   GET  /v1/content/<cid>  bearer  the archived result, or 404
 //   GET  /v1/health         none    200
 //
-// Archive: for a completion callback on an expected id the Worker confirms the job
-// with OpenRouter (/generation?id= echoes the client id as session_id), fetches the
-// result into R2 and records the confirmation. Provider URLs are built from the
-// validated job id; a URL the callback carries is never followed. A failed archive is
-// retried on a repeated callback and on an authenticated read.
+// Archive: for a completion callback on an expected id the Worker records the archive
+// it owes (pending/) before answering, confirms the job with OpenRouter (/generation?id=
+// echoes the client id as session_id), fetches the result into R2 and records the
+// confirmation. Provider URLs are built from the validated job id; a URL the callback
+// carries is never followed. Owed archives are retried by the sender's own retries, on
+// an authenticated read, and by a cron trigger until OpenRouter's retention has passed,
+// so none depends on the materializer coming back.
+//
+// Caps hold at the resource boundary: a body over MAX_BODY is refused without being
+// buffered, and a delivery takes a slot by a create-only conditional put, so concurrent
+// deliveries cannot exceed MAX_DELIVERIES or overwrite one another.
 
 const CID = /^pldn-[0-9a-f]{32}$/;
 const JOB = /^gen-[A-Za-z0-9_-]{1,120}$/;
@@ -31,10 +40,13 @@ const MAX_BODY = 64 * 1024;
 const MAX_DELIVERIES = 50;
 const API = "https://openrouter.ai/api/v1";
 const DROP_HEADERS = new Set(["authorization", "cookie"]);
+const RETENTION_MS = 26 * 3600 * 1000; // OpenRouter keeps a result 24 h (S4); after that it cannot be archived
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const text = (body, status) => new Response(body, { status });
+const slotKey = (cid, n) => `hooks/${cid}/${String(n).padStart(2, "0")}.json`;
+const createOnly = () => new Headers({ "If-None-Match": "*" });
 
 function authorized(request, env) {
   const got = request.headers.get("authorization") || "";
@@ -53,6 +65,33 @@ function stripUrls(body) {
   return body;
 }
 
+// The request body, or null when it exceeds `limit` (read no further than the limit).
+async function boundedBody(request, limit) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
 async function deliveries(env, cid) {
   const out = [];
   let cursor;
@@ -67,10 +106,19 @@ async function deliveries(env, cid) {
   return out;
 }
 
+// Store a delivery in the first free slot; false when every slot is taken.
+async function admit(env, cid, record) {
+  const page = await env.BUCKET.list({ prefix: `hooks/${cid}/`, limit: MAX_DELIVERIES });
+  for (let n = page.objects.length; n < MAX_DELIVERIES; n++) {
+    if (await env.BUCKET.put(slotKey(cid, n), JSON.stringify(record), { onlyIf: createOnly() })) return true;
+  }
+  return false;
+}
+
 function completedJob(delivery) {
   const body = delivery && delivery.body;
   const data = body && typeof body === "object" ? body.data : null;
-  if (!data || typeof data !== "object" || delivery.answered) return null;
+  if (!data || typeof data !== "object") return null;
   const done = data.status === "completed" || body.type === "video.generation.completed";
   return done && typeof data.id === "string" && JOB.test(data.id) ? data.id : null;
 }
@@ -84,6 +132,8 @@ async function hex(buffer) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Archive the result of `job` for `cid`, once. Returns the archive record or null.
 async function archive(env, cid, job) {
   const have = await env.BUCKET.get(`archive/${cid}.json`);
@@ -91,10 +141,10 @@ async function archive(env, cid, job) {
   if (!env.OPENROUTER_RELAY_KEY || !JOB.test(job)) return null;
   // /generation answers 404 for a few seconds after a job completes (measured): ask again briefly.
   let g;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     g = await provider(env, `/generation?id=${job}`);
-    if (g.status !== 404 || i === 3) break;
-    await new Promise((resolve) => setTimeout(resolve, env.GENERATION_RETRY_MS ?? 5000));
+    if (g.status !== 404 || i === 2) break;
+    await sleep(env.GENERATION_RETRY_MS ?? 3000);
   }
   if (!g.ok) return null;
   const gen = ((await g.json()) || {}).data || {};
@@ -113,14 +163,27 @@ async function archive(env, cid, job) {
     archived_at: new Date().toISOString(),
   };
   await env.BUCKET.put(`archive/${cid}.json`, JSON.stringify(record));
+  await env.BUCKET.delete(`pending/${cid}.json`);
   return record;
+}
+
+// Record that an archive is owed for `cid` (before any answer that acknowledges it).
+async function owe(env, cid, job) {
+  if (await env.BUCKET.head(`archive/${cid}.json`)) return;
+  const now = new Date().toISOString();
+  await env.BUCKET.put(`pending/${cid}.json`, JSON.stringify({ job, first_at: now, tries: 0, last_at: null }),
+    { onlyIf: createOnly() }); // the first owed job stays; a repeat changes nothing
+}
+
+async function tryArchive(env, cid, job) {
+  return archive(env, cid, job).catch(() => null);
 }
 
 async function archiveFromDeliveries(env, cid, list) {
   for (const d of list) {
     const job = completedJob(d);
     if (job) {
-      const rec = await archive(env, cid, job);
+      const rec = await tryArchive(env, cid, job);
       if (rec) return rec;
     }
   }
@@ -128,14 +191,12 @@ async function archiveFromDeliveries(env, cid, list) {
   return have ? have.json() : null;
 }
 
-async function hook(request, env, ctx, cid) {
+async function hook(request, env, cid) {
   const expectedObj = await env.BUCKET.get(`expect/${cid}.json`);
   if (!expectedObj) return text("not expected", 404); // stores nothing
   const expected = await expectedObj.json();
-  const raw = await request.arrayBuffer();
-  if (raw.byteLength > MAX_BODY) return text("body too large", 413);
-  const page = await env.BUCKET.list({ prefix: `hooks/${cid}/`, limit: MAX_DELIVERIES });
-  if (page.objects.length >= MAX_DELIVERIES) return text("too many deliveries", 429);
+  const raw = await boundedBody(request, MAX_BODY);
+  if (raw === null) return text("body too large", 413);
   const bodyText = new TextDecoder().decode(raw);
   let body;
   try {
@@ -149,54 +210,80 @@ async function hook(request, env, ctx, cid) {
   const record = { received_at: now.toISOString(), headers, body };
   const refusing = expected.refuse_until && now < new Date(expected.refuse_until);
   if (refusing) record.answered = 503;
-  const rand = [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  await env.BUCKET.put(`hooks/${cid}/${record.received_at}-${rand}.json`, JSON.stringify(record));
+  const job = refusing ? null : completedJob(record);
+  if (job) await owe(env, cid, job); // durable before the delivery is acknowledged
+  if (!(await admit(env, cid, record))) return text("too many deliveries", 429);
   if (refusing) return text("refused for measurement", 503);
-  const job = completedJob(record);
-  if (job) ctx.waitUntil(archive(env, cid, job).catch(() => null));
+  if (job && !(await tryArchive(env, cid, job))) return text("recorded; archive pending", 503);
   return text("ok", 200);
 }
 
+// Cron: retry every owed archive until it lands or OpenRouter's retention has passed.
+async function retryOwed(env) {
+  let cursor;
+  do {
+    const page = await env.BUCKET.list({ prefix: "pending/", cursor });
+    for (const o of page.objects) {
+      const obj = await env.BUCKET.get(o.key);
+      if (!obj) continue;
+      const p = await obj.json();
+      if (p.gave_up_at) continue;
+      const cid = o.key.slice("pending/".length, -".json".length);
+      if (!CID.test(cid) || (await tryArchive(env, cid, p.job))) continue;
+      const now = new Date();
+      p.tries += 1;
+      p.last_at = now.toISOString();
+      if (now - new Date(p.first_at) > RETENTION_MS) p.gave_up_at = p.last_at;
+      await env.BUCKET.put(o.key, JSON.stringify(p));
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+}
+
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/v1/health") return request.method === "GET" ? text("ok", 200) : text("method", 405);
     const m = url.pathname.match(/^\/v1\/(expect|hook|content)\/([^/]+)$/);
     if (!m || !CID.test(m[2])) return text("not found", 404);
     const [, route, cid] = m;
-    if (route === "hook" && request.method === "POST") return hook(request, env, ctx, cid);
+    if (route === "hook" && request.method === "POST") return hook(request, env, cid);
     if (!authorized(request, env)) return text("unauthorized", 401);
     if (route === "expect" && request.method === "PUT") {
       const record = { at: new Date().toISOString() };
-      const raw = await request.text();
-      if (raw) {
+      const raw = await boundedBody(request, 4096);
+      if (raw === null) return text("body too large", 413);
+      if (raw.byteLength) {
         let opts;
         try {
-          opts = JSON.parse(raw);
+          opts = JSON.parse(new TextDecoder().decode(raw));
         } catch {
           return text("bad body", 400);
         }
         if (opts.refuse_until) record.refuse_until = String(opts.refuse_until);
       }
-      const prior = await env.BUCKET.get(`expect/${cid}.json`);
-      if (!prior) await env.BUCKET.put(`expect/${cid}.json`, JSON.stringify(record));
+      await env.BUCKET.put(`expect/${cid}.json`, JSON.stringify(record), { onlyIf: createOnly() });
       return text("expected", 201);
     }
     if (route === "hook" && request.method === "GET") {
       const expected = (await env.BUCKET.head(`expect/${cid}.json`)) !== null;
       const list = expected ? await deliveries(env, cid) : [];
-      const arch = expected ? await archiveFromDeliveries(env, cid, list).catch(() => null) : null;
+      const arch = expected ? await archiveFromDeliveries(env, cid, list) : null;
       return json({ expected, deliveries: list, archive: arch });
     }
     if (route === "content" && request.method === "GET") {
       let obj = await env.BUCKET.get(`content/${cid}`);
       if (!obj && (await env.BUCKET.head(`expect/${cid}.json`))) {
-        await archiveFromDeliveries(env, cid, await deliveries(env, cid)).catch(() => null);
+        await archiveFromDeliveries(env, cid, await deliveries(env, cid));
         obj = await env.BUCKET.get(`content/${cid}`);
       }
       if (!obj) return text("not archived", 404);
       return new Response(obj.body, { status: 200, headers: { "content-type": "video/mp4", "content-length": String(obj.size) } });
     }
     return text("method", 405);
+  },
+
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(retryOwed(env));
   },
 };
