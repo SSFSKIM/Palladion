@@ -317,10 +317,16 @@ def write_status(d: Path, status: dict) -> None:
 
 
 def job_command(root: Path, e: Entry, nice: int) -> list[str]:
-    """An entry's command. On a host that sets `nice` it runs at that niceness, and
-    everything it starts inherits it; a timed entry runs at normal priority."""
-    cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec", e.run]
-    return ["nice", "-n", str(nice), *cmd] if nice and not e.timed else cmd
+    """An entry's command. On a host that sets `nice` it runs at that niceness (or the
+    one it inherits, if higher), and everything it starts inherits it; sccache's
+    server, which runs the compilers, is a separate one on the next port, started by
+    the job and so niced too. A timed entry is left at the priority it inherits."""
+    cmd = [str(root / "tools/env"), "bash", "-o", "pipefail", "-ec"]
+    if not nice or e.timed:
+        return [*cmd, e.run]
+    run = 'export SCCACHE_SERVER_PORT=$(( ${SCCACHE_SERVER_PORT:-4226} + 1 ))\n' + e.run
+    here = os.nice(0)
+    return [*(["nice", "-n", str(nice - here)] if here < nice else []), *cmd, run]
 
 
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log, run_id: str,
@@ -351,8 +357,11 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
         if i in blob_dirs:
             env["PALLADION_GATE_BLOBS"] = str(blob_dirs[i])
             log(f"=== blobs from {e.blobs}: {', '.join(b['name'] for b in e.manifest)}\n")
+        if e.timed and os.nice(0) > 0:
+            return "fail", f"a timed job runs at normal priority, and this gate runs at nice {os.nice(0)} ({e.source})"
         cmd = job_command(root, e, nice)
-        log(f"=== {job}@{host} [{e.source}]{' (nice ' + str(nice) + ')' if cmd[0] == 'nice' else ''} $ {e.run}\n")
+        niced = f" (nice {max(nice, os.nice(0))})" if nice and not e.timed else ""
+        log(f"=== {job}@{host} [{e.source}]{niced} $ {e.run}\n")
         proc = subprocess.Popen(cmd, cwd=root,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         expired = threading.Event()
