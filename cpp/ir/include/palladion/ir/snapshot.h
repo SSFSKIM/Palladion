@@ -18,7 +18,9 @@ namespace palladion::ir {
 /// per step slice. It checks too that every required section and field is present,
 /// every enum and union holds a value or member it lists, an empty Tier-1 section
 /// comes with no lights, a zero environment, a zero exposure and the sentinel
-/// camera, and the values a frame cannot show hold their one value.
+/// camera, the values a frame cannot show hold their one value, and every
+/// transform (a camera's view_from_world, a model, a plane, a draw's affine) is
+/// finite.
 ///
 /// It checks the snapshot's shape only, and reads no resource: whether leaf_count
 /// matches the hash-named ExprGraph, or any resource's contents match their use, is

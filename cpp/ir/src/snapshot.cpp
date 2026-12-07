@@ -1,5 +1,6 @@
 #include "palladion/ir/snapshot.h"
 
+#include <cmath>
 #include <cstring>
 #include <initializer_list>
 #include <string>
@@ -48,8 +49,27 @@ struct Checker {
     steps(path, length, [&](std::size_t i) { return encode(i) == first; });
   }
 
+  /// A transform's entries are finite: a NaN or infinite one places nothing a
+  /// renderer can agree on.
+  void finite(const std::string& path, const float* m, std::size_t n) {
+    for (std::size_t k = 0; k < n; ++k)
+      if (!std::isfinite(m[k])) {
+        fail(path, "holds a non-finite entry; a transform is finite");
+        return;
+      }
+  }
+
   void matrices(const std::string& path, const flatbuffers::Vector<const S::Mat4f*>* v) {
     const std::size_t length = v == nullptr ? 0 : v->size();
+    for (std::size_t i = 0; i < length; ++i) {
+      const float* m = v->Get(static_cast<flatbuffers::uoffset_t>(i))->m()->data();
+      bool ok = true;
+      for (int k = 0; k < 16; ++k) ok = ok && std::isfinite(m[k]);
+      if (!ok) {
+        fail(path, "holds a non-finite entry; a transform is finite");
+        break;
+      }
+    }
     steps(path, length, [&](std::size_t i) {
       return std::memcmp(v->Get(static_cast<flatbuffers::uoffset_t>(i)), v->Get(0), sizeof(S::Mat4f)) == 0;
     });
@@ -135,7 +155,7 @@ struct Checker {
     if (member(path + ".geometry", d.geometry_type(), d.geometry(),
                {S::Geometry2D::PathGeometry, S::Geometry2D::InlinePath}))
       if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) present(path + ".geometry.path", g->path());
-    present(path + ".transform", d.transform());
+    if (present(path + ".transform", d.transform())) finite(path + ".transform", d.transform()->m()->data(), 6);
     one_of(path + ".fill_rule", d.fill_rule(), {S::FillRule::NonZero, S::FillRule::EvenOdd});
     if (member(path + ".paint", d.paint_type(), d.paint(), {S::Paint2D::SolidPaint}))
       present(path + ".paint.color", d.paint_as_SolidPaint()->color());
@@ -186,7 +206,8 @@ struct Checker {
     for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
       const S::CameraStep& c = *steps->Get(i);
       const std::string at = "view.steps[" + std::to_string(i) + "]";
-      present(at + ".view_from_world", c.view_from_world());
+      if (present(at + ".view_from_world", c.view_from_world()))
+        finite(at + ".view_from_world", c.view_from_world()->m()->data(), 16);
       if (!one_of(at + ".projection", c.projection(), {S::Projection::Perspective, S::Projection::Orthographic}))
         continue;
       const bool perspective = c.projection() == S::Projection::Perspective;
