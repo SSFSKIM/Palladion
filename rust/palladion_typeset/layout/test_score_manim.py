@@ -149,3 +149,23 @@ def test_partial_owner_data_is_still_broken(tmp_path):
     with pytest.raises(SystemExit) as e:
         sm.main([str(sample), "--bin", str(binary)])
     assert e.value.code != sm.SKIPPED and "reference input broken" in str(e.value.code)
+
+
+def test_a_fraction_rule_counts_where_tex_ships_it():
+    # \frac's rule is attributed to the whole construct; TeX ships it after the numerator,
+    # so it belongs to the substring group open there (dvisvgm's grouping), not the
+    # group holding `\frac`. A split composed for the rule: `c=\frac{` | `a+b` | `}{2}+d`.
+    tex = "c=\\frac{a+b}{2}+d"
+    cmd, num, den, end = tex.index("\\frac"), tex.index("{a"), tex.index("{2"), tex.index("+d")
+    groups = [["unique000", 0, num + 1], ["unique001", num + 1, den - 1], ["unique002", den - 1, len(tex)]]
+    syntax = [[-1, 0, len(tex), "ScopeRoot"], [0, cmd, end, "ItemCmd"], [1, cmd, num, "ClauseCommandName"],
+              [1, num, den, "ClauseArgument"], [1, den, end, "ClauseArgument"]]
+    glyph = lambda s0, x, y=0.0: {"rule": False, "s0": s0, "s1": s0 + 1, "ink": [x, y, x + 0.5, y + 0.5]}
+    items = [glyph(0, 0.0), glyph(num + 1, 1.5, 0.6), glyph(den + 1, 1.9, -0.6),
+             {"rule": True, "s0": cmd, "s1": end, "ink": [1.4, 0.2, 2.6, 0.24]}, glyph(end + 1, 3.0)]
+    r = {"items": items, "syntax": syntax}
+    shipped = sm.our_measure(r, groups, centre=False, tex=tex)["groups"]
+    assert shipped["unique000"][0] == 0.25  # the rule is not in the first group
+    assert shipped["unique001"][0] == 1.75  # nor in the numerator's
+    assert abs(shipped["unique002"][0] - 2.45) < 1e-9  # it joins the denominator's group
+    assert abs(sm.our_measure(r, groups, centre=False)["groups"]["unique000"][0] - 1.3) < 1e-9  # by start

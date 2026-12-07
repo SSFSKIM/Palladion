@@ -296,7 +296,30 @@ def baseline_hint(r):
     return None
 
 
-def our_measure(r, groups, centre):
+# Marks TeX ships after their construct's first argument: a fraction's rule after the
+# numerator (TeXbook Appendix G rule 15e: the vlist is numerator, rule, denominator) and
+# \underline's rule after its body (rule 10). dvisvgm puts a mark in the substring group
+# open at that point of the DVI file, while the library attributes it to the whole
+# construct (C1 FD13), so the mark is counted where TeX ships it.
+SHIPPED_AFTER_FIRST_ARGUMENT = {"\\frac", "\\dfrac", "\\tfrac", "\\cfrac", "\\underline"}
+
+
+def mark_offset(item, syntax, tex):
+    """The source offset that decides an item's substring group: where TeX ships a rule
+    that follows its construct's first argument, else the start of its source."""
+    if not item["rule"] or tex is None:
+        return item["s0"]
+    for k, (_, a, b, kind) in enumerate(syntax):
+        if kind == "ItemCmd" and (a, b) == (item["s0"], item["s1"]):
+            kids = [n for n in syntax if n[0] == k]
+            name = next((tex[n[1]:n[2]].strip() for n in kids if n[3] == "ClauseCommandName"), None)
+            args = [n for n in kids if n[3] == "ClauseArgument"]
+            if name in SHIPPED_AFTER_FIRST_ARGUMENT and args:
+                return args[0][2] - 1
+    return item["s0"]
+
+
+def our_measure(r, groups, centre, tex=None):
     items = r["items"]
     if not items:
         return None
@@ -305,9 +328,11 @@ def our_measure(r, groups, centre):
     y0 = min(i["ink"][1] for i in items)
     y1 = max(i["ink"][3] for i in items)
     yb = (y0 + y1) / 2 if centre else 0.0
+    syntax = r.get("syntax", [])
+    at = [mark_offset(i, syntax, tex) if i["s0"] is not None else None for i in items]
     cent = {}
     for gid, a, b in groups:
-        sel = [i for i in items if i["s0"] is not None and a <= i["s0"] < b]
+        sel = [i for i, o in zip(items, at) if o is not None and a <= o < b]
         if sel:
             gx0 = min(i["ink"][0] for i in sel)
             gx1 = max(i["ink"][2] for i in sel)
@@ -335,7 +360,7 @@ def score(sample, ours):
         hint = baseline_hint(t)
         sv = svg_measure(svg, hint)
         check_groups(sv, registered, svg)
-        tm = our_measure(t, s["groups"], centre=sv["base_how"] != "glyph")
+        tm = our_measure(t, s["groups"], centre=sv["base_how"] != "glyph", tex=s["tex"])
         rec["base_how"] = sv["base_how"]
         sw = (tm["w"] - sv["w"]) / sv["w"] if sv["w"] else 0.0  # signed: ours wider is positive
         sh = (tm["h"] - sv["h"]) / sv["h"] if sv["h"] else 0.0
