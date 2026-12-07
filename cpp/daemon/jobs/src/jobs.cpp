@@ -13,6 +13,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/daemon/jobs/build.h"
+#include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
 #include "palladion/ir/container.h"
@@ -25,6 +26,7 @@ namespace palladion::daemon::jobs {
 namespace W = palladion::daemon::jobs::wire;
 namespace dl = palladion::render::delegate;
 namespace fs = std::filesystem;
+namespace lint = palladion::daemon::lint;
 
 std::string_view jobs_schema_id() noexcept { return kJobsSchemaId; }
 
@@ -178,6 +180,13 @@ ir::Hash build_id(const JobRequest& q) {
   std::optional<ir::Hash> h = ir::Hash::from_hex(q.build_id);
   if (!h) throw JobError("the daemon's build id is not 64 hex digits");
   return *h;
+}
+
+std::vector<std::int64_t> spread(std::int64_t n, std::uint32_t cells) {
+  std::vector<std::int64_t> frames;
+  for (std::uint32_t k = 0; k < cells; ++k)
+    frames.push_back(cells == 1 || n <= 1 ? 0 : std::int64_t(std::llround(double(k) * double(n - 1) / double(cells - 1))));
+  return frames;
 }
 
 // ------------------------------------------------------------------ build
@@ -341,10 +350,7 @@ JobReply sheet_job(const JobRequest& q) {
   const fs::path out = resolve(q, r.out(), "sheet");
   const std::uint32_t cells = std::max(1u, r.cells()), columns = std::max(1u, std::min(r.columns(), cells));
   const std::uint32_t rows = (cells + columns - 1) / columns, cw = std::max(8u, r.cell_width());
-  const std::int64_t n = pkg->frame_count();
-  std::vector<std::int64_t> frames;
-  for (std::uint32_t k = 0; k < cells; ++k)
-    frames.push_back(cells == 1 || n <= 1 ? 0 : std::int64_t(std::llround(double(k) * double(n - 1) / double(cells - 1))));
+  const std::vector<std::int64_t> frames = spread(pkg->frame_count(), cells);
 
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
@@ -442,6 +448,49 @@ JobReply keys_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+// ------------------------------------------------------------------ lint and dump
+
+JobReply lint_job(const JobRequest& q) {
+  const W::LintRequest& r = request<W::LintRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  if (pkg) lint::lint(pkg->container(), pkg->evaluator(), d);
+  std::uint32_t errors = 0, warnings = 0;
+  for (const ir::Diagnostic& x : d.items()) (x.severity() == ir::Severity::Error ? errors : warnings) += 1;
+  const auto oc = outcome(fbb, pkg && errors == 0, d);
+  W::LintReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_errors(errors);
+  b.add_warnings(warnings);
+  return reply_of(fbb, b.Finish());
+}
+
+JobReply dump_job(const JobRequest& q) {
+  const W::DumpRequest& r = request<W::DumpRequest>(q);
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r.package(), d);
+  if (!pkg) {
+    const auto oc = outcome(fbb, false, d);
+    W::DumpReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
+  const fs::path out = resolve(q, r.out(), "dump");
+  const std::vector<std::int64_t> frames =
+      r.frames() && r.frames()->size() ? frames_of(r.frames(), *pkg) : spread(pkg->frame_count(), 12);
+  write(out, lint::layout_dump(pkg->container(), pkg->evaluator(), frames));
+  const auto oc = outcome(fbb, true, d);
+  const auto o = fbb.CreateString(out.string());
+  const auto fv = fbb.CreateVector(frames);
+  W::DumpReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_out(o);
+  b.add_frames(fv);
+  return reply_of(fbb, b.Finish());
+}
+
 void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 
 }  // namespace
@@ -451,6 +500,8 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job);
   registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, sheet_job);
   registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
+  registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job);
+  registry.add_flatbuffer<W::DumpRequest>("dump", Replay::Yes, dump_job);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);

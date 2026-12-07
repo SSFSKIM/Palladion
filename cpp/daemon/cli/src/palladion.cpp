@@ -6,6 +6,8 @@
 //                    [--no-reuse] [--entity]
 //   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
+//   palladion lint   <package>
+//   palladion dump   <package> [--out FILE] [--frames LIST]
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
@@ -48,6 +50,8 @@ const char* kUsageText =
     "[--entity]\n"
     "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
+    "       palladion lint   <package>\n"
+    "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n";
 
 struct Usage : std::runtime_error {
@@ -108,7 +112,8 @@ Args parse(int argc, char** argv) {
   if (a.command == "daemon") {
     if (pos.size() != 2) throw Usage("palladion daemon takes start, stop or status");
     a.sub = pos[1];
-  } else if (a.command == "render" || a.command == "sheet" || a.command == "keys") {
+  } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
+             a.command == "dump") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
   } else {
@@ -295,6 +300,27 @@ int keys(cli::Client& c, const Args& a) {
   return kOk;
 }
 
+int lint(cli::Client& c, const Args& a) {
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateLintRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str()));
+  const auto* r = reply_as<W::LintReply>(c.call("lint", bytes(b)));
+  const bool ok = print_outcome(r->outcome());
+  std::printf("lint: %u error(s), %u warning(s)\n", r->errors(), r->warnings());
+  return ok ? kOk : kError;
+}
+
+int dump(cli::Client& c, const Args& a) {
+  const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".layout.json") : fs::absolute(a.out);
+  const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateDumpRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), out.c_str(),
+                                      &frames));
+  const auto* r = reply_as<W::DumpReply>(c.call("dump", bytes(b)));
+  const bool ok = print_outcome(r->outcome());
+  if (ok) std::printf("%s\n", out.c_str());
+  return ok ? kOk : kError;
+}
+
 int daemon(cli::Client& c, const Args& a) {
   if (a.sub == "start") {
     c.connect();
@@ -338,6 +364,8 @@ int main(int argc, char** argv) {
     if (a.command == "render") return render(c, a);
     if (a.command == "sheet") return sheet(c, a);
     if (a.command == "keys") return keys(c, a);
+    if (a.command == "lint") return lint(c, a);
+    if (a.command == "dump") return dump(c, a);
     return daemon(c, a);
   } catch (const Usage& u) {
     std::fprintf(stderr, "palladion: %s\n%s", u.what(), kUsageText);

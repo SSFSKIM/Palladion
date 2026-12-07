@@ -3,8 +3,8 @@
 A scene script ends in `palladion.run(scene)`. It reads the standard flags, hands the scene's
 wire form to the daemon's `build` job, and asks for the artifacts the flags name:
 
-    python3 scene.py [--build] [--sheet] [--render] [--all] [--preset NAME] [--size WxH]
-                     [--out DIR] [--no-cache]
+    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--all] [--preset NAME]
+                     [--size WxH] [--out DIR] [--no-cache]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -14,6 +14,8 @@ from the package alone).
 What a run leaves in `--out` (default `<script stem>.out/` beside the script):
 
     <stem>.pldn        the closed package
+    <stem>.lint.json   lint's diagnostics (--lint): the swept checks over the evaluated scene
+    <stem>.layout.json the layout dump palladion.layout/0 (--dump), at the sheet's frames
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
     report.json        each job's result, diagnostics, timings, and the client's report lines
@@ -63,8 +65,9 @@ def _check(buf: bytes, root: str) -> None:
 
 def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog=Path(sys.argv[0]).name, description="Build and render this scene.")
-    for flag, what in (("--build", "write the package (the default)"), ("--sheet", "a contact sheet"),
-                       ("--render", "raw frames"), ("--all", "every artifact")):
+    for flag, what in (("--build", "write the package (the default)"), ("--lint", "the swept checks"),
+                       ("--dump", "the layout dump"), ("--sheet", "a contact sheet"), ("--render", "raw frames"),
+                       ("--all", "every artifact")):
         p.add_argument(flag, action="store_true", help=what)
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
@@ -207,6 +210,38 @@ class Runner:
                                        "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors()})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
+    def lint(self, package: Path, out: Path) -> bool:
+        b = flatbuffers.Builder(256)
+        sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
+        J.LintRequestStart(b)
+        J.LintRequestAddJobsSchema(b, sid)
+        J.LintRequestAddPackage(b, pkg)
+        b.Finish(J.LintRequestEnd(b))
+        payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
+        r = J.LintReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings()})
+        tmp = out.with_name(out.name + ".tmp")
+        tmp.write_text(json.dumps({"format": "palladion.lint/0", "errors": r.Errors(), "warnings": r.Warnings(),
+                                   "diagnostics": diags}, indent=2) + "\n")
+        os.replace(tmp, out)
+        return bool(oc and oc.Ok())
+
+    def dump(self, package: Path, out: Path) -> bool:
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        J.DumpRequestStart(b)
+        J.DumpRequestAddJobsSchema(b, sid)
+        J.DumpRequestAddPackage(b, pkg)
+        J.DumpRequestAddOut(b, o)
+        b.Finish(J.DumpRequestEnd(b))
+        payload, dt = self._job("dump", bytes(b.Output()), (), "DumpReply")
+        r = J.DumpReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("dump", dt, oc, {"out": (r.Out() or b"").decode(),
+                                      "frames": [r.Frames(i) for i in range(r.FramesLength())]})
+        return bool(oc and oc.Ok())
+
     def write_report(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
         tmp = self.out / "report.json.tmp"
@@ -221,6 +256,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     script_path = Path(script or sys.argv[0] or "scene.py").resolve()
     stem = script_path.stem
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(f"{stem}.out")
+    want_lint = flags.lint or flags.all
+    want_dump = flags.dump or flags.all
     want_sheet = flags.sheet or flags.all
     want_render = flags.render or flags.all
     size = _size(flags.size)
@@ -236,6 +273,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
+            if want_lint and not runner.lint(package, out / f"{stem}.lint.json"):
+                status = EXIT_ERROR
+            if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
+                status = EXIT_ERROR
             if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size):
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size):

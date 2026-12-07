@@ -31,3 +31,8 @@ fix = "Remove or replace the characters the message names."
 severity = "error"
 summary = "The typesetting library failed with a bug it caught; the daemon stays usable."
 fix = "Report the source string with the message; meanwhile rewrite the equation around it."
+
+[OFF_FRAME]
+severity = "warning"
+summary = "A visible Screen element lies wholly outside the frame for the time range given."
+fix = "Move it into the frame (its translation, or its container's), hide it for that range, or remove it."

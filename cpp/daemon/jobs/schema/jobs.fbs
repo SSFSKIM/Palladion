@@ -104,3 +104,30 @@ table KeysReply {
   frame_keys: [string];
   render_keys: [string];
 }
+
+// lint: the swept checks over the evaluated scene (cpp/daemon/lint), every frame; no device.
+// Its diagnostics are the outcome's, warnings included; `ok` is false only when one is an
+// error. Replay::Yes: it writes nothing.
+table LintRequest {
+  jobs_schema: string;
+  package: string;
+}
+table LintReply {
+  outcome: Outcome;
+  errors: uint;
+  warnings: uint;
+}
+
+// dump: the layout dump palladion.layout/0 at `frames` (empty: the sheet's twelve, spread
+// evenly from the first frame to the last) to `out`, by atomic rename; no device. Replay::Yes.
+table DumpRequest {
+  jobs_schema: string;
+  package: string;
+  out: string;
+  frames: [long];
+}
+table DumpReply {
+  outcome: Outcome;
+  out: string;
+  frames: [long];
+}
