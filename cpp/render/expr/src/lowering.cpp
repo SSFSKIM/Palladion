@@ -78,6 +78,7 @@ constexpr LowerRow kRows[] = {
      "computed from the states at the iteration's start, then stored together"},
     {ExprOp::LoopResult, "LoopResult", T::None, F::Control, 0, "state variable",
      "the state's variable after the loop (tape: its register)"},
+    {ExprOp::Read, "Read", T::Leaf, F::Leaf, 0, "leaves[base + slot]", "a read of another node: a leaf value of the step"},
 };
 
 }  // namespace
@@ -100,6 +101,7 @@ std::uint8_t node_tangents(const eval::ExprNode& n, F t) {
     case ExprOp::Const:
     case ExprOp::Time:
     case ExprOp::RuntimeInput:
+    case ExprOp::Read:
     case ExprOp::LoopIndex:
     case ExprOp::Floor:
     case ExprOp::Ceil:
@@ -292,11 +294,15 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
   if (!a.instantiate(0)) return std::nullopt;
   a.tangents(0);
 
-  // Leaves (every Time and RuntimeInput node of the graph, live or not: KernelGeometry's
-  // leaf_count is a function of the kernel) and constants (live ones).
+  // Leaves (every Time, RuntimeInput and Read node of the graph, live or not:
+  // KernelGeometry's leaf_count is a function of the kernel) and constants (live ones).
+  // A read of another node (C3 AD6) is supplied per step exactly as time is.
+  auto leaf = [](const eval::ExprNode& n) {
+    return n.op == ExprOp::Time || n.op == ExprOp::RuntimeInput || n.op == ExprOp::Read;
+  };
   out.leaf_slot.assign(nodes.size(), kNone);
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (nodes[i].op == ExprOp::Time || nodes[i].op == ExprOp::RuntimeInput) out.leaf_slot[i] = out.leaf_count++;
+    if (leaf(nodes[i])) out.leaf_slot[i] = out.leaf_count++;
 
   // Constants per use, and the structure key: the live graph without its constants,
   // each use of one written as a marker and its type, so how equal constants were
@@ -327,7 +333,7 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     operand(i, 0, n.a);
     operand(i, 1, n.b);
     operand(i, 2, n.c);
-    put32(b, n.op == ExprOp::Time || n.op == ExprOp::RuntimeInput ? out.leaf_slot[i] : n.index);
+    put32(b, leaf(n) ? out.leaf_slot[i] : n.index);
     put32(b, static_cast<std::uint32_t>(n.args.size()));
     for (std::uint32_t j = 0; j < n.args.size(); ++j) operand(i, 3 + j, n.args[j]);
   }

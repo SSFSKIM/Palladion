@@ -447,7 +447,7 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& kernel, const schem
   if (!s) return nullptr;
   if (s->leaf_count != g.leaf_count()) {
     error = "the KernelGeometry's leaf_count is " + std::to_string(g.leaf_count()) + ", but its kernel has " +
-            std::to_string(s->leaf_count) + " Time and RuntimeInput nodes";
+            std::to_string(s->leaf_count) + " Time, RuntimeInput and Read nodes";
     return nullptr;
   }
   if (!grid_size_ok(g.u_samples(), g.v_samples(), true)) {

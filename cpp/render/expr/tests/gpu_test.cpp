@@ -128,7 +128,8 @@ ct::CheckResult run_check(rhi::Device& dev, Prepass& pp, const pe::testing::Refe
   std::vector<float> leaves;
   // The reference expressions' leaves are their Time nodes.
   std::uint32_t times = 0;
-  for (const auto& n : e.graph.nodes) times += n.op == pe::ExprOp::Time || n.op == pe::ExprOp::RuntimeInput;
+  for (const auto& n : e.graph.nodes) times += n.op == pe::ExprOp::Time || n.op == pe::ExprOp::RuntimeInput ||
+                                  n.op == pe::ExprOp::Read;
   leaves.assign(times, static_cast<float>(e.time));
   rhi::CommandEncoder* enc = dev.beginCommands();
   const Outputs o = pp.record_points(*enc, *s, uv, leaves, e.kind == pe::testing::Kind::Surface);
@@ -221,6 +222,9 @@ std::vector<OpCase> op_cases() {
          return pe::select(b.op(pe::ExprOp::Or, pe::lt(x, b.constant(-0.5)), pe::lt(b.constant(0.5), x)), x * x, x);
        }},
       {"Select", -1, 1, [](pe::Builder& b, E x) { return pe::select(pe::lt(x, b.constant(0)), pe::exp(x), 1.0 + x); }},
+      // A read of another node (C3 AD6), a leaf supplied per step like time; every
+      // leaf of a case holds the case's time.
+      {"Read", -1, 1, [](pe::Builder& b, E x) { return x * b.read(0) + pe::sin(b.read(1) * x); }},
       {"Loop", -1, 1,
        [](pe::Builder& b, E x) {
          return b.loop(6, {b.constant(0), x}, [&](E k, std::span<const E> s) {
@@ -248,7 +252,8 @@ pe::testing::ReferenceExpr op_expr(const OpCase& c) {
   double lo = INFINITY, hi = -INFINITY;
   for (const auto& p : pe::testing::grid_points(e)) {
     double out[3];
-    prog->evaluate(pe::Point{0, {}, std::span<const double>(&p[0], 1)}, out);
+    const double reads[2] = {e.time, e.time};
+    prog->evaluate(pe::Point{e.time, {}, std::span<const double>(&p[0], 1), reads}, out);
     if (std::isfinite(out[1])) lo = std::min(lo, out[1]), hi = std::max(hi, out[1]);
   }
   const double pad = std::max(1e-3, 0.05 * (hi - lo));

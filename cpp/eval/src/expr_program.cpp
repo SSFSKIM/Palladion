@@ -320,6 +320,7 @@ struct Run {
         case ExprOp::Const: b = Interval::point(n.value); break;
         case ExprOp::Time: b = box->time; break;
         case ExprOp::RuntimeInput: b = box->inputs[n.index]; break;
+        case ExprOp::Read: b = box->reads[n.index]; break;
         case ExprOp::Param: b = box->params[n.index]; break;
         default: b = Interval::point(f.k); break;  // LoopIndex
       }
@@ -335,6 +336,7 @@ struct Run {
         case ExprOp::Const: b.v = n.value; break;
         case ExprOp::Time: b.v = point->time; break;
         case ExprOp::RuntimeInput: b.v = point->inputs[n.index]; break;
+        case ExprOp::Read: b.v = point->reads[n.index]; break;
         case ExprOp::Param:
           b.v = point->params[n.index];
           if (n.index < kTangents) b.d[n.index] = 1;
