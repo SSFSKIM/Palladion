@@ -189,7 +189,10 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   std::vector<Interval> input_box;
   for (double v : inputs) input_box.push_back(Interval::point(v));
   const Interval none[1] = {};
-  const PlotBreaks breaks = plot_breaks(program, t0, t1, Box{Interval::point(seconds), input_box, none});
+  // A descending range is drawn in its own direction, as a SampledCurve's is.
+  const bool descending = t1 < t0;
+  const PlotBreaks breaks = plot_breaks(program, std::min(t0, t1), std::max(t0, t1),
+                                        Box{Interval::point(seconds), input_box, none});
   if (breaks.truncated) out.complete = false;
 
   struct Sample {
@@ -198,7 +201,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   Interval range[1], enclosure[2];
   enum class Excursion { None, Split, Unresolved };  // Unresolved also splits
   auto excursion = [&](const Sample& a, const Sample& m, const Sample& b) {
-    range[0] = Interval::of(a.t, b.t);
+    range[0] = Interval::of(std::min(a.t, b.t), std::max(a.t, b.t));
     program.evaluate(Box{Interval::point(seconds), input_box, range}, std::span<Interval>(enclosure, 2));
     double excess[2], span[2];
     for (int j = 0; j < 2; ++j) {
@@ -237,11 +240,13 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     if (hidden == Excursion::Unresolved) out.complete = false;
     w.point(b.xy[0], b.xy[1]);
   };
-  for (const PlotPiece& piece : breaks.pieces) {
+  for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
+    const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
     if (!(piece.t0 < piece.t1)) continue;
+    const double from = descending ? piece.t1 : piece.t0, to = descending ? piece.t0 : piece.t1;
     std::vector<Sample> samples(kCurveSegments + 1);
     for (std::uint32_t i = 0; i <= kCurveSegments; ++i) {
-      samples[i].t = i == kCurveSegments ? piece.t1 : lerp(piece.t0, piece.t1, i, kCurveSegments);
+      samples[i].t = i == kCurveSegments ? to : lerp(from, to, i, kCurveSegments);
       at(samples[i].t, samples[i].xy);
     }
     w.lift();

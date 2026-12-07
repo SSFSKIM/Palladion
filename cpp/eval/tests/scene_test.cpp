@@ -1118,6 +1118,25 @@ TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {
   EXPECT_LT(p.verbs.size(), 200000u);
 }
 
+TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
+  // t from 1 down to -1, through a break at 0: the same pieces as ascending, in
+  // reverse, each from its higher end.
+  auto path = [](double t0, double t1) {
+    Package s;
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t, 1.0 / t, t0, t1);
+    auto b = build(s);
+    auto e = evaluator(*b);
+    return *e->evaluate(0).nodes[plot].geometry.path;
+  };
+  const EvaluatedPath down = path(1, -1), up = path(-1, 1);
+  ASSERT_FALSE(down.verbs.empty());
+  EXPECT_EQ(down.points.front(), 1.0);
+  EXPECT_EQ(down.points[down.points.size() - 2], -1.0);
+  EXPECT_EQ(std::count(down.verbs.begin(), down.verbs.end(), std::uint8_t(V::MoveTo)), 2);
+  EXPECT_EQ(down.verbs.size(), up.verbs.size());
+}
+
 TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
   auto refusal = [](auto make, bool varies) {
     Package s;
