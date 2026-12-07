@@ -1,0 +1,359 @@
+"""The scene: its content, its narration and its timeline tree, compiled to the core
+scene when it is handed over (C3 AD5, AD12; owner V3).
+
+`Scene(fps, background=BLACK, frame_height=8.0, aspect=16/9)` lowers to the core
+scene (`scene.core`). `scene.add(*mobjects)` puts handles' nodes on screen from frame 0;
+`scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
+the core's intervals, groups, constraints, cues and clips, emits the wire, and leaves
+the scene as it was, so it can be emitted again. The solve stays the build's.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+
+from palladion.core import Node
+from palladion.core import Scene as CoreScene
+from palladion.core import timing as T
+from palladion.expr import call_site
+from palladion.theme.colors import BLACK, color
+
+from .animation import Animation, Item, Parallel, Sequential, TimePoint
+
+INT64_MAX = T.INT64_MAX
+
+
+class Scene:
+    def __init__(self, fps=60, *, background=BLACK, frame_height: float = 8.0, aspect=Fraction(16, 9),
+                 key: str | None = None):
+        self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
+                              key=key)
+        self.timeline: Item | None = None
+        self.narrations: list = []
+        file, _ = call_site()
+        # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
+        # beside the scene's script); set it before `narrate` to read another.
+        self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
+        # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
+        # The materializer is imported only by a scene that narrates, so core-only callers
+        # of `palladion` need nothing beyond `python/` on their path.
+        self._blob_store = None
+
+    @property
+    def blob_store(self):
+        if self._blob_store is None:
+            from palladion_materializer.blobstore.local import BlobStore
+
+            self._blob_store = BlobStore.default()
+        return self._blob_store
+
+    @blob_store.setter
+    def blob_store(self, store) -> None:
+        self._blob_store = store
+
+    @property
+    def root(self) -> Node:
+        return self.core.root
+
+    @property
+    def frame_rate(self) -> Fraction:
+        return self.core.frame_rate
+
+    def add(self, *mobjects) -> Scene:
+        """Puts `mobjects` on screen from frame 0, painted in this order after what is there."""
+        from palladion.mobject.handle import nodes_of
+
+        self.core.add(*nodes_of(mobjects, "Scene.add"))
+        return self
+
+    def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
+        """Declares a speech request (`spec` is the provider's: voice, model, ...) and
+        returns its `Narration`, a timeline leaf. `key` labels it in the scene and is not
+        part of the request."""
+        from palladion.narration.narration import Narration
+
+        if any(n.asset_id == asset_id for n in self.narrations):
+            raise ValueError(f"narration {asset_id!r} is declared twice")
+        n = Narration(self, asset_id, text, spec, key=key)
+        self.narrations.append(n)
+        return n
+
+    @property
+    def speech_requests(self) -> list[dict]:
+        """The scene's speech requests, for the request manifest (C1 FD3)."""
+        return [n.request for n in self.narrations]
+
+    @property
+    def unbound(self) -> list[str]:
+        """Ids of the speech requests the lock directory does not bind, or binds to a
+        blob that is not honoured (C6-D7: approval and local blob)."""
+        return [n.asset_id for n in self.narrations if not n.bound]
+
+    def to_wire(self) -> bytes:
+        from palladion.narration.narration import UnboundSpeech
+
+        unbound = [n for n in self.narrations if not n.bound]
+        if unbound:
+            raise UnboundSpeech(unbound)
+        journal = _Journal(self.core)
+        try:
+            _Compiler(self, journal).compile()
+            return self.core.to_wire()
+        finally:
+            journal.restore()
+
+    def write_wire(self, path) -> None:
+        data = self.to_wire()
+        fd, tmp = tempfile.mkstemp(prefix=Path(path).name + ".", suffix=".tmp", dir=Path(path).parent)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+
+class _Journal:
+    """What the compile changes, put back in place after the wire is written, so a
+    caller holding any of these collections sees them as they were."""
+
+    def __init__(self, core: CoreScene):
+        self.core = core
+        self.lists = [(getattr(core, k), list(getattr(core, k))) for k in ("_intervals", "_constraints", "_cues")]
+        self.lists.append((core.root.children, list(core.root.children)))
+        self.grouped = set(core._grouped)
+        self.timeline = core.timeline
+        self.nodes: dict[int, tuple] = {}
+
+    def touch(self, node: Node) -> None:
+        if id(node) not in self.nodes:
+            self.nodes[id(node)] = (node, list(node._clips), dict(node._props), node.parent)
+
+    def restore(self) -> None:
+        for live, saved in self.lists:
+            live[:] = saved
+        self.core._grouped.clear()
+        self.core._grouped.update(self.grouped)
+        self.core.timeline = self.timeline
+        for node, clips, props, parent in self.nodes.values():
+            node._clips[:] = clips
+            node._props.clear()
+            node._props.update(props)
+            node.parent = parent
+
+
+def _name(n: Node) -> str:
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def _earlier(a: tuple, b: tuple, node: Node) -> bool:
+    """Whether the leaf at path `a` runs before the one at `b`; refused where a Parallel
+    leaves their order to the solve."""
+    for (ga, ka), (gb, kb) in zip(a, b):
+        if ka != kb:
+            if isinstance(ga, Parallel):
+                raise ValueError(f"{_name(node)} could be introduced first by either of two parallel animations: "
+                                 "add it with scene.add, or introduce it once")
+            return ka < kb
+    return False
+
+
+def _tween(node: Node, prop: str, **kw):
+    # The core's tween is `Node.animate` until C1's rename to `Node.tween` lands (C3 AD1).
+    return (getattr(Node, "tween", None) or Node.animate)(node, prop, **kw)
+
+
+class _Compiler:
+    def __init__(self, scene: Scene, journal: _Journal):
+        self.s, self.core, self.j = scene, scene.core, journal
+        self.intervals: dict[int, T.Interval] = {}
+        self.pins: list[tuple[Item, object]] = []
+        self.cues: dict[tuple, T.Cue] = {}
+        self.present: set[int] = set()
+        stack = list(self.core.root.children)
+        while stack:
+            n = stack.pop()
+            self.present.add(id(n))
+            stack.extend(n.children)
+
+    # -- time ----------------------------------------------------------------
+    def compile(self) -> None:
+        root = self.s.timeline
+        if root is None:
+            return
+        if not isinstance(root, Item):
+            raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(root).__name__}")
+        self.introductions(root)
+        iv = self.item(root)
+        if self.pinned(root):
+            iv = self.at(root, self.core.seq(self.hold(root), iv, label="hold"))
+        self.core.timeline = iv
+        for item, point in self.pins:
+            self.at(item, self.core.constrain(self.point(point), self.intervals[id(item)].start, lo=0, hi=0,
+                                              label=f"{type(item).__name__}.at"))
+
+    @staticmethod
+    def at(item: Item, made):
+        """`made` (an interval or constraint the compile made for `item`) at the author's line of `item`."""
+        made.site = item.site
+        return made
+
+    def introductions(self, root: Item) -> None:
+        """Finds, for each node no `scene.add` put on screen, the animation that introduces it
+        first. Children of a Sequential run in order; those of a Parallel have no order the
+        compile can know before the solve, so a node two of them could each introduce first
+        is refused until presence is placed in solved time (AD5's presence and paint slots)."""
+        first: dict[int, tuple] = {}
+
+        def walk(it: Item, path: tuple) -> None:
+            if isinstance(it, (Sequential, Parallel)):
+                for k, c in enumerate(it.items):
+                    walk(c, path + ((it, k),))
+            elif isinstance(it, Animation):
+                for top in it.introduces():
+                    stack = [top]  # introducing a node puts its whole subtree on screen
+                    while stack:
+                        n = stack.pop()
+                        stack.extend(n.children)
+                        if id(n) in self.present:
+                            continue
+                        if id(n) not in first or _earlier(path, first[id(n)][1], n):
+                            first[id(n)] = (it, path)
+
+        walk(root, ())
+        self.first = {k: v[0] for k, v in first.items()}
+
+    @staticmethod
+    def pinned(item: Item) -> bool:
+        return item._at is not None
+
+    def hold(self, item: Item) -> T.Interval:
+        """The implicit hold before a pinned `item`. Pinned at a cue or a time, it is an
+        empty group, all of whose length is a group's hold, so the solve stretches elastic
+        content anywhere before it first (K1.c ranks holds above weighted deviations).
+        Pinned to another item's start or end, it is a free wait: the pin follows that item,
+        and charging the wait as a hold would pull on the item's own length."""
+        if isinstance(item._at, TimePoint):
+            return self.at(item, self.core.beat(0, min=0, max=T.Flicks(INT64_MAX), weight=0, label="hold"))
+        return self.at(item, self.core.seq(label="hold"))
+
+    def item(self, item: Item) -> T.Interval:
+        if id(item) in self.intervals:
+            raise ValueError(f"a {type(item).__name__} appears twice in the timeline")
+        from palladion.narration.narration import Narration
+
+        if isinstance(item, Sequential):
+            parts = []
+            for c in item.items:
+                ivc = self.item(c)
+                if self.pinned(c):
+                    parts.append(self.hold(c))
+                parts.append(ivc)
+            iv = self.core.seq(*parts, label="Sequential")
+        elif isinstance(item, Parallel):
+            parts = []
+            for c in item.items:
+                ivc = self.item(c)
+                parts.append(self.at(c, self.core.seq(self.hold(c), ivc, label="hold")) if self.pinned(c) else ivc)
+            iv = self.core.par(*parts, label="Parallel")
+        elif isinstance(item, Narration):
+            self.own(item)
+            iv = self.core.beat(T.Flicks(item.duration_flicks), label=item.key or item.asset_id)
+        elif isinstance(item, Animation):
+            iv = self.leaf(item)
+        else:
+            raise TypeError(f"{type(item).__name__} is not a timeline item")
+        iv.site = item.site
+        self.intervals[id(item)] = iv
+        if self.pinned(item):
+            self.pins.append((item, item._at))
+        return iv
+
+    def leaf(self, a: Animation) -> T.Interval:
+        label = a.key or type(a).__name__
+        if a.length[0] == "fixed":
+            iv = self.core.beat(a.length[1], label=label)
+        else:
+            _, lo, hi = a.length
+            iv = self.core.beat(lo, min=lo, max=T.Flicks(INT64_MAX) if hi is None else hi, weight=a.weight,
+                                label=label)
+        self.current = a
+        for m in a.introduces():
+            if self.first.get(id(m)) is a:
+                self.introduce(m, iv)
+        a.emit(self, iv)
+        for m in a.subjects():
+            if not self.on_screen(m):
+                raise ValueError(f"{type(a).__name__} acts on {_name(m)}, which is never on screen: add it with "
+                                 "scene.add, or introduce it first (FadeIn, ...)")
+        return iv
+
+    def on_screen(self, node: Node) -> bool:
+        return id(node) in self.present or id(node) in self.first
+
+    def own(self, narration):
+        if narration.scene is not self.s:
+            raise ValueError(f"narration {narration.asset_id!r} belongs to another scene: declare it with this "
+                             "scene's narrate()")
+        return narration
+
+    def point(self, p):
+        from palladion.narration.narration import NarrationCue
+
+        if isinstance(p, TimePoint):
+            iv = self.intervals.get(id(p.item))
+            if iv is None:
+                raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline")
+            return iv.start if p.which == "start" else iv.end
+        if isinstance(p, NarrationCue):
+            n = self.own(p.narration)
+            if id(n) not in self.intervals:
+                raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
+                                 "so the speech plays where its words are cued")
+            t = T.to_flicks(n._at) + p.offset
+            return self.cue(p.name, t)
+        return self.cue(f"t={p}", T.to_flicks(p))
+
+    def cue(self, name: str, flicks: int) -> T.Cue:
+        key = (name, flicks)
+        if key not in self.cues:
+            self.cues[key] = self.core.cue(name, T.Flicks(flicks))
+        return self.cues[key]
+
+    # -- content ---------------------------------------------------------------
+    def node(self, node: Node) -> Node:
+        """A node a clip is about to be written on, journaled so the scene is left as it was."""
+        self.j.touch(node)
+        return node
+
+    def introduce(self, node: Node, interval: T.Interval) -> None:
+        """Puts `node` on screen from the start of `interval` (AD5's presence): a node no
+        `scene.add` put there joins the scene's root, hidden until then."""
+        if id(node) in self.present:
+            return
+        if node.parent is not None:
+            raise ValueError(f"{node.type_name} is inside a {node.parent.type_name} that is not in the scene: "
+                             "add its container to the scene")
+        self.node(node)
+        self.core.root.add(node)
+        node.visible = 0.0
+        self.tween(node, "visible", start=1.0, to=1.0, during=interval)
+        stack = [node]
+        while stack:
+            n = stack.pop()
+            self.present.add(id(n))
+            stack.extend(n.children)
+
+    def tween(self, node: Node, prop: str, **kw):
+        """A tween on `node` for the animation being compiled, at its author's line."""
+        return self.at(self.current, _tween(self.node(node), prop, **kw))
+
+    def spring(self, node: Node, prop: str, **kw):
+        return self.at(self.current, Node.spring(self.node(node), prop, **kw))
+
+
+__all__ = ["Scene"]
