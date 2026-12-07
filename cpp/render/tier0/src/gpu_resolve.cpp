@@ -145,7 +145,7 @@ struct GpuResolve::Impl {
     drop_groups(s);
   }
 
-  GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps) {
+  GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps, bool entity) {
     if (slot >= slots.size()) throw std::invalid_argument("tier0: slot out of range");
     if (steps.empty()) throw std::invalid_argument("tier0: no overlay steps");
     const StripBuffer& s0 = *steps[0];
@@ -184,11 +184,11 @@ struct GpuResolve::Impl {
       S.paints_host.insert(S.paints_host.end(), sb.paints.begin(), sb.paints.end());
       u.sample_bits = sb.sample_bits;
       u.out_base = i * W * H;
-      u.write_entity = i == 0;
+      u.write_entity = entity && i == 0;
       std::memcpy(&S.uniforms_host[size_t(kUniformStride) * i], &u, sizeof u);
     }
     const uint64_t words_bytes = S.words_host.size() * 4, paints_bytes = S.paints_host.size() * sizeof(Paint);
-    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = uint64_t(W) * H * 4;
+    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = entity ? uint64_t(W) * H * 4 : 4;
     if (words_bytes > limit || paints_bytes > limit || overlay_bytes > limit)
       throw std::length_error("tier0: the frame exceeds the device's storage binding size");
 
@@ -224,7 +224,7 @@ struct GpuResolve::Impl {
       }
     }
     pass->end();
-    return {S.overlay, S.entity, W, H, n};
+    return {S.overlay, entity ? S.entity : nullptr, W, H, n};
   }
 };
 
@@ -234,8 +234,9 @@ GpuResolve::GpuResolve(rhi::Device& device, uint32_t slots) {
 }
 GpuResolve::~GpuResolve() = default;
 
-GpuOutput GpuResolve::record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps) {
-  return impl_->record(enc, slot, steps);
+GpuOutput GpuResolve::record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps,
+                             bool entity) {
+  return impl_->record(enc, slot, steps, entity);
 }
 
 uint32_t GpuResolve::slots() const { return uint32_t(impl_->slots.size()); }

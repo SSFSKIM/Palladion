@@ -166,6 +166,25 @@ TEST_P(GpuResolveTest, Y5FromASnapshotWithOneStepAndWithN) {
   }
 }
 
+TEST_P(GpuResolveTest, WithoutTheEntityBufferTheRecordsAreTheSame) {
+  GpuResolve gpu(*dev_);
+  Scene s = busy_scene();
+  StripBuffer sb = strips(s.list, Mode::Hybrid64, 32);
+  const StripBuffer* steps[] = {&sb};
+  Readback with = run(*dev_, gpu, steps);
+  rhi::CommandEncoder* enc = dev_->beginCommands();
+  GpuOutput out = gpu.record(*enc, 0, steps, false);
+  EXPECT_EQ(out.entity, nullptr);
+  uint64_t ob = uint64_t(out.width) * out.height * kY5RecordBytes;
+  rhi::Buffer* ro = dev_->createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
+  enc->copyBufferToBuffer(out.overlay, 0, ro, 0, ob);
+  dev_->wait(dev_->submit(enc));
+  std::vector<uint32_t> without(ob / 4);
+  std::memcpy(without.data(), dev_->mapRead(ro), ob);
+  dev_->destroy(ro);
+  EXPECT_EQ(without, with.overlay);
+}
+
 TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
   // Six different frames through three slots under derived synchronisation, against the same
   // frames one at a time on an oracle device; frame sizes change on the way, so slots regrow.

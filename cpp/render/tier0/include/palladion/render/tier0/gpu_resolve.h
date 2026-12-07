@@ -11,9 +11,9 @@
 //            alpha at the four 3D sample positions in the order the sample pattern was given
 //            (the standard 4x positions of pattern.h), as halves, b0 | b1 << 16 and b2 | b3 << 16.
 //            Over a transparent base: a pixel no draw reaches is all zero.
-//   entity   a storage buffer of `width * height` uint32 in the same pixel order: FD5's index, the
-//            frontmost draw covering 3D sample position 0 with non-zero alpha at the first step, 0
-//            for none.
+//   entity   when requested, a storage buffer of `width * height` uint32 in the same pixel order:
+//            FD5's index, the frontmost draw covering 3D sample position 0 with non-zero alpha at
+//            the first step, 0 for none.
 //
 // Every record is written by each frame (no clear is needed). Two consecutive steps of a pixel
 // with equal words 0-3 have equal overlay state (ô, a, b_s), which K6's runs compare. b_s is
@@ -53,7 +53,7 @@ MirrorDiff compare_with_mirror(const Overlay& mirror, const uint32_t* records, c
 
 struct GpuOutput {
   rhi::Buffer* overlay = nullptr;  // Y5 records, every step
-  rhi::Buffer* entity = nullptr;   // Y5 entity indices, the first step
+  rhi::Buffer* entity = nullptr;   // Y5 entity indices, the first step; null unless requested
   uint32_t width = 0, height = 0, steps = 0;
 };
 
@@ -73,7 +73,10 @@ class GpuResolve {
   // encoder (the uploads land before the encoder's submission runs). Throws std::invalid_argument
   // for no steps, steps of different sizes or a slot out of range, and std::length_error for a
   // frame larger than the device's storage bindings.
-  GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps);
+  // `entity`: also write the entity buffer (FD5 renders it on request; without it, GpuOutput::entity
+  // is null and the resolve writes 16 bytes a pixel instead of 20).
+  GpuOutput record(rhi::CommandEncoder& enc, uint32_t slot, std::span<const StripBuffer* const> steps,
+                   bool entity = true);
 
   uint32_t slots() const;
 

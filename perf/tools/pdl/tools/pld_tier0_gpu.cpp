@@ -43,12 +43,12 @@ const char* kUsage = R"(usage:
       one JSON summary line.
   pld-tier0-gpu replay FILE.pdl [--frames LIST] [--scales LIST] [--modes LIST] [--widths LIST]
                       [--tolerances LIST] [--threads N] [--slots K] [--sustain R] [--samples S]
-                      [--backend metal|vulkan]
+                      [--entity] [--backend metal|vulkan]
       one JSON line per scale, tolerance, mode and width: the median and mean CPU strip time over
       the frames, segment and pixel counts, the GPU time of the resolve at a sustained clock (each
       of S sampled frames submitted R times back to back, the median of the later half), the
       pipelined rate over every frame (strip build, upload and resolve with K frames in flight),
-      and the load average.
+      and the load average. --entity also writes the entity buffer, which FD5 renders on request.
 defaults: --frames all, --scales 1, --modes hybrid64,analytic,mask64, --widths 8,16,32,64,
           --tolerances 0.05, --threads 0 (hardware), --slots 3, --sustain 20, --samples 12,
           --backend metal on macOS, vulkan elsewhere
@@ -182,6 +182,7 @@ struct Args {
   std::vector<std::string> files;
   std::string out, frames, scales = "1", modes = "hybrid64,analytic,mask64", widths = "8,16,32,64", tolerances = "0.05";
   int threads = 0, slots = 3, sustain = 20, samples = 12;
+  bool entity = false;  // replay: the entity buffer is rendered on request (FD5), not per frame
   std::string backend;
 };
 
@@ -369,7 +370,7 @@ int cmd_replay(const Args& a) {
             for (int r = 0; r < std::max(2, a.sustain); ++r) {
               rhi::CommandEncoder* enc = dev->beginCommands();
               enc->writeTimestamp();
-              gpu.record(*enc, uint32_t(r) % slots_n, steps);
+              gpu.record(*enc, uint32_t(r) % slots_n, steps, a.entity);
               enc->writeTimestamp();
               serials.push_back(dev->submit(enc));
             }
@@ -390,7 +391,7 @@ int cmd_replay(const Args& a) {
             uint32_t slot = fs_slots.acquire();
             rhi::CommandEncoder* enc = dev->beginCommands();
             const StripBuffer* steps[] = {&sb};
-            gpu.record(*enc, slot, steps);
+            gpu.record(*enc, slot, steps, a.entity);
             fs_slots.release(slot, dev->submit(enc));
           }
           fs_slots.drain();
@@ -400,10 +401,11 @@ int cmd_replay(const Args& a) {
               "\"frames\": %zu, \"cpu_ms_median\": %.3f, \"cpu_ms_mean\": %.3f, \"segments_mean\": %.0f, "
               "\"commands_mean\": %.0f, \"mask_px_mean\": %.0f, \"self_mask_px_mean\": %.0f, \"alpha_px_mean\": %.0f, "
               "\"fill_px_mean\": %.0f, \"complex_tiles4_mean\": %.0f, \"gpu_ms_median\": %.4f, \"gpu_ms_mean\": %.4f, "
-              "\"pipelined_fps\": %.1f, \"pipelined_ms\": %.3f, \"slots\": %u, \"threads\": %d, \"load\": %s}\n",
+              "\"pipelined_fps\": %.1f, \"pipelined_ms\": %.3f, \"slots\": %u, \"threads\": %d, \"entity\": %s, \"load\": %s}\n",
               W, H, fmt(scale).c_str(), fmt(tol).c_str(), ms.c_str(), ww, frames.size(), median(cpu), mean(cpu),
               segments / nf, commands / nf, mask_px / nf, self_mask_px / nf, alpha_px / nf, fill_px / nf, complex4 / nf,
-              median(gpu_ms), mean(gpu_ms), nf * 1000.0 / wall, wall / nf, slots_n, pool.size(), load_average().c_str());
+              median(gpu_ms), mean(gpu_ms), nf * 1000.0 / wall, wall / nf, slots_n, pool.size(), a.entity ? "true" : "false",
+              load_average().c_str());
           std::fflush(stdout);
         }
       }
@@ -443,6 +445,7 @@ int main(int argc, char** argv) {
       else if (s == "--sustain") a.sustain = std::stoi(next());
       else if (s == "--samples") a.samples = std::stoi(next());
       else if (s == "--backend") a.backend = next();
+      else if (s == "--entity") a.entity = true;
       else if (!s.empty() && s[0] == '-') throw std::runtime_error("unknown option " + s);
       else a.files.push_back(s);
     }
