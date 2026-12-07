@@ -40,6 +40,7 @@ struct RenderOptions {
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
     bool keepFloat = false;        // read back the resolved (O3,W3), S3 and the unresolved-pixel index of the last step
     const S1Capture* s1Overlay = nullptr;   // Screen overlay = S1's Tier-0 resolve of this capture instead of the list's overlay items
+    bool halfShading = false;      // A-buffer build: forward shading in half precision (shaders/abuffer_half.slang)
 };
 
 struct FrameStats {

@@ -1,6 +1,6 @@
 // Half precision: binary16 arithmetic (not promoted), the float16_t spelling, vector math, packing.
 // Bits are read with bit_cast<uint16_t>: Slang 2026.17 has no asuint16 on the metal target (E36107).
-// io[0] = 2048, io[1] = 3, io[2] = bits of 131008.0f (twice the largest half), io[3] = 1, io[4] = 2^24.
+// io[0] = 2048, io[1] = 3, io[2] = bits of 131008.0f (twice the largest half), io[3] = 1, io[4] = 2^24, io[5] = 1e-5f, io[6] = 2^-14 (smallest normal half).
 #include "common.slang"
 
 [shader("compute")]
@@ -32,4 +32,9 @@ void csHalf(uint3 tid : SV_DispatchThreadID) {
     // binary32: 2^24 + 1 + 1 with literal addends; each add rounded gives 2^24 (0x4b800000), folded to + 2 gives 0x4b800001.
     float f = float(gP.io[4]);
     gP.out[8] = asuint(f + 1.0 + 1.0);
+    // binary16 subnormals: 1e-5 converted (0x00a8 if kept, 0 if flushed), and the smallest normal halved by arithmetic
+    // (0x0200 if kept).
+    gP.out[9] = uint(bit_cast<uint16_t>(half(asfloat(gP.io[5]))));
+    half mn = half(asfloat(gP.io[6]));
+    gP.out[10] = uint(bit_cast<uint16_t>(mn * half(0.5)));
 }

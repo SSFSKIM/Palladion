@@ -224,6 +224,9 @@ int main(int argc, char** argv) {
         memcpy(&b.data[1][2], &big, 4);
         b.data[1][3] = 1;
         b.data[1][4] = 16777216;
+        float sub = 1e-5f, mn = 6.103515625e-05f;
+        memcpy(&b.data[1][5], &sub, 4);
+        memcpy(&b.data[1][6], &mn, 4);
     }, [](const Bufs& b, std::string& d) {
         const auto& o = b.data[0];
         bool half = o[0] == 0x6800, flt = o[0] == 0x6801;
@@ -231,9 +234,11 @@ int main(int argc, char** argv) {
         auto near = [](uint32_t got, uint32_t want) { return got + 1 >= want && got <= want + 1; };
         bool nrm = near(o[4] & 0xFFFF, 0x38cd) && near(o[4] >> 16, 0x3a66);
         d = fmt("2048+1+1 (constants) -> 0x%04x (%s) | 2048+1 stored=0x%04x then +1=0x%04x | 2048+one+one (one read from memory)=0x%04x | dot(half4)=0x%04x "
-                "overflow=0x%04x f32tof16 packing=0x%08x normalize(half3)=0x%04x,0x%04x | float32 2^24+1+1 (constants)=0x%08x (%s)",
+                "overflow=0x%04x f32tof16 packing=0x%08x normalize(half3)=0x%04x,0x%04x | float32 2^24+1+1 (constants)=0x%08x (%s) | "
+                "binary16 subnormals: half(1e-5f)=0x%04x 2^-14*0.5=0x%04x (want 0x00a8, 0x0200 if kept: %s)",
                 o[0], half ? "each add rounded to binary16" : flt ? "not rounded between the adds" : "unexpected", o[5], o[6], o[7], o[1], o[2], o[3], o[4] & 0xFFFF, o[4] >> 16, o[8],
-                o[8] == 0x4b800000u ? "each add rounded" : o[8] == 0x4b800001u ? "constants folded: reassociated" : "unexpected");
+                o[8] == 0x4b800000u ? "each add rounded" : o[8] == 0x4b800001u ? "constants folded: reassociated" : "unexpected", o[9], o[10],
+                o[9] == 0x00a8 && o[10] == 0x0200 ? "kept" : o[9] == 0 && o[10] == 0 ? "flushed to zero" : "mixed");
         return half && o[1] == 0x5c38 && o[2] == 0x7c00 && o[3] == 0x38005c38u && nrm;
     });
     computeProbe(c, "csHalfStorage", 1, {64, 64}, [&](Bufs& b) {

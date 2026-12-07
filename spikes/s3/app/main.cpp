@@ -1,12 +1,12 @@
 // Palladion S3 spike — the Tier-1 prototype's command line.
 //   s3 render   --backend B --shader-dir D [--shaders V] --list w3d.bin [--technique T] [--size WxH] [--steps N]
 //               [--layer-cap N] [--frames first:count:stride] [--repeat R] [--out DIR] [--dump-raw] [--keep-float]
-//               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL]
+//               [--abuf-mib M] [--bands N] [--edge-fraction F] [--no-overlay] [--stats FILE] [--tag LABEL] [--half]
 //   s3 fixtures --backend B --shader-dir D [--shaders V] [--technique T[,T...]|all] [--only NAME] [--out DIR]
 //   s3 diff     --a PREFIX --b PREFIX --size WxH [--png FILE]
 //   s3 s1       --backend B --shader-dir D [--shaders V] --capture X.s1cap --expected X.expected.rgba8 --expected-b4 X.expected-b4.rgba8 [--repeat R] [--out PNG]
 // render also takes --s1-overlay X.s1cap: the Screen overlay is S1's Tier-0 resolve of that capture.
-// Techniques: peel, peelkey, dual, abuf, abufpix.
+// Techniques: peel, peelkey, dual, abuf, abufpix. --half: the A-buffer build shades in half precision (fixtures: S3_FIX_HALF=1).
 #include "common.h"
 #include "renderer/renderer.h"
 #include "renderer/s1_overlay.h"
@@ -69,6 +69,7 @@ int cmdRender(int argc, char** argv) {
     opt.abufNodeBytes = uint64_t(atof(app::argValue(argc, argv, "--abuf-mib", "0")) * 1048576.0);
     opt.abufBands = uint32_t(atoi(app::argValue(argc, argv, "--bands", "1")));
     opt.edgeFraction = float(atof(app::argValue(argc, argv, "--edge-fraction", "1.0")));
+    opt.halfShading = app::argFlag(argc, argv, "--half");
     uint32_t first = 0, count = 1, stride = 1;
     sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
     uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "1")));
