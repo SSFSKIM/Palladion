@@ -225,7 +225,13 @@ TEST_F(Variants, ThePresetsNativeVariantMatchesItsOracleAndTheSharedVariant) {
 }
 
 // The identity above has teeth: the tile variant without its derived barrier differs from oracle mode (the frames in
-// flight overwrite the resolved texture while earlier frames still copy it).
+// flight overwrite the resolved texture while earlier frames still copy it). The race shows only while the GPU runs
+// behind the CPU, which a run need not do (the frames are small), so the control renders again, up to kAttempts runs,
+// until one shows it. Eight runs that all match can still happen on scheduling alone: a failure here is a reason to
+// rerun before it is evidence that the derivation lost the barrier. The hand-off controls' ordering by program order
+// (handoff_test.cpp) does not apply: the race is between two submissions' passes on the GPU, and the completion
+// timeline, which advances only when a submission and every earlier one have completed, cannot show that one frame's
+// tile write ran while an earlier frame's copy still read.
 TEST_F(Variants, ADroppedNativeBarrierIsCaught) {
     if (!dev().caps().tileMemory) GTEST_SKIP() << "no tile memory";
     DeviceOptions o;
@@ -233,14 +239,24 @@ TEST_F(Variants, ADroppedNativeBarrierIsCaught) {
     std::unique_ptr<Device> od = makeDevice(o);
     ASSERT_TRUE(od);
     const VariantFrames oracle = render(*od, "tile", 1);
+    ASSERT_TRUE(oracle.ok);
+    constexpr uint32_t kAttempts = 8;
+    uint32_t differ = 0, attempts = 0;
+    bool rendered = true;
     dropNativeBarrier = true;
-    const VariantFrames dropped = render(dev(), "tile", 3);
+    while (differ == 0 && attempts < kAttempts) {
+        const VariantFrames dropped = render(dev(), "tile", 3);
+        ++attempts;
+        rendered = dropped.ok;
+        if (!rendered) break;
+        for (uint32_t f = 0; f < kFrames; ++f) differ += dropped.frames[f] != oracle.frames[f];
+    }
     dropNativeBarrier = false;
-    ASSERT_TRUE(oracle.ok && dropped.ok);
-    uint32_t differ = 0;
-    for (uint32_t f = 0; f < kFrames; ++f) differ += dropped.frames[f] != oracle.frames[f];
-    recordObservation("variants.dropped_barrier_frames_wrong", std::to_string(differ) + " of " + std::to_string(kFrames));
-    EXPECT_GT(differ, 0u) << "frames without the native pass's barrier matched oracle mode: the control saw nothing";
+    ASSERT_TRUE(rendered);
+    recordObservation("variants.dropped_barrier_frames_wrong", std::to_string(differ) + " of " + std::to_string(kFrames) +
+                                                                   " (run " + std::to_string(attempts) + ")");
+    EXPECT_GT(differ, 0u) << "frames without the native pass's barrier matched oracle mode in " << attempts
+                          << " runs: the control saw nothing";
 }
 
 TEST(VariantRules, ANativePassDeclaresEveryUseOnce) {

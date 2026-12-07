@@ -38,7 +38,10 @@ namespace detail {
 namespace {
 
 constexpr size_t kMaxCurveSegments = size_t(1) << 22;
-constexpr int kMaxDepth = 64;
+// Halvings of a curve before it is refused. A float's range spans 2^256, and each halving shrinks a
+// piece's second differences by 4, so finite control points anywhere in it reach kMaxCurveSteps
+// (or leave the view) well within this.
+constexpr int kMaxDepth = 160;
 
 Point eval(const Point* q, int npts, float t) {
   float mt = 1 - t;
@@ -51,7 +54,9 @@ Point eval(const Point* q, int npts, float t) {
 }
 
 bool less(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
-Point mid(Point a, Point b) { return {0.5f * (a.x + b.x), 0.5f * (a.y + b.y)}; }
+// Halves first, so points near float's limit do not overflow; for normal floats this equals
+// 0.5 * (a + b) exactly (halving is exact, and the sum is rounded once either way).
+Point mid(Point a, Point b) { return {0.5f * a.x + 0.5f * b.x, 0.5f * a.y + 0.5f * b.y}; }
 
 bool outside(const Point* q, int npts, const Bounds& v) {
   bool l = true, r = true, t = true, b = true;
@@ -71,7 +76,8 @@ void emit(const Point* q, int npts, float tol, const Bounds* view, int depth, st
     return;
   }
   double n = curve_steps(q, npts, tol);
-  if (!(n == n) || depth >= kMaxDepth) throw std::range_error("curve: non-finite control points");
+  if (!(n == n)) throw std::range_error("curve: non-finite control points");
+  if (depth >= kMaxDepth) throw std::range_error("curve: subdivision deeper than 160 halvings");
   if (n <= kMaxCurveSteps) {
     if (out.size() + size_t(n) > kMaxCurveSegments)
       throw std::length_error("curve: more than 2^22 segments within the tolerance");
