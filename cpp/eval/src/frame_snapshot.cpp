@@ -21,6 +21,7 @@
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
 //   roughness.
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <cstring>
 
@@ -125,6 +126,9 @@ class Realizer {
     const EvaluatedPath& p = *n.geometry.path;
     bool open = false;
     std::size_t at = 0;  // the next point
+    // After a Close, a segment that does not move first starts where the closed
+    // subpath started (where the pen is); after a dropped segment, at its own end.
+    std::optional<S::Vec2f> start, resume;
     for (std::size_t k = 0; k < p.verbs.size(); ++k) {
       const auto verb = S::PathVerb(p.verbs[k]);
       const std::size_t count = verb == S::PathVerb::Close     ? 0
@@ -135,6 +139,7 @@ class Realizer {
       if (verb == S::PathVerb::Close) {
         if (open) g.verbs.push_back(std::uint8_t(verb));
         open = false;
+        resume = start;
         continue;
       }
       bool finite = true;
@@ -146,16 +151,24 @@ class Realizer {
       at += count;
       if (!finite) {
         open = false;
+        resume.reset();
         continue;
       }
-      if (verb == S::PathVerb::MoveTo || !open) {
+      if (verb == S::PathVerb::MoveTo || (!open && !resume)) {
         g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
         g.points.push_back(pts[count - 1]);
+        start = pts[count - 1];
       } else {
+        if (!open) {  // after a Close: the pen is at the closed subpath's start
+          g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
+          g.points.push_back(*resume);
+          start = resume;
+        }
         g.verbs.push_back(std::uint8_t(verb));
         g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));
       }
       open = true;
+      resume.reset();
     }
     if (g.verbs.empty()) return std::nullopt;
     u.Set(std::move(g));

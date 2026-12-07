@@ -78,6 +78,8 @@ class Builder {
   E time();
   E param(std::uint32_t i);
   E runtime_input(std::uint32_t slot);
+  /// A read of another node (C3 AD6): entry `index` of Composition.reads.
+  E read(std::uint32_t index);
   E op(ExprOp op, E a);
   E op(ExprOp op, E a, E b);
   E op(ExprOp op, E a, E b, E c);
