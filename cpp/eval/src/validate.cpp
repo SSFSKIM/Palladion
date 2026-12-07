@@ -1,8 +1,11 @@
 #include "palladion/eval/validate.h"
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
+#include <vector>
 
+#include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::eval {
@@ -275,6 +278,95 @@ std::vector<std::string> baked_sink_fields() {
     for (const reflection::Field* f : *o->fields())
       if (ir::has_attribute(*f, "baked_sink")) out.push_back(std::string(short_name(*o)) + "." + f->name()->str());
   return out;
+}
+
+// ---------------------------------------------------------------- narrations (C1 K9)
+
+bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->narrations() : nullptr;
+  if (clips == nullptr || clips->size() == 0) return true;
+  const auto* blobs = pkg.blobs();
+  const auto* timing = comp->timing();
+  const auto* intervals = timing ? timing->intervals() : nullptr;
+  const std::uint32_t count = intervals ? intervals->size() : 0;
+  // The intervals under the root.
+  std::vector<char> under(count, 0);
+  if (timing && timing->root() < count) {
+    std::vector<std::uint32_t> stack{timing->root()};
+    while (!stack.empty()) {
+      const std::uint32_t i = stack.back();
+      stack.pop_back();
+      if (i >= count || under[i]) continue;
+      under[i] = 1;
+      if (const auto* c = intervals->Get(i)->children())
+        for (const std::uint32_t k : *c) stack.push_back(k);
+    }
+  }
+  const std::int64_t num = pkg.frame_rate() ? pkg.frame_rate()->num() : 0;
+  const std::int64_t den = pkg.frame_rate() ? pkg.frame_rate()->den() : 0;
+  bool ok = true;
+  for (std::uint32_t k = 0; k < clips->size(); ++k) {
+    const schema::NarrationClip* c = clips->Get(k);
+    const std::string name = "narration clip " + std::to_string(k) + (c->key() ? " \"" + c->key()->str() + "\"" : "");
+    auto fail = [&](const std::string& why) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"), name + ": " + why);
+      ok = false;
+    };
+    if (!blobs || c->blob() >= blobs->size()) {
+      fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
+    } else if (!blobs->Get(c->blob())->role() || blobs->Get(c->blob())->role()->string_view() != "narration") {
+      fail("its blob's role is not \"narration\"");
+    }
+    if (c->duration() <= 0) {
+      fail("its duration is not positive");
+      continue;
+    }
+    if (c->interval() >= count || !under[c->interval()]) {
+      fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
+      continue;
+    }
+    const schema::Interval* iv = intervals->Get(c->interval());
+    if (iv->group() != schema::IntervalGroup::Leaf) fail("its interval is not a leaf");
+    if (num > 0 && den > 0) {
+      const std::int64_t frame = kFlicksPerSecond * den / num;  // whole: the frame rate's check
+      const std::int64_t rounded = (c->duration() + frame - 1) / frame * frame;
+      if (iv->min() != rounded || iv->preferred() != rounded || iv->max() != rounded)
+        fail("its interval's min, preferred and max must all be its duration rounded up to the frame grid (" +
+             std::to_string(rounded) + " Flicks)");
+    }
+  }
+  return ok;
+}
+
+bool check_narration_overlap(const schema::ScenePackage& pkg, std::span<const schema::SolvedInterval> solved,
+                             ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->narrations() : nullptr;
+  if (clips == nullptr || clips->size() < 2) return true;
+  auto name = [&](std::uint32_t k) {
+    const schema::NarrationClip* c = clips->Get(k);
+    return "narration " + std::to_string(k) + (c->key() ? " \"" + c->key()->str() + "\"" : std::string());
+  };
+  bool ok = true;
+  for (std::uint32_t a = 0; a < clips->size(); ++a)
+    for (std::uint32_t b = a + 1; b < clips->size(); ++b) {
+      const std::uint32_t ia = clips->Get(a)->interval(), ib = clips->Get(b)->interval();
+      if (ia >= solved.size() || ib >= solved.size()) continue;  // check_narrations has refused it
+      const std::int64_t from = std::max(solved[ia].start(), solved[ib].start());
+      const std::int64_t to = std::min(solved[ia].end(), solved[ib].end());
+      if (from >= to) continue;
+      ir::Diagnostic& d = diagnostics.add(ir::code("NARRATION_OVERLAP"), name(a) + " and " + name(b) +
+                                                                            " both play from frame " +
+                                                                            std::to_string(from) + " to frame " +
+                                                                            std::to_string(to - 1));
+      if (const schema::Provenance* p = comp->timing()->intervals()->Get(ib)->provenance()) {
+        if (p->file()) d.file = p->file()->str();
+        d.line = p->line();
+      }
+      ok = false;
+    }
+  return ok;
 }
 
 }  // namespace palladion::eval
