@@ -1,7 +1,158 @@
-#include "palladion/daemon/ipc/ipc.h"
-
+// The framing and message verification of palladiond's protocol (K3.c: malformed
+// frames are rejected without a crash; the sanitize build runs this under ASan).
 #include <gtest/gtest.h>
 
-static_assert(__cplusplus >= 202302L, "Palladion builds as C++23");
+#include <cstring>
+#include <random>
 
-TEST(DaemonIpcStub, Links) { EXPECT_EQ(palladion::daemon::ipc::module_name(), "ipc"); }
+#include "palladion/daemon/ipc/frame.h"
+#include "palladion/daemon/ipc/wire.h"
+
+namespace ipc = palladion::daemon::ipc;
+namespace wire = palladion::daemon::wire;
+
+namespace {
+
+std::vector<std::uint8_t> hello_body() {
+  flatbuffers::FlatBufferBuilder fbb;
+  auto hello = wire::CreateHelloDirect(fbb, "00", "11", "test");
+  fbb.Finish(wire::CreateMessage(fbb, wire::Body::Hello, hello.Union()), wire::MessageIdentifier());
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+}  // namespace
+
+TEST(FrameReader, SplitsAStreamFedOneByteAtATime) {
+  const std::vector<std::uint8_t> a{1, 2, 3};
+  const std::vector<std::uint8_t> b(1000, 7);
+  std::vector<std::uint8_t> stream = ipc::encode_frame(ipc::FrameType::Message, a);
+  const auto rb = ipc::encode_frame(ipc::FrameType::Resource, b);
+  stream.insert(stream.end(), rb.begin(), rb.end());
+  const auto empty = ipc::encode_frame(ipc::FrameType::Resource, {});
+  stream.insert(stream.end(), empty.begin(), empty.end());
+
+  ipc::FrameReader reader;
+  std::vector<ipc::Frame> frames;
+  std::string error;
+  for (std::uint8_t byte : stream) {
+    reader.feed(std::span(&byte, 1));
+    ipc::Frame f;
+    while (reader.next(f, error) == ipc::FrameReader::Status::Frame) frames.push_back(std::move(f));
+  }
+  ASSERT_EQ(frames.size(), 3u);
+  EXPECT_EQ(frames[0].type, ipc::FrameType::Message);
+  EXPECT_EQ(frames[0].body, a);
+  EXPECT_EQ(frames[1].type, ipc::FrameType::Resource);
+  EXPECT_EQ(frames[1].body, b);
+  EXPECT_TRUE(frames[2].body.empty());
+  EXPECT_EQ(reader.buffered(), 0u);
+}
+
+TEST(FrameReader, RejectsBadHeadersAndStaysBroken) {
+  struct Case {
+    std::vector<std::uint8_t> header;
+    const char* why;
+  };
+  const Case cases[] = {
+      {{0, 0, 0, 0, 0, 0, 0, 0}, "type 0"},
+      {{0, 0, 0, 0, 3, 0, 0, 0}, "type 3"},
+      {{0, 0, 0, 0, 1, 0, 1, 0}, "reserved byte"},
+      {{0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0}, "a 4 GiB message"},
+      {{0x01, 0x00, 0x00, 0x04, 1, 0, 0, 0}, "a message one byte over the limit"},
+  };
+  for (const Case& c : cases) {
+    ipc::FrameReader reader;
+    reader.feed(c.header);
+    ipc::Frame f;
+    std::string error;
+    EXPECT_EQ(reader.next(f, error), ipc::FrameReader::Status::Malformed) << c.why;
+    EXPECT_FALSE(error.empty()) << c.why;
+    EXPECT_EQ(reader.next(f, error), ipc::FrameReader::Status::Malformed) << c.why;
+  }
+  // A resource frame may be large: the header alone is accepted and waits for its body.
+  ipc::FrameReader reader;
+  reader.feed(std::vector<std::uint8_t>{0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0});
+  ipc::Frame f;
+  std::string error;
+  EXPECT_EQ(reader.next(f, error), ipc::FrameReader::Status::NeedMore);
+}
+
+TEST(VerifyMessage, AcceptsAWellFormedMessage) {
+  const auto body = hello_body();
+  std::string error;
+  const wire::Message* m = ipc::verify_message(body, error);
+  ASSERT_NE(m, nullptr) << error;
+  ASSERT_EQ(m->body_type(), wire::Body::Hello);
+  EXPECT_EQ(m->body_as_Hello()->client()->str(), "test");
+}
+
+TEST(VerifyMessage, RejectsTruncatedCorruptedAndForeignBuffers) {
+  const auto body = hello_body();
+  std::string error;
+  // A prefix fails, or (when only trailing padding is cut) still reads as the original.
+  std::size_t rejected = 0;
+  for (std::size_t n = 0; n < body.size(); ++n) {
+    if (const wire::Message* m = ipc::verify_message(std::span(body.data(), n), error)) {
+      EXPECT_EQ(m->body_as_Hello()->client()->str(), "test") << "prefix of " << n;
+    } else {
+      ++rejected;
+    }
+  }
+  EXPECT_GE(rejected, body.size() - 8);
+  auto foreign = body;
+  foreign[4] = 'X';  // the file identifier
+  EXPECT_EQ(ipc::verify_message(foreign, error), nullptr);
+  auto bad_offset = body;
+  bad_offset[0] = 0xf0;  // the root offset points past the end
+  bad_offset[1] = 0xff;
+  EXPECT_EQ(ipc::verify_message(bad_offset, error), nullptr);
+}
+
+TEST(VerifyMessage, RejectsAMissingOrUnknownBody) {
+  std::string error;
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    wire::MessageBuilder mb(fbb);
+    fbb.Finish(mb.Finish(), wire::MessageIdentifier());
+    EXPECT_EQ(ipc::verify_message(std::span(fbb.GetBufferPointer(), fbb.GetSize()), error), nullptr);
+  }
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    auto hello = wire::CreateHelloDirect(fbb, "00", "11", "test");
+    fbb.Finish(wire::CreateMessage(fbb, static_cast<wire::Body>(200), hello.Union()), wire::MessageIdentifier());
+    EXPECT_EQ(ipc::verify_message(std::span(fbb.GetBufferPointer(), fbb.GetSize()), error), nullptr);
+    EXPECT_NE(error.find("unknown type"), std::string::npos) << error;
+  }
+}
+
+TEST(VerifyMessage, SurvivesRandomAndMutatedBytes) {
+  // Nothing here may crash or read out of bounds (ASan in the sanitize build); every
+  // buffer either verifies or is rejected.
+  std::mt19937 rng(20261207);
+  const auto body = hello_body();
+  std::string error;
+  for (int i = 0; i < 20000; ++i) {
+    std::vector<std::uint8_t> bytes;
+    if (i % 2 == 0) {
+      bytes.resize(rng() % 256);
+      for (auto& b : bytes) b = static_cast<std::uint8_t>(rng());
+      if (bytes.size() >= 8) std::memcpy(bytes.data() + 4, "PLDD", 4);
+    } else {
+      bytes = body;
+      for (int k = 0; k < 4; ++k) bytes[rng() % bytes.size()] = static_cast<std::uint8_t>(rng());
+    }
+    if (const wire::Message* m = ipc::verify_message(bytes, error)) {
+      // A verified message is safe to read in full.
+      if (const auto* h = m->body_as_Hello()) {
+        if (h->build_id()) (void)h->build_id()->str();
+        if (h->client()) (void)h->client()->str();
+      }
+    }
+  }
+}
+
+TEST(Protocol, IdentityIsAHexDigest) {
+  const auto id = ipc::protocol_id();
+  ASSERT_EQ(id.size(), 64u);
+  EXPECT_EQ(id.find_first_not_of("0123456789abcdef"), std::string_view::npos);
+}
