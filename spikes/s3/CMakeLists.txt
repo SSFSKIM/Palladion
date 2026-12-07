@@ -17,7 +17,7 @@ target_include_directories(s3rhi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(S3_VULKAN)
   find_package(Vulkan REQUIRED)
-  target_sources(s3rhi PRIVATE rhi/vulkan/rhi_vk.cpp)
+  target_sources(s3rhi PRIVATE rhi/vulkan/rhi_vk.cpp rhi/vulkan/rhi_vk_video.cpp)
   target_link_libraries(s3rhi PUBLIC Vulkan::Vulkan)
   target_compile_definitions(s3rhi PUBLIC S3_VULKAN=1)
 endif()
@@ -56,3 +56,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp)
   target_include_directories(s3 PRIVATE third_party)
   target_link_libraries(s3 PRIVATE s3rhi)
 endif()
+
+# Zero-copy video encode harness (Linux, NVENC + Vulkan Video): spikes/s3/encode/linux.
+if(S3_VULKAN AND NOT APPLE AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/encode/linux/CMakeLists.txt)
+  add_subdirectory(encode/linux)
+endif()
+

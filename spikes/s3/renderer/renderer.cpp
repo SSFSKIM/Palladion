@@ -167,7 +167,7 @@ void Renderer::createTargets() {
     resEntity_ = ss(Format::R32Uint, "entity", kTexCopySrc);
     resDepth_ = ss(Format::R32Float, "depth");
     ovColor_ = ss(Format::RGBA16Float, "overlay colour");
-    final_ = newTexture({Format::RGBA8Unorm, W, H, 1, kTexRenderAttachment | kTexCopySrc, "final"});
+    final_ = newTexture({Format::RGBA8Unorm, W, H, 1, kTexRenderAttachment | kTexCopySrc | (opt_.encodeHook ? kTexSampled : 0u), "final"});
 
     const uint64_t maxBind = dev_->caps().maxStorageBufferBindingSize;
     const uint64_t pixels = uint64_t(W) * H;
@@ -880,12 +880,26 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         p->draw(3);
         p->end();
     }
-    if (intoTarget_) {
+    if (intoTarget_) {   // enc-mac: the final pass wrote straight into the caller's target
         if (*intoAfter_) {
             mark(e, "handoff");
             (*intoAfter_)(e);
         }
         intoSerial_ = submitAndTime(e, false);
+        opt_.abufBands = stats.abufBands;
+        stats.wallMs = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+        return dev_->errorCount() == 0;
+    }
+    if (opt_.encodeHook) {   // enc-l4: the caller records its conversion pass from final_ and the hand-off
+        mark(e, "encode");
+        opt_.encodeHook(e, final_);
+        stats.finalSerial = submitAndTime(e, true);
+        const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
+        stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
+        stats.edgePixels = r[2];
+        dev_->unmap(smallRead_);
+        stats.edgeOverflow = stats.edgePixels > edgeCapacity_;
+        if (peeling && opt_.layerCap != 0) stats.peelCapExceeded = stats.maxDepthComplexity > opt_.layerCap;
         opt_.abufBands = stats.abufBands;
         stats.wallMs = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
         return dev_->errorCount() == 0;

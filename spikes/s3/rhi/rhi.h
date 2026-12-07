@@ -65,6 +65,8 @@ enum BufferUsage : uint32_t {
     kBufCopySrc  = 1 << 4,
     kBufCopyDst  = 1 << 5,
     kBufReadback = 1 << 6,   // CPU-readable after the writing submission completes (WebGPU MAP_READ|COPY_DST)
+    kBufExport   = 1 << 7,   // device memory another API on this GPU imports (exportMemory; handOff/takeBack)
+    kBufVideoSrc = 1 << 8,   // input of this device's VideoEncoder (NV12 rows, see VideoEncoder::encode)
 };
 enum ShaderStage : uint32_t { kStageVertex = 1, kStageFragment = 2, kStageCompute = 4 };
 
@@ -246,6 +248,12 @@ public:
     virtual void clearBuffer(Buffer* buf, uint64_t offset, uint64_t size) = 0;   // zero-fill; offset and size multiples of 4
     // Records a GPU timestamp after everything recorded so far; no-op when !caps().timestamps.
     virtual void writeTimestamp(uint32_t index) = 0;
+    // Hand-off of a kBufExport buffer to the API that imported it (a video encoder): after everything recorded so far,
+    // its contents become visible to that API once this submission's serial is reached on the exported timeline; the
+    // RHI does not touch it again until takeBack(). takeBack() returns it, and must precede the first later use; the
+    // caller records it only after it has observed that the importing API is done with the buffer.
+    virtual void handOff(Buffer*) {}
+    virtual void takeBack(Buffer*) {}
 };
 
 // ---------------------------------------------------------------------------------------------------------
@@ -259,6 +267,47 @@ struct Caps {
     bool rg32FloatMsaa = false; // RG32Float as a 4x multisampled attachment (never on core WebGPU)
     uint64_t maxStorageBufferBindingSize = 0;
     uint32_t maxColorAttachmentBytesPerSample = 0;  // 0 = unlimited (native)
+    bool memoryExport = false;  // exportMemory / exportTimeline work
+    bool videoEncodeHEVC = false, videoEncodeAV1 = false;   // createVideoEncoder works for that codec
+    uint8_t deviceUUID[16] = {};   // identifies the GPU to an importing API (CUDA: cuDeviceGetUuid)
+};
+
+using SubmitSerial = uint64_t;
+
+// ---------------------------------------------------------------------------------------------------------
+// Video encode: the two seams a hardware encoder needs (see spikes/s3/notes/enc-l4.md)
+// ---------------------------------------------------------------------------------------------------------
+// 1. An encoder outside the RHI on the same GPU (NVENC through CUDA; VideoToolbox through IOSurface on Apple):
+//    a kBufExport buffer's memory and the completion timeline are exported, and each frame is handed off with
+//    CommandEncoder::handOff at the end of the submission that wrote it.
+// 2. An encoder inside the backend (Vulkan Video): Device::createVideoEncoder, fed with kBufVideoSrc buffers.
+struct ExportedMemory {
+    int fd = -1;               // Linux: opaque fd, owned by the caller (the importer consumes it)
+    uint64_t size = 0;         // allocation size the importer must state
+    bool dedicated = false;    // the allocation is dedicated to this buffer
+};
+
+enum class VideoCodec { HEVC, AV1 };
+struct VideoEncoderDesc {
+    VideoCodec codec = VideoCodec::HEVC;
+    uint32_t width = 0, height = 0;   // picture size; the encoder pads to its coding-block size internally
+    uint32_t fps = 60;
+    uint32_t gop = 60;                // key-frame period; the frames in between are P frames with one reference
+    uint32_t qp = 22;                 // constant quantiser: HEVC QP, AV1 base_q_idx
+    uint32_t quality = 0;             // implementation quality level, 0 = fastest
+    uint32_t maxInFlight = 4;         // encodes queued before encode() blocks
+};
+// Input: 8-bit BT.709 limited-range Y'CbCr 4:2:0, NV12 layout in a kBufVideoSrc buffer: `height` rows of Y, then
+// height/2 rows of interleaved Cb,Cr, every row `pitch` bytes (a multiple of 256).
+class VideoEncoder {
+public:
+    virtual ~VideoEncoder() = default;
+    // Queues the encode of one frame once submission `ready` (which wrote src) has completed; the wait is on the GPU.
+    // src must not be rewritten until receive() has returned this frame. Thread: any one thread at a time.
+    virtual bool encode(Buffer* src, uint32_t pitch, SubmitSerial ready) = 0;
+    // The oldest queued frame's bitstream (HEVC: Annex B; AV1: the OBUs of one temporal unit), parameter sets or
+    // sequence header included on key frames. Blocks until it is done. False when nothing is queued or on error.
+    virtual bool receive(std::vector<uint8_t>& out) = 0;
 };
 
 struct MemoryStats {
@@ -267,8 +316,6 @@ struct MemoryStats {
     uint64_t peakTextureBytes = 0, peakBufferBytes = 0;
     uint64_t driverBytes = 0;        // what the driver reports for this device, when it can (0 otherwise)
 };
-
-using SubmitSerial = uint64_t;
 
 // Memory owned outside the device that another engine of the machine reads without a copy: the hardware video
 // encoder's input surfaces. Metal: `handle` is an IOSurfaceRef and `plane` one of its planes.
@@ -315,7 +362,7 @@ public:
     // Recording and submission. The encoder is consumed by submit().
     virtual CommandEncoder* beginCommands() = 0;
     virtual SubmitSerial submit(CommandEncoder*) = 0;
-    virtual void wait(SubmitSerial) = 0;          // blocks until that submission and all earlier ones completed
+    virtual void wait(SubmitSerial) = 0;          // blocks until that submission and all earlier ones completed; any thread
     // Calls fn on a device-owned thread once that submission and all earlier ones completed, without blocking the
     // caller: the hand-off of a finished frame to a consumer outside the GPU queue (the hardware encoder). fn must not
     // call into the Device. Callbacks run one at a time, each once, in no promised order across serials (a consumer that
@@ -333,12 +380,19 @@ public:
     // Number of validation or device errors the backend observed so far (Vulkan validation layer messages,
     // Metal API validation or command-buffer errors, WebGPU uncaptured errors). A conformance run requires 0.
     virtual uint32_t errorCount() = 0;
+
+    // Video encode (see the section above). Null / false when the device was not created for it.
+    virtual bool exportMemory(Buffer*, ExportedMemory&) { return false; }   // a new fd per call
+    virtual int exportTimeline() { return -1; }   // fd of the timeline semaphore whose value is the SubmitSerial
+    virtual VideoEncoder* createVideoEncoder(const VideoEncoderDesc&) { return nullptr; }
 };
 
 struct DeviceOptions {
     bool validation = true;     // Vulkan: Khronos validation + synchronization validation when the layer is present
     const char* adapterHint = "";  // Vulkan: substring of the wanted device name ("" = first discrete, else first)
     bool timestamps = true;     // false: caps().timestamps is false (no GPU timing, so callers that wait to read timestamps do not)
+    bool exportMemory = false;  // Vulkan: external memory and semaphore fds; the completion timeline is exportable
+    bool videoEncode = false;   // Vulkan: a video encode queue and the H.265 / AV1 encode extensions
 };
 
 // Each backend translation unit defines one of these; a build links the ones its platform has.
