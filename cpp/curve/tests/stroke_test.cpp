@@ -353,11 +353,11 @@ TEST(Stroke, CuspsAwayFromBisectionPointsStayFiniteAndTrue) {
   expect_true_stroke(Curve{{{8, 5}, {11, 8}, {9, 6}}}, 2, tol, "a slanted straight quadratic");
   expect_true_stroke(Curve{{{0, 0}, {6, 0}, {-2, 0}, {3, 0}}}, 1.5, tol, "a straight cubic with two cusps");
   // Cubics with an exact interior cusp, (a s^2, b s^3) for s = k t - j in integer control points,
-  // one of them turned 45 degrees and scaled: each side ends on its one-sided tangent and the
+  // one of them turned 45 degrees and scaled by a power of two: each side ends on its one-sided tangent and the
   // outline crosses the cusp straight.
   const std::pair<Curve, const char*> cubics[] = {
       {Curve{{{1, -1}, {-1, 2}, {0, -4}, {4, 8}}}, "cusp at t = 1/3"},
-      {Curve{{{20, 4}, {-20, 4}, {15, -21}, {0, 54}}}, "cusp at t = 2/5, turned"},
+      {Curve{{{5, 1}, {-5, 1}, {3.75f, -5.25f}, {0, 13.5f}}}, "cusp at t = 2/5, turned"},
   };
   for (const auto& [c, what] : cubics) {
     expect_true_stroke(c, 1.2, tol, what);
