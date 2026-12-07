@@ -158,15 +158,19 @@ typedef struct PldTsRequest {
  *     at the wrap width the leaf was given, with every length multiplied by scale in
  *     float (one rounding each).
  *   - A text leaf wraps at its solved content-box width divided by scale, which is that
- *     width in its own em. A solved content width of 0 wraps as a version-4 leaf does (at
- *     every break opportunity); the equality with a standalone request holds for a
- *     positive width.
+ *     width in its own em. The equality with a standalone request holds when that width
+ *     is positive and finite. At the two ends: a solved width of 0, or a positive one
+ *     that rounds to 0 in the leaf's em, wraps as a version-4 leaf at width 0 does (at
+ *     every break opportunity); one that overflows to infinity in the leaf's em sets the
+ *     leaf unwrapped.
  *   - The node's style (padding, margin, width and the rest) stays in tree em.
  *   - Scale changes no identity at the same effective wrap width: items keep their
  *     outlines, order, source ranges and syntax nodes. A text leaf whose effective width
  *     changes may break differently, as the same request alone would at that width.
- *   - A scale that is zero, negative or not finite, or the flag on a node without a
- *     leaf, is PLD_TS_ERR_INVALID.
+ *   - A scale outside 1/65536 to 65536 (2^-16 to 2^16; zero, negative and not finite
+ *     included), or the flag on a node without a leaf, is PLD_TS_ERR_INVALID. The range
+ *     bounds what a scale adds to a size, so a scale alone cannot overflow the sums a
+ *     flex or grid container forms.
  *
  * PLD_TS_NODE_BASELINE, on a sized box (no leaf and no children): its first baseline is
  *   `baseline` tree em below the top of its border box, the reference

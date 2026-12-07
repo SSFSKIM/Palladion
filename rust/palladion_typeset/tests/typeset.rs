@@ -1595,17 +1595,51 @@ fn a_scaled_leaf_at_zero_width_wraps_as_a_version_4_leaf() {
 }
 
 #[test]
-fn scales_near_the_float_limits_lay_out() {
-    // the smallest positive scale: a width in the leaf's own em overflows, and the leaf
-    // is set unwrapped
-    let tiny = f32::from_bits(1);
-    let b = layout(vec![node(None, "display: flex; width: 1em", None), scaled(0, "", text("m m"), tiny)]);
-    assert!(b[1].content.is_some() && b[1].width.is_finite(), "{b:?}");
-    // a huge scale: the leaf's intrinsic width saturates instead of overflowing, and flex
-    // still shrinks it to its row
-    let b = layout(vec![node(None, "display: flex; width: 1em", None), scaled(0, "min-width: 0em", text("m m"), 1.8e38)]);
-    assert!(b[1].width.is_finite() && b[1].width <= 1.0 + 1e-6, "{:?}", b[1]);
-    assert!(b[1].content.is_some());
+fn scale_is_limited_to_a_range_whose_sums_stay_finite() {
+    let first = |nodes: Vec<LayoutNode>| typeset_batch(&[Request::Layout(nodes)]).results.into_iter().next().unwrap();
+    let row = || node(None, "display: flex; width: 1em", None);
+    // past the range: refused, saying why
+    for s in [1.8e38f32, 65536.0 * 2.0, 1.0 / 131072.0, f32::from_bits(1)] {
+        let r = first(vec![row(), scaled(0, "min-width: 0em", text("m m"), s), scaled(0, "min-width: 0em", text("m m"), s)]);
+        assert!(matches!(r, Err(ref e) if e.kind == ErrorKind::Invalid && e.message.contains("65536")), "scale {s}: {r:?}");
+    }
+    // at its ends: two leaves shrink into a 1-em row, and one fits a 0.5-em grid track,
+    // with every box finite
+    for s in [65536.0f32, 1.0 / 65536.0] {
+        let b = layout(vec![row(), scaled(0, "min-width: 0em", text("m m"), s), scaled(0, "min-width: 0em", text("m m"), s)]);
+        assert!(b.iter().all(|b| b.width.is_finite() && b.height.is_finite() && b.top.is_finite()), "scale {s}: {b:?}");
+        assert!(b[1].width + b[2].width <= 1.0 + 1e-6, "scale {s}: {b:?}");
+        let g = layout(vec![node(None, "display: grid; grid-template-columns: 0.5em", None), scaled(0, "min-width: 0em", text("m m"), s)]);
+        assert!(g.iter().all(|b| b.width.is_finite() && b.height.is_finite()), "scale {s}: {g:?}");
+        assert!(close(g[1].width, 0.5, 1e-6), "scale {s}: {g:?}");
+    }
+}
+
+#[test]
+fn a_scaled_leaf_at_the_ends_of_its_own_em() {
+    // a positive width that rounds to 0 in the leaf's em wraps at every break, as 0 does
+    let tiny_width = format!("width: 0.{}1em", "0".repeat(40));
+    let (b, _, o) = layout_and(
+        vec![
+            node(None, "display: flex; align-items: flex-start", None),
+            scaled(0, &tiny_width, text("a b c"), 65536.0),
+            node(Some(0), "width: 0em", Some(text("a b c"))),
+        ],
+        vec![],
+    );
+    assert!(b[1].width > 0.0, "{:?}", b[1]);
+    let narrow = b[2].content.as_ref().unwrap();
+    assert!(narrow.depth > 1.5, "three lines");
+    assert_eq!(bits(b[1].content.as_ref().unwrap(), &o), bits(&times(narrow, 65536.0), &o));
+    // a width that overflows in the leaf's em sets it unwrapped
+    let huge_width = format!("width: 1{}em", "0".repeat(34));
+    let s = 1.0 / 65536.0;
+    let (b, alone, o) = layout_and(
+        vec![node(None, "display: flex; align-items: flex-start", None), scaled(0, &huge_width, text("a b c"), s)],
+        vec![Request::Text(text_req("a b c"))],
+    );
+    assert!(b[1].width > 1e33, "{:?}", b[1]);
+    assert_eq!(bits(b[1].content.as_ref().unwrap(), &o), bits(&times(&alone[0], s), &o));
 }
 
 #[test]

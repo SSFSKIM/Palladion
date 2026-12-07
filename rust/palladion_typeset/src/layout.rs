@@ -57,6 +57,11 @@ fn invalid(msg: impl Into<String>) -> TsError {
     TsError::new(ErrorKind::Invalid, msg)
 }
 
+/// The range of a leaf's scale (Y6): a scale can move a size by at most 2^16 either
+/// way, so it cannot by itself overflow the sums a flex or grid container forms.
+pub const MIN_SCALE: f32 = 1.0 / 65536.0;
+pub const MAX_SCALE: f32 = 65536.0;
+
 /// Taffy lays a tree out recursively, one stack frame chain per level: deeper trees are
 /// refused (a layout this deep is not a layout an author means).
 pub const MAX_LAYOUT_DEPTH: usize = 64;
@@ -92,8 +97,8 @@ pub(crate) fn solve(nodes: &[LayoutNode]) -> Result<Vec<(LayoutBox, Option<Types
             if n.leaf.is_none() {
                 return Err(invalid(format!("node {i}: a scale is a leaf's, and node {i} has no content")));
             }
-            if !(s.is_finite() && s > 0.0) {
-                return Err(invalid(format!("node {i}: scale {s} is not a positive finite number")));
+            if !(MIN_SCALE..=MAX_SCALE).contains(&s) {
+                return Err(invalid(format!("node {i}: scale {s} is outside 1/65536 to 65536")));
             }
         }
         if let Some(b) = n.baseline {
