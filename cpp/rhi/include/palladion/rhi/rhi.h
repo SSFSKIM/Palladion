@@ -608,6 +608,8 @@ struct DeviceOptions {
     bool spirvCrossMsl = false;
 };
 
+// Autorelease pools: the Metal backend manages them itself, around every call that reaches Objective-C and on every
+// thread or queue it owns or hands a block to, so callers need none on any thread.
 class Device {
 public:
     virtual ~Device() = default;
