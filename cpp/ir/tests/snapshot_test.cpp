@@ -419,6 +419,19 @@ TEST(ValidateSnapshot, ValuesAFrameCannotShowHoldOneValue) {
   EXPECT_EQ(paths(pack(g), 4), Paths{});
 }
 
+TEST(ValidateSnapshot, AStrokedDrawHoldsNonZero) {
+  S::FrameSnapshotT f = snapshot(Shape{});
+  auto& draw = *f.tier1->cards[0]->draws[0];
+  ASSERT_TRUE(draw.stroke);
+  draw.fill_rule = S::FillRule::EvenOdd;
+  EXPECT_EQ(paths(pack(f), 4), Paths{"tier1.cards[0].draws[0].fill_rule"});
+  draw.fill_rule = S::FillRule::NonZero;
+  EXPECT_EQ(paths(pack(f), 4), Paths{});
+  draw.stroke.reset();  // unstroked: either rule is a frame's
+  draw.fill_rule = S::FillRule::EvenOdd;
+  EXPECT_EQ(paths(pack(f), 4), Paths{});
+}
+
 /// Each required field, removed alone, is refused under its path.
 TEST(ValidateSnapshot, RequiredFieldsAreNamed) {
   using Edit = void (*)(S::FrameSnapshotT&);

@@ -32,11 +32,12 @@
 //
 // Values a frame cannot show hold one value too (zero is +0.0): a camera step's
 // unused parameter (ortho_height when perspective, vertical_fov when orthographic)
-// is zero; a stroke's miter_limit is its default unless its join is Miter. No
-// radiometric domain is Inherit: a snapshot holds resolved values. A bool is stored
-// as 0 or 1. Every enum holds one of its listed values and every union one of its
-// listed members with its value: a value or member appended to the schema is refused
-// until `validate_snapshot` learns it.
+// is zero; a stroke's miter_limit is its default unless its join is Miter, and a
+// stroked Draw2D's fill_rule is NonZero. No radiometric domain is Inherit: a
+// snapshot holds resolved values. A bool is stored as 0 or 1. Every enum holds one
+// of its listed values and every union one of its listed members with its value: a
+// value or member appended to the schema is refused until `validate_snapshot`
+// learns it.
 //
 // `validate_snapshot` (palladion/ir/snapshot.h) refuses any other form.
 //
