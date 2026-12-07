@@ -152,7 +152,7 @@ struct PolylineWriter {
   void lift() { open = false; }
 };
 
-/// The first `segments` uniform samples of [t0, t1], both ends included.
+/// Sample i of n uniform steps from a to b (i = n is b only up to rounding: callers pass b itself).
 double lerp(double a, double b, std::uint32_t i, std::uint32_t n) { return a + (b - a) * (double(i) / double(n)); }
 
 constexpr std::uint32_t kCurveSegments = 64;  // uniform segments per continuous piece
