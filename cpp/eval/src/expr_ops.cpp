@@ -2,7 +2,8 @@
 //
 // Value rules are the f64 semantics of ExprIR, and they are NumPy's where the
 // tracer maps a NumPy function onto an op (IEEE arithmetic, C's libm, NaN-propagating
-// minimum and maximum with -0 below +0). Interval rules enclose what the value rules
+// minimum and maximum). NumPy leaves the sign of min/max over an equal pair of zeros
+// to the host (x86 returns the second operand); the table fixes -0 below +0. Interval rules enclose what the value rules
 // produce over a box: correctly rounded operations (+ - * / sqrt, floor, abs, min,
 // max) are monotone under rounding, so their endpoint results bound every point's;
 // libm results are widened outward by two ulps unless the operand is a point, which
@@ -655,7 +656,8 @@ Interval i_ceil(const Interval* x, const OpContext&) {
 }
 Err b_zero(const Dual*, const Err*, const Dual&, const OpContext&) { return {}; }
 
-// NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller.
+// NumPy's minimum and maximum: NaN propagates; at equal values -0 is the smaller
+// (fixed here; NumPy's own choice for zeros differs by host).
 bool min_picks_first(double a, double b) { return a < b || (a == b && std::signbit(a)); }
 bool max_picks_first(double a, double b) { return b < a || (a == b && !std::signbit(a)); }
 

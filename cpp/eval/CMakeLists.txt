@@ -12,3 +12,24 @@ pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp
   DEPS pld_eval pld_eval_testing)
+
+# The closed-package slider test (K1.b): the SDK writes the package in a fixture
+# step, and the test reads it in a process with no Python (none on its PATH).
+add_executable(pld_eval_slider_test tests/slider_test.cpp)
+target_compile_options(pld_eval_slider_test PRIVATE -Wall -Wextra)
+target_link_libraries(pld_eval_slider_test PRIVATE pld_eval GTest::gtest)
+set(_slider "${CMAKE_CURRENT_BINARY_DIR}/slider.pldn")
+add_test(NAME pld_eval_slider_package
+  COMMAND "${PALLADION_PYTHON3}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/py/slider_scene.py"
+          --pld-ir $<TARGET_FILE:pld-ir> --out "${_slider}")
+set_tests_properties(pld_eval_slider_package PROPERTIES
+  FIXTURES_SETUP slider_package ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
+add_test(NAME pld_eval_slider COMMAND pld_eval_slider_test "${_slider}")
+set_tests_properties(pld_eval_slider PROPERTIES FIXTURES_REQUIRED slider_package ENVIRONMENT "PATH=")
+
+# The Python side of the table: the tracer's ops, NumPy faithfulness, constant
+# evaluation and the build's binding-time diagnostics, through pld-ir.
+add_test(NAME pld_eval_python
+  COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
+set_tests_properties(pld_eval_python PROPERTIES
+  ENVIRONMENT "PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python")

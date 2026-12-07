@@ -475,20 +475,47 @@ def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
 _f = np.float64
 
 
+# The table's Min and Max (cpp/eval expr_ops): NaN propagates and -0 is below +0.
+# np.minimum itself is host-dependent on signed zeros (x86 returns the second operand
+# of an equal pair), so a constant would read differently on different hosts.
 def _min(a, b):
-    return np.minimum(_f(a), _f(b))
+    a, b = _f(a), _f(b)
+    if np.isnan(a) or np.isnan(b):
+        return a if np.isnan(a) else b
+    return a if a < b or (a == b and np.signbit(a)) else b
 
 
 def _max(a, b):
-    return np.maximum(_f(a), _f(b))
+    a, b = _f(a), _f(b)
+    if np.isnan(a) or np.isnan(b):
+        return a if np.isnan(a) else b
+    return a if a > b or (a == b and not np.signbit(a)) else b
+
+
+def _libm() -> dict[int, Callable]:
+    """The C library's functions, which the table's value rules call: NumPy's own
+    vector paths differ from them in corners (x86 np.power gives NaN for (-inf, 0.5)
+    on long arrays, libm +inf) and by ulps, and a constant read here must be the
+    value the renderer computes."""
+    import ctypes
+    import ctypes.util
+
+    lib = ctypes.CDLL(ctypes.util.find_library("m"))
+    out = {}
+    for op, name, arity in [(Op.Pow, "pow", 2), (Op.Sin, "sin", 1), (Op.Cos, "cos", 1), (Op.Tan, "tan", 1),
+                            (Op.Asin, "asin", 1), (Op.Acos, "acos", 1), (Op.Atan, "atan", 1),
+                            (Op.Atan2, "atan2", 2), (Op.Sinh, "sinh", 1), (Op.Cosh, "cosh", 1),
+                            (Op.Tanh, "tanh", 1), (Op.Exp, "exp", 1), (Op.Log, "log", 1)]:
+        fn = getattr(lib, name)
+        fn.restype, fn.argtypes = ctypes.c_double, [ctypes.c_double] * arity
+        out[op] = (lambda f: lambda *a: _f(f(*map(float, a))))(fn)
+    return out
 
 
 _EVAL = {
     Op.Add: lambda a, b: _f(a) + _f(b), Op.Sub: lambda a, b: _f(a) - _f(b), Op.Mul: lambda a, b: _f(a) * _f(b),
     Op.Div: lambda a, b: np.true_divide(_f(a), _f(b)), Op.Neg: lambda a: -_f(a),
-    Op.Pow: lambda a, b: np.power(_f(a), _f(b)),
-    Op.Sin: np.sin, Op.Cos: np.cos, Op.Tan: np.tan, Op.Asin: np.arcsin, Op.Acos: np.arccos, Op.Atan: np.arctan,
-    Op.Atan2: np.arctan2, Op.Sinh: np.sinh, Op.Cosh: np.cosh, Op.Tanh: np.tanh, Op.Exp: np.exp, Op.Log: np.log,
+    **_libm(),
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),

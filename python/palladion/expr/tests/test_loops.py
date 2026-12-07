@@ -85,10 +85,11 @@ def test_a_leaked_loop_variable_is_refused() -> None:
 
 
 def test_constant_evaluation_follows_the_table() -> None:
-    # NaN-propagating minimum and maximum, -0 below +0 (NumPy's), IEEE division, and
+    # NaN-propagating minimum and maximum, -0 below +0 on every host, IEEE division, and
     # domain errors as NaN rather than Python exceptions.
     assert math.isnan(float(E.minimum(math.nan, 1.0))) and math.isnan(float(E.maximum(1.0, math.nan)))
-    assert math.copysign(1, float(E.minimum(0.0, -0.0))) == -1
+    for a, b in ((0.0, -0.0), (-0.0, 0.0)):
+        assert math.copysign(1, float(E.minimum(a, b))) == -1 and math.copysign(1, float(E.maximum(a, b))) == 1
     assert float(E.const(1.0) / 0.0) == math.inf
     assert math.isnan(float(E.sqrt(-1.0))) and math.isnan(float(E.const(-8.0) ** (1 / 3)))
     assert float(E.log(0.0)) == -math.inf
