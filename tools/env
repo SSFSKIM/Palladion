@@ -7,6 +7,7 @@
 #   tools/env --print               print `export` lines (eval "$(tools/env --print)")
 #   tools/env --install-dir         print this lock's install directory
 #   tools/env --lock-hash           print this lock's hash
+#   tools/env --program-path [dir]  print the install's program directories
 #
 # The install is $PALLADION_DEPS/<platform>/<lock hash>, made by tools/bootstrap.
 # This file is the one implementation of the lock hash: bootstrap and the CMake
@@ -44,6 +45,22 @@ case "${1:-}" in
   --install-dir) echo "$install_dir"; exit 0 ;;
   --lock-hash) lock_hash; exit 0 ;;
   --platform) echo "$platform"; exit 0 ;;
+  --program-path)
+    # The program directories of this lock's install (or of the install given),
+    # one per line: its PATH entries, then each prefix's bin/. The toolchain
+    # searches them before the caller's PATH.
+    view="${2:-$install_dir}"
+    [ -f "$view/env.sh" ] || {
+      echo "tools/env: no dependency install at $view (run tools/bootstrap)" >&2; exit 1; }
+    (
+      set -f; PATH=""; CMAKE_PREFIX_PATH=""
+      # shellcheck disable=SC1091
+      . "$view/env.sh"
+      IFS=:
+      for d in $PATH; do if [ -n "$d" ]; then printf '%s\n' "$d"; fi; done
+      for p in $CMAKE_PREFIX_PATH; do if [ -d "$p/bin" ]; then printf '%s\n' "$p/bin"; fi; done
+    )
+    exit 0 ;;
 esac
 
 export PALLADION_ROOT="$root"
@@ -73,5 +90,5 @@ if [ "${1:-}" = "--print" ]; then
   exit 0
 fi
 
-[ $# -gt 0 ] || { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 exec "$@"
