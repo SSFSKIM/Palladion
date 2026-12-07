@@ -547,3 +547,29 @@ fn a_character_no_linked_face_has_is_an_error() {
     let fonts = fonts_of(Request::Math("\\text{\u{03a9}\u{03b1}}"));
     assert_eq!(fonts, ["LMRoman10-Regular", "PalladionMath-Regular"]);
 }
+
+/// The glyph ids a one-request batch draws, in item order.
+fn glyph_ids(req: Request) -> Vec<Option<u16>> {
+    let b = typeset_batch(&[req]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+    c.items.iter().map(|it| b.outlines[it.outline as usize].glyph).collect()
+}
+
+#[test]
+fn text_mode_quotes_and_dashes_are_texs_ligatures() {
+    // `\text{}` draws exactly what text holding the characters TeX's ligatures make draws
+    for (tex, chars) in [
+        (r"\text{it's}", "it\u{2019}s"),
+        (r"\text{``quoted''}", "\u{201c}quoted\u{201d}"),
+        (r"\text{`x'}", "\u{2018}x\u{2019}"),
+        (r"\text{a--b---c}", "a\u{2013}b\u{2014}c"),
+    ] {
+        assert_eq!(glyph_ids(Request::Math(tex)), glyph_ids(Request::Text(text_req(chars))), "{tex}");
+    }
+    // `''` is one character, and its source is both apostrophes
+    let tex = r"x \text{a ''}";
+    let c = math(tex);
+    assert_eq!(c.items.len(), 3);
+    assert_eq!(source(tex, &c, 2), "''");
+    assert_eq!(c.syntax[c.items[2].node as usize].kind, "TokenApostrophe");
+}

@@ -81,6 +81,9 @@ const KINDS: &[&str] = &[
 
 struct Builder<'a> {
     om: &'a OffsetMap,
+    /// Text-mode `''` ligatures (CST ranges): each is one apostrophe node spanning both
+    /// tokens, as the emitter wrote one character for them.
+    ligatures: &'a [(u32, u32)],
     tree: Tree,
 }
 
@@ -141,7 +144,11 @@ impl Builder<'_> {
                     self.push(me, c, self.src(c), "Char");
                 }
             }
+            El::Token(t) if t.kind() == K::TokenApostrophe && self.ligatures.iter().any(|l| l.0 < cst.0 && l.1 == cst.1) => {
+                // the second apostrophe of a ligature: the first one's node holds it
+            }
             El::Token(t) => {
+                let cst = self.ligatures.iter().find(|l| l.0 == cst.0).copied().unwrap_or(cst);
                 self.push(parent, cst, self.src(cst), kind_name(t.kind()));
             }
             El::Node(n) if n.kind() == K::ItemAttachComponent => self.attach(n, parent, cst),
@@ -196,8 +203,8 @@ impl Builder<'_> {
 }
 
 /// Build the node table of a parsed equation (pre-order: parents precede children).
-pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, source_len: u32) -> Tree {
-    let mut b = Builder { om, tree: Tree { nodes: Vec::new(), index: HashMap::new() } };
+pub(crate) fn build(root: &SyntaxNode, om: &OffsetMap, ligatures: &[(u32, u32)], source_len: u32) -> Tree {
+    let mut b = Builder { om, ligatures, tree: Tree { nodes: Vec::new(), index: HashMap::new() } };
     b.element(&El::Node(root.clone()), NONE);
     // the root holds the whole source, whatever order macros put its pieces in
     if let Some(r) = b.tree.nodes.first_mut() {
