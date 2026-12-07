@@ -310,6 +310,22 @@ class F32Eval {
       case ExprOp::Exp: { const float e = std::exp(A.v); un(e, e); } break;
       case ExprOp::Log: un(std::log(A.v), 1 / A.v); break;
       case ExprOp::Sqrt: { const float r = std::sqrt(A.v); un(r, 0.5f / r); } break;
+      case ExprOp::Asin: un(std::asin(A.v), 1 / std::sqrt(1 - A.v * A.v)); break;
+      case ExprOp::Acos: un(std::acos(A.v), -1 / std::sqrt(1 - A.v * A.v)); break;
+      case ExprOp::Atan: un(std::atan(A.v), 1 / (1 + A.v * A.v)); break;
+      case ExprOp::Sinh: un(std::sinh(A.v), std::cosh(A.v)); break;
+      case ExprOp::Cosh: un(std::cosh(A.v), std::sinh(A.v)); break;
+      case ExprOp::Tanh: { const float t = std::tanh(A.v); un(t, 1 - t * t); } break;
+      case ExprOp::Pow:  // r' = r (b a' / a + b' ln a)
+        o.v = std::pow(A.v, B.v);
+        for (int t = 0; t < 2; ++t)
+          o.d[t] = o.v * ((A.d[t] == 0 ? 0 : B.v * A.d[t] / A.v) + (B.d[t] == 0 ? 0 : B.d[t] * std::log(A.v)));
+        break;
+      case ExprOp::Atan2: {  // r' = (x y' - y x') / (x^2 + y^2)
+        o.v = std::atan2(A.v, B.v);
+        const float q = B.v * B.v + A.v * A.v;
+        for (int t = 0; t < 2; ++t) o.d[t] = (B.v * A.d[t] - A.v * B.d[t]) / q;
+      } break;
       case ExprOp::Abs: un(std::fabs(A.v), A.v < 0 ? -1.0f : 1.0f); break;
       case ExprOp::Floor: o.v = std::floor(A.v); break;
       case ExprOp::Ceil: o.v = std::ceil(A.v); break;
@@ -413,6 +429,63 @@ TEST(F32Bound, JointErrorsAndTangentOverflow) {
   p->bound(Point{0, {}, zero}, v, err);
   EXPECT_EQ(v[1].d[0], 1e40);
   EXPECT_TRUE(err[1].unbounded);
+}
+
+/// Cancellation can leave an f32 tangent where f64's is zero: a = 2 + c with
+/// c = (1e8 x + x) - 1e8 x - x has f64 tangent 0 and f32 tangent -1 at x = 0. Every
+/// nonlinear op after it must bound the f32 tangent (no zero-tangent shortcut while
+/// the tangent's error is nonzero).
+TEST(F32Bound, ACancelledTangentThroughEachNonlinearOp) {
+  Builder b;
+  const E x = b.param(0);
+  const E a = 2.0 + ((b.constant(1e8) * x + x) - b.constant(1e8) * x - x);
+  const E one = b.constant(1);
+  struct Case {
+    const char* what;
+    E e;
+  };
+  const Case cases[] = {
+      {"pow(a, 2)", pow(a, b.constant(2))},
+      {"pow(2, a)", pow(b.constant(2), a)},
+      {"atan2(a, 1)", b.op(ExprOp::Atan2, a, one)},
+      {"atan2(1, a)", b.op(ExprOp::Atan2, one, a)},
+      {"a * a", a * a},
+      {"1 / a", 1.0 / a},
+      {"sin", sin(a)},
+      {"cos", cos(a)},
+      {"tan", tan(a * 0.5)},
+      {"asin", b.op(ExprOp::Asin, a * 0.3)},
+      {"acos", b.op(ExprOp::Acos, a * 0.3)},
+      {"atan", b.op(ExprOp::Atan, a)},
+      {"sinh", b.op(ExprOp::Sinh, a)},
+      {"cosh", b.op(ExprOp::Cosh, a)},
+      {"tanh", b.op(ExprOp::Tanh, a)},
+      {"exp", exp(a)},
+      {"log", log(a)},
+      {"sqrt", sqrt(a)},
+      {"abs", abs(a - 2.0)},
+      {"min", min(a, b.constant(2))},
+      {"max", max(a, b.constant(2))},
+  };
+  for (const Case& k : cases) {
+    std::string error;
+    const std::uint32_t out[1] = {k.e.id};
+    auto p = Program::compile(b.graph, out, 1, 0, error);
+    ASSERT_TRUE(p) << k.what << ": " << error;
+    const double at[1] = {0.0};
+    std::vector<Dual> v(1);
+    std::vector<Err> err(1);
+    p->bound(Point{0, {}, at}, v, err);
+    const F32Eval f(b.graph, 0, at);
+    EXPECT_FALSE(err[0].unbounded) << k.what;
+    EXPECT_GT(err[0].d[0], 0.0) << k.what << ": f32 tangent " << f[k.e.id].d[0] << ", f64 " << v[0].d[0];
+    int unbounded = 0, checked = 0;
+    for (int i = -50; i <= 50; ++i) {
+      const double pt[1] = {i / 1000.0};
+      checked += check_bound(b.graph, out, *p, 0, pt, 1, unbounded, k.what);
+    }
+    EXPECT_GT(checked, 0) << k.what;
+  }
 }
 
 TEST(F32Bound, HoldsForAnF32EvaluationOnTheCpu) {

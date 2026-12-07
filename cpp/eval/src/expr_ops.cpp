@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <utility>
 
 namespace palladion::eval {
 
@@ -189,6 +190,24 @@ Err unbounded() {
 bool has_tangent(const Dual& a) {
   for (double d : a.d)
     if (d != 0) return true;
+  return false;
+}
+
+/// Whether the f32 tangent may be nonzero: a zero f64 tangent with an error is not
+/// a zero f32 tangent (cancellation leaves one behind).
+bool may_vary(const Dual& a, const Err& e) {
+  if (has_tangent(a)) return true;
+  for (double d : e.d)
+    if (d != 0) return true;
+  return false;
+}
+/// Whether f32 holds exactly this value, with zero tangents.
+bool exact(const Dual& a, const Err& e) { return e.v == 0 && !may_vary(a, e); }
+
+/// Whether tangent `i` may be nonzero in f32 for any operand.
+bool may_vary_at(int i, std::initializer_list<std::pair<const Dual*, const Err*>> operands) {
+  for (const auto& [x, e] : operands)
+    if (x->d[i] != 0 || e->d[i] != 0) return true;
   return false;
 }
 
@@ -430,10 +449,10 @@ Err b_pow(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   // reach rather than linearized: |y' - y| <= ey, so |r' - r| <= |r| (e^ey - 1).
   const Dual &A = x[0], &B = x[1];
   const Err &EA = e[0], &EB = e[1];
-  if (B.v == 0 && EB.v == 0 && !has_tangent(B)) return {};  // a^0 = 1 for every a
-  if (A.v == 0 && EA.v == 0 && !has_tangent(A) && B.v - EB.v > 0) return {};  // 0^b = 0 for every b > 0
+  if (B.v == 0 && exact(B, EB)) return {};  // a^0 = 1 for every a
+  if (A.v == 0 && exact(A, EA) && B.v - EB.v > 0) return {};  // 0^b = 0 for every b > 0
   if (std::fabs(A.v) <= EA.v) return unbounded();  // the base may reach zero: log's pole
-  if (A.v < 0 && (EB.v > 0 || has_tangent(B))) return unbounded();  // a negative base needs an exact integer exponent
+  if (A.v < 0 && (EB.v > 0 || may_vary(B, EB))) return unbounded();  // a negative base needs an exact integer exponent
   const double aa = std::fabs(A.v), low = aa - EA.v, la = std::log(aa), ar = std::fabs(r.v);
   const double dl = EA.v / low;                      // |ln|a'| - ln|a||
   const double lm = std::fabs(la) + dl;              // max |ln|a'||
@@ -446,7 +465,7 @@ Err b_pow(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   Err o;
   o.v = ar * rel;
   for (int i = 0; i < kTangents; ++i) {
-    if (A.d[i] == 0 && B.d[i] == 0) continue;
+    if (!may_vary_at(i, {{&A, &EA}, {&B, &EB}})) continue;  // zero in f64 and in f32
     // r' = r g, g = b a_d / a + b_d ln|a|; |g' - g| over the reach:
     const double g = std::fabs(B.v * A.d[i] / A.v) + std::fabs(B.d[i] * la);
     const double eg = (EB.v * (std::fabs(A.d[i]) + EA.d[i]) + std::fabs(B.v) * EA.d[i]) / low +
@@ -625,7 +644,7 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   const double smin = gx * gx + gy * gy, mx = std::fabs(X.v) + EX.v, my = std::fabs(Y.v) + EY.v;
   const double es = 2 * std::fabs(X.v) * EX.v + EX.v * EX.v + 2 * std::fabs(Y.v) * EY.v + EY.v * EY.v + 2 * kU * (mx * mx + my * my);
   for (int i = 0; i < kTangents; ++i) {
-    if (X.d[i] == 0 && Y.d[i] == 0) continue;
+    if (!may_vary_at(i, {{&X, &EX}, {&Y, &EY}})) continue;  // zero in f64 and in f32
     const double en = (std::fabs(Y.d[i]) + EY.d[i]) * EX.v + std::fabs(X.v) * EY.d[i] +
                       (std::fabs(X.d[i]) + EX.d[i]) * EY.v + std::fabs(Y.v) * EX.d[i] +
                       kU * (mx * (std::fabs(Y.d[i]) + EY.d[i]) + my * (std::fabs(X.d[i]) + EX.d[i]));
@@ -734,7 +753,7 @@ Interval i_sqrt(const Interval* x, const OpContext&) {
 Err b_sqrt(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   const double a = x[0].v, ea = e[0].v;
   // Below zero within reach (NaN), or at zero with a tangent (an infinite slope).
-  if (a < ea || (a <= ea && has_tangent(x[0]))) return unbounded();
+  if (a < ea || (a <= ea && may_vary(x[0], e[0]))) return unbounded();
   // |sqrt(a') - sqrt(a)| = |a' - a| / (sqrt(a') + sqrt(a)), with a' >= a - ea.
   const double s = r.v, low = std::sqrt(a - ea), k = 0.5 / low;
   return unary(x[0], e[0], r, 1.0 / (low + s), 3 * kU * std::sqrt(a + ea), k, k / (2 * (a - ea)), 4 * kU * k);
