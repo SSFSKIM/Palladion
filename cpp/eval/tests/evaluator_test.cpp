@@ -477,6 +477,25 @@ TEST(F32Bound, ASubnormalConstantMayFlushToZero) {
   EXPECT_GE(err[1].v, 1.0);  // the comparison may come out false
 }
 
+/// atan2's tangent divides by x^2 + y^2, which f32 forms from two squares: at
+/// x = y = 1.5 * 2^-64 each square is below FLT_MIN (each may flush to zero) while
+/// their sum is not, so the f32 denominator may be zero: no finite bound.
+TEST(F32Bound, AtanTwoBoundsEachSquareOfItsDenominator) {
+  Builder b;
+  const E x = b.param(0);
+  const E angle = b.op(ExprOp::Atan2, x + 0x1.8p-64, b.constant(0x1.8p-64));
+  std::string error;
+  const std::uint32_t outs[1] = {angle.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(1);
+  std::vector<Err> err(1);
+  const double zero[1] = {0.0};
+  p->bound(Point{0, {}, zero}, v, err);
+  EXPECT_TRUE(std::isfinite(v[0].d[0]));
+  EXPECT_TRUE(err[0].unbounded);
+}
+
 /// The underflow allowance is for results f32 may hold as a subnormal; it leaves
 /// exact results exact: an integer from floor, a loop's index, an exact constant
 /// and a structurally zero tangent. (-2) ** floor(t) at t = 1.5 is -2 with a

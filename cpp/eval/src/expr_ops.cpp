@@ -650,13 +650,19 @@ Err b_atan2(const Dual* x, const Err* e, const Dual& r, const OpContext&) {
   // The cut along the negative x axis: y may change sign where x may be negative.
   if (EY.v > 0 && std::fabs(Y.v) <= EY.v && X.v - EX.v < 0) o.v += 2 * kPi;
   // r' = (x y_d - y x_d) / s over s' >= the least s within reach, the products'
-  // joint terms and roundings at the f32 operands' magnitudes included.
-  const double smin = gx * gx + gy * gy, mx = std::fabs(X.v) + EX.v, my = std::fabs(Y.v) + EY.v;
-  const double es = 2 * std::fabs(X.v) * EX.v + EX.v * EX.v + 2 * std::fabs(Y.v) * EY.v + EY.v * EY.v + 2 * kU * (mx * mx + my * my);
+  // joint terms and roundings at the f32 operands' magnitudes included. f32 forms
+  // s from two squares, each of which may be flushed to zero (or held subnormal)
+  // where its least value is below FLT_MIN: such a square counts as zero in the
+  // least s, and its whole value (at most FLT_MIN) as error.
+  const double sx = gx * gx, sy = gy * gy, mx = std::fabs(X.v) + EX.v, my = std::fabs(Y.v) + EY.v;
+  const bool flush_x = sx < 0x1p-126, flush_y = sy < 0x1p-126;
+  const double smin = (flush_x ? 0.0 : sx) + (flush_y ? 0.0 : sy);
+  const double es = 2 * std::fabs(X.v) * EX.v + EX.v * EX.v + 2 * std::fabs(Y.v) * EY.v + EY.v * EY.v +
+                    2 * kU * (mx * mx + my * my) + (flush_x ? 0x1p-126 : 0.0) + (flush_y ? 0x1p-126 : 0.0);
   for (int i = 0; i < kTangents; ++i) {
     if (!may_vary_at(i, {{&X, &EX}, {&Y, &EY}})) continue;  // zero in f64 and in f32
-    // f32 forms x^2 + y^2: where it may leave f32's normal range (underflow, flushed
-    // or subnormal, or overflow), its tangent has no finite bound.
+    // Where s may leave f32's normal range (underflow, flushed or subnormal, or
+    // overflow), its tangent has no finite bound.
     if (smin < 0x1p-126 || mx * mx + my * my > 0x1.fffffep127) return unbounded();
     const double en = (std::fabs(Y.d[i]) + EY.d[i]) * EX.v + std::fabs(X.v) * EY.d[i] +
                       (std::fabs(X.d[i]) + EX.d[i]) * EY.v + std::fabs(Y.v) * EX.d[i] +
