@@ -5301,6 +5301,9 @@ def MeshGeometryEnd(builder):
 
 # An ExprIR surface evaluated on the GPU (FD11): an ExprGraph resource, its output
 # nodes (x, y, z), the values of its Time and RuntimeInput leaves, and the grid.
+# u_samples and v_samples are each at least 2: K8's pre-pass evaluates the grid
+# including both ends of the domain and draws (u-1) x (v-1) cells, so a single
+# sample along an axis has no cell and divides by zero in the spacing.
 class KernelGeometry(object):
     __slots__ = ['_tab']
 

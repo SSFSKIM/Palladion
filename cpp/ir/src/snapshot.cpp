@@ -225,6 +225,8 @@ struct Checker {
             present(at + ".geometry.kernel", k->kernel());
             present(at + ".geometry.domain", k->domain());
             kernel_params(at + ".geometry.params", *k);
+            if (k->u_samples() < 2) fail(at + ".geometry.u_samples", "fewer than 2: one sample spans no cell");
+            if (k->v_samples() < 2) fail(at + ".geometry.v_samples", "fewer than 2: one sample spans no cell");
           }
         }
         domain(at + ".domain", d.domain());
