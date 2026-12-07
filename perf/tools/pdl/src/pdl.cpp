@@ -33,7 +33,7 @@ struct Cursor {
   }
   void bytes(void* dst, size_t k) {
     need(k);
-    std::memcpy(dst, b.data() + off, k);
+    if (k) std::memcpy(dst, b.data() + off, k);  // dst may be an empty vector's null
     off += k;
   }
   curve::Affine aff() {
