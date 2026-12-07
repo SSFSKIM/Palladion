@@ -28,9 +28,10 @@ from pathlib import Path
 import flatbuffers
 import pytest
 
-from palladion.client import (BuildMismatch, Client, DaemonDied, DeadlineExceeded, JobFailed, Math, ProtocolError,
-                              QueueTimeout, Roots, Text, build_id_of, protocol, socket_path)
+from palladion.client import (BuildMismatch, Client, DaemonDied, DeadlineExceeded, JobFailed, Math, QueueTimeout,
+                              Roots, Text, build_id_of, protocol, socket_path)
 from palladion.client import wire_fb as w
+from palladion.client.client import encode_measure
 
 DAEMON = Path(os.environ["PALLADION_DAEMON"]).resolve()
 # Generous: the shared Mac runs at high load, and the sanitize build is several times slower.
@@ -307,7 +308,6 @@ def test_a_client_that_gives_up_while_queued_withdraws_and_kills_nothing(rt):
     ta.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "A's long job to start")
     daemon = a.pid
-    from palladion.client.client import encode_measure
     with pytest.raises(QueueTimeout):
         b.call("measure", encode_measure([Math("never measured")]), queue_timeout=1.0)
     release.touch()
@@ -563,7 +563,6 @@ def test_the_daemon_refuses_relative_roots(rt):
     c = rt.client()
     c.connect()
     s = raw_connect(rt)
-    from palladion.client.client import encode_measure
     s.sendall(hello_frame() + protocol.submit(5, "measure", {"cache": "relative/cache"},
                                               encode_measure([Math("x")]), []))
     assert isinstance(read_message(s), protocol.Welcome)
