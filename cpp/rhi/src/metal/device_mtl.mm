@@ -1,0 +1,1148 @@
+// The Metal 4 backend (C1 FD7): MTL4CommandQueue and its family only, written against the macOS 27 SDK headers.
+//
+// Where Metal 4 differs from the interface, and what this file does:
+//  * Command memory: an MTL4CommandBuffer is reusable once committed, its MTL4CommandAllocator only after the GPU
+//    finished the work recorded from it; both are pooled and recycled by SubmitSerial.
+//  * Completion: the queue signals one MTLSharedEvent with each SubmitSerial; wait blocks on it, notifyCompleted is an
+//    MTLSharedEventListener on a serial dispatch queue. GPU errors arrive through commit feedback and are counted.
+//  * Residency: command buffers retain nothing and make nothing resident, so every allocation joins one
+//    MTLResidencySet attached to the queue, and leaves it (and is released) once the work submitted before its
+//    destruction has completed.
+//  * Binding: a bind group is 8 bytes per binding in one arena buffer (an MTLResourceID or a GPU address): the
+//    argument-buffer struct Slang emits for a ParameterBlock (S3 Metal rule 6, checked by tools/shaders). setBindGroup
+//    writes the struct's address into buffer slot <group> of an MTL4ArgumentTable; vertex buffers take slots 20 and up.
+//  * Synchronisation, conservative form (K2.a; kept as the oracle mode of K2.b): every pass and copy opens with a
+//    consumer queue barrier after every stage that can write, before the stages it runs.
+//  * Pipeline state Metal keeps on the encoder (depth-stencil state, cull mode, winding) lives in the RHI pipeline
+//    and is applied by setPipeline; threads per threadgroup come from the module's generated entry points.
+//  * Copies and fills run on a compute encoder (Metal 4 has no blit encoder).
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include "../common.h"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace palladion::rhi::detail {
+namespace {
+
+constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 hold bind groups, 20.. vertex buffers
+static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
+constexpr uint64_t kBindArenaBytes = 4ull << 20;
+constexpr uint64_t kStagingChunk = 4ull << 20;
+constexpr NSUInteger kTimestampsPerHeap = 64;
+// Every stage a pass, copy or (from K2.c) native pass can write from.
+constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
+
+MTLPixelFormat toMtl(Format f) {
+    switch (f) {
+        case Format::R8Unorm: return MTLPixelFormatR8Unorm;
+        case Format::RG8Unorm: return MTLPixelFormatRG8Unorm;
+        case Format::RGBA8Unorm: return MTLPixelFormatRGBA8Unorm;
+        case Format::RGBA8UnormSrgb: return MTLPixelFormatRGBA8Unorm_sRGB;
+        case Format::BGRA8Unorm: return MTLPixelFormatBGRA8Unorm;
+        case Format::RGBA8Uint: return MTLPixelFormatRGBA8Uint;
+        case Format::R16Uint: return MTLPixelFormatR16Uint;
+        case Format::RG16Uint: return MTLPixelFormatRG16Uint;
+        case Format::R16Float: return MTLPixelFormatR16Float;
+        case Format::RG16Float: return MTLPixelFormatRG16Float;
+        case Format::RGBA16Float: return MTLPixelFormatRGBA16Float;
+        case Format::R16Unorm: return MTLPixelFormatR16Unorm;
+        case Format::RG16Unorm: return MTLPixelFormatRG16Unorm;
+        case Format::R32Uint: return MTLPixelFormatR32Uint;
+        case Format::R32Float: return MTLPixelFormatR32Float;
+        case Format::RG32Float: return MTLPixelFormatRG32Float;
+        case Format::RGBA32Float: return MTLPixelFormatRGBA32Float;
+        case Format::Depth32Float: return MTLPixelFormatDepth32Float;
+        case Format::Undefined: break;
+    }
+    return MTLPixelFormatInvalid;
+}
+MTLCompareFunction toMtl(CompareOp c) {
+    switch (c) {
+        case CompareOp::Never: return MTLCompareFunctionNever;
+        case CompareOp::Less: return MTLCompareFunctionLess;
+        case CompareOp::Equal: return MTLCompareFunctionEqual;
+        case CompareOp::LessEqual: return MTLCompareFunctionLessEqual;
+        case CompareOp::Greater: return MTLCompareFunctionGreater;
+        case CompareOp::NotEqual: return MTLCompareFunctionNotEqual;
+        case CompareOp::GreaterEqual: return MTLCompareFunctionGreaterEqual;
+        case CompareOp::Always: break;
+    }
+    return MTLCompareFunctionAlways;
+}
+MTLBlendFactor toMtl(BlendFactor f) {
+    switch (f) {
+        case BlendFactor::Zero: return MTLBlendFactorZero;
+        case BlendFactor::One: return MTLBlendFactorOne;
+        case BlendFactor::SrcAlpha: return MTLBlendFactorSourceAlpha;
+        case BlendFactor::OneMinusSrcAlpha: return MTLBlendFactorOneMinusSourceAlpha;
+        case BlendFactor::DstAlpha: return MTLBlendFactorDestinationAlpha;
+        case BlendFactor::OneMinusDstAlpha: break;
+    }
+    return MTLBlendFactorOneMinusDestinationAlpha;
+}
+MTLBlendOperation toMtl(BlendOp o) {
+    return o == BlendOp::Add ? MTLBlendOperationAdd : o == BlendOp::Min ? MTLBlendOperationMin : MTLBlendOperationMax;
+}
+MTLVertexFormat toMtl(VertexFormat f) {
+    switch (f) {
+        case VertexFormat::Float: return MTLVertexFormatFloat;
+        case VertexFormat::Float2: return MTLVertexFormatFloat2;
+        case VertexFormat::Float3: return MTLVertexFormatFloat3;
+        case VertexFormat::Float4: return MTLVertexFormatFloat4;
+        case VertexFormat::Uint: return MTLVertexFormatUInt;
+        case VertexFormat::Uint2: return MTLVertexFormatUInt2;
+        case VertexFormat::Uint4: break;
+    }
+    return MTLVertexFormatUInt4;
+}
+NSString* str(const char* s) { return [NSString stringWithUTF8String:s ? s : ""]; }
+
+class MtlDev;
+
+struct MtlTex final : Texture {
+    id<MTLTexture> tex;
+    uint64_t encoderUse = 0;
+};
+struct MtlBuf final : Buffer {
+    id<MTLBuffer> buf;
+};
+struct MtlSamp final : Sampler {
+    id<MTLSamplerState> sampler;
+};
+struct MtlLayout final : LayoutBase {};
+struct MtlGroup final : GroupBase {
+    MTLGPUAddress address = 0;
+    uint64_t offset = 0, slots = 0;
+};
+struct MtlModule final : ModuleBase {
+    id<MTLLibrary> library;
+};
+struct MtlRPipe final : RenderPipelineBase {
+    id<MTLRenderPipelineState> state;
+    id<MTLDepthStencilState> depth;
+    MTLCullMode cull = MTLCullModeNone;
+};
+struct MtlCPipe final : ComputePipelineBase {
+    id<MTLComputePipelineState> state;
+    MTLSize threads = {1, 1, 1};
+};
+
+struct MtlEnc;
+
+struct MtlRPass final : RenderPass {
+    MtlEnc* enc = nullptr;
+    id<MTL4RenderCommandEncoder> re;
+    MtlRPipe* pipe = nullptr;
+    MTLGPUAddress indexAddress = 0;
+    uint64_t indexLength = 0;
+    MTLIndexType indexType = MTLIndexTypeUInt32;
+    void setPipeline(RenderPipeline*) override;
+    void setBindGroup(uint32_t, BindGroup*) override;
+    void setVertexBuffer(uint32_t, Buffer*, uint64_t) override;
+    void setIndexBuffer(Buffer*, IndexType, uint64_t) override;
+    void setViewport(float x, float y, float w, float h, float minDepth, float maxDepth) override {
+        [re setViewport:(MTLViewport){x, y, w, h, minDepth, maxDepth}];
+    }
+    void setScissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
+        [re setScissorRect:(MTLScissorRect){x, y, w, h}];
+    }
+    void draw(uint32_t, uint32_t, uint32_t, uint32_t) override;
+    void drawIndexed(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override;
+    void end() override;
+};
+struct MtlCPass final : ComputePass {
+    MtlEnc* enc = nullptr;
+    id<MTL4ComputeCommandEncoder> ce;
+    MtlCPipe* pipe = nullptr;
+    void setPipeline(ComputePipeline*) override;
+    void setBindGroup(uint32_t, BindGroup*) override;
+    void dispatch(uint32_t, uint32_t, uint32_t) override;
+    void end() override;
+};
+
+struct MtlEnc final : CommandEncoder {
+    MtlDev* dev = nullptr;
+    uint64_t encoderId = 0;
+    id<MTL4CommandBuffer> cmd;
+    id<MTL4CommandAllocator> allocator;
+    MtlRPass rp;
+    MtlCPass cp;
+    PassRules rules;
+    std::vector<id<MTL4CounterHeap>> heaps;
+    uint32_t timestampCount = 0;
+
+    Errors& errors();
+    bool outsidePass(const char* call) {
+        if (!rules.active()) return true;
+        errors().report("%s inside pass '%s'", call, rules.label());
+        return false;
+    }
+    void markTextures(const std::vector<Texture*>& ts) {
+        for (Texture* t : ts)
+            if (t) static_cast<MtlTex*>(t)->encoderUse = encoderId;
+    }
+    id<MTL4ComputeCommandEncoder> copyEncoder(const char* label) {
+        id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+        ce.label = str(label);
+        [ce barrierAfterQueueStages:kWriterStages beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
+        return ce;
+    }
+    RenderPass* beginRenderPass(const RenderPassDesc&) override;
+    ComputePass* beginComputePass(const ComputePassDesc&) override;
+    void copyTextureToBuffer(Texture*, Buffer*, uint64_t, uint32_t) override;
+    void copyBufferToBuffer(Buffer*, uint64_t, Buffer*, uint64_t, uint64_t) override;
+    void clearBuffer(Buffer*, uint64_t, uint64_t) override;
+    uint32_t writeTimestamp() override;
+};
+
+class MtlDev final : public Device {
+public:
+    Errors errors;
+    Caps caps_;
+    id<MTLDevice> device;
+    id<MTL4CommandQueue> queue;
+    id<MTL4Compiler> compiler;
+    id<MTLResidencySet> residency;
+    bool residencyDirty = false;
+    id<MTLSharedEvent> event;
+    MTLSharedEventListener* listener = nil;
+    id<MTL4ArgumentTable> renderTable, computeTable;
+    id<MTLBuffer> bindArena;
+    uint64_t bindArenaUsed = 0;
+    std::vector<std::pair<uint64_t, uint64_t>> freeBindRanges;  // (offset, slots)
+    double nsPerTick = 1.0;
+
+    SubmitSerial lastSerial = 0;
+    uint64_t encoderIds = 0;
+    MtlEnc* open = nullptr;
+
+    struct Pending {
+        SubmitSerial serial;
+        id<MTL4CommandAllocator> allocator, uploadAllocator;
+        std::vector<id<MTL4CounterHeap>> heaps;
+        uint32_t timestamps = 0;
+    };
+    std::deque<Pending> pending;
+    std::vector<id<MTL4CommandAllocator>> freeAllocators;
+    std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
+    std::vector<id<MTL4CounterHeap>> freeHeaps;
+    TimestampHistory timestamps;
+
+    struct Upload {
+        id<MTLBuffer> staging;
+        uint64_t stagingOffset;
+        id<MTLBuffer> buffer;  // or
+        id<MTLTexture> texture;
+        uint64_t offset, size;
+        uint32_t bytesPerRow, width, height;
+    };
+    std::vector<Upload> uploads;
+    struct Chunk {
+        id<MTLBuffer> buffer;
+        uint64_t used = 0;
+        SubmitSerial serial = 0;
+    };
+    std::vector<Chunk> chunks;
+    std::deque<Chunk> busyChunks;
+    std::vector<Chunk> freeChunks;
+
+    struct Garbage {
+        SubmitSerial serial;
+        id<MTLAllocation> allocation;  // leaves the residency set
+        id object;                     // released
+    };
+    std::deque<Garbage> garbage;
+
+    bool init(const DeviceOptions&);
+    ~MtlDev() override {
+        if (lastSerial) wait(lastSerial);
+        drainFeedback(lastSerial);  // the GPU errors of every submission
+        collect();
+    }
+
+    // Commit feedback (GPU errors) arrives on a Metal thread after the submission completes, one per SubmitSerial. The
+    // handlers share this state with the device and own it with it, so a handler that arrives after a drain gave up
+    // (or after the device is gone) touches nothing else; the errors it carries reach `errors` at the next drain.
+    struct Feedback {
+        std::mutex mutex;
+        std::condition_variable cv;
+        SubmitSerial through = 0;                // every serial up to this one has reported
+        std::set<SubmitSerial> early;            // reported, beyond `through`
+        std::vector<std::string> gpuErrors;      // not yet passed to `errors`
+    };
+    std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
+    void drainFeedback(SubmitSerial upTo) {
+        std::vector<std::string> gpuErrors;
+        bool arrived;
+        {
+            std::unique_lock lock(feedback->mutex);
+            arrived = feedback->cv.wait_for(lock, std::chrono::seconds(10), [&] { return feedback->through >= upTo; });
+            gpuErrors.swap(feedback->gpuErrors);
+        }
+        for (const std::string& e : gpuErrors) errors.report("metal command buffer: %s", e.c_str());
+        if (!arrived)
+            errors.report("metal: commit feedback for submissions up to %llu did not arrive", (unsigned long long)upTo);
+    }
+
+    const Caps& caps() const override { return caps_; }
+    void track(id<MTLAllocation> a) {
+        [residency addAllocation:a];
+        residencyDirty = true;
+    }
+    SubmitSerial nextSerial() const { return lastSerial + 1; }
+
+    Texture* createTexture(const TextureDesc&) override;
+    Buffer* createBuffer(const BufferDesc&) override;
+    Sampler* createSampler(const SamplerDesc&) override;
+    BindGroupLayout* createBindGroupLayout(const BindGroupLayoutDesc& d) override {
+        if (!checkLayoutDesc(errors, d)) return nullptr;
+        auto info = std::make_shared<LayoutInfo>();
+        info->entries.assign(d.entries.begin(), d.entries.end());
+        auto* l = new MtlLayout;
+        l->info = std::move(info);
+        return l;
+    }
+    BindGroup* createBindGroup(const BindGroupDesc&) override;
+    ShaderModule* createShaderModule(const ShaderModuleDesc&) override;
+    RenderPipeline* createRenderPipeline(const RenderPipelineDesc&) override;
+    ComputePipeline* createComputePipeline(const ComputePipelineDesc&) override;
+
+    void destroy(Texture* t) override {
+        if (!t) return;
+        auto* x = static_cast<MtlTex*>(t);
+        garbage.push_back({nextSerial(), x->tex, nil});
+        delete x;
+    }
+    void destroy(Buffer* b) override {
+        if (!b) return;
+        auto* x = static_cast<MtlBuf*>(b);
+        garbage.push_back({nextSerial(), x->buf, nil});
+        delete x;
+    }
+    void destroy(Sampler* s) override {
+        if (!s) return;
+        auto* x = static_cast<MtlSamp*>(s);
+        garbage.push_back({nextSerial(), nil, x->sampler});
+        delete x;
+    }
+    void destroy(BindGroupLayout* l) override { delete static_cast<MtlLayout*>(l); }
+    void destroy(BindGroup* g) override {
+        if (!g) return;
+        auto* x = static_cast<MtlGroup*>(g);
+        // The arena range is reused only after the work that may read it completed.
+        pendingRanges.push_back({nextSerial(), {x->offset, x->slots}});
+        delete x;
+    }
+    std::deque<std::pair<SubmitSerial, std::pair<uint64_t, uint64_t>>> pendingRanges;
+    void destroy(ShaderModule* m) override {
+        if (!m) return;
+        auto* x = static_cast<MtlModule*>(m);
+        garbage.push_back({nextSerial(), nil, x->library});
+        delete x;
+    }
+    void destroy(RenderPipeline* p) override {
+        if (!p) return;
+        auto* x = static_cast<MtlRPipe*>(p);
+        garbage.push_back({nextSerial(), nil, x->state});
+        delete x;
+    }
+    void destroy(ComputePipeline* p) override {
+        if (!p) return;
+        auto* x = static_cast<MtlCPipe*>(p);
+        garbage.push_back({nextSerial(), nil, x->state});
+        delete x;
+    }
+
+    std::pair<id<MTLBuffer>, uint64_t> stage(const void* data, uint64_t size);
+    void writeBuffer(Buffer*, uint64_t, const void*, uint64_t) override;
+    void writeTexture(Texture*, const void*, uint32_t) override;
+
+    CommandEncoder* beginCommands() override;
+    SubmitSerial submit(CommandEncoder*) override;
+    bool completed(SubmitSerial s) override { return s <= event.signaledValue; }
+    void wait(SubmitSerial s) override {
+        while (![event waitUntilSignaledValue:s timeoutMS:60000])
+            std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
+    }
+    void notifyCompleted(SubmitSerial s, std::function<void()> fn) override {
+        [event notifyListener:listener
+                      atValue:s
+                        block:^(id<MTLSharedEvent>, uint64_t) {
+                          fn();
+                        }];
+    }
+    void collect();
+
+    const void* mapRead(Buffer* b) override {
+        if (!b || !(b->desc.usage & kBufReadback)) {
+            errors.report("mapRead: buffer '%s' was not created with readback usage", b ? b->desc.label : "(null)");
+            return nullptr;
+        }
+        return static_cast<MtlBuf*>(b)->buf.contents;
+    }
+    bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
+        if (!caps_.timestamps) return false;
+        if (!completed(s)) {
+            errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
+            return false;
+        }
+        collect();
+        if (!timestamps.read(s, out)) {
+            errors.report("readTimestamps: submission %llu has no %zu timestamps (or they expired)",
+                          (unsigned long long)s, out.size());
+            return false;
+        }
+        return true;
+    }
+    // Includes the GPU errors of every submission that has completed (waits for their feedback, never for the GPU).
+    uint32_t errorCount() override {
+        drainFeedback(std::min<SubmitSerial>(event.signaledValue, lastSerial));
+        return errors.count();
+    }
+};
+
+Errors& MtlEnc::errors() { return dev->errors; }
+
+bool MtlDev::init(const DeviceOptions& opt) {
+    errors.sink = opt.onError;
+    device = MTLCreateSystemDefaultDevice();
+    if (!device) {
+        std::fprintf(stderr, "[rhi][metal] no Metal device in this session\n");
+        return false;
+    }
+    if (![device supportsFamily:MTLGPUFamilyMetal4]) {
+        std::fprintf(stderr, "[rhi][metal] %s does not support Metal 4\n", device.name.UTF8String);
+        return false;
+    }
+    auto envOn = [](const char* v) { const char* x = std::getenv(v); return x && std::strcmp(x, "1") == 0; };
+    caps_.validation = envOn("MTL_DEBUG_LAYER") && envOn("MTL_SHADER_VALIDATION");
+    if (opt.validation && !caps_.validation)
+        std::fprintf(stderr, "[rhi][metal] validation requested, but MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are "
+                             "not both set for this process\n");
+    NSError* err = nil;
+    queue = [device newMTL4CommandQueue];
+    compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&err];
+    residency = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&err];
+    if (!queue || !compiler || !residency) {
+        std::fprintf(stderr, "[rhi][metal] queue, compiler or residency set: %s\n",
+                     err ? err.localizedDescription.UTF8String : "failed");
+        return false;
+    }
+    [queue addResidencySet:residency];
+    event = [device newSharedEvent];
+    listener = [[MTLSharedEventListener alloc]
+        initWithDispatchQueue:dispatch_queue_create("palladion.rhi.metal.completion", DISPATCH_QUEUE_SERIAL)];
+
+    bindArena = [device newBufferWithLength:kBindArenaBytes options:MTLResourceStorageModeShared];
+    bindArena.label = @"rhi bind groups";
+    track(bindArena);
+    MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
+    ad.maxBufferBindCount = 31;
+    ad.initializeBindings = YES;
+    renderTable = [device newArgumentTableWithDescriptor:ad error:&err];
+    ad.maxBufferBindCount = kMaxBindGroups;
+    computeTable = [device newArgumentTableWithDescriptor:ad error:&err];
+    if (!renderTable || !computeTable) {
+        std::fprintf(stderr, "[rhi][metal] argument tables: %s\n", err ? err.localizedDescription.UTF8String : "failed");
+        return false;
+    }
+    const uint64_t freq = [device queryTimestampFrequency];
+    nsPerTick = freq ? 1e9 / double(freq) : 1.0;
+
+    caps_.backend = Backend::Metal;
+    caps_.adapter = device.name.UTF8String;
+    caps_.driverVersion = std::string("macOS ") + NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
+    caps_.timestamps = freq != 0;
+    caps_.sampleCounts = 1u | ([device supportsTextureSampleCount:2] ? 2u : 0u) |
+                         ([device supportsTextureSampleCount:4] ? 4u : 0u) |
+                         ([device supportsTextureSampleCount:8] ? 8u : 0u);
+    caps_.maxStorageBufferBindingSize = device.maxBufferLength;
+    caps_.postDepthCoverage = true;  // [[sample_mask, post_depth_coverage]] on every Metal 4 (Apple silicon) GPU
+    return true;
+}
+
+Texture* MtlDev::createTexture(const TextureDesc& d) {
+    if (!checkTextureDesc(errors, d, caps_)) return nullptr;
+    MTLTextureDescriptor* td = [MTLTextureDescriptor new];
+    td.textureType = d.sampleCount > 1 ? MTLTextureType2DMultisample : MTLTextureType2D;
+    td.pixelFormat = toMtl(d.format);
+    td.width = d.width;
+    td.height = d.height;
+    td.sampleCount = d.sampleCount;
+    MTLTextureUsage u = 0;
+    if (d.usage & kTexRenderAttachment) u |= MTLTextureUsageRenderTarget;
+    if (d.usage & (kTexSampled | kTexStorage)) u |= MTLTextureUsageShaderRead;
+    if (d.usage & kTexStorage) u |= MTLTextureUsageShaderWrite;
+    td.usage = u;
+    td.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> tex = [device newTextureWithDescriptor:td];
+    if (!tex) {
+        errors.report("texture '%s': creation failed", d.label);
+        return nullptr;
+    }
+    tex.label = str(d.label);
+    track(tex);
+    auto* t = new MtlTex;
+    t->desc = d;
+    t->tex = tex;
+    return t;
+}
+
+Buffer* MtlDev::createBuffer(const BufferDesc& d) {
+    if (!checkBufferDesc(errors, d)) return nullptr;
+    // Unified memory: shared storage serves uploads, GPU use and readback alike.
+    id<MTLBuffer> buf = [device newBufferWithLength:d.size options:MTLResourceStorageModeShared];
+    if (!buf) {
+        errors.report("buffer '%s' (%llu bytes): creation failed", d.label, (unsigned long long)d.size);
+        return nullptr;
+    }
+    buf.label = str(d.label);
+    track(buf);
+    auto* b = new MtlBuf;
+    b->desc = d;
+    b->buf = buf;
+    return b;
+}
+
+Sampler* MtlDev::createSampler(const SamplerDesc& d) {
+    MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
+    sd.minFilter = d.minFilter == Filter::Linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    sd.magFilter = d.magFilter == Filter::Linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    auto mode = [](AddressMode m) {
+        return m == AddressMode::Repeat ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
+    };
+    sd.sAddressMode = mode(d.addressU);
+    sd.tAddressMode = mode(d.addressV);
+    sd.supportArgumentBuffers = YES;  // referenced through its MTLResourceID
+    sd.label = str(d.label);
+    auto* s = new MtlSamp;
+    s->sampler = [device newSamplerStateWithDescriptor:sd];
+    return s;
+}
+
+BindGroup* MtlDev::createBindGroup(const BindGroupDesc& d) {
+    auto* g = new MtlGroup;
+    if (!fillGroup(errors, d, g)) {
+        delete g;
+        return nullptr;
+    }
+    uint32_t slots = 0;
+    for (const BindGroupLayoutEntry& e : g->layout->entries) slots = std::max(slots, e.binding + 1);
+    collect();
+    auto it = std::find_if(freeBindRanges.begin(), freeBindRanges.end(), [&](auto& r) { return r.second == slots; });
+    if (it != freeBindRanges.end()) {
+        g->offset = it->first;
+        freeBindRanges.erase(it);
+    } else {
+        if (bindArenaUsed + uint64_t(slots) * 8 > kBindArenaBytes) {
+            errors.report("bind group '%s': the bind-group arena is full", d.label);
+            delete g;
+            return nullptr;
+        }
+        g->offset = bindArenaUsed;
+        bindArenaUsed += uint64_t(slots) * 8;
+    }
+    g->slots = slots;
+    auto* p = reinterpret_cast<uint64_t*>(static_cast<uint8_t*>(bindArena.contents) + g->offset);
+    std::memset(p, 0, size_t(slots) * 8);
+    for (const BindGroupEntry& e : d.entries) {
+        if (e.buffer)
+            p[e.binding] = static_cast<MtlBuf*>(e.buffer)->buf.gpuAddress + e.offset;
+        else if (e.texture)
+            p[e.binding] = static_cast<MtlTex*>(e.texture)->tex.gpuResourceID._impl;
+        else if (e.sampler)
+            p[e.binding] = static_cast<MtlSamp*>(e.sampler)->sampler.gpuResourceID._impl;
+    }
+    g->address = bindArena.gpuAddress + g->offset;
+    return g;
+}
+
+ShaderModule* MtlDev::createShaderModule(const ShaderModuleDesc& d) {
+    if (d.code.empty()) {
+        errors.report("shader module '%s': no Metal Shading Language for this backend (a //! targets spirv module)",
+                      d.label);
+        return nullptr;
+    }
+    MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
+    ld.source = [[NSString alloc] initWithBytes:d.code.data() length:d.code.size() encoding:NSUTF8StringEncoding];
+    MTLCompileOptions* co = [MTLCompileOptions new];
+    co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
+    co.preserveInvariance = YES;
+    ld.options = co;
+    ld.name = str(d.label);
+    NSError* err = nil;
+    id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:ld error:&err];
+    if (!lib) {
+        errors.report("shader module '%s' does not compile: %s", d.label,
+                      err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    auto* m = new MtlModule;
+    m->library = lib;
+    m->copyEntries(d.entryPoints);
+    return m;
+}
+
+MTL4LibraryFunctionDescriptor* function(MtlModule* m, const char* name) {
+    MTL4LibraryFunctionDescriptor* f = [MTL4LibraryFunctionDescriptor new];
+    f.library = m->library;
+    f.name = str(name);
+    return f;
+}
+
+RenderPipeline* MtlDev::createRenderPipeline(const RenderPipelineDesc& d) {
+    auto* vs = static_cast<MtlModule*>(d.vertex.module);
+    auto* fs = static_cast<MtlModule*>(d.fragment.module);
+    const ShaderEntryPoint* ve = vs ? vs->find(d.vertex.entryPoint) : nullptr;
+    const ShaderEntryPoint* fe = fs ? fs->find(d.fragment.entryPoint) : nullptr;
+    if (!ve || ve->stage != kStageVertex || (fs && (!fe || fe->stage != kStageFragment)) ||
+        d.bindGroupLayouts.size() > kMaxBindGroups || d.vertexBuffers.size() > kMaxVertexBuffers) {
+        errors.report("render pipeline '%s': entry points not found in their modules, or too many groups or buffers",
+                      d.label);
+        return nullptr;
+    }
+    if (!checkEntryBindings(errors, d.label, *ve, d.bindGroupLayouts) ||
+        (fe && !checkEntryBindings(errors, d.label, *fe, d.bindGroupLayouts)))
+        return nullptr;
+    MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
+    pd.label = str(d.label);
+    pd.vertexFunctionDescriptor = function(vs, d.vertex.entryPoint);
+    if (fs) pd.fragmentFunctionDescriptor = function(fs, d.fragment.entryPoint);
+    pd.rasterSampleCount = d.sampleCount;
+    pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+    if (!d.vertexBuffers.empty()) {
+        MTLVertexDescriptor* vd = [MTLVertexDescriptor new];
+        for (uint32_t i = 0; i < d.vertexBuffers.size(); ++i) {
+            const VertexBufferLayout& l = d.vertexBuffers[i];
+            const NSUInteger slot = kVertexSlotBase + i;
+            vd.layouts[slot].stride = l.stride;
+            vd.layouts[slot].stepFunction =
+                l.stepMode == StepMode::Instance ? MTLVertexStepFunctionPerInstance : MTLVertexStepFunctionPerVertex;
+            vd.layouts[slot].stepRate = 1;
+            for (const VertexAttribute& a : l.attributes) {
+                vd.attributes[a.location].format = toMtl(a.format);
+                vd.attributes[a.location].offset = a.offset;
+                vd.attributes[a.location].bufferIndex = slot;
+            }
+        }
+        pd.vertexDescriptor = vd;
+    }
+    for (uint32_t i = 0; i < d.colorTargets.size(); ++i) {
+        const ColorTargetState& c = d.colorTargets[i];
+        MTL4RenderPipelineColorAttachmentDescriptor* a = pd.colorAttachments[i];
+        a.pixelFormat = toMtl(c.format);
+        a.blendingState = c.blendEnabled ? MTL4BlendStateEnabled : MTL4BlendStateDisabled;
+        a.sourceRGBBlendFactor = toMtl(c.color.src);
+        a.destinationRGBBlendFactor = toMtl(c.color.dst);
+        a.rgbBlendOperation = toMtl(c.color.op);
+        a.sourceAlphaBlendFactor = toMtl(c.alpha.src);
+        a.destinationAlphaBlendFactor = toMtl(c.alpha.dst);
+        a.alphaBlendOperation = toMtl(c.alpha.op);
+        MTLColorWriteMask wm = MTLColorWriteMaskNone;
+        if (c.writeMask & 1) wm |= MTLColorWriteMaskRed;
+        if (c.writeMask & 2) wm |= MTLColorWriteMaskGreen;
+        if (c.writeMask & 4) wm |= MTLColorWriteMaskBlue;
+        if (c.writeMask & 8) wm |= MTLColorWriteMaskAlpha;
+        a.writeMask = wm;
+    }
+    NSError* err = nil;
+    id<MTLRenderPipelineState> state = [compiler newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&err];
+    if (!state) {
+        errors.report("render pipeline '%s' rejected: %s", d.label, err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    auto* p = new MtlRPipe;
+    p->state = state;
+    p->layouts = layoutRefs(d.bindGroupLayouts);
+    for (const VertexBufferLayout& l : d.vertexBuffers) p->vertexStrides.push_back(l.stride);
+    p->sampleCount = d.sampleCount;
+    p->depthWrite = d.depth.format != Format::Undefined && d.depth.writeEnabled;
+    p->usedGroups = usedGroups(*ve) | (fe ? usedGroups(*fe) : 0u);
+    MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
+    if (d.depth.format != Format::Undefined) {
+        dd.depthCompareFunction = toMtl(d.depth.compare);
+        dd.depthWriteEnabled = d.depth.writeEnabled;
+    }
+    p->depth = [device newDepthStencilStateWithDescriptor:dd];
+    p->cull = d.cullMode == CullMode::None ? MTLCullModeNone : d.cullMode == CullMode::Back ? MTLCullModeBack : MTLCullModeFront;
+    return p;
+}
+
+ComputePipeline* MtlDev::createComputePipeline(const ComputePipelineDesc& d) {
+    auto* cs = static_cast<MtlModule*>(d.compute.module);
+    const ShaderEntryPoint* e = cs ? cs->find(d.compute.entryPoint) : nullptr;
+    if (!e || e->stage != kStageCompute || d.bindGroupLayouts.size() > kMaxBindGroups) {
+        errors.report("compute pipeline '%s': no compute entry point '%s' in its module", d.label, d.compute.entryPoint);
+        return nullptr;
+    }
+    if (!checkEntryBindings(errors, d.label, *e, d.bindGroupLayouts)) return nullptr;
+    MTL4ComputePipelineDescriptor* pd = [MTL4ComputePipelineDescriptor new];
+    pd.label = str(d.label);
+    pd.computeFunctionDescriptor = function(cs, d.compute.entryPoint);
+    NSError* err = nil;
+    id<MTLComputePipelineState> state = [compiler newComputePipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&err];
+    if (!state) {
+        errors.report("compute pipeline '%s' rejected: %s", d.label, err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    auto* p = new MtlCPipe;
+    p->state = state;
+    p->layouts = layoutRefs(d.bindGroupLayouts);
+    p->usedGroups = usedGroups(*e);
+    p->threads = MTLSizeMake(e->threadsPerGroup[0], e->threadsPerGroup[1], e->threadsPerGroup[2]);
+    return p;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Uploads and submission
+// ---------------------------------------------------------------------------------------------------------------------
+
+std::pair<id<MTLBuffer>, uint64_t> MtlDev::stage(const void* data, uint64_t size) {
+    const uint64_t aligned = (size + 15) & ~uint64_t(15);
+    if (chunks.empty() || chunks.back().used + aligned > chunks.back().buffer.length) {
+        collect();
+        Chunk c;
+        auto it = std::find_if(freeChunks.begin(), freeChunks.end(), [&](const Chunk& f) { return f.buffer.length >= aligned; });
+        if (it != freeChunks.end()) {
+            c = *it;
+            freeChunks.erase(it);
+        } else {
+            c.buffer = [device newBufferWithLength:std::max(kStagingChunk, aligned) options:MTLResourceStorageModeShared];
+            c.buffer.label = @"rhi upload staging";
+            track(c.buffer);
+        }
+        c.used = 0;
+        chunks.push_back(c);
+    }
+    Chunk& c = chunks.back();
+    const uint64_t offset = c.used;
+    std::memcpy(static_cast<uint8_t*>(c.buffer.contents) + offset, data, size);
+    c.used += aligned;
+    return {c.buffer, offset};
+}
+
+void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t size) {
+    if (!checkWriteBuffer(errors, b, offset, size) || size == 0) return;
+    auto* x = static_cast<MtlBuf*>(b);
+    // With nothing in flight and no upload queued, shared memory is written directly.
+    if (uploads.empty() && completed(lastSerial)) {
+        std::memcpy(static_cast<uint8_t*>(x->buf.contents) + offset, data, size);
+        return;
+    }
+    auto [staging, stagingOffset] = stage(data, size);
+    uploads.push_back({staging, stagingOffset, x->buf, nil, offset, size, 0, 0, 0});
+}
+
+void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
+    if (!checkWriteTexture(errors, t, bytesPerRow)) return;
+    auto* x = static_cast<MtlTex*>(t);
+    if (open && x->encoderUse == open->encoderId) {
+        errors.report("writeTexture: texture '%s' is already used by the encoder being recorded", t->desc.label);
+        return;
+    }
+    const uint64_t size = uint64_t(bytesPerRow) * t->desc.height;
+    auto [staging, stagingOffset] = stage(data, size);
+    uploads.push_back({staging, stagingOffset, nil, x->tex, 0, size, bytesPerRow, t->desc.width, t->desc.height});
+}
+
+CommandEncoder* MtlDev::beginCommands() {
+    if (open) {
+        errors.report("beginCommands while another encoder is being recorded (submit it first)");
+        return nullptr;
+    }
+    collect();
+    auto* e = new MtlEnc;
+    e->dev = this;
+    e->encoderId = ++encoderIds;
+    e->rp.enc = e;
+    e->cp.enc = e;
+    if (!freeAllocators.empty()) {
+        e->allocator = freeAllocators.back();
+        freeAllocators.pop_back();
+        [e->allocator reset];
+    } else {
+        e->allocator = [device newCommandAllocator];
+    }
+    if (!freeCommandBuffers.empty()) {
+        e->cmd = freeCommandBuffers.back();
+        freeCommandBuffers.pop_back();
+    } else {
+        e->cmd = [device newCommandBuffer];
+    }
+    [e->cmd beginCommandBufferWithAllocator:e->allocator];
+    open = e;
+    return e;
+}
+
+SubmitSerial MtlDev::submit(CommandEncoder* ce) {
+    auto* e = static_cast<MtlEnc*>(ce);
+    if (!e || e != open) {
+        errors.report("submit of an encoder this device is not recording");
+        return 0;
+    }
+    if (e->rules.active()) {
+        errors.report("submit with pass '%s' still open", e->rules.label());
+        if (e->rp.re) [e->rp.re endEncoding];
+        if (e->cp.ce) [e->cp.ce endEncoding];
+        e->rp.re = nil;
+        e->cp.ce = nil;
+        e->rules.end();
+    }
+    [e->cmd endCommandBuffer];
+    const SubmitSerial serial = ++lastSerial;
+    id<MTL4CommandBuffer> cmds[2];
+    NSUInteger count = 0;
+    id<MTL4CommandAllocator> uploadAllocator = nil;
+    if (!uploads.empty()) {
+        if (!freeAllocators.empty()) {
+            uploadAllocator = freeAllocators.back();
+            freeAllocators.pop_back();
+            [uploadAllocator reset];
+        } else {
+            uploadAllocator = [device newCommandAllocator];
+        }
+        id<MTL4CommandBuffer> uc = freeCommandBuffers.empty() ? [device newCommandBuffer] : freeCommandBuffers.back();
+        if (!freeCommandBuffers.empty()) freeCommandBuffers.pop_back();
+        [uc beginCommandBufferWithAllocator:uploadAllocator];
+        id<MTL4ComputeCommandEncoder> be = [uc computeCommandEncoder];
+        be.label = @"rhi uploads";
+        [be barrierAfterQueueStages:kWriterStages beforeStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
+        for (size_t i = 0; i < uploads.size(); ++i) {
+            const Upload& u = uploads[i];
+            // A later upload overlapping an earlier one (a buffer range, or the same whole texture) waits for it.
+            for (size_t j = 0; j < i; ++j)
+                if ((u.buffer && uploads[j].buffer == u.buffer && uploads[j].offset < u.offset + u.size &&
+                     u.offset < uploads[j].offset + uploads[j].size) ||
+                    (u.texture && uploads[j].texture == u.texture)) {
+                    [be barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
+                    break;
+                }
+            if (u.buffer)
+                [be copyFromBuffer:u.staging sourceOffset:u.stagingOffset toBuffer:u.buffer destinationOffset:u.offset size:u.size];
+            else
+                [be copyFromBuffer:u.staging
+                           sourceOffset:u.stagingOffset
+                      sourceBytesPerRow:u.bytesPerRow
+                    sourceBytesPerImage:u.size
+                             sourceSize:MTLSizeMake(u.width, u.height, 1)
+                              toTexture:u.texture
+                       destinationSlice:0
+                       destinationLevel:0
+                      destinationOrigin:MTLOriginMake(0, 0, 0)];
+        }
+        [be endEncoding];
+        [uc endCommandBuffer];
+        uploads.clear();
+        cmds[count++] = uc;
+        freeCommandBuffers.push_back(uc);
+        for (Chunk& c : chunks) {
+            c.serial = serial;
+            busyChunks.push_back(c);
+        }
+        chunks.clear();
+    }
+    cmds[count++] = e->cmd;
+    if (residencyDirty) {
+        [residency commit];
+        residencyDirty = false;
+    }
+    MTL4CommitOptions* opts = [MTL4CommitOptions new];
+    std::shared_ptr<Feedback> fbState = feedback;  // the handler's own reference: it may outlive the device
+    [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
+      {
+          std::lock_guard lock(fbState->mutex);
+          if (fb.error) fbState->gpuErrors.emplace_back(fb.error.localizedDescription.UTF8String);
+          fbState->early.insert(serial);
+          while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
+      }
+      fbState->cv.notify_all();
+    }];
+    [queue commit:cmds count:count options:opts];
+    [queue signalEvent:event value:serial];
+    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->heaps), e->timestampCount});
+    freeCommandBuffers.push_back(e->cmd);  // reusable once committed
+    open = nullptr;
+    delete e;
+    return serial;
+}
+
+void MtlDev::collect() {
+    const SubmitSerial done = event.signaledValue;
+    while (!pending.empty() && pending.front().serial <= done) {
+        Pending& p = pending.front();
+        std::vector<uint64_t> ns(p.timestamps);
+        const NSUInteger entry = [device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp];
+        for (uint32_t i = 0; i < p.timestamps; i += kTimestampsPerHeap) {
+            id<MTL4CounterHeap> heap = p.heaps[i / kTimestampsPerHeap];
+            const NSUInteger n = std::min<NSUInteger>(kTimestampsPerHeap, p.timestamps - i);
+            NSData* data = [heap resolveCounterRange:NSMakeRange(0, n)];
+            for (NSUInteger k = 0; data && k < n && (k + 1) * entry <= data.length; ++k) {
+                MTL4TimestampHeapEntry te;
+                std::memcpy(&te, static_cast<const uint8_t*>(data.bytes) + k * entry, sizeof te);
+                ns[i + k] = uint64_t(double(te.timestamp) * nsPerTick);
+            }
+        }
+        for (id<MTL4CounterHeap> h : p.heaps) {
+            [h invalidateCounterRange:NSMakeRange(0, kTimestampsPerHeap)];
+            freeHeaps.push_back(h);
+        }
+        if (p.timestamps) timestamps.add(p.serial, std::move(ns));
+        freeAllocators.push_back(p.allocator);
+        if (p.uploadAllocator) freeAllocators.push_back(p.uploadAllocator);
+        pending.pop_front();
+    }
+    while (!busyChunks.empty() && busyChunks.front().serial <= done) {
+        freeChunks.push_back(busyChunks.front());
+        busyChunks.pop_front();
+    }
+    while (!pendingRanges.empty() && pendingRanges.front().first <= done) {
+        freeBindRanges.push_back(pendingRanges.front().second);
+        pendingRanges.pop_front();
+    }
+    while (!garbage.empty() && garbage.front().serial <= done) {
+        if (garbage.front().allocation) {
+            [residency removeAllocation:garbage.front().allocation];
+            residencyDirty = true;
+        }
+        garbage.pop_front();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recording
+// ---------------------------------------------------------------------------------------------------------------------
+
+RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
+    if (!outsidePass("beginRenderPass")) return nullptr;
+    const uint32_t before = errors().count();
+    rules.beginRender(errors(), d);
+    if (errors().count() != before) {
+        rules.end();
+        return nullptr;
+    }
+    std::vector<Use> uses;
+    appendRenderPassUses(uses, d);
+    std::vector<Texture*> ts;
+    for (const Use& u : uses) ts.push_back(u.texture);
+    markTextures(ts);
+    MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
+    for (size_t i = 0; i < d.color.size(); ++i) {
+        const ColorAttachment& c = d.color[i];
+        MTLRenderPassColorAttachmentDescriptor* a = pd.colorAttachments[i];
+        a.texture = static_cast<MtlTex*>(c.texture)->tex;
+        a.loadAction = c.load == LoadOp::Clear ? MTLLoadActionClear : c.load == LoadOp::Load ? MTLLoadActionLoad : MTLLoadActionDontCare;
+        a.clearColor = MTLClearColorMake(c.clear[0], c.clear[1], c.clear[2], c.clear[3]);
+        if (c.resolveTarget) {
+            a.resolveTexture = static_cast<MtlTex*>(c.resolveTarget)->tex;
+            a.storeAction = c.store == StoreOp::Store ? MTLStoreActionStoreAndMultisampleResolve : MTLStoreActionMultisampleResolve;
+        } else {
+            a.storeAction = c.store == StoreOp::Store ? MTLStoreActionStore : MTLStoreActionDontCare;
+        }
+    }
+    if (d.depth.texture) {
+        MTLRenderPassDepthAttachmentDescriptor* a = pd.depthAttachment;
+        a.texture = static_cast<MtlTex*>(d.depth.texture)->tex;
+        a.loadAction = d.depth.readOnly || d.depth.load == LoadOp::Load ? MTLLoadActionLoad
+                       : d.depth.load == LoadOp::Clear                  ? MTLLoadActionClear
+                                                                        : MTLLoadActionDontCare;
+        a.storeAction = d.depth.readOnly || d.depth.store == StoreOp::Store ? MTLStoreActionStore : MTLStoreActionDontCare;
+        a.clearDepth = d.depth.clear;
+    }
+    rp.re = [cmd renderCommandEncoderWithDescriptor:pd];
+    rp.re.label = str(d.label);
+    rp.pipe = nullptr;
+    rp.indexAddress = 0;
+    [rp.re barrierAfterQueueStages:kWriterStages
+                      beforeStages:MTLStageVertex | MTLStageFragment
+                 visibilityOptions:MTL4VisibilityOptionDevice];
+    [rp.re setArgumentTable:dev->renderTable atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+    return &rp;
+}
+
+ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
+    if (!outsidePass("beginComputePass")) return nullptr;
+    const uint32_t before = errors().count();
+    rules.beginCompute(errors(), d);
+    if (errors().count() != before) {
+        rules.end();
+        return nullptr;
+    }
+    std::vector<Use> uses;
+    appendComputePassUses(uses, d);
+    std::vector<Texture*> ts;
+    for (const Use& u : uses) ts.push_back(u.texture);
+    markTextures(ts);
+    cp.ce = [cmd computeCommandEncoder];
+    cp.ce.label = str(d.label);
+    cp.pipe = nullptr;
+    [cp.ce barrierAfterQueueStages:kWriterStages beforeStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];
+    [cp.ce setArgumentTable:dev->computeTable];
+    return &cp;
+}
+
+void MtlEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
+    if (!outsidePass("copyTextureToBuffer") || !checkCopyTextureToBuffer(errors(), src, dst, dstOffset, bytesPerRow)) return;
+    markTextures({src});
+    id<MTL4ComputeCommandEncoder> ce = copyEncoder("copyTextureToBuffer");
+    [ce copyFromTexture:static_cast<MtlTex*>(src)->tex
+                     sourceSlice:0
+                     sourceLevel:0
+                    sourceOrigin:MTLOriginMake(0, 0, 0)
+                      sourceSize:MTLSizeMake(src->desc.width, src->desc.height, 1)
+                        toBuffer:static_cast<MtlBuf*>(dst)->buf
+               destinationOffset:dstOffset
+          destinationBytesPerRow:bytesPerRow
+        destinationBytesPerImage:uint64_t(bytesPerRow) * src->desc.height];
+    [ce endEncoding];
+}
+
+void MtlEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
+    if (!outsidePass("copyBufferToBuffer") || !checkCopyBufferToBuffer(errors(), src, so, dst, dso, size)) return;
+    id<MTL4ComputeCommandEncoder> ce = copyEncoder("copyBufferToBuffer");
+    [ce copyFromBuffer:static_cast<MtlBuf*>(src)->buf sourceOffset:so toBuffer:static_cast<MtlBuf*>(dst)->buf destinationOffset:dso size:size];
+    [ce endEncoding];
+}
+
+void MtlEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
+    if (!outsidePass("clearBuffer") || !checkClearBuffer(errors(), b, offset, size)) return;
+    id<MTL4ComputeCommandEncoder> ce = copyEncoder("clearBuffer");
+    [ce fillBuffer:static_cast<MtlBuf*>(b)->buf range:NSMakeRange(offset, size) value:0];
+    [ce endEncoding];
+}
+
+uint32_t MtlEnc::writeTimestamp() {
+    if (!dev->caps_.timestamps || !outsidePass("writeTimestamp")) return ~0u;
+    const uint32_t index = timestampCount++;
+    if (index / kTimestampsPerHeap >= heaps.size()) {
+        id<MTL4CounterHeap> heap;
+        if (!dev->freeHeaps.empty()) {
+            heap = dev->freeHeaps.back();
+            dev->freeHeaps.pop_back();
+        } else {
+            MTL4CounterHeapDescriptor* hd = [MTL4CounterHeapDescriptor new];
+            hd.type = MTL4CounterHeapTypeTimestamp;
+            hd.count = kTimestampsPerHeap;
+            NSError* err = nil;
+            heap = [dev->device newCounterHeapWithDescriptor:hd error:&err];
+            if (!heap) {
+                errors().report("writeTimestamp: counter heap: %s", err ? err.localizedDescription.UTF8String : "failed");
+                --timestampCount;
+                return ~0u;
+            }
+            [heap invalidateCounterRange:NSMakeRange(0, kTimestampsPerHeap)];
+        }
+        heaps.push_back(heap);
+    }
+    [cmd writeTimestampIntoHeap:heaps[index / kTimestampsPerHeap] atIndex:index % kTimestampsPerHeap];
+    return index;
+}
+
+void MtlRPass::setPipeline(RenderPipeline* p) {
+    auto* next = static_cast<MtlRPipe*>(p);
+    if (!next) {
+        enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
+        return;
+    }
+    if (!enc->rules.setRenderPipeline(enc->errors(), next)) return;
+    pipe = next;
+    [re setRenderPipelineState:pipe->state];
+    [re setDepthStencilState:pipe->depth];
+    [re setCullMode:pipe->cull];
+    [re setFrontFacingWinding:MTLWindingCounterClockwise];
+}
+void MtlRPass::setBindGroup(uint32_t index, BindGroup* g) {
+    if (!enc->rules.setBindGroup(enc->errors(), index, g)) return;
+    [enc->dev->renderTable setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
+}
+void MtlRPass::setVertexBuffer(uint32_t slot, Buffer* b, uint64_t offset) {
+    if (!enc->rules.setVertexBuffer(enc->errors(), slot, b, offset)) return;
+    [enc->dev->renderTable setAddress:static_cast<MtlBuf*>(b)->buf.gpuAddress + offset atIndex:kVertexSlotBase + slot];
+}
+void MtlRPass::setIndexBuffer(Buffer* b, IndexType t, uint64_t offset) {
+    if (!enc->rules.setIndexBuffer(enc->errors(), b, offset)) return;
+    indexAddress = static_cast<MtlBuf*>(b)->buf.gpuAddress + offset;
+    indexLength = b->desc.size - offset;
+    indexType = t == IndexType::Uint16 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
+}
+void MtlRPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) {
+    if (!enc->rules.draw(enc->errors(), false)) return;
+    [re drawPrimitives:MTLPrimitiveTypeTriangle
+           vertexStart:firstVertex
+           vertexCount:vertexCount
+         instanceCount:instanceCount
+          baseInstance:firstInstance];
+}
+void MtlRPass::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t baseVertex,
+                           uint32_t firstInstance) {
+    if (!enc->rules.draw(enc->errors(), true)) return;
+    const uint64_t stride = indexType == MTLIndexTypeUInt16 ? 2 : 4;
+    [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                   indexCount:indexCount
+                    indexType:indexType
+                  indexBuffer:indexAddress + firstIndex * stride
+            indexBufferLength:indexLength - firstIndex * stride
+                instanceCount:instanceCount
+                   baseVertex:baseVertex
+                 baseInstance:firstInstance];
+}
+void MtlRPass::end() {
+    if (!re) {
+        enc->errors().report("RenderPass::end without an open render pass");
+        return;
+    }
+    [re endEncoding];
+    re = nil;
+    enc->rules.end();
+}
+
+void MtlCPass::setPipeline(ComputePipeline* p) {
+    pipe = static_cast<MtlCPipe*>(p);
+    if (!pipe) {
+        enc->errors().report("pass '%s': setPipeline(null)", enc->rules.label());
+        return;
+    }
+    enc->rules.setComputePipeline(pipe);
+    [ce setComputePipelineState:pipe->state];
+}
+void MtlCPass::setBindGroup(uint32_t index, BindGroup* g) {
+    if (!enc->rules.setBindGroup(enc->errors(), index, g)) return;
+    [enc->dev->computeTable setAddress:static_cast<MtlGroup*>(g)->address atIndex:index];
+}
+void MtlCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
+    if (!enc->rules.dispatch(enc->errors())) return;
+    [ce dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:pipe->threads];
+}
+void MtlCPass::end() {
+    if (!ce) {
+        enc->errors().report("ComputePass::end without an open compute pass");
+        return;
+    }
+    [ce endEncoding];
+    ce = nil;
+    enc->rules.end();
+}
+
+}  // namespace
+
+std::unique_ptr<Device> createMetalDevice(const DeviceOptions& opt) {
+    @autoreleasepool {
+        auto d = std::make_unique<MtlDev>();
+        if (!d->init(opt)) return nullptr;
+        return d;
+    }
+}
+
+}  // namespace palladion::rhi::detail

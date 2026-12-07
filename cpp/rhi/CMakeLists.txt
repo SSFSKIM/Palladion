@@ -1,4 +1,26 @@
-# cpp/rhi/ — owner K2 (C1 FD2). A stub from K0: replace it freely; keep the
-# directory building with `pld_library` / `pld_test` (cmake/Palladion.cmake).
-pld_library(pld_rhi SOURCES rhi.cpp)
-pld_test(pld_rhi_test SOURCES tests/rhi_test.cpp DEPS pld_rhi)
+# cpp/rhi/ — owner K2 (C1 FD2, FD7): the RHI interface (include/palladion/rhi)
+# and its two backends, Vulkan 1.3 everywhere (KosmicKrisp on macOS) and
+# Metal 4 on macOS.
+find_package(Vulkan REQUIRED)
+
+set(_rhi_sources src/common.cpp src/vulkan/device_vk.cpp)
+if(APPLE)
+  list(APPEND _rhi_sources src/metal/device_mtl.mm)
+endif()
+pld_library(pld_rhi SOURCES ${_rhi_sources} DEPS Vulkan::Vulkan)
+# Vulkan structures are initialised as {sType} with the rest zeroed.
+set_source_files_properties(src/vulkan/device_vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
+if(APPLE)
+  set_source_files_properties(src/metal/device_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(pld_rhi PUBLIC "-framework Metal" "-framework Foundation")
+endif()
+
+# Diagnostics (__FILE__ in assertions and checks) name paths relative to the
+# checkout: the repository and its job logs are public.
+target_compile_options(pld_rhi PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+# The rules both backends share, without a GPU.
+pld_test(pld_rhi_rules_test SOURCES tests/rules_test.cpp DEPS pld_rhi)
+target_compile_options(pld_rhi_rules_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+add_subdirectory(tests/battery)
