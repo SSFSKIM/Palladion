@@ -27,6 +27,9 @@ struct EmitOptions {
   /// Benchmarks only: a literal that changes the code but never the result, so a
   /// timed edit is never served by a driver's cache (S5's protocol).
   std::optional<std::uint32_t> nonce;
+  /// Benchmarks only: the derivative stream (B) is not written, to measure its share of
+  /// frame cost. Never in a render: Y7 writes it always.
+  bool skip_derivative_stream = false;
 };
 
 std::vector<std::uint32_t> emit_spirv(const Lowered& lowered, const EmitOptions& options = {});

@@ -125,6 +125,8 @@ struct Prepass::Impl {
   void emit(Kernel& k, const Lowered& l) {
     EmitOptions eo;
     eo.metal_fast_math = options.metal_fast_math;
+    eo.nonce = options.bench.nonce;
+    eo.skip_derivative_stream = options.bench.skip_derivative_stream;
     if (dev.caps().backend == rhi::Backend::Metal) {
       const std::string msl = emit_msl(l, eo);
       k.code.assign(msl.begin(), msl.end());
@@ -248,13 +250,17 @@ struct Prepass::Impl {
     if (!eval) return {};
     BindGroup* groups[] = {s.group};
     const std::uint32_t gx = (o.count + abi::kGroupSize - 1) / abi::kGroupSize;
+    std::size_t t = 0;
+    if (options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
     for (ComputePipeline* p : {eval, fixup}) {
+      if (p == fixup && options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
       ComputePass* pass = enc.beginComputePass({groups, p == fixup ? "expr fixup" : "expr evaluate"});
       pass->setPipeline(p);
       pass->setBindGroup(abi::kGroup, s.group);
       pass->dispatch(gx, o.steps);
       pass->end();
     }
+    if (options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
     ++(s.kernel ? stats.kernel_dispatches : stats.tape_dispatches);
     return o;
   }

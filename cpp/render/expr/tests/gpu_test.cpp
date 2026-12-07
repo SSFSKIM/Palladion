@@ -60,6 +60,12 @@ void log_line(const std::string& file, const std::string& line) {
   std::ofstream(dir + "/" + file, std::ios::app) << line << "\n";
 }
 
+PrepassOptions options(Evaluator e) {
+  PrepassOptions o;
+  o.evaluator = e;
+  return o;
+}
+
 const char* name(Evaluator e) { return e == Evaluator::Tape ? "tape" : "kernel"; }
 
 std::unique_ptr<rhi::Device> make_device(rhi::SyncMode sync) {
@@ -137,7 +143,7 @@ class Evaluators : public Gpu, public ::testing::WithParamInterface<Evaluator> {
 
 TEST_P(Evaluators, S5ReferenceExpressionsWithinTolerance) {
   std::string err;
-  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
   ASSERT_TRUE(pp) << err;
   for (const auto& e : pe::testing::reference_expressions()) {
     const auto r = run_check(dev(), *pp, e, pe::testing::sample_points(e));
@@ -149,7 +155,7 @@ TEST_P(Evaluators, S5ReferenceExpressionsWithinTolerance) {
 
 TEST_P(Evaluators, Epicycle200TermsAsALoop) {
   std::string err;
-  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
   ASSERT_TRUE(pp) << err;
   const auto e = pe::testing::epicycles(200);
   const auto r = run_check(dev(), *pp, e, pe::testing::sample_points(e));
@@ -249,7 +255,7 @@ pe::testing::ReferenceExpr op_expr(const OpCase& c) {
 
 TEST_P(Evaluators, EveryOperationWithinTolerance) {
   std::string err;
-  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
   ASSERT_TRUE(pp) << err;
   std::map<pe::ExprOp, bool> covered;
   for (const OpCase& c : op_cases()) {
@@ -331,7 +337,7 @@ struct Frame {
 /// anything is waited for.
 std::vector<Frame> render(rhi::Device& dev, Evaluator ev, const std::vector<SurfaceDef>& defs, int frames) {
   std::string err;
-  auto pp = Prepass::create(dev, {ev}, err);
+  auto pp = Prepass::create(dev, options(ev), err);
   EXPECT_TRUE(pp) << err;
   if (!pp) return {};
   namespace ts = palladion::render::expr::test_shaders;
@@ -533,7 +539,7 @@ INSTANTIATE_TEST_SUITE_P(Both, Streams, ::testing::Values(Evaluator::Tape, Evalu
 
 TEST_F(Gpu, KernelPresetWaitsAndNeverInterprets) {
   std::string err;
-  auto pp = Prepass::create(dev(), {Evaluator::Kernel}, err);
+  auto pp = Prepass::create(dev(), options(Evaluator::Kernel), err);
   ASSERT_TRUE(pp) << err;
   const SurfaceDef d = sphere();
   auto s = pp->prepare(d.graph, d.out, 2, err);
@@ -554,7 +560,7 @@ TEST_F(Gpu, KernelPresetWaitsAndNeverInterprets) {
 
 TEST_F(Gpu, ConstantOnlyEditCompilesNothing) {
   std::string err;
-  auto pp = Prepass::create(dev(), {Evaluator::Kernel}, err);
+  auto pp = Prepass::create(dev(), options(Evaluator::Kernel), err);
   ASSERT_TRUE(pp) << err;
   auto make = [](double a, double k) {
     pe::Builder b;
@@ -587,7 +593,7 @@ TEST_F(Gpu, ConstantOnlyEditCompilesNothing) {
 /// leaves per shutter step (Time, then RuntimeInput in node order), one set of streams per step.
 TEST_P(Streams, KernelGeometryWithTwoShutterSteps) {
   std::string err;
-  auto pp = Prepass::create(dev(), {GetParam()}, err);
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
   ASSERT_TRUE(pp) << err;
   pe::Builder b;
   const auto u = b.param(0), v = b.param(1);

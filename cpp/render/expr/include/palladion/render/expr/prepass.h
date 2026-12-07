@@ -14,8 +14,10 @@
 //
 // Threads: like the Device, a Prepass is used from the recording thread.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -35,6 +37,12 @@ struct PrepassOptions {
   Evaluator evaluator = Evaluator::Tape;
   /// Metal: compiled kernels call Metal's fast transcendental functions (FD11).
   bool metal_fast_math = true;
+  /// Benchmarks only (pld-expr-bench), never in a render.
+  struct Bench {
+    std::optional<std::uint32_t> nonce;  // EmitOptions::nonce for every kernel
+    bool skip_derivative_stream = false;  // EmitOptions::skip_derivative_stream
+    bool timestamps = false;              // Outputs::timestamps around the two passes
+  } bench;
 };
 
 struct PrepassStats {
@@ -61,6 +69,9 @@ struct Outputs {
   std::uint32_t steps = 0;        // 1 when the leaves were collapsed, else the shutter steps
   std::uint32_t count = 0;        // samples per step
   std::uint32_t cells = 0;        // grid cells per step (two triangles each)
+  /// With PrepassOptions::bench.timestamps: the encoder's timestamps before the evaluation
+  /// pass, between it and the fix-up pass, and after (Device::readTimestamps); else ~0u.
+  std::array<std::uint32_t, 3> timestamps{~0u, ~0u, ~0u};
   std::uint64_t draw_offset(std::uint32_t step) const;        // bytes: P, N per sample (abi::kDrawStride)
   std::uint64_t derivative_offset(std::uint32_t step) const;  // bytes: dP/du, dP/dv per sample
   std::uint64_t flags_offset(std::uint32_t step) const;       // bytes: a uint per sample

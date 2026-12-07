@@ -30,3 +30,8 @@ target_link_libraries(pld_render_expr_gpu_test PRIVATE pld_render_expr_test_shad
 
 # The evaluator from the preset, and its place in the preset key (no GPU).
 pld_test(pld_render_expr_preset_test SOURCES tests/preset_test.cpp DEPS pld_render_expr_gpu)
+
+# FD16's measurements (edit latency, frame cost per 2^20 samples), run by tools/run_bench.sh.
+add_executable(pld-expr-bench tools/pld_expr_bench.cpp)
+target_compile_options(pld-expr-bench PRIVATE -Wall -Wextra)
+target_link_libraries(pld-expr-bench PRIVATE pld_render_expr_gpu pld_eval_testing)
