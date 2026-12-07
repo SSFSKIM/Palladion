@@ -35,7 +35,10 @@ namespace palladion::ir {
 /// construction. It compares no two per-step tables by canonical encoding (it
 /// still checks their count), and verifies the buffer
 /// only when it is large enough (4 MB) to exceed the verifier's table limit. Every
-/// check it runs gives the code and message the full check gives. The renderer,
+/// check it runs gives the code and message the full check gives. The 4 MB bound
+/// holds for a tree packed without shared offsets (FrameSnapshot::Pack of an object
+/// tree, as the evaluator packs it): the verifier counts every visit to a shared
+/// table, so a producer that reuses offsets runs `Full`. The renderer,
 /// which takes snapshots from anywhere, runs `Full`; the evaluator runs
 /// producer_snapshot_checks().
 enum class SnapshotChecks { Full, Producer };

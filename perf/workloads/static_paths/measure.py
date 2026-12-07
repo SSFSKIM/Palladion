@@ -87,15 +87,22 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=0, help="F (default: 40 at 8 steps on 10^4 paths, else 120)")
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--profile", action="store_true")
-    ap.add_argument("--lock", default=os.path.expanduser("~/locks/measure"))
+    ap.add_argument("--lock", default=os.path.expanduser("~/locks/measure"),
+                    help="a lock file to flock, or a wrapper to run under (this Mac: ~/.local/share/palladion-spikes/measure)")
     a = ap.parse_args()
+    # On the Macs the lock is a wrapper that runs a command under its own lock file
+    # (~/locks/measure on the mini): run this whole script under it.
+    if os.path.isfile(a.lock) and os.access(a.lock, os.X_OK) and not os.environ.get("PALLADION_MEASURE_LOCKED"):
+        os.execve(a.lock, [a.lock, sys.executable, *sys.argv], dict(os.environ, PALLADION_MEASURE_LOCKED="1"))
     builds = dict(x.split("=", 1) for x in a.pld_ir)
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
         built = scenes(tmp, next(iter(builds.values())))
-        os.makedirs(os.path.dirname(os.path.abspath(a.lock)), exist_ok=True)
-        lock = open(a.lock, "a")
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock = None
+        if not os.environ.get("PALLADION_MEASURE_LOCKED"):  # else the wrapper below holds it
+            os.makedirs(os.path.dirname(os.path.abspath(a.lock)), exist_ok=True)
+            lock = open(a.lock, "a")
+            fcntl.flock(lock, fcntl.LOCK_EX)
         load_before = os.getloadavg()
         rows = []
         for scene, pldn in built.items():
@@ -116,7 +123,8 @@ def main() -> int:
                     rows.append(row)
                     print(json.dumps(row), flush=True)
         load_after = os.getloadavg()
-        lock.close()
+        if lock:
+            lock.close()
     print(json.dumps({"loadavg_before": load_before, "loadavg_after": load_after, "cpus": os.cpu_count(),
                       "lock": a.lock}))
     return 0

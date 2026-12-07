@@ -174,8 +174,7 @@ def test_an_unlisted_value_from_the_package_is_named_alike_with_the_full_check_a
     wire, pldn = tmp_path / "s.wire", tmp_path / "s.pldn"
     unlisted(attr).write_wire(wire)
     built = subprocess.run([PLD_IR, "build", str(wire), "-o", str(pldn)], capture_output=True, text=True)
-    if built.returncode != 0:  # the build refuses it: nothing reaches a snapshot
-        return
+    assert built.returncode == 0, built.stderr  # the package validator admits these today
     diagnostics = {}
     for self_check in (True, False):
         p = keys(pldn, "--frames", "0:1", self_check=self_check)
