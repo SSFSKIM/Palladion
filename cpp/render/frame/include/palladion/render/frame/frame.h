@@ -66,9 +66,11 @@
 //   at submit        SNAPSHOT_INVALID; FRAME_OVERLAY_INVALID; FRAME_OVERLAY_TOO_LARGE (Y5TooLarge);
 //                    on a frame with Tier-1 content: FRAME_VARIANT_UNAVAILABLE (the resolved preset's
 //                    `tier1.transparency` is neither `abuf_px_cs` nor `tile`),
-//                    TIER1_CARD_UNSUPPORTED (a card with draws), TIER1_LIGHTS_EXCEEDED (more than 8),
-//                    TIER1_DRAWS_EXCEEDED (more than 65535), TIER1_RESOURCE_INVALID (a mesh or an
-//                    ExprGraph kernel missing or malformed), TIER1_KERNEL_GEOMETRY_INVALID (a
+//                    TIER1_CARD_UNSUPPORTED (a card draw that is a stroke, has a paint other than a
+//                    solid one, a colour or opacity outside [0, 1], no transform or geometry, or
+//                    more than 65535 on a card), TIER1_LIGHTS_EXCEEDED (more than 8),
+//                    TIER1_DRAWS_EXCEEDED (more than 65535 draws and cards), TIER1_RESOURCE_INVALID
+//                    (a mesh, a path or an ExprGraph kernel missing or malformed), TIER1_KERNEL_GEOMETRY_INVALID (a
 //                    KernelGeometry the expression pre-pass refuses); on a frame with SceneReferred content (the only content whose pixels
 //                    read it): FRAME_VIEW_TRANSFORM_UNAVAILABLE, naming the view transform. A frame of
 //                    overlays, background and DisplayReferred draws renders under any view transform.

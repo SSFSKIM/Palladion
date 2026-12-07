@@ -5,7 +5,7 @@
 [FRAME_VIEW_TRANSFORM_UNAVAILABLE]
 severity = "error"
 summary = "The preset's view transform has no entry in the frame pipeline's table, and the frame holds scene-referred content that reads it."
-fix = "Render with a preset whose view transform the table holds (K6.a: test:reinhard-w4; the baked AgX and ACES 2.1 tables arrive with K6.b), or make the frame's Tier-1 content DisplayReferred."
+fix = "Render with a preset whose view transform the table holds (palladion/render/frame/view_transform.h: test:reinhard-w4, AgX, ACES 2.1), or make the frame's Tier-1 content DisplayReferred."
 
 [FRAME_OUTPUT_TRANSFORM_UNAVAILABLE]
 severity = "error"
@@ -39,8 +39,8 @@ fix = "Correct the named draw's KernelGeometry (the message gives the pre-pass's
 
 [TIER1_CARD_UNSUPPORTED]
 severity = "error"
-summary = "A Tier-1 in-world card holds 2D draws, which this build of the frame pipeline does not yet draw (gate K6.b)."
-fix = "Leave the card empty, or draw its content as an overlay, until K6.b is on trunk."
+summary = "A Tier-1 in-world card holds a 2D draw Tier 1 cannot draw: a stroke (cards draw fills; the typesetting library delivers strokes as fills), a paint other than a solid one, a colour or opacity outside [0, 1], a draw without a transform or geometry, or more than 65535 draws on one card."
+fix = "Correct the named card draw (the message gives the reason); convert a stroke to its fill before it reaches the card."
 
 [TIER1_LIGHTS_EXCEEDED]
 severity = "error"
@@ -49,13 +49,13 @@ fix = "Use at most 8 directional lights; physical lights arrive with C5."
 
 [TIER1_DRAWS_EXCEEDED]
 severity = "error"
-summary = "The Tier-1 section holds more draws than a transparency key encodes (65535)."
+summary = "The Tier-1 section holds more draws and cards together than a transparency key encodes (65535)."
 fix = "Merge draws that share a material into one mesh."
 
 [TIER1_RESOURCE_INVALID]
 severity = "error"
-summary = "A mesh a Tier-1 draw names by hash is not among the frame's resources, does not verify as MeshData, or is malformed (positions not whole vertices, an index past the last vertex, a position that is not finite)."
-fix = "Pass every resource the snapshot names, and rebuild the named mesh."
+summary = "A mesh, path or expression graph a Tier-1 draw or card names by hash is not among the frame's resources, does not verify, or is malformed (positions not whole vertices, an index past the last vertex, a position or path point that is not finite, a path verb without its points)."
+fix = "Pass every resource the snapshot names, and rebuild the named resource."
 
 [TIER1_POOL_EXHAUSTED]
 severity = "error"

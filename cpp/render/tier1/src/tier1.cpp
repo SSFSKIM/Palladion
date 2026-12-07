@@ -14,6 +14,7 @@
 #include <string>
 
 #include "internal.h"
+#include "slug.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/rhi/shader.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
@@ -128,6 +129,42 @@ constexpr uint64_t kNodeBytes = 32, kStoreBytesPerPixel = 64;
 
 void put(float* dst, const M4& a) {
   for (int i = 0; i < 16; ++i) dst[i] = float(a.m[size_t(i)]);
+}
+
+// The path of a Draw2D as verbs and float64 points, and the hash its Slug data is cached by: a
+// PathData resource's own hash, or for an inline path the hash of its content.
+struct PathRef {
+  std::span<const uint8_t> verbs;
+  std::vector<double> points;
+  ir::Hash hash;
+};
+PathRef path_of(const S::Draw2D& d, const ResourceFn& resources, const std::string& where) {
+  PathRef r;
+  if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) {
+    std::memcpy(r.hash.bytes.data(), g->path()->bytes()->data(), 32);
+    const std::span<const uint8_t> bytes = resources(r.hash);
+    if (bytes.empty()) detail::refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": its path is not among the frame's resources");
+    flatbuffers::Verifier v(bytes.data(), bytes.size());
+    if (!v.VerifyBuffer<S::PathData>(nullptr)) detail::refuse(ir::code("TIER1_RESOURCE_INVALID"), where + ": its path is not a PathData");
+    const S::PathData* pd = flatbuffers::GetRoot<S::PathData>(bytes.data());
+    if (pd->verbs()) r.verbs = {pd->verbs()->data(), pd->verbs()->size()};
+    if (pd->points()) r.points.assign(pd->points()->begin(), pd->points()->end());
+    return r;
+  }
+  const S::InlinePath* ip = d.geometry_as_InlinePath();
+  if (!ip) detail::refuse(ir::code("TIER1_CARD_UNSUPPORTED"), where + ": a draw without geometry");
+  if (ip->verbs()) r.verbs = {ip->verbs()->data(), ip->verbs()->size()};
+  if (ip->points())
+    for (const S::Vec2f* q : *ip->points()) {
+      r.points.push_back(double(q->x()));
+      r.points.push_back(double(q->y()));
+    }
+  std::vector<uint8_t> key(r.verbs.begin(), r.verbs.end());
+  key.insert(key.end(), reinterpret_cast<const uint8_t*>(r.points.data()),
+             reinterpret_cast<const uint8_t*>(r.points.data() + r.points.size()));
+  key.insert(key.end(), {'i', 'n', 'l', 'i', 'n', 'e'});
+  r.hash = ir::blake3(key);
+  return r;
 }
 
 uint64_t round_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
@@ -257,10 +294,13 @@ struct Tier1Pass::Impl {
   RenderPipeline* opaque[3] = {};  // by CullMode
   RenderPipeline* build[3] = {};
   ComputePipeline* resolve = nullptr;
+  ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
+  BindGroupLayout* card_layouts[3] = {};  // the scene, the cards (gCard), the build (gBuild)
+  RenderPipeline* card_build = nullptr;
   // The tile variant: its native pass, its scene layout, and the copy of its depth into Y10.
   std::unique_ptr<detail::TilePass> tile_pass;
   ShaderModule *tile_module = nullptr, *tile_depth_module = nullptr;
-  BindGroupLayout* tile_layouts[1] = {};
+  BindGroupLayout* tile_layouts[2] = {};  // the scene, the cards
   BindGroupLayout* tile_depth_layouts[2] = {};
   ComputePipeline* tile_depth = nullptr;
   Texture* tile_resolved_depth = nullptr;
@@ -273,6 +313,7 @@ struct Tier1Pass::Impl {
   uint32_t bands = 1;
 
   detail::MeshCache meshes;
+  detail::SlugCache slugs;
 
   // KernelGeometry (FD11): the pre-pass, made with the first such draw; graphs by resource hash; and
   // surfaces by (kernel, outputs), as many per key as one frame draws of it, since a surface is
@@ -301,6 +342,9 @@ struct Tier1Pass::Impl {
     Buffer* uniforms = nullptr;
     Buffer* draws = nullptr;
     Buffer* entities = nullptr;
+    Buffer* glyphs = nullptr;  // the frame's cards (Prepared::glyphs, curves, words)
+    Buffer* curves = nullptr;
+    Buffer* words = nullptr;
     Buffer* readback = nullptr;
     uint64_t draws_step_bytes = 0;
     uint32_t bands = 1;  // the bands and capacities the slot's records were uploaded for
@@ -319,6 +363,7 @@ struct Tier1Pass::Impl {
         tile(variant == kTile),
         node_bytes(tile ? detail::kTileNodeBytes : kNodeBytes),
         meshes(d, lim.mesh_cache_bytes, n),
+        slugs(2 * uint64_t(n) + 2),
         evaluator(ev) {
     if (variant != kTile && variant != kAbufPxCs)
       throw std::invalid_argument("Tier1Pass: no transparency variant '" + std::string(variant) + "'");
@@ -359,7 +404,7 @@ struct Tier1Pass::Impl {
       return m;
     };
     if (tile) {
-      tile_module = module(shaders::tier1_tile(), tile_layouts, 1);
+      tile_module = module(shaders::tier1_tile(), tile_layouts, 2);
       tile_depth_module = module(shaders::tier1_tile_depth(), tile_depth_layouts, 2);
       ComputePipelineDesc c;
       c.compute = {tile_depth_module, "csTileDepth"};
@@ -398,6 +443,18 @@ struct Tier1Pass::Impl {
       b.depth = {Format::Depth32Float, CompareOp::Always, false};
       b.label = "tier1.abuf_px_cs.build";
       if (!(build[int(culls[c])] = dev.createRenderPipeline(b))) throw std::runtime_error("Tier1Pass: build pipeline");
+    }
+    {  // cards: no vertex buffer (vsCard reads its glyph records), both faces, as the mesh build
+      card_module = module(shaders::tier1_card_build(), card_layouts, 3);
+      RenderPipelineDesc c;
+      c.vertex = {card_module, "vsCard"};
+      c.fragment = {card_module, metal ? "fsCardBuildGated" : "fsCardBuild"};
+      c.bindGroupLayouts = card_layouts;
+      c.depth = {Format::Depth32Float, CompareOp::Always, false};
+      c.cullMode = CullMode::None;
+      c.sampleCount = 4;
+      c.label = "tier1.abuf_px_cs.build.cards";
+      if (!(card_build = dev.createRenderPipeline(c))) throw std::runtime_error("Tier1Pass: card build pipeline");
     }
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
@@ -458,7 +515,7 @@ struct Tier1Pass::Impl {
   void destroy_all() {
     for (Slot& s : slot) {
       destroy_groups(s);
-      for (Buffer* b : {s.uniforms, s.draws, s.entities, s.readback})
+      for (Buffer* b : {s.uniforms, s.draws, s.entities, s.glyphs, s.curves, s.words, s.readback})
         if (b) dev.destroy(b);
     }
     meshes.clear();  // a mesh a Prepared still pins goes with it
@@ -470,7 +527,7 @@ struct Tier1Pass::Impl {
     for (Buffer* b : {heads, build_counter, resolve_counters, nodes, store, stripes})
       if (b) dev.destroy(b);
     if (tile_depth) dev.destroy(tile_depth);
-    for (BindGroupLayout* l : {tile_layouts[0], tile_depth_layouts[0], tile_depth_layouts[1]})
+    for (BindGroupLayout* l : {tile_layouts[0], tile_layouts[1], tile_depth_layouts[0], tile_depth_layouts[1]})
       if (l) dev.destroy(l);
     for (ShaderModule* m : {tile_module, tile_depth_module})
       if (m) dev.destroy(m);
@@ -479,10 +536,107 @@ struct Tier1Pass::Impl {
     for (RenderPipeline* p : build)
       if (p) dev.destroy(p);
     if (resolve) dev.destroy(resolve);
-    for (BindGroupLayout* l : {opaque_layouts[0], build_layouts[0], build_layouts[1], resolve_layouts[0], resolve_layouts[1]})
+    if (card_build) dev.destroy(card_build);
+    for (BindGroupLayout* l : {opaque_layouts[0], build_layouts[0], build_layouts[1], resolve_layouts[0], resolve_layouts[1], card_layouts[0],
+                               card_layouts[1], card_layouts[2]})
       if (l) dev.destroy(l);
-    for (ShaderModule* m : {opaque_module, build_module, resolve_module})
+    for (ShaderModule* m : {opaque_module, build_module, resolve_module, card_module})
       if (m) dev.destroy(m);
+  }
+
+  // The frame's cards (FD10): their glyph records, the Slug data of the paths they draw (placed once
+  // in the frame's curves and words), and their entity slots. Returns each card's first slot.
+  std::vector<uint32_t> prepare_cards(Prepared& p, const S::Tier1Section& t1, uint32_t ndraws, const std::vector<M4>& PVs,
+                                      const ResourceFn& resources) {
+    const auto unsupported = ir::code("TIER1_CARD_UNSUPPORTED");
+    const uint32_t ncards = t1.cards() ? t1.cards()->size() : 0;
+    std::vector<uint32_t> slots;
+    std::map<const detail::SlugShape*, std::pair<uint32_t, uint32_t>> placed;  // first curve, first word
+    for (uint32_t c = 0; c < ncards; ++c) {
+      const S::InWorldCard* card = t1.cards()->Get(c);
+      const std::string where = "tier1.cards[" + std::to_string(c) + "]";
+      const uint32_t nd = card->draws() ? card->draws()->size() : 0;
+      if (nd > 65535) refuse(unsupported, where + ": " + std::to_string(nd) + " draws, at most 65535 (a key's sub-element)");
+      slots.push_back(uint32_t(p.entities.size()));
+      Prepared::Card pc{ndraws + c, uint32_t(p.glyphs.size()), 0};
+      for (uint32_t j = 0; j < nd; ++j) {
+        const S::Draw2D* d = card->draws()->Get(j);
+        const std::string at = where + ".draws[" + std::to_string(j) + "]";
+        p.entities.push_back(d->entity() ? d->entity() : card->entity());
+        if (d->stroke()) refuse(unsupported, at + ": a stroke (a card draws fills)");
+        if (!d->transform()) refuse(unsupported, at + ": no transform");
+        const S::SolidPaint* paint = d->paint_as_SolidPaint();
+        if (!paint || !paint->color()) refuse(unsupported, at + ": a paint other than a solid one");
+        const S::Vec4f& col = *paint->color();
+        for (float v : {col.x(), col.y(), col.z(), col.w(), d->opacity()})
+          if (!(std::isfinite(v) && v >= 0 && v <= 1)) refuse(unsupported, at + ": a colour or opacity outside [0, 1]");
+        const PathRef path = path_of(*d, resources, at);
+        std::shared_ptr<const detail::SlugShape> shape;
+        try {
+          shape = slugs.get(path.hash, [&] {
+            // Cubic segments become quadratics within 1/8192 of the path's extent: under a pixel's
+            // 1/16 for a path up to 512 pixels across.
+            double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+            for (size_t q = 0; q + 1 < path.points.size(); q += 2)
+              for (int a = 0; a < 2; ++a) {
+                lo[a] = std::min(lo[a], path.points[q + size_t(a)]);
+                hi[a] = std::max(hi[a], path.points[q + size_t(a)]);
+              }
+            const double extent = std::max(hi[0] - lo[0], hi[1] - lo[1]);
+            return detail::build_slug(path.verbs, path.points, std::isfinite(extent) && extent > 0 ? extent / 8192 : 1.0);
+          });
+        } catch (const std::invalid_argument& e) {
+          refuse(ir::code("TIER1_RESOURCE_INVALID"), at + ": its path: " + e.what());
+        }
+        if (shape->empty()) continue;
+        auto [it, fresh] = placed.try_emplace(shape.get(), uint32_t(p.curves.size() / 8), uint32_t(p.words.size()));
+        if (fresh) {
+          p.curves.insert(p.curves.end(), shape->curves.begin(), shape->curves.end());
+          p.words.insert(p.words.end(), shape->words.begin(), shape->words.end());
+        }
+        detail::CardGlyph g{};
+        const auto& m = *d->transform()->m();
+        g.xf[0] = m[0], g.xf[1] = m[1], g.xf[2] = m[2], g.xf[3] = m[3];
+        g.xfe[0] = m[4], g.xfe[1] = m[5];
+        // The quad: the curves' bounds and 1.5 pixels around them at the steps' cameras, for the
+        // coverage filter's half pixel and the four samples' spread, at most half the shape's size.
+        const float* b = shape->box;
+        const double size = std::max(double(b[2]) - b[0], double(b[3]) - b[1]);
+        double pad = 0.5 * size;
+        for (uint32_t k = 0; k < PVs.size(); ++k) {
+          const M4 P = of(*card->plane()->Get(std::min<uint32_t>(k, card->plane()->size() - 1)));
+          const M4 T = mul(PVs[k], P);
+          double px[4][2];
+          bool ok = true;
+          for (int q = 0; q < 4; ++q) {
+            const double lx = (q == 1 || q == 2) ? b[2] : b[0], ly = q >= 2 ? b[3] : b[1];
+            const double x = m[0] * lx + m[2] * ly + m[4], y = m[1] * lx + m[3] * ly + m[5];
+            const double cw = T.at(3, 0) * x + T.at(3, 1) * y + T.at(3, 3);
+            if (!(cw > 0)) ok = false;
+            px[q][0] = (T.at(0, 0) * x + T.at(0, 1) * y + T.at(0, 3)) / cw * 0.5 * width;
+            px[q][1] = (T.at(1, 0) * x + T.at(1, 1) * y + T.at(1, 3)) / cw * 0.5 * height;
+          }
+          if (!ok) continue;
+          // Pixels a path unit spans, the least along either side of the quad.
+          double ppu = INFINITY;
+          if (b[2] > b[0]) ppu = std::min(ppu, std::hypot(px[1][0] - px[0][0], px[1][1] - px[0][1]) / (double(b[2]) - b[0]));
+          if (b[3] > b[1]) ppu = std::min(ppu, std::hypot(px[3][0] - px[0][0], px[3][1] - px[0][1]) / (double(b[3]) - b[1]));
+          if (ppu > 0 && std::isfinite(ppu)) pad = std::min(pad, 1.5 / ppu);
+        }
+        if (!std::isfinite(pad)) pad = 0;
+        g.box[0] = float(b[0] - pad), g.box[1] = float(b[1] - pad), g.box[2] = float(b[2] + pad), g.box[3] = float(b[3] + pad);
+        g.band[0] = shape->band_scale[0], g.band[1] = shape->band_scale[1];
+        g.band[2] = shape->band_offset[0], g.band[3] = shape->band_offset[1];
+        for (int a = 0; a < 3; ++a) g.color[a] = float(srgb_decode(double(a == 0 ? col.x() : a == 1 ? col.y() : col.z())));
+        g.color[3] = col.w() * d->opacity();
+        g.loc[0] = it->second.first, g.loc[1] = it->second.second, g.loc[2] = shape->h_bands, g.loc[3] = shape->v_bands;
+        g.meta[0] = ndraws + c, g.meta[1] = j, g.meta[2] = d->fill_rule() == S::FillRule::EvenOdd ? 1u : 0u;
+        p.glyphs.push_back(g);
+      }
+      pc.glyphs = uint32_t(p.glyphs.size()) - pc.first_glyph;
+      if (pc.glyphs) p.cards.push_back(pc);
+    }
+    return slots;
   }
 
   // Draw i's KernelGeometry: its graph (the ExprGraph resource it names), a surface of this frame's
@@ -563,6 +717,13 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     if (!depth_group) throw std::runtime_error("Tier1Pass: tile depth bind group");
     S.groups.push_back(depth_group);
   }
+  BindGroup* card_group = nullptr;
+  {
+    const BindGroupEntry e[3] = {{0, S.glyphs}, {1, S.curves}, {2, S.words}};
+    card_group = dev.createBindGroup({tile_layouts[1], e, "tier1.tile.card"});
+    if (!card_group) throw std::runtime_error("Tier1Pass: tile card bind group");
+    S.groups.push_back(card_group);
+  }
   const uint64_t stripe_bytes = detail::kTileStripes * detail::kTileStripeStride;
   for (uint32_t b = 0; b < S.bands; ++b) {
     const uint32_t y0 = uint32_t(uint64_t(height) * b / S.bands), y1 = uint32_t(uint64_t(height) * (b + 1) / S.bands);
@@ -572,6 +733,10 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     t.uniforms = S.uniforms;
     t.draws = S.draws;
     t.entities = S.entities;
+    t.card = card_group;
+    t.glyphs = S.glyphs;
+    t.curves = S.curves;
+    t.words = S.words;
     t.stripes = stripes;
     t.nodes = nodes;
     t.counters = resolve_counters;
@@ -617,19 +782,20 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   ++I.frames;
   const S::Tier1Section& t1 = *snap.tier1();
   const S::ViewSection& view = *snap.view();
-  if (t1.cards())
-    for (flatbuffers::uoffset_t i = 0; i < t1.cards()->size(); ++i)
-      if (t1.cards()->Get(i)->draws() && t1.cards()->Get(i)->draws()->size() > 0)
-        refuse(ir::code("TIER1_CARD_UNSUPPORTED"), "tier1.cards[" + std::to_string(i) + "]: in-world 2D content is drawn from K6.b");
+  I.slugs.next_frame();
   const uint32_t nlights = t1.lights() ? t1.lights()->size() : 0;
   if (nlights > kMaxLights)
     refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lights: " + std::to_string(nlights) + " directional lights, at most " + std::to_string(kMaxLights));
   const uint32_t ndraws = t1.draws() ? t1.draws()->size() : 0;
-  if (ndraws > 65535) refuse(ir::code("TIER1_DRAWS_EXCEEDED"), "tier1.draws: " + std::to_string(ndraws) + " draws, at most 65535");
+  const uint32_t ncards = t1.cards() ? t1.cards()->size() : 0;
+  // A fragment's key holds the draw in 16 bits, and 0xFFFFFFFF is no draw (tier1_list.slang).
+  if (uint64_t(ndraws) + ncards > 65535)
+    refuse(ir::code("TIER1_DRAWS_EXCEEDED"), "tier1: " + std::to_string(ndraws) + " draws and " + std::to_string(ncards) + " cards, at most 65535");
 
   PreparedPtr p(new Prepared);
-  p->draw_count = ndraws;
+  p->draw_count = ndraws + ncards;
   bool per_step = view.steps()->size() > 1;
+  for (uint32_t c = 0; c < ncards; ++c) per_step = per_step || t1.cards()->Get(c)->plane()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {
     const S::Tier1Draw* d = t1.draws()->Get(i);
     per_step = per_step || d->model()->size() > 1;
@@ -643,9 +809,10 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const std::array<float, 3> bg = background_linear(view);
 
   // Geometry, entities, cull modes and the draw lists.
+  const uint32_t nall = p->draw_count;
   p->entities.resize(ndraws);
-  p->cull.resize(size_t(p->steps3d) * ndraws);
-  p->geometry.resize(size_t(p->steps3d) * ndraws);
+  p->cull.resize(size_t(p->steps3d) * nall);
+  p->geometry.resize(size_t(p->steps3d) * nall);
   std::map<const detail::Mesh*, bool> used;
   for (uint32_t i = 0; i < ndraws; ++i) {
     const S::Tier1Draw* d = t1.draws()->Get(i);
@@ -663,14 +830,23 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       p->vertex_buffers.push_back(m->vertices);
       p->index_buffers.push_back(m->indices);
     }
-    for (uint32_t k = 0; k < p->steps3d; ++k) p->geometry[size_t(k) * ndraws + i] = {m->vertices, 0, m->indices, 0, m->index_count};
+    for (uint32_t k = 0; k < p->steps3d; ++k) p->geometry[size_t(k) * nall + i] = {m->vertices, 0, m->indices, 0, m->index_count};
     p->meshes.push_back(std::move(m));
   }
   p->mesh_buffers = p->vertex_buffers.size();
   p->outputs.resize(p->kernels.size());
 
+  // The cameras of the 3D steps, which the cards' glyph quads are padded by.
+  std::vector<M4> Vs(p->steps3d), PVs(p->steps3d);
+  for (uint32_t k = 0; k < p->steps3d; ++k) {
+    const S::CameraStep& cam = *view.steps()->Get(std::min<uint32_t>(k, view.steps()->size() - 1));
+    Vs[k] = of(*cam.view_from_world());
+    PVs[k] = mul(projection(cam, aspect), Vs[k]);
+  }
+  const std::vector<uint32_t> card_slots = I.prepare_cards(*p, t1, ndraws, PVs, resources);
+
   p->steps.resize(p->steps3d);
-  p->records.resize(size_t(p->steps3d) * ndraws);
+  p->records.resize(size_t(p->steps3d) * nall);
   for (uint32_t k = 0; k < p->steps3d; ++k) {
     const S::CameraStep& cam = *view.steps()->Get(std::min<uint32_t>(k, view.steps()->size() - 1));
     const M4 V = of(*cam.view_from_world());
@@ -708,7 +884,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const S::Tier1Draw* d = t1.draws()->Get(i);
       const M4 Mo = of(*d->model()->Get(std::min<uint32_t>(k, d->model()->size() - 1)));
       const M4 N = inverse(Mo);  // the normal matrix is its transpose: column c of N^T is row c of N
-      DrawRecord& r = p->records[size_t(k) * ndraws + i];
+      DrawRecord& r = p->records[size_t(k) * nall + i];
       std::memset(&r, 0, sizeof r);
       put(r.mvp, mul(PV, Mo));
       put(r.model, Mo);
@@ -728,10 +904,31 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.meta[0] = (d->translucent() ? kFlagTranslucent : 0u) | (display ? kFlagDisplay : 0u);
       const bool mirrored = det3(mul(V, Mo)) < 0;
       r.meta[1] = mirrored ? 1u : 0u;
-      p->cull[size_t(k) * ndraws + i] = d->double_sided() ? CullMode::None : mirrored ? CullMode::Front : CullMode::Back;
+      r.meta[2] = i;  // its entity slot
+      p->cull[size_t(k) * nall + i] = d->double_sided() ? CullMode::None : mirrored ? CullMode::Front : CullMode::Back;
+    }
+    for (uint32_t c = 0; c < ncards; ++c) {
+      const S::InWorldCard* card = t1.cards()->Get(c);
+      const M4 P = of(*card->plane()->Get(std::min<uint32_t>(k, card->plane()->size() - 1)));
+      const M4 N = inverse(P);
+      const uint32_t i = ndraws + c;
+      DrawRecord& r = p->records[size_t(k) * nall + i];
+      std::memset(&r, 0, sizeof r);
+      put(r.mvp, mul(PV, P));
+      put(r.model, P);
+      for (int a = 0; a < 3; ++a)
+        for (int j = 0; j < 3; ++j) r.normal[a * 4 + j] = float(N.at(a, j));
+      r.base[3] = 1.0f;
+      r.emission[3] = 1.0f;  // roughness 1, no metal, no emission: a SceneReferred card is lit paper
+      const bool display = card->domain() == S::RadiometricDomain::DisplayReferred;
+      r.meta[0] = kFlagTranslucent | (display ? kFlagDisplay : 0u);
+      r.meta[1] = det3(mul(V, P)) < 0 ? 1u : 0u;
+      r.meta[2] = card_slots[c];
+      p->cull[size_t(k) * nall + i] = CullMode::None;
     }
   }
   I.meshes.evict();
+  I.slugs.evict();
   I.evict_kernels();
   return p;
 }
@@ -782,8 +979,14 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   I.ensure(S.draws, S.draws_step_bytes * p.steps3d, kBufStorage | kBufCopyDst, "tier1.draws");
   for (uint32_t k = 0; k < p.steps3d && p.draw_count; ++k)
     I.dev.writeBuffer(S.draws, S.draws_step_bytes * k, &p.records[size_t(k) * p.draw_count], uint64_t(p.draw_count) * sizeof(DrawRecord));
-  I.ensure(S.entities, std::max<uint64_t>(uint64_t(p.draw_count) * 4, 16), kBufStorage | kBufCopyDst, "tier1.entities");
-  if (p.draw_count) I.dev.writeBuffer(S.entities, 0, p.entities.data(), uint64_t(p.draw_count) * 4);
+  auto upload = [&](Buffer*& b, const void* data, uint64_t bytes, const char* label) {
+    I.ensure(b, std::max<uint64_t>(bytes, 16), kBufStorage | kBufCopyDst, label);
+    if (bytes) I.dev.writeBuffer(b, 0, data, bytes);
+  };
+  upload(S.entities, p.entities.data(), uint64_t(p.entities.size()) * 4, "tier1.entities");
+  upload(S.glyphs, p.glyphs.data(), uint64_t(p.glyphs.size()) * sizeof(detail::CardGlyph), "tier1.card.glyphs");
+  upload(S.curves, p.curves.data(), uint64_t(p.curves.size()) * 4, "tier1.card.curves");
+  upload(S.words, p.words.data(), uint64_t(p.words.size()) * 4, "tier1.card.words");
   const uint64_t node_words = I.tile ? detail::kTileStripes * detail::kTileStripeStride / 4 : 1;
   I.ensure(S.readback, uint64_t(p.steps3d) * (I.bands * node_words + 3) * 4, kBufReadback | kBufCopyDst, "tier1.readback");
   S.rb.words.clear();
@@ -849,24 +1052,44 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     if (!resolve_group) throw std::runtime_error("Tier1Pass: resolve bind group");
     S.groups.push_back(resolve_group);
   }
+  BindGroup* card_build_group = nullptr;
+  BindGroup* card_group = nullptr;
+  if (!p.cards.empty()) {
+    const BindGroupEntry e[5] = {{0, nullptr, 0, 0, I.depth}, {1, nullptr, 0, 0, I.opaque_draw}, {2, I.heads}, {3, I.build_counter}, {4, I.nodes}};
+    card_build_group = I.dev.createBindGroup({I.card_layouts[2], e, "tier1.card.build"});
+    const BindGroupEntry c[3] = {{0, S.glyphs}, {1, S.curves}, {2, S.words}};
+    card_group = I.dev.createBindGroup({I.card_layouts[1], c, "tier1.card"});
+    if (!card_build_group || !card_group) throw std::runtime_error("Tier1Pass: card bind groups");
+    S.groups.push_back(card_build_group);
+    S.groups.push_back(card_group);
+  }
   for (uint32_t b = 0; b < bands; ++b) {
     const uint32_t y0 = uint32_t(uint64_t(I.height) * b / bands), y1 = uint32_t(uint64_t(I.height) * (b + 1) / bands);
-    if (!p.translucent.empty()) {
+    if (!p.translucent.empty() || !p.cards.empty()) {
       BindGroup* scene = scene_group(b, I.build_layouts[0]);
+      BindGroup* card_scene = p.cards.empty() ? nullptr : scene_group(b, I.card_layouts[0]);
       enc.clearBuffer(I.build_counter, 0, 16);
       RenderPassDesc rp;
       rp.depth.texture = I.depth;
       rp.depth.load = LoadOp::Load;
       rp.depth.readOnly = true;
-      BindGroup* groups[] = {scene, build_group};
-      rp.bindGroups = groups;
+      BindGroup* groups[] = {scene, build_group, card_scene, card_group, card_build_group};
+      rp.bindGroups = std::span<BindGroup* const>(groups, p.cards.empty() ? 2 : 5);
       rp.vertexBuffers = p.vertex_buffers;
       rp.indexBuffers = p.index_buffers;
       rp.label = "tier1.abuf_px_cs.build";
       RenderPass* pass = enc.beginRenderPass(rp);
       if (!pass) throw std::runtime_error("Tier1Pass: the build pass was refused");
       pass->setScissor(0, y0, I.width, y1 - y0);
-      detail::draw_list(*pass, p, step, p.translucent, I.build, groups);
+      detail::draw_list(*pass, p, step, p.translucent, I.build, std::span<BindGroup* const>(groups, 2));
+      if (!p.cards.empty()) {
+        // The cards' glyph quads, six vertices each, after the translucent meshes (FD10).
+        pass->setPipeline(I.card_build);
+        pass->setBindGroup(0, card_scene);
+        pass->setBindGroup(1, card_group);
+        pass->setBindGroup(2, card_build_group);
+        for (const Prepared::Card& c : p.cards) pass->draw(6 * c.glyphs, 1, 6 * c.first_glyph, 0);
+      }
       pass->end();
       enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 4);
       S.rb.words.push_back(Impl::Readback::Nodes);

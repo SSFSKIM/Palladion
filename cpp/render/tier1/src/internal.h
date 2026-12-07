@@ -50,6 +50,18 @@ struct DrawRecord {
 };
 static_assert(sizeof(DrawRecord) == 240);
 
+// One Draw2D of an in-world card (shaders/tier1/tier1_card.slang's CardGlyph).
+struct CardGlyph {
+  float xf[4];    // a, b, c, d: path-local -> card plane
+  float xfe[4];   // e, f
+  float box[4];   // the quad, path-local: the curves' bounds, padded for the coverage filter
+  float band[4];  // band scale x, y; offset x, y
+  float color[4]; // display-linear colour (DisplayReferred) or base colour (SceneReferred); paint alpha x opacity
+  std::uint32_t loc[4];   // first curve, first band word, horizontal bands, vertical bands
+  std::uint32_t meta[4];  // the card's draw, the sub-element, 1 for even-odd
+};
+static_assert(sizeof(CardGlyph) == 112);
+
 // ---- meshes ---------------------------------------------------------------------------------
 
 // A cached mesh, shared by the cache and every Prepared that draws it (a pin): its buffers go when
@@ -110,7 +122,8 @@ struct Prepared {
   std::uint32_t draw_count = 0, steps3d = 1;
   std::vector<detail::StepUniforms> steps;          // per 3D step, band fields filled at begin
   std::vector<detail::DrawRecord> records;          // step-major: steps3d x draw_count
-  std::vector<std::uint32_t> entities;              // per draw
+  std::vector<std::uint32_t> entities;              // the entity table: per mesh draw (slot = draw), then per card
+                                                    // Draw2D (slot = the card record's meta[2] + position)
   std::vector<std::shared_ptr<const detail::Mesh>> meshes;  // the meshes drawn; pins them in the cache
   std::vector<detail::DrawGeometry> geometry;       // step-major: steps3d x draw_count
   std::vector<rhi::CullMode> cull;                  // step-major (a model's winding may change per step)
@@ -128,6 +141,17 @@ struct Prepared {
   };
   std::vector<KernelDraw> kernels;
   std::vector<expr::Outputs> outputs;        // per kernel draw: its last recording (holds its surface)
+
+  // In-world cards (FD10): draws after the meshes (draw index draw_count - cards.size() + i), each
+  // drawn as its glyphs' quads, six vertices a glyph from first_glyph. The Slug data of every path
+  // the frame draws is placed once in `curves` and `words`.
+  struct Card {
+    std::uint32_t draw = 0, first_glyph = 0, glyphs = 0;
+  };
+  std::vector<Card> cards;
+  std::vector<detail::CardGlyph> glyphs;
+  std::vector<float> curves;
+  std::vector<std::uint32_t> words;
 
   const detail::DrawGeometry& geom(std::uint32_t step, std::uint32_t draw) const { return geometry[std::size_t(step) * draw_count + draw]; }
   rhi::CullMode cull_of(std::uint32_t step, std::uint32_t draw) const { return cull[std::size_t(step) * draw_count + draw]; }
@@ -154,7 +178,11 @@ struct TileBindings {
   rhi::BindGroup* scene = nullptr;  // group 0 of tier1_tile.slang: the step's (and band's) uniforms, the draws
   rhi::Buffer* uniforms = nullptr;  // the buffers behind `scene`, for the native declaration
   rhi::Buffer* draws = nullptr;
-  rhi::Buffer* entities = nullptr;  // per draw: its entity index
+  rhi::Buffer* entities = nullptr;  // the entity table (tier1_scene.slang's entitySlot)
+  rhi::BindGroup* card = nullptr;   // group 1 of tier1_tile.slang: the frame's cards (gCard), bound always
+  rhi::Buffer* glyphs = nullptr;    // the buffers behind `card`
+  rhi::Buffer* curves = nullptr;
+  rhi::Buffer* words = nullptr;
   rhi::Buffer* stripes = nullptr;   // kTileStripes counters, kTileStripeStride apart: overflow nodes asked for
   rhi::Buffer* nodes = nullptr;     // the overflow pool
   rhi::Buffer* counters = nullptr;  // [0] unresolved pixels, [1] most layers at a sample, [2] a list cut

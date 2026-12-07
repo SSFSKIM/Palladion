@@ -6,11 +6,12 @@
 // (tier1_geometry.slang, tier1_list.slang), so the two variants' Y10 have one source.
 //
 // The MSL calls these by their emitted names (`<name>_0`, a trailing KernelContext_0 pointer when
-// they read gScene). Hence: every export takes and returns scalars and vectors only (Slang passes a
+// they read gScene or gCard; the MSL binds gScene at buffer 0 and gCard, tier1_card.slang's, at 1). Hence: every export takes and returns scalars and vectors only (Slang passes a
 // struct by pointer and renames its fields), is [noinline], and has a name unique in the module; one
 // called from the tile kernel takes no derivative.
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
+#include "tier1_card.slang"
 
 // ---- fragment stage ---------------------------------------------------------------------------
 
@@ -43,6 +44,15 @@ uint3 tileTranslucent(float4 pos, float4 clip, float3 world, float3 nrm, uint dr
     i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.draw = draw;
     float4 c = shade(i, front);
     return uint3(draw << 16, packHalf2(c.r, c.g), packHalf2(c.b, c.a));
+}
+
+// A card fragment as the build stores it: (key, colour rg, colour ba, the card's draw), its colour
+// tier1_card.slang's cardColour. d: ddx(local), ddy(local), taken in the fragment function's own body.
+[noinline]
+uint4 tileCard(uint gi, float2 local, float4 d, float3 world, bool front) {
+    float4 c = cardColour(gi, local, d, world, front);
+    uint draw = gCard.glyphs[gi].meta.x;
+    return uint4((draw << 16) | gCard.glyphs[gi].meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), draw);
 }
 
 // An opaque fragment as the tile header keeps it: its colour as the opaque pass's target would hold
@@ -87,6 +97,10 @@ uint4 tileEndStack(uint hx, uint hy, inout float4 ow, inout float4 st, inout uin
     return w;
 }
 
+// The entity-table slot of a key (tier1_scene.slang).
+[noinline]
+uint tileEntitySlot(uint key) { return entitySlot(key); }
+
 [noinline]
 float4 tileCombine(uint4 w0, uint4 w1, uint4 w2, uint4 w3, out float3 s, out uint differ) {
     float4 ow;
@@ -112,5 +126,6 @@ float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInd
     float3 sm;
     uint differ;
     float4 r = tileCombine(w, w, w, w, sm, differ);
-    return r + float4(sm, z) + float4(tileSize() + tileBand()) + float(differ + fr);
+    uint4 cd = tileCard(i.draw, i.world.xy, float4(i.nrm.xy, i.nrm.xy), i.world, front);
+    return r + float4(sm, z) + float4(tileSize() + tileBand() + cd) + float(differ + fr + tileEntitySlot(fr));
 }

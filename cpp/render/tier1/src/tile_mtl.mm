@@ -47,7 +47,8 @@ using namespace palladion::rhi;
 namespace {
 
 // Argument-table slots: buffer 0 is the scene group, as in every pipeline of the RHI.
-enum : NSUInteger { kBufScene = 0, kBufStripes = 1, kBufNodes = 2, kBufCounters = 3, kBufStore = 4, kBufEntities = 5 };
+// Buffer 1 is the card group (tier1_card.slang's gCard), which Slang hands to every entry point.
+enum : NSUInteger { kBufScene = 0, kBufCard = 1, kBufStripes = 2, kBufNodes = 3, kBufCounters = 4, kBufStore = 5, kBufEntities = 6 };
 enum : NSUInteger { kTexOW = 0, kTexS = 1, kTexEdge = 2, kTexEntity = 3 };
 
 // Storage and plumbing; the names ending in _0 are the Slang module's (tier1_tile.slang).
@@ -117,31 +118,60 @@ static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, dev
     return o;
 }
 
-// Translucent geometry. Shading and the depth plane run once per pixel; the tail runs per sample:
-// the sample's depth goes out as the fragment's depth for the test against the opaque surface, and
-// a sample that fails it keeps its tile contents.
-[[fragment]] TileOut fsTileBuild(TileVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
-                                 SceneParams_default_0 constant* gScene [[buffer(0)]], device atomic_uint* stripes [[buffer(1)]], device uint* nodes [[buffer(2)]]) {
-    thread KernelContext_0 kc; kc.gScene_0 = gScene;
-    const float nz = tileNdcZ_0(in.clip);
-    const float2 slope = float2(dfdx(nz), dfdy(nz));  // here, not in a callee (tier1_tile.slang, tileCentreDepth)
-    const float zc = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kc);
-    const uint3 t = tileTranslucent_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
-    const float zs = tileSampleDepth_0(zc, slope, sid);
+// A translucent fragment's sample (depth zs; key, colour rg, ba; of `draw`) into the tile: the
+// sample's depth goes out as the fragment's depth for the test against the opaque surface, and a
+// sample that fails it keeps its tile contents.
+static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device atomic_uint* stripes, device uint* nodes, float2 pos,
+                                 KernelContext_0 thread* kc) {
     TileOut o;
     o.h = fb.h;
     o.s0 = fb.s0;
     const uint od = fb.h.y >> 16;
-    const bool earlier = od != 0u && in.draw + 1u < od;  // an opaque draw later than this one owns the tie
+    const bool earlier = od != 0u && draw + 1u < od;  // an opaque draw later than this one owns the tie
     if (earlier && zs == 0.0f) { o.depth = 0.0f; return o; }  // nothing is behind the far plane: unchanged
     o.depth = earlier ? as_type<float>(as_type<uint>(zs) - 1u) : zs;
     const uint4 w = uint4(as_type<uint>(zs), t.x, t.y, t.z);
     const uint n = fb.h.z;
     uint head = fb.h.w;
     if (n == 0u) o.s0 = w;
-    else head = tilePush(w, head, stripes, nodes, tileSize_0(&kc).z, pos.xy);
+    else head = tilePush(w, head, stripes, nodes, tileSize_0(kc).z, pos);
     o.h = uint4(fb.h.x, fb.h.y, n + 1u, head);
     return o;
+}
+
+// Translucent geometry. Shading and the depth plane run once per pixel, the append per sample.
+[[fragment]] TileOut fsTileBuild(TileVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
+                                 SceneParams_default_0 constant* gScene [[buffer(0)]], device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
+    thread KernelContext_0 kc; kc.gScene_0 = gScene;
+    const float nz = tileNdcZ_0(in.clip);
+    const float2 slope = float2(dfdx(nz), dfdy(nz));  // here, not in a callee (tier1_tile.slang, tileCentreDepth)
+    const float zc = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kc);
+    const uint3 t = tileTranslucent_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
+    return tileAppend(fb, tileSampleDepth_0(zc, slope, sid), in.draw, t, stripes, nodes, pos.xy, &kc);
+}
+
+// vsCard's outputs, matched by their user() names.
+struct TileCardVaryings {
+    float4 clip [[user(CLIPPOS)]];
+    float3 world [[user(WORLDPOS)]];
+    float2 local [[user(PATHPOS)]];
+    uint glyph [[user(GLYPHIDX), flat]];
+};
+
+// A card's glyph (tier1_card.slang): Slug's coverage of the pixel around its centre, the derivatives taken here.
+// A sample of no coverage adds nothing and is no entity (FD5), as tier1_card_build.slang decides.
+[[fragment]] TileOut fsTileCard(TileCardVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
+                                SceneParams_default_0 constant* gScene [[buffer(0)]], CardParams_default_0 constant* gCard [[buffer(1)]],
+                                device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
+    thread KernelContext_0 kc; kc.gScene_0 = gScene; kc.gCard_0 = gCard;
+    const float nz = tileNdcZ_0(in.clip);
+    const float2 slope = float2(dfdx(nz), dfdy(nz));
+    const float4 d = float4(dfdx(in.local), dfdy(in.local));
+    const float zc = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kc);
+    const uint4 t = tileCard_0(in.glyph, in.local, d, in.world, front, &kc);
+    const float zs = tileSampleDepth_0(zc, slope, sid);
+    if ((t.z >> 16) == 0u) { TileOut o; o.h = fb.h; o.s0 = fb.s0; o.depth = zs; return o; }  // alpha 0: unchanged
+    return tileAppend(fb, zs, t.w, t.xyz, stripes, nodes, pos.xy, &kc);
 }
 
 // One sample's list, sorted front to back by tileInFront, coinciding fragments of one key once,
@@ -193,8 +223,8 @@ static uint tileComposite(uint4 slot, uint n, uint head, const device uint* node
 // resolve of its list over the opaque surface or the background; over the four samples Y10.
 kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, ushort2 lid [[thread_position_in_threadgroup]],
                           ushort2 gid [[thread_position_in_grid]], SceneParams_default_0 constant* gScene [[buffer(0)]],
-                          const device uint* nodes [[buffer(2)]], device atomic_uint* counters [[buffer(3)]], device uint* store [[buffer(4)]],
-                          const device uint* entities [[buffer(5)]],
+                          const device uint* nodes [[buffer(3)]], device atomic_uint* counters [[buffer(4)]], device uint* store [[buffer(5)]],
+                          const device uint* entities [[buffer(6)]],
                           texture2d<float, access::write> outOW [[texture(0)]], texture2d<float, access::write> outS [[texture(1)]],
                           texture2d<uint, access::write> outEdge [[texture(2)]], texture2d<uint, access::write> outEntity [[texture(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
@@ -232,7 +262,7 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
     outOW.write(ow, p);
     outS.write(float4(sm, 0.0f), p);
     outEdge.write(uint4(edge), p);
-    outEntity.write(uint4(front0 != TILE_NO_DRAW ? entities[front0] : 0u), p);
+    outEntity.write(uint4(front0 != TILE_NO_DRAW ? entities[tileEntitySlot_0(front0, &kc)] : 0u), p);
 }
 )msl";
 
@@ -263,10 +293,10 @@ class MtlTilePass final : public TilePass {
     if (!lib) fail("the tile pass's MSL does not compile", err);
 
     const MTLPixelFormat formats[2] = {MTLPixelFormatRGBA32Uint, MTLPixelFormatRGBA32Uint};
-    auto render = [&](const char* fs, uint32_t writes) {
+    auto render = [&](const char* vs, const char* fs, uint32_t writes) {
       MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
       pd.label = [NSString stringWithUTF8String:fs];
-      pd.vertexFunctionDescriptor = function(lib, "vsMesh");
+      pd.vertexFunctionDescriptor = function(lib, vs);
       pd.fragmentFunctionDescriptor = function(lib, fs);
       pd.rasterSampleCount = 4;
       pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
@@ -280,7 +310,7 @@ class MtlTilePass final : public TilePass {
         vd.attributes[a].offset = 12 * a;
         vd.attributes[a].bufferIndex = slot;
       }
-      pd.vertexDescriptor = vd;
+      if (std::string(vs) == "vsMesh") pd.vertexDescriptor = vd;  // vsCard pulls its glyph records
       for (int i = 0; i < 2; ++i) {
         pd.colorAttachments[i].pixelFormat = formats[i];
         pd.colorAttachments[i].writeMask = ((writes >> i) & 1u) ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
@@ -290,8 +320,9 @@ class MtlTilePass final : public TilePass {
       if (!p) fail((std::string("render pipeline ") + fs).c_str(), e);
       return p;
     };
-    opaque_ = render("fsTileOpaque", 0b01u);
-    build_ = render("fsTileBuild", 0b11u);
+    opaque_ = render("vsMesh", "fsTileOpaque", 0b01u);
+    build_ = render("vsMesh", "fsTileBuild", 0b11u);
+    card_ = render("vsCard", "fsTileCard", 0b11u);
     MTL4TileRenderPipelineDescriptor* td = [MTL4TileRenderPipelineDescriptor new];
     td.label = @"tier1.tile.resolve";
     td.tileFunctionDescriptor = function(lib, "tkTileResolve");
@@ -331,7 +362,7 @@ class MtlTilePass final : public TilePass {
   }
 
   ~MtlTilePass() override {
-    for (id o : {(id)opaque_, (id)build_, (id)kernel_, (id)ds_opaque_, (id)ds_build_, (id)table_, (id)lists_[0], (id)lists_[1], (id)depth_})
+    for (id o : {(id)opaque_, (id)build_, (id)card_, (id)kernel_, (id)ds_opaque_, (id)ds_build_, (id)table_, (id)lists_[0], (id)lists_[1], (id)depth_})
       if (o) metal::releaseLater(dev_, nil, o);
   }
 
@@ -340,6 +371,9 @@ class MtlTilePass final : public TilePass {
         {nullptr, b.uniforms, Access::Read, kNativeVertex | kNativeFragment | kNativeTile},
         {nullptr, b.draws, Access::Read, kNativeVertex | kNativeFragment | kNativeTile},
         {nullptr, b.entities, Access::Read, kNativeTile},
+        {nullptr, b.glyphs, Access::Read, kNativeVertex | kNativeFragment | kNativeTile},
+        {nullptr, b.curves, Access::Read, kNativeFragment | kNativeTile},
+        {nullptr, b.words, Access::Read, kNativeFragment | kNativeTile},
         {nullptr, b.stripes, Access::Write, kNativeFragment},
         {nullptr, b.nodes, Access::Write, kNativeFragment | kNativeTile},
         {nullptr, b.counters, Access::Write, kNativeTile},
@@ -383,6 +417,7 @@ class MtlTilePass final : public TilePass {
       re.label = @"tier1.tile";
       metal::beginEncoder(np, re);
       [table_ setAddress:metal::bindGroupAddress(b.scene) atIndex:kBufScene];
+      [table_ setAddress:metal::bindGroupAddress(b.card) atIndex:kBufCard];
       [table_ setAddress:metal::buffer(b.stripes).gpuAddress atIndex:kBufStripes];
       [table_ setAddress:metal::buffer(b.nodes).gpuAddress atIndex:kBufNodes];
       [table_ setAddress:metal::buffer(b.counters).gpuAddress atIndex:kBufCounters];
@@ -401,6 +436,12 @@ class MtlTilePass final : public TilePass {
       [re setRenderPipelineState:build_];
       [re setDepthStencilState:ds_build_];
       draw(re, p, step, p.translucent);
+      if (!p.cards.empty()) {
+        [re setRenderPipelineState:card_];
+        [re setCullMode:MTLCullModeNone];
+        for (const Prepared::Card& c : p.cards)
+          [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:NSUInteger(c.first_glyph) * 6 vertexCount:NSUInteger(c.glyphs) * 6];
+      }
       [re setRenderPipelineState:kernel_];
       [re dispatchThreadsPerTile:MTLSizeMake(tile_w_, kTileHeight, 1)];
       [re endEncoding];
@@ -438,7 +479,7 @@ class MtlTilePass final : public TilePass {
   Device& dev_;
   uint32_t width_, height_;
   NSUInteger tile_w_ = 16;
-  id<MTLRenderPipelineState> opaque_, build_, kernel_;
+  id<MTLRenderPipelineState> opaque_, build_, card_, kernel_;
   id<MTLDepthStencilState> ds_opaque_, ds_build_;
   id<MTL4ArgumentTable> table_;
   id<MTLTexture> lists_[2];

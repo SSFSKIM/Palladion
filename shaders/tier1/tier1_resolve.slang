@@ -9,7 +9,7 @@ struct ResolveParams {
     Texture2DMS<float> opaqueDepth;
     StructuredBuffer<uint> heads;
     StructuredBuffer<uint> nodes;
-    StructuredBuffer<uint> entities;   // per draw: its entity index (read for the entity output only)
+    StructuredBuffer<uint> entities;   // the entity table, by entitySlot (read for the entity output only)
     RWStructuredBuffer<Atomic<uint>> counters;  // [0] unresolved pixels asked for, [1] most layers at a sample,
                                                 // [2] non-zero when some pixel's list is longer than kMaxWalk
     RWStructuredBuffer<uint> store;    // per unresolved pixel, per sample: O.rg, O.b | W, S.rg, S.b (halves)
@@ -140,7 +140,7 @@ void csResolve(uint3 gid : SV_GroupID) {
         gRes.outOW[p] = ow;
         gRes.outS[p] = float4(sm, 0.0);
         gRes.outEdge[p] = edge;
-        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[front0] : 0u;
+        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[entitySlot(front0)] : 0u;
         gRes.outDepth[p] = loadMS(gRes.opaqueDepth, p, 0);
     }
 }

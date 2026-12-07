@@ -34,7 +34,8 @@
 //   s       RGBA16Float  S3 (rgb), 0
 //   edge    R32Uint      0 when the pixel's 4 samples are equal, else 1 + its index in `store`
 //   entity  R32Uint      FD5 at 3D sample 0: the frontmost translucent layer with alpha > 0 there,
-//                        else the opaque draw, else 0 (the draw's entity index; never read for colour)
+//                        else the opaque draw, else 0 (the draw's entity index, a card glyph's own
+//                        Draw2D.entity or else its card's; never read for colour)
 //   depth   R32Float     the opaque depth at sample 0, reversed (1 at near, 0 far and where nothing is)
 //   store   storage buffer, per unresolved pixel 64 bytes: for each sample s = 0..3, four words of two
 //           halves each: (O.r | O.g << 16), (O.b | W << 16), (S.r | S.g << 16), (S.b)
@@ -59,6 +60,14 @@
 // premultiplies that by base_color.a (straight alpha). An opaque draw ignores base_color.a. v points
 // to the camera's position (perspective) or along the camera's +Z (orthographic). Back faces are
 // culled unless the draw is double-sided, which shades them with the normal flipped.
+//
+// Cards (FD10, snapshot.fbs InWorldCard): each Draw2D of a card is a quad on the card's plane, both
+// faces drawn, after the translucent meshes, riding the transparency pass with key (card's draw
+// index, its position in the card) and alpha = paint alpha x opacity x coverage. Coverage is Slug's
+// (tier1_card.slang) from the path's curves, cubic segments converted to quadratics within 1/8192 of
+// the path's extent; a fragment of alpha 0 adds no layer. A DisplayReferred card shows its paint as
+// display-linear colour (sRGB-decoded); a SceneReferred one is lit as a surface of the paint's colour,
+// roughness 1, no metal, the card's +Z its normal. Fills only, solid paints only.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -159,10 +168,12 @@ class Tier1Pass {
   // The CPU half of a frame: draw records per step, meshes uploaded (cached by hash), each
   // KernelGeometry's surface prepared for the pre-pass (K8, Y7: its ExprGraph resource by hash;
   // under a kernel preset its kernel compiles now, or was compiled for its structure before), lights
-  // and exposure. `snapshot` has passed validate_snapshot for `shutter_steps`. Throws Refused for
-  // what this build does not draw (a card with draws, more than 8 lights, more than 65535 draws),
-  // for a mesh or kernel resource missing or malformed (TIER1_RESOURCE_INVALID) and for a
-  // KernelGeometry the pre-pass refuses (TIER1_KERNEL_GEOMETRY_INVALID).
+  // and exposure; each card's glyph records, with the Slug data of their paths (built once per path
+  // hash and cached). `snapshot` has passed validate_snapshot for `shutter_steps`. Throws Refused for
+  // what this build does not draw (a card draw it cannot fill, TIER1_CARD_UNSUPPORTED; more than 8
+  // lights; more than 65535 draws and cards), for a mesh, path or kernel resource missing or
+  // malformed (TIER1_RESOURCE_INVALID) and for a KernelGeometry the pre-pass refuses
+  // (TIER1_KERNEL_GEOMETRY_INVALID).
   PreparedPtr prepare(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps, const ResourceFn& resources);
   // The number of distinct 3D steps: 1 when every per-step vector of the view and the Tier-1
   // section has length 1 (the 3D result is the same at every step), else the shutter steps.

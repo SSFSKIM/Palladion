@@ -36,13 +36,16 @@ pld_test(pld_render_frame_test SOURCES tests/frame_test.cpp DEPS pld_render_fram
 # every backend this host has, under its validation with zero errors (FD2); run by K0's gpu-smoke
 # (`ctest -L gpu`). Without a device it skips, unless PALLADION_REQUIRE_GPU=1.
 pld_test(pld_render_frame_gpu_test SOURCES tests/frame_gpu_test.cpp
-  DEPS pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference_ocio LABELS gpu)
+  DEPS pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference_ocio pld_typeset LABELS gpu)
 target_compile_definitions(pld_render_frame_gpu_test PRIVATE PLD_FRAME_COLOUR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/colour")
 if(APPLE)
   # Metal reads its validation switches when the process starts; Vulkan on macOS is KosmicKrisp in
-  # a process of its own (it runs on Metal, and under Metal's debug layer it crashes).
+  # a process of its own (it runs on Metal, and under Metal's debug layer it crashes). Shader
+  # validation inlines every call: without that it aborts the process inside MetalTools (a nil
+  # inserted while decoding its own report) when the tile variant's card fragment reads gCard in a
+  # callee, a read the abuf_px_cs build makes in the same callee without a report (K6.b report).
   set_tests_properties(pld_render_frame_gpu_test PROPERTIES ENVIRONMENT
-    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert;PLD_FRAME_GPU_BACKENDS=metal")
+    "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_SHADER_VALIDATION_GPUOPT_FORCE_INLINE=1;MTL_DEBUG_LAYER_ERROR_MODE=assert;PLD_FRAME_GPU_BACKENDS=metal")
 else()
   set_tests_properties(pld_render_frame_gpu_test PROPERTIES ENVIRONMENT "VK_ADD_LAYER_PATH=${PALLADION_ENV_VK_ADD_LAYER_PATH}")
 endif()

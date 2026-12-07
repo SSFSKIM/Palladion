@@ -8,6 +8,9 @@
 // the tie of a translucent and an opaque surface at one depth going to the later draw; the cull mode
 // following the winding per step; a refused submit leaving the slot rotation as it was; entity fields
 // kept out of colour; a 2D-only frame equal to the same overlay beside 3D content; the refusals.
+// K6.b: the OpenColorIO views against OpenColorIO's CPU processor; a KernelGeometry draw against the
+// same surface as a mesh; a Slug card of typeset text against the exact area of its outlines; the
+// tile variant against abuf_px_cs, entity buffers included.
 #include <gtest/gtest.h>
 
 #include <flatbuffers/flatbuffers.h>
@@ -17,6 +20,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -27,12 +32,15 @@
 #include "closedform_render.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/reference/closedform_kit.h"
+#include "palladion/reference/exact.h"
+#include "palladion/reference/pdl.h"
 #include "palladion/reference/ocio_check.h"
 #include "palladion/render/frame/frame.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion_typeset.h"
 
 namespace rhi = palladion::rhi;
 namespace cf = palladion::reference::closedform;
@@ -428,6 +436,107 @@ cf::Built two_steps(uint32_t W, uint32_t H, bool overlay_moves) {
   return b;
 }
 
+// A line of text from the typesetting library (Y6) on an in-world card, display-referred white over
+// black at `px_per_em`, turned by `degrees` in the card's plane, under an orthographic camera whose
+// world unit is one pixel; with the exact-area coverage of the same outlines, as delivered (cubic),
+// in the same pixels (K4's reference, flattened at 0.001 px). Glyph j carries entity 100 + j when j
+// is odd and none (the card's, 5) when it is even.
+struct SlugCard {
+  cf::Built built;
+  palladion::reference::CoverageResult oracle;
+  std::vector<uint32_t> entity;  // per glyph
+};
+SlugCard slug_card(const std::string& text, double px_per_em, double degrees) {
+  PldTsRequest rq{};
+  rq.kind = PLD_TS_TEXT;
+  rq.source = {text.data(), text.size()};
+  PldTsResults* res = nullptr;
+  if (pld_typeset(&rq, 1, &res) != PLD_TS_OK || res->results[0].status != PLD_TS_OK) {
+    pld_typeset_free(res);
+    throw std::runtime_error("typesetting failed");
+  }
+  const PldTsContent& ct = res->results[0].content;
+  const double th = degrees * M_PI / 180.0, cs = std::cos(th) * px_per_em, sn = std::sin(th) * px_per_em;
+  const double margin = 12;
+  // The ink's turned bounds set the frame, with the ink's lower-left corner `margin` in.
+  double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+  for (int q = 0; q < 4; ++q) {
+    const double x = q & 1 ? ct.ink[2] : ct.ink[0], y = q & 2 ? ct.ink[3] : ct.ink[1];
+    const double u = cs * x - sn * y, v = sn * x + cs * y;
+    lo[0] = std::min(lo[0], u), lo[1] = std::min(lo[1], v), hi[0] = std::max(hi[0], u), hi[1] = std::max(hi[1], v);
+  }
+  const uint32_t W = uint32_t(std::ceil(hi[0] - lo[0] + 2 * margin)), H = uint32_t(std::ceil(hi[1] - lo[1] + 2 * margin));
+  // content (em, y up) -> plane (pixels from the frame's lower-left corner, y up), offset by a
+  // fraction so edges fall inside pixels.
+  const double ox = margin - lo[0] + 0.37, oy = margin - lo[1] + 0.21;
+
+  SlugCard out;
+  kit::Scene sc(W, H, 1);
+  auto card = std::make_unique<S::InWorldCardT>();
+  card->entity = 5;
+  {
+    const float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -float(W) / 2, -float(H) / 2, -10, 1};
+    card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+  }
+  card->domain = S::RadiometricDomain::DisplayReferred;
+  palladion::reference::pdl::DisplayList dl;
+  dl.width = float(W);
+  dl.height = float(H);
+  dl.fps = 1;
+  dl.frame_count = 1;
+  dl.n_groups = 1;
+  dl.groups.push_back({});
+  dl.paints.push_back({});
+  std::map<Hash, cf::Bytes> paths;
+  for (size_t j = 0; j < ct.item_count; ++j) {
+    const PldTsItem& it = ct.items[j];
+    const PldTsOutline& o = res->outlines[it.outline];
+    S::PathDataT pd;
+    pd.verbs.assign(res->verbs + o.first_verb, res->verbs + o.first_verb + o.verb_count);
+    for (uint32_t q = 0; q < o.point_count * 2; ++q) pd.points.push_back(double(res->points[size_t(o.first_point) * 2 + q]));
+    const cf::Bytes bytes = pack(pd);
+    const Hash h = palladion::ir::blake3(bytes);
+    paths.emplace(h, bytes);
+    // plane <- content <- outline
+    const float* t = it.transform;
+    const double m[6] = {cs * t[0] - sn * t[1], sn * t[0] + cs * t[1], cs * t[2] - sn * t[3],
+                         sn * t[2] + cs * t[3], cs * t[4] - sn * t[5] + ox, sn * t[4] + cs * t[5] + oy};
+    auto d = std::make_unique<S::Draw2DT>();
+    d->entity = j % 2 ? uint32_t(100 + j) : 0;
+    out.entity.push_back(j % 2 ? uint32_t(100 + j) : 5u);
+    S::PathGeometryT g;
+    g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
+    d->geometry.Set(std::move(g));
+    const float mf[6] = {float(m[0]), float(m[1]), float(m[2]), float(m[3]), float(m[4]), float(m[5])};
+    d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(mf));
+    d->fill_rule = S::FillRule::NonZero;
+    S::SolidPaintT paint;
+    paint.color = std::make_unique<S::Vec4f>(1.0f, 1.0f, 1.0f, 1.0f);
+    d->paint.Set(std::move(paint));
+    d->opacity = 1.0f;
+    card->draws.push_back(std::move(d));
+    // The same outline and the same float map into K4's display list, whose pixels run y down.
+    palladion::reference::pdl::Path p;
+    p.verb_start = uint32_t(dl.verbs.size());
+    p.verb_count = o.verb_count;
+    p.point_start = uint32_t(dl.points.size() / 2);
+    p.point_count = o.point_count;
+    dl.verbs.insert(dl.verbs.end(), res->verbs + o.first_verb, res->verbs + o.first_verb + o.verb_count);
+    dl.points.insert(dl.points.end(), res->points + size_t(o.first_point) * 2, res->points + size_t(o.first_point + o.point_count) * 2);
+    dl.paths.push_back(p);
+    palladion::reference::pdl::Node n;
+    n.path = uint32_t(dl.paths.size() - 1);
+    n.local = {mf[0], -mf[1], mf[2], -mf[3], mf[4], float(H) - mf[5]};
+    dl.nodes.push_back(n);
+  }
+  pld_typeset_free(res);
+  sc.snapshot().tier1->cards.push_back(std::move(card));
+  sc.finish(out.built, "test:reinhard-w4", 4);
+  for (auto& [h, bytes] : paths) out.built.resources.emplace(h, std::move(bytes));
+  out.oracle = palladion::reference::exact_coverage(dl, 0, 1.0);
+  return out;
+}
+
 // A backend and the transparency variant of tier1.transparency the test renders with.
 struct Param {
   rhi::Backend backend;
@@ -538,6 +647,7 @@ TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPa
     b.snapshot = pack(t);
     frames.emplace_back("translucent off screen", std::move(b));
   }
+  frames.emplace_back("slug card", slug_card("Sphinx of black quartz", 17.0, 5.0).built);
   for (const auto& [name, b] : frames) expect_same(render(*dev_, b), render(*oracle, b), name);
   EXPECT_EQ(oracle->errorCount(), 0u);
 }
@@ -545,7 +655,8 @@ TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPa
 TEST_P(FrameGpuTest, ThreeFramesInFlightAreBitIdenticalToOne) {
   // Frames of one preset (f12's: 1920 x 1080, one step) that differ, rendered with one slot, then
   // with three in flight: a slot comes round again only after its frame was finished.
-  const std::vector<cf::Built> frames = {fixture("f12").build(), stress(1920, 1080), fixture("swap-pixel-a").build()};
+  const std::vector<cf::Built> frames = {fixture("f12").build(), stress(1920, 1080), fixture("swap-pixel-a").build(),
+                                         slug_card("Sphinx of black quartz", 17.0, 5.0).built};
   std::vector<fr::CpuFrame> one;
   {
     fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(1));
@@ -692,7 +803,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
   EXPECT_EQ(seen, cpu.size());
 }
 
-TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
+TEST_P(FrameGpuTest, RefusesWhatTheFrameDoesNotDrawWithRegisteredDiagnostics) {
   auto refused = [&](const cf::Built& b, const std::string& code, const std::string& view = "") {
     S::PresetT p;
     flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
@@ -730,6 +841,25 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     t.tier1->draws[0]->geometry.Set(std::move(k));
     b.snapshot = pack(t);
     refused(b, "TIER1_RESOURCE_INVALID");  // its ExprGraph is not among the resources
+  }
+  {  // card draws Tier 1 cannot fill, and a path that is not finite
+    const SlugCard c = slug_card("Ab", 12.0, 0.0);
+    auto with = [&](const std::function<void(S::Draw2DT&)>& change) {
+      cf::Built b = c.built;
+      S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
+      change(*t.tier1->cards[0]->draws[1]);
+      b.snapshot = pack(t);
+      return b;
+    };
+    refused(with([](S::Draw2DT& d) { d.stroke = std::make_unique<S::StrokeT>(); }), "TIER1_CARD_UNSUPPORTED");
+    refused(with([](S::Draw2DT& d) { d.opacity = 1.5f; }), "TIER1_CARD_UNSUPPORTED");
+    refused(with([](S::Draw2DT& d) {
+              S::InlinePathT ip;
+              ip.verbs = {0, 1, 1, 4};
+              ip.points = {S::Vec2f(0, 0), S::Vec2f(1, 0), S::Vec2f(0, std::numeric_limits<float>::infinity())};
+              d.geometry.Set(std::move(ip));
+            }),
+            "TIER1_RESOURCE_INVALID");
   }
   {  // a snapshot outside its one encoding
     cf::Built b = fixture("tm-mean").build();
@@ -1177,6 +1307,54 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
   }
 }
 
+// K6.b: an in-world card of typeset outlines (Y6: cubic segments, non-zero) drawn with Slug, within
+// FD15 of its CPU oracle: the mean absolute coverage error over the pixels either one inks is at most
+// 0.01. Coverage is read from Y10 (O3, half floats, the four samples averaged), where a display-
+// referred white card over black holds its alpha; the oracle is the exact area of the outlines as
+// delivered, so the conversion of cubics to Slug's quadratics is inside the bar. Sizes where
+// tier1_card.slang evaluates Slug on grids of 4, 3, 2 and 1 sub-pixels a side, two of them turned in
+// the card's plane; a glyph's entity is its draw's, else the card's.
+TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverage) {
+  const std::string text = "Sphinx of black quartz, judge my vow: 2026 & Palladion!";
+  size_t inside = 0;
+  for (const auto& [size, degrees] : {std::pair{8.0, 0.0}, std::pair{20.0, 30.0}, std::pair{41.0, 7.0}, std::pair{128.0, 0.0}}) {
+    const SlugCard c = slug_card(text, size, degrees);
+    Y10Capture y10(*dev_);
+    fr::FrameRenderer r(*dev_, resolve(c.built.preset, dev_->caps()), options());
+    fr::FrameInput in = input(c.built);
+    in.capture = y10.fn();
+    const fr::FrameOutput out = r.render(in);
+    const fr::CpuFrame f = r.read(out);
+    ASSERT_EQ(y10.steps(), 1u);
+    const auto& O = c.oracle;
+    double sum = 0, most = 0;
+    size_t n = 0, full = 0, entity_wrong = 0;
+    for (size_t i = 0; i < O.coverage.size(); ++i) {
+      const Y10Capture::Pixel p = y10.at(0, i);
+      const double gpu = (p.O[0][0] + p.O[1][0] + p.O[2][0] + p.O[3][0]) / 4;
+      const double want = O.coverage[i];
+      if (gpu > 0 || want > 0) {
+        sum += std::abs(gpu - want);
+        most = std::max(most, std::abs(gpu - want));
+        ++n;
+      }
+      // Wholly inside one glyph: the entity is that glyph's.
+      if (want > 0.999 && O.owner[i] < c.entity.size()) {
+        ++full;
+        entity_wrong += f.entity[i] != c.entity[O.owner[i]];
+      }
+    }
+    ASSERT_GT(n, 0u);
+    const double mean = sum / double(n);
+    EXPECT_LE(mean, 0.01) << size << " px/em";
+    EXPECT_EQ(entity_wrong, 0u) << size << " px/em: of " << full << " pixels inside a glyph";
+    inside += full;
+    std::printf("[ slug ] %s: %.0f px/em turned %.0f deg, %ux%u: mean |error| %.5f over %zu pixels, largest %.4f\n",
+                rhi::backendName(backend()), size, degrees, f.width, f.height, mean, n, most);
+  }
+  EXPECT_GT(inside, 1000u) << "pixels wholly inside one glyph, where the entity is checked";
+}
+
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and
 // the entity buffers identical (K6.b). Run under the tile parameter, against abuf_px_cs.
 TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuffer) {
@@ -1187,6 +1365,7 @@ TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuf
     frames.emplace_back(n, fixture(n).build());
   frames.emplace_back("stress", stress(331, 197));
   frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
+  frames.emplace_back("slug card", slug_card("Sphinx of black quartz, judge my vow", 23.0, 4.0).built);
   for (const auto& [name, b] : frames) {
     const fr::CpuFrame tile = render(*dev_, b);
     g_transparency = std::string(palladion::render::tier1::kAbufPxCs);

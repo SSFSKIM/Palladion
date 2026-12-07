@@ -3,4 +3,5 @@
 # are included, not modules. tier1_tile is the Metal tile variant's shared functions, whose Metal
 # output cpp/render/tier1/src/tile_mtl.mm completes with its hand-written entry points.
 pld_shader_library(pld_tier1_shaders NAMESPACE palladion::render::tier1::shaders
-  SOURCES tier1_opaque.slang tier1_build.slang tier1_resolve.slang tier1_tile.slang tier1_tile_depth.slang)
+  SOURCES tier1_opaque.slang tier1_build.slang tier1_card_build.slang tier1_resolve.slang tier1_tile.slang
+          tier1_tile_depth.slang)

@@ -36,7 +36,7 @@ struct Acc {
     float W;
     float3 S;
     float T;
-    uint front;  // the frontmost layer with alpha > 0: its draw, or kNoDraw
+    uint front;  // the frontmost layer with alpha > 0: its key (draw << 16 | sub-element), or kNoDraw
 };
 
 Acc emptyAcc() {
@@ -56,7 +56,7 @@ void under(inout Acc acc, Frag f) {
         acc.S += acc.T * c;
         acc.W += acc.T * alpha;
     }
-    if (acc.front == kNoDraw && alpha > 0.0) acc.front = draw;
+    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
     acc.T *= 1.0 - alpha;
 }
 
@@ -68,7 +68,7 @@ uint4 endStack(inout Acc acc, uint opaqueDraw, float3 opaque, bool opaqueScene, 
     if (opaqueDraw != 0u) {
         if (opaqueScene) { acc.S += acc.T * opaque; acc.W += acc.T; }
         else acc.O += acc.T * opaque;
-        if (acc.front == kNoDraw) acc.front = opaqueDraw - 1u;
+        if (acc.front == kNoDraw) acc.front = (opaqueDraw - 1u) << 16;
     } else {
         acc.O += acc.T * background;
     }
