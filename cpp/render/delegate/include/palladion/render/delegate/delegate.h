@@ -140,10 +140,12 @@ struct RenderStats {
 
 /// Renders `frames` in the order given, keeping the delegate's frames in flight, and calls
 /// `deliver` once per frame in that order. A frame whose frame key equals the previously
-/// delivered frame's is not rendered: its pixels are that frame's. `reuse` false renders
-/// every frame (the test that the reuse changes no pixel). Throws std::runtime_error naming
-/// the frame, with the evaluator's or the renderer's diagnostics, when a frame cannot be
-/// made; frame::Refused passes through.
+/// delivered frame's is not rendered: its pixels are that frame's. With `entity`, the
+/// snapshots must also be equal, since the frame key leaves entity ids out. `reuse` false
+/// renders every frame (the test that the reuse changes no pixel). Throws std::runtime_error
+/// naming the frame, with the evaluator's or the renderer's diagnostics, when a frame cannot be
+/// made; frame::Refused, and whatever `deliver` throws, pass through. Every frame in flight is
+/// finished before anything is thrown, so the delegate renders the next call.
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
                           const std::function<void(const FrameResult&)>& deliver, bool entity = false,
                           bool reuse = true);
