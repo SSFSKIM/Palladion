@@ -81,10 +81,10 @@ struct GroupBase : BindGroup {
                                            // or buffer)
     bool hasTable = false;
     mutable uint32_t tableSynced = 0;  // ShaderStage bits whose earlier writes to the table's resources are waited for
-    // Metal: stages declared by a pass of submission `tablePendingSerial`, whose barrier ordered only its own encoder.
-    // They join tableSynced once that submission has completed; until then every pass declares the table's uses.
-    mutable uint32_t tablePending = 0;
-    mutable SubmitSerial tablePendingSerial = 0;
+    // Metal: per ShaderStage bit, the earliest submission whose pass declared the table for that stage (0: none), its
+    // barrier having ordered only its own encoder. The stage joins tableSynced once that submission has completed;
+    // until then every pass declares the table's uses for it.
+    mutable SubmitSerial tablePendingSerial[3] = {};
 };
 
 struct RenderPipelineBase : RenderPipeline {
@@ -232,9 +232,9 @@ struct SyncLocal {
     Visible visible[4];  // stage and access pairs the last write is already visible to
     uint8_t visibleCount = 0;
     // Where a barrier orders only the encoder that encodes it (Metal 4's consumer barrier; derive's `scope`): the
-    // stages ordered after the last write for every later encoder (`queueOrdered`, a producer barrier's), and for
-    // encoder `scope` only (`scopeOrdered`). Visibility is memory's and holds for all; ordering is per encoder.
-    uint32_t queueOrdered = 0, scopeOrdered = 0;
+    // stages encoder `scope` has been ordered at after the writes (`scopeOrdered`). Visibility is memory's and holds
+    // for all; ordering is per encoder.
+    uint32_t scopeOrdered = 0;
     uint64_t scope = 0;
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
@@ -257,6 +257,9 @@ struct SyncState {
     bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
     bool reacquiring = false;  // taken back by the open encoder, which is not yet submitted
     SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
+    // Metal: the submission that last used the resource. Its write and read stages accumulate until that submission
+    // has completed (barriers there do not chain through a stage in which no work ran), then they are dropped.
+    SubmitSerial lastUse = 0;
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -316,7 +319,11 @@ void markTables(const GroupBase&, StateOf);
 // `encoder`, the uses are the open encoder's (so a later upload knows what the encoder did). `scope` 0: a barrier
 // orders all later work on the queue (Vulkan's pipeline barrier). Otherwise it orders only the encoder it is encoded
 // in (Metal 4's consumer barrier), `scope` naming that encoder uniquely: a reader in another encoder waits for the
-// write again (an execution dependency; the memory is already visible).
+// write again (an execution dependency; the memory is already visible). Such barriers do not combine through a stage in
+// which no work ran, and a declared write need not run any (a pass that draws nothing, geometry that rasterises to no
+// fragment, an empty native pass), so there a write adds its stages to the earlier writes' and readers' instead of
+// replacing them: every barrier names every producer's own stage. The backend drops the accumulated stages once the
+// resource's last submission has completed (SyncState::lastUse).
 void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t batch, bool encoder, SameLayout,
             StateOf, uint64_t scope = 0);
 
@@ -331,7 +338,9 @@ struct UploadSync {
     uint32_t trailingStages = 0, trailingAccess = 0; // after the batch, before these stages of the open encoder
     bool encoderUsed = false;                        // the open encoder used one of the uploaded resources
 };
-void deriveUpload(UploadSync& out, const Use& upload, uint64_t batch, uint64_t encoderBatch, SameLayout, SyncState&);
+// `chainless`: barriers do not chain through stages (Metal), as derive's nonzero `scope`.
+void deriveUpload(UploadSync& out, const Use& upload, uint64_t batch, uint64_t encoderBatch, SameLayout, SyncState&,
+                  bool chainless = false);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The declaration rules of one pass while it is recorded.

@@ -21,6 +21,7 @@
 #ifdef __APPLE__
 #include <CoreVideo/CoreVideo.h>
 #include <IOSurface/IOSurfaceRef.h>
+#include <mach/mach.h>
 #endif
 
 namespace battery {
@@ -609,7 +610,16 @@ TEST(HandOffRules, APlaneIsImportedOnceAtATime) {
     ASSERT_TRUE(p.ok() && s.create(p));
     const uint32_t before = d.errorCount();
     EXPECT_EQ(d.importTexture({Format::R8Unorm, kW, kH, 1, kTexSampled, "luma again"}, {s.io, 0}), nullptr);
-    EXPECT_EQ(d.errorCount() - before, 1u);
+    // Another IOSurfaceRef of the same surface, as a process receiving it through its Mach port holds.
+    const mach_port_t port = IOSurfaceCreateMachPort(s.io);
+    IOSurfaceRef other = IOSurfaceLookupFromMachPort(port);
+    mach_port_deallocate(mach_task_self(), port);
+    ASSERT_TRUE(other);
+    EXPECT_NE(other, s.io) << "the lookup returned the same reference: the case would not test a distinct one";
+    EXPECT_EQ(d.importTexture({Format::R8Unorm, kW, kH, 1, kTexSampled, "luma by another ref"}, {other, 0}), nullptr)
+        << "the same plane through another reference to the surface";
+    CFRelease(other);
+    EXPECT_EQ(d.errorCount() - before, 2u);
     // A frame written into the planes, then the luma texture destroyed and the plane imported anew.
     CommandEncoder* enc = d.beginCommands();
     ASSERT_TRUE(p.record(enc, 0, 1, s.group));
@@ -617,7 +627,7 @@ TEST(HandOffRules, APlaneIsImportedOnceAtATime) {
     p.drop(s.luma);
     Texture* again = d.importTexture({Format::R8Unorm, kW, kH, 1, kTexSampled | kTexCopySrc, "luma again"}, {s.io, 0});
     ASSERT_TRUE(again);
-    EXPECT_EQ(d.errorCount() - before, 1u);
+    EXPECT_EQ(d.errorCount() - before, 2u);
     Buffer* rb = d.createBuffer({256 * kH, kBufReadback | kBufCopyDst, "luma readback"});
     const uint64_t barriers = d.syncCounters().barriers;
     enc->copyTextureToBuffer(again, rb, 0, 256);

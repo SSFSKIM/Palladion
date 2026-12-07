@@ -155,6 +155,8 @@ public:
         uint32_t groupIndex = 0;
         Buffer* vertices = nullptr;  // drawn indexed from word 768 of the same buffer
         uint32_t count = 3;
+        uint32_t instances = 1;
+        bool drawNothing = false;  // the pass declares its uses and records no draw
     };
     void draw(CommandEncoder* enc, const Draw& w) {
         ColorAttachment ca[1];
@@ -176,12 +178,13 @@ public:
         RenderPass* p = enc->beginRenderPass(rp);
         p->setPipeline(w.pipe);
         if (w.group) p->setBindGroup(w.groupIndex, w.group);
-        if (w.vertices) {
+        if (w.drawNothing) {
+        } else if (w.vertices) {
             p->setVertexBuffer(0, w.vertices);
             p->setIndexBuffer(w.vertices, IndexType::Uint32, 768 * 4);
-            p->drawIndexed(w.count);
+            p->drawIndexed(w.count, w.instances);
         } else {
-            p->draw(w.count);
+            p->draw(w.count, w.instances);
         }
         p->end();
     }
@@ -544,29 +547,79 @@ Results runCases(Rig& r) {
         out[computeFirst ? "two readers>compute then vertex, three submissions"
                          : "two readers>vertex then compute, three submissions"] = {got, want};
     }
-    {  // a slow write into a table's buffer, then two dispatches through the table, each its own pass
+    // One table group used again and again: a slow write into its buffer, then dispatches through the same group in
+    // the first submission (twice), in a second submitted before the first completes, and in a third after both have.
+    // Each dispatch's output is copied out before the next overwrites it.
+    {
         Buffer* x = r.storage();
-        Buffer* o1 = r.storage();
-        Buffer* o2 = r.storage();
+        Buffer* o = r.storage();
         CommandEncoder* enc = r.d.beginCommands();
         r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(33, 256, ws), x), 0, 4);
-        BindGroup* t1 = r.table(x, o1);  // made after the write was recorded: its first pass waits for it
-        BindGroup* t2 = r.table(x, o2);
-        for (BindGroup* t : {t1, t2}) {
-            BindGroup* gs[] = {t};
-            ComputePass* c = enc->beginComputePass({gs, "table"});
+        BindGroup* table = r.table(x, o);  // made after the write was recorded: its first pass waits for it
+        std::vector<Buffer*> copies;
+        auto use = [&](CommandEncoder* e) {
+            BindGroup* gs[] = {table};
+            ComputePass* c = e->beginComputePass({gs, "table"});
             c->setPipeline(r.readTable);
-            c->setBindGroup(3, t);
+            c->setBindGroup(3, table);
             c->dispatch(4);
             c->end();
-        }
-        enc->copyBufferToBuffer(o2, 0, o1, 1024 * 4, 1024 * 4);
+            copies.push_back(r.storage());
+            e->copyBufferToBuffer(o, 0, copies.back(), 0, 1024 * 4);
+        };
+        use(enc);
+        use(enc);
+        r.d.submit(enc);
+        enc = r.d.beginCommands();
+        use(enc);  // the first submission may still run
+        r.d.wait(r.d.submit(enc));
+        enc = r.d.beginCommands();
+        use(enc);  // both have completed
+        for (size_t i = 1; i < copies.size(); ++i)  // all four answers in the first copy, 1024 words apart
+            enc->copyBufferToBuffer(copies[i], 0, copies[0], i * 1024 * 4, 1024 * 4);
         const uint32_t acc = spin(33, ws);
         std::vector<uint32_t> want(kWords, 0);
-        for (uint32_t i = 0; i < 1024; ++i)  // codes(texel) + the buffer's first four words, per element
-            want[i] = want[1024 + i] = Rig::kTableTexel[i % 4] + word(33, i % 4, acc);
-        out["table>two passes"] = {readWords(enc, o1), want};
+        for (uint32_t i = 0; i < kWords; ++i)  // codes(texel) + the buffer's first four words, per element
+            want[i] = Rig::kTableTexel[i % 4] + word(33, i % 4, acc);
+        out["table>one group, four passes, three submissions"] = {readWords(enc, copies[0]), want};
     }
+    // A slow compute write, then a pass that declares a write of the buffer but runs no work in that stage, then a
+    // reader. The reader must still wait for the compute write itself: no work ran in the declared stage to carry an
+    // ordering through it (on Metal, two barriers do not combine through a stage in which nothing ran).
+    enum class Middle { NoDraw, IncompletePrimitive, ZeroInstances, EmptyNativeVertex, EmptyNativeFragment };
+    auto declaredButIdle = [&](uint32_t seed, Middle middle, bool computeReader, const char* name) {
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(seed, 256, ws), x), 0, 4);
+        if (middle == Middle::EmptyNativeVertex || middle == Middle::EmptyNativeFragment) {
+            const NativeUse uses[] = {{nullptr, x, Access::Write,
+                                       middle == Middle::EmptyNativeVertex ? kNativeVertex : kNativeFragment}};
+            NativePass* np = enc->beginNativePass({uses, "empty native pass"});
+            if (np) np->end();
+        } else {
+            // fsWriteStorage writes the group's buffer from the fragment stage, which the pass declares.
+            r.draw(enc, {.pipe = r.writeStorage,
+                         .target = t,
+                         .group = r.writer(r.uniform(0, kSize, 0), x),
+                         .count = middle == Middle::IncompletePrimitive ? 2u : 3u,  // two vertices: no triangle
+                         .instances = middle == Middle::ZeroInstances ? 0u : 1u,
+                         .drawNothing = middle == Middle::NoDraw});
+        }
+        if (computeReader) {
+            r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, 0), x, nullptr, nullptr, o), 1, 4);
+            out[name] = {readWords(enc, o), words(seed, 256, ws, times3)};
+        } else {
+            out[name] = {readWords(enc, x), words(seed, 256, ws, same)};
+        }
+    };
+    declaredButIdle(40, Middle::NoDraw, false, "declared write, no draw>copy");
+    declaredButIdle(41, Middle::IncompletePrimitive, false, "declared write, no primitive>copy");
+    declaredButIdle(42, Middle::IncompletePrimitive, true, "declared write, no primitive>compute");
+    declaredButIdle(43, Middle::ZeroInstances, false, "declared write, zero instances>copy");
+    declaredButIdle(44, Middle::EmptyNativeVertex, false, "empty native pass, vertex write>copy");
+    declaredButIdle(45, Middle::EmptyNativeFragment, true, "empty native pass, fragment write>compute");
     {  // compute writes a buffer, then a native pass copies within it (it reads what it writes)
         Buffer* x = r.storage();
         CommandEncoder* enc = r.d.beginCommands();

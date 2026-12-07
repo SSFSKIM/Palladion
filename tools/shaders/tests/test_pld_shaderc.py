@@ -103,11 +103,12 @@ def test_layouts_types_visibility_and_threads_come_from_reflection(tmp_path):
 def make_tokens(text: str) -> list[str]:
     """A Makefile rule's words as make reads them: backslash-newline joins lines, a backslash escapes a space."""
     text = text.replace("\\\n", " ")
-    return [re.sub(r"\\(.)", r"\1", t) for t in re.findall(r"(?:\\.|[^\s\\])+", text)]
+    return [re.sub(r"\\(.)", r"\1", t).replace("$$", "$") for t in re.findall(r"(?:\\.|[^\s\\])+", text)]
 
 
-def test_the_dependency_file_keeps_paths_with_spaces(tmp_path):
-    root = tmp_path / "dir with space"
+@pytest.mark.parametrize("dirname", ["dir with space", "$gpu dir"])
+def test_the_dependency_file_keeps_paths_with_spaces_and_dollars(tmp_path, dirname):
+    root = tmp_path / dirname
     (root / "inc dir").mkdir(parents=True)
     (root / "inc dir" / "helper.slang").write_text("uint twice(uint x) { return x * 2; }\n")
     src = root / "mod.slang"
@@ -117,7 +118,9 @@ def test_the_dependency_file_keeps_paths_with_spaces(tmp_path):
     out = root / "out"
     dep = root / "dep.d"
     shaderc.compile_module(src, out, "test::shaders", [], SLANGC, SPIRV_VAL, str(dep))
-    words = make_tokens(dep.read_text())
+    text = dep.read_text()
+    assert ("$$gpu" in text) == ("$" in dirname) and "$$$" not in text  # make reads $$ as one $
+    words = make_tokens(text)
     assert words[0] == f"{out / 'mod.gen.cpp'}:"
     assert str((root / "inc dir" / "helper.slang").resolve()) in words[1:]
     assert str(src.resolve()) in words[1:]

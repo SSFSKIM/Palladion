@@ -129,7 +129,7 @@ struct MtlTex final : TextureBase {
     id<MTLTexture> tex;        // the texture, or the view
     uint64_t encoderUse = 0;   // a root's
     SyncState sync;            // a root's
-    std::pair<const void*, uint32_t> plane{};  // an imported root's IOSurface and plane
+    std::pair<IOSurfaceID, uint32_t> plane{};  // an imported root's IOSurface (by its global id) and plane
 };
 struct MtlBuf final : Buffer {
     id<MTLBuffer> buf;
@@ -351,14 +351,21 @@ public:
     uint64_t encoderIds = 0;
     // One texture per IOSurface plane at a time, so one SyncState tracks its bytes. A destroyed import's state passes
     // to the next import of the plane until the work it knew of has completed.
-    std::map<std::pair<const void*, uint32_t>, MtlTex*> livePlanes;
+    // Keyed by the surface's id: two IOSurfaceRefs of one surface (a lookup through its Mach port) are one surface.
+    std::map<std::pair<IOSurfaceID, uint32_t>, MtlTex*> livePlanes;
     struct RetiredPlane {
         SyncState sync;
         uint64_t encoderUse;
         SubmitSerial until;
     };
-    std::map<std::pair<const void*, uint32_t>, RetiredPlane> retiredPlanes;
+    std::map<std::pair<IOSurfaceID, uint32_t>, RetiredPlane> retiredPlanes;
     uint64_t scopes = 0;  // one per Metal encoder whose barrier derive plans (derive's `scope`)
+    // Before a use is derived: the accumulated stages of a resource whose last submission has completed are dropped
+    // (SyncState::lastUse), and the use belongs to the next submission.
+    void settle(SyncState& st) {
+        if (st.lastUse && completed(st.lastUse)) st.now.local[0] = {};
+        st.lastUse = nextSerial();
+    }
     MtlEnc* open = nullptr;
 
     struct Pending {
@@ -818,7 +825,7 @@ Texture* MtlDev::importTexture(const TextureDesc& d, const ExternalImage& e) {
                       d.label, d.width, d.height);
         return nullptr;
     }
-    const std::pair<const void*, uint32_t> key{surface, e.plane};
+    const std::pair<IOSurfaceID, uint32_t> key{IOSurfaceGetID(surface), e.plane};
     if (auto live = livePlanes.find(key); live != livePlanes.end()) {
         errors.report("importTexture '%s': plane %u of this surface is already imported as '%s' (one texture per "
                       "plane at a time)", d.label, e.plane, live->second->desc.label);
@@ -1128,7 +1135,8 @@ void MtlDev::addUpload(Upload u, const Use& use, SyncState& st) {
     if (!oracle()) {
         if (!uploadBatch) uploadBatch = ++encoderIds;
         UploadSync one;
-        deriveUpload(one, use, uploadBatch, open ? open->encoderId : 0, noLayouts, st);
+        settle(st);
+        deriveUpload(one, use, uploadBatch, open ? open->encoderId : 0, noLayouts, st, true);
         for (const Dependency& m : one.leading.memory) uploadSync.leading.add(m);
         uploadSync.trailingStages |= one.trailingStages;
         uploadSync.trailingAccess |= one.trailingAccess;
@@ -1338,6 +1346,7 @@ MtlBarrier MtlEnc::plan(std::vector<Use>& uses, MTLStages stages) {
         dev->tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
     } else {
         Derived d;
+        for (const Use& u : uses) dev->settle(stateOf(u));
         derive(d, uses, 0, encoderId, true, noLayouts, stateOf, ++dev->scopes);  // each plan opens one encoder
         b = dev->plan(d);
     }
@@ -1396,18 +1405,21 @@ void MtlDev::collect() {
 void MtlEnc::settleTables(std::span<BindGroup* const> groups) {
     for (BindGroup* g : groups) {
         const auto* x = static_cast<const GroupBase*>(g);
-        if (x && x->tablePending && dev->completed(x->tablePendingSerial)) {
-            x->tableSynced |= x->tablePending;
-            x->tablePending = 0;
-        }
+        if (!x) continue;
+        for (uint32_t i = 0; i < std::size(x->tablePendingSerial); ++i)  // each stage on its own
+            if (x->tablePendingSerial[i] && dev->completed(x->tablePendingSerial[i])) {
+                x->tableSynced |= 1u << i;
+                x->tablePendingSerial[i] = 0;
+            }
     }
 }
 void MtlEnc::markTablesPending(std::span<BindGroup* const> groups, uint32_t stages) {
     for (BindGroup* g : groups) {
         const auto* x = static_cast<const GroupBase*>(g);
-        if (!x->hasTable || !(stages & ~x->tableSynced)) continue;
-        x->tablePending |= stages & ~x->tableSynced;
-        x->tablePendingSerial = dev->nextSerial();  // the open encoder's submission
+        if (!x->hasTable) continue;
+        for (uint32_t i = 0; i < std::size(x->tablePendingSerial); ++i)
+            if ((stages >> i & 1) && !(x->tableSynced >> i & 1) && !x->tablePendingSerial[i])
+                x->tablePendingSerial[i] = dev->nextSerial();  // the earliest: later ones complete after it
     }
 }
 
@@ -1632,6 +1644,7 @@ void MtlRPass::setIndexBuffer(Buffer* b, IndexType t, uint64_t offset) {
 }
 void MtlRPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) {
     if (!enc->rules.draw(enc->errors(), false)) return;
+    if (!vertexCount || !instanceCount) return;  // nothing to draw: Vulkan records a no-op, Metal refuses the call
     [re drawPrimitives:MTLPrimitiveTypeTriangle
            vertexStart:firstVertex
            vertexCount:vertexCount
@@ -1641,6 +1654,7 @@ void MtlRPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t first
 void MtlRPass::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t baseVertex,
                            uint32_t firstInstance) {
     if (!enc->rules.draw(enc->errors(), true)) return;
+    if (!indexCount || !instanceCount) return;  // as draw
     const uint64_t stride = indexType == MTLIndexTypeUInt16 ? 2 : 4;
     [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                    indexCount:indexCount

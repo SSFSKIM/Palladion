@@ -691,7 +691,7 @@ def make_prerequisites(text: str) -> list[str]:
     for raw in re.findall(r"(?:\\.|[^\s\\])+", text.replace("\\\n", " ")):
         if raw.endswith(":") and not raw.endswith("\\:"):  # a rule's target
             continue
-        word = re.sub(r"\\([ #:\\])", r"\1", raw)
+        word = re.sub(r"\\([ #:\\])", r"\1", raw).replace("$$", "$")
         if word not in out:
             out.append(word)
     return out

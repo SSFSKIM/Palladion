@@ -103,6 +103,40 @@ TEST_F(Sync, AnEncoderScopedBarrierIsRepeatedPerReadingEncoder) {
     EXPECT_TRUE(read(4).barrier()) << "after the next write, each encoder waits again";
 }
 
+// Where barriers do not chain through a stage (Metal), a declared write adds its stages to the earlier writes' and
+// readers' instead of replacing them: the write may run no work (a pass that draws nothing), so a later barrier must
+// name the earlier producer's own stage. Queue-wide barriers that chain (Vulkan, scope 0) name the last write only.
+TEST_F(Sync, WithoutChainingAWriteKeepsTheEarlierProducers) {
+    auto use = [&](Use u, uint64_t scope) {
+        std::vector<Use> uses = {u};
+        Derived d;
+        derive(d, uses, 0, batch, true, noLayouts, stateOf, scope);
+        return d;
+    };
+    const Use computeWrite = kWriteX(&x);
+    const Use fragmentWrite = bufferUse(&x, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true);
+    const Use copyRead = bufferUse(&x, kUseCopy, kAccTransferRead, false);
+    use(computeWrite, 1);
+    Derived idle = use(fragmentWrite, 2);  // declared; it may run nothing
+    ASSERT_EQ(idle.memory.size(), 1u);
+    EXPECT_EQ(idle.memory[0].srcStages, uint32_t(kUseComputeShader));
+    Derived read = use(copyRead, 3);
+    ASSERT_EQ(read.memory.size(), 1u);
+    EXPECT_EQ(read.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader))
+        << "the reader names the compute write's own stage";
+    Derived war = use(computeWrite, 4);
+    ASSERT_EQ(war.memory.size(), 1u);
+    EXPECT_EQ(war.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader | kUseCopy))
+        << "a later write waits for every earlier writer and reader";
+
+    y.sync = {};
+    use(kWriteX(&y), 0);
+    use(bufferUse(&y, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true), 0);
+    Derived chained = use(bufferUse(&y, kUseCopy, kAccTransferRead, false), 0);
+    ASSERT_EQ(chained.memory.size(), 1u);
+    EXPECT_EQ(chained.memory[0].srcStages, uint32_t(kUseFragmentShader)) << "queue-wide barriers chain";
+}
+
 TEST_F(Sync, WriteAfterReadOnlyOrders) {
     pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});  // read, never written
     Derived d = pass({copyDestinationUse(&x)});

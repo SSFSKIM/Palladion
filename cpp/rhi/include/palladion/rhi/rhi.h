@@ -463,6 +463,7 @@ public:
     virtual void setIndexBuffer(Buffer*, IndexType, uint64_t offset = 0) = 0;
     virtual void setViewport(float x, float y, float w, float h, float minDepth = 0, float maxDepth = 1) = 0;
     virtual void setScissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) = 0;
+    // A draw of zero vertices, indices or instances records nothing (it is still checked against the pass's rules).
     virtual void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0,
                       uint32_t firstInstance = 0) = 0;
     virtual void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0,

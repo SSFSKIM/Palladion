@@ -712,7 +712,7 @@ void addWait(Derived& out, uint64_t batch, uint32_t stages) {
 
 // One merged use of queue q, batch `batch`, against `st`; advances st.
 void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayout same, SyncCore& st,
-               uint64_t scope) {
+               uint64_t scope, bool chainless) {
     const uint32_t p = 1 - q;
     SyncLocal& L = st.local[q];
     // A layout change rewrites the texture, so it is a write here even under a read.
@@ -748,9 +748,15 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
     } else if (u.write) {
         const uint32_t src = L.writeStages | L.readStages;
         if (src) out.add({src, L.writeAccess, u.stages, u.access});
-        L = {};
-        L.writeStages = u.stages;
-        L.writeAccess = u.access & kAccWrites;
+        SyncLocal next;
+        next.writeStages = u.stages;
+        next.writeAccess = u.access & kAccWrites;
+        if (chainless) {  // the earlier writers and readers stay until their work is known complete
+            next.writeStages |= L.writeStages;
+            next.writeAccess |= L.writeAccess;
+            next.readStages = L.readStages;
+        }
+        L = next;
     } else if (waitedWrite) {
         L.writeStages = u.stages;  // later uses on this queue chain from the wait
         L.addVisible(u.stages, ~0u);
@@ -761,7 +767,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
             L.addVisible(u.stages, u.access);
         } else if (L.writeStages && scope) {
             // Visible, but a barrier of another encoder does not order this one.
-            const uint32_t ordered = L.queueOrdered | (L.scope == scope ? L.scopeOrdered : 0u);
+            const uint32_t ordered = L.scope == scope ? L.scopeOrdered : 0u;
             if (u.stages & ~ordered) out.add({L.writeStages, 0, u.stages, 0});
         }
         if (L.writeStages && scope) {
@@ -797,7 +803,7 @@ void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t 
             s.encoderStages = s.encoderAccess = 0;
             s.encoderWrote = false;
         }
-        deriveOne(out, u, queue, batch, same, s.now, scope);
+        deriveOne(out, u, queue, batch, same, s.now, scope, scope != 0);
         if (encoder) {
             s.encoderStages |= u.stages;
             s.encoderAccess |= u.access;
@@ -807,12 +813,12 @@ void derive(Derived& out, std::span<const Use> merged, uint32_t queue, uint64_t 
 }
 
 void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encoderBatch, SameLayout same,
-                  SyncState& s) {
+                  SyncState& s, bool chainless) {
     const bool encoderUsed = encoderBatch && s.encoderBatch == encoderBatch;
     SyncCore& base = encoderUsed ? s.beforeEncoder : s.now;
     Derived d;
     const bool intra = base.writeBatch == batch;  // an earlier upload of this batch wrote it
-    deriveOne(d, u, 0, batch, same, base, 0);  // an upload is a write: nothing to order per encoder
+    deriveOne(d, u, 0, batch, same, base, 0, chainless);  // an upload is a write: nothing to order per encoder
     if (intra) {
         out.intra = out.intra || d.barrier();
     } else {
@@ -835,13 +841,18 @@ void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encode
     st.writeQueue = 0;
     st.writeBatch = batch;
     st.readBatch[1 - q] = 0;
+    const SyncLocal before = st.local[0];
     st.local[0] = {};
     st.local[0].writeStages = kUseCopy;
     st.local[0].writeAccess = kAccTransferWrite;
+    if (chainless) {  // the earlier writers and readers stay, as in deriveOne
+        st.local[0].writeStages |= before.writeStages;
+        st.local[0].writeAccess |= before.writeAccess;
+        st.local[0].readStages = before.readStages;
+    }
     if (q == 0) {
-        st.local[0].readStages = s.encoderStages;
+        st.local[0].readStages |= s.encoderStages;
         st.local[0].addVisible(s.encoderStages, s.encoderAccess);
-        st.local[0].queueOrdered = s.encoderStages;  // by the trailing dependency, for every later encoder
     }
 }
 
