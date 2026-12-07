@@ -219,14 +219,15 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool resources = eval::check_geometry_resources(
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
       diagnostics);
-  return expressions && tracks && resources;
+  const bool narrations = eval::check_narrations(build.view(), diagnostics);
+  return expressions && tracks && resources && narrations;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const auto solved = eval::solve_timing(build.view(), diagnostics);
   if (!solved) return false;
   baked(build).solved = solved->intervals;
-  return true;
+  return eval::check_narration_overlap(build.view(), solved_of(build.view()), diagnostics);
 }
 
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {

@@ -3,4 +3,8 @@
 # files, and set `fingerprint` to what the failing test `SchemaVersion.Fingerprint`
 # prints: the BLAKE3-256 of the binary schema flatc builds from them.
 version = 6
+<<<<<<< 813538f
 fingerprint = "d1b79270389e8b4b1796051bd23ffea765924595dbeaa6a62b217d6229553e9d"
+=======
+fingerprint = "c5b715a7b772cb11c607b70e2eae5531110ead04621c02f655bd5213538f61da"
+>>>>>>> 72ce4655d352f83d4f903996a5db4c0d6c15e12b

@@ -9,13 +9,13 @@
 ## mobjects
 # -- base types and grouping
 Mobject | general | C3 | group | the base of everything on screen; a bare Mobject used as a container is `Group`
-Group | same | C3 | Group |
+Group | same | C3 | Group | a collection that owns nothing; placement reduces every point of its members, as Manim's `Mobject` does (a `VGroup` reduces anchors). Style setters (`set_fill`, `set_stroke`, `set_opacity`) distribute to the members here; Manim's `Group` has none
 VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation
 VGroup | same | C3 | VGroup |
 VDict | same | C3 | VDict | a collection whose members are reached by key
 VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor
 CurvesAsSubmobjects | same | C3 | CurvesAsSubmobjects |
-DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves
+DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves. Equal lengths are exact by arc length where Manim estimates with ten chords a curve: at most 1.04e-4 units apart on the curved goldens (0.014 px at 1080p), equal within 1e-12 on straight paths and with `equal_lengths=False`
 TipableVMobject | general | C3 | path | the shared tip behaviour of arcs and lines (`add_tip`, `pop_tips`, `tip`), on every open path
 Point | same | C3 | Point |
 PMobject | general | C2+C5 | points | a point cloud: one node drawing many dots from an array

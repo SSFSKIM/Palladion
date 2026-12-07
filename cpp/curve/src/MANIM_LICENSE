@@ -1,0 +1,63 @@
+Ported from Manim Community 0.20.1 (https://github.com/ManimCommunity/manim), MIT-licensed.
+
+What was ported into cpp/curve, and where:
+- spline.cpp: manim.utils.bezier.partial_bezier_points (its portion matrices for degrees 1-3)
+  and integer_interpolate; the subcurve rules of VMobject.pointwise_become_partial.
+- trim.cpp: VMobject.pointwise_become_partial (the partial path by proportion of curves).
+- dash.cpp: the dash pattern of DashedVMobject.__init__ (dash and void lengths, phase, the
+  open-path adjustments) and VMobject.get_subcurve (a dash across a closed path's start).
+  Changed: with equal_lengths, dashes are placed by exact arc length instead of Manim's estimate
+  from ten chords per curve.
+- shape_key.cpp: the conversion of SVG path segments to cubic control points of
+  SVGMobject's VMobjectFromSVGPath.handle_commands, and the normalisation of
+  TransformMatchingShapes.get_mobject_key (centred on the anchors' box, scaled to unit height,
+  rounded to three decimals). Changed: the rounded points are hashed with SHA-256 over a
+  fixed byte form instead of Python's salted hash().
+
+The licence texts of the release follow.
+
+==== LICENSE ====
+MIT License
+
+Copyright (c) 2018 3Blue1Brown LLC
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==== LICENSE.community ====
+MIT License
+
+Copyright (c) 2024, the Manim Community Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
