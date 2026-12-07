@@ -1,0 +1,572 @@
+# Palladion Math: the advances and italic corrections changes 6 and 7 set from the TFM files
+# (make_palladion_math.py; README-PalladionMath.txt). Columns: glyph, TFM family,
+# octal position, size (pt), old advance, new advance, 'new' for a variant made from
+# the 10 pt outline, old italic correction, new italic correction; 1/1000 em.
+Delta.st	cmr	001	7	939	938		0	0
+Sigma.st	cmr	006	7	816	815		0	0
+Phi.st	cmr	010	7	816	815		0	0
+Omega.st	cmr	012	7	816	815		0	0
+numbersign.st	cmr	043	7	939	938		0	0
+percent.st	cmr	045	7	939	938		0	0
+parenleft.st	cmr	050	7	389	446	new	0	0
+parenleft.sts	cmr	050	5	389	542	new	0	0
+parenright.st	cmr	051	7	389	446	new	0	0
+parenright.sts	cmr	051	5	389	542	new	0	0
+plus.st	cmr	053	7	778	877		0	0
+plus.sts	cmr	053	5	778	1028		0	0
+seven	cmr	067	10	500	500		13	0
+seven.st	cmr	067	7	569	569		4	0
+equal.st	cmr	075	7	778	877	new	0	0
+equal.sts	cmr	075	5	778	1028	new	0	0
+C.st	cmr	103	7	816	815		0	0
+R	cmr	122	10	736	736		24	0
+R.st	cmr	122	7	829	829		16	0
+T.st	cmr	124	7	816	815		0	0
+V	cmr	126	10	750	750		8	14
+V.st	cmr	126	7	843	843		0	15
+V.sts	cmr	126	5	981	981		0	17
+W	cmr	127	10	1028	1028		9	14
+W.st	cmr	127	7	1151	1151		0	15
+W.sts	cmr	127	5	1328	1328		0	17
+X	cmr	130	10	750	750		4	0
+Y	cmr	131	10	750	750		16	25
+Y.st	cmr	131	7	843	843		3	28
+Y.sts	cmr	131	5	981	981		0	31
+bracketleft	cmr	133	10	278	278		6	0
+bracketleft.st	cmr	133	7	278	323	new	0	0
+bracketleft.sts	cmr	133	5	278	403	new	0	0
+bracketright.st	cmr	135	7	278	323	new	0	0
+bracketright.sts	cmr	135	5	278	403	new	0	0
+a	cmr	141	10	500	500		11	0
+a.st	cmr	141	7	569	569		3	0
+f	cmr	146	10	306	306		79	78
+f.st	cmr	146	7	354	354		72	80
+f.sts	cmr	146	5	438	438		58	88
+g	cmr	147	10	500	500		13	14
+g.st	cmr	147	7	569	569		4	15
+g.sts	cmr	147	5	681	681		0	17
+h	cmr	150	10	556	556		7	0
+k	cmr	153	10	528	528		11	0
+l	cmr	154	10	278	278		5	0
+m	cmr	155	10	833	833		8	0
+m.st	cmr	155	7	939	938		0	0
+n	cmr	156	10	556	556		7	0
+q	cmr	161	10	528	528		27	0
+q.st	cmr	161	7	600	600		9	0
+u	cmr	165	10	556	556		7	0
+v	cmr	166	10	528	528		8	14
+v.st	cmr	166	7	600	600		0	15
+v.sts	cmr	166	5	715	715		0	17
+w	cmr	167	10	722	722		9	14
+w.st	cmr	167	7	816	815		0	15
+w.sts	cmr	167	5	958	958		0	17
+x	cmr	170	10	528	528		16	0
+y	cmr	171	10	528	528		8	14
+y.st	cmr	171	7	600	600		0	15
+y.sts	cmr	171	5	715	715		0	17
+u1D6E4	cmmi	000	10	615	615		134	139
+u1D6E4.st	cmmi	000	7	694	694		128	154
+u1D6E4.sts	cmmi	000	5	833	833		106	174
+u1D6E9	cmmi	002	10	763	763		5	28
+u1D6E9.st	cmmi	002	7	869	869		0	31
+u1D6E9.sts	cmmi	002	5	1048	1048		0	35
+u1D6EF	cmmi	004	10	742	742		63	76
+u1D6EF.st	cmmi	004	7	845	844		40	75
+u1D6EF.sts	cmmi	004	5	1018	1018		0	73
+u1D6F1	cmmi	005	10	831	831		77	81
+u1D6F1.st	cmmi	005	7	936	936		51	76
+u1D6F1.sts	cmmi	005	5	1110	1110		6	74
+u1D6F4	cmmi	006	10	780	780		54	58
+u1D6F4.st	cmmi	006	7	886	886		31	55
+u1D6F4.sts	cmmi	006	5	1065	1065		0	51
+u1D6F6	cmmi	007	10	583	583		146	139
+u1D6F6.st	cmmi	007	7	678	678		140	154
+u1D6F6.sts	cmmi	007	5	840	840		116	174
+u1D6F7	cmmi	010	10	667	667		4	0
+u1D6F9	cmmi	011	10	612	612		109	110
+u1D6F9.st	cmmi	011	7	717	717		93	114
+u1D6F9.sts	cmmi	011	5	893	893		54	120
+u1D6FA	cmmi	012	10	772	772		42	50
+u1D6FA.st	cmmi	012	7	880	880		20	49
+u1D6FA.sts	cmmi	012	5	1061	1061		0	47
+u1D6FC	cmmi	013	10	640	640		0	4
+u1D6FD	cmmi	014	10	566	566		36	53
+u1D6FD.st	cmmi	014	7	648	648		12	51
+u1D6FD.sts	cmmi	014	5	791	791		0	51
+u1D6FE	cmmi	015	10	518	518		53	56
+u1D6FE.st	cmmi	015	7	600	600		39	62
+u1D6FE.sts	cmmi	015	5	747	747		4	69
+u1D6FF	cmmi	016	10	444	444		36	38
+u1D6FF.st	cmmi	016	7	519	519		10	36
+u1D6FF.sts	cmmi	016	5	654	654		0	32
+u1D701	cmmi	020	10	438	438		64	74
+u1D701.st	cmmi	020	7	520	520		34	65
+u1D701.sts	cmmi	020	5	667	667		0	53
+u1D702	cmmi	021	10	497	497		27	36
+u1D702.st	cmmi	021	7	589	589		6	36
+u1D702.sts	cmmi	021	5	744	744		0	36
+u1D703	cmmi	022	10	469	469		14	28
+u1D703.st	cmmi	022	7	544	544		0	31
+u1D703.sts	cmmi	022	5	677	677		0	35
+u1D708	cmmi	027	10	494	494		58	64
+u1D708.st	cmmi	027	7	573	573		42	67
+u1D708.sts	cmmi	027	5	712	712		0	71
+u1D709	cmmi	030	10	438	438		36	46
+u1D709.st	cmmi	030	7	520	520		4	34
+u1D709.sts	cmmi	030	5	667	667		0	18
+u1D70B	cmmi	031	10	570	570		25	36
+u1D70B.st	cmmi	031	7	668	668		4	36
+u1D70B.sts	cmmi	031	5	831	831		0	36
+u1D70C	cmmi	032	10	517	517		13	0
+u1D70E	cmmi	033	10	571	571		24	36
+u1D70E.st	cmmi	033	7	662	662		4	36
+u1D70E.sts	cmmi	033	5	815	815		0	36
+u1D70F	cmmi	034	10	437	437		102	113
+u1D70F.st	cmmi	034	7	527	527		83	116
+u1D70F.sts	cmmi	034	5	682	682		39	116
+u1D710	cmmi	035	10	540	540		12	36
+u1D710.st	cmmi	035	7	633	633		0	36
+u1D710.sts	cmmi	035	5	792	792		0	36
+u1D719	cmmi	036	10	596	596		5	0
+u1D713	cmmi	040	10	651	651		12	36
+u1D713.st	cmmi	040	7	756	756		0	36
+u1D713.sts	cmmi	040	5	931	931		0	36
+u1D714	cmmi	041	10	622	622		10	36
+u1D714.st	cmmi	041	7	720	720		0	36
+u1D714.sts	cmmi	041	5	886	886		0	36
+u1D71B	cmmi	044	10	828	828		17	28
+u1D71B.st	cmmi	044	7	950	950		0	31
+u1D71B.sts	cmmi	044	5	1145	1145		0	35
+u1D71A	cmmi	045	10	517	517		13	0
+u1D70D	cmmi	046	10	363	363		74	80
+u1D70D.st	cmmi	046	7	439	439		52	77
+u1D70D.sts	cmmi	046	5	578	578		4	73
+uni21BC.st	cmmi	050	7	1000	1139	new	0	0
+uni21BC.sts	cmmi	050	5	1000	1361	new	0	0
+uni21BD	cmmi	051	10	1012	1000		0	0
+uni21BD.st	cmmi	051	7	1000	1139	new	0	0
+uni21BD.sts	cmmi	051	5	1000	1361	new	0	0
+uni21C0.st	cmmi	052	7	1000	1139	new	0	0
+uni21C0.sts	cmmi	052	5	1000	1361	new	0	0
+uni21C1	cmmi	053	10	1012	1000		0	0
+uni21C1.st	cmmi	053	7	1000	1139	new	0	0
+uni21C1.sts	cmmi	053	5	1000	1361	new	0	0
+uni25B9	cmmi	056	10	626	500		0	0
+uni25B9.st	cmmi	056	7	500	585	new	0	0
+uni25B9.sts	cmmi	056	5	500	736	new	0	0
+uni25C3	cmmi	057	10	626	500		0	0
+uni25C3.st	cmmi	057	7	500	585	new	0	0
+uni25C3.sts	cmmi	057	5	500	736	new	0	0
+less.st	cmmi	074	7	778	893	new	0	0
+less.sts	cmmi	074	5	778	1083	new	0	0
+slash.st	cmmi	075	7	500	585		0	0
+slash.sts	cmmi	075	5	500	736		0	0
+greater.st	cmmi	076	7	778	893	new	0	0
+greater.sts	cmmi	076	5	778	1083	new	0	0
+uni22C6	cmmi	077	10	500	500		25	0
+uni22C6.st	cmmi	077	7	500	585		0	0
+uni22C6.sts	cmmi	077	5	500	736		0	0
+u1D715	cmmi	100	10	531	531		63	56
+u1D715.st	cmmi	100	7	610	610		52	62
+u1D715.sts	cmmi	100	5	749	749		21	69
+u1D435	cmmi	102	10	759	759		25	50
+u1D435.st	cmmi	102	7	863	863		0	49
+u1D435.sts	cmmi	102	5	1037	1037		0	47
+u1D436	cmmi	103	10	715	715		73	72
+u1D436.st	cmmi	103	7	819	819		52	70
+u1D436.sts	cmmi	103	5	996	996		7	68
+u1D437	cmmi	104	10	828	828		4	28
+u1D437.st	cmmi	104	7	934	934		0	31
+u1D437.sts	cmmi	104	5	1110	1110		0	35
+u1D438	cmmi	105	10	738	738		54	58
+u1D438.st	cmmi	105	7	839	839		30	55
+u1D438.sts	cmmi	105	5	1007	1007		0	51
+u1D439	cmmi	106	10	643	643		134	139
+u1D439.st	cmmi	106	7	725	725		128	154
+u1D439.sts	cmmi	106	5	867	867		107	174
+u1D43B	cmmi	110	10	831	831		78	81
+u1D43B.st	cmmi	110	7	936	936		52	76
+u1D43B.sts	cmmi	110	5	1110	1110		7	74
+u1D43C	cmmi	111	10	440	440		85	78
+u1D43C.st	cmmi	111	7	506	506		58	78
+u1D43C.sts	cmmi	111	5	627	627		11	77
+u1D43D	cmmi	112	10	555	555		106	96
+u1D43D.st	cmmi	112	7	632	632		85	94
+u1D43D.sts	cmmi	112	5	773	773		46	95
+u1D43E	cmmi	113	10	849	849		68	72
+u1D43E.st	cmmi	113	7	960	960		47	70
+u1D43E.sts	cmmi	113	5	1139	1139		0	68
+u1D440	cmmi	115	10	970	970		102	109
+u1D440.st	cmmi	115	7	1089	1089		79	107
+u1D440.sts	cmmi	115	5	1284	1284		35	109
+u1D441	cmmi	116	10	803	803		106	109
+u1D441.st	cmmi	116	7	905	905		83	107
+u1D441.sts	cmmi	116	5	1076	1076		41	109
+u1D442	cmmi	117	10	763	763		5	28
+u1D442.st	cmmi	117	7	869	869		0	31
+u1D442.sts	cmmi	117	5	1048	1048		0	35
+u1D443	cmmi	120	10	642	642		140	139
+u1D443.st	cmmi	120	7	727	727		135	154
+u1D443.sts	cmmi	120	5	875	875		110	174
+u1D445	cmmi	122	10	759	759		24	8
+u1D445.st	cmmi	122	7	861	861		16	5
+u1D445.sts	cmmi	122	5	1030	1030		0	2
+u1D446	cmmi	123	10	613	613		60	58
+u1D446.st	cmmi	123	7	702	701		36	55
+u1D446.sts	cmmi	123	5	856	856		0	51
+u1D447	cmmi	124	10	584	584		148	139
+u1D447.st	cmmi	124	7	675	675		143	154
+u1D447.sts	cmmi	124	5	832	832		123	174
+u1D448	cmmi	125	10	683	683		105	109
+u1D448.st	cmmi	125	7	778	778		83	107
+u1D448.sts	cmmi	125	5	944	944		41	109
+u1D449	cmmi	126	10	583	583		214	222
+u1D449.st	cmmi	126	7	675	675		214	246
+u1D449.sts	cmmi	126	5	828	828		200	278
+u1D44A	cmmi	127	10	944	944		132	139
+u1D44A.st	cmmi	127	7	1074	1074		125	154
+u1D44A.sts	cmmi	127	5	1279	1279		98	174
+u1D44B	cmmi	130	10	828	828		51	78
+u1D44B.st	cmmi	130	7	937	937		24	78
+u1D44B.sts	cmmi	130	5	1113	1113		0	77
+u1D44C	cmmi	131	10	581	581		209	222
+u1D44C.st	cmmi	131	7	672	672		209	246
+u1D44C.sts	cmmi	131	5	824	824		193	278
+u1D44D	cmmi	132	10	683	683		68	72
+u1D44D.st	cmmi	132	7	778	778		47	70
+u1D44D.sts	cmmi	132	5	943	943		0	68
+musicflatsign	cmmi	133	10	388	389		0	0
+musicflatsign.st	cmmi	133	7	389	462	new	0	0
+musicflatsign.sts	cmmi	133	5	389	597	new	0	0
+uni266E	cmmi	134	10	388	389		0	0
+uni266E.st	cmmi	134	7	389	462	new	0	0
+uni266E.sts	cmmi	134	5	389	597	new	0	0
+musicsharpsign	cmmi	135	10	388	389		0	0
+musicsharpsign.st	cmmi	135	7	389	462	new	0	0
+musicsharpsign.sts	cmmi	135	5	389	597	new	0	0
+uni2323.st	cmmi	136	7	1000	1139	new	0	0
+uni2323.sts	cmmi	136	5	1000	1361	new	0	0
+uni2322.st	cmmi	137	7	1000	1139	new	0	0
+uni2322.sts	cmmi	137	5	1000	1361	new	0	0
+uni2113	cmmi	140	10	417	417		9	0
+u1D44F	cmmi	142	10	429	429		14	0
+u1D450	cmmi	143	10	433	433		25	0
+u1D450.st	cmmi	143	7	511	511		12	0
+u1D451	cmmi	144	10	520	520		24	0
+u1D451.st	cmmi	144	7	595	595		8	0
+u1D453	cmmi	146	10	490	490		90	108
+u1D453.st	cmmi	146	7	557	557		75	112
+u1D453.sts	cmmi	146	5	684	684		36	118
+u1D454	cmmi	147	10	477	477		25	36
+u1D454.st	cmmi	147	7	557	557		7	36
+u1D454.sts	cmmi	147	5	701	701		0	36
+u1D457	cmmi	152	10	412	412		13	57
+u1D457.st	cmmi	152	7	473	473		0	58
+u1D457.sts	cmmi	152	5	588	588		0	59
+u1D458	cmmi	153	10	521	521		15	31
+u1D458.st	cmmi	153	7	607	607		0	24
+u1D458.sts	cmmi	153	5	758	758		0	16
+u1D459	cmmi	154	10	298	298		0	20
+u1D459.st	cmmi	154	7	361	361		0	6
+u1D45C	cmmi	157	10	485	485		12	0
+u1D45D	cmmi	160	10	503	503		15	0
+u1D45E	cmmi	161	10	446	446		34	36
+u1D45E.st	cmmi	161	7	524	524		15	36
+u1D45E.sts	cmmi	161	5	659	659		0	36
+u1D45F	cmmi	162	10	451	451		13	28
+u1D45F.st	cmmi	162	7	530	530		10	31
+u1D45F.sts	cmmi	162	5	671	671		9	35
+u1D463	cmmi	166	10	485	485		11	36
+u1D463.st	cmmi	166	7	571	571		0	36
+u1D463.sts	cmmi	166	5	722	722		0	36
+u1D464	cmmi	167	10	716	716		3	27
+u1D464.st	cmmi	167	7	826	826		0	27
+u1D464.sts	cmmi	167	5	1009	1009		0	27
+u1D466	cmmi	171	10	490	490		28	36
+u1D466.st	cmmi	171	7	579	579		9	36
+u1D466.sts	cmmi	171	5	731	731		0	36
+u1D467	cmmi	172	10	465	465		30	44
+u1D467.st	cmmi	172	7	546	546		3	41
+u1D467.sts	cmmi	172	5	689	689		0	37
+u1D6A5	cmmi	174	10	384	384		5	0
+weierstrass.st	cmmi	175	7	636	730	new	0	0
+weierstrass.sts	cmmi	175	5	636	889	new	0	0
+minus.st	cmsy	000	7	778	893		0	0
+minus.sts	cmsy	000	5	778	1083		0	0
+periodcentered.st	cmsy	001	7	278	339	new	0	0
+periodcentered.sts	cmsy	001	5	278	458	new	0	0
+multiply.st	cmsy	002	7	778	893		0	0
+multiply.sts	cmsy	002	5	778	1083		0	0
+asteriskmath.st	cmsy	003	7	500	585		0	0
+asteriskmath.sts	cmsy	003	5	500	736		0	0
+divide.st	cmsy	004	7	778	893		0	0
+divide.sts	cmsy	004	5	778	1083		0	0
+uni22C4	cmsy	005	10	500	500		8	0
+uni22C4.st	cmsy	005	7	500	585		0	0
+uni22C4.sts	cmsy	005	5	500	736		0	0
+plusminus.st	cmsy	006	7	778	893		0	0
+plusminus.sts	cmsy	006	5	778	1083		0	0
+minusplus.st	cmsy	007	7	778	893		0	0
+minusplus.sts	cmsy	007	5	778	1083		0	0
+circleplus.st	cmsy	010	7	778	893		0	0
+circleplus.sts	cmsy	010	5	778	1083		0	0
+uni2296.st	cmsy	011	7	778	893		0	0
+uni2296.sts	cmsy	011	5	778	1083		0	0
+circlemultiply.st	cmsy	012	7	778	893		0	0
+circlemultiply.sts	cmsy	012	5	778	1083		0	0
+circledivide.st	cmsy	013	7	778	893		0	0
+circledivide.sts	cmsy	013	5	778	1083		0	0
+circledot.st	cmsy	014	7	778	893		0	0
+circledot.sts	cmsy	014	5	778	1083		0	0
+uni25EF	cmsy	015	10	1013	1000		0	0
+uni25EF.st	cmsy	015	7	1000	1139	new	0	0
+uni25EF.sts	cmsy	015	5	1000	1361	new	0	0
+bullet.st	cmsy	017	7	500	585	new	0	0
+bullet.sts	cmsy	017	5	500	736	new	0	0
+uni224D.st	cmsy	020	7	778	893	new	0	0
+uni224D.sts	cmsy	020	5	778	1083	new	0	0
+equivalence.st	cmsy	021	7	778	893	new	0	0
+equivalence.sts	cmsy	021	5	778	1083	new	0	0
+reflexsubset.st	cmsy	022	7	778	893	new	0	0
+reflexsubset.sts	cmsy	022	5	778	1083	new	0	0
+reflexsuperset.st	cmsy	023	7	778	893	new	0	0
+reflexsuperset.sts	cmsy	023	5	778	1083	new	0	0
+lessequal.st	cmsy	024	7	778	893	new	0	0
+lessequal.sts	cmsy	024	5	778	1083	new	0	0
+greaterequal.st	cmsy	025	7	778	893	new	0	0
+greaterequal.sts	cmsy	025	5	778	1083	new	0	0
+uni2AAF.st	cmsy	026	7	778	893	new	0	0
+uni2AAF.sts	cmsy	026	5	778	1083	new	0	0
+uni2AB0.st	cmsy	027	7	778	893	new	0	0
+uni2AB0.sts	cmsy	027	5	778	1083	new	0	0
+similar	cmsy	030	10	773	778		0	0
+similar.st	cmsy	030	7	778	893	new	0	0
+similar.sts	cmsy	030	5	778	1083	new	0	0
+approxequal	cmsy	031	10	773	778		0	0
+approxequal.st	cmsy	031	7	778	893	new	0	0
+approxequal.sts	cmsy	031	5	778	1083	new	0	0
+propersubset.st	cmsy	032	7	778	893	new	0	0
+propersubset.sts	cmsy	032	5	778	1083	new	0	0
+propersuperset.st	cmsy	033	7	778	893	new	0	0
+propersuperset.sts	cmsy	033	5	778	1083	new	0	0
+lessmuch.st	cmsy	034	7	1000	1139	new	0	0
+lessmuch.sts	cmsy	034	5	1000	1361	new	0	0
+greatermuch.st	cmsy	035	7	1000	1139	new	0	0
+greatermuch.sts	cmsy	035	5	1000	1361	new	0	0
+uni227A.st	cmsy	036	7	778	893	new	0	0
+uni227A.sts	cmsy	036	5	778	1083	new	0	0
+uni227B.st	cmsy	037	7	778	893	new	0	0
+uni227B.sts	cmsy	037	5	778	1083	new	0	0
+arrowleft.st	cmsy	040	7	1000	1139	new	0	0
+arrowleft.sts	cmsy	040	5	1000	1361	new	0	0
+arrowright.st	cmsy	041	7	1000	1139	new	0	0
+arrowright.sts	cmsy	041	5	1000	1361	new	0	0
+arrowup.st	cmsy	042	7	500	585	new	0	0
+arrowup.sts	cmsy	042	5	500	736	new	0	0
+arrowdown.st	cmsy	043	7	500	585	new	0	0
+arrowdown.sts	cmsy	043	5	500	736	new	0	0
+arrowboth.st	cmsy	044	7	1000	1139	new	0	0
+arrowboth.sts	cmsy	044	5	1000	1361	new	0	0
+uni2197.st	cmsy	045	7	1000	1139	new	0	0
+uni2197.sts	cmsy	045	5	1000	1361	new	0	0
+uni2198.st	cmsy	046	7	1000	1139	new	0	0
+uni2198.sts	cmsy	046	5	1000	1361	new	0	0
+similar_equal.st	cmsy	047	7	778	893	new	0	0
+similar_equal.sts	cmsy	047	5	778	1083	new	0	0
+arrowdblleft.st	cmsy	050	7	1000	1139	new	0	0
+arrowdblleft.sts	cmsy	050	5	1000	1361	new	0	0
+arrowdblright.st	cmsy	051	7	1000	1139	new	0	0
+arrowdblright.sts	cmsy	051	5	1000	1361	new	0	0
+arrowdblup.st	cmsy	052	7	611	708	new	0	0
+arrowdblup.sts	cmsy	052	5	611	875	new	0	0
+arrowdbldown.st	cmsy	053	7	611	708	new	0	0
+arrowdbldown.sts	cmsy	053	5	611	875	new	0	0
+arrowdblboth.st	cmsy	054	7	1000	1139	new	0	0
+arrowdblboth.sts	cmsy	054	5	1000	1361	new	0	0
+uni2196.st	cmsy	055	7	1000	1139	new	0	0
+uni2196.sts	cmsy	055	5	1000	1361	new	0	0
+uni2199.st	cmsy	056	7	1000	1139	new	0	0
+uni2199.sts	cmsy	056	5	1000	1361	new	0	0
+element.st	cmsy	062	7	667	770	new	0	0
+element.sts	cmsy	062	5	667	944	new	0	0
+suchthat.st	cmsy	063	7	667	770	new	0	0
+suchthat.sts	cmsy	063	5	667	944	new	0	0
+uni25B3	cmsy	064	10	968	889	another design	0	0
+uni25B3.st	cmsy	064	7	889	1016	new	0	0
+uni25B3.sts	cmsy	064	5	889	1222	new	0	0
+uni25BD	cmsy	065	10	968	889	another design	0	0
+uni25BD.st	cmsy	065	7	889	1016	new	0	0
+uni25BD.sts	cmsy	065	5	889	1222	new	0	0
+universal	cmsy	070	10	666	556		0	0
+universal.st	cmsy	070	7	556	647	new	0	0
+universal.sts	cmsy	070	5	556	806	new	0	0
+existential.st	cmsy	071	7	556	647	new	0	0
+existential.sts	cmsy	071	5	556	806	new	0	0
+logicalnot.st	cmsy	072	7	667	770	new	0	0
+logicalnot.sts	cmsy	072	5	667	944	new	0	0
+emptyset	cmsy	073	10	778	500	another design	0	0
+emptyset.st	cmsy	073	7	500	585	new	0	0
+emptyset.sts	cmsy	073	5	500	736	new	0	0
+uni211C	cmsy	074	10	828	722	another design	26	0
+uni211C.st	cmsy	074	7	948	831	another design	0	0
+uni211C.sts	cmsy	074	5	1187	1014	another design	0	0
+uni2111	cmsy	075	10	554	722	another design	7	0
+uni2111.st	cmsy	075	7	662	831	another design	0	0
+uni2111.sts	cmsy	075	5	858	1014	another design	0	0
+uni22A4.st	cmsy	076	7	778	893	new	0	0
+uni22A4.sts	cmsy	076	5	778	1083	new	0	0
+uni22A5.st	cmsy	077	7	778	893	new	0	0
+uni22A5.sts	cmsy	077	5	778	1083	new	0	0
+u1D49C.st	cmsy	101	7	846	918		0	0
+u1D49C.sts	cmsy	101	5	897	1113		0	0
+uni212C	cmsy	102	10	656	657		30	30
+uni212C.st	cmsy	102	7	696	753		24	25
+uni212C.sts	cmsy	102	5	738	919		16	17
+u1D49E.st	cmsy	103	7	559	620		49	50
+u1D49E.sts	cmsy	103	5	592	782		38	39
+u1D49F	cmsy	104	10	771	771		27	28
+u1D49F.st	cmsy	104	7	817	889		30	31
+u1D49F.sts	cmsy	104	5	866	1084		34	35
+uni2130.st	cmsy	105	7	560	616		84	84
+uni2130.sts	cmsy	105	5	593	771		77	78
+uni2131.st	cmsy	106	7	762	818		100	101
+uni2131.sts	cmsy	106	5	808	988		102	103
+u1D4A2.st	cmsy	107	7	631	689		56	57
+u1D4A2.sts	cmsy	107	5	669	850		52	53
+uni210B	cmsy	110	10	845	845		9	10
+uni210B.st	cmsy	110	7	896	979		0	0
+uni210B.sts	cmsy	110	5	949	1195		0	0
+uni2110	cmsy	111	10	545	545		73	74
+uni2110.st	cmsy	111	7	578	647		64	65
+uni2110.sts	cmsy	111	5	612	820		52	52
+u1D4A5	cmsy	112	10	678	678		184	185
+u1D4A5.st	cmsy	112	7	719	782		186	186
+u1D4A5.sts	cmsy	112	5	762	958		188	188
+u1D4A6.st	cmsy	113	7	828	872		1	1
+u1D4A6.sts	cmsy	113	5	876	1055		0	0
+uni2112.st	cmsy	114	7	731	792		0	0
+uni2112.sts	cmsy	114	5	775	965		0	0
+uni2133.st	cmsy	115	7	1273	1343		0	0
+uni2133.sts	cmsy	115	5	1349	1568		0	0
+u1D4A9.st	cmsy	116	7	869	936		150	150
+u1D4A9.sts	cmsy	116	5	921	1126		154	154
+u1D4AA	cmsy	117	10	796	796		27	28
+u1D4AA.st	cmsy	117	7	844	906		30	31
+u1D4AA.sts	cmsy	117	5	894	1089		34	35
+u1D4AB.st	cmsy	120	7	738	809		83	84
+u1D4AB.sts	cmsy	120	5	782	998		85	86
+u1D4AC.st	cmsy	121	7	866	936		0	0
+u1D4AC.sts	cmsy	121	5	918	1132		0	0
+uni211B.st	cmsy	122	7	899	981		0	0
+uni211B.sts	cmsy	122	5	953	1196		0	0
+u1D4AE	cmsy	123	10	606	606		74	75
+u1D4AE.st	cmsy	123	7	642	702		72	72
+u1D4AE.sts	cmsy	123	5	681	868		68	68
+u1D4AF	cmsy	124	10	544	545		254	254
+u1D4AF.st	cmsy	124	7	578	648		263	263
+u1D4AF.sts	cmsy	124	5	612	822		275	275
+u1D4B0.st	cmsy	125	7	664	718		100	101
+u1D4B0.sts	cmsy	125	5	703	874		102	103
+u1D4B1.st	cmsy	126	7	650	720		83	84
+u1D4B1.sts	cmsy	126	5	689	899		85	86
+u1D4B2.st	cmsy	127	7	1047	1135		83	84
+u1D4B2.sts	cmsy	127	5	1110	1368		85	86
+u1D4B3.st	cmsy	130	7	756	819		146	146
+u1D4B3.sts	cmsy	130	5	801	997		146	146
+u1D4B4.st	cmsy	131	7	708	764		83	84
+u1D4B4.sts	cmsy	131	5	751	929		85	86
+u1D4B5.st	cmsy	132	7	768	823		80	81
+u1D4B5.sts	cmsy	132	5	815	991		82	82
+union.st	cmsy	133	7	667	770	new	0	0
+union.sts	cmsy	133	5	667	944	new	0	0
+intersection.st	cmsy	134	7	667	770	new	0	0
+intersection.sts	cmsy	134	5	667	944	new	0	0
+uni228E.st	cmsy	135	7	667	770	new	0	0
+uni228E.sts	cmsy	135	5	667	944	new	0	0
+logicaland.st	cmsy	136	7	667	770	new	0	0
+logicaland.sts	cmsy	136	5	667	944	new	0	0
+logicalor.st	cmsy	137	7	667	770	new	0	0
+logicalor.sts	cmsy	137	5	667	944	new	0	0
+uni22A2.st	cmsy	140	7	611	708	new	0	0
+uni22A2.sts	cmsy	140	5	611	875	new	0	0
+uni22A3.st	cmsy	141	7	611	708	new	0	0
+uni22A3.sts	cmsy	141	5	611	875	new	0	0
+uni230A.st	cmsy	142	7	444	524	new	0	0
+uni230A.sts	cmsy	142	5	444	667	new	0	0
+uni230B.st	cmsy	143	7	444	524	new	0	0
+uni230B.sts	cmsy	143	5	444	667	new	0	0
+uni2308.st	cmsy	144	7	444	524	new	0	0
+uni2308.sts	cmsy	144	5	444	667	new	0	0
+uni2309.st	cmsy	145	7	444	524	new	0	0
+uni2309.sts	cmsy	145	5	444	667	new	0	0
+braceleft.st	cmsy	146	7	500	585	new	0	0
+braceleft.sts	cmsy	146	5	500	736	new	0	0
+braceright.st	cmsy	147	7	500	585	new	0	0
+braceright.sts	cmsy	147	5	500	736	new	0	0
+uni27E8.st	cmsy	150	7	389	462	new	0	0
+uni27E8.sts	cmsy	150	5	389	597	new	0	0
+uni27E9.st	cmsy	151	7	389	462	new	0	0
+uni27E9.sts	cmsy	151	5	389	597	new	0	0
+bar.st	cmsy	152	7	278	339	new	0	0
+bar.sts	cmsy	152	5	278	458	new	0	0
+dblverticalbar	cmsy	153	10	398	500		0	0
+dblverticalbar.st	cmsy	153	7	500	585	new	0	0
+dblverticalbar.sts	cmsy	153	5	500	736	new	0	0
+arrowupdn.st	cmsy	154	7	500	585	new	0	0
+arrowupdn.sts	cmsy	154	5	500	736	new	0	0
+uni21D5.st	cmsy	155	7	611	708	new	0	0
+uni21D5.sts	cmsy	155	5	611	875	new	0	0
+backslash.st	cmsy	156	7	500	585	new	0	0
+backslash.sts	cmsy	156	5	500	736	new	0	0
+uni2240	cmsy	157	10	280	278		0	0
+uni2240.st	cmsy	157	7	278	339	new	0	0
+uni2240.sts	cmsy	157	5	278	458	new	0	0
+radical.st	cmsy	160	7	833	938	new	0	0
+radical.sts	cmsy	160	5	833	1097	new	0	0
+uni2A3F.st	cmsy	161	7	750	859	new	0	0
+uni2A3F.sts	cmsy	161	5	750	1036	new	0	0
+uni2294.st	cmsy	164	7	667	770	new	0	0
+uni2294.sts	cmsy	164	5	667	944	new	0	0
+uni2293.st	cmsy	165	7	667	770	new	0	0
+uni2293.sts	cmsy	165	5	667	944	new	0	0
+uni2291.st	cmsy	166	7	778	893	new	0	0
+uni2291.sts	cmsy	166	5	778	1083	new	0	0
+uni2292.st	cmsy	167	7	778	893	new	0	0
+uni2292.sts	cmsy	167	5	778	1083	new	0	0
+club.st	cmsy	174	7	778	893	new	0	0
+club.sts	cmsy	174	5	778	1083	new	0	0
+uni25C7	cmsy	175	10	1025	778	another design	0	0
+uni25C7.st	cmsy	175	7	778	893	new	0	0
+uni25C7.sts	cmsy	175	5	778	1083	new	0	0
+heartsuitwhite.st	cmsy	176	7	778	893	new	0	0
+heartsuitwhite.sts	cmsy	176	5	778	1083	new	0	0
+spade.st	cmsy	177	7	778	893	new	0	0
+spade.sts	cmsy	177	5	778	1083	new	0	0
+uni2A06.st	cmex	106	7	833	954	new	0	0
+uni2A06.sts	cmex	106	5	833	954	new	0	0
+contourintegral.st	cmex	110	7	665	770	new	0	215
+contourintegral.sts	cmex	110	5	665	770	new	0	215
+uni2A00.st	cmex	112	7	1111	1262	new	0	0
+uni2A00.sts	cmex	112	5	1111	1262	new	0	0
+uni2A01.st	cmex	114	7	1111	1262	new	0	0
+uni2A01.sts	cmex	114	5	1111	1262	new	0	0
+uni2A02.st	cmex	116	7	1111	1262	new	0	0
+uni2A02.sts	cmex	116	5	1111	1262	new	0	0
+summation.st	cmex	120	7	1056	1200	new	0	0
+summation.sts	cmex	120	5	1056	1200	new	0	0
+product.st	cmex	121	7	944	1077	new	0	0
+product.sts	cmex	121	5	944	1077	new	0	0
+integral.st	cmex	122	7	665	770	new	0	215
+integral.sts	cmex	122	5	665	770	new	0	215
+uni22C3.st	cmex	123	7	833	954	new	0	0
+uni22C3.sts	cmex	123	5	833	954	new	0	0
+uni22C2.st	cmex	124	7	833	954	new	0	0
+uni22C2.sts	cmex	124	5	833	954	new	0	0
+uni2A04.st	cmex	125	7	833	954	new	0	0
+uni2A04.sts	cmex	125	5	833	954	new	0	0
+uni22C0.st	cmex	126	7	833	954	new	0	0
+uni22C0.sts	cmex	126	5	833	954	new	0	0
+uni22C1.st	cmex	127	7	833	954	new	0	0
+uni22C1.sts	cmex	127	5	833	954	new	0	0
+uni2210.st	cmex	140	7	944	1077	new	0	0
+uni2210.sts	cmex	140	5	944	1077	new	0	0

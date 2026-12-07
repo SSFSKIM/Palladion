@@ -44,10 +44,79 @@ METAFONT sources.
      bar 1.2 em, two repeats of cmex10's rule), each measured at its TFM height
      plus depth. The font's in-between sizes are no longer listed; no glyph or
      assembly changes.
-  5. The font is renamed, as the GUST Font License requests: family
+  5. The italic corrections (MATH table, MathItalicsCorrectionInfo) of the
+     math-italic letters are cmmi's CHARIC: every letter at a position of
+     cmmi10, Latin and Greek, both cases, with \imath and \jmath, takes its
+     cmmi10 value, and its script and scriptscript variants (the ssty
+     alternates) take cmmi7's and cmmi5's. The integrals (U+222B, U+222E) take
+     cmex10's \intop and \ointop values, text and display size ('122 '132,
+     '110 '111: 0.194446 and 0.444446). 187 glyphs change, for example
+     c 25 -> 0, d 24 -> 0, j 13 -> 57, B 25 -> 50, X 51 -> 78 (1/1000 em);
+     glyphs without a correction that cmmi gives one join the coverage.
+     Typst adds a glyph's italic correction to its advance and TeX adds CHARIC
+     to a character's width, so letters now advance as in classic LaTeX and
+     their scripts sit where it puts them.
+  6. The characters classic LaTeX sets from cmr, cmmi and cmsy (digits,
+     upright Greek and Latin, punctuation, relations, binary operators,
+     arrows, delimiters, calligraphic letters, the radical, \# \$ \% \&
+     and @: every position a math code of fontmath.ltx or plain.tex
+     reaches) take, at each style size, the width and italic correction
+     of the TFM TeX loads there: cmr10/cmmi10/cmsy10 for text and display,
+     cmr7/cmmi7/cmsy7 for scripts, cmr5/cmmi5/cmsy5 for second-level
+     scripts. The 7 and 5 pt fonts are wider in proportion than the 10 pt
+     ones, while New Computer Modern scales its 10 pt glyph where it has no
+     script variant and gives some variants the 10 pt advance.
+       - 120 advances corrected (55 of script variants, 43 of second-level
+         variants, 22 at 10 pt), each outline centred in its new advance;
+       - 188 script variants added, two for each of 94 characters that had
+         none: the 10 pt outline at script scale, centred in the TFM's
+         advance (the metric is exact, the outline is not the 7 or 5 pt
+         design), entered in the ssty alternates with the stretch
+         constructions and top accent attachment of the base glyph. The 94:
+         approxequal arrowboth arrowdblboth arrowdbldown arrowdblleft
+         arrowdblright arrowdblup arrowdown arrowleft arrowright arrowup
+         arrowupdn backslash bar braceleft braceright bracketleft
+         bracketright bullet club dblverticalbar element emptyset equal
+         equivalence existential greater greaterequal greatermuch
+         heartsuitwhite intersection less lessequal lessmuch logicaland
+         logicalnot logicalor musicflatsign musicsharpsign parenleft
+         parenright periodcentered propersubset propersuperset radical
+         reflexsubset reflexsuperset similar similar_equal spade suchthat
+         uni2196 uni2197 uni2198 uni2199 uni21BC uni21BD uni21C0 uni21C1
+         uni21D5 uni2240 uni224D uni227A uni227B uni228E uni2291 uni2292
+         uni2293 uni2294 uni22A2 uni22A3 uni22A4 uni22A5 uni2308 uni2309
+         uni230A uni230B uni2322 uni2323 uni25B3 uni25B9 uni25BD uni25C3
+         uni25C7 uni25EF uni266E uni27E8 uni27E9 uni2A3F uni2AAF uni2AB0
+         union universal weierstrass;
+       - italic corrections set to CHARIC where they differed (the digit 7
+         and most upright letters carried one that cmr does not have).
+     Seven characters are another design than Computer Modern's
+     (\emptyset, \Re, \Im, \bigtriangleup, \bigtriangledown, \amalg,
+     \diamondsuit: their ink at 10 pt is 11-71% wider or narrower than
+     cmsy's); they take the metrics all the same, the outline centred, so
+     their neighbours sit where TeX puts them while the ink does not match.
+     PalladionMath-metrics.tsv lists every glyph changed here, with its TFM
+     position, old and new advance and italic correction (the italic
+     letters of change 5 among them). PalladionMath-slots.tsv lists every
+     other position of cmr, cmmi and cmsy with the reason it is not
+     corrected (a text character, a math accent, a position whose math
+     code points elsewhere, one of changes 2 and 3, or residue).
+  7. The large operators of text size (\sum \prod \coprod \int \oint
+     \bigcup \bigcap \biguplus \bigsqcup \bigwedge \bigvee \bigodot
+     \bigoplus \bigotimes) take, in scripts, the width and italic
+     correction of cmex7, which amsmath loads below 8 pt (scaled to 5 pt
+     one level down) and which is wider in proportion than cmex10 (\sum
+     1.2004 em of its size against 1.0556). 28 script variants are added,
+     the 10 pt outline at script scale centred in cmex7's advance (CHARWD
+     plus CHARIC: Typst takes an extended shape's advance to include its
+     italic correction); PalladionMath-metrics.tsv lists them (family
+     cmex). The metric is exact, the outline is not cmex7's design.
+  8. The font is renamed, as the GUST Font License requests: family
      "Palladion Math", PostScript name "PalladionMath-Regular", file name
      PalladionMath-Regular.otf (name table records 1-6, 16, 17 and the CFF
-     names). The copyright notice (name record 0) is unchanged.
+     names; none of them names the original or its source, which the
+     generator checks). The copyright notice (name record 0) and the
+     trademark notice (record 7) are unchanged.
 Every other glyph, metric and table is untouched.
 
 This file is not the original New Computer Modern Math and must not be

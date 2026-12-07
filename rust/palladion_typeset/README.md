@@ -36,6 +36,8 @@ typesets.
   the public corpus is a blob (`ci/blobs/k3.json`), see `corpus/README.md`.
 - `gen/gen_texclass.py` — writes `src/texclass_table.rs` from LaTeX's own mathcode and
   symbol declarations (`fontmath.ltx`, `amsfonts.sty`, `amssymb.sty`).
+- `gen/gen_dots.py` — writes `src/dots_table.rs`: amsmath's `\dots` decision after each
+  command, made by running amsmath's own lookahead (`\mdots@@`) in `latex`.
 
 ## TeX's rules, as measured
 
@@ -63,14 +65,41 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   (`x_0'` = `x'_0`), stepping by cmsy7's prime width (0.2306 em).
 - A subscript beside a superscript drops to `max(v, sub2)` (Appendix G rule 18d, sub2 =
   0.247 em) and the two separate by rule 18e (`vendor/typst-layout/PATCHES.md`).
+- Scripts follow the italic correction (rules 17–18): a subscript at the character's
+  width, a superscript δ further right (cmmi's and cmex10's CHARIC), and `\scriptspace`
+  after each; `V_1^2` puts the 1 at 0.583 em and the 2 at 0.806 em.
+- `\text` is one ordinary box set in text mode, as LaTeX's `\hbox`: word spaces and
+  text punctuation inside, its edge spaces kept, math spaces outside it ignored.
+- Ellipses are three punctuation dots in an Inner atom (`\cdotp` or `\ldotp`), amsmath's
+  `\dots` choosing by the next token and adding `\,` or `\!` where amsmath does.
+- An operator followed by `\left…\right` or a delimited matrix takes TeX's thin Op–Inner
+  space, which Typst, seeing an opening delimiter, would omit.
+- A fraction is flanked by `\nulldelimiterspace` (1.2 pt in every style, rule 15e).
+- Long arrows are LaTeX's joined relations (`\relbar\joinrel\rightarrow`, 1.611 em).
+- Script glyphs take the widths of the fonts TeX loads at each size: cmr7, cmmi7, cmsy7
+  in scripts, the 5 pt fonts below them (`p_{1\to 2\to 3}` = 3.287 em; the list of corrected
+  advances is `fonts/PalladionMath-metrics.tsv`).
+- Math spacing in scripts is in TeX's mu of the script font (cmsy7's quad, 1.170641 of its
+  7 pt; cmsy5's 1.472241 of 5 pt): automatic spacing and `\,` `\;` `\!` alike.
+- `\bmod` is amsmath's: a binary "mod" with `\mkern5mu` and `\nonscript\mskip-\medmuskip`
+  on each side.
+- amsmath's environments keep the text size in scripts, cells and struts (their cells are
+  `\textstyle` in `\hbox{$…$}`); `smallmatrix` keeps its `\scriptstyle`.
+- A `\left…\right` delimiter or radical in a script tries the text-size character before
+  the large variants (TeX's `var_delimiter`): cmr10's parenthesis around a script fraction.
+- amsmath's `\big` family keeps the text size in scripts (it is measured in `\hbox{$…$}`).
+- Operator names (and `\operatorname` of letters) are cmr letters, script variants in
+  scripts, with the kerns of the style's roman font (Palladion Text's, cmr7's, cmr5's;
+  `fonts/operator-kerns.tsv`) and amsopn's `lim\,inf`.
 - `\circ` is cmsy's ring at each size (0.389 em across at 10 pt, 0.301 em in a superscript).
 - Delimiters come in TeX's sizes: the text size (1.0 em), cmex10's 1.2, 1.8, 2.4 and 3.0 em,
   then the extensible recipe in whole repeats (3.6 em and 0.6 em steps for parentheses,
   brackets and braces; multiples of 0.6 em for `|`). New Computer Modern's in-between
   sizes are not used.
+- amsmath's matrices are arrays: every row carries the array strut (8.4 pt up, 3.6 pt
+  down) and rows abut, so a one-row `bmatrix` takes the 1.2 em bracket and six rows 7.2 em.
 - Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
-  parameter); matrices keep Typst's row spacing (the closed list names `aligned` and
-  `cases`).
+  parameter).
 
 ## Commands
 
@@ -91,5 +120,5 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   identity. Both exit 77 (skipped) without the owner's data.
 - `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
   `fonts/make_palladion_math.py`, `fonts/make_palladion_text.py` (needs fontTools and TeX
-  Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`) and `gen/gen_texclass.py` regenerate
+  Live's `tftopl`; reads `$PALLADION_LATIN_MODERN`), `gen/gen_texclass.py` and `gen/gen_dots.py` regenerate
   their outputs.

@@ -144,9 +144,12 @@ impl Shared {
             prelude.push_str(&format!("#let {k} = mitex-scope.at(\"{k}\")\n"));
         }
         // Text inside an equation is set in the text face, as LaTeX sets it in its text
-        // font (C1 FD13); mitex's scope leaves it in the math font.
+        // font (C1 FD13); mitex's scope leaves it in the math font. LaTeX's \text is an
+        // \hbox: one ordinary atom of the math list, its inside set in text mode (word
+        // spaces, punctuation without math spacing). A box is that in Typst; bare text
+        // content in an equation would be split into math atoms.
         for (k, style) in TEXT_COMMANDS {
-            prelude.push_str(&format!("#let {k}(it) = std.text(font: \"{TEXT_FAMILY}\"{style}, it)\n"));
+            prelude.push_str(&format!("#let {k}(it) = std.box(std.text(font: \"{TEXT_FAMILY}\"{style}, it))\n"));
         }
         for f in NATIVE {
             prelude.push_str(&format!("#let pldn{f} = math.{f}\n"));
