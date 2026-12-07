@@ -37,6 +37,7 @@
 #include <vector>
 
 namespace rhi {
+void printMetal4Manifest(id<MTLDevice>, id<MTL4Compiler>);
 namespace {
 
 constexpr NSUInteger kVertexSlotBase = 20;     // argument-table buffer slots 20.. hold vertex buffers; 0..3 hold bind groups
@@ -272,15 +273,7 @@ public:
         caps_.rg32FloatMsaa = true;
         caps_.maxStorageBufferBindingSize = device.maxBufferLength;
         caps_.maxColorAttachmentBytesPerSample = 0;
-        if (getenv("S3_MTL_MANIFEST")) {
-            MTLSamplePosition pos[4];
-            [device getDefaultSamplePositions:pos count:4];
-            fprintf(stderr, "[metal4][manifest] default 4x sample positions: (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f) (%.4f,%.4f)\n", pos[0].x, pos[0].y, pos[1].x, pos[1].y, pos[2].x, pos[2].y,
-                    pos[3].x, pos[3].y);
-            fprintf(stderr, "[metal4][manifest] Apple GPU family: apple7=%d apple8=%d apple9=%d metal4=%d; maxBufferLength=%llu; timestampFrequency=%llu Hz\n",
-                    [device supportsFamily:MTLGPUFamilyApple7], [device supportsFamily:MTLGPUFamilyApple8], [device supportsFamily:MTLGPUFamilyApple9],
-                    [device supportsFamily:MTLGPUFamilyMetal4], (unsigned long long)device.maxBufferLength, (unsigned long long)freq);
-        }
+        if (getenv("S3_MTL_MANIFEST")) printMetal4Manifest(device, compiler);   // rhi/metal/manifest_mtl4.mm
     }
 
     ~MtlDeviceImpl() override { wait(lastSerial); }
