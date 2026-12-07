@@ -1198,34 +1198,23 @@ const char* nameOf(const Config& c) {
 constexpr uint32_t kSeeds = 3000;
 
 TEST(SyncCheck, EveryHazardOfTheDerivationIsOrdered) {
-    // The V2b-class findings, pinned per configuration: more of them is a regression, fewer lowers the pin.
-    struct Pin {
-        Config config;
-        int findings;
-    };
-    const Pin pins[] = {{kVulkan, 0}, {kVulkanCopy, 0}, {kMetal, 0}};
-    for (const Pin& pin : pins) {
-        const Config& c = pin.config;
-        int transitions = 0, programs = 0;
-        std::string found;  // every finding, by seed and endpoints, for a failure message
+    // No finding of either class on any configuration. A V2b-class one (ordered only through a later transition of
+    // the image, which the model does not credit) is held to zero too: a layout change's full barrier leaves none, and
+    // one coming back means a narrower rule came back (src/common.cpp deriveOne).
+    for (const Config& c : {kVulkan, kVulkanCopy, kMetal}) {
+        int findings = 0;
+        std::string found;  // the first few, by class, seed and endpoints, with the first one's program
         for (uint32_t seed = 1; seed <= kSeeds; ++seed) {
             const Outcome o = judge(c, seed);
-            int t = 0;
             for (const sc::Violation& v : o.violations) {
                 const bool v2b = v.cls == sc::Violation::Transition && throughALaterTransition(o.recorded, v);
-                t += v2b;
-                found += "seed " + std::to_string(seed) + ": " + v.what + "\n";
-                ASSERT_TRUE(v2b) << nameOf(c) << " seed " << seed << ", a direct finding: " << v.what << "\n"
-                                 << o.program;
+                if (findings == 0) found += o.program + "\n";
+                if (++findings <= 10)
+                    found += std::string(v2b ? "V2b" : "direct") + ", seed " + std::to_string(seed) + ": " + v.what +
+                             "\n";
             }
-            transitions += t;
-            programs += t > 0;
         }
-        ::testing::Test::RecordProperty(std::string(nameOf(c)) + "_transition_findings", transitions);
-        ::testing::Test::RecordProperty(std::string(nameOf(c)) + "_programs_with_transition_findings", programs);
-        EXPECT_LE(transitions, pin.findings) << nameOf(c) << ": more findings through a later transition than pinned:\n"
-                                             << found;
-        EXPECT_GE(transitions, pin.findings) << nameOf(c) << ": fewer findings than pinned; lower the pin";
+        EXPECT_EQ(findings, 0) << nameOf(c) << ":\n" << found;
     }
 }
 

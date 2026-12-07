@@ -587,6 +587,8 @@ struct SyncCounters {
     uint64_t barriers = 0;               // barriers recorded before passes, copies and uploads (on Vulkan one
                                          // vkCmdPipelineBarrier2, on Metal one queue barrier)
     uint64_t fullBarriers = 0;           // of those, from every stage to every stage (oracle mode only)
+    uint64_t layoutBarriers = 0;         // of those, derived ones that change an image's layout (Vulkan): each is
+                                         // from every stage to every stage of its queue (src/common.cpp deriveOne)
     uint64_t memoryDependencies = 0;     // stage-precise dependencies that make writes visible
     uint64_t executionDependencies = 0;  // stage-precise dependencies that only order (write after read)
     uint64_t layoutTransitions = 0;      // Vulkan image layout changes

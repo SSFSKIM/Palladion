@@ -722,10 +722,14 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         t.fromUndefined = !st.initialized || u.discard;
         t.from = st.state;
         t.to = u.state;
-        // A layout change is a full memory barrier on its queue: from every stage and write, to every stage and
-        // access, that the queue runs. Everything earlier on the queue then happens-before the change and everything
-        // later, and is visible to it (a transition is in no stage, so only its own barrier's second scope orders it
-        // before later work; a full one orders it before all of it). consume() adds the waits on the other queue.
+        // The rule (Phase 1 G3): a layout change is a barrier from all stages and writes to all stages and accesses, on
+        // its queue, and the image's state on that queue restarts there. On the copy queue "all" is the stages and
+        // accesses that queue has (copy and clear; a transfer-only family accepts no others). Everything earlier on
+        // the queue then happens-before the change and everything later, and is visible to it; consume() adds the
+        // waits on the other queue. Why the destination stays whole: a transition is in no stage, so only its own
+        // barrier's second scope orders it before later work. Narrowed to this use's stages, a later use in another
+        // stage is ordered after it only through the next transition of the image, and the order of two transitions
+        // carries no other command (the sync model's V2b): the class K2.d's review found three times.
         t.dep = consume(st, q, batch, u.stages, u.access, true, o, out);
         t.dep.srcStages = allStagesOn(q), t.dep.srcAccess = allWritesOn(q);
         t.dep.dstStages = allStagesOn(q), t.dep.dstAccess = allAccessOn(q);

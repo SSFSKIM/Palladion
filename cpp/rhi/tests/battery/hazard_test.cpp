@@ -841,6 +841,8 @@ TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
         EXPECT_EQ(k.memoryDependencies - prev.memoryDependencies, want[i].memory) << want[i].what;
         EXPECT_EQ(k.executionDependencies - prev.executionDependencies, want[i].execution) << want[i].what;
         EXPECT_EQ(k.layoutTransitions - prev.layoutTransitions, want[i].transitions) << want[i].what;
+        // A barrier with a layout change is the queue's full barrier, counted apart.
+        EXPECT_EQ(k.layoutBarriers - prev.layoutBarriers, want[i].transitions ? 1u : 0u) << want[i].what;
         prev = k;
     }
     EXPECT_EQ(end.fullBarriers, start.fullBarriers) << "no full barrier";

@@ -1038,19 +1038,20 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     recordObservation("differential.barriers", std::to_string(k.barriers));
     recordObservation("differential.memory-dependencies", std::to_string(k.memoryDependencies));
     recordObservation("differential.layout-transitions", std::to_string(k.layoutTransitions));
+    recordObservation("differential.layout-barriers", std::to_string(k.layoutBarriers));
     recordObservation("differential.queue-waits", std::to_string(k.queueWaits));
     if (gpuNs) recordGpuTime("differential", gpuNs);
 }
 
 // Each known hole, reinstated, on the fixed seeds: a seed shows it with a capture off the oracle's, on a run that read
-// every output back and reported no error, or with synchronisation-validation diagnostics (Vulkan's "hazard detected"
-// messages) and no other error. A run that read back less, or reported any other error, witnesses nothing and is
-// counted apart. Required where the hardware shows it (K2.d's measurements): on Metal (Apple M1 Max, M2 Pro), a
-// declared write that replaces and the late upload; on the L4, the own write that masks the copy queue's. Elsewhere
-// what the run saw is recorded. Not seen on that hardware: the second reader and completion's visibility (Apple GPUs
-// order and keep coherent what the header does not promise); on the L4 the late upload, the dropped copy-queue wait
-// and the declared write that replaces (its driver orders them; validation, which chains through stage masks, flags
-// the last only on the odd seed).
+// every output the oracle's run read back (the same captures and words) and reported no error, or with
+// synchronisation-validation diagnostics (Vulkan's "hazard detected" messages) and no other error. A run that read back
+// other outputs, or reported any other error, witnesses nothing and is counted apart. Required where the hardware shows
+// it (K2.d's measurements): on Metal (Apple M1 Max, M2 Pro), a declared write that replaces and the late upload; on the
+// L4, the own write that masks the copy queue's. Elsewhere what the run saw is recorded. Not seen on that hardware: the
+// second reader and completion's visibility (Apple GPUs order and keep coherent what the header does not promise); on
+// the L4 the late upload, the dropped copy-queue wait and the declared write that replaces (its driver orders them;
+// validation, which chains through stage masks, flags the last only on the odd seed).
 class DifferentialMutations : public Case, public ::testing::WithParamInterface<SyncMode> {
 public:
     static void TearDownTestSuite() { oracle().reset(); }
@@ -1080,15 +1081,20 @@ TEST_P(DifferentialMutations, AreSeen) {
         md->errorCount();  // drains the command buffers' feedback into `errors`
         const std::vector<std::string> e = errors.since(before);
         const Outcome want = oracleOutcome(seed);
-        // A run witnesses nothing unless both outcomes are complete and every error it reported is a hazard
-        // diagnostic; then it shows the hole by its bytes (no error) or by its diagnostics.
+        // A run witnesses nothing unless both outcomes are complete, the run read back the oracle's outputs (the
+        // same captures, of the same steps, and the same number of words: a resource the run alone failed to make
+        // is no witness), and every error it reported is a hazard diagnostic; then it shows the hole by its bytes
+        // (no error) or by its diagnostics.
         const bool hazardsOnly = std::all_of(e.begin(), e.end(), [](const std::string& m) {
             return m.find("hazard detected") != std::string::npos;
         });
-        if (!got.complete || !want.complete || !hazardsOnly) {
+        const bool sameOutputs =
+            got.complete && want.complete && got.from == want.from && got.words.size() == want.words.size();
+        if (!sameOutputs || !hazardsOnly) {
             if (firstOther.empty())
                 firstOther = "seed " + std::to_string(seed) + ": " +
-                             (!got.complete || !want.complete ? "incomplete" : "an error: " + e.front().substr(0, 300));
+                             (!sameOutputs ? "incomplete, or other outputs than the oracle's"
+                                           : "an error: " + e.front().substr(0, 300));
             ++failed;
             continue;
         }

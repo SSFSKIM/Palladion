@@ -6,10 +6,13 @@
 //    sees a layout, so unified image layouts (VK_KHR_unified_image_layouts) would change this file and nothing else.
 //  * Synchronisation is derived (detail::derive): before a pass or copy, at most one vkCmdPipelineBarrier2 with the
 //    stage-precise memory dependencies and layout changes its declared uses need against what is pending on each
-//    resource, and none when nothing is. Uploads are recorded at submit into a command buffer that runs ahead of the
-//    submission's encoder, with the dependencies they need. Writes into host-readable buffers are made visible to the
-//    host at the end of the submission. The oracle mode (SyncMode::Oracle) keeps K2.a's conservative form: before every
-//    pass and copy one barrier from all commands to all commands with the layout changes, and submit waits.
+//    resource, and none when nothing is. A layout change is the exception to stage precision: its barrier is from all
+//    stages and writes to all stages and accesses of its queue, and the image's state on that queue restarts there
+//    (src/common.cpp deriveOne says why); SyncCounters::layoutBarriers counts those barriers. Uploads are recorded at
+//    submit into a command buffer that runs ahead of the submission's encoder, with the dependencies they need. Writes
+//    into host-readable buffers are made visible to the host at the end of the submission. The oracle mode
+//    (SyncMode::Oracle) keeps K2.a's conservative form: before every pass and copy one barrier from all commands to
+//    all commands with the layout changes, and submit waits.
 //  * The copy queue (DeviceOptions::copyQueue) is a queue of a transfer-only family with its own timeline semaphore;
 //    resources are shared concurrently by the two families, so no ownership transfers. A submission waits on the other
 //    queue's timeline for the batches its uses depend on (detail::QueueWait); serials increase over both queues.
@@ -1844,6 +1847,7 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
     std::lock_guard lock(countersMutex);
     ++counters.barriers;
     counters.fullBarriers += full;
+    counters.layoutBarriers += !images.empty();  // the derived layout changes: each a full barrier on its queue
     counters.memoryDependencies += k.memoryDependencies;
     counters.executionDependencies += k.executionDependencies;
     counters.layoutTransitions += k.layoutTransitions;
