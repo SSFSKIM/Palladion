@@ -591,11 +591,23 @@ def result(status, payload):
 
 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.bind(path)
-server.listen(8)
+server.listen(0 if mode == "backlog" else 8)
 print("ready", flush=True)
+while mode == "backlog":  # listens, and accepts nothing
+    time.sleep(60)
 held = [server.accept()[0]]
 conn = held[0]
-if not mode.startswith("mute"):
+if mode == "deaf":  # greets, then reads nothing more
+    read_frame(conn)  # Hello
+    conn.sendall(welcome())
+if mode == "started-close":  # runs the job at its Submit, then goes away
+    read_frame(conn)  # Hello
+    conn.sendall(welcome())
+    read_frame(conn)  # Submit; its resource is never read
+    conn.sendall(queued() + started())
+    conn.close()
+    sys.exit(0)
+if not mode.startswith("mute") and mode != "deaf":
     read_frame(conn)  # Hello
     conn.sendall(welcome())
     read_frame(conn)  # Submit
@@ -806,6 +818,164 @@ def test_stop_kills_a_daemon_hung_in_a_job(rt):
     t.join(WAIT)
     assert out and isinstance(out[0], DaemonDied), out
     assert not kills(owner.events)
+
+
+def test_a_send_that_stops_making_progress_is_given_up_without_a_kill(rt):
+    with Fake(rt, "deaf") as fake:
+        c = rt.client(sock=fake.path, stall_timeout=0.5)
+        t, out = in_thread(c.call, "test.echo", bytes(8 << 20))
+        t.join(30)
+        assert not t.is_alive(), "the send never gave up"
+        assert out and isinstance(out[0], OutcomeUnknown) and "stopped making progress" in str(out[0]), out
+        assert fake.proc.poll() is None and not kills(c.events) and not c.started and c._sock is None
+
+
+def test_a_send_that_fails_after_started_is_not_sent_again(rt):
+    # The daemon announced Started and went away while the client was still writing:
+    # whether the job ran is unknown, so it is not resent.
+    with Fake(rt, "started-close") as fake:
+        c = rt.client(sock=fake.path)
+        with pytest.raises(OutcomeUnknown, match="not sent again"):
+            c.call("test.echo", b"", [bytes(8 << 20)])
+        assert fake.proc.wait(WAIT) == 0
+        assert not c.started and not kills(c.events)
+
+
+def test_a_job_whose_daemon_dies_at_its_final_empty_resource_runs_once(rt):
+    # A Replay::No job whose last resource is empty: the daemon has the whole submission
+    # at that resource's header, runs the job and dies; the client's write fails after.
+    c = rt.client()
+    c.connect()
+    release, marker = rt.dir / "release", rt.dir / "release.started"
+    died = threading.Event()
+    send = c._send
+
+    def send_after_death(data: bytes) -> None:
+        if not data:
+            assert died.wait(WAIT)
+        send(data)
+
+    c._send = send_after_death
+    t, out = in_thread(c.call, "test.hold_once", str(release).encode(), [b"x", b""], deadline=WAIT)
+    wait_for(marker.exists, "the job to start")
+    marker.unlink()
+    victim = c.pid
+    os.kill(victim, signal.SIGKILL)
+    wait_dead(victim)
+    died.set()
+    t.join(5)
+    ran_again = marker.exists() or t.is_alive()
+    release.touch()
+    t.join(WAIT)
+    assert not ran_again, "the job ran a second time"
+    assert out and isinstance(out[0], DaemonDied) and "not replayable" in str(out[0]), out
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS refuses a connect to a full backlog like an absent "
+                                                     "listener (contract Y8)")
+def test_a_listener_whose_backlog_is_full_is_named_and_left_alone(rt):
+    with Fake(rt, "backlog") as fake:
+        pending = []
+        while len(pending) < 64:  # fill its backlog
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.setblocking(False)
+            try:
+                s.connect(str(fake.path))
+            except BlockingIOError:
+                s.close()
+                break
+            pending.append(s)
+        assert pending, "the backlog took no connection"
+        c = rt.client(sock=fake.path, hello_timeout=0.5)
+        try:
+            t, out = in_thread(c.connect)
+            t.join(30)
+            assert not t.is_alive(), "connect never gave up"
+            assert out and isinstance(out[0], DaemonError), out
+            assert str(fake.path) in str(out[0]) and c.build_id in str(out[0]) and "Client.stop()" in str(out[0])
+            assert fake.proc.poll() is None and not kills(c.events) and not c.started
+        finally:
+            for s in pending:
+                s.close()
+
+
+def test_a_progress_callback_that_raises_closes_the_call_and_nothing_is_replayed(rt):
+    holder, b = rt.client(rt.roots("h")), rt.client(rt.roots("b"))
+    hold = rt.dir / "hold"
+    th, _ = in_thread(holder.call, "test.hold", str(hold).encode(), deadline=WAIT)
+    wait_for((rt.dir / "hold.started").exists, "the holder's job to start")
+
+    class Interrupt(Exception):
+        pass
+
+    def raise_on(when):
+        def progress(what, ahead):
+            if what == when:
+                raise Interrupt(what)
+        return progress
+
+    # Raised while queued: the connection closes, which withdraws the job.
+    queued = rt.dir / "queued"
+    b.progress = raise_on("queued")
+    with pytest.raises(Interrupt):
+        b.call("test.hold_once", str(queued).encode(), deadline=WAIT)
+    assert b._sock is None
+    hold.touch()
+    th.join(WAIT)
+    b.progress = None
+    assert b.call("test.echo", b"next").payload == b"next"
+    assert not (rt.dir / "queued.started").exists()
+    # Raised at Started: the job runs on its own; the client is free, nothing is resent.
+    started = rt.dir / "started"
+    b.progress = raise_on("started")
+    with pytest.raises(Interrupt):
+        b.call("test.hold_once", str(started).encode(), deadline=WAIT)
+    assert b._sock is None
+    wait_for((rt.dir / "started.started").exists, "the job to run")
+    (rt.dir / "started.started").unlink()
+    started.touch()
+    b.progress = None
+    assert b.call("test.echo", b"after").payload == b"after"
+    assert not (rt.dir / "started.started").exists() and not kills(b.events)
+
+
+def test_a_verifier_that_throws_fails_only_its_submission(rt):
+    c = rt.client()
+    c.connect()
+    daemon = c.pid
+    with pytest.raises(JobFailed, match="threw: test.throwing_verifier refuses everything") as e:
+        c.call("test.throwing_verifier", b"x")
+    assert e.value.status == w.JobStatus.BadPayload
+    assert c.call("test.echo", b"y").payload == b"y" and c.pid == daemon and alive(daemon)
+
+
+def test_a_diagnostic_holding_nul_is_kept_whole(rt):
+    c = rt.client()
+    [m] = c.measure([Math("\\\x00 x")])
+    assert not m.ok and "\x00" in m.message, repr(m.message)
+    [again] = c.measure([Math("\\\x00 x")])  # from the cache entry
+    assert again.message == m.message
+
+
+def test_the_daemon_refuses_a_runtime_directory_that_is_not_private(rt):
+    wide = rt.dir / "wide"
+    wide.mkdir()
+    wide.chmod(0o755)
+    out = subprocess.run([str(DAEMON), "--socket", str(wide / "d.sock")], capture_output=True, text=True,
+                         timeout=WAIT)
+    assert out.returncode == 1 and "mode 755" in out.stderr, out.stderr
+    assert not (wide / "d.sock").exists()
+    with pytest.raises(DaemonError, match="has mode 755; it must be 700"):
+        rt.client(sock=wide / "d.sock").stop(wait=1.0)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="XPC is macOS's")
+def test_a_started_daemon_can_reach_xpc_services(rt):
+    # A daemon started by a client (--detach) is a process exec'd from its image, not
+    # forked from the starter's: it reaches Metal's compiler service over XPC.
+    c = rt.client()
+    assert c.call("test.xpc").payload == b"reached"
+    assert c.started == [c.pid]
 
 
 # --------------------------------------------------------------------------- replay

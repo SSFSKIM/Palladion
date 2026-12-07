@@ -259,3 +259,16 @@ def test_scalar_vector_elements_must_be_aligned():
     verify.verify(buffer(20), "T", schema)
     with pytest.raises(verify.VerifyError, match="misaligned"):
         verify.verify(buffer(24), "T", schema)
+
+
+def test_a_body_with_no_union_type_is_refused():
+    b = flatbuffers.Builder(64)
+    w.StartedStart(b)
+    w.StartedAddRequest(b, 1)
+    body = bytearray(_body(protocol._message(b, w.Body.Started, w.StartedEnd(b))))
+    body[_union_type_at(bytes(body))] = 0  # NONE, with the body slot still set ...
+    t = w.Message.GetRootAs(bytes(body), 0)._tab
+    vtable = t.Pos - struct.unpack_from("<i", body, t.Pos)[0]
+    struct.pack_into("<H", body, vtable + 4 + 2, 0x7FF0)  # ... at a field offset far past the table
+    with pytest.raises(ProtocolError):
+        protocol.parse(bytes(body))

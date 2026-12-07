@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <ctime>
 #include <map>
 #include <optional>
@@ -184,9 +185,17 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
     send_result(c, p.request, wire::JobStatus::UnknownJob, "no job named \"" + p.job + "\" in this daemon", nullptr);
     return;
   }
-  if (!job->verify(p.payload)) {
-    send_result(c, p.request, wire::JobStatus::BadPayload, "the payload of job " + p.job + " fails its verifier",
-                nullptr);
+  // A verifier runs here, in the loop: what it throws fails this submission only.
+  std::string refused;
+  try {
+    if (!job->verify(p.payload)) refused = "the payload of job " + p.job + " fails its verifier";
+  } catch (const std::exception& e) {
+    refused = "the verifier of job " + p.job + " threw: " + e.what();
+  } catch (...) {
+    refused = "the verifier of job " + p.job + " threw something that is not a std::exception";
+  }
+  if (!refused.empty()) {
+    send_result(c, p.request, wire::JobStatus::BadPayload, refused, nullptr);
     return;
   }
   for (const auto* root : {&p.roots.project, &p.roots.cache, &p.roots.blobs, &p.roots.output}) {

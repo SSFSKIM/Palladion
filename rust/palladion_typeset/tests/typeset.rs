@@ -1340,3 +1340,19 @@ fn glyph_advances_are_shaped() {
     assert!(f.items.iter().filter(|i| i.rule).all(|i| i.advance == 0.0));
     assert!(f.items.iter().filter(|i| !i.rule).all(|i| i.advance > 0.0));
 }
+
+#[test]
+fn unitless_zero_is_a_length_only_where_css_takes_one() {
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: minmax(0, 1fr) 4em; padding: 0 2em", leaf: None },
+        LayoutNode { parent: Some(0), style: "grid-row: 1; grid-column: 2 / 3; margin: 0", leaf: Some(text("x")) },
+    ]);
+    assert!(close(b[1].left, 2.0 + b[0].width - 4.0 - 4.0, 1e-3), "{:?}", b[1]);
+    // a flex factor of 0 stays a number
+    let f = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 20em", leaf: None },
+        LayoutNode { parent: Some(0), style: "flex-grow: 0; flex-basis: 0", leaf: Some(text("x")) },
+        LayoutNode { parent: Some(0), style: "flex-grow: 1", leaf: Some(text("y")) },
+    ]);
+    assert!(f[1].width < 2.0 && f[2].width > 15.0, "{f:?}");
+}

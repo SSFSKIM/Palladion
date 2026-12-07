@@ -4,8 +4,14 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
+
+#if defined(__APPLE__)
+#include <xpc/xpc.h>
+#endif
 
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
@@ -67,6 +73,35 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   };
   registry.add("test.hold", Replay::Yes, any_payload, hold);
   registry.add("test.hold_once", Replay::No, any_payload, hold);
+
+#if defined(__APPLE__)
+  // Reaches Metal's shader compiler service over XPC, as building a renderer does. A
+  // process forked without exec cannot: its lookup fails ("Connection invalid").
+  registry.add("test.xpc", Replay::Yes, any_payload, [](const JobRequest&) {
+    xpc_connection_t c = xpc_connection_create("com.apple.MTLCompilerService", nullptr);
+    xpc_connection_set_event_handler(c, ^(xpc_object_t) {
+    });
+    xpc_connection_resume(c);
+    xpc_object_t message = xpc_dictionary_create(nullptr, nullptr, 0);
+    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(c, message);
+    const bool invalid = reply == XPC_ERROR_CONNECTION_INVALID;
+    xpc_release(reply);
+    xpc_release(message);
+    xpc_connection_cancel(c);
+    xpc_release(c);
+    if (invalid) throw JobError("com.apple.MTLCompilerService: Connection invalid (the lookup failed)");
+    JobReply out;
+    const std::string_view reached = "reached";
+    out.payload.assign(reached.begin(), reached.end());
+    return out;
+  });
+#endif
+
+  // A job whose payload verifier throws, as a parser that throws on bad input would.
+  registry.add(
+      "test.throwing_verifier", Replay::No,
+      [](std::span<const std::uint8_t>) -> bool { throw std::runtime_error("test.throwing_verifier refuses everything"); },
+      [](const JobRequest&) { return JobReply{}; });
 
   // Arms a stop inside the cache's publication: payload "<stage> <skip> <marker>", stage
   // 0 before the temporary is written, 1 after it is written and before the rename, 2

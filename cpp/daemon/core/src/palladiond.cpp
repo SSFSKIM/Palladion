@@ -5,22 +5,35 @@
 //   palladiond --print-build-id
 //
 // Clients start it (python/palladion/client/); see contract Y8 for the socket path rule
-// and the protocol. --detach forks once so the starter does not have to reap it;
+// and the protocol. --detach starts the daemon as a new process of this image, in a new
+// session, so the starter does not have to reap it (no fork without exec: a forked child
+// cannot use XPC or libdispatch on macOS, and Metal's shader compiler is an XPC service);
 // --ready-fd names a descriptor that gets "ready <pid>\n" once the socket listens;
 // --lock-fd names the starter's locked descriptor of the start lock, held until then;
 // --idle-exit (default 3600, 0 for never) ends a daemon nobody has used for that long;
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
 // before binding (a slow start, for the start lock's tests). --print-build-id prints the
 // engine build id (build_id.h).
+#include <fcntl.h>
+#include <spawn.h>
 #include <unistd.h>
 
+#include <cerrno>
+#include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #include "palladion/daemon/core/build_id.h"
 #include "palladion/daemon/core/jobs.h"
@@ -34,6 +47,88 @@ int usage(const char* why) {
                "[--idle-exit SECONDS] [--test-jobs]\n       palladiond --print-build-id\n",
                why);
   return 2;
+}
+
+// The file of the image this process runs, to start again. On Linux /proc/self/exe is
+// that image even if its path has since been replaced; on macOS the path is resolved
+// once, and a file replaced in between gives the new process another build id, which
+// the client's handshake refuses.
+std::string own_image() {
+#if defined(__linux__)
+  return "/proc/self/exe";
+#elif defined(__APPLE__)
+  std::uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::string path(size, '\0');
+  if (_NSGetExecutablePath(path.data(), &size) != 0) return {};
+  char real[PATH_MAX];
+  return ::realpath(path.c_str(), real) ? std::string(real) : std::string();
+#else
+#error "palladiond builds on Linux and macOS only (root I6)"
+#endif
+}
+
+extern "C" char** environ;
+
+// --detach: run this image again with the same arguments, less --detach, in a new
+// session. The ready and lock descriptors are passed as 3 and 4 (or 3 alone); every
+// other descriptor but stdin, stdout and stderr is closed in the new process. The lock
+// descriptor shares the starter's lock, so the lock is held throughout. Returns the
+// exit status for this process: 0 once the new process is running its image.
+int start_detached(int argc, char** argv, int ready_fd, int lock_fd) {
+  const std::string image = own_image();
+  if (image.empty()) {
+    std::fprintf(stderr, "palladiond: cannot name its own executable to start it\n");
+    return 1;
+  }
+  std::vector<std::string> args{argv[0]};
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view a = argv[i];
+    if (a == "--detach") continue;
+    if ((a == "--ready-fd" || a == "--lock-fd") && i + 1 < argc) {
+      ++i;
+      continue;
+    }
+    args.emplace_back(a);
+  }
+  posix_spawn_file_actions_t actions;
+  posix_spawnattr_t attr;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawnattr_init(&attr);
+  short flags = POSIX_SPAWN_SETSID;
+#if defined(__APPLE__)
+  flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;  // nothing is inherited but what is named below
+  for (int fd = 0; fd <= 2; ++fd) posix_spawn_file_actions_addinherit_np(&actions, fd);
+#endif
+  posix_spawnattr_setflags(&attr, flags);
+  int next = 3;
+  for (const auto& [fd, flag] : {std::pair{ready_fd, "--ready-fd"}, std::pair{lock_fd, "--lock-fd"}}) {
+    if (fd < 0) continue;
+    // Above the targets first, so that one dup2 cannot overwrite the other's source.
+    const int high = ::fcntl(fd, F_DUPFD_CLOEXEC, 16);
+    if (high < 0) {
+      std::fprintf(stderr, "palladiond: %s %d: %s\n", flag, fd, std::strerror(errno));
+      return 1;
+    }
+    posix_spawn_file_actions_adddup2(&actions, high, next);
+    args.emplace_back(flag);
+    args.push_back(std::to_string(next++));
+  }
+#if defined(__linux__)
+  posix_spawn_file_actions_addclosefrom_np(&actions, next);
+#endif
+  std::vector<char*> cargs;
+  for (auto& a : args) cargs.push_back(a.data());
+  cargs.push_back(nullptr);
+  pid_t pid = 0;
+  const int rc = ::posix_spawn(&pid, image.c_str(), &actions, &attr, cargs.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  posix_spawnattr_destroy(&attr);
+  if (rc != 0) {
+    std::fprintf(stderr, "palladiond: starting %s: %s\n", image.c_str(), std::strerror(rc));
+    return 1;
+  }
+  return 0;
 }
 
 bool parse_int(const char* s, long& out) {
@@ -80,6 +175,10 @@ int main(int argc, char** argv) {
     }
   }
 
+  if (!print_build_id && options.socket.empty()) return usage("--socket is required");
+  // The starter waits for this process to exit and reads the ready line the new one writes.
+  if (detach && !print_build_id) return start_detached(argc, argv, options.ready_fd, options.lock_fd);
+
   std::string build_id;
   try {
     build_id = to_hex(build_id_of_self());
@@ -90,18 +189,6 @@ int main(int argc, char** argv) {
   if (print_build_id) {
     std::printf("%s\n", build_id.c_str());
     return 0;
-  }
-  if (options.socket.empty()) return usage("--socket is required");
-
-  if (detach) {
-    // Before any thread exists. The starter waits for this parent and reads the ready line.
-    const pid_t pid = ::fork();
-    if (pid < 0) {
-      std::perror("palladiond: fork");
-      return 1;
-    }
-    if (pid > 0) std::_Exit(0);
-    ::setsid();
   }
 
   if (delay_listen > 0) std::this_thread::sleep_for(std::chrono::seconds(delay_listen));

@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <iterator>
 #include <random>
 #include <system_error>
@@ -39,7 +40,8 @@ void put_bytes(blake3_hasher& h, std::string_view s) {
 
 flatbuffers::Offset<wire::MeasureResult> build_result(flatbuffers::FlatBufferBuilder& fbb, const MeasureValue& v) {
   const wire::Ink ink(v.ink[0], v.ink[1], v.ink[2], v.ink[3]);
-  return wire::CreateMeasureResultDirect(fbb, v.status, v.message.c_str(), v.width, v.height, v.depth, &ink);
+  const auto message = fbb.CreateString(v.message.data(), v.message.size());  // may hold U+0000
+  return wire::CreateMeasureResult(fbb, v.status, message, v.width, v.height, v.depth, &ink);
 }
 
 MeasureValue read_result(const wire::MeasureResult& r) {
@@ -168,8 +170,10 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
     r.weight = in.weight;
     r.wrap_width = in.wrap_width;
   }
-  PldTsResults* results = nullptr;
-  const std::int32_t status = pld_typeset(requests.data(), requests.size(), &results);
+  PldTsResults* raw = nullptr;
+  const std::int32_t status = pld_typeset(requests.data(), requests.size(), &raw);
+  // Owned from here, so nothing below that throws leaks the arena (Y6's deleter).
+  const std::unique_ptr<PldTsResults, decltype(&pld_typeset_free)> results(raw, &pld_typeset_free);
   if (status != PLD_TS_OK || results == nullptr) {
     throw JobError("the typesetting library refused the batch (status " + std::to_string(status) + ")");
   }
@@ -186,7 +190,6 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
       v.ink = {r.content.ink[0], r.content.ink[1], r.content.ink[2], r.content.ink[3]};
     }
   }
-  pld_typeset_free(results);
   return out;
 }
 
