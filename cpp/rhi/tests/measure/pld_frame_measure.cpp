@@ -12,7 +12,17 @@
 // SyncCounters are differenced over the measured frames and given per frame. The fixture's frame is then judged as
 // K6's runner judges it (a failure exits 1).
 //
-//   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [NAME...]
+//   pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] [--copy-queue] [--slots N]
+//                     [--readback] [--size WxH] [NAME...]
+//
+// The copy queue's speed (K2.e): `--copy-queue` asks the device for its copy queue (DeviceOptions::copyQueue; without
+// it, Queue::Copy encoders run on the main queue). `--slots N` renders with N frames in flight (FrameOptions::slots;
+// without it, one frame at a time on the preset's slots, as before). `--readback` reads each finished frame back as a sink
+// would: its target and entity buffer copied on a Queue::Copy encoder into the slot's readback buffers, which the
+// host copies out before the slot's next readback; the frames' tickets are finished in order, `slots` behind. `--size`
+// renders at another output size (the preset's output_width and output_height); the fixture is then judged on a
+// separate render at its own size. Every run adds wall_us_per_frame (host wall clock over the measured frames, from
+// the first submission to the last frame finished and, with --readback, copied out).
 //
 // One line per fixture, `MEAS <name> key=value ...`: steps, 3D steps, overlay steps, renders, nodes, bands;
 // gpu_submit_med, gpu_submit_min, gpu_submit_max (ns over the measured frames, "na" without usable timestamps, as on
@@ -25,13 +35,17 @@
 // median of gpu_submit_med over runs against the spread between repeated runs of one rule. Frame times can be bimodal
 // (f12 on the L4: about 4.2 and 5.0 ms, independent of the rule), so judge within a mode or over enough frames.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <deque>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "closedform_render.h"
+#include "palladion/ir/schema.h"
 
 namespace rhi = palladion::rhi;
 namespace cf = palladion::reference::closedform;
@@ -43,7 +57,7 @@ namespace {
 class Timed final : public rhi::Device {
 public:
     explicit Timed(std::unique_ptr<rhi::Device> d) : d_(std::move(d)) {}
-    rhi::SubmitSerial last = 0;
+    rhi::SubmitSerial last = 0;  // the last main-queue submission
 
     const rhi::Caps& caps() const override { return d_->caps(); }
     rhi::Texture* createTexture(const rhi::TextureDesc& x) override { return d_->createTexture(x); }
@@ -84,10 +98,12 @@ public:
     }
     rhi::CommandEncoder* beginCommands(rhi::Queue q) override {
         rhi::CommandEncoder* e = d_->beginCommands(q);
-        if (e) e->writeTimestamp();  // none on a copy-queue encoder (rhi.h)
+        copy_ = q == rhi::Queue::Copy;
+        if (e && !copy_) e->writeTimestamp();  // none on a copy-queue encoder (rhi.h)
         return e;
     }
     rhi::SubmitSerial submit(rhi::CommandEncoder* e) override {
+        if (copy_) return d_->submit(e);
         if (e) e->writeTimestamp();
         return last = d_->submit(e);
     }
@@ -104,6 +120,27 @@ public:
 
 private:
     std::unique_ptr<rhi::Device> d_;
+    bool copy_ = false;  // the encoder being recorded is a Queue::Copy one
+};
+
+// The preset with another output size.
+std::vector<std::uint8_t> resized(std::span<const std::uint8_t> bytes, uint32_t width, uint32_t height) {
+    namespace S = palladion::schema;
+    S::PresetT p;
+    flatbuffers::GetRoot<S::Preset>(bytes.data())->UnPackTo(&p);
+    if (!p.settings) p.settings = std::make_unique<S::PresetSettingsT>();
+    p.settings->output_width = width, p.settings->output_height = height;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::Preset::Pack(b, &p));
+    return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
+// A sink's readback of one slot: the target and entity buffer copied on a Queue::Copy encoder, then copied out by
+// the host once that submission completed.
+struct Readback {
+    rhi::Buffer* rgba = nullptr;
+    rhi::Buffer* entity = nullptr;
+    rhi::SubmitSerial serial = 0;
 };
 
 // SyncCounters::layoutBarriers where the tree has it (K2.d's rule B), so the tool also builds on the other rules'.
@@ -117,15 +154,16 @@ std::string layoutBarriersPerFrame(const K& k0, const K& k1, double frames) {
 
 int usage() {
     std::fprintf(stderr, "usage: pld-frame-measure [--backend vulkan|metal] [--reps N] [--warm W] [--validation] "
-                         "[NAME...]\n");
+                         "[--copy-queue] [--slots N] [--readback] [--size WxH] [NAME...]\n");
     return 2;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    int reps = 20, warm = 3;
-    bool validation = false;
+    int reps = 20, warm = 3, slots = 0;
+    bool validation = false, copyQueue = false, readback = false;
+    uint32_t width = 0, height = 0;
 #ifdef __APPLE__
     rhi::Backend backend = rhi::Backend::Metal;
 #else
@@ -138,8 +176,16 @@ int main(int argc, char** argv) {
             reps = std::atoi(argv[++i]);
         } else if (a == "--warm" && i + 1 < argc) {
             warm = std::atoi(argv[++i]);
+        } else if (a == "--slots" && i + 1 < argc) {
+            slots = std::atoi(argv[++i]);
+        } else if (a == "--size" && i + 1 < argc) {
+            if (std::sscanf(argv[++i], "%ux%u", &width, &height) != 2 || !width || !height) return usage();
         } else if (a == "--validation") {
             validation = true;
+        } else if (a == "--copy-queue") {
+            copyQueue = true;
+        } else if (a == "--readback") {
+            readback = true;
         } else if (a == "--backend" && i + 1 < argc) {
             const std::string b = argv[++i];
             if (b == "vulkan") backend = rhi::Backend::Vulkan;
@@ -151,9 +197,10 @@ int main(int argc, char** argv) {
             names.push_back(a);
         }
     }
-    if (reps < 1 || warm < 0) return usage();
+    if (reps < 1 || warm < 0 || slots < 0) return usage();
     rhi::DeviceOptions o;
     o.validation = validation;
+    o.copyQueue = copyQueue;
     uint32_t errors = 0;
     o.onError = [&errors](const char* m) {
         if (errors++ < 20) std::fprintf(stderr, "backend error: %s\n", m);
@@ -168,13 +215,17 @@ int main(int argc, char** argv) {
         return 2;
     }
     Timed dev(std::move(real));
-    std::printf("device %s, timestamps %d, copy queue %d, validation %d\n", dev.caps().adapter.c_str(),
-                int(dev.caps().timestamps), int(dev.caps().copyQueue), int(dev.caps().validation));
+    std::printf("device %s, timestamps %d, copy queue %d, validation %d, slots %d, readback %d\n",
+                dev.caps().adapter.c_str(), int(dev.caps().timestamps), int(dev.caps().copyQueue),
+                int(dev.caps().validation), slots, int(readback));
     const std::vector<cf::Result> results = cf::run(
         [&](const cf::RenderInput& in) {
             fr::FrameOptions fo;
             fo.worker_threads = 4;  // as K6's runner renders them (closedform_render.cpp)
-            fr::FrameRenderer r(dev, fr::testing::resolve(in.preset, dev.caps()), fo);
+            fo.slots = uint32_t(slots);
+            const std::vector<std::uint8_t> preset =
+                width ? resized(in.preset, width, height) : std::vector<std::uint8_t>(in.preset.begin(), in.preset.end());
+            fr::FrameRenderer r(dev, fr::testing::resolve(preset, dev.caps()), fo);
             const auto& resources = in.resources;
             fr::FrameInput fi;
             fi.snapshot = in.snapshot;
@@ -184,27 +235,86 @@ int main(int argc, char** argv) {
                                              : std::span<const std::uint8_t>(it->second);
             };
             fi.entity = true;
+            // The sink: per slot, readback buffers, refilled once the host has copied the last frame out of them.
+            const uint32_t row = (r.width() * 4 + 255) / 256 * 256;
+            const uint64_t rgbaBytes = uint64_t(row) * r.height(), entityBytes = uint64_t(r.width()) * r.height() * 4;
+            // Frames in flight: `--slots`, else one at a time (on the preset's slots).
+            const size_t inFlight = slots ? size_t(slots) : 1;
+            std::vector<Readback> rb(readback ? r.slots() : 0);
+            for (Readback& b : rb) {
+                b.rgba = dev.createBuffer({rgbaBytes, rhi::kBufReadback | rhi::kBufCopyDst, "measure.read.rgba"});
+                b.entity = dev.createBuffer({entityBytes, rhi::kBufReadback | rhi::kBufCopyDst, "measure.read.entity"});
+            }
+            std::vector<std::uint8_t> sink(readback ? rgbaBytes + entityBytes : 0);
+            auto drain = [&](Readback& b) {
+                if (!b.serial) return;
+                dev.wait(b.serial);
+                std::memcpy(sink.data(), dev.mapRead(b.rgba), rgbaBytes);
+                std::memcpy(sink.data() + rgbaBytes, dev.mapRead(b.entity), entityBytes);
+                b.serial = 0;
+            };
+            std::deque<std::pair<fr::Ticket, rhi::SubmitSerial>> pending;  // submitted, not finished
             fr::FrameOutput out;
-            for (int w = 0; w < warm; ++w) out = r.render(fi);
+            // Finishes the oldest frame and starts its readback; its main submission's serial.
+            auto finishOldest = [&]() {
+                auto [ticket, serial] = pending.front();
+                pending.pop_front();
+                out = r.finish(ticket);
+                if (out.stats.renders > 1) serial = dev.last;  // the re-render after a pool overflow
+                if (readback) {
+                    Readback& b = rb[ticket.slot];
+                    drain(b);
+                    rhi::CommandEncoder* e = dev.beginCommands(rhi::Queue::Copy);
+                    e->copyTextureToBuffer(out.target, b.rgba, 0, row);
+                    if (out.entity) e->copyBufferToBuffer(out.entity, 0, b.entity, 0, entityBytes);
+                    b.serial = dev.submit(e);
+                }
+                return serial;
+            };
+            auto settle = [&](std::vector<rhi::SubmitSerial>* finished) {
+                while (!pending.empty()) {
+                    const rhi::SubmitSerial s = finishOldest();
+                    if (finished) finished->push_back(s);
+                }
+                for (Readback& b : rb) drain(b);
+            };
+            for (int w = 0; w < warm; ++w) {
+                if (pending.size() == inFlight) finishOldest();
+                pending.push_back({r.submit(fi), 0});
+                pending.back().second = dev.last;
+            }
+            settle(nullptr);
+            std::vector<rhi::SubmitSerial> serials;
+            const rhi::SyncCounters k0 = dev.syncCounters();
+            const auto started = std::chrono::steady_clock::now();
+            for (int i = 0; i < reps; ++i) {
+                if (pending.size() == inFlight) serials.push_back(finishOldest());
+                pending.push_back({r.submit(fi), 0});
+                pending.back().second = dev.last;
+            }
+            settle(&serials);
+            const double wallUs =
+                std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count() / reps;
+            const rhi::SyncCounters k1 = dev.syncCounters();
             std::vector<unsigned long long> ns;
             bool timed = dev.caps().timestamps;
-            const rhi::SyncCounters k0 = dev.syncCounters();
-            for (int i = 0; i < reps; ++i) {
-                out = r.render(fi);
+            for (rhi::SubmitSerial s : serials) {
                 uint64_t t[2] = {};
-                timed = timed && dev.readTimestamps(dev.last, t);
+                timed = timed && dev.readTimestamps(s, t);
                 ns.push_back(t[1] - t[0]);
             }
-            const rhi::SyncCounters k1 = dev.syncCounters();
+            for (Readback& b : rb) dev.destroy(b.rgba), dev.destroy(b.entity);
             std::vector<unsigned long long> sorted = ns;
             std::sort(sorted.begin(), sorted.end());
             auto ts = [timed](unsigned long long v) { return timed ? std::to_string(v) : std::string("na"); };
             const double n = double(reps);
-            std::printf("MEAS %s steps=%u steps3d=%u overlay=%u renders=%u nodes=%llu bands=%u gpu_submit_med=%s "
-                        "gpu_submit_min=%s gpu_submit_max=%s passes=%.1f barriers=%.1f full=%.1f mem=%.1f "
-                        "exec=%.1f transitions=%.1f layout_barriers=%s waits=%.1f host=%.1f gpu_submit_all=",
+            std::printf("MEAS %s steps=%u steps3d=%u overlay=%u renders=%u nodes=%llu bands=%u size=%ux%u slots=%d "
+                        "readback=%d copy_queue=%d wall_us_per_frame=%.1f gpu_submit_med=%s gpu_submit_min=%s "
+                        "gpu_submit_max=%s passes=%.1f barriers=%.1f full=%.1f mem=%.1f exec=%.1f transitions=%.1f "
+                        "layout_barriers=%s waits=%.1f host=%.1f gpu_submit_all=",
                         in.name.c_str(), out.stats.steps, out.stats.steps_3d, out.stats.overlay_steps,
-                        out.stats.renders, (unsigned long long)out.stats.nodes, out.stats.bands,
+                        out.stats.renders, (unsigned long long)out.stats.nodes, out.stats.bands, r.width(),
+                        r.height(), slots, int(readback), int(dev.caps().copyQueue), wallUs,
                         ts(sorted[sorted.size() / 2]).c_str(), ts(sorted.front()).c_str(), ts(sorted.back()).c_str(),
                         (k1.passes - k0.passes) / n,
                         (k1.barriers - k0.barriers) / n, (k1.fullBarriers - k0.fullBarriers) / n,
@@ -215,6 +325,7 @@ int main(int argc, char** argv) {
                         (k1.hostBarriers - k0.hostBarriers) / n);
             for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
             std::printf("\n");
+            if (width) return fr::testing::render(dev, in);  // judged at the fixture's own size
             fr::CpuFrame f = r.read(out);
             cf::Rendered rendered;
             rendered.width = f.width;
