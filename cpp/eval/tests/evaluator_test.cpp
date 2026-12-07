@@ -457,6 +457,36 @@ TEST(F32Bound, UnderflowHasAnAbsoluteAllowance) {
   EXPECT_TRUE(err[1].unbounded);
 }
 
+/// The underflow allowance is for results f32 may hold as a subnormal; it leaves
+/// exact results exact: an integer from floor, a loop's index, an exact constant
+/// and a structurally zero tangent. (-2) ** floor(t) at t = 1.5 is -2 with a
+/// finite bound (a negative base under an exact integer exponent).
+TEST(F32Bound, TheUnderflowAllowanceLeavesExactResultsExact) {
+  Builder b;
+  const E t = b.param(0);
+  const E power = pow(b.constant(-2), floor(t));
+  const E whole = floor(t);
+  // (-1) ** k summed over a loop's index k = 0..3: 0, exactly, in f32 too.
+  const E signs = b.loop(4, {b.constant(0)}, [&](E k, std::span<const E> s) -> std::vector<E> {
+    return {s[0] + pow(b.constant(-1), k)};
+  })[0];
+  std::string error;
+  const std::uint32_t outs[3] = {power.id, whole.id, signs.id};
+  auto p = Program::compile(b.graph, outs, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(3);
+  std::vector<Err> err(3);
+  const double at[1] = {1.5};
+  p->bound(Point{0, {}, at}, v, err);
+  EXPECT_EQ(v[0].v, -2.0);
+  EXPECT_FALSE(err[0].unbounded);
+  EXPECT_EQ(err[1].v, 0.0);
+  EXPECT_EQ(err[1].d[0], 0.0);
+  EXPECT_EQ(v[2].v, 0.0);
+  EXPECT_FALSE(err[2].unbounded);
+  EXPECT_EQ(err[2].d[0], 0.0);
+}
+
 /// Cancellation can leave an f32 tangent where f64's is zero: a = 2 + c with
 /// c = (1e8 x + x) - 1e8 x - x has f64 tangent 0 and f32 tangent -1 at x = 0. Every
 /// nonlinear op after it must bound the f32 tangent (no zero-tangent shortcut while

@@ -228,13 +228,21 @@ struct Run {
   /// indeterminate product), where the f64 value or a tangent is infinite, or where
   /// the reach of the value or of a tangent leaves f32's range (an f32 overflow).
   ///
-  /// Every number an operation computes (an F64 result: not a Bool decision, which is
+  /// A number an operation computes (an F64 result: not a Bool decision, which is
   /// exact, nor a Select or a tuple, which pass on what they choose) also carries
-  /// kUnderflow, an absolute allowance the rules' relative roundings lack: a result
-  /// below f32's smallest normal may be flushed to zero (K8's shaders may flush
-  /// subnormals; Metal's and Vulkan's defaults allow it), an error up to
-  /// FLT_MIN = 2^-126, counted for up to four roundings in one operation's rule.
+  /// kUnderflow where f32 may hold it as a subnormal, an absolute allowance the
+  /// rules' relative roundings lack: a result below f32's smallest normal may be
+  /// flushed to zero (K8's shaders may flush subnormals; Metal's and Vulkan's
+  /// defaults allow it), an error up to FLT_MIN = 2^-126, counted for up to four
+  /// roundings in one operation's rule. f32 may hold a
+  /// subnormal where |r| - e < FLT_MIN, except an exact zero (e = 0): an exact
+  /// result that is zero or normal (an integer from floor, a loop's index, a
+  /// structurally zero tangent) stays exact.
   static constexpr double kUnderflow = 4 * 0x1p-126;
+  static double underflow(double v, double err) {
+    if (std::fabs(v) - err >= FLT_MIN || (err == 0 && v == 0)) return err;
+    return err + kUnderflow;
+  }
   static Err finish(Err e, const Dual& r, bool computes) {
     auto escapes = [](double v, double err) {
       return !std::isfinite(err) || std::isinf(v) || (std::isfinite(v) && std::fabs(v) + err > FLT_MAX);
@@ -247,11 +255,12 @@ struct Run {
       return e;
     }
     if (computes) {
-      e.v = e.v + kUnderflow;
-      for (double& d : e.d) d = d + kUnderflow;
+      e.v = underflow(r.v, e.v);
+      for (int i = 0; i < kTangents; ++i) e.d[i] = underflow(r.d[i], e.d[i]);
     }
     return e;
   }
+  static bool computes(const OpRow& row) { return row.result == Operand::F64; }
 
   static double value_of(const T& x) {
     if constexpr (std::is_same_v<D, DualD>) return x.v;
@@ -293,7 +302,7 @@ struct Run {
       // An operand with no finite bound leaves none here (Select's rule decides its own).
       if (row.op != ExprOp::Select)
         for (int k = 0; k < 3; ++k) e.unbounded |= xe[k].unbounded;
-      return T{r, finish(e, r, row.result == Operand::F64)};
+      return T{r, finish(e, r, computes(row))};
     }
   }
 
@@ -336,7 +345,7 @@ struct Run {
       else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&b, ctx);
       else {
         const Dual v = row.derivative(&b, ctx);
-        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v, row.result == Operand::F64)};
+        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v, computes(row))};
       }
     }
   }
