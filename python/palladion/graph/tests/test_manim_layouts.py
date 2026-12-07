@@ -1,0 +1,166 @@
+"""Manim's graph layouts by name equal Manim CE 0.20.1's positions within 1e-9 on the
+registered graphs (C3 V8; golden `tests/parity/goldens/graph_layouts.json`, made by
+`tests/parity/generators/graph_layouts.py`, whose docstring says what is registered)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from palladion.graph import LAYOUTS, graph_layout
+
+GOLDEN = json.loads((Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "graph_layouts.json").read_text())
+CASES = GOLDEN["cases"]
+TOL = 1e-9
+
+
+def _arg(v):
+    if isinstance(v, dict) and set(v) == {"tuple"}:
+        return tuple(v["tuple"])
+    if isinstance(v, dict):
+        return {k: _arg(x) for k, x in v.items()}
+    return v
+
+
+def _kwargs(case) -> dict:
+    return {k: _arg(case[k]) for k in ("layout_scale", "layout_config", "root_vertex", "partitions") if k in case}
+
+
+def _id(case) -> str:
+    extra = {k: case[k] for k in ("layout_scale", "layout_config", "root_vertex", "partitions") if k in case}
+    return f"{case['name']}-{case['layout']}-{'d' if case['directed'] else 'u'}-{json.dumps(extra, sort_keys=True)}"
+
+
+def _expected(case) -> np.ndarray:
+    v = case["positions"]
+    return np.frombuffer(base64.b64decode(v["f64le"]), "<f8").reshape(v["shape"])
+
+
+def test_the_golden_registers_every_layout_of_manim():
+    assert GOLDEN["manim"] == "0.20.1"
+    assert {c["layout"] for c in CASES} == set(LAYOUTS) - {"layered"}
+    assert len(LAYOUTS) == 11
+
+
+@pytest.mark.parametrize("case", CASES, ids=_id)
+def test_positions_equal_manims(case):
+    vertices = case["vertices"]
+    edges = [tuple(e) for e in case["edges"]]
+    got = graph_layout(vertices, edges, case["layout"], directed=case["directed"], **_kwargs(case))
+    assert list(got) == vertices
+    positions = np.array([got[v] for v in vertices])
+    np.testing.assert_allclose(positions, _expected(case), rtol=0, atol=TOL)
+
+
+def test_a_layout_with_no_seed_is_the_layout_of_seed_0():
+    """Manim draws a new `spring` or `random` layout each run; a build here is reproducible."""
+    vertices, edges = list(range(6)), [(i, i + 1) for i in range(5)]
+    for name in ("spring", "random"):
+        a = graph_layout(vertices, edges, name)
+        b = graph_layout(vertices, edges, name, layout_config={"seed": 0})
+        assert all(np.array_equal(a[v], b[v]) for v in vertices)
+
+
+def test_arguments_are_not_changed():
+    config = {"orientation": "up"}
+    graph_layout([0, 1], [(0, 1)], "tree", layout_config=config, root_vertex=0)
+    assert config == {"orientation": "up"}
+
+
+def test_positions_given_are_returned_as_points():
+    got = graph_layout(["a", "b"], [("a", "b")], {"a": [1, 2, 0], "b": (0.5, -1, 0)})
+    assert got["a"].tolist() == [1.0, 2.0, 0.0] and got["b"].tolist() == [0.5, -1.0, 0.0]
+
+
+def test_a_layout_function_gets_a_networkx_graph_as_in_manim():
+    import networkx as nx
+
+    seen = {}
+
+    def columns(graph, scale=2, step=1.0):
+        seen["graph"], seen["scale"] = graph, scale
+        return {v: np.array([i * step, 0.0, 0.0]) for i, v in enumerate(graph.nodes)}
+
+    got = graph_layout(["a", "b", "c"], [("a", "b")], columns, layout_scale=3, layout_config={"step": 0.5}, directed=True)
+    assert isinstance(seen["graph"], nx.DiGraph) and seen["scale"] == 3
+    assert list(seen["graph"].edges) == [("a", "b")] and got["c"].tolist() == [1.0, 0.0, 0.0]
+
+
+def test_what_manim_refuses_is_refused():
+    with pytest.raises(ValueError, match="root_vertex"):
+        graph_layout([0, 1], [(0, 1)], "tree")
+    with pytest.raises(ValueError, match="trees"):
+        graph_layout([0, 1, 2], [(0, 1), (1, 2), (2, 0)], "tree", root_vertex=0)
+    with pytest.raises(ValueError, match="partitions"):
+        graph_layout([0, 1], [(0, 1)], "partite")
+    with pytest.raises(ValueError, match="neither"):
+        graph_layout([0, 1], [(0, 1)], "no_such_layout")
+
+
+def test_a_tree_whose_edges_lead_toward_the_root_names_the_vertex_not_reached():
+    with pytest.raises(ValueError, match="not reached from root_vertex 1"):
+        graph_layout([0, 1], [(0, 1)], "tree", root_vertex=1, directed=True)
+
+
+def test_no_vertices_is_no_positions():
+    assert graph_layout([], [], "circular") == {}
+
+
+def test_the_sdk_imports_neither_networkx_nor_scipy():
+    """The builder's start-up is on the speed path (C1's condition on the dependency):
+    the libraries load at the first layout that calls them."""
+    code = ("import sys\nfrom palladion import *\nimport palladion.graph\n"
+            "print(sorted(m for m in ('networkx', 'scipy') if m in sys.modules))")
+    out = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True).stdout
+    assert out.strip() == "[]"
+
+
+NAMED = (["root", "b", "a", "leaf", "c", "alone"], [("root", "b"), ("root", "a"), ("a", "leaf"), ("b", "c")])
+NUMBER = {v: i for i, v in enumerate(NAMED[0])}
+NUMBERED = (list(range(6)), [(NUMBER[u], NUMBER[v]) for u, v in NAMED[1]])
+# (layout, the call's keywords on the named graph, the same on the numbered one)
+NAMED_CALLS = [
+    ("planar", {}, {}),
+    ("partite", {"partitions": [["root"], ["a", "b"]], "layout_config": {"align": "horizontal"}},
+     {"partitions": [[0], [2, 1]], "layout_config": {"align": "horizontal"}}),
+    ("shell", {"layout_config": {"nlist": [["root"], ["a", "b", "c"], ["leaf", "alone"]]}},
+     {"layout_config": {"nlist": [[0], [2, 1, 4], [3, 5]]}}),
+    ("spring", {"layout_config": {"pos": {"root": [0.0, 0.0], "a": [1.0, 0.5]}, "fixed": ["root"]}},
+     {"layout_config": {"pos": {0: [0.0, 0.0], 2: [1.0, 0.5]}, "fixed": [0]}}),
+    ("tree", {"root_vertex": "a", "extra_edge": ("c", "alone")}, {"root_vertex": 2, "extra_edge": (4, 5)}),
+]
+
+
+@pytest.mark.parametrize("layout,named,numbered", NAMED_CALLS, ids=[c[0] for c in NAMED_CALLS])
+def test_named_vertices_are_laid_out_as_the_same_graph_numbered_in_order(layout, named, numbered):
+    """networkx iterates sets of vertices in `planar` and `partite`, so in Manim a graph
+    of strings is laid out differently from run to run. Here it gets the layout of the
+    same graph with its vertices numbered in the order given."""
+    named, numbered = dict(named), dict(numbered)
+    got = graph_layout(NAMED[0], NAMED[1] + [e for e in [named.pop("extra_edge", None)] if e], layout, **named)
+    want = graph_layout(NUMBERED[0], NUMBERED[1] + [e for e in [numbered.pop("extra_edge", None)] if e], layout,
+                        **numbered)
+    for v in NAMED[0]:
+        np.testing.assert_array_equal(got[v], want[NUMBER[v]])
+
+
+def test_a_layout_is_the_same_in_every_process():
+    code = ("import sys\nfrom palladion.graph import graph_layout\n"
+            f"vs, es = {NAMED!r}\n"
+            "out = []\n"
+            "for name, kw in (('planar', {}), ('partite', {'partitions': [['root'], ['a', 'b']]}), ('spring', {}),\n"
+            "                 ('kamada_kawai', {}), ('circular', {}), ('layered', {})):\n"
+            "    p = graph_layout(vs, es, name, **kw)\n"
+            "    out.append(b''.join(p[v].tobytes() for v in vs).hex())\n"
+            "print('\\n'.join(out))")
+    runs = []
+    for seed in ("1", "2", "3"):
+        env = {**__import__("os").environ, "PYTHONHASHSEED": seed}
+        runs.append(subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env).stdout)
+    assert runs[0] == runs[1] == runs[2] and len(runs[0].split()) == 6

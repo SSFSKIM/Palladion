@@ -1,0 +1,13863 @@
+{
+ "cases": [
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "circular",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAEBhZMHOw09qPgAAAAAAAAAABgAA6P//7z8pQzoGe7b7PwAAAAAAAAAA+///EwAA8L8xQzrmerb7PwAAAAAAAAAABAAA8P///795vXHGtOOAvgAAAAAAAAAAHgAAiP//779af+rrerb7vwAAAAAAAAAAFgAAqP//7z9af+rrerb7vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "shell",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAoP//778AAAAAe7b7vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAgAAA8L8AAACgerb7PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "spiral",
+   "name": "path6",
+   "positions": {
+    "f64le": "mCvOxm863b+6wjX5noP5vwAAAAAAAAAAJ0rXktNkzT+sayDGcoH1vwAAAAAAAAAA8HBHu2Um5T+NIArBkufkvwAAAAAAAAAArOaxEx1J5D9N55YvO6DTPwAAAAAAAAAAVwCLe/R/pD/ZhPVTzJD0PwAAAAAAAAAAMGIAjL+58b8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "path6",
+   "positions": {
+    "f64le": "glV7V+7r/r/i8XOzjWHpPwAAAAAAAAAAgbnU9vU/9L8NWvKGHebbPwAAAAAAAAAAY7/ovx1p3b8um1HBgEmyPwAAAAAAAAAAi/eZWyC32T+fSjpL6mrOvwAAAAAAAAAA+8Bjp2MY9D89Dwe15oTdvwAAAAAAAAAA/////////z8HOMWhnkDjvwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "circular",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAEBhZMHOw09qPgAAAAAAAAAABgAA6P//7z8pQzoGe7b7PwAAAAAAAAAA+///EwAA8L8xQzrmerb7PwAAAAAAAAAABAAA8P///795vXHGtOOAvgAAAAAAAAAAHgAAiP//779af+rrerb7vwAAAAAAAAAAFgAAqP//7z9af+rrerb7vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "shell",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAoP//778AAAAAe7b7vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAgAAA8L8AAACgerb7PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "spiral",
+   "name": "path6",
+   "positions": {
+    "f64le": "mCvOxm863b+6wjX5noP5vwAAAAAAAAAAJ0rXktNkzT+sayDGcoH1vwAAAAAAAAAA8HBHu2Um5T+NIArBkufkvwAAAAAAAAAArOaxEx1J5D9N55YvO6DTPwAAAAAAAAAAVwCLe/R/pD/ZhPVTzJD0PwAAAAAAAAAAMGIAjL+58b8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "path6",
+   "positions": {
+    "f64le": "hV/L4KQO6r8AAAAAAAAAwAAAAAAAAAAAFOqYJVm18b+4ZqsRmmTzvwAAAAAAAAAA4ys0qs7v579400rnM4XSvwAAAAAAAAAAxljQwdovsz+CR7+Xo/TcPwAAAAAAAAAAWNNEWeIX7z/U33snhaPyPwAAAAAAAAAAj0BZEqT1+T/maRL+OCX+PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "path6",
+   "positions": {
+    "f64le": "QshgYIpK+r/SzMrsR2PwvwAAAAAAAAAAPBGGbDfm9r+4XKYYdhLJvwAAAAAAAAAAqwd/eYr15L+YciXoLF3bPwAAAAAAAAAARyzasTPM1z8+LmugEnLjPwAAAAAAAAAARNIvHXq49T9jkKnaWHfYPwAAAAAAAAAAAAAAAAAAAECh+02IoETJvwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "circular",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAEBENNaHJElSPgAAAAAAAAAAfH/i5qDz8z+9a0Z2wwT5PwAAAAAAAAAA6tGUppB73L9Rgr7ymzL/PwAAAAAAAAAAJks9fbzU/L9fbUaZwMTrPwAAAAAAAAAAJks9fbzU/L/8SP1GwMTrvwAAAAAAAAAAodGUJpF73L8M8JnpmzL/vwAAAAAAAAAAs3/ihqDz8z9T2SGtwwT5vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "shell",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgKDz878AAADAwwT5vwAAAAAAAAAAAAAAwJF73D8AAAAAnDL/vwAAAAAAAAAAAAAAoLzU/D8AAABgwMTrvwAAAAAAAAAAAAAAwLzU/D8AAADgv8TrPwAAAAAAAAAAAAAA4I573D8AAAAgnDL/PwAAAAAAAAAAAAAAYKDz878AAADgwwT5PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "spiral",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "vBF+hUrYsL+1GjlHHKz6vwAAAAAAAAAApPLbr8cW4T9RllzaRCv3vwAAAAAAAAAAgxTzfKwm7T853VYyeQTrvwAAAAAAAAAArL9QaEdl7D9MSdBcwe51vwAAAAAAAAAA4C6ErKaS1z86oFzmJjPrPwAAAAAAAAAAChyymgVR5L9pA5Xp2pf3PwAAAAAAAAAAAAAAAAAAAMBmnFofHj76PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "HBUlV0ah9L87t6DTbnb4PwAAAAAAAAAA/1qaqifV2D8QoZoFlC3/PwAAAAAAAAAA9gkbz7eE/D+b9KO1cf/sPwAAAAAAAAAAKpFz+ZUf/T9/CX+V0lLqvwAAAAAAAAAAXuvGAT/s3z+UxU/UGNj+vwAAAAAAAAAApNeBHGEz87/Ev0TfQ2j5vwAAAAAAAAAAAAAAAAAAAMBADym3tj6nvwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "circular",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAEBENNaHJElSPgAAAAAAAAAAfH/i5qDz8z+9a0Z2wwT5PwAAAAAAAAAA6tGUppB73L9Rgr7ymzL/PwAAAAAAAAAAJks9fbzU/L9fbUaZwMTrPwAAAAAAAAAAJks9fbzU/L/8SP1GwMTrvwAAAAAAAAAAodGUJpF73L8M8JnpmzL/vwAAAAAAAAAAs3/ihqDz8z9T2SGtwwT5vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "shell",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgKDz878AAADAwwT5vwAAAAAAAAAAAAAAwJF73D8AAAAAnDL/vwAAAAAAAAAAAAAAoLzU/D8AAABgwMTrvwAAAAAAAAAAAAAAwLzU/D8AAADgv8TrPwAAAAAAAAAAAAAA4I573D8AAAAgnDL/PwAAAAAAAAAAAAAAYKDz878AAADgwwT5PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "spiral",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "vBF+hUrYsL+1GjlHHKz6vwAAAAAAAAAApPLbr8cW4T9RllzaRCv3vwAAAAAAAAAAgxTzfKwm7T853VYyeQTrvwAAAAAAAAAArL9QaEdl7D9MSdBcwe51vwAAAAAAAAAA4C6ErKaS1z86oFzmJjPrPwAAAAAAAAAAChyymgVR5L9pA5Xp2pf3PwAAAAAAAAAAAAAAAAAAAMBmnFofHj76PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "+9IH2b7G7z/ci3/wLUH6vwAAAAAAAAAAMPynEInx47+5IrVB2hP+vwAAAAAAAAAAHr+M5VPt979PJT4HES7fvwAAAAAAAAAAjk5jtM3j7b9pY2/mb0vyPwAAAAAAAAAACEipZroe1T8AAAAAAAAAQAAAAAAAAAAA6GWR7HjtzT8xT0ZIh2ruPwAAAAAAAAAARvxRJELv9z/RMeVocQK2vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "/dPvbbCO7L+mQLY1zaD8PwAAAAAAAAAAA9sHwxGc/7+gJ0StYAXbPwAAAAAAAAAAmpViCq8Y+b+EG/9gF2j0vwAAAAAAAAAAfPAxoMOLkD8AAAAAAAAAwAAAAAAAAAAAQf9YcOh1+T+weMsWbarzvwAAAAAAAAAAMLVG2Fd8/z+9aqHoaWrePwAAAAAAAAAA1byDWlOP6z/z7pqcxBX9PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAAAAAAAF5r0T8AAADA+Tz7PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "circular",
+   "name": "k4",
+   "positions": {
+    "f64le": "NlqI+P///z8zIWW3pXdnPgAAAAAAAAAANpv1pHgzc74AAAAAAAAAQAAAAAAAAAAAEgAA8P///7/m2ItJvJmBvgAAAAAAAAAAeB4tAD1WZT5IWojo////vwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "shell",
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAwMWbWT4AAAAAAAAAwAAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAoMeqpr4AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "spiral",
+   "name": "k4",
+   "positions": {
+    "f64le": "0yRZxG+H9L829GBiCPD1vwAAAAAAAAAADGXHer/vsL9hT1KYIantvwAAAAAAAAAAtUqZgZha5j+Ubyi6ZBLTPwAAAAAAAAAAk+tx9j7S5D8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "k4",
+   "positions": {
+    "f64le": "5pUyZof9/7/8q4KurfrSPwAAAAAAAAAA3vP2/iT80j//////////PwAAAAAAAAAA8WwZZof9/z9XOCmxrfrSvwAAAAAAAAAAAVCS/iT80r/vXFb/////vwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "circular",
+   "name": "k4",
+   "positions": {
+    "f64le": "NlqI+P///z8zIWW3pXdnPgAAAAAAAAAANpv1pHgzc74AAAAAAAAAQAAAAAAAAAAAEgAA8P///7/m2ItJvJmBvgAAAAAAAAAAeB4tAD1WZT5IWojo////vwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "shell",
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAwMWbWT4AAAAAAAAAwAAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAoMeqpr4AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "spiral",
+   "name": "k4",
+   "positions": {
+    "f64le": "0yRZxG+H9L829GBiCPD1vwAAAAAAAAAADGXHer/vsL9hT1KYIantvwAAAAAAAAAAtUqZgZha5j+Ubyi6ZBLTPwAAAAAAAAAAk+tx9j7S5D8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "k4",
+   "positions": {
+    "f64le": "VW7ycEMh1b/qmnNQ3zLoPwAAAAAAAAAA+9PkMW2i5j9N55W2xKziPwAAAAAAAAAAlzFKQxr3+T8xOA1teKPUvwAAAAAAAAAAAAAAAAAAAMAIc0Ho80bwvwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "k4",
+   "positions": {
+    "f64le": "dwhJfFvz/z+izY+/WtHwPwAAAAAAAAAAqO/BWALY8D817P//////vwAAAAAAAAAAF2pIfFvz/79v4Y+/WtHwvwAAAAAAAAAADI7CWALY8L8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "circular",
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAAAEC9hPZSVVVlPgAAAAAAAAAAmfPUoG+D+D9NlmFIt5H0PwAAAAAAAAAArKfA6xo61j/URSqHi4P/PwAAAAAAAAAAp6qqGgAA8L8fZJbnerb7PwAAAAAAAAAA3HIaOfYR/r9ZtObSqOPlPwAAAAAAAAAA3HIaOfYR/r+7CTxoqOPlvwAAAAAAAAAAYFVVlf//77/IDkHyerb7vwAAAAAAAAAAuqfAaxo61j+A8NRxi4P/vwAAAAAAAAAAoPPUYG+D+D/vQAyTt5H0vwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "shell",
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAYG+D+L8AAACgt5H0vwAAAAAAAAAAAAAAIBo61r8AAACgi4P/vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAAIPYR/j8AAABgqePlvwAAAAAAAAAAAAAAIPYR/j8AAADgqOPlPwAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAAB061r8AAABgi4P/PwAAAAAAAAAAAAAA4G+D+L8AAAAgt5H0PwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "spiral",
+   "name": "grid3",
+   "positions": {
+    "f64le": "Gos+GbkW3D/Ma0aSBz7tvwAAAAAAAAAA17XzhDrF5z8hqMM6KLHpvwAAAAAAAAAAxwgnHePh7T/xox5E5s3fvwAAAAAAAAAARps/f+R/7T9uDrUuY2SyvwAAAAAAAAAAjYDCeGUV5T8oLAz86iPXPwAAAAAAAAAADX3HaGVEwz9m3cuMjrLlPwAAAAAAAAAA3xzOCGZR4b+xpGkJ62HoPwAAAAAAAAAAMfEPvLvj9L/ECKuCBfvgPwAAAAAAAAAAAAAAAAAAAMCgk2kfVOynvwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "grid3",
+   "positions": {
+    "f64le": "c/HdNxy4+r+h+JW0IvP+PwAAAAAAAAAA5Ikh/k9Xxj/bensJ+jb+PwAAAAAAAAAALZfNQDze/z9+iZ7SpUv7PwAAAAAAAAAAO92ztdQU/r9EQllNXhO+PwAAAAAAAAAALxJKvMhWgD+VfCqtuAJ2PwAAAAAAAAAAsrNjuOtR/j/Mhxa6CRS+vwAAAAAAAAAAAAAAAAAAAMBTfuIL2GH7vwAAAAAAAAAAsqGCEdJ4xr8X0ogBaRb+vwAAAAAAAAAApxJUpUuA+j+tAiaFeRP/vwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "circular",
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAAAEC9hPZSVVVlPgAAAAAAAAAAmfPUoG+D+D9NlmFIt5H0PwAAAAAAAAAArKfA6xo61j/URSqHi4P/PwAAAAAAAAAAp6qqGgAA8L8fZJbnerb7PwAAAAAAAAAA3HIaOfYR/r9ZtObSqOPlPwAAAAAAAAAA3HIaOfYR/r+7CTxoqOPlvwAAAAAAAAAAYFVVlf//77/IDkHyerb7vwAAAAAAAAAAuqfAaxo61j+A8NRxi4P/vwAAAAAAAAAAoPPUYG+D+D/vQAyTt5H0vwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "shell",
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAYG+D+L8AAACgt5H0vwAAAAAAAAAAAAAAIBo61r8AAACgi4P/vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAAIPYR/j8AAABgqePlvwAAAAAAAAAAAAAAIPYR/j8AAADgqOPlPwAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAAB061r8AAABgi4P/PwAAAAAAAAAAAAAA4G+D+L8AAAAgt5H0PwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "spiral",
+   "name": "grid3",
+   "positions": {
+    "f64le": "Gos+GbkW3D/Ma0aSBz7tvwAAAAAAAAAA17XzhDrF5z8hqMM6KLHpvwAAAAAAAAAAxwgnHePh7T/xox5E5s3fvwAAAAAAAAAARps/f+R/7T9uDrUuY2SyvwAAAAAAAAAAjYDCeGUV5T8oLAz86iPXPwAAAAAAAAAADX3HaGVEwz9m3cuMjrLlPwAAAAAAAAAA3xzOCGZR4b+xpGkJ62HoPwAAAAAAAAAAMfEPvLvj9L/ECKuCBfvgPwAAAAAAAAAAAAAAAAAAAMCgk2kfVOynvwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "grid3",
+   "positions": {
+    "f64le": "872101yuwT/EQC5sx5j1PwAAAAAAAAAAryqDl1A58z9hU+fDNK3sPwAAAAAAAAAAzG8wIUoD+D/9IHKIclOhPwAAAAAAAAAAaH/Bkik87b8iQSbWpv/iPwAAAAAAAAAA2/rx0RYTwT88qadCeEjXPwAAAAAAAAAAI7GseYW/2D/RXDfdNBXjvwAAAAAAAAAAjhyhivHd9r8+gsRk9ffLvwAAAAAAAAAAPn5dZd694L+sHrkLVwnbvwAAAAAAAAAA64mMFNSm378AAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAAAEBov7D3d1XpPwAAAAAAAAAAauMOtzS79j8jgqKJs8PivwAAAAAAAAAA8ufTET956D8zbBSM9sn+vwAAAAAAAAAAe8TY6VMy5D9KF6LAT3T2PwAAAAAAAAAAUPB6G4XNUr8ne+1afZ9zPwAAAAAAAAAAxZy58yE25L+jb8aCCmj2vwAAAAAAAAAACqC/gweO6L9Ohu3V4cT+PwAAAAAAAAAAuf2HtvzB9r/MEvfhVJriPwAAAAAAAAAA1b5ZYTno/798riRauWHpvwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAAAAAAAF5r0T8AAADA+Tz7PwAAAAAAAAAAAAAAMCV0+78AAAA4eWz6vwAAAAAAAAAAAAAA5r20/r8AAADApEn1PwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "circular",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAEBMtdf86pJfPgAAAAAAAAAACHScoHfj+T8/NwMGI8/yPwAAAAAAAAAASBtsJO/G4z+7n9kkDm/+PwAAAAAAAAAAd06fV+/G47++n9kEDm/+PwAAAAAAAAAAow02mnfj+b8/NwMGI8/yPwAAAAAAAAAAmZmZ+f///7+QRQxeSIWDvgAAAAAAAAAApg02enfj+b+9wTkWI8/yvwAAAAAAAAAAbU6ft+/G479AKhD1DW/+vwAAAAAAAAAAOBtsxO/G4z9AKhD1DW/+vwAAAAAAAAAADHScgHfj+T+9wTkWI8/yvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "shell",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgHfj+b8AAAAgI8/yvwAAAAAAAAAAAAAAwO/G478AAAAADm/+vwAAAAAAAAAAAAAAwO/G4z8AAAAADm/+vwAAAAAAAAAAAAAAIHjj+T8AAABgIs/yvwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAoHfj+T8AAAAAI8/yPwAAAAAAAAAAAAAAYO7G4z8AAABADm/+PwAAAAAAAAAAAAAAAPHG478AAADADW/+PwAAAAAAAAAAAAAAQHfj+b8AAACAI8/yPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spiral",
+   "name": "tree10",
+   "positions": {
+    "f64le": "GAvcmTS74z/JdWYKLJTnvwAAAAAAAAAAAOOjI5R47D8V8nmRd2PkvwAAAAAAAAAA1Dn7oUj78D9J2Yw30i7XvwAAAAAAAAAAZPLIUkHP8D/Hvd5HDTuUPwAAAAAAAAAArgQkoH8O6j9nnM8JmjDaPwAAAAAAAAAA/04zSv7g1j+y+iax/DHmPwAAAAAAAAAA5fjnLb3m0L8pOujepJvoPwAAAAAAAAAA/czsAWlu7r93Mvn85/ThPwAAAAAAAAAApZSy6Qkz+b9xsV8EF6ylPwAAAAAAAAAAAAAAAAAAAMABUs60Y0jovwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAAAAAAwEaB578AAADAw+T1vwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "Qnfb3HllyL8riK9PYEm9PwAAAAAAAAAAkXr7PRSk5L9Y9KyVEl3oPwAAAAAAAAAA9BUiDg6a0D+X5SSW8L7hvwAAAAAAAAAAQ/khNKV46L8ykj38nDT3PwAAAAAAAAAAUV6hcHUK87+mWuhO4F/oPwAAAAAAAAAABEs4CuzV7D/3KOYGFgjwvwAAAAAAAAAAU4NTnjgLsb/g0niUGVPvvwAAAAAAAAAAyy8WDiRI7L8AAAAAAAAAQAAAAAAAAAAAtWO04bWu8T+tL088Iqz4vwAAAAAAAAAAi8jiixea9z9Q/f4abyrwvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "circular",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAEBMtdf86pJfPgAAAAAAAAAACHScoHfj+T8/NwMGI8/yPwAAAAAAAAAASBtsJO/G4z+7n9kkDm/+PwAAAAAAAAAAd06fV+/G47++n9kEDm/+PwAAAAAAAAAAow02mnfj+b8/NwMGI8/yPwAAAAAAAAAAmZmZ+f///7+QRQxeSIWDvgAAAAAAAAAApg02enfj+b+9wTkWI8/yvwAAAAAAAAAAbU6ft+/G479AKhD1DW/+vwAAAAAAAAAAOBtsxO/G4z9AKhD1DW/+vwAAAAAAAAAADHScgHfj+T+9wTkWI8/yvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "shell",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgHfj+b8AAAAgI8/yvwAAAAAAAAAAAAAAwO/G478AAAAADm/+vwAAAAAAAAAAAAAAwO/G4z8AAAAADm/+vwAAAAAAAAAAAAAAIHjj+T8AAABgIs/yvwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAoHfj+T8AAAAAI8/yPwAAAAAAAAAAAAAAYO7G4z8AAABADm/+PwAAAAAAAAAAAAAAAPHG478AAADADW/+PwAAAAAAAAAAAAAAQHfj+b8AAACAI8/yPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spiral",
+   "name": "tree10",
+   "positions": {
+    "f64le": "GAvcmTS74z/JdWYKLJTnvwAAAAAAAAAAAOOjI5R47D8V8nmRd2PkvwAAAAAAAAAA1Dn7oUj78D9J2Yw30i7XvwAAAAAAAAAAZPLIUkHP8D/Hvd5HDTuUPwAAAAAAAAAArgQkoH8O6j9nnM8JmjDaPwAAAAAAAAAA/04zSv7g1j+y+iax/DHmPwAAAAAAAAAA5fjnLb3m0L8pOujepJvoPwAAAAAAAAAA/czsAWlu7r93Mvn85/ThPwAAAAAAAAAApZSy6Qkz+b9xsV8EF6ylPwAAAAAAAAAAAAAAAAAAAMABUs60Y0jovwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAAAAAAwEaB578AAADAw+T1vwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "azEDtQMSw787zWGfo+60vwAAAAAAAAAAnJW0hDxD3L/BTjyLIgzvPwAAAAAAAAAAS/kMlEUfwj+DDE5NQyXyvwAAAAAAAAAAzAisxg+Qzj9J/xqV/6X1PwAAAAAAAAAAOBTaXxzL8b/MnlfzeTXiPwAAAAAAAAAAFzXHAbSa2j/HkfMEplTlvwAAAAAAAAAAmIscErAAxL+UJWKOgCX5vwAAAAAAAAAA2p05yftrzj8F8XUOLFf+PwAAAAAAAAAABPAEK9XL8r+NzdETMWzgvwAAAAAAAAAA/////////z8C0aOBwEfqvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "y+Z2q/QAmj93aF2+79zJvwAAAAAAAAAACEGFmWmaoD+ePJZjNSXuvwAAAAAAAAAA62VZdM6+hL+SuD/gE/HhPwAAAAAAAAAAuNv9DSno0L8pkeJdFmn4vwAAAAAAAAAAnAyf9BU63T/0n7GDF97zvwAAAAAAAAAAnU/NAhdXxz//TfELGFT0PwAAAAAAAAAAC9CIQSIz3782lrQyXJflPwAAAAAAAAAA8dk0eTbM378AAAAAAAAAwAAAAAAAAAAACy5r52XLlr+ZKxW3v0/8PwAAAAAAAAAAZ5xzU5iw4j99W6q+Vi36PwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAAAAAAAF5r0T8AAADA+Tz7PwAAAAAAAAAAAAAAMCV0+78AAAA4eWz6vwAAAAAAAAAAAAAA5r20/r8AAADApEn1PwAAAAAAAAAAAAAAAFLN8T8AAACAR673PwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "circular",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAAAAAAEBLzkjX0rtjPgAAAAAAAAAAprYjZJ6g9j+Oid9fnqD2PwAAAAAAAAAAvj/BYx6rYr7o0rv7////PwAAAAAAAAAAnonfR56g9r+Oid9fnqD2PwAAAAAAAAAA+NK74////79GdND/sIiCvgAAAAAAAAAAkInfZ56g9r/EtiMsnqD2vwAAAAAAAAAAdyzu8AeJdD4QAADo////vwAAAAAAAAAAwrYjJJ6g9j+atiOMnqD2vwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "shell",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAQJ6g9r8AAACgnqD2vwAAAAAAAAAAAAAAwMWbWT4AAAAAAAAAwAAAAAAAAAAAAAAA4J6g9j8AAADgnaD2vwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAYJ6g9j8AAABgnqD2PwAAAAAAAAAAAAAAoMeqpr4AAAAAAAAAQAAAAAAAAAAAAAAAAJ6g9r8AAADgnqD2PwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "spiral",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "NJFAIKMVzz8mT8EfEuvyvwAAAAAAAAAApJ944JNG5D8Cuwfdz6LwvwAAAAAAAAAAIIxTszki7D+Tcd95cq/kvwAAAAAAAAAAF+H6YDyk6z+Ui0yGl5G5vwAAAAAAAAAAsFHnIT/S4D9AbbgxOUXdPwAAAAAAAAAA/otQZc1ewL892Znc26frPwAAAAAAAAAA7S+1Qn9G8L+wComalRvvPwAAAAAAAAAAAAAAAAAAAMDJ/DtUW5flPwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "wheel8",
+   "positions": {
+    "f64le": "LkivHSCsHj/oZXh4bQ9zPwAAAAAAAAAAq4yivR/16T9kUb5BjHz9PwAAAAAAAAAAACvZCk/W/j+ONwqmxvPfPwAAAAAAAAAA0q2Vlp2x+T84PZMpWCnzvwAAAAAAAAAABO108KLxsj//////////vwAAAAAAAAAAAbGvfo9E+L/kTpTpEd70vwAAAAAAAAAATRTwQBaG/79/oVSPtybYPwAAAAAAAAAAvj5QQNfO7b8RDJnWLnH8PwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "circular",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAAAAAAEBLzkjX0rtjPgAAAAAAAAAAprYjZJ6g9j+Oid9fnqD2PwAAAAAAAAAAvj/BYx6rYr7o0rv7////PwAAAAAAAAAAnonfR56g9r+Oid9fnqD2PwAAAAAAAAAA+NK74////79GdND/sIiCvgAAAAAAAAAAkInfZ56g9r/EtiMsnqD2vwAAAAAAAAAAdyzu8AeJdD4QAADo////vwAAAAAAAAAAwrYjJJ6g9j+atiOMnqD2vwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "shell",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAQJ6g9r8AAACgnqD2vwAAAAAAAAAAAAAAwMWbWT4AAAAAAAAAwAAAAAAAAAAAAAAA4J6g9j8AAADgnaD2vwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAYJ6g9j8AAABgnqD2PwAAAAAAAAAAAAAAoMeqpr4AAAAAAAAAQAAAAAAAAAAAAAAAAJ6g9r8AAADgnqD2PwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "spiral",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "NJFAIKMVzz8mT8EfEuvyvwAAAAAAAAAApJ944JNG5D8Cuwfdz6LwvwAAAAAAAAAAIIxTszki7D+Tcd95cq/kvwAAAAAAAAAAF+H6YDyk6z+Ui0yGl5G5vwAAAAAAAAAAsFHnIT/S4D9AbbgxOUXdPwAAAAAAAAAA/otQZc1ewL892Znc26frPwAAAAAAAAAA7S+1Qn9G8L+wComalRvvPwAAAAAAAAAAAAAAAAAAAMDJ/DtUW5flPwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "wheel8",
+   "positions": {
+    "f64le": "TJ3rZ7UXgb8Nr9ZbZn2JvwAAAAAAAAAAevBjZnb+4L8AAAAAAAAAwAAAAAAAAAAAjT+aei5x/r/D/HjHCgruvwAAAAAAAAAAQuSMCWEX+7/h6aEwb9PoPwAAAAAAAAAAOms56jn00L8Ueb/6BjT9PwAAAAAAAAAA5pOLy1dq9T+c8XlQ6dn5PwAAAAAAAAAAHI7ZMY0a/j+67yX3w4vCPwAAAAAAAAAADyxSnyPi8j/b8foxIJH2vwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "wheel8",
+   "positions": {
+    "f64le": "k4OI+CHPmb9k0wM2/IWSPwAAAAAAAAAA6UKugRyf9r9idpaRP8D3vwAAAAAAAAAAscsItjR1uj9GLDzbVR38vwAAAAAAAAAAgi55SeYr9z/hST3zg+jovwAAAAAAAAAAAAAAAAAAAEBGZUQIqu/hPwAAAAAAAAAAcPWP2i3E5z8kq81QP4/7PwAAAAAAAAAAKwLLLmgF77+BeBqlPkD5PwAAAAAAAAAA4M8rYUMs/r+sD3fcYwPCPwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAAAAAAAF5r0T8AAADA+Tz7PwAAAAAAAAAAAAAAMCV0+78AAAA4eWz6vwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "circular",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAAAAAAEBENNaHJElSPgAAAAAAAAAAfH/i5qDz8z+9a0Z2wwT5PwAAAAAAAAAA6tGUppB73L9Rgr7ymzL/PwAAAAAAAAAAJks9fbzU/L9fbUaZwMTrPwAAAAAAAAAAJks9fbzU/L/8SP1GwMTrvwAAAAAAAAAAodGUJpF73L8M8JnpmzL/vwAAAAAAAAAAs3/ihqDz8z9T2SGtwwT5vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "shell",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgKDz878AAADAwwT5vwAAAAAAAAAAAAAAwJF73D8AAAAAnDL/vwAAAAAAAAAAAAAAoLzU/D8AAABgwMTrvwAAAAAAAAAAAAAAwLzU/D8AAADgv8TrPwAAAAAAAAAAAAAA4I573D8AAAAgnDL/PwAAAAAAAAAAAAAAYKDz878AAADgwwT5PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "spiral",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "vBF+hUrYsL+1GjlHHKz6vwAAAAAAAAAApPLbr8cW4T9RllzaRCv3vwAAAAAAAAAAgxTzfKwm7T853VYyeQTrvwAAAAAAAAAArL9QaEdl7D9MSdBcwe51vwAAAAAAAAAA4C6ErKaS1z86oFzmJjPrPwAAAAAAAAAAChyymgVR5L9pA5Xp2pf3PwAAAAAAAAAAAAAAAAAAAMBmnFofHj76PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AhuLnYuN1T8Uzc9U7mT9PwAAAAAAAAAAlczmglea4j8AAAAAAAAAQAAAAAAAAAAASbCKYr3Z4z9c/qxgXG37PwAAAAAAAAAAnLXsdLiLqj9a4GhohR/8vwAAAAAAAAAAgEoLBHl1yb+Q7yFiVKP3vwAAAAAAAAAAfZn/MoTQ4L8+0x9KZazzvwAAAAAAAAAAnmmDx7O1679DKNKgC2PxvwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "circular",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAAAAAAEBENNaHJElSPgAAAAAAAAAAfH/i5qDz8z+9a0Z2wwT5PwAAAAAAAAAA6tGUppB73L9Rgr7ymzL/PwAAAAAAAAAAJks9fbzU/L9fbUaZwMTrPwAAAAAAAAAAJks9fbzU/L/8SP1GwMTrvwAAAAAAAAAAodGUJpF73L8M8JnpmzL/vwAAAAAAAAAAs3/ihqDz8z9T2SGtwwT5vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "shell",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgKDz878AAADAwwT5vwAAAAAAAAAAAAAAwJF73D8AAAAAnDL/vwAAAAAAAAAAAAAAoLzU/D8AAABgwMTrvwAAAAAAAAAAAAAAwLzU/D8AAADgv8TrPwAAAAAAAAAAAAAA4I573D8AAAAgnDL/PwAAAAAAAAAAAAAAYKDz878AAADgwwT5PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "spiral",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "vBF+hUrYsL+1GjlHHKz6vwAAAAAAAAAApPLbr8cW4T9RllzaRCv3vwAAAAAAAAAAgxTzfKwm7T853VYyeQTrvwAAAAAAAAAArL9QaEdl7D9MSdBcwe51vwAAAAAAAAAA4C6ErKaS1z86oFzmJjPrPwAAAAAAAAAAChyymgVR5L9pA5Xp2pf3PwAAAAAAAAAAAAAAAAAAAMBmnFofHj76PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "two_comp",
+   "positions": {
+    "f64le": "bz1Jn+W9sT+0sfpe4rL2PwAAAAAAAAAAc3CAchyPdz+Qgo4G86D8PwAAAAAAAAAARICoGxEg3D81w3zz5DX7PwAAAAAAAAAAX8WPKyqW2D9mJ+n8vbHjvwAAAAAAAAAAvEzZFznNsD/y22Gcf2TuvwAAAAAAAAAA0Nfpftbd0r/IdWCMm371vwAAAAAAAAAAEYnwc7Rs5b8AAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "two_comp",
+   "positions": {
+    "f64le": "ETnUGogm+b9CyyPW2AztvwAAAAAAAAAAgfZ/Ewzx+L+CFfUE2vz2vwAAAAAAAAAAAAAAAAAAAMCFSFIPFC7yvwAAAAAAAAAAwmI2kxmU8j+PuMZdRU21vwAAAAAAAAAAzwJM4Ysx9z/yjg0f/gThPwAAAAAAAAAAgYsev6g/9j9icxJFoKXzPwAAAAAAAAAAfT6z+kUS8j9YdJyAD978PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAAAAAAAF5r0T8AAADA+Tz7PwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "circular",
+   "name": "petersen",
+   "positions": {
+    "f64le": "AAAAAAAAAEBMtdf86pJfPgAAAAAAAAAACHScoHfj+T8/NwMGI8/yPwAAAAAAAAAASBtsJO/G4z+7n9kkDm/+PwAAAAAAAAAAd06fV+/G47++n9kEDm/+PwAAAAAAAAAAow02mnfj+b8/NwMGI8/yPwAAAAAAAAAAmZmZ+f///7+QRQxeSIWDvgAAAAAAAAAApg02enfj+b+9wTkWI8/yvwAAAAAAAAAAbU6ft+/G479AKhD1DW/+vwAAAAAAAAAAOBtsxO/G4z9AKhD1DW/+vwAAAAAAAAAADHScgHfj+T+9wTkWI8/yvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "shell",
+   "name": "petersen",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgHfj+b8AAAAgI8/yvwAAAAAAAAAAAAAAwO/G478AAAAADm/+vwAAAAAAAAAAAAAAwO/G4z8AAAAADm/+vwAAAAAAAAAAAAAAIHjj+T8AAABgIs/yvwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAoHfj+T8AAAAAI8/yPwAAAAAAAAAAAAAAYO7G4z8AAABADm/+PwAAAAAAAAAAAAAAAPHG478AAADADW/+PwAAAAAAAAAAAAAAQHfj+b8AAACAI8/yPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "spiral",
+   "name": "petersen",
+   "positions": {
+    "f64le": "GAvcmTS74z/JdWYKLJTnvwAAAAAAAAAAAOOjI5R47D8V8nmRd2PkvwAAAAAAAAAA1Dn7oUj78D9J2Yw30i7XvwAAAAAAAAAAZPLIUkHP8D/Hvd5HDTuUPwAAAAAAAAAArgQkoH8O6j9nnM8JmjDaPwAAAAAAAAAA/04zSv7g1j+y+iax/DHmPwAAAAAAAAAA5fjnLb3m0L8pOujepJvoPwAAAAAAAAAA/czsAWlu7r93Mvn85/ThPwAAAAAAAAAApZSy6Qkz+b9xsV8EF6ylPwAAAAAAAAAAAAAAAAAAAMABUs60Y0jovwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "petersen",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAAAAAAwEaB578AAADAw+T1vwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "petersen",
+   "positions": {
+    "f64le": "s6zDmMTT+r/h0skpXnXwPwAAAAAAAAAA65DCvFgdqD+kWull8VLWPwAAAAAAAAAAAAAAAAAAAEBq/QdkPky5PwAAAAAAAAAAvnwcnqut4j93v+OTdQn4vwAAAAAAAAAAttsd8wFE4r8PTDXhHAThvwAAAAAAAAAAXub4Qk/g57+bFcGY6hn8PwAAAAAAAAAASZbZmhoX4b9IxjzBTH/6vwAAAAAAAAAAK+kLsELn9T+d1Nn19nH4PwAAAAAAAAAAaAKbMLgM+L8Hf29miULivwAAAAAAAAAANp/WbC9/8D88obL8qfrfvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "circular",
+   "name": "petersen",
+   "positions": {
+    "f64le": "AAAAAAAAAEBMtdf86pJfPgAAAAAAAAAACHScoHfj+T8/NwMGI8/yPwAAAAAAAAAASBtsJO/G4z+7n9kkDm/+PwAAAAAAAAAAd06fV+/G47++n9kEDm/+PwAAAAAAAAAAow02mnfj+b8/NwMGI8/yPwAAAAAAAAAAmZmZ+f///7+QRQxeSIWDvgAAAAAAAAAApg02enfj+b+9wTkWI8/yvwAAAAAAAAAAbU6ft+/G479AKhD1DW/+vwAAAAAAAAAAOBtsxO/G4z9AKhD1DW/+vwAAAAAAAAAADHScgHfj+T+9wTkWI8/yvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "shell",
+   "name": "petersen",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAgHfj+b8AAAAgI8/yvwAAAAAAAAAAAAAAwO/G478AAAAADm/+vwAAAAAAAAAAAAAAwO/G4z8AAAAADm/+vwAAAAAAAAAAAAAAIHjj+T8AAABgIs/yvwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAoHfj+T8AAAAAI8/yPwAAAAAAAAAAAAAAYO7G4z8AAABADm/+PwAAAAAAAAAAAAAAAPHG478AAADADW/+PwAAAAAAAAAAAAAAQHfj+b8AAACAI8/yPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "spiral",
+   "name": "petersen",
+   "positions": {
+    "f64le": "GAvcmTS74z/JdWYKLJTnvwAAAAAAAAAAAOOjI5R47D8V8nmRd2PkvwAAAAAAAAAA1Dn7oUj78D9J2Yw30i7XvwAAAAAAAAAAZPLIUkHP8D/Hvd5HDTuUPwAAAAAAAAAArgQkoH8O6j9nnM8JmjDaPwAAAAAAAAAA/04zSv7g1j+y+iax/DHmPwAAAAAAAAAA5fjnLb3m0L8pOujepJvoPwAAAAAAAAAA/czsAWlu7r93Mvn85/ThPwAAAAAAAAAApZSy6Qkz+b9xsV8EF6ylPwAAAAAAAAAAAAAAAAAAAMABUs60Y0jovwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "petersen",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAAAAAAwEaB578AAADAw+T1vwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "petersen",
+   "positions": {
+    "f64le": "BUF3EITgsj96vw0s3hPwvwAAAAAAAAAAxpoa5BE34T9HFKNFKvTlPwAAAAAAAAAArmiPVK6a67/Yl4Mdh8nivwAAAAAAAAAAQ3knXwIP7D/uRR52ZAq7vwAAAAAAAAAAVrRY4Nvg4b/GLkqRPSfhPwAAAAAAAAAAV+AO/1D37r/BZ1RyFE76vwAAAAAAAAAAWwVL8xYp/T8NpXLHzY3yPwAAAAAAAAAAAAAAAAAAAMBgNnHznSnIPwAAAAAAAAAAtfrRremw9T+5CMKaTHztvwAAAAAAAAAA2P0np5XG0b+Ibo9QzRT7PwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "petersen",
+   "positions": {
+    "f64le": "JspA2gi4+z/vSLR2qo7rvwAAAAAAAAAAmMCZJDroyL8ka0aQ+n3JvwAAAAAAAAAA8hz6oapX+r+kfwn5lIrUvwAAAAAAAAAADcwGLiggsj8gl3H2kUT1PwAAAAAAAAAAAAAAAAAAAEApiqiMDRfsPwAAAAAAAAAA07wO2D8Bzz/fjo1Y83T5vwAAAAAAAAAA/MLPYqGl679SGakTiVb5PwAAAAAAAAAAoA31ym6n679d7XOmCEL5vwAAAAAAAAAAGDmI0Y+P8b/Msef2iKfdPwAAAAAAAAAAx8+p7Szh4z9esPfxxgDTPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "petersen",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAAAAAAAF5r0T8AAADA+Tz7PwAAAAAAAAAAAAAAMCV0+78AAAA4eWz6vwAAAAAAAAAAAAAA5r20/r8AAADApEn1PwAAAAAAAAAAAAAAAFLN8T8AAACAR673PwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "circular",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "AAAAAAAAAEAh59L7uekjPgAAAAAAAAAAWoo6QN3o/j9dSsW9fZDgPwAAAAAAAAAAGyzm4Hq2+z8dlIj6///vPwAAAAAAAAAA+zL3YZ6g9j9JeeBbnqD2PwAAAAAAAAAAiAe25v//7z9jcs/6erb7PwAAAAAAAAAAu73y6X2Q4D+o0CM63ej+PwAAAAAAAAAA3QsnOZ7BcL5NRun5////PwAAAAAAAAAAwJ8aj32Q4L+o0CM63ej+PwAAAAAAAAAAtvTuFQAA8L9qcs/aerb7PwAAAAAAAAAA+COLVJ6g9r9JeeBbnqD2PwAAAAAAAAAAGB1603q2+78ISkQdAADwPwAAAAAAAAAAV3vOMt3o/r9JSsUdfpDgPwAAAAAAAAAA+/CT8v///79PxyTT/ieHvgAAAAAAAAAAV3vOMt3o/r8XE0jbfZDgvwAAAAAAAAAAER1683q2+7/kXAvY///vvwAAAAAAAAAA8SOLdJ6g9r+w3aE6nqD2vwAAAAAAAAAAjendi///77/D1pD5erb7vwAAAAAAAAAAx58ab32Q4L8INeU43ej+vwAAAAAAAAAAl50q4fE5aj6tqqr4////vwAAAAAAAAAAz73yiX2Q4D8INeU43ej+vwAAAAAAAAAAlQe2pv//7z/D1pD5erb7vwAAAAAAAAAACDP3IZ6g9j+c3aGanqD2vwAAAAAAAAAAIizmwHq2+z9argVcAADwvwAAAAAAAAAAU4o6YN3o/j9NE0jbfJDgvwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "shell",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAQN3o/r8AAADgfZDgvwAAAAAAAAAAAAAAwHq2+78AAABgAADwvwAAAAAAAAAAAAAAQJ6g9r8AAACgnqD2vwAAAAAAAAAAAAAAoP//778AAAAAe7b7vwAAAAAAAAAAAAAAgH2Q4L8AAABA3ej+vwAAAAAAAAAAAAAAwMWbWT4AAAAAAAAAwAAAAAAAAAAAAAAAgH2Q4D8AAABA3ej+vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAA4J6g9j8AAADgnaD2vwAAAAAAAAAAAAAAwHq2+z8AAABgAADwvwAAAAAAAAAAAAAAYN3o/j8AAADgfJDgvwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAQN3o/j8AAABAfpDgPwAAAAAAAAAAAAAA4Hq2+z8AAAAgAADwPwAAAAAAAAAAAAAAYJ6g9j8AAABgnqD2PwAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAIH6Q4D8AAABA3ej+PwAAAAAAAAAAAAAAoMeqpr4AAAAAAAAAQAAAAAAAAAAAAAAAAH2Q4L8AAABg3ej+PwAAAAAAAAAAAAAAgAAA8L8AAACgerb7PwAAAAAAAAAAAAAAAJ6g9r8AAADgnqD2PwAAAAAAAAAAAAAAAHu2+78AAACg///vPwAAAAAAAAAAAAAAoN3o/r8AAACAe5DgPwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spiral",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "66Comuj7yb/cI+GRtxnAvwAAAAAAAAAA1NI8tcNOvb9tTYx04u23vwAAAAAAAAAAYxVZ7aQirr9DSOhlLexxvwAAAAAAAAAAFnl/wkXrr7+6RlMKw5K+PwAAAAAAAAAAY6i9/6jIwb+BG407e3HPPwAAAAAAAAAAQrOSY+Rd0r9A0pJR157VPwAAAAAAAAAANUUrWW9C37+cyCWrNC/XPwAAAAAAAAAAvGeFTvDA5r+1sD4hft/SPwAAAAAAAAAABCGMrKA57b+3AtAlGTnAPwAAAAAAAAAAg8GL/A7R8L+WOWDCWQPBvwAAAAAAAAAAJM2sRORd8b+BbHT3eDTdvwAAAAAAAAAAvHA9PDmv77/8hEubDJvpvwAAAAAAAAAAcwBGCFo86L+yUM0c/8fxvwAAAAAAAAAAbcX2ENWq2b/qq8BVwlr1vwAAAAAAAAAA2KlYTbkKpj+BP0RB67/2vwAAAAAAAAAAy1fnu3Kq4D8rxulmAXD1vwAAAAAAAAAAAT5tG/fr7j9nG/2Skj3xvwAAAAAAAAAAFpLVkhb59D9+zNAnUcrkvwAAAAAAAAAA0GLULuri9z/779CIbua4vwAAAAAAAAAABoIU9gF+9z936z+IsYXgPwAAAAAAAAAAlTB1Ph988z8Niz/3RczxPwAAAAAAAAAAEKfCFl0V6D/c82vaT7b5PwAAAAAAAAAACUhej41tvT+aKc5akcP+PwAAAAAAAAAAxbMgcO0A5L8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "ladder24",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAAAAAAwEaB578AAADAw+T1vwAAAAAAAAAAAAAAAB+T8D8AAACAn170PwAAAAAAAAAAAAAAQFjj478AAADAmTHnvwAAAAAAAAAAAAAA2Ira+L8AAAAAg6D6vwAAAAAAAAAAAAAAgJo66z8AAAAArXvZPwAAAAAAAAAAAAAAqNdv/L8AAAAABrC0vwAAAAAAAAAAAAAAALsr2b8AAADASUX2PwAAAAAAAAAAAAAAgHvi6z8AAAAA3yDaPwAAAAAAAAAAAAAAAA7Syj8AAAAAGL78PwAAAAAAAAAAAAAAAKgl/z8AAAAApbrkvwAAAAAAAAAAAAAAsOSl8L8AAADAzfjyPwAAAAAAAAAAAAAAwI/s+78AAABARlThvwAAAAAAAAAAAAAAGL+E+78AAACA9R7nvwAAAAAAAAAAAAAAANp++78AAAAApNjqvwAAAAAAAAAAAAAAQASR8j8AAABAFPL5PwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "ladder24",
+   "positions": {
+    "f64le": "ckc5FAXo6L/CVKyjxaj1PwAAAAAAAAAAi4M1wm2E5r+RzewNIdDsPwAAAAAAAAAAdJgVkzNd5r/a2cZ2bx/XPwAAAAAAAAAAyLjyOCNy6L8PP9koKEvIvwAAAAAAAAAA5X6FT4D88b+ZELhDlxPkvwAAAAAAAAAAlL3wELpB8L/Wsfdn+anwvwAAAAAAAAAAEyWLXdc64b+gfDXe8MXovwAAAAAAAAAA/VbK68B6wD/lQk80OibivwAAAAAAAAAA1vCslRhk5j+4UGgmVLbLvwAAAAAAAAAAkyFcdGXI8j/bkJkcKjbKPwAAAAAAAAAA4zNv/Xq4+D+3csuHAqnkPwAAAAAAAAAAFq3Y0fXR/D/2gfXdHanwPwAAAAAAAAAAAZinYbF28b9WE6Tg+7T0PwAAAAAAAAAAJxd6Qepk8L+NVYpj5LLqPwAAAAAAAAAAkFcJDfbp778waVt6f7PRPwAAAAAAAAAAOmmCy5Wx7b88p9aHne3UvwAAAAAAAAAANFAsLEgE8L+6Q0bEJa7qvwAAAAAAAAAAASS/s+Lp6L8gwMjpdL7zvwAAAAAAAAAAZ8Pu8BYY0r8fPAHoZRnxvwAAAAAAAAAA7z8lCr8X1T/UkDoMXVnqvwAAAAAAAAAAHqBEI/+w7D/3+Zb594jdvwAAAAAAAAAAeBcqt8Ak9j+1vISwAv2dvwAAAAAAAAAAagLd+sBK/D977e8ykk7bPwAAAAAAAAAAAAAAAAAAAEDndE6tbV7rPwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "circular",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "AAAAAAAAAEAh59L7uekjPgAAAAAAAAAAWoo6QN3o/j9dSsW9fZDgPwAAAAAAAAAAGyzm4Hq2+z8dlIj6///vPwAAAAAAAAAA+zL3YZ6g9j9JeeBbnqD2PwAAAAAAAAAAiAe25v//7z9jcs/6erb7PwAAAAAAAAAAu73y6X2Q4D+o0CM63ej+PwAAAAAAAAAA3QsnOZ7BcL5NRun5////PwAAAAAAAAAAwJ8aj32Q4L+o0CM63ej+PwAAAAAAAAAAtvTuFQAA8L9qcs/aerb7PwAAAAAAAAAA+COLVJ6g9r9JeeBbnqD2PwAAAAAAAAAAGB1603q2+78ISkQdAADwPwAAAAAAAAAAV3vOMt3o/r9JSsUdfpDgPwAAAAAAAAAA+/CT8v///79PxyTT/ieHvgAAAAAAAAAAV3vOMt3o/r8XE0jbfZDgvwAAAAAAAAAAER1683q2+7/kXAvY///vvwAAAAAAAAAA8SOLdJ6g9r+w3aE6nqD2vwAAAAAAAAAAjendi///77/D1pD5erb7vwAAAAAAAAAAx58ab32Q4L8INeU43ej+vwAAAAAAAAAAl50q4fE5aj6tqqr4////vwAAAAAAAAAAz73yiX2Q4D8INeU43ej+vwAAAAAAAAAAlQe2pv//7z/D1pD5erb7vwAAAAAAAAAACDP3IZ6g9j+c3aGanqD2vwAAAAAAAAAAIizmwHq2+z9argVcAADwvwAAAAAAAAAAU4o6YN3o/j9NE0jbfJDgvwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "shell",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAQN3o/r8AAADgfZDgvwAAAAAAAAAAAAAAwHq2+78AAABgAADwvwAAAAAAAAAAAAAAQJ6g9r8AAACgnqD2vwAAAAAAAAAAAAAAoP//778AAAAAe7b7vwAAAAAAAAAAAAAAgH2Q4L8AAABA3ej+vwAAAAAAAAAAAAAAwMWbWT4AAAAAAAAAwAAAAAAAAAAAAAAAgH2Q4D8AAABA3ej+vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAA4J6g9j8AAADgnaD2vwAAAAAAAAAAAAAAwHq2+z8AAABgAADwvwAAAAAAAAAAAAAAYN3o/j8AAADgfJDgvwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAQN3o/j8AAABAfpDgPwAAAAAAAAAAAAAA4Hq2+z8AAAAgAADwPwAAAAAAAAAAAAAAYJ6g9j8AAABgnqD2PwAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAIH6Q4D8AAABA3ej+PwAAAAAAAAAAAAAAoMeqpr4AAAAAAAAAQAAAAAAAAAAAAAAAAH2Q4L8AAABg3ej+PwAAAAAAAAAAAAAAgAAA8L8AAACgerb7PwAAAAAAAAAAAAAAAJ6g9r8AAADgnqD2PwAAAAAAAAAAAAAAAHu2+78AAACg///vPwAAAAAAAAAAAAAAoN3o/r8AAACAe5DgPwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spiral",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "66Comuj7yb/cI+GRtxnAvwAAAAAAAAAA1NI8tcNOvb9tTYx04u23vwAAAAAAAAAAYxVZ7aQirr9DSOhlLexxvwAAAAAAAAAAFnl/wkXrr7+6RlMKw5K+PwAAAAAAAAAAY6i9/6jIwb+BG407e3HPPwAAAAAAAAAAQrOSY+Rd0r9A0pJR157VPwAAAAAAAAAANUUrWW9C37+cyCWrNC/XPwAAAAAAAAAAvGeFTvDA5r+1sD4hft/SPwAAAAAAAAAABCGMrKA57b+3AtAlGTnAPwAAAAAAAAAAg8GL/A7R8L+WOWDCWQPBvwAAAAAAAAAAJM2sRORd8b+BbHT3eDTdvwAAAAAAAAAAvHA9PDmv77/8hEubDJvpvwAAAAAAAAAAcwBGCFo86L+yUM0c/8fxvwAAAAAAAAAAbcX2ENWq2b/qq8BVwlr1vwAAAAAAAAAA2KlYTbkKpj+BP0RB67/2vwAAAAAAAAAAy1fnu3Kq4D8rxulmAXD1vwAAAAAAAAAAAT5tG/fr7j9nG/2Skj3xvwAAAAAAAAAAFpLVkhb59D9+zNAnUcrkvwAAAAAAAAAA0GLULuri9z/779CIbua4vwAAAAAAAAAABoIU9gF+9z936z+IsYXgPwAAAAAAAAAAlTB1Ph988z8Niz/3RczxPwAAAAAAAAAAEKfCFl0V6D/c82vaT7b5PwAAAAAAAAAACUhej41tvT+aKc5akcP+PwAAAAAAAAAAxbMgcO0A5L8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "ladder24",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAAAAAAwLk1+T8AAACAndv2PwAAAAAAAAAAAAAAkDhv9b8AAAAAUvDgPwAAAAAAAAAAAAAAgGWw/r8AAABoYIf4vwAAAAAAAAAAAAAAwEaB578AAADAw+T1vwAAAAAAAAAAAAAAAB+T8D8AAACAn170PwAAAAAAAAAAAAAAQFjj478AAADAmTHnvwAAAAAAAAAAAAAA2Ira+L8AAAAAg6D6vwAAAAAAAAAAAAAAgJo66z8AAAAArXvZPwAAAAAAAAAAAAAAqNdv/L8AAAAABrC0vwAAAAAAAAAAAAAAALsr2b8AAADASUX2PwAAAAAAAAAAAAAAgHvi6z8AAAAA3yDaPwAAAAAAAAAAAAAAAA7Syj8AAAAAGL78PwAAAAAAAAAAAAAAAKgl/z8AAAAApbrkvwAAAAAAAAAAAAAAsOSl8L8AAADAzfjyPwAAAAAAAAAAAAAAwI/s+78AAABARlThvwAAAAAAAAAAAAAAGL+E+78AAACA9R7nvwAAAAAAAAAAAAAAANp++78AAAAApNjqvwAAAAAAAAAAAAAAQASR8j8AAABAFPL5PwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "ladder24",
+   "positions": {
+    "f64le": "0+uYpWdc47+zzDCN0WPlvwAAAAAAAAAA9miU5jhR0L+zCC377ovrvwAAAAAAAAAAmQ7xlXW2rD9vzb78wfrwvwAAAAAAAAAABIAegVH13j9wFw29rhT1vwAAAAAAAAAAhpDj7a5J6T9xaGy2NHXzvwAAAAAAAAAABoW1YecS4z+VPuDR3n3qvwAAAAAAAAAAoZ43kXBc1D/AN9mkbpfYvwAAAAAAAAAAfpVhpakMlT/reokl70+0PwAAAAAAAAAAc1JrCklp0L+lNl6ObK7hPwAAAAAAAAAAC+cluLYh4b/UZNYO5jLxPwAAAAAAAAAArMfz+yta6L9IVl45iKj8PwAAAAAAAAAAnhvNhQ1V67+ujkTIARr6PwAAAAAAAAAAnYPA+Mev4b/zQ0LUccTYvwAAAAAAAAAA8WBeqltvyr9fKvOBxJnhvwAAAAAAAAAAWwkewq+jwj+f18qOVPnovwAAAAAAAAAAtNPqLhKg4T8BBZLh8tHwvwAAAAAAAAAAc01kB0rY7z9DmN6xR1HxvwAAAAAAAAAAjJaCz4Qc6z/CAZNFMIzmvwAAAAAAAAAAoWHa/kf74T8iR3FeUIDQvwAAAAAAAAAAKCN0h9970D/49L0IhwbGPwAAAAAAAAAAs2adxwKLqL/sSgSqNA/oPwAAAAAAAAAA17q5CtvV1b/PjO5uq5v1PwAAAAAAAAAAK5vfv+Vw4L9tOcqipO/7PwAAAAAAAAAA7PAti4015r8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "ladder24",
+   "positions": {
+    "f64le": "/frS3yar9L8FOZ5ZrRP/PwAAAAAAAAAAoDk3ED+K8r9G8araSa35PwAAAAAAAAAAex/D3LUm8L+sYpfXoRfzPwAAAAAAAAAA6xEUpO/Q6r9xxSwpoCvoPwAAAAAAAAAAPLMN8dfx47+ZdpcL3W7UPwAAAAAAAAAAJp5OpWZM1r/29JDTMoW0vwAAAAAAAAAAK//qKJ78fr/EFlylvRnbvwAAAAAAAAAAknG5o+rz2D/6RZ/zs93lvwAAAAAAAAAA5QdaWyxT6j/VMITsf0/rvwAAAAAAAAAA1kYKojEu9D+yMjAZCJvtvwAAAAAAAAAAtbjIxfyx+j++UtXgCOfsvwAAAAAAAAAA/////////z8A5l9lrnfqvwAAAAAAAAAA59KM7oFh+L/5IY+DmnD9PwAAAAAAAAAAZVK7Vp5b9r9wMvKaO+v3PwAAAAAAAAAAptF5XMjh878lehykWTHxPwAAAAAAAAAAdBycatXx8L8n/iBVEejjPwAAAAAAAAAAXO/PMtl66r+lkvmXDivFPwAAAAAAAAAAkEY+yevo4L/xdv7/85bQvwAAAAAAAAAAnxR2COt9xL+w4SEIEgPkvwAAAAAAAAAAXsPRgbJf0T8rtBLQLQ/tvwAAAAAAAAAA9j+aE8Ks5z9Y6GyOBIDxvwAAAAAAAAAAtBvcHLhq8z90pgE6FuLyvwAAAAAAAAAAaZnSzXdr+j/ArhmC1anyvwAAAAAAAAAATxTw9rb2/z8IoZM2sVPxvwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "ladder24",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAAAAAAAF5r0T8AAADA+Tz7PwAAAAAAAAAAAAAAMCV0+78AAAA4eWz6vwAAAAAAAAAAAAAA5r20/r8AAADApEn1PwAAAAAAAAAAAAAAAFLN8T8AAACAR673PwAAAAAAAAAAAAAAwK6h/j8AAAAAaiXzPwAAAAAAAAAAAAAAAPq4w78AAADAMPTxPwAAAAAAAAAAAAAAGDFu+L8AAACA7ujhPwAAAAAAAAAAAAAAwEzT9r8AAACAdHX8PwAAAAAAAAAAAAAAAGhftj8AAAAAt9jVvwAAAAAAAAAAAAAAwAoj7r8AAACAC43xPwAAAAAAAAAAAAAAAHdzxr8AAAAA44TRPwAAAAAAAAAAAAAA3iXM/r8AAAAAXB3ePwAAAAAAAAAAAAAAAE6y3D8AAAAAY+/dPwAAAAAAAAAAAAAAQF5m/D8AAAAA40XnPwAAAAAAAAAAAAAAQKX74b8AAACArB7QvwAAAAAAAAAAAAAAgPpL6T8AAAAQRCX8vwAAAAAAAAAAAAAAgJxY5T8AAAAAdtflPwAAAAAAAAAAAAAAkBeJ8r8AAADwq7/3vwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "circular",
+   "name": "named",
+   "positions": {
+    "f64le": "AAAAAAAAAEBhZMHOw09qPgAAAAAAAAAABgAA6P//7z8pQzoGe7b7PwAAAAAAAAAA+///EwAA8L8xQzrmerb7PwAAAAAAAAAABAAA8P///795vXHGtOOAvgAAAAAAAAAAHgAAiP//779af+rrerb7vwAAAAAAAAAAFgAAqP//7z9af+rrerb7vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "shell",
+   "name": "named",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAoP//778AAAAAe7b7vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAgAAA8L8AAACgerb7PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "spiral",
+   "name": "named",
+   "positions": {
+    "f64le": "mCvOxm863b+6wjX5noP5vwAAAAAAAAAAJ0rXktNkzT+sayDGcoH1vwAAAAAAAAAA8HBHu2Um5T+NIArBkufkvwAAAAAAAAAArOaxEx1J5D9N55YvO6DTPwAAAAAAAAAAVwCLe/R/pD/ZhPVTzJD0PwAAAAAAAAAAMGIAjL+58b8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "named",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "named",
+   "positions": {
+    "f64le": "3kIVf/+u17/dtX+eVSfXvwAAAAAAAAAAAhRg6T1X6r+rNLIaSpJ+PwAAAAAAAAAAnBoZM1hCqT+reJBIe5fovwAAAAAAAAAAz7hZeA3o2D/PUHq/6WnyvwAAAAAAAAAAUNw5S7fs878nsD9IQBbTPwAAAAAAAAAAAAAAAAAAAEBd3DdvWpv/PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "circular",
+   "name": "named",
+   "positions": {
+    "f64le": "AAAAAAAAAEBhZMHOw09qPgAAAAAAAAAABgAA6P//7z8pQzoGe7b7PwAAAAAAAAAA+///EwAA8L8xQzrmerb7PwAAAAAAAAAABAAA8P///795vXHGtOOAvgAAAAAAAAAAHgAAiP//779af+rrerb7vwAAAAAAAAAAFgAAqP//7z9af+rrerb7vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "shell",
+   "name": "named",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAoP//778AAAAAe7b7vwAAAAAAAAAAAAAAoP//7z8AAAAAe7b7vwAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAAAAAAYP7/7z8AAABge7b7PwAAAAAAAAAAAAAAgAAA8L8AAACgerb7PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "spiral",
+   "name": "named",
+   "positions": {
+    "f64le": "mCvOxm863b+6wjX5noP5vwAAAAAAAAAAJ0rXktNkzT+sayDGcoH1vwAAAAAAAAAA8HBHu2Um5T+NIArBkufkvwAAAAAAAAAArOaxEx1J5D9N55YvO6DTPwAAAAAAAAAAVwCLe/R/pD/ZhPVTzJD0PwAAAAAAAAAAMGIAjL+58b8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "named",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAAAAAAgIlt1L8AAAAAZNitvwAAAAAAAAAAAAAAYZku/78AAAAA7NypvwAAAAAAAAAAAAAAgI9G/D8AAABAbXP2PwAAAAAAAAAAAAAAAHpv7T8AAADYdwr5vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "named",
+   "positions": {
+    "f64le": "92G3wyL9yb+oUsTbGqHRvwAAAAAAAAAAsgaG0FJG7b/HxeTGB9rUPwAAAAAAAAAA4OQlfgOq3z/m+Bj2547svwAAAAAAAAAA7IkFuByM0z8R0mxeOpTzvwAAAAAAAAAAfIiMwVz58r+uGxPrMdewPwAAAAAAAAAAYJy7dKIO+D8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "named",
+   "positions": {
+    "f64le": "4q2m7H7r2b+grfT9IbTDvwAAAAAAAAAA7GsJLhnSjb+iGq83GNnnvwAAAAAAAAAAq3KJ4bk26b9Lmxqd1THcPwAAAAAAAAAAXrXi00oc8r+GU1nvOG3uPwAAAAAAAAAADrS0yK641T+ftvUxUwf0vwAAAAAAAAAAAAAAAAAAAEAcEjFdo07oPwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "named",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAAAAAAAFyL078AAACAqKziPwAAAAAAAAAAAAAAAJL0z78AAAAAzxL5PwAAAAAAAAAAAAAAgKas/T8AAAAAx9bdvwAAAAAAAAAAAAAAgJ+r8j8AAAAAoJa9PwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "alone"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "circular",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "shell",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "spiral",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [],
+   "layout": "circular",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [],
+   "layout": "shell",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [],
+   "layout": "spiral",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "circular",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAEAAAADApXd3PgAAAAAAAAAAAAAAAAAAAMAAAADApXd3vgAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "shell",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "spiral",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAMDk59l5oFznvwAAAAAAAAAAAAAAAAAAAEDk59l5oFznPwAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAMAcDtUduPTTPwAAAAAAAAAAAAAAAAAAAEAcDtUduPTTvwAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "circular",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAEAAAADApXd3PgAAAAAAAAAAAAAAAAAAAMAAAADApXd3vgAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "shell",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAADApXeHvgAAAAAAAAAAAAAAAAAAAEAAAADApXeXPgAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "spiral",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAMDk59l5oFznvwAAAAAAAAAAAAAAAAAAAEDk59l5oFznPwAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 11
+   },
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAIHZ29L8AAADq6sD+vwAAAAAAAAAAAAAAAAXVwr8AAACAosrsPwAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 7
+   },
+   "name": "pair",
+   "positions": {
+    "f64le": "+v///////78IDtUduPTTPwAAAAAAAAAAAAAAAAAAAED8DdUduPTTvwAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "pair",
+   "positions": {
+    "f64le": "8HhmgCZG5L8AAAAAAAAAQAAAAAAAAAAA9nhmgCZG5D8AAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 0
+   },
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAABb+yD8AAAAAU4vrPwAAAAAAAAAAAAAAALNO2j8AAAAA7vrGPwAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "planar",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAMCrqqqqqqrqvwAAAAAAAAAAAAAAAAAAAECrqqqqqqrqvwAAAAAAAAAAAAAAAAAA8D9UVVVVVVXFPwAAAAAAAAAAAAAAAAAA4D9VVVVVVVXlPwAAAAAAAAAAAAAAAAAAAACqqqqqqqryPwAAAAAAAAAAAAAAAAAA+L9WVVVVVVXVvwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "planar",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAMCrqqqqqqrqvwAAAAAAAAAAAAAAAAAAAECrqqqqqqrqvwAAAAAAAAAAAAAAAAAA8D9UVVVVVVXFPwAAAAAAAAAAAAAAAAAA4D9VVVVVVVXlPwAAAAAAAAAAAAAAAAAAAACqqqqqqqryPwAAAAAAAAAAAAAAAAAA+L9WVVVVVVXVvwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "planar",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAMBVVVVVVVXlvwAAAAAAAAAAchzHcRzH8T9VVVVVVVXlvwAAAAAAAAAAmZmZmZmZ6T8XbMEWbMHWvwAAAAAAAAAAnvRJn/RJ3z8UbMEWbMGmvwAAAAAAAAAAFGzBFmzBxj8RERERERHRPwAAAAAAAAAAFBERERERwb/TJ33SJ33iPwAAAAAAAAAAHsdxHMdx3L8dx3Ecx3HsPwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "planar",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAMBVVVVVVVXlvwAAAAAAAAAAchzHcRzH8T9VVVVVVVXlvwAAAAAAAAAAmZmZmZmZ6T8XbMEWbMHWvwAAAAAAAAAAnvRJn/RJ3z8UbMEWbMGmvwAAAAAAAAAAFGzBFmzBxj8RERERERHRPwAAAAAAAAAAFBERERERwb/TJ33SJ33iPwAAAAAAAAAAHsdxHMdx3L8dx3Ecx3HsPwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "planar",
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAAAAAADovwAAAAAAAAAAAAAAAAAAAEAAAAAAAADovwAAAAAAAAAAAAAAAAAAAAAAAAAAAADQPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0PwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "planar",
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAAAAAADovwAAAAAAAAAAAAAAAAAAAEAAAAAAAADovwAAAAAAAAAAAAAAAAAAAAAAAAAAAADQPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD0PwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "planar",
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAAAMAYeqEXeqHnvwAAAAAAAAAAFDuxEzux47/VSq3USq3kPwAAAAAAAAAAllqplVqp1b+e2Imd2IntPwAAAAAAAAAAfuAHfuAH/j8YeqEXeqHnvwAAAAAAAAAAOHIjN3Ij97+d2Imd2IndvwAAAAAAAAAAG7mRG7mRyz8ZeqEXeqHXPwAAAAAAAAAA0Qu90Au98D8beqEXeqG3PwAAAAAAAAAA2Ymd2Imd6D8XeqEXeqHHvwAAAAAAAAAAIPiBH/iB3z8beqEXeqG3PwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "planar",
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAAAMAYeqEXeqHnvwAAAAAAAAAAFDuxEzux47/VSq3USq3kPwAAAAAAAAAAllqplVqp1b+e2Imd2IntPwAAAAAAAAAAfuAHfuAH/j8YeqEXeqHnvwAAAAAAAAAAOHIjN3Ij97+d2Imd2IndvwAAAAAAAAAAG7mRG7mRyz8ZeqEXeqHXPwAAAAAAAAAA0Qu90Au98D8beqEXeqG3PwAAAAAAAAAA2Ymd2Imd6D8XeqEXeqHHvwAAAAAAAAAAIPiBH/iB3z8beqEXeqG3PwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "planar",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAMBcVgyU8EbjvwAAAAAAAAAAJuGNps6v/T9cVgyU8EbjvwAAAAAAAAAA4LJioIQ32j+T8EZT59e+vwAAAAAAAAAAutHU+bWH7D+T8EZT59e+vwAAAAAAAAAA70ZT59ce8j+T8EZT59e+PwAAAAAAAAAAI5cVAyW84b9uNHV+7SHXPwAAAAAAAAAA/LWHXFYM1L9cVgyU8EbjPwAAAAAAAAAAlRUDJbzR5D9uNHV+7SHXvwAAAAAAAAAAyWXFQAlv9L+T8EZT59e+PwAAAAAAAAAASFPn1x5y6b9cVgyU8EbjPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "planar",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAMBcVgyU8EbjvwAAAAAAAAAAJuGNps6v/T9cVgyU8EbjvwAAAAAAAAAA4LJioIQ32j+T8EZT59e+vwAAAAAAAAAAutHU+bWH7D+T8EZT59e+vwAAAAAAAAAA70ZT59ce8j+T8EZT59e+PwAAAAAAAAAAI5cVAyW84b9uNHV+7SHXPwAAAAAAAAAA/LWHXFYM1L9cVgyU8EbjPwAAAAAAAAAAlRUDJbzR5D9uNHV+7SHXvwAAAAAAAAAAyWXFQAlv9L+T8EZT59e+PwAAAAAAAAAASFPn1x5y6b9cVgyU8EbjPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "planar",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "TGgvob2E9j8J7SW0l9DevwAAAAAAAAAAOI7jOI7j+L84juM4juPovwAAAAAAAAAAAAAAAAAAAEA4juM4juPovwAAAAAAAAAAHMdxHMdxzD8AAAAAAADwPwAAAAAAAAAAaC+hvYT2sr9MaC+hvYTmPwAAAAAAAAAAQnsJ7SW0178vob2E9hLaPwAAAAAAAAAAVVVVVVVV5b8cx3Ecx3G8PwAAAAAAAAAACe0ltJfQ7r9CewntJbTHvwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "planar",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "TGgvob2E9j8J7SW0l9DevwAAAAAAAAAAOI7jOI7j+L84juM4juPovwAAAAAAAAAAAAAAAAAAAEA4juM4juPovwAAAAAAAAAAHMdxHMdxzD8AAAAAAADwPwAAAAAAAAAAaC+hvYT2sr9MaC+hvYTmPwAAAAAAAAAAQnsJ7SW0178vob2E9hLaPwAAAAAAAAAAVVVVVVVV5b8cx3Ecx3G8PwAAAAAAAAAACe0ltJfQ7r9CewntJbTHvwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "planar",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAAAAAAMBvMEU+6wbjvwAAAAAAAAAA0LrBFPms67/CFPmsG0zhPwAAAAAAAAAAKfJZN5gi378cTJHPusHEPwAAAAAAAAAAp8hn3WCK/D9vMEU+6wbjvwAAAAAAAAAA7AZT5LNu8D8cTJHPusHEPwAAAAAAAAAAHEyRz7rB5D/CFPmsG0zhPwAAAAAAAAAAzbrBFPmsu7/QusEU+azLvwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "planar",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "AAAAAAAAAMBvMEU+6wbjvwAAAAAAAAAA0LrBFPms67/CFPmsG0zhPwAAAAAAAAAAKfJZN5gi378cTJHPusHEPwAAAAAAAAAAp8hn3WCK/D9vMEU+6wbjvwAAAAAAAAAA7AZT5LNu8D8cTJHPusHEPwAAAAAAAAAAHEyRz7rB5D/CFPmsG0zhPwAAAAAAAAAAzbrBFPmsu7/QusEU+azLvwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "planar",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "/////////7+Cl1PwcgruvwAAAAAAAAAAvVBio3gm/b/+OBg3ZFfovwAAAAAAAAAAe6HERvFM+r962tx9VaTivwAAAAAAAAAAOfIm6mlz97/s90KJjeLZvwAAAAAAAAAA90KJjeKZ9L/IdZgt4PjMvwAAAAAAAAAAtZPrMFvA8b/f7qsilbKovwAAAAAAAAAA58ibqKfN7b9YfkKclZ/APwAAAAAAAAAAY2pg75ga6L80/JdA6LXTPwAAAAAAAAAA3wslNopn4r88uQ6zBRzfPwAAAAAAAAAAtVrT+fZo2b8iu8KSEUHlPwAAAAAAAAAAWzu5DrMFzL+mGf5LIPTqPwAAAAAAAAAAKgUvp+DlpL8VvJyCl1PwPwAAAAAAAAAArQ+N9aGx/j+Cl1PwcgruvwAAAAAAAAAADDg+R95E/T9A6LWT6zDrvwAAAAAAAAAAyoig6lZr+j+8iXra3H3lvwAAAAAAAAAAiNkCjs+R9z9wVn5CnJXfvwAAAAAAAAAARiplMUi49D9omQfQfi/UvwAAAAAAAAAABHvH1MDe8T/AuCG7wpLBvwAAAAAAAAAAg5dT8HIK7j9BBS+n4OWkPwAAAAAAAAAA/zgYN2RX6D9gO7kOswXMPwAAAAAAAAAAe9rcfVWk4j+4WtP59mjZPwAAAAAAAAAA7/dCiY3i2T/gCyU2imfiPwAAAAAAAAAAzXWYLeD4zD9kamDvmBroPwAAAAAAAAAA9u6rIpWyqD/oyJuop83tPwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "planar",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "/////////7+Cl1PwcgruvwAAAAAAAAAAvVBio3gm/b/+OBg3ZFfovwAAAAAAAAAAe6HERvFM+r962tx9VaTivwAAAAAAAAAAOfIm6mlz97/s90KJjeLZvwAAAAAAAAAA90KJjeKZ9L/IdZgt4PjMvwAAAAAAAAAAtZPrMFvA8b/f7qsilbKovwAAAAAAAAAA58ibqKfN7b9YfkKclZ/APwAAAAAAAAAAY2pg75ga6L80/JdA6LXTPwAAAAAAAAAA3wslNopn4r88uQ6zBRzfPwAAAAAAAAAAtVrT+fZo2b8iu8KSEUHlPwAAAAAAAAAAWzu5DrMFzL+mGf5LIPTqPwAAAAAAAAAAKgUvp+DlpL8VvJyCl1PwPwAAAAAAAAAArQ+N9aGx/j+Cl1PwcgruvwAAAAAAAAAADDg+R95E/T9A6LWT6zDrvwAAAAAAAAAAyoig6lZr+j+8iXra3H3lvwAAAAAAAAAAiNkCjs+R9z9wVn5CnJXfvwAAAAAAAAAARiplMUi49D9omQfQfi/UvwAAAAAAAAAABHvH1MDe8T/AuCG7wpLBvwAAAAAAAAAAg5dT8HIK7j9BBS+n4OWkPwAAAAAAAAAA/zgYN2RX6D9gO7kOswXMPwAAAAAAAAAAe9rcfVWk4j+4WtP59mjZPwAAAAAAAAAA7/dCiY3i2T/gCyU2imfiPwAAAAAAAAAAzXWYLeD4zD9kamDvmBroPwAAAAAAAAAA9u6rIpWyqD/oyJuop83tPwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "planar",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [],
+   "layout": "planar",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "circular",
+   "layout_scale": 3.5,
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAADEB427bt//9fPgAAAAAAAAAAjC8Gyix1AUBFnn0HK+QFQAAAAAAAAAAArTfCkR7s6L8HsmZ0SEwLQAAAAAAAAAAAwqGV7SQ6CcCznx2GKEz4PwAAAAAAAAAAwqGV7SQ6CcDdnx0+KEz4vwAAAAAAAAAAbTfCAR/s6L8LsmZsSEwLwAAAAAAAAAAAvC8Gdix1AUApnn03K+QFwAAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "circular",
+   "layout_config": {
+    "center": [
+     1.0,
+     -0.5
+    ]
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAACEB427bt///fvwAAAAAAAAAAvj9xc9D5AUC9a0Z2wwTxPwAAAAAAAAAAC5e1rDfC4T9Rgr7ymzL3PwAAAAAAAAAATJZ6+nip6b++2owygYnXPwAAAAAAAAAATJZ6+nip6b9+pH4jYOL1vwAAAAAAAAAAMJe1bDfC4T8G+Mz0TZkDwAAAAAAAAAAA2j9xQ9D5AUCq7JDWYYIAwAAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "circular",
+   "layout_config": {
+    "dim": 3
+   },
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAEBENNaHJElSPgAAAAAAAAAAfH/i5qDz8z+9a0Z2wwT5PwAAAAAAAAAA6tGUppB73L9Rgr7ymzL/PwAAAAAAAAAAJks9fbzU/L9fbUaZwMTrPwAAAAAAAAAAJks9fbzU/L/8SP1GwMTrvwAAAAAAAAAAodGUJpF73L8M8JnpmzL/vwAAAAAAAAAAs3/ihqDz8z9T2SGtwwT5vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "shell",
+   "layout_config": {
+    "nlist": [
+     [
+      0
+     ],
+     [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ]
+    ]
+   },
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8L8AAADApXd3vgAAAAAAAAAAAAAAgKDz478AAADAwwTpvwAAAAAAAAAAAAAAwJF7zD8AAAAAnDLvvwAAAAAAAAAAAAAAoLzU7D8AAABgwMTbvwAAAAAAAAAAAAAAwLzU7D8AAADgv8TbPwAAAAAAAAAAAAAA4I57zD8AAAAgnDLvPwAAAAAAAAAAAAAAYKDz478AAADgwwTpPwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "shell",
+   "layout_config": {
+    "nlist": [
+     [
+      0
+     ],
+     [
+      1,
+      2,
+      3
+     ],
+     [
+      4,
+      5,
+      6,
+      7
+     ]
+    ],
+    "rotate": 0.3
+   },
+   "layout_scale": 1.25,
+   "name": "wheel8",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgEoC1j8AAACAQB3OPwAAAAAAAAAAAAAAgFkL2L8AAADAQBDHPwAAAAAAAAAAAAAAAHhIoD8AAACAwJbavwAAAAAAAAAAAAAAIIaT4D8AAAAAg+PkPwAAAAAAAAAAAAAAAIPj5L8AAAAghpPgPwAAAAAAAAAAAAAAQIaT4L8AAADgguPkvwAAAAAAAAAAAAAAIIPj5D8AAAAAhpPgvwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spiral",
+   "layout_config": {
+    "equidistant": true,
+    "resolution": 0.6
+   },
+   "name": "ladder24",
+   "positions": {
+    "f64le": "/ptkVSAIyT8IR3zj1jHpvwAAAAAAAAAAEzK3px8N4j9ubN6a8+bsvwAAAAAAAAAAjcXctqlV7j+Cqmd8GPrqvwAAAAAAAAAAZFW0Bw1s9D8ObEQPSD3kvwAAAAAAAAAA2DwlFNUO+D+XRb5XdRfUvwAAAAAAAAAABDvFzUCz+T8TLr1KEYqwPwAAAAAAAAAAWRFrA6JE+T9ME0A+JDndPwAAAAAAAAAADldpid3n9j+XdjEs20jqPwAAAAAAAAAAvHmGg2nq8j8tW0zE+QXyPwAAAAAAAAAAvN9YgR9m6z+JqewCbZP1PwAAAAAAAAAAWMVdyN7T3j/QdEIw2ZL3PwAAAAAAAAAALakaHQlStj8tmlQBM+33PwAAAAAAAAAAZAgISgk307/lsHKi86n2PwAAAAAAAAAAsrOWIXIC5b9MWMvky+nzPwAAAAAAAAAAj5+l+ALG7r+yKScJ8MHvPwAAAAAAAAAAfWgxOFsz878qrHQ6OKPlPwAAAAAAAAAAi8Tq2u3F9b/bx0MlyhnUPwAAAAAAAAAAho8CBY8B9788aRZzLiCzvwAAAAAAAAAA4L8DYCnf9r9YdrEBpCbevwAAAAAAAAAAAyW2JP9n9b+a3eCzkmzrvwAAAAAAAAAAK5f+vnuz8r+X4pGrXHTzvwAAAAAAAAAA1Qzo1oHJ7b/ESJCgJYn4vwAAAAAAAAAAJHwrKSlQ5L8DON58JsT8vwAAAAAAAAAAtIYS9DfB0r8AAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "planar",
+   "layout_scale": 0.75,
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAAAAA6L+RG7mRG7nRvwAAAAAAAAAAndiJndiJzb8/8AM/8APPPwAAAAAAAAAA8AM/8AM/wL92Yid2YifWPwAAAAAAAAAAXuiFXuiF5j+RG7mRG7nRvwAAAAAAAAAAqZVaqZVa4b91Yid2YifGvwAAAAAAAAAA00qt1EqttD+SG7mRG7nBPwAAAAAAAAAAuJEbuZEb2T+UG7mRG7mhPwAAAAAAAAAAYid2Yid20j+QG7mRG7mxvwAAAAAAAAAAF3qhF3qhxz+UG7mRG7mhPwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "random",
+   "layout_config": {
+    "seed": 5
+   },
+   "layout_scale": 3.0,
+   "name": "grid3",
+   "positions": {
+    "f64le": "AAAAsEuw+r8AAAAAj8sBQAAAAAAAAAAAAAAAgKsn/L8AAAAg5BcEQAAAAAAAAAAAAAAAAOjMsb8AAABAb3TlPwAAAAAAAAAAAAAAwPOG+T8AAAAAQkq8PwAAAAAAAAAAAAAAwNSB878AAAAwkPr9vwAAAAAAAAAAAAAA7NkfBMAAAACA6OP2PwAAAAAAAAAAAAAAAIqJ1r8AAAA8sGYAwAAAAAAAAAAAAAAAoKo8AkAAAAAADbD1vwAAAAAAAAAAAAAAIIV34L8AAAAgipPzvwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "k": 0.4,
+    "seed": 3
+   },
+   "layout_scale": 1.5,
+   "name": "grid3",
+   "positions": {
+    "f64le": "pI8NZTJx9z9h+cpjGoS4PwAAAAAAAAAAv5/Wt5yT5j/eBECQt1DqPwAAAAAAAAAAZXJQOfl8uL8Ek3kDWvn3PwAAAAAAAAAACxVOa8vO6T9yD0gR7B/nvwAAAAAAAAAAnAwwb0KMVj+dTZhTSg10vwAAAAAAAAAA9/vcrmLc6b+DAFIfJUDnPwAAAAAAAAAAAcnyZd1FuT8AAAAAAAD4vwAAAAAAAAAADs7V2Xuu5r+JgAtCU2DqvwAAAAAAAAAAdXashShv978CUB7Y0F23vwAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spring",
+   "layout_config": {
+    "center": [
+     0.5,
+     0.25
+    ],
+    "seed": 12
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "qnat3csJ1T96Bf4lu4W+PwAAAAAAAAAAQGA/zf8/pT+8QNJh5JTmvwAAAAAAAAAAjLT7Ubze5D/UArm0okjuPwAAAAAAAAAAzqTkgs9N378Ab0J4lVL0vwAAAAAAAAAA72hfAxIY2T9ztFwaJxXzvwAAAAAAAAAAsAGXz7D49D/xQtftrab3PwAAAAAAAAAA1A7Uy4Sjyj+Yt+XJ0//1PwAAAAAAAAAADu0jpwQ37L8AAAAAAAD8vwAAAAAAAAAAqj5umUBV+D+DAjWhasoAQAAAAAAAAAAAWlAgkr6q/j994qS8Kmr2PwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "tree",
+   "name": "path6",
+   "positions": {
+    "f64le": "VVVVVVVV5T9VVVVVVVXlvwAAAAAAAAAAVVVVVVVV5T9VVVVVVVXlPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAVVVVVVVV5b9VVVVVVVXlPwAAAAAAAAAAVVVVVVVV5b9VVVVVVVXlvwAAAAAAAAAAVVVVVVVV5b8AAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "root_vertex": 2,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "tree",
+   "layout_config": {
+    "orientation": "up",
+    "root_vertex": 2
+   },
+   "name": "path6",
+   "positions": {
+    "f64le": "VVVVVVVV5T9VVVVVVVXlPwAAAAAAAAAAVVVVVVVV5T9VVVVVVVXlvwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAVVVVVVVV5b9VVVVVVVXlvwAAAAAAAAAAVVVVVVVV5b9VVVVVVVXlPwAAAAAAAAAAVVVVVVVV5b8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAVVVVVVVV9T9VVVVVVVXlPwAAAAAAAAAAVVVVVVVV9b9VVVVVVVXlPwAAAAAAAAAAAAAAAAAAAEBVVVVVVVXlvwAAAAAAAAAAVVVVVVVV5T9VVVVVVVXlvwAAAAAAAAAAVVVVVVVV5b9VVVVVVVXlvwAAAAAAAAAAAAAAAAAAAMBVVVVVVVXlvwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAVVVVVVVV9b8AAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAVVVVVVVV9T9VVVVVVVXlPwAAAAAAAAAAVVVVVVVV9b9VVVVVVVXlPwAAAAAAAAAAAAAAAAAAAEBVVVVVVVXlvwAAAAAAAAAAVVVVVVVV5T9VVVVVVVXlvwAAAAAAAAAAVVVVVVVV5b9VVVVVVVXlvwAAAAAAAAAAAAAAAAAAAMBVVVVVVVXlvwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAVVVVVVVV9b8AAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "layout_config": {
+    "orientation": "up",
+    "root_vertex": 0
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAVVVVVVVV9T9VVVVVVVXlvwAAAAAAAAAAVVVVVVVV9b9VVVVVVVXlvwAAAAAAAAAAAAAAAAAAAEBVVVVVVVXlPwAAAAAAAAAAVVVVVVVV5T9VVVVVVVXlPwAAAAAAAAAAVVVVVVVV5b9VVVVVVVXlPwAAAAAAAAAAAAAAAAAAAMBVVVVVVVXlPwAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAVVVVVVVV9b8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ],
+    [
+     "b",
+     "d"
+    ]
+   ],
+   "layout": "tree",
+   "name": "named_tree",
+   "positions": {
+    "f64le": "AAAAAAAA4L8AAAAAAAAAQAAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "root_vertex": "root",
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "d"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ],
+    [
+     "b",
+     "d"
+    ]
+   ],
+   "layout": "tree",
+   "name": "named_tree",
+   "positions": {
+    "f64le": "AAAAAAAA4L8AAAAAAAAAQAAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "root_vertex": "root",
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "d"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ],
+    [
+     "b",
+     "d"
+    ]
+   ],
+   "layout": "tree",
+   "layout_config": {
+    "orientation": "up",
+    "root_vertex": "root"
+   },
+   "name": "named_tree",
+   "positions": {
+    "f64le": "AAAAAAAA4L8AAAAAAAAAwAAAAAAAAAAAAAAAAAAA8D8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "d"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "tree",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [],
+   "layout": "tree",
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [],
+   "layout": "tree",
+   "layout_config": {
+    "orientation": "up",
+    "root_vertex": 0
+   },
+   "name": "one",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     1,
+     3
+    ]
+   },
+   "vertices": [
+    0
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "tree",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "root_vertex": "u",
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "tree",
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "root_vertex": "u",
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "u",
+     "v"
+    ]
+   ],
+   "layout": "tree",
+   "layout_config": {
+    "orientation": "up",
+    "root_vertex": "u"
+   },
+   "name": "pair",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "vertices": [
+    "u",
+    "v"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "name": "tree10",
+   "positions": {
+    "f64le": "mpmZmZmZ6T+amZmZmZnZPwAAAAAAAAAAmpmZmZmZ6T+amZmZmZnZvwAAAAAAAAAAmpmZmZmZ2T80MzMzMzPzPwAAAAAAAAAANDMzMzMz8z80MzMzMzPzvwAAAAAAAAAAmpmZmZmZ2T80MzMzMzPzvwAAAAAAAAAAmpmZmZmZ2b8AAAAAAAAAQAAAAAAAAAAAAAAAAAAAAACamZmZmZnZPwAAAAAAAAAANDMzMzMz8z8AAAAAAAAAwAAAAAAAAAAAmpmZmZmZ2b80MzMzMzPzPwAAAAAAAAAANDMzMzMz8780MzMzMzPzPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "root_vertex": 5,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "layout_scale": 3.0,
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAEAAAAAAAADwPwAAAAAAAAAAAAAAAAAAAMAAAAAAAADwPwAAAAAAAAAAAAAAAAAACEAAAAAAAADwvwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwvwAAAAAAAAAAAAAAAAAA8L8AAAAAAADwvwAAAAAAAAAAAAAAAAAACMAAAAAAAADwvwAAAAAAAAAAAAAAAAAACEAAAAAAAAAIwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAIwAAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "layout_scale": {
+    "tuple": [
+     3.0,
+     1.5
+    ]
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAD4PwAAAAAAAAAAAAAAAAAAAEAAAAAAAADgPwAAAAAAAAAAAAAAAAAAAMAAAAAAAADgPwAAAAAAAAAAAAAAAAAACEAAAAAAAADgvwAAAAAAAAAAAAAAAAAA8D8AAAAAAADgvwAAAAAAAAAAAAAAAAAA8L8AAAAAAADgvwAAAAAAAAAAAAAAAAAACMAAAAAAAADgvwAAAAAAAAAAAAAAAAAACEAAAAAAAAD4vwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4vwAAAAAAAAAAAAAAAAAAAMAAAAAAAAD4vwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "layout_scale": {
+    "tuple": [
+     null,
+     1.5
+    ]
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAD4PwAAAAAAAAAAAAAAAAAA8D8AAAAAAADgPwAAAAAAAAAAAAAAAAAA8L8AAAAAAADgPwAAAAAAAAAAAAAAAAAA+D8AAAAAAADgvwAAAAAAAAAAAAAAAAAA4D8AAAAAAADgvwAAAAAAAAAAAAAAAAAA4L8AAAAAAADgvwAAAAAAAAAAAAAAAAAA+L8AAAAAAADgvwAAAAAAAAAAAAAAAAAA+D8AAAAAAAD4vwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4vwAAAAAAAAAAAAAAAAAA8L8AAAAAAAD4vwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "tree",
+   "layout_config": {
+    "vertex_spacing": {
+     "tuple": [
+      0.75,
+      1.25
+     ]
+    }
+   },
+   "name": "tree10",
+   "positions": {
+    "f64le": "AAAAAAAAAAAAAAAAAAD+PwAAAAAAAAAAAAAAAAAA6D8AAAAAAADkPwAAAAAAAAAAAAAAAAAA6L8AAAAAAADkPwAAAAAAAAAAAAAAAAAA8j8AAAAAAADkvwAAAAAAAAAAAAAAAAAA2D8AAAAAAADkvwAAAAAAAAAAAAAAAAAA2L8AAAAAAADkvwAAAAAAAAAAAAAAAAAA8r8AAAAAAADkvwAAAAAAAAAAAAAAAAAA8j8AAAAAAAD+vwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+vwAAAAAAAAAAAAAAAAAA6L8AAAAAAAD+vwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "root_vertex": 0,
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     "root",
+     "b"
+    ],
+    [
+     "root",
+     "a"
+    ],
+    [
+     "a",
+     "leaf"
+    ],
+    [
+     "b",
+     "c"
+    ],
+    [
+     "b",
+     "d"
+    ]
+   ],
+   "layout": "tree",
+   "layout_config": {
+    "orientation": "up",
+    "vertex_spacing": {
+     "tuple": [
+      1.0,
+      0.5
+     ]
+    }
+   },
+   "name": "named_tree",
+   "positions": {
+    "f64le": "AAAAAAAA0D8AAAAAAADQvwAAAAAAAAAAAAAAAAAA0D8AAAAAAADQPwAAAAAAAAAAAAAAAAAA0L8AAAAAAADovwAAAAAAAAAAAAAAAAAA6L8AAAAAAADQvwAAAAAAAAAAAAAAAAAA6D8AAAAAAADoPwAAAAAAAAAAAAAAAAAA0L8AAAAAAADoPwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "root_vertex": "a",
+   "vertices": [
+    "root",
+    "b",
+    "a",
+    "leaf",
+    "c",
+    "d"
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "partite",
+   "name": "grid3",
+   "partitions": [
+    [
+     0,
+     2,
+     4,
+     6,
+     8
+    ],
+    [
+     1,
+     3,
+     5,
+     7
+    ]
+   ],
+   "positions": {
+    "f64le": "HMdxHMdx3L8AAAAAAAAAwAAAAAAAAAAAchzHcRzH4T8AAAAAAAD4vwAAAAAAAAAAHMdxHMdx3L8AAAAAAADwvwAAAAAAAAAAchzHcRzH4T8AAAAAAADgvwAAAAAAAAAAHMdxHMdx3L8AAAAAAAAAAAAAAAAAAAAAchzHcRzH4T8AAAAAAADgPwAAAAAAAAAAHMdxHMdx3L8AAAAAAADwPwAAAAAAAAAAchzHcRzH4T8AAAAAAAD4PwAAAAAAAAAAHMdxHMdx3L8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "partite",
+   "name": "grid3",
+   "partitions": [
+    [
+     0,
+     1,
+     2
+    ],
+    [
+     3,
+     4,
+     5
+    ],
+    [
+     6,
+     7,
+     8
+    ]
+   ],
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAwAAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     5,
+     8
+    ]
+   ],
+   "layout": "partite",
+   "layout_scale": 3.0,
+   "name": "grid3",
+   "partitions": [
+    [
+     0,
+     1,
+     2
+    ],
+    [
+     3,
+     4,
+     5
+    ]
+   ],
+   "positions": {
+    "f64le": "AAAAAAAACMAAAAAAAAAIwAAAAAAAAAAAAAAAAAAACMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACMAAAAAAAAAIQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIQAAAAAAAAAAAAAAAAAAACEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAAAAAAAAAAACEAAAAAAAAAIwAAAAAAAAAAA",
+    "shape": [
+     9,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "partite",
+   "layout_config": {
+    "align": "horizontal"
+   },
+   "name": "tree10",
+   "partitions": [
+    [
+     0
+    ],
+    [
+     1,
+     2
+    ]
+   ],
+   "positions": {
+    "f64le": "AAAAAAAAAAARERERERHxvwAAAAAAAAAAVVVVVVVV1b+ZmZmZmZnZvwAAAAAAAAAAVVVVVVVV1T+ZmZmZmZnZvwAAAAAAAAAAAAAAAAAAAMARERERERHRPwAAAAAAAAAAVVVVVVVV9b8RERERERHRPwAAAAAAAAAAVVVVVVVV5b8RERERERHRPwAAAAAAAAAAAAAAAAAAAAARERERERHRPwAAAAAAAAAAVVVVVVVV5T8RERERERHRPwAAAAAAAAAAVVVVVVVV9T8RERERERHRPwAAAAAAAAAAAAAAAAAAAEARERERERHRPwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "partite",
+   "layout_config": {
+    "partitions": [
+     [
+      0,
+      3
+     ],
+     [
+      1,
+      2
+     ]
+    ]
+   },
+   "name": "k4",
+   "positions": {
+    "f64le": "AAAAAAAAAMAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "spectral",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAMAFcWsLv7D8vwAAAAAAAAAAUJmw0PVs979JRgLsoYzQPAAAAAAAAAAAUM2eXhQm4b8JcWsLv7D8PwAAAAAAAAAAVs2eXhQm4T8EcWsLv7D8PwAAAAAAAAAAU5mw0PVs9z9flV0OdfnSvAAAAAAAAAAA+f///////z8FcWsLv7D8vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ]
+   ],
+   "layout": "spectral",
+   "name": "path6",
+   "positions": {
+    "f64le": "AAAAAAAAAMAFcWsLv7D8vwAAAAAAAAAAUJmw0PVs979JRgLsoYzQPAAAAAAAAAAAUM2eXhQm4b8JcWsLv7D8PwAAAAAAAAAAVs2eXhQm4T8EcWsLv7D8PwAAAAAAAAAAU5mw0PVs9z9flV0OdfnSvAAAAAAAAAAA+f///////z8FcWsLv7D8vwAAAAAAAAAA",
+    "shape": [
+     6,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spectral",
+   "name": "tree10",
+   "positions": {
+    "f64le": "Q7SokU1yyL8kMMYx48vuPwAAAAAAAAAAtWWXG3+37r9SJygOXaPdPwAAAAAAAAAAvSI5efFm4z8dMMYx48vuPwAAAAAAAAAANZcpehuy9r+x50DV6dLovwAAAAAAAAAAo8rIsFUK8r9CMMYx48vuPwAAAAAAAAAA5xU2dVhS8z9QvCVHbmLivwAAAAAAAAAAmZ/CTE3K5j8AAAAAAAAAQAAAAAAAAAAAQPqTYbSo+r8vxq+KRcv5vwAAAAAAAAAANZcpehuy9j/zHKg6XRrzvwAAAAAAAAAANZcpehuy9j/zHKg6XRrzvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "spectral",
+   "name": "tree10",
+   "positions": {
+    "f64le": "Q7SokU1yyL8kMMYx48vuPwAAAAAAAAAAtWWXG3+37r9SJygOXaPdPwAAAAAAAAAAvSI5efFm4z8dMMYx48vuPwAAAAAAAAAANZcpehuy9r+x50DV6dLovwAAAAAAAAAAo8rIsFUK8r9CMMYx48vuPwAAAAAAAAAA5xU2dVhS8z9QvCVHbmLivwAAAAAAAAAAmZ/CTE3K5j8AAAAAAAAAQAAAAAAAAAAAQPqTYbSo+r8vxq+KRcv5vwAAAAAAAAAANZcpehuy9j/zHKg6XRrzvwAAAAAAAAAANZcpehuy9j/zHKg6XRrzvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "spectral",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "A53HUJX96z9jqa6m4n24vAAAAAAAAAAAA53HUJX96z9jqa6m4n24vAAAAAAAAAAAA53HUJX96z9jqa6m4n24vAAAAAAAAAAAybWV/C/+5L/+////////vwAAAAAAAAAAybWV/C/+5L8w7/yZeYLqvwAAAAAAAAAAvbWV/C/+5L807/yZeYLqPwAAAAAAAAAAwLWV/C/+5L8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "spectral",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "A53HUJX96z9jqa6m4n24vAAAAAAAAAAAA53HUJX96z9jqa6m4n24vAAAAAAAAAAAA53HUJX96z9jqa6m4n24vAAAAAAAAAAAybWV/C/+5L/+////////vwAAAAAAAAAAybWV/C/+5L8w7/yZeYLqvwAAAAAAAAAAvbWV/C/+5L807/yZeYLqPwAAAAAAAAAAwLWV/C/+5L8AAAAAAAAAQAAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spectral",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "hv///////z9GIennJC3/vwAAAAAAAAAAw32RjrrR/T/gTzJgmtL2vwAAAAAAAAAA6hofQjub+T8mo20PFbXgvwAAAAAAAAAAY1zfigGm8z92om0PFbXgPwAAAAAAAAAATUdB6vyz6D+RTzJgmtL2PwAAAAAAAAAAyYzJMf3Z0D8AIennJC3/PwAAAAAAAAAAFIvJMf3Z0L8ZIennJC3/PwAAAAAAAAAAn0ZB6vyz6L+7TzJgmtL2PwAAAAAAAAAANVzfigGm87/lom0PFbXgPwAAAAAAAAAABBsfQjub+b9dom0PFbXgvwAAAAAAAAAAB36RjrrR/b9oTzJgmtL2vwAAAAAAAAAAAAAAAAAAAMDDIOnnJC3/vwAAAAAAAAAAgf///////z9GIennJC3/vwAAAAAAAAAAv32RjrrR/T/eTzJgmtL2vwAAAAAAAAAA6BofQjub+T8go20PFbXgvwAAAAAAAAAAVlzfigGm8z9dom0PFbXgPwAAAAAAAAAATUdB6vyz6D+cTzJgmtL2PwAAAAAAAAAAvozJMf3Z0D8FIennJC3/PwAAAAAAAAAA/YrJMf3Z0L8JIennJC3/PwAAAAAAAAAArUZB6vyz6L/BTzJgmtL2PwAAAAAAAAAAO1zfigGm87/nom0PFbXgPwAAAAAAAAAABRsfQjub+b9com0PFbXgvwAAAAAAAAAAHn6RjrrR/b9yTzJgmtL2vwAAAAAAAAAA9////////7+1IOnnJC3/vwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spectral",
+   "name": "ladder24",
+   "positions": {
+    "f64le": "hv///////z9GIennJC3/vwAAAAAAAAAAw32RjrrR/T/gTzJgmtL2vwAAAAAAAAAA6hofQjub+T8mo20PFbXgvwAAAAAAAAAAY1zfigGm8z92om0PFbXgPwAAAAAAAAAATUdB6vyz6D+RTzJgmtL2PwAAAAAAAAAAyYzJMf3Z0D8AIennJC3/PwAAAAAAAAAAFIvJMf3Z0L8ZIennJC3/PwAAAAAAAAAAn0ZB6vyz6L+7TzJgmtL2PwAAAAAAAAAANVzfigGm87/lom0PFbXgPwAAAAAAAAAABBsfQjub+b9dom0PFbXgvwAAAAAAAAAAB36RjrrR/b9oTzJgmtL2vwAAAAAAAAAAAAAAAAAAAMDDIOnnJC3/vwAAAAAAAAAAgf///////z9GIennJC3/vwAAAAAAAAAAv32RjrrR/T/eTzJgmtL2vwAAAAAAAAAA6BofQjub+T8go20PFbXgvwAAAAAAAAAAVlzfigGm8z9dom0PFbXgPwAAAAAAAAAATUdB6vyz6D+cTzJgmtL2PwAAAAAAAAAAvozJMf3Z0D8FIennJC3/PwAAAAAAAAAA/YrJMf3Z0L8JIennJC3/PwAAAAAAAAAArUZB6vyz6L/BTzJgmtL2PwAAAAAAAAAAO1zfigGm87/nom0PFbXgPwAAAAAAAAAABRsfQjub+b9com0PFbXgvwAAAAAAAAAAHn6RjrrR/b9yTzJgmtL2vwAAAAAAAAAA9////////7+1IOnnJC3/vwAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     8,
+     9
+    ],
+    [
+     9,
+     10
+    ],
+    [
+     10,
+     11
+    ],
+    [
+     12,
+     13
+    ],
+    [
+     13,
+     14
+    ],
+    [
+     14,
+     15
+    ],
+    [
+     15,
+     16
+    ],
+    [
+     16,
+     17
+    ],
+    [
+     17,
+     18
+    ],
+    [
+     18,
+     19
+    ],
+    [
+     19,
+     20
+    ],
+    [
+     20,
+     21
+    ],
+    [
+     21,
+     22
+    ],
+    [
+     22,
+     23
+    ],
+    [
+     0,
+     12
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     14
+    ],
+    [
+     3,
+     15
+    ],
+    [
+     4,
+     16
+    ],
+    [
+     5,
+     17
+    ],
+    [
+     6,
+     18
+    ],
+    [
+     7,
+     19
+    ],
+    [
+     8,
+     20
+    ],
+    [
+     9,
+     21
+    ],
+    [
+     10,
+     22
+    ],
+    [
+     11,
+     23
+    ]
+   ],
+   "layout": "spectral",
+   "layout_scale": 3.0,
+   "name": "ladder24",
+   "positions": {
+    "f64le": "pP//////B0D02O6t22EHwAAAAAAAAAAAUh7t6ktdBkDouyXI8x0BwAAAAAAAAAAAL1SXcWw0A0C5dCSXnw/pvwAAAAAAAAAAlApPUAJ5/T+xcySXnw/pPwAAAAAAAAAAefWwr/2G8j+suyXI8x0BQAAAAAAAAAAALVOuyvtG2T/A2O6t22EHQAAAAAAAAAAAnlCuyvtG2b/S2O6t22EHQAAAAAAAAAAA9/Swr/2G8r/MuyXI8x0BQAAAAAAAAAAAUApPUAJ5/b9YdCSXnw/pPwAAAAAAAAAAQlSXcWw0A8CLcySXnw/pvwAAAAAAAAAAhR7t6ktdBsCOuyXI8x0BwAAAAAAAAAAAAAAAAAAACMCS2O6t22EHwAAAAAAAAAAAoP//////B0D02O6t22EHwAAAAAAAAAAATx7t6ktdBkDnuyXI8x0BwAAAAAAAAAAALlSXcWw0A0CwdCSXnw/pvwAAAAAAAAAAgApPUAJ5/T+LcySXnw/pPwAAAAAAAAAAefWwr/2G8j+1uyXI8x0BQAAAAAAAAAAAHFOuyvtG2T/E2O6t22EHQAAAAAAAAAAAfFCuyvtG2b/G2O6t22EHQAAAAAAAAAAAAfWwr/2G8r/QuyXI8x0BQAAAAAAAAAAAWApPUAJ5/b9adCSXnw/pPwAAAAAAAAAARFSXcWw0A8CKcySXnw/pvwAAAAAAAAAAlh7t6ktdBsCVuyXI8x0BwAAAAAAAAAAA+f//////B8CI2O6t22EHwAAAAAAAAAAA",
+    "shape": [
+     24,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAECA0m/rOytovgAAAAAAAAAAQaT/+6Dz8z+L3TdlwwT5PwAAAAAAAAAAhG58mZB73L/6w60JnDL/PwAAAAAAAAAAnAQRm7zU/L/b+dqNwMTrPwAAAAAAAAAAmtxbsLzU/L+9RmsuwMTrvwAAAAAAAAAAszg7M5F73L9AhnQCnDL/vwAAAAAAAAAAwiabwqDz8z/cVhOQwwT5vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     0
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "cycle7",
+   "positions": {
+    "f64le": "AAAAAAAAAEBj2/liGOF2vgAAAAAAAAAAKn51/aDz8z+9xOpqwwT5PwAAAAAAAAAA4IN9i5B73L+XKaUSnDL/PwAAAAAAAAAA6eg9orzU/L+DeSSAwMTrPwAAAAAAAAAAiQsSt7zU/L/d+cAiwMTrvwAAAAAAAAAAsb8zS5F73L9oXqQMnDL/vwAAAAAAAAAALMeG0aDz8z9bN7yIwwT5vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "k4",
+   "positions": {
+    "f64le": "axfQ/f///z9Ox6HILEhwPgAAAAAAAAAAb1U+8Nvuc74AAAAAAAAAQAAAAAAAAAAAQk9Q+////78gGKEnxid3vgAAAAAAAAAA/FP1xhNvcT6gZiD5////vwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "k4",
+   "positions": {
+    "f64le": "jxfQ/f///z/1+1LsLEhwPgAAAAAAAAAA/ek18Nvuc74AAAAAAAAAQAAAAAAAAAAAkU9Q+////78XJOLZxSd3vgAAAAAAAAAAazQO8RNvcT4VZyD5////vwAAAAAAAAAA",
+    "shape": [
+     4,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     5,
+     9
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "tree10",
+   "positions": {
+    "f64le": "Mb17zViXsr+46X0UlffGPwAAAAAAAAAAn+aC0wCcz7+Ck4chRgLwPwAAAAAAAAAA2TJNjKoYsT+PpkrFnuXkvwAAAAAAAAAAd3C+zihz7798nV9nU2H2PwAAAAAAAAAAFNDlSC071j8gAj5ejr75PwAAAAAAAAAAvq9isDii6D/wxDO1aI3yvwAAAAAAAAAADA+lVl/V5L/yTm2XBBjyvwAAAAAAAAAAM6O1s06/+b/8IDr48Pn9PwAAAAAAAAAAUlJ9G4276D8AAAAAAAAAwAAAAAAAAAAAYjPBjE+x+T8mqqjSzuLxvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "041aR46ixr6ZkL/Ox40IvgAAAAAAAAAAs9V1DrzU/D8COWM/vMTrPwAAAAAAAAAAB/mcJ5d73D+NHP0AnjL/PwAAAAAAAAAA5LgYX6Dz87/kJSvYwwT5PwAAAAAAAAAAAAAAAAAAAMA0HpAEzYhbPgAAAAAAAAAAc5nNaaDz879o44DPwwT5vwAAAAAAAAAAUVG78ZZ73D8nfO8DnjL/vwAAAAAAAAAA+TJsCLzU/D8sLjVYvMTrvwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "wheel8",
+   "positions": {
+    "f64le": "KJ37c+ATsr7URtci1oRAvgAAAAAAAAAA3eiAF6vU/D9YXrYjvsTrPwAAAAAAAAAAK4J+a5B73D/kUd03jjL/PwAAAAAAAAAArPgskY7z87/N6X6hvAT5PwAAAAAAAAAAAAAAAAAAAMBUNCn5hyRePgAAAAAAAAAAmwhjnI7z8797UGGXvAT5vwAAAAAAAAAA3OqxL5B73D9FNhk6jjL/vwAAAAAAAAAAaQSBEKvU/D+q1mo+vsTrvwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "two_comp",
+   "positions": {
+    "f64le": "e9cwBopr7j9aL+1S0u2zvwAAAAAAAAAAaliZzn388j8pj/kH3c73PwAAAAAAAAAAk4M47EFl0r/e3mqaYRrtPwAAAAAAAAAAAAAAAAAAAMBf7vY8mlPlPwAAAAAAAAAAExw4Hoyf77/cTSGjqCXHvwAAAAAAAAAA7v0uQopSpj8GX+/2Gw/wvwAAAAAAAAAA1/JmZj+E8T8RGijDLNP8vwAAAAAAAAAA",
+    "shape": [
+     7,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  {
+   "directed": true,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     0
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     5,
+     7
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     9
+    ],
+    [
+     8,
+     5
+    ],
+    [
+     9,
+     6
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "name": "petersen",
+   "positions": {
+    "f64le": "daaJ2bJA3b/KTZKSKln8vwAAAAAAAAAA8Pv9kZjs+z9EB2ajvP/kvwAAAAAAAAAAMXQZv9iU/D9wC0thZlDoPwAAAAAAAAAAOwlm9/eh1L8AAAAAAAAAQAAAAAAAAAAAR/y1PJ2E9r8aVgaMkDbFPwAAAAAAAAAATvw9hpcn/L/J+4Zfa+PzvwAAAAAAAAAAzyij9DIZ6T+ZTYvJzkz1PwAAAAAAAAAAje2Em3IY6z+O6xFUemL6vwAAAAAAAAAALs3qBFqE+L+JqXwDTw70PwAAAAAAAAAAe9m8i9U71D/MdoC6o1nIvwAAAAAAAAAA",
+    "shape": [
+     10,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ]
+  },
+  {
+   "directed": false,
+   "edges": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ],
+    [
+     0,
+     5
+    ],
+    [
+     0,
+     6
+    ],
+    [
+     0,
+     7
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     7,
+     1
+    ]
+   ],
+   "layout": "kamada_kawai",
+   "layout_scale": 3.0,
+   "name": "wheel8",
+   "positions": {
+    "f64le": "XuqDter50L5yrA/bVWoSvgAAAAAAAAAARmDYCo2fBUDAaoovjdP0PwAAAAAAAAAAxLq1XbFc5T9p1b2A9mUHQAAAAAAAAAAAVBWljnDt/b9rXCDiksMCQAAAAAAAAAAAAAAAAAAACMCmFmzDmaZkPgAAAAAAAAAAK2a0nnDt/b+OqqDbksMCwAAAAAAAAAAA/HxMNbFc5T8dnfOC9mUHwAAAAAAAAAAAOiZRBo2fBUCg4idCjdP0vwAAAAAAAAAA",
+    "shape": [
+     8,
+     3
+    ]
+   },
+   "vertices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ]
+  }
+ ],
+ "generator": "tests/parity/generators/graph_layouts.py",
+ "manim": "0.20.1"
+}
