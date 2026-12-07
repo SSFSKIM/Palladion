@@ -1,0 +1,164 @@
+// The tape compiler against S5's registered tolerance, on the CPU: the interpreter's
+// rules run in f32 by the CPU model (tape.h) at S5's sample points. The GPU test runs
+// the same tapes on the interpreter kernel.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdio>
+
+#include "check.h"
+#include "palladion/eval/testing/reference_exprs.h"
+#include "palladion/render/expr/tape.h"
+
+namespace pe = palladion::eval;
+using namespace palladion::render::expr;
+using palladion::render::expr::testing::GpuSample;
+
+namespace {
+
+/// The kernel's normal, in f32 as the GPU computes it (abi.h).
+GpuSample model_sample(const TapeResult& r, bool surface) {
+  GpuSample s;
+  s.p = r.p, s.du = r.du, s.dv = r.dv;
+  float d[3];
+  if (surface) {
+    d[0] = r.du[1] * r.dv[2] - r.du[2] * r.dv[1];
+    d[1] = r.du[2] * r.dv[0] - r.du[0] * r.dv[2];
+    d[2] = r.du[0] * r.dv[1] - r.du[1] * r.dv[0];
+  } else {
+    d[0] = r.du[0], d[1] = r.du[1], d[2] = r.du[2];
+  }
+  const float m = std::fmax(std::fabs(d[0]), std::fmax(std::fabs(d[1]), std::fabs(d[2])));
+  const bool ok = std::isfinite(d[0]) && std::isfinite(d[1]) && std::isfinite(d[2]) && m > 0;
+  float n[3];
+  for (int k = 0; k < 3; ++k) n[k] = d[k] / (ok ? m : 1.0f);
+  const float len = std::sqrt(n[0] * n[0] + (n[1] * n[1] + n[2] * n[2]));
+  for (int k = 0; k < 3; ++k) s.n[k] = ok ? n[k] / len : std::nanf("");
+  return s;
+}
+
+struct TapeRun {
+  Tape tape;
+  std::vector<GpuSample> out;
+};
+
+TapeRun run(const pe::testing::ReferenceExpr& e, const std::vector<std::array<double, 2>>& pts) {
+  std::string err;
+  auto l = lower(e.graph, e.outputs, e.params, err);
+  EXPECT_TRUE(l) << e.id << ": " << err;
+  auto t = compile_tape(*l, err);
+  EXPECT_TRUE(t) << e.id << ": " << err;
+  TapeRun r{*t, {}};
+  const std::vector<float> leaves(l->leaf_count, static_cast<float>(e.time));  // Time is the only leaf here
+  for (const auto& p : pts) {
+    const TapeResult tr = run_tape(t->words, static_cast<float>(p[0]), static_cast<float>(p[1]), leaves);
+    r.out.push_back(model_sample(tr, e.kind == pe::testing::Kind::Surface));
+  }
+  return r;
+}
+
+}  // namespace
+
+TEST(Tape, ReferenceExpressionsWithinS5Tolerance) {
+  for (const auto& e : pe::testing::reference_expressions()) {
+    const auto pts = pe::testing::sample_points(e);
+    const TapeRun r = run(e, pts);
+    const auto c = palladion::render::expr::testing::check(e, pts, r.out);
+    EXPECT_TRUE(c.ok()) << e.id << " " << e.name << ": " << c.json();
+    EXPECT_GT(c.pos_checked, 0) << e.id;
+    std::printf("%s tape %u instr %u regs %s\n", e.id.c_str(), r.tape.instructions, r.tape.registers, c.json().c_str());
+  }
+}
+
+// S5's mutation check: the tolerance is not vacuous. A position three tolerances off
+// is rejected on (nearly) every compared sample of every expression.
+TEST(Tape, ToleranceRejectsAnOffsetPosition) {
+  for (const auto& e : pe::testing::reference_expressions()) {
+    const auto pts = pe::testing::grid_points(e);
+    TapeRun r = run(e, pts);
+    for (GpuSample& s : r.out)
+      for (int k = 0; k < 3; ++k) {
+        const double w = e.kind == pe::testing::Kind::Plot ? e.hi[k] - e.lo[k] : e.extent;
+        s.p[k] += static_cast<float>(3 * palladion::render::expr::testing::kPosTol * w);
+      }
+    const auto c = palladion::render::expr::testing::check(e, pts, r.out);
+    EXPECT_GE(c.fail, (c.pos_checked - c.widened_pos) * 9 / 10) << e.id << ": " << c.json();
+    EXPECT_GT(c.fail, 0) << e.id;
+  }
+}
+
+TEST(Tape, LoopsAreInstructionsNotUnrolled) {
+  const auto t10 = run(pe::testing::epicycles(10), {}).tape;
+  const auto t200 = run(pe::testing::epicycles(200), {}).tape;
+  EXPECT_EQ(t10.instructions, t200.instructions);
+  EXPECT_LE(t200.registers, 16u);
+  bool begin = false, end = false;
+  for (std::uint32_t k = 1; k <= t200.instructions; ++k) {
+    const auto op = static_cast<TapeOp>(t200.words[4 * k] & 255u);
+    begin |= op == TapeOp::LoopBegin;
+    end |= op == TapeOp::LoopEnd;
+  }
+  EXPECT_TRUE(begin && end);
+  // The unrolled form of the same curve is a tape S5's way, proportional to the terms.
+  std::string err;
+  const auto u = pe::testing::epicycles(200, false);
+  const auto lu = lower(u.graph, u.outputs, u.params, err);
+  ASSERT_TRUE(lu) << err;
+  const auto tu = compile_tape(*lu, err);
+  ASSERT_TRUE(tu) << err;
+  EXPECT_GT(tu->instructions, 20 * t200.instructions);
+}
+
+TEST(Tape, EpicycleOf200TermsMatches) {
+  const auto e = pe::testing::epicycles(200);
+  const auto pts = pe::testing::sample_points(e);
+  const TapeRun r = run(e, pts);
+  const auto c = palladion::render::expr::testing::check(e, pts, r.out);
+  EXPECT_TRUE(c.ok()) << c.json();
+  // The loop and its unrolled form agree on the CPU model too.
+  const auto u = pe::testing::epicycles(200, false);
+  const TapeRun ru = run(u, pts);
+  EXPECT_TRUE(palladion::render::expr::testing::check(u, pts, ru.out).ok());
+}
+
+TEST(Tape, NestedLoopsAndSwappedStates) {
+  // sum_{i<3} sum_{j<4} (i + 1) * j * u, with an inner loop carrying i as a state, and a
+  // loop whose states swap each iteration.
+  pe::Builder b;
+  const auto u = b.param(0);
+  const auto outer = b.loop(3, {b.constant(0)}, [&](pe::E i, std::span<const pe::E> s) {
+    const auto inner = b.loop(4, {b.constant(0), i}, [&](pe::E j, std::span<const pe::E> t) {
+      return std::vector<pe::E>{t[0] + (t[1] + 1.0) * j * u, t[1]};
+    });
+    return std::vector<pe::E>{s[0] + inner[0]};
+  });
+  const auto swap = b.loop(5, {u, b.constant(2)}, [&](pe::E, std::span<const pe::E> s) {
+    return std::vector<pe::E>{s[1], s[0]};
+  });
+  std::string err;
+  const auto l = lower(b.graph, std::vector<std::uint32_t>{outer[0].id, swap[0].id, swap[1].id}, 1, err);
+  ASSERT_TRUE(l) << err;
+  const auto t = compile_tape(*l, err);
+  ASSERT_TRUE(t) << err;
+  const TapeResult r = run_tape(t->words, 0.5f, 0.0f, {});
+  EXPECT_FLOAT_EQ(r.p[0], (1 + 2 + 3) * (0 + 1 + 2 + 3) * 0.5f);
+  EXPECT_FLOAT_EQ(r.du[0], 36.0f);
+  EXPECT_FLOAT_EQ(r.p[1], 2.0f);  // odd number of swaps
+  EXPECT_FLOAT_EQ(r.p[2], 0.5f);
+  EXPECT_FLOAT_EQ(r.du[2], 1.0f);
+  EXPECT_FLOAT_EQ(r.du[1], 0.0f);
+}
+
+TEST(Tape, ZeroTripLoopKeepsItsInitialValues) {
+  pe::Builder b;
+  const auto u = b.param(0);
+  const auto r = b.loop(0, {u * 3.0}, [&](pe::E k, std::span<const pe::E> s) { return std::vector<pe::E>{s[0] + k}; });
+  std::string err;
+  const auto l = lower(b.graph, std::vector<std::uint32_t>{r[0].id, u.id, u.id}, 1, err);
+  ASSERT_TRUE(l) << err;
+  const auto t = compile_tape(*l, err);
+  ASSERT_TRUE(t) << err;
+  const TapeResult x = run_tape(t->words, 2.0f, 0.0f, {});
+  EXPECT_FLOAT_EQ(x.p[0], 6.0f);
+  EXPECT_FLOAT_EQ(x.du[0], 3.0f);
+}
