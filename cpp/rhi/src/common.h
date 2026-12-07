@@ -171,6 +171,10 @@ enum UseAccess : uint32_t {
     kAccHostRead = 1u << 11,
 };
 constexpr uint32_t kAccWrites = kAccShaderWrite | kAccColorWrite | kAccDepthWrite | kAccTransferWrite;
+constexpr uint32_t kAccAllDevice = (kAccHostRead - 1);  // every device access (every bit below the host's)
+// Every device stage the RHI records: a barrier's ALL_COMMANDS.
+constexpr uint32_t kUseAllDevice = kUseVertexInput | kUseVertexShader | kUseFragmentShader | kUseComputeShader |
+                                   kUseColorAttachment | kUseDepthAttachment | kUseCopy | kUseClear;
 
 // The state a texture must be in for a use (Vulkan maps it to an image layout).
 enum class TextureState : uint8_t { Sampled, Storage, ColorAttachment, DepthAttachment, DepthReadOnly, CopySrc, CopyDst };
@@ -255,12 +259,6 @@ struct SyncLocal {
     // The same for the other queue's reads, for writers on this queue: a wait on its batch `readWaitFor`.
     uint64_t readWaitFor = 0;
     uint32_t readWaitStages = 0;
-    // Textures with layouts: the layout changes on this queue, up to 2. A change is among the obligations (it stays
-    // one, as writes do). From the second on, an earlier change is outstanding for good: a barrier orders a change
-    // only by chaining through work run in its second scope after it, which no declaration of this resource shows
-    // (another resource's pass may run it after the barrier), so no destination is ever recorded as covered.
-    uint8_t layoutChanges = 0;
-    bool layoutOutstanding() const { return layoutChanges > 1; }
     bool covers(uint32_t stages, uint32_t access) const;
     void addVisible(uint32_t stages, uint32_t access);
 };

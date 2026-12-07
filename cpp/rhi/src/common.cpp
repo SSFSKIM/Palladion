@@ -630,22 +630,6 @@ uint8_t layoutClass(TextureState s) {
     return 4;
 }
 bool sameVulkanLayout(TextureState a, TextureState b) { return layoutClass(a) == layoutClass(b); }
-
-namespace {
-// Every stage that can use a texture in `s`'s layout, and the reads it can make there (shader stages read a
-// read-only or general layout; an attachment layout is loaded and stored; a copy layout is copied).
-Dependency layoutUsers(TextureState s) {
-    constexpr uint32_t kShaders = kUseVertexShader | kUseFragmentShader | kUseComputeShader;
-    switch (layoutClass(s)) {
-        case 0: return {0, 0, kShaders | kUseDepthAttachment, kAccShaderRead | kAccDepthRead};
-        case 1: return {0, 0, kShaders, kAccShaderRead | kAccShaderWrite};
-        case 2:
-            return {0, 0, kUseColorAttachment | kUseDepthAttachment,
-                    kAccColorRead | kAccColorWrite | kAccDepthRead | kAccDepthWrite};
-        default: return {0, 0, kUseCopy, kAccTransferRead | kAccTransferWrite};
-    }
-}
-}  // namespace
 bool noLayouts(TextureState, TextureState) { return true; }
 
 Texture* mergeUses(std::vector<Use>& uses) {
@@ -738,30 +722,24 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         t.fromUndefined = !st.initialized || u.discard;
         t.from = st.state;
         t.to = u.state;
-        bool waited = false;
-        t.dep = consume(st, q, batch, u.stages, u.access, true, o, out, &waited);
-        if (waited) t.dep.srcStages |= u.stages;  // after a wait, from the wait's stages
-        // The change's second scope is every stage that can use the new layout, so a later use of it at another stage
-        // is ordered after the change by the change's own barrier, whether or not this use's stage runs anything (a
-        // transition is in no stage, so no later barrier from this use's stage would order it).
-        const Dependency users = layoutUsers(u.state);
-        t.dep.dstStages |= users.dstStages;
-        t.dep.dstAccess |= users.dstAccess;
+        // A layout change is a full memory barrier on its queue: from every device stage and write, to every device
+        // stage and access. Everything earlier on the queue then happens-before the change and everything later, and
+        // is visible to it (a transition is in no stage, so only its own barrier's second scope orders it before later
+        // work; a full one orders it before all of it). consume() adds the waits on the other queue.
+        t.dep = consume(st, q, batch, u.stages, u.access, true, o, out);
+        t.dep.srcStages = kUseAllDevice, t.dep.srcAccess = kAccWrites;
+        t.dep.dstStages = kUseAllDevice, t.dep.dstAccess = kAccAllDevice;
         out.transitions.push_back(t);
-        // The change's barrier covers a later use only if it orders every obligation before it. It does not order an
-        // earlier layout change on this queue (a change is in no stage, and two changes order no other command
-        // between them), so after one, no stage is covered: not the wider scope, nor the declared stage.
-        if (L.layoutChanges < 2) ++L.layoutChanges;
-        const bool alone = !L.layoutOutstanding();
-        // The change is a write: later users wait for it, from its whole second scope. A change is in no stage, so a
-        // later barrier orders it only by chaining through work that ran in that scope after it; waiting from the
-        // whole scope chains through any such work, whichever resource it touched (a later change too, whose own
-        // first scope then orders this one before it).
-        produce(L, u.stages | users.dstStages, u.write ? u.access : 0u, batch, o);
+        // This queue's obligations restart from the change: the change itself, a write (its batch is what the other
+        // queue waits for, and that wait covers everything earlier here), covered for every later use here unless
+        // this use writes (its own write comes after the barrier: later users wait for it).
+        L.writeStages = L.writeAccess = L.readStages = 0;
+        L.readBatch = 0;
+        produce(L, u.stages, u.write ? u.access : 0u, batch, o);
         if (!u.write) {
+            L.addVisible(kUseAllDevice, kAccAllDevice);
             L.readStages |= u.stages;
             L.readBatch = batch;
-            if (alone) L.addVisible(u.stages | users.dstStages, u.access | users.dstAccess);
         }
     } else {
         const Dependency d = consume(st, q, batch, u.stages, u.access, u.write, o, out);
@@ -811,7 +789,7 @@ Dependency consume(SyncLocal& L, uint32_t stages, uint32_t access, bool write, u
             d.srcStages = L.writeStages;
             d.srcAccess = L.writeAccess;
             if (!inScope) L.scope = o.scope, L.visibleCount = 0;
-            if (!L.layoutOutstanding()) L.addVisible(stages, access);  // (SyncLocal::layoutChanges)
+            L.addVisible(stages, access);
         }
     }
     L.readStages |= stages;

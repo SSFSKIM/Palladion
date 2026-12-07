@@ -413,6 +413,11 @@ std::vector<Violation> check(const Program& p) {
                      : Y.op.write ? Violation::WriteAfterWrite
                                   : Violation::WriteAfterRead;
             v.earlier = end(Y), v.later = end(X);
+            for (int z = 0; z < n && !v.orderable; ++z) {
+                const Node& Z = g.nodes[z];
+                v.orderable = Z.kind == Node::Operation && Z.queue == X.queue && Z.pos < X.pos && !samePass(Z, X) &&
+                              g.before(y, z);
+            }
             if (!g.before(y, x)) {
                 v.unordered = true;
                 v.what = name(Y) + " does not happen-before " + name(X);

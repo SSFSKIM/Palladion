@@ -199,7 +199,8 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     Derived w = pass({textureUse(&t, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true, TextureState::Storage)});
     ASSERT_EQ(w.transitions.size(), 1u);
     EXPECT_TRUE(w.transitions[0].fromUndefined);
-    EXPECT_EQ(w.transitions[0].dep.srcStages, 0u) << "nothing to wait for";
+    // Every layout change is a full memory barrier on its queue (common.cpp, deriveOne).
+    EXPECT_EQ(w.transitions[0].dep.srcStages, uint32_t(kUseAllDevice));
     Derived r = pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)});
     ASSERT_EQ(r.transitions.size(), 1u);
     EXPECT_TRUE(r.memory.empty()) << "the layout change carries the dependency";
@@ -207,31 +208,21 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     EXPECT_FALSE(tr.fromUndefined);
     EXPECT_EQ(tr.from, TextureState::Storage);
     EXPECT_EQ(tr.to, TextureState::Sampled);
-    // From the first change's whole second scope (the general layout's users), through which it is ordered.
-    EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader));
-    EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccShaderWrite));
-    // Its second scope is every stage that can use the read-only layout.
-    EXPECT_EQ(tr.dep.dstStages,
-              uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
-    EXPECT_EQ(tr.dep.dstAccess & kAccShaderRead, uint32_t(kAccShaderRead));
-    // That orders a later reader after this change, but not after the first one (the change to the general layout),
-    // which no barrier orders except through work that ran in its second scope after it: every later reader keeps a
-    // barrier from the changes' second scopes, at the change's own stage too, and again after a barrier (work of
-    // another resource may run in that scope after it).
-    for (const uint32_t stage : {kUseComputeShader, kUseFragmentShader, kUseFragmentShader}) {
-        Derived c = pass({textureUse(&t, stage, kAccShaderRead, false, TextureState::Sampled)});
-        ASSERT_EQ(c.memory.size(), 1u);
-        EXPECT_EQ(c.memory[0].srcStages,
-                  uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
-    }
+    EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseAllDevice));
+    EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccWrites));
+    EXPECT_EQ(tr.dep.dstStages, uint32_t(kUseAllDevice));
+    EXPECT_EQ(tr.dep.dstAccess, uint32_t(kAccAllDevice));
+    // So every later use on this queue, at any stage, is ordered after both changes and sees every earlier write.
+    for (const uint32_t stage : {kUseComputeShader, kUseFragmentShader, kUseVertexShader})
+        EXPECT_FALSE(pass({textureUse(&t, stage, kAccShaderRead, false, TextureState::Sampled)}).barrier());
 }
 
-TEST_F(Sync, AFirstLayoutChangesWiderScopeCoversLaterUses) {
+TEST_F(Sync, ALayoutChangeCoversEveryLaterUseOnItsQueue) {
     Tex u;
     Derived r = pass({textureUse(&u, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)});
     ASSERT_EQ(r.transitions.size(), 1u);
     EXPECT_FALSE(pass({textureUse(&u, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)}).barrier())
-        << "the only change orders every obligation before it";
+        << "the change's full barrier orders everything before it before everything after it";
 }
 
 TEST_F(Sync, WithoutLayoutsATextureIsLikeABuffer) {
@@ -250,9 +241,7 @@ TEST_F(Sync, AClearedAttachmentDiscardsTheOldContents) {
                                  TextureState::ColorAttachment, true)});
     ASSERT_EQ(d.transitions.size(), 1u);
     EXPECT_TRUE(d.transitions[0].fromUndefined);
-    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader |
-                                                       kUseColorAttachment | kUseDepthAttachment))
-        << "after the earlier changes' second scopes, and so the write and its readers";
+    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseAllDevice)) << "after the earlier write and its readers";
 }
 
 TEST_F(Sync, MergedUsesOfOneTexture) {
@@ -294,8 +283,7 @@ TEST_F(Sync, ALayoutChangeAfterAQueueWaitChainsFromTheWait) {
     ASSERT_EQ(c.waits.size(), 1u);
     ASSERT_EQ(c.transitions.size(), 1u);
     EXPECT_FALSE(c.transitions[0].fromUndefined);
-    EXPECT_EQ(c.transitions[0].dep.srcStages, uint32_t(kUseCopy)) << "the wait's stages, so the change follows it";
-    EXPECT_EQ(c.transitions[0].dep.srcAccess, 0u);
+    EXPECT_TRUE(c.transitions[0].dep.srcStages & kUseCopy) << "the wait's stages, so the change follows it";
 }
 
 TEST_F(Sync, ALayoutChangeWaitsForTheOtherQueuesReads) {

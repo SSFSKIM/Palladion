@@ -181,13 +181,19 @@ public:
     int idleComputeSample();  // a compute pass that dispatches nothing
     int computeSample();
     int depthWrite();  // a render pass that tests and writes the depth attachment
+    // A compute pass that samples the colour texture through a resource table whose first declaration is past: the
+    // use is declared only with `declared` (rhi.h: no later use through a table is tracked).
+    int tableSample(bool declared);
+    int idleNativeCopySource();  // an empty native pass declaring the colour texture a copy source
+    int clearOther();            // a render pass that clears the other colour texture and draws nothing
+    int copyColor(int b);        // the colour texture copied into buffer b
     int upload(int r);  // r: a buffer, or 2 for the colour texture
     void submit();
     int observe(int through);  // the event it adds
     const sc::Program& recorded() const { return program; }
 
 private:
-    static constexpr int kColor = 2, kDepth = 3;  // resources: buffers 0 and 1, then the two textures
+    static constexpr int kColor = 2, kDepth = 3, kOther = 4;  // resources: buffers 0 and 1, then the textures
     const Config cfg;
     const bool vk;
     // splitmix64, mapped to choices by integer arithmetic: the same recording for a seed on every standard library
@@ -202,6 +208,7 @@ private:
     sc::Program program;
     CBuf buf[2];
     CTex color, depth;
+    CTex other;  // a second colour texture, for the recordings by hand
     bool texStorage = false;  // the colour texture has storage usage: shaders read and write it in one state
     bool exact = false;       // a recording by hand: no random trace
 
@@ -237,6 +244,7 @@ private:
         Use use;
         int resource;
         std::vector<Place> places;
+        bool declared = true;  // false: touched without a declaration (a table's element after its first, rhi.h)
     };
 
     bool coin(double p) { return double(next() >> 11) * 0x1.0p-53 < p; }
@@ -292,7 +300,8 @@ void Recording::barriers(std::vector<sc::Command>& cmds, const Derived& d, std::
 // then, for each stage that ran and touched no resource, its work alone (no access, but it links chains).
 void Recording::pass(std::vector<Part> parts, uint32_t ran, bool opaque) {
     std::vector<Use> uses;
-    for (const Part& p : parts) uses.push_back(p.use);
+    for (const Part& p : parts)
+        if (p.declared) uses.push_back(p.use);
     EXPECT_EQ(mergeUses(uses), nullptr);
     Derived d;
     derive(d, uses, open->queue, open->id, true, same(), stateOf, ordering(++scopes));
@@ -788,6 +797,30 @@ int Recording::computeSample() {
          kComputeShading);
     return passes;
 }
+int Recording::tableSample(bool declaredUse) {
+    Part p{declared(&color, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled), kColor,
+           {shaderPlace(kComputeShading, false, false, false)}};
+    p.declared = declaredUse;
+    pass({p}, kComputeShading);
+    return passes;
+}
+int Recording::idleNativeCopySource() {
+    pass({{copySourceUse(&color), kColor, {place(kTransfer, sc::vk::Copy, sc::vk::TransferRead, 0, sc::mtl::Blit)}}}, 0,
+         true);
+    return passes;
+}
+int Recording::clearOther() {
+    pass({{declared(&other, kUseColorAttachment, kAccColorWrite, true, TextureState::ColorAttachment, true), kOther,
+           {place(kColorOutput, sc::vk::ColorAttachmentOutput, 0, sc::vk::ColorAttachmentWrite, sc::mtl::Fragment)}}},
+         kColorOutput);
+    return passes;
+}
+int Recording::copyColor(int b) {
+    pass({{copySourceUse(&color), kColor, {place(kTransfer, sc::vk::Copy, sc::vk::TransferRead, 0, sc::mtl::Blit)}},
+          {copyDestinationUse(&buf[b]), b, {place(kTransfer, sc::vk::Copy, 0, sc::vk::TransferWrite, sc::mtl::Blit)}}},
+         kTransfer);
+    return passes;
+}
 int Recording::depthWrite() {
     pass({{declared(&depth, kUseDepthAttachment, kAccDepthRead | kAccDepthWrite, true, TextureState::DepthAttachment),
            kDepth,
@@ -1137,35 +1170,25 @@ Outcome judge(const Config& c, uint32_t seed) {
 
 // A transition finding of the shape the model's V2b leaves open (the V2b paragraph, task-4 report): the earlier end is
 // a layout transition T1; another transition of the same image follows it on that queue before the later end; and no
-// work runs on that queue in T1's second scope (its stages and the logically later ones) after T1 and before the later
-// end, outside the later end's own pass (where no barrier can go). T1 and the later transition order each other only,
-// so nothing a barrier could chain through ran after T1: no legal barrier orders T1 before the later use. Every other
-// finding is direct: some barrier would have ordered it, and the derivation left it unordered.
+// barrier before the later end could order the pair: no operation that the model orders after T1 (by any chain,
+// semaphores included) precedes the later end on its queue outside its own pass (Violation::orderable). Every other
+// finding is direct: a barrier would have ordered it (or, with no later transition, T1's own barrier's second scope),
+// and the derivation left it unordered.
 bool throughALaterTransition(const sc::Program& p, const sc::Violation& v) {
-    if (!v.earlier.transition) return false;
-    using namespace sc::vk;
-    const uint32_t order[] = {VertexInput, VertexShader, EarlyFragmentTests, FragmentShader, LateFragmentTests,
-                              ColorAttachmentOutput};  // sync_model.cpp's kGraphicsOrder
-    uint32_t scope = p.events[size_t(v.earlier.event)].submission.commands[size_t(v.earlier.command)].barrier.dstStages;
-    for (int i = 0; i < 6; ++i)
-        if (scope & order[i])
-            for (int j = i + 1; j < 6; ++j) scope |= order[j];
+    if (!v.earlier.transition || v.orderable) return false;
     const std::pair<int, int> from{v.earlier.event, v.earlier.command}, to{v.later.event, v.later.command};
-    bool hidden = false;
     for (int e = v.earlier.event; e <= v.later.event; ++e) {
         const sc::Event& ev = p.events[size_t(e)];
         if (ev.kind != sc::Event::Submit || ev.submission.queue != v.earlier.queue) continue;
         const auto& cmds = ev.submission.commands;
         for (int c = 0; c < int(cmds.size()); ++c) {
             const std::pair<int, int> at{e, c};
-            if (!(from < at && at < to)) continue;
             const sc::Command& x = cmds[size_t(c)];
-            if (x.kind == sc::Command::Sync && x.barrier.image == v.earlier.resource) hidden = true;
-            const bool ownPass = x.op.pass != 0 && x.op.pass == v.later.pass;
-            if (x.kind == sc::Command::Access && (x.op.stage & scope) && !ownPass) return false;
+            if (x.kind == sc::Command::Sync && x.barrier.image == v.earlier.resource && from < at && at < to)
+                return true;
         }
     }
-    return hidden;
+    return false;
 }
 
 const Config kVulkan{sc::Api::Vulkan, false}, kVulkanCopy{sc::Api::Vulkan, true}, kMetal{sc::Api::Metal, false};
@@ -1180,7 +1203,7 @@ TEST(SyncCheck, EveryHazardOfTheDerivationIsOrdered) {
         Config config;
         int findings;
     };
-    const Pin pins[] = {{kVulkan, 427}, {kVulkanCopy, 391}, {kMetal, 0}};
+    const Pin pins[] = {{kVulkan, 0}, {kVulkanCopy, 0}, {kMetal, 0}};
     for (const Pin& pin : pins) {
         const Config& c = pin.config;
         int transitions = 0, programs = 0;
@@ -1272,7 +1295,7 @@ TEST(SyncTransitions, AWiderScopeCoversALaterUseOnlyWithoutAnEarlierChange) {
     }
 }
 
-TEST(SyncTransitions, AfterASecondChangeNoStageIsCovered) {
+TEST(SyncTransitions, RoundTwosReprosAreOrdered) {
     // The branch review's repros (round 2): upload the colour texture; an empty native pass declares it a colour
     // attachment; another declares it for a compute sample; (an empty compute pass samples it;) a depth attachment is
     // written; compute samples the colour texture. The first change is ordered before the read only through the depth
@@ -1296,27 +1319,72 @@ TEST(SyncTransitions, AfterASecondChangeNoStageIsCovered) {
 }
 
 TEST(SyncTransitions, TheSweepCallsAFindingABarrierWouldFixDirect) {
-    // Round 2's repro with the barrier before the final read taken out, as the derivation recorded it before the fix:
-    // the depth work ran in the first change's second scope after it, so a barrier would order the read, and the
-    // sweep must call the finding direct although a second change lies between.
-    Recording r(kVulkan, 0);
-    r.begin(false);
-    r.upload(2);
-    r.idleNativeColorAttachment();
-    r.idleNativeComputeSample();
-    r.depthWrite();
-    r.computeSample();
-    r.submit();
-    sc::Program p = r.recorded();
-    auto& cmds = p.events.back().submission.commands;
-    auto last = std::find_if(cmds.rbegin(), cmds.rend(), [](const sc::Command& c) {
-        return c.kind == sc::Command::Sync && c.barrier.image < 0;
-    });
-    ASSERT_NE(last, cmds.rend()) << sc::describe(p);
-    cmds.erase(std::next(last).base());
-    const std::vector<sc::Violation> v = sc::check(p);
-    ASSERT_FALSE(v.empty()) << sc::describe(p);
-    for (const sc::Violation& x : v) EXPECT_FALSE(throughALaterTransition(p, x)) << x.what << "\n" << sc::describe(p);
+    // Programs by hand, whatever the derivation records. A colour texture (2) is uploaded, changes layout for a
+    // colour attachment (T1, second scope the attachment stages) and for a compute sample (T2) with nothing run.
+    auto uploadAndTwoChanges = [] {
+        return std::vector<sc::Command>{
+            vkWrite(2, Copy, TransferWrite),
+            vkImageBarrier(2, Copy, TransferWrite, ColorAttachmentOutput | EarlyFragmentTests | LateFragmentTests,
+                           ColorAttachmentRead | ColorAttachmentWrite),
+            vkImageBarrier(2, 0, 0, ComputeShader, ShaderSampledRead)};
+    };
+    auto expectDirect = [](const sc::Program& p, const char* what) {
+        const std::vector<sc::Violation> v = sc::check(p);
+        bool transition = false;
+        for (const sc::Violation& x : v) {
+            transition = transition || x.earlier.transition;
+            EXPECT_FALSE(throughALaterTransition(p, x)) << what << ": " << x.what << "\n" << sc::describe(p);
+        }
+        EXPECT_TRUE(transition) << what << ": no finding from T1\n" << sc::describe(p);
+    };
+    {  // Round 2: depth work runs in T1's second scope; the compute sample has no barrier after it.
+        std::vector<sc::Command> c = uploadAndTwoChanges();
+        c.push_back(vkWrite(3, EarlyFragmentTests, DepthStencilWrite));
+        c.push_back(vkRead(2, ComputeShader, ShaderSampledRead));
+        expectDirect(sc::Program{sc::Api::Vulkan, {submission(0, c)}}, "work in the scope");
+    }
+    {  // Round 3: T1 reaches a copy on the main queue through the copy queue's wait and signal (semaphores), outside
+       // T1's stages; the sample after it has no barrier.
+        expectDirect(sc::Program{sc::Api::Vulkan,
+                                 {submission(0, uploadAndTwoChanges()), submission(1, {}, {{0, Copy}}),
+                                  submission(0, {vkWrite(0, Copy, TransferWrite), vkRead(2, ComputeShader,
+                                                                                          ShaderSampledRead)},
+                                             {{1, Copy}})}},
+                     "a semaphore chain");
+    }
+}
+
+TEST(SyncTransitions, RoundThreesReprosAreOrdered) {
+    // The branch review's repros (round 3), on Vulkan and with the copy queue. A table: upload the colour texture; an
+    // empty native pass declares it a colour attachment; an empty compute pass declares the table that holds it; a
+    // depth attachment is written; compute samples it through the table, undeclared (Vulkan's table cache).
+    for (const Config& c : {kVulkan, kVulkanCopy}) {
+        Recording r(c, 0);
+        r.begin(false);
+        r.upload(2);
+        r.idleNativeColorAttachment();
+        r.idleComputeSample();
+        r.depthWrite();
+        r.tableSample(false);
+        r.submit();
+        const std::vector<sc::Violation> v = sc::check(r.recorded());
+        EXPECT_TRUE(v.empty()) << "table: " << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
+    }
+    // A copy: upload the colour texture; an empty compute pass samples it; an empty native pass declares it a copy
+    // source; another colour texture is cleared without a draw (work in the first change's second scope, at a stage
+    // logically later than the ones it names); the colour texture is copied.
+    for (const Config& c : {kVulkan, kVulkanCopy}) {
+        Recording r(c, 0);
+        r.begin(false);
+        r.upload(2);
+        r.idleComputeSample();
+        r.idleNativeCopySource();
+        r.clearOther();
+        r.copyColor(0);
+        r.submit();
+        const std::vector<sc::Violation> v = sc::check(r.recorded());
+        EXPECT_TRUE(v.empty()) << "copy: " << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
+    }
 }
 
 TEST(SyncMutationWitness, SecondReaderUnordered) {

@@ -148,6 +148,11 @@ struct Violation {
     Class cls = Hazard;
     Kind kind = ReadAfterWrite;
     bool unordered = true;  // false: ordered, but the write is not made visible
+    // Some operation that the earlier end happens-before (through any chain: barriers, semaphores, the host) precedes
+    // the later end on the later end's queue, outside the later end's pass. A barrier recorded just before the later
+    // end, from that operation's stage to the later end's, with the access masks, would then order the pair and make
+    // the write visible.
+    bool orderable = false;
     End earlier, later;
     std::string what;
 };
