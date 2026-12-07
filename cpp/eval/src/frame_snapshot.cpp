@@ -17,6 +17,8 @@
 //   out as PathGeometry, by its hash; a path evaluated for the frame (a curve) inline.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
+//   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
+//   roughness.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -282,6 +284,11 @@ class Realizer {
     d->material->emission = std::make_unique<S::Vec3f>(f32(emission[0]), f32(emission[1]), f32(emission[2]));
     d->translucent = alpha < 1.0f;
     d->domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
+    if (d->domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
+      d->material->metalness = 0;
+      d->material->roughness = 0;
+      d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
+    }
     d->double_sided = p.double_sided;
     return d;
   }

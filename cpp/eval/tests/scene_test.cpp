@@ -670,6 +670,34 @@ TEST(FrameSnapshot, ADrawWhoseDomainDiffersFromItsCardsIsNamed) {
   EXPECT_NE(messages(d).find("its in-world card"), std::string::npos) << messages(d);
 }
 
+TEST(FrameSnapshot, ADisplayReferredDrawHoldsZeroForItsLitParameters) {
+  // While display-referred Tier-1 draws render unlit, their emission, metalness
+  // and roughness show nothing: each holds zero, so changing them moves no key.
+  auto key = [](double emission, double roughness, double metalness, S::RadiometricDomain domain) {
+    Package s;
+    s.camera();
+    s.light();
+    const auto m = s.mesh(0);
+    s.pkg->composition->nodes[m]->domain = domain;
+    s.base(m, P::Emission, constant({emission, 0, 0}));
+    s.base(m, P::Roughness, constant({roughness}));
+    s.base(m, P::Metalness, constant({metalness}));
+    auto b = build(s);
+    auto e = evaluator(*b);
+    const auto bytes = snapshot_of(*e, 0);
+    const S::Material& mat = *root(bytes).tier1()->draws()->Get(0)->material();
+    if (domain == S::RadiometricDomain::DisplayReferred) {
+      EXPECT_EQ(mat.emission()->x(), 0.0f);
+      EXPECT_EQ(mat.roughness(), 0.0f);
+      EXPECT_EQ(mat.metalness(), 0.0f);
+    }
+    return ir::frame_key(root(bytes));
+  };
+  const auto display = S::RadiometricDomain::DisplayReferred, scene = S::RadiometricDomain::SceneReferred;
+  EXPECT_EQ(key(0, 0.5, 0, display), key(2, 0.9, 1, display));
+  EXPECT_NE(key(0, 0.5, 0, scene), key(2, 0.5, 0, scene));
+}
+
 // ------------------------------------------------------------------ the frame key
 
 /// The byte offsets of every stored scalar, struct byte and vector element under a
