@@ -576,8 +576,9 @@ Touch work(uint32_t stage, bool ran = true) { return {0, stage, 0, false, ran}; 
 // An RWStructuredBuffer of these shaders (differential*.slang): each only stores to it, so the access is a write.
 constexpr uint32_t kStore = vk::ShaderStorageWrite;
 // A render pass: its colour attachment and depth attachment, each loaded (a read) or cleared (a write), then stored (a
-// write), the depth test's read and write when a draw runs, and the draw's vertex and fragment work. A load and a store
-// are separate accesses (Vulkan's load operation reads, its store operation writes), so a hazard on the load is a read's.
+// write), the depth test's read and write when a draw runs, and the draw's vertex and fragment work. A load and a
+// store are separate accesses (Vulkan's load operation reads, its store operation writes): a hazard on a load is a
+// read's.
 std::vector<Touch> renderTouches(Texture* color, Texture* depth, bool load, bool draw, bool fragments) {
     std::vector<Touch> t;
     if (color) {
@@ -1152,8 +1153,8 @@ std::unique_ptr<Device> deviceFor(SyncMode mode, Errors& errors) {
     };
     return makeDevice(o);
 }
-// What a run with the copy queue asked for (copyQueueWanted) must get: with it off, no copy queue; with it on, on a host
-// that has one (PALLADION_REQUIRE_COPY_QUEUE=1), the copy queue. Empty when it does, else what is wrong.
+// What a run with the copy queue asked for (copyQueueWanted) must get: with it off, no copy queue; with it on, on a
+// host that has one (PALLADION_REQUIRE_COPY_QUEUE=1), the copy queue. Empty when it does, else what is wrong.
 std::string copyQueueMismatch(const Device& d) {
     if (!copyQueueWanted() && d.caps().copyQueue) return "the copy queue is off (PALLADION_COPY_QUEUE=0), yet in use";
     if (copyQueueWanted() && requireCopyQueue() && !d.caps().copyQueue) return "this host has a copy queue";
