@@ -13,7 +13,7 @@
 // whatever the implementation overrode is what the stream carries.
 // Colour: BT.709 primaries and matrix, sRGB transfer (13), limited range, chroma sited at the centre (H.265 type 1; AV1
 // has no code for it and says unknown).
-// S3_VV_CAPS=1 prints the capabilities; S3_VV_TIMING=1 times the copy and the encode on the encode queue and prints the
+// S3_VV_CAPS=1 prints the capabilities; S3_VV_TUNING selects the tuning mode (experiment); S3_VV_TIMING=1 times the copy and the encode on the encode queue and prints the
 // means when the encoder is destroyed.
 #include "rhi_vk_internal.h"
 
@@ -184,7 +184,8 @@ public:
 
         // ---- profile and capabilities
         usage.videoContentHints = VK_VIDEO_ENCODE_CONTENT_RENDERED_BIT_KHR;
-        usage.tuningMode = VK_VIDEO_ENCODE_TUNING_MODE_DEFAULT_KHR;
+        usage.tuningMode = VK_VIDEO_ENCODE_TUNING_MODE_DEFAULT_KHR;   // S3_VV_TUNING=1..4: high quality, low latency, ultra low latency, lossless
+        if (const char* t = getenv("S3_VV_TUNING")) usage.tuningMode = VkVideoEncodeTuningModeKHR(atoi(t));
         h265Profile.pNext = &usage;
         h265Profile.stdProfileIdc = STD_VIDEO_H265_PROFILE_IDC_MAIN;
         av1Profile.pNext = &usage;

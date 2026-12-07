@@ -1,19 +1,22 @@
 // s3vvtest — Vulkan Video encoder self-test through rhi::VideoEncoder, on synthetic NV12 frames.
 //   s3vvtest [--codec hevc|av1] [--size WxH] [--frames N] [--qp Q] [--quality L] [--gop G] [--inflight K]
-//            [--no-validation] [--timed F] [--repeat R] [--out FILE] [--keep]
+//            [--no-validation] [--timed F] [--repeat R] [--threads] [--out FILE] [--keep]
 // 1. Correctness: N distinct frames (textured, translating by (4,2) px per frame, plus a moving inverted band), each
 //    uploaded into a ring of kBufVideoSrc buffers by writeBuffer + its own submission (so `ready` is a real serial),
 //    encoded, written as .hevc (Annex B) or .ivf, decoded by FFmpeg through a pipe, and compared with the source:
 //    Y/Cb/Cr PSNR per frame, and each decoded frame must be closer to its own source than to its neighbours.
 // 2. Throughput (--timed F, --repeat R): F frames from 8 pre-uploaded distinct buffers, K in flight, encode+receive on
-//    one thread; frames/s and process CPU ms per frame per repeat (the first repeat is reported and not counted).
+//    one thread (--threads: receive on a second thread, as a production encoder would); frames/s and process CPU ms
+//    per frame per repeat (the first repeat is reported and not counted).
 // QP: HEVC QP for hevc, base_q_idx for av1 (default 22 and 96).
 #include "common.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <ctime>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -227,12 +230,32 @@ int main(int argc, char** argv) {
             auto w0 = std::chrono::steady_clock::now();
             double c0 = cpuSeconds();
             size_t total = 0;
-            for (uint32_t i = 0; i < timed + K; ++i) {
-                if (i >= K) {
-                    if (!enc->receive(bits)) { fprintf(stderr, "[vvtest] receive failed (timed)\n"); return 1; }
-                    total += bits.size();
+            if (app::argFlag(argc, argv, "--threads")) {
+                std::atomic<uint32_t> fails{0};
+                std::atomic<size_t> sum{0};
+                std::thread rx([&] {
+                    std::vector<uint8_t> b;
+                    for (uint32_t i = 0; i < timed; ++i) {
+                        uint32_t spins = 0;
+                        while (!enc->receive(b) && ++spins < 200000)   // false: nothing queued yet; poll without burning a core
+                            std::this_thread::sleep_for(std::chrono::microseconds(50));
+                        if (spins >= 200000) { fails++; return; }
+                        sum += b.size();
+                    }
+                });
+                for (uint32_t i = 0; i < timed; ++i)
+                    if (!enc->encode(bufs[i % M], pitch, ready)) fails++;
+                rx.join();
+                total = sum;
+                if (fails) { fprintf(stderr, "[vvtest] encode failed (timed, threaded)\n"); return 1; }
+            } else {
+                for (uint32_t i = 0; i < timed + K; ++i) {
+                    if (i >= K) {
+                        if (!enc->receive(bits)) { fprintf(stderr, "[vvtest] receive failed (timed)\n"); return 1; }
+                        total += bits.size();
+                    }
+                    if (i < timed && !enc->encode(bufs[i % M], pitch, ready)) { fprintf(stderr, "[vvtest] encode failed (timed)\n"); return 1; }
                 }
-                if (i < timed && !enc->encode(bufs[i % M], pitch, ready)) { fprintf(stderr, "[vvtest] encode failed (timed)\n"); return 1; }
             }
             double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count(), cpu = cpuSeconds() - c0;
             double fps = timed / wall, cpuMs = cpu * 1000.0 / timed;
