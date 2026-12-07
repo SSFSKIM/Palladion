@@ -402,10 +402,16 @@ class EnumWalker {
       std::uint64_t all = 0;  // a bit_flags enum's values are its members' bits
       for (const reflection::EnumVal* v : *e.values()) all |= std::uint64_t(v->value());
       listed = (std::uint64_t(value) & ~all) == 0;
+    } else if (e.underlying_type()->base_type() == reflection::ULong) {
+      // Members are sorted as unsigned, which the signed key search would misread.
+      for (const reflection::EnumVal* v : *e.values()) listed = listed || v->value() == value;
     } else {
       listed = e.values()->LookupByKey(value) != nullptr;
     }
-    if (!listed) message_ = std::to_string(value) + ", not a member of " + short_name(e);
+    if (!listed)
+      message_ = (e.underlying_type()->base_type() == reflection::ULong ? std::to_string(std::uint64_t(value))
+                                                                         : std::to_string(value)) +
+                 ", not a member of " + short_name(e);
     return !listed;
   }
 

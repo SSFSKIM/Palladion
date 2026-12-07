@@ -342,6 +342,27 @@ TEST(Container, RefusesAnEnumValueNoMemberDeclares) {
               std::string::npos)
         << refusal(w);
   }
+  // The same tag with no value is named for its tag, not as a member without a value.
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto track = std::make_unique<S::TrackT>();
+    track->property = S::PropertyId::Opacity;
+    track->clips.push_back(std::make_unique<S::ClipT>());
+    pkg->composition->tracks.push_back(std::move(track));
+    auto w = test::wire(*pkg, {});
+    {
+      Diagnostics d;
+      const auto c = parse_container(w, Verify::Structure, d);
+      ASSERT_TRUE(c);
+      auto* t = reinterpret_cast<flatbuffers::Table*>(
+          const_cast<S::Clip*>(c->package()->composition()->tracks()->Get(0)->clips()->Get(0)));
+      ASSERT_TRUE(t->SetField<std::uint8_t>(S::Clip::VT_CONTENT_TYPE, 200, 0));
+    }
+    EXPECT_NE(refusal(w).find("composition.tracks[0].clips[0].content: 200, not a member of ClipContent"),
+              std::string::npos)
+        << refusal(w);
+  }
   // A built package is read by the same check at load: a track's property set in place.
   {
     auto pkg = test::minimal_package();
