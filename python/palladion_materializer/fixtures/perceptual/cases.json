@@ -1,0 +1,12 @@
+{
+  "must_fail": [
+    "displaced-object.png",
+    "regional-colour.png"
+  ],
+  "must_pass": [
+    "identical.png",
+    "shift-1.png"
+  ],
+  "reference": "base.png",
+  "uniform_shift_db": "48.13"
+}

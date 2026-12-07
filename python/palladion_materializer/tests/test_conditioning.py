@@ -1,0 +1,169 @@
+"""Conditioning and plates (C6 M2; A5): staleness against a fake frame source; no spend throughout."""
+
+from __future__ import annotations
+
+import pytest
+
+from palladion_materializer.adapters.mock import MODELS, MockAdapter
+from palladion_materializer.blobstore import BlobStore
+from palladion_materializer.blobstore.remote import DirectoryRemote
+from palladion_materializer.core import Materializer, UsageError
+from palladion_materializer.formats import LockDirectory, read_lock
+from palladion_materializer.formats.capabilities import output_size
+from palladion_materializer.pngio import png_size
+from palladion_materializer.plates import plate
+
+from fakes import FakeFrameSource
+from helpers import image, manifest, speech, video
+
+FIRST = {"scene": "intro", "object_x": 0, "texture": "t1", "epoch": 1}
+LAST = {"scene": "intro", "object_x": 20, "texture": "t1", "epoch": 1}
+
+
+def _clip(first=FIRST, last=LAST, final="720p", prompt="push in", tier="final"):
+    return video(
+        "gen/clip", tier=tier, model="unrecoverable/video", prompt=prompt,
+        renditions={"final": {"resolution": final}},
+        conditioning=[
+            {"role": "first_frame", "source": {"kind": "render", "frame": dict(first)}},
+            {"role": "last_frame", "source": {"kind": "render", "frame": dict(last)}},
+        ],
+    )
+
+
+def _still(ref_blob):
+    return image("gen/still", model="unrecoverable/image",
+                 conditioning=[{"role": "reference", "source": {"kind": "blob", "blob": ref_blob}}])
+
+
+@pytest.fixture
+def world(tmp_path):
+    """A checkout with a locked final video (first and last frames) and a locked draft image (a blob reference)."""
+    store = BlobStore(tmp_path / "blobs")
+    remote = DirectoryRemote(tmp_path / "remote")
+    fs = FakeFrameSource()
+    ref = store.put_bytes(fs.render_png({"scene": "ref", "texture": "a"}, (300, 200)))
+    lock = tmp_path / "riemann.lock"
+    doc = manifest(_clip(), _still(ref), speech())
+    setup = MockAdapter(store, tmp_path / "setup-mock")
+    with Materializer(home=tmp_path / "home", store=store, remote=remote, adapters=[setup], frame_source=fs) as m:
+        m.go_ahead(doc, "gen/clip", "owner")
+        m.materialize(doc, lock)
+        for row in m.candidates():
+            assert m.approve(row.asset, row.blob, "owner", lock).outcome == "locked"
+    assert sorted(read_lock(lock).assets) == ["gen/clip", "gen/still", "narr/intro"]
+    checks = MockAdapter(store, tmp_path / "mock")  # the log that must stay empty
+    m = Materializer(home=tmp_path / "home", store=store, remote=remote, adapters=[checks], frame_source=fs)
+    yield m, doc, lock, fs, checks, setup, ref
+    m.close()
+    assert checks.calls() == []
+
+
+def _status(m, request, lock):
+    return m.status(request, LockDirectory(lock))
+
+
+def test_frozen_frames_are_at_the_final_size_and_a_draft_sends_scaled_copies(world, tmp_path):
+    m, doc, lock, fs, checks, setup, _ = world
+    entry = read_lock(lock).assets["gen/clip"]
+    assert [(p["width"], p["height"]) for p in entry["conditioning"]] == [(1280, 720), (1280, 720)]
+    for p in entry["conditioning"]:
+        assert png_size(m.store.get(p["blob"]).read_bytes()) == (1280, 720)
+    # A draft of the same request: frozen at the final size, sent at 854x480.
+    lock2 = tmp_path / "draft.lock"
+    draft = manifest(_clip(tier="draft"))
+    with Materializer(home=tmp_path / "home2", store=m.store, remote=m.remote, adapters=[MockAdapter(m.store, tmp_path / "m2")], frame_source=fs) as m2:
+        assert m2.materialize(draft, lock2).outcomes[0].outcome == "candidate"
+        call = m2.ledger.find()[0].call
+    assert [i["blob"] for i in call["inputs"]] == [p["blob"] for p in entry["conditioning"]]
+    for i in call["inputs"]:
+        assert i["sent"] != i["blob"] and png_size(m.store.get(i["sent"]).read_bytes()) == (854, 480)
+
+
+def test_unrelated_edit_and_identical_pixels_reuse_the_asset(world):
+    m, doc, lock, fs, *_ = world
+    renders = fs.renders
+    assert _status(m, doc["requests"][0], lock).status == "LOCKED"
+    assert fs.renders == renders  # same render keys: no rendering
+    epoch = _clip(first=dict(FIRST, epoch=2), last=dict(LAST, epoch=2))
+    assert _status(m, epoch, lock).status == "LOCKED"
+    assert fs.renders == renders + 2  # new keys: the frames were rendered and compared
+    assert _status(m, epoch, lock).status == "LOCKED"
+    assert fs.renders == renders + 2  # the equivalence was remembered: the fast path again
+
+
+@pytest.mark.parametrize("changed", [
+    _clip(first=dict(FIRST, object_x=6)),  # a visibly different frame under a new render key
+    _clip(last=dict(LAST, texture="t2")),  # a changed input blob (texture) that changes the frame
+    _clip(prompt="pull out"),  # a prompt edit
+    _clip(final="1080p"),  # a changed final resolution
+])
+def test_visible_changes_are_stale(world, changed):
+    m, doc, lock, *_ = world
+    st = _status(m, changed, lock)
+    assert st.status == "STALE_CONDITIONING" and st.bound
+
+
+def test_a_changed_reference_blob_that_changes_the_pixels_is_stale(world):
+    m, doc, lock, fs, *_ = world
+    other = m.store.put_bytes(fs.render_png({"scene": "ref", "texture": "b"}, (300, 200)))
+    assert _status(m, _still(other), lock).status == "STALE_CONDITIONING"
+
+
+def test_accept_repins_without_spending_and_the_next_check_is_fresh(world):
+    m, doc, lock, *_ = world
+    before = read_lock(lock).assets["gen/clip"]
+    changed = _clip(first=dict(FIRST, object_x=6), prompt="pull out")
+    edited = manifest(changed, *doc["requests"][1:])
+    out = m.materialize(edited, lock)
+    assert out.outcomes[0].code == "STALE_CONDITIONING"  # a plain run makes no call
+    assert m.accept(edited, "gen/clip", "editor", lock).outcome == "accepted"
+    after = read_lock(lock).assets["gen/clip"]
+    assert _status(m, changed, lock).status == "LOCKED"
+    for key in ("blob", "approval", "provenance", "go_ahead", "media"):
+        assert after[key] == before[key]
+    assert after["request_hash"] != before["request_hash"]
+    assert after["accepted"][0]["by"] == "editor" and after["accepted"][0]["from_request_hash"] == before["request_hash"]
+    assert after["conditioning"][0]["blob"] != before["conditioning"][0]["blob"]
+    assert m.remote.has_blob(after["conditioning"][0]["blob"])
+    assert m.ledger.find("state = 'LOCKED'") and not m.ledger.find("state = 'RESERVED'")
+
+
+def test_accept_refuses_speech(world):
+    m, doc, lock, *_ = world
+    with pytest.raises(UsageError):
+        m.accept(doc, "narr/intro", "editor", lock)
+
+
+def test_a_go_ahead_at_720p_does_not_release_a_1080p_final(world, tmp_path):
+    m, doc, lock, *_ = world
+    lock2 = tmp_path / "other.lock"
+    at_720 = manifest(_clip(prompt="a new shot"))
+    m.go_ahead(at_720, "gen/clip", "owner")
+    at_1080 = manifest(_clip(prompt="a new shot", final="1080p"))
+    assert m.materialize(at_1080, lock2).outcomes[0].code == "GO_AHEAD_REQUIRED"
+
+
+def test_a_plate_before_materialization(tmp_path, _isolated_home):
+    store = BlobStore(tmp_path / "blobs")
+    req = video("gen/new", duration=5, model="recoverable/video")
+    caps = {k: spec.capabilities for k, spec in MODELS.items()}
+    p1 = plate(req, store, caps)
+    p2 = plate(req, BlobStore(tmp_path / "other-blobs"), caps)
+    assert p1 == p2
+    data = store.get(p1.blob).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and png_size(data) == (640, 360)
+    assert p1.duration_flicks == 5 * 705_600_000 and p1.size == (854, 480)
+    sq = image("gen/sq", prompt="square")
+    sq["spec"]["aspect"] = [1, 1]
+    assert png_size(store.get(plate(sq, store, caps).blob).read_bytes()) == (360, 360)
+    assert not _isolated_home.exists()  # no ledger, no state of any kind
+
+
+def test_the_plate_is_the_frozen_first_frame_when_one_exists(world, tmp_path):
+    m, doc, lock, fs, *_ = world
+    fresh = LockDirectory.create(tmp_path / "fresh.lock", "demo", "riemann")
+    p = m.plate(doc["requests"][0], fresh)
+    entry = read_lock(lock).assets["gen/clip"]
+    assert p.blob == entry["conditioning"][0]["blob"] and (p.width, p.height) == (1280, 720)
+    assert output_size(m.capabilities[("mock", "unrecoverable/video")], doc["requests"][0]["spec"], {"resolution": "720p"}) == (1280, 720)

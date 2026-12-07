@@ -1,0 +1,65 @@
+"""Ledger details: per-account concurrency, owner liveness, the spend report."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+from palladion_materializer import ledger as L
+from palladion_materializer.adapters.mock import MockAdapter
+from palladion_materializer.blobstore import BlobStore
+from palladion_materializer.blobstore.remote import DirectoryRemote
+from palladion_materializer.core import Materializer
+
+from helpers import image, manifest, speech
+
+
+def _reservation(**kw):
+    base = dict(
+        project="demo", scene="riemann", asset="narr/a", tier="final", kind="speech", provider="mock",
+        model="unrecoverable/speech", account="mock:local", account_label="mock:local",
+        request_hash="sha256:" + "1" * 64, submission_hash="sha256:" + "2" * 64, rendition={}, identity={},
+        call={"kind": "speech", "tier": "final", "spec": {}, "rendition": {}, "inputs": []}, cap=10, floor=0,
+        estimate=("1", "credits"), lock_dir="/x", lock_base=None, needs_go_ahead=False, max_in_flight=2,
+    )
+    base.update(kw)
+    return L.Reservation(**base)
+
+
+def test_the_account_concurrency_limit_is_enforced_at_reservation(tmp_path):
+    led = L.Ledger(tmp_path)
+    try:
+        assert isinstance(led.reserve(_reservation(asset="narr/a", submission_hash="sha256:" + "a" * 64)), L.New)
+        assert isinstance(led.reserve(_reservation(asset="narr/b", submission_hash="sha256:" + "b" * 64)), L.New)
+        assert isinstance(led.reserve(_reservation(asset="narr/c", submission_hash="sha256:" + "c" * 64)), L.Busy)
+        assert isinstance(led.reserve(_reservation(asset="narr/c", account="mock:other")), L.New)
+    finally:
+        led.close()
+
+
+def test_liveness_follows_the_process(tmp_path):
+    led = L.Ledger(tmp_path)
+    try:
+        with subprocess.Popen(
+            [sys.executable, "-c", "import sys, time; from palladion_materializer.ledger import Owner; from pathlib import Path;"
+             "o = Owner(Path(sys.argv[1])); print(o.token, flush=True); time.sleep(60)", str(tmp_path / "run")],
+            stdout=subprocess.PIPE, text=True,
+        ) as child:
+            token = child.stdout.readline().strip()
+            assert led.owner.alive(token)
+            child.kill()
+            child.wait()
+        assert not led.owner.alive(token)
+        assert not (tmp_path / "run" / token).exists()
+    finally:
+        led.close()
+
+
+def test_the_report_settles_cost_per_account_and_period(tmp_path):
+    store = BlobStore(tmp_path / "blobs")
+    with Materializer(home=tmp_path / "home", store=store, remote=DirectoryRemote(tmp_path / "remote"),
+                      adapters=[MockAdapter(store, tmp_path / "mock")]) as m:
+        m.materialize(manifest(speech(), image()), tmp_path / "riemann.lock")
+        (row,) = m.ledger.report()
+    assert row["provider"] == "mock" and row["account"] == "mock:local" and len(row["period"]) == 7
+    assert row["settled"] == {"credits": "19", "USD": "0.01"} and row["states"] == {"LOCKED": 1, "DELIVERED": 1}
