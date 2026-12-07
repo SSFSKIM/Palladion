@@ -1,0 +1,186 @@
+"""The core's hooks for a timeline compiler (C3 V3): `Scene.compiling()`, a
+transaction that leaves the scene as it was when the block raises; `site=` on the
+calls that make intervals, cues, constraints and clips; `Node.base()`, the authored
+value, never evaluated."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from palladion import expr as E
+from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, Light, Morph,
+                            ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
+from palladion.core import nodes as N
+from palladion.core import timing as T
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+
+V = fb.PathVerb
+SQUARE = ([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [[0, 0], [1, 0], [1, 1], [0, 1]])
+
+
+def scene() -> Scene:
+    s = Scene(fps=30)
+    a, b = s.beat(1), s.beat(2)
+    s.timeline = s.seq(a, b)
+    p = Path(*SQUARE, key="p")
+    t = Tracker(key="t")
+    s.add(Group(p, key="g"), t)
+    p.opacity = 0.5
+    p.tween("translation", to=(1.0, 0.0, 0.0), during=a)
+    t.tween("value", to=(2.0, 0.0), during=b)
+    s.cue("c", 0.5)
+    return s
+
+
+class Boom(Exception):
+    pass
+
+
+def test_a_raising_compile_leaves_the_scene_as_it_was() -> None:
+    s = scene()
+    before = s.to_wire()
+    p = s.root.children[0].children[0]
+    stray = Group(key="stray")  # made before, attached inside
+    with pytest.raises(Boom):
+        with s.compiling():
+            c = s.beat(3)
+            s.timeline = s.seq(s.timeline, c)
+            s.constrain(c.start, c.end, lo=1)
+            s.cue("late", 2)
+            s.runtime_input("k")
+            s.blob("cd" * 32)
+            s.background = (1.0, 1.0, 1.0)
+            p.opacity = 0.1
+            p.stroke_width = 0.2
+            p.tween("opacity", to=0.0, during=c)
+            p.add(Group(key="new"))
+            s.add(stray)
+            s.root.children[1].key = "renamed"
+            raise Boom()
+    assert s.to_wire() == before
+    assert stray.parent is None
+    s.add(stray)  # it can be added again
+    # A block that does not raise keeps what it did.
+    with s.compiling():
+        p.opacity = 0.25
+    assert p.base("opacity") == 0.25
+
+
+def test_compiling_is_not_reentrant() -> None:
+    s = scene()
+    with s.compiling():
+        with pytest.raises(RuntimeError, match="not re-entrant"):
+            with s.compiling():
+                pass
+    with s.compiling():  # usable again after
+        pass
+
+
+def test_a_failed_restore_makes_the_scene_unusable(monkeypatch) -> None:
+    s = scene()
+
+    def fail(saved):
+        raise ValueError("cannot restore")
+
+    monkeypatch.setattr(s, "_restore", fail)
+    with pytest.raises(Boom):
+        with s.compiling():
+            raise Boom()
+    with pytest.raises(RuntimeError, match="unusable.*Boom.*cannot restore"):
+        s.to_wire()
+
+
+def every_node_class() -> list[type]:
+    out, todo = [], [N.Node]
+    while todo:
+        c = todo.pop()
+        out.append(c)
+        todo.extend(c.__subclasses__())
+    return [c for c in out if not c.__name__.startswith("_")]
+
+
+def one_of(cls: type) -> N.Node:
+    """An instance of each node class: a class missing here fails the test below."""
+    s = Scene()
+    makers = {
+        N.Node: lambda: N.Node(), Group: lambda: Group(), Path: lambda: Path(*SQUARE, dash=Dash()),
+        ExprPath: lambda: ExprPath([V.MoveTo, V.LineTo], [(0, 0), (E.time(), 1)]),
+        Morph: lambda: Morph(Path(*SQUARE), Path(*SQUARE), during=s.beat(1)),
+        ParametricCurve: lambda: ParametricCurve(lambda t: (t, t), (0.0, 1.0)),
+        SampledCurve: lambda: SampledCurve(lambda x: x, (0.0, 1.0), 4),
+        Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
+        Tracker: lambda: Tracker(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
+        Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(),
+    }
+    assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
+    return makers[cls]()
+
+
+# Values a compile replaces rather than changes in place; an interval is the scene's
+# (its list is restored) and a node another of the tree's.
+IMMUTABLE = (str, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
+             N.FromCurrent, T.Interval)
+
+
+def test_compiling_restores_every_attribute() -> None:
+    # The scene's: each restored or fixed at construction (a new attribute fails here).
+    s = Scene()
+    assert set(vars(s)) == set(Scene._RESTORED) | set(Scene._FIXED), set(vars(s)) ^ (
+        set(Scene._RESTORED) | set(Scene._FIXED))
+    # A node's whole __dict__ is restored; a container is copied, anything else must
+    # be replaced rather than changed in place (arrays included).
+    for cls in every_node_class():
+        n = one_of(cls)
+        for name, v in vars(n).items():
+            assert isinstance(v, (list, set, dict) + IMMUTABLE) or isinstance(v, N.Node), (cls.__name__, name, v)
+
+
+def test_site_names_the_author_line() -> None:
+    s = Scene(fps=30)
+    here = ("author.py", 12)
+    a = s.beat(1, site=here)
+    b = s.beat(1, site=("author.py", 13))
+    s.timeline = s.seq(a, b, site=("author.py", 14))
+    s.par(s.beat(1), site=("author.py", 15))
+    s.constrain(a.start, b.start, lo=0, site=("author.py", 16))
+    assert s.cue("c", 0, site=("author.py", 17)).site == ("author.py", 17)
+    g = Group()
+    s.add(g)
+    g.tween("opacity", to=0.5, during=a, site=("author.py", 18))
+    g.follow("opacity", lambda t: t, during=b, site=("author.py", 19))
+    g.progress("opacity", lambda p, o: (p,), during=a, site=("author.py", 20))
+    g.spring("opacity", target=1.0, during=b, stiffness=100, damping=10, site=("author.py", 21))
+    Path(*SQUARE).warp(lambda p, x, y: (x, y), during=a, site=("author.py", 22))
+    pkg = fb.ScenePackage.GetRootAs(container.read(s.to_wire()).ir, 0)
+    t = pkg.Composition().Timing()
+    assert [t.Intervals(i).Provenance().Line() for i in (0, 1, 2, 4)] == [12, 13, 14, 15]  # 3: par's beat
+    assert t.Constraints(0).Provenance().Line() == 16
+    tr = pkg.Composition().Tracks(0)
+    assert sorted(tr.Clips(i).Provenance().Line() for i in range(tr.ClipsLength())) == [18, 19, 20, 21]
+    assert tr.Clips(0).Provenance().File().decode() == "author.py"
+    # Validated: a file string and a positive line.
+    for bad, err in [(("f.py",), TypeError), ((1, 2), TypeError), (("f.py", True), TypeError),
+                     (("f.py", 0), ValueError), ("f.py:3", TypeError)]:
+        with pytest.raises(err):
+            s.beat(1, site=bad)
+
+
+def test_base_is_the_authored_value() -> None:
+    s = Scene()
+    b = s.beat(1)
+    g = Group()
+    assert g.base("opacity") == 1.0  # unset: the value the evaluator gives it
+    assert tuple(g.base("translation")) == (0.0, 0.0, 0.0)
+    g.opacity = 0.5
+    g.tween("opacity", to=0.0, during=b)
+    assert g.base("opacity") == 0.5  # animated, but the authored base is still readable
+    k = s.runtime_input("k")
+    g.translation = (k, 0.0, 0.0)
+    x = g.base("translation")[0]
+    assert isinstance(x, E.Expr)  # an expression object, never evaluated
+    g.scale = (2.0, 2.0, 2.0)
+    assert tuple(g.base("scale")) == (2.0, 2.0, 2.0)
+    with pytest.raises(AttributeError):
+        g.base("nonesuch")

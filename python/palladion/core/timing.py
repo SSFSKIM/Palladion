@@ -23,6 +23,19 @@ import math
 
 from palladion.expr import call_site
 
+
+def site_of(site) -> tuple[str, int]:
+    """`site=` as given, (file, line) with a positive line, or the caller's site when None:
+    a generator (a timeline compiler) names the author's line instead of its own."""
+    if site is None:
+        return call_site()
+    if (not isinstance(site, tuple) or len(site) != 2 or not isinstance(site[0], str)
+            or isinstance(site[1], bool) or not isinstance(site[1], int)):
+        raise TypeError(f"site= is (file: str, line: int), not {site!r}")
+    if site[1] <= 0:
+        raise ValueError(f"site=: a line is positive, not {site[1]}")
+    return site
+
 FLICKS_PER_SECOND = 705_600_000
 INT64_MIN = -(2**63)
 INT64_MAX = 2**63 - 1
@@ -57,6 +70,7 @@ class TimePoint:
 class Cue:
     name: str
     time: int  # Flicks
+    site: tuple[str, int] = ("<unknown>", 0)  # the SDK's own (the wire's Cue holds none)
 
     @property
     def point(self) -> TimePoint:
@@ -124,7 +138,7 @@ def frame_flicks(rate: Fraction) -> int:
 
 
 def make_interval(duration=None, *, min=None, max=None, weight=1.0, label="", group=LEAF, children=(),
-                  frame: int = 1) -> Interval:
+                  frame: int = 1, site=None) -> Interval:
     """`duration` alone gives the window [floor, ceil] of it in whole `frame`s, the
     exact duration preferred; an explicit `min` or `max` is hard as given."""
     pref = 0 if duration is None else to_flicks(duration)
@@ -133,4 +147,4 @@ def make_interval(duration=None, *, min=None, max=None, weight=1.0, label="", gr
     hi = (-(-pref // frame) * frame if window else INT64_MAX) if max is None else to_flicks(max)
     if not lo <= pref <= hi:
         raise ValueError(f"interval bounds must satisfy min <= preferred <= max, got {lo}, {pref}, {hi}")
-    return Interval(lo, pref, hi, to_weight(weight), group, list(children), None, label, call_site())
+    return Interval(lo, pref, hi, to_weight(weight), group, list(children), None, label, site_of(site))
