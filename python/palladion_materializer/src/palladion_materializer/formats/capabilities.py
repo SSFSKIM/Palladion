@@ -34,9 +34,15 @@ class ModelCapabilities:
     renditions: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     # Long side of an image model's output, which no rendition parameter sets.
     image_long_side: int = 1536
-    # Per tier, the values a rendition parameter may take (C6-D10's tiers); a
+    # Per tier, the values a rendition parameter may take (C6-D10's tiers). On a model
+    # with ``spec_fields`` these are its only rendition parameters; on one without, a
     # parameter not named here is the provider's to judge.
     allowed_renditions: Mapping[str, Mapping[str, tuple]] = field(default_factory=dict)
+    # The spec fields the model's adapter sends, each with its type (``SPEC_TYPES``); a
+    # spec field outside it is refused before anything is reserved, so no adapter spends
+    # on a request that silently drops part of what the manifest asks for. ``None``: no
+    # check (the mock).
+    spec_fields: Mapping[str, str] | None = None
 
 
 SPEECH_RENDITIONS = MappingProxyType({"final": MappingProxyType({"output_format": "pcm_24000"})})
@@ -53,9 +59,26 @@ IMAGE_ALLOWED = MappingProxyType({"draft": {"quality": ("low",)}, "final": {"qua
 SPEECH_ALLOWED = MappingProxyType({"final": {"output_format": ("pcm_24000",)}})
 
 
-_SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED)
+# Spec field types (checked by ``manifest.validate_manifest``). ``settings`` are
+# ElevenLabs voice settings: decimal strings, and one boolean.
+SPEC_TYPES = ("string", "integer", "boolean", "aspect", "background", "voice_settings", "timestamps")
+VOICE_DECIMAL_SETTINGS = frozenset({"stability", "similarity_boost", "style", "speed"})
+VOICE_BOOL_SETTINGS = frozenset({"use_speaker_boost"})
+IMAGE_BACKGROUNDS = ("opaque", "transparent", "auto")
+
+_BASE_FIELDS = {"provider": "string", "model": "string"}
+VIDEO_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "duration_s": "integer", "aspect": "aspect",
+                                 "audio": "boolean", "seed": "integer"})
+IMAGE_FIELDS = MappingProxyType({**_BASE_FIELDS, "prompt": "string", "aspect": "aspect", "background": "background",
+                                 "seed": "integer"})
+SPEECH_FIELDS = MappingProxyType({**_BASE_FIELDS, "voice": "string", "text": "string", "language": "string",
+                                  "seed": "integer", "settings": "voice_settings", "timestamps": "timestamps"})
+
+_SPEECH = ModelCapabilities(kind="speech", renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED,
+                            spec_fields=SPEECH_FIELDS)
 _GPT_IMAGE = ModelCapabilities(
-    kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED
+    kind="image", max_inputs={"reference": 16}, renditions=IMAGE_RENDITIONS, allowed_renditions=IMAGE_ALLOWED,
+    spec_fields=IMAGE_FIELDS,
 )
 
 DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
@@ -68,13 +91,15 @@ DEFAULT: Mapping[tuple[str, str], ModelCapabilities] = MappingProxyType(
             max_inputs={"first_frame": 1, "last_frame": 1, "reference": 2, "reference_video": 1},
             renditions=VIDEO_RENDITIONS,
             allowed_renditions=VIDEO_ALLOWED,
+            spec_fields=VIDEO_FIELDS,
         ),
         ("openrouter", "openai/gpt-image-2.6-flare"): _GPT_IMAGE,
         ("openrouter", "openai/gpt-image-2.6-sunburst"): _GPT_IMAGE,
         ("elevenlabs", "eleven_multilingual_v2"): _SPEECH,
         ("elevenlabs", "eleven_flash_v2_5"): _SPEECH,
         ("elevenlabs", "eleven_v3"): ModelCapabilities(
-            kind="speech", provider_timestamps=False, renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED
+            kind="speech", provider_timestamps=False, renditions=SPEECH_RENDITIONS, allowed_renditions=SPEECH_ALLOWED,
+            spec_fields=SPEECH_FIELDS,
         ),
     }
 )
