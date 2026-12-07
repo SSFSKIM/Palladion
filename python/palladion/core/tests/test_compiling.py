@@ -184,3 +184,24 @@ def test_base_is_the_authored_value() -> None:
     assert tuple(g.base("scale")) == (2.0, 2.0, 2.0)
     with pytest.raises(AttributeError):
         g.base("nonesuch")
+
+
+def test_also_restores_nodes_outside_the_tree() -> None:
+    # A timeline's own node, written to and attached inside the block, comes back as it was.
+    s = scene()
+    before = s.to_wire()
+    extra = Group(Group(key="leaf"), key="extra")
+    extra.opacity = 0.75
+    with pytest.raises(Boom):
+        with s.compiling(also=[extra, extra]):
+            extra.visible = 0.0
+            extra.tween("opacity", to=0.0, during=s.timeline)
+            extra.children[0].opacity = 0.1
+            s.add(extra)
+            raise Boom()
+    assert s.to_wire() == before
+    assert extra.parent is None and extra.base("visible") == 1.0 and not extra._clips
+    assert extra.base("opacity") == 0.75 and extra.children[0].base("opacity") == 1.0
+    with pytest.raises(TypeError):
+        with s.compiling(also=["x"]):
+            pass

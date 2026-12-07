@@ -148,19 +148,21 @@ class Scene:
     _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
 
     @contextlib.contextmanager
-    def compiling(self):
+    def compiling(self, also=()):
         """A transaction over the scene: when the block raises, the scene and every node
         in its tree are as they were before it (nodes it attached are detached again),
-        and the exception propagates. Not re-entrant. If restoring itself fails, the
-        scene is unusable: `to_wire()` raises, naming that failure. Costs nothing
-        unless used; on entry it copies each node's state once."""
+        and the exception propagates. `also` names nodes outside the tree the block may
+        change or attach (a timeline's own nodes): they and their subtrees are restored
+        the same way. Not re-entrant. If restoring itself fails, the scene is unusable:
+        `to_wire()` raises, naming that failure. Costs nothing unless used; on entry it
+        copies each node's state once."""
         if self._compiling:
             raise RuntimeError("Scene.compiling() is not re-entrant")
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
         self._compiling = True
         try:
-            saved = self._save()
+            saved = self._save(also)
             try:
                 yield self
             except BaseException as failure:
@@ -173,15 +175,21 @@ class Scene:
         finally:
             self._compiling = False
 
-    def _save(self):
+    def _save(self, also=()):
         scene = {}
         for name in self._RESTORED:
             v = getattr(self, name)
             scene[name] = v.copy() if isinstance(v, (list, set, dict)) else v
         nodes = []
-        stack = [self.root]
+        seen = set()
+        stack = [self.root, *also]
         while stack:
             n = stack.pop()
+            if not isinstance(n, N.Node):
+                raise TypeError(f"compiling(also=...) takes nodes, not {type(n).__name__}")
+            if id(n) in seen:
+                continue
+            seen.add(id(n))
             state = dict(vars(n))
             for k, v in state.items():
                 if isinstance(v, (list, set, dict)):
