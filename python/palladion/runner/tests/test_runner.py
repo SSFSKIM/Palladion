@@ -136,3 +136,15 @@ def test_a_scene_that_requests_nothing_builds_with_python_alone(tmp_path, runtim
     p = subprocess.run([sys.executable, "-I", str(root / "examples" / "walking_skeleton" / "scene.py"), "--build",
                         "--out", str(tmp_path / "out")], env=env, capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-2000:]
+
+
+def test_a_failed_job_is_a_job_error_not_an_unreachable_daemon(tmp_path, monkeypatch):
+    from palladion.client import JobFailed
+
+    def build(self, wire, package):
+        raise JobFailed("build", 3, "the job threw")
+
+    monkeypatch.setattr(runner.Runner, "build", build)
+    out = tmp_path / "out"
+    assert runner.run(scene("x"), ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    assert "the job threw" in json.loads((out / "report.json").read_text())["job_error"]

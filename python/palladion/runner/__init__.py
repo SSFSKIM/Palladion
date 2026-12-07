@@ -32,13 +32,14 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import flatbuffers
 
-from palladion.client import Client, DaemonError, Roots
+from palladion.client import Client, DaemonError, JobFailed, Roots
 from palladion.client.verify import VerifyError, parse_schema, verify
 
 from . import jobs_fb as J
@@ -96,6 +97,18 @@ def _project_root(start: Path) -> Path:
         if (d / ".git").exists():
             return d
     return start
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Writes beside `path` under a name of this writer's own, then renames over it."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _diagnostic_line(d: dict) -> str:
@@ -238,10 +251,8 @@ class Runner:
         r = J.LintReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings()})
-        tmp = out.with_name(out.name + ".tmp")
-        tmp.write_text(json.dumps({"format": "palladion.lint/0", "errors": r.Errors(), "warnings": r.Warnings(),
-                                   "diagnostics": diags}, indent=2) + "\n")
-        os.replace(tmp, out)
+        _write_atomic(out, json.dumps({"format": "palladion.lint/0", "errors": r.Errors(), "warnings": r.Warnings(),
+                                       "diagnostics": diags}, indent=2) + "\n")
         return bool(oc and oc.Ok())
 
     def dump(self, package: Path, out: Path) -> bool:
@@ -263,9 +274,7 @@ class Runner:
 
     def write_report(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
-        tmp = self.out / "report.json.tmp"
-        tmp.write_text(json.dumps(self.report, indent=2) + "\n")
-        os.replace(tmp, self.out / "report.json")
+        _write_atomic(self.out / "report.json", json.dumps(self.report, indent=2) + "\n")
 
 
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
@@ -302,6 +311,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_render and not runner.render(package, out, flags.preset, size):
                 status = EXIT_ERROR
+    except JobFailed as e:  # the daemon answered: the job's error, not an unreachable daemon
+        print(f"palladion: {e}", file=sys.stderr)
+        runner.report["job_error"] = str(e)
+        status = EXIT_ERROR
     except DaemonError as e:
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["daemon_error"] = str(e)
