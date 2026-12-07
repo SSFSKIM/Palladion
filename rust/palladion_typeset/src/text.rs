@@ -95,7 +95,7 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     let base = first.unwrap_or(0.0);
     let origin = Point::new(typst::layout::Abs::zero(), typst::layout::Abs::pt(base));
     let mut raw = Vec::new();
-    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw);
+    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT }, &mut raw)?;
     let height = page.height().to_pt();
     let mut ts = Typeset::new(right / EM_PT, base / EM_PT, (height - base) / EM_PT);
     // Each text run is a contiguous slice of the source, in reading order.

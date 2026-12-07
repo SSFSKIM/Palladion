@@ -5304,6 +5304,8 @@ def MeshGeometryEnd(builder):
 # u_samples and v_samples are each at least 2: K8's pre-pass evaluates the grid
 # including both ends of the domain and draws (u-1) x (v-1) cells, so a single
 # sample along an axis has no cell and divides by zero in the spacing.
+# A `KernelGeometry` is always a surface: a GPU-evaluated curve has no snapshot
+# form in this version.
 class KernelGeometry(object):
     __slots__ = ['_tab']
 
