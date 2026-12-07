@@ -77,10 +77,6 @@ struct BufferSet {
   rhi::Buffer *job = nullptr, *leaves = nullptr, *aux = nullptr, *uv = nullptr, *out = nullptr;
   std::uint64_t job_cap = 0, leaves_cap = 0, aux_cap = 0, uv_cap = 0, out_cap = 0;
   rhi::BindGroup* group = nullptr;
-  /// The encoder of the set's last recording, and whether the set came from the pool and
-  /// has not been recorded by its new surface yet.
-  const rhi::CommandEncoder* last_encoder = nullptr;
-  bool pooled = false;
 
   void destroy(rhi::Device& dev) {
     if (group) dev.destroy(group);
@@ -92,33 +88,43 @@ struct BufferSet {
 
 /// Buffer sets of surfaces that are gone, for the next surfaces: an edit prepares a new
 /// surface, and creating five buffers and a group for it cost more than the rest of the
-/// edit (S5's edit loop reused its buffers). Shared by the pre-pass and its surfaces, so
-/// either may go first; the device outlives both.
+/// edit (S5's edit loop reused its buffers). A dropped surface's set waits in quarantine
+/// until the caller says a submission was made (Prepass::submitted): before that, the set
+/// may be read by a recording in the open encoder, which the next surface's uploads would
+/// overwrite (uploads land before the next submission). Shared by the pre-pass and its
+/// surfaces, so either may go first; the device outlives both.
 struct Pool {
   static constexpr std::size_t kSets = 4;
   rhi::Device& dev;
   std::mutex m;
-  std::vector<BufferSet> sets;
+  std::vector<BufferSet> free, quarantine;
   explicit Pool(rhi::Device& d) : dev(d) {}
   ~Pool() {
-    for (BufferSet& b : sets) b.destroy(dev);
+    for (BufferSet& b : free) b.destroy(dev);
+    for (BufferSet& b : quarantine) b.destroy(dev);
   }
-  BufferSet take() {
+  bool take(BufferSet& out) {
     std::lock_guard lock(m);
-    if (sets.empty()) return {};
-    BufferSet b = sets.back();
-    sets.pop_back();
-    b.pooled = true;
-    return b;
+    if (free.empty()) return false;
+    out = free.back();
+    free.pop_back();
+    return true;
   }
-  void give(BufferSet b) {
-    std::unique_lock lock(m);
-    if (sets.size() < kSets) {
-      sets.push_back(b);
-      return;
+  void give(const BufferSet& b) {
+    std::lock_guard lock(m);
+    quarantine.push_back(b);
+    while (quarantine.size() > kSets) {  // destruction is deferred by the device
+      quarantine.front().destroy(dev);
+      quarantine.erase(quarantine.begin());
     }
-    lock.unlock();
-    b.destroy(dev);
+  }
+  void submitted() {
+    std::lock_guard lock(m);
+    for (BufferSet& b : quarantine) {
+      if (free.size() < kSets) free.push_back(b);
+      else b.destroy(dev);
+    }
+    quarantine.clear();
   }
 };
 
@@ -129,7 +135,7 @@ std::uint64_t next_owner_id() {
 
 }  // namespace
 
-class Surface {
+class Surface : public std::enable_shared_from_this<Surface> {
  public:
   std::uint32_t leaf_count = 0;  // Lowered::leaf_count (the lowering itself is not kept)
   bool surface_normal = true;  // params == 2
@@ -328,16 +334,6 @@ struct Prepass::Impl {
 
     using namespace rhi;
     BufferSet& b = s.buffers;
-    // A pooled set last recorded into this encoder may be read by a recording not yet
-    // submitted, which this one's uploads would overwrite (uploads land before the next
-    // submission): take fresh buffers. One encoder is open at a time, so a set last
-    // recorded into another encoder was submitted with it.
-    if (b.pooled && b.last_encoder == &enc) {
-      pool->give(b);
-      b = {};
-    }
-    b.pooled = false;
-    b.last_encoder = &enc;
     if (!grow(b.job, b.job_cap, abi::kJobWords * 4, kBufStorage | kBufCopyDst, "expr job", b) ||
         !grow(b.leaves, b.leaves_cap, leaves.size() * 4, kBufStorage | kBufCopyDst, "expr leaves", b) ||
         !grow(b.aux, b.aux_cap, s.aux.size() * 4, kBufStorage | kBufCopyDst, "expr aux", b) ||
@@ -355,6 +351,7 @@ struct Prepass::Impl {
       s.aux_dirty = true;
     }
     o.buffer = b.out;
+    o.hold = s.shared_from_this();
 
     std::uint32_t job[abi::kJobWords] = {};
     job[abi::kJobCount] = o.count;
@@ -401,6 +398,7 @@ struct Prepass::Impl {
 Prepass::Prepass(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Prepass::~Prepass() = default;
 Evaluator Prepass::evaluator() const { return impl_->options.evaluator; }
+void Prepass::submitted() { impl_->pool->submitted(); }
 PrepassStats Prepass::stats() const { return impl_->stats; }
 
 std::unique_ptr<Prepass> Prepass::create(rhi::Device& device, const PrepassOptions& options, std::string& error) {
@@ -434,7 +432,7 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
   auto s = std::make_shared<Surface>();
   s->owner = impl_->id;
   s->pool = impl_->pool;
-  s->buffers = impl_->pool->take();
+  if (impl_->pool->take(s->buffers)) ++impl_->stats.buffer_sets_reused;
   s->surface_normal = params == 2;
   s->derivatives = options.derivative_stream;
   s->leaf_count = l->leaf_count;

@@ -98,6 +98,7 @@ struct Bench {
       rhi::CommandEncoder* enc = dev.beginCommands();
       const Outputs o = pp.record(*enc, *s, g, leaves);
       const rhi::SubmitSerial serial = dev.submit(enc);
+      pp.submitted();
       dev.wait(serial);
       std::uint64_t t[4];  // before evaluate, fix-up, flags; after
       if (!dev.readTimestamps(serial, t)) std::exit(1);
@@ -131,6 +132,7 @@ struct Bench {
     enc->copyBufferToBuffer(o.buffer, 0, rb, 0, 64);
     const auto t2 = Clock::now();
     dev.wait(dev.submit(enc));
+    pp->submitted();
     volatile std::uint32_t sink = static_cast<const std::uint32_t*>(dev.mapRead(rb))[0];
     (void)sink;
     const auto t3 = Clock::now();

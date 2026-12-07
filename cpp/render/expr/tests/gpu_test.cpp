@@ -870,6 +870,35 @@ TEST_P(Streams, PooledBuffersOutliveTheirRecording) {
     EXPECT_EQ(static_cast<const float*>(dev().mapRead(rb[k]))[0], 10.0f + k) << "surface " << k;
     dev().destroy(rb[k]);
   }
+  EXPECT_EQ(pp->stats().buffer_sets_reused, 0u);  // no submission was announced
+
+  // Outputs held keep their surface's buffer: a later surface of the same frame does not take it.
+  pp->submitted();  // the quarantine (the two surfaces above) becomes reusable
+  const SurfaceDef a = line_at(20), c = line_at(21);
+  Outputs held;
+  {
+    auto s = pp->prepare(a.graph, a.out, 2, err);
+    rhi::CommandEncoder* e1 = dev().beginCommands();
+    held = pp->record(*e1, *s, a.grid, std::span(&t, 1));
+    dev().submit(e1);
+  }
+  pp->submitted();
+  {
+    auto s = pp->prepare(c.graph, c.out, 2, err);
+    rhi::CommandEncoder* e2 = dev().beginCommands();
+    EXPECT_NE(pp->record(*e2, *s, c.grid, std::span(&t, 1)).buffer, held.buffer);
+    rhi::Buffer* r = dev().createBuffer({4, rhi::kBufReadback | rhi::kBufCopyDst, "held readback"});
+    e2->copyBufferToBuffer(held.buffer, 0, r, 0, 4);
+    dev().wait(dev().submit(e2));
+    EXPECT_EQ(static_cast<const float*>(dev().mapRead(r))[0], 20.0f);
+    dev().destroy(r);
+  }
+  // Announced submissions let an edit's new surface reuse its predecessor's buffers.
+  held = {};
+  pp->submitted();
+  const auto before = pp->stats().buffer_sets_reused;
+  auto s = pp->prepare(a.graph, a.out, 2, err);
+  EXPECT_EQ(pp->stats().buffer_sets_reused, before + 1);
 }
 
 }  // namespace

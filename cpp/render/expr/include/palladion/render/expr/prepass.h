@@ -50,6 +50,7 @@ struct PrepassStats {
   std::uint64_t kernels_compiled = 0;   // kernels emitted and compiled (each a new structure)
   std::uint64_t kernel_reuses = 0;      // surfaces prepared with a kernel compiled before
   std::uint64_t compile_waits = 0;      // recordings that waited for their kernel's compile
+  std::uint64_t buffer_sets_reused = 0;  // surfaces prepared with a dropped surface's buffers
 };
 
 /// A surface ready for the pre-pass: its lowering and, under Kernel, its kernel.
@@ -71,7 +72,8 @@ struct Grid {
 };
 
 /// Where one recording's results are. Valid for the passes recorded after it in the same
-/// frame; the next recording of the surface rewrites the buffer.
+/// frame; the next recording of the surface rewrites the buffer. Holding it keeps the
+/// buffer (and its surface) alive.
 struct Outputs {
   rhi::Buffer* buffer = nullptr;  // vertex, index and storage usage
   std::uint32_t steps = 0;        // 1 when the leaves were collapsed, else the shutter steps
@@ -84,6 +86,7 @@ struct Outputs {
   /// Why nothing was recorded (then `buffer` is null): a grid size or a job size abi.h
   /// refuses. Empty when the job was recorded, an empty grid included.
   std::string error;
+  std::shared_ptr<const void> hold;  // the surface, kept while the outputs are held
   std::uint64_t draw_offset(std::uint32_t step) const;        // bytes: P, N per sample (abi::kDrawStride)
   std::uint64_t derivative_offset(std::uint32_t step) const;  // bytes: dP/du, dP/dv per sample; only with `derivatives`
   std::uint64_t flags_offset(std::uint32_t step) const;       // bytes: a uint per sample
@@ -106,6 +109,11 @@ class Prepass {
   /// checks outputs and leaf_count against the graph.
   std::shared_ptr<Surface> prepare(const eval::Graph& kernel, const schema::KernelGeometry& geometry,
                                    std::string& error, const SurfaceOptions& options = {});
+  /// Tells the pre-pass an encoder it recorded into was submitted: the buffers of surfaces
+  /// dropped before now may serve the next surfaces (an edit's new surface reuses its
+  /// predecessor's instead of creating five buffers). Without it nothing is reused, which
+  /// is always correct.
+  void submitted();
   /// Whether the surface's evaluator is ready to record without waiting.
   bool ready(const Surface& surface) const;
 
