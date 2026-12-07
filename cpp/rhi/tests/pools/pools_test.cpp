@@ -4,17 +4,12 @@
 //
 // Frames: 2500, two in flight (FrameSlots), each with an upload, a compute pass, a render pass, a texture and a buffer
 // readback, a bind group made and destroyed, and a notification. Two checks on them:
-// MetalPoolNesting: pools nest whatever the caller does between and inside calls: passes of two devices interleaved
-// on one thread, an onError sink that ends a pass from inside the call that reported, recording abandoned when the
-// device is destroyed. None crashes (a pool popped out of order aborts the process), and none leaves a pool open.
-//
 //  * No missing pool: NoThreadMissesAPool runs FramesDoNotGrow and MetalPoolNesting again in child processes with
-//    OBJC_DEBUG_MISSING_POOLS=YES
-//    (read when the Objective-C runtime starts, so it is set before the child execs), which makes the runtime report
-//    every object autoreleased with no pool in place, on any thread; any report fails. Once as the renderer runs, once
-//    under the debug layer (MTL_DEBUG_LAYER=1), which autoreleases inside draws. Not under shader
-//    validation: its layer autoreleases with no pool in place on Metal's completion thread, in its own commit-feedback
-//    block, beyond any code of the backend's.
+//    OBJC_DEBUG_MISSING_POOLS=YES (read when the Objective-C runtime starts, so it is set before the child execs),
+//    which makes the runtime report every object autoreleased with no pool in place, on any thread; any report fails.
+//    Once as the renderer runs, once under the debug layer (MTL_DEBUG_LAYER=1), which autoreleases inside draws. Not
+//    under shader validation: its layer autoreleases with no pool in place on Metal's completion thread, in its own
+//    commit-feedback block, beyond any code of the backend's.
 //  * No growth: FramesDoNotGrow compares malloc's bytes in use across every zone (malloc_zone_statistics) after 500
 //    frames of warm-up and after the rest, both sampled with every frame retired. An object autoreleased with no pool
 //    in place is never released (without the debug switch the runtime makes a pool for the thread that is drained only
@@ -23,6 +18,13 @@
 //    per-thread caches of continuations, filled by Metal's own dispatch_async on each commit, which are bounded. The
 //    threshold, 384 KiB over 2000 frames (under 200 bytes a frame), lies between the two. Not under AddressSanitizer,
 //    whose quarantine holds freed blocks as in use.
+//
+// MetalPoolNesting: pools nest whatever the caller does between and inside calls: passes of two devices interleaved
+// on one thread, an onError sink that ends a pass from inside the call that reported, recording abandoned when the
+// device is destroyed. None crashes (a pool popped out of order aborts the process), and none leaves a pool open: in
+// the child runs, a sentinel autoreleased after each case must be reported as finding no pool in place (a pool left
+// open would take it silently).
+#include <CoreFoundation/CoreFoundation.h>
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/rhi.h"
 #include "palladion/rhi/shader.h"
@@ -48,8 +50,7 @@
 #include <vector>
 
 extern char** environ;
-// The runtime's pool push and pop (clang's ARC specification, "Runtime support"): the nesting cases compare the token
-// a push returns before and after, which differ if a call left a pool open on the thread.
+// The runtime's pool push and pop (clang's ARC specification, "Runtime support").
 extern "C" void* objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void*);
 
@@ -247,16 +248,40 @@ struct Target {
     }
 };
 
-void* poolTop() {
-    void* token = objc_autoreleasePoolPush();
-    objc_autoreleasePoolPop(token);
-    return token;
+bool missingPoolReports() {
+    const char* v = std::getenv("OBJC_DEBUG_MISSING_POOLS");
+    return v && std::strcmp(v, "YES") == 0;
+}
+
+// Under OBJC_DEBUG_MISSING_POOLS=YES: whether an object autoreleased now on this thread finds no pool in place, which
+// the runtime reports on stderr (captured here, so the child's output keeps no report of it).
+bool noPoolInPlace() {
+    CFDataRef sentinel = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>("pool"), 4);
+    std::fflush(stderr);
+    const int saved = dup(STDERR_FILENO);
+    int p[2];
+    if (saved < 0 || pipe(p) != 0) return false;
+    dup2(p[1], STDERR_FILENO);
+    CFAutorelease(sentinel);
+    // CFAutorelease may leave the object in the runtime's per-thread return slot; a push moves it into the pool in
+    // place, or reports it (and leaks it) when there is none.
+    objc_autoreleasePoolPop(objc_autoreleasePoolPush());
+    dup2(saved, STDERR_FILENO);
+    close(saved);
+    close(p[1]);
+    std::string report;
+    char buf[1024];
+    for (ssize_t n; (n = read(p[0], buf, sizeof buf)) > 0;) report.append(buf, size_t(n));
+    close(p[0]);
+    return report.find("autoreleased with no pool in place") != std::string::npos;
 }
 
 class MetalPoolNesting : public ::testing::Test {
 protected:
-    void SetUp() override { top_ = poolTop(); }
-    void TearDown() override { EXPECT_EQ(poolTop(), top_) << "a call left an autorelease pool open on this thread"; }
+    void TearDown() override {
+        if (missingPoolReports())
+            EXPECT_TRUE(noPoolInPlace()) << "a call left an autorelease pool open on this thread";
+    }
     // A Metal device whose errors go to `messages` (and, while set, to `onError`).
     std::unique_ptr<Device> device() {
         DeviceOptions o;
@@ -271,9 +296,6 @@ protected:
     }
     std::vector<std::string> messages;
     std::function<void()> onError;
-
-private:
-    void* top_ = nullptr;
 };
 
 // Passes of two devices on one thread, begun A then B and ended A then B; then again with A's left open at submit.
@@ -334,6 +356,7 @@ TEST_F(MetalPoolNesting, RecordingAbandonedAtDestruction) {
     rp.color = std::span(&ca, 1);
     rp.label = "abandoned";
     ASSERT_TRUE(enc->beginRenderPass(rp));
+    d->destroy(texture);
     d.reset();
     // Then the thread goes on recording on another device.
     std::unique_ptr<Device> next = device();
