@@ -420,6 +420,7 @@ C6 M1 (external) ─► K9.b
 
 - **This composite:** self-review, then one buildability review by `doperpowers:adversarial-reviewer` scoped to binding commitments, cross-child contracts, gate seams and invalid intermediate states; surviving findings folded in one commit.
 - **Children:** each milestone is reviewed before a consumer builds on it (`doperpowers:subagent-driven-execution`). Each child's branch ends with `doperpowers:review-code` at `high` (`K0` at `medium`) over its base to its head, limited to the paths it owns, since a branch that lands by milestones has merged `main` many times. The parent's "whole-branch review at `high` for `C1`" is met child by child and by the integration review below.
+- **Findings shipped with** are logged once each as a comment on issue #2 of `SSFSKIM/Palladion`, Phase 1's tech-debt tracker (rule of the interface ledger), naming the child, the place, what is wrong and why it was left, and are not reopened in a later round.
 - **Recomposition:** an integration review at `high` scoped to the contracts `Y1`–`Y11` and the code on both sides of each, because unrelated work (`C6`) lands on `main` in between and a single range cannot isolate `C1`; then Parent-Level Acceptance on both machines.
 
 ## Risks & Mitigations
