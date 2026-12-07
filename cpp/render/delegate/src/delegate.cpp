@@ -86,7 +86,13 @@ ir::DeviceFingerprint fingerprint(const rhi::Caps& device) {
 ir::Hash render_epoch(const ir::Hash& engine_build_id, const rhi::Caps& device) {
   ir::RenderEpochInputs in;
   in.engine_build_id = engine_build_id;
+  // Invariant (C1's ruling on FD6): every shader is compiled into the image the engine build id
+  // hashes, so the shader pack is a fixed tagged value. A pack that ships apart from the image
+  // (a file read at run time, a downloaded cache) puts its own hash here.
   in.shader_pack = shader_pack_hash();
+  // Provisional: a stand-in until K6.b's frame::colour_configuration_hash() is on trunk, which
+  // replaces this call one for one (same signature). Keys made with the stand-in are simply
+  // never hit again after the swap.
   in.colour_config = colour_config_hash();
   in.device = fingerprint(device);
   return ir::render_epoch(in);

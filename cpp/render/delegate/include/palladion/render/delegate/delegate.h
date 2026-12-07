@@ -57,8 +57,9 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
 /// is a fixed, domain-tagged value that says so.
 ir::Hash shader_pack_hash();
 
-/// The colour configuration hash of FD6's render epoch: what K6's view transforms are built
-/// from (their names and definitions, which name the OpenColorIO version, config and view).
+/// The colour configuration hash of FD6's render epoch, provisionally: the names and
+/// definitions of K6's view transforms (which name the OpenColorIO version, config and view),
+/// standing in for K6.b's colour_configuration_hash() until that is on trunk.
 ir::Hash colour_config_hash();
 
 ir::DeviceFingerprint fingerprint(const rhi::Caps& device);
