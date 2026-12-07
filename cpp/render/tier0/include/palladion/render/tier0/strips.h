@@ -1,0 +1,105 @@
+// The strip buffer: what Tier 0's CPU stage hands its resolve (C1 K5, FD9; internal to Tier 0,
+// read by the CPU mirror here and by the GPU resolve in M2), and the builder that writes it.
+//
+// Mechanism (S1's winner, `hybrid64`): paths are flattened within 0.1 px and cut into 4-pixel
+// strip rows; each row is swept in 4 x 4 tiles. A tile where edges of two or more draws meet
+// gets a 64-sample coverage mask per pixel for each draw with an edge there (MASK); a tile with
+// one draw's edges gets that draw's analytic area coverage plus its point coverage at the 3D
+// sample positions (ALPHA), since there is nothing in the pixel to conflate with; interiors are
+// spans (FILL). `mask64` writes masks in every edge tile, `analytic` writes ALPHA everywhere
+// (the conflating preview, S1's baseline). A sample's side of an edge is decided from the
+// canonical edge (top endpoint, slope) on half-open rows, so two paths that share an edge
+// partition its samples exactly.
+//
+// Layout. The frame is cut into wide tiles of `wide_w` x 4 pixels (wide_w is 8, 16, 32 or 64),
+// row-major. `tiles` holds 3 words per wide tile: index of its first command in `commands`
+// (in commands), command count, and the base in `data` its commands' offsets are relative to.
+// A command is 2 words, in paint order:
+//   word 0: op (bits 0-3) | x0 (bits 4-9) | x1 inclusive (bits 10-15) | paint (bits 16-31);
+//           columns x0..x1 of the wide tile, all four rows
+//   word 1: FILL 0; MASK and ALPHA the offset of its data, column-major over its columns:
+//     MASK  per column c and row r, 2 words at offset + (c * 4 + r) * 2: the 64-sample mask,
+//           bit k (word k / 32, bit k % 32) the pattern's sample k
+//     ALPHA per column 2 words: coverage bytes (row r in byte r, round(coverage * 255)), then
+//           the coverage bits at the 3D sample positions (row r in bits 4r..4r+3, bit 4r+i for
+//           position i)
+// Ops 4 and above, and paint kinds other than solid, are left free for C2 (clips, gradients,
+// images). A wide tile is `complex` when one of its 4 x 4 tiles holds edges of two or more
+// draws, which needs per-sample fragments to resolve; every other tile is `simple`, where each
+// pixel has at most one partially covering command and the coverage composites as an alpha.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "palladion/render/tier0/display_list.h"
+#include "palladion/render/tier0/pattern.h"
+#include "palladion/render/tier0/thread_pool.h"
+
+namespace palladion::render::tier0 {
+
+enum class Mode : uint8_t { Hybrid64 = 0, Analytic = 1, Mask64 = 2 };
+const char* mode_name(Mode m);  // "hybrid64", "analytic", "mask64"
+
+inline constexpr int kTileRows = 4;  // a wide tile and a strip row are 4 pixels tall
+inline constexpr uint32_t kMaxPaints = 1u << 16;
+
+enum Op : uint32_t { kOpFill = 1, kOpMask = 2, kOpAlpha = 3 };
+inline uint32_t command_word(uint32_t op, uint32_t x0, uint32_t x1, uint32_t paint) {
+  return op | (x0 << 4) | (x1 << 10) | (paint << 16);
+}
+
+// 32 bytes, std430-compatible.
+struct Paint {
+  uint32_t flags = 0;  // kind in bits 0-7 (0: solid); kPaintOpaque: every covered sample becomes `color`
+  uint32_t entity = 0;
+  uint32_t reserved[2] = {0, 0};
+  float color[4] = {0, 0, 0, 0};  // premultiplied, sRGB-encoded
+  friend bool operator==(const Paint&, const Paint&) = default;
+};
+inline constexpr uint32_t kPaintOpaque = 1u << 8;
+
+struct StripStats {  // not part of the buffer's identity
+  uint64_t segments = 0, commands = 0, mask_px = 0, alpha_px = 0, fill_px = 0, complex_tiles = 0;
+  uint64_t gap_violations = 0;  // a uniform gap between tiles that was not uniform: always 0 unless broken
+  double flatten_ms = 0, rows_ms = 0, assemble_ms = 0, total_ms = 0;
+};
+
+struct StripBuffer {
+  int width = 0, height = 0;   // the frame in pixels
+  int wide_w = 64, tiles_x = 0, tiles_y = 0;
+  Mode mode = Mode::Hybrid64;
+  uint32_t sample_bits = 0;    // byte i: the mask bit of 3D sample position i
+  std::vector<uint32_t> tiles, commands, data;
+  std::vector<Paint> paints;
+  std::vector<uint32_t> simple, complex;  // wide-tile indices, ascending
+  StripStats stats;
+
+  bool same_content(const StripBuffer& o) const;  // every field but stats
+};
+
+struct Config {
+  Mode mode = Mode::Hybrid64;
+  int wide_w = 64;                         // 8, 16, 32 or 64: a per-backend tuning value
+  const SamplePattern* pattern = nullptr;  // 4 3D sample positions; null: standard_pattern()
+};
+
+// Builds strip buffers; keeps its scratch between frames. One build at a time.
+class StripBuilder {
+ public:
+  explicit StripBuilder(ThreadPool& pool);
+  ~StripBuilder();
+  StripBuilder(const StripBuilder&) = delete;
+  StripBuilder& operator=(const StripBuilder&) = delete;
+
+  // Throws std::invalid_argument for a draw without a path, a non-finite transform or a colour
+  // that is not premultiplied in [0, 1], or a config outside its range; std::length_error for
+  // more than 65536 visible draws. Draws with zero alpha are left out.
+  void build(const DisplayList& list, const Config& config, StripBuffer& out);
+
+ private:
+  struct Impl;
+  Impl* impl_;
+};
+
+}  // namespace palladion::render::tier0
