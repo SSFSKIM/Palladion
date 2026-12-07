@@ -36,7 +36,7 @@ const char* mode_name(Mode m) {
 
 bool StripBuffer::same_content(const StripBuffer& o) const {
   return width == o.width && height == o.height && wide_w == o.wide_w && tiles_x == o.tiles_x &&
-         tiles_y == o.tiles_y && mode == o.mode && sample_bits == o.sample_bits && tiles == o.tiles &&
+         tiles_y == o.tiles_y && mode == o.mode && sample_bits == o.sample_bits && positions == o.positions && tiles == o.tiles &&
          commands == o.commands && data == o.data && paints == o.paints && simple == o.simple && complex == o.complex;
 }
 
@@ -556,7 +556,12 @@ struct StripBuilder::Impl {
       Paint p;
       p.flags = c[3] == 1.f ? kPaintOpaque : 0;
       p.entity = d.entity;
-      std::copy(c.begin(), c.end(), p.color);
+      // One zero (-0 becomes +0), so colour equality is one rule wherever a paint is compared.
+      for (int k = 0; k < 4; ++k) p.color[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
+      uint32_t q[4];  // v in [0, 1]: computed here once, so the GPU and the mirror read the same integers
+      for (int k = 0; k < 4; ++k) q[k] = uint32_t(p.color[k] * float(kFixedOne) + 0.5f);
+      p.fixed[0] = q[0] | q[1] << 16;
+      p.fixed[1] = q[2] | q[3] << 16;
       if (n_items >= items.size()) items.emplace_back();
       Item& it = items[n_items++];
       it.draw = &d;
@@ -591,6 +596,7 @@ struct StripBuilder::Impl {
     o.mode = c.mode;
     o.sample_bits = 0;
     for (int i = 0; i < 4; ++i) o.sample_bits |= uint32_t(sp.bits[size_t(i)]) << (8 * i);
+    o.positions = sp.positions;
     flatten_all();
     double t1 = now_ms();
     bucket_all();

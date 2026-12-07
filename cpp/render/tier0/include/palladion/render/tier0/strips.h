@@ -63,12 +63,17 @@ inline uint32_t command_word(uint32_t op, uint32_t x0, uint32_t x1, uint32_t pai
   return op | (x0 << 4) | (x1 << 10) | (paint << 16);
 }
 
+// A complex 4 x 4 tile's fragments (resolve.h) hold colour in fixed point, kFixedOne = 1.0: integer
+// arithmetic, so the GPU and the mirror take every fragment decision (exact-colour reuse, the
+// nearest-colour merge) on the same values, and their fragment colours are equal bit for bit.
+inline constexpr uint32_t kFixedBits = 14, kFixedOne = 1u << kFixedBits;
+
 // 32 bytes, std430-compatible.
 struct Paint {
   uint32_t flags = 0;  // kind in bits 0-7 (0: solid); kPaintOpaque: every covered sample becomes `color`
   uint32_t entity = 0;
-  uint32_t reserved[2] = {0, 0};
-  float color[4] = {0, 0, 0, 0};  // premultiplied, sRGB-encoded
+  uint32_t fixed[2] = {0, 0};  // `color` in fixed point, each channel floor(v * kFixedOne + 0.5): r | g << 16, b | a << 16
+  float color[4] = {0, 0, 0, 0};  // premultiplied, sRGB-encoded; zeros are +0
   friend bool operator==(const Paint&, const Paint&) = default;
 };
 inline constexpr uint32_t kPaintOpaque = 1u << 8;
@@ -87,6 +92,7 @@ struct StripBuffer {
   int wide_w = 64, tiles_x = 0, tiles_y = 0;
   Mode mode = Mode::Hybrid64;
   uint32_t sample_bits = 0;    // byte i: the mask bit of 3D sample position i
+  std::vector<SamplePosition> positions;  // the 3D sample positions built for, in sample order (pattern.h)
   std::vector<uint32_t> tiles, commands, data;
   std::vector<Paint> paints;
   std::vector<uint32_t> simple, complex;  // wide-tile indices, ascending

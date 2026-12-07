@@ -50,11 +50,21 @@ float from_half(uint16_t h) {
 }
 
 MirrorDiff compare_with_mirror(const Overlay& m, const uint32_t* rec, const uint32_t* entity) {
-  auto code = [](float v) { return int(std::floor(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f)); };
+  // Y5's range is [0, 1] for every channel; a value outside it, or not finite, fails the pixel
+  // before anything is quantised (nothing clamps it into range).
+  auto valid = [](float v) { return v >= 0.f && v <= 1.f; };
+  auto code = [](float v) { return int(std::floor(v * 255.f + 0.5f)); };
   MirrorDiff d;
   d.pixels = uint64_t(m.width) * uint64_t(m.height);
   for (uint64_t i = 0; i < d.pixels; ++i) {
     const uint32_t* r = rec + 4 * i;
+    bool ok = true;
+    for (int k = 0; k < 8; ++k) ok = ok && valid(from_half(uint16_t(r[k / 2] >> (16 * (k % 2)))));
+    for (int k = 0; k < 4; ++k) ok = ok && valid(m.rgba[4 * i + size_t(k)]) && valid(m.alpha_at[4 * i + size_t(k)]);
+    if (!ok) {
+      ++d.invalid;
+      continue;
+    }
     int worst = 0;
     for (int k = 0; k < 4; ++k) {
       float g = from_half(uint16_t(r[k / 2] >> (16 * (k % 2))));
@@ -109,7 +119,19 @@ struct GpuResolve::Impl {
   };
   std::vector<Slot> slots;
 
-  explicit Impl(rhi::Device& d, uint32_t n) : dev(d), slots(n) {
+  uint64_t limit;  // bytes one storage binding may hold
+
+  Impl(rhi::Device& d, uint32_t n, uint64_t cap) : dev(d), slots(n) {
+    limit = std::min(dev.caps().maxStorageBufferBindingSize, cap ? cap : UINT64_MAX);
+    try {
+      create();
+    } catch (...) {  // the destructor does not run for a constructor that throws
+      destroy_all();
+      throw;
+    }
+  }
+
+  void create() {
     const rhi::ShaderSource& src = shaders::tier0_resolve();
     module = rhi::createShaderModule(dev, src);
     layout = rhi::createBindGroupLayout(dev, src, 0);
@@ -125,7 +147,9 @@ struct GpuResolve::Impl {
       throw std::runtime_error("tier0: the device refused the resolve pipelines");
   }
 
-  ~Impl() {
+  ~Impl() { destroy_all(); }
+
+  void destroy_all() {
     for (Slot& s : slots) release(s, true);
     if (simple) dev.destroy(simple);
     if (complex) dev.destroy(complex);
@@ -170,16 +194,24 @@ struct GpuResolve::Impl {
     for (const StripBuffer* sb : steps)
       if (uint32_t(sb->width) != W || uint32_t(sb->height) != H)
         throw std::invalid_argument("tier0: overlay steps of different frame sizes");
-    bool visible = false;
-    for (const StripBuffer* sb : steps) visible |= !sb->paints.empty();
-    if (!visible) return {nullptr, nullptr, W, H, 0};  // an empty overlay: no buffer (Y5)
+    const std::span<const SamplePosition> standard = standard_4x();
+    for (const StripBuffer* sb : steps)
+      if (!std::ranges::equal(sb->positions, standard))
+        throw std::invalid_argument("tier0: strips built for sample positions other than the standard 4x order (Y5's b_i)");
+    bool drawn = false;
+    for (const StripBuffer* sb : steps) drawn |= !sb->commands.empty();
+    if (!drawn) return {nullptr, nullptr, W, H, 0};  // an empty overlay: no buffer (Y5)
+    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = uint64_t(W) * H * 4;
+    // Record indices are uint32 in the shader: at most 2^32 records whatever the device binds.
+    const uint64_t overlay_limit = std::min(limit, uint64_t(kY5RecordBytes) << 32);
+    if (overlay_bytes > overlay_limit) throw Y5TooLarge("overlay", overlay_bytes, overlay_limit);
+    if (entity && entity_bytes > limit) throw Y5TooLarge("entity", entity_bytes, limit);
     Slot& S = slots[slot];
 
     // Pack every step into the words and paints of the slot.
     S.words_host.clear();
     S.paints_host.clear();
     S.uniforms_host.assign(size_t(kUniformStride) * n, 0);
-    const uint64_t limit = dev.caps().maxStorageBufferBindingSize;
     auto append = [&](const std::vector<uint32_t>& v) {
       uint64_t base = S.words_host.size();
       if (base + v.size() > UINT32_MAX) throw std::length_error("tier0: a frame's strips exceed 2^32 words");
@@ -207,9 +239,8 @@ struct GpuResolve::Impl {
       std::memcpy(&S.uniforms_host[size_t(kUniformStride) * i], &u, sizeof u);
     }
     const uint64_t words_bytes = S.words_host.size() * 4, paints_bytes = S.paints_host.size() * sizeof(Paint);
-    const uint64_t overlay_bytes = uint64_t(n) * W * H * kY5RecordBytes, entity_bytes = uint64_t(W) * H * 4;
-    if (words_bytes > limit || paints_bytes > limit || overlay_bytes > limit)
-      throw std::length_error("tier0: the frame exceeds the device's storage binding size");
+    if (words_bytes > limit) throw Y5TooLarge("strip words", words_bytes, limit);
+    if (paints_bytes > limit) throw Y5TooLarge("paints", paints_bytes, limit);
 
     using namespace rhi;
     ensure(S, S.words, words_bytes, limit, kBufStorage | kBufCopyDst, "tier0.words");
@@ -258,9 +289,16 @@ struct GpuResolve::Impl {
   }
 };
 
-GpuResolve::GpuResolve(rhi::Device& device, uint32_t slots) {
+Y5TooLarge::Y5TooLarge(const char* b, uint64_t n, uint64_t l)
+    : std::length_error(std::string("tier0: the ") + b + " needs " + std::to_string(n) +
+                        " bytes as one buffer; the device binds at most " + std::to_string(l)),
+      buffer(b),
+      needed(n),
+      limit(l) {}
+
+GpuResolve::GpuResolve(rhi::Device& device, uint32_t slots, uint64_t binding_limit) {
   if (slots == 0) throw std::invalid_argument("tier0: at least one slot");
-  impl_ = std::make_unique<Impl>(device, slots);
+  impl_ = std::make_unique<Impl>(device, slots, binding_limit);
 }
 GpuResolve::~GpuResolve() = default;
 

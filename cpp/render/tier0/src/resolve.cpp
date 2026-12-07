@@ -15,13 +15,18 @@ namespace {
 constexpr int kWords = 2;  // u32 words per 64-sample mask
 constexpr float kInvSamples = 1.f / float(kSamples);
 constexpr float kInv255 = 1.f / 255.f;  // multiplied, never divided: GPU division is not exact
+constexpr float kInvFixedSamples = 1.f / float(kSamples * kFixedOne);  // 2^-20
 
 int popc(const uint32_t* m) { return std::popcount(m[0]) + std::popcount(m[1]); }
 
+// A complex tile's fragments are integer, in kFixedOne units (strips.h), so every decision below
+// (exact-colour reuse, the nearest-colour merge, the lowest index among equals) and every fragment
+// colour is the same bit for bit in the shader. A simple tile's single colour is float.
 struct Pixel {
   int kf = 1;
   uint32_t fm[kFragments][kWords];
-  float fc[kFragments][4];
+  uint32_t fc[kFragments][4];  // fixed point
+  float sc[4];                 // a simple tile's colour
   float t[4];  // transmittance at each 3D sample position: b_s = 1 - t
   uint32_t entity;
   uint64_t overflows = 0;
@@ -30,6 +35,7 @@ struct Pixel {
     kf = fragments;
     std::memset(fm, 0, sizeof fm);
     std::memset(fc, 0, sizeof fc);
+    std::memset(sc, 0, sizeof sc);
     fm[0][0] = fm[0][1] = ~0u;  // every sample in fragment 0, transparent
     for (float& v : t) v = 1;
     entity = 0;
@@ -41,8 +47,37 @@ void blend(float* dst, const float* c) {  // premultiplied source-over
   for (int i = 0; i < 4; ++i) dst[i] = c[i] + k * dst[i];
 }
 
+// Premultiplied source-over in fixed point, rounded half up. Valid premultiplied inputs keep every
+// channel within [0, kFixedOne], so no product exceeds 2^28.
+void blend_fixed(uint32_t* out, const uint32_t* dst, const uint32_t* c) {
+  const uint32_t k = kFixedOne - c[3];
+  for (int i = 0; i < 4; ++i) out[i] = c[i] + ((k * dst[i] + kFixedOne / 2) >> kFixedBits);
+}
+
+// The sample-weighted mean of two colours, rounded half up: (a * na + b * nb) / (na + nb).
+void mean_fixed(uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb) {
+  const uint32_t n = na + nb;
+  for (int i = 0; i < 4; ++i) a[i] = (a[i] * na + b[i] * nb + n / 2) / n;
+}
+
+uint32_t distance_fixed(const uint32_t* a, const uint32_t* b) {  // squared, at most 4 * 2^28
+  uint32_t d = 0;
+  for (int i = 0; i < 4; ++i) {
+    uint32_t e = a[i] > b[i] ? a[i] - b[i] : b[i] - a[i];
+    d += e * e;
+  }
+  return d;
+}
+
+void fixed_of(const Paint& p, uint32_t* c) {
+  c[0] = p.fixed[0] & 0xFFFFu;
+  c[1] = p.fixed[0] >> 16;
+  c[2] = p.fixed[1] & 0xFFFFu;
+  c[3] = p.fixed[1] >> 16;
+}
+
 // Paint colour c on samples M (opaque: every covered sample becomes exactly c).
-void apply_mask(Pixel& s, const uint32_t* M, const float* c, bool opaque) {
+void apply_mask(Pixel& s, const uint32_t* M, const uint32_t* c, bool opaque) {
   if (!(M[0] | M[1])) return;
   const int kf = s.kf;
   if (opaque) {
@@ -51,22 +86,20 @@ void apply_mask(Pixel& s, const uint32_t* M, const float* c, bool opaque) {
       s.fm[f][0] &= ~M[0];
       s.fm[f][1] &= ~M[1];
       bool nz = (s.fm[f][0] | s.fm[f][1]) != 0;
-      if (nz && same < 0 && std::memcmp(s.fc[f], c, 16) == 0) same = f;
+      if (nz && same < 0 && std::memcmp(s.fc[f], c, 16) == 0) same = f;  // integer equality
       if (!nz && free_slot < 0) free_slot = f;
     }
     int g = same >= 0 ? same : free_slot;
-    if (g < 0) {  // overflow: merge into the fragment nearest in colour
-      float best = 1e30f;
+    if (g < 0) {  // overflow: merge into the fragment nearest in colour, the lowest index among equals
+      uint32_t best = UINT32_MAX;
       for (int f = 0; f < kf; ++f) {
-        float d = 0;
-        for (int i = 0; i < 4; ++i) d += (s.fc[f][i] - c[i]) * (s.fc[f][i] - c[i]);
+        uint32_t d = distance_fixed(s.fc[f], c);
         if (d < best) {
           best = d;
           g = f;
         }
       }
-      int pg = popc(s.fm[g]), pm = popc(M);
-      for (int i = 0; i < 4; ++i) s.fc[g][i] = (s.fc[g][i] * float(pg) + c[i] * float(pm)) / float(pg + pm);
+      mean_fixed(s.fc[g], uint32_t(popc(s.fm[g])), c, uint32_t(popc(M)));
       s.fm[g][0] |= M[0];
       s.fm[g][1] |= M[1];
       ++s.overflows;
@@ -86,9 +119,8 @@ void apply_mask(Pixel& s, const uint32_t* M, const float* c, bool opaque) {
     uint32_t in[kWords] = {s.fm[f][0] & M[0], s.fm[f][1] & M[1]};
     uint32_t out[kWords] = {s.fm[f][0] & ~M[0], s.fm[f][1] & ~M[1]};
     if (!(in[0] | in[1])) continue;
-    float nc[4];
-    std::memcpy(nc, s.fc[f], 16);
-    blend(nc, c);
+    uint32_t nc[4];
+    blend_fixed(nc, s.fc[f], c);
     if (!(out[0] | out[1])) {
       std::memcpy(s.fc[f], nc, 16);
       continue;
@@ -105,21 +137,24 @@ void apply_mask(Pixel& s, const uint32_t* M, const float* c, bool opaque) {
       std::memcpy(s.fc[g], nc, 16);
       std::memcpy(s.fm[f], out, sizeof out);
     } else {  // overflow: the fragment takes the sample-weighted mean
-      int pi = popc(in), po = popc(out);
-      for (int i = 0; i < 4; ++i) s.fc[f][i] = (s.fc[f][i] * float(po) + nc[i] * float(pi)) / float(pi + po);
+      mean_fixed(s.fc[f], uint32_t(popc(out)), nc, uint32_t(popc(in)));
       ++s.overflows;
     }
   }
 }
 
-void apply_all(Pixel& s, const float* c, bool opaque) {  // full coverage
+void apply_all(Pixel& s, const uint32_t* c, bool opaque) {  // full coverage
   if (opaque) {
     std::memset(s.fm, 0, sizeof s.fm);
     s.fm[0][0] = s.fm[0][1] = ~0u;
     std::memcpy(s.fc[0], c, 16);
     return;
   }
-  for (int f = 0; f < s.kf; ++f) blend(s.fc[f], c);
+  for (int f = 0; f < s.kf; ++f) {
+    uint32_t nc[4];
+    blend_fixed(nc, s.fc[f], c);
+    std::memcpy(s.fc[f], nc, 16);
+  }
 }
 
 // The point samples at the 3D positions in `bits` take the paint's alpha. Transmittance is a
@@ -167,6 +202,7 @@ void resolve(const StripBuffer& fb, ThreadPool& pool, Overlay& out) {
             const uint32_t* M = nullptr;
             unsigned bits = 15;
             float cov = 1;
+            uint32_t cov255 = 255;  // an alpha command's coverage byte; 255 for a fill
             if (op == kOpMask) {
               M = &fb.data[dbase + off + (col * 4 + uint32_t(ly)) * kWords];
               bits = 0;
@@ -174,32 +210,37 @@ void resolve(const StripBuffer& fb, ThreadPool& pool, Overlay& out) {
               cov = float(popc(M)) * kInvSamples;
             } else if (op == kOpAlpha) {
               uint32_t aw = fb.data[dbase + off + col * 2], bw = fb.data[dbase + off + col * 2 + 1];
-              cov = float((aw >> (8 * ly)) & 255) * kInv255;
+              cov255 = (aw >> (8 * ly)) & 255;
+              cov = float(cov255) * kInv255;
               bits = (bw >> (4 * ly)) & 15;
             }
             if (simple) {
               float cc[4];
               for (int k = 0; k < 4; ++k) cc[k] = c[k] * cov;
-              if (opaque && cov >= 1.f) std::memcpy(s.fc[0], cc, 16);
-              else blend(s.fc[0], cc);
-            } else if (op == kOpMask) {
-              apply_mask(s, M, c, opaque);
+              if (opaque && cov >= 1.f) std::memcpy(s.sc, cc, 16);
+              else blend(s.sc, cc);
             } else {
-              float cc[4];
-              for (int k = 0; k < 4; ++k) cc[k] = c[k] * cov;
-              apply_all(s, cc, opaque && cov >= 1.f);
+              uint32_t fx[4];
+              fixed_of(p, fx);
+              if (op == kOpMask) {
+                apply_mask(s, M, fx, opaque);
+              } else {  // coverage as a byte: (c * cov255) / 255, rounded half up
+                for (int k = 0; k < 4; ++k) fx[k] = (fx[k] * cov255 + 127) / 255;
+                apply_all(s, fx, opaque && cov255 == 255);
+              }
             }
             point_update(s, p, bits);
           }
           float acc[4] = {0, 0, 0, 0};
           if (simple) {
-            std::memcpy(acc, s.fc[0], 16);
-          } else {
+            std::memcpy(acc, s.sc, 16);
+          } else {  // an integer below 2^21, then an exact power-of-two scale
+            uint32_t sum[4] = {0, 0, 0, 0};
             for (int f = 0; f < s.kf; ++f) {
-              float n = float(popc(s.fm[f]));
-              for (int k = 0; k < 4; ++k) acc[k] += n * s.fc[f][k];
+              uint32_t n = uint32_t(popc(s.fm[f]));
+              for (int k = 0; k < 4; ++k) sum[k] += n * s.fc[f][k];
             }
-            for (int k = 0; k < 4; ++k) acc[k] *= kInvSamples;
+            for (int k = 0; k < 4; ++k) acc[k] = float(sum[k]) * kInvFixedSamples;
           }
           size_t o = size_t(py) * size_t(W) + size_t(px);
           std::memcpy(&out.rgba[4 * o], acc, 16);

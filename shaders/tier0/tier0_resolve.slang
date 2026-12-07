@@ -20,8 +20,9 @@
 // capability, and rounded to nearest even, which an RGBA16Float store would not do.
 //
 // Arithmetic that the mirror must match bit for bit (FD15: b_s and entity identical) has no sum of
-// products a compiler could fuse: b_s is 1 - prod(1 - a). Colour may differ by rounding (FD15: one
-// code).
+// products a compiler could fuse: b_s is 1 - prod(1 - a). A complex tile's fragments are integer
+// fixed point, so their decisions and colours match the mirror exactly; a simple tile's colour is
+// float and may differ by rounding (FD15: one code).
 
 #include "half.slang"
 
@@ -44,7 +45,7 @@ struct Uniforms {
 };
 
 struct Paint {  // strips.h Paint: 32 bytes
-    uint flags, entity, r0, r1;
+    uint flags, entity, r0, r1;  // r0, r1: the colour in fixed point (r | g << 16, b | a << 16)
     float4 color;  // premultiplied, sRGB-encoded
 };
 
@@ -84,17 +85,38 @@ struct Points {
     }
 };
 
+// Fixed point (strips.h kFixedOne = 2^14), integer arithmetic only: the mirror's fragment
+// decisions and colours, bit for bit (resolve.cpp blend_fixed, mean_fixed, distance_fixed).
+static const uint kFixedBits = 14;
+static const uint kFixedOne = 1u << kFixedBits;
+static const float kInvFixedSamples = 1.0 / 1048576.0;  // 2^-20: 64 samples of kFixedOne
+
+uint4 fixedOf(Paint p) {
+    return uint4(p.r0 & 0xFFFFu, p.r0 >> 16, p.r1 & 0xFFFFu, p.r1 >> 16);
+}
+uint4 overFixed(uint4 dst, uint4 c) {
+    return c + (((kFixedOne - c.w) * dst + uint4(kFixedOne / 2u)) >> kFixedBits);
+}
+uint4 meanFixed(uint4 a, uint na, uint4 b, uint nb) {
+    uint n = na + nb;
+    return (a * na + b * nb + uint4(n / 2u)) / n;
+}
+uint distanceFixed(uint4 a, uint4 b) {
+    uint4 e = max(a, b) - min(a, b);
+    return e.x * e.x + e.y * e.y + e.z * e.z + e.w * e.w;
+}
+
 struct Fragments {
     uint2 fm[KF];
-    float4 fc[KF];
+    uint4 fc[KF];  // fixed point
 
     [mutating] void reset() {
-        [ForceUnroll] for (uint f = 0; f < KF; f++) { fm[f] = uint2(0u); fc[f] = float4(0.0); }
+        [ForceUnroll] for (uint f = 0; f < KF; f++) { fm[f] = uint2(0u); fc[f] = uint4(0u); }
         fm[0] = uint2(0xFFFFFFFFu);
     }
 
     // Paint colour c on samples M (opaque: every covered sample becomes exactly c).
-    [mutating] void applyMask(uint2 M, float4 c, bool opaque) {
+    [mutating] void applyMask(uint2 M, uint4 c, bool opaque) {
         if ((M.x | M.y) == 0u) return;
         if (opaque) {
             int same = -1, freeSlot = -1;
@@ -105,21 +127,16 @@ struct Fragments {
                 if (!nz && freeSlot < 0) freeSlot = int(f);
             }
             int g = same >= 0 ? same : freeSlot;
-            if (g < 0) {  // overflow: merge into the fragment nearest in colour
-                float best = 1e30;
+            if (g < 0) {  // overflow: merge into the fragment nearest in colour, the lowest index among equals
+                uint best = 0xFFFFFFFFu;
                 [ForceUnroll] for (uint f = 0; f < KF; f++) {
-                    float4 d0 = fc[f] - c;
-                    float d = d0.x * d0.x;
-                    d = d + d0.y * d0.y;
-                    d = d + d0.z * d0.z;
-                    d = d + d0.w * d0.w;
+                    uint d = distanceFixed(fc[f], c);
                     if (d < best) { best = d; g = int(f); }
                 }
                 uint pm = popc2(M);
                 [ForceUnroll] for (uint f = 0; f < KF; f++) {
                     if (int(f) == g) {
-                        uint pg = popc2(fm[f]);
-                        fc[f] = (fc[f] * float(pg) + c * float(pm)) / float(pg + pm);
+                        fc[f] = meanFixed(fc[f], popc2(fm[f]), c, pm);
                         fm[f] |= M;
                     }
                 }
@@ -141,7 +158,7 @@ struct Fragments {
             if (((occupied >> f) & 1u) == 0u) continue;
             uint2 inM = fm[f] & M, outM = fm[f] & ~M;
             if ((inM.x | inM.y) == 0u) continue;
-            float4 nc = over(fc[f], c);
+            uint4 nc = overFixed(fc[f], c);
             if ((outM.x | outM.y) == 0u) { fc[f] = nc; continue; }
             bool placed = false;
             [ForceUnroll] for (uint g = 0; g < KF; g++) {
@@ -155,25 +172,24 @@ struct Fragments {
             if (placed) {
                 fm[f] = outM;
             } else {  // overflow: the fragment takes the sample-weighted mean
-                float pi = float(popc2(inM)), po = float(popc2(outM));
-                fc[f] = (fc[f] * po + nc * pi) / (pi + po);
+                fc[f] = meanFixed(fc[f], popc2(outM), nc, popc2(inM));
             }
         }
     }
 
-    [mutating] void applyAll(float4 c, bool opaque) {  // full coverage
+    [mutating] void applyAll(uint4 c, bool opaque) {  // full coverage
         if (opaque) {
             [ForceUnroll] for (uint f = 0; f < KF; f++) fm[f] = uint2(f == 0u ? 0xFFFFFFFFu : 0u);
             fc[0] = c;
             return;
         }
-        [ForceUnroll] for (uint f = 0; f < KF; f++) fc[f] = over(fc[f], c);
+        [ForceUnroll] for (uint f = 0; f < KF; f++) fc[f] = overFixed(fc[f], c);
     }
 
-    float4 mean() {
-        float4 acc = float4(0.0);
-        [ForceUnroll] for (uint f = 0; f < KF; f++) acc = acc + float(popc2(fm[f])) * fc[f];
-        return acc * kInvSamples;
+    float4 mean() {  // an integer below 2^21, then an exact power-of-two scale
+        uint4 acc = uint4(0u);
+        [ForceUnroll] for (uint f = 0; f < KF; f++) acc = acc + popc2(fm[f]) * fc[f];
+        return float4(acc) * kInvFixedSamples;
     }
 };
 
@@ -213,6 +229,7 @@ void store<let ENTITY : bool>(Site s, float4 c, Points p) {
 // 64-sample mask itself.
 struct Cover {
     float cov;
+    uint cov255;  // an alpha command's coverage byte; 255 for a fill
     uint bits;
     uint2 M;
 };
@@ -220,6 +237,7 @@ struct Cover {
 Cover cover(uint op, uint w, uint ly, uint col, uint sampleBits) {
     Cover c;
     c.cov = 1.0;
+    c.cov255 = 255u;
     c.bits = 15u;
     c.M = uint2(0xFFFFFFFFu);
     if (op == kOpMask) {
@@ -230,7 +248,8 @@ Cover cover(uint op, uint w, uint ly, uint col, uint sampleBits) {
         c.cov = float(popc2(c.M)) * kInvSamples;
     } else if (op == kOpAlpha) {
         uint aw = gR.words[w + col * 2u], bw = gR.words[w + col * 2u + 1u];
-        c.cov = float((aw >> (8u * ly)) & 255u) * kInv255;
+        c.cov255 = (aw >> (8u * ly)) & 255u;
+        c.cov = float(c.cov255) * kInv255;
         c.bits = (bw >> (4u * ly)) & 15u;
     }
     return c;
@@ -253,9 +272,9 @@ struct Pixel<let COMPLEX : bool> {
             float4 cc = p.color * cv.cov;
             fc = (opaque && cv.cov >= 1.0) ? cc : over(fc, cc);
         } else if (op == kOpMask) {
-            F.applyMask(cv.M, p.color, opaque);
-        } else {
-            F.applyAll(p.color * cv.cov, opaque && cv.cov >= 1.0);
+            F.applyMask(cv.M, fixedOf(p), opaque);
+        } else {  // coverage as a byte: (c * cov255) / 255, rounded half up
+            F.applyAll((fixedOf(p) * cv.cov255 + uint4(127u)) / 255u, opaque && cv.cov255 == 255u);
         }
         P.update(p, cv.bits);
     }

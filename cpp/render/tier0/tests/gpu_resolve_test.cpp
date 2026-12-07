@@ -5,6 +5,7 @@
 // (FD7).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -16,6 +17,7 @@
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
 #include "palladion/rhi/frames.h"
+#include "fragment_probes.h"
 #include "scene.h"
 #include "snapshot_scene.h"
 
@@ -141,6 +143,103 @@ TEST_P(GpuResolveTest, MatchesTheMirrorInEveryModeAndWidthAndNoWidthChangesABit)
       }
     }
   }
+}
+
+TEST_P(GpuResolveTest, FragmentDecisionsAndColoursAreTheMirrorsBitForBit) {
+  // Every pixel of these frames takes its colour from fragments, which are integer on both sides:
+  // the GPU's colour halves equal to_half of the mirror's floats exactly, not just within a code.
+  GpuResolve gpu(*dev_);
+  struct Probe {
+    const char* name;
+    Scene scene;
+  };
+  std::deque<Probe> probes;
+  probes.push_back({"tie", tie_probe(50, 40, 11)});
+  probes.push_back({"reuse", reuse_probe(50, 40, 12)});
+  probes.push_back({"zero", zero_probe(20, 10, -0.f)});
+  for (const Probe& p : probes)
+    for (Mode m : {Mode::Hybrid64, Mode::Mask64})
+      for (int ww : {8, 64}) {
+        StripBuffer sb = strips(p.scene.list, m, ww);
+        Overlay o = mirror(sb);
+        const StripBuffer* steps[] = {&sb};
+        Readback r = run(*dev_, gpu, steps);
+        MirrorDiff d = compare_with_mirror(o, r.overlay.data(), r.entity.data());
+        EXPECT_TRUE(d.within_fd15()) << p.name << " " << mode_name(m) << " width " << ww << ": max " << d.max_code
+                                     << " codes, " << d.invalid << " invalid";
+        uint64_t differ = 0;
+        for (size_t i = 0; i < o.rgba.size(); ++i)
+          differ += uint16_t(r.overlay[4 * (i / 4) + (i % 4) / 2] >> (16 * (i % 2))) != to_half(o.rgba[i]);
+        EXPECT_EQ(differ, 0u) << p.name << " " << mode_name(m) << " width " << ww;
+      }
+}
+
+TEST_P(GpuResolveTest, RefusesStripsBuiltForAnotherSampleOrder) {
+  // The standard positions in reverse order make a valid pattern, but b_i would not be sample i.
+  std::vector<SamplePosition> rev(standard_4x().rbegin(), standard_4x().rend());
+  SamplePattern reversed = make_pattern(rev);
+  Scene s = busy_scene();
+  ThreadPool pool(4);
+  StripBuilder b(pool);
+  StripBuffer sb;
+  b.build(s.list, {Mode::Hybrid64, 8, &reversed}, sb);
+  GpuResolve gpu(*dev_);
+  const StripBuffer* steps[] = {&sb};
+  rhi::CommandEncoder* enc = dev_->beginCommands();
+  EXPECT_THROW(gpu.record(*enc, 0, steps), std::invalid_argument);
+  dev_->wait(dev_->submit(enc));
+  StripBuffer ok = strips(s.list, Mode::Hybrid64, 8);
+  steps[0] = &ok;
+  EXPECT_FALSE(run(*dev_, gpu, steps).overlay.empty());
+}
+
+TEST_P(GpuResolveTest, TheEmptyFormKeysOnCommandsAndEmptyStepsKeepTheirPlace) {
+  GpuResolve gpu(*dev_);
+  Scene off(64, 36);  // a visible draw wholly outside the frame: a paint, no command
+  off.add(polygon({{100, 100}, {120, 100}, {120, 120}}), {1, 0, 0, 1});
+  StripBuffer e = strips(off.list, Mode::Hybrid64, 8);
+  ASSERT_FALSE(e.paints.empty());
+  ASSERT_TRUE(e.commands.empty());
+  const StripBuffer* one[] = {&e};
+  rhi::CommandEncoder* enc = dev_->beginCommands();
+  GpuOutput out = gpu.record(*enc, 0, one, true);
+  dev_->wait(dev_->submit(enc));
+  EXPECT_EQ(out.steps, 0u);
+  EXPECT_EQ(out.overlay, nullptr);
+  EXPECT_EQ(out.entity, nullptr);
+
+  Scene on(64, 36);
+  on.add(polygon({{3.3f, 2.1f}, {40.7f, 5.2f}, {20.1f, 30.6f}}), {0, 1, 0, 0.75f});
+  StripBuffer d = strips(on.list, Mode::Hybrid64, 8);
+  const StripBuffer* two[] = {&e, &d};
+  Readback r = run(*dev_, gpu, two);
+  const size_t px = size_t(64) * 36;
+  ASSERT_EQ(r.overlay.size(), 2 * px * 4);
+  EXPECT_TRUE(std::all_of(r.overlay.begin(), r.overlay.begin() + std::ptrdiff_t(px * 4), [](uint32_t w) { return w == 0; }));
+  EXPECT_TRUE(std::all_of(r.entity.begin(), r.entity.end(), [](uint32_t w) { return w == 0; }));  // step 0's
+  Overlay o = mirror(d);
+  EXPECT_TRUE(compare_with_mirror(o, r.overlay.data() + px * 4, nullptr).within_fd15());
+}
+
+TEST_P(GpuResolveTest, RefusesAFrameLargerThanOneBindingWithItsSizes) {
+  GpuResolve gpu(*dev_, 1, uint64_t(1) << 20);  // a 1 MiB binding limit
+  Scene s = busy_scene();  // 301 x 157: 756,112 bytes a step
+  StripBuffer sb = strips(s.list, Mode::Hybrid64, 8);
+  const StripBuffer* two[] = {&sb, &sb};
+  rhi::CommandEncoder* enc = dev_->beginCommands();
+  try {
+    gpu.record(*enc, 0, two);
+    ADD_FAILURE() << "no refusal";
+  } catch (const Y5TooLarge& e) {
+    EXPECT_STREQ(e.buffer, "overlay");
+    EXPECT_EQ(e.needed, 2u * 301u * 157u * 16u);
+    EXPECT_EQ(e.limit, uint64_t(1) << 20);
+    EXPECT_NE(std::string(e.what()).find("1512224"), std::string::npos) << e.what();
+  }
+  dev_->wait(dev_->submit(enc));
+  const StripBuffer* one[] = {&sb};  // one step fits, and the refusal left nothing behind
+  Readback r = run(*dev_, gpu, one);
+  EXPECT_TRUE(compare_with_mirror(mirror(sb), r.overlay.data(), r.entity.data()).within_fd15());
 }
 
 TEST_P(GpuResolveTest, Y5FromASnapshotWithOneStepAndWithN) {
@@ -315,7 +414,7 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
   for (size_t f = 0; f < nf; ++f) {
     EXPECT_EQ(got[f].overlay, want[f].overlay) << "frame " << f;
     EXPECT_EQ(got[f].entity, want[f].entity) << "frame " << f;
-    EXPECT_EQ(got[f].overlay.empty(), sbs[f].paints.empty()) << "frame " << f;
+    EXPECT_EQ(got[f].overlay.empty(), sbs[f].commands.empty()) << "frame " << f;
   }
   EXPECT_EQ(dev_->syncCounters().fullBarriers, 0u);
 }

@@ -7,8 +7,11 @@
 // with one premultiplied colour: a mask splits fragments, an opaque command replaces the samples
 // it covers, and the pixel is the sample-weighted mean of its fragments, which is the exact
 // per-sample composite while no more than kFragments distinct fragments exist; beyond that the
-// fragment nearest in colour absorbs the new one (counted in `overflows`). The GPU kernel
-// follows the same steps.
+// fragment nearest in colour absorbs the new one (counted in `overflows`), the lowest index among
+// equally near ones. Fragment colours are fixed point (strips.h kFixedOne) with integer arithmetic
+// throughout, so the GPU kernel, which follows the same steps, takes the same decisions and
+// computes the same fragment colours bit for bit; a simple tile's colour is float, within FD15's
+// one code.
 #pragma once
 #include <cstdint>
 #include <vector>

@@ -271,7 +271,7 @@ int cmd_check(const Args& a) {
   if (!exact) throw std::runtime_error("cannot write exact.tsv");
   std::vector<int> widths;
   for (const auto& w : split(a.widths)) widths.push_back(std::stoi(w));
-  uint64_t cases = 0, failed = 0, width_diffs = 0, bs_mismatch = 0, entity_mismatch = 0, over_one = 0, pixels = 0;
+  uint64_t cases = 0, failed = 0, width_diffs = 0, bs_mismatch = 0, entity_mismatch = 0, over_one = 0, pixels = 0, invalid = 0;
   int max_code = 0;
   for (size_t fi = 0; fi < a.files.size(); ++fi) {
     const perf::pdl::File& file = inputs[fi];
@@ -296,6 +296,7 @@ int cmd_check(const Args& a) {
               over_one += d.over_one_code;
               bs_mismatch += d.bs_mismatch;
               entity_mismatch += d.entity_mismatch;
+              invalid += d.invalid;
               pixels += d.pixels;
               ok &= d.within_fd15();
               first = std::move(g);
@@ -332,10 +333,11 @@ int cmd_check(const Args& a) {
   std::printf(
       "{\"backend\": \"%s\", \"adapter\": \"%s\", \"validation\": %s, \"cases\": %llu, \"failed\": %llu, \"pixels\": %llu, "
       "\"max_code\": %d, \"pixels_over_one_code\": %llu, \"bs_mismatch\": %llu, \"entity_mismatch\": %llu, "
-      "\"width_differences\": %llu, \"widths\": \"%s\", \"backend_errors\": %u}\n",
+      "\"invalid_pixels\": %llu, \"width_differences\": %llu, \"widths\": \"%s\", \"backend_errors\": %u}\n",
       rhi::backendName(c.backend), c.adapter.c_str(), c.validation ? "true" : "false", (unsigned long long)cases,
       (unsigned long long)failed, (unsigned long long)pixels, max_code, (unsigned long long)over_one,
-      (unsigned long long)bs_mismatch, (unsigned long long)entity_mismatch, (unsigned long long)width_diffs,
+      (unsigned long long)bs_mismatch, (unsigned long long)entity_mismatch, (unsigned long long)invalid,
+      (unsigned long long)width_diffs,
       a.widths.c_str(), dev->errorCount());
   return failed || dev->errorCount() ? 1 : 0;
 }
