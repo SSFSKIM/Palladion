@@ -132,6 +132,10 @@ struct FrameStats {
   std::uint64_t unresolved = 0;    // unresolved pixels of the busiest step
   std::uint32_t max_layers = 0;    // most translucent layers at one sample
   std::uint32_t bands = 0;         // A-buffer bands of the last recording
+  std::uint64_t cpu_submit_ns = 0; // CPU time in submit: validation, Tier-1 preparation, Tier 0's strips, recording
+  std::uint64_t gpu_ns = 0;        // GPU time of the last recording, its first command to its last (0 when the
+                                   // device's timestamps do not bracket work: rhi Caps::timestamps)
+  std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)
 };
 
 struct FrameOutput {

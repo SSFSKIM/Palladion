@@ -4,6 +4,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <optional>
@@ -383,6 +384,7 @@ uint32_t FrameRenderer::height() const { return impl_->height; }
 
 Ticket FrameRenderer::submit(const FrameInput& in) {
   Impl& I = *impl_;
+  const auto started = std::chrono::steady_clock::now();
   // Everything that can refuse the frame runs before it takes a slot, and nothing it recorded
   // stays open: the slot is the one FrameSlots hands out next, taken only once Tier 0 accepted the
   // frame (its size limits are checked as it records).
@@ -443,6 +445,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   // As acquire() would: the slot's last frame has completed before Tier 0 uploads into its buffers.
   if (const SubmitSerial last = I.frame_slots.serial(index)) I.dev.wait(last);
   CommandEncoder* enc = I.dev.beginCommands();
+  if (I.dev.caps().timestamps) enc->writeTimestamp();
   tier0::GpuOutput y5;
   try {
     y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
@@ -477,6 +480,8 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     s.capture = nullptr;
     throw;
   }
+  if (I.dev.caps().timestamps) enc->writeTimestamp();
+  s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
   s.serial = I.dev.submit(enc);
   I.frame_slots.release(index, s.serial);
   s.finished = false;
@@ -506,6 +511,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
         if (!u.overflow) break;
         ++s.stats.renders;
         CommandEncoder* enc = I.dev.beginCommands();
+        if (I.dev.caps().timestamps) enc->writeTimestamp();
         try {
           I.tier1->prepass(*enc, *s.prepared);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
@@ -513,6 +519,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
           I.dev.wait(I.dev.submit(enc));
           throw;
         }
+        if (I.dev.caps().timestamps) enc->writeTimestamp();
         s.serial = I.dev.submit(enc);
         I.dev.wait(s.serial);
       }
@@ -522,6 +529,11 @@ FrameOutput FrameRenderer::finish(Ticket t) {
     }
   }
   end();
+  if (I.dev.caps().timestamps) {
+    uint64_t ns[2] = {0, 0};
+    if (I.dev.readTimestamps(s.serial, ns)) s.stats.gpu_ns = ns[1] - ns[0];
+  }
+  if (I.tier1) s.stats.tier1_bytes = I.tier1->device_bytes();
   FrameOutput o;
   o.target = s.target;
   o.entity = s.entity_requested ? s.entity : nullptr;

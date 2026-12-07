@@ -202,6 +202,10 @@ class Tier1Pass {
   std::uint32_t bands() const;
   std::uint64_t node_capacity() const;
   std::uint64_t store_capacity() const;
+  // Device memory the pass holds now, by its own allocations (textures at their texel size, sample
+  // count included; a memoryless attachment holds none): its targets, Y10 and the store, the node
+  // pool and the A-buffer's heads. Meshes, per-slot records and pipelines are not counted.
+  std::uint64_t device_bytes() const;
   // Whether the mesh cache holds the mesh `hash` (tests: pinning and eviction).
   bool caches_mesh(const ir::Hash& hash) const;
 

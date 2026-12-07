@@ -774,6 +774,15 @@ const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
 uint32_t Tier1Pass::bands() const { return impl_->bands; }
 uint64_t Tier1Pass::node_capacity() const { return impl_->node_cap; }
 uint64_t Tier1Pass::store_capacity() const { return impl_->store_cap; }
+uint64_t Tier1Pass::device_bytes() const {
+  const Impl& I = *impl_;
+  const uint64_t px = uint64_t(I.width) * I.height;
+  // Y10: ow and s RGBA16Float, edge, entity and depth 4 bytes.
+  uint64_t b = px * (8 + 8 + 4 + 4 + 4) + I.store_cap * kStoreBytesPerPixel + I.node_cap * I.node_bytes;
+  if (I.tile) b += px * 4 + detail::kTileStripes * detail::kTileStripeStride;  // sample 0's depth; 4x attachments are memoryless
+  else b += px * 4 * (8 + 4 + 4) + px * 4;                                     // 4x colour, draw and depth; the heads
+  return b;
+}
 bool Tier1Pass::caches_mesh(const ir::Hash& h) const { return impl_->meshes.holds(h); }
 
 PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_steps, const ResourceFn& resources) {
