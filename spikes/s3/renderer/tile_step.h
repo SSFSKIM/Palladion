@@ -23,15 +23,16 @@ namespace s3 {
 
 enum class TileMode {
     Store,      // transparency only: writes the multisampled accumulation targets every technique writes (K <= 5, default 2)
-    Resolve,    // opaque + transparency + 3D resolve in one pass; stores the resolved representation (K <= 7, default 3)
-    Composite,  // the same + the Screen composite and the shutter accumulation in the pass (K <= 7, default 3)
+    Resolve,    // opaque + transparency + 3D resolve in one pass; stores the resolved representation (K <= 7, default 1)
+    Composite,  // the same + the Screen composite and the shutter accumulation in the pass (K <= 7, default 1)
 };
 
 struct TileStepDesc {
     TileMode mode = TileMode::Store;
     uint32_t width = 0, height = 0;
-    uint32_t k = 0;                    // fragments per sample kept in the tile; 0 = the mode's default (2 or 3)
+    uint32_t k = 0;                    // fragments per sample kept in the tile; 0 = the mode's default (2 or 1)
     uint32_t blockFragments = 4;       // fragments per overflow block, 1..8
+    uint32_t stripes = 64;             // allocation stripes of the overflow pool, 1..256
     bool nearestInTile = false;        // eviction policy: false = the first K to arrive stay; true = the nearest K stay
     bool writeResolved = true;         // Composite: also write resolvedOW / resolvedS / edgeIndex and the unresolved store
     float background[3] = {0, 0, 0};
@@ -40,8 +41,11 @@ struct TileStepDesc {
     std::string sharedMslPath;         // <shader dir>/metal/fsTileShared.metal
 
     rhi::Buffer *vertices = nullptr, *indices = nullptr;
-    rhi::Buffer *nodes = nullptr, *nodeCounter = nullptr;   // overflow blocks; [0] = blocks requested
-    uint32_t nodeCapacity = 0;         // in blocks (block 0 is never used)
+    // Overflow blocks. The pool is `stripes` equal stripes of nodeCapacity / stripes blocks; a 16x16 screen tile
+    // allocates from one stripe, neighbouring tiles from different ones. nodeCounter is 64 bytes per stripe: word
+    // 16 i = blocks requested from stripe i (more than the stripe holds = the pool was too small).
+    rhi::Buffer *nodes = nullptr, *nodeCounter = nullptr;
+    uint32_t nodeCapacity = 0;         // in blocks (the first block of a stripe is never used)
     // Store: inputs and outputs are the first-round multisampled targets.
     rhi::Texture *opaqueDepth = nullptr, *accScene = nullptr, *accDisplay = nullptr, *frontKey = nullptr;
     // Resolve / Composite: single-sample outputs (kTexStorage) and the unresolved-sample store.

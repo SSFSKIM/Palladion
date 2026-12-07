@@ -226,12 +226,16 @@ void Renderer::createTargets() {
     if (isTileTechnique(t)) {
         // The overflow lists of the tile techniques: blocks of tileBlock fragments (renderer/tile_step.h). The head
         // of a sample's list lives in the tile, so there is no head buffer to clear.
+        // The pool is cut into tileStripes equal stripes, each with its own allocation counter on its own cache
+        // line, so the GPU's cores do not all meet at one word.
         opt_.tileBlock = std::max(1u, std::min(opt_.tileBlock, 8u));
+        opt_.tileStripes = std::max(1u, std::min(opt_.tileStripes, 256u));
         const uint64_t blockBytes = 4 + 16ull * opt_.tileBlock;
-        uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : (256ull << 20);
+        uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : std::max<uint64_t>(256ull << 20, pixels * 128);
         budget = std::min({budget, maxBind, ((uint64_t(1) << 26) - 1) * blockBytes}) / blockBytes * blockBytes;   // a head is 26 bits in store mode
         abufCapacity_ = uint32_t(budget / blockBytes);
-        abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "tile overflow counter"});
+        abufCounter_ = newBuffer({64ull * opt_.tileStripes, kBufStorage | kBufCopySrc | kBufCopyDst, "tile overflow counters"});
+        tileCountRead_ = newBuffer({64ull * 64 * opt_.tileStripes, kBufReadback | kBufCopyDst, "tile overflow counts readback"});   // per band
         abufNodes_ = newBuffer({budget, kBufStorage, "tile overflow nodes"});
         tileStats_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "tile stats"});
     }
@@ -400,6 +404,7 @@ void Renderer::createPipelines() {
         td.width = opt_.width; td.height = opt_.height;
         td.k = opt_.tileK;
         td.blockFragments = opt_.tileBlock;
+        td.stripes = opt_.tileStripes;
         td.nearestInTile = opt_.tileNearest;
         td.writeResolved = storedRep_;
         memcpy(td.background, opt_.background, sizeof td.background);
@@ -416,8 +421,8 @@ void Renderer::createPipelines() {
         td.accumOW = accumOW_; td.accumS = accumS_;
         tile_ = createTileStep(dev_, td);
         if (!tile_) { ok_ = false; return; }
-        printf("TILE mode=%s k=%u policy=%s bytesPerSample=%u tile=%ux%u block=%u storedRepresentation=%d overflowPoolMiB=%.0f\n", techniqueName(t), tile_->k(), opt_.tileNearest ? "nearest" : "first",
-               tile_->bytesPerSample(), tile_->tileWidth(), tile_->tileHeight(), opt_.tileBlock, int(storedRep_), double(abufCapacity_) * double(4 + 16 * opt_.tileBlock) / 1048576.0);
+        printf("TILE mode=%s k=%u policy=%s bytesPerSample=%u tile=%ux%u block=%u stripes=%u storedRepresentation=%d overflowPoolMiB=%.0f\n", techniqueName(t), tile_->k(), opt_.tileNearest ? "nearest" : "first",
+               tile_->bytesPerSample(), tile_->tileWidth(), tile_->tileHeight(), opt_.tileBlock, opt_.tileStripes, int(storedRep_), double(abufCapacity_) * double(4 + 16 * opt_.tileBlock) / 1048576.0);
     }
     pFinal_ = fsq(nullptr, "fsFinal", {lScene_, lFinal_}, {{Format::RGBA8Unorm}}, 1);
     if (opt_.s1Overlay) {
@@ -780,11 +785,27 @@ void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
 
 // The tile pass (renderer/tile_step.h), band by band; each band's overflow-node count is read back like the A-buffer's.
 void Renderer::encodeTile(CommandEncoder* e, StepSlot& s, uint32_t bands) {
+    const uint64_t counters = 64ull * opt_.tileStripes;
     for (uint32_t b = 0; b < bands; ++b) {
-        e->clearBuffer(abufCounter_, 0, 16);
+        e->clearBuffer(abufCounter_, 0, counters);
         tile_->encode(e, s.scene, b, bands);
-        e->copyBufferToBuffer(abufCounter_, 0, smallRead_, uint64_t(4 + b) * 4, 4);
+        e->copyBufferToBuffer(abufCounter_, 0, tileCountRead_, b * counters, counters);
     }
+}
+
+// The blocks each band asked of each stripe, once the submission that ran encodeTile has completed: their total,
+// and whether any stripe ran out (the work is then redone in more bands).
+bool Renderer::readTileCounts(uint32_t bands, uint64_t& total) {
+    const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(tileCountRead_));
+    const uint32_t stripeCapacity = abufCapacity_ / opt_.tileStripes;
+    bool overflow = false;
+    total = 0;
+    for (uint32_t i = 0; i < bands * opt_.tileStripes; ++i) {
+        total += r[i * 16];
+        overflow |= r[i * 16] + 1 >= stripeCapacity;
+    }
+    dev_->unmap(tileCountRead_);
+    return overflow;
 }
 
 void Renderer::encodeResolve3D(CommandEncoder* e, StepSlot& s) {
@@ -891,14 +912,9 @@ bool Renderer::renderTileOnePass(uint32_t, FrameStats& stats, const std::functio
                 encodeScreen(e, s);
             }
             submitAndTime(e, true);
-            const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
+            stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, readU32(smallRead_, 0));
             uint64_t total = 0;
-            for (uint32_t b = 0; b < stats.abufBands; ++b) {
-                total += r[4 + b];
-                overflow |= r[4 + b] + 1 >= abufCapacity_;
-            }
-            stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
-            dev_->unmap(smallRead_);
+            overflow = readTileCounts(stats.abufBands, total);
             nodes = std::max(nodes, total);
             if (overflow) break;
         }
@@ -985,12 +1001,13 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
                 const uint32_t* r = static_cast<const uint32_t*>(dev_->mapRead(smallRead_));
                 uint64_t total = 0;
                 bool overflow = false;
-                for (uint32_t b = 0; b < stats.abufBands; ++b) {
+                for (uint32_t b = 0; b < stats.abufBands && t != Technique::Tile; ++b) {
                     total += r[4 + b];
                     overflow |= r[4 + b] + 1 >= abufCapacity_;
                 }
                 stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
                 dev_->unmap(smallRead_);
+                if (t == Technique::Tile) overflow = readTileCounts(stats.abufBands, total);
                 if (!overflow) {
                     stats.abufNodes = std::max(stats.abufNodes, total);
                     break;

@@ -1,4 +1,4 @@
-// What the Apple tile-memory pass (rhi/metal/tile_pass_mtl4.mm) computes, as far as Slang can say it.
+// What the Apple tile-memory pass (renderer/metal/tile_step_mtl4.mm) computes, as far as Slang can say it.
 //
 // Slang has no imageblocks, raster order groups, framebuffer fetch or tile kernels, so that pass's entry points are
 // hand-written Metal Shading Language (root I6). They hold storage and plumbing only. Everything radiometric or

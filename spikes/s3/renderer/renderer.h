@@ -44,9 +44,11 @@ struct RenderOptions {
     float background[3] = {0.02f, 0.025f, 0.035f};
     uint64_t abufNodeBytes = 0;    // 0 = as much as one storage binding allows (capped at 2 GiB)
     uint32_t abufBands = 1;        // initial horizontal bands for the A-buffer build (doubles on overflow)
-    // Tile techniques. Their overflow pool and bands use abufNodeBytes (0 = 256 MiB) and abufBands.
-    uint32_t tileK = 0;            // fragments per sample kept in tile memory; 0 = the mode's default (tile: 2, tiler/tilec: 3)
+    // Tile techniques. Their overflow pool and bands use abufNodeBytes (0 = 256 MiB or 128 bytes per pixel, whichever
+    // is more) and abufBands.
+    uint32_t tileK = 0;            // fragments per sample kept in tile memory; 0 = the mode's default (tile: 2, tiler/tilec: 1)
     uint32_t tileBlock = 4;        // fragments per overflow block (1..8)
+    uint32_t tileStripes = 64;     // allocation stripes of the overflow pool (1..256); 1 = one counter for the whole pool
     bool tileNearest = false;      // eviction policy: the nearest K stay in the tile instead of the first K to arrive
     bool tileStored = false;       // TileComposite: also write the stored representation (static-view reuse)
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
@@ -118,6 +120,7 @@ private:
     void encodeOverlay(rhi::CommandEncoder* e, StepSlot& s);
     void encodeScreen(rhi::CommandEncoder* e, StepSlot& s);
     void encodeTile(rhi::CommandEncoder* e, StepSlot& s, uint32_t bands);
+    bool readTileCounts(uint32_t bands, uint64_t& total);
     bool renderTileOnePass(uint32_t frame, FrameStats& stats, const std::function<rhi::SubmitSerial(rhi::CommandEncoder*, bool)>& submitAndTime);
     uint32_t readU32(rhi::Buffer* readback, uint32_t index);
 
@@ -153,7 +156,7 @@ private:
     rhi::ComputePipeline *pMaxCount_ = nullptr, *pScreen_ = nullptr;
 
     std::unique_ptr<TileStep> tile_;
-    rhi::Buffer *tileStats_ = nullptr;
+    rhi::Buffer *tileStats_ = nullptr, *tileCountRead_ = nullptr;
     bool tileOnePass_ = false, storedRep_ = true;
 
     S1Resolve* s1_ = nullptr;

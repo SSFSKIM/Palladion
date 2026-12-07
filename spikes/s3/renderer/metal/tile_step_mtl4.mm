@@ -111,19 +111,29 @@ static inline TileFrag tileBlockFrag(const device uint* block, uint i) {
     return f;
 }
 // Appends a fragment to a sample's overflow list: `slot` is the fragment's position in the newest block (0 opens a
-// new block). Returns the head afterwards; when the pool is exhausted the head stays, and the counter, which
-// then exceeds the capacity, tells the renderer to redo the work in more bands.
-static inline uint tilePush(TileFrag f, uint head, uint slot, device atomic_uint* counter, device uint* nodes, uint capacity) {
+// new block, taken from the pixel's allocation stripe). Returns the head afterwards; when the stripe is exhausted
+// the head stays, and the stripe's counter, which then exceeds its capacity, tells the renderer to redo the work in
+// more bands.
+static inline uint tilePush(TileFrag f, uint head, uint slot, device atomic_uint* counter, device uint* nodes, uint capacity, uint stripe) {
     uint blk = head;
     if (slot == 0u) {
-        blk = atomic_fetch_add_explicit(counter, 1u, memory_order_relaxed) + 1u;
-        if (blk >= capacity) return head;
+        const uint cap = capacity / uint(TILE_STRIPES);
+        const uint local = atomic_fetch_add_explicit(counter + stripe * 16u, 1u, memory_order_relaxed) + 1u;
+        if (local >= cap) return head;
+        blk = stripe * cap + local;
         nodes[blk * TILE_BLOCK_WORDS] = head;
     }
     device uint* p = nodes + blk * TILE_BLOCK_WORDS + 1u + slot * 4u;
     p[0] = as_type<uint>(f.z); p[1] = f.key; p[2] = f.rg; p[3] = f.ba;
     return blk;
 }
+
+// The allocation stripe of a pixel. One counter for the whole pool is a word every core of the GPU writes for every
+// block: on the M1 Max that alone cost a third of the 12-layer fixture's frame at K = 1. A 16x16 screen tile
+// allocates from one stripe (its counter stays in the cache of the core shading the tile; striping by pixel is
+// far worse than no striping), neighbouring tiles from different stripes, and every stripe gets tiles from all
+// over the screen, so the stripes fill evenly.
+static inline uint tileStripe(float2 pos) { return ((uint(pos.x) >> 4) + (uint(pos.y) >> 4) * 5u) % uint(TILE_STRIPES); }
 
 struct TileAcc { float4 scene; float4 display; uint frontKey; bool any; };
 static inline void tileUnderFrag(thread TileAcc& o, TileFrag f, KernelContext_0 thread* kc) {
@@ -366,7 +376,7 @@ std::string appendCode(uint32_t K, bool nearest) {
     if (!nearest) {
         // The first K to arrive stay; a later one goes to the overflow list.
         for (uint32_t i = 0; i < K; ++i) s += "        o.s" + num(i) + " = n == " + num(i) + "u ? tileWords(f) : fb.s" + num(i) + ";\n";
-        s += "        if (n >= " + num(K) + "u) head = tilePush(f, head, ovSlot, nodeCounter, nodes, tp.nodeCapacity);\n";
+        s += "        if (n >= " + num(K) + "u) head = tilePush(f, head, ovSlot, nodeCounter, nodes, tp.nodeCapacity, tileStripe(pos.xy));\n";
     } else {
         // The nearest K stay: when the slots are taken, the farthest of the K + 1 goes to the overflow list.
         s += "        uint4 w[" + num(K) + "] = {";
@@ -378,7 +388,7 @@ std::string appendCode(uint32_t K, bool nearest) {
              "            for (uint i = 1u; i < " + num(K) + "u; ++i) if (tileInFront(tileSlot(w[far]), tileSlot(w[i]))) far = i;\n"
              "            TileFrag out = f;\n"
              "            if (tileInFront(f, tileSlot(w[far]))) { out = tileSlot(w[far]); w[far] = tileWords(f); }\n"
-             "            head = tilePush(out, head, ovSlot, nodeCounter, nodes, tp.nodeCapacity);\n"
+             "            head = tilePush(out, head, ovSlot, nodeCounter, nodes, tp.nodeCapacity, tileStripe(pos.xy));\n"
              "        }\n";
         for (uint32_t i = 0; i < K; ++i) s += "        o.s" + num(i) + " = w[" + num(i) + "];\n";
     }
@@ -390,14 +400,14 @@ void replaceAll(std::string& s, const std::string& from, const std::string& to) 
     for (size_t at = 0; (at = s.find(from, at)) != std::string::npos; at += to.size()) s.replace(at, from.size(), to);
 }
 
-std::string buildMsl(const std::string& shared, TileMode mode, uint32_t K, uint32_t block, bool nearest, bool stored, bool composite) {
+std::string buildMsl(const std::string& shared, TileMode mode, uint32_t K, uint32_t block, uint32_t stripes, bool nearest, bool stored, bool composite) {
     // Where the store-then-resolve path stores a float in an RGBA16Float attachment, the one-pass modes round it to a
     // half themselves, and by default the way this GPU's attachment store does (toward zero), so that their frames
     // equal the A-buffer's bit for bit. S3_TILE_ROUND_NEAREST=1 rounds to nearest even instead (what a renderer
     // without the other path to agree with would do).
     const bool towardZero = getenv("S3_TILE_ROUND_NEAREST") == nullptr;
     std::string defs = "#define TILE_K " + num(K) + "\n#define TILE_LOCAL 16\n#define TILE_MAX_WALK 4096\n#define TILE_STORED " + num(stored) + "\n#define TILE_COMPOSITE " + num(composite) +
-                       "\n#define TILE_STORE_TOWARD_ZERO " + num(towardZero) + "\n#define TILE_BLOCK " + num(block) + "\n";
+                       "\n#define TILE_STORE_TOWARD_ZERO " + num(towardZero) + "\n#define TILE_BLOCK " + num(block) + "\n#define TILE_STRIPES " + num(stripes) + "\n";
     std::string structs, body;
     std::string slotArray = "{", slotArrayFb = "{";
     for (uint32_t i = 0; i < K; ++i) {
@@ -454,7 +464,7 @@ public:
         // Slots are read and rewritten by every fragment of the sample, so more of them is not faster: the default
         // keeps the pass at 64 bytes per sample or less, above which the M2 Pro slows down sharply (notes/apple-tile.md).
         const uint32_t maxK = store ? 5 : 7;
-        K = d.k == 0 ? (store ? 2 : 3) : std::min(d.k, maxK);
+        K = d.k == 0 ? (store ? 2 : 1) : std::min(d.k, maxK);
         if (![device supportsFamily:MTLGPUFamilyApple4] || !device.areRasterOrderGroupsSupported) { fail("this device has no tile shaders, imageblocks or raster order groups"); return; }
 
         // Attachments and the tile size they allow at 4x. A 16x16 tile holds up to 128 bytes per sample (131,072 bytes
@@ -472,7 +482,7 @@ public:
         std::vector<uint8_t> shared = app::readFile(d.sharedMslPath, false);
         if (shared.empty()) { fail(("missing " + d.sharedMslPath + " (the tile pass needs the Slang-direct Metal output of tile_shared.slang)").c_str()); return; }
         const bool composite = d.mode == TileMode::Composite, stored = d.mode == TileMode::Resolve || (composite && d.writeResolved);
-        const std::string src = buildMsl(std::string(shared.begin(), shared.end()), d.mode, K, d.blockFragments, d.nearestInTile, stored, composite);
+        const std::string src = buildMsl(std::string(shared.begin(), shared.end()), d.mode, K, d.blockFragments, std::max(1u, d.stripes), d.nearestInTile, stored, composite);
         if (getenv("S3_TILE_DUMP_MSL")) { FILE* f = fopen(getenv("S3_TILE_DUMP_MSL"), "w"); if (f) { fwrite(src.data(), 1, src.size(), f); fclose(f); } }
         MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
         ld.source = [[NSString alloc] initWithBytes:src.data() length:src.size() encoding:NSUTF8StringEncoding];
