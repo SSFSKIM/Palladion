@@ -1,0 +1,50 @@
+# C1.K2 — GPU Substrate: execution (2026-12-05)
+
+> **Cites:** `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md`, child `K2`. That section, and `FD7`, `FD8`, `FD12` and `FD15` there, are the design and the acceptance; this file is their execution and is kept current by `K2`'s executor. The composite has one writer, the `C1` design session: the interface header is read by five other children, so a change to its binding rules, or a capability that would touch existing passes, goes there before it lands.
+
+## Purpose
+
+When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-written Vulkan and Metal 4 backends with frames in flight and no synchronisation call of its own, a pass may have a Metal-native variant chosen by the render preset, and a hardware encoder can be handed the final target. `K5`–`K9` write every pass of `C1` against it, and `C2`, `C4`, `C5`, `C7` and `C11` after them.
+
+## Progress
+
+- [ ] M1 — interface, shader toolchain, both backends on the conformance battery (gate `K2.a`).
+- [ ] M2 — derived synchronisation, non-blocking submission, frames in flight, copy queue (gate `K2.b`).
+- [ ] M3 — variants and preset resolution, native seam, hand-off primitives, further resource kinds (gate `K2.c`); whole-branch review at `high`.
+
+## Plan of Work
+
+### M1 — Interface, toolchain, both backends (gate `K2.a`)
+
+- **Goal and observable result:** `tools/gate run rhi-battery` passes with zero backend errors on the L4, on KosmicKrisp, on the M1 Max and on the mini, under validation; `K2`'s member of `xbackend` finds the battery's frames within `FD15` between Metal and Vulkan (it uses `pld-compare`, so this milestone lands after `K4.a`); every shader entry point is built to SPIR-V and MSL with generated layouts.
+- **Interfaces it exposes:** `Y4`'s interface, complete in its three binding rules from the first commit that lands: passes declare their resources (bind groups, and the vertex and index buffers a render pass draws from), `submit` returns a serial, nothing in the interface names a barrier or a layout. A backend may implement them conservatively in this milestone (that conservative implementation is the oracle mode kept afterwards); what must not happen is an interface that later has to change under passes already written.
+- **Scope boundary:** no pass of the renderer proper; the battery's passes live with the RHI's tests. The preset tables come from `K1.a`; until it lands, the battery runs without presets.
+
+### M2 — Synchronisation and submission (gate `K2.b`)
+
+- **Goal and observable result:** the hazard battery, which includes a vertex buffer written by a compute pass and drawn by a later render pass, is bit-identical between derived synchronisation and oracle mode; instrumentation shows no full barrier; an undeclared group fails; submission does not block; 1, 2 and 3 frames in flight are identical; timestamps per serial are clean with timing on; the copy queue on the L4 is identical and the dropped-wait control is caught; staging buffers are pooled.
+- **Interfaces it exposes:** frame slots and completion notification as `K6`, `K7` and `K9` will use them.
+- **Scope boundary:** no asynchronous compute queue, no fences (`S3`: no gain).
+
+### M3 — Variants, native seam, hand-off, resources (gate `K2.c`)
+
+- **Goal and observable result:** preset resolution with the resolved ids in the preset key (the preset tables and their generated hash come from `K1.a`, which this milestone waits for); a Metal 4 tile-memory test variant declared through `beginNativePass`, under derived synchronisation with 3 frames in flight, identical to its own oracle-mode run and within one code of the shared variant; hand-off primitives exercised with a test consumer and negative controls on each platform, each run under a deliberately delayed GPU workload so that it fails every time; views, mips, arrays, cubes, comparison samplers, depth bias, array bindings and the pipeline cache covered by the battery; the SPIRV-Cross route passes on Metal; capability manifests checked and recorded.
+- **Interfaces it exposes:** `Y4`'s variant registry (which `K6` and `K8` register into), the native seam headers, and the RHI side of `Y11`.
+- **Scope boundary:** the transparency tile pass is `K6`'s; the encoders are `K7`'s. The test variant exists to prove the seam and stays in the battery.
+
+## Notes and pitfalls (advisory, provisional)
+
+- **Port, do not copy.** `spikes/s3/rhi/` on `spike/s3` at `516e22b` is the evidence: `rhi.h`, `vulkan/rhi_vk.cpp` with `sync_vk.h`, `metal/rhi_mtl4.mm` with `sync_mtl4.h` and `rhi_mtl4_native.h`, the capability manifests, `tools/build_shaders.py` with its `//! patch` step, `app/` for the smoke test, `renderer/inflight.cpp` for frame slots. Notes: `spikes/s3/notes/rhi-caps*.md`, `apple-tile.md`, `integ.md`; findings sections 4, 6, F2, F4 (the table of Metal 4 facts and its two traps), F9.
+- **What `S3` left for this child** (F9): the derivation must treat a storage-texture binding as a write; a native pass must declare its uses to the derivation, and on Metal the backend's writer mask must include the tile stage; the tile techniques were never run under derived synchronisation or in flight; the pipelined path read timestamp queries before they were written; one staging buffer per upload cost 30% of process time on the L4.
+- **Metal 4 is poorly known to models.** Work from the macOS 27 SDK headers and Apple's Metal 4 documentation, not from memory; `S3`'s backend is a working reading of them.
+- **Slang.** Re-check `S3` section 6's Metal rules on the pinned release: the `Texture2DMS.Load` wrappers, the crash of `-preserve-params` with the Metal target, `discard` without a return, `SV_Position` under sample-rate shading, `ParameterBlock`s only. The SPIRV-Cross route needs its own unoptimised SPIR-V build with preserved parameters and the argument-buffer flags `S3` lists.
+- **Machines.** KosmicKrisp is in the LunarG macOS SDK; `tools/bootstrap` places or finds it. Ask the composite's writer before using the L4 if it has not said the machine is up: its driver is moving to the 615 line, and layout tracking and descriptor management must stay inside the Vulkan backend so that unified image layouts or descriptor heaps would change nothing else.
+- **Apple GPUs run a fragment function's tail once per covered sample after a device-memory atomic** (`S3` F3); the battery's atomics test should show the gate working.
+
+## Acceptance & Verification
+
+The gates `K2.a`–`K2.c` in the composite, demonstrated by `tools/gate run rhi-battery xbackend` with jobs in `ci/jobs.d/k2.toml`. Each milestone is reviewed before a consumer builds on it and lands as a pull request through `tools/land`. The branch ends with `doperpowers:review-code` at `high` over `K2`'s base to its head, limited to `K2`'s paths.
+
+## Outcomes & Retrospective
+
+Pending.
