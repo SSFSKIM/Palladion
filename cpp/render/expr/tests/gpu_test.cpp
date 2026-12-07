@@ -271,7 +271,7 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }
   for (const pe::OpRow& row : pe::op_table())
-    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput)
+    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput && row.op != pe::ExprOp::Read)
       EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
 }
 

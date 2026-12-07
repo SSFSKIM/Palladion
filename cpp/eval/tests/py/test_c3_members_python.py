@@ -285,3 +285,4 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
     # A well-formed member is refused only as not evaluated yet, never as malformed.
     assert "PACKAGE_INVALID" not in out, out
 
+

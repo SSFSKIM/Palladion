@@ -15,6 +15,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
+#include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
 
 namespace palladion::eval {
@@ -135,6 +136,8 @@ struct SceneEvaluator::Impl {
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
+  std::vector<const PropertyInfo*> active_rows;            // their rows, in properties() order
+  EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
 
   EvaluatedScene evaluate(std::int64_t t) const;
 };

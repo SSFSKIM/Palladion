@@ -22,7 +22,8 @@ pld_test(pld_eval_test
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages.
-pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp DEPS pld_ir_build)
+pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp
+  DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
 
 # The closed-package slider test (K1.b): the SDK writes the package in a fixture
 # step, and the test reads it in a process with no Python (none on its PATH).
