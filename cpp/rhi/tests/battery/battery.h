@@ -1,6 +1,7 @@
 // The RHI conformance battery (gate K2.a): one process runs every case on one backend's device, under validation,
-// and requires zero backend errors. Frames go to <out>/<backend>/<case>.png and a manifest (adapter, driver, GPU time
-// per case, observed controls) to <out>/<backend>/manifest.json, for the cross-backend comparison.
+// and requires zero backend errors. Frames go to <out>/<backend>/frames/<case>.png, for the cross-backend comparison
+// (pld-compare dir), and a manifest (adapter, driver, GPU time per case, observed controls) to
+// <out>/<backend>/manifest.json.
 //
 //   pld_rhi_battery --backend metal|vulkan [--out DIR] [--no-validation] [gtest flags]
 //

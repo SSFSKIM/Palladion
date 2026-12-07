@@ -112,7 +112,7 @@ void recordFrame(const std::string& name, uint32_t w, uint32_t h, const uint8_t*
     run().frames[name] = hex;
     if (run().out.empty()) return;
     const std::vector<uint8_t> png = encodePng(w, h, rgba8, rowBytes);
-    std::ofstream(backendDir() + "/" + name + ".png", std::ios::binary)
+    std::ofstream(backendDir() + "/frames/" + name + ".png", std::ios::binary)
         .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
 }
 
@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "[battery] validation was requested and is not active\n");
             return 1;
         }
-        if (!r.out.empty()) std::filesystem::create_directories(backendDir());
+        if (!r.out.empty()) std::filesystem::create_directories(backendDir() + "/frames");
     }
     const int rc = RUN_ALL_TESTS();
     int errors = 0;
