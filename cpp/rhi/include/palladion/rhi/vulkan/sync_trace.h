@@ -61,9 +61,13 @@ struct SyncTrace {
     uint64_t mutate = 0;
     enum Mask : uint8_t { SrcStages, SrcAccess, DstStages, DstAccess } mask = SrcStages;
     int bit = -1;
+    // Set by the backend when the mutant's dependency was recorded and the mutation changed it (a run's derivation
+    // depends on what it saw complete, so a replay may number its dependencies otherwise). The test clears it.
+    bool applied = false;
 };
 
-// Sets the trace (null: none) for everything recorded from now on. The device keeps the pointer.
+// Sets the trace (null: none) for everything recorded from now on, while nothing records or submits. The device keeps
+// the pointer.
 void setSyncTrace(Device&, SyncTrace*);
 
 }  // namespace palladion::rhi::vulkan

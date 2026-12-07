@@ -29,6 +29,7 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -400,19 +401,25 @@ public:
     std::atomic<SubmitSerial> completedSerial{0};  // every submission up to it has completed
     // Test-only (vulkan/sync_trace.h): the trace and its mutant; `traced` numbers the dependencies a mutation may
     // change, `barrierCommands` the vkCmdPipelineBarrier2 commands, since the trace was set.
-    vulkan::SyncTrace* trace = nullptr;
+    // It is set (setSyncTrace) only while nothing records or submits; the completion thread reads it, and reports
+    // only under traceMutex, which setSyncTrace holds.
+    std::atomic<vulkan::SyncTrace*> trace{nullptr};
     std::mutex traceMutex;
     uint64_t traced = 0, barrierCommands = 0;
     void emit(const vulkan::TraceEvent& e) {
         std::lock_guard lock(traceMutex);
-        if (trace && trace->onEvent) trace->onEvent(e);
+        vulkan::SyncTrace* t = trace.load();
+        if (t && t->onEvent) t->onEvent(e);
     }
     // Numbers one dependency for the trace; whether it is the mutant.
-    bool mutant() { return trace && ++traced == trace->mutate; }
+    bool mutant() {
+        vulkan::SyncTrace* t = trace.load();
+        return t && ++traced == t->mutate;
+    }
     // Reads queue q's timeline into v (reported to the trace, as validation counts the read as a host wait).
     VkResult counter(uint32_t q, uint64_t& v) {
         const VkResult r = vkGetSemaphoreCounterValue(dev, queues[q].timeline, &v);
-        if (trace && r == VK_SUCCESS) {
+        if (r == VK_SUCCESS && trace.load()) {
             vulkan::TraceEvent e;
             e.kind = vulkan::TraceEvent::Query;
             e.queue = q, e.serial = v;
@@ -663,7 +670,7 @@ public:
             if (!outstanding[q].empty()) through = std::min(through, outstanding[q].front() - 1);
         }
         SubmitSerial c = completedSerial.load();
-        if (trace && through > c) {  // reported before the derivation can read it
+        if (through > c && trace.load()) {  // reported before the derivation can read it
             vulkan::TraceEvent e;
             e.kind = vulkan::TraceEvent::Observe;
             e.serial = through;
@@ -775,7 +782,16 @@ bool VkDev::init(const DeviceOptions& opt) {
     if (opt.validation && !haveValidation)
         std::fprintf(stderr, "[rhi][vulkan] validation requested, but VK_LAYER_KHRONOS_validation is not found\n");
     std::vector<const char*> ilayers, iext;
-    if (validation) ilayers.push_back("VK_LAYER_KHRONOS_validation");
+    if (validation) {
+        ilayers.push_back("VK_LAYER_KHRONOS_validation");
+        // The layer's own extension, which carries its settings (below).
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, nullptr);
+        std::vector<VkExtensionProperties> lexts(n);
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, lexts.data());
+        for (auto& x : lexts)
+            if (std::strcmp(x.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0)
+                iext.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+    }
     const bool debugUtils = hasInstanceExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (debugUtils) iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     VkInstanceCreateFlags iflags = 0;
@@ -790,12 +806,24 @@ bool VkDev::init(const DeviceOptions& opt) {
     VkValidationFeaturesEXT vf{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
     vf.enabledValidationFeatureCount = 1;
     vf.pEnabledValidationFeatures = enables;
+    // Synchronisation validation ignores what shaders access through descriptors (since layer 1.3.290) unless its
+    // shader-access heuristic is on, which takes a descriptor's whole range as accessed by every shader that uses it
+    // (K2.e; C1's ruling: on wherever synchronisation validation is).
+    const VkBool32 heuristic = VK_TRUE;
+    VkLayerSettingEXT setting{"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic",
+                              VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &heuristic};
+    VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
+    ls.settingCount = 1;
+    ls.pSettings = &setting;
     VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
     mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
     mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
     mi.pfnUserCallback = onMessage;
     mi.pUserData = this;
-    if (validation) vf.pNext = debugUtils ? &mi : nullptr;
+    if (validation) {
+        vf.pNext = &ls;
+        ls.pNext = debugUtils ? &mi : nullptr;
+    }
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.flags = iflags;
     ici.pApplicationInfo = &app;
@@ -1908,8 +1936,11 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
     for (const Transition& t : d.transitions) images.push_back(imageBarrier(t));
     images.insert(images.end(), extraImages.begin(), extraImages.end());
     k.layoutTransitions = images.size();  // each a full barrier on its queue: counted in layoutBarriers
-    if (trace && (!memory.empty() || !images.empty())) {
+    if (vulkan::SyncTrace* t = trace.load(); t && (!memory.empty() || !images.empty())) {
         // Test-only: each entry reported as recorded, the mutant changed first (a dropped memory barrier is left out).
+        auto masks = [](const auto& b) {
+            return std::array<uint64_t, 4>{b.srcStageMask, b.srcAccessMask, b.dstStageMask, b.dstAccessMask};
+        };
         const uint64_t command = ++barrierCommands;
         auto report = [&](const auto& b, uint64_t index, bool mutated, VkImage image, bool discard) {
             vulkan::TraceEvent e;
@@ -1924,15 +1955,23 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
             const bool host = it->dstStageMask == VK_PIPELINE_STAGE_2_HOST_BIT;
             const uint64_t index = host ? 0 : traced + 1;
             const bool m = !host && mutant();
-            if (m) mutate(*it, *trace);
+            if (m) {
+                const auto before = masks(*it);
+                mutate(*it, *t);
+                t->applied = masks(*it) != before;
+            }
             report(*it, index, m, VK_NULL_HANDLE, false);
-            if (m && trace->bit < 0) it = memory.erase(it);
+            if (m && t->bit < 0) it = memory.erase(it);
             else ++it;
         }
         for (VkImageMemoryBarrier2& b : images) {
             const uint64_t index = traced + 1;
             const bool m = mutant();
-            if (m) mutate(b, *trace);
+            if (m) {
+                const auto before = masks(b);
+                mutate(b, *t);
+                t->applied = masks(b) != before;
+            }
             report(b, index, m, b.image, b.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
         }
         if (memory.empty() && images.empty()) return;
@@ -2006,7 +2045,7 @@ bool VkDev::recordUploads(CmdPool& pool) {
             intra.add(oracle() ? Dependency{kUseCopy, kAccTransferWrite, kUseCopy, kAccTransferWrite} : u.after);
             record(cmd, intra);
         }
-        if (trace) {
+        if (trace.load()) {
             vulkan::TraceEvent e;
             e.kind = vulkan::TraceEvent::Boundary;
             e.cmd = cmd, e.upload = true, e.buffer = u.buffer, e.image = u.image;
@@ -2088,10 +2127,14 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
         for (uint32_t p = 0; p < kQueues; ++p)
             if (p != q && value[p]) {
                 VkPipelineStageFlags2 at = vkStages(stages[p]);
-                if (trace) {  // test-only: the mutant dropped, or one stage fewer (none left: dropped)
+                if (vulkan::SyncTrace* t = trace.load()) {  // test-only: the mutant dropped, or one stage fewer
                     const uint64_t index = traced + 1;
                     const bool m = mutant();
-                    if (m) at = trace->bit < 0 ? 0 : withoutBit(at, trace->bit);
+                    if (m) {
+                        const VkPipelineStageFlags2 before = at;
+                        at = t->bit < 0 ? 0 : withoutBit(at, t->bit);  // none left: dropped
+                        t->applied = at != before;
+                    }
                     traceWaits.push_back({p, value[p], at, index, m});
                     if (!at) continue;
                 }
@@ -2107,7 +2150,7 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
         serial = ++lastSerial;
         outstanding[q].push_back(serial);
     }
-    if (trace) {
+    if (trace.load()) {
         vulkan::TraceEvent e;
         e.kind = vulkan::TraceEvent::Submit;
         e.queue = q, e.serial = serial;
@@ -2272,7 +2315,7 @@ bool VkEnc::barrier(const char* what) {
     uses.clear();
     mergeWaits(waits, derived.waits);
     dev->record(cmd, derived);
-    if (dev->trace) {
+    if (dev->trace.load()) {
         vulkan::TraceEvent e;
         e.kind = vulkan::TraceEvent::Boundary;
         e.cmd = cmd;
