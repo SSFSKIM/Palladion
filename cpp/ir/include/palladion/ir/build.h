@@ -10,6 +10,7 @@
 //   //   K3/K9: lay out key poses
 //   bake_stage(*build, d, threads);                 // 7. stateful domains
 //   //   K9: check every named blob
+//   entity_stage(*build, d);                        //    the entity table (FD5)
 //   build->finish(d);                               // 8. the .pldn bytes
 //
 // Each stage reads the package (view()), writes what it decides into the package's
@@ -74,6 +75,12 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 7: bakes every stateful domain (bake.h); writes `baked.tracks` and their
 /// resources. `threads` 0 uses the hardware's concurrency; the bytes never depend on it.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);
+
+/// The entity table (FD5) as far as evaluation needs it: entry 0 the null entity,
+/// then one entry per node in node order (entry i + 1 names node i, sub-element -1,
+/// with the node's provenance), which every draw of the node's own geometry carries
+/// in a FrameSnapshot. Sub-element entries (a glyph, a term) are appended after them.
+bool entity_stage(PackageBuild& build, Diagnostics& diagnostics);
 
 struct BuildOptions {
   unsigned threads = 0;

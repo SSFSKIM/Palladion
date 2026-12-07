@@ -1,6 +1,7 @@
 // The build stages as library calls (K1.c, C1 FD3): a malformed track or base value
 // is refused by the validation stage, before anything typesets or solves; a frame
-// rate without whole Flicks per frame is refused before any stage.
+// rate without whole Flicks per frame is refused before any stage; the entity table
+// names every node (K1.d).
 #include <gtest/gtest.h>
 
 #include "palladion/ir/build.h"
@@ -53,6 +54,32 @@ TEST(BuildStages, AFrameRateWithoutWholeFlicksPerFrameIsRefused) {
     pkg->frame_rate = std::make_unique<S::Rational>(num, den);
     Diagnostics ok;
     EXPECT_TRUE(build_package(test::wire(*pkg, {}), ok)) << num << "/" << den;
+  }
+}
+
+TEST(BuildStages, TheEntityTableNamesEveryNode) {
+  auto pkg = test::minimal_package();
+  pkg->composition->nodes.push_back(test::node(-1, "Scene", {}, 3));
+  pkg->composition->nodes.push_back(test::node(0, "Circle", {}, 7));
+  pkg->composition->nodes.push_back(test::node(0, "Square", "sq", 9));
+  Diagnostics d;
+  auto built = build_package(test::wire(*pkg, {}), d);
+  ASSERT_TRUE(built);
+  auto c = parse_container(built->file, Verify::Full, d);
+  ASSERT_TRUE(c);
+  const auto& entities = *c->package()->entities();
+  ASSERT_EQ(entities.size(), 4u);
+  EXPECT_EQ(entities.Get(0)->node_id(), 0u);  // the null entity
+  EXPECT_EQ(entities.Get(0)->sub_element(), -1);
+  EXPECT_EQ(entities.Get(0)->provenance(), nullptr);
+  for (std::uint32_t i = 0; i < 3; ++i) {
+    const S::Entity& e = *entities.Get(i + 1);
+    const S::Node& n = *c->package()->composition()->nodes()->Get(i);
+    EXPECT_EQ(e.node(), i);
+    EXPECT_EQ(e.node_id(), n.id());
+    EXPECT_NE(e.node_id(), 0u);
+    EXPECT_EQ(e.sub_element(), -1);
+    EXPECT_EQ(e.provenance()->line(), n.provenance()->line());
   }
 }
 

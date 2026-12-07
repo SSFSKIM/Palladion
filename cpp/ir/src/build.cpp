@@ -247,6 +247,21 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   return true;
 }
 
+bool entity_stage(PackageBuild& build, Diagnostics&) {
+  schema::ScenePackageT& pkg = build.object();
+  pkg.entities.clear();
+  pkg.entities.push_back(std::make_unique<schema::EntityT>());  // the null entity
+  for (std::uint32_t i = 0; i < pkg.composition->nodes.size(); ++i) {
+    const schema::NodeT& n = *pkg.composition->nodes[i];
+    auto e = std::make_unique<schema::EntityT>();
+    e->node = i;
+    e->node_id = n.id;
+    if (n.provenance) e->provenance = std::make_unique<schema::ProvenanceT>(*n.provenance);
+    pkg.entities.push_back(std::move(e));
+  }
+  return true;
+}
+
 std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Diagnostics& diagnostics,
                                           const BuildOptions& options) {
   std::optional<PackageBuild> build = PackageBuild::from_wire(wire, diagnostics);
@@ -255,6 +270,7 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
   if (!solve_stage(*build, diagnostics)) return std::nullopt;
   if (!resolve_stage(*build, diagnostics)) return std::nullopt;
   if (!bake_stage(*build, diagnostics, options.threads)) return std::nullopt;
+  if (!entity_stage(*build, diagnostics)) return std::nullopt;
   return build->finish(diagnostics);
 }
 
