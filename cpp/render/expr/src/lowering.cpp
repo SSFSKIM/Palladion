@@ -295,36 +295,43 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
   // Leaves (every Time and RuntimeInput node of the graph, live or not: KernelGeometry's
   // leaf_count is a function of the kernel) and constants (live ones).
   out.leaf_slot.assign(nodes.size(), kNone);
-  out.const_slot.assign(nodes.size(), kNone);
-  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
     if (nodes[i].op == ExprOp::Time || nodes[i].op == ExprOp::RuntimeInput) out.leaf_slot[i] = out.leaf_count++;
-    if (a.live[i] && nodes[i].op == ExprOp::Const) {
-      out.const_slot[i] = static_cast<std::uint32_t>(out.constants.size());
-      out.constants.push_back(static_cast<float>(nodes[i].value));
-    }
-  }
 
-  // The structure key: the live graph without its constants' values.
+  // Constants per use, and the structure key: the live graph without its constants,
+  // each use of one written as a marker and its type, so how equal constants were
+  // hash-consed does not enter it.
+  constexpr std::uint32_t kConstUse = 0xFFFFFFFEu;
   std::vector<std::uint8_t> b;
-  const std::string_view tag = "palladion.expr.structure.v1";
+  const std::string_view tag = "palladion.expr.structure.v2";
   b.insert(b.end(), tag.begin(), tag.end());
   put32(b, params);
   std::vector<std::uint32_t> dense(nodes.size(), kNone);
   std::uint32_t next = 0;
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
-    if (a.live[i]) dense[i] = next++;
+    if (a.live[i] && nodes[i].op != ExprOp::Const) dense[i] = next++;
   put32(b, next);
+  auto operand = [&](std::uint32_t consumer, std::uint32_t k, std::uint32_t o) {
+    if (o == kNone) return put32(b, kNone);
+    if (nodes[o].op != ExprOp::Const) return put32(b, dense[o]);
+    out.const_uses[{consumer, k}] = static_cast<std::uint32_t>(out.constants.size());
+    out.constants.push_back(static_cast<float>(nodes[o].value));
+    put32(b, kConstUse);
+    put32(b, static_cast<std::uint32_t>(nodes[o].type));
+  };
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-    if (!a.live[i]) continue;
+    if (!a.live[i] || nodes[i].op == ExprOp::Const) continue;
     const eval::ExprNode& n = nodes[i];
     put32(b, static_cast<std::uint32_t>(n.op));
     put32(b, static_cast<std::uint32_t>(n.type));
-    for (std::uint32_t o : {n.a, n.b, n.c}) put32(b, o == kNone ? kNone : dense[o]);
+    operand(i, 0, n.a);
+    operand(i, 1, n.b);
+    operand(i, 2, n.c);
     put32(b, n.op == ExprOp::Time || n.op == ExprOp::RuntimeInput ? out.leaf_slot[i] : n.index);
     put32(b, static_cast<std::uint32_t>(n.args.size()));
-    for (std::uint32_t o : n.args) put32(b, dense[o]);
+    for (std::uint32_t j = 0; j < n.args.size(); ++j) operand(i, 3 + j, n.args[j]);
   }
-  for (std::uint32_t o : outputs) put32(b, dense[o]);
+  for (std::uint32_t k = 0; k < outputs.size(); ++k) operand(kNone, k, outputs[k]);
   out.structure = ir::blake3(b);
   return out;
 }

@@ -40,25 +40,35 @@ bool finite_(float x) { return !isnan(x) && !isinf(x); }
 float tm(float f, float t) { return t == 0.0 ? 0.0 : f * t; }
 float tq(float num, float d) { return num == 0.0 ? 0.0 : num / d; }
 
+static const float kNaN = asfloat(0x7fc00000u), kInf = asfloat(0x7f800000u), kPi = 3.14159265358979;
+
+// C's pow, case by case (codegen.cpp's pow_value is the same): the sign of a negative base
+// by the exponent's parity, zero and infinite bases, NaN operands.
 float powValue(float a, float b) {
-    float p = pow(abs(a), b);
     bool integer = floor(b) == b;
     bool odd = integer && abs(b) < 16777216.0 && floor(b * 0.5) != b * 0.5;
-    float r = a < 0.0 ? (integer ? (odd ? -p : p) : asfloat(0x7fc00000u)) : p;
+    float p = isinf(a) ? (b < 0.0 ? 0.0 : kInf) : pow(abs(a), b);
+    float r = a < 0.0 ? ((integer || isinf(a)) ? (odd ? -p : p) : kNaN) : p;
     if (a == 0.0) {
-        float z = 0.0 < b ? 0.0 : (b < 0.0 ? asfloat(0x7f800000u) : 1.0);
+        float z = 0.0 < b ? 0.0 : (b < 0.0 ? kInf : 1.0);
         r = (signbit_(a) && odd) ? -z : z;
     }
-    return (b == 0.0 || a == 1.0) ? 1.0 : r;
+    r = (isnan(a) || isnan(b)) ? kNaN : r;
+    return (b == 0.0 || a == 1.0 || (a == -1.0 && isinf(b))) ? 1.0 : r;
 }
 
+// C's atan2 on the signed axes, where backends differ; elsewhere the intrinsic.
 float atan2Value(float y, float x) {
-    if (y == 0.0 && x == 0.0) {
-        float r = signbit_(x) ? 3.14159265358979 : 0.0;
-        return signbit_(y) ? -r : r;
-    }
+    if (isnan(y) || isnan(x)) return kNaN;
+    float sy = signbit_(y) ? -1.0 : 1.0;
+    if (x == 0.0) return y == 0.0 ? sy * (signbit_(x) ? kPi : 0.0) : sy * (0.5 * kPi);
+    if (y == 0.0) return x > 0.0 ? y : sy * kPi;
     return atan2(y, x);
 }
+
+// tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
+// cannot make it NaN; a signed zero and NaN pass through.
+float tanhValue(float x) { return (isnan(x) || x == 0.0) ? x : tanh(clamp(x, -10.0, 10.0)); }
 
 struct Sample {
     float u, v;
@@ -197,7 +207,7 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
         } break;
         case OpSinh: { float f = cosh(av); ov = sinh(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpCosh: { float f = sinh(av); ov = cosh(av); oa = tm(f, aa); ob = tm(f, ab); } break;
-        case OpTanh: { float r = tanh(av); float f = 1.0 - r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
+        case OpTanh: { float r = tanhValue(av); float f = 1.0 - r * r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpExp: { float r = exp(av); ov = r; oa = tm(r, aa); ob = tm(r, ab); } break;
         case OpLog: { float f = 1.0 / av; ov = log(av); oa = tm(f, aa); ob = tm(f, ab); } break;
         case OpSqrt: { float r = sqrt(av); float f = 0.5 / r; ov = r; oa = tm(f, aa); ob = tm(f, ab); } break;
@@ -235,6 +245,17 @@ float3 positionAt(uint a, uint j) {
     return float3(asfloat(gExpr.outw[o]), asfloat(gExpr.outw[o + 1u]), asfloat(gExpr.outw[o + 2u]));
 }
 
+// The orientation of the domain: -1 where exactly one of u and v runs backwards (a surface), or where u
+// does (a curve). Winding and fallback normals follow the parameters' directions, not the grid's.
+float orientation(bool surface) {
+    float su = jobf(kJobU1) < jobf(kJobU0) ? -1.0 : 1.0, sv = jobf(kJobV1) < jobf(kJobV0) ? -1.0 : 1.0;
+    return surface ? su * sv : su;
+}
+
+// Pass 2: the fallback normals and the index stream. It reads the flag words and positions the evaluation pass
+// wrote and writes only each sample's normal and each cell's indices, words no other thread of this pass reads, so
+// it has no race. Every thread writes its normal (re-writing it where it is not replaced), so the pass performs the
+// write it declares whenever it runs (the Metal backend's derived synchronisation needs that).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFixup(uint3 gid : SV_DispatchThreadID) {
@@ -242,17 +263,20 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
     uint count = gExpr.job[kJobCount];
     if (i >= count) return;
     bool grid = gExpr.job[kJobMode] != 0u;
+    bool surface = gExpr.job[kJobSurface] != 0u;
     uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
     uint x = i % gu, y = i / gu;
     uint a = gExpr.job[kJobOutA] + step * count * 6u;
     uint f = gExpr.job[kJobOutF] + step * count;
     uint flags = gExpr.outw[f + i];
+    uint o = a + 6u * i;
+    float3 n = float3(asfloat(gExpr.outw[o + 3u]), asfloat(gExpr.outw[o + 4u]), asfloat(gExpr.outw[o + 5u]));
 
     if ((flags & kFlagNormalFallback) != 0u) {
         float3 P = positionAt(a, i);
         float3 sum = float3(0.0);
-        if (grid && gExpr.job[kJobSurface] != 0u && gv > 1u) {
-            // The ring of eight neighbours, counter-clockwise in (u, v) from +u.
+        if (grid && surface && gv > 1u) {
+            // The ring of eight neighbours, counter-clockwise in the grid's (x, y) from +x.
             int2 ring[8] = { int2(1, 0), int2(1, 1), int2(0, 1), int2(-1, 1), int2(-1, 0), int2(-1, -1), int2(0, -1),
                              int2(1, -1) };
             for (uint k = 0; k < 8u; ++k) {
@@ -265,43 +289,54 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
                 if (((gExpr.outw[f + jp] | gExpr.outw[f + jq]) & kFlagPosition) != 0u) continue;
                 sum += cross(positionAt(a, jp) - P, positionAt(a, jq) - P);
             }
-        } else if (grid && gExpr.job[kJobSurface] == 0u && gu > 1u) {
+        } else if (grid && !surface && gu > 1u) {
             // A curve: from the previous sample to the next, either end standing in at the ends.
             uint lo = x > 0u ? i - 1u : i, hi = x + 1u < gu ? i + 1u : i;
             bool ok = ((gExpr.outw[f + lo] | gExpr.outw[f + hi]) & kFlagPosition) == 0u;
             sum = ok ? positionAt(a, hi) - positionAt(a, lo) : float3(0.0);
         }
+        sum *= orientation(surface);
         float m = max(abs(sum.x), max(abs(sum.y), abs(sum.z)));
         bool ok = (flags & kFlagPosition) == 0u && finite_(sum.x) && finite_(sum.y) && finite_(sum.z) && 0.0 < m;
-        float3 n = sum / (ok ? m : 1.0);
+        n = sum / (ok ? m : 1.0);
         float len = sqrt(n.x * n.x + (n.y * n.y + n.z * n.z));
-        n = ok ? n / len : float3(0.0);
-        uint o = a + 6u * i;
-        gExpr.outw[o + 3u] = asuint(n.x);
-        gExpr.outw[o + 4u] = asuint(n.y);
-        gExpr.outw[o + 5u] = asuint(n.z);
-        if (!ok) flags |= kFlagNormalUndetermined;
+        n = ok ? n / len : float3(0.0);  // zero: undetermined, which pass 3 flags
     }
-    // Every thread writes its flag word, so this pass writes whenever it runs: a pass that declares a write it does
-    // not perform must not stand between a producer and its reader (the Metal backend's derived synchronisation).
-    gExpr.outw[f + i] = flags;
+    gExpr.outw[o + 3u] = asuint(n.x);
+    gExpr.outw[o + 4u] = asuint(n.y);
+    gExpr.outw[o + 5u] = asuint(n.z);
 
-    // The index stream: thread (x, y) writes cell (x, y).
-    if (grid && gv > 1u && x + 1u < gu && y + 1u < gv) {
+    // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.
+    if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv) {
         uint cells = (gu - 1u) * (gv - 1u);
         uint c = y * (gu - 1u) + x;
-        uint o = gExpr.job[kJobOutI] + step * cells * 6u + 6u * c;
+        uint ob = gExpr.job[kJobOutI] + step * cells * 6u + 6u * c;
         uint i00 = i, i10 = i + 1u, i01 = i + gu, i11 = i + gu + 1u;
-        // This pass rewrites a flag word with its position bit unchanged, so a neighbour's position bit reads the same
-        // whichever write it sees.
         bool p00 = (gExpr.outw[f + i00] & kFlagPosition) != 0u, p10 = (gExpr.outw[f + i10] & kFlagPosition) != 0u;
         bool p01 = (gExpr.outw[f + i01] & kFlagPosition) != 0u, p11 = (gExpr.outw[f + i11] & kFlagPosition) != 0u;
         bool drop0 = p00 || p10 || p11, drop1 = p00 || p11 || p01;
-        gExpr.outw[o + 0u] = i00;
-        gExpr.outw[o + 1u] = drop0 ? i00 : i10;
-        gExpr.outw[o + 2u] = drop0 ? i00 : i11;
-        gExpr.outw[o + 3u] = i00;
-        gExpr.outw[o + 4u] = drop1 ? i00 : i11;
-        gExpr.outw[o + 5u] = drop1 ? i00 : i01;
+        bool flip = orientation(true) < 0.0;  // the grid's counter-clockwise is clockwise in (u, v)
+        gExpr.outw[ob + 0u] = i00;
+        gExpr.outw[ob + 1u] = drop0 ? i00 : (flip ? i11 : i10);
+        gExpr.outw[ob + 2u] = drop0 ? i00 : (flip ? i10 : i11);
+        gExpr.outw[ob + 3u] = i00;
+        gExpr.outw[ob + 4u] = drop1 ? i00 : (flip ? i01 : i11);
+        gExpr.outw[ob + 5u] = drop1 ? i00 : (flip ? i11 : i01);
     }
+}
+
+// Pass 3: the flag words, each read and written by its own thread only: a fallback normal pass 2 left zero is
+// undetermined. Every thread writes its word, so the pass performs the write it declares.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void exprFlags(uint3 gid : SV_DispatchThreadID) {
+    uint i = gid.x, step = gid.y;
+    uint count = gExpr.job[kJobCount];
+    if (i >= count) return;
+    uint f = gExpr.job[kJobOutF] + step * count;
+    uint o = gExpr.job[kJobOutA] + step * count * 6u + 6u * i;
+    uint flags = gExpr.outw[f + i];
+    bool zero = (gExpr.outw[o + 3u] | gExpr.outw[o + 4u] | gExpr.outw[o + 5u]) == 0u;
+    if ((flags & kFlagNormalFallback) != 0u && zero) flags |= kFlagNormalUndetermined;
+    gExpr.outw[f + i] = flags;
 }

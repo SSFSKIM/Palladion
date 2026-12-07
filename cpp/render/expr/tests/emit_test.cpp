@@ -9,7 +9,11 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern char** environ;
 
 #include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/render/expr/abi.h"
@@ -34,13 +38,28 @@ std::string validate(const std::vector<std::uint32_t>& words) {
   if (fd < 0) return "cannot create a temporary file";
   if (write(fd, words.data(), words.size() * 4) != static_cast<ssize_t>(words.size() * 4)) return "short write";
   close(fd);
-  const std::string cmd = std::string(PLD_SPIRV_VAL) + " --target-env vulkan1.3 " + path + " 2>&1";
+  // Run without a shell: the validator's path is configured, not quoted.
   std::string out;
-  if (FILE* p = popen(cmd.c_str(), "r")) {
-    char buf[512];
-    while (fgets(buf, sizeof buf, p)) out += buf;
-    if (pclose(p) != 0 && out.empty()) out = "spirv-val failed";
-  }
+  int pipefd[2];
+  if (pipe(pipefd) != 0) return "cannot create a pipe";
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, pipefd[1], 1);
+  posix_spawn_file_actions_adddup2(&fa, pipefd[1], 2);
+  posix_spawn_file_actions_addclose(&fa, pipefd[0]);
+  char tool[] = PLD_SPIRV_VAL, flag[] = "--target-env", env[] = "vulkan1.3";
+  char* argv[] = {tool, flag, env, path, nullptr};
+  pid_t pid = 0;
+  const int spawned = posix_spawn(&pid, tool, &fa, nullptr, argv, environ);
+  posix_spawn_file_actions_destroy(&fa);
+  close(pipefd[1]);
+  char buf[512];
+  for (ssize_t n; (n = read(pipefd[0], buf, sizeof buf)) > 0;) out.append(buf, static_cast<std::size_t>(n));
+  close(pipefd[0]);
+  int status = 0;
+  if (spawned != 0) out = std::string("cannot run ") + tool;
+  else if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status)) out = "spirv-val did not exit";
+  else if (WEXITSTATUS(status) != 0 && out.empty()) out = "spirv-val failed";
   unlink(path);
   return out;
 }

@@ -12,9 +12,15 @@
 // leaf slots, the hoisted constants, and the structure key. Two graphs with one
 // structure key differ only in their constants: a compiled kernel is keyed by it and
 // reads its constants from a buffer, so a constant-only edit compiles nothing.
+// Constants are hoisted per use, not per node: the graph hash-conses equal constants into
+// one node, so an edit that makes a shared constant two (2u, 2v to 2u, 3v) or two equal
+// ones one changes the graph's nodes but not the structure. (An edit that splits or merges
+// a hash-consed subtree with operations in it, 2u used twice becoming 2u and 3u, is a
+// structural edit.)
 #pragma once
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -100,9 +106,10 @@ struct Lowered {
   /// the graph's Time and RuntimeInput nodes, KernelGeometry.params' order); else kNone.
   std::vector<std::uint32_t> leaf_slot;
   std::uint32_t leaf_count = 0;
-  /// Per graph node: a live Const node, its index in `constants`; else kNone.
-  std::vector<std::uint32_t> const_slot;
-  std::vector<float> constants;            // f32 values (a Bool constant is 0 or 1)
+  /// Each use of a constant: its index in `constants`, by (consumer node, operand),
+  /// operands a, b, c as 0, 1, 2 and args[j] as 3 + j; an output's as (kNone, output).
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> const_uses;
+  std::vector<float> constants;            // f32 values per use (a Bool constant is 0 or 1)
   std::uint32_t max_depth = 0;             // deepest loop nesting
   ir::Hash structure;                      // the structure key
 

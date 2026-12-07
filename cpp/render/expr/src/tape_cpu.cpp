@@ -23,27 +23,10 @@ struct R {
 float tm(float f, float t) { return t == 0.0f ? 0.0f : f * t; }
 R chain(const R& x, float v, float f) { return {v, tm(f, x.a), tm(f, x.b)}; }
 
-float pow_value(float a, float b) {
-  const float p = std::pow(std::fabs(a), b);
-  const bool integer = std::floor(b) == b;
-  const bool odd = integer && std::fabs(b) < 16777216.0f && std::floor(b * 0.5f) != b * 0.5f;
-  float r = a < 0.0f ? (integer ? (odd ? -p : p) : std::numeric_limits<float>::quiet_NaN()) : p;
-  if (a == 0.0f) {
-    float z = b > 0.0f ? 0.0f : (b < 0.0f ? INFINITY : 1.0f);
-    if (std::signbit(a) && odd) z = -z;
-    r = z;
-  }
-  if (b == 0.0f || a == 1.0f) r = 1.0f;
-  return r;
-}
-
-float atan2_value(float y, float x) {
-  if (y == 0.0f && x == 0.0f) {
-    const float r = std::signbit(x) ? 3.14159265358979f : 0.0f;
-    return std::signbit(y) ? -r : r;
-  }
-  return std::atan2(y, x);
-}
+// C's float functions are the semantics the GPU helpers reproduce case by case (pow's
+// signs and infinities, atan2 on the signed axes, tanh's saturation).
+float pow_value(float a, float b) { return std::pow(a, b); }
+float atan2_value(float y, float x) { return std::atan2(y, x); }
 
 }  // namespace
 

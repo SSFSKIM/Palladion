@@ -39,7 +39,7 @@ struct PrepassOptions {
   bool metal_fast_math = true;
   /// Benchmarks only (pld-expr-bench), never in a render.
   struct Bench {
-    std::optional<std::uint32_t> nonce;  // EmitOptions::nonce for every kernel
+    std::optional<std::uint32_t> nonce;  // every prepare compiles a never-seen kernel (EmitOptions::nonce)
     bool timestamps = false;              // Outputs::timestamps around the two passes
   } bench;
 };
@@ -78,9 +78,9 @@ struct Outputs {
   std::uint32_t count = 0;        // samples per step
   std::uint32_t cells = 0;        // grid cells per step (two triangles each)
   bool derivatives = false;       // the derivative stream was written (SurfaceOptions)
-  /// With PrepassOptions::bench.timestamps: the encoder's timestamps before the evaluation
-  /// pass, between it and the fix-up pass, and after (Device::readTimestamps); else ~0u.
-  std::array<std::uint32_t, 3> timestamps{~0u, ~0u, ~0u};
+  /// With PrepassOptions::bench.timestamps: the encoder's timestamps before the evaluation,
+  /// fix-up and flags passes and after them (Device::readTimestamps); else ~0u.
+  std::array<std::uint32_t, 4> timestamps{~0u, ~0u, ~0u, ~0u};
   /// Why nothing was recorded (then `buffer` is null): a grid size or a job size abi.h
   /// refuses. Empty when the job was recorded, an empty grid included.
   std::string error;

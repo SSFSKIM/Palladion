@@ -132,8 +132,10 @@ TEST(Lowering, ConstantOnlyEditKeepsTheStructure) {
   const Lowered a = make(1.5, 3.0), b = make(2.5, 7.0), c = make(1.5, 1.5);
   EXPECT_EQ(a.structure, b.structure);
   EXPECT_NE(a.constants, b.constants);
-  // Equal constants hash-cons into one node: a structural edit.
-  EXPECT_NE(a.structure, c.structure);
+  // Equal constants hash-cons into one node, but constants are hoisted per use: an edit
+  // that makes two constants one (or one two) keeps the structure.
+  EXPECT_EQ(a.structure, c.structure);
+  EXPECT_EQ(c.constants.size(), a.constants.size());
 }
 
 TEST(Lowering, RefusesWhatThePrepassCannotRun) {

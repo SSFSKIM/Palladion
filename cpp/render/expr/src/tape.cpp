@@ -44,7 +44,7 @@ struct Compiler {
     const eval::ExprNode& n = L.graph.nodes[node];
     if (n.op == ExprOp::Const) {
       const int r = fresh();
-      emit({TapeOp::Const, 0, r, std::bit_cast<std::uint32_t>(L.constants[L.const_slot[node]])});
+      emit({TapeOp::Const, 0, r, std::bit_cast<std::uint32_t>(static_cast<float>(n.value))});
       return r;
     }
     return vreg[L.home(scope, node)][node];

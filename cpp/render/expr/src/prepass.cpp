@@ -1,6 +1,7 @@
 #include "palladion/render/expr/prepass.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <condition_variable>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <tuple>
 
 #include "palladion/render/expr/emit.h"
 #include "palladion/render/expr/lowering.h"
@@ -56,6 +58,7 @@ constexpr bool kCreateOffRecordingThread = false;
 
 struct Kernel {
   bool derivatives = false;  // EmitOptions::derivative_stream
+  std::optional<std::uint32_t> nonce;  // EmitOptions::nonce (benchmarks)
   std::mutex m;
   std::condition_variable cv;
   bool emitted = false, created = false;
@@ -67,25 +70,74 @@ struct Kernel {
 
 }  // namespace
 
+namespace {
+
+/// A surface's buffers, grown as needed, and their bind group.
+struct BufferSet {
+  rhi::Buffer *job = nullptr, *leaves = nullptr, *aux = nullptr, *uv = nullptr, *out = nullptr;
+  std::uint64_t job_cap = 0, leaves_cap = 0, aux_cap = 0, uv_cap = 0, out_cap = 0;
+  rhi::BindGroup* group = nullptr;
+
+  void destroy(rhi::Device& dev) {
+    if (group) dev.destroy(group);
+    for (rhi::Buffer* b : {job, leaves, aux, uv, out})
+      if (b) dev.destroy(b);
+    *this = {};
+  }
+};
+
+/// Buffer sets of surfaces that are gone, for the next surfaces: an edit prepares a new
+/// surface, and creating five buffers and a group for it cost more than the rest of the
+/// edit (S5's edit loop reused its buffers). Shared by the pre-pass and its surfaces, so
+/// either may go first; the device outlives both.
+struct Pool {
+  static constexpr std::size_t kSets = 4;
+  rhi::Device& dev;
+  std::mutex m;
+  std::vector<BufferSet> sets;
+  explicit Pool(rhi::Device& d) : dev(d) {}
+  ~Pool() {
+    for (BufferSet& b : sets) b.destroy(dev);
+  }
+  BufferSet take() {
+    std::lock_guard lock(m);
+    if (sets.empty()) return {};
+    BufferSet b = sets.back();
+    sets.pop_back();
+    return b;
+  }
+  void give(BufferSet b) {
+    std::unique_lock lock(m);
+    if (sets.size() < kSets) {
+      sets.push_back(b);
+      return;
+    }
+    lock.unlock();
+    b.destroy(dev);
+  }
+};
+
+std::uint64_t next_owner_id() {
+  static std::atomic<std::uint64_t> id{0};
+  return ++id;
+}
+
+}  // namespace
+
 class Surface {
  public:
   Lowered lowered;
   bool surface_normal = true;  // params == 2
   bool derivatives = false;    // SurfaceOptions::derivative_stream
+  std::uint64_t owner = 0;     // the Prepass that prepared it (Impl::id)
   std::vector<std::uint32_t> aux;  // tape words, or constants' bits
   std::shared_ptr<Kernel> kernel;
-  // Per-surface buffers, grown as needed, and their bind group.
-  rhi::Buffer *job = nullptr, *leaves = nullptr, *auxbuf = nullptr, *uv = nullptr, *out = nullptr;
-  std::uint64_t job_cap = 0, leaves_cap = 0, aux_cap = 0, uv_cap = 0, out_cap = 0;
-  rhi::BindGroup* group = nullptr;
+  BufferSet buffers;
   bool aux_dirty = true;
-  rhi::Device* device = nullptr;
+  std::shared_ptr<Pool> pool;
 
   ~Surface() {
-    if (!device) return;
-    if (group) device->destroy(group);
-    for (rhi::Buffer* b : {job, leaves, auxbuf, uv, out})
-      if (b) device->destroy(b);
+    if (pool) pool->give(buffers);
   }
 };
 
@@ -94,8 +146,14 @@ struct Prepass::Impl {
   PrepassOptions options;
   rhi::ShaderModule* interp_module = nullptr;
   rhi::BindGroupLayout* layout = nullptr;
-  rhi::ComputePipeline *interp = nullptr, *fixup = nullptr;
-  std::map<std::pair<ir::Hash, bool>, std::shared_ptr<Kernel>> kernels;  // structure, derivative stream
+  rhi::Backend backend;
+  std::uint64_t id = next_owner_id();
+  std::shared_ptr<Pool> pool;
+  rhi::ComputePipeline *interp = nullptr, *fixup = nullptr, *flags = nullptr;
+  /// By structure, derivative stream and, for benchmarks only, a serial that makes every
+  /// prepare a never-seen kernel (0 otherwise).
+  std::map<std::tuple<ir::Hash, bool, std::uint32_t>, std::shared_ptr<Kernel>> kernels;
+  std::uint32_t bench_serial = 0;
   PrepassStats stats;
 
   // The compile pool.
@@ -105,7 +163,8 @@ struct Prepass::Impl {
   bool stopping = false;
   std::vector<std::thread> workers;
 
-  explicit Impl(rhi::Device& d, const PrepassOptions& o) : dev(d), options(o) {}
+  explicit Impl(rhi::Device& d, const PrepassOptions& o)
+      : dev(d), options(o), backend(d.caps().backend), pool(std::make_shared<Pool>(d)) {}
 
   ~Impl() {
     {
@@ -118,6 +177,7 @@ struct Prepass::Impl {
       if (k->pipeline) dev.destroy(k->pipeline);
       if (k->module) dev.destroy(k->module);
     }
+    if (flags) dev.destroy(flags);
     if (fixup) dev.destroy(fixup);
     if (interp) dev.destroy(interp);
     if (layout) dev.destroy(layout);
@@ -127,9 +187,9 @@ struct Prepass::Impl {
   void emit(Kernel& k, const Lowered& l) {
     EmitOptions eo;
     eo.metal_fast_math = options.metal_fast_math;
-    eo.nonce = options.bench.nonce;
+    eo.nonce = k.nonce;
     eo.derivative_stream = k.derivatives;
-    if (dev.caps().backend == rhi::Backend::Metal) {
+    if (backend == rhi::Backend::Metal) {  // no device access off the recording thread
       const std::string msl = emit_msl(l, eo);
       k.code.assign(msl.begin(), msl.end());
     } else {
@@ -186,67 +246,93 @@ struct Prepass::Impl {
     return k.pipeline;
   }
 
-  rhi::Buffer* grow(rhi::Buffer* b, std::uint64_t& cap, std::uint64_t need, std::uint32_t usage, const char* label,
-                    Surface& s) {
+  /// The largest output a job may have: the device's largest storage binding, and word
+  /// offsets that fit the job record's 32 bits.
+  std::uint64_t output_limit() const {
+    return std::min<std::uint64_t>(dev.caps().maxStorageBufferBindingSize, 4 * std::uint64_t(0xFFFFFFFFu));
+  }
+
+  /// Grows `b` to `need` bytes (geometrically, within the binding limit); false when the
+  /// device refuses the buffer.
+  bool grow(rhi::Buffer*& b, std::uint64_t& cap, std::uint64_t need, std::uint32_t usage, const char* label,
+            BufferSet& set) {
     need = std::max<std::uint64_t>(need, 16);
-    if (b && cap >= need) return b;
+    if (b && cap >= need) return true;
     if (b) dev.destroy(b);
-    if (s.group) {
-      dev.destroy(s.group);
-      s.group = nullptr;
+    if (set.group) {
+      dev.destroy(set.group);
+      set.group = nullptr;
     }
-    cap = std::max(need, cap * 2);
-    return dev.createBuffer({cap, usage, label});
+    cap = std::max(need, std::min(cap * 2, output_limit()));
+    b = dev.createBuffer({cap, usage, label});
+    if (!b) cap = 0;
+    return b != nullptr;
   }
 
   Outputs record(rhi::CommandEncoder& enc, Surface& s, std::uint32_t mode, const Grid& grid,
                  std::span<const float> uv, std::span<const float> leaves, bool surface_normal) {
     Outputs o;
+    auto refuse = [&](std::string why) {
+      Outputs r;
+      r.error = std::move(why);
+      return r;
+    };
+    if (s.owner != id) return refuse("the surface was prepared by another pre-pass (its evaluator and kernels are that one's)");
     const std::uint64_t samples = mode == abi::kModeGrid ? std::uint64_t(grid.u) * grid.v : uv.size() / 2;
-    if (mode == abi::kModeGrid && samples != 0 && !grid_size_ok(grid.u, grid.v, surface_normal)) {
-      o.error = std::string("a ") + (surface_normal ? "surface's grid is at least 2 x 2" : "curve's grid is at least 2 x 1") +
-                " samples (abi.h), not " + std::to_string(grid.u) + " x " + std::to_string(grid.v);
-      return o;
-    }
+    if (mode == abi::kModeGrid && samples != 0 && !grid_size_ok(grid.u, grid.v, surface_normal))
+      return refuse(std::string("a ") +
+                    (surface_normal ? "surface's grid is at least 2 x 2" : "curve's grid is at least 2 x 1") +
+                    " samples (abi.h), not " + std::to_string(grid.u) + " x " + std::to_string(grid.v));
     const std::uint32_t lc = s.lowered.leaf_count;
-    const std::uint64_t steps = lc == 0 ? 1 : std::max<std::uint64_t>(1, leaves.size() / lc);
+    if (lc == 0 ? !leaves.empty() : (leaves.empty() || leaves.size() % lc != 0))
+      return refuse("the leaves hold " + std::to_string(leaves.size()) + " values, not leaf_count (" +
+                    std::to_string(lc) + ") per shutter step");
+    const std::uint64_t steps = lc == 0 ? 1 : leaves.size() / lc;
     const std::uint64_t cells =
         mode == abi::kModeGrid && surface_normal && samples != 0 ? std::uint64_t(grid.u - 1) * (grid.v - 1) : 0;
     const std::uint64_t sample_bytes = abi::kSampleBytes + (s.derivatives ? abi::kDerivativeSampleBytes : 0);
     const std::uint64_t bytes = steps * (samples * sample_bytes + cells * abi::kCellBytes);
-    const std::uint64_t limit = dev.caps().maxStorageBufferBindingSize;
+    const std::uint64_t limit = output_limit();
     const std::string over = samples > abi::kMaxSamplesPerStep
                                  ? "over " + std::to_string(abi::kMaxSamplesPerStep) + " samples per step"
                              : steps > abi::kMaxSteps ? "over " + std::to_string(abi::kMaxSteps) + " steps"
-                             : bytes > limit
-                                 ? "over the device's largest storage binding, " + std::to_string(limit) + " bytes"
-                                 : "";
-    if (!over.empty()) {
-      o.error = "the pre-pass job of " + std::to_string(samples) + " samples x " + std::to_string(steps) +
-                " steps (" + std::to_string(bytes) + " bytes of output) is " + over;
-      return o;
-    }
+                             : bytes > limit ? "over the largest output binding, " + std::to_string(limit) + " bytes"
+                                             : "";
+    if (!over.empty())
+      return refuse("the pre-pass job of " + std::to_string(samples) + " samples x " + std::to_string(steps) +
+                    " steps (" + std::to_string(bytes) + " bytes of output) is " + over);
     o.steps = static_cast<std::uint32_t>(steps);
     o.count = static_cast<std::uint32_t>(samples);
     o.cells = static_cast<std::uint32_t>(cells);
     o.derivatives = s.derivatives;
 
+    // The evaluator first: under Kernel this waits for the kernel, and a rejected one
+    // records nothing.
+    rhi::ComputePipeline* eval = interp;
+    if (s.kernel && o.count != 0) {
+      eval = pipeline(*s.kernel);
+      if (!eval) return refuse(s.kernel->error);
+    }
+
     using namespace rhi;
-    s.job = grow(s.job, s.job_cap, abi::kJobWords * 4, kBufStorage | kBufCopyDst, "expr job", s);
-    s.leaves = grow(s.leaves, s.leaves_cap, leaves.size() * 4, kBufStorage | kBufCopyDst, "expr leaves", s);
-    s.auxbuf = grow(s.auxbuf, s.aux_cap, s.aux.size() * 4, kBufStorage | kBufCopyDst, "expr aux", s);
-    s.uv = grow(s.uv, s.uv_cap, uv.size() * 4, kBufStorage | kBufCopyDst, "expr uv", s);
-    s.out = grow(s.out, s.out_cap, o.bytes(), kBufStorage | kBufVertex | kBufIndex | kBufCopySrc, "expr out", s);
-    o.buffer = s.out;
-    if (!s.group) {
-      const BindGroupEntry e[abi::kBindingCount] = {{abi::kBindingJob, s.job},
-                                                    {abi::kBindingLeaves, s.leaves},
-                                                    {abi::kBindingAux, s.auxbuf},
-                                                    {abi::kBindingUv, s.uv},
-                                                    {abi::kBindingOut, s.out}};
-      s.group = dev.createBindGroup({layout, e, "expr group"});
+    BufferSet& b = s.buffers;
+    if (!grow(b.job, b.job_cap, abi::kJobWords * 4, kBufStorage | kBufCopyDst, "expr job", b) ||
+        !grow(b.leaves, b.leaves_cap, leaves.size() * 4, kBufStorage | kBufCopyDst, "expr leaves", b) ||
+        !grow(b.aux, b.aux_cap, s.aux.size() * 4, kBufStorage | kBufCopyDst, "expr aux", b) ||
+        !grow(b.uv, b.uv_cap, uv.size() * 4, kBufStorage | kBufCopyDst, "expr uv", b) ||
+        !grow(b.out, b.out_cap, o.bytes(), kBufStorage | kBufVertex | kBufIndex | kBufCopySrc, "expr out", b))
+      return refuse("the device refused a pre-pass buffer (" + std::to_string(o.bytes()) + " bytes of output)");
+    if (!b.group) {
+      const BindGroupEntry e[abi::kBindingCount] = {{abi::kBindingJob, b.job},
+                                                    {abi::kBindingLeaves, b.leaves},
+                                                    {abi::kBindingAux, b.aux},
+                                                    {abi::kBindingUv, b.uv},
+                                                    {abi::kBindingOut, b.out}};
+      b.group = dev.createBindGroup({layout, e, "expr group"});
+      if (!b.group) return refuse("the device refused the pre-pass's bind group");
       s.aux_dirty = true;
     }
+    o.buffer = b.out;
 
     std::uint32_t job[abi::kJobWords] = {};
     job[abi::kJobCount] = o.count;
@@ -263,28 +349,24 @@ struct Prepass::Impl {
     job[abi::kJobOutB] = o.derivatives ? static_cast<std::uint32_t>(o.derivative_offset(0) / kWord) : abi::kNoRegion;
     job[abi::kJobOutF] = static_cast<std::uint32_t>(o.flags_offset(0) / kWord);
     job[abi::kJobOutI] = static_cast<std::uint32_t>(o.index_offset(0) / kWord);
-    dev.writeBuffer(s.job, 0, job, sizeof job);
-    if (!leaves.empty()) dev.writeBuffer(s.leaves, 0, leaves.data(), leaves.size() * 4);
-    if (!uv.empty()) dev.writeBuffer(s.uv, 0, uv.data(), uv.size() * 4);
-    if (s.aux_dirty && !s.aux.empty()) dev.writeBuffer(s.auxbuf, 0, s.aux.data(), s.aux.size() * 4);
+    dev.writeBuffer(b.job, 0, job, sizeof job);
+    if (!leaves.empty()) dev.writeBuffer(b.leaves, 0, leaves.data(), leaves.size() * 4);
+    if (!uv.empty()) dev.writeBuffer(b.uv, 0, uv.data(), uv.size() * 4);
+    if (s.aux_dirty && !s.aux.empty()) dev.writeBuffer(b.aux, 0, s.aux.data(), s.aux.size() * 4);
     s.aux_dirty = false;
     if (o.count == 0) return o;  // nothing to evaluate: no pass, so none declares a write it does not make
 
-    ComputePipeline* eval = s.kernel ? pipeline(*s.kernel) : interp;
-    if (!eval) {
-      Outputs r;
-      r.error = s.kernel->error;
-      return r;
-    }
-    BindGroup* groups[] = {s.group};
+    BindGroup* groups[] = {b.group};
     const std::uint32_t gx = (o.count + abi::kGroupSize - 1) / abi::kGroupSize;
     std::size_t t = 0;
-    if (options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
-    for (ComputePipeline* p : {eval, fixup}) {
-      if (p == fixup && options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
-      ComputePass* pass = enc.beginComputePass({groups, p == fixup ? "expr fixup" : "expr evaluate"});
+    const std::pair<ComputePipeline*, const char*> passes[] = {
+        {eval, "expr evaluate"}, {fixup, "expr fixup"}, {flags, "expr flags"}};
+    for (const auto& [p, label] : passes) {
+      if (options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
+      ComputePass* pass = enc.beginComputePass({groups, label});
+      if (!pass) return refuse(std::string("the device refused the pass ") + label);
       pass->setPipeline(p);
-      pass->setBindGroup(abi::kGroup, s.group);
+      pass->setBindGroup(abi::kGroup, b.group);
       pass->dispatch(gx, o.steps);
       pass->end();
     }
@@ -311,7 +393,8 @@ std::unique_ptr<Prepass> Prepass::create(rhi::Device& device, const PrepassOptio
   rhi::BindGroupLayout* layouts[] = {impl->layout};
   impl->interp = device.createComputePipeline({{impl->interp_module, "exprInterpret"}, layouts, "expr interpreter"});
   impl->fixup = device.createComputePipeline({{impl->interp_module, "exprFixup"}, layouts, "expr fixup"});
-  if (!impl->interp || !impl->fixup) {
+  impl->flags = device.createComputePipeline({{impl->interp_module, "exprFlags"}, layouts, "expr flags"});
+  if (!impl->interp || !impl->fixup || !impl->flags) {
     error = "the expression interpreter's pipelines were rejected";
     return nullptr;
   }
@@ -327,7 +410,9 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
   auto l = lower(graph, outputs, params, error);
   if (!l) return nullptr;
   auto s = std::make_shared<Surface>();
-  s->device = &impl_->dev;
+  s->owner = impl_->id;
+  s->pool = impl_->pool;
+  s->buffers = impl_->pool->take();
   s->surface_normal = params == 2;
   s->derivatives = options.derivative_stream;
   if (impl_->options.evaluator == Evaluator::Tape) {
@@ -336,12 +421,14 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
     s->aux = std::move(t->words);
   } else {
     for (float c : l->constants) s->aux.push_back(std::bit_cast<std::uint32_t>(c));
-    auto& k = impl_->kernels[{l->structure, s->derivatives}];
+    const std::uint32_t fresh = impl_->options.bench.nonce ? ++impl_->bench_serial : 0;
+    auto& k = impl_->kernels[{l->structure, s->derivatives, fresh}];
     if (k) {
       ++impl_->stats.kernel_reuses;
     } else {
       k = std::make_shared<Kernel>();
       k->derivatives = s->derivatives;
+      if (impl_->options.bench.nonce) k->nonce = *impl_->options.bench.nonce + fresh;
       ++impl_->stats.kernels_compiled;
       {
         std::lock_guard lock(impl_->qm);

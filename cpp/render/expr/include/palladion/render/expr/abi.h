@@ -41,7 +41,8 @@
 // recorded (nothing is recorded; prepass.h). Explicit points (kModePoints) have no grid.
 // Cell c = (x, y) for x < gridU - 1, y < gridV - 1, at
 // c = y * (gridU - 1) + x, has corners i00 = y gridU + x, i10 = i00 + 1, i01 = i00 + gridU,
-// i11 = i01 + 1 and the triangles (i00, i10, i11) and (i00, i11, i01): the diagonal from
+// i11 = i01 + 1 and the triangles (i00, i10, i11) and (i00, i11, i01) (when exactly one of
+// u1 < u0 and v1 < v0 holds, (i00, i11, i10) and (i00, i01, i11)): the diagonal from
 // (u0, v0) towards (u1, v1), each counter-clockwise seen from the side N points to, where
 // N = normalize(cross(dP/du, dP/dv)) for a surface (normalize(dP/du) for a curve,
 // kJobSurface 0, which has no cells). The curve mode is reached only through record()
@@ -55,12 +56,15 @@
 // flagged: a position by 0 (kFlagPosition; the index stream drops its triangles), a
 // derivative component by 0 (kFlagDerivative), and a normal whose derivative normal is
 // not finite or is zero by a fallback (kFlagNormalFallback): the mesh normal of the
-// ring of the eight grid neighbours, in counter-clockwise (u, v) order, the sum of
+// ring of the eight grid neighbours, in counter-clockwise (x, y) order, the sum of
 // cross(Q_k - P, Q_k+1 - P) over consecutive neighbours Q_k, Q_k+1 that both lie in the
-// grid and are not position-flagged, normalized; its sign follows the winding above.
-// For a curve the fallback is the direction from its previous to its next sample
-// (either end standing in for a missing neighbour). Both are written by the fix-up pass
-// that follows the evaluation pass. Where the fallback is undetermined too (no usable
+// grid and are not position-flagged, normalized, negated when the domain's orientation is
+// (one of u and v runs backwards), so it faces N's side as the winding does. For a curve
+// the fallback is the direction from its previous to its next sample (either end standing
+// in for a missing neighbour), negated when u1 < u0. Three passes write the streams: the
+// evaluation pass (A, B, F), the fix-up pass (fallback normals, the index stream) and the
+// flags pass (kFlagNormalUndetermined); no pass reads a word another thread of it writes.
+// Where the fallback is undetermined too (no usable
 // neighbours, a zero or non-finite sum, or explicit points) the normal is 0 and
 // kFlagNormalUndetermined is set as well. Flags are diagnostics: a draw needs none.
 //

@@ -443,13 +443,13 @@ TEST_P(Streams, DerivedSynchronisationMatchesOracle) {
   auto oracle = make_device(rhi::SyncMode::Oracle);
   auto derived = make_device(rhi::SyncMode::Derived);
   ASSERT_TRUE(oracle && derived);
-  const auto a = render(*oracle, GetParam(), defs, 1);
+  const auto a = render(*oracle, GetParam(), defs, 3);  // oracle mode: one frame in flight
   const auto b = render(*derived, GetParam(), defs, 3);
-  ASSERT_EQ(a.size(), defs.size());
+  ASSERT_EQ(a.size(), 3 * defs.size());
   ASSERT_EQ(b.size(), 3 * defs.size());
-  for (std::size_t i = 0; i < defs.size(); ++i) {
-    EXPECT_EQ(a[i].words, b[i].words) << "surface " << i << ": the pre-pass's buffer";
-    EXPECT_EQ(a[i].pixels, b[i].pixels) << "surface " << i << ": the draw";
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    EXPECT_EQ(a[i].words, b[i].words) << "frame " << i / defs.size() << " surface " << i % defs.size() << ": the buffer";
+    EXPECT_EQ(a[i].pixels, b[i].pixels) << "frame " << i / defs.size() << " surface " << i % defs.size() << ": the draw";
   }
   // The frames differ (time moves), so stale data would show.
   EXPECT_NE(b[0].words, b[defs.size()].words);
@@ -590,12 +590,16 @@ TEST_F(Gpu, ConstantOnlyEditCompilesNothing) {
     const auto w = read_back(dev(), enc, o);
     return f(w[6 * 63 + 2]);  // sample (7, 7): u = v = 1
   };
-  const float z1 = z_at(make(1.5, 3.0));
+  const float z0 = z_at(make(1.5, 1.5));  // one constant node, used three times
+  const auto first = pp->stats();
+  const float z1 = z_at(make(1.5, 3.0));  // two constant nodes: still a constant-only edit
   const auto before = pp->stats();
   const float z2 = z_at(make(2.5, 7.0));
   const auto after = pp->stats();
+  EXPECT_EQ(before.kernels_compiled, first.kernels_compiled);
   EXPECT_EQ(after.kernels_compiled, before.kernels_compiled);
   EXPECT_EQ(after.kernel_reuses, before.kernel_reuses + 1);
+  EXPECT_NEAR(z0, std::sin(1.5) + 0.5, 1e-5);
   EXPECT_EQ(after.compile_waits, before.compile_waits);
   EXPECT_NEAR(z1, std::sin(3.0) + 0.5, 1e-5);
   EXPECT_NEAR(z2, std::sin(7.0) + 0.5, 1e-5);
@@ -671,8 +675,166 @@ TEST_P(Streams, KernelGeometryWithTwoShutterSteps) {
   const std::vector<float> many(2 * 1000, 1.0f);
   const Outputs deep = pp->record(*e2, *s, Grid{2000, 2000, 0, 1, 0, 1}, many);
   EXPECT_EQ(deep.buffer, nullptr);
-  EXPECT_NE(deep.error.find("largest storage binding"), std::string::npos) << deep.error;
+  EXPECT_NE(deep.error.find("largest output binding"), std::string::npos) << deep.error;
   dev().wait(dev().submit(e2));
+}
+
+/// Values where backends differ from C: atan2 on the signed axes, tanh where it
+/// saturates, pow's special cases. Each component of the position against K1 at the
+/// same f32 parameters: finite ones within 2 ulp-ish, non-finite ones flagged.
+TEST_P(Streams, SpecialValuesMatchK1) {
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1);
+  const std::array<std::uint32_t, 3> outs = {b.op(pe::ExprOp::Atan2, u, v).id, b.op(pe::ExprOp::Tanh, u).id,
+                                             pe::pow(u, v).id};
+  const float inf = INFINITY, nan = NAN;
+  const std::vector<std::array<float, 2>> pts = {
+      {1, -0.0f}, {-1, -0.0f}, {1, 0}, {-1, 0}, {-0.0f, -1}, {0, -1}, {-0.0f, 1}, {0, 1}, {0, 0}, {-0.0f, -0.0f},
+      {0, -0.0f}, {100, 2}, {-100, 3}, {30, 0.5f}, {-inf, -0.5f}, {-inf, 0.5f}, {-inf, -3}, {-inf, 3}, {0, nan},
+      {nan, 0}, {1, nan}, {-1, inf}, {-2, 0.5f}, {-2, 3}, {-0.0f, -3}, {0.5f, inf}, {2, -inf}};
+  SurfaceOptions so;
+  so.derivative_stream = true;
+  auto s = pp->prepare(b.graph, outs, 2, err, so);
+  ASSERT_TRUE(s) << err;
+  std::vector<float> uv;
+  for (const auto& p : pts) uv.insert(uv.end(), {p[0], p[1]});
+  rhi::CommandEncoder* enc = dev().beginCommands();
+  const Outputs o = pp->record_points(*enc, *s, uv, {}, true);
+  ASSERT_TRUE(o.buffer) << o.error;
+  const auto w = read_back(dev(), enc, o);
+  const auto prog = pe::Program::compile(b.graph, outs, 2, 0, err);
+  ASSERT_TRUE(prog) << err;
+  for (std::size_t i = 0; i < pts.size(); ++i) {
+    const double par[2] = {pts[i][0], pts[i][1]};
+    double cpu[3];
+    prog->evaluate(pe::Point{0, {}, par}, cpu);
+    const std::uint32_t flags = w[o.flags_offset(0) / 4 + i];
+    for (int k = 0; k < 3; ++k) {
+      const float g = f(w[o.draw_offset(0) / 4 + 6 * i + k]);
+      const float c = static_cast<float>(cpu[k]);
+      const std::string at = "(" + std::to_string(pts[i][0]) + ", " + std::to_string(pts[i][1]) + ") output " +
+                             std::to_string(k) + " cpu " + std::to_string(cpu[k]) + " gpu " + std::to_string(g);
+      if (std::isfinite(c)) {
+        EXPECT_NEAR(g, c, 4e-6 * std::max(1.0f, std::fabs(c))) << at;
+        EXPECT_EQ(std::signbit(g), std::signbit(c)) << at;
+      } else {
+        EXPECT_EQ(g, 0.0f) << at;
+        EXPECT_TRUE(flags & kabi::kFlagPosition) << at;
+      }
+    }
+  }
+}
+
+/// The derivative stream against K1's tangents, per component, on a surface whose dP/du
+/// and dP/dv are distinct and non-zero; where one component is not finite (sqrt at 0),
+/// the others survive.
+TEST_P(Streams, DerivativeStreamMatchesK1) {
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1);
+  const std::array<std::uint32_t, 3> outs = {(pe::sin(u) * v + 0.5 * u).id, (u * u - 2.0 * v * v).id,
+                                             (pe::sqrt(u) + pe::exp(0.3 * v)).id};
+  SurfaceOptions so;
+  so.derivative_stream = true;
+  auto s = pp->prepare(b.graph, outs, 2, err, so);
+  ASSERT_TRUE(s) << err;
+  std::vector<float> uv = {0.0f, 0.5f};  // u = 0: dz/du is infinite, the rest finite
+  for (int i = 1; i < 40; ++i) uv.insert(uv.end(), {0.05f * float(i), 1.0f - 0.04f * float(i)});
+  rhi::CommandEncoder* enc = dev().beginCommands();
+  const Outputs o = pp->record_points(*enc, *s, uv, {}, true);
+  ASSERT_TRUE(o.buffer) << o.error;
+  ASSERT_TRUE(o.derivatives);
+  const auto w = read_back(dev(), enc, o);
+  const auto prog = pe::Program::compile(b.graph, outs, 2, 0, err);
+  ASSERT_TRUE(prog) << err;
+  for (std::size_t i = 0; i < uv.size() / 2; ++i) {
+    const double par[2] = {uv[2 * i], uv[2 * i + 1]};
+    pe::Dual cpu[3];
+    prog->evaluate(pe::Point{0, {}, par}, std::span<pe::Dual>(cpu, 3));
+    const std::uint32_t flags = w[o.flags_offset(0) / 4 + i];
+    for (int t = 0; t < 2; ++t)
+      for (int k = 0; k < 3; ++k) {
+        const double c = cpu[k].d[t];
+        const float g = f(w[o.derivative_offset(0) / 4 + 6 * i + 3 * t + k]);
+        const std::string at = "sample " + std::to_string(i) + " d/d" + (t ? "v" : "u") + " component " +
+                               std::to_string(k) + " cpu " + std::to_string(c) + " gpu " + std::to_string(g);
+        if (std::isfinite(c)) {
+          EXPECT_NEAR(g, c, 2e-5 * std::max(1.0, std::fabs(c))) << at;
+        } else {
+          EXPECT_EQ(g, 0.0f) << at;
+          EXPECT_TRUE(flags & kabi::kFlagDerivative) << at;
+        }
+      }
+  }
+  EXPECT_NE(f(w[o.derivative_offset(0) / 4 + 0]), 0.0f);  // sample 0's dx/du survives its dz/du
+}
+
+/// Triangles face N's side and fallbacks agree with it on domains that run backwards.
+TEST_P(Streams, ReversedDomainsKeepTheWinding) {
+  auto plane = [](float u0, float u1, float v0, float v1) {
+    pe::Builder b;
+    const auto u = b.param(0), v = b.param(1);
+    SurfaceDef s{{}, {u.id, v.id, (0.1 * pe::sin(3.0 * u + v) + 0.0 * b.time()).id}, {9, 7, u0, u1, v0, v1}};
+    s.graph = std::move(b.graph);
+    return s;
+  };
+  SurfaceDef edge = sqrt_edge();
+  edge.grid.u0 = 1, edge.grid.u1 = 0;  // x = 0 is the last column
+  const std::vector<SurfaceDef> defs = {plane(0, 1, 0, 1), plane(1, 0, 0, 1), plane(0, 1, 1, 0), plane(1, 0, 1, 0),
+                                        edge};
+  const auto fr = render(dev(), GetParam(), defs, 1);
+  ASSERT_EQ(fr.size(), defs.size());
+  for (std::size_t s = 0; s < defs.size(); ++s) {
+    const auto& w = fr[s].words;
+    const Grid& g = defs[s].grid;
+    auto pos = [&](std::uint32_t i) {
+      return std::array<float, 3>{f(w[6 * i]), f(w[6 * i + 1]), f(w[6 * i + 2])};
+    };
+    for (std::uint32_t c = 0; c < (g.u - 1) * (g.v - 1); ++c)
+      for (int t = 0; t < 2; ++t) {
+        const std::uint32_t* tri = &w[fr[s].I + 6 * c + 3 * t];
+        if (tri[0] == tri[1]) continue;
+        const auto p0 = pos(tri[0]), p1 = pos(tri[1]), p2 = pos(tri[2]);
+        const float e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+        const float e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+        const float cr[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+        float dot = 0;
+        for (std::uint32_t k : {tri[0], tri[1], tri[2]})
+          for (int j = 0; j < 3; ++j) dot += cr[j] * f(w[6 * k + 3 + j]);
+        EXPECT_GT(dot, 0.0f) << "surface " << s << " cell " << c << " triangle " << t;
+      }
+  }
+  // The reversed sqrt edge: the u = 0 column (the last) falls back facing -x, as forwards.
+  const auto& w = fr[4].words;
+  for (std::uint32_t y = 0; y < defs[4].grid.v; ++y) {
+    const std::uint32_t i = y * defs[4].grid.u + defs[4].grid.u - 1;
+    EXPECT_TRUE(w[fr[4].F + i] & kabi::kFlagNormalFallback) << "row " << y;
+    EXPECT_LT(f(w[6 * i + 3]), -0.5f) << "row " << y;
+  }
+}
+
+/// What record refuses with a reason: leaves of the wrong shape, a surface of another
+/// pre-pass.
+TEST_F(Gpu, RecordRefusesWhatItCannotRun) {
+  std::string err;
+  auto pp = Prepass::create(dev(), options(Evaluator::Tape), err);
+  auto other = Prepass::create(dev(), options(Evaluator::Kernel), err);
+  ASSERT_TRUE(pp && other) << err;
+  const SurfaceDef d = sphere();  // one leaf: Time
+  auto s = pp->prepare(d.graph, d.out, 2, err);
+  ASSERT_TRUE(s) << err;
+  rhi::CommandEncoder* enc = dev().beginCommands();
+  const float two[2] = {0, 1};
+  EXPECT_NE(pp->record(*enc, *s, d.grid, {}).error.find("leaf_count"), std::string::npos);
+  EXPECT_TRUE(pp->record(*enc, *s, d.grid, two).error.empty());  // two shutter steps
+  EXPECT_NE(other->record(*enc, *s, d.grid, std::span(two, 1)).error.find("another pre-pass"), std::string::npos);
+  dev().wait(dev().submit(enc));
+  EXPECT_EQ(other->stats().tape_dispatches + other->stats().kernel_dispatches, 0u);
 }
 
 }  // namespace

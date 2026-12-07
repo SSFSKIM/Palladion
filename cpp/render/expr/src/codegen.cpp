@@ -51,45 +51,73 @@ struct Walker {
     return r;
   }
 
+  /// C's pow, case by case (the interpreter's powValue is the same).
   V pow_value(V a, V b) {
-    const V p = T.call(ExprOp::Pow, T.un(Un::FAbs, a), b);
+    const V inf = T.flit(INFINITY), nan = T.flit(std::nanf(""));
+    const V a_inf = T.un(Un::IsInf, a);
+    const V p = T.sel(a_inf, T.sel(T.bin(Bin::FLt, b, zero()), zero(), inf), T.call(ExprOp::Pow, T.un(Un::FAbs, a), b));
     const V integer = T.bin(Bin::FEq, T.call(ExprOp::Floor, b), b);
     const V half = T.bin(Bin::FMul, b, T.flit(0.5f));
     const V odd = T.bin(Bin::And, T.bin(Bin::And, integer, T.bin(Bin::FLt, T.un(Un::FAbs, b), T.flit(16777216.0f))),
                         T.un(Un::Not, T.bin(Bin::FEq, T.call(ExprOp::Floor, half), half)));
-    const V nan = T.flit(std::nanf(""));
-    const V neg = T.sel(integer, T.sel(odd, T.un(Un::FNeg, p), p), nan);
+    const V neg = T.sel(T.bin(Bin::Or, integer, a_inf), T.sel(odd, T.un(Un::FNeg, p), p), nan);
     V r = T.sel(T.bin(Bin::FLt, a, zero()), neg, p);
     // A zero base: 0 for b > 0, +inf for b < 0, signed by an odd b and a's sign.
-    const V z0 = T.sel(T.bin(Bin::FLt, zero(), b), zero(), T.sel(T.bin(Bin::FLt, b, zero()), T.flit(INFINITY), T.flit(1.0f)));
+    const V z0 = T.sel(T.bin(Bin::FLt, zero(), b), zero(), T.sel(T.bin(Bin::FLt, b, zero()), inf, T.flit(1.0f)));
     const V z = T.sel(T.bin(Bin::And, T.un(Un::SignBit, a), odd), T.un(Un::FNeg, z0), z0);
     r = T.sel(T.bin(Bin::FEq, a, zero()), z, r);
-    return T.sel(T.bin(Bin::Or, T.bin(Bin::FEq, b, zero()), T.bin(Bin::FEq, a, T.flit(1.0f))), T.flit(1.0f), r);
+    r = T.sel(T.bin(Bin::Or, T.un(Un::IsNan, a), T.un(Un::IsNan, b)), nan, r);
+    const V one_case = T.bin(Bin::Or, T.bin(Bin::Or, T.bin(Bin::FEq, b, zero()), T.bin(Bin::FEq, a, T.flit(1.0f))),
+                             T.bin(Bin::And, T.bin(Bin::FEq, a, T.flit(-1.0f)), T.un(Un::IsInf, b)));
+    return T.sel(one_case, T.flit(1.0f), r);
   }
 
+  /// C's atan2 on the signed axes, where backends differ; elsewhere the intrinsic.
   V atan2_value(V y, V x) {
-    const V origin = T.bin(Bin::And, T.bin(Bin::FEq, y, zero()), T.bin(Bin::FEq, x, zero()));
-    const V r0 = T.sel(T.un(Un::SignBit, x), T.flit(3.14159265358979f), zero());
-    const V r = T.sel(T.un(Un::SignBit, y), T.un(Un::FNeg, r0), r0);
-    return T.sel(origin, r, T.call(ExprOp::Atan2, y, x));
+    const V pi = T.flit(3.14159265358979f), nan = T.flit(std::nanf(""));
+    const V sy = T.sel(T.un(Un::SignBit, y), T.flit(-1.0f), T.flit(1.0f));
+    const V y0 = T.bin(Bin::FEq, y, zero()), x0 = T.bin(Bin::FEq, x, zero());
+    const V on_y_axis = T.sel(y0, T.bin(Bin::FMul, sy, T.sel(T.un(Un::SignBit, x), pi, zero())),
+                              T.bin(Bin::FMul, sy, T.flit(0.5f * 3.14159265358979f)));
+    const V on_x_axis = T.sel(T.bin(Bin::FLt, zero(), x), y, T.bin(Bin::FMul, sy, pi));
+    const V r = T.sel(x0, on_y_axis, T.sel(y0, on_x_axis, T.call(ExprOp::Atan2, y, x)));
+    return T.sel(T.bin(Bin::Or, T.un(Un::IsNan, y), T.un(Un::IsNan, x)), nan, r);
+  }
+
+  /// tanh saturated where f32's tanh is 1 (|x| >= 10), so a backend's overflowing form
+  /// cannot make it NaN; a signed zero and NaN pass through.
+  V tanh_value(V x) {
+    const V mten = T.flit(-10.0f);
+    // clamp(x, -10, 10) as max(min(x, 10), -10), min(x, 10) = -max(-x, -10).
+    const V lo = T.un(Un::FNeg, T.bin(Bin::FMax, T.un(Un::FNeg, x), mten));
+    const V c = T.bin(Bin::FMax, lo, mten);
+    return T.sel(T.bin(Bin::Or, T.un(Un::IsNan, x), T.bin(Bin::FEq, x, zero())), x, T.call(ExprOp::Tanh, c));
   }
 
   const Dual& get(std::uint32_t s, std::uint32_t node) { return val[L.home(s, node)][node]; }
+
+  /// Operand `k` of `consumer` (lowering.h's numbering), read in scope `s`: a constant is
+  /// loaded from its use's slot, so the code does not depend on how constants were shared.
+  Dual operand(std::uint32_t s, std::uint32_t consumer, std::uint32_t k, std::uint32_t node) {
+    const eval::ExprNode& n = L.graph.nodes[node];
+    if (n.op != ExprOp::Const) return get(s, node);
+    Dual r{T.un(Un::BitsFloat, T.load(Buf::Aux, T.ulit(L.const_uses.at({consumer, k})))), {}};
+    if (n.type == eval::ExprType::Bool) r.v = T.un(Un::Not, T.bin(Bin::FEq, r.v, zero()));
+    return r;
+  }
 
   void scope(std::uint32_t s) {
     const Scope& sc = L.scopes[s];
     for (std::uint32_t x : sc.nodes) {
       const eval::ExprNode& n = L.graph.nodes[x];
       Dual& r = val[s][x];
-      const Dual* A = n.a != kNone ? &get(s, n.a) : nullptr;
-      const Dual* B = n.b != kNone ? &get(s, n.b) : nullptr;
-      const Dual* C = n.c != kNone ? &get(s, n.c) : nullptr;
+      if (n.op == ExprOp::Const) continue;  // loaded where it is used
+      Dual a_, b_, c_;
+      const Dual* A = n.a != kNone ? &(a_ = operand(s, x, 0, n.a)) : nullptr;
+      const Dual* B = n.b != kNone ? &(b_ = operand(s, x, 1, n.b)) : nullptr;
+      const Dual* C = n.c != kNone ? &(c_ = operand(s, x, 2, n.c)) : nullptr;
       switch (n.op) {
-        case ExprOp::Const: {
-          const V bits = T.load(Buf::Aux, T.ulit(L.const_slot[x]));
-          r.v = T.un(Un::BitsFloat, bits);
-          if (n.type == eval::ExprType::Bool) r.v = T.un(Un::Not, T.bin(Bin::FEq, r.v, zero()));
-        } break;
+        case ExprOp::Const: break;  // skipped above
         case ExprOp::Time:
         case ExprOp::RuntimeInput:
           r.v = T.load(Buf::Leaves, T.bin(Bin::IAdd, leaf_base, T.ulit(L.leaf_slot[x])));
@@ -145,7 +173,7 @@ struct Walker {
         case ExprOp::Exp:
         case ExprOp::Log:
         case ExprOp::Sqrt: {
-          const V value = T.call(n.op, A->v);
+          const V value = n.op == ExprOp::Tanh ? tanh_value(A->v) : T.call(n.op, A->v);
           if (!any(*A)) {
             r.v = value;
             break;
@@ -220,7 +248,7 @@ struct Walker {
     // Flatten every state's channels: its value, then the tangents it may carry.
     std::vector<V> init;
     for (std::size_t j = 0; j < m; ++j) {
-      const Dual& d = get(s, n.args[j]);
+      const Dual d = operand(s, x, 3 + static_cast<std::uint32_t>(j), n.args[j]);
       init.push_back(d.v);
       for (std::uint32_t k = 0; k < L.params; ++k)
         if (masks[j] >> k & 1) init.push_back(or_zero(d.t[k]));
@@ -242,7 +270,7 @@ struct Walker {
     scope(b);
     std::vector<V> upd;
     for (std::size_t j = 0; j < m; ++j) {
-      const Dual& d = get(b, n.args[m + j]);
+      const Dual d = operand(b, x, 3 + static_cast<std::uint32_t>(m + j), n.args[m + j]);
       upd.push_back(d.v);
       for (std::uint32_t k = 0; k < L.params; ++k)
         if (masks[j] >> k & 1) upd.push_back(or_zero(d.t[k]));
@@ -289,7 +317,9 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   w.scope(0);
 
   // Position, derivatives, normal, with every non-finite value replaced and flagged.
-  const Dual* out[3] = {&w.get(0, L.outputs[0]), &w.get(0, L.outputs[1]), &w.get(0, L.outputs[2])};
+  const Dual outs[3] = {w.operand(0, kNone, 0, L.outputs[0]), w.operand(0, kNone, 1, L.outputs[1]),
+                        w.operand(0, kNone, 2, L.outputs[2])};
+  const Dual* out[3] = {&outs[0], &outs[1], &outs[2]};
   V P[3], D[2][3];
   for (int k = 0; k < 3; ++k) {
     P[k] = out[k]->v;

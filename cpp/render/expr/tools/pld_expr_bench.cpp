@@ -99,39 +99,43 @@ struct Bench {
       const Outputs o = pp.record(*enc, *s, g, leaves);
       const rhi::SubmitSerial serial = dev.submit(enc);
       dev.wait(serial);
-      std::uint64_t t[3];
+      std::uint64_t t[4];  // before evaluate, fix-up, flags; after
       if (!dev.readTimestamps(serial, t)) std::exit(1);
       (void)o;
       if (r < 0) continue;
-      total.push_back((t[2] - t[0]) * 1e-6);
+      total.push_back((t[3] - t[0]) * 1e-6);
       eval.push_back((t[1] - t[0]) * 1e-6);
-      fix.push_back((t[2] - t[1]) * 1e-6);
+      fix.push_back((t[3] - t[1]) * 1e-6);  // fix-up and flags
     }
     return {median(total), median(eval), median(fix)};
   }
 
-  /// Wall ms from the graph to its first dispatch read back, on a Prepass never shown it.
-  double edit(Evaluator ev, const pe::testing::ReferenceExpr& e, std::uint32_t nonce) {
-    PrepassOptions po = options(ev);
-    po.bench.nonce = nonce;
+  /// Wall ms from the graph to its first dispatch read back, a kernel never seen:
+  /// the total, then prepare (lowering, tape or kernel emission), record (CPU, including
+  /// the kernel's creation and the surface's buffers), and submit to readback.
+  /// `pp` was made with bench.nonce, so every prepare is a kernel never seen; the surface
+  /// before it is gone, as in an edit loop.
+  std::array<double, 4> edit(Prepass& pp_, const pe::testing::ReferenceExpr& e) {
+    Prepass* pp = &pp_;
     std::string err;
-    auto pp = Prepass::create(dev, po, err);
-    if (!pp) std::exit(1);
     const Grid g = grid_of(e, 64);
     const auto leaves = leaves_of(e);
     rhi::Buffer* rb = dev.createBuffer({64, rhi::kBufReadback | rhi::kBufCopyDst, "bench readback"});
     const pe::Graph graph = e.graph;  // the changed graph, in memory
+    auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
     const auto t0 = Clock::now();
     auto s = pp->prepare(graph, e.outputs, e.params, err);
+    const auto t1 = Clock::now();
     rhi::CommandEncoder* enc = dev.beginCommands();
     const Outputs o = pp->record(*enc, *s, g, leaves);
     enc->copyBufferToBuffer(o.buffer, 0, rb, 0, 64);
+    const auto t2 = Clock::now();
     dev.wait(dev.submit(enc));
     volatile std::uint32_t sink = static_cast<const std::uint32_t*>(dev.mapRead(rb))[0];
     (void)sink;
-    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    const auto t3 = Clock::now();
     dev.destroy(rb);
-    return ms;
+    return {ms(t0, t3), ms(t0, t1), ms(t1, t2), ms(t2, t3)};
   }
 };
 
@@ -154,7 +158,10 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  if (out_path.empty()) return 2;
+  if (out_path.empty() || reps < 1 || edits < 1) {
+    std::fprintf(stderr, "--out is required; --reps and --edits are at least 1\n");
+    return 2;
+  }
   rhi::DeviceOptions dopt;
   dopt.validation = false;
   auto dev = rhi::createDevice(backend, dopt);
@@ -200,17 +207,26 @@ int main(int argc, char** argv) {
     }
   }
   if (only.empty() || only == "edit") {
-    std::uint32_t nonce = 0x5eed0000u ^ static_cast<std::uint32_t>(Clock::now().time_since_epoch().count());
+    const std::uint32_t nonce = 0x5eed0000u ^ static_cast<std::uint32_t>(Clock::now().time_since_epoch().count());
     for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
-      b.edit(ev, exprs[0], ++nonce);  // warm: the toolchain used once
+      PrepassOptions po = options(ev);
+      po.bench.nonce = nonce;
+      std::string err;
+      auto pp = Prepass::create(*dev, po, err);
+      if (!pp) return 1;
+      b.edit(*pp, exprs[0]);  // warm: the toolchain used once
       for (const auto& e : exprs) {
-        std::vector<double> ms;
-        for (int r = 0; r < edits; ++r) ms.push_back(b.edit(ev, e, ++nonce));
+        std::vector<double> ms, prep, rec, wait;
+        for (int r = 0; r < edits; ++r) {
+          const auto t = b.edit(*pp, e);
+          ms.push_back(t[0]), prep.push_back(t[1]), rec.push_back(t[2]), wait.push_back(t[3]);
+        }
         const double m = median(ms);
         std::ostringstream line;
         line << "{\"event\":\"edit\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << e.id << "\",\"edits\":" << edits
              << ",\"median_ms\":" << m << ",\"min_ms\":" << *std::min_element(ms.begin(), ms.end())
-             << ",\"max_ms\":" << *std::max_element(ms.begin(), ms.end()) << "}";
+             << ",\"max_ms\":" << *std::max_element(ms.begin(), ms.end()) << ",\"prepare_ms\":" << median(prep)
+             << ",\"record_ms\":" << median(rec) << ",\"submit_to_readback_ms\":" << median(wait) << "}";
         out << line.str() << "\n";
         if (e.id[0] == 'E') summary[std::string(name(ev)) + " edit ms"].push_back(m);
         std::printf("%s\n", line.str().c_str());
