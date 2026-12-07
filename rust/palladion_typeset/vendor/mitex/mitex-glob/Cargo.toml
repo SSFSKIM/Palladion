@@ -1,0 +1,11 @@
+# Vendored from mitex-rs/mitex at 23ab8dffda5c94f0b69350a060020102a097dc36 (Apache-2.0,
+# ../LICENSE). Changes are listed in ../PATCHES.md.
+[package]
+name = "mitex-glob"
+version = "0.2.7"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[features]
+glob-tests = []

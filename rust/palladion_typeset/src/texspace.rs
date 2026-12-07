@@ -1,0 +1,468 @@
+//! TeX's spacing model for the emitter (S2 3.2, extended by the closed list of S2 3.5).
+//!
+//! Typst and TeX disagree on inter-atom spacing in systematic ways that S2's layout
+//! comparison against real LaTeX exposed:
+//!  1. explicit spacing (`\,` `\;` `\ ` `\quad`) disables Typst's automatic spacing,
+//!     while TeX adds both;
+//!  2. characters and commands carry different classes (TeX's mathcodes and symbol
+//!     declarations against Unicode's math classes): `?` `!` are Close in TeX, `|` `\|`
+//!     ordinary (Typst treats them as fences and pairs them);
+//!  3. TeX turns a binary operator into an ordinary atom at the start or end of a list
+//!     and next to relations, opening delimiters and punctuation (TeXbook rules 5 and 6);
+//!  4. amsmath pads `\iff`, `\implies` and `\impliedby` with `\;` on both sides;
+//!  5. `\left…\right` and the delimited matrices are Inner atoms, while LaTeX's
+//!     `\frac` and `\binom` are ordinary (LaTeX wraps them in braces; measured with
+//!     `latex`, see the crate's README).
+//! This pass walks the mitex syntax tree once, classifies every atom of every math list
+//! as TeX would, and returns per-offset decisions the emitter applies: a class override
+//! for an atom, the total width (explicit + TeX's automatic spacing) of an explicit
+//! space, or the space Typst omits next to an Inner atom.
+use std::collections::HashMap;
+
+use mitex_parser::syntax::{SyntaxElement as El, SyntaxKind as K, SyntaxNode};
+use typst::utils::default_math_class;
+use unicode_math_class::MathClass;
+
+use crate::texclass_table::{CHARS, COMMANDS};
+
+/// TeX's atom classes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum TC {
+    Ord,
+    Op,
+    Bin,
+    Rel,
+    Open,
+    Close,
+    Punct,
+    Inner,
+}
+
+impl TC {
+    fn typst_name(self) -> &'static str {
+        match self {
+            TC::Ord | TC::Inner => "normal",
+            TC::Op => "large",
+            TC::Bin => "binary",
+            TC::Rel => "relation",
+            TC::Open => "opening",
+            TC::Close => "closing",
+            TC::Punct => "punctuation",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Decisions {
+    /// CST offset of an atom -> Typst class to force with `class(...)`.
+    pub class: HashMap<u32, &'static str>,
+    /// CST offset of an explicit space -> total width in em.
+    pub space: HashMap<u32, f64>,
+    /// CST offset of a padded relation (`\iff`) -> total widths in em before and after.
+    pub pad: HashMap<u32, (f64, f64)>,
+    /// CST offset of an atom -> the space to put before it, where TeX spaces an Inner
+    /// atom from its neighbour and Typst, which has no Inner class, would not.
+    pub gap: HashMap<u32, f64>,
+}
+
+/// TeX inter-atom spacing in em (TeXbook p. 170).
+fn tex_space(l: TC, r: TC, script: bool) -> f64 {
+    use TC::*;
+    let idx = |c: TC| match c {
+        Ord => 0,
+        Op => 1,
+        Bin => 2,
+        Rel => 3,
+        Open => 4,
+        Close => 5,
+        Punct => 6,
+        Inner => 7,
+    };
+    // 0 none, 1 thin, 2 med, 3 thick; negative = suppressed in script styles
+    const T: [[i8; 8]; 8] = [
+        [0, 1, -2, -3, 0, 0, 0, -1],
+        [1, 1, 0, -3, 0, 0, 0, -1],
+        [-2, -2, 0, 0, -2, 0, 0, -2],
+        [-3, -3, 0, 0, -3, 0, 0, -3],
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 1, -2, -3, 0, 0, 0, -1],
+        [-1, -1, 0, -1, -1, -1, -1, -1],
+        [-1, 1, -2, -3, -1, 0, -1, -1],
+    ];
+    let v = T[idx(l)][idx(r)];
+    if v < 0 && script {
+        return 0.0;
+    }
+    match v.abs() {
+        1 => 3.0 / 18.0,
+        2 => 4.0 / 18.0,
+        3 => 5.0 / 18.0,
+        _ => 0.0,
+    }
+}
+
+fn from_unicode(c: char) -> TC {
+    let c = if c == '-' { '\u{2212}' } else { c }; // Typst sets a hyphen in math as a minus
+    match default_math_class(c) {
+        Some(MathClass::Large) => TC::Op,
+        Some(MathClass::Binary) | Some(MathClass::Vary) => TC::Bin,
+        Some(MathClass::Relation) => TC::Rel,
+        Some(MathClass::Opening) => TC::Open,
+        Some(MathClass::Closing) => TC::Close,
+        Some(MathClass::Punctuation) => TC::Punct,
+        _ => TC::Ord,
+    }
+}
+
+/// TeX class of a character typed directly: its LaTeX mathcode, or Unicode's math
+/// class for characters LaTeX gives no mathcode (non-ASCII input).
+fn char_class(c: char) -> TC {
+    match CHARS.binary_search_by(|(k, _)| k.cmp(&c)) {
+        Ok(i) => CHARS[i].1,
+        Err(_) if c.is_ascii() => TC::Ord,
+        Err(_) => from_unicode(c),
+    }
+}
+
+/// LaTeX's named operators (`\mathop` in `\operator@font`), which no symbol table lists.
+const OPERATORS: &[&str] = &[
+    "lim", "liminf", "limsup", "sup", "inf", "max", "min", "sin", "cos", "tan", "cot", "sec",
+    "csc", "sinh", "cosh", "tanh", "coth", "arcsin", "arccos", "arctan", "arg", "deg", "det",
+    "dim", "exp", "gcd", "hom", "ker", "lg", "ln", "log", "Pr", "operatorname", "argmax", "argmin",
+];
+/// Explicit spaces: name -> width in em (`\ ` and `~` take the text font's interword space).
+fn explicit_space(name: &str) -> Option<f64> {
+    Some(match name {
+        "," | "thinspace" => 3.0 / 18.0,
+        ":" | ">" | "medspace" => 4.0 / 18.0,
+        ";" | "thickspace" => 5.0 / 18.0,
+        "!" | "negthinspace" => -3.0 / 18.0,
+        "" | " " => 1.0 / 3.0,
+        "quad" => 1.0,
+        "qquad" => 2.0,
+        _ => return None,
+    })
+}
+/// amsmath's relations padded with `\;` on both sides.
+pub(crate) fn padded_relation(name: &str) -> bool {
+    matches!(name, "iff" | "implies" | "impliedby")
+}
+/// Environments amsmath wraps in `\left…\right` (Inner atoms); the others are ordinary.
+fn delimited_env(name: &str) -> bool {
+    matches!(
+        name.trim(),
+        "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "cases" | "dcases" | "rcases"
+            | "pmatrix*" | "bmatrix*" | "Bmatrix*" | "vmatrix*" | "Vmatrix*"
+    )
+}
+
+/// amsmath's sized delimiters.
+pub(crate) fn big_delimiter(name: &str) -> bool {
+    matches!(
+        name,
+        "big" | "Big" | "bigg" | "Bigg" | "bigl" | "Bigl" | "biggl" | "Biggl" | "bigr" | "Bigr"
+            | "biggr" | "Biggr" | "bigm" | "Bigm" | "biggm" | "Biggm"
+    )
+}
+
+/// The class TeX gives a command atom.
+fn cmd_class(name: &str, emitted: Option<char>) -> TC {
+    match name {
+        // amsmath's \big etc. are braced (ordinary); the l/r/m forms set their class.
+        "big" | "Big" | "bigg" | "Bigg" => return TC::Ord,
+        "bigl" | "Bigl" | "biggl" | "Biggl" => return TC::Open,
+        "bigr" | "Bigr" | "biggr" | "Biggr" => return TC::Close,
+        "bigm" | "Bigm" | "biggm" | "Biggm" => return TC::Rel,
+        // braket.sty: \bra, \ket, \braket are \mathinner; \Bra, \Ket, \Braket are
+        // \left…\right groups, so Inner as well.
+        "bra" | "ket" | "braket" | "Bra" | "Ket" | "Braket" => return TC::Inner,
+        _ => {}
+    }
+    if OPERATORS.contains(&name) {
+        return TC::Op;
+    }
+    if let Ok(i) = COMMANDS.binary_search_by(|(k, _)| (*k).cmp(name)) {
+        return COMMANDS[i].1;
+    }
+    emitted.map(from_unicode).unwrap_or(TC::Ord)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pad {
+    Before(u32),
+    After(u32),
+}
+
+struct Atom {
+    key: u32,
+    tc: TC,
+    /// Typst's inferred class for overridable atoms (chars and symbol commands).
+    typst: Option<TC>,
+    fence: bool,
+    vary: bool,
+    space: Option<f64>,
+    /// For the padding spaces of a padded relation: which side of which relation.
+    pad: Option<Pad>,
+}
+
+impl Atom {
+    fn plain(key: u32, tc: TC) -> Self {
+        Atom { key, tc, typst: None, fence: false, vary: false, space: None, pad: None }
+    }
+    fn space(key: u32, w: f64, pad: Option<Pad>) -> Self {
+        Atom { key, tc: TC::Ord, typst: None, fence: false, vary: false, space: Some(w), pad }
+    }
+}
+
+pub(crate) fn analyze(root: &SyntaxNode, sym_char: &dyn Fn(&str) -> Option<char>) -> Decisions {
+    let mut d = Decisions::default();
+    list(root, false, &mut d, sym_char);
+    d
+}
+
+fn cmd_name(n: &SyntaxNode) -> Option<String> {
+    n.children_with_tokens()
+        .find(|c| c.kind() == K::ClauseCommandName)
+        .map(|c| match c {
+            El::Node(x) => x.text().to_string(),
+            El::Token(t) => t.text().to_string(),
+        })
+        .map(|s| s.trim_start_matches('\\').trim_end().to_string())
+}
+
+fn env_name(n: &SyntaxNode) -> String {
+    n.children()
+        .find(|c| c.kind() == K::ItemBegin)
+        .and_then(|b| {
+            b.children_with_tokens()
+                .find(|t| t.kind() == K::TokenCommandSym)
+                .and_then(|t| t.as_token().map(|t| t.text().to_string()))
+        })
+        .unwrap_or_default()
+}
+
+/// Collect the atoms of the math list formed by `node`'s children, recursing into nested
+/// lists, then apply TeX's rules and record decisions.
+fn list(node: &SyntaxNode, script: bool, d: &mut Decisions, sym_char: &dyn Fn(&str) -> Option<char>) {
+    let mut atoms: Vec<Atom> = Vec::new();
+    let mut seg_starts = vec![0usize];
+    collect(node, script, &mut atoms, &mut seg_starts, d, sym_char);
+    seg_starts.push(atoms.len());
+    for w in seg_starts.windows(2) {
+        apply(&mut atoms[w[0]..w[1]], script, d);
+    }
+}
+
+fn push_command(atoms: &mut Vec<Atom>, start: u32, name: &str, has_args: bool, sym_char: &dyn Fn(&str) -> Option<char>) {
+    if let Some(w) = explicit_space(name).filter(|_| !has_args) {
+        atoms.push(Atom::space(start, w, None));
+        return;
+    }
+    let ch = if has_args { None } else { sym_char(name) };
+    let fence = ch.map(|x| matches!(default_math_class(x), Some(MathClass::Fence))).unwrap_or(false);
+    let padded = !has_args && padded_relation(name);
+    if padded {
+        atoms.push(Atom::space(start, 5.0 / 18.0, Some(Pad::Before(start))));
+    }
+    atoms.push(Atom {
+        key: start,
+        tc: cmd_class(name, ch),
+        typst: ch.map(from_unicode),
+        fence,
+        vary: false,
+        space: None,
+        pad: None,
+    });
+    if padded {
+        atoms.push(Atom::space(start, 5.0 / 18.0, Some(Pad::After(start))));
+    }
+}
+
+fn collect(
+    node: &SyntaxNode,
+    script: bool,
+    atoms: &mut Vec<Atom>,
+    segs: &mut Vec<usize>,
+    d: &mut Decisions,
+    sym_char: &dyn Fn(&str) -> Option<char>,
+) {
+    for c in node.children_with_tokens() {
+        let start: u32 = c.text_range().start().into();
+        match c.kind() {
+            K::TokenWhiteSpace | K::TokenLineBreak | K::TokenComment | K::ItemBlockComment => {}
+            K::TokenAmpersand | K::ItemNewLine => segs.push(atoms.len()),
+            // \left / \right delimiters and environment heads are not atoms of the list
+            K::ClauseLR | K::ItemBegin | K::ItemEnd => {}
+            K::ItemText => {
+                if let El::Node(n) = &c {
+                    collect(n, script, atoms, segs, d, sym_char);
+                }
+            }
+            K::TokenWord => {
+                let Some(t) = c.as_token() else { continue };
+                for (o, ch) in t.text().char_indices() {
+                    let minus = if ch == '-' { '\u{2212}' } else { ch };
+                    atoms.push(Atom {
+                        key: start + o as u32,
+                        tc: char_class(ch),
+                        typst: Some(from_unicode(ch)),
+                        fence: matches!(default_math_class(ch), Some(MathClass::Fence)),
+                        vary: matches!(default_math_class(minus), Some(MathClass::Vary)),
+                        space: None,
+                        pad: None,
+                    });
+                }
+            }
+            K::TokenComma | K::TokenSemicolon => atoms.push(Atom::plain(start, TC::Punct)),
+            K::TokenLParen | K::TokenLBracket => atoms.push(Atom::plain(start, TC::Open)),
+            K::TokenRParen | K::TokenRBracket => atoms.push(Atom::plain(start, TC::Close)),
+            K::TokenTilde => atoms.push(Atom::space(start, 1.0 / 3.0, None)),
+            K::TokenCommandSym => {
+                let Some(t) = c.as_token() else { continue };
+                let name = t.text().trim_start_matches('\\').to_string();
+                push_command(atoms, start, &name, false, sym_char);
+            }
+            K::ItemCmd => {
+                let Some(n) = c.as_node() else { continue };
+                let name = cmd_name(n).unwrap_or_default();
+                let has_args = n.children().any(|x| x.kind() == K::ClauseArgument);
+                push_command(atoms, start, &name, has_args, sym_char);
+                // The argument of the \big family is the delimiter itself, which must keep
+                // the class Typst scales; every other argument is a list of its own.
+                if !big_delimiter(&name) {
+                    for a in n.children().filter(|x| x.kind() == K::ClauseArgument) {
+                        list(&a, script, d, sym_char);
+                    }
+                }
+            }
+            K::ItemAttachComponent => {
+                // base atoms belong to this list (mitex groups a preceding text run into the
+                // base); scripts are their own lists in script style
+                let Some(n) = c.as_node() else { continue };
+                let mut seen_script = false;
+                for part in n.children_with_tokens() {
+                    match part.kind() {
+                        K::TokenCaret | K::TokenUnderscore => seen_script = true,
+                        K::ClauseArgument => {
+                            let Some(p) = part.as_node() else { continue };
+                            if seen_script {
+                                list(p, true, d, sym_char);
+                            } else {
+                                collect(p, script, atoms, segs, d, sym_char);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                // a scripted atom keeps its class; scripts never become fences
+                if let Some(last) = atoms.last_mut() {
+                    last.fence = false;
+                }
+            }
+            K::ItemLR => {
+                atoms.push(Atom::plain(start, TC::Inner));
+                if let Some(n) = c.as_node() {
+                    list(n, script, d, sym_char);
+                }
+            }
+            K::ItemCurly => {
+                atoms.push(Atom::plain(start, TC::Ord));
+                if let Some(n) = c.as_node() {
+                    list(n, script, d, sym_char);
+                }
+            }
+            K::ItemEnv => {
+                let Some(n) = c.as_node() else { continue };
+                let tc = if delimited_env(&env_name(n)) { TC::Inner } else { TC::Ord };
+                atoms.push(Atom::plain(start, tc));
+                list(n, script, d, sym_char);
+            }
+            _ => {
+                if let El::Node(n) = &c {
+                    atoms.push(Atom::plain(start, TC::Ord));
+                    list(n, script, d, sym_char);
+                }
+            }
+        }
+    }
+}
+
+fn apply(atoms: &mut [Atom], script: bool, d: &mut Decisions) {
+    use TC::*;
+    // indices of real atoms (not spaces)
+    let idx: Vec<usize> = (0..atoms.len()).filter(|&i| atoms[i].space.is_none()).collect();
+    // TeX rules 5 and 6: Bin -> Ord
+    for (k, &i) in idx.iter().enumerate() {
+        if atoms[i].tc != Bin {
+            continue;
+        }
+        let prev = if k > 0 { Some(atoms[idx[k - 1]].tc) } else { None };
+        let next = idx.get(k + 1).map(|&j| atoms[j].tc);
+        if matches!(prev, None | Some(Bin) | Some(Op) | Some(Rel) | Some(Open) | Some(Punct))
+            || matches!(next, None | Some(Rel) | Some(Close) | Some(Punct))
+        {
+            atoms[i].tc = Ord;
+        }
+    }
+    // class overrides where Typst's own class would space differently
+    for (k, &i) in idx.iter().enumerate() {
+        let a = &atoms[i];
+        let Some(ty) = a.typst else { continue };
+        let differs = if a.fence {
+            true // Typst pairs fences into lr(); TeX treats them as ordinary atoms
+        } else if ty == Bin {
+            let prev = if k > 0 { Some(atoms[idx[k - 1]].tc) } else { None };
+            // Typst: a Vary char (+, -) is binary only after an ordinary-like atom; a
+            // Binary char always is.
+            let typst_bin = !a.vary || matches!(prev, Some(Ord) | Some(Close) | Some(Inner));
+            let tex_bin = a.tc == Bin;
+            tex_bin != typst_bin || (!tex_bin && a.tc != Ord)
+        } else {
+            ty != a.tc && !(a.tc == Inner && ty == Ord)
+        };
+        if differs {
+            d.class.insert(a.key, a.tc.typst_name());
+        }
+    }
+    // Inner atoms: Typst sees them as ordinary, so where TeX spaces an Inner atom from
+    // a neighbour that it would not space from an ordinary one, the space is explicit.
+    let ord = |c: TC| if c == Inner { Ord } else { c };
+    for w in idx.windows(2) {
+        let (l, r) = (atoms[w[0]].tc, atoms[w[1]].tc);
+        if w[1] != w[0] + 1 || (l != Inner && r != Inner) {
+            continue; // explicit spaces between them already carry TeX's spacing
+        }
+        let tex = tex_space(l, r, script);
+        if tex != tex_space(ord(l), ord(r), script) {
+            d.gap.insert(atoms[w[1]].key, tex);
+        }
+    }
+    // explicit spaces: explicit width + TeX's automatic spacing between the neighbours
+    let mut k = 0;
+    while k < atoms.len() {
+        if atoms[k].space.is_none() {
+            k += 1;
+            continue;
+        }
+        let run_start = k;
+        while k < atoms.len() && atoms[k].space.is_some() {
+            k += 1;
+        }
+        let prev = (0..run_start).rev().find(|&j| atoms[j].space.is_none()).map(|j| atoms[j].tc);
+        let next = (k..atoms.len()).find(|&j| atoms[j].space.is_none()).map(|j| atoms[j].tc);
+        let auto = match (prev, next) {
+            (Some(l), Some(r)) => tex_space(l, r, script),
+            _ => 0.0,
+        };
+        for (n, j) in (run_start..k).enumerate() {
+            let w = atoms[j].space.unwrap_or(0.0) + if n == 0 { auto } else { 0.0 };
+            match atoms[j].pad {
+                Some(Pad::Before(key)) => d.pad.entry(key).or_insert((0.0, 0.0)).0 = w,
+                Some(Pad::After(key)) => d.pad.entry(key).or_insert((0.0, 0.0)).1 = w,
+                None => {
+                    d.space.insert(atoms[j].key, w);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,60 @@
+# palladion_typeset (K3)
+
+The typesetting library of C1's `FD13`: LaTeX equations, text and layout trees in; glyph
+outlines with provenance and solved boxes out, through one C call
+(`include/palladion_typeset.h`, contract `Y6`). `palladiond` links it; nothing else
+typesets.
+
+## Layout
+
+- `src/emitter.rs`, `src/texspace.rs`, `src/texclass_table.rs` — LaTeX to Typst math with
+  a source map, and TeX's spacing model (below). Ported from `S2`'s spike.
+- `src/math.rs`, `src/text.rs`, `src/frame.rs`, `src/outline.rs`, `src/syntax.rs` — compile,
+  read the frame into items, attribute each item to a node of the LaTeX syntax tree.
+- `src/layout.rs`, `src/css.rs` — taffy layout trees, styles as CSS declarations in em.
+- `src/ffi.rs` — the C interface; `src/bin/pld-typeset-corpus.rs` — the `typeset-corpus`
+  job, latency measurement and diagnostics.
+- `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
+  its command specification, embedded as committed JSON so that the build never runs a
+  `typst` binary.
+- `fonts/` — Palladion Math, a renamed New Computer Modern Math with classic TeX script
+  constants (`fonts/README-PalladionMath.txt`, GUST Font License). Text faces come from
+  the `typst-assets` crate and are never copied into the repository.
+- `corpus/` — the 20 amsmath equations and 100 malformed strings (written for Palladion);
+  the public corpus is a blob (`ci/blobs/k3.json`), see `corpus/README.md`.
+- `gen/gen_texclass.py` — writes `src/texclass_table.rs` from LaTeX's own mathcode and
+  symbol declarations (`fontmath.ltx`, `amsfonts.sty`, `amssymb.sty`).
+
+## TeX's rules, as measured
+
+The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
+`\displaystyle`, widths from `\wd`), and `tests/typeset.rs` holds the numbers:
+
+- `\frac`, `\dfrac`, `\binom` are ordinary atoms, not Inner: LaTeX braces them
+  (`a\frac{1}{2}b` = 16.98 pt, the same as `a\mathord{\frac{1}{2}}b`;
+  `a\mathinner{\frac{1}{2}}b` = 20.31 pt).
+- `\left…\right`, `pmatrix`-style matrices, `cases` and braket's `\bra`/`\ket` are Inner:
+  `a\left(x\right)b` = 26.40 pt against 23.07 pt ordinary. Typst has no Inner class, so
+  the emitter writes the thin spaces TeX adds.
+- `\iff`, `\implies`, `\impliedby` are padded with `\;` on both sides (amsmath).
+- `\left…\right` delimiters cover at least `max(0.901·2δ, 2δ − 5pt)` (TeX's
+  `\delimiterfactor` and `\delimitershortfall`), emitted as `lr(size: 90.1% + 0.1em)`
+  because Typst's own target falls 0.1 em short.
+- `aligned`: rows carry `\strut` and `\jot`, so rows whose content fits sit 1.5 em apart,
+  the block is centred on the axis (two rows: 16.0 pt up, 11.0 pt down, as LaTeX), and
+  column pairs are `\minalignsep` (1 em) apart. Rows taller than the strut sit 0.1 em
+  closer than TeX's `\lineskip` puts them.
+- `cases`: `\arraystretch` 1.2 struts with abutting rows, a quad between the columns
+  (one row: 11.5 pt up, 6.5 pt down, as LaTeX).
+- Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
+  parameter); matrices keep Typst's row spacing (the closed list names `aligned` and
+  `cases`).
+
+## Commands
+
+- `cargo test --release` (registered in ctest for the release preset).
+- `tools/gate blobs run ci/blobs/k3.json 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl OUT'`
+  — the `typeset-corpus` job outside the gate; `pld-typeset-corpus latency FILE` for the
+  per-equation latency, `one 'TEX'` to see an equation's Typst and items.
+- `python3 mitex-specs/regen_spec.py` after editing the Typst scope (needs `typst` 0.15.1);
+  `fonts/make_palladion_math.py` and `gen/gen_texclass.py` regenerate their outputs.
