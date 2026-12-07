@@ -18,12 +18,19 @@ namespace {
 namespace S = palladion::schema;
 
 constexpr std::uint32_t kProps = std::uint32_t(kPropertyCount);
-constexpr std::uint32_t kStepsPerNode = kProps + 2;  // properties, transform, geometry
+constexpr std::uint32_t kStepsPerNode = kProps + 3;  // properties, transform, paint, geometry
 
+/// What a node's world transform is made of (with its parent's world).
 constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                             S::PropertyId::Angle,       S::PropertyId::Scale,
-                                             S::PropertyId::Visible,     S::PropertyId::Opacity,
-                                             S::PropertyId::StrokeScale};
+                                             S::PropertyId::Angle, S::PropertyId::Scale};
+/// What its inherited paint state is made of (with its parent's).
+constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
+                                         S::PropertyId::StrokeScale};
+/// The properties that can change a node's points (path operations, morph), with its
+/// world transform and its geometry's own expressions: what a box read depends on.
+constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
+                                            S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
+                                            S::PropertyId::Geometry, S::PropertyId::StrokeWidth};
 
 void append(std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
   if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
@@ -51,7 +58,8 @@ struct Roots {
     for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
       const S::Node& n = *nodes->Get(i);
       if (const auto* props = n.properties())
-        for (const S::Property* p : *props) append(property[key(i, p->id())], p->value_type(), p->value());
+        for (const S::Property* p : *props)
+          if (std::uint32_t(p->id()) < kProps) append(property[key(i, p->id())], p->value_type(), p->value());
       std::vector<std::uint32_t> g;
       if (const S::Path2D* path = n.kind_as_Path2D()) {
         if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
@@ -72,7 +80,7 @@ struct Roots {
     }
     if (const auto* tracks = comp.tracks())
       for (const S::Track* tr : *tracks) {
-        if (!nodes || tr->node() >= nodes->size()) continue;
+        if (!nodes || tr->node() >= nodes->size() || std::uint32_t(tr->property()) >= kProps) continue;
         auto& out = property[key(tr->node(), tr->property())];
         if (tr->clips() && tr->clips()->size()) tracked[key(tr->node(), tr->property())] = true;
         for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size(); ++c) {
@@ -166,17 +174,24 @@ std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uin
   return out;
 }
 
-std::vector<NodeFacts> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
-                                           std::span<const NodeFacts> base, ir::Diagnostics& d) {
+std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
+                                                          std::span<const NodeFacts> base, ir::Diagnostics& d) {
   std::vector<NodeFacts> facts(base.begin(), base.end());
   const S::Composition* comp = pkg.composition();
   const auto* reads = comp ? comp->reads() : nullptr;
   const std::uint32_t count = reads ? reads->size() : 0;
   const std::uint32_t nodes = comp && comp->nodes() ? comp->nodes()->size() : 0;
-  auto invalid = [&](const std::string& what) {
+  auto invalid = [&](const std::string& what) -> std::optional<std::vector<NodeFacts>> {
     d.add(ir::code("PACKAGE_INVALID"), what);
-    return std::vector<NodeFacts>{};
+    return std::nullopt;
   };
+  // Parents precede children (a built package is read without the wire's structure
+  // check): the walks below follow them.
+  for (std::uint32_t i = 0; i < nodes; ++i) {
+    const std::int32_t p = comp->nodes()->Get(i)->parent();
+    if (p < -1 || p >= std::int32_t(i))
+      return invalid("node " + std::to_string(i) + "'s parent " + std::to_string(p) + " does not precede it");
+  }
   for (std::uint32_t r = 0; r < count; ++r) {
     const S::Read& e = *reads->Get(r);
     const std::string at = "Composition.reads[" + std::to_string(r) + "]";
@@ -220,7 +235,6 @@ std::vector<NodeFacts> facts_through_reads(const S::ScenePackage& pkg, const Gra
         const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
         if (kind == S::NodeKind::FlexContainer || kind == S::NodeKind::GridContainer) t.time = true;  // key poses
       }
-      if (parent >= m) break;  // malformed; the structure check reports it
     }
   };
   for (bool changed = true; changed;) {
@@ -251,7 +265,7 @@ std::vector<NodeFacts> facts_through_reads(const S::ScenePackage& pkg, const Gra
           std::vector<std::uint32_t> sub;
           subtree(e.node(), children, sub);
           for (std::uint32_t m : sub) {
-            for (const PropertyInfo& info : properties()) of_property(m, info.id, t);
+            for (S::PropertyId p : kGeometryProps) of_property(m, p, t);
             of_roots(roots.of_geometry(m), t);
             of_world(m, t);
           }
@@ -277,7 +291,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (std::uint32_t k = 0; k < kProps; ++k)
       natural[std::size_t(i) * kStepsPerNode + k] = {EvalStep::Kind::Property, i, S::PropertyId(k), {}};
     natural[std::size_t(i) * kStepsPerNode + kProps] = {EvalStep::Kind::Transform, i, S::PropertyId::Translation, {}};
-    natural[std::size_t(i) * kStepsPerNode + kProps + 1] = {EvalStep::Kind::Geometry, i, S::PropertyId::Translation,
+    natural[std::size_t(i) * kStepsPerNode + kProps + 1] = {EvalStep::Kind::Paint, i, S::PropertyId::Translation, {}};
+    natural[std::size_t(i) * kStepsPerNode + kProps + 2] = {EvalStep::Kind::Geometry, i, S::PropertyId::Translation,
                                                             {}};
   }
   const auto* reads = comp ? comp->reads() : nullptr;
@@ -298,13 +313,14 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     natural[std::size_t(node) * kStepsPerNode + k].reads = live(reads_of(graph, rs));
   }
   for (const auto& [node, rs] : roots.geometry)
-    natural[std::size_t(node) * kStepsPerNode + kProps + 1].reads = live(reads_of(graph, rs));
+    natural[std::size_t(node) * kStepsPerNode + kProps + 2].reads = live(reads_of(graph, rs));
 
   // Dependencies: the step indices each waits for.
   const auto children = children_of(*comp);
   auto prop = [](std::uint32_t node, S::PropertyId p) { return std::size_t(node) * kStepsPerNode + std::size_t(p); };
   auto transform = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps; };
-  auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
+  auto paint = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
+  auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 2; };
   std::vector<std::vector<std::uint32_t>> deps(steps);
   std::vector<std::vector<std::size_t>> read_deps(reads->size());
   for (std::uint32_t r = 0; r < reads->size(); ++r) {
@@ -315,16 +331,20 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       default: {
         std::vector<std::uint32_t> sub;
         subtree(e.node(), children, sub);
-        for (std::uint32_t m : sub) read_deps[r].push_back(geometry(m));
+        for (std::uint32_t m : sub) read_deps[r].push_back(geometry(m));  // each after its transform
       }
     }
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     for (S::PropertyId p : kTransformProps) deps[transform(i)].push_back(std::uint32_t(prop(i, p)));
     const std::int32_t parent = comp->nodes()->Get(i)->parent();
-    if (parent >= 0) deps[transform(i)].push_back(std::uint32_t(transform(std::uint32_t(parent))));
+    for (S::PropertyId p : kPaintProps) deps[paint(i)].push_back(std::uint32_t(prop(i, p)));
+    if (parent >= 0) {
+      deps[transform(i)].push_back(std::uint32_t(transform(std::uint32_t(parent))));
+      deps[paint(i)].push_back(std::uint32_t(paint(std::uint32_t(parent))));
+    }
     deps[geometry(i)].push_back(std::uint32_t(transform(i)));
-    for (std::uint32_t k = 0; k < kProps; ++k) deps[geometry(i)].push_back(std::uint32_t(prop(i, S::PropertyId(k))));
+    for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
   }
   for (std::size_t s = 0; s < steps; ++s)
     for (std::uint32_t r : natural[s].reads) {

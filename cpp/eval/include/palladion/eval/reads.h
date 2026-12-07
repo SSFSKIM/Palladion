@@ -3,16 +3,19 @@
 // carries from what it reads.
 //
 // Evaluation at an instant runs in steps (scene.cpp): a node's property (its base
-// value with every track applied), its transform (world, visibility, opacity,
-// stroke scale), and its geometry with its bounds. Without reads the steps run node
-// by node, each node's properties, transform, then geometry, as evaluation always
-// has. A read adds edges:
+// value with every track applied), its transform (local and world), its paint state
+// (visibility, opacity, inherited from its parent's), and its geometry with its
+// bounds. Without reads the steps run node by node, each node's properties,
+// transform, paint, then geometry, as evaluation always has. A read adds edges:
 //
 // - a property step waits for what the reads of its base value and clips read;
-// - a transform step waits for the node's transform, visibility, opacity and stroke
-//   scale properties and its parent's transform;
-// - a geometry step waits for the node's properties and transform and for what the
-//   reads of its geometry's expressions read;
+// - a transform step waits for the node's translation, rotation, angle and scale
+//   and its parent's transform;
+// - a paint step waits for the node's visibility, opacity and stroke scale and its
+//   parent's paint;
+// - a geometry step waits for the node's transform, for the properties that change
+//   its points (trim, dash offset, morph progress, geometry, stroke width), and for
+//   what the reads of its geometry's expressions read;
 // - a read of a property waits for that property's step; of a world element, for
 //   the node's transform step; of a box, for the geometry steps of the node and of
 //   every descendant.
@@ -26,9 +29,9 @@
 // transitively (AD6): a property read, the union over the property's base value and
 // every clip on it (a clip makes it time-varying), and what those read; a world
 // read, that of the transform properties of the node and its ancestors (and time
-// where an ancestor lays out its children); a box read, that of every property,
-// transform and geometry expression of the node's subtree. They are computed to a
-// fixpoint over the graph.
+// where an ancestor lays out its children); a box read, that of the world and of
+// the point-changing properties and geometry expressions of the node's subtree.
+// They are computed to a fixpoint over the graph.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -51,18 +54,19 @@ struct EvaluatedScene;
 std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId property);
 
 /// Graph facts with every Read leaf carrying the binding times of what it reads,
-/// transitively (the header); `facts` are validate()'s for `graph`. Empty, with a
+/// transitively (the header); `facts` are validate()'s for `graph`. Nothing, with a
 /// PACKAGE_INVALID diagnostic, when a read entry or a Read leaf is malformed (a node,
-/// channel, property or component out of range).
-std::vector<NodeFacts> facts_through_reads(const schema::ScenePackage& package, const Graph& graph,
-                                           std::span<const NodeFacts> facts, ir::Diagnostics& diagnostics);
+/// channel, property or component out of range) or a parent does not precede its child.
+std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePackage& package, const Graph& graph,
+                                                          std::span<const NodeFacts> facts,
+                                                          ir::Diagnostics& diagnostics);
 
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
 
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
-  enum class Kind : std::uint8_t { Property, Transform, Geometry };
+  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
   schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only

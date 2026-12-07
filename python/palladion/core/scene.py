@@ -102,6 +102,7 @@ class Scene:
         return iv
 
     def _group(self, kind: int, items, label: str, site) -> T.Interval:
+        site = T.site_of(site)  # checked before anything changes
         if len({id(it) for it in items}) != len(items):
             raise ValueError("an interval appears twice in one group")
         for it in items:
@@ -180,6 +181,9 @@ class Scene:
         for name in self._RESTORED:
             v = getattr(self, name)
             scene[name] = v.copy() if isinstance(v, (list, set, dict)) else v
+        # The scene's intervals, constraints and cues, and every clip, keep their identity
+        # (clips and constraints name intervals by it) and get their fields back.
+        records = [x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)]
         nodes = []
         seen = set()
         stack = [self.root, *also]
@@ -192,14 +196,22 @@ class Scene:
             seen.add(id(n))
             state = dict(vars(n))
             for k, v in state.items():
-                if isinstance(v, (list, set, dict)):
+                if isinstance(v, (list, set, dict, np.ndarray)):
                     state[k] = v.copy()
             nodes.append((n, state))
+            records.extend(n._clips)
             stack.extend(n.children)
-        return scene, nodes
+        fields = []
+        for x in records:
+            state = dict(vars(x))
+            for k, v in state.items():
+                if isinstance(v, (list, set, dict, np.ndarray)):
+                    state[k] = v.copy()
+            fields.append((x, state))
+        return scene, nodes, fields
 
     def _restore(self, saved) -> None:
-        scene, nodes = saved
+        scene, nodes, fields = saved
         before = {id(n) for n, _ in nodes}
         stack = [self.root]
         while stack:  # nodes the block attached go back to having no parent
@@ -209,6 +221,10 @@ class Scene:
                 n.parent = None
         for n, state in nodes:
             d = vars(n)
+            d.clear()
+            d.update(state)
+        for x, state in fields:
+            d = vars(x)
             d.clear()
             d.update(state)
         for name, v in scene.items():

@@ -71,7 +71,8 @@ TEST(Reads, ATrackerDrivesATranslationThroughARead) {
   }
   EXPECT_DOUBLE_EQ(e->evaluate(39 * s.frame).nodes[b].world[12], 6);
   // A tracker draws nothing; b's draw moves with it.
-  const auto& o = *root(snapshot_of(*e, 20)).overlay();
+  const auto bytes = snapshot_of(*e, 20);
+  const auto& o = *root(bytes).overlay();
   ASSERT_EQ(o.steps()->Get(0)->draws()->size(), 1u);
   EXPECT_NE(key_of(*e, 10), key_of(*e, 20));
 }
@@ -114,6 +115,36 @@ TEST(Reads, ACycleNamesItsNodes) {
   EXPECT_TRUE(refused(w).contains("EXPR_READ_CYCLE"));
 }
 
+TEST(Reads, PaintThatReadsAChildsPlaceIsNoCycle) {
+  // A group's opacity from its child's world x and its points box: neither the
+  // child's world nor its points use opacity.
+  Package s;
+  const auto g = s.group();
+  const auto child = s.path(g, unit_square());
+  s.base(child, P::Translation, constant({0.25, 0, 0}));
+  s.t().root = s.frames(10);
+  s.base(g, P::Opacity, expr({(read(s, child, C::World, 12) + read(s, g, C::PointsBox, 3) * 0.0).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  EXPECT_DOUBLE_EQ(sc.nodes[g][P::Opacity][0], 0.25);
+  EXPECT_DOUBLE_EQ(sc.nodes[child].opacity, 0.25);  // the child inherits it
+}
+
+TEST(Reads, AMalformedReadIsRefusedWithoutExpressions) {
+  // An unused read of a node that does not exist, in a package with no expression.
+  Package s;
+  s.group();
+  s.t().root = s.frames(10);
+  auto r = std::make_unique<S::ReadT>();
+  r->node = 99;
+  r->channel = C::PointsBox;
+  s.pkg->composition->reads.push_back(std::move(r));
+  EXPECT_TRUE(refused(s).contains("PACKAGE_INVALID"));
+}
+
 TEST(Reads, BothBindingTimesCarryThroughReads) {
   // A runtime input reaches a flex gap (a baked sink) through two reads.
   Package s;
@@ -151,8 +182,9 @@ TEST(Reads, BothBindingTimesCarryThroughReads) {
   const auto plain = validate(g, 1, err);
   ASSERT_FALSE(plain.empty()) << err;
   ir::Diagnostics d2;
-  const auto facts = facts_through_reads(pkg, g, plain, d2);
-  ASSERT_FALSE(facts.empty()) << messages(d2);
+  const auto through = facts_through_reads(pkg, g, plain, d2);
+  ASSERT_TRUE(through) << messages(d2);
+  const auto& facts = *through;
   EXPECT_TRUE(facts[tracked.id].has_time);
   EXPECT_TRUE(facts[world.id].has_time);
   EXPECT_FALSE(facts[fixed.id].has_time);

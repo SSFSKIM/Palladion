@@ -205,3 +205,24 @@ def test_also_restores_nodes_outside_the_tree() -> None:
     with pytest.raises(TypeError):
         with s.compiling(also=["x"]):
             pass
+
+
+def test_payloads_changed_in_place_come_back() -> None:
+    s = scene()
+    before = s.to_wire()
+    p = s.root.children[0].children[0]
+    with pytest.raises(Boom):
+        with s.compiling():
+            p.points[0] = 9.0  # an array changed in place
+            s._intervals[0].label = "renamed"
+            p._clips[0].additive = True
+            raise Boom()
+    assert s.to_wire() == before
+
+
+def test_a_bad_group_site_changes_nothing() -> None:
+    s = Scene()
+    a = s.beat(1)
+    with pytest.raises(ValueError):
+        s.seq(a, site=("x.py", 0))
+    s.seq(a)  # a is still free to group

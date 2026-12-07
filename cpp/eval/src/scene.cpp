@@ -1302,6 +1302,10 @@ EvaluatedScene SceneEvaluator::Impl::run(std::int64_t t, std::size_t stop) const
         }
         n.local = local;
         n.world = parent ? multiply(parent->world, local) : local;
+        break;
+      }
+      case EvalStep::Kind::Paint: {
+        const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
         n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
         n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
         break;

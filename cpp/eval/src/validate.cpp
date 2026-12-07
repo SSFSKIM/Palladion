@@ -404,8 +404,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   }
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
-  const std::vector<NodeFacts> facts = facts_through_reads(pkg, graph, own, diagnostics);
-  if (facts.size() != own.size() || !read_graph(pkg, graph, diagnostics)) return false;
+  const auto through = facts_through_reads(pkg, graph, own, diagnostics);
+  if (!through || !read_graph(pkg, graph, diagnostics)) return false;
+  const std::vector<NodeFacts>& facts = *through;
   bool ok = true;
   Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
