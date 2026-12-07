@@ -4,11 +4,13 @@
 // comparisons) and nowhere a function is continuous over the box.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <random>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/plot.h"
 #include "palladion/eval/testing/reference_exprs.h"
 
 namespace palladion::eval {
@@ -292,6 +294,33 @@ Interval over(E y, double lo, double hi) {
   const Interval box[1] = {Interval::of(lo, hi)};
   p->evaluate(Box{Interval::point(0), {}, box}, iv);
   return iv[0];
+}
+
+TEST(Intervals, AConstantNonIntegerPowerOfNegativeBasesIsUndefined) {
+  Builder b;
+  const E x = b.param(0);
+  // No real value: an empty (undefined) interval, not the whole line.
+  const Interval neg = over(pow(x, b.constant(0.5)), -2, -1);
+  EXPECT_TRUE(neg.empty() && neg.may_be_nan && !neg.may_jump);
+  // Straddling zero: the defined part's values, and NaN below zero.
+  const Interval mixed = over(pow(x, b.constant(0.5)), -1, 4);
+  EXPECT_TRUE(mixed.lo <= 0 && mixed.lo > -1e-300);  // rounded outward
+  EXPECT_NEAR(mixed.hi, 2, 1e-15);
+  EXPECT_TRUE(mixed.may_be_nan && !mixed.may_jump);
+  // A varying exponent stays conservative.
+  const Interval varying = over(pow(x, x), -2, -1);
+  EXPECT_FALSE(varying.empty());
+  // A plot of t ** 0.5 over [-1, 1] draws its defined half, as sqrt(t) does.
+  const auto out = std::array<std::uint32_t, 2>{x.id, pow(x, b.constant(0.5)).id};
+  std::string error;
+  auto prog = Program::compile(b.graph, out, 1, 0, error);
+  ASSERT_TRUE(prog) << error;
+  const Interval none[1] = {};
+  const PlotBreaks breaks = plot_breaks(*prog, -1, 1, Box{Interval::point(0), {}, none});
+  EXPECT_FALSE(breaks.truncated);
+  ASSERT_EQ(breaks.pieces.size(), 1u);
+  EXPECT_LE(breaks.pieces[0].t0, 1e-6);
+  EXPECT_EQ(breaks.pieces[0].t1, 1);
 }
 
 TEST(Intervals, DiscontinuityMarks) {

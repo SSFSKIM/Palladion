@@ -416,8 +416,18 @@ Interval pow_values(const Interval& a, const Interval& b) {
     }
     return inherit(r, {a, b});
   }
+  if (a.lo < 0 && b.is_point() && std::isfinite(b.lo) && std::nearbyint(b.lo) != b.lo) {
+    // A fixed non-integer exponent has no real value at a finite negative base:
+    // undefined there, the non-negative part's values elsewhere, and pow(-inf, b)
+    // (C99 F.9.4.4: +0 below a zero exponent, +inf above) when -inf is a base.
+    Interval r = a.hi < 0 ? Interval::nan() : pow_values(Interval::of(0.0, a.hi), b);
+    if (a.lo == -kInf) r = join(r, Interval::point(b.lo < 0 ? 0.0 : kInf));
+    r.may_be_nan = true;
+    return inherit(r, {a, b});
+  }
   if (a.lo < 0) {
-    // A negative base is defined only at integer exponents: anything may happen.
+    // A negative base under a varying exponent is defined only where it is an
+    // integer: anything may happen.
     Interval r = Interval::of(-kInf, kInf);
     r.may_jump = r.may_be_nan = true;
     return inherit(r, {a, b});
