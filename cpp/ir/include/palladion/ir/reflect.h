@@ -25,4 +25,12 @@ void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& t
 /// none. FlatBuffers' verifier accepts such a union; every reader would dereference it.
 std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table);
 
+/// The first stored enum value in the table's tree that its enum does not declare
+/// ("composition.nodes[3].kind.fill_rule: 7, not a member of FillRule"), or empty
+/// when there is none: in table fields, vectors of enums and struct fields, a
+/// bit_flags enum checked against the union of its members, and a union's tag that
+/// names no member. The verifier accepts any such value; the evaluator would carry
+/// it into a snapshot the renderer refuses. An absent field is its schema default.
+std::string first_unlisted_enum_value(const reflection::Object& type, const flatbuffers::Table& table);
+
 }  // namespace palladion::ir
