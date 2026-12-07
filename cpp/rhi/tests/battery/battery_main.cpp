@@ -263,9 +263,17 @@ BindGroupLayout* Case::layout(const ShaderSource& s, uint32_t g) {
     return l;
 }
 BindGroup* Case::group(BindGroupLayout* l, std::initializer_list<BindGroupEntry> entries, const char* label) {
-    BindGroup* g = dev_->createBindGroup({l, std::span<const BindGroupEntry>(entries.begin(), entries.size()), label});
+    return group(l, std::span<const BindGroupEntry>(entries.begin(), entries.size()), label);
+}
+BindGroup* Case::group(BindGroupLayout* l, std::span<const BindGroupEntry> entries, const char* label) {
+    BindGroup* g = dev_->createBindGroup({l, entries, label});
     if (g) cleanup_.push_back([d = dev_, g] { d->destroy(g); });
     return g;
+}
+Texture* Case::view(Texture* t, const TextureViewDesc& vd) {
+    Texture* v = dev_->createTextureView(t, vd);
+    if (v) cleanup_.push_back([d = dev_, v] { d->destroy(v); });
+    return v;
 }
 ShaderModule* Case::module(const ShaderSource& s) {
     ShaderModule* m = createShaderModule(*dev_, s);

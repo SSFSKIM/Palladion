@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,8 @@ protected:
     Texture* texture(const TextureDesc&);
     BindGroupLayout* layout(const ShaderSource&, uint32_t group);
     BindGroup* group(BindGroupLayout*, std::initializer_list<BindGroupEntry>, const char* label);
+    BindGroup* group(BindGroupLayout*, std::span<const BindGroupEntry>, const char* label);
+    Texture* view(Texture*, const TextureViewDesc&);  // destroyed before its texture
     ShaderModule* module(const ShaderSource&);
     RenderPipeline* pipeline(const RenderPipelineDesc&);
     ComputePipeline* pipeline(const ComputePipelineDesc&);
