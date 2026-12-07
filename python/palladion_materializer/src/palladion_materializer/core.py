@@ -30,7 +30,7 @@ from .adapters.base import (
     Running,
     View,
 )
-from .adapters.mock import MockAdapter
+from .adapters.registry import default_adapters
 from .blobstore.local import BlobStore
 from .blobstore.resolve import source_key
 from .blobstore.remote import RemoteError, hydrate, open_remote, push, receipt_key
@@ -63,6 +63,15 @@ DEFAULT_CAP = {"speech": 10, "draft": 10, "final": 3}
 # the invocation: after this many for one (asset, tier), it reserves that one no more.
 NOT_CREATED_PER_INVOCATION = 1
 SPEECH_APPROVER = "policy:speech-auto"
+
+
+class _Note(str):
+    """A step's note that carries a diagnostic code for the outcome."""
+
+    def __new__(cls, text: str, code: str | None):
+        obj = super().__new__(cls, text)
+        obj.code = code
+        return obj
 
 
 class UsageError(Exception):
@@ -161,7 +170,7 @@ class Materializer:
         else:
             self.ledger = L.Ledger(self.home)
         if adapters is None:
-            adapters = [MockAdapter(self.store, account_label=self.config.account_label("mock") or "mock:local")]
+            adapters = default_adapters(self.config, self.store, self.remote)
         self.adapters: dict[tuple[str, str], Adapter] = {}
         self.models = {}
         for a in adapters:  # registered by (provider, model): two adapters may share a provider
@@ -237,6 +246,9 @@ class Materializer:
     def _drive(self, attempt_id: int, *, wait: bool, submit: bool = False) -> Outcome:
         """Drive a row forward. ``submit``: this invocation just reserved it, and only it may send it."""
         deadline = time.monotonic() + (self.wait_s if wait else 0)
+        # A provider's job still at work is waited on up to its longest processing time.
+        model = self.models.get(tuple(self.ledger.get(attempt_id).data[k] for k in ("provider", "model")))
+        job_deadline = max(deadline, time.monotonic() + (model.max_processing_s or 0)) if wait and model else deadline
         note = ""
         waited = False
         while True:
@@ -250,7 +262,7 @@ class Materializer:
                 time.sleep(self.poll_interval)
                 continue
             try:
-                more, note = self._step(row, deadline, submit)
+                more, note = self._step(row, deadline, submit, job_deadline)
             except Exception as e:  # noqa: BLE001 - transient: park the row, report it, go on
                 self._park(attempt_id, f"{type(e).__name__}: {e}")
                 o = self._outcome(self.ledger.get(attempt_id))
@@ -262,7 +274,10 @@ class Materializer:
                 raise
             if not more:
                 self.ledger.release(attempt_id)
-                return self._outcome(self.ledger.get(attempt_id), note)
+                o = self._outcome(self.ledger.get(attempt_id), note)
+                if getattr(note, "code", None):
+                    o.code = note.code
+                return o
 
     def _park(self, attempt_id: int, why: str) -> None:
         """Release a row after a failed step. A row still ``RESERVED`` was never sent and never
@@ -275,7 +290,7 @@ class Materializer:
                 pass
         self.ledger.release(attempt_id)
 
-    def _step(self, row: L.Row, deadline: float, submit: bool = False) -> tuple[bool, str]:
+    def _step(self, row: L.Row, deadline: float, submit: bool = False, job_deadline: float | None = None) -> tuple[bool, str]:
         """One forward step of a row this process holds; ``(continue?, note)``."""
         s = row.state
         if s in L.TERMINAL:
@@ -294,7 +309,7 @@ class Materializer:
             if not submit:  # never sent by a walk or a waiter: only the reserving invocation sends
                 self.ledger.transition(row.id, L.RESERVED, L.ABANDONED, note="left unsent by its reserving invocation")
                 return False, ""
-            return self._submit(row, adapter), ""
+            return self._submit(row, adapter)
         if s == L.SUBMITTING:
             return self._interpret(row, adapter)
         if s == L.SUBMITTED:
@@ -303,9 +318,9 @@ class Materializer:
                 self.ledger.transition(row.id, L.SUBMITTED, L.FAILED, note=res.reason)
                 return False, res.reason
             if isinstance(res, Running):
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= (job_deadline or deadline):
                     return False, "the provider's job is still running; rerun to continue"
-                time.sleep(self.poll_interval)
+                time.sleep(max(self.poll_interval, self.models[(row.provider, row.model)].poll_interval_s or 0))
                 return True, ""
             if isinstance(res, Ambiguous):  # a stored job no longer answers as one: leave it for recovery
                 self.ledger.transition(row.id, L.SUBMITTED, L.UNKNOWN, note=res.reason)
@@ -334,23 +349,24 @@ class Materializer:
             return False, ""
         raise AssertionError(s)
 
-    def _submit(self, row: L.Row, adapter: Adapter) -> bool:
+    def _submit(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
         row = self.ledger.transition(row.id, L.RESERVED, L.SUBMITTING, submitted_at=L.now())
         call = Call.from_json(row.call)
         try:
             reply = adapter.submit(call)
         except NotCreated as e:
-            self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=str(e), not_created=1)
+            note = f"{e.code}: {e}" if e.code else str(e)
+            self.ledger.transition(row.id, L.SUBMITTING, L.FAILED, note=note, not_created=1)
             key = (row.project, row.scene, row.asset, row.tier)
             self._not_created[key] = self._not_created.get(key, 0) + 1
-            return False
+            return False, _Note(note, e.code)
         except Exception as e:  # noqa: BLE001 - anything else is an unknown outcome; never resubmitted
             self.ledger.transition(row.id, L.SUBMITTING, L.UNKNOWN, note=f"{type(e).__name__}: {e}")
-            return True  # try recovery by client request id at once
+            return True, ""  # try recovery by client request id at once
         # The reply is journaled before anything interprets it.
         write_atomic(self._journal(row.id), reply, 0o600, durable_from=self.home)
         faults.point("journal:after-write")
-        return True
+        return True, ""
 
     def _interpret(self, row: L.Row, adapter: Adapter) -> tuple[bool, str]:
         view = self._view(row)

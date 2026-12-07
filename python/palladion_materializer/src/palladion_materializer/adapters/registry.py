@@ -1,0 +1,25 @@
+"""The adapters a configuration provides: the mock always, a real provider when its key file is configured."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..blobstore.local import BlobStore
+from ..config import Config
+from .base import Adapter
+
+
+def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adapter]:
+    from .mock import MockAdapter
+
+    out: list[Adapter] = [MockAdapter(store, account_label=config.account_label("mock") or "mock:local")]
+    key = config.key_file("openrouter")
+    if key is not None:
+        from ..relay import Relay
+        from .openrouter import OpenRouterImage, OpenRouterVideo
+
+        relay = Relay(config.relay["url"], config.relay["token_file"]) if config.relay else None
+        label = config.account_label("openrouter")
+        out.append(OpenRouterVideo(store, key, label, remote=remote, relay=relay))
+        out.append(OpenRouterImage(store, key, label, remote=remote))
+    return out

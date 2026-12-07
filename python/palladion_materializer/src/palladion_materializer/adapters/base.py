@@ -53,8 +53,9 @@ class ModelSpec:
     asynchronous: bool  # a job id first, the result later (SUBMITTED in between)
     max_in_flight: int | None = None  # per account, enforced at reservation
     # The longest the provider takes to finish a call: an unknown outcome keeps its
-    # concurrency slot this long after it was sent.
+    # concurrency slot this long after it was sent, and a run waits this long on a job.
     max_processing_s: int | None = None
+    poll_interval_s: float | None = None  # how often a running job is polled (the provider's pace)
 
 
 @dataclass(frozen=True)
@@ -166,7 +167,15 @@ class Delivery:
 
 
 class NotCreated(Exception):
-    """Proof that the provider created nothing for this call."""
+    """Proof that the provider created nothing for this call.
+
+    ``code`` names a diagnostic for the outcome (``RELAY_UNAVAILABLE`` when the relay
+    could not register the call, so nothing was sent).
+    """
+
+    def __init__(self, message: str = "", code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 class OutcomeUnknown(Exception):
