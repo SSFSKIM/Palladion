@@ -5,9 +5,11 @@
 # generated module (python/palladion/runner/jobs_fb.py) comes from the same schema.
 find_package(flatbuffers CONFIG REQUIRED)
 
-pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp DEPS pld_typeset PUBLIC_DEPS pld_ir_build pld_ir)
+pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp DEPS pld_typeset pld_curve
+  PUBLIC_DEPS pld_ir_build pld_ir)
 
-pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp DEPS pld_daemon_build pld_daemon_lint pld_eval)
+pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp DEPS pld_daemon_build pld_daemon_lint pld_eval
+  pld_curve)
 target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/jobs.fbs")

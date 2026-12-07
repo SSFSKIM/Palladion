@@ -57,9 +57,10 @@ std::filesystem::path blob_path(const std::filesystem::path& root, const std::st
 std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std::filesystem::path& root);
 
 /// Checks that every blob the package names is in the store at `root`, with the size the
-/// package states: existence and size, as C6 has a build check them (the digest is checked
-/// when a blob enters the store). A blob that is absent is LOCK_BLOB_MISSING and one of
-/// another size LOCK_BLOB_MISMATCH, C6's codes, each naming the blob, its role and the store.
+/// package states and the digest that is its id (C6-D8: the daemon checks existence and
+/// digest when it closes the package). A blob that is absent is LOCK_BLOB_MISSING; one of
+/// another size, another digest or unreadable is LOCK_BLOB_MISMATCH, C6's codes, each naming
+/// the blob, its role and the store.
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& diagnostics);
 
 struct BuildOptions {

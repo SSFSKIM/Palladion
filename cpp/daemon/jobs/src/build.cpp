@@ -1,13 +1,22 @@
 #include "palladion/daemon/jobs/build.h"
 
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <atomic>
+#include <cerrno>
 #include <cmath>
+#include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "palladion/curve/shape_key.h"
 #include "palladion_typeset.h"
 #include "typeset_call.h"
 
@@ -246,6 +255,41 @@ std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std
   return out;
 }
 
+namespace {
+
+// The SHA-256 of the file at `path`, read through a read-only mapping (the store's files are
+// immutable: C6 writes each under a temporary name and renames it in), or nothing with the
+// reason in `error`.
+std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, std::string& error) {
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    error = std::strerror(errno);
+    return std::nullopt;
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0) {
+    error = std::strerror(errno);
+    ::close(fd);
+    return std::nullopt;
+  }
+  const std::size_t n = std::size_t(st.st_size);
+  void* map = nullptr;
+  if (n != 0) {
+    map = ::mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (map == MAP_FAILED) {
+      error = std::strerror(errno);
+      ::close(fd);
+      return std::nullopt;
+    }
+  }
+  ::close(fd);
+  const auto digest = curve::sha256(std::span(static_cast<const std::uint8_t*>(map), n));
+  if (map) ::munmap(map, n);
+  return curve::to_hex(digest);
+}
+
+}  // namespace
+
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& d) {
   bool ok = true;
   for (const BlobEntry& e : list_blobs(build.view(), root)) {
@@ -265,6 +309,21 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
                                                 " bytes in the store at " + root.string() + ", and the package says " +
                                                 std::to_string(e.size));
       ok = false;
+    } else {
+      // C6-D8: the daemon checks every named blob's digest when it closes the package, so a
+      // corrupt blob of the right size is not packaged under the id it no longer hashes to.
+      const std::filesystem::path path = blob_path(root, e.id);
+      std::string error;
+      const std::optional<std::string> hex = file_sha256_hex(path, error);
+      if (!hex) {
+        d.add(ir::code("LOCK_BLOB_MISMATCH"), "blob " + what + " could not be read from the store at " +
+                                                  root.string() + " to check its digest: " + error);
+        ok = false;
+      } else if ("sha256:" + *hex != e.id) {
+        d.add(ir::code("LOCK_BLOB_MISMATCH"), "blob " + what + " in the store at " + root.string() +
+                                                  " hashes to sha256:" + *hex + ", not to its id");
+        ok = false;
+      }
     }
   }
   return ok;

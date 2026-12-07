@@ -6,8 +6,11 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <span>
+#include <string_view>
 #include <unistd.h>
 
+#include "palladion/curve/shape_key.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
@@ -111,12 +114,16 @@ TEST(BuildJob, SceneWithoutTextMakesNoCall) {
   EXPECT_EQ(jobs::typeset_calls(), before);
 }
 
-// A blob named by digest `fill` repeated, of `size` bytes, with a role.
-void name_blob(et::Package& p, std::uint8_t fill, std::uint64_t size, std::string role) {
-  std::array<std::uint8_t, 32> bytes;
-  bytes.fill(fill);
+using Digest = std::array<std::uint8_t, 32>;
+
+Digest digest_of(std::string_view bytes) {
+  return palladion::curve::sha256(std::span(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()));
+}
+
+// A blob named by `digest`, of `size` bytes (0: not stated), with a role.
+void name_blob(et::Package& p, const Digest& digest, std::uint64_t size, std::string role) {
   auto b = std::make_unique<S::BlobT>();
-  b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+  b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(digest));
   b->size = size;
   b->role = std::move(role);
   p.pkg->blobs.push_back(std::move(b));
@@ -127,28 +134,32 @@ struct Store {
       std::filesystem::temp_directory_path() / ("k9-blobs-" + std::to_string(::getpid()));
   Store() { std::filesystem::remove_all(root); }
   ~Store() { std::filesystem::remove_all(root); }
-  void put(std::uint8_t fill, std::size_t size) {
-    std::string id(64, '0');
-    for (std::size_t i = 0; i < 64; ++i) id[i] = "0123456789abcdef"[(i % 2 ? fill & 15 : fill >> 4)];
-    const auto p = jobs::blob_path(root, "sha256:" + id);
+  // Stores `bytes` under the id of `digest` (their own digest unless another is given).
+  void put(const Digest& digest, std::string_view bytes) {
+    const auto p = jobs::blob_path(root, "sha256:" + palladion::curve::to_hex(digest));
     std::filesystem::create_directories(p.parent_path());
-    std::ofstream(p, std::ios::binary) << std::string(size, 'x');
+    std::ofstream(p, std::ios::binary | std::ios::trunc) << bytes;
   }
 };
+
+const std::string kNarration = "voice", kOther = "abc";
 
 et::Package with_blobs() {
   et::Package p;
   p.path(0, et::unit_square());
   p.t().root = p.seq({p.frames(1)});
-  name_blob(p, 0x1a, 5, "narration");
-  name_blob(p, 0x2b, 0, "");
+  // The table is in digest order.
+  const bool narration_first = digest_of(kNarration) < digest_of(kOther);
+  if (!narration_first) name_blob(p, digest_of(kOther), 0, "");
+  name_blob(p, digest_of(kNarration), kNarration.size(), "narration");
+  if (narration_first) name_blob(p, digest_of(kOther), 0, "");
   return p;
 }
 
 TEST(BlobStage, PresentBlobsBuildAndAreListed) {
   Store s;
-  s.put(0x1a, 5);
-  s.put(0x2b, 3);  // the package states no size: any size is accepted
+  s.put(digest_of(kNarration), kNarration);
+  s.put(digest_of(kOther), kOther);  // the package states no size: any size is accepted
   et::Package p = with_blobs();
   ir::Diagnostics d;
   auto built = jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root});
@@ -158,32 +169,58 @@ TEST(BlobStage, PresentBlobsBuildAndAreListed) {
   ASSERT_TRUE(c) << et::messages(dd);
   const auto list = jobs::list_blobs(*c->package(), s.root);
   ASSERT_EQ(list.size(), 2u);
-  EXPECT_EQ(list[0].id, "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a");
-  EXPECT_EQ(list[0].role, "narration");
-  EXPECT_EQ(list[0].size, 5u);
+  const std::string narration_id = "sha256:" + palladion::curve::to_hex(digest_of(kNarration));
+  const std::size_t n = list[0].id == narration_id ? 0 : 1;
+  EXPECT_EQ(list[n].id, narration_id);
+  EXPECT_EQ(list[n].role, "narration");
+  EXPECT_EQ(list[n].size, 5u);
   EXPECT_TRUE(list[0].present && list[1].present);
-  EXPECT_EQ(list[1].stored, 3u);
+  EXPECT_EQ(list[1 - n].stored, 3u);
   // Listed with no store, nothing is present.
   EXPECT_FALSE(jobs::list_blobs(*c->package(), {})[0].present);
 }
 
 TEST(BlobStage, MissingAndMismatchedBlobsStopTheBuild) {
   Store s;
-  s.put(0x1a, 4);  // the package says 5
+  s.put(digest_of(kNarration), "voic");  // the package says 5 bytes
   et::Package p = with_blobs();
   ir::Diagnostics d;
   EXPECT_FALSE(jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root}));
   ASSERT_TRUE(d.contains("LOCK_BLOB_MISMATCH")) << et::messages(d);
   ASSERT_TRUE(d.contains("LOCK_BLOB_MISSING")) << et::messages(d);
+  const std::string other_hex = palladion::curve::to_hex(digest_of(kOther));
   for (const ir::Diagnostic& x : d.items()) {
     if (x.code->code == std::string_view("LOCK_BLOB_MISMATCH"))
       EXPECT_NE(x.message.find("(narration)"), std::string::npos) << x.message;
     else
-      EXPECT_NE(x.message.find("2b2b"), std::string::npos) << x.message;
+      EXPECT_NE(x.message.find(other_hex), std::string::npos) << x.message;
   }
   ir::Diagnostics none;
   EXPECT_FALSE(jobs::build_package(p.wire(), none));
   EXPECT_NE(et::messages(none).find("no blob root"), std::string::npos) << et::messages(none);
+}
+
+// C6-D8: a blob of the stated size whose bytes no longer hash to its id is refused, whether
+// the package states its size or not.
+TEST(BlobStage, ACorruptBlobOfTheRightSizeStopsTheBuild) {
+  Store s;
+  s.put(digest_of(kNarration), "vOice");  // same length, other bytes
+  s.put(digest_of(kOther), "abd");
+  et::Package p = with_blobs();
+  ir::Diagnostics d;
+  EXPECT_FALSE(jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root}));
+  std::size_t mismatches = 0;
+  for (const ir::Diagnostic& x : d.items()) {
+    EXPECT_EQ(x.code->code, std::string_view("LOCK_BLOB_MISMATCH")) << x.message;
+    EXPECT_NE(x.message.find("hashes to sha256:"), std::string::npos) << x.message;
+    ++mismatches;
+  }
+  EXPECT_EQ(mismatches, 2u) << et::messages(d);
+  // Restored, the same package builds.
+  s.put(digest_of(kNarration), kNarration);
+  s.put(digest_of(kOther), kOther);
+  ir::Diagnostics ok;
+  EXPECT_TRUE(jobs::build_package(p.wire(), ok, {.threads = 0, .blob_root = s.root})) << et::messages(ok);
 }
 
 }  // namespace
