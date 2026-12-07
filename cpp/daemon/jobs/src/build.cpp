@@ -259,8 +259,10 @@ namespace {
 
 // The SHA-256 of the file at `path`, read through a read-only mapping (the store's files are
 // immutable: C6 writes each under a temporary name and renames it in), or nothing with the
-// reason in `error`.
-std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, std::string& error) {
+// reason in `error`. `size` is the length of the bytes hashed (fstat of the same descriptor), so
+// a size check against it and the digest describe one file.
+std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, std::uint64_t& size,
+                                           std::string& error) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) {
     error = std::strerror(errno);
@@ -273,6 +275,7 @@ std::optional<std::string> file_sha256_hex(const std::filesystem::path& path, st
     return std::nullopt;
   }
   const std::size_t n = std::size_t(st.st_size);
+  size = std::uint64_t(st.st_size);
   void* map = nullptr;
   if (n != 0) {
     map = ::mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
@@ -314,10 +317,16 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
       // corrupt blob of the right size is not packaged under the id it no longer hashes to.
       const std::filesystem::path path = blob_path(root, e.id);
       std::string error;
-      const std::optional<std::string> hex = file_sha256_hex(path, error);
+      std::uint64_t hashed = 0;
+      const std::optional<std::string> hex = file_sha256_hex(path, hashed, error);
       if (!hex) {
         d.add(ir::code("LOCK_BLOB_MISMATCH"), "blob " + what + " could not be read from the store at " +
                                                   root.string() + " to check its digest: " + error);
+        ok = false;
+      } else if (e.size != 0 && hashed != e.size) {  // replaced since it was listed
+        d.add(ir::code("LOCK_BLOB_MISMATCH"), "blob " + what + " is " + std::to_string(hashed) +
+                                                  " bytes in the store at " + root.string() + ", and the package says " +
+                                                  std::to_string(e.size));
         ok = false;
       } else if ("sha256:" + *hex != e.id) {
         d.add(ir::code("LOCK_BLOB_MISMATCH"), "blob " + what + " in the store at " + root.string() +

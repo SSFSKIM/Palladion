@@ -94,7 +94,7 @@ SIZE_LIMIT = 1 << 20
 def _size(text: str | None) -> tuple[int, int]:
     """`--size WxH` as (W, H), each a decimal in [1, SIZE_LIMIT); (0, 0) when not given.
     ValueError otherwise."""
-    if not text:
+    if text is None:
         return 0, 0
     parts = text.lower().split("x")
     if len(parts) != 2 or not all(v.isascii() and v.isdigit() for v in parts):

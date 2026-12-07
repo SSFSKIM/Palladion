@@ -170,6 +170,9 @@ def main() -> int:
     except ValueError as e:
         ap.error(str(e))
     out = Path(args.out).resolve()
+    examples = (ROOT / "examples").resolve()
+    if out == examples or examples in out.parents:
+        ap.error(f"--out {args.out}: inside examples/, where the check would empty a scene's own directory")
     out.mkdir(parents=True, exist_ok=True)
     results = []
     with tempfile.TemporaryDirectory(prefix="pldrt-", dir="/tmp") as rt:

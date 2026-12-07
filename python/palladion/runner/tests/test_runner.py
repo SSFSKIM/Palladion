@@ -33,7 +33,7 @@ def test_flags():
 
 
 @pytest.mark.parametrize("size", ["0x360", "640x0", "4294967296x360", f"{1 << 20}x360", "640x+360", "640",
-                                  "640x360x2", "-640x360"])
+                                  "640x360x2", "-640x360", ""])
 def test_a_bad_size_is_a_usage_error_before_anything_is_written(tmp_path, capsys, size):
     """RenderSettings carries uint32 dimensions; the bound is the native CLI's (below 2^20)."""
     with pytest.raises(SystemExit) as e:
