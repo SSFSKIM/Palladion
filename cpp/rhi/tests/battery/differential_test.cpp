@@ -573,19 +573,25 @@ Touch touch(uint64_t r, uint32_t stage, uint32_t access, bool ran = true) {
     return {r, stage, access, (access & writes) != 0, ran};
 }
 Touch work(uint32_t stage, bool ran = true) { return {0, stage, 0, false, ran}; }
-constexpr uint32_t kStorage = vk::ShaderStorageRead | vk::ShaderStorageWrite;  // an RWStructuredBuffer
-// A render pass: its colour attachment (loaded or cleared, stored) and depth attachment (the tests read and write it
-// when a draw runs), the draw's vertex and fragment work.
+// An RWStructuredBuffer of these shaders (differential*.slang): each only stores to it, so the access is a write.
+constexpr uint32_t kStore = vk::ShaderStorageWrite;
+// A render pass: its colour attachment and depth attachment, each loaded (a read) or cleared (a write), then stored (a
+// write), the depth test's read and write when a draw runs, and the draw's vertex and fragment work. A load and a store
+// are separate accesses (Vulkan's load operation reads, its store operation writes), so a hazard on the load is a read's.
 std::vector<Touch> renderTouches(Texture* color, Texture* depth, bool load, bool draw, bool fragments) {
     std::vector<Touch> t;
-    if (color)
-        t.push_back(touch(handle(color), vk::ColorAttachmentOutput,
-                          vk::ColorAttachmentWrite | (load ? uint32_t(vk::ColorAttachmentRead) : 0u)));
+    if (color) {
+        if (load) t.push_back(touch(handle(color), vk::ColorAttachmentOutput, vk::ColorAttachmentRead));
+        t.push_back(touch(handle(color), vk::ColorAttachmentOutput, vk::ColorAttachmentWrite));
+    }
     if (depth) {
-        t.push_back(touch(handle(depth), vk::EarlyFragmentTests,
-                          vk::DepthStencilWrite | (load || draw ? uint32_t(vk::DepthStencilRead) : 0u)));
-        t.push_back(touch(handle(depth), vk::LateFragmentTests,
-                          vk::DepthStencilWrite | (draw ? uint32_t(vk::DepthStencilRead) : 0u)));
+        t.push_back(touch(handle(depth), vk::EarlyFragmentTests, load ? vk::DepthStencilRead : vk::DepthStencilWrite));
+        if (draw)  // the depth test, in either fragment-test stage
+            for (uint32_t stage : {vk::EarlyFragmentTests, vk::LateFragmentTests}) {
+                t.push_back(touch(handle(depth), stage, vk::DepthStencilRead));
+                t.push_back(touch(handle(depth), stage, vk::DepthStencilWrite));
+            }
+        t.push_back(touch(handle(depth), vk::LateFragmentTests, vk::DepthStencilWrite));  // the store
     }
     if (draw) {
         t.push_back(work(vk::VertexShader));
@@ -812,7 +818,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
             case Op::ComputeWrite:  // csWrite: the uniforms, its target
                 computePass({{0, p.u}, {2, p.dst}}, rig.write, kWords / 64, 1, st.work, [&] {
                     return std::vector<Touch>{touch(handle(p.ub), vk::ComputeShader, vk::UniformRead),
-                                              touch(handle(buf[st.res]), vk::ComputeShader, kStorage)};
+                                              touch(handle(buf[st.res]), vk::ComputeShader, kStore)};
                 });
                 break;
             case Op::VertexWrite:  // a triangle list of no area, kWords vertices and up to a whole triangle
@@ -820,7 +826,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
                     renderPass(p.target, false, {{0, p.u}, {2, p.dst}}, rig.vertexWrite,
                                st.work == Work::Runs ? (kWords + 2) / 3 * 3 : 0, false, [&] {
                                    return std::vector<Touch>{touch(handle(p.ub), vk::VertexShader, vk::UniformRead),
-                                                             touch(handle(buf[st.res]), vk::VertexShader, kStorage),
+                                                             touch(handle(buf[st.res]), vk::VertexShader, kStore),
                                                              touch(handle(p.ub), vk::FragmentShader, vk::UniformRead)};
                                });
                 break;
@@ -829,7 +835,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
                            st.work == Work::Empty ? rig.writeNone : rig.writeFull,
                            st.work == Work::None ? 0 : 3, st.work == Work::Runs, [&] {
                                return std::vector<Touch>{touch(handle(p.ub), vk::FragmentShader, vk::UniformRead),
-                                                         touch(handle(buf[st.res]), vk::FragmentShader, kStorage)};
+                                                         touch(handle(buf[st.res]), vk::FragmentShader, kStore)};
                            });
                 break;
             case Op::ColorWrite:  // fsWord: the uniforms; its output is the attachment's
@@ -893,13 +899,13 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
             case Op::ComputeRead:  // csRead: the source, the capture
                 computePass({{1, p.src}, {2, p.dst}}, rig.read, kWords / 64, 1, Work::Runs, [&] {
                     return std::vector<Touch>{touch(handle(buf[st.res]), vk::ComputeShader, vk::ShaderStorageRead),
-                                              touch(handle(p.capture), vk::ComputeShader, kStorage)};
+                                              touch(handle(p.capture), vk::ComputeShader, kStore)};
                 });
                 break;
             case Op::ComputeReadImage:  // csReadImage: the texture (a sampled image), the capture
                 computePass({{2, p.dst}, {3, p.image}}, rig.readImage, kSide / 8, kSide / 8, Work::Runs, [&] {
                     return std::vector<Touch>{touch(handle(tex), vk::ComputeShader, vk::ShaderSampledRead),
-                                              touch(handle(p.capture), vk::ComputeShader, kStorage)};
+                                              touch(handle(p.capture), vk::ComputeShader, kStore)};
                 });
                 break;
             case Op::VertexRead:  // vsCells reads the source
@@ -948,7 +954,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
                         const bool ran = st.work == Work::Runs;
                         return std::vector<Touch>{
                             touch(handle(buf[kTableData]), vk::ComputeShader, vk::ShaderStorageRead, ran),
-                            touch(handle(p.capture), vk::ComputeShader, kStorage, ran)};
+                            touch(handle(p.capture), vk::ComputeShader, kStore, ran)};
                     });
                 }
                 break;
@@ -976,7 +982,7 @@ Outcome run(Rig& rig, const Script& script, uint32_t seed, mutants::Trace* tr = 
                 else if (owned.buffer)
                     computePass({{0, p.u}, {2, p.dst}}, rig.write, kWords / 64, 1, Work::Runs, [&] {
                         return std::vector<Touch>{touch(handle(p.ub), vk::ComputeShader, vk::UniformRead),
-                                                  touch(handle(owned.buffer), vk::ComputeShader, kStorage)};
+                                                  touch(handle(owned.buffer), vk::ComputeShader, kStore)};
                     });
                 break;
             case Op::OwnedRead:
@@ -1146,6 +1152,40 @@ std::unique_ptr<Device> deviceFor(SyncMode mode, Errors& errors) {
     };
     return makeDevice(o);
 }
+// What a run with the copy queue asked for (copyQueueWanted) must get: with it off, no copy queue; with it on, on a host
+// that has one (PALLADION_REQUIRE_COPY_QUEUE=1), the copy queue. Empty when it does, else what is wrong.
+std::string copyQueueMismatch(const Device& d) {
+    if (!copyQueueWanted() && d.caps().copyQueue) return "the copy queue is off (PALLADION_COPY_QUEUE=0), yet in use";
+    if (copyQueueWanted() && requireCopyQueue() && !d.caps().copyQueue) return "this host has a copy queue";
+    return "";
+}
+
+// Synchronisation validation's positive control (Vulkan): a compute pass writes buffer A through a storage descriptor
+// and the next reads it, on a device made as the battery's are but recording no barrier (SyncMode::DropBarriers);
+// validation must report the hazard at the dispatch through the device's error callback. Empty when it does, else
+// why not. It fails when synchronisation validation is off, and when the layer does not see what shaders access
+// through descriptors (its shader-access heuristic, which device_vk.cpp turns on with synchronisation validation).
+std::string syncValidationControl() {
+    Errors errors;
+    std::unique_ptr<Device> d = deviceFor(SyncMode::DropBarriers, errors);
+    if (!d) return "no device";
+    if (!d->caps().validation) return "validation is not active";
+    {
+        Rig rig(*d);
+        if (!rig.ok()) return "the rig failed";
+        Script script(4);
+        script[0].op = Op::Begin, script[3].op = Op::Submit;
+        script[1].op = Op::ComputeWrite, script[1].seed = 1, script[1].spin = 20000;
+        script[2].op = Op::ComputeRead;
+        run(rig, script, 1);
+        d->errorCount();  // drains the command buffers' feedback
+    }
+    const std::vector<std::string> e = errors.since(0);
+    for (const std::string& m : e)
+        if (m.find("vkCmdDispatch") != std::string::npos && m.find("hazard") != std::string::npos) return "";
+    return "no hazard reported at a dispatch, of " + std::to_string(e.size()) + " messages" +
+           (e.empty() ? "" : ", the first: " + e.front().substr(0, 300));
+}
 
 // The first differing word, for a failure message: the output, the step whose capture it is, and the word.
 std::string firstDifference(const Outcome& got, const Outcome& want, const Script& script) {
@@ -1174,7 +1214,8 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     Errors errors;
     std::unique_ptr<Device> dd = deviceFor(SyncMode::Derived, errors);
     ASSERT_TRUE(dd);
-    if (requireCopyQueue()) ASSERT_TRUE(dd->caps().copyQueue) << "this host has a copy queue";
+    const std::string queue = copyQueueMismatch(*dd);
+    ASSERT_TRUE(queue.empty()) << queue;
     Rig rig(*dd);
     ASSERT_TRUE(rig.ok());
     uint64_t gpuNs = 0;
@@ -1205,6 +1246,56 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     recordObservation("differential.layout-barriers", std::to_string(k.layoutBarriers));
     recordObservation("differential.queue-waits", std::to_string(k.queueWaits));
     if (gpuNs) recordGpuTime("differential", gpuNs);
+}
+
+// FD8's standing identity: the copy queue on and off give the same bytes on the fixed seeds (the copy queue is tuning,
+// outside the preset key). Where the host has no copy queue both devices run its encoders on the main queue.
+TEST_F(Differential, CopyQueueOnAndOffGiveTheSameBytes) {
+    Window win;
+    std::string bad;
+    ASSERT_TRUE(seedWindow(win, bad)) << bad;
+    Errors errors[2];
+    std::unique_ptr<Device> devs[2];
+    for (int on : {0, 1}) {
+        DeviceOptions o;
+        o.copyQueue = on;
+        o.onError = [&e = errors[on]](const char* m) {
+            std::lock_guard<std::mutex> g(e.m);
+            e.v.emplace_back(m);
+        };
+        devs[on] = makeDevice(o);
+        ASSERT_TRUE(devs[on]);
+    }
+    ASSERT_FALSE(devs[0]->caps().copyQueue);
+    if (requireCopyQueue()) ASSERT_TRUE(devs[1]->caps().copyQueue) << "this host has a copy queue";
+    Rig off(*devs[0]), on(*devs[1]);
+    ASSERT_TRUE(off.ok() && on.ok());
+    uint32_t compared = 0;
+    for (uint32_t k = 0; k < win.count; ++k) {
+        const uint32_t seed = win.first + k;
+        const Script script = generate(seed);
+        const Outcome a = run(off, script, seed), b = run(on, script, seed);
+        ASSERT_TRUE(a.complete && b.complete) << "seed " << seed << ": not every output was read back";
+        EXPECT_TRUE(a.from == b.from && a.words == b.words)
+            << "seed " << seed << ", copy queue on against off: " << firstDifference(b, a, script);
+        compared += a.from == b.from && a.words == b.words;
+    }
+    for (int i : {0, 1})
+        EXPECT_TRUE(errors[i].size() == 0 && devs[i]->errorCount() == 0)
+            << "copy queue " << (i ? "on" : "off") << ": " << devs[i]->errorCount() << " errors";
+    recordObservation("differential.copy-queue-identity",
+                      std::to_string(compared) + " of " + std::to_string(win.count) + " seeds identical, copy queue " +
+                          (devs[1]->caps().copyQueue ? "on" : "absent") + " against off");
+}
+
+// Synchronisation validation is on, and sees what shaders access through descriptors: its positive control
+// (syncValidationControl) reports, in the battery's own run, wherever the battery validates Vulkan.
+TEST_F(Differential, SyncValidationReportsAShaderHazardThroughADescriptor) {
+    if (dev().caps().backend != Backend::Vulkan) GTEST_SKIP() << "synchronisation validation is Vulkan's";
+    if (!validating()) GTEST_SKIP() << "the run does not validate";
+    const std::string why = syncValidationControl();
+    recordObservation("sync-validation.control", why.empty() ? "reported" : why);
+    EXPECT_TRUE(why.empty()) << why;
 }
 
 // Each known hole, reinstated, on the fixed seeds: a seed shows it with a capture off the oracle's, on a run that read
@@ -1387,12 +1478,10 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     Window win;
     std::string bad;
     ASSERT_TRUE(seedWindow(win, bad)) << bad;
-    // Validation's settings, read from the environment when the instance is created. It reports a message id ten
-    // times per instance by default (each hazard class is one id): every report is wanted here. And since layer
-    // 1.3.290 synchronisation validation ignores what shaders access through descriptors unless its shader-access
-    // heuristic is on (it takes a descriptor's whole range as accessed by every shader that uses it).
+    // Validation reports a message id ten times per instance by default (each hazard class is one id): every report
+    // is wanted here. Read from the environment when the instance is created. (Its shader-access heuristic is the
+    // backend's: device_vk.cpp turns it on with synchronisation validation.)
     setenv("VK_LAYER_ENABLE_MESSAGE_LIMIT", "false", 1);
-    setenv("VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC", "true", 1);
     Errors errors;
     DeviceOptions o;
     o.copyQueue = copyQueueWanted();
@@ -1403,6 +1492,11 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     };
     std::unique_ptr<Device> md = makeDevice(o);
     ASSERT_TRUE(md && md->caps().validation);
+    const std::string queue = copyQueueMismatch(*md);
+    ASSERT_TRUE(queue.empty()) << queue;
+    // Validation must be seen to judge shader accesses before its silence counts for anything.
+    const std::string control = syncValidationControl();
+    ASSERT_TRUE(control.empty()) << "synchronisation validation's positive control: " << control;
     Rig rig(*md);
     ASSERT_TRUE(rig.ok());
     mutants::Trace trace;
@@ -1411,6 +1505,7 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     // One traced run; its validation messages, and the checker's findings on the program as validation sees it and
     // as it ran.
     struct Judged {
+        bool applied = true;  // the mutation changed a dependency of this run (SyncTrace::applied)
         std::vector<std::string> hazards, others;
         std::vector<mutants::sc::Violation> issued, ran;
         std::string error;
@@ -1421,12 +1516,14 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
         hook.mutate = m ? m->index : 0;
         hook.mask = m ? m->mask : palladion::rhi::vulkan::SyncTrace::SrcStages;
         hook.bit = m ? m->bit : -1;
+        hook.applied = false;
         const size_t before = errors.size();
         palladion::rhi::vulkan::setSyncTrace(*md, &hook);
         run(rig, script, seed, &trace);
         md->errorCount();
         palladion::rhi::vulkan::setSyncTrace(*md, nullptr);
         Judged j;
+        j.applied = !m || hook.applied;
         for (const std::string& e : errors.since(before))
             (e.find("SYNC-HAZARD") != std::string::npos || e.find("hazard detected") != std::string::npos ? j.hazards
                                                                                                           : j.others)
@@ -1438,7 +1535,7 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
         j.ran = mutants::sc::check(ran.program);
         return j;
     };
-    uint32_t total = 0, invalid = 0, both = 0, neither = 0, checkerOnly = 0, ranAlso = 0;
+    uint32_t total = 0, unapplied = 0, invalid = 0, both = 0, neither = 0, checkerOnly = 0, ranAlso = 0;
     std::map<std::string, uint32_t> checkerOnlyClasses, validationClasses;
     std::vector<std::string> missed;  // validation reports, the checker does not: each a model defect
     uint32_t holeChecker = 0, holeValidation = 0;  // seeds where each saw the hole
@@ -1503,12 +1600,18 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
             const Judged j = judge(script, seed, &all[0]);
             const std::string listing = mutants::sc::describe(mutants::build(j.records, true).program);
             std::printf("%s\n%s", describe(script).c_str(), listing.c_str());
+            std::printf("applied: %s\n", j.applied ? "yes" : "no");
             for (const auto& v : j.issued) std::printf("finding: %s\n", v.what.c_str());
             for (const auto& h : j.hazards) std::printf("validation: %s\n", h.c_str());
             continue;
         }
         for (const Mutant& m : all) {
             const Judged j = judge(script, seed, &m);
+            if (!j.applied) {  // this run numbered its dependencies otherwise: no mutant, counted apart
+                ++unapplied;
+                std::printf("MUTANT seed=%u %s not applied\n", seed, describe(m).c_str());
+                continue;
+            }
             ++total;
             const bool v = !j.hazards.empty(), c = !j.issued.empty();
             std::string line = "seed=" + std::to_string(seed) + " " + describe(m) +
@@ -1521,7 +1624,11 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
                 line += " | validation: " + (j.hazards.empty() ? j.others : j.hazards)[0].substr(0, 500);
             std::printf("MUTANT %s\n", line.c_str());
             ASSERT_TRUE(j.error.empty()) << "seed " << seed << ", " << describe(m) << ": " << j.error;
-            if (!j.others.empty()) {
+            // A hazard validation reports and the checker does not is a miss whatever else validation reported.
+            if (v && !c)
+                missed.push_back("seed " + std::to_string(seed) + ", " + describe(m) + ": " +
+                                 j.hazards.front().substr(0, 600));
+            if (!j.others.empty()) {  // judged above, and counted apart from the cells
                 ++invalid;
                 continue;
             }
@@ -1533,9 +1640,6 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
                 ranAlso += !j.ran.empty();
                 for (const mutants::sc::Violation& x : j.issued) ++checkerOnlyClasses[violationClass(x)];
             }
-            if (v && !c)
-                missed.push_back("seed " + std::to_string(seed) + ", " + describe(m) + ": " +
-                                 j.hazards.front().substr(0, 600));
         }
     }
     if (hole) {
@@ -1554,7 +1658,8 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     const std::string summary =
         std::to_string(total) + " mutants over seeds " + std::to_string(win.first) + ".." +
         std::to_string(win.first + win.count - 1) + " (copy queue " + (md->caps().copyQueue ? "on" : "off") + ", " +
-        std::to_string(int(seconds)) + " s): both " + std::to_string(both) + ", validation only " +
+        std::to_string(int(seconds)) + " s; positive control reported; " + std::to_string(unapplied) +
+        " more not applied, not counted): both " + std::to_string(both) + ", validation only " +
         std::to_string(missed.size()) + ", checker only " + std::to_string(checkerOnly) + " (" +
         std::to_string(ranAlso) + " also as run; findings by class: " + classes + "), neither " +
         std::to_string(neither) + ", other validation errors " + std::to_string(invalid) +
