@@ -15,6 +15,11 @@ target_compile_options(palladiond PRIVATE -Wall -Wextra)
 # K9's jobs register themselves (PALLADION_DAEMON_JOBS in jobs.h): link that library
 # whole so no registration is dropped for want of a reference.
 target_link_libraries(palladiond PRIVATE pld_daemon_core "$<LINK_LIBRARY:WHOLE_ARCHIVE,pld_daemon_jobs>")
+if(APPLE)
+  # Metal's compiler service, which the renderer reaches over XPC, is visible only to a
+  # process that links Metal (the test job test.xpc reaches it; K9's renderer links it too).
+  target_link_libraries(palladiond PRIVATE "-framework Metal")
+endif()
 set_target_properties(palladiond PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 pld_test(pld_daemon_core_test SOURCES tests/core_test.cpp DEPS pld_daemon_core pld_typeset BLAKE3::blake3)

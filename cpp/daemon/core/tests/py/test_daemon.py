@@ -969,6 +969,15 @@ def test_the_daemon_refuses_a_runtime_directory_that_is_not_private(rt):
         rt.client(sock=wide / "d.sock").stop(wait=1.0)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="XPC is macOS's")
+def test_a_started_daemon_can_reach_xpc_services(rt):
+    # A daemon started by a client (--detach) is a process exec'd from its image, not
+    # forked from the starter's: it reaches Metal's compiler service over XPC.
+    c = rt.client()
+    assert c.call("test.xpc").payload == b"reached"
+    assert c.started == [c.pid]
+
+
 # --------------------------------------------------------------------------- replay
 
 
