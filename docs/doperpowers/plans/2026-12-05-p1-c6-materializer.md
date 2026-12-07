@@ -19,7 +19,7 @@ Terms used below. **Asset id:** the stable name of one request slot in a scene (
 - [ ] Execution document committed and merged to `main`; buildability review folded.
 - [x] (2026-12-07T03:20Z) M1 — Formats on trunk; interface-ledger entries recorded; speech fixture published for `C1`. Reviewed clean at `642ae78` (commits `87fd648`, fixes `49e27ad`, `642ae78`); fixture `python/palladion_materializer/fixtures/s4-narration/riemann.lock/`, audio `sha256:ab18e2ffcfa04134dbc7d56ff095403ae2bab2b58cccbb5a8e5583c2216e3a0c` local and in `palladion-blobs`. Merge to trunk is the design session's.
 - [x] (2026-12-07T05:30Z) M2 — Core against the mock: blob store, ledger, tiers and records, conditioning, plates, closure. Reviewed clean at `e59aa2d` (build `28549c9`..`d4c1f32`, four fix rounds to `e59aa2d`); `A4` transport passed on the second Mac; real-R2 round trip, fresh-clone restore and presigned fetch pass under `-m real`.
-- [ ] M3 — Real providers, relay, R2, forced alignment.
+- [x] (2026-12-07T10:13Z) M3 — Real providers, relay, R2, forced alignment. Reviewed clean at `ec30b7b` (first half `d1f4824`..`d036dd1`, speech `4e4a11b`..`ee7b458`, fix rounds to `ec30b7b`); CI job `ci/jobs.d/c6.toml` green on mac and linux; C6's codes in `cpp/ir/diagnostics/c6.toml`. Real spend: OpenRouter $0.49826, ElevenLabs 370 credits.
 - [ ] M4 — Orchestration on `C1`'s trunk; CI job; whole-branch review at `high`.
 
 ## Design
@@ -253,7 +253,7 @@ An image or video whose bound entry is `STALE_CONDITIONING` is never passed to r
 |---|---|---|
 | OpenRouter video | recovered by client id | the relay (`C6-D12`); the job id it yields is confirmed against OpenRouter (`/videos/{id}`, and `/generation?id=` echoing the client id as `session_id`) before it is bound |
 | OpenRouter images | `UNKNOWN_PENDING_RECONCILE` for a person | none exists; `resolve --not-created` or `--charged-lost`, with `--by` and a note |
-| ElevenLabs speech | `UNKNOWN_PENDING_RECONCILE` for a person | none by client id. If the key gains `speech_history_read` before M3 closes, recovery by exact text, voice, model and time window in speech history is built and tested with a real discarded reply; otherwise it is residue |
+| ElevenLabs speech | recovered through speech history; otherwise `UNKNOWN_PENDING_RECONCILE` for a person | none by client id. Built in M3 (the key gained History read) and tested with a real discarded reply: a history id the journaled reply carries is bound directly; otherwise exactly one item with the exact text, voice, model, output format and settings, dated from 2 s before the floor of the attempt's `SUBMITTING` second, outside any rival attempt's window (re-checked inside the binding transaction), with one history item never settling two attempts. The item keeps the alignment, but its end field holds each character's duration. No match, several, or a permanently unusable item leaves the attempt to a person; absence from history is never proof of non-creation |
 
 ### C6-D10. Tiers, binding status, conditioning staleness (binding)
 
@@ -272,11 +272,11 @@ An image or video whose bound entry is `STALE_CONDITIONING` is never passed to r
 
 ### C6-D11. Speech (binding where marked)
 
-- **Adapter** (`S4` verdict 9): `POST /v1/text-to-speech/{voice}/with-timestamps`, `eleven_multilingual_v2` by default, `pcm_24000`. The request names a voice id; nothing lists voices. `request-id`, `history-item-id` and `character-cost` are recorded. Spend is in credits.
+- **Adapter** (`S4` verdict 9): `POST /v1/text-to-speech/{voice}/with-timestamps`, `eleven_multilingual_v2` by default, `pcm_24000`. The request names a voice id; nothing lists voices. `request-id`, `history-item-id` and `character-cost` are recorded. Spend is in credits (measured in M3: about 0.40 credit per character on `eleven_multilingual_v2`, where `S4` paid 1.0; reservation stays at 1 per character as an upper bound). Provider timestamps are taken as `cue` only when they map one-to-one onto the text, lie inside the audio, and give lexical words positive length and strictly advancing onsets; otherwise forced alignment runs.
 - **Binding:** the audio blob, the alignment blob and the inline words are written in one lock entry, and no code path writes one without the others. *Why:* re-synthesis with the same seed does not repeat timing (`S4`).
 - **`SPEECH_REQUEST_DRIFT`** (binding): the orchestrator records the set of `(id, request_hash)` of speech requests from the first build; a second build whose set differs fails with the differing ids named.
 - **Forced alignment** is the fallback when a provider's timestamps are absent, do not map one-to-one onto the request text, or are known bad (`eleven_v3`). It runs a CTC aligner over a transcript in which a pronunciation lexicon respells spoken letter names (`x` → `ex`, `f` → `eff`, `n` → `en`, and the rest), and maps the result back to the original tokens.
-- **Trust bar, registered here before any run:** on `S4`'s hand labels (`spikes/s4/data/narration/` on `spike/s4`; audio in `~/.local/share/palladion-spikes/s4-work/narr/`), lexicon-assisted alignment is locked with `trust: "cue"` only if at least 85% of the 28 letter-name words and at least 90% of the 125-word uniform sample land within 100 ms of the label. Those are the provider's own measured rates, less the sampling slack on the uniform set (85.7% and 95.2%; the unassisted aligner scored 3.6% and 88.8%). Below either bar, forced alignment is locked as `trust: "caption"` and a cue on it raises `UNTRUSTED_WORD_TIMESTAMPS`. The measured rates go to the ledger either way.
+- **Trust bar, registered here before any run:** on `S4`'s hand labels (`spikes/s4/data/narration/` on `spike/s4`; audio in `~/.local/share/palladion-spikes/s4-work/narr/`), lexicon-assisted alignment is locked with `trust: "cue"` only if at least 85% of the 28 letter-name words and at least 90% of the 125-word uniform sample land within 100 ms of the label. Those are the provider's own measured rates, less the sampling slack on the uniform set (85.7% and 95.2%; the unassisted aligner scored 3.6% and 88.8%). Below either bar, forced alignment is locked as `trust: "caption"` and a cue on it raises `UNTRUSTED_WORD_TIMESTAMPS`. The measured rates go to the ledger either way. *Measured in M3:* MMS_FA with the lexicon 82.1% and 92.0%; ElevenLabs' forced-alignment endpoint 42.9% and 88.0%; both below the bar, so forced alignment is locked as `caption`. The fallback the materializer runs is MMS_FA with the lexicon (higher on both sets, no paid call).
 
 ### C6-D12. Webhook relay (binding: a deployed service other sessions will rely on)
 
@@ -294,6 +294,7 @@ A Cloudflare Worker `palladion-relay` in the owner's account with its own R2 buc
 - **A video attempt registers its client id before it submits**, and is refused with `RELAY_UNAVAILABLE` when registration fails. *Why:* the relay is the only recovery path OpenRouter video has (`S4`), so it is proved reachable and writable before money is spent, and an unexpected id stores nothing.
 - **Result archiving** (owner's ruling, 2026-12-07). What arrives at the hook is a hint. For a completion callback on an expected id the Worker confirms it with the provider (the job's `session_id` equals the client id), fetches the finished result into the `palladion-relay` bucket under that client id, and records the confirmation and the archived object's size beside the delivery. It builds every provider URL from the job id, which it validates, and never follows a URL the callback carries. The delivery record is durable before the callback is answered; a failed archive is retried on a repeated callback and on an authenticated read. The Worker holds a dedicated low-limit OpenRouter key as the secret `OPENROUTER_RELAY_KEY`; the main key never enters Cloudflare.
 - **Recovery source order:** the materializer fetches a recovered job's result from OpenRouter while it serves it and from `GET /v1/content/<client_id>` (bearer) otherwise, and hashes what it reads either way. Recovery therefore does not depend on the materializer host returning inside the provider's retention (24 hours measured by `S4`).
+- **The callback bound** (measured in M3): OpenRouter calls back on failure as well as completion, and retries an undelivered webhook about every 100 s, ten deliveries over about 15 minutes, then drops it. A relay unreachable for longer than that when a job ends loses the callback, and with it recovery and the archive; the attempt is then left to a person. As built, a completion whose archive fails is answered `503` once the delivery and an owed-archive record (per client id and job id) are durable, so the sender's retries drive it, and a cron retries owed archives until the provider's retention has passed. Bearer routes also carry two measurement and clean-up aids (`refuse_until` on `PUT /v1/expect`, an object `key` and `owed` list on `GET /v1/hook`).
 - The read token lives in `~/.config/claude-secrets/PALLADION_RELAY_TOKEN` and as a Worker secret.
 
 ### Diagnostic codes this child adds
@@ -316,10 +317,10 @@ A Cloudflare Worker `palladion-relay` in the owner's account with its own R2 buc
 
 | Unknown | Resolved by |
 |---|---|
-| Does lexicon-assisted alignment meet the trust bar of `C6-D11`? | M3, on `S4`'s labels |
-| Does OpenRouter call back on failure, and how long does it retry an undelivered webhook? | M3: a request built to fail after submit, and the relay's delivery timestamps; recorded in the ledger |
-| Does ElevenLabs' speech history keep the alignment? | M3, only if the key is widened (`t76`) |
-| Can a second key of the same account read a job the main key created (`/videos/{id}`, its content, `/generation?id=`)? | M3, first, before the Worker's archive is built; a no goes back to the design session |
+| Does lexicon-assisted alignment meet the trust bar of `C6-D11`? | M3, on `S4`'s labels. **No** (82.1% letter names, 92.0% uniform): `caption` |
+| Does OpenRouter call back on failure, and how long does it retry an undelivered webhook? | M3: a request built to fail after submit, and the relay's delivery timestamps; recorded in the ledger. **Yes**; about every 100 s, ten deliveries over about 15 minutes |
+| Does ElevenLabs' speech history keep the alignment? | M3, only if the key is widened (`t76`). **Yes**, with each character's duration in the end field |
+| Can a second key of the same account read a job the main key created (`/videos/{id}`, its content, `/generation?id=`)? | M3, first, before the Worker's archive is built; a no goes back to the design session. **Yes** (`/generation` lags a job's completion by seconds, so it is asked again) |
 
 ## Plan of Work
 
@@ -376,7 +377,7 @@ One command runs everything that needs no network: `cd python/palladion_material
 
 **Blob store (M2; real remote in M3)**
 - Put, get, verify, push and hydrate round-trip against the directory remote and a local S3 server. A flipped byte in a local blob fails `verify` and makes its lock entry `LOCK_BLOB_MISMATCH`; a missing blob is hydrated, or is `LOCK_BLOB_MISSING` with no remote. A path outside the project with no import entry raises `ASSET_NOT_IMPORTED`.
-- **`A4`, blob-closure half (transport, M2):** `closure export` of the fixture scene, copied to the M2 Pro (`ssh mini`) into an empty directory, passes `shasum -a 256 -c MANIFEST.sha256` there with no Python and no project checkout. That the set is complete is proved in M4 against a real package; the render on the second machine is `C7`'s and `C9`'s.
+- **`A4`, blob-closure half (transport, M2):** `closure export` of the fixture scene, copied to the second Mac (`ssh mini`) into an empty directory, passes `shasum -a 256 -c MANIFEST.sha256` there with no Python and no project checkout. That the set is complete is proved in M4 against a real package; the render on the second machine is `C7`'s and `C9`'s.
 - (M3, needs `t75`) the same round trip against `palladion-blobs`; a presigned URL fetched by `curl` from outside; and one reference-video request that the provider accepts with a presigned URL of a pushed blob.
 
 **Conditioning and plates (M2)**
