@@ -7,7 +7,10 @@ the same object (hash-consed), so a scene's graph shares its subexpressions.
 
 Leaves: `time()` (absolute scene time in seconds), `param(i)` (a domain parameter
 whose meaning the consumer states: a curve's t, a surface's u and v, a rate
-function's progress), runtime inputs (`Scene.runtime_input`), and constants.
+function's progress), runtime inputs (`Scene.runtime_input`), constants, and reads
+of another node's evaluated state (`read`; C3 AD6), whose target is the leaf's
+`owner` and whose index the emitter assigns. A read is never concrete in Python,
+whatever clips are attached later: it counts as varying with time.
 
 `loop(count, init, body)` is a bounded loop with a constant trip count, one node
 however many iterations (C1 FD4): a sum of 200 terms stays small, where a Python
@@ -44,7 +47,7 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation",
+    "summation", "read",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -96,7 +99,7 @@ class Expr:
             return e
         e = object.__new__(cls)
         e.op, e.type, e.args, e.value, e.index, e.owner = op, type_, args, float(value), index, owner
-        e.has_time = op == Op.Time or any(a.has_time for a in args)
+        e.has_time = op in (Op.Time, Op.Read) or any(a.has_time for a in args)
         e.has_runtime_input = op == Op.RuntimeInput or any(a.has_runtime_input for a in args)
         e.has_param = op == Op.Param or any(a.has_param for a in args)
         # A loop leaf not yet bound by its loop. A Loop binds its updates' leaves; its
@@ -130,6 +133,8 @@ class Expr:
             return f"LoopResult({self.args[0]!r}, {self.index})"
         if self.op == Op.Time:
             return "time"
+        if self.op == Op.Read:
+            return f"read({self.owner!r})"
         return f"{name}({', '.join(map(repr, self.args))})"
 
     # -- the escape rule -------------------------------------------------
@@ -250,6 +255,12 @@ def time() -> Expr:
 def param(i: int = 0) -> Expr:
     """Domain parameter `i`: its meaning is the consuming field's."""
     return Expr(Op.Param, Type.F64, (), 0.0, int(i))
+
+
+def read(target) -> Expr:
+    """A Read leaf of `target`, a hashable description of what it reads (the core's
+    `ReadTarget`), which the emitter writes into Composition.reads."""
+    return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
 
 
 def runtime_input(slot: int, owner: object = None) -> Expr:
@@ -600,7 +611,7 @@ class Graph:
             fb.ExprNodeAddB(b, slots[1])
             fb.ExprNodeAddC(b, slots[2])
             fb.ExprNodeAddValue(b, e.value)
-            fb.ExprNodeAddIndex(b, e.index)
+            fb.ExprNodeAddIndex(b, self._read_index[e.owner] if e.op == Op.Read else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
             offs.append(fb.ExprNodeEnd(b))
@@ -625,6 +636,8 @@ class Graph:
     def __init__(self) -> None:
         self.nodes: list[Expr] = []
         self._index: dict[int, int] = {}
+        self.reads: list = []  # the targets of Read leaves, in order of first use
+        self._read_index: dict = {}
 
     def index(self, e: Expr) -> int:
         i = self._index.get(id(e))
@@ -638,6 +651,9 @@ class Graph:
             if ready:
                 self._index[id(x)] = len(self.nodes)
                 self.nodes.append(x)
+                if x.op == Op.Read and x.owner not in self._read_index:
+                    self._read_index[x.owner] = len(self.reads)
+                    self.reads.append(x.owner)
             else:
                 stack.append((x, True))
                 stack.extend((a, False) for a in reversed(x.args) if id(a) not in self._index)

@@ -16,6 +16,14 @@
 // as a state of its own. A node that depends on no loop leaf is evaluated once,
 // outside every loop; a loop leaf outside every body is an error.
 //
+// Reads (C3 AD6). A Read leaf is the value, at the instant being evaluated, of the
+// Composition.reads entry its `index` names: a component of another node's evaluated
+// state, every track applied. It is a leaf like Time: its value is supplied, its
+// derivative in the domain parameters is zero, and its binding times are those of
+// what it reads, transitively (the validator's, never stored). A read marked
+// `captured` is taken once, at the start of the clip that evaluates it (package.fbs
+// ProgressClip). The evaluator orders what is read before what reads it.
+//
 // ExprOp ids are stable and append-only: K1's operation table (value, derivative,
 // interval and f32-bound rules per op, contract Y7) and K8's lowering table key on them.
 
@@ -44,6 +52,8 @@ enum ExprOp : ushort {
   LoopState = 36,    // `index` = j
   Loop = 37,         // `index` = trip count n; `args` = m initial values, then m updates; type Tuple
   LoopResult = 38,   // `a` = a Loop; `index` = j
+  // Reads (C3 AD6).
+  Read = 39,         // `index`: an entry of Composition.reads, another node's evaluated state
 }
 
 /// Tuple is a Loop's type: several values that only LoopResult reads.

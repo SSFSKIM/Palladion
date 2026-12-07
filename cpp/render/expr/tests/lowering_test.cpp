@@ -47,7 +47,7 @@ TEST(LoweringTable, TapeOpcodesAreDistinct) {
   std::set<int> seen;
   for (const LowerRow& r : lowering_table()) {
     if (r.tape == TapeOp::None) continue;
-    if (r.op == ExprOp::RuntimeInput) continue;  // Time and RuntimeInput are both leaves
+    if (r.op == ExprOp::RuntimeInput || r.op == ExprOp::Read) continue;  // Time, RuntimeInput and Read are leaves
     EXPECT_TRUE(seen.insert(static_cast<int>(r.tape)).second) << r.name;
   }
   for (TapeOp t : {TapeOp::Mov, TapeOp::LoopEnd, TapeOp::Out}) EXPECT_FALSE(seen.count(static_cast<int>(t)));

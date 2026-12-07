@@ -1244,6 +1244,8 @@ constexpr std::array kTable = {
     // the iteration itself is the evaluator's (expr_program.cpp).
     OpRow{ExprOp::Loop, "Loop", 0, kNone3, O::Tuple, kLoop | kVariadic, v_leaf, d_leaf, i_leaf, b_pass, nullptr, di_pass},
     OpRow{ExprOp::LoopResult, "LoopResult", 1, kTup, O::Any, kLoop, v_leaf, d_leaf, i_leaf, b_pass, nullptr, di_pass},
+    // A read of another node's evaluated state (C3 AD6): a supplied leaf, as Time is.
+    LEAF(Read, b_input),
 };
 
 #undef LEAF

@@ -12,7 +12,9 @@ using P = schema::PropertyId;
 // Unset values: the identity transform, fully opaque and visible, white 2D paint
 // with no fill (Manim's VMobject), a mid-grey dielectric, a white light of unit
 // strength, a 45-degree perspective camera and an orthographic one 8 units high
-// (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV.
+// (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
+// stroke scaling, a path's whole visible range, no dash offset, a morph at its
+// source. Geometry has no components: only a warp clip writes it (C3 AD8).
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
@@ -37,6 +39,13 @@ constexpr PropertyInfo kRows[] = {
     {P::NearClip, "near_clip", 1, {0.1}},
     {P::FarClip, "far_clip", 1, {1000}},
     {P::ExposureEv100, "exposure_ev100", 1, {0}},
+    {P::Value, "value", 2, {0, 0}},
+    {P::StrokeScale, "stroke_scale", 1, {1}},
+    {P::TrimStart, "trim_start", 1, {0}},
+    {P::TrimEnd, "trim_end", 1, {1}},
+    {P::DashOffset, "dash_offset", 1, {0}},
+    {P::MorphProgress, "morph_progress", 1, {0}},
+    {P::Geometry, "geometry", 0, {}},
 };
 
 constexpr bool in_order() {

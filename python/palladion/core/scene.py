@@ -242,7 +242,28 @@ class _Emitter:
             r = self.resource(data)
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n.fill_rule)
+            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
+        if isinstance(n, N.ExprPath):
+            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
+            r = self.resource(data)
+            points = self.expr_ref(n.points)
+            fb.ExprPathStart(b)
+            fb.ExprPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.ExprPathAddPoints(b, points)
+            return self.path2d(fb.PathSource.ExprPath, fb.ExprPathEnd(b), n)
+        if isinstance(n, N.Morph):
+            for end in (n.source, n.target):
+                if id(end) not in self.node_index:
+                    raise ValueError("a morph's source and target are nodes of this scene")
+            if id(n.during) not in self.interval_index:
+                raise ValueError("a morph runs during an interval of this scene")
+            fb.MorphStart(b)
+            fb.MorphAddSource(b, self.node_index[id(n.source)])
+            fb.MorphAddTarget(b, self.node_index[id(n.target)])
+            fb.MorphAddInterval(b, self.interval_index[id(n.during)])
+            fb.MorphAddPathArc(b, n.path_arc)
+            fb.MorphAddRule(b, n.rule)
+            return self.path2d(fb.PathSource.Morph, fb.MorphEnd(b), n)
         if isinstance(n, N.ParametricCurve):
             idx = [self.expr_index(e) for e in n.components]
             fb.ParametricCurveStart(b)
@@ -251,7 +272,7 @@ class _Emitter:
             fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
             fb.ParametricCurveAddTMin(b, n.t_range[0])
             fb.ParametricCurveAddTMax(b, n.t_range[1])
-            return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n.fill_rule)
+            return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.SampledCurve):
             vals = n.values.reshape(n.values.shape[0], -1)
             data = self._flat_resource(fb.SampledFunctionStart, [
@@ -261,7 +282,7 @@ class _Emitter:
             r = self.resource(data)
             fb.SampledCurveStart(b)
             fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), fb.FillRule.NonZero)
+            return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), n)
         if isinstance(n, (N.Text, N.Equation)):
             src = self.string(n.source)
             style = self.style(n.style)
@@ -328,6 +349,16 @@ class _Emitter:
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
+        if isinstance(n, N.Glyph):
+            fb.GlyphStart(b)
+            fb.GlyphAddSourceStart(b, n.source_range[0])
+            fb.GlyphAddSourceEnd(b, n.source_range[1])
+            fb.GlyphAddOrdinal(b, n.ordinal)
+            fb.GlyphAddItem(b, N.Glyph.UNKNOWN)
+            return fb.NodeKind.Glyph, fb.GlyphEnd(b)
+        if isinstance(n, N.Tracker):
+            fb.TrackerStart(b)
+            return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Light):
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
@@ -335,12 +366,28 @@ class _Emitter:
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
-    def path2d(self, source_type: int, source: int, fill_rule: int) -> tuple[int, int]:
+    def path2d(self, source_type: int, source: int, n: N._Path2D) -> tuple[int, int]:
         b = self.b
+        dash = None
+        if n.dash is not None:
+            pattern = b.CreateNumpyVector(np.asarray(n.dash.pattern, dtype=np.float64))
+            fb.DashStart(b)
+            fb.DashAddCount(b, int(n.dash.count))
+            fb.DashAddRatio(b, float(n.dash.ratio))
+            fb.DashAddEqualLengths(b, bool(n.dash.equal_lengths))
+            fb.DashAddPattern(b, pattern)
+            dash = fb.DashEnd(b)
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
         fb.Path2DAddSource(b, source)
-        fb.Path2DAddFillRule(b, fill_rule)
+        # A sampled curve is a function's graph: filled non-zero whatever was asked.
+        fb.Path2DAddFillRule(b, fb.FillRule.NonZero if isinstance(n, N.SampledCurve) else n.fill_rule)
+        fb.Path2DAddJoin(b, n.join)
+        fb.Path2DAddCap(b, n.cap)
+        fb.Path2DAddMiterLimit(b, n.miter_limit)
+        fb.Path2DAddTrimMode(b, n.trim_mode)
+        if dash is not None:
+            fb.Path2DAddDash(b, dash)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
     def style(self, st: N.TextStyle) -> int:
@@ -441,6 +488,18 @@ class _Emitter:
             cue_offsets.append(fb.CueEnd(b))
 
         expr = self.expr_graph()  # after every value has been indexed
+        reads = []
+        for r in self.graph.reads:
+            if id(r.node) not in self.node_index:
+                raise ValueError(f"{r!r} reads a node that is not in this scene")
+            fb.ReadStart(b)
+            fb.ReadAddNode(b, self.node_index[id(r.node)])
+            fb.ReadAddChannel(b, N.READ_CHANNELS[r.channel])
+            fb.ReadAddProperty(b, r.property)
+            fb.ReadAddComponent(b, r.component)
+            fb.ReadAddCaptured(b, r.captured)
+            reads.append(fb.ReadEnd(b))
+        reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
         cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
@@ -452,6 +511,7 @@ class _Emitter:
         fb.CompositionAddCues(b, cues_vec)
         fb.CompositionAddBackground(b, fb.CreateVec3(b, *s.background))
         fb.CompositionAddFrameSize(b, fb.CreateVec2(b, *s.frame_size))
+        fb.CompositionAddReads(b, reads_vec)
         composition = fb.CompositionEnd(b)
 
         inputs = []
@@ -524,6 +584,17 @@ class _Emitter:
                 fb.ExprClipStart(b)
                 fb.ExprClipAddValue(b, ref)
                 ct, co = fb.ClipContent.ExprClip, fb.ExprClipEnd(b)
+            elif c.kind == "progress":
+                ref = self.expr_ref(c.expr)
+                fb.ProgressClipStart(b)
+                fb.ProgressClipAddValue(b, ref)
+                ct, co = fb.ClipContent.ProgressClip, fb.ProgressClipEnd(b)
+            elif c.kind == "warp":
+                ref = self.expr_ref(c.expr)
+                fb.WarpClipStart(b)
+                fb.WarpClipAddMap(b, ref)
+                fb.WarpClipAddSmoothHandles(b, c.smooth_handles)
+                ct, co = fb.ClipContent.WarpClip, fb.WarpClipEnd(b)
             else:
                 tt, to = self.value(c.end)
                 fb.SpringStart(b)

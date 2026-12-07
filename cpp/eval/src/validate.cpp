@@ -3,6 +3,10 @@
 #include <optional>
 #include <string_view>
 
+#include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/morph_bake.h"
+#include "palladion/eval/path_ops.h"
+#include "palladion/eval/properties.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::eval {
@@ -55,6 +59,7 @@ struct Context {
   const flatbuffers::Table* provenance = nullptr;
   std::string sink;          // "Table.field" of the enclosing baked sink, if any
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
+  std::uint32_t components = 0;  // inside a Track: its property's component count
 };
 
 /// Walks a package by the binary schema, calling `ref` on every expression it names:
@@ -69,6 +74,9 @@ class Walker {
         expr_ref_(&ir::object("palladion.schema.ExprRef")),
         node_(&ir::object("palladion.schema.Node")),
         expr_clip_(&ir::object("palladion.schema.ExprClip")),
+        progress_clip_(&ir::object("palladion.schema.ProgressClip")),
+        warp_clip_(&ir::object("palladion.schema.WarpClip")),
+        track_(&ir::object("palladion.schema.Track")),
         visit_(std::move(visit)),
         is_sink_(std::move(is_sink)) {}
 
@@ -91,12 +99,20 @@ class Walker {
         if (v >= 0) ctx.node = v;
       }
     raw_indices(o, t, ctx);
+    if (&o == track_) {
+      const auto& track = reinterpret_cast<const schema::Track&>(t);
+      const PropertyInfo* info = property_info(track.property());
+      ctx.components = info ? info->components : 0;
+    }
 
     for (const reflection::Field* f : ir::fields_by_id(o)) {
       Context c = ctx;
       c.path += "." + f->name()->str();
       if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(short_name(o)) + "." + f->name()->str();
       if (&o == expr_clip_ && f->name()->string_view() == "value") c.params = 1;  // clip-local time
+      // Progress, then the current value's components (C3 AD7).
+      if (&o == progress_clip_ && f->name()->string_view() == "value") c.params = 1 + ctx.components;
+      if (&o == warp_clip_ && f->name()->string_view() == "map") c.params = 3;  // progress, x, y
       const reflection::Type& type = *f->type();
       switch (type.base_type()) {
         case reflection::Obj: {
@@ -156,6 +172,9 @@ class Walker {
   const reflection::Object* expr_ref_;
   const reflection::Object* node_;
   const reflection::Object* expr_clip_;
+  const reflection::Object* progress_clip_;
+  const reflection::Object* warp_clip_;
+  const reflection::Object* track_;
   Visit visit_;
   SinkRule is_sink_;
 };
@@ -194,7 +213,143 @@ std::optional<std::uint32_t> runtime_input_of(const Graph& g, std::uint32_t root
   return std::nullopt;
 }
 
+// ------------------------------------------------------------------ C3's members
+
+/// Whether a node sets property `id` or a track writes it, and where.
+std::string uses_property(const schema::ScenePackage& pkg, schema::PropertyId id) {
+  const schema::Composition* comp = pkg.composition();
+  if (comp == nullptr) return {};
+  if (const auto* nodes = comp->nodes())
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (const auto* props = nodes->Get(i)->properties())
+        for (const schema::Property* p : *props)
+          if (p->id() == id) return "node " + std::to_string(i);
+  if (const auto* tracks = comp->tracks())
+    for (std::uint32_t t = 0; t < tracks->size(); ++t)
+      if (tracks->Get(t)->property() == id) return "track " + std::to_string(t);
+  return {};
+}
+
+/// Calls `visit(node index, Path2D)` on every Path2D node.
+template <class F>
+void each_path(const schema::ScenePackage& pkg, F&& visit) {
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  if (nodes == nullptr) return;
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (const schema::Path2D* p = nodes->Get(i)->kind_as_Path2D()) visit(i, *p);
+}
+
+/// Calls `visit(track, clip index, Clip)` on every clip.
+template <class F>
+void each_clip(const schema::ScenePackage& pkg, F&& visit) {
+  const auto* tracks = pkg.composition() ? pkg.composition()->tracks() : nullptr;
+  if (tracks == nullptr) return;
+  for (std::uint32_t t = 0; t < tracks->size(); ++t)
+    if (const auto* clips = tracks->Get(t)->clips())
+      for (std::uint32_t c = 0; c < clips->size(); ++c) visit(t, c, *clips->Get(c));
+}
+
+/// Refuses the property by name when the package uses it.
+bool refuse_property(const schema::ScenePackage& pkg, schema::PropertyId id, const char* owner,
+                     ir::Diagnostics& d) {
+  const std::string where = uses_property(pkg, id);
+  if (where.empty()) return true;
+  return unimplemented(d, where + ": the property " + std::string(property_info(id)->name) +
+                              " is not evaluated yet (" + owner + ")");
+}
+
+/// V1's members (C3 AD6, AD7) not evaluated yet.
+bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  const schema::Composition* comp = pkg.composition();
+  if (comp == nullptr) return true;
+  if (comp->reads() && comp->reads()->size())
+    ok = unimplemented(d, "Composition.reads: a read of another node is not evaluated yet (C3 V1, M2)") && ok;
+  if (const auto* g = comp->expr(); g && g->nodes())
+    for (std::uint32_t i = 0; i < g->nodes()->size(); ++i)
+      if (g->nodes()->Get(i)->op() == schema::ExprOp::Read) {
+        ok = unimplemented(d, "expression node " + std::to_string(i) +
+                                  ": a Read leaf is not evaluated yet (C3 V1, M2)") && ok;
+        break;
+      }
+  if (const auto* nodes = comp->nodes())
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (nodes->Get(i)->kind_type() == schema::NodeKind::Tracker) {
+        ok = unimplemented(d, "node " + std::to_string(i) + ": a Tracker is not evaluated yet (C3 V1, M2)") && ok;
+        break;
+      }
+  ok = refuse_property(pkg, schema::PropertyId::Value, "C3 V1, M2", d) && ok;
+  ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
+  ok = refuse_property(pkg, schema::PropertyId::Geometry, "C3 V1, M3", d) && ok;
+  each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
+    if (clip.content_type() == schema::ClipContent::ProgressClip)
+      ok = unimplemented(d, "track " + std::to_string(t) + ", clip " + std::to_string(c) +
+                                ": a ProgressClip is not evaluated yet (C3 V1, M3)") && ok;
+  });
+  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
+    const std::string node = "node " + std::to_string(i);
+    if (p.source_type() == schema::PathSource::ExprPath)
+      ok = unimplemented(d, node + ": an ExprPath is not evaluated yet (C3 V1, M4)") && ok;
+    if (p.join() != schema::LineJoin::Miter || p.cap() != schema::LineCap::Butt || p.miter_limit() != 4.0)
+      ok = unimplemented(d, node + ": a Path2D's join, cap and miter limit other than Miter, Butt and 4 are not "
+                                   "evaluated yet (C3 V1, M4)") && ok;
+  });
+  return ok;
+}
+
 }  // namespace
+
+bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
+  diagnostics.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"), std::move(message));
+  return false;
+}
+
+bool refuse_path_ops_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
+    if (p.dash() || p.trim_mode() != schema::TrimMode::Proportion)
+      ok = unimplemented(d, "node " + std::to_string(i) + ": a dash pattern or an arc-length trim is not evaluated "
+                                                          "yet (C3 V2)") && ok;
+  });
+  for (schema::PropertyId id : {schema::PropertyId::TrimStart, schema::PropertyId::TrimEnd,
+                                schema::PropertyId::DashOffset})
+    ok = refuse_property(pkg, id, "C3 V2", d) && ok;
+  each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
+    if (clip.content_type() == schema::ClipContent::WarpClip)
+      ok = unimplemented(d, "track " + std::to_string(t) + ", clip " + std::to_string(c) +
+                                ": a WarpClip is not evaluated yet (C3 V2)") && ok;
+  });
+  return ok;
+}
+
+bool refuse_morph_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
+    if (p.source_type() == schema::PathSource::Morph)
+      ok = unimplemented(d, "node " + std::to_string(i) + ": a Morph is not evaluated yet (C3 V2)") && ok;
+  });
+  ok = refuse_property(pkg, schema::PropertyId::MorphProgress, "C3 V2", d) && ok;
+  if (pkg.baked() && pkg.baked()->morphs() && pkg.baked()->morphs()->size())
+    ok = unimplemented(d, "Baked.morphs: a morph bake is not evaluated yet (C3 V2)") && ok;
+  return ok;
+}
+
+bool refuse_glyph_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
+  if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (nodes->Get(i)->kind_type() == schema::NodeKind::Glyph) {
+        ok = unimplemented(d, "node " + std::to_string(i) + ": a Glyph node is not evaluated yet (C3 V2)") && ok;
+        break;
+      }
+  if (pkg.baked() && pkg.baked()->typeset())
+    for (const schema::TypesetResult* r : *pkg.baked()->typeset())
+      if (r->items() && r->items()->size()) {
+        ok = unimplemented(d, "TypesetResult.items: typeset items are not evaluated yet (C3 V2)") && ok;
+        break;
+      }
+  return ok;
+}
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
   return validate_expressions(pkg, diagnostics, baked_sink_attribute);
@@ -203,6 +358,12 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
+  // C3's members not evaluated yet: each refused by name (validate.h).
+  bool members = refuse_v1_members(pkg, diagnostics);
+  members = check_path_ops(pkg, diagnostics) && members;
+  members = check_morphs(pkg, diagnostics) && members;
+  members = check_glyph_nodes(pkg, diagnostics) && members;
+  if (!members) return false;
   const Graph graph = from_schema(comp->expr());
   const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;

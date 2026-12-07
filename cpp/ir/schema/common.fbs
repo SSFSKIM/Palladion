@@ -69,5 +69,9 @@ enum PathVerb : ubyte { MoveTo = 0, LineTo = 1, QuadTo = 2, CubicTo = 3, Close =
 
 enum FillRule : ubyte { NonZero = 0, EvenOdd = 1 }
 
+/// A stroke's join and cap: a package's Path2D and a snapshot's Stroke.
+enum LineJoin : ubyte { Miter = 0, Round = 1, Bevel = 2 }
+enum LineCap : ubyte { Butt = 0, Round = 1, Square = 2 }
+
 /// How a node's colour values are interpreted (root I4).
 enum RadiometricDomain : ubyte { Inherit = 0, DisplayReferred = 1, SceneReferred = 2 }

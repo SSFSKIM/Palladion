@@ -11,7 +11,9 @@ P = fb.PropertyId
 # The identity transform, fully opaque and visible, white 2D paint with no fill
 # (Manim's VMobject), a mid-grey dielectric, a white light of unit strength, a
 # 45-degree perspective camera and an orthographic one 8 units high (Manim's frame),
-# clip planes at 0.1 and 1000 m, exposure 0 EV.
+# clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no stroke scaling, a
+# path's whole visible range, no dash offset, a morph at its source. Geometry has no
+# components: only a warp clip writes it (C3 AD8).
 UNSET: dict[int, tuple[float, ...]] = {
     P.Translation: (0.0, 0.0, 0.0),
     P.Rotation: (0.0, 0.0, 0.0, 1.0),
@@ -36,4 +38,11 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.NearClip: (0.1,),
     P.FarClip: (1000.0,),
     P.ExposureEv100: (0.0,),
+    P.Value: (0.0, 0.0),
+    P.StrokeScale: (1.0,),
+    P.TrimStart: (0.0,),
+    P.TrimEnd: (1.0,),
+    P.DashOffset: (0.0,),
+    P.MorphProgress: (0.0,),
+    P.Geometry: (),
 }
