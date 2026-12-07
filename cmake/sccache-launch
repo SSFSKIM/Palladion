@@ -1,0 +1,23 @@
+#!/bin/bash
+# The compiler cache in front of every C, C++, Objective-C++ and Rust compile
+# (cmake/Palladion.cmake): runs "$PALLADION_SCCACHE_BIN" "$@".
+#
+# bash, not sh: where sh is dash (Ubuntu) it drops every environment variable
+# whose name is not a shell identifier, and Cargo passes rustc such names
+# (CARGO_BIN_EXE_<name-with-hyphens>, which env!() reads in an integration test).
+#
+# sccache's server runs the compilers of cache misses, at the niceness it was
+# started with. A niced gate job exports PALLADION_SCCACHE_NICE=<n> (1-19), and
+# its compiles go to a server for that niceness: port + n, with its own cache
+# directory (two servers on one directory race). Only processes at that
+# niceness start it, so it and every compiler it spawns run at it, whoever else
+# builds on the machine. By hand: PALLADION_SCCACHE_NICE=10 nice -n 10 <build>.
+case "${PALLADION_SCCACHE_NICE:-}" in
+  [1-9] | 1[0-9])
+    SCCACHE_DIR="${SCCACHE_DIR}-nice${PALLADION_SCCACHE_NICE}"
+    SCCACHE_SERVER_PORT=$((SCCACHE_SERVER_PORT + PALLADION_SCCACHE_NICE))
+    export SCCACHE_DIR SCCACHE_SERVER_PORT
+    unset SCCACHE_SERVER_UDS  # it would take precedence over the port
+    ;;
+esac
+exec "$PALLADION_SCCACHE_BIN" "$@"

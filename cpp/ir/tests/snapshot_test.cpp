@@ -444,6 +444,25 @@ TEST(ValidateSnapshot, ValuesAFrameCannotShowHoldOneValue) {
   EXPECT_EQ(paths(pack(g), 4), Paths{});
 }
 
+TEST(ValidateSnapshot, ADisplayReferredDrawHoldsZeroForItsLitParameters) {
+  // Drawn unlit, a display-referred draw shows no emission, metalness or roughness.
+  S::FrameSnapshotT f = snapshot(Shape{});
+  f.tier1->draws[0]->domain = S::RadiometricDomain::DisplayReferred;  // roughness 0.5 in the fixture
+  f.tier1->draws[0]->material->metalness = 1;
+  f.tier1->draws[0]->material->emission = std::make_unique<S::Vec3f>(0, 0, -0.0f);
+  EXPECT_EQ(paths(pack(f), 4), (Paths{"tier1.draws[0].material.metalness", "tier1.draws[0].material.roughness",
+                                      "tier1.draws[0].material.emission"}));
+  f.tier1->draws[0]->material->metalness = 0;
+  f.tier1->draws[0]->material->roughness = 0;
+  f.tier1->draws[0]->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
+  EXPECT_EQ(paths(pack(f), 4), Paths{});
+  // A scene-referred draw keeps them.
+  f.tier1->draws[0]->domain = S::RadiometricDomain::SceneReferred;
+  f.tier1->draws[0]->material->roughness = 0.5f;
+  f.tier1->draws[0]->material->emission = std::make_unique<S::Vec3f>(1, 0, 0);
+  EXPECT_EQ(paths(pack(f), 4), Paths{});
+}
+
 TEST(ValidateSnapshot, AKernelGridHasAtLeastTwoSamplesAlongEachAxis) {
   S::FrameSnapshotT f = snapshot(Shape{});
   auto* k = f.tier1->draws[1]->geometry.AsKernelGeometry();

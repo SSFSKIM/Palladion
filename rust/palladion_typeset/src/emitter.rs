@@ -20,6 +20,7 @@ use mitex_parser::syntax::EnvItem;
 use mitex_parser::syntax::FormulaItem;
 use mitex_parser::syntax::SyntaxNode;
 use rowan::ast::AstNode;
+use crate::texspace::Style;
 
 /// One source-map record: Typst output bytes [t0, t1) were produced while converting the
 /// LaTeX syntax element at [l0, l1) of kind `kind`.
@@ -86,6 +87,8 @@ pub struct Converter {
     align_amp: usize,
     // where the last row strut ends: whitespace right after it is dropped
     strut_end: Option<usize>,
+    // in an amsmath matrix whose rows carry the array strut
+    matrix_strut: bool,
     // text mode: the last `'` written as ’, its source end and its place in the output,
     // so that a `'` right after it makes the pair one ” (TeX's ligature)
     last_quote: Option<(u32, usize)>,
@@ -120,6 +123,7 @@ impl Converter {
             after_text: false,
             align_amp: 0,
             strut_end: None,
+            matrix_strut: false,
             last_quote: None,
             ligatures: Vec::new(),
         }
@@ -284,7 +288,9 @@ impl Converter {
                         f.write_char(prev)?;
                         let t1 = f.buf.len() as u32;
                         if cls.is_some() {
-                            f.write_char(')')?;
+                            // as in wrap_class: a lone symbol argument would be cast to a
+                            // Symbol without a span; `#none` keeps it content, attributed
+                            f.write_str(" #none)")?;
                         }
                         let l0 = base + off as u32;
                         f.map.push(SpanRec { t0, t1, l0, l1: l0 + prev.len_utf8() as u32, kind: "Char".into() });
@@ -307,6 +313,12 @@ impl Converter {
                 // indent for itemize and enumerate
                 if self.skip_next_space {
                     self.skip_next_space = false;
+                    return Ok(());
+                }
+                if matches!(self.mode, LaTeXMode::Text) && text_edge(&elem) {
+                    // TeX's \hbox keeps a space at its start or end as glue; Typst's box
+                    // trims a paragraph's edge spaces, but not the face's no-break space
+                    f.write_char('~')?;
                     return Ok(());
                 }
                 write!(f, "{}", elem.as_token().unwrap().text())?;
@@ -361,7 +373,15 @@ impl Converter {
                 f.write_str("\\#")?;
             }
             TokenAsterisk => {
-                f.write_str("\\*")?;
+                // fontmath.ltx: in math, `*` is cmsy's '003, the asterisk operator, in the
+                // class texspace gives it (rule 5 makes it ordinary after another operator)
+                if matches!(self.mode, LaTeXMode::Math) {
+                    let at = f.buf.len();
+                    f.write_str("\u{2217} ")?;
+                    self.wrap_class(f, at, ext_key);
+                } else {
+                    f.write_str("\\*")?;
+                }
             }
             TokenAtSign => {
                 f.write_str("\\@")?;
@@ -406,7 +426,13 @@ impl Converter {
                 let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token())
                     .any(|e| !e.kind().is_trivia() && !matches!(e.kind(), ItemEnd | ItemNewLine));
                 match self.env {
-                    LaTeXEnv::Matrix => f.write_str("zws ;")?,
+                    LaTeXEnv::Matrix => {
+                        f.write_str("zws ;")?;
+                        if more && self.matrix_strut {
+                            f.write_str(ALIGN_STRUT)?;
+                            self.strut_end = Some(f.buf.len());
+                        }
+                    }
                     LaTeXEnv::Cases => {
                         f.write_str(",")?;
                         if more {
@@ -469,7 +495,20 @@ impl Converter {
                 }
             }
             ItemEnv => {
+                // amsmath's environments set their cells in text style (display for the
+                // aligned family) whatever the context (texspace). Typst sets a matrix's cells
+                // one style below the matrix's, so outside display style the environment is
+                // set in display style. (smallmatrix, \scriptstyle in any context, keeps its
+                // own form; texspace records no style for it.)
+                let lift = matches!(self.mode, LaTeXMode::Math)
+                    && self.tex.style.contains_key(&u32::from(elem.text_range().start()));
+                if lift {
+                    f.write_str("display(")?;
+                }
                 self.convert_env(f, elem, spec)?;
+                if lift {
+                    f.write_str(") ")?;
+                }
             }
             ItemTypstCode => {
                 write!(f, "{}", elem.as_node().unwrap().text())?;
@@ -726,11 +765,15 @@ impl Converter {
             .ok_or_else(|| format!("unknown command: \\{}", name))?;
         // typst alias name
         let typst_name = cmd_shape.alias.as_deref().unwrap_or(name);
+        if self.composite(f, name, elem.text_range().start().into())? {
+            return Ok(());
+        }
         // S2: Typst's predefined operators are detached content; emit them as `op(...)`
         // calls so their glyphs carry a span in the equation file.
         if matches!(self.mode, LaTeXMode::Math) {
             if let Some((text, limits)) = typst_op(typst_name) {
-                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                let style = self.style(elem.text_range().start().into());
+                write_op(f, text, limits, style, None)?;
                 return Ok(());
             }
         }
@@ -982,15 +1025,70 @@ impl Converter {
         Ok(())
     }
 
-    /// amsmath's `\;` padding of `\iff`-style relations: the space before the atom, as
-    /// `texspace` sized it (explicit plus TeX's automatic spacing); returns the space after.
+    /// Symbols LaTeX composes from several characters, emitted as it composes them, every
+    /// piece written here so that it keeps the command's span: the ellipses (`texspace`'s
+    /// `Dots`) and the long arrows. Returns Ok(true) when handled.
+    fn composite(&mut self, f: &mut Out, name: &str, key: u32) -> Result<bool, ConvertError> {
+        if !matches!(self.mode, LaTeXMode::Math) {
+            return Ok(false);
+        }
+        let h = |f: &mut Out, w: f64| if w != 0.0 { write!(f, "#h({w:.6}em) ") } else { Ok(()) };
+        let piece = |f: &mut Out, c: char| {
+            let c = if c == '.' { "\\.".to_string() } else { c.to_string() };
+            write!(f, "pldnclass(\"normal\", {c} #none)")
+        };
+        if let Some(d) = self.tex.dots.get(&key).copied() {
+            f.write_str("pldnclass(\"normal\", ")?;
+            for i in 0..3 {
+                if i > 0 {
+                    write!(f, " ")?;
+                    h(f, d.inner)?;
+                }
+                piece(f, d.dot)?;
+            }
+            f.write_str(") ")?;
+            return Ok(true);
+        }
+        if name == "bmod" {
+            // amsmath's \bmod: "mod" in \operator@font as a binary atom; its kerns and
+            // skips are texspace's pads
+            f.write_str("pldnclass(\"binary\", ")?;
+            write_op(f, "mod", false, self.style(key), None)?;
+            f.write_str(") ")?;
+            return Ok(true);
+        }
+        if let Some(pieces) = long_arrow(name) {
+            f.write_str("pldnclass(\"relation\", ")?;
+            for (i, c) in pieces.chars().enumerate() {
+                if i > 0 {
+                    // \joinrel: \mathrel{\mkern-3mu}
+                    write!(f, " #h({:.6}em) ", -3.0 / 18.0 * self.style(key).mu())?;
+                }
+                piece(f, c)?;
+            }
+            f.write_str(") ")?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// The TeX style `texspace` found a command in (display or text when it records none).
+    fn style(&self, key: u32) -> Style {
+        self.tex.style.get(&key).copied().unwrap_or(Style::T)
+    }
+
+    /// An atom's own explicit spaces (amsmath's `\;` around `\iff`, the `\dots` family's
+    /// `\!` and `\,`): the space before it, as `texspace` sized it (explicit plus TeX's
+    /// automatic spacing); returns the space after.
     fn pad_before(&mut self, f: &mut Out, key: u32) -> Result<Option<f64>, ConvertError> {
         if !matches!(self.mode, LaTeXMode::Math) {
             return Ok(None);
         }
         let Some(&(before, after)) = self.tex.pad.get(&key) else { return Ok(None) };
-        write!(f, "#h({before:.6}em) ")?;
-        Ok(Some(after))
+        if let Some(before) = before {
+            write!(f, "#h({before:.6}em) ")?;
+        }
+        Ok(after)
     }
 
     fn pad_after(&mut self, f: &mut Out, after: Option<f64>) -> Result<(), ConvertError> {
@@ -1037,6 +1135,7 @@ impl Converter {
         &mut self,
         f: &mut Out,
         name: &str,
+        key: u32,
         args: &[LatexSyntaxElem],
         spec: &CommandSpec,
     ) -> Result<bool, ConvertError> {
@@ -1092,7 +1191,8 @@ impl Converter {
             // amsmath's \big family: a delimiter of a fixed size with the class its name
             // sets (\big is braced, so ordinary), emitted natively so that the delimiter
             // keeps its span. Sizes as mitex's scope sets them (1.2, 1.8, 2.4 and 3 em,
-            // cmex's four big sizes).
+            // cmex's four big sizes). amsmath measures them in \hbox{$…$}, text style, so in a
+            // script they keep the text size: Typst's `inline` sets the delimiter at it.
             _ if crate::texspace::big_delimiter(name) && cargs.len() == 1 => {
                 let size = match name.trim_end_matches(['l', 'r', 'm']) {
                     "big" => "1.2em",
@@ -1108,9 +1208,10 @@ impl Converter {
                 };
                 // The `#none` keeps the delimiter's span: Typst detaches the span of a
                 // delimiter that is an lr's whole body.
-                write!(f, "pldnclass(\"{class}\", pldnlr(size: #{size}, ")?;
+                let script = self.style(key) != Style::T;
+                write!(f, "pldnclass(\"{class}\", {}pldnlr(size: #{size}, ", if script { "inline(" } else { "" })?;
                 self.convert(f, rowan::NodeOrToken::Node(cargs[0].clone()), spec)?;
-                f.write_str(" #none)) ")?;
+                f.write_str(if script { " #none))) " } else { " #none)) " })?;
                 Ok(true)
             }
             // braket's \bra, \ket, \braket (fixed size) and \Bra, \Ket, \Braket (sized),
@@ -1180,7 +1281,25 @@ impl Converter {
             .filter(|node| node.kind() != LatexSyntaxKind::ClauseCommandName)
             .collect::<Vec<_>>();
 
-        if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, &args, spec)? {
+        if matches!(self.mode, LaTeXMode::Math) && self.try_native(f, name, elem.text_range().start().into(), &args, spec)? {
+            return Ok(());
+        }
+        // \operatorname{letters}: set as the named operators are (amsopn.sty: the letters in
+        // \operator@font, spaces ignored); anything else in the argument keeps mitex's form
+        if matches!(self.mode, LaTeXMode::Math) && matches!(name, "operatorname" | "operatorname*") {
+            if let [arg] = &args.iter().filter(|a| a.kind() == LatexSyntaxKind::ClauseArgument).collect::<Vec<_>>()[..] {
+                if let Some(letters) = operator_letters(arg) {
+                    let style = self.style(elem.text_range().start().into());
+                    let text: String = letters.iter().map(|&(c, _)| c).collect();
+                    let src: Vec<u32> = letters.iter().map(|&(_, at)| at).collect();
+                    write_op(f, &text, name.ends_with('*'), style, Some(&src))?;
+                    return Ok(());
+                }
+            }
+        }
+        if !args.iter().any(|a| a.kind() == LatexSyntaxKind::ClauseArgument)
+            && self.composite(f, name, elem.text_range().start().into())?
+        {
             return Ok(());
         }
 
@@ -1192,7 +1311,8 @@ impl Converter {
         if matches!(self.mode, LaTeXMode::Math) {
             let alias = cmd_shape.alias.as_deref().unwrap_or(name);
             if let (Some((text, limits)), ArgShape::Right { pattern: ArgPattern::None }) = (typst_op(alias), arg_shape) {
-                write!(f, "op(#[{}], limits: #{}) ", text, limits)?;
+                let style = self.style(elem.text_range().start().into());
+                write_op(f, text, limits, style, None)?;
                 return Ok(());
             }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
@@ -1301,6 +1421,9 @@ impl Converter {
                 }
             }
             f.write_char(';')?;
+            // TeX ignores spaces in math: none after the text box either (converting its
+            // argument cleared the flag set before it)
+            self.after_text = matches!(self.mode, LaTeXMode::Math);
         }
 
         // hack for \substack{abc \\ bcd}
@@ -1386,6 +1509,11 @@ impl Converter {
             let aligned = matches!(env_kind, LaTeXEnv::Math) && matches!(typst_name, "aligned" | "alignedat");
             let fence = tex_fence(name);
             let prev_amp = std::mem::replace(&mut self.align_amp, 0);
+            // amsmath's matrices are arrays: every row carries \@arstrut (0.7 and 0.3 of
+            // the baselineskip, \arraystretch 1) and rows abut
+            let strut_rows = matches!(env_kind, LaTeXEnv::Matrix)
+                && matches!(name.trim_end_matches('*'), "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix");
+            let prev_strut = std::mem::replace(&mut self.matrix_strut, strut_rows);
             if aligned {
                 // (paragraph-line edges at the bounds, so the first and last rows keep
                 // their strut's height and depth)
@@ -1407,6 +1535,11 @@ impl Converter {
                 if matches!(env_kind, LaTeXEnv::Matrix) {
                     // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
                     f.write_str("column-gap: #1em, ")?;
+                }
+                if strut_rows {
+                    f.write_str("row-gap: #0em, ")?;
+                    f.write_str(ALIGN_STRUT)?;
+                    self.strut_end = Some(f.buf.len());
                 }
                 if matches!(env_kind, LaTeXEnv::Cases) {
                     f.write_str("gap: #0em, ")?;
@@ -1437,6 +1570,7 @@ impl Converter {
                 write!(f, " {right})")?;
             }
             self.align_amp = prev_amp;
+            self.matrix_strut = prev_strut;
 
             self.exit_env(prev);
 
@@ -1727,6 +1861,42 @@ fn tex_fence(env: &str) -> Option<(&'static str, &'static str)> {
 
 /// An argument's text without its delimiters (`{x}`, `[x]`); malformed input such as a
 /// one-character argument yields what is left rather than panicking.
+/// A space at the start or end of a text-mode argument (`\text{ yes}`, `\text{yes }`): no
+/// element but braces before it, or after it, up to the argument.
+fn text_edge(elem: &LatexSyntaxElem) -> bool {
+    use LatexSyntaxKind::*;
+    let edge = |forward: bool| {
+        let mut cur = elem.clone();
+        loop {
+            let sib = if forward { cur.next_sibling_or_token() } else { cur.prev_sibling_or_token() };
+            if sib.is_some_and(|s| !matches!(s.kind(), TokenLBrace | TokenRBrace)) {
+                return false;
+            }
+            match cur.parent() {
+                Some(p) if p.kind() == ClauseArgument => return true,
+                Some(p) => cur = LatexSyntaxElem::Node(p),
+                None => return false,
+            }
+        }
+    };
+    edge(false) || edge(true)
+}
+
+/// LaTeX's long arrows (fontmath.ltx, amsmath.sty): relations joined by `\joinrel`,
+/// `\relbar` being a minus and `\Relbar` an equals sign, each set as a relation.
+/// amsmath's `\iff`, `\implies` and `\impliedby` pad these with `\;` (texspace).
+fn long_arrow(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "longrightarrow" => "\u{2212}\u{2192}",
+        "Longrightarrow" | "implies" => "=\u{21D2}",
+        "longleftarrow" => "\u{2190}\u{2212}",
+        "Longleftarrow" | "impliedby" => "\u{21D0}=",
+        "longleftrightarrow" => "\u{2190}\u{2192}",
+        "Longleftrightarrow" | "iff" => "\u{21D0}\u{21D2}",
+        _ => return None,
+    })
+}
+
 fn unbrace(s: &str) -> &str {
     let s = s.strip_prefix(['{', '[']).unwrap_or(s);
     s.strip_suffix(['}', ']']).unwrap_or(s)
@@ -1761,6 +1931,96 @@ fn typst_sym_char_raw(name: &str) -> Option<&'static str> {
     let codex::Def::Module(sym) = codex::ROOT.get("sym")?.def else { return None };
     let codex::Def::Symbol(s) = sym.get(head)?.def else { return None };
     s.get(codex::ModifierSet::from_raw_dotted(rest)).map(|(c, _)| c)
+}
+
+/// A named operator as upright letters, each a glyph of the math font, so in scripts each
+/// takes its script variant (cmr7 and cmr5 in TeX) as a text run would not. A space is
+/// `\,`, as amsopn.sty spells `\liminf` (`lim\,inf`). Between letters, the kern of the
+/// roman font of the style (TeX's rule 14 kerns adjacent characters of one font in math
+/// too): [`roman_kern`]. `src`, when the letters were typed (`\operatorname{…}`), gives
+/// each letter's source offset, and each glyph is attributed to its own letter (FD13);
+/// a named operator's letters keep the command's span.
+fn write_op(f: &mut Out, text: &str, limits: bool, style: Style, src: Option<&[u32]>) -> fmt::Result {
+    f.write_str("op(upright(")?;
+    let mut n = 0;
+    for (i, word) in text.split(' ').enumerate() {
+        if i > 0 {
+            write!(f, "#h({:.6}em) ", 3.0 / 18.0 * style.mu())?;
+        }
+        let mut prev = None;
+        for c in word.chars() {
+            if let Some(k) = prev.and_then(|p| roman_kern(style, p, c)) {
+                write!(f, "#h({k}em) ")?;
+            }
+            let t0 = f.buf.len() as u32;
+            f.write_char(c)?;
+            if let Some(&l0) = src.and_then(|s| s.get(n)) {
+                f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1: l0 + c.len_utf8() as u32, kind: "Char".into() });
+            }
+            f.write_char(' ')?;
+            n += 1;
+            prev = Some(c);
+        }
+    }
+    write!(f, "), limits: #{limits}) ")
+}
+
+/// The kern between two letters in the roman font of `style`, in em of its size: at text
+/// size Palladion Text's (cmr10's), in scripts cmr7's and cmr5's (`tftopl`, written to
+/// `fonts/operator-kerns.tsv` by `make_palladion_math.py`).
+fn roman_kern(style: Style, l: char, r: char) -> Option<f64> {
+    static TABLE: std::sync::OnceLock<std::collections::HashMap<(u8, char, char), f64>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut t = std::collections::HashMap::new();
+        let rows = |text: &'static str| text.lines().filter(|l| !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>());
+        for r in rows(include_str!("../fonts/PalladionText-kerns.tsv")) {
+            if let [ "Regular", l, rt, k] = r[..] {
+                if let (Some(a), Some(b)) = (single_letter(l), single_letter(rt)) {
+                    t.insert((10, a, b), k.parse::<f64>().unwrap() / 1000.0);
+                }
+            }
+        }
+        for r in rows(include_str!("../fonts/operator-kerns.tsv")) {
+            if let [size, l, rt, k] = r[..] {
+                if let (Some(a), Some(b)) = (single_letter(l), single_letter(rt)) {
+                    t.insert((size.parse().unwrap(), a, b), k.parse::<f64>().unwrap() / 1000.0);
+                }
+            }
+        }
+        t
+    });
+    let size = match style {
+        Style::D | Style::T => 10,
+        Style::S => 7,
+        Style::SS => 5,
+    };
+    table.get(&(size, l, r)).copied()
+}
+
+/// The letters, each with its source offset, of an argument made only of letters and
+/// spaces (a braced group or a single letter), or `None`.
+fn operator_letters(arg: &LatexSyntaxElem) -> Option<Vec<(char, u32)>> {
+    let node = arg.as_node()?;
+    let mut letters = Vec::new();
+    for t in node.descendants_with_tokens().filter_map(|x| x.into_token()) {
+        match t.kind() {
+            LatexSyntaxKind::TokenLBrace | LatexSyntaxKind::TokenRBrace | LatexSyntaxKind::TokenWhiteSpace => {}
+            LatexSyntaxKind::TokenWord if t.text().chars().all(|c| c.is_ascii_alphabetic()) => {
+                let at: u32 = t.text_range().start().into();
+                letters.extend(t.text().char_indices().map(|(i, c)| (c, at + i as u32)));
+            }
+            _ => return None,
+        }
+    }
+    (!letters.is_empty()).then_some(letters)
+}
+
+fn single_letter(s: &str) -> Option<char> {
+    let mut it = s.chars();
+    match (it.next(), it.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => Some(c),
+        _ => None,
+    }
 }
 
 /// Typst's predefined math operators (typst-library math/op.rs): name -> (text, limits).

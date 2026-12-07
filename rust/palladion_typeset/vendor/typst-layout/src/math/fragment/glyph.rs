@@ -78,9 +78,24 @@ impl GlyphFragment {
 
         match action {
             Action::Stretch { axis, target, short_fall } => {
-                glyph.stretch(engine, target, short_fall, axis);
-                if axis == Axis::Y {
-                    glyph.center_on_axis();
+                // Palladion: TeX's var_delimiter (tex.web §707-708) tries a delimiter's small
+                // character at the current size and then at each larger size up to text size
+                // before any large variant: in a script a parenthesis that cmr7's does not
+                // cover is cmr10's (1 em) before cmex7's 1.26 em. Typst went straight to the
+                // variants at the script's scale.
+                let larger = (axis == Axis::Y && glyph.stretch_advance(axis) < target - short_fall)
+                    .then(|| Self::larger_small(engine, text, styles, class, props, target - short_fall))
+                    .flatten();
+                if let Some(mut larger) = larger {
+                    // centred on the axis of the current style, as TeX centres it
+                    let axis = glyph.item.font.math().axis_height.at(glyph.item.size);
+                    larger.center_on(axis);
+                    glyph = larger;
+                } else {
+                    glyph.stretch(engine, target, short_fall, axis);
+                    if axis == Axis::Y {
+                        glyph.center_on_axis();
+                    }
                 }
             }
             Action::WarnBothAxes => {
@@ -98,6 +113,33 @@ impl GlyphFragment {
         }
 
         Some(glyph)
+    }
+
+    /// Palladion: the delimiter's small character at a size above the script's (script,
+    /// then text, from scriptscript; text from script) that covers `short_target`.
+    fn larger_small(
+        engine: &mut Engine,
+        text: &str,
+        styles: StyleChain,
+        class: MathClass,
+        props: &MathProperties,
+        short_target: Abs,
+    ) -> Option<GlyphFragment> {
+        let sizes: &[MathSize] = match props.size {
+            MathSize::ScriptScript => &[MathSize::Script, MathSize::Text],
+            MathSize::Script => &[MathSize::Text],
+            MathSize::Display | MathSize::Text => &[],
+        };
+        for &size in sizes {
+            let style = EquationElem::size.set(size).wrap();
+            let styles = styles.chain(&style);
+            let feats = features(styles);
+            let Some(glyph) = Self::base(engine.world, styles, &feats, text, class, size) else { continue };
+            if short_target <= glyph.stretch_advance(Axis::Y) {
+                return Some(glyph.with_span(props.span));
+            }
+        }
+        None
     }
 
     #[comemo::memoize]
@@ -336,6 +378,14 @@ impl GlyphFragment {
     /// on the axis.
     pub fn center_on_axis(&mut self) {
         self.align_on_axis(VAlignment::Horizon);
+    }
+
+    /// Palladion: centre the glyph on the given axis height.
+    fn center_on(&mut self, axis: Abs) {
+        let h = self.size.y;
+        self.align += self.baseline();
+        self.baseline = Some(VAlignment::Horizon.inv().position(h + axis * 2.0));
+        self.align -= self.baseline();
     }
 
     /// Vertically adjust the fragment's frame so that it is aligned
