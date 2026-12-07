@@ -76,3 +76,22 @@ def request(
         return Response(r.status, {k.lower(): v for k, v in r.getheaders()}, data)
     finally:
         conn.close()
+
+
+def journal_bytes(r: Response) -> bytes:
+    """The reply as received: status line, headers, blank line, body."""
+    head = f"HTTP/1.1 {r.status}\r\n" + "".join(f"{k}: {v}\r\n" for k, v in r.headers.items() if k != "set-cookie")
+    return head.encode("latin-1") + b"\r\n" + r.body
+
+
+def parse_journal(data: bytes) -> tuple[int, dict[str, str], bytes]:
+    head, sep, body = data.partition(b"\r\n\r\n")
+    if not sep:
+        raise ValueError("not a journaled HTTP reply")
+    lines = head.decode("latin-1").split("\r\n")
+    status = int(lines[0].split()[1])
+    headers = {}
+    for line in lines[1:]:
+        k, _, v = line.partition(": ")
+        headers[k.lower()] = v
+    return status, headers, body

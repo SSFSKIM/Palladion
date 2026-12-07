@@ -60,7 +60,7 @@ from .base import (
     Running,
     View,
 )
-from .http import NeverOpened, ReplyLost, Response, request
+from .http import NeverOpened, ReplyLost, Response, journal_bytes, parse_journal, request
 
 PROVIDER = "openrouter"
 API = "https://openrouter.ai/api/v1"
@@ -83,25 +83,6 @@ FAILED_STATES = frozenset({"failed", "cancelled"})
 
 def api_base() -> str:
     return (os.environ.get("PALLADION_OPENROUTER_API") or API).rstrip("/")
-
-
-def journal_bytes(r: Response) -> bytes:
-    """The reply as received: status line, headers, blank line, body."""
-    head = f"HTTP/1.1 {r.status}\r\n" + "".join(f"{k}: {v}\r\n" for k, v in r.headers.items() if k != "set-cookie")
-    return head.encode("latin-1") + b"\r\n" + r.body
-
-
-def parse_journal(data: bytes) -> tuple[int, dict[str, str], bytes]:
-    head, sep, body = data.partition(b"\r\n\r\n")
-    if not sep:
-        raise ValueError("not a journaled HTTP reply")
-    lines = head.decode("latin-1").split("\r\n")
-    status = int(lines[0].split()[1])
-    headers = {}
-    for line in lines[1:]:
-        k, _, v = line.partition(": ")
-        headers[k.lower()] = v
-    return status, headers, body
 
 
 def _json(body: bytes) -> Any:

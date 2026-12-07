@@ -1,0 +1,400 @@
+"""ElevenLabs speech (C6-D11): ``POST /v1/text-to-speech/{voice}/with-timestamps``.
+
+Behaviour measured by ``S4`` and in M3 (docs/doperpowers/ledgers/2026-12-05-p1-c6-ledger.md):
+
+- **Synchronous.** The reply carries the audio (``audio_base64``, here raw
+  ``pcm_24000``), the per-character ``alignment`` that maps one-to-one onto the
+  request text, and the headers ``request-id``, ``history-item-id`` and
+  ``character-cost`` (the credits charged). It is journaled as received (status line,
+  headers, body) before anything reads it.
+- **Recovery through speech history** (C6-D9). There is no client-chosen id; a lost
+  reply is found again in ``GET /v1/history`` by exact text, voice, model and output
+  format, inside the time window of the call, and bound only when exactly one item
+  matches. History keeps the audio (``/audio`` returns the delivered PCM byte for
+  byte) and the alignment, but its ``character_end_times_seconds`` holds each
+  character's *duration*, not its end: ends are rebuilt as start + duration (exactly
+  the reply's ends on every character measured). The recovered entry's alignment blob
+  is the history item as delivered, and its cost is the item's character count change.
+  Nothing found is no proof that nothing was created: the attempt stays
+  ``UNKNOWN_PENDING_RECONCILE`` for a person.
+- **Word timestamps** come from the provider's ``alignment`` (never
+  ``normalized_alignment``) when the model's are usable and map onto the text with
+  every word inside the audio; otherwise from forced alignment (``align``), which
+  ``eleven_v3`` always takes.
+
+Status mapping at submit: ``2xx`` is a reply; a ``4xx`` other than ``408`` (``401``/
+``403`` scope, ``422`` validation, ``429`` concurrency) proves nothing was created;
+``5xx``, ``408``, a timeout or a reset after sending is an unknown outcome; a
+connection that never opened proves nothing was created.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import os
+import re
+import uuid
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+from urllib.parse import quote, urlencode
+
+from .. import faults
+from ..blobstore.local import BlobStore
+from ..formats.capabilities import DEFAULT as CAPABILITIES
+from ..formats.speech import pcm_to_wav, speech_media, words_from_alignment
+from .base import (
+    Ambiguous,
+    Call,
+    Cost,
+    Delivery,
+    Failed,
+    Found,
+    ModelSpec,
+    NotCreated,
+    OutcomeUnknown,
+    Ready,
+    Running,
+    View,
+)
+from .http import (
+    NeverOpened,
+    ReplyLost,
+    Response,
+    journal_bytes,
+    parse_journal,
+    request,
+)
+
+PROVIDER = "elevenlabs"
+API = "https://api.elevenlabs.io"
+RECOVERY_HISTORY = "history"  # recovery class: speech history, by exact text, voice, model and time window
+# Reserve per character: an upper bound. S4 was billed 1 credit per character on multilingual v2 (0.5 on
+# flash); M3 was billed 55 credits for 137 characters (the character-cost header, the history item's count
+# change and the subscription's count all agree). Settled from character-cost.
+MODELS_PER_CHAR = {"eleven_multilingual_v2": Decimal(1), "eleven_flash_v2_5": Decimal("0.5"), "eleven_v3": Decimal(1)}
+# language_code is refused or ignored by these (the provider's API reference: not supported on multilingual v2).
+NO_LANGUAGE_CODE = frozenset({"eleven_multilingual_v2"})
+SPEC_KEYS = frozenset({"provider", "model", "voice", "text", "language", "seed", "settings", "timestamps"})
+DECIMAL_SETTINGS = frozenset({"stability", "similarity_boost", "style", "speed"})
+BOOL_SETTINGS = frozenset({"use_speaker_boost"})
+MAX_PROCESSING_S = 300  # S4: 1.3 s for 882 characters; generous for the longest request
+WINDOW_SLACK_S = 120  # clock difference between this host and the provider's history timestamps
+MAX_HISTORY_PAGES = 10
+VOICE_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
+
+
+def api_base() -> str:
+    return (os.environ.get("PALLADION_ELEVENLABS_API") or API).rstrip("/")
+
+
+def _json(body: bytes) -> Any:
+    return json.loads(body, parse_float=Decimal)
+
+
+def _snippet(body: bytes) -> str:
+    try:
+        detail = json.loads(body).get("detail")
+        if isinstance(detail, dict):
+            return f"{detail.get('status') or detail.get('code')}: {detail.get('message')}"[:300]
+        if detail:
+            return str(detail)[:300]
+    except (ValueError, AttributeError):
+        pass
+    return body[:300].decode("utf-8", "replace")
+
+
+def member_bytes(body: bytes, *path: str) -> bytes:
+    """The exact bytes of a member's value in a JSON object (``path`` names nested members).
+
+    The alignment is stored as delivered: this slices it out of the reply rather than
+    re-serializing a parsed copy. The last occurrence of a duplicated key wins, as in
+    ``json.loads``.
+    """
+    s = body.decode("utf-8")
+    dec = json.JSONDecoder()
+    ws = re.compile(r"[ \t\n\r]*")
+    lo, hi = 0, len(s)
+    for key in path:
+        i = ws.match(s, lo).end()
+        if s[i] != "{":
+            raise ValueError(f"not an object where {key!r} is looked up")
+        i = ws.match(s, i + 1).end()
+        found = None
+        while s[i] != "}":
+            k, i = dec.raw_decode(s, i)
+            i = ws.match(s, i).end()
+            if s[i] != ":":
+                raise ValueError("malformed object")
+            i = ws.match(s, i + 1).end()
+            _, end = dec.raw_decode(s, i)
+            if k == key:
+                found = (i, end)
+            i = ws.match(s, end).end()
+            if s[i] == ",":
+                i = ws.match(s, i + 1).end()
+        if found is None:
+            raise KeyError(key)
+        lo, hi = found
+    return s[lo:hi].encode("utf-8")
+
+
+def _sample_rate(rendition: Mapping[str, Any]) -> int:
+    fmt = rendition["output_format"]
+    if not fmt.startswith("pcm_"):
+        raise ValueError(f"output format {fmt!r}: the blob is PCM under a WAV header")
+    return int(fmt[4:])
+
+
+def _epoch(at: str) -> float:
+    return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+class ElevenLabsSpeech:
+    """``eleven_multilingual_v2``, ``eleven_flash_v2_5`` and ``eleven_v3``: synchronous; recovery through history."""
+
+    provider = PROVIDER
+    MODELS: Mapping[tuple[str, str], ModelSpec] = MappingProxyType({
+        (PROVIDER, m): ModelSpec(
+            capabilities=CAPABILITIES[(PROVIDER, m)], recovery=RECOVERY_HISTORY, asynchronous=False,
+            max_in_flight=2,  # S4: a third concurrent request gets 429 concurrent_limit_exceeded
+            max_processing_s=MAX_PROCESSING_S,
+        )
+        for m in MODELS_PER_CHAR
+    })
+
+    def __init__(self, store: BlobStore, key_file: str | os.PathLike[str], account_label: str | None):
+        self.store = store
+        self.key_file = Path(key_file).expanduser()
+        self.account_label = account_label
+        self.account = account_label or PROVIDER + ":" + hashlib.sha256(self._key().encode()).hexdigest()[:12]
+
+    def _key(self) -> str:
+        return self.key_file.read_text().strip()  # read where it is used; never logged
+
+    def _get(self, path: str, timeout: float = 120.0) -> Response:
+        return request("GET", api_base() + path, headers={"xi-api-key": self._key()}, timeout=timeout)
+
+    # --- the six operations ----------------------------------------------------------
+
+    def capabilities(self) -> Mapping[tuple[str, str], ModelSpec]:
+        return self.MODELS
+
+    def reserve_estimate(self, call: Call) -> Cost:
+        return Cost(str(math.ceil(MODELS_PER_CHAR[call.model] * len(call.spec["text"]))), "credits")
+
+    def body(self, call: Call) -> dict:
+        """The request body (the voice and output format go in the URL)."""
+        spec = call.spec
+        extra = sorted(set(spec) - SPEC_KEYS)
+        if extra:  # never send a request that silently drops what the spec asks for
+            raise NotCreated(f"{call.model}: spec keys this adapter does not send: {', '.join(extra)}")
+        if not VOICE_ID.match(spec["voice"]):
+            raise NotCreated(f"malformed voice id {spec['voice']!r}")
+        body: dict[str, Any] = {"text": spec["text"], "model_id": call.model}
+        if "seed" in spec:
+            body["seed"] = spec["seed"]
+        if "language" in spec and call.model not in NO_LANGUAGE_CODE:
+            body["language_code"] = spec["language"]
+        settings = spec.get("settings") or {}
+        unknown = sorted(set(settings) - DECIMAL_SETTINGS - BOOL_SETTINGS)
+        if unknown:
+            raise NotCreated(f"voice settings this adapter does not send: {', '.join(unknown)}")
+        if settings:
+            vs: dict[str, Any] = {}
+            for k, v in settings.items():
+                if k in BOOL_SETTINGS:
+                    if not isinstance(v, bool):
+                        raise NotCreated(f"voice setting {k} is a boolean")
+                    vs[k] = v
+                else:
+                    try:
+                        if not isinstance(v, str):
+                            raise TypeError
+                        vs[k] = float(Decimal(v))  # the wire takes a JSON number; identity keeps the decimal string
+                    except (ArithmeticError, TypeError, ValueError):
+                        raise NotCreated(f"voice setting {k} is a decimal string, got {v!r}") from None
+            body["voice_settings"] = vs
+        return body
+
+    def submit(self, call: Call) -> bytes:
+        body = json.dumps(self.body(call)).encode()
+        query = urlencode({"output_format": call.rendition["output_format"]})
+        url = f"{api_base()}/v1/text-to-speech/{quote(call.spec['voice'])}/with-timestamps?{query}"
+        try:
+            r = request("POST", url, headers={"xi-api-key": self._key(), "Content-Type": "application/json"},
+                        body=body, timeout=MAX_PROCESSING_S, sent_point="elevenlabs:sent")
+        except NeverOpened as e:
+            raise NotCreated(f"connection never opened: {e}") from None
+        except ReplyLost as e:
+            raise OutcomeUnknown(str(e)) from None
+        faults.point("elevenlabs:replied")  # the reply is here and not yet journaled: a kill discards it unread
+        if 200 <= r.status < 300:
+            return journal_bytes(r)
+        if 400 <= r.status < 500 and r.status != 408:
+            raise NotCreated(f"HTTP {r.status} at submit: {_snippet(r.body)}")
+        raise OutcomeUnknown(f"HTTP {r.status} at submit: {_snippet(r.body)}")
+
+    def _reply(self, view: View) -> tuple[dict[str, str], bytes, dict] | None:
+        """The journaled reply ``(headers, body, parsed)`` when it carries audio and an alignment."""
+        if view.journal is None:
+            return None
+        try:
+            status, headers, body = parse_journal(view.journal)
+            reply = _json(body)
+            if not (200 <= status < 300 and isinstance(reply, dict) and isinstance(reply.get("audio_base64"), str)):
+                return None
+        except (ValueError, KeyError, TypeError, IndexError):
+            return None
+        return headers, body, reply
+
+    def poll(self, view: View) -> Running | Ready | Failed | Ambiguous:
+        got = self._reply(view)
+        if got is not None:
+            headers = got[0]
+            return Ready({k: headers[k] for k in ("request-id", "history-item-id") if headers.get(k)})
+        item_id = view.provider_ids.get("history-item-id")
+        if item_id is None:
+            return Ambiguous("the reply carries no audio")
+        r = self._get(f"/v1/history/{quote(item_id)}")
+        if r.status != 200:
+            raise OSError(f"elevenlabs /v1/history/{item_id}: HTTP {r.status}")
+        state = _json(r.body).get("state")
+        if state == "created":
+            return Ready({"history-item-id": item_id})
+        if state == "processing":
+            return Running({"history-item-id": item_id})
+        return Ambiguous(f"history item {item_id} is {state!r}")  # deleted: charged, and only a person can say lost
+
+    def fetch(self, view: View) -> Delivery:
+        call = view.call
+        rate = _sample_rate(call.rendition)
+        got = self._reply(view)
+        if got is not None:
+            headers, body, reply = got
+            pcm = base64.b64decode(reply["audio_base64"], validate=True)
+            alignment_bytes = member_bytes(body, "alignment") if reply.get("alignment") is not None else None
+            alignment = reply.get("alignment")
+            ends_are_durations = False
+            cost = headers.get("character-cost")
+            ids = {k: headers[k] for k in ("request-id", "history-item-id") if headers.get(k)}
+        else:  # recovered: the audio and the alignment from speech history
+            item_id = view.provider_ids["history-item-id"]
+            r = self._get(f"/v1/history/{quote(item_id)}")
+            if r.status != 200:
+                raise OSError(f"elevenlabs /v1/history/{item_id}: HTTP {r.status}")
+            item = _json(r.body)
+            a = self._get(f"/v1/history/{quote(item_id)}/audio", timeout=600)
+            if a.status != 200:
+                raise OSError(f"elevenlabs /v1/history/{item_id}/audio: HTTP {a.status}")
+            if item.get("output_format") != call.rendition["output_format"]:
+                raise OSError(f"history item {item_id} is {item.get('output_format')!r}, not {call.rendition['output_format']!r}")
+            pcm = a.body
+            alignment_bytes = r.body  # the history item as delivered
+            alignment = (item.get("alignments") or {}).get("alignment")
+            ends_are_durations = True
+            cost = str(item["character_count_change_to"] - item["character_count_change_from"])
+            ids = {"history-item-id": item_id, "source": "history"}
+            if item.get("request_id"):
+                ids["request-id"] = item["request_id"]
+        if cost is None or not cost.isdigit():
+            raise OSError(f"no character cost for this call (got {cost!r})")
+        media = speech_media(len(pcm), rate)
+        speech, alignment_out = self._timestamps(call, pcm, rate, media, alignment, ends_are_durations, alignment_bytes)
+        return Delivery(media=media, cost=Cost(cost, "credits"), provider_ids=ids, data=pcm_to_wav(pcm, rate),
+                        alignment=alignment_out, speech=speech)
+
+    def _timestamps(self, call: Call, pcm: bytes, rate: int, media: Mapping[str, Any], alignment: Any,
+                    ends_are_durations: bool, alignment_bytes: bytes | None) -> tuple[dict, bytes]:
+        """The provider's words when usable (C6-D11), else forced alignment's."""
+        text = call.spec["text"]
+        wanted = call.spec.get("timestamps", "provider")
+        usable = wanted == "provider" and self.MODELS[(PROVIDER, call.model)].capabilities.provider_timestamps
+        if usable and isinstance(alignment, dict) and alignment_bytes is not None:
+            try:
+                starts = alignment["character_start_times_seconds"]
+                ends = alignment["character_end_times_seconds"]
+                if ends_are_durations:
+                    ends = [Decimal(s) + Decimal(d) for s, d in zip(starts, ends, strict=True)]
+                words = words_from_alignment(text, alignment["characters"], starts, ends)
+            except (KeyError, TypeError, ValueError, ArithmeticError):
+                words = None
+            if words is not None and all(0 <= w["t0"] <= w["t1"] <= media["duration_flicks"] for w in words):
+                return {"timestamps": {"source": "provider", "trust": "cue", "aligner": None, "lexicon": None},
+                        "words": words}, alignment_bytes
+        from ..align import forced_alignment
+
+        return forced_alignment(pcm, rate, text)
+
+    def recover(self, view: View) -> Found | NotCreated | None:
+        """Find the call in speech history: one item with this exact text, voice, model and format in the window."""
+        call = view.call
+        if view.submitted_at is None:
+            return None
+        sent = _epoch(view.submitted_at)
+        query = {
+            "page_size": 100, "voice_id": call.spec["voice"], "model_id": call.model, "source": "TTS",
+            "date_after_unix": int(sent - WINDOW_SLACK_S), "date_before_unix": int(sent + MAX_PROCESSING_S + WINDOW_SLACK_S),
+        }
+        items: list[dict] = []
+        for _ in range(MAX_HISTORY_PAGES):
+            r = self._get("/v1/history?" + urlencode(query))
+            if r.status != 200:
+                return None  # nothing known now; the next run asks again
+            page = _json(r.body)
+            items += page.get("history", [])
+            if not page.get("has_more"):
+                break
+            query["start_after_history_item_id"] = page["last_history_item_id"]
+        else:
+            return None  # more calls in the window than this reads: a person decides
+        matches = [
+            h for h in items
+            if h.get("text") == call.spec["text"] and h.get("voice_id") == call.spec["voice"]
+            and h.get("model_id") == call.model and h.get("output_format") == call.rendition["output_format"]
+            and h.get("state") != "deleted" and self._settings_match(call, h.get("settings") or {})
+        ]
+        if len(matches) != 1:
+            return None  # none (no proof of non-creation) or ambiguous: a person decides
+        h = matches[0]
+        ids = {"history-item-id": h["history_item_id"]}
+        if h.get("request_id"):
+            ids["request-id"] = h["request_id"]
+        return Found(ids)
+
+    @staticmethod
+    def _settings_match(call: Call, recorded: Mapping[str, Any]) -> bool:
+        for k, v in (call.spec.get("settings") or {}).items():
+            got = recorded.get(k)
+            if k in BOOL_SETTINGS:
+                if got is not v:
+                    return False
+            elif got is None or abs(Decimal(str(got)) - Decimal(v)) > Decimal("0.0005"):
+                return False
+        return True
+
+
+def forced_alignment_reply(key_file: str | os.PathLike[str], audio: bytes, filename: str, text: str, timeout: float = 600) -> Response:
+    """ElevenLabs' own forced alignment (``POST /v1/forced-alignment``): one paid call, reply as received.
+
+    Measured against the trust bar of C6-D11 by ``scripts/measure_alignment.py``; it is
+    not the fallback the materializer runs (that is ``align``).
+    """
+    boundary = "pldn-" + uuid.uuid4().hex
+    parts = [
+        (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+         "Content-Type: application/octet-stream\r\n\r\n").encode() + audio + b"\r\n",
+        (f'--{boundary}\r\nContent-Disposition: form-data; name="text"\r\n'
+         "Content-Type: text/plain; charset=utf-8\r\n\r\n").encode() + text.encode() + b"\r\n",
+        f"--{boundary}--\r\n".encode(),
+    ]
+    key = Path(key_file).expanduser().read_text().strip()
+    return request("POST", api_base() + "/v1/forced-alignment", body=b"".join(parts), timeout=timeout,
+                   headers={"xi-api-key": key, "Content-Type": f"multipart/form-data; boundary={boundary}"})
+

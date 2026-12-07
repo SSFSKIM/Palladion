@@ -10,7 +10,9 @@ else in the package imports torch.
 ``TRUST`` is the trust level this aligner earned on ``S4``'s hand labels against the
 bar of C6-D11 (registered before the run): ``cue`` only if at least 85 % of the 28
 letter-name words and 90 % of the 125-word uniform sample land within 100 ms.
-Measured by ``scripts/measure_alignment.py``; the rates are in the evidence ledger.
+Measured by ``scripts/measure_alignment.py`` (M3; the evidence ledger has the
+tables): 23 of 28 letter-name words (82.1 %) and 115 of 125 uniform words (92.0 %)
+within 100 ms, so ``caption``: a cue on these words raises ``UNTRUSTED_WORD_TIMESTAMPS``.
 """
 
 from __future__ import annotations

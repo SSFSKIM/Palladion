@@ -1,0 +1,170 @@
+"""A local stand-in for ElevenLabs text-to-speech with timestamps and speech history.
+
+It follows what ``S4`` and M3 recorded of the real service: the reply's
+``audio_base64`` (raw PCM), ``alignment`` and ``normalized_alignment`` with millisecond
+decimals; the ``request-id``, ``history-item-id`` and ``character-cost`` headers; a
+history item per synthesis whose ``alignments.alignment.character_end_times_seconds``
+holds each character's duration (as measured), listed without alignments and read
+with them, its ``/audio`` the delivered PCM. ``faults``: ``submit_status`` (refuse
+with that status before creating anything, or, for a 5xx, create the item and answer
+the status), ``drop`` (create the item, then close the connection), ``drop_uncreated``
+(close the connection creating nothing), ``late_alignment`` (the last word ends 0.5 s
+after the audio), ``history_lag`` (the history item appears ``processing`` first).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import time
+from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
+
+from fake_openrouter import _Handler, _Server
+
+KEY = "el-test-key"
+SECONDS_PER_CHAR = Decimal("0.047")
+RATE = 24000
+
+
+def synthesize(text: str, seed: int) -> tuple[bytes, dict]:
+    """Deterministic PCM and the per-character alignment of it (ends at the audio's end)."""
+    n = len(text)
+    samples = int(SECONDS_PER_CHAR * n * RATE) + 12  # the last character ends within a sample of the audio
+    level = 300 + seed % 100
+    pcm = b"".join(int(level if (i // 30) % 2 else -level).to_bytes(2, "little", signed=True) for i in range(samples))
+    starts = [SECONDS_PER_CHAR * i for i in range(n)]
+    ends = [SECONDS_PER_CHAR * (i + 1) for i in range(n)]
+    return pcm, {"characters": list(text), "character_start_times_seconds": starts, "character_end_times_seconds": ends}
+
+
+def _num(d: Decimal) -> str:
+    return format(d.normalize(), "f") if d != d.to_integral() else f"{d:.1f}"
+
+
+def alignment_json(al: dict) -> str:
+    """As the service writes it: decimals, not floats re-rendered."""
+    return ('{"characters":' + json.dumps(al["characters"], ensure_ascii=False)
+            + ',"character_start_times_seconds":[' + ",".join(_num(x) for x in al["character_start_times_seconds"]) + "]"
+            + ',"character_end_times_seconds":[' + ",".join(_num(x) for x in al["character_end_times_seconds"]) + "]}")
+
+
+class FakeElevenLabs(_Server):
+    def __init__(self):
+        self.items: dict[str, dict] = {}  # history, by item id
+        self.submits: list[dict] = []  # every request that created an item (was charged)
+        self.refused: list[dict] = []
+        self.faults: dict = {}
+        self.queries: list[str] = []
+        super().__init__(_ElevenLabsHandler)
+
+    def charged(self) -> list[dict]:
+        return list(self.submits)
+
+    def add_item(self, text: str, voice: str, model: str, *, at: float | None = None, settings: dict | None = None) -> dict:
+        """A history item made elsewhere (another call with the same text, for ambiguity)."""
+        pcm, al = synthesize(text, 0)
+        with self.lock:
+            n = len(self.items) + 1
+            item = {"history_item_id": f"hist{n:04d}", "request_id": f"req{n:04d}", "voice_id": voice, "model_id": model,
+                    "text": text, "date_unix": int(at if at is not None else time.time()), "state": "created",
+                    "character_count_change_from": 100 * n, "character_count_change_to": 100 * n + len(text),
+                    "content_type": "audio/pcm", "output_format": "pcm_24000", "source": "TTS",
+                    "settings": dict({"stability": 0.5, "similarity_boost": 0.75, "use_speaker_boost": True}, **(settings or {})),
+                    "_pcm": pcm, "_alignment": al, "_polls": 0}
+            self.items[item["history_item_id"]] = item
+        return item
+
+
+def _public(item: dict) -> dict:
+    out = {k: v for k, v in item.items() if not k.startswith("_")}
+    out["alignments"] = None
+    return out
+
+
+class _ElevenLabsHandler(_Handler):
+    def _authorized(self) -> bool:
+        if self.headers.get("xi-api-key") != KEY:
+            self._send(401, {"detail": {"status": "invalid_api_key", "message": "bad key"}})
+            return False
+        return True
+
+    def do_POST(self):
+        s: FakeElevenLabs = self.s
+        u = urlsplit(self.path)
+        raw = self._body()
+        if not self._authorized():
+            return
+        m = re.match(r"^/v1/text-to-speech/([^/]+)/with-timestamps$", u.path)
+        if not m:
+            return self._send(404, "no route")
+        body = json.loads(raw)
+        body["_voice"], body["_query"] = m.group(1), parse_qs(u.query)
+        status = s.faults.get("submit_status")
+        if status and status < 500:
+            s.refused.append(body)
+            return self._send(status, {"detail": {"status": "concurrent_limit_exceeded", "message": "refused"}})
+        if s.faults.get("drop_uncreated"):
+            self.close_connection = True
+            self.connection.shutdown(2)
+            return
+        text = body["text"]
+        pcm, al = synthesize(text, body.get("seed", 0))
+        if s.faults.get("late_alignment"):
+            for i in (-2, -1):
+                al["character_end_times_seconds"][i] += Decimal("0.5")
+        item = s.add_item(text, m.group(1), body["model_id"], settings=body.get("voice_settings"))
+        with s.lock:
+            item["_pcm"], item["_alignment"] = pcm, al
+            item["character_count_change_from"] = 10 * len(s.submits)
+            item["character_count_change_to"] = item["character_count_change_from"] + len(text)
+            item["_polls"] = 1 if s.faults.get("history_lag") else 0
+            s.submits.append(body)
+        if status:
+            return self._send(status, "upstream error")
+        if s.faults.get("drop"):
+            self.close_connection = True
+            self.connection.shutdown(2)
+            return
+        reply = ('{"audio_base64":"' + base64.b64encode(pcm).decode() + '","alignment":' + alignment_json(al)
+                 + ',"normalized_alignment":' + alignment_json(dict(al, characters=list(text))) + "}")
+        self._send(200, reply, {"request-id": item["request_id"], "history-item-id": item["history_item_id"],
+                                "character-cost": str(len(text)), "content-type": "application/json"})
+
+    def do_GET(self):
+        s: FakeElevenLabs = self.s
+        if not self._authorized():
+            return
+        u = urlsplit(self.path)
+        if u.path == "/v1/history":
+            s.queries.append(u.query)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            items = sorted(s.items.values(), key=lambda i: -i["date_unix"])
+            items = [i for i in items if q.get("voice_id") in (None, i["voice_id"]) and q.get("model_id") in (None, i["model_id"])
+                     and int(q.get("date_after_unix", 0)) <= i["date_unix"] < int(q.get("date_before_unix", 1 << 40))]
+            after = q.get("start_after_history_item_id")
+            if after:
+                ids = [i["history_item_id"] for i in items]
+                items = items[ids.index(after) + 1:]
+            size = int(q.get("page_size", 100))
+            page = items[:size]
+            return self._send(200, {"history": [_public(i) for i in page], "has_more": len(items) > size,
+                                    "last_history_item_id": page[-1]["history_item_id"] if page else None})
+        m = re.match(r"^/v1/history/([^/]+)(/audio)?$", u.path)
+        if m and m.group(1) in s.items:
+            item = s.items[m.group(1)]
+            if m.group(2):
+                return self._send(200, item["_pcm"], {"content-type": "audio/pcm"})
+            out = _public(item)
+            if item["_polls"] > 0:
+                item["_polls"] -= 1
+                out["state"] = "processing"
+            al = item["_alignment"]
+            durations = dict(al, character_end_times_seconds=[
+                e - st for st, e in zip(al["character_start_times_seconds"], al["character_end_times_seconds"])])
+            text = json.dumps(dict(out, alignments="@@"))
+            text = text.replace('"@@"', '{"alignment":' + alignment_json(durations) + ',"normalized_alignment":'
+                                + alignment_json(durations) + "}")
+            return self._send(200, text, {"content-type": "application/json"})
+        self._send(404, {"detail": {"status": "not_found", "message": "no such item"}})

@@ -22,4 +22,9 @@ def default_adapters(config: Config, store: BlobStore, remote: Any) -> list[Adap
         label = config.account_label("openrouter")
         out.append(OpenRouterVideo(store, key, label, remote=remote, relay=relay))
         out.append(OpenRouterImage(store, key, label, remote=remote))
+    key = config.key_file("elevenlabs")
+    if key is not None:
+        from .elevenlabs import ElevenLabsSpeech
+
+        out.append(ElevenLabsSpeech(store, key, config.account_label("elevenlabs")))
     return out
