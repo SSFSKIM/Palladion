@@ -1191,6 +1191,31 @@ TEST(SceneEvaluation, ACurvesToleranceIsInFrameUnits) {
   }
 }
 
+TEST(SceneEvaluation, ACurvesToleranceCountsStretchAlongWorldZ) {
+  // A card turned a quarter about X, its local y along world Z, and the curve
+  // (t, 1e-5 sin(128 pi t)) scaled by 1e5 along local y: in the world (and in the
+  // frame of a camera facing the card) a sine of amplitude 1. The stretch along Z
+  // counts, so it is not flattened at the tolerance of an unscaled curve.
+  for (bool varies : {false, true}) {
+    Package s;
+    const E t = s.b.param(0);
+    const auto card = s.group();
+    s.base(card, P::Rotation, constant({std::numbers::sqrt2 / 2, 0, 0, std::numbers::sqrt2 / 2}));
+    s.base(card, P::Scale, constant({1, 1e5, 1}));
+    const E phase = varies ? s.b.time() * 0.0 : s.b.constant(0.0);
+    const auto plot = s.curve(card, t, sin(t * (128 * std::numbers::pi) + phase) * 1e-5, 0, 1);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const EvaluatedScene sc = e->evaluate(0);
+    const EvaluatedPath& p = *sc.nodes[plot].geometry.path;
+    double hi = 0;
+    for (std::size_t k = 1; k < p.points.size(); k += 2) hi = std::max(hi, p.points[k] * 1e5);
+    EXPECT_GT(hi, 0.999) << varies;
+  }
+}
+
 TEST(SceneEvaluation, IntervalOvershootOnASmoothCurveIsNotAnExcursion) {
   // t sin t over [0, 100]: the enclosure of t * sin(t) overshoots its probes near
   // every extremum (t appears twice), by about the segment's size; that is no

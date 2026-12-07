@@ -1051,11 +1051,16 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
     Bounds local_bounds = p.local_bounds;
     if (p.curve) {
       // The frame tolerance in local units, through the largest stretch of the world
-      // transform's x-y part, rounded down to a power of two (never coarser; a few
+      // transform's map of local x and y into world x, y and z (its largest singular
+      // value: a card turned about X stretches the curve along Z; overlay content's
+      // z row is zero), rounded down to a power of two (never coarser; a few
       // samplings per curve however the scale moves).
-      const double a = n.world[0], b = n.world[1], c = n.world[4], d = n.world[5];
-      const double tr = a * a + b * b + c * c + d * d, det = a * d - b * c;
-      const double stretch = std::sqrt((tr + std::sqrt(std::max(0.0, tr * tr - 4 * det * det))) * 0.5);
+      const double* u = &n.world[0];  // the images of local x and y: columns 0 and 1
+      const double* v = &n.world[4];
+      const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+      const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+      const double tr = uu + vv, det = uu * vv - uv * uv;
+      const double stretch = std::sqrt((tr + std::sqrt(std::max(0.0, tr * tr - 4 * det))) * 0.5);
       const double local = stretch > 0 && std::isfinite(stretch) ? curve_tolerance / stretch : curve_tolerance;
       int exponent = 0;
       std::frexp(std::max(local, 0x1p-1000), &exponent);
