@@ -274,7 +274,7 @@ def one(member: str) -> Scene:
 
 
 @pytest.mark.parametrize("member,named", [
-    ("Read", "Read"), ("Tracker", "Tracker"), ("value", "value"), ("stroke_scale", "stroke_scale"),
+    ("stroke_scale", "stroke_scale"),
     ("ProgressClip", "ProgressClip"), ("ExprPath", "ExprPath"), ("join", "join"), ("dash", "dash"),
     ("trim_start", "trim_start"), ("WarpClip", "WarpClip"), ("Morph", "Morph"), ("Glyph", "Glyph"),
     ("glyph_warp", "WarpClip"),
@@ -286,3 +286,11 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
     assert "PACKAGE_INVALID" not in out, out
 
 
+
+
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value"])
+def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
+    wire = tmp_path / "s.wire"
+    one(member).write_wire(wire)
+    p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
