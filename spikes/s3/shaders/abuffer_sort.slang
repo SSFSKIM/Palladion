@@ -1,8 +1,8 @@
 // Follow-up round (gen-transp): list resolves whose sort stays in registers.
 //
 // The first-round resolve (abuffer_resolve.slang) insertion-sorts into `Frag local[16]` with a dynamic index; GPUs keep
-// a dynamically indexed array in per-thread local memory, and on the L4 that sort is ~1.0 ms of the 1.4 ms resolve on
-// W-3d (the resolve without it: 0.36 ms). Here every array index is a compile-time constant after unrolling, so the
+// a dynamically indexed array in per-thread local memory (on the L4 the sort is ~0.26 ms of the 1.40 ms resolve on W-3d;
+// the rest is the list walk). Here every array index is a compile-time constant after unrolling, so the
 // array is registers: the insertion position is counted against all kReg slots and the shift and the store are
 // predicated selects. Lists longer than kReg fall back to the first round's repeated selection (exact for any length).
 // Order and the same-key collapse are abuffer_resolve.slang's (inFront, sameKey), so the composite is the same, step for step.

@@ -57,7 +57,7 @@ def main():
         print('| technique | node budget MiB | bands | nodes | best ms | mean ms | build / resolve / resolve3d ms (last run) |')
         print('|---|---|---|---|---|---|---|')
         for l in f12:
-            m = re.search(r'abuf-mib=(\d+)\] FIXTURE f12 +technique=(\S+) +(\w+).*bands (\d+) nodes (\d+).*gpu best ([\d.]+) mean ([\d.]+).*build ([\d.]+) resolve ([\d.]+) resolve3d ([\d.]+)', l)
+            m = re.search(r'abuf-mib=(\d+)\] (?:FIXTURE )?f12 +technique=(\S+) +(\w+).*bands (\d+) nodes (\d+).*gpu best ([\d.]+) mean ([\d.]+).*build ([\d.]+) resolve ([\d.]+) resolve3d ([\d.]+)', l)
             if m:
                 mib, t, ok, b, n, best, mean, bu, re_, r3 = m.groups()
                 print(f'| `{t}`{"" if ok == "PASS" else " **" + ok + "**"} | {mib} | {b} | {n} | {best} | {mean} | {bu} / {re_} / {r3} |')
