@@ -224,6 +224,27 @@ def test_from_current_is_the_default_start() -> None:
     assert clip.start is FROM_CURRENT
 
 
+def test_an_additive_tween_starts_from_the_neutral_offset() -> None:
+    s = Scene()
+    g = Group()
+    assert g.animate("opacity", to=0.5, during=s.beat(1), additive=True).start == (0.0,)
+    # A rotation offset composes, so its neutral offset is the identity quaternion.
+    assert g.animate("rotation", to=(0, 0, 1, 0), during=s.beat(1), additive=True).start == (0.0, 0.0, 0.0, 1.0)
+
+
+def test_an_unset_property_reads_as_its_unset_value() -> None:
+    g = Group()
+    assert g.opacity == 1.0 and float(g.opacity) == 1.0
+    assert tuple(g.scale) == (1.0, 1.0, 1.0)
+    assert tuple(g.rotation) == (0.0, 0.0, 0.0, 1.0)
+    # Only authored values are serialized.
+    s = Scene()
+    s.add(g)
+    pkg, _ = package(s)
+    nodes = [pkg.Composition().Nodes(i) for i in range(pkg.Composition().NodesLength())]
+    assert all(n.PropertiesLength() == 0 for n in nodes)
+
+
 def test_a_beat_off_the_frame_grid_is_a_window() -> None:
     f = 29_400_000  # one frame at 24 fps
     s = Scene(fps=24)

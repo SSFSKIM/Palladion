@@ -1,0 +1,542 @@
+// The frame entry point (frame.h): Tier 0, Tier 1 and the composite of one snapshot, through the RHI.
+#include "palladion/render/frame/frame.h"
+
+#include <flatbuffers/flatbuffers.h>
+
+#include <algorithm>
+#include <cstring>
+#include <exception>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+#include "palladion/ir/snapshot.h"
+#include "palladion/render/frame/view_transform.h"
+#include "palladion/render/tier0/overlay.h"
+#include "palladion/render/tier0/strips.h"
+#include "palladion/render/tier0/thread_pool.h"
+#include "palladion/rhi/frames.h"
+#include "palladion/rhi/shader.h"
+#include "palladion/shaders/pld_frame_shaders.h"
+
+namespace palladion::render::frame {
+
+namespace S = palladion::schema;
+using namespace palladion::rhi;
+
+namespace {
+
+constexpr uint64_t kUniformStride = 256;
+constexpr uint32_t kFlagRuns = 1, kFlagEntity = 2, kFlagOverlayEntity = 4;
+
+struct CompositeUniforms {  // composite_common.slang
+  uint32_t size[4];
+  uint32_t overlay[4];
+  float background[4];
+  uint32_t view[4];
+};
+static_assert(sizeof(CompositeUniforms) == 64);
+
+[[noreturn]] void refuse(const ir::DiagnosticCode& code, std::string message) {
+  ir::Diagnostics d;
+  d.add(code, std::move(message));
+  throw Refused(std::move(d));
+}
+
+constexpr ViewTransformEntry kViews[] = {
+    {"test:reinhard-w4", ViewTransformKind::Formula, 1,
+     "per channel clamp(x (1 + x/16) / (1 + x), 0, 1) of pre-exposed radiance x: TM(4) = 1, TM(2) = 0.75"},
+};
+
+// The encoder a capture records into: the frame's, through proxies of the interface passes the
+// capture begins, so that when the capture throws, a pass it left open is ended before the frame's
+// encoder is submitted (frame.h). Native passes are the backend's own objects (their native headers
+// take them as given) and pass through untracked.
+class CaptureEncoder final : public CommandEncoder {
+ public:
+  explicit CaptureEncoder(CommandEncoder& e) : e_(e) {}
+
+  RenderPass* beginRenderPass(const RenderPassDesc& d) override {
+    render_.in = e_.beginRenderPass(d);
+    return render_.in ? &render_ : nullptr;
+  }
+  ComputePass* beginComputePass(const ComputePassDesc& d) override {
+    compute_.in = e_.beginComputePass(d);
+    return compute_.in ? &compute_ : nullptr;
+  }
+  void copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t off, uint32_t row) override { e_.copyTextureToBuffer(src, dst, off, row); }
+  void copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dof, uint64_t n) override { e_.copyBufferToBuffer(src, so, dst, dof, n); }
+  void clearBuffer(Buffer* b, uint64_t off, uint64_t n) override { e_.clearBuffer(b, off, n); }
+  uint32_t writeTimestamp() override { return e_.writeTimestamp(); }
+  NativePass* beginNativePass(const NativePassDesc& d) override { return e_.beginNativePass(d); }
+  void handOff(Texture* t) override { e_.handOff(t); }
+  void handOff(Buffer* b) override { e_.handOff(b); }
+  void takeBack(Texture* t) override { e_.takeBack(t); }
+  void takeBack(Buffer* b) override { e_.takeBack(b); }
+
+  // Ends the interface pass the capture left open, if any.
+  void end_open() {
+    if (render_.in) render_.end();
+    if (compute_.in) compute_.end();
+  }
+
+ private:
+  struct Render final : RenderPass {
+    RenderPass* in = nullptr;
+    void setPipeline(RenderPipeline* p) override { in->setPipeline(p); }
+    void setBindGroup(uint32_t i, BindGroup* g) override { in->setBindGroup(i, g); }
+    void setVertexBuffer(uint32_t slot, Buffer* b, uint64_t off) override { in->setVertexBuffer(slot, b, off); }
+    void setIndexBuffer(Buffer* b, IndexType t, uint64_t off) override { in->setIndexBuffer(b, t, off); }
+    void setViewport(float x, float y, float w, float h, float mn, float mx) override { in->setViewport(x, y, w, h, mn, mx); }
+    void setScissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) override { in->setScissor(x, y, w, h); }
+    void draw(uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) override { in->draw(vc, ic, fv, fi); }
+    void drawIndexed(uint32_t xc, uint32_t ic, uint32_t fx, int32_t vo, uint32_t fi) override { in->drawIndexed(xc, ic, fx, vo, fi); }
+    void end() override {
+      in->end();
+      in = nullptr;
+    }
+  };
+  struct Compute final : ComputePass {
+    ComputePass* in = nullptr;
+    void setPipeline(ComputePipeline* p) override { in->setPipeline(p); }
+    void setBindGroup(uint32_t i, BindGroup* g) override { in->setBindGroup(i, g); }
+    void dispatch(uint32_t x, uint32_t y, uint32_t z) override { in->dispatch(x, y, z); }
+    void end() override {
+      in->end();
+      in = nullptr;
+    }
+  };
+  CommandEncoder& e_;
+  Render render_;
+  Compute compute_;
+};
+
+tier0::Mode tier0_mode(S::Tier0Mode m) {
+  switch (m) {
+    case S::Tier0Mode::Mask64: return tier0::Mode::Mask64;
+    case S::Tier0Mode::Analytic: return tier0::Mode::Analytic;
+    default: return tier0::Mode::Hybrid64;
+  }
+}
+
+}  // namespace
+
+std::span<const ViewTransformEntry> view_transforms() { return kViews; }
+
+const ViewTransformEntry* find_view_transform(std::string_view name) {
+  for (const ViewTransformEntry& e : kViews)
+    if (e.name == name) return &e;
+  return nullptr;
+}
+
+double reinhard_w4(double x) { return std::clamp(x * (1.0 + x / 16.0) / (1.0 + x), 0.0, 1.0); }
+
+struct FrameRenderer::Impl {
+  Device& dev;
+  S::PresetSettingsT settings;
+  std::string variant;
+  uint32_t width, height, steps;
+  FrameOptions opt;
+
+  tier0::ThreadPool pool;
+  tier0::StripBuilder builder;
+  tier0::GpuResolve overlay;
+  std::unique_ptr<tier1::Tier1Pass> tier1;  // made by the first frame with Tier-1 content
+  FrameSlots frame_slots;
+
+  // Two modules (shaders/frame/composite_common.slang): without and with the 3D pass's group.
+  ShaderModule *module2d = nullptr, *module3d = nullptr;
+  BindGroupLayout* layouts2d[1] = {};
+  BindGroupLayout* layouts3d[2] = {};
+  ComputePipeline* composite2d = nullptr;
+  ComputePipeline* composite3d = nullptr;
+  Buffer* dummy_ro = nullptr;
+  Buffer* dummy_rw[4] = {};
+  Buffer *run_ow = nullptr, *run_s = nullptr, *frame_out = nullptr;  // shutter steps > 1
+  Buffer *read_rgba = nullptr, *read_entity = nullptr;
+
+  std::vector<tier0::StripBuffer> strips;
+  tier0::OverlayLists lists;
+
+  struct Slot {
+    Texture* target = nullptr;
+    Buffer* entity = nullptr;
+    Buffer* uniforms = nullptr;
+    std::vector<BindGroup*> groups;
+    tier1::PreparedPtr prepared;  // pins the frame's meshes until finish
+    CaptureFn capture;            // kept until finish
+    tier0::GpuOutput y5;
+    bool entity_requested = false;
+    bool finished = true;
+    uint64_t frame = 0;
+    SubmitSerial serial = 0;
+    FrameStats stats;
+    std::array<float, 3> background{};
+    uint32_t view_id = 0;
+  };
+  std::vector<Slot> slot;
+  uint32_t next_slot = 0;  // the slot FrameSlots::acquire hands out next (its rotation, frames.h)
+  uint64_t frames = 0;
+
+  static uint32_t slots_of(const ResolvedPreset& p, const FrameOptions& o) {
+    if (o.slots) return o.slots;
+    return std::max<uint32_t>(1, p.table.tuning ? p.table.tuning->frames_in_flight : 1);
+  }
+  static int threads_of(const ResolvedPreset& p, const FrameOptions& o) {
+    if (o.worker_threads >= 0) return o.worker_threads;
+    return p.table.tuning ? int(p.table.tuning->worker_threads) : 0;
+  }
+
+  Impl(Device& d, const ResolvedPreset& p, const FrameOptions& o)
+      : dev(d),
+        opt(o),
+        pool(threads_of(p, o)),
+        builder(pool),
+        overlay(d, slots_of(p, o), o.overlay_binding_limit),
+        frame_slots(d, slots_of(p, o)) {
+    if (!p.table.settings) throw std::invalid_argument("FrameRenderer: the resolved preset has no settings");
+    settings = *p.table.settings;
+    variant = std::string(p.variant(tier1::kTransparencyPass));
+    width = settings.output_width;
+    height = settings.output_height;
+    steps = settings.shutter_steps;
+    if (!width || !height || !steps) throw std::invalid_argument("FrameRenderer: zero output size or shutter steps");
+    if (settings.output_transform != "sRGB")
+      refuse(ir::code("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE"),
+             "output transform '" + settings.output_transform + "': K6.a writes sRGB-encoded 8-bit frames only");
+    if (settings.samples_3d != 4)
+      refuse(ir::code("FRAME_SAMPLES_UNSUPPORTED"), "samples_3d " + std::to_string(settings.samples_3d) + ": the frame pipeline renders 4x");
+    slot.resize(slots_of(p, o));
+    try {
+      if (!(module2d = createShaderModule(dev, shaders::composite_2d())) || !(module3d = createShaderModule(dev, shaders::composite_3d())))
+        throw std::runtime_error("FrameRenderer: the device refused a composite module");
+      if (!(layouts2d[0] = createBindGroupLayout(dev, shaders::composite_2d(), 0)))
+        throw std::runtime_error("FrameRenderer: composite layout");
+      for (uint32_t g = 0; g < 2; ++g)
+        if (!(layouts3d[g] = createBindGroupLayout(dev, shaders::composite_3d(), g))) throw std::runtime_error("FrameRenderer: composite layout");
+      ComputePipelineDesc c;
+      c.bindGroupLayouts = layouts2d;
+      c.compute = {module2d, "csComposite2D"};
+      c.label = "frame.composite2d";
+      if (!(composite2d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
+      c.bindGroupLayouts = layouts3d;
+      c.compute = {module3d, "csComposite3D"};
+      c.label = "frame.composite3d";
+      if (!(composite3d = dev.createComputePipeline(c))) throw std::runtime_error("FrameRenderer: composite pipeline");
+      dummy_ro = buffer(16, kBufStorage, "frame.dummy");
+      for (Buffer*& b : dummy_rw) b = buffer(16, kBufStorage, "frame.dummy.rw");
+      if (steps > 1) {
+        const uint64_t bytes = uint64_t(width) * height * 16;
+        run_ow = buffer(bytes, kBufStorage, "frame.run.ow");
+        run_s = buffer(bytes, kBufStorage, "frame.run.s");
+        frame_out = buffer(bytes, kBufStorage, "frame.out");
+      }
+      for (Slot& s : slot) {
+        TextureDesc td;
+        td.format = Format::RGBA8Unorm;
+        td.width = width;
+        td.height = height;
+        td.usage = kTexStorage | kTexSampled | kTexCopySrc;
+        td.label = "frame.target";
+        if (!(s.target = dev.createTexture(td))) throw std::runtime_error("FrameRenderer: target");
+        s.uniforms = buffer(steps * kUniformStride, kBufUniform | kBufCopyDst, "frame.uniforms");
+      }
+    } catch (...) {
+      destroy_all();
+      throw;
+    }
+  }
+  ~Impl() {
+    frame_slots.drain();
+    destroy_all();
+  }
+
+  Buffer* buffer(uint64_t size, uint32_t usage, const char* label) {
+    Buffer* b = dev.createBuffer({std::max<uint64_t>(size, 16), usage, label});
+    if (!b) throw std::runtime_error(std::string("FrameRenderer: buffer ") + label);
+    return b;
+  }
+
+  void destroy_all() {
+    for (Slot& s : slot) {
+      for (BindGroup* g : s.groups) dev.destroy(g);
+      if (s.target) dev.destroy(s.target);
+      if (s.entity) dev.destroy(s.entity);
+      if (s.uniforms) dev.destroy(s.uniforms);
+    }
+    for (Buffer* b : {dummy_ro, dummy_rw[0], dummy_rw[1], dummy_rw[2], dummy_rw[3], run_ow, run_s, frame_out, read_rgba, read_entity})
+      if (b) dev.destroy(b);
+    if (composite2d) dev.destroy(composite2d);
+    if (composite3d) dev.destroy(composite3d);
+    for (BindGroupLayout* l : {layouts2d[0], layouts3d[0], layouts3d[1]})
+      if (l) dev.destroy(l);
+    for (ShaderModule* m : {module2d, module3d})
+      if (m) dev.destroy(m);
+  }
+
+  // The composite of shutter step k into the slot's target (and, at step 0, its entity buffer).
+  void composite(CommandEncoder& enc, Slot& s, uint32_t k) {
+    const bool three_d = s.stats.tier1;
+    const tier0::GpuOutput& y5 = s.y5;
+    const BindGroupEntry e0[8] = {
+        {0, s.uniforms, uint64_t(k) * kUniformStride, sizeof(CompositeUniforms)},
+        {1, y5.overlay ? y5.overlay : dummy_ro, 0, y5.overlay ? uint64_t(y5.steps) * width * height * 16 : 0},
+        {2, y5.entity ? y5.entity : dummy_ro, 0, y5.entity ? uint64_t(width) * height * 4 : 0},
+        {3, run_ow ? run_ow : dummy_rw[0]},
+        {4, run_s ? run_s : dummy_rw[1]},
+        {5, frame_out ? frame_out : dummy_rw[2]},
+        {6, nullptr, 0, 0, s.target},
+        {7, s.entity_requested ? s.entity : dummy_rw[3]}};
+    BindGroup* g0 = dev.createBindGroup({three_d ? layouts3d[0] : layouts2d[0], e0, "frame.composite"});
+    if (!g0) throw std::runtime_error("FrameRenderer: composite bind group");
+    s.groups.push_back(g0);
+    BindGroup* g1 = nullptr;
+    if (three_d) {
+      const tier1::Resolved3D& y10 = tier1->y10();
+      const BindGroupEntry e1[5] = {{0, nullptr, 0, 0, y10.ow}, {1, nullptr, 0, 0, y10.s}, {2, nullptr, 0, 0, y10.edge},
+                                    {3, nullptr, 0, 0, y10.entity}, {4, y10.store}};
+      g1 = dev.createBindGroup({layouts3d[1], e1, "frame.backdrop"});
+      if (!g1) throw std::runtime_error("FrameRenderer: backdrop bind group");
+      s.groups.push_back(g1);
+    }
+    BindGroup* both[] = {g0, g1};
+    ComputePass* c = enc.beginComputePass({std::span<BindGroup* const>(both, three_d ? 2 : 1), "frame.composite"});
+    if (!c) throw std::runtime_error("FrameRenderer: the composite pass was refused");
+    c->setPipeline(three_d ? composite3d : composite2d);
+    c->setBindGroup(0, g0);
+    if (three_d) c->setBindGroup(1, g1);
+    c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    c->end();
+  }
+
+  void write_uniforms(Slot& s) {
+    std::vector<uint8_t> bytes(steps * kUniformStride, 0);
+    const uint32_t ov = s.y5.steps;
+    for (uint32_t k = 0; k < steps; ++k) {
+      CompositeUniforms u{};
+      u.size[0] = width;
+      u.size[1] = height;
+      u.size[2] = k;
+      u.size[3] = steps;
+      u.overlay[0] = ov;
+      u.overlay[1] = ov == steps ? k : 0;
+      u.overlay[2] = ov == steps && k > 0 ? k - 1 : 0;
+      u.overlay[3] = (ov == steps && steps > 1 ? kFlagRuns : 0u) | (s.entity_requested ? kFlagEntity : 0u) |
+                     (s.y5.entity ? kFlagOverlayEntity : 0u);
+      for (int c = 0; c < 3; ++c) u.background[c] = s.background[size_t(c)];
+      u.view[0] = s.view_id;
+      std::memcpy(&bytes[k * kUniformStride], &u, sizeof u);
+    }
+    dev.writeBuffer(s.uniforms, 0, bytes.data(), bytes.size());
+  }
+
+  // Records the frame's 3D steps and composites (everything after Tier 0) into `enc`.
+  void record_frame(CommandEncoder& enc, uint32_t index, Slot& s) {
+    for (BindGroup* g : s.groups) dev.destroy(g);
+    s.groups.clear();
+    if (s.stats.tier1) tier1->begin(index, *s.prepared);
+    for (uint32_t k = 0; k < steps; ++k) {
+      if (s.stats.tier1 && k < s.stats.steps_3d) tier1->record(enc, index, *s.prepared, k);
+      composite(enc, s, k);
+      if (s.capture) {
+        CaptureEncoder ce(enc);
+        try {
+          s.capture(ce, StepCapture{k, s.stats.tier1 ? &tier1->y10() : nullptr, &s.y5});
+        } catch (...) {
+          ce.end_open();
+          std::throw_with_nested(FrameLost("FrameRenderer: the capture of shutter step " + std::to_string(k) + " threw; the frame is lost"));
+        }
+      }
+    }
+    if (s.stats.tier1) s.stats.bands = tier1->bands();
+  }
+};
+
+FrameRenderer::FrameRenderer(Device& device, const ResolvedPreset& preset, FrameOptions options)
+    : impl_(std::make_unique<Impl>(device, preset, options)) {}
+FrameRenderer::~FrameRenderer() = default;
+
+uint32_t FrameRenderer::slots() const { return uint32_t(impl_->slot.size()); }
+uint32_t FrameRenderer::width() const { return impl_->width; }
+uint32_t FrameRenderer::height() const { return impl_->height; }
+
+Ticket FrameRenderer::submit(const FrameInput& in) {
+  Impl& I = *impl_;
+  // Everything that can refuse the frame runs before it takes a slot, and nothing it recorded
+  // stays open: the slot is the one FrameSlots hands out next, taken only once Tier 0 accepted the
+  // frame (its size limits are checked as it records).
+  const uint32_t index = I.next_slot;
+  Impl::Slot& s = I.slot[index];
+  if (!s.finished) throw std::logic_error("FrameRenderer::submit: the frame on this slot was not finished");
+  ir::Diagnostics invalid = ir::validate_snapshot(in.snapshot, I.steps);
+  if (invalid.has_errors()) throw Refused(std::move(invalid));
+  const S::FrameSnapshot& snap = *flatbuffers::GetRoot<S::FrameSnapshot>(in.snapshot.data());
+
+  FrameStats stats;
+  stats.steps = I.steps;
+  stats.tier1 = tier1::Tier1Pass::has_content(snap);
+  uint32_t view_id = 0;
+  if (const ViewTransformEntry* v = find_view_transform(I.settings.view_transform)) view_id = v->shader_id;
+  tier1::PreparedPtr prepared;
+  if (stats.tier1) {
+    if (I.variant != tier1::kAbufPxCs)
+      refuse(ir::code("FRAME_VARIANT_UNAVAILABLE"), "tier1.transparency resolved to '" + I.variant + "'; this build implements abuf_px_cs");
+    if (tier1::Tier1Pass::reads_view_transform(snap) && view_id == 0)
+      refuse(ir::code("FRAME_VIEW_TRANSFORM_UNAVAILABLE"),
+             "view transform '" + I.settings.view_transform + "' is not in the frame pipeline's table, and the frame has scene-referred content");
+    if (!I.tier1) {
+      tier1::Limits lim = I.opt.limits;
+      I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim);
+    }
+    prepared = I.tier1->prepare(snap, I.steps, in.resources);
+    stats.steps_3d = tier1::Tier1Pass::steps_3d(*prepared);
+  }
+
+  const tier0::PathResource paths = [&](const S::Hash256& h) -> std::span<const uint8_t> {
+    if (!in.resources) return {};
+    ir::Hash k;
+    std::memcpy(k.bytes.data(), h.bytes()->data(), 32);
+    return in.resources(k);
+  };
+  try {
+    tier0::overlay_lists(snap, int(I.width), int(I.height), paths, tier0::kFlattenTolerance, I.lists);
+  } catch (const std::invalid_argument& e) {
+    refuse(ir::code("FRAME_OVERLAY_INVALID"), e.what());
+  }
+  I.strips.resize(I.lists.steps.size());
+  tier0::Config cfg;
+  cfg.mode = tier0_mode(I.settings.tier0_mode);
+  std::vector<const tier0::StripBuffer*> strip_ptrs;
+  try {
+    for (size_t k = 0; k < I.lists.steps.size(); ++k) {
+      I.builder.build(I.lists.steps[k], cfg, I.strips[k]);
+      strip_ptrs.push_back(&I.strips[k]);
+    }
+  } catch (const std::invalid_argument& e) {
+    refuse(ir::code("FRAME_OVERLAY_INVALID"), e.what());
+  } catch (const std::length_error& e) {
+    refuse(ir::code("FRAME_OVERLAY_INVALID"), e.what());
+  }
+
+  // As acquire() would: the slot's last frame has completed before Tier 0 uploads into its buffers.
+  if (const SubmitSerial last = I.frame_slots.serial(index)) I.dev.wait(last);
+  CommandEncoder* enc = I.dev.beginCommands();
+  tier0::GpuOutput y5;
+  try {
+    y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
+  } catch (const tier0::Y5TooLarge& e) {
+    I.dev.submit(enc);  // empty: Tier 0 records nothing for a frame it refuses
+    refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
+  } catch (...) {
+    I.dev.submit(enc);
+    throw;
+  }
+
+  if (I.frame_slots.acquire() != index) throw std::logic_error("FrameRenderer: the slot rotation went out of step");
+  I.next_slot = (index + 1) % uint32_t(I.slot.size());
+  try {
+    for (BindGroup* g : s.groups) I.dev.destroy(g);
+    s.groups.clear();
+    if (in.entity && !s.entity) s.entity = I.buffer(uint64_t(I.width) * I.height * 4, kBufStorage | kBufCopySrc, "frame.entity");
+    s.entity_requested = in.entity;
+    s.prepared = std::move(prepared);
+    s.capture = in.capture;
+    s.background = tier1::Tier1Pass::background_linear(*snap.view());
+    s.view_id = view_id;
+    s.y5 = y5;
+    stats.overlay_steps = y5.steps;
+    s.stats = stats;
+    I.write_uniforms(s);
+    I.record_frame(*enc, index, s);
+  } catch (...) {
+    I.frame_slots.release(index, I.dev.submit(enc));
+    s.prepared.reset();
+    s.capture = nullptr;
+    throw;
+  }
+  s.serial = I.dev.submit(enc);
+  I.frame_slots.release(index, s.serial);
+  s.finished = false;
+  s.frame = ++I.frames;
+  return {index, s.frame};
+}
+
+FrameOutput FrameRenderer::finish(Ticket t) {
+  Impl& I = *impl_;
+  if (t.slot >= I.slot.size()) throw std::invalid_argument("FrameRenderer::finish: no such slot");
+  Impl::Slot& s = I.slot[t.slot];
+  if (s.finished || s.frame != t.frame) throw std::logic_error("FrameRenderer::finish: the ticket was finished already or is stale");
+  I.dev.wait(s.serial);
+  // The ticket ends here whatever happens: the slot drops the frame's pins and capture.
+  auto end = [&] {
+    s.finished = true;
+    s.prepared.reset();
+    s.capture = nullptr;
+  };
+  if (s.stats.tier1) {
+    try {
+      for (;;) {
+        const tier1::Usage u = I.tier1->check(t.slot);
+        s.stats.nodes = u.nodes;
+        s.stats.unresolved = u.unresolved;
+        s.stats.max_layers = u.max_layers;
+        if (!u.overflow) break;
+        ++s.stats.renders;
+        CommandEncoder* enc = I.dev.beginCommands();
+        try {
+          I.record_frame(*enc, t.slot, s);
+        } catch (...) {
+          I.dev.wait(I.dev.submit(enc));
+          throw;
+        }
+        s.serial = I.dev.submit(enc);
+        I.dev.wait(s.serial);
+      }
+    } catch (...) {
+      end();
+      throw;
+    }
+  }
+  end();
+  FrameOutput o;
+  o.target = s.target;
+  o.entity = s.entity_requested ? s.entity : nullptr;
+  o.width = I.width;
+  o.height = I.height;
+  o.stats = s.stats;
+  o.overlay = s.y5;
+  return o;
+}
+
+CpuFrame FrameRenderer::read(const FrameOutput& o) {
+  Impl& I = *impl_;
+  const uint32_t row = (o.width * 4 + 255) / 256 * 256;
+  const uint64_t rgba_bytes = uint64_t(row) * o.height, entity_bytes = uint64_t(o.width) * o.height * 4;
+  if (!I.read_rgba || I.read_rgba->desc.size < rgba_bytes) {
+    if (I.read_rgba) I.dev.destroy(I.read_rgba);
+    I.read_rgba = nullptr;
+    I.read_rgba = I.buffer(rgba_bytes, kBufReadback | kBufCopyDst, "frame.read.rgba");
+  }
+  if (o.entity && (!I.read_entity || I.read_entity->desc.size < entity_bytes)) {
+    if (I.read_entity) I.dev.destroy(I.read_entity);
+    I.read_entity = nullptr;
+    I.read_entity = I.buffer(entity_bytes, kBufReadback | kBufCopyDst, "frame.read.entity");
+  }
+  CommandEncoder* enc = I.dev.beginCommands();
+  enc->copyTextureToBuffer(o.target, I.read_rgba, 0, row);
+  if (o.entity) enc->copyBufferToBuffer(o.entity, 0, I.read_entity, 0, entity_bytes);
+  I.dev.wait(I.dev.submit(enc));
+  CpuFrame f;
+  f.width = o.width;
+  f.height = o.height;
+  f.rgba8.resize(size_t(o.width) * o.height * 4);
+  const uint8_t* p = static_cast<const uint8_t*>(I.dev.mapRead(I.read_rgba));
+  for (uint32_t y = 0; y < o.height; ++y) std::memcpy(&f.rgba8[size_t(y) * o.width * 4], p + size_t(y) * row, size_t(o.width) * 4);
+  if (o.entity) {
+    f.entity.resize(size_t(o.width) * o.height);
+    std::memcpy(f.entity.data(), I.dev.mapRead(I.read_entity), entity_bytes);
+  }
+  return f;
+}
+
+}  // namespace palladion::render::frame

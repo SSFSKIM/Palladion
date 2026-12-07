@@ -13,7 +13,7 @@
 namespace palladion::eval {
 namespace {
 
-TEST(OpTable, EveryOpHasItsFourRules) {
+TEST(OpTable, EveryOpHasEveryRule) {
   const auto& values = schema::EnumValuesExprOp();
   ASSERT_EQ(op_table().size(), std::size(values)) << "an ExprOp without a row, or a row without an ExprOp";
   for (ExprOp op : values) {
@@ -25,6 +25,7 @@ TEST(OpTable, EveryOpHasItsFourRules) {
     EXPECT_NE(row->derivative, nullptr) << row->name << " has no derivative rule";
     EXPECT_NE(row->interval, nullptr) << row->name << " has no interval rule";
     EXPECT_NE(row->f32_bound, nullptr) << row->name << " has no f32 error-bound rule";
+    EXPECT_NE(row->interval_derivative, nullptr) << row->name << " has no interval derivative rule";
     EXPECT_EQ(row->decide != nullptr, (row->flags & kDecision) != 0) << row->name;
     EXPECT_LE(row->arity, 3);
     if (row->flags & kLeaf) EXPECT_EQ(row->arity, 0) << row->name;

@@ -44,6 +44,11 @@ struct ResourceSlot {
   std::uint64_t size = 0;
 };
 
+enum class Verify {
+  Structure,  // header, bounds, alignment, the IR buffer's FlatBuffers verification
+  Full,       // also every resource's hash and the package hash (built packages)
+};
+
 /// A container parsed over bytes it does not own.
 struct Container {
   std::span<const std::uint8_t> file;
@@ -51,17 +56,15 @@ struct Container {
   std::span<const std::uint8_t> ir;
   std::vector<ResourceSlot> resources;
   Hash package_hash;
+  /// What parse_container checked: Full only for a built package whose resources and
+  /// package hash it verified.
+  Verify verified = Verify::Structure;
 
   bool built() const { return (flags & kFlagBuilt) != 0; }
   std::span<const std::uint8_t> resource(std::size_t i) const {
     return file.subspan(resources[i].offset, resources[i].size);
   }
   const schema::ScenePackage* package() const { return schema::GetScenePackage(ir.data()); }
-};
-
-enum class Verify {
-  Structure,  // header, bounds, alignment, the IR buffer's FlatBuffers verification
-  Full,       // also every resource's hash and the package hash (built packages)
 };
 
 /// Parses and verifies; on failure adds PACKAGE_INVALID and returns nothing.

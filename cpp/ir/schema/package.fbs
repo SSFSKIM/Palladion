@@ -392,13 +392,28 @@ table TypesetResult {
   depth:double (id: 5);
 }
 
-/// A node's laid-out box at a key pose (frame on the grid).
+/// A node's laid-out box at a key pose: `frame` is a frame of the scene's grid, and
+/// a node has at most one box per frame. `origin`, `min`, `max` and `baseline` are in
+/// the parent container's local coordinates, scene units, y up. `origin` is where
+/// the node's local origin sits (a leaf's content origin, which `min` cannot give
+/// when the leaf has padding); `min` and `max` are the border box at rest, before
+/// the node's authored transform, so a rotated or scaled node's drawn extent is not
+/// [min, max] (the dump and lint take bounds from the evaluated scene). Evaluation
+/// reads `origin` and requires it.
+///
+/// The box in force at a time is the node's box with the greatest `frame` at or
+/// before the time's frame; before its first key pose the first applies, so
+/// evaluation is defined at every time. Poses are not interpolated. A node's world
+/// transform composes its parent's world transform, a translation by `origin`, then
+/// the node's authored transform about its local origin. A node with no box is
+/// placed by its authored transform alone.
 table LayoutBox {
   node:uint (id: 0);
   frame:long (id: 1);
   min:Vec2 (id: 2);
   max:Vec2 (id: 3);
   baseline:double (id: 4);
+  origin:Vec2 (id: 5);
 }
 
 /// What the build bakes (FD3): absent in the wire form.

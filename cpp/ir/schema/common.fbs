@@ -19,7 +19,8 @@
 namespace palladion.schema;
 
 /// Excluded from the canonical hash: provenance, labels, builder version, tuning
-/// proven output-neutral. Changing such a field changes no key.
+/// proven output-neutral, a snapshot's entity ids. Changing such a field changes no
+/// key.
 attribute "non_semantic";
 
 /// A field whose value is baked at build: it rejects any value that depends on a

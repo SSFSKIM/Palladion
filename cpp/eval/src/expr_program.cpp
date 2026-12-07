@@ -124,6 +124,9 @@ struct DualD {
 struct IntervalD {
   using T = Interval;
 };
+struct IntervalDualD {
+  using T = IntervalDual;
+};
 struct BoundD {
   struct T {
     Dual v;
@@ -224,7 +227,23 @@ struct Run {
   /// No finite bound where a bound is not a finite number (inf, or NaN from an
   /// indeterminate product), where the f64 value or a tangent is infinite, or where
   /// the reach of the value or of a tangent leaves f32's range (an f32 overflow).
-  static Err finish(Err e, const Dual& r) {
+  ///
+  /// A number an operation computes or a constant gives (an F64 result or a Const:
+  /// not a Bool decision, which is exact, nor a Select or a tuple, which pass on
+  /// what they choose) also carries kUnderflow where f32 may hold it as a
+  /// subnormal, an absolute allowance the rules' relative roundings lack: a result
+  /// below f32's smallest normal may be flushed to zero (K8's shaders may flush
+  /// subnormals; Metal's and Vulkan's defaults allow it), an error up to
+  /// FLT_MIN = 2^-126, counted for up to four roundings in one operation's rule.
+  /// f32 may hold a subnormal where |r| - e < FLT_MIN, except an exact zero (e = 0):
+  /// an exact result that is zero or normal (an integer from floor, a loop's index,
+  /// a structurally zero tangent) stays exact.
+  static constexpr double kUnderflow = 4 * 0x1p-126;
+  static double underflow(double v, double err) {
+    if (std::fabs(v) - err >= FLT_MIN || (err == 0 && v == 0)) return err;
+    return err + kUnderflow;
+  }
+  static Err finish(Err e, const Dual& r, bool computes) {
     auto escapes = [](double v, double err) {
       return !std::isfinite(err) || std::isinf(v) || (std::isfinite(v) && std::fabs(v) + err > FLT_MAX);
     };
@@ -233,9 +252,15 @@ struct Run {
     if (e.unbounded) {
       e.v = INFINITY;
       e.d.fill(INFINITY);
+      return e;
+    }
+    if (computes) {
+      e.v = underflow(r.v, e.v);
+      for (int i = 0; i < kTangents; ++i) e.d[i] = underflow(r.d[i], e.d[i]);
     }
     return e;
   }
+  static bool computes(const OpRow& row) { return row.result == Operand::F64 || row.op == ExprOp::Const; }
 
   static double value_of(const T& x) {
     if constexpr (std::is_same_v<D, DualD>) return x.v;
@@ -248,6 +273,8 @@ struct Run {
     if constexpr (std::is_same_v<D, ValueD>) return row.value(&s, ctx);
     else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&s, ctx);
     else if constexpr (std::is_same_v<D, IntervalD>) return row.interval(&s, ctx);
+    else if constexpr (std::is_same_v<D, IntervalDualD>)
+      return T{row.interval(&s.v, ctx), row.interval_derivative(&s, s.v, ctx)};
     else return T{row.derivative(&s.v, ctx), row.f32_bound(&s.v, &s.e, s.v, ctx)};
   }
 
@@ -257,9 +284,12 @@ struct Run {
     } else if constexpr (std::is_same_v<D, DualD>) {
       return row.derivative(x, ctx);
     } else if constexpr (std::is_same_v<D, IntervalD>) {
-      Interval r = row.interval(x, ctx);
-      if (r.is_point() && !r.may_be_nan) r.may_jump = false;  // constant over the box
-      return r;
+      return enclose(row, x, ctx);
+    } else if constexpr (std::is_same_v<D, IntervalDualD>) {
+      Interval v[3];
+      for (int k = 0; k < 3; ++k) v[k] = x[k].v;
+      const Interval r = enclose(row, v, ctx);
+      return T{r, row.interval_derivative(x, r, ctx)};
     } else {
       Dual xd[3];
       Err xe[3];
@@ -272,13 +302,19 @@ struct Run {
       // An operand with no finite bound leaves none here (Select's rule decides its own).
       if (row.op != ExprOp::Select)
         for (int k = 0; k < 3; ++k) e.unbounded |= xe[k].unbounded;
-      return T{r, finish(e, r)};
+      return T{r, finish(e, r, computes(row))};
     }
+  }
+
+  static Interval enclose(const OpRow& row, const Interval* x, const OpContext& ctx) {
+    Interval r = row.interval(x, ctx);
+    if (r.is_point() && !r.may_be_nan) r.may_jump = false;  // constant over the box
+    return r;
   }
 
   /// A leaf's binding, then its rule.
   T leaf(const Node& n, const OpRow& row, const OpContext& ctx, const Frame& f) {
-    if constexpr (std::is_same_v<D, IntervalD>) {
+    if constexpr (std::is_same_v<D, IntervalD> || std::is_same_v<D, IntervalDualD>) {
       Interval b;
       switch (n.op) {
         case ExprOp::Const: b = Interval::point(n.value); break;
@@ -287,7 +323,12 @@ struct Run {
         case ExprOp::Param: b = box->params[n.index]; break;
         default: b = Interval::point(f.k); break;  // LoopIndex
       }
-      return row.interval(&b, ctx);
+      if constexpr (std::is_same_v<D, IntervalD>) {
+        return row.interval(&b, ctx);
+      } else {
+        const IntervalDual seeded{b, Interval::point(n.op == ExprOp::Param && n.index == 0 ? 1.0 : 0.0)};
+        return T{row.interval(&b, ctx), row.interval_derivative(&seeded, b, ctx)};
+      }
     } else {
       Dual b;
       switch (n.op) {
@@ -304,7 +345,7 @@ struct Run {
       else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&b, ctx);
       else {
         const Dual v = row.derivative(&b, ctx);
-        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v)};
+        return T{v, finish(row.f32_bound(&b, nullptr, v, ctx), v, computes(row))};
       }
     }
   }
@@ -327,6 +368,13 @@ void Program::evaluate(const Point& pt, std::span<Dual> out, Decisions* decision
 
 void Program::evaluate(const Box& b, std::span<Interval> out) const {
   Run<IntervalD> r(*this);
+  r.box = &b;
+  r.top();
+  for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];
+}
+
+void Program::evaluate(const Box& b, std::span<IntervalDual> out) const {
+  Run<IntervalDualD> r(*this);
   r.box = &b;
   r.top();
   for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = r.main[outputs_[i]];
