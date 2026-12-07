@@ -28,7 +28,7 @@ set(PALLADION_DIRECTORIES
   shaders/media                                     # K7
   shaders/expr                                      # K8
   tests/reference                                   # K4
-  tests/deps tests/gpu                              # K0
+  tests/deps tests/gpu tests/sanitize              # K0
   perf/tools/pdl                                    # K5
   perf/tools/w3d                                    # K6
   perf                                              # K9
