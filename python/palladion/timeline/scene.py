@@ -273,7 +273,7 @@ class _Compiler:
 
                 raise UnboundSpeech([item])
             iv = self.core.narration(e["blob"].removeprefix("sha256:"), size=e["size"],
-                                     duration=e["media"]["duration_flicks"], key=item.key,
+                                     duration_flicks=e["media"]["duration_flicks"], key=item.key,
                                      label=item.key or item.asset_id)
         elif isinstance(item, Animation):
             iv = self.leaf(item)
@@ -329,7 +329,7 @@ class _Compiler:
                                  "so the speech plays where its words are cued")
             # The word's offset on the frame grid, by the core's one rounding rule: the solve
             # never rounds a hard bound, so a fractional frame here would be GRID_INFEASIBLE.
-            return self.intervals[id(n)].start, T.Flicks(self.core.frame_offset(p.offset))
+            return self.intervals[id(n)].start, self.core.frame_offset(p.offset)
         return self.cue(f"t={p}", T.to_flicks(p)), T.Flicks(0)
 
     def cue(self, name: str, flicks: int) -> T.Cue:
