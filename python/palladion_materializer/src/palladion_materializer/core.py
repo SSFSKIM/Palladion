@@ -29,6 +29,8 @@ from .adapters.base import (
     Input,
     NotCreated,
     Running,
+    UNUSABLE,
+    Unusable,
     View,
 )
 from .adapters.registry import default_adapters
@@ -336,11 +338,16 @@ class Materializer:
                 return True, ""
             return self._fetch(row, adapter, res.provider_ids)
         if s == L.UNKNOWN:
+            if UNUSABLE in row.provider_ids:  # a charged delivery ruled unusable: only a person closes it
+                return False, "the delivery cannot be used; resolve --charged-lost --cost with what was charged"
             rec = adapter.recover(replace(self._view(row), others=self._others(row)))
             if isinstance(rec, Found):
                 ids = {**row.provider_ids, **rec.provider_ids}
                 if ids != row.provider_ids:
-                    self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids, note="recovered by client request id")
+                    try:
+                        self.ledger.transition(row.id, L.UNKNOWN, L.SUBMITTED, provider_ids=ids, note="recovered by client request id")
+                    except L.ProviderIdBound as e:  # the ledger, in the binding transaction, says it is another attempt's
+                        return False, f"recovery found a result another attempt holds ({e}); left to a person"
                     return True, ""
                 # Recovery names the job already stored, the one that stopped answering: that is
                 # progress only if it answers now. The row keeps its job id (in M3 the relay
@@ -397,7 +404,13 @@ class Materializer:
     def _fetch(self, row: L.Row, adapter: Adapter, provider_ids: Mapping[str, str]) -> tuple[bool, str]:
         ids = {**row.provider_ids, **provider_ids}
         view = View(Call.from_json(row.call), ids, self._read_journal(row.id), row.submitted_at)
-        d = adapter.fetch(view)  # a failure parks the row as a retryable error: fetching never charges
+        try:
+            d = adapter.fetch(view)  # a failure parks the row as a retryable error: fetching never charges
+        except Unusable as e:  # permanent: never retried; a person rules on the charge
+            self.ledger.transition(row.id, (L.SUBMITTING, L.SUBMITTED), L.UNKNOWN,
+                                   provider_ids={**ids, UNUSABLE: "permanent"}, note=f"unusable delivery: {e}")
+            return False, _Note(f"the delivery cannot be used ({e}); resolve --charged-lost --cost with what was charged",
+                                UNKNOWN_PENDING_RECONCILE)
         blob = self.store.put_bytes(d.data) if d.data is not None else self.store.put_file(d.path)
         speech = None
         if d.alignment is not None:
@@ -599,6 +612,13 @@ class Materializer:
             return Outcome(rid, "skipped", message=f"no adapter for {spec['provider']} {spec['model']} here", tier=tier)
         if adapter.account_label is None:
             raise ConfigError(f'no account label for {spec["provider"]}: set "accounts" in {self.home / "config.json"}')
+        if kind == "speech" and (spec.get("timestamps") == "forced_alignment" or not model.capabilities.provider_timestamps):
+            from .align.lexicon import unspeakable  # standard library only
+
+            bad = unspeakable(spec["text"])
+            if bad:  # forced alignment would have to invent their timing: refused before anything is reserved
+                return Outcome(rid, "refused", message=f"forced alignment cannot time {', '.join(map(repr, bad[:5]))}; "
+                               "nothing reserved", tier=tier)
         model_caps = model.capabilities
         rendition = caps.effective_rendition(model_caps, request, tier)
         try:
@@ -830,6 +850,9 @@ class Materializer:
         if self.ledger.claim(row.id, self._journal_complete) is None:
             return self._outcome(row, "another process holds this attempt; try again")
         rec = {"by": by, "at": L.now(), "outcome": outcome, "note": note}
+        if outcome == "not-created" and UNUSABLE in row.provider_ids:
+            self.ledger.release(row.id)
+            raise UsageError(f"{asset}: the provider delivered this attempt's result (unusable); it was charged: --charged-lost --cost")
         if outcome == "not-created":
             row = self.ledger.transition(row.id, L.UNKNOWN, L.FAILED, release=True, by=by, note=note, resolution=rec, not_created=1)
         elif outcome == "charged-lost":

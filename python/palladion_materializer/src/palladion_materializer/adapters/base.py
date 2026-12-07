@@ -182,6 +182,18 @@ class NotCreated(Exception):
         self.code = code
 
 
+class Unusable(Exception):
+    """A result the provider made and charged that can never be used (raised by ``fetch``).
+
+    Unlike a transient failure it is not retried: the core moves the attempt to
+    ``UNKNOWN_PENDING_RECONCILE`` with ``provider_ids[UNUSABLE]`` set, recovery is not
+    tried again, and only a person's ``resolve --charged-lost --cost`` closes it.
+    """
+
+
+UNUSABLE = "unusable"  # provider_ids marker of an attempt whose delivery was ruled unusable
+
+
 class OutcomeUnknown(Exception):
     """The call may or may not have been accepted (lost reply, timeout, 5xx)."""
 

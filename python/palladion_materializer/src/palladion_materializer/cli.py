@@ -142,7 +142,7 @@ def _out(args: argparse.Namespace, data: Any, text: str) -> None:
 
 
 # Outcomes that need another run or a person, besides those that carry a diagnostic code.
-_NOT_DONE = frozenset({"failed", "error", "pending-remote", "busy", "skipped", "blocked"})
+_NOT_DONE = frozenset({"failed", "error", "pending-remote", "busy", "skipped", "blocked", "refused"})
 
 
 def _outcomes(args: argparse.Namespace, outcomes: list[Outcome], walked: list[Outcome] = ()) -> int:

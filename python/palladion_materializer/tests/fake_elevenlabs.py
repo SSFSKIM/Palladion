@@ -12,7 +12,9 @@ the status), ``drop`` (create the item, then close the connection), ``drop_uncre
 after the audio), ``history_lag`` (the history item appears ``processing`` first),
 ``bad_audio`` (the reply's audio is not base64), ``no_cost`` (no ``character-cost`` header),
 ``vanish`` (the item answers 404 once the reply is sent), ``zero_alignment`` (every time
-0), ``shuffled`` (the third word stamped at 0, before the second).
+0), ``shuffled`` (the third word stamped at 0, before the second), ``repeated`` (every
+character at [0, 0.010]), ``audio_gone`` (an item's ``/audio`` answers 404 while the item
+answers). ``clock_offset`` shifts the history's clock (seconds) against this host's.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ class FakeElevenLabs(_Server):
         self.refused: list[dict] = []
         self.faults: dict = {}
         self.queries: list[str] = []
+        self.clock_offset = 0.0
         super().__init__(_ElevenLabsHandler)
 
     def charged(self) -> list[dict]:
@@ -71,7 +74,7 @@ class FakeElevenLabs(_Server):
         with self.lock:
             n = len(self.items) + 1
             item = {"history_item_id": f"hist{n:04d}", "request_id": f"req{n:04d}", "voice_id": voice, "model_id": model,
-                    "text": text, "date_unix": int(at if at is not None else time.time()), "state": "created",
+                    "text": text, "date_unix": int(at if at is not None else time.time() + self.clock_offset), "state": "created",
                     "character_count_change_from": 100 * n, "character_count_change_to": 100 * n + len(text),
                     "content_type": "audio/pcm", "output_format": "pcm_24000", "source": "TTS",
                     "settings": dict({"stability": 0.5, "similarity_boost": 0.75, "use_speaker_boost": True}, **(settings or {})),
@@ -117,6 +120,9 @@ class _ElevenLabsHandler(_Handler):
         if s.faults.get("zero_alignment"):
             al = dict(al, character_start_times_seconds=[Decimal(0)] * len(text),
                       character_end_times_seconds=[Decimal(0)] * len(text))
+        if s.faults.get("repeated"):
+            al = dict(al, character_start_times_seconds=[Decimal(0)] * len(text),
+                      character_end_times_seconds=[Decimal("0.010")] * len(text))
         if s.faults.get("shuffled"):
             sp = text.index(" ", text.index(" ") + 1)
             al["character_start_times_seconds"][sp + 1] = Decimal(0)
@@ -169,6 +175,8 @@ class _ElevenLabsHandler(_Handler):
         if m and m.group(1) in s.items and not s.items[m.group(1)].get("_gone"):
             item = s.items[m.group(1)]
             if m.group(2):
+                if s.faults.get("audio_gone"):
+                    return self._send(404, {"detail": {"status": "not_found", "message": "no audio"}})
                 return self._send(200, item["_pcm"], {"content-type": "audio/pcm"})
             out = _public(item)
             if item["_polls"] > 0:

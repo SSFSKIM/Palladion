@@ -61,6 +61,7 @@ from .base import (
     OutcomeUnknown,
     Ready,
     Running,
+    Unusable,
     View,
 )
 from .http import (
@@ -86,8 +87,10 @@ DECIMAL_SETTINGS = frozenset({"stability", "similarity_boost", "style", "speed"}
 BOOL_SETTINGS = frozenset({"use_speaker_boost"})
 MAX_PROCESSING_S = 300  # S4: 1.3 s for 882 characters; generous for the longest request
 # After the call's window (its longest processing time): the provider's clock may run ahead of this host's.
-# The window opens at the attempt's SUBMITTING commit: an item from before it was made by another call.
 WINDOW_SLACK_S = 120
+# Before it: the window opens at the attempt's SUBMITTING second less this, for a provider clock a little
+# behind (M3 measured items stamped 1 s after the commit); an item older than that was another call's.
+CLOCK_SKEW_S = 2
 MAX_HISTORY_PAGES = 10
 VOICE_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
 
@@ -158,17 +161,37 @@ def _epoch(at: str) -> float:
     return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 
 
+def _window(submitted_at: str) -> tuple[int, int]:
+    """``[opens, closes)`` in the provider's whole seconds for a call sent at ``submitted_at``.
+
+    History stamps ``date_unix`` in whole seconds, so the window opens at the floor of the
+    ``SUBMITTING`` second less a small clock-skew allowance (an item made by a call sent
+    earlier still falls outside), and closes after the longest processing time.
+    """
+    sent = math.floor(_epoch(submitted_at))
+    return sent - CLOCK_SKEW_S, sent + MAX_PROCESSING_S + WINDOW_SLACK_S
+
+
 def plausible(words: list[dict], duration_flicks: int) -> bool:
-    """Provider word timing that can be trusted as timing: every word inside the audio with a
-    positive length, and onsets that never go back (in-bounds spans alone are not enough:
-    all-zero or shuffled times fit inside the audio too)."""
-    if not words:
+    """Provider word timing that can be trusted as timing (in-bounds spans alone are not enough:
+    all-zero, repeated or shuffled times fit inside the audio too).
+
+    Every word lies inside the audio; a lexical word (one with a letter or digit) has a
+    positive length and an onset strictly after the previous lexical word's; unspoken
+    punctuation may share a time, and never goes back.
+    """
+    lexical = [w for w in words if any(ch.isalnum() for ch in w["w"])]
+    if not lexical:
         return False
-    last = 0
+    last_any, last_lexical = 0, -1
     for w in words:
-        if not (last <= w["t0"] < w["t1"] <= duration_flicks):
+        if not (last_any <= w["t0"] <= w["t1"] <= duration_flicks):
             return False
-        last = w["t0"]
+        if any(ch.isalnum() for ch in w["w"]):
+            if not (w["t0"] > last_lexical and w["t1"] > w["t0"]):
+                return False
+            last_lexical = w["t0"]
+        last_any = w["t0"]
     return True
 
 
@@ -334,6 +357,8 @@ class ElevenLabsSpeech:
                 raise OSError(f"history item {item_id} answers 404")
             body, item = found
             a = self._get(f"/v1/history/{quote(item_id)}/audio", timeout=600)
+            if a.status == 404:  # the item answers and its audio is gone: charged, never usable
+                raise Unusable(f"history item {item_id} has no audio (HTTP 404)")
             if a.status != 200:
                 raise OSError(f"elevenlabs /v1/history/{item_id}/audio: HTTP {a.status}")
             if item.get("output_format") != call.rendition["output_format"]:
@@ -372,9 +397,12 @@ class ElevenLabsSpeech:
             if words is not None and plausible(words, media["duration_flicks"]):
                 return {"timestamps": {"source": "provider", "trust": "cue", "aligner": None, "lexicon": None},
                         "words": words}, alignment_bytes
-        from ..align import forced_alignment
+        from ..align import UnsupportedText, forced_alignment
 
-        return forced_alignment(pcm, rate, text)
+        try:
+            return forced_alignment(pcm, rate, text)
+        except UnsupportedText as e:  # permanent for this delivery (a missing extra is not: it is retried)
+            raise Unusable(str(e)) from None
 
     def recover(self, view: View) -> Found | NotCreated | None:
         """Find this attempt's call in speech history; ``None`` (a person decides) unless it is certain.
@@ -400,10 +428,10 @@ class ElevenLabsSpeech:
             return Found(ids)
         if view.submitted_at is None:
             return None
-        sent = int(_epoch(view.submitted_at))
+        opens, closes = _window(view.submitted_at)
         query = {
             "page_size": 100, "voice_id": call.spec["voice"], "model_id": call.model, "source": "TTS",
-            "date_after_unix": sent, "date_before_unix": sent + MAX_PROCESSING_S + WINDOW_SLACK_S,
+            "date_after_unix": opens, "date_before_unix": closes,
         }
         items: list[dict] = []
         for _ in range(MAX_HISTORY_PAGES):
@@ -419,16 +447,17 @@ class ElevenLabsSpeech:
             return None  # more calls in the window than this reads: a person decides
         bound = {o.provider_ids["history-item-id"] for o in view.others if o.provider_ids.get("history-item-id")}
         matches = [h for h in items if self._same_call(call, h) and h.get("history_item_id") not in bound
-                   and sent <= h.get("date_unix", -1)]
+                   and opens <= h.get("date_unix", -1) < closes]
         if len(matches) != 1:
             return None  # none (no proof of non-creation) or ambiguous: a person decides
         h = matches[0]
-        for o in view.others:  # an unaccounted call of the same request that could have made this item
-            if o.provider_ids.get("history-item-id") or o.submitted_at is None or not self._same_request(call, o.call):
+        for o in view.others:  # an unaccounted call that could have made this item, judged as this one is
+            if o.provider_ids.get("history-item-id") or o.submitted_at is None or not self._same_call(o.call, h):
                 continue
-            o_sent = int(_epoch(o.submitted_at))
-            if o_sent <= h["date_unix"] < o_sent + MAX_PROCESSING_S + WINDOW_SLACK_S:
+            o_opens, o_closes = _window(o.submitted_at)
+            if o_opens <= h["date_unix"] < o_closes:
                 return None
+        # The ledger binds the id in the transaction that records it, refusing one another attempt holds.
         ids = {"history-item-id": h["history_item_id"]}
         if h.get("request_id"):
             ids["request-id"] = h["request_id"]
@@ -439,11 +468,6 @@ class ElevenLabsSpeech:
                 and h.get("model_id") == call.model and h.get("output_format") == call.rendition["output_format"]
                 and h.get("state") != "deleted" and self._settings_match(call, h.get("settings") or {}))
 
-    @staticmethod
-    def _same_request(a: Call, b: Call) -> bool:
-        keys = ("text", "voice", "model", "settings")
-        return (a.provider == b.provider and all(a.spec.get(k) == b.spec.get(k) for k in keys)
-                and a.rendition.get("output_format") == b.rendition.get("output_format"))
 
     @staticmethod
     def _settings_match(call: Call, recorded: Mapping[str, Any]) -> bool:

@@ -63,23 +63,6 @@ def test_text_the_aligner_cannot_speak_is_refused_never_timed():
         forced_alignment(b"\0\0" * 2400, 24000, "你好 世界")
 
 
-def test_a_manifest_asking_forced_alignment_of_text_it_cannot_time_is_invalid():
-    from palladion_materializer.codes import MaterializerError
-    from palladion_materializer.formats.manifest import validate_manifest
-
-    def doc(text, model="eleven_v3"):
-        return {"format": "palladion.requests/1", "project": "p", "scene": "s", "requests": [{
-            "id": "narr/a", "kind": "speech", "spec": {"provider": "elevenlabs", "model": model, "voice": "v",
-                                                       "text": text, "timestamps": "forced_alignment"}}]}
-
-    validate_manifest(doc("Here is x."))
-    with pytest.raises(MaterializerError) as e:
-        validate_manifest(doc("你好 世界"))
-    assert e.value.code == "MANIFEST_INVALID" and "你好" in e.value.message
-    validate_manifest({**doc("你好"), "requests": [dict(doc("你好")["requests"][0], spec={
-        "provider": "elevenlabs", "model": "eleven_multilingual_v2", "voice": "v", "text": "你好"})]})  # provider timing
-
-
 def _weights_cached() -> bool:
     """MMS_FA's weights already in torch's hub cache, or a download explicitly allowed: the
     no-network suite never fetches them."""

@@ -82,6 +82,11 @@ CREATE TABLE IF NOT EXISTS attempts (
 );
 CREATE INDEX IF NOT EXISTS attempts_asset ON attempts (project, scene, asset, tier, state);
 CREATE INDEX IF NOT EXISTS attempts_state ON attempts (state);
+-- One provider-side result settles one attempt: a speech history item is bound to at most one
+-- attempt of its account (recovery binds by matching history, so the ledger is the arbiter).
+CREATE UNIQUE INDEX IF NOT EXISTS attempts_history_item ON attempts
+  (account, json_extract(provider_ids, '$."history-item-id"'))
+  WHERE json_extract(provider_ids, '$."history-item-id"') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS lock_writes (
   -- every lock-entry write, journaled before the file is touched (C6-D9)
   id INTEGER PRIMARY KEY,
@@ -147,6 +152,10 @@ class LedgerSchemaError(Exception):
 
 class StateConflict(Exception):
     """A row was not in the state (or not held by the owner) a transition expected."""
+
+
+class ProviderIdBound(StateConflict):
+    """The provider-side result a transition would record is already another attempt's."""
 
 
 class Owner:
@@ -393,7 +402,13 @@ class Ledger:
             row = self.get(attempt_id)
             if row.state not in frm or row.owner != self.owner.token:
                 raise StateConflict(f"attempt {attempt_id} is {row.state} (owner {row.owner}), expected {frm}")
-            self._set(db, attempt_id, to, release, fields)
+            try:
+                self._set(db, attempt_id, to, release, fields)
+            except sqlite3.IntegrityError as e:
+                if "attempts_history_item" not in str(e) and "provider_ids" not in str(e):
+                    raise
+                raise ProviderIdBound(f"attempt {row.client_request_id}: {fields.get('provider_ids')} is already "
+                                      "bound to another attempt of this account") from None
             self._event(db, attempt_id, row.state, to, by, note)
             faults.point(f"{to}:before-commit")
         faults.point(f"{to}:after-commit")

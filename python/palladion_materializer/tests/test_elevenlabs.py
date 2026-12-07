@@ -200,6 +200,46 @@ def test_a_known_history_item_answering_404_is_left_to_a_person_and_never_resent
     assert len(fake.charged()) == 1 and env.states() == ["UNKNOWN_PENDING_RECONCILE"]
 
 
+def test_an_item_stamped_in_the_second_before_the_commit_is_still_this_calls(env, fake):
+    """History stamps whole seconds on its own clock: a provider clock a second behind still recovers."""
+    fake.clock_offset = -1.0
+    fake.faults["drop"] = True
+    m, lock = env.checkout("a", manifest(narr()))
+    assert outcomes(env.materialize(m, lock))["narr/intro"]["outcome"] == "locked"
+    assert len(fake.charged()) == 1
+
+
+def test_a_recovered_item_whose_audio_is_gone_is_left_for_a_charged_lost_ruling(env, fake):
+    fake.faults.update(drop=True, audio_gone=True)
+    m, lock = env.checkout("a", manifest(narr()))
+    o = outcomes(env.materialize(m, lock))["narr/intro"]
+    assert o["code"] == "UNKNOWN_PENDING_RECONCILE" and "cannot be used" in o["message"], o
+    queries = len(fake.queries)
+    for _ in range(2):  # permanent: neither retried nor searched for again, and nothing is sent
+        assert outcomes(env.materialize(m, lock))["narr/intro"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    assert len(fake.queries) == queries and len(fake.charged()) == 1
+    resolve = ("resolve", "narr/intro", "--by", "owner", "--note", "history shows the charge; audio gone")
+    assert env.cli(*resolve, "--not-created").returncode == 2  # it was made and charged
+    assert outcomes(env.cli(*resolve, "--charged-lost", "--cost", str(len(TEXT))))["narr/intro"]["outcome"] == "lost"
+
+
+def test_a_delivery_whose_text_the_aligner_cannot_time_after_a_fallback_is_left_for_a_ruling(env, fake):
+    fake.faults["zero_alignment"] = True  # provider timing unusable: forced alignment is the fallback
+    m, lock = env.checkout("a", manifest(narr(text="你好 世界")))
+    o = outcomes(env.materialize(m, lock))["narr/intro"]
+    assert o["code"] == "UNKNOWN_PENDING_RECONCILE" and "cannot time" in o["message"], o
+    assert outcomes(env.materialize(m, lock))["narr/intro"]["code"] == "UNKNOWN_PENDING_RECONCILE"
+    assert len(fake.charged()) == 1 and not (lock / "assets").exists()
+
+
+def test_forced_alignment_of_text_it_cannot_time_is_refused_before_anything_is_reserved(env, fake):
+    m, lock = env.checkout("a", manifest(narr(text="你好 世界", model="eleven_v3", timestamps="forced_alignment")))
+    p = env.materialize(m, lock)
+    o = outcomes(p)["narr/intro"]
+    assert p.returncode == 1 and o["outcome"] == "refused" and "你好" in o["message"]
+    assert env.rows() == [] and fake.charged() == []
+
+
 @pytest.mark.parametrize("status", [429, 401, 422])
 def test_a_refusal_at_submit_creates_nothing_and_uses_no_take(env, fake, status):
     fake.faults["submit_status"] = status
@@ -257,11 +297,11 @@ def adapter_env(monkeypatch, fake):
     return calls
 
 
-@pytest.mark.parametrize("case", ["v3", "asked", "late", "unmapped", "zero", "shuffled"])
+@pytest.mark.parametrize("case", ["v3", "asked", "late", "unmapped", "zero", "shuffled", "repeated"])
 def test_forced_alignment_takes_over_where_provider_timestamps_are_unusable(tmp_path, fake, adapter_env, case):
     kwargs = {"v3": {"model": "eleven_v3", "timestamps": "forced_alignment"}, "asked": {"timestamps": "forced_alignment"},
               "late": {"faults": ("late_alignment",)}, "unmapped": {}, "zero": {"faults": ("zero_alignment",)},
-              "shuffled": {"faults": ("shuffled",)}}[case]
+              "shuffled": {"faults": ("shuffled",)}, "repeated": {"faults": ("repeated",)}}[case]
     a, view = _view(tmp_path, fake, **kwargs)
     if case == "unmapped":  # an alignment of other characters than the text's
         head, _, body = view.journal.partition(b"\r\n\r\n")
@@ -349,6 +389,34 @@ def test_recovery_never_binds_an_item_bound_to_or_possibly_made_by_another_attem
     assert a.recover(View(call, {}, None, at, others=(bound,))) is None  # already another attempt's
     unaccounted = View(other_call, {}, None, at)  # the same request, sent in the window, its call unaccounted for
     assert a.recover(View(call, {}, None, at, others=(unaccounted,))) is None
+    for settings in ({"stability": "0.50"}, None):  # judged by the same match as the recovering call's
+        spec2 = dict(spec, settings=settings) if settings else {k: v for k, v in spec.items() if k != "settings"}
+        rival = View(Call("pldn-" + "4" * 32, "speech", "final", spec2, {"output_format": "pcm_24000"}), {}, None, at)
+        assert a.recover(View(call, {}, None, at, others=(rival,))) is None
     elsewhere = View(Call("pldn-" + "3" * 32, "speech", "final", dict(spec, text="Another line."), {"output_format": "pcm_24000"}),
                      {}, None, at)
     assert isinstance(a.recover(View(call, {}, None, at, others=(elsewhere,))), Found)  # another request is no rival
+
+
+
+def test_the_ledger_binds_a_history_item_to_one_attempt_of_an_account(tmp_path):
+    from palladion_materializer import ledger as L
+
+    led = L.Ledger(tmp_path)
+    try:
+        cols = ("client_request_id, project, scene, asset, tier, kind, provider, model, account, account_label, period, "
+                "request_hash, submission_hash, identity, call, ordinal, state, owner, lock_dir, estimate_amount, "
+                "estimate_unit, created_at, updated_at, submitted_at")
+        for cid, asset, account in (("pldn-a", "narr/a", "elevenlabs:x"), ("pldn-b", "narr/b", "elevenlabs:x"),
+                                    ("pldn-c", "narr/c", "elevenlabs:y")):
+            led.db.execute(f"INSERT INTO attempts ({cols}) VALUES ({','.join('?' * 24)})",
+                           (cid, "p", "s", asset, "final", "speech", "elevenlabs", "m", account, account, "2026-12",
+                            "h", "h", "{}", "{}", 1, L.UNKNOWN, led.owner.token, "d", "1", "credits", "t", "t", "t"))
+        a, b, c = (led.find("client_request_id = ?", (cid,))[0].id for cid in ("pldn-a", "pldn-b", "pldn-c"))
+        led.transition(a, L.UNKNOWN, L.SUBMITTED, provider_ids={"history-item-id": "H"})
+        with pytest.raises(L.ProviderIdBound):  # whatever a recovery's snapshot said, the binding transaction refuses
+            led.transition(b, L.UNKNOWN, L.SUBMITTED, provider_ids={"history-item-id": "H"})
+        assert led.get(b).state == L.UNKNOWN and led.get(b).provider_ids == {}
+        led.transition(c, L.UNKNOWN, L.SUBMITTED, provider_ids={"history-item-id": "H"})  # another account's history
+    finally:
+        led.close()
