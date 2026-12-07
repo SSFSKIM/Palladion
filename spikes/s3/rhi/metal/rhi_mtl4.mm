@@ -248,7 +248,8 @@ public:
             return c;
         }
         MtlPushChunk c;
-        c.buf = [device newBufferWithLength:kPushChunkBytes options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+        // Default (cached) CPU mapping: write-combined made recording 100k pushes 1.9x slower on the M1 Max (15.3 vs 8.1 ms).
+        c.buf = [device newBufferWithLength:kPushChunkBytes options:MTLResourceStorageModeShared];
         c.buf.label = @"rhi push constants";
         c.cpu = static_cast<uint8_t*>(c.buf.contents);
         c.gpu = c.buf.gpuAddress;

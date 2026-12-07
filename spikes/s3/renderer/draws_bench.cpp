@@ -8,6 +8,7 @@
 // bench: N draws of a quad on an S x S RGBA8 target, each with its own record (position, colour, texture index),
 // in one render pass. Modes, per experiment one image (the hash is printed per repeat):
 //   per-draw data   table    record in a storage buffer indexed by firstInstance (the first round's form), one bind group
+//                   tableubo the same table read as uniform buffers: chunks of 1024 records, a bind group per chunk
 //                   push     record in push constants (Vulkan) / the Metal 4 backend's per-encoder ring at slot 4
 //                   group    record in a uniform buffer behind a bind group switched per draw (N bind groups)
 //   per-draw texture bindless record by firstInstance; texture from one resource table indexed by the record
@@ -67,9 +68,10 @@ constexpr uint32_t kGroupStride = 256;           // per-draw uniform slices (>= 
 constexpr uint32_t kMaxDrawTextures = 131072;    // == shaders/draws_bindless.slang
 constexpr uint32_t kTexSize = 8;
 
-enum class Mode { Table, Push, Group, Bindless, GroupTex };
+enum class Mode { Table, Push, Group, Bindless, GroupTex, TableUbo };
+constexpr uint32_t kDrawChunk = 1024;            // == shaders/draws_tableubo.slang
 bool parseMode(const std::string& s, Mode& m) {
-    const std::pair<const char*, Mode> names[] = {{"table", Mode::Table}, {"push", Mode::Push}, {"group", Mode::Group}, {"bindless", Mode::Bindless}, {"grouptex", Mode::GroupTex}};
+    const std::pair<const char*, Mode> names[] = {{"table", Mode::Table}, {"push", Mode::Push}, {"group", Mode::Group}, {"bindless", Mode::Bindless}, {"grouptex", Mode::GroupTex}, {"tableubo", Mode::TableUbo}};
     for (auto& [n, v] : names) if (s == n) { m = v; return true; }
     return false;
 }
@@ -88,6 +90,9 @@ int cmdBench(int argc, char** argv) {
     const uint32_t frames = uint32_t(atoi(app::argValue(argc, argv, "--frames", "20")));
     const uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "3")));
     const bool textured = mode == Mode::Bindless || mode == Mode::GroupTex;
+    // --first-instance: push and group draws also pass firstInstance = i (their shaders ignore it), which separates
+    // the cost of a nonzero base instance from the cost of the table's storage-buffer read.
+    const bool fi = app::argFlag(argc, argv, "--first-instance");
 
     DeviceOptions dopt;
     dopt.validation = !app::argFlag(argc, argv, "--no-validation");
@@ -138,7 +143,7 @@ int cmdBench(int argc, char** argv) {
     Buffer* table = dev->createBuffer({uint64_t(recs.size()) * sizeof(DrawRec), kBufStorage | kBufCopyDst, "draw table"});
     // Written once here only where the frame loop does not write it: two writeBuffer calls to one buffer before a
     // submit make the Vulkan backend's upload pre-pass copy twice without a barrier (a sync-validation WAW hazard).
-    if (mode == Mode::Push || mode == Mode::Group) dev->writeBuffer(table, 0, recs.data(), recs.size() * sizeof(DrawRec));
+    if (mode == Mode::Push || mode == Mode::Group || mode == Mode::TableUbo) dev->writeBuffer(table, 0, recs.data(), recs.size() * sizeof(DrawRec));
 
     const BindGroupLayoutEntry frameEntries[] = {{0, kStageVertex, BindingType::UniformBuffer}, {1, kStageVertex, BindingType::StorageBufferReadOnly}};
     BindGroupLayout* lFrame = dev->createBindGroupLayout({frameEntries, "frame"});
@@ -151,6 +156,16 @@ int cmdBench(int argc, char** argv) {
     Buffer* groupBuf = nullptr;
     std::vector<Texture*> textures;
     Sampler* sampler = nullptr;
+    if (mode == Mode::TableUbo) {
+        const BindGroupLayoutEntry e[] = {{0, kStageVertex, BindingType::UniformBuffer}};
+        lSecond = dev->createBindGroupLayout({e, "table chunk"});
+        const uint32_t chunks = (N + kDrawChunk - 1) / kDrawChunk;
+        groupBuf = dev->createBuffer({uint64_t(chunks) * kDrawChunk * sizeof(DrawRec), kBufUniform | kBufCopyDst, "table chunks"});
+        for (uint32_t c = 0; c < chunks; ++c) {
+            BindGroupEntry g{0, groupBuf, uint64_t(c) * kDrawChunk * sizeof(DrawRec), kDrawChunk * sizeof(DrawRec)};
+            groups.push_back(dev->createBindGroup({lSecond, std::span<const BindGroupEntry>(&g, 1), "table chunk"}));
+        }
+    }
     if (mode == Mode::Group) {
         const BindGroupLayoutEntry e[] = {{0, kStageVertex, BindingType::UniformBuffer}};
         lSecond = dev->createBindGroupLayout({e, "per-draw"});
@@ -196,7 +211,7 @@ int cmdBench(int argc, char** argv) {
         }
     }
 
-    const char* vsName = mode == Mode::Push ? "vsDrawPush" : mode == Mode::Group ? "vsDrawGroup" : "vsDrawTable";
+    const char* vsName = mode == Mode::Push ? "vsDrawPush" : mode == Mode::Group ? "vsDrawGroup" : mode == Mode::TableUbo ? "vsDrawTableUbo" : "vsDrawTable";
     const char* fsName = mode == Mode::Bindless ? "fsDrawBindless" : mode == Mode::GroupTex ? "fsDrawGroupTex" : "fsDrawColor";
     ShaderModule* vs = lib.get(vsName, kStageVertex);
     ShaderModule* fs = lib.get(fsName, kStageFragment);
@@ -231,9 +246,13 @@ int cmdBench(int argc, char** argv) {
             const int px = int((r.rect[0] + 0.5f * r.rect[2] + 1.0f) * 0.5f * float(S));
             const int py = int((1.0f - (r.rect[1] + 0.5f * r.rect[3])) * 0.5f * float(S));
             const uint8_t* p = &img[(size_t(py) * S + px) * 4];
+            // The texel under the pixel centre, give or take one where the centre is close to a texel edge.
+            const float u = ((float(px) + 0.5f) / float(S) * 2.0f - 1.0f - r.rect[0]) / r.rect[2];
+            const float v = (1.0f - (float(py) + 0.5f) / float(S) * 2.0f - r.rect[1]) / r.rect[3];
+            const int tx0 = std::clamp(int(u * kTexSize), 0, int(kTexSize) - 1), ty0 = std::clamp(int(v * kTexSize), 0, int(kTexSize) - 1);
             bool match = false;
-            for (uint32_t ty = 3; ty <= 4 && !match; ++ty)
-                for (uint32_t tx = 3; tx <= 4 && !match; ++tx) {
+            for (int ty = std::max(0, ty0 - 1); ty <= std::min(int(kTexSize) - 1, ty0 + 1) && !match; ++ty)
+                for (int tx = std::max(0, tx0 - 1); tx <= std::min(int(kTexSize) - 1, tx0 + 1) && !match; ++tx) {
                     bool all = true;
                     for (int c = 0; c < 3; ++c) {
                         double want = double(r.color[c]) * (textured ? texel(r.meta[0], tx, ty, c) / 255.0 : 1.0) * 255.0;
@@ -252,6 +271,7 @@ int cmdBench(int argc, char** argv) {
             const bool hashFrame = f == 0;
             const auto t0 = Clock::now();
             if (mode == Mode::Group) dev->writeBuffer(groupBuf, 0, groupData.data(), groupData.size());
+            else if (mode == Mode::TableUbo) dev->writeBuffer(groupBuf, 0, recs.data(), recs.size() * sizeof(DrawRec));
             else if (mode != Mode::Push) dev->writeBuffer(table, 0, recs.data(), recs.size() * sizeof(DrawRec));
             const auto t1 = Clock::now();
             CommandEncoder* e = dev->beginCommands();
@@ -271,10 +291,16 @@ int cmdBench(int argc, char** argv) {
                     for (uint32_t i = 0; i < N; ++i) p->drawIndexed(6, 1, 0, 0, i);
                     break;
                 case Mode::Push:
-                    for (uint32_t i = 0; i < N; ++i) { p->setPushConstants(&recs[i], sizeof(DrawRec)); p->drawIndexed(6, 1, 0, 0, 0); }
+                    for (uint32_t i = 0; i < N; ++i) { p->setPushConstants(&recs[i], sizeof(DrawRec)); p->drawIndexed(6, 1, 0, 0, fi ? i : 0); }
                     break;
                 case Mode::Group:
-                    for (uint32_t i = 0; i < N; ++i) { p->setBindGroup(1, groups[i]); p->drawIndexed(6, 1, 0, 0, 0); }
+                    for (uint32_t i = 0; i < N; ++i) { p->setBindGroup(1, groups[i]); p->drawIndexed(6, 1, 0, 0, fi ? i : 0); }
+                    break;
+                case Mode::TableUbo:
+                    for (uint32_t i = 0; i < N; ++i) {
+                        if (i % kDrawChunk == 0) p->setBindGroup(1, groups[i / kDrawChunk]);
+                        p->drawIndexed(6, 1, 0, 0, i);
+                    }
                     break;
                 case Mode::Bindless:
                     p->setBindGroup(1, groups[0]);
@@ -318,8 +344,8 @@ int cmdBench(int argc, char** argv) {
     }
     bool sameHash = true;
     for (uint64_t h : hashes) sameHash &= h == hashes[0];
-    printf("SUMMARY backend=%s mode=%s draws=%u textures=%u frames=%u | %s | %s | %s | %s | %s | %s | record ns/draw=%.1f | imageHash=%016" PRIx64 "%s | probe mismatches=%u | errors=%u\n",
-           caps.backend.c_str(), modeName.c_str(), N, textured ? T : 0, record.n, fmt("cpuMs", cpu).c_str(), fmt("uploadMs", upload).c_str(), fmt("recordMs", record).c_str(),
+    printf("SUMMARY backend=%s mode=%s%s draws=%u textures=%u frames=%u | %s | %s | %s | %s | %s | %s | record ns/draw=%.1f | imageHash=%016" PRIx64 "%s | probe mismatches=%u | errors=%u\n",
+           caps.backend.c_str(), modeName.c_str(), fi ? "+fi" : "", N, textured ? T : 0, record.n, fmt("cpuMs", cpu).c_str(), fmt("uploadMs", upload).c_str(), fmt("recordMs", record).c_str(),
            fmt("submitMs", submit).c_str(), fmt("gpuMs", gpu).c_str(), fmt("wallMs", wall).c_str(), N ? record.mean() * 1e6 / N : 0.0, hashes.empty() ? 0 : hashes[0],
            sameHash ? "" : " (DIFFERS BETWEEN REPEATS)", probeBad, dev->errorCount());
     const bool ok = dev->errorCount() == 0 && sameHash && probeBad == 0;
