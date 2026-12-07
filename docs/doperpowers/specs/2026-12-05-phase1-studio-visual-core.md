@@ -135,7 +135,7 @@ Dated rulings by the owner.
 | Draft and final | drafts are lower-resolution renders of the same request (Wan 3.0 480p) for composition and timing; finals are 720p/1080p; Prime is not a tier by default; approval binds to the delivered asset's hash | 2026-12-06 |
 | Topics of the three videos | pending | — |
 | Phase 1 gate | the composite spec approved; merged to `main`; Wave 0 spikes start | 2026-12-06 |
-| Speed-ceiling machine | RTX PRO 6000 Blackwell (Jarvislabs VM, on demand) joins the performance record and `C11`; acceptance stays on the L4; reference machine for `P2` | 2026-12-06 |
+| Speed-ceiling machine | RTX PRO 6000 Blackwell joins the performance record and `C11`; acceptance stays on the L4; reference machine for `P2`. `S3` uses the Jarvislabs VM already provisioned; from `C11` on it is a Nebius preemptible VM (stops, not deleted, on preemption; max price held at the on-demand rate, $1.80) ("S3 후 Nebius spot으로") | 2026-12-06 |
 | Cadence of generative clips | nearest (frame doubling) by default; RIFE interpolation opt-in per clip; no blending ("기본은 nearest, RIFE는 클립별로 켜는 선택 옵션으로. 사실상 4 컷 차이가 거의 없다") | 2026-12-06 |
 | Web constraint in Phase 1 | none: native first, speed first, engineering capacity assumed sufficient; the Tier 0/1 renderer uses every native capability that pays, and the web player is a `P5` port ("지금 페이즈에선 네이티브 최우선 성능 우선") | 2026-12-06 |
 | `S4` providers | video and image through OpenRouter: Wan 3.0 (`alibaba/wan-3.0`) for video, GPT Image 2.6 (`openai/gpt-image-2.6-flare` and `-sunburst`) for images; speech through ElevenLabs | 2026-12-06 |
