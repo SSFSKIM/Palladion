@@ -333,8 +333,12 @@ def build_layout(module: str, spv_refl: dict, msl_refl: dict | None, interface: 
             fb = f.get("binding", {})
             if fb.get("kind") != "descriptorTableSlot" or fb.get("index") != i:
                 raise ShaderError(f"{module}: {name}.{f['name']} has SPIR-V binding {fb}, expected {i}")
-            if mfields is not None and payload_type(f["type"]) is not None:
-                check_payload_abi(module, f"{name}.{f['name']}", f["type"], mfields[f["name"]]["type"])
+            # An array binding's payload is its element's (StructuredBuffer<T> b[n]).
+            st, mt = f["type"], mfields[f["name"]]["type"] if mfields is not None else None
+            while st.get("kind") == "array" and mt is not None and mt.get("kind") == "array":
+                st, mt = st["elementType"], mt["elementType"]
+            if mt is not None and payload_type(st) is not None:
+                check_payload_abi(module, f"{name}.{f['name']}", st, mt)
             size = 8 * max(fbind["count"], 1)
             mfb = mfields.get(f["name"], {}).get("binding", {}) if mfields is not None else {"offset": 8 * slot,
                                                                                             "size": size}

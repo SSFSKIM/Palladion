@@ -136,6 +136,9 @@ CS_BODY = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid cs(uint3 t : SV_Disp
     # A structured buffer of float3: records 16 bytes apart in SPIR-V, 12 in MSL (packed_float3).
     ("struct P { StructuredBuffer<float3> v; RWStructuredBuffer<float> o; };",
      "gP.o[0] = gP.v[1].y;", "gP.v: record stride 16 in SPIR-V but 12 in MSL"),
+    # The same, as a resource table: each element's payload is checked.
+    ("struct P { StructuredBuffer<float3> v[2]; RWStructuredBuffer<float> o; };",
+     "gP.o[0] = gP.v[1][1].y;", "gP.v: record stride 16 in SPIR-V but 12 in MSL"),
     # A uniform array of scalars: 16-byte stride in SPIR-V, 4 in MSL.
     ("struct T { float k[4]; };\nstruct P { ConstantBuffer<T> u; RWStructuredBuffer<float> o; };",
      "gP.o[0] = gP.u.k[1];", "gP.u.k"),
