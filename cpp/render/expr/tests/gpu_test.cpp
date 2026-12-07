@@ -128,7 +128,8 @@ ct::CheckResult run_check(rhi::Device& dev, Prepass& pp, const pe::testing::Refe
   std::vector<float> leaves;
   // The reference expressions' leaves are their Time nodes.
   std::uint32_t times = 0;
-  for (const auto& n : e.graph.nodes) times += n.op == pe::ExprOp::Time || n.op == pe::ExprOp::RuntimeInput;
+  for (const auto& n : e.graph.nodes) times += n.op == pe::ExprOp::Time || n.op == pe::ExprOp::RuntimeInput ||
+                                  n.op == pe::ExprOp::Read;
   leaves.assign(times, static_cast<float>(e.time));
   rhi::CommandEncoder* enc = dev.beginCommands();
   const Outputs o = pp.record_points(*enc, *s, uv, leaves, e.kind == pe::testing::Kind::Surface);
@@ -271,7 +272,7 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }
   for (const pe::OpRow& row : pe::op_table())
-    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput)
+    if (row.op != pe::ExprOp::Time && row.op != pe::ExprOp::RuntimeInput && row.op != pe::ExprOp::Read)
       EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
 }
 
