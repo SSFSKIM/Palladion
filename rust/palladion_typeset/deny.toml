@@ -1,0 +1,35 @@
+# Licences of every crate palladion_typeset builds with (C1 FD2, rules ca95779 and 5a4bcb2):
+# permissive licences only, and no copyleft code vendored or linked. MPL-2.0 is file-level
+# copyleft and admitted only for crates linked unmodified (cssparser and dtoa-short, through
+# taffy's style parser); a patched or vendored MPL crate needs a ruling first. GPL, AGPL and
+# LGPL are never admitted: Cargo links statically.
+#
+#   cargo deny --manifest-path rust/palladion_typeset/Cargo.toml check licenses
+#   cargo license --manifest-path rust/palladion_typeset/Cargo.toml --avoid-dev-deps --avoid-build-deps
+#
+# (cargo-deny and cargo-license installed outside the repository with `cargo install`.)
+# CRATE-LICENSES.txt beside this file is the second command's output.
+
+[graph]
+all-features = false
+
+[licenses]
+confidence-threshold = 0.93
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+
+[licenses.private]
+# palladion_typeset itself (publish = false; the repository's licence is undecided)
+ignore = true
