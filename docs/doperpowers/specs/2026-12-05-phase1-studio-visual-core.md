@@ -415,7 +415,7 @@ Each spike answers a question whose answer nobody has yet (root `U1`–`U5`). Ch
   - **Convergence:** the rule of `A2`; the final record states what limits each workload on each machine, and the speedup over Manim CE.
 - **Edges:** `blocked-by: C1`; closes after `C2`–`C9`; `blocks: —`.
 - **Contracts:** root `I3`, `I4`, `I6`.
-- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`. From `S1`: `W-math` is a real Manim CE 0.20.1 scene from the owner's set, so the speedup baseline is that scene's Manim render time from its render logs; at 4K the hardware encoder bounds end-to-end throughput on every machine; the L4 is bound by CPU strip build and upload, the Macs by GPU layers and filters.
+- **Design inheritance:** `A2`; `P1-D5`, `P1-D8`. From `S1`: `W-math` is a real Manim CE 0.20.1 scene from the owner's set, so the speedup baseline is that scene's Manim render time from its render logs; at 4K the hardware encoder bounds end-to-end throughput on every machine; the L4 is bound by CPU strip build and upload, both on the pipeline's main thread, the Macs by GPU layers and filters; GPU times are taken at a sustained clock (repeated submission) or from the GPU-bound pipelined rate, because the NVIDIA driver drops an idle GPU from 2040 to about 600 MHz while it waits on CPU work, which inflates sequential GPU times; CPU reference paths are checked for determinism across thread counts (an uninitialised accumulator in `S1`'s CPU resolve was clean at 10 threads and wrong at 28).
 - **Required:** required for parent acceptance.
 - **Status:** `not-dispatched (blocked-by C1)`.
 
