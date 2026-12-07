@@ -120,3 +120,12 @@ def test_font_size_reads_the_scale_and_setting_it_scales(boxes) -> None:
     assert eq.font_size == pytest.approx(72)
     eq.font_size = 24
     assert eq.width == pytest.approx(w / 2) and np.allclose(eq.get_center(), ORIGIN)
+
+
+def test_a_refused_edit_changes_nothing(boxes) -> None:
+    eq = MathTex("a+b").rotate(0.3)
+    before = (eq.get_center().copy(), eq.width, eq.node.angle, eq.node.scale)
+    with pytest.raises(TypeError, match="shear"):
+        eq.stretch(2, 0)
+    assert np.allclose(eq.get_center(), before[0]) and eq.width == before[1]
+    assert (eq.node.angle, eq.node.scale) == before[2:]

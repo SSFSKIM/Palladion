@@ -81,7 +81,6 @@ class Frame:
         Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
         self.M = (R @ Rz) * np.array([float(k) for k in node.scale])
         self.t = [fold(c) for c in node.translation]
-        self._linear_written = False
 
     def map_groups(self, groups):
         """Point groups in the node's coordinates, mapped to its parent's."""
@@ -104,33 +103,36 @@ class Frame:
         if v is not None:
             self.t = [add(self.t[i], v[i]) for i in range(3)]
         else:
+            M = L @ self.M
+            self._linear = _decompose(M, self.node.type_name)  # refuses before anything changes
             self.t = affine_vector(L, self.t, about)
-            self.M = L @ self.M
+            self.M = M
         self.write()
 
     def write(self) -> None:
         node = self.node
         node.translation = tuple(self.t)
-        if not self._linear_written and np.array_equal(self.M, np.identity(3)):
+        linear = self.__dict__.get("_linear")
+        if linear is None:
             return
-        self._linear_written = True
-        M = self.M
-        s = np.linalg.norm(M, axis=0)
-        if np.linalg.det(M) < 0:
-            s[2] = -s[2]
-        if np.any(s == 0):
-            raise ValueError(f"{node.type_name}: a scale by 0 leaves nothing to draw")
-        Q = M / s
-        if np.max(np.abs(Q.T @ Q - np.identity(3))) > 1e-9:
-            raise TypeError(f"{node.type_name}: this stretch of a turned node is a shear, which a node's transform "
-                            "cannot hold: stretch it before turning it")
-        if abs(Q[2, 2] - 1) < _TOL and abs(Q[0, 2]) < _TOL and abs(Q[1, 2]) < _TOL:
-            node.rotation = (0.0, 0.0, 0.0, 1.0)
-            node.angle = math.atan2(Q[1, 0], Q[0, 0])
-        else:
-            node.rotation = matrix_quaternion(Q)
-            node.angle = 0.0
-        node.scale = tuple(float(k) for k in s)
+        node.rotation, node.angle, node.scale = linear
+
+
+def _decompose(M: np.ndarray, what: str):
+    """`M` as the node's (rotation, angle, scale): `R · Rz(angle) · S`, about z as `angle`."""
+    s = np.linalg.norm(M, axis=0)
+    if np.linalg.det(M) < 0:
+        s[2] = -s[2]
+    if np.any(s == 0):
+        raise ValueError(f"{what}: a scale by 0 leaves nothing to draw")
+    Q = M / s
+    if np.max(np.abs(Q.T @ Q - np.identity(3))) > 1e-9:
+        raise TypeError(f"{what}: this stretch of a turned node is a shear, which a node's transform cannot hold: "
+                        "stretch it before turning it")
+    scale = tuple(float(k) for k in s)
+    if abs(Q[2, 2] - 1) < _TOL and abs(Q[0, 2]) < _TOL and abs(Q[1, 2]) < _TOL:
+        return (0.0, 0.0, 0.0, 1.0), math.atan2(Q[1, 0], Q[0, 0]), scale
+    return matrix_quaternion(Q), 0.0, scale
 
 
 def frame_of(handle) -> Frame:
