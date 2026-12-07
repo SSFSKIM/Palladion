@@ -1,4 +1,4 @@
-"""Manim's style keywords on a core node (C3 AD12).
+"""Manim's style keywords on a handle's node (C3 AD12).
 
 `color` sets fill and stroke colour, as Manim's `set_color` does; the others set one
 property each. Manim's `stroke_width` w is w · 0.01 units at the default frame (AD4).

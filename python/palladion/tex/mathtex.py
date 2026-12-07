@@ -10,21 +10,23 @@ parts.
 from __future__ import annotations
 
 from palladion.core import Equation, TextStyle
+from palladion.mobject.handle import Mobject
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 
 EM_PER_FONT_SIZE = 72 / (96 * 72.27)
 
 
-class MathTex(Equation):
+class MathTex(Mobject):
     def __init__(self, *tex_strings: str, font_size: float = 48, color=WHITE, engine: str = "typst",
                  arg_separator: str = " ", key: str | None = None):
         if not tex_strings or not all(isinstance(t, str) for t in tex_strings):
             raise TypeError("MathTex takes one or more TeX strings")
         if not font_size > 0:
             raise ValueError("font_size must be greater than 0")
-        super().__init__(arg_separator.join(tex_strings), style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE),
-                         engine=engine, key=key)
+        node = Equation(arg_separator.join(tex_strings), style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE),
+                        engine=engine, key=key, type_name="MathTex")
+        super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
         self.tex_strings = tex_strings
+        self.tex_string = node.source
         self.font_size = font_size
-        apply_style(self, color=color, fill_opacity=1.0, stroke_width=0.0)

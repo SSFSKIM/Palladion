@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from palladion.core import Text as CoreText
 from palladion.core import TextStyle
+from palladion.mobject.handle import Mobject
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 from palladion.theme.text import ITALIC, NORMAL, OBLIQUE, SLANTS, WEIGHTS
@@ -16,7 +17,7 @@ from palladion.theme.text import ITALIC, NORMAL, OBLIQUE, SLANTS, WEIGHTS
 EM_PER_FONT_SIZE = 1 / 72
 
 
-class Text(CoreText):
+class Text(Mobject):
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
                  slant=NORMAL, key: str | None = None):
         if weight not in WEIGHTS:
@@ -27,6 +28,6 @@ class Text(CoreText):
             raise ValueError("font_size must be greater than 0")
         style = TextStyle(font_family=font, font_size=font_size * EM_PER_FONT_SIZE, weight=WEIGHTS[weight],
                           italic=slant in (ITALIC, OBLIQUE))
-        super().__init__(text, style=style, key=key)
+        node = CoreText(text, style=style, key=key, type_name="Text")
+        super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
         self.text, self.font_size = text, font_size
-        apply_style(self, color=color, fill_opacity=1.0, stroke_width=0.0)

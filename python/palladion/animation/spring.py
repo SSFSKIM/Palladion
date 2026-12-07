@@ -7,12 +7,14 @@ spring keeps the value it reached when its interval ends.
 
 from __future__ import annotations
 
+from palladion.mobject.handle import node_of
 from palladion.timeline.animation import Animation
 
 
 class SpringTo(Animation):
     def __init__(self, mobject, target, *, stiffness: float, damping: float, mass: float = 1.0,
                  run_time=(1.0, None), key: str | None = None):
+        node_of(mobject, "SpringTo")
         super().__init__(mobject, run_time=run_time, key=key)
         target = tuple(target)
         if len(target) == 2:
@@ -23,8 +25,8 @@ class SpringTo(Animation):
         self.stiffness, self.damping, self.mass = stiffness, damping, mass
 
     def introduces(self):
-        return self.mobjects
+        return [self.mobjects[0].node]
 
     def emit(self, compiler, interval) -> None:
-        compiler.spring(self.mobjects[0], "translation", target=self.target, during=interval,
+        compiler.spring(self.mobjects[0].node, "translation", target=self.target, during=interval,
                         stiffness=self.stiffness, damping=self.damping, mass=self.mass)

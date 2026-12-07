@@ -6,9 +6,11 @@ of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file): the ari
 that places the axes, their tips and ticks, and `c2p`/`p2c`, for linear axes. Numbers,
 labels and other scalings are V7's.
 
-`plot(fn)` traces `fn` to a core `ParametricCurve` in scene coordinates; with
-`samples=n`, or when `fn` cannot be traced, it samples `fn` at build into a
-`SampledCurve`. Like Manim's, a plot is not a child of the axes: add it to the scene.
+The axes own their number lines: the handle's node is a group of paths. `plot(fn)`
+returns a handle whose node traces `fn` to a core `ParametricCurve` in scene
+coordinates; with `samples=n`, or when `fn` cannot be traced, it samples `fn` at build
+into a `SampledCurve`. Like Manim's, a plot is not part of the axes: add it to the
+scene.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import numpy as np
 from palladion.core import Group, ParametricCurve, Path, SampledCurve
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.handle import Mobject
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 
@@ -43,7 +46,7 @@ def _range(r, what: str) -> tuple[float, float, float]:
     return r
 
 
-class Axes(Group):
+class Axes(Mobject):
     def __init__(self, x_range=(-7, 7, 1), y_range=(-4, 4, 1), *, x_length: float = 12.0, y_length: float = 6.0,
                  tips: bool = True, key: str | None = None):
         self.x_range, self.y_range = _range(x_range, "x_range"), _range(y_range, "y_range")
@@ -57,8 +60,8 @@ class Axes(Group):
         cx = self.c2p(_origin_shift(x0, x1), 0)[0]
         x_axis = self._axis(self.x_range, lambda v: (self.c2p(v, 0)[0], cy), (1.0, 0.0))
         y_axis = self._axis(self.y_range, lambda v: (cx, self.c2p(0, v)[1]), (0.0, 1.0))
-        super().__init__(x_axis, y_axis, key=key)
-        self.x_axis, self.y_axis = x_axis, y_axis
+        super().__init__(Group(x_axis, y_axis, key=key, type_name="Axes"))
+        self.x_axis, self.y_axis = x_axis, y_axis  # core nodes until V7's NumberLine
 
     def _axis(self, r, at, d) -> Group:
         lo, hi, step = r
@@ -95,7 +98,7 @@ class Axes(Group):
         """The axis coordinates (x, y) of a scene point."""
         return (point[0] / self._unit[0] + self._mid[0], point[1] / self._unit[1] + self._mid[1])
 
-    def plot(self, fn, x_range=None, *, samples: int | None = None, key: str | None = None, **style):
+    def plot(self, fn, x_range=None, *, samples: int | None = None, key: str | None = None, **style) -> Mobject:
         """The graph of y = fn(x) over `x_range` (the axes' by default) in scene coordinates."""
         x0, x1 = (self.x_range[0], self.x_range[1]) if x_range is None else (float(x_range[0]), float(x_range[1]))
         (ux, uy), (mx, my) = self._unit, self._mid
@@ -110,4 +113,4 @@ class Axes(Group):
             sx = ((x0 - mx) * ux, (x1 - mx) * ux)
             curve = SampledCurve(lambda X: (float(fn(X / ux + mx)) - my) * uy, sx,
                                  DEFAULT_SAMPLES if samples is None else int(samples), key=key)
-        return apply_style(curve, **style)
+        return Mobject(apply_style(curve, **style))

@@ -98,7 +98,7 @@ class Animation(Item):
         self.key = key
 
     def introduces(self):
-        """The subjects this animation puts on screen at its start."""
+        """The nodes this animation puts on screen at its start."""
         return ()
 
     def emit(self, compiler, interval) -> None:

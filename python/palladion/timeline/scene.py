@@ -2,7 +2,7 @@
 scene when it is handed over (C3 AD5, AD12; owner V3).
 
 `Scene(fps, background=BLACK, frame_height=8.0, aspect=16/9)` lowers to the core
-scene (`scene.core`). `scene.add(*mobjects)` puts nodes on screen from frame 0;
+scene (`scene.core`). `scene.add(*mobjects)` puts handles' nodes on screen from frame 0;
 `scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
 the core's intervals, groups, constraints, cues and clips, emits the wire, and leaves
 the scene as it was, so it can be emitted again. The solve stays the build's.
@@ -45,9 +45,11 @@ class Scene:
     def frame_rate(self) -> Fraction:
         return self.core.frame_rate
 
-    def add(self, *mobjects: Node) -> Scene:
+    def add(self, *mobjects) -> Scene:
         """Puts `mobjects` on screen from frame 0, painted in this order after what is there."""
-        self.core.add(*mobjects)
+        from palladion.mobject.handle import nodes_of
+
+        self.core.add(*nodes_of(mobjects, "Scene.add"))
         return self
 
     def narrate(self, asset_id: str, text: str, **spec):
@@ -115,8 +117,7 @@ class _Journal:
 
 
 def _tween(node: Node, prop: str, **kw):
-    # The core's tween is `Node.animate` until C1 renames it `Node.tween` (C3 AD1); it is
-    # called through the class, so a handle's own `.animate` can never shadow it.
+    # The core's tween is `Node.animate` until C1's rename to `Node.tween` lands (C3 AD1).
     return (getattr(Node, "tween", None) or Node.animate)(node, prop, **kw)
 
 

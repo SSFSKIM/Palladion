@@ -13,6 +13,7 @@ import pytest
 
 from palladion.animation import FadeIn, SpringTo
 from palladion.core import Path as CorePath
+from palladion.mobject import Mobject
 from palladion.rate import smooth
 from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
 
@@ -21,10 +22,10 @@ FIXTURE = MATERIALIZER / "fixtures" / "s4-narration"
 FLICKS = 705_600_000
 
 
-def square(key: str) -> CorePath:
+def square(key: str) -> Mobject:
     p = CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key=key)
     p.fill_opacity, p.stroke_width = 1.0, 0.0  # one draw per square
-    return p
+    return Mobject(p)
 
 
 def by_label(spans) -> dict[str, tuple[int, int]]:
@@ -112,8 +113,9 @@ def test_the_wire_is_the_same_each_time_and_the_scene_is_left_as_it_was() -> Non
     s = Scene(fps=30)
     a = square("a")
     s.timeline = Sequential(FadeIn(a), Wait(1))
+    props = dict(a.node._props)
     first = s.to_wire()
-    assert a.parent is None and not a._clips and a._props.get(17) is None
+    assert a.node.parent is None and not a.node._clips and a.node._props == props
     assert s.to_wire() == first
 
 

@@ -35,10 +35,10 @@ def test_axis_lines_tips_and_ticks_sit_where_manims_do() -> None:
 
 def test_a_plot_is_traced_and_falls_back_to_sampling() -> None:
     a = Axes(x_range=(0, 4, 1), y_range=(0, 4, 1), x_length=4, y_length=4)
-    traced = a.plot(lambda x: x * x / 4)
+    traced = a.plot(lambda x: x * x / 4).node
     assert isinstance(traced, ParametricCurve) and traced.t_range == (0.0, 4.0)
     assert traced.stroke_width == pytest.approx(0.04)
-    sampled = a.plot(lambda x: math.sqrt(x))
+    sampled = a.plot(lambda x: math.sqrt(x)).node
     assert isinstance(sampled, SampledCurve) and sampled.values.shape == (1024,)
     assert sampled.x_range == (-2.0, 2.0) and sampled.values[-1] == pytest.approx(a.c2p(0, 2)[1])
-    assert isinstance(a.plot(lambda x: x, samples=11), SampledCurve)
+    assert isinstance(a.plot(lambda x: x, samples=11).node, SampledCurve)
