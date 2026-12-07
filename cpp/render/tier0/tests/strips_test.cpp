@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -199,5 +200,153 @@ TEST(Strips, ZeroAlphaAndOffscreenDrawsLeaveNoTrace) {
     EXPECT_EQ(sb.paints.size(), 3u);
     for (int y = 0; y < 16; ++y)
       for (int x = 0; x < 32; ++x) EXPECT_EQ(o.rgba[4 * (y * 32 + x) + 3], y >= 3 && y < 9 ? 1.f : 0.f) << x << "," << y;
+  }
+}
+
+namespace {
+
+Path rect(double x0, double y0, double x1, double y1, bool reverse = false) {
+  Point a{float(x0), float(y0)}, b{float(x1), float(y0)}, c{float(x1), float(y1)}, d{float(x0), float(y1)};
+  return reverse ? polygon({a, d, c, b}) : polygon({a, b, c, d});
+}
+
+Path merged(std::initializer_list<Path> parts) {  // one path of several contours
+  Path p;
+  for (const Path& q : parts) {
+    const Point* pt = q.points().data();
+    for (auto v : q.verbs()) {
+      using palladion::curve::Verb;
+      if (v == Verb::Move) p.move_to(*pt++);
+      else if (v == Verb::Line) p.line_to(*pt++);
+      else if (v == Verb::Close) p.close();
+    }
+  }
+  return p;
+}
+
+// Exact coverage of disjoint axis-aligned rectangles over the pixel at (x, y).
+double union_coverage(const std::vector<std::array<double, 4>>& rs, int x, int y) {
+  double c = 0;
+  for (const auto& r : rs) c += overlap(x, x + 1, r[0], r[2]) * overlap(y, y + 1, r[1], r[3]);
+  return c;
+}
+
+// Non-zero coverage of each pixel of a path of lines: exact along x, 256 rows per pixel in y.
+std::vector<double> nonzero_coverage(const Path& p, int w, int h) {
+  std::vector<palladion::curve::Segment> segs;
+  palladion::curve::flatten(p, Affine{}, 1e-4f, segs);
+  std::vector<double> cov(size_t(w) * size_t(h), 0);
+  std::vector<std::pair<double, int>> xs;
+  const int sub = 256;
+  for (int y = 0; y < h; ++y)
+    for (int k = 0; k < sub; ++k) {
+      double yy = y + (k + 0.5) / sub;
+      xs.clear();
+      for (const auto& g : segs) {
+        double a = g.y0, b = g.y1;
+        if (a == b || yy < std::min(a, b) || yy >= std::max(a, b)) continue;
+        xs.push_back({g.x0 + (yy - a) / (b - a) * (double(g.x1) - g.x0), b > a ? 1 : -1});
+      }
+      std::sort(xs.begin(), xs.end());
+      int wn = 0;
+      for (size_t i = 0; i + 1 < xs.size(); ++i) {
+        wn += xs[i].second;
+        if (!wn) continue;
+        for (int x = std::max(0, int(std::floor(xs[i].first))); x < w && x <= int(std::floor(xs[i + 1].first)); ++x)
+          cov[size_t(y * w + x)] += overlap(x, x + 1, xs[i].first, xs[i + 1].first) / sub;
+      }
+    }
+  return cov;
+}
+
+}  // namespace
+
+TEST(Strips, OverlappingContoursOfOneDrawAreExactInHybrid) {
+  // Analytic area applies the fill rule to the integral of the winding, which is wrong where
+  // one draw's winding in a pixel takes values other than two adjacent ones; hybrid takes masks
+  // there, so it agrees with mask64 within the pattern's error. The preview may conflate.
+  struct Case {
+    const char* name;
+    Path path;
+    FillRule rule;
+    std::vector<std::array<double, 4>> covered;  // the true fill, as disjoint rectangles
+  };
+  std::vector<Case> cases;
+  cases.push_back({"even-odd, coincident", merged({rect(3.3, 2.6, 17.85, 9.2), rect(3.3, 2.6, 17.85, 9.2)}),
+                   FillRule::EvenOdd, {}});
+  cases.push_back({"non-zero, same direction, shared edge",
+                   merged({rect(3.3, 2.6, 17.85, 9.2), rect(3.3, 4.1, 10.4, 7.5)}), FillRule::NonZero,
+                   {{3.3, 2.6, 17.85, 9.2}}});
+  cases.push_back({"non-zero, opposite directions, shared edge",
+                   merged({rect(3.3, 2.6, 10.5, 9.2), rect(10.5, 2.6, 17.85, 9.2, true)}), FillRule::NonZero,
+                   {{3.3, 2.6, 17.85, 9.2}}});
+  cases.push_back({"even-odd, nested", merged({rect(3.3, 2.6, 17.85, 9.2), rect(3.3, 4.1, 10.4, 7.5, true)}),
+                   FillRule::EvenOdd, {{3.3, 2.6, 17.85, 4.1}, {3.3, 7.5, 17.85, 9.2}, {10.4, 4.1, 17.85, 7.5}}});
+  for (const Case& c : cases)
+    for (Mode m : {Mode::Hybrid64, Mode::Mask64}) {
+      Scene s(24, 12);
+      s.add(c.path, {1, 1, 1, 1}, c.rule);
+      Overlay o = render(s.list, m, 8, 2);
+      for (int y = 0; y < 12; ++y)
+        for (int x = 0; x < 24; ++x)
+          ASSERT_NEAR(o.rgba[4 * (y * 24 + x) + 3], union_coverage(c.covered, x, y), 2.0 / 64 + 1e-6)
+              << c.name << ", " << mode_name(m) << ", pixel " << x << "," << y;
+    }
+}
+
+TEST(Strips, ASelfOverlappingStrokeIsExactInHybrid) {
+  // A stroke that runs out and back over itself winds twice where it overlaps: its edge rows
+  // are partly covered, not doubled. And a stroke crossing itself, against mask64.
+  Path back;
+  back.move_to({4.3f, 10.6f}).line_to({40.7f, 10.6f}).line_to({4.3f, 10.6f});
+  palladion::curve::StrokeStyle st{3, palladion::curve::Cap::Butt, palladion::curve::Join::Miter, 4};
+  for (Mode m : {Mode::Hybrid64, Mode::Mask64}) {
+    Scene s(48, 20);
+    s.add(palladion::curve::stroke(back, st, 0.05f), {1, 1, 1, 1});
+    Overlay o = render(s.list, m);
+    for (int y = 0; y < 20; ++y)
+      for (int x = 8; x < 36; ++x)
+        ASSERT_NEAR(o.rgba[4 * (y * 48 + x) + 3], overlap(y, y + 1, 9.1, 12.1), 2.0 / 64 + 1e-6)
+            << mode_name(m) << " pixel " << x << "," << y;
+  }
+  Path cross;
+  cross.move_to({3.3f, 4.1f}).line_to({40.6f, 30.2f}).line_to({40.2f, 3.7f}).line_to({3.6f, 30.9f});
+  palladion::curve::StrokeStyle wide{4.5f, palladion::curve::Cap::Round, palladion::curve::Join::Round, 4};
+  Scene s(48, 36);
+  s.add(palladion::curve::stroke(cross, wide, 0.05f), {1, 1, 1, 1});
+  std::vector<double> want = nonzero_coverage(s.paths.back(), 48, 36);
+  Overlay h = render(s.list, Mode::Hybrid64), k = render(s.list, Mode::Mask64);
+  double worst_mask = 0, worst_hybrid = 0;
+  for (size_t i = 0; i < want.size(); ++i) {
+    worst_mask = std::max(worst_mask, std::fabs(k.rgba[4 * i + 3] - want[i]));
+    worst_hybrid = std::max(worst_hybrid, std::fabs(h.rgba[4 * i + 3] - want[i]));
+  }
+  // Analytic tiles are exact up to 8 bits; mask tiles err as mask64 does.
+  EXPECT_LE(worst_hybrid, std::max(worst_mask, 0.5 / 255) + 1e-3);
+  EXPECT_LT(worst_mask, 0.1);
+}
+
+TEST(Strips, WindingBeyondFifteenStaysCovered) {
+  // Sixteen copies of one rectangle in one non-zero draw wind 16 times: 4-bit counters would
+  // wrap to 0. Every mode covers the interior, at every 3D position, and names the draw.
+  std::vector<Path> copies(16, rect(3.3, 2.6, 17.85, 9.2));
+  Path p;
+  for (const Path& q : copies) p = merged({p, q});
+  for (Mode m : kModes) {
+    Scene s(24, 12);
+    s.add(p, {1, 1, 1, 1});
+    Overlay o = render(s.list, m, 8, 2);
+    for (int y = 0; y < 12; ++y)
+      for (int x = 0; x < 24; ++x) {
+        double want = overlap(x, x + 1, 3.3, 17.85) * overlap(y, y + 1, 2.6, 9.2);
+        size_t px = size_t(y * 24 + x);
+        if (want == 1) {
+          ASSERT_EQ(o.rgba[4 * px + 3], 1.f) << mode_name(m) << " pixel " << x << "," << y;
+          ASSERT_EQ(o.alpha_at[4 * px], 1.f) << mode_name(m);
+          ASSERT_EQ(o.entity[px], 1u) << mode_name(m);
+        } else if (m != Mode::Analytic) {
+          ASSERT_NEAR(o.rgba[4 * px + 3], want, 2.0 / 64 + 1e-6) << mode_name(m) << " pixel " << x << "," << y;
+        }
+      }
   }
 }

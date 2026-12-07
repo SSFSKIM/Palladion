@@ -20,13 +20,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "coverage.h"
 #include "palladion/curve/flatten.h"
-
-#if defined(__aarch64__)
-#include <arm_neon.h>
-#elif defined(__x86_64__)
-#include <immintrin.h>
-#endif
 
 namespace palladion::render::tier0 {
 
@@ -47,6 +42,11 @@ bool StripBuffer::same_content(const StripBuffer& o) const {
 
 namespace {
 
+using detail::area_right;
+using detail::range_mask;
+using detail::Samples;
+using detail::Winding;
+
 double now_ms() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -58,95 +58,6 @@ int floor_clamped(float v, int lo, int hi) {
   return int(std::floor(v));
 }
 
-// ---------------------------------------------------------------- sample patterns
-struct Samples {
-  int n = 0;
-  float sx[kSamples], sy[kSamples];  // sorted by y
-  // First sample index k with sy[k] >= v, for v in [0, 1].
-  int first_at_or_above(float v) const {
-    if (n == kSamples) {  // sample k lies in row k: k is floor(v n) or the next
-      int k = std::min(n, std::max(0, int(v * float(n))));
-      if (k < n && sy[k] < v) ++k;
-      return k;
-    }
-    int k = 0;
-    while (k < n && sy[k] < v) ++k;
-    return k;
-  }
-};
-
-// bits |= (t[k] < j) << k for the 64 samples.
-[[maybe_unused]] uint64_t lt_bits_scalar(const float* t, float j) {
-  uint64_t b = 0;
-  for (int k = 0; k < 64; ++k) b |= uint64_t(t[k] < j) << k;
-  return b;
-}
-#if defined(__aarch64__)
-uint64_t lt_bits(const float* t, float j) {
-  float32x4_t vj = vdupq_n_f32(j);
-  static const uint8_t kw[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
-  uint8x16_t weights = vld1q_u8(kw);
-  uint64_t b = 0;
-  for (int g = 0; g < 4; ++g) {
-    const float* q = t + 16 * g;
-    uint32x4_t c0 = vcltq_f32(vld1q_f32(q), vj), c1 = vcltq_f32(vld1q_f32(q + 4), vj);
-    uint32x4_t c2 = vcltq_f32(vld1q_f32(q + 8), vj), c3 = vcltq_f32(vld1q_f32(q + 12), vj);
-    uint16x8_t h0 = vcombine_u16(vmovn_u32(c0), vmovn_u32(c1));
-    uint16x8_t h1 = vcombine_u16(vmovn_u32(c2), vmovn_u32(c3));
-    uint8x16_t m = vandq_u8(vcombine_u8(vmovn_u16(h0), vmovn_u16(h1)), weights);
-    uint64_t lo = vaddv_u8(vget_low_u8(m)), hi = vaddv_u8(vget_high_u8(m));
-    b |= (lo | (hi << 8)) << (16 * g);
-  }
-  return b;
-}
-#elif defined(__x86_64__)
-__attribute__((target("avx2"))) uint64_t lt_bits_avx2(const float* t, float j) {
-  __m256 vj = _mm256_set1_ps(j);
-  uint64_t b = 0;
-  for (int g = 0; g < 8; ++g) {
-    __m256 c = _mm256_cmp_ps(_mm256_loadu_ps(t + 8 * g), vj, _CMP_LT_OQ);
-    b |= uint64_t(uint32_t(_mm256_movemask_ps(c))) << (8 * g);
-  }
-  return b;
-}
-const bool kAvx2 = (__builtin_cpu_init(), __builtin_cpu_supports("avx2"));
-uint64_t lt_bits(const float* t, float j) { return kAvx2 ? lt_bits_avx2(t, j) : lt_bits_scalar(t, j); }
-#else
-uint64_t lt_bits(const float* t, float j) { return lt_bits_scalar(t, j); }
-#endif
-
-// Bits k0..k1-1 of a 64-bit mask.
-uint64_t range_mask(int k0, int k1) {
-  if (k0 >= k1) return 0;
-  uint64_t hi = k1 >= 64 ? ~0ull : (1ull << k1) - 1;
-  return hi & ~((1ull << k0) - 1);
-}
-
-// Bit-sliced signed winding counters: 4 planes, two's complement mod 16, one bit per sample.
-struct Winding {
-  uint64_t p[4] = {0, 0, 0, 0};
-  void add(uint64_t m, int dir) {
-    if (!m) return;
-    if (dir > 0)
-      for (int k = 0; k < 4; ++k) { uint64_t t = p[k] & m; p[k] ^= m; m = t; }
-    else
-      for (int k = 0; k < 4; ++k) { uint64_t t = ~p[k] & m; p[k] ^= m; m = t; }
-  }
-  uint64_t cover(int rule) const { return rule ? p[0] : (p[0] | p[1] | p[2] | p[3]); }
-};
-
-// Exact area of pixel column [j, j+1] to the right of a line piece from x = xa to x = xb over
-// unit height: the integral of clamp(j + 1 - x, 0, 1).
-float area_right(float xa, float xb, float j) {
-  auto F = [](float u) { return u <= 0 ? 0.f : (u >= 1 ? u - 0.5f : 0.5f * u * u); };
-  float u0 = j + 1 - xa, u1 = j + 1 - xb, du = u1 - u0;
-  if (std::fabs(du) < 1e-6f) {
-    float u = 0.5f * (u0 + u1);
-    return u <= 0 ? 0.f : (u >= 1 ? 1.f : u);
-  }
-  return (F(u1) - F(u0)) / du;
-}
-
 // ---------------------------------------------------------------- frame model
 struct Item {
   const Draw* draw = nullptr;
@@ -155,11 +66,13 @@ struct Item {
   curve::Bounds bb;
   int row0 = 0, row1 = -1;
   std::vector<curve::Segment> segs;
+  std::vector<uint32_t> contours;  // index in segs of each contour's first segment
   std::vector<uint32_t> bucket_off, bucket;  // per row row0..row1: segment indices
 };
 
 struct Piece {  // one segment inside one pixel row
   int r, dir;   // dir 0: horizontal, sweeps its tiles but adds no winding
+  uint32_t seg;  // its segment in the item
   int j0, j1;   // pixel columns it touches
   int k0, k1, k40, k41;  // samples (64-pattern, 3D positions) in its half-open row span [la, lb)
   float la, lb, xa, xb;
@@ -241,11 +154,13 @@ struct StripBuilder::Impl {
 
   // ------------------------------------------------ phase A
   void flatten_all() {
+    const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
     pool.parallel_for(int(n_items), [&](int i, int) {
       Item& it = items[size_t(i)];
       it.segs.clear();
       it.bb = curve::Bounds{};
-      curve::flatten(*it.draw->path, it.draw->transform, cfg.tolerance, it.segs, &it.bb);
+      it.contours.clear();
+      curve::flatten(*it.draw->path, it.draw->transform, cfg.tolerance, it.segs, {&it.bb, &view, &it.contours});
     });
   }
 
@@ -303,6 +218,7 @@ struct StripBuilder::Impl {
         if (r < 0 || r > 3) continue;
         Piece p{};
         p.r = r;
+        p.seg = *b;
         p.j0 = floor_clamped(std::min(g.x0, g.x1), -1, WA + 1);
         p.j1 = floor_clamped(std::max(g.x0, g.x1), -1, WA + 1);
         s.pieces.push_back(p);
@@ -320,6 +236,7 @@ struct StripBuilder::Impl {
         if (!(ya < yb2)) continue;
         Piece p;
         p.r = r;
+        p.seg = *b;
         p.dir = down ? 1 : -1;
         p.la = ya - py;
         p.lb = yb2 - py;
@@ -352,7 +269,34 @@ struct StripBuilder::Impl {
     s.tiles.erase(std::unique(s.tiles.begin(), s.tiles.end()), s.tiles.end());
   }
 
-  void sweep(const Item& it, int pb, int pe, Scratch& s, RowOut& ro) const {
+  // Whether analytic area is exact for the item in the 4 x 4 tile at column xt of the strip row
+  // at y0: no pixel there is reached by more than one of its segments, unless by one simple arc
+  // (detail::single_arc). The tile's pieces are s.pt[ti, te).
+  bool analytic_exact(const Item& it, size_t ti, size_t te, int xt, int y0, const Scratch& s) const {
+    uint32_t seg[4][4][detail::kMaxShortcut];
+    int n[4][4] = {};
+    bool shared = false;
+    for (size_t q = ti; q < te; ++q) {
+      const Piece& p = s.pieces[size_t(s.pt[q].second)];
+      int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
+      for (int j = ja; j <= jb; ++j) {
+        int& c = n[p.r][j - xt];
+        if (c == detail::kMaxShortcut) return false;
+        seg[p.r][j - xt][c++] = p.seg;
+        shared |= c > 1;
+      }
+    }
+    if (!shared) return true;
+    for (int r = 0; r < 4; ++r)
+      for (int jj = 0; jj < 4; ++jj)
+        if (n[r][jj] > 1 && !detail::single_arc(it.segs, it.contours, seg[r][jj], n[r][jj], float(xt + jj), float(y0 + r)))
+          return false;
+    return true;
+  }
+
+  // P: the winding counters' planes (detail::Winding).
+  template <int P>
+  void sweep(const Item& it, int pb, int pe, int y0, Scratch& s, RowOut& ro) const {
     const int rule = it.rule;
     const bool any_mask = cfg.mode != Mode::Analytic, any_alpha = cfg.mode != Mode::Mask64;
     s.deltas.clear();
@@ -368,7 +312,7 @@ struct StripBuilder::Impl {
     }
     std::stable_sort(s.deltas.begin(), s.deltas.end(), [](const Delta& a, const Delta& b) { return a.col < b.col; });
     std::sort(s.pt.begin(), s.pt.end());
-    Winding Wm[4], W4[4];
+    Winding<P> Wm[4], W4[4];
     float Wa[4] = {0, 0, 0, 0};
     size_t di = 0;
     auto apply_deltas = [&](int upto) {  // every delta with col <= upto
@@ -416,9 +360,12 @@ struct StripBuilder::Impl {
         push_span(cur, xt, kOpFill, 0);
         ro.fill_px += uint64_t(4 * (xt - cur));
       }
-      bool tmask = cfg.mode == Mode::Mask64 || (cfg.mode == Mode::Hybrid64 && s.counts[size_t(tile)] >= 2);
+      // Masks where edges of two draws meet, and where one draw's own edges could make its
+      // analytic area wrong; analytic area elsewhere (everywhere in the conflating preview).
+      bool tmask = cfg.mode == Mode::Mask64 ||
+                   (cfg.mode == Mode::Hybrid64 && (s.counts[size_t(tile)] >= 2 || !analytic_exact(it, ti, te, xt, y0, s)));
       if (tmask) {
-        Winding acc[4][4];
+        Winding<P> acc[4][4];
         for (int jj = 0; jj < 4; ++jj) {
           apply_deltas(xt + jj);
           for (int r = 0; r < 4; ++r) acc[r][jj] = Wm[r];
@@ -429,7 +376,7 @@ struct StripBuilder::Impl {
           for (int k = 0; k < kSamples; ++k) s.t[k] = (p.xt + (p.base + pat.sy[k]) * p.slope) - pat.sx[k];
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
-          for (int j = ja; j <= jb; ++j) acc[p.r][j - xt].add(lt_bits(s.t, float(j)) & rm, p.dir);
+          for (int j = ja; j <= jb; ++j) acc[p.r][j - xt].add(detail::lt_bits(s.t, float(j)) & rm, p.dir);
         }
         uint64_t cov[4][4];
         bool full = true, empty = true;
@@ -454,7 +401,7 @@ struct StripBuilder::Impl {
         }
       } else {
         float acc[4][4];
-        Winding acc4[4][4];
+        Winding<P> acc4[4][4];
         for (int jj = 0; jj < 4; ++jj) {
           apply_deltas(xt + jj);
           for (int r = 0; r < 4; ++r) {
@@ -561,7 +508,13 @@ struct StripBuilder::Impl {
     // pass 2: sweep and emit, in paint order
     for (size_t k = 0; k < list.size(); ++k) {
       const Item& it = items[size_t(list[k])];
-      sweep(it, s.ranges[k].first, s.ranges[k].second, s, ro);
+      auto [pb, pe] = s.ranges[k];
+      // The winding in a pixel row is bounded by the item's edges crossing it: 4-plane counters
+      // hold it exactly below 16 edges, 32-plane ones beyond.
+      int edges[4] = {0, 0, 0, 0};
+      for (int i = pb; i < pe; ++i) edges[s.pieces[size_t(i)].r] += s.pieces[size_t(i)].dir != 0;
+      if (*std::max_element(edges, edges + 4) < 16) sweep<4>(it, pb, pe, 4 * R, s, ro);
+      else sweep<32>(it, pb, pe, 4 * R, s, ro);
       emit_spans(s, it.paint);
     }
     const int t4_per_wt = ww / 4;

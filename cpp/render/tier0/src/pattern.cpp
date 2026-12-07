@@ -97,8 +97,9 @@ SamplePattern make_pattern(std::span<const SamplePosition> positions) {
   // Strata of the given positions. P[cx][cy] is the column sub-stratum of the sample in cell
   // (cx, cy), Q[cy][cx] its row sub-stratum: each P[cx] and Q[cy] a permutation of 0..7 makes
   // the pattern N-rooks and multi-jittered at once.
-  int P[kCells][kCells], Q[kCells][kCells];
-  bool fixed[kCells][kCells] = {};
+  using Grid = std::array<std::array<int, kCells>, kCells>;
+  Grid P{}, Q{};
+  std::array<std::array<bool, kCells>, kCells> fixed{};
   int fixed_col[kN], fixed_row[kN];
   std::fill(fixed_col, fixed_col + kN, -1);
   std::fill(fixed_row, fixed_row + kN, -1);
@@ -121,7 +122,7 @@ SamplePattern make_pattern(std::span<const SamplePosition> positions) {
   Rng rng{0x7a1e05eedull};
   for (int dim = 0; dim < 2; ++dim)
     for (int a = 0; a < kCells; ++a) {
-      int (*M)[kCells] = dim ? Q : P;
+      Grid& M = dim ? Q : P;
       std::vector<int> free_values, free_slots;
       bool used[kCells] = {};
       for (int b = 0; b < kCells; ++b) {
@@ -157,14 +158,12 @@ SamplePattern make_pattern(std::span<const SamplePosition> positions) {
   double xs[kN], ys[kN];
   coords(xs, ys);
   double cur = edge_error(xs, ys, kDirections), best = cur;
-  int bestP[kCells][kCells], bestQ[kCells][kCells];
-  std::copy(&P[0][0], &P[0][0] + kN, &bestP[0][0]);
-  std::copy(&Q[0][0], &Q[0][0] + kN, &bestQ[0][0]);
+  Grid bestP = P, bestQ = Q;
   for (int it = 0; it < kIterations; ++it) {
     bool rows = rng.next() & 1;
     int a = rng.below(kCells), u = rng.below(kCells), v = rng.below(kCells);
     if (u == v || (rows ? fixed[u][a] || fixed[v][a] : fixed[a][u] || fixed[a][v])) continue;
-    int (*M)[kCells] = rows ? Q : P;
+    Grid& M = rows ? Q : P;
     std::swap(M[a][u], M[a][v]);
     coords(xs, ys);
     double e = edge_error(xs, ys, kDirections);
@@ -172,15 +171,15 @@ SamplePattern make_pattern(std::span<const SamplePosition> positions) {
       cur = e;
       if (e < best) {
         best = e;
-        std::copy(&P[0][0], &P[0][0] + kN, &bestP[0][0]);
-        std::copy(&Q[0][0], &Q[0][0] + kN, &bestQ[0][0]);
+        bestP = P;
+        bestQ = Q;
       }
     } else {
       std::swap(M[a][u], M[a][v]);
     }
   }
-  std::copy(&bestP[0][0], &bestP[0][0] + kN, &P[0][0]);
-  std::copy(&bestQ[0][0], &bestQ[0][0] + kN, &Q[0][0]);
+  P = bestP;
+  Q = bestQ;
 
   SamplePattern out;
   out.positions.assign(positions.begin(), positions.end());
