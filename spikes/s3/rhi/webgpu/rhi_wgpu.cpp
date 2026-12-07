@@ -528,6 +528,10 @@ public:
                     w.texture.viewDimension = WGPUTextureViewDimension_2D;
                     w.texture.multisampled = e.multisampled ? WGPU_TRUE : WGPU_FALSE;
                     break;
+                case BindingType::StorageTexture:   // not used on the core device (frozen backend)
+                    w.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+                    w.storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+                    break;
             }
             es.push_back(w);
         }

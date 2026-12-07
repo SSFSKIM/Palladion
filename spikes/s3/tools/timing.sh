@@ -1,8 +1,8 @@
 #!/bin/bash
 # Timed runs for one backend, from the directory that holds w3d.bin. Each block is one short run under the
-# machine's measurement lock ($LOCK is the lock command prefix: "flock ~/locks/measure" on the L4,
+# machine's measurement lock ($LOCK is the lock command prefix: "flock ~/locks/measure" on the Linux hosts,
 # "~/.local/share/palladion-spikes/measure" on the Mac).
-# A-buffer runs start at one band; the band count a frame needed carries over, and the first repeat is not timed.
+# Technique names take +modifiers (renderer.h, TranspVariant). A-buffer runs start at one band; the band count a frame needed carries over, and the first repeat is not timed.
 #   timing.sh <s3 binary> <backend> <shader dir> <variant> <stats file> [techniques] [blocks]
 BIN=$1; BACKEND=$2; SHADERS=$3; VARIANT=$4; STATS=$5; TECHS=${6:-peel,peelkey,abuf,abufpix,dual}; BLOCKS=${7:-w1080s1,w1080s8,w2160s1,w2160s8,cap128,f12}
 run() { # tag size steps frames repeat extra...
@@ -25,8 +25,9 @@ for b in ${BLOCKS//,/ }; do
                for cfg in "128 1" "2048 1"; do
                  set -- $cfg
                  case $t in abuf*) ;; *) [ "$1" = 2048 ] && continue ;; esac
+                 case $t in *+ps*) [ "$1" = 128 ] && continue ;; esac   # per-pixel slots alone exceed 128 MiB at 1080p
                  S3_FIX_REPEAT=8 S3_FIX_ABUF_MIB=$1 S3_FIX_BANDS=$2 $LOCK $BIN fixtures --backend $BACKEND --shader-dir $SHADERS --shaders $VARIANT --no-validation --technique $t --only f12 2>&1 \
-                   | grep FIXTURE | sed -E "s/^FIXTURE (f12 +technique=[a-z]+ +[A-Z]+).*(layers.passes [0-9]+).*(bands [0-9]+ nodes [0-9]+ retries [0-9]+ \| gpu.*)/[f12 abuf-mib=$1] \1 \2 \3/"
+                   | grep FIXTURE | sed -E "s/^FIXTURE (f12 +technique=[a-z+]+ +[A-Z]+).*(layers.passes [0-9]+).*(bands [0-9]+ nodes [0-9]+ retries [0-9]+ \| gpu.*)/[f12 abuf-mib=$1] \1 \2 \3/"
                done
              done ;;
   esac

@@ -57,7 +57,7 @@ const FormatInfo& formatInfo(Format f);
 enum TextureUsage : uint32_t {
     kTexRenderAttachment = 1 << 0,
     kTexSampled          = 1 << 1,   // WebGPU TEXTURE_BINDING
-    kTexStorage          = 1 << 2,
+    kTexStorage          = 1 << 2,   // bindable as BindingType::StorageTexture (Vulkan: rests in GENERAL)
     kTexCopySrc          = 1 << 3,
     kTexCopyDst          = 1 << 4,
 };
@@ -111,6 +111,9 @@ enum class BindingType {
     Texture,                // sampled or loaded
     Sampler,                // filtering
     SamplerNonFiltering,
+    StorageTexture,         // single-sample storage image, written (and read) by compute; the texture needs kTexStorage.
+                            // Native only in this spike (follow-up gen-transp's compute resolve); core WebGPU has
+                            // write-only storage textures with a format list this prototype does not need to match.
 };
 enum class TextureSampleType { Float, UnfilterableFloat, Depth, Uint };
 
@@ -173,6 +176,10 @@ struct DepthState {
     Format format = Format::Undefined;      // Undefined = no depth attachment
     CompareOp compare = CompareOp::Always;
     bool writeEnabled = false;
+    // Depth bias added to the rasterised depth before the depth test (Vulkan depthBias*, Metal setDepthBias).
+    // Native only; the WebGPU backend ignores it. Units are the APIs' own: constant in the depth format's minimum
+    // resolvable difference, slope per unit of max |dz/dx|, |dz/dy|.
+    float biasConstant = 0.0f, biasSlope = 0.0f, biasClamp = 0.0f;
 };
 struct RenderPipelineDesc {
     ShaderModule* vertex = nullptr;
@@ -300,6 +307,12 @@ struct Caps {
     bool rg32FloatMsaa = false; // RG32Float as a 4x multisampled attachment (never on core WebGPU)
     uint64_t maxStorageBufferBindingSize = 0;
     uint32_t maxColorAttachmentBytesPerSample = 0;  // 0 = unlimited (native)
+    // Native fragment-stage capabilities the follow-up transparency variants use (enabled when present).
+    bool postDepthCoverage = false;      // SampleMask input after early depth tests (VK_EXT_post_depth_coverage, MSL post_depth_coverage)
+    bool interlockPixel = false;         // ordered pixel interlock (VK_EXT_fragment_shader_interlock) / raster order groups (Metal)
+    bool interlockSample = false;        // ordered sample interlock (VK_EXT_fragment_shader_interlock)
+    bool subgroupFragment = false;       // subgroup ballot/shuffle in fragment shaders
+    bool int64Atomics = false;           // 64-bit storage-buffer atomics
     bool copyQueue = false, computeQueue = false;   // created on request (DeviceOptions), see QueueKind
     // Multisample counts usable for the forward targets (rgba16float, rg16uint, r8unorm, depth32float as attachment and
     // load source), as a mask whose bit values are the counts (Vulkan VkSampleCountFlags): 1|4 on every device.

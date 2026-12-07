@@ -28,9 +28,38 @@ enum class Technique {
 const char* techniqueName(Technique t);
 bool parseTechnique(const std::string& s, Technique& out);
 
+// Native variants of the transparency techniques (follow-up round, spikes/s3/notes/gen-transp.md), written as modifiers
+// after the technique name: "abufpix+ef+fr". The defaults are the first-round techniques, unchanged.
+struct TranspVariant {
+    enum class Early : uint8_t { Off, Conservative, Raster };
+    // A-buffer build: early depth test against the opaque depth.
+    //  ef  conservative: the test is biased towards the camera so it never rejects a sample the shader's own plane-depth
+    //      test accepts; the shader test stays, so the occlusion rule is plain peeling's (plane depth against the
+    //      opaque depth buffer). Per-pixel nodes take post-depth coverage where the device has it.
+    //  rz  raster: the early test is the occlusion test (rasteriser depth against rasteriser depth), no shader test;
+    //      per-pixel nodes need post-depth coverage. "peel+rz" is plain peeling with the same rule (Vulkan only).
+    Early early = Early::Off;
+    bool fused = false;      // fr  A-buffer resolve and the per-step 3D resolve in one single-sample pass
+    bool noCount = false;    // nc  no layer-count pass: the fused resolve reports the depth complexity (needs fr)
+    bool subgroup = false;   // sg  subgroup sort in the fused resolve (needs fr)
+    bool regSort = false;    // rs  the resolve's sort in registers (constant-indexed array) instead of local memory
+    uint32_t slots = 0;      // psK per-pixel nodes in K fixed slots per pixel + exact overflow list ("ps" = 4); abufpix only
+    bool interlock = false;  // il  slots taken inside an ordered pixel interlock instead of with an atomic (Vulkan; needs ps)
+    bool unordered = false;  // ilu the same with an unordered pixel interlock
+    bool gate = false;       // g   Metal: one build invocation per fragment (the per-pixel build is otherwise re-run per sample)
+    bool vecLoads = false;   // v   the resolve reads a per-pixel node with two 16-byte loads
+    bool sortOnce = false;   // so  fused resolve: one walk and one sort per pixel, per-sample order check (abufpix, needs fr)
+    bool compute = false;    // cs  the fused resolve as a compute pass, 4 lanes (samples) per pixel; +sg: quad rank sort
+    bool any() const { return early != Early::Off || fused || noCount || subgroup || regSort || slots || interlock || gate || vecLoads || sortOnce || compute; }
+};
+// "abufpix+ef+fr" -> technique and variant. False on an unknown name or modifier.
+bool parseTechniqueSpec(const std::string& s, Technique& t, TranspVariant& v);
+std::string techniqueSpec(Technique t, const TranspVariant& v);
+
 struct RenderOptions {
     uint32_t width = 1920, height = 1080;
     Technique technique = Technique::Peel;
+    TranspVariant variant;
     uint32_t steps = 1;            // shutter steps rendered per frame (<= the list's stepsPerFrame, evenly spaced)
     uint32_t layerCap = 0;         // peeling: 0 = exact (count the layers first), N = preview cap
     bool overlay = true;
@@ -124,12 +153,27 @@ private:
     void writeStep(uint32_t frame, uint32_t slot, uint32_t listStep);
     void drawList(rhi::RenderPass* p, bool translucent);
     void mark(rhi::CommandEncoder* e, const char* phase);
+    // Timestamps inside a phase: reported as "<phase>.<name>" in FrameStats::gpuMs, not added to gpuMsTotal.
+    // null closes the open sub-phase (call before the next mark()).
+    void subMark(rhi::CommandEncoder* e, const char* name);
     void collectTimes(FrameStats& stats);
     void encodeOpaqueAndCount(rhi::CommandEncoder* e, StepSlot& s);
     void encodePeel(rhi::CommandEncoder* e, StepSlot& s, uint32_t layers, bool keyPrepass);
     void encodeDual(rhi::CommandEncoder* e, StepSlot& s, uint32_t passes);
     void encodeABuffer(rhi::CommandEncoder* e, StepSlot& s, uint32_t bands, bool perPixel);
     void encodeResolveAndComposite(rhi::CommandEncoder* e, StepSlot& s);
+    // Follow-up variants (renderer/transp_native.cpp).
+    void createNativePipelines();
+    void diagLists();
+    void diagEdge(uint32_t pixels);   // S3_DIAG_EDGE=<file>: raw unresolved-sample store after the frame
+    rhi::RenderPipeline* pAFused_ = nullptr;
+    rhi::BindGroup* gResFused_ = nullptr;
+    rhi::ComputePipeline* pACs_ = nullptr;
+    rhi::BindGroupLayout *lAResC_ = nullptr, *lCs_ = nullptr, *lCsBand_ = nullptr;
+    rhi::BindGroup *gAResC_ = nullptr, *gCs_ = nullptr;
+    std::vector<rhi::BindGroup*> gCsBand_;   // per band slot: its first row
+    std::vector<rhi::Buffer*> csBandRows_;
+    rhi::BindGroup* csBandGroup(uint32_t slot, uint32_t firstRow);
     uint32_t readU32(rhi::Buffer* readback, uint32_t index);
     rhi::RenderPipeline* finalPipeline(rhi::Format f);
     rhi::Texture* intoTarget_ = nullptr;
@@ -158,6 +202,7 @@ private:
     rhi::Buffer *countResult_ = nullptr, *smallRead_ = nullptr, *finalRead_ = nullptr, *entityRead_ = nullptr, *floatRead_[2] = {};
     rhi::Buffer *abufHeads_ = nullptr, *abufCounter_ = nullptr, *abufNodes_ = nullptr;
     uint32_t edgeCapacity_ = 0, abufCapacity_ = 0, finalRowBytes_ = 0, entityRowBytes_ = 0, floatRowBytes_ = 0;
+    uint64_t abufSlotNodes_ = 0;   // +psK: slot nodes at the front of the node pool (W*H*K)
     // layouts, groups, pipelines
     rhi::BindGroupLayout *lScene_ = nullptr, *lPeel_ = nullptr, *lLayer_ = nullptr, *lCount_ = nullptr, *lRes_ = nullptr, *lScreen_ = nullptr, *lFinal_ = nullptr,
         *lOverlay_ = nullptr, *lABuf_ = nullptr, *lARes_ = nullptr, *lDual_ = nullptr, *lCountPass_ = nullptr;
@@ -189,7 +234,9 @@ private:
     bool skipComposite_ = false;            // asyncCompute: encodeResolveAndComposite leaves the composite to the compute queue
     rhi::SubmitSerial lastComposite_ = 0;   // asyncCompute: the last composite submitted (compute queue)
 
-    std::vector<Phase> phases_;
+    std::vector<Phase> phases_, subPhases_;
+    std::string openSub_;
+    uint32_t openSubIndex_ = 0;
     uint32_t tsBase_ = 0;          // first timestamp index of the frame being recorded (frames in flight own ranges)
     uint32_t tsNext_ = 0;
     std::string openPhase_;
@@ -201,6 +248,8 @@ struct FixtureResult { bool pass = true; std::string report; };
 std::vector<std::string> fixtureNames();
 // Builds, renders and checks one fixture with the given technique. `dump` receives (name, width, height, rgba8).
 FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderLib* shaders, Technique technique,
+                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump, uint32_t samples = 4);
+FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderLib* shaders, Technique technique, const TranspVariant& variant,
                          const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump, uint32_t samples = 4);
 
 } // namespace s3

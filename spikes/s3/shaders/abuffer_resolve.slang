@@ -1,6 +1,7 @@
 // A-buffer resolve: per sample, sorts the list by (depth, draw id, sub-id), drops coinciding fragments of one key,
 // and composites front to back. Runs at sample rate over a fullscreen triangle and writes the same
 // accumulation targets the peeling techniques produce, so everything downstream is shared.
+#pragma once
 #include "scene.slang"
 
 struct AResolveParams {

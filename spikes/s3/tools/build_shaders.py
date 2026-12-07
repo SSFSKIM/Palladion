@@ -17,7 +17,14 @@
   report in out/reportN.json; a file whose text holds the marker "s3-samples: 4" is built for the default count only.
 
 Usage: build_shaders.py <shader_dir> <out_dir> [--only path,path] [--samples N]
-Tools are taken from PATH; override with SLANGC, SPIRV_CROSS, NAGA, TINT.
+Tools are taken from PATH; override with SLANGC, SPIRV_CROSS, NAGA, TINT (and SPIRV_DIS, SPIRV_AS, SPIRV_VAL for patches).
+
+Patches: a line "//! patch <entry> <kind>" in a .slang file applies a backend-level change Slang 2026.17 cannot express
+to that entry point's SPIR-V (disassemble, edit, reassemble, validate) and Metal output:
+  post_depth_coverage   SPIR-V: SampleMaskPostDepthCoverage + SPV_KHR_post_depth_coverage + PostDepthCoverage;
+                        MSL: [[sample_mask]] -> [[sample_mask, post_depth_coverage]]
+  sample_interlock      SPIR-V: PixelInterlockOrderedEXT -> SampleInterlockOrderedEXT (and its capability)
+  pixel_interlock_unordered  SPIR-V: PixelInterlockOrderedEXT -> PixelInterlockUnorderedEXT
 """
 import json, os, re, shutil, subprocess, sys, time
 
@@ -25,6 +32,56 @@ ENTRY_RE = re.compile(r'\[shader\("(\w+)"\)\]\s*(?:\[[^\]]*\]\s*)*[\w<>\s]+?\b(\
 
 def tool(env, default):
     return os.environ.get(env) or shutil.which(default)
+
+PATCH_RE = re.compile(r'^//! patch (\w+) (\w+)\s*$', re.M)
+
+def patch_spirv(spv, entry, kinds):
+    dis, asm, val = tool('SPIRV_DIS', 'spirv-dis'), tool('SPIRV_AS', 'spirv-as'), tool('SPIRV_VAL', 'spirv-val')
+    if not (dis and asm and val):
+        return False, 'spirv-dis/as/val not available'
+    rc, text, _ = run([dis, '--raw-id', '--no-header', '--no-color', spv])
+    if rc:
+        return False, text
+    lines = text.split('\n')
+    ep = next((l for l in lines if 'OpEntryPoint' in l and f'"{entry}"' in l), None)
+    if ep is None:
+        return False, 'entry point not found'
+    eid = ep.split()[2]
+    last_cap = max(i for i, l in enumerate(lines) if l.strip().startswith('OpCapability'))
+    add_caps, add_modes = [], []
+    for k in kinds:
+        if k == 'post_depth_coverage':
+            add_caps += ['OpCapability SampleMaskPostDepthCoverage', 'OpExtension "SPV_KHR_post_depth_coverage"']
+            add_modes.append(f'OpExecutionMode {eid} PostDepthCoverage')
+        elif k == 'sample_interlock':
+            lines = [l.replace('FragmentShaderPixelInterlockEXT', 'FragmentShaderSampleInterlockEXT').replace('PixelInterlockOrderedEXT', 'SampleInterlockOrderedEXT') for l in lines]
+        elif k == 'pixel_interlock_unordered':
+            lines = [l.replace('PixelInterlockOrderedEXT', 'PixelInterlockUnorderedEXT') for l in lines]
+        else:
+            return False, f'unknown patch {k}'
+    lines[last_cap + 1:last_cap + 1] = add_caps
+    em = max(i for i, l in enumerate(lines) if l.strip().startswith(f'OpExecutionMode {eid} '))
+    lines[em + 1:em + 1] = add_modes
+    src = spv + '.patch.spvasm'
+    open(src, 'w').write('\n'.join(lines))
+    rc, msg, _ = run([asm, '--target-env', 'vulkan1.3', '--preserve-numeric-ids', src, '-o', spv])
+    os.remove(src)
+    if rc:
+        return False, msg
+    rc, msg, _ = run([val, '--target-env', 'vulkan1.3', spv])
+    return rc == 0, msg
+
+def patch_msl(path, kinds):
+    text = open(path).read()
+    for k in kinds:
+        if k == 'post_depth_coverage':
+            if '[[sample_mask]]' not in text:
+                return False, 'no [[sample_mask]] input'
+            text = text.replace('[[sample_mask]]', '[[sample_mask, post_depth_coverage]]')
+        elif k == 'sample_interlock':
+            return False, 'Metal has no sample interlock'
+    open(path, 'w').write(text)
+    return True, ''
 
 def run(cmd):
     t = time.time()
@@ -52,6 +109,9 @@ def main():
         text = open(os.path.join(src_dir, fn)).read()
         if sfx and 's3-samples: 4' in text:
             continue
+        patches = {}
+        for e, k in PATCH_RE.findall(text):
+            patches.setdefault(e, []).append(k)
         for stage, entry in ENTRY_RE.findall(text):
             src = os.path.join(src_dir, fn)
             rec = report['entries'].setdefault(entry, {'file': fn, 'stage': stage, 'paths': {}})
@@ -71,8 +131,19 @@ def main():
             base = [slangc, src, '-entry', entry, '-stage', stage] + common
             D = lambda p: os.path.join(out_dir, p + sfx)
             spv = os.path.join(D('spirv'), entry + '.spv')
-            do('spirv', base + ['-O2', '-target', 'spirv', '-fvk-use-entrypoint-name', '-o', spv, '-reflection-json', os.path.join(D('refl'), entry + '.json')], spv)
-            do('metal', base + ['-O2', '-target', 'metal', '-o', os.path.join(D('metal'), entry + '.metal')], os.path.join(D('metal'), entry + '.metal'))
+            if do('spirv', base + ['-O2', '-target', 'spirv', '-fvk-use-entrypoint-name', '-o', spv, '-reflection-json', os.path.join(D('refl'), entry + '.json')], spv) and entry in patches:
+                ok, msg = patch_spirv(spv, entry, patches[entry])
+                rec['paths']['spirv']['patch'] = {'kinds': patches[entry], 'ok': ok, 'msg': msg[-2000:]}
+                if not ok:
+                    os.remove(spv)
+                    print(f'FAIL patch spirv {entry}: {msg[:600]}')
+            mtl = os.path.join(D('metal'), entry + '.metal')
+            if do('metal', base + ['-O2', '-target', 'metal', '-o', mtl], mtl) and entry in patches:
+                kinds = [k for k in patches[entry] if k not in ('sample_interlock', 'pixel_interlock_unordered')]
+                ok, msg = patch_msl(mtl, kinds) if kinds else (False, 'Metal has no sample interlock')
+                rec['paths']['metal']['patch'] = {'kinds': patches[entry], 'ok': ok, 'msg': msg}
+                if not ok:
+                    os.remove(mtl)
             do('wgsl', base + ['-O2', '-target', 'wgsl', '-o', os.path.join(D('wgsl'), entry + '.wgsl')], os.path.join(D('wgsl'), entry + '.wgsl'))
             spv = os.path.join(D('spirv-full'), entry + '.spv')
             do('spirv-full', base + ['-O0', '-preserve-params', '-target', 'spirv', '-fvk-use-entrypoint-name', '-o', spv], spv)
