@@ -81,7 +81,7 @@ def parse(text: str) -> tuple[list[Window], list[str]]:
         except ValueError as e:
             problems.append(f"line {n}: {raw.strip()!r}: {e}")
             continue
-        flags = LANES.sub("", why)  # the coordinator's note, not read
+        flags = LANES.sub(" ", why)  # the coordinator's note, not read
         windows.append(Window(line, start, end, bool(NICED_OK.search(flags))))
     return windows, problems
 

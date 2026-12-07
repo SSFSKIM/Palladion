@@ -327,7 +327,8 @@ def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp
                    cwd=repo, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}, capture_output=True)
     seen = {(h, j): (rd / h / j / "artifacts/server.txt").read_text().split()
             for h, j in (("a", "build"), ("b", "build"), ("a", "bench")) if (rd / h / j / "artifacts/server.txt").exists()}
-    assert seen[("a", "build")] == ["/c-nice", "4272"]
-    assert seen[("b", "build")] == ["/c", "4271"]
-    if os.nice(0) == 0:
+    level = max(10, os.nice(0))
+    assert seen[("a", "build")] == [f"/c-nice{level}", str(4271 + level)]
+    if os.nice(0) == 0:  # a gate that is itself niced routes every untimed entry to a niced server
+        assert seen[("b", "build")] == ["/c", "4271"]
         assert seen[("a", "bench")] == ["/c", "4271"]

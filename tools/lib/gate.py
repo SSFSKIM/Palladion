@@ -364,8 +364,8 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
         log(f"=== {job}@{host} [{e.source}]{niced} $ {e.run}\n")
         # The compilers too: cmake/sccache-launch sends the compiles of a niced entry to a
         # server only niced jobs start.
-        if niced:
-            env["PALLADION_SCCACHE_NICE"] = str(max(nice, os.nice(0)))
+        if not e.timed and max(nice, os.nice(0)) > 0:  # niced by the host or by whoever runs the gate
+            env["PALLADION_SCCACHE_NICE"] = str(min(max(nice, os.nice(0)), 19))
         else:
             env.pop("PALLADION_SCCACHE_NICE", None)
         proc = subprocess.Popen(cmd, cwd=root,

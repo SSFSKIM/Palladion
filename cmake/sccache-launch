@@ -3,14 +3,17 @@
 # (cmake/Palladion.cmake): runs "$PALLADION_SCCACHE_BIN" "$@".
 #
 # sccache's server runs the compilers of cache misses, at the niceness it was
-# started with. A gate job on a host that sets `nice` exports
-# PALLADION_SCCACHE_NICE, and its compiles go to a server of their own on the
-# next port with its own cache directory (two servers on one directory race).
-# Only such jobs, themselves niced, start that server, so it and every compiler
-# it spawns run niced whoever else builds on the machine.
-if [ -n "${PALLADION_SCCACHE_NICE:-}" ]; then
-  SCCACHE_DIR="${SCCACHE_DIR}-nice"
-  SCCACHE_SERVER_PORT=$((SCCACHE_SERVER_PORT + 1))
-  export SCCACHE_DIR SCCACHE_SERVER_PORT
-fi
+# started with. A niced gate job exports PALLADION_SCCACHE_NICE=<n> (1-19), and
+# its compiles go to a server for that niceness: port + n, with its own cache
+# directory (two servers on one directory race). Only processes at that
+# niceness start it, so it and every compiler it spawns run at it, whoever else
+# builds on the machine. By hand: PALLADION_SCCACHE_NICE=10 nice -n 10 <build>.
+case "${PALLADION_SCCACHE_NICE:-}" in
+  [1-9] | 1[0-9])
+    SCCACHE_DIR="${SCCACHE_DIR}-nice${PALLADION_SCCACHE_NICE}"
+    SCCACHE_SERVER_PORT=$((SCCACHE_SERVER_PORT + PALLADION_SCCACHE_NICE))
+    export SCCACHE_DIR SCCACHE_SERVER_PORT
+    unset SCCACHE_SERVER_UDS  # it would take precedence over the port
+    ;;
+esac
 exec "$PALLADION_SCCACHE_BIN" "$@"
