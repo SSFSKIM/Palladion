@@ -282,6 +282,53 @@ TEST(SceneEvaluation, RotationTweensFollowTheShortestArcAtUnitLength) {
   EXPECT_NEAR(end[3], h, 1e-12);
 }
 
+TEST(SceneEvaluation, AdditiveRotationsComposeOntoTheValueBeneath) {
+  // A base quarter turn about Z under an additive tween of the offset from the
+  // neutral start (the identity, or a zero vector, which normalizes to it) to a
+  // further quarter turn: the base at the start, three eighths of a turn midway, a
+  // half turn at the end, held after it.
+  for (const std::vector<double>& start : {std::vector<double>{0, 0, 0, 1}, std::vector<double>{0, 0, 0, 0}}) {
+    Package s;
+    const auto a = s.frames(10, "a");
+    const auto tail = s.frames(5, "tail");
+    s.t().root = s.seq({a, tail});
+    const double h = std::sqrt(0.5);
+    const auto n = s.path(0, unit_square());
+    s.base(n, P::Rotation, constant({0, 0, h, h}));
+    s.tween(n, P::Rotation, a, constant(start), constant({0, 0, h, h}), S::ClipMode::Additive);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    auto angle = [&](std::int64_t frame) {
+      const std::array<double, 4> q = e->evaluate(e->grid().frame_start(frame)).nodes[n][P::Rotation];
+      EXPECT_NEAR(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3], 1.0, 1e-12);
+      return 2 * std::atan2(q[2], q[3]);
+    };
+    EXPECT_NEAR(angle(0), std::numbers::pi / 2, 1e-12) << start[3];
+    EXPECT_NEAR(angle(5), 3 * std::numbers::pi / 4, 1e-12) << start[3];
+    EXPECT_NEAR(angle(10), std::numbers::pi, 1e-12) << start[3];
+    EXPECT_NEAR(angle(14), std::numbers::pi, 1e-12) << start[3];
+  }
+  // The offset turns in the node's local frame first (base ⊗ offset): a quarter turn
+  // about X under a base quarter turn about Z sends local y to world z.
+  Package s;
+  const auto a = s.frames(10, "a");
+  s.t().root = a;
+  const double h = std::sqrt(0.5);
+  const auto n = s.path(0, unit_square());
+  s.base(n, P::Rotation, constant({0, 0, h, h}));
+  s.tween(n, P::Rotation, a, constant({h, 0, 0, h}), constant({h, 0, 0, h}), S::ClipMode::Additive);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const Mat4 w = e->evaluate(0).nodes[n].world;
+  EXPECT_NEAR(w[4], 0, 1e-12);
+  EXPECT_NEAR(w[5], 0, 1e-12);
+  EXPECT_NEAR(w[6], 1, 1e-12);
+}
+
 TEST(SceneEvaluation, TracksFollowRootI3OnSolvedSpans) {
   Beat f(3);
   auto b = build(f.s);

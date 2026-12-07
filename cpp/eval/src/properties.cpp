@@ -63,6 +63,14 @@ std::array<double, 4> unit_quaternion(std::array<double, 4> q) {
   return q;
 }
 
+std::array<double, 4> compose_rotations(const std::array<double, 4>& base, const std::array<double, 4>& offset) {
+  const std::array<double, 4> p = unit_quaternion(base), q = unit_quaternion(offset);
+  return unit_quaternion({p[3] * q[0] + p[0] * q[3] + p[1] * q[2] - p[2] * q[1],
+                          p[3] * q[1] - p[0] * q[2] + p[1] * q[3] + p[2] * q[0],
+                          p[3] * q[2] + p[0] * q[1] - p[1] * q[0] + p[2] * q[3],
+                          p[3] * q[3] - p[0] * q[0] - p[1] * q[1] - p[2] * q[2]});
+}
+
 void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
                  std::span<double> out) {
   if (id != P::Rotation) {

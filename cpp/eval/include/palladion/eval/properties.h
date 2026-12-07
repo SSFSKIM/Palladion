@@ -36,4 +36,10 @@ void tween_value(schema::PropertyId id, std::span<const double> from, std::span<
 /// `q` (x, y, z, w) at unit length; the identity when it has no length or is not finite.
 std::array<double, 4> unit_quaternion(std::array<double, 4> q);
 
+/// An additive clip's value on the value beneath it: a sum per component, except
+/// Rotation, whose offset is a rotation composed onto the value beneath, base ⊗
+/// offset (both at unit length; the offset turns in the node's local frame first),
+/// so the identity is the neutral offset. Additive clips apply in track order.
+std::array<double, 4> compose_rotations(const std::array<double, 4>& base, const std::array<double, 4>& offset);
+
 }  // namespace palladion::eval

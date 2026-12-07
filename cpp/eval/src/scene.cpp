@@ -990,7 +990,10 @@ void track_value(const TrackEval& tr, const ValueSource& base, std::int64_t t, s
       clip_value(tr, c, t, inputs, add);
     else
       add = c.end_value;
-    for (std::uint32_t j = 0; j < dims; ++j) out[j] = out[j] + add[j];
+    if (tr.property == S::PropertyId::Rotation)
+      out = compose_rotations(out, add);
+    else
+      for (std::uint32_t j = 0; j < dims; ++j) out[j] = out[j] + add[j];
   }
 }
 

@@ -224,6 +224,14 @@ def test_from_current_is_the_default_start() -> None:
     assert clip.start is FROM_CURRENT
 
 
+def test_an_additive_tween_starts_from_the_neutral_offset() -> None:
+    s = Scene()
+    g = Group()
+    assert g.animate("opacity", to=0.5, during=s.beat(1), additive=True).start == (0.0,)
+    # A rotation offset composes, so its neutral offset is the identity quaternion.
+    assert g.animate("rotation", to=(0, 0, 1, 0), during=s.beat(1), additive=True).start == (0.0, 0.0, 0.0, 1.0)
+
+
 def test_a_beat_off_the_frame_grid_is_a_window() -> None:
     f = 29_400_000  # one frame at 24 fps
     s = Scene(fps=24)
