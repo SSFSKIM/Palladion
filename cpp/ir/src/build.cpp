@@ -71,11 +71,10 @@ bool check_structure(const schema::ScenePackage& pkg, Diagnostics& diagnostics) 
 namespace {
 
 /// Calls `visit` on every resource reference of a packed IR buffer, which it may rewrite.
-bool each_resource_ref(std::vector<std::uint8_t>& ir, const std::function<void(std::uint32_t&)>& visit) {
+void each_resource_ref(std::vector<std::uint8_t>& ir, const std::function<void(std::uint32_t&)>& visit) {
   for_each_resource_ref(object_of<schema::ScenePackage>(),
                         *reinterpret_cast<flatbuffers::Table*>(flatbuffers::GetMutableRoot<schema::ScenePackage>(ir.data())),
                         visit);
-  return true;
 }
 
 std::vector<std::uint8_t> pack(const schema::ScenePackageT& pkg, std::size_t hint) {
