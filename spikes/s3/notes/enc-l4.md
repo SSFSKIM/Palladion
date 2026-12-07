@@ -278,6 +278,7 @@ Nothing system-wide on any machine. On the L4:
 - `~/s3-enc-l4/third/nv-codec-headers`: git clone of FFmpeg's nv-codec-headers at tag `n13.0.19.1`. Headers only;
   `setup.sh` fetches it.
 - `~/s3-enc-l4/{src,build,out,runs}`.
-- `~/s3-enc-l4-vv/`: the Vulkan Video fork's build, with an FFmpeg source clone in `third/` used as a reference.
+- The Vulkan Video encoder was developed in `~/s3-enc-l4-vv/` (with an FFmpeg source clone as a reference), since
+  deleted.
 
 On the Mac: logs in `~/.local/share/palladion-s3/enc-l4-runall*.log`.
