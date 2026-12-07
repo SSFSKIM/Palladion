@@ -401,6 +401,24 @@ fn an_operator_before_an_inner_atom_takes_a_thin_space() {
 }
 
 #[test]
+fn matrix_rows_carry_the_array_strut() {
+    // amsmath's matrices are arrays: each row at least \@arstrut (8.4 pt up, 3.6 pt down)
+    // and rows abut, so delimiters take TeX's sizes. Ink heights measured with latex:
+    let ink_height = |tex: &str| {
+        let v = inks(tex);
+        v.iter().map(|(_, i)| i[3]).fold(f64::MIN, f64::max) - v.iter().map(|(_, i)| i[1]).fold(f64::MAX, f64::min)
+    };
+    for (tex, h) in [
+        (r"\max\begin{Bmatrix}u\end{Bmatrix}", 1.199),
+        (r"\left[\begin{matrix}a\\b\\c\\d\end{matrix}\right]", 4.798),
+        (r"\begin{pmatrix}a\\b\\c\\d\\e\\f\end{pmatrix}", 7.198),
+    ] {
+        let got = ink_height(tex);
+        assert!(near(got, h, 0.004), "{tex}: {got}, latex {h}");
+    }
+}
+
+#[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary
     // operator: latex draws a\circ b 1.848 em wide, the ring's ink [0.055, 0.056, 0.444,

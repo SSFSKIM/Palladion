@@ -86,6 +86,8 @@ pub struct Converter {
     align_amp: usize,
     // where the last row strut ends: whitespace right after it is dropped
     strut_end: Option<usize>,
+    // in an amsmath matrix whose rows carry the array strut
+    matrix_strut: bool,
     // text mode: the last `'` written as ’, its source end and its place in the output,
     // so that a `'` right after it makes the pair one ” (TeX's ligature)
     last_quote: Option<(u32, usize)>,
@@ -120,6 +122,7 @@ impl Converter {
             after_text: false,
             align_amp: 0,
             strut_end: None,
+            matrix_strut: false,
             last_quote: None,
             ligatures: Vec::new(),
         }
@@ -412,7 +415,13 @@ impl Converter {
                 let more = std::iter::successors(elem.next_sibling_or_token(), |e| e.next_sibling_or_token())
                     .any(|e| !e.kind().is_trivia() && !matches!(e.kind(), ItemEnd | ItemNewLine));
                 match self.env {
-                    LaTeXEnv::Matrix => f.write_str("zws ;")?,
+                    LaTeXEnv::Matrix => {
+                        f.write_str("zws ;")?;
+                        if more && self.matrix_strut {
+                            f.write_str(ALIGN_STRUT)?;
+                            self.strut_end = Some(f.buf.len());
+                        }
+                    }
                     LaTeXEnv::Cases => {
                         f.write_str(",")?;
                         if more {
@@ -1445,6 +1454,11 @@ impl Converter {
             let aligned = matches!(env_kind, LaTeXEnv::Math) && matches!(typst_name, "aligned" | "alignedat");
             let fence = tex_fence(name);
             let prev_amp = std::mem::replace(&mut self.align_amp, 0);
+            // amsmath's matrices are arrays: every row carries \@arstrut (0.7 and 0.3 of
+            // the baselineskip, \arraystretch 1) and rows abut
+            let strut_rows = matches!(env_kind, LaTeXEnv::Matrix)
+                && matches!(name.trim_end_matches('*'), "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix");
+            let prev_strut = std::mem::replace(&mut self.matrix_strut, strut_rows);
             if aligned {
                 // (paragraph-line edges at the bounds, so the first and last rows keep
                 // their strut's height and depth)
@@ -1466,6 +1480,11 @@ impl Converter {
                 if matches!(env_kind, LaTeXEnv::Matrix) {
                     // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
                     f.write_str("column-gap: #1em, ")?;
+                }
+                if strut_rows {
+                    f.write_str("row-gap: #0em, ")?;
+                    f.write_str(ALIGN_STRUT)?;
+                    self.strut_end = Some(f.buf.len());
                 }
                 if matches!(env_kind, LaTeXEnv::Cases) {
                     f.write_str("gap: #0em, ")?;
@@ -1496,6 +1515,7 @@ impl Converter {
                 write!(f, " {right})")?;
             }
             self.align_amp = prev_amp;
+            self.matrix_strut = prev_strut;
 
             self.exit_env(prev);
 

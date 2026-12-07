@@ -79,9 +79,10 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   then the extensible recipe in whole repeats (3.6 em and 0.6 em steps for parentheses,
   brackets and braces; multiples of 0.6 em for `|`). New Computer Modern's in-between
   sizes are not used.
+- amsmath's matrices are arrays: every row carries the array strut (8.4 pt up, 3.6 pt
+  down) and rows abut, so a one-row `bmatrix` takes the 1.2 em bracket and six rows 7.2 em.
 - Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
-  parameter); matrices keep Typst's row spacing (the closed list names `aligned` and
-  `cases`).
+  parameter).
 
 ## Commands
 
