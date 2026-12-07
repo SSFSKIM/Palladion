@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -1213,8 +1214,10 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
 // it (K2.d's measurements): on Metal (Apple M1 Max, M2 Pro), a declared write that replaces and the late upload; on the
 // L4, the own write that masks the copy queue's. Elsewhere what the run saw is recorded. Not seen on that hardware: the
 // second reader and completion's visibility (Apple GPUs order and keep coherent what the header does not promise); on
-// the L4 the late upload, the dropped copy-queue wait and the declared write that replaces (its driver orders them;
-// validation, which chains through stage masks, flags the last only on the odd seed).
+// the L4 the late upload, the dropped copy-queue wait and the declared write that replaces (its driver orders them).
+// Validation chains through stage masks with no operation between: it passes the dropped wait, whose batch still
+// waits at the declared write's stage, and flags the declared write that replaces only on the odd seed. It is silent
+// on the own write's cross-queue races too, which have no wait (PALLADION_MUTANT_HOLE lists each).
 class DifferentialMutations : public Case, public ::testing::WithParamInterface<SyncMode> {
 public:
     static void TearDownTestSuite() { oracle().reset(); }
@@ -1369,7 +1372,17 @@ std::vector<Mutant> mutantsOf(const std::vector<mutants::Record>& records) {
 class DifferentialMutants : public Case {};
 TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     const uint32_t perSeed = envNumber("PALLADION_MUTANTS", 0);
-    if (!perSeed) GTEST_SKIP() << "on demand (PALLADION_MUTANTS)";
+    // A known hole instead of the mutants (diagnosis): PALLADION_MUTANT_HOLE=<its name in DifferentialMutations>; each
+    // seed's recording with the hole is judged by validation and the checker, and listed.
+    std::optional<SyncMode> hole;
+    if (const char* h = std::getenv("PALLADION_MUTANT_HOLE"); h && *h) {
+        for (SyncMode s : {SyncMode::MutationSecondReaderUnordered, SyncMode::MutationDeclaredWriteReplaces,
+                           SyncMode::MutationLateUploadDropped, SyncMode::MutationCompletionRetiresWrites,
+                           SyncMode::MutationDeclaredWriteDropsWait, SyncMode::MutationOwnWriteMasksOtherQueue})
+            if (modeName(::testing::TestParamInfo<SyncMode>(s, 0)) == h) hole = s;
+        ASSERT_TRUE(hole) << "no hole named " << h;
+    }
+    if (!perSeed && !hole) GTEST_SKIP() << "on demand (PALLADION_MUTANTS)";
     if (dev().caps().backend != Backend::Vulkan) GTEST_SKIP() << "synchronisation validation is Vulkan's";
     Window win;
     std::string bad;
@@ -1383,6 +1396,7 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     Errors errors;
     DeviceOptions o;
     o.copyQueue = copyQueueWanted();
+    if (hole) o.sync = *hole;
     o.onError = [&errors](const char* m) {
         std::lock_guard<std::mutex> g(errors.m);
         errors.v.emplace_back(m);
@@ -1427,12 +1441,52 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
     uint32_t total = 0, invalid = 0, both = 0, neither = 0, checkerOnly = 0, ranAlso = 0;
     std::map<std::string, uint32_t> checkerOnlyClasses, validationClasses;
     std::vector<std::string> missed;  // validation reports, the checker does not: each a model defect
+    uint32_t holeChecker = 0, holeValidation = 0;  // seeds where each saw the hole
+    size_t holeFindings = 0, holeHostRead = 0, holeWaited = 0;  // the checker's findings; behind a host read, a wait
     const auto started = std::chrono::steady_clock::now();
     for (uint32_t k = 0; k < win.count; ++k) {
         const uint32_t seed = win.first + k;
         const Script script = generate(seed);
         const Judged base = judge(script, seed, nullptr);
         ASSERT_TRUE(base.error.empty()) << "seed " << seed << ": " << base.error;
+        if (hole) {
+            std::string line = "HOLE seed=" + std::to_string(seed) + " validation=" +
+                               std::to_string(base.hazards.size()) + " other=" + std::to_string(base.others.size()) +
+                               " checker=" + std::to_string(base.issued.size()) +
+                               " ran=" + std::to_string(base.ran.size());
+            // Findings whose earlier end's batch the host had read complete on its timeline before the later end's
+            // batch: validation takes the read as a host wait, so it reports none of them.
+            const mutants::Built built = mutants::build(base.records, true);
+            // And those where a batch on the later end's queue, up to its own, waits for the earlier end's batch or
+            // a later one of its queue, at some stage: a chain through stage masks alone, which validation follows,
+            // orders them.
+            uint32_t hostRead = 0, waited = 0;
+            for (const mutants::sc::Violation& x : base.issued) {
+                const auto a = size_t(x.earlier.event), b = size_t(x.later.event);
+                if (a == b) continue;
+                hostRead += built.serials[a] && built.hostRead[b][size_t(x.earlier.queue)] >= built.serials[a];
+                bool w = false;
+                for (size_t e = a + 1; e <= b && !w; ++e) {
+                    const mutants::sc::Event& ev = built.program.events[e];
+                    if (ev.kind != mutants::sc::Event::Submit || ev.submission.queue != x.later.queue) continue;
+                    for (const auto& wt : ev.submission.waits)
+                        w |= size_t(wt.submission) >= a &&
+                             built.program.events[size_t(wt.submission)].submission.queue == x.earlier.queue;
+                }
+                waited += w;
+            }
+            line += " host-read=" + std::to_string(hostRead) + " waited=" + std::to_string(waited);
+            holeHostRead += hostRead, holeWaited += waited, holeFindings += base.issued.size();
+            if (!base.issued.empty())
+                line += " | first: " + violationClass(base.issued[0]) + ": " + base.issued[0].what;
+            if (!base.hazards.empty()) line += " | validation: " + base.hazards[0].substr(0, 500);
+            std::printf("%s\n", line.c_str());
+            holeChecker += !base.issued.empty(), holeValidation += !base.hazards.empty();
+            if (std::getenv("PALLADION_MUTANT") && !base.issued.empty())
+                std::printf("%s\n%s", describe(script).c_str(),
+                            mutants::sc::describe(mutants::build(base.records, true).program).c_str());
+            continue;
+        }
         ASSERT_TRUE(base.hazards.empty() && base.others.empty())
             << "seed " << seed << ", unmutated: "
             << (base.hazards.empty() ? base.others : base.hazards).front().substr(0, 400);
@@ -1483,6 +1537,14 @@ TEST_F(DifferentialMutants, ValidationFindsNoHazardTheCheckerMisses) {
                 missed.push_back("seed " + std::to_string(seed) + ", " + describe(m) + ": " +
                                  j.hazards.front().substr(0, 600));
         }
+    }
+    if (hole) {
+        std::printf("[hole] %s over %u seeds: the checker finds it on %u, validation on %u; of the checker's %zu "
+                    "findings, %zu have their earlier batch read complete by the host before the later one, %zu a "
+                    "wait for it at some stage\n",
+                    std::getenv("PALLADION_MUTANT_HOLE"), win.count, holeChecker, holeValidation, holeFindings,
+                    holeHostRead, holeWaited);
+        return;
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::string classes;

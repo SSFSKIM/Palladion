@@ -4,6 +4,7 @@
 // script and what the RHI documents of each command, nothing from the derivation). Built here into a sc::Program
 // without anything from src/common.*, so that the checker judges the run against the specifications.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -50,6 +51,10 @@ struct Built {
     sc::Program program;
     std::string error;  // the trace and the touches did not fit together, or a mask has a bit the model lacks
     std::vector<std::pair<uint64_t, uint32_t>> handles;  // resource id -> its handle and part
+    // Per program event: a batch's serial (0: an observation), and the highest value the host had read from each
+    // queue's timeline before it (validation takes such a read as a host wait for that queue's batches).
+    std::vector<palladion::rhi::SubmitSerial> serials;
+    std::vector<std::array<palladion::rhi::SubmitSerial, 2>> hostRead;
 };
 
 // `issued`: every recorded draw and dispatch counts as run (what validation sees); else only the work that ran.

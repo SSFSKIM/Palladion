@@ -409,6 +409,17 @@ public:
     }
     // Numbers one dependency for the trace; whether it is the mutant.
     bool mutant() { return trace && ++traced == trace->mutate; }
+    // Reads queue q's timeline into v (reported to the trace, as validation counts the read as a host wait).
+    VkResult counter(uint32_t q, uint64_t& v) {
+        const VkResult r = vkGetSemaphoreCounterValue(dev, queues[q].timeline, &v);
+        if (trace && r == VK_SUCCESS) {
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Query;
+            e.queue = q, e.serial = v;
+            emit(e);
+        }
+        return r;
+    }
     uint64_t batchIds = 0;  // encoders and upload batches (detail::derive)
     struct Batch {
         uint64_t id;
@@ -638,13 +649,13 @@ public:
     bool mainCompleted(SubmitSerial s) {
         if (s <= completedSerial.load()) return true;
         uint64_t v = 0;
-        return vkGetSemaphoreCounterValue(dev, queues[0].timeline, &v) == VK_SUCCESS && s <= v;
+        return counter(0, v) == VK_SUCCESS && s <= v;
     }
     // The serial through which every submission has completed.
     SubmitSerial refreshCompleted() {
         uint64_t v[kQueues] = {};
         for (uint32_t q = 0; q < kQueues; ++q)
-            if (queues[q].timeline) vkGetSemaphoreCounterValue(dev, queues[q].timeline, &v[q]);
+            if (queues[q].timeline) counter(q, v[q]);
         std::lock_guard lock(serialMutex);
         SubmitSerial through = lastSerial;
         for (uint32_t q = 0; q < kQueues; ++q) {
@@ -2204,7 +2215,7 @@ void VkDev::collect() {
         QueueCtx& qc = queues[q];
         if (!qc.timeline) continue;
         uint64_t v = 0;
-        vkGetSemaphoreCounterValue(dev, qc.timeline, &v);
+        counter(q, v);
         while (!qc.pending.empty() && qc.pending.front().serial <= v) {
             Pending& p = qc.pending.front();
             if (!p.queries.empty()) {

@@ -4,7 +4,8 @@
 //    barriers; not the hand-off's queue-family transfers);
 //  * each boundary between the commands those barriers order (a pass, copy or clear begins; an upload's copy);
 //  * each batch it submits, with its command buffers and its semaphore waits;
-//  * each advance of what it knows to have completed (the derivation reads that to retire reads).
+//  * each advance of what it knows to have completed (the derivation reads that to retire reads);
+//  * each read of a queue's timeline by the host (validation takes one as a host wait for that queue's batches).
 // The mutation, when set, changes one dependency before it is recorded: an entry or a wait is dropped, or loses one
 // stage or access bit (accesses no remaining stage supports go with a stage). Nothing outside tests may use this.
 #pragma once
@@ -19,7 +20,7 @@
 namespace palladion::rhi::vulkan {
 
 struct TraceEvent {
-    enum Kind : uint8_t { Barrier, Boundary, Submit, Observe } kind = Barrier;
+    enum Kind : uint8_t { Barrier, Boundary, Submit, Observe, Query } kind = Barrier;
     // Barrier and Boundary: the command buffer it is recorded into.
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     // Barrier: one entry; `command` numbers the vkCmdPipelineBarrier2 it belongs to (from 1). `index` numbers the
@@ -37,7 +38,7 @@ struct TraceEvent {
     bool upload = false;
     VkBuffer buffer = VK_NULL_HANDLE;
     // Submit: the batch's queue, its command buffers in order, its waits, and its serial. Observe: every submission
-    // through `serial` has completed, as far as the backend knows.
+    // through `serial` has completed, as far as the backend knows. Query: the host read `queue`'s timeline at `serial`.
     uint32_t queue = 0;
     std::vector<VkCommandBuffer> cmds;
     struct Wait {

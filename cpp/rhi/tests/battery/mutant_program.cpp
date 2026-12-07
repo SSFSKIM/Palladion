@@ -1,5 +1,6 @@
 #include "mutant_program.h"
 
+#include <algorithm>
 #include <map>
 
 namespace battery::mutants {
@@ -62,6 +63,7 @@ Built build(const std::vector<Record>& records, bool issued) {
     };
     std::map<VkCommandBuffer, std::vector<sc::Command>> pending;  // per command buffer, until its batch is submitted
     std::map<palladion::rhi::SubmitSerial, int> eventOf;                           // a batch's serial -> its event
+    std::array<palladion::rhi::SubmitSerial, 2> read{};            // the host's reads of each timeline so far
     VkCommandBuffer passCmd = VK_NULL_HANDLE;                     // the pass whose touches come next
     uint64_t lastCommand = 0;
     int passes = 0;
@@ -136,6 +138,7 @@ Built build(const std::vector<Record>& records, bool issued) {
                 }
                 eventOf[e.serial] = int(b.program.events.size());
                 b.program.events.push_back(std::move(ev));
+                b.serials.push_back(e.serial), b.hostRead.push_back(read);
                 lastCommand = 0;
                 break;
             }
@@ -146,8 +149,12 @@ Built build(const std::vector<Record>& records, bool issued) {
                 ev.kind = sc::Event::Observe;
                 ev.observe.through = std::prev(it)->second;
                 b.program.events.push_back(ev);
+                b.serials.push_back(0), b.hostRead.push_back(read);
                 break;
             }
+            case TraceEvent::Query:
+                if (e.queue < read.size()) read[e.queue] = std::max(read[e.queue], e.serial);
+                break;
         }
     }
     for (auto& [cmd, cs] : pending)
