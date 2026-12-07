@@ -987,6 +987,25 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   dev_->destroy(scratch);
 }
 
+// FD5's entity buffer: at 3D sample 0 the frontmost layer whose alpha there is non-zero, a translucent
+// layer of alpha 0 not counting (S3 let an empty Slug glyph box claim its pixels); else the opaque
+// draw; Tier 0's entity wins where it is non-zero.
+TEST_P(FrameGpuTest, TheEntityBufferSkipsLayersOfZeroAlphaAndTakesTheOverlayFirst) {
+  kit::Scene s(64, 64, 1);
+  const Hash back = s.quad_mesh({0, 0, 64, 64}, 6.0), clear = s.quad_mesh({0, 0, 64, 64}, 5.0), glass = s.quad_mesh({0, 0, 32, 64}, 4.0);
+  s.draw(back, 7, S::RadiometricDomain::SceneReferred, false, {0.2, 0.2, 0.2}, 1, {1, 1, 1});
+  s.draw(clear, 8, S::RadiometricDomain::DisplayReferred, true, {1, 1, 1}, 0.0, {0, 0, 0});
+  s.draw(glass, 9, S::RadiometricDomain::DisplayReferred, true, {0.1, 0.5, 0.9}, 0.5, {0, 0, 0});
+  s.overlay_rect(0, {0, 48, 64, 64}, {1, 1, 1}, 0.5, 11);
+  cf::Built b;
+  s.finish(b, "test:reinhard-w4", 4);
+  const fr::CpuFrame f = render(*dev_, b);
+  EXPECT_EQ(f.entity[20 * 64 + 16], 9u) << "the translucent layer in front";
+  EXPECT_EQ(f.entity[20 * 64 + 48], 7u) << "a layer of alpha 0 claims nothing: the opaque draw behind it";
+  EXPECT_EQ(f.entity[56 * 64 + 16], 11u) << "the overlay first";
+  EXPECT_EQ(f.entity[56 * 64 + 48], 11u) << "the overlay first";
+}
+
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and
 // the entity buffers identical (K6.b). Run under the tile parameter, against abuf_px_cs.
 TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuffer) {
