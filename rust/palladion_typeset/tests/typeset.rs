@@ -172,7 +172,7 @@ fn primes_after_scripts_attach_to_the_nucleus() {
     for i in 0..c.items.len() {
         assert!(!["(", ")"].contains(&source(tex, &c, i)), "item {i}: {}", source(tex, &c, i));
     }
-    assert_eq!(c.items.len(), 7, "x 0 prime + y 1 double-prime");
+    assert_eq!(c.items.len(), 8, "x 0 prime + y 1 prime prime (TeX draws '' as two primes)");
 }
 
 // --- K3.d: the height class, against classic `latex` + `dvisvgm` (Manim's template:
@@ -199,6 +199,32 @@ fn ink_of<'a>(v: &'a [(String, [f64; 4])], src: &str) -> Vec<&'a [f64; 4]> {
 
 fn near(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol
+}
+
+#[test]
+fn primes_are_superscript_primes() {
+    // TeX's ' is ^{\prime}: cmsy7's prime in the superscript. latex: f' puts the prime's
+    // ink at [0.441, 0.804] em; Typst's own prime sat at [0.430, 0.748].
+    let v = inks("f'");
+    let p = ink_of(&v, "'");
+    assert_eq!(p.len(), 1, "{v:?}");
+    assert!(near(p[0][3], 0.804, 0.01) && near(p[0][1], 0.441, 0.05), "{:?}", p[0]);
+    // A run of primes steps by cmsy7's prime width (CHARWD 0.329366 at 7 pt = 0.2306 em;
+    // latex: 0.2306), and a following ^{...} joins the same superscript (\prime@s).
+    let v = inks("f'''^2");
+    let p = ink_of(&v, "'");
+    assert_eq!(p.len(), 3, "{v:?}");
+    for w in p.windows(2) {
+        assert!(near(w[1][0] - w[0][0], 0.2306, 0.001), "{p:?}");
+    }
+    let two = ink_of(&v, "2")[0];
+    assert!(near(two[1], 0.413, 0.002), "the 2 sits on the superscript baseline: {two:?}");
+    // A subscript before or after the primes belongs to the same nucleus: x_0' and x'_0
+    // are x^{\prime}_0 (latex: both 0.904 em wide, the 0 at x 0.579).
+    let (a, b) = (inks("x_0'"), inks("x'_0"));
+    let (a0, b0) = (ink_of(&a, "0")[0], ink_of(&b, "0")[0]);
+    assert_eq!(a0, b0, "x_0' and x'_0 are one layout");
+    assert!(near(a0[0], 0.579, 0.03), "the subscript sits under the prime: {a0:?}");
 }
 
 #[test]

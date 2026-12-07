@@ -341,8 +341,9 @@ impl Converter {
                 self.last_quote = Some((e, f.buf.len()));
                 f.write_char(CLOSE)?;
             }
+            // a prime in a superscript (convert_primed_scripts); U+2032, not Typst's `'`
             TokenApostrophe => {
-                f.write_char('\'')?;
+                f.write_char('\u{2032}')?;
             }
             TokenComma => {
                 f.write_str("\\,")?;
@@ -640,11 +641,15 @@ impl Converter {
         Ok(())
     }
 
-    /// `x_0'`: TeX's prime is a superscript of the nucleus, so the scripts of a chain
-    /// such as `x_0'^2` all attach to `x`. mitex nests the components (the prime's base is
-    /// `x_0`), and Typst would attach the prime to the subscript group, so the chain is
-    /// emitted as Typst's `x'_(0)^(2)`: the base, its primes, then its scripts in source
-    /// order. Returns Ok(false) when no prime follows a script.
+    /// TeX's primes (LaTeX's `\prime@s`): `'` is `^{\prime}`, a superscript prime of the
+    /// nucleus in the script font, and a run of them takes a following `^{…}` into the same
+    /// superscript (`f''^2` is `f^{\prime\prime 2}`); a subscript before or after them
+    /// belongs to the same nucleus (`x_0'` and `x'_0` are `x^{\prime}_0`). mitex nests the
+    /// components (each prime's base is what came before it), so a chain holding a prime
+    /// is emitted as `base^(′…)_(…)`: the base, then one superscript of the primes and
+    /// superscripts in source order, then one subscript. Each `′` is the apostrophe's
+    /// character, so that it keeps the apostrophe's span. Returns Ok(false) for a chain
+    /// with no prime.
     fn convert_primed_scripts(&mut self, f: &mut Out, elem: &LatexSyntaxElem, spec: &CommandSpec) -> Result<bool, ConvertError> {
         use LatexSyntaxKind::*;
         let Some(node) = elem.as_node() else { return Ok(false) };
@@ -665,12 +670,11 @@ impl Converter {
             n.children_with_tokens()
                 .find(|c| matches!(c.kind(), TokenApostrophe | TokenUnderscore | TokenCaret))
         };
-        let mut seen_script = false;
         let mut primed = false;
         for c in &chain {
             match op(c).map(|t| t.kind()) {
-                Some(TokenApostrophe) => primed |= seen_script,
-                Some(_) => seen_script = true,
+                Some(TokenApostrophe) => primed = true,
+                Some(_) => {}
                 None => return Ok(false),
             }
         }
@@ -681,18 +685,30 @@ impl Converter {
             Some(arg) => self.convert(f, rowan::NodeOrToken::Node(arg), spec)?,
             None => f.write_str("zws")?,
         }
-        for c in &chain {
-            if let Some(t) = op(c).filter(|t| t.kind() == TokenApostrophe) {
-                self.convert(f, t, spec)?;
+        for script in [TokenCaret, TokenUnderscore] {
+            let mut open = false;
+            for c in &chain {
+                let Some(t) = op(c) else { continue };
+                let k = t.kind();
+                if k != script && !(script == TokenCaret && k == TokenApostrophe) {
+                    continue;
+                }
+                if !open {
+                    f.write_str(if script == TokenCaret { "^(" } else { "_(" })?;
+                    open = true;
+                }
+                if k == TokenApostrophe {
+                    self.convert(f, t, spec)?;
+                    f.write_char(' ')?;
+                } else {
+                    for k in c.children_with_tokens().skip_while(|k| k.kind() != script).skip(1) {
+                        self.convert(f, k, spec)?;
+                    }
+                }
             }
-        }
-        for c in &chain {
-            let Some(t) = op(c).filter(|t| t.kind() != TokenApostrophe) else { continue };
-            write!(f, "{}(", t.as_token().unwrap().text())?;
-            for k in c.children_with_tokens().skip_while(|k| k.kind() != t.kind()).skip(1) {
-                self.convert(f, k, spec)?;
+            if open {
+                f.write_char(')')?;
             }
-            f.write_char(')')?;
         }
         Ok(true)
     }

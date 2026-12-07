@@ -14,6 +14,8 @@ typesets.
 - `src/layout.rs`, `src/css.rs` — taffy layout trees, styles as CSS declarations in em.
 - `src/ffi.rs` — the C interface; `src/bin/pld-typeset-corpus.rs` — the `typeset-corpus`
   job, latency measurement and diagnostics.
+- `vendor/typst-layout/` — Typst's layout engine with TeX's script and delimiter rules
+  (`vendor/typst-layout/PATCHES.md`).
 - `vendor/mitex/` — the LaTeX parser, patched (`vendor/mitex/PATCHES.md`); `mitex-specs/` —
   its command specification, embedded as committed JSON so that the build never runs a
   `typst` binary.
@@ -54,6 +56,16 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   closer than TeX's `\lineskip` puts them.
 - `cases`: `\arraystretch` 1.2 struts with abutting rows, a quad between the columns
   (one row: 11.5 pt up, 6.5 pt down, as LaTeX).
+- Primes are TeX's `^{\prime}` (LaTeX's `\prime@s`): one superscript of the primes and any
+  `^{…}` after them, with a subscript before or after belonging to the same nucleus
+  (`x_0'` = `x'_0`), stepping by cmsy7's prime width (0.2306 em).
+- A subscript beside a superscript drops to `max(v, sub2)` (Appendix G rule 18d, sub2 =
+  0.247 em) and the two separate by rule 18e (`vendor/typst-layout/PATCHES.md`).
+- `\circ` is cmsy's ring at each size (0.389 em across at 10 pt, 0.301 em in a superscript).
+- Delimiters come in TeX's sizes: the text size (1.0 em), cmex10's 1.2, 1.8, 2.4 and 3.0 em,
+  then the extensible recipe in whole repeats (3.6 em and 0.6 em steps for parentheses,
+  brackets and braces; multiples of 0.6 em for `|`). New Computer Modern's in-between
+  sizes are not used.
 - Not built: `\binom`'s delimiters keep Typst's fixed size (Typst 0.15 gives them no size
   parameter); matrices keep Typst's row spacing (the closed list names `aligned` and
   `cases`).
