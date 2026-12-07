@@ -20,4 +20,9 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
                            const std::function<void(std::uint32_t& index)>& visit);
 
+/// The path of the first union in the table's tree whose tag names a member but whose
+/// value is absent ("composition.tracks[0].clips[2].content"), or empty when there is
+/// none. FlatBuffers' verifier accepts such a union; every reader would dereference it.
+std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table);
+
 }  // namespace palladion::ir

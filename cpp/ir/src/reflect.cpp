@@ -3,7 +3,10 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <string>
 #include <unordered_set>
+#include <vector>
 
 #include "walk.h"
 
@@ -270,6 +273,40 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
   std::string out;
   Dumper(out).table(type, table);
   return out;
+}
+
+std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table) {
+  const reflection::Schema& s = schema();
+  std::vector<std::string> trail;  // the failing path, innermost first, built only on failure
+  std::function<bool(const reflection::Object&, const flatbuffers::Table&)> walk =
+      [&](const reflection::Object& o, const flatbuffers::Table& t) {
+        for (const reflection::Field* f : *o.fields()) {
+          const reflection::Type& ft = *f->type();
+          const auto base = ft.base_type();
+          if (base == reflection::Obj && !s.objects()->Get(ft.index())->is_struct()) {
+            const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
+            if (st && walk(*s.objects()->Get(ft.index()), *st)) return trail.push_back(f->name()->str()), true;
+          } else if (base == reflection::Vector && ft.element() == reflection::Obj &&
+                     !s.objects()->Get(ft.index())->is_struct()) {
+            const auto* v = t.GetPointer<const flatbuffers::VectorOfAny*>(f->offset());
+            for (std::size_t i = 0; v && i < v->size(); ++i)
+              if (walk(*s.objects()->Get(ft.index()), *flatbuffers::GetAnyVectorElemPointer<const flatbuffers::Table>(v, i)))
+                return trail.push_back(f->name()->str() + "[" + std::to_string(i) + "]"), true;
+          } else if (base == reflection::Union) {
+            const reflection::Field* tf = detail::union_type_field(o, *f);
+            const std::uint8_t tag = tf ? t.GetField<std::uint8_t>(tf->offset(), 0) : 0;
+            const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
+            if (tag != 0 && st == nullptr) return trail.push_back(f->name()->str()), true;
+            const reflection::Object* member = detail::union_member(s, *f, tag);
+            if (member && st && walk(*member, *st)) return trail.push_back(f->name()->str()), true;
+          }
+        }
+        return false;
+      };
+  if (!walk(type, table)) return {};
+  std::string path;
+  for (auto it = trail.rbegin(); it != trail.rend(); ++it) path += (path.empty() ? "" : ".") + *it;
+  return path;
 }
 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,

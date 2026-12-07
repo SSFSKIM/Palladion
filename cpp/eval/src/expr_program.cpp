@@ -31,6 +31,10 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       error = e;
       return std::nullopt;
     }
+    if (src[x].op == ExprOp::Read) {  // until C3 V1's second milestone binds read values
+      error = "expression node " + std::to_string(x) + " is a Read, which is not evaluated yet";
+      return std::nullopt;
+    }
     for (std::uint32_t o : src[x].operands()) stack.push_back(o);
   }
   std::vector<std::uint32_t> to_live(src.size(), kNone), from_live;

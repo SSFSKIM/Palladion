@@ -78,6 +78,7 @@ constexpr LowerRow kRows[] = {
      "computed from the states at the iteration's start, then stored together"},
     {ExprOp::LoopResult, "LoopResult", T::None, F::Control, 0, "state variable",
      "the state's variable after the loop (tape: its register)"},
+    {ExprOp::Read, "Read", T::Leaf, F::Leaf, 0, "leaves[base + slot]", "a read of another node: a leaf value of the step"},
 };
 
 }  // namespace
@@ -218,6 +219,11 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     return std::nullopt;
   }
   const auto& nodes = graph.nodes;
+  for (const eval::ExprNode& n : nodes)
+    if (n.op == ExprOp::Read) {
+      error = "a Read leaf is not lowered yet (C3 V1, its second milestone)";
+      return std::nullopt;
+    }
   std::uint32_t inputs = 0;
   for (const eval::ExprNode& n : nodes)
     if (n.op == ExprOp::RuntimeInput) inputs = std::max(inputs, n.index + 1);
