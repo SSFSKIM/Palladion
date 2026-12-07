@@ -1,0 +1,59 @@
+"""`pld-ir` for the timeline's tests: PALLADION_PLD_IR, else this checkout's release
+build. Without one these tests skip, unless PALLADION_REQUIRE_PLD_IR=1 (C3's job)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def _pld_ir() -> str | None:
+    p = os.environ.get("PALLADION_PLD_IR") or str(ROOT / "build" / "release" / "cpp" / "ir" / "pld-ir")
+    return p if os.path.isfile(p) else None
+
+
+class PldIr:
+    def __init__(self, exe: str, tmp: Path):
+        self.exe, self.tmp = exe, tmp
+
+    def build(self, scene, name: str = "scene") -> subprocess.CompletedProcess:
+        wire = self.tmp / f"{name}.wire"
+        wire.write_bytes(scene.to_wire())
+        return subprocess.run([self.exe, "build", str(wire), "-o", str(self.tmp / f"{name}.pldn")],
+                              capture_output=True, text=True)
+
+    def baked(self, name: str = "scene") -> dict:
+        out = subprocess.run([self.exe, "dump", str(self.tmp / f"{name}.pldn")], capture_output=True, text=True,
+                             check=True)
+        return json.loads(out.stdout)["baked"]
+
+    def spans(self, name: str = "scene") -> list[tuple[str, int, int]]:
+        """(label, start, end) of every interval, solved in frames, in the scene's order."""
+        out = subprocess.run([self.exe, "dump", str(self.tmp / f"{name}.pldn")], capture_output=True, text=True,
+                             check=True)
+        d = json.loads(out.stdout)
+        labels = [iv.get("label", "") for iv in d["composition"]["timing"]["intervals"]]
+        return [(lab, s["start"], s["end"]) for lab, s in zip(labels, d["baked"]["solved"], strict=True)]
+
+    def entities(self, frame: int, name: str = "scene") -> set[int]:
+        """The entities drawn in the overlay at `frame`."""
+        out = subprocess.run([self.exe, "snapshot", str(self.tmp / f"{name}.pldn"), "--frame", str(frame)],
+                             capture_output=True, text=True, check=True)
+        steps = json.loads(out.stdout)["overlay"]["steps"]
+        return {d["entity"] for st in steps for d in st.get("draws", [])}
+
+
+@pytest.fixture
+def pld_ir(tmp_path: Path) -> PldIr:
+    exe = _pld_ir()
+    if exe is None:
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
+        pytest.skip("no pld-ir (build the release preset, or set PALLADION_PLD_IR)")
+    return PldIr(exe, tmp_path)

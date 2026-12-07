@@ -13,6 +13,7 @@ protected:
     NegativeDevice nd;
     Device* d = nullptr;
     BindGroupLayout* layout = nullptr;
+    BindGroupLayout* payloadLayout = nullptr;  // group 1, which csSpin's Metal code declares and never touches
     ShaderModule* mod = nullptr;
     ComputePipeline* spin = nullptr;
     Buffer* ubo = nullptr;
@@ -25,8 +26,9 @@ protected:
         ASSERT_TRUE(nd.create());
         d = nd.dev.get();
         layout = createBindGroupLayout(*d, sh::basics(), 0);
+        payloadLayout = createBindGroupLayout(*d, sh::basics(), 1);
         mod = createShaderModule(*d, sh::basics());
-        BindGroupLayout* layouts[] = {layout};
+        BindGroupLayout* layouts[] = {layout, payloadLayout};
         ComputePipelineDesc cd;
         cd.compute = {mod, "csSpin"};
         cd.bindGroupLayouts = layouts;
@@ -38,7 +40,7 @@ protected:
         image = d->createTexture({Format::RGBA8Unorm, 8, 8, 1, kTexStorage | kTexRenderAttachment | kTexCopyDst, "image"});
         const BindGroupEntry e[] = {bindBuffer(0, ubo), bindTexture(1, image), bindBuffer(2, values)};
         group = d->createBindGroup({layout, e, "group"});
-        ASSERT_TRUE(layout && mod && spin && ubo && values && image && group);
+        ASSERT_TRUE(layout && payloadLayout && mod && spin && ubo && values && image && group);
         ASSERT_EQ(d->errorCount(), 0u);
     }
     void TearDown() override {
@@ -49,6 +51,7 @@ protected:
         d->destroy(ubo);
         d->destroy(spin);
         d->destroy(mod);
+        d->destroy(payloadLayout);
         d->destroy(layout);
     }
     void expectOne(const char* fragment) {
@@ -99,12 +102,14 @@ void drawFromUndeclared(Device* d, Buffer* values, bool index) {
     rp.label = "undeclared-vb";
     RenderPass* p = enc->beginRenderPass(rp);
     ShaderModule* m = createShaderModule(*d, sh::basics());
+    BindGroupLayout* ls[] = {createBindGroupLayout(*d, sh::basics(), 0), createBindGroupLayout(*d, sh::basics(), 1)};
     const VertexAttribute attrs[] = {{0, VertexFormat::Float2, 0}, {1, VertexFormat::Float4, 8}};
     const VertexBufferLayout vl[] = {{24, StepMode::Vertex, attrs}};
     const ColorTargetState targets[] = {colorTarget(Format::RGBA8Unorm)};
     RenderPipelineDesc pd;
     pd.vertex = {m, "vsColor"};
     pd.fragment = {m, "fsColor"};
+    pd.bindGroupLayouts = ls;  // declared by the entry points' Metal code
     pd.vertexBuffers = vl;
     pd.colorTargets = targets;
     RenderPipeline* pipe = d->createRenderPipeline(pd);
@@ -116,6 +121,7 @@ void drawFromUndeclared(Device* d, Buffer* values, bool index) {
     p->end();
     d->wait(d->submit(enc));
     d->destroy(pipe);
+    for (BindGroupLayout* l : ls) d->destroy(l);
     d->destroy(m);
     d->destroy(target);
 }
@@ -239,6 +245,20 @@ TEST_F(Rules, APipelineWhoseLayoutsMissAShaderBindingIsRefused) {
     expectOne("do not have");
 }
 
+// Slang's Metal output gives csSpin both of basics' ParameterBlocks; a layout set without group 1, which csSpin never
+// touches, is refused on every backend, naming the entry point and the group.
+TEST_F(Rules, APipelineWhoseLayoutsLeaveOutADeclaredGroupIsRefused) {
+    ASSERT_EQ(mod ? sh::basics().entryPoint("csSpin")->declaredGroups : 0u, 0b11u);
+    BindGroupLayout* layouts[] = {layout};
+    ComputePipelineDesc cd;
+    cd.compute = {mod, "csSpin"};
+    cd.bindGroupLayouts = layouts;
+    cd.label = "group-0-only";
+    EXPECT_EQ(d->createComputePipeline(cd), nullptr);
+    expectOne("pipeline 'group-0-only': entry point csSpin declares group 1 in its Metal code, which the pipeline's "
+              "layouts leave out");
+}
+
 TEST_F(Rules, ADepthWritingPipelineCannotRunInAReadOnlyDepthPass) {
     Texture* depth = d->createTexture({Format::Depth32Float, 8, 8, 1, kTexRenderAttachment, "depth"});
     ShaderModule* m = createShaderModule(*d, sh::coverage());
@@ -247,7 +267,9 @@ TEST_F(Rules, ADepthWritingPipelineCannotRunInAReadOnlyDepthPass) {
         GTEST_SKIP() << "coverage module refused on this device";
     }
     RenderPipelineDesc pd;
+    BindGroupLayout* gather = createBindGroupLayout(*d, sh::coverage(), 0);  // declared, untouched, by vsOccluder
     pd.vertex = {m, "vsOccluder"};
+    pd.bindGroupLayouts = std::span<BindGroupLayout* const>(&gather, 1);
     pd.depth = {Format::Depth32Float, CompareOp::Greater, true};
     pd.label = "depth-writer";
     RenderPipeline* pipe = d->createRenderPipeline(pd);
@@ -261,6 +283,7 @@ TEST_F(Rules, ADepthWritingPipelineCannotRunInAReadOnlyDepthPass) {
     p->end();
     d->wait(d->submit(enc));
     d->destroy(pipe);
+    d->destroy(gather);
     d->destroy(m);
     d->destroy(depth);
     expectOne("read-only");

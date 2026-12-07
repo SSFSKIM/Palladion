@@ -47,22 +47,22 @@ public:
         lw = keep(createBindGroupLayout(d, sh::hazard(), 0));
         lr = keep(createBindGroupLayout(d, sh::hazard(), 1));
         mod = keep(createShaderModule(d, sh::hazard()));
-        writeBuffer = compute("csWriteBuffer", 1);
-        writeImage = compute("csWriteImage", 1);
-        writeGeometry = compute("csWriteGeometry", 1);
-        readBuffer = compute("csReadBuffer", 2);
-        readImage = compute("csReadImage", 2);
-        readIds = compute("csReadIds", 2);
+        writeBuffer = compute("csWriteBuffer");
+        writeImage = compute("csWriteImage");
+        writeGeometry = compute("csWriteGeometry");
+        readBuffer = compute("csReadBuffer");
+        readImage = compute("csReadImage");
+        readIds = compute("csReadIds");
         static const VertexAttribute attrs[] = {{0, VertexFormat::Float2, 0}, {1, VertexFormat::Uint, 8}};
         static const VertexBufferLayout cellsLayout[] = {{12, StepMode::Vertex, attrs}};
-        cells = render("vsCells", "fsCells", 1, cellsLayout);
-        storageCells = render("vsStorageCells", "fsCells", 2);
-        spinWord = render("vsFullscreen", "fsSpinWord", 1);
-        spinWordDepth = render("vsSquare", "fsSpinWord", 1, {}, CompareOp::Less, true);
-        constSquare = render("vsSquare", "fsConst", 1);
-        constBehindDepth = render("vsFullscreen", "fsConst", 1, {}, CompareOp::Less, false);
-        writeStorage = render("vsFullscreen", "fsWriteStorage", 1, {}, CompareOp::Always, false, 0);
-        sample = render("vsFullscreen", "fsSample", 2);
+        cells = render("vsCells", "fsCells", cellsLayout);
+        storageCells = render("vsStorageCells", "fsCells");
+        spinWord = render("vsFullscreen", "fsSpinWord");
+        spinWordDepth = render("vsSquare", "fsSpinWord", {}, CompareOp::Less, true);
+        constSquare = render("vsSquare", "fsConst");
+        constBehindDepth = render("vsFullscreen", "fsConst", {}, CompareOp::Less, false);
+        writeStorage = render("vsFullscreen", "fsWriteStorage", {}, CompareOp::Always, false, 0);
+        sample = render("vsFullscreen", "fsSample");
         // The resource table of resources.slang (group 3), read by csTable.
         for (uint32_t g = 0; g < 4; ++g) lt[g] = keep(createBindGroupLayout(d, sh::resources(), g));
         tableMod = keep(createShaderModule(d, sh::resources()));
@@ -218,15 +218,16 @@ private:
         if (x) cleanup.push_back([this, x] { d.destroy(x); });
         return x;
     }
-    ComputePipeline* compute(const char* entry, uint32_t groups) {
+    // Every pipeline takes both groups: every entry point's Metal code declares both.
+    ComputePipeline* compute(const char* entry) {
         BindGroupLayout* ls[] = {lw, lr};
         ComputePipelineDesc cd;
         cd.compute = {mod, entry};
-        cd.bindGroupLayouts = std::span<BindGroupLayout* const>(ls, groups);
+        cd.bindGroupLayouts = ls;
         cd.label = entry;
         return keep(d.createComputePipeline(cd));
     }
-    RenderPipeline* render(const char* vs, const char* fs, uint32_t groups, std::span<const VertexBufferLayout> vl = {},
+    RenderPipeline* render(const char* vs, const char* fs, std::span<const VertexBufferLayout> vl = {},
                            CompareOp depthCompare = CompareOp::Always, bool depthWrite = false, uint32_t writeMask = 0xF,
                            bool withDepth = false) {
         BindGroupLayout* ls[] = {lw, lr};
@@ -235,7 +236,7 @@ private:
         RenderPipelineDesc pd;
         pd.vertex = {mod, vs};
         pd.fragment = {mod, fs};
-        pd.bindGroupLayouts = std::span<BindGroupLayout* const>(ls, groups);
+        pd.bindGroupLayouts = ls;
         pd.vertexBuffers = vl;
         pd.colorTargets = ct;
         if (depthCompare != CompareOp::Always || withDepth) {
@@ -759,17 +760,17 @@ TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
     BindGroupLayout* l3 = layout(src, 3);
     ShaderModule* m = module(src);
     BindGroupLayout* ls[] = {l0, l1, l2, l3};
-    auto pipe = [&](const char* e, size_t n) {
+    auto pipe = [&](const char* e) {
         ComputePipelineDesc cd;
         cd.compute = {m, e};
-        cd.bindGroupLayouts = std::span<BindGroupLayout* const>(ls, n);
+        cd.bindGroupLayouts = ls;  // every entry point's Metal code declares all four groups
         cd.label = e;
         return pipeline(cd);
     };
-    ComputePipeline* fill = pipe("csFill", 1);
-    ComputePipeline* copy = pipe("csCopy", 2);
-    ComputePipeline* img = pipe("csImage", 3);
-    ComputePipeline* sample = pipe("csSampleImage", 4);
+    ComputePipeline* fill = pipe("csFill");
+    ComputePipeline* copy = pipe("csCopy");
+    ComputePipeline* img = pipe("csImage");
+    ComputePipeline* sample = pipe("csSampleImage");
     auto buf = [&](const char* label) { return buffer(256, kBufStorage | kBufCopySrc, label); };
     Buffer *x = buf("x"), *y = buf("y"), *z = buf("z"), *w = buf("w"), *o1 = buf("o1"), *o2 = buf("o2"),
            *o3 = buf("o3"), *o4 = buf("o4"), *o5 = buf("o5");

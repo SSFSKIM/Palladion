@@ -387,6 +387,25 @@ TEST_F(Rules, PipelineLayoutsMustCoverWhatTheEntryPointsTouch) {
     EXPECT_NE(messages[2].find("do not have"), std::string::npos) << messages[2];
 }
 
+// Slang's Metal output gives an entry function every ParameterBlock of its module, used or not, and Metal needs each
+// bound: the layouts must include every group the entry point's Metal code declares, on every backend alike.
+TEST_F(Rules, PipelineLayoutsMustIncludeEveryGroupTheMetalCodeDeclares) {
+    BindGroupLayout* one[] = {&layout};
+    ShaderBindingUse uses[] = {{0, 1, BindingType::StorageBuffer, false}};
+    const ShaderEntryPoint cs{"csCount", kStageCompute, {1, 1, 1}, uses, 0b11};  // touches group 0, declares 0 and 1
+    EXPECT_FALSE(checkEntryBindings(err, "counting", cs, one));
+    BindGroupLayout* gap[] = {&layout, nullptr};
+    EXPECT_FALSE(checkEntryBindings(err, "counting", cs, gap));
+    BindGroupLayout* both[] = {&layout, &layout};
+    EXPECT_TRUE(checkEntryBindings(err, "counting", cs, both));  // any layout at group 1: the entry point touches none of it
+    ASSERT_EQ(messages.size(), 2u);
+    EXPECT_EQ(messages[0], "pipeline 'counting': entry point csCount declares group 1 in its Metal code, which the "
+                           "pipeline's layouts leave out (Metal needs every group its code declares bound, used or not)");
+    EXPECT_EQ(messages[1], messages[0]);
+    // A module made another way that records no declared groups is checked by its uses alone.
+    EXPECT_TRUE(checkEntryBindings(err, "counting", {"csCount", kStageCompute, {1, 1, 1}, uses}, one));
+}
+
 TEST_F(Rules, GroupsAndPipelinesOutliveTheirLayoutObject) {
     auto* l = new LayoutBase;
     l->info = layout.info;
