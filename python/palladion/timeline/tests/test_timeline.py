@@ -1,0 +1,169 @@
+"""The timeline's compile at V3's M1 (C3 AD5, AD12), checked on what `pld-ir build` solves:
+a pinned child is preceded by a hold, fixed content plays at its length, elastic
+content stretches before a group holds, and presence follows introduction."""
+
+from __future__ import annotations
+
+import json
+import struct
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from palladion.animation import FadeIn, SpringTo
+from palladion.core import Path as CorePath
+from palladion.rate import smooth
+from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
+
+MATERIALIZER = Path(__file__).resolve().parents[3] / "palladion_materializer"
+FIXTURE = MATERIALIZER / "fixtures" / "s4-narration"
+FLICKS = 705_600_000
+
+
+def square(key: str) -> CorePath:
+    p = CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key=key)
+    p.fill_opacity, p.stroke_width = 1.0, 0.0  # one draw per square
+    return p
+
+
+def by_label(spans) -> dict[str, tuple[int, int]]:
+    out = {}
+    for label, a, b in spans:
+        out.setdefault(label, (a, b))
+    return out
+
+
+def test_a_pinned_child_is_preceded_by_a_hold_and_fixed_content_keeps_its_length(pld_ir) -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), key="A"), Wait(1, key="W"), FadeIn(square("b"), key="B").at(5.0))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got["A"] == (0, 30) and got["W"] == (30, 60)
+    assert got["until pin"] == (0, 150)  # the run before the pin holds from 60 to 150
+    assert got["B"] == (150, 180)
+
+
+@pytest.mark.parametrize("hi, spring_end", [(None, 90), (2.0, 60)])
+def test_elastic_content_stretches_before_the_group_holds(pld_ir, hi, spring_end) -> None:
+    s = Scene(fps=30)
+    a = square("a")
+    s.add(a)
+    s.timeline = Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=(1.0, hi), key="S"),
+                            FadeIn(square("b"), key="B").at(3.0))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got["S"] == (0, spring_end)
+    assert got["until pin"] == (0, 90) and got["B"] == (90, 120)
+
+
+def test_pins_in_a_parallel_and_to_another_items_end(pld_ir) -> None:
+    s = Scene(fps=30)
+    x = FadeIn(square("a"), run_time=2, key="X")
+    s.timeline = Parallel(x, FadeIn(square("b"), key="B").at(1.0), FadeIn(square("c"), key="C").at(x.end))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got["X"] == (0, 60) and got["B"] == (30, 60) and got["C"] == (60, 90)
+
+
+def test_an_explicit_hold_absorbs_the_wait_for_a_pin(pld_ir) -> None:
+    s = Scene(fps=30)
+    a = square("a")
+    s.add(a)
+    s.timeline = Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=(1.0, None), key="S"),
+                            Hold(key="H"), FadeIn(square("b"), key="B").at(3.0))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got["S"] == (0, 30) and got["H"] == (30, 90) and got["B"] == (90, 120)
+
+
+def test_a_node_is_on_screen_from_its_introduction(pld_ir) -> None:
+    s = Scene(fps=30)
+    a, b = square("a"), square("b")
+    s.add(a)
+    s.timeline = Sequential(Wait(1), SpringTo(b, (2, 0), stiffness=100, damping=20, run_time=1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert len(pld_ir.entities(0)) == 1 and len(pld_ir.entities(29)) == 1
+    assert len(pld_ir.entities(30)) == 2 and len(pld_ir.entities(75)) == 2
+
+
+def _opacity(pld_ir, frame: int) -> float:
+    out = subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / "scene.pldn"), "--frame", str(frame)],
+                         capture_output=True, text=True, check=True)
+    (draw,) = json.loads(out.stdout)["overlay"]["steps"][0]["draws"]
+    return struct.unpack(">f", bytes.fromhex(draw["opacity"].removeprefix("f32:")))[0]
+
+
+def test_fade_in_runs_its_rate_function(pld_ir) -> None:
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(square("a"), run_time=1))
+    assert pld_ir.build(s).returncode == 0
+    for k in (6, 15, 24):
+        assert _opacity(pld_ir, k) == pytest.approx(smooth(k / 30), abs=1e-6)
+    assert _opacity(pld_ir, 40) == 1.0
+
+
+def test_the_wire_is_the_same_each_time_and_the_scene_is_left_as_it_was() -> None:
+    s = Scene(fps=30)
+    a = square("a")
+    s.timeline = Sequential(FadeIn(a), Wait(1))
+    first = s.to_wire()
+    assert a.parent is None and not a._clips and a._props.get(17) is None
+    assert s.to_wire() == first
+
+
+def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
+    from palladion.layout import Flex, Grid
+    from palladion.mobject import InWorld
+    from palladion.plot import Axes
+    from palladion.tex import MathTex
+    from palladion.text import Text
+    from palladion.three_d import ParametricSurface
+    from palladion import expr as X
+    import math
+
+    req = json.loads((FIXTURE / "riemann.requests.json").read_text())["requests"][0]
+    s = Scene(fps=30)
+    s.lock_dir = FIXTURE / "riemann.lock"
+    spec = {k: v for k, v in req["spec"].items() if k != "text"}
+    narr = s.narrate(req["id"], req["spec"]["text"], **spec)
+    assert narr.bound
+    eq = MathTex(r"q_{7} = \tfrac{3}{11} \beta_{2}", key="eq")
+    label = Text("area", key="label")
+    ax = Axes(x_range=(0, 2, 0.5), y_range=(0, 4, 1), x_length=6, y_length=4, key="axes")
+    traced = ax.plot(lambda x: x * x, key="traced")
+    sampled = ax.plot(lambda x: math.sqrt(x), key="sampled")
+    surface = ParametricSurface(lambda u, v: (u, v, X.sin(u) * X.cos(v)), key="surface")
+    card = InWorld(Text("in the world", key="card_text"), key="card")
+    grid = Grid(Flex(Text("a"), Text("b"), gap=0.25, key="row"), columns=2, key="grid")
+    s.add(ax, traced, sampled, surface, card, grid)
+    curve, strips = narr.cue("curve", occurrence=2), narr.cue("strips")
+    s.timeline = Parallel(
+        narr,
+        Sequential(FadeIn(eq, key="eq_in"), Wait(0.5), FadeIn(label, key="label_in").at(curve), Hold(),
+                   SpringTo(eq, (3, 2), stiffness=120, damping=18, key="spring").at(strips)))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    words = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())["speech"]["words"]
+
+    def frame_of(word: str, occurrence: int = 1) -> int:
+        t0 = [w["t0"] for w in words if w["w"].strip(",.").lower() == word][occurrence - 1]
+        return round(t0 * 30 / FLICKS)
+
+    assert got["eq_in"] == (0, 30)
+    assert got["label_in"][0] == frame_of("curve", 2)
+    assert got["spring"][0] == frame_of("strips")
+    duration = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())["media"]
+    n0, n1 = got[req["id"]]
+    assert n0 == 0 and abs((n1 - n0) - duration["duration_flicks"] * 30 / FLICKS) <= 1
+    entry = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())
+    dump = json.loads(subprocess.run([pld_ir.exe, "dump", str(pld_ir.tmp / "scene.pldn")], capture_output=True,
+                                     text=True, check=True).stdout)
+    assert [(bytes(b["digest"]["bytes"]).hex(), b["size"], b["role"]) for b in dump["blobs"]] == [
+        (entry["blob"].removeprefix("sha256:"), entry["size"], "narration")]

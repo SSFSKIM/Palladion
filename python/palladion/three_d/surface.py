@@ -1,0 +1,23 @@
+"""`ParametricSurface`: a lit surface traced from `fn(u, v) -> (x, y, z)` (C3 AD12; V7, C5).
+
+Its colour is Manim's sRGB constant, decoded to linear reflectance for the
+scene-referred material (root I4).
+"""
+
+from __future__ import annotations
+
+from palladion.core import Surface
+from palladion.theme.colors import BLUE, srgb_to_linear
+from palladion.theme.colors import color as _color
+
+
+class ParametricSurface(Surface):
+    def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=(32, 32), color=BLUE,
+                 metalness: float = 0.0, roughness: float = 0.5, key: str | None = None):
+        if isinstance(resolution, int):
+            resolution = (resolution, resolution)
+        super().__init__(fn, u_range=u_range, v_range=v_range, resolution=resolution, key=key)
+        self.base_color = srgb_to_linear(_color(color))
+        self.metalness = metalness
+        self.roughness = roughness
+
