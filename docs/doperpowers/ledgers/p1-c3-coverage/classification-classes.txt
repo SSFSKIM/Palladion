@@ -8,11 +8,11 @@
 
 ## mobjects
 # -- base types and grouping
-Mobject | general | C3 | group | the base of everything on screen: a node; a bare Mobject used as a container is `Group`
+Mobject | general | C3 | group | the base of everything on screen; a bare Mobject used as a container is `Group`
 Group | same | C3 | Group |
 VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation
 VGroup | same | C3 | VGroup |
-VDict | same | C3 | VDict | a group whose children are reached by key; the key is also the node's `key=`
+VDict | same | C3 | VDict | a collection whose members are reached by key
 VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor
 CurvesAsSubmobjects | same | C3 | CurvesAsSubmobjects |
 DashedVMobject | same | C3 | DashedVMobject | dashes by Manim's rule (count, ratio, offset, equal lengths); follows a path that moves
@@ -190,7 +190,7 @@ OpenGLVectorizedPoint | same | C3 | VectorizedPoint | the OpenGL renderer's twin
 ## animations
 # -- base and timing
 Animation | general | C3 | timeline | the base: an animation is a leaf of the timeline with a run time and a rate function. A subclass that overrides `interpolate_mobject` to mutate per frame becomes a traced expression of progress, or a bake
-Wait | same | C3 | Wait | a hold of a stated length; `stop_condition` is refused, since a package has no frame-by-frame state: end the hold at a cue
+Wait | same | C3 | Wait | a hold of a stated length, one second by default; `stop_condition` is refused, since a package has no frame-by-frame state: end an elastic `Hold()` at a cue
 Add | same | C3 | Add | appears at an instant
 AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and lengths are Manim's, exact in continuous time
 LaggedStart | same | C3 | LaggedStart |

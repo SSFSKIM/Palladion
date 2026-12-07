@@ -38,8 +38,8 @@ MECHANISMS = {
     "warp": "the pointwise map: a function of a point (and of progress) traced into an expression and applied to a path's control points as Manim applies it",
     "trim": "the path range: the visible stretch of a path by Manim's proportion of curves (arc length is opt-in)",
     "path": "the path API: Manim's point-building methods on a path node, which keep its curve segmentation; points may be expressions",
-    "layout": "placement relations and containers: `next_to`, `align_to`, `arrange` and the flex and grid containers hold for the whole scene (continuous anchoring)",
-    "group": "a group node: children in paint order, with a stable identity (`key=`)",
+    "layout": "placement and containers: Manim's placement arithmetic on base values, `mob.always.<placement>` to follow a node the timeline moves (continuous anchoring), and flex and grid containers solved at build",
+    "group": "a collection: an ordered set of nodes that owns nothing, as Manim's groups are, so a node may be in several; what it is told, its members do",
     "points": "a point-cloud node: many dots drawn from one array. They are 2D marks (`C2`); a point cloud placed in a 3D scene is drawn through Tier 1 (`C5`)",
     "camera": "the camera node: a 2D frame or a 3D camera whose position, size, orientation and lens are properties with tracks",
     "embed": "embedding and radiometric domain (root I4): where a node is drawn (`Screen`, in the world, as a curve in 3D) and whether it is lit, as properties of the node",
@@ -280,6 +280,9 @@ def write(inv, usage, table, cam, cam_class, cam_family, families, in_use, used)
       "`C5` for 3D entries and the 3D camera; `C4`, with `C5`'s renderer, for a 3D scene shown through a second camera (rulings of the Phase 1 composite's session, 2026-12-07). "
       "`C3`'s coverage acceptance closes when the routed entries have landed there.")
     a("")
+    a("**Signature defaults** in the animation table are what the constructor declares. Some constructors compute their defaults from the subject "
+      "(`Write` runs 1 s for fewer than 15 drawn members and 2 s otherwise); a counterpart takes what Manim computes, not what it declares.")
+    a("")
     a(f"**Use** is how often a name occurs in real scenes: the public corpus of `S2` ({P['units']:,} Manim CE source units from {len(json.loads((HERE / 'public-repos.json').read_text())['repos'])} repositories at the commits `public-repos.json` lists) "
       f"and the owner's {O['stats']['videos']} videos ({O['units']:,} units), as totals over each set. It orders the work and the parity scenes, not the extent. "
       "A method name is counted wherever it is reached, whatever the receiver, so a name several classes share carries one count.")
@@ -320,7 +323,7 @@ def write(inv, usage, table, cam, cam_class, cam_family, families, in_use, used)
         for c, j in rs:
             extra = ""
             if key == "animation":
-                extra = f"default rate `{c['rate_func']}`" + (f", run time {c['run_time']}" if c.get("run_time") else "") + \
+                extra = f"signature defaults: rate `{c['rate_func']}`" + (f", run time {c['run_time']}" if c.get("run_time") else "") + \
                     (f", lag ratio {c['lag_ratio']}" if c.get("lag_ratio") not in (None, "0", "0.0") else "")
             if key == "mobject" and not c["top_level"]:
                 extra = f"reached as `{c['module']}.{c['name']}`"

@@ -1,0 +1,57 @@
+# C3.V3 — SDK kernel: execution (2026-12-05)
+
+> **Cites:** `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md`, child `V3`. That section, with `AD1`–`AD5`, `AD11` and `AD12` there, is the design and the acceptance; this file is their execution and is kept current by `V3`'s executor. The composite has one writer, the `C3` design session. `V3` owns contracts `Z4` and `Z5`; a clause that does not fit the code or the pinned Manim source is a finding to bring to that session, not a seam to build around.
+
+## Purpose
+
+When `V3` is on trunk, every other child of `C3` writes its classes in one set of rules that already works end to end as far as the wire: a handle is a node, a group is a collection, a value is a number or an expression, a shape is Manim's control points, an animation is a value on a timeline tree, and a Manim idiom fails at its own line with the form to write. An agent can already write a scene with shapes it builds from points, equations and text as whole nodes, containers, axes with plots, narration cues and the timeline's groups, and `pld-ir build` accepts what the scene emits.
+
+## Progress
+
+- [ ] M1 — the fixture vocabulary of `AD12` (its own small pull request).
+- [ ] M2 — the contract `Z4`: handles, values, paths, theme, rate functions, placement; the golden format `Z5`.
+- [ ] M3 — the timeline: the compile of `AD5`, `.animate`, trackers, live reads.
+- [ ] M4 — guards, the idiom table, the export list; whole-branch review at `high`.
+
+## Plan of Work
+
+### M1 — the fixture vocabulary (`AD12`)
+
+- **Goal and observable result:** the classes of `AD12`'s table exist at its paths with its constructors, and a scene written with them (an equation, a text, a flex row in a grid, axes with a traced plot and a sampled plot, a parametric surface, an in-world group, a narration with two cues, a timeline of `Sequential` and `Parallel` over `FadeIn`, `Wait`, `Hold` and `SpringTo` anchored with `.at`) emits a wire `pld-ir build` accepts as far as trunk's build goes without typesetting and layout (those stages are `K9`'s), with the timing solved as `AD5` says: the pinned child preceded by a hold, fixed content at its length.
+- **Interfaces it exposes:** `AD12`'s table, exactly. It is what `K9.b` imports if this lands first, so nothing outside the table is promised yet.
+- **Scope boundary:** schema version 5 only: no glyph nodes, no trim, no trackers. The classes are thin and are rebuilt on M2's base classes without changing their constructors. `Narration` reads the lock directory through `palladion_materializer.formats` and places its cues as constants from a narration that starts at a stated constant time; a narration at a solved time waits for the package field `K9` adds.
+- **Binding for this milestone:** it is one small pull request, review-clean as early as possible; report it for its slot at once. One writer per file: if told that `K9.b` has started first, stop work on these files and adopt `K9.b`'s when it lands.
+
+### M2 — the contract (`Z4`, `Z5`)
+
+- **Goal and observable result:** the base classes of `mobject/` (a node handle; a collection; an owner), values and points (`AD3`), the path API with base edits that transform control points as Manim does (`AD2`, `AD4`), `theme/` with Manim's constants by value and the default theme, `rate/` with all 47 rate functions, and Manim's placement and read methods (the coverage table's `place`, `read`, `style`, `group`, `copy` and `path` families). Goldens: rate functions at 1,001 points within 1e-12, traced and plain; placement and reads on a registered set of shape pairs within 1e-9, a bowed cubic whose handles lie outside its anchors among them.
+- **Interfaces it exposes:** `Z4` for `V4`–`V10`: how a class declares its points, its style defaults and its generated children's keys; how a collection distributes an operation; the two point sets Manim reduces. `Z5`: the golden format and one generator the other children copy (`tests/parity/`).
+- **Scope boundary:** no shape classes beyond what the goldens need to stand on (a path from points, and the few `V4` shapes the placement goldens use, which `V4` then owns); no animation classes.
+
+### M3 — the timeline (`AD5`)
+
+- **Goal and observable result:** the compile from a timeline tree to intervals, constraints, clips, visibility steps and paint slots, on `V1`'s schema once it is on trunk: fixed and elastic lengths, `.at`, `.until`, the implicit hold; Manim's groups as one interval with activation, capture and hand-off, checked against goldens of member progress at every frame of whole-frame groups and, for two members of a `Succession` on one property of one node, of the object's state; `.animate` as state-at-start clips; trackers; `mob.live` and `always`; presence and paint slots, a morph's target taking its source's slot.
+- **Interfaces it consumes:** `Z2` (`V1`): the read leaf, the tracker property, the state-at-start clip, through the core classes `V1` adds to the emitter.
+- **Scope boundary:** the animation base class and the composition classes only; every other animation is `V5`'s.
+
+### M4 — guards, idioms, exports
+
+- **Goal and observable result:** the guard mechanism with the cases and controls `AD3` assigns to `V3`; `BASE_EDIT_AFTER_TIMELINE`; `compat/`'s table generated from the coverage classification files, each row raising `MANIM_IDIOM` with its form to write; `cpp/ir/diagnostics/c3.toml` with the codes of `AD3`; `vocabulary.py`; the generated coverage test of parent-level item 1, running for the rows that exist and listing the rest as pending by child.
+
+## Notes and pitfalls (advisory, provisional)
+
+- **The core is `C1`'s.** `python/palladion/core/`, `ir/` and `expr/` are not yours to edit. `C1` has been asked to rename `Node.animate` to `Node.tween`; until that lands, your handle's `.animate` property shadows it, and the compile calls the core through `Node.animate` by its class. Ask through the design session for anything else the core must change.
+- **Whole nodes for equations and text** until `V2`'s glyph milestone: `MathTex` and `Text` emit one core node. Structure (parts, selections) is `V6`'s, on `V2`.
+- **Placement is a port, not a design.** Port Manim's methods with their arithmetic and read which points each reduces from the pinned source (`get_critical_point` goes through the anchors of the family; `length_over_dim` through every point). Do not write one bounding box and reuse it.
+- **Typeset sizes before `K9`:** an equation's box comes from a provider interface. Until the daemon's `measure` is on trunk (`K3.c`), tests use a provider over the typesetting library's own tool (`pld-typeset-corpus items`, math only) or recorded boxes; do not start a daemon in unit tests that can do without one.
+- **Timing** is stated for you in pull request #18, "Timing: stated behaviour for consumers". A group ends at its named child; elastic content stretches before a group holds; an unanchored chain of fractional beats drifts by up to half a frame a beat. Verify what the compile emits by building it and reading the solved intervals, not by reading the emitter.
+- **Golden generators run offline** under the pinned venv and are committed with their output; a test never imports Manim.
+- **Owner material.** This child has no reason to read the owner's videos. Scenes in tests are composed here.
+
+## Acceptance & Verification
+
+`V3`'s section of the composite, with jobs in `ci/jobs.d/c3.toml` (the Python suite on `mac` and `linux` in `premerge`). Each milestone is reviewed before the next builds on it and lands as a pull request through `tools/land`, its slot asked by the design session. The branch ends with `doperpowers:review-code` at `high` over `V3`'s base to its head, limited to `V3`'s paths.
+
+## Outcomes & Retrospective
+
+Pending.
