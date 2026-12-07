@@ -11,7 +11,7 @@ import pytest
 from palladion.animation import SpringTo
 from palladion.layout import Flex
 from palladion.mobject import InWorld, VGroup, VMobject
-from palladion.theme import ORIGIN, RIGHT, UP
+from palladion.theme import DOWN, LEFT, ORIGIN, RIGHT, UP
 from palladion.timeline import Scene
 
 
@@ -195,18 +195,28 @@ def test_a_grouping_owner_reads_each_drawn_point_once() -> None:
     assert np.allclose(axis.get_center_of_mass(), np.concatenate([base, deco.points]).mean(axis=0))
 
 
-def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner() -> None:
+@pytest.mark.parametrize("alias", ["direct", "wrapped", "doubly wrapped"])
+def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner(alias) -> None:
     from palladion.core import Group as CoreGroup
-    from palladion.mobject import Owner
+    from palladion.mobject import Group, Owner
 
     class Grouping(Owner):
         RIGID = False
 
     path = tri("p")
     inner = InWorld(path, key="in").shift(4 * RIGHT)
-    outer = Grouping(CoreGroup(type_name="Grouping"), inner, path)
+    member = {"direct": path, "wrapped": Group(path), "doubly wrapped": VGroup(VGroup(path))}[alias]
+    outer = Grouping(CoreGroup(type_name="Grouping"), inner, member)
     assert keys(outer.node) == ["in"]
-    assert np.allclose(outer.get_center(), inner.get_center()) and outer.width == inner.width
+    assert np.allclose(outer.get_center(), inner.get_center())
+    for d in (UP + RIGHT, DOWN + LEFT):
+        assert np.allclose(outer.get_corner(d), inner.get_corner(d))
+    assert (outer.width, outer.height, outer.depth) == (inner.width, inner.height, inner.depth) == (1.0, 1.0, 0.0)
     assert len(outer.get_all_points()) == len(inner.get_all_points())
     outer.shift(UP)  # moves the shared path once, through its owner
     assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (0.5, 0.5, 0))
+
+
+def test_a_genuinely_empty_leaf_still_counts_as_manims_zero() -> None:
+    a = tri().shift(3 * RIGHT)
+    assert VGroup(a, VGroup()).width == 4.0  # Manim: the empty VGroup's extent is 0 at the origin

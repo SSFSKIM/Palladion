@@ -166,24 +166,32 @@ class Placement:
     def get_nadir(self):
         return self.get_edge_center(C.IN)
 
-    def _reduce_across_dimension(self, take_min: bool, dim: int, skip: frozenset = frozenset()) -> Lin:
+    def _reduce_across_dimension(self, take_min: bool, dim: int, skip: frozenset = frozenset()) -> Lin | None:
+        """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
+        branch left with nothing only because the walk skipped what it held (another,
+        rigid owner draws it) is absent (`None`), not an empty leaf."""
         own = [g for g in (self._point_groups(False) if self._carries() else []) if len(g[0])]
         kids, skip = self._geo_kids(skip)
-        if not kids and not own:
+        if not own and not self._geometry_children():
             return Lin(0.0)
         rv = lin_reduce([_end(a, off, dim, take_min) for a, off in own], take_min) if own else None
         for k in kids:
             v = k._reduce_across_dimension(take_min, dim, skip)
-            rv = v if rv is None else lin_reduce([v, rv], take_min)
+            if v is not None:
+                rv = v if rv is None else lin_reduce([v, rv], take_min)
         return rv
+
+    def _reduced(self, take_min: bool, dim: int) -> Lin:
+        v = self._reduce_across_dimension(take_min, dim)
+        return Lin(0.0) if v is None else v
 
     def reduce_across_dimension(self, reduce_func, dim: int):
         if reduce_func not in (min, max, np.min, np.max):
             raise TypeError("reduce_across_dimension takes min or max")
-        return self._reduce_across_dimension(reduce_func in (min, np.min), dim).value()
+        return self._reduced(reduce_func in (min, np.min), dim).value()
 
     def length_over_dim(self, dim: int):
-        return lin_sub(self._reduce_across_dimension(False, dim), self._reduce_across_dimension(True, dim)).value()
+        return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
     def width(self):
