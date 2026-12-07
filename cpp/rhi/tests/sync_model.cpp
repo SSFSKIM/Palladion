@@ -6,6 +6,11 @@
 // the rules below; an execution dependency chain exists only through an operation (sync, "synchronization-dependencies-
 // chains": "an execution dependency chain exists if the intersection of ScopedOps2 in ExeDep_A and ScopedOps1 in
 // ExeDep_B is not an empty set"), so a synchronisation command never has an edge to another one.
+//
+// Queue-family ownership is not modelled: "Resources created with a VkSharingMode of VK_SHARING_MODE_EXCLUSIVE must
+// have their ownership explicitly transferred" (sync, "synchronization-queue-transfers"), and the RHI creates every
+// resource the copy queue may touch with VK_SHARING_MODE_CONCURRENT (device_vk.cpp; an exported buffer, exclusive to
+// the main queue's family, is refused on the copy queue).
 #include "sync_model.h"
 
 #include <algorithm>

@@ -12,9 +12,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -424,15 +426,14 @@ std::vector<sc::Command> Recording::uploadCommands() {
     if (!vk) cmds.push_back(beginEncoder());
     barriers(cmds, uploadSync.leading, uploadTransitions);
     for (const PendingUpload& u : uploads) {
-        if (u.intra.srcStages) {
-            Derived intra;
-            intra.add(u.intra);
-            if (vk) {
-                barriers(cmds, intra, {});
-            } else {
-                barriers(cmds, intra, {});
-                cmds.back().barrier.kind = sc::Barrier::Encoder;  // within the uploads' encoder
-            }
+        if (const Dependency& d = u.intra; d.srcStages) {
+            if (vk)
+                cmds.push_back(syncCommand(barrier(sc::Barrier::Pipeline, vkStagesOf(d.srcStages),
+                                                   vkAccessOf(d.srcAccess), vkStagesOf(d.dstStages),
+                                                   vkAccessOf(d.dstAccess))));
+            else  // within the uploads' encoder
+                cmds.push_back(syncCommand(barrier(sc::Barrier::Encoder, mtlStagesOf(d.srcStages), 0,
+                                                   mtlStagesOf(d.dstStages), 0, d.srcAccess != 0)));
         }
         cmds.push_back(accessCommand({u.resource, vk ? uint32_t(sc::vk::Copy) : uint32_t(sc::mtl::Blit),
                                       vk ? uint32_t(sc::vk::TransferWrite) : 0u, true, u.pass}));
