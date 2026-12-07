@@ -100,7 +100,18 @@ std::unique_ptr<S::ScenePackageT> awkward_package() {
   return pkg;
 }
 
-const std::vector<std::vector<std::uint8_t>> kResources = {bytes_of("path B"), bytes_of("path A"), bytes_of("path B")};
+/// A well-formed PathData (the build checks every geometry resource's payload):
+/// a segment from the origin to (x, 0).
+std::vector<std::uint8_t> segment(double x) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  const std::vector<std::uint8_t> verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo)};
+  const std::vector<double> points = {0, 0, x, 0};
+  fbb.Finish(S::CreatePathDataDirect(fbb, &verbs, &points));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+const std::vector<std::vector<std::uint8_t>> kResources = {segment(2), segment(1), segment(2)};
 
 BuiltPackage build_ok(const std::vector<std::uint8_t>& w) {
   Diagnostics d;

@@ -6,6 +6,7 @@
 #include <numeric>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
@@ -215,7 +216,10 @@ schema::BakedT& baked(PackageBuild& build) {
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const bool expressions = eval::validate_expressions(build.view(), diagnostics);
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
-  return expressions && tracks;
+  const bool resources = eval::check_geometry_resources(
+      build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
+      diagnostics);
+  return expressions && tracks && resources;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {

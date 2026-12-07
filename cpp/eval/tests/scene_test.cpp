@@ -1262,6 +1262,29 @@ std::string refusal(Package& s) {
   return messages(d);
 }
 
+TEST(BuildStages, AMalformedGeometryResourceIsRefusedByTheBuild) {
+  // MoveTo, LineTo with one point: the build refuses it before writing a package,
+  // by the rule evaluation applies (resources.h).
+  auto refusal = [](auto add) {
+    Package s;
+    add(s);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    return messages(d);
+  };
+  const std::string path = refusal([](Package& s) { s.path(0, path_data({V::MoveTo, V::LineTo}, {0, 0})); });
+  EXPECT_NE(path.find("PACKAGE_INVALID"), std::string::npos) << path;
+  EXPECT_NE(path.find("verbs and points that disagree"), std::string::npos) << path;
+  const std::string sampled = refusal([](Package& s) { s.sampled(0, 0, 1, 1, {0.5}); });
+  EXPECT_NE(sampled.find("fewer than 2 samples"), std::string::npos) << sampled;
+  const std::string mesh = refusal([](Package& s) {
+    const auto m = s.mesh(0);
+    s.resources[s.pkg->composition->nodes[m]->kind.AsSurface()->source.AsMeshResource()->data->index()] =
+        mesh_data({0, 0, 0, 1, 0, 0}, {0, 1, 2});
+  });
+  EXPECT_NE(mesh.find("index past its vertices"), std::string::npos) << mesh;
+}
+
 TEST(SceneEvaluation, UnsupportedContentIsNamed) {
   {
     Package s;

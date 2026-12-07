@@ -52,6 +52,9 @@ class PackageBuild {
   /// Adds a resource and returns the index a ResourceRef names it by until finish(),
   /// which sorts the resources by hash, merges equal ones and rewrites every reference.
   std::uint32_t add_resource(std::vector<std::uint8_t> bytes);
+  /// The resources a ResourceRef names until finish(): the wire's, then added ones.
+  std::size_t resource_count() const { return resources_.size(); }
+  std::span<const std::uint8_t> resource(std::uint32_t i) const { return resources_[i]; }
 
   /// Stage 8: hashes and sorts the resources, hashes the IR, lays out the container.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
@@ -65,8 +68,9 @@ class PackageBuild {
   bool stale_ = true;
 };
 
-/// Stage 2: expressions and binding times (cpp/eval's validate.h), and the shape of
-/// tracks and base values (tracks.h's check_tracks).
+/// Stage 2: expressions and binding times (cpp/eval's validate.h), the shape of
+/// tracks and base values (tracks.h's check_tracks), and the payload of every
+/// geometry resource (resources.h).
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 4: places every timing interval on the frame grid (timing.h); writes `baked.solved`.
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);

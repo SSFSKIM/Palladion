@@ -8,6 +8,7 @@
 
 #include "palladion/eval/bake.h"
 #include "palladion/eval/plot.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
@@ -566,33 +567,6 @@ bool Preparer::node(std::uint32_t i) {
   }
 }
 
-/// Checks a PathData's verbs against its points.
-bool path_data_ok(const S::PathData& data) {
-  const std::size_t points = data.points() ? data.points()->size() : 0;
-  if (points % 2) return false;
-  std::size_t used = 0;
-  if (data.verbs())
-    for (std::uint8_t v : *data.verbs()) {
-      switch (S::PathVerb(v)) {
-        case S::PathVerb::MoveTo:
-        case S::PathVerb::LineTo:
-          used += 1;
-          break;
-        case S::PathVerb::QuadTo:
-          used += 2;
-          break;
-        case S::PathVerb::CubicTo:
-          used += 3;
-          break;
-        case S::PathVerb::Close:
-          break;
-        default:
-          return false;
-      }
-    }
-  return used * 2 == points;
-}
-
 Bounds path_data_bounds(const S::PathData& data) {
   Bounds b;
   if (const auto* pts = data.points())
@@ -630,9 +604,11 @@ bool Preparer::geometry(std::uint32_t i) {
       switch (path.source_type()) {
         case S::PathSource::PathResource: {
           ir::Hash hash;
-          const auto* data = resource<S::PathData>(path.source_as_PathResource()->data(), "path", i, &hash);
+          const S::ResourceRef* ref = path.source_as_PathResource()->data();
+          const auto* data = resource<S::PathData>(ref, "path", i, &hash);
           if (!data) return false;
-          if (!path_data_ok(*data)) return invalid(name + ": its path's verbs and points disagree", std::int32_t(i));
+          if (auto why = path_data_problem(e_.container->resource(ref->index())); !why.empty())
+            return invalid(name + ": its path resource " + why, std::int32_t(i));
           p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
           p.local_bounds = path_data_bounds(*data);
           return true;
@@ -663,16 +639,13 @@ bool Preparer::geometry(std::uint32_t i) {
           return true;
         }
         case S::PathSource::SampledCurve: {
-          const auto* f = resource<S::SampledFunction>(path.source_as_SampledCurve()->data(), "sampled function", i);
+          const S::ResourceRef* ref = path.source_as_SampledCurve()->data();
+          const auto* f = resource<S::SampledFunction>(ref, "sampled function", i);
           if (!f) return false;
+          if (auto why = sampled_function_problem(e_.container->resource(ref->index())); !why.empty())
+            return invalid(name + ": its sampled function resource " + why, std::int32_t(i));
           const std::uint32_t dims = f->dims();
-          const std::size_t values = f->values() ? f->values()->size() : 0;
-          if ((dims != 1 && dims != 2) || values % dims != 0 || values / dims < 2)
-            return invalid(name + ": a sampled curve holds at least 2 samples of 1 (y = f(x)) or 2 (x, y) dimensions",
-                           std::int32_t(i));
-          const std::uint32_t samples = std::uint32_t(values / dims);
-          if (dims == 1 && !(std::isfinite(f->domain_min()) && std::isfinite(f->domain_max())))
-            return invalid(name + ": a sampled function's domain is not finite", std::int32_t(i));
+          const std::uint32_t samples = std::uint32_t(f->values()->size() / dims);
           auto out = std::make_shared<EvaluatedPath>();
           PolylineWriter w{*out};
           // Sample k sits where the SDK sampled it, at numpy.linspace's k * step + min.
@@ -703,7 +676,8 @@ bool Preparer::geometry(std::uint32_t i) {
       ir::Hash hash;
       const auto* data = resource<S::PathData>(typeset->outlines(), "outline", i, &hash);
       if (!data) return false;
-      if (!path_data_ok(*data)) return invalid(name + ": its outlines' verbs and points disagree", std::int32_t(i));
+      if (auto why = path_data_problem(e_.container->resource(typeset->outlines()->index())); !why.empty())
+        return invalid(name + ": its outline resource " + why, std::int32_t(i));
       p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
       p.local_bounds = path_data_bounds(*data);
       return true;
@@ -716,17 +690,9 @@ bool Preparer::geometry(std::uint32_t i) {
         ir::Hash hash;
         const auto* mesh = resource<S::MeshData>(mr->data(), "mesh", i, &hash);
         if (!mesh) return false;
-        const std::size_t positions = mesh->positions() ? mesh->positions()->size() : 0;
-        const std::size_t vertices = positions / 3;
-        const std::size_t normals = mesh->normals() ? mesh->normals()->size() : 0;
-        const std::size_t uvs = mesh->uvs() ? mesh->uvs()->size() : 0;
-        bool ok = positions % 3 == 0 && (normals == 0 || normals == positions) && (uvs == 0 || uvs == 2 * vertices);
-        if (const auto* idx = mesh->indices()) {
-          ok = ok && idx->size() % 3 == 0;
-          for (std::uint32_t k : *idx) ok = ok && k < vertices;
-        }
-        if (!ok)
-          return invalid(name + ": its mesh is malformed (counts, or an index past its vertices)", std::int32_t(i));
+        if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
+          return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+        const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
                  mesh->positions()->Get(std::uint32_t(3 * k + 1)), mesh->positions()->Get(std::uint32_t(3 * k + 2)));
