@@ -105,8 +105,9 @@ ShapeKey shape_key(std::span<const double> manim_xy) {
   std::vector<std::uint8_t> bytes;
   bytes.reserve(8 * p.size());
   for (double v : p) {
-    const auto q = std::int64_t(std::nearbyint(1000 * v));
-    const auto u = std::uint64_t(q);
+    const double q = std::nearbyint(1000 * v) + 0.0;  // + 0.0: -0 is 0, as Manim's key adds
+    std::uint64_t u;
+    std::memcpy(&u, &q, sizeof u);
     for (int b = 0; b < 8; ++b) bytes.push_back(std::uint8_t(u >> (8 * b)));
   }
   return sha256(bytes);

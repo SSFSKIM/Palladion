@@ -38,7 +38,7 @@
     1.0,
     1.0
    ],
-   "key": "f9f738a127c59fee2f15abc0cec51e245b2154fdf15ca999d6d07024b2ee3234",
+   "key": "be82bbdf68d1505db378aade14eda2dd3850254c789387902687313b9b66f4eb",
    "same_manim_key": [
     "square",
     "square_moved_scaled"
@@ -80,7 +80,7 @@
     5.5,
     1.5
    ],
-   "key": "f9f738a127c59fee2f15abc0cec51e245b2154fdf15ca999d6d07024b2ee3234",
+   "key": "be82bbdf68d1505db378aade14eda2dd3850254c789387902687313b9b66f4eb",
    "same_manim_key": [
     "square",
     "square_moved_scaled"
@@ -122,7 +122,7 @@
     0.39815702328616964,
     1.3570081004945758
    ],
-   "key": "b2def9f18f757e89c1bf979df3db41fa012a52d82d7f0f90862f1eaaa51f9d25",
+   "key": "2e50a606e11ac4cb3166880385c3c56a49e1ef6790c5789214277129bfefc397",
    "same_manim_key": [
     "square_rotated"
    ]
@@ -163,7 +163,7 @@
     2.0,
     1.0
    ],
-   "key": "bc7e8c07fc6b7a79e7f7755ec07c9248c1c9ec4b7eff372bb71e736187a190e8",
+   "key": "41539662f634b3cb41a52da311c52a7ec11cef9b6efccdc69572b51c4b11e61d",
    "same_manim_key": [
     "square_stretched"
    ]
@@ -236,7 +236,7 @@
     1.8,
     -3.6739403974420594e-16
    ],
-   "key": "406b5256ae94067881a222ee70e7238391050615f1680327a6061075005e7439",
+   "key": "c7f7042affa511a107bb8b15dfce44dbf62a1121c6c92e13ed6c8a935d7644d6",
    "same_manim_key": [
     "circle"
    ]
@@ -269,7 +269,7 @@
     2.220446049250313e-16,
     1.0
    ],
-   "key": "a015ad5c93ee2a1d0fa7456bee2b2e323a216a6497fca5adf7a42a661e1bf378",
+   "key": "d3ad64b61a9d61baa9e647b6d6ce61b6a718d059099d474aba75db69975b2bb7",
    "same_manim_key": [
     "triangle"
    ]
@@ -286,7 +286,7 @@
     2.0,
     0.0
    ],
-   "key": "f956bf1eb80b03abbc59d43188d26ba341567a85c0cede5ec32da9a532d642af",
+   "key": "a708b348754d3e7c72c4082857cf41935941c93130af54b6db52d8ec9c151a70",
    "same_manim_key": [
     "bowed"
    ]
@@ -319,7 +319,7 @@
     3.0,
     3.0
    ],
-   "key": "580571c8aff3e70f80f48c270567baf8d1669988aa1ece633086d94c7154b265",
+   "key": "3f25f1324dbee8286a8e351ff50195cd58e941b5305e304871aae9159f6ceb3c",
    "same_manim_key": [
     "polyline"
    ]
@@ -336,7 +336,7 @@
     2.0,
     1.0
    ],
-   "key": "d496e4c29de5b7e716b80236d21b1409131dd7bdb9024daf1123c31245b5f30c",
+   "key": "c63c36b7d4877f7b2f2abba1097a4cb151ff6352afab4138f0d906b0c5c80f50",
    "same_manim_key": [
     "line"
    ]
@@ -473,7 +473,7 @@
     0.5,
     0.0
    ],
-   "key": "fe3a6fd3ff6a6e3ba79b3630b7d37bd07df3f967f64484e1d0a1ab79f3cab131",
+   "key": "545914e0a655fa2ccedd046b8a575b24ca1ef471270fd0c1bd08c7c64264871f",
    "same_manim_key": [
     "annulus"
    ]

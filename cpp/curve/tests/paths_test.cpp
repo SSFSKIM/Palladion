@@ -209,7 +209,10 @@ TEST(Dash, TrimCutsWhatTheDashesLeave) {
   const ArcLengths lengths(s);
   const auto dashes = pattern_dashes(s, lengths, DashPattern{{1, 1}, 0});  // [0,1], [2,3], ... [8,9]
   PathD out;
-  draw_dashes(s, dashes, trim_span(s, &lengths, 0.25, 0.65, TrimMode::ArcLength), out);
+  const auto span = trim_span(s, &lengths, 0.25, 0.65, TrimMode::ArcLength);
+  ASSERT_TRUE(span);
+  draw_dashes(s, dashes, &*span, out);
+  EXPECT_FALSE(trim_span(s, &lengths, 0.8, 0.2, TrimMode::ArcLength));  // empty: the caller draws nothing
   // [2.5, 3], [4, 5], [6, 6.5]: the pattern stays where it was, cut by the trim.
   EXPECT_EQ(out.points, (std::vector<double>{2.5, 0, 3, 0, 4, 0, 5, 0, 6, 0, 6.5, 0}));
 }
@@ -218,6 +221,58 @@ TEST(Dash, WrappedManimDashIsOnePiece) {
   const PathD c = circle(8);
   const PathD out = dash(c, ManimDash{5, 0.5, 0.8, false});
   EXPECT_EQ(count(out, Verb::Move), 5);  // the dash across (1, 0) continues through it
+}
+
+TEST(ArcLength, HugeCoordinatesAndReversals) {
+  Curve big;  // a straight quadratic whose squared differences overflow
+  big.degree = 2;
+  big.p = {0, 0, 1e155, 0, 2e155, 0};
+  EXPECT_NEAR(curve_length(big) / 2e155, 1.0, 1e-13);
+  Curve back;  // turns at t = 0.005, x = -0.0025, then runs to 99
+  back.degree = 2;
+  back.p = {0, 0, -0.5, 0, 99, 0};
+  EXPECT_NEAR(curve_length(back), 99.005, 1e-11);
+}
+
+TEST(ArcLength, JointsSnapByTheirOwnDistance) {
+  const PathD far = polyline({{0, 0}, {1, 0}, {2, 0}, {1e12, 0}});
+  const Spline s = Spline::of(far);
+  const ArcLengths l(s);
+  const CurvePos p = l.at(s, 0.5);
+  EXPECT_EQ(p.index, 0u);
+  EXPECT_NEAR(p.t, 0.5, 1e-15);
+  // A zero-length contour between two unit lines: a length just short of the joint is the joint.
+  PathD z = polyline({{0, 0}, {1, 0}});
+  const PathD dot = polyline({{999, 0}, {999, 0}});
+  const PathD after = polyline({{1, 0}, {2, 0}});
+  for (const PathD* q : {&dot, &after}) {
+    z.verbs.insert(z.verbs.end(), q->verbs.begin(), q->verbs.end());
+    z.points.insert(z.points.end(), q->points.begin(), q->points.end());
+  }
+  const Spline zs = Spline::of(z);
+  const ArcLengths zl(zs);
+  EXPECT_EQ(zl.at(zs, 1 - 1e-14).index, zl.at(zs, 1).index);
+}
+
+TEST(Dash, ZeroLengthDashesAreDotsAtTheEndsToo) {
+  const PathD p = polyline({{0, 0}, {3, 0}});
+  const PathD out = dash(p, DashPattern{{0, 1}, 0});
+  EXPECT_EQ(count(out, Verb::Move), 4);  // dots at 0, 1, 2 and 3
+}
+
+TEST(Dash, AClosedContourPaintedAcrossItsStartIsOneDash) {
+  const PathD sq = polyline({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, true);
+  const PathD out = dash(sq, DashPattern{{2, 1}, 0});  // [0, 2] and [3, 4] meet at the start
+  EXPECT_EQ(count(out, Verb::Move), 1);
+}
+
+TEST(Dash, NonFiniteOffsetIsZeroAndTrailingMoveOpensThePath) {
+  const PathD c = circle(8);
+  EXPECT_EQ(dash(c, ManimDash{5, 0.5, std::nan(""), false}), dash(c, ManimDash{5, 0.5, 0, false}));
+  PathD open = polyline({{0, 0}, {1, 0}, {0, 0}});
+  open.verbs.push_back(std::uint8_t(Verb::Move));
+  open.points.insert(open.points.end(), {5, 5});
+  EXPECT_FALSE(is_closed(Spline::of(open)));
 }
 
 TEST(ShapeKey, Sha256Vectors) {
@@ -237,4 +292,7 @@ TEST(ShapeKey, TransformInvariance) {
   EXPECT_NE(shape_key(tri, AffineD{2, 0, 0, 1, 0, 0}), base);        // a stretch
   const double c = std::cos(0.4), s = std::sin(0.4);
   EXPECT_NE(shape_key(tri, AffineD{c, s, -s, c, 0, 0}), base);       // a turn
+  // A shape nearly flat: its normalised points leave int64's range, and the key is still defined.
+  const std::vector<double> flat = {0, 0, 1.0 / 3, 1e-17 / 3, 2.0 / 3, 2e-17 / 3, 1, 1e-17};
+  EXPECT_EQ(shape_key(flat), shape_key(flat));
 }

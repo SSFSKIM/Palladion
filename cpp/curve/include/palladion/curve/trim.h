@@ -24,7 +24,8 @@ bool operator<(const CurvePos& x, const CurvePos& y);
 // `lengths` is read in ArcLength mode only. Requires at least one curve.
 CurvePos position(const Spline& spline, const ArcLengths* lengths, double a, TrimMode mode);
 
-// The span [a, b] names, or nothing when b < a or either is NaN. Requires at least one curve.
+// The span [a, b] names, or nothing when the trim is empty (b < a, or either is NaN). Requires
+// at least one curve.
 std::optional<Span> trim_span(const Spline& spline, const ArcLengths* lengths, double a, double b, TrimMode mode);
 
 // The trimmed path: the path itself when a <= 0 and b >= 1 or it has no curve, as Manim's

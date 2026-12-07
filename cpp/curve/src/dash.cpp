@@ -31,7 +31,7 @@ CurvePos last(const Spline& s) { return {std::uint32_t(s.size() - 1), 1.0}; }
 
 bool is_closed(const Spline& spline) {
   if (spline.size() == 0) return false;
-  const auto p0 = spline.curves().front().start(), p1 = spline.curves().back().end();
+  const auto p0 = spline.first_point(), p1 = spline.last_point();
   return allclose(p0[0], p1[0]) && allclose(p0[1], p1[1]);
 }
 
@@ -40,12 +40,13 @@ std::vector<Dash> manim_dashes(const Spline& spline, const ArcLengths* lengths, 
   const std::uint32_t n = d.count;
   if (n == 0) return out;
   if (n > kMaxDashes) throw std::length_error("dash: more than 2^20 dashes");
+  if (!std::isfinite(d.ratio)) throw std::invalid_argument("dash: the ratio is not finite");
   const bool closed = is_closed(spline);
   const double r = d.ratio;
   const double dash_len = r / n;
   const double void_len = closed ? (1 - r) / n : n == 1 ? 1 - r : (1 - r) / (n - 1);
   const double period = dash_len + void_len;
-  const double phase_shift = py_mod(d.offset, 1) * period;
+  const double phase_shift = py_mod(std::isfinite(d.offset) ? d.offset : 0.0, 1) * period;
   const double pattern_len = closed ? 1 : 1 + void_len;
   std::vector<double> starts, ends;
   for (std::uint32_t i = 0; i < n; ++i) {
@@ -69,7 +70,16 @@ std::vector<Dash> manim_dashes(const Spline& spline, const ArcLengths* lengths, 
     }
   }
   auto at = [&](double f) {
-    return d.equal_lengths ? lengths->at(spline, f * lengths->total()) : spline.at_proportion(f);
+    if (!d.equal_lengths) return spline.at_proportion(f);
+    const double s = f * lengths->total();
+    if (!(s > 0)) {
+      // numpy.interp maps a distance shared by several samples to the last of them: past any
+      // zero-length curves at the start.
+      const auto it = std::upper_bound(lengths->cumulative.begin() + 1, lengths->cumulative.end(), 0.0);
+      if (it != lengths->cumulative.end())
+        return CurvePos{std::uint32_t(it - lengths->cumulative.begin() - 1), 0.0};
+    }
+    return lengths->at(spline, s);
   };
   for (std::size_t i = 0; i < starts.size(); ++i) {
     Dash dash;
@@ -95,66 +105,107 @@ std::vector<Dash> pattern_dashes(const Spline& spline, const ArcLengths& lengths
   if (l.empty() || !(sum > 0)) return {Dash{{Span{CurvePos{0, 0.0}, last(spline)}}}};
   double total = 0;
   for (double v : l) total = total + v;
-  if (!std::isfinite(pattern.offset)) throw std::invalid_argument("dash pattern: the offset is not finite");
+  const double offset = std::isfinite(pattern.offset) ? pattern.offset : 0.0;
   std::vector<Dash> out;
+  std::vector<double> loc;
   for (const Spline::Subpath& sp : spline.subpaths()) {
     if (sp.count == 0) continue;
     const std::uint32_t first = sp.first, lastc = sp.first + sp.count - 1;
-    const double s0 = lengths.cumulative[first], s1 = lengths.cumulative[lastc + 1];
-    // The position at arc length s within this subpath.
-    auto at = [&](double s) -> CurvePos {
-      if (!(s > s0)) return {first, 0.0};
-      if (s >= s1) return {lastc, 1.0};
-      const auto begin = lengths.cumulative.begin() + first + 1, end = lengths.cumulative.begin() + lastc + 2;
-      const std::size_t k = std::size_t(std::upper_bound(begin, end, s) - lengths.cumulative.begin()) - 1;
-      return {std::uint32_t(k), curve_parameter_at_length(spline.curves()[k], s - lengths.cumulative[k])};
+    // Distances within this subpath, from its own start, so earlier contours cost no precision.
+    loc.assign(1, 0.0);
+    for (std::uint32_t k = first; k <= lastc; ++k) loc.push_back(loc.back() + lengths.lengths[k]);
+    const double len = loc.back();
+    auto at = [&](double u) -> CurvePos {
+      if (!(u > 0)) return {first, 0.0};
+      if (u >= len) return {lastc, 1.0};
+      std::size_t j = std::size_t(std::upper_bound(loc.begin() + 1, loc.end(), u) - loc.begin()) - 1;
+      if (j + 1 < loc.size() - 1 && std::fabs(loc[j + 1] - u) <= loc[j + 1] * 1e-12)
+        j = std::size_t(std::upper_bound(loc.begin() + 1, loc.end(), loc[j + 1]) - loc.begin()) - 1;
+      else if (std::fabs(u - loc[j]) > loc[j] * 1e-12)
+        return {first + std::uint32_t(j), curve_parameter_at_length(spline.curves()[first + j], u - loc[j])};
+      return {first + std::uint32_t(j), 0.0};
     };
-    // The pattern element at phase `offset`, and how much of it remains.
-    double phase = py_mod(pattern.offset, total);
+    // The pattern element at phase `offset`, and how much of it remains; a zero-length
+    // element at the phase is where it is, not passed over.
+    double phase = py_mod(offset, total);
     std::size_t e = 0;
-    for (std::size_t k = 0; k < l.size() && phase >= l[e]; ++k) {
+    for (std::size_t k = 0; k < l.size() && (phase > l[e] || (phase == l[e] && l[e] > 0)); ++k) {
       phase = phase - l[e];
       e = (e + 1) % l.size();
     }
-    if (phase >= l[e]) phase = l[e];  // rounding past the pattern's end: at the element's end
-    double s = s0, remain = l[e] - phase;
+    if (phase > l[e]) phase = l[e];  // rounding past the pattern's end: at the element's end
+    const std::size_t before = out.size();
+    auto emit = [&](double a, double b) {
+      if (out.size() >= kMaxDashes) throw std::length_error("dash: more than 2^20 dashes");
+      out.push_back(Dash{{Span{at(a), at(b)}}});
+    };
+    double u = 0, remain = l[e] - phase;
+    bool start_on = false, end_on = false;  // dashes touch the subpath's start and its end
     for (;;) {
-      const double next = s + remain;
-      if (e % 2 == 0) {
-        if (out.size() >= kMaxDashes) throw std::length_error("dash: more than 2^20 dashes");
-        out.push_back(Dash{{Span{at(s), at(std::min(next, s1))}}});
+      const double next = u + remain;
+      if (e % 2 == 0 && (u < len || remain == 0)) {
+        if (u == 0 && remain > 0) start_on = true;
+        if (next >= len && u < len) end_on = true;
+        emit(u, std::min(next, len));
       }
-      if (next >= s1) break;
-      s = next;
+      if (next >= len) {
+        if (next > len) break;
+        // At the end: zero-length elements there are dots, up to the first element with length.
+        for (std::size_t k = 0; k < l.size(); ++k) {
+          e = (e + 1) % l.size();
+          if (l[e] > 0) break;
+          if (e % 2 == 0) emit(len, len);
+        }
+        break;
+      }
+      u = next;
       e = (e + 1) % l.size();
       remain = l[e];
+    }
+    // A closed contour painted across its start is one dash through the seam (as SVG renderers
+    // join it), unless one dash already covers the whole contour.
+    if (sp.closed && start_on && end_on && out.size() - before >= 2) {
+      Dash& head = out[before];
+      Dash tail = std::move(out.back());
+      out.pop_back();
+      tail.parts.insert(tail.parts.end(), head.parts.begin(), head.parts.end());
+      head = std::move(tail);
     }
   }
   return out;
 }
 
-void draw_dashes(const Spline& spline, std::span<const Dash> dashes, const std::optional<Span>& trim, PathD& out) {
+void draw_dashes(const Spline& spline, std::span<const Dash> dashes, const Span* trim, PathD& out) {
+  auto subpath_end = [&](CurvePos p) {
+    const auto& sp = spline.subpaths()[spline.curves()[p.index].subpath];
+    return p.index == sp.first + sp.count - 1 && p.t >= 1;
+  };
   for (const Dash& dash : dashes) {
-    bool joined = false;  // the previous part reached the path's end uncut
+    std::optional<CurvePos> joint;  // where the previous part ended uncut, at a subpath's end
     for (const Span& part : dash.parts) {
       Span cut = part;
       if (trim) {
         if (cut.from < trim->from) cut.from = trim->from;
         if (trim->to < cut.to) cut.to = trim->to;
         if (cut.to < cut.from) {
-          joined = false;
+          joint.reset();
           continue;
         }
       }
       const std::size_t verbs = out.verbs.size(), points = out.points.size();
       spline.extract(cut.from, cut.to, out);
-      // Continue the previous part's subpath: drop this part's opening move.
-      if (joined && cut.from.index == 0 && cut.from.t == 0 && out.verbs.size() > verbs &&
-          out.verbs[verbs] == std::uint8_t(Verb::Move)) {
+      // Continue the previous part through the seam it reached: the same contour's start, or
+      // the path's start after its end (a Manim dash across a closed path's start).
+      bool joins = false;
+      if (joint && cut.from.t == 0 && out.verbs.size() > verbs && out.verbs[verbs] == std::uint8_t(Verb::Move)) {
+        const auto& sp = spline.subpaths()[spline.curves()[joint->index].subpath];
+        joins = cut.from.index == sp.first || (joint->index == spline.size() - 1 && cut.from.index == 0);
+      }
+      if (joins) {
         out.verbs.erase(out.verbs.begin() + std::ptrdiff_t(verbs));
         out.points.erase(out.points.begin() + std::ptrdiff_t(points), out.points.begin() + std::ptrdiff_t(points + 2));
       }
-      joined = cut.to.index == spline.size() - 1 && cut.to.t >= 1;
+      if (subpath_end(cut.to)) joint = cut.to; else joint.reset();
     }
   }
 }
@@ -166,7 +217,7 @@ PathD dash(const PathD& path, const ManimDash& d) {
   if (d.equal_lengths) lengths.emplace(spline);
   PathD out;
   const auto dashes = manim_dashes(spline, lengths ? &*lengths : nullptr, d);
-  draw_dashes(spline, dashes, std::nullopt, out);
+  draw_dashes(spline, dashes, nullptr, out);
   return out;
 }
 
@@ -175,7 +226,7 @@ PathD dash(const PathD& path, const DashPattern& pattern) {
   if (spline.size() == 0) return path;
   const ArcLengths lengths(spline);
   PathD out;
-  draw_dashes(spline, pattern_dashes(spline, lengths, pattern), std::nullopt, out);
+  draw_dashes(spline, pattern_dashes(spline, lengths, pattern), nullptr, out);
   return out;
 }
 

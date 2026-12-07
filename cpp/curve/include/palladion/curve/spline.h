@@ -71,9 +71,12 @@ class Spline {
 
   const std::vector<Curve>& curves() const { return curves_; }
   const std::vector<Subpath>& subpaths() const { return subpaths_; }
+  // The path's first and last points as given (a trailing move included; a Close adds none).
+  std::array<double, 2> first_point() const { return first_; }
+  std::array<double, 2> last_point() const { return last_; }
   std::size_t size() const { return curves_.size(); }
 
-  // Manim's integer_interpolate(0, N, a): (N - 1, 1) for a >= 1, (0, 0) for a <= 0, else
+  // Manim's integer_interpolate(0, N, a): (N - 1, 1) for a >= 1, (0, 0) for a <= 0 or NaN, else
   // (floor(a·N), a·N mod 1). Requires at least one curve.
   CurvePos at_proportion(double a) const;
 
@@ -87,11 +90,13 @@ class Spline {
  private:
   std::vector<Curve> curves_;
   std::vector<Subpath> subpaths_;
+  std::array<double, 2> first_{}, last_{};
 };
 
 // The arc length of each curve of a spline as a running sum: N + 1 entries from 0.
 struct ArcLengths {
-  std::vector<double> cumulative;
+  std::vector<double> lengths;     // per curve
+  std::vector<double> cumulative;  // running sum from 0
   explicit ArcLengths(const Spline& spline);
   double total() const { return cumulative.back(); }
   // The position at arc length `s` from the start: (0, 0) for s <= 0, (N - 1, 1) at or beyond
@@ -112,7 +117,8 @@ std::array<double, 2> curve_point(const Curve& c, double t);
 std::array<double, 2> curve_derivative(const Curve& c, double t);
 
 // Arc length of a curve over [0, t], to a relative accuracy near 1e-13 of the curve's length:
-// adaptive Gauss–Legendre on the speed, exact for a line.
+// adaptive Gauss–Legendre on the speed, split where a coordinate of the derivative vanishes,
+// on a copy scaled by a power of two so no square overflows; exact for a line.
 double curve_length(const Curve& c, double t = 1);
 // The parameter at which a curve's arc length from its start is s (0 <= s <= its length).
 double curve_parameter_at_length(const Curve& c, double s);
