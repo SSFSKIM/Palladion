@@ -610,6 +610,20 @@ fn every_symbol_takes_its_tfm_width_at_each_size() {
 }
 
 #[test]
+fn a_scripted_bar_is_an_ordinary_atom() {
+    // TeX's | and \| are ordinary atoms, scripted or not; Typst would take a bar as a fence
+    // and space it as one. Origins measured with latex:
+    for (tex, xs) in [
+        (r"|x|^2", &[0.0, 0.2778, 0.8493, 1.1271][..]),
+        (r"\vert x\vert", &[0.0, 0.2778, 0.8493]),
+        (r"\|v\|^2", &[0.0, 0.5, 1.0206, 1.5206]),
+    ] {
+        let got: Vec<f64> = origins(tex).iter().map(|(_, x)| *x).collect();
+        assert!(got.len() == xs.len() && got.iter().zip(xs).all(|(g, x)| near(*g, *x, 0.002)), "{tex}: {got:?}, latex {xs:?}");
+    }
+}
+
+#[test]
 fn style_commands_set_the_style_of_what_follows() {
     // \displaystyle, \textstyle, \scriptstyle and \scriptscriptstyle select the style the
     // rest of the group is spaced in, math units included. Ink widths measured with latex:

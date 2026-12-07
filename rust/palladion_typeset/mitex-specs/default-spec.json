@@ -5018,7 +5018,7 @@
    "kind": "alias-sym"
   },
   "vert": {
-   "alias": "|",
+   "alias": "bar.v",
    "kind": "alias-sym"
   },
   "vline": {

@@ -164,7 +164,7 @@
   "$": define-sym("dollar"),
   "{": define-sym("\\{"),
   "}": define-sym("\\}"),
-  vert: define-sym("|"),
+  vert: define-sym("bar.v"),
   lvert: define-sym("bar.v"),
   rvert: define-sym("bar.v"),
   Vert: define-sym("||"),

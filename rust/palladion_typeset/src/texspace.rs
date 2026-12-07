@@ -582,10 +582,6 @@ fn collect(
                         _ => {}
                     }
                 }
-                // a scripted atom keeps its class; scripts never become fences
-                if let Some(last) = atoms.last_mut() {
-                    last.fence = false;
-                }
             }
             K::ItemLR => {
                 atoms.push(Atom::lr(start));
