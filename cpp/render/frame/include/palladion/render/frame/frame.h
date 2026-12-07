@@ -12,7 +12,7 @@
 // strips on the CPU and resolves them on the GPU (Y5, one or n steps); when the Tier-1 section has
 // content, Tier 1 runs its 3D pass once if every per-step vector of the view and the Tier-1 section
 // has length 1, else once per step (Y10); the composite of root I4 runs per step by runs
-// (composite.slang) into the target. A frame whose Tier-1 section is empty runs no 3D pass and takes
+// (shaders/frame/composite_*.slang) into the target. A frame whose Tier-1 section is empty runs no 3D pass and takes
 // the same composite with the background as its backdrop, so its pixels equal those of the same
 // overlay beside 3D content wherever the 3D does not reach. Entity fields reach only the entity
 // buffer: colour never depends on them.

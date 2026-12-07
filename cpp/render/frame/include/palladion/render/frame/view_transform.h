@@ -14,7 +14,7 @@ enum class ViewTransformKind : std::uint8_t { Formula, Table };
 struct ViewTransformEntry {
   std::string_view name;      // the preset's settings.view_transform
   ViewTransformKind kind;
-  std::uint32_t shader_id;    // composite.slang's kView* constant
+  std::uint32_t shader_id;    // composite_common.slang's kView* constant
   std::string_view definition;
 };
 

@@ -123,7 +123,7 @@ M4 projection(const S::CameraStep& c, double aspect) {
   return p;
 }
 
-// ---- GPU records (match shaders/tier1/tier1.slang) ---------------------------------------------
+// ---- GPU records (match shaders/tier1/tier1_scene.slang) ----------------------------------------
 
 constexpr uint32_t kMaxLights = 8;
 constexpr uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;

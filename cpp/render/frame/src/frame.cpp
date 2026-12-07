@@ -28,7 +28,7 @@ namespace {
 constexpr uint64_t kUniformStride = 256;
 constexpr uint32_t kFlagRuns = 1, kFlagEntity = 2, kFlagOverlayEntity = 4;
 
-struct CompositeUniforms {  // composite.slang
+struct CompositeUniforms {  // composite_common.slang
   uint32_t size[4];
   uint32_t overlay[4];
   float background[4];

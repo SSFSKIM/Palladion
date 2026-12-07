@@ -1,7 +1,7 @@
 // IEEE binary16 <-> binary32 with integer operations only, rounded to nearest with ties to even and
 // subnormals kept (the rule of Y5, shaders/tier0/half.slang, ported from S1 at 5197ba0), so no target
 // needs a 16-bit capability and no device's own rounding enters a stored value. Values beyond the
-// largest half clamp to it (65504): radiance is pre-exposed (tier1.slang), so only a degenerate
+// largest half clamp to it (65504): radiance is pre-exposed (tier1_scene.slang), so only a degenerate
 // highlight reaches it, and an infinity would turn the resolve's S / W into NaN.
 #pragma once
 
