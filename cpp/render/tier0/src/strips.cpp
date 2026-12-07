@@ -36,7 +36,7 @@ const char* mode_name(Mode m) {
 
 bool StripBuffer::same_content(const StripBuffer& o) const {
   return width == o.width && height == o.height && wide_w == o.wide_w && tiles_x == o.tiles_x &&
-         tiles_y == o.tiles_y && mode == o.mode && sample_bits == o.sample_bits && tiles == o.tiles &&
+         tiles_y == o.tiles_y && mode == o.mode && sample_bits == o.sample_bits && positions == o.positions && tiles == o.tiles &&
          commands == o.commands && data == o.data && paints == o.paints && simple == o.simple && complex == o.complex;
 }
 
@@ -76,7 +76,13 @@ struct Piece {  // one segment inside one pixel row
   int j0, j1;   // pixel columns it touches
   int k0, k1, k40, k41;  // samples (64-pattern, 3D positions) in its half-open row span [la, lb)
   float la, lb, xa, xb;
-  float xt, base, slope;  // canonical edge: top x, row top minus top y, dx/dy
+  // The canonical edge in double: its x at the piece's top (y = row top + la) and dx/dy. A
+  // sample's x is x0 + (sy - la) * slope, evaluated in double and narrowed only then, unless the
+  // edge is `near` (x0 and slope small enough that float loses under 1e-3 px: the same values for
+  // every draw sharing the edge, since the test reads only the edge and the row).
+  double x0, slope;
+  float x0f, slopef;
+  bool near;
 };
 struct Delta {
   int col, r, dir, k0, k1, k40, k41;
@@ -91,17 +97,17 @@ struct RowOut {
   struct Entry {
     int wt;
     uint32_t start, count;  // in commands, within this row
-    bool complex;
+    uint32_t complex;       // bit k: its k-th 4 x 4 tile holds edges of two or more draws
   };
   std::vector<uint32_t> cmds, data;
   std::vector<Entry> entries;
-  uint64_t mask_px = 0, alpha_px = 0, fill_px = 0, gap_violations = 0;
+  uint64_t mask_px = 0, alpha_px = 0, fill_px = 0, gap_violations = 0, self_mask_px = 0, complex4 = 0;
   uint32_t cmd_base = 0, data_base = 0;
   void clear() {
     cmds.clear();
     data.clear();
     entries.clear();
-    mask_px = alpha_px = fill_px = gap_violations = 0;
+    mask_px = alpha_px = fill_px = gap_violations = self_mask_px = complex4 = 0;
   }
 };
 
@@ -227,24 +233,39 @@ struct StripBuilder::Impl {
       bool down = g.y1 > g.y0;
       float xt = down ? g.x0 : g.x1, yt = down ? g.y0 : g.y1;
       float xb = down ? g.x1 : g.x0, yb = down ? g.y1 : g.y0;
-      float slope = (xb - xt) / (yb - yt);
+      // The edge is evaluated in double, from its endpoint nearer the row, at points on the
+      // segment itself (the piece's top and bottom, and each sample's y), and narrowed to float
+      // only after: an edge whose endpoints lie far outside the frame (a plot next to a pole, 1e9
+      // px out), or a nearly horizontal one, keeps its in-frame position, which float differences
+      // against far points would cancel away. Exact for an edge with an endpoint in the frame at
+      // any distance, and within 1e-3 px for one with both endpoints up to 1e13 px out.
+      // Everything is computed from the canonical (top, bottom) order, the row and the sample,
+      // never the direction, so an edge two draws share gives both the same values and still
+      // partitions the samples.
+      const double dslope = (double(xb) - double(xt)) / (double(yb) - double(yt));
+      const double ymid = 0.5 * (double(yt) + double(yb));
       int rb = std::max(0, floor_clamped(yt, y0 - 1, y0 + 4) - y0);
       int re = std::min(3, -floor_clamped(-yb, -(y0 + 5), -(y0 - 1)) - 1 - y0);  // ceil(yb) - 1
       for (int r = rb; r <= re; ++r) {
         float py = float(y0 + r);
         float ya = std::max(yt, py), yb2 = std::min(yb, py + 1);
         if (!(ya < yb2)) continue;
+        const bool from_top = double(py) <= ymid;
+        const double ax = from_top ? xt : xb, ay = from_top ? yt : yb;
+        auto x_at = [&](float y) { return ax + (double(y) - ay) * dslope; };
         Piece p;
         p.r = r;
         p.seg = *b;
         p.dir = down ? 1 : -1;
         p.la = ya - py;
         p.lb = yb2 - py;
-        p.xt = xt;
-        p.base = py - yt;
-        p.slope = slope;
-        p.xa = xt + (ya - yt) * slope;
-        p.xb = xt + (yb2 - yt) * slope;
+        p.x0 = x_at(ya);
+        p.slope = dslope;
+        p.x0f = float(p.x0);
+        p.slopef = float(dslope);
+        p.near = std::abs(p.x0) <= 8192.0 && std::abs(dslope) <= 1024.0;
+        p.xa = float(p.x0);
+        p.xb = float(x_at(yb2));
         float mn = std::min(p.xa, p.xb), mx = std::max(p.xa, p.xb);
         p.j0 = floor_clamped(mn - 1e-2f, -1, WA + 1);
         p.j1 = floor_clamped(mx + 1e-2f, -1, WA + 1);
@@ -373,7 +394,11 @@ struct StripBuilder::Impl {
         for (size_t q = ti; q < te; ++q) {
           const Piece& p = s.pieces[size_t(s.pt[q].second)];
           if (p.k0 >= p.k1) continue;
-          for (int k = 0; k < kSamples; ++k) s.t[k] = (p.xt + (p.base + pat.sy[k]) * p.slope) - pat.sx[k];
+          if (p.near)
+            for (int k = 0; k < kSamples; ++k) s.t[k] = (p.x0f + (pat.sy[k] - p.la) * p.slopef) - pat.sx[k];
+          else
+            for (int k = 0; k < kSamples; ++k)
+              s.t[k] = float(p.x0 + (double(pat.sy[k]) - double(p.la)) * p.slope) - pat.sx[k];
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
           for (int j = ja; j <= jb; ++j) acc[p.r][j - xt].add(detail::lt_bits(s.t, float(j)) & rm, p.dir);
@@ -398,6 +423,7 @@ struct StripBuilder::Impl {
             }
           push_span(xt, xt + 4, kOpMask, off);
           ro.mask_px += 16;
+          if (cfg.mode == Mode::Hybrid64 && s.counts[size_t(tile)] < 2) ro.self_mask_px += 16;
         }
       } else {
         float acc[4][4];
@@ -416,7 +442,9 @@ struct StripBuilder::Impl {
           float t4[4];
           bool has4 = p.k40 < p.k41;
           if (has4)
-            for (int k = 0; k < 4; ++k) t4[k] = (p.xt + (p.base + pat4.sy[k]) * p.slope) - pat4.sx[k];
+            for (int k = 0; k < 4; ++k)
+              t4[k] = p.near ? (p.x0f + (pat4.sy[k] - p.la) * p.slopef) - pat4.sx[k]
+                             : float(p.x0 + (double(pat4.sy[k]) - double(p.la)) * p.slope) - pat4.sx[k];
           uint64_t rm4 = range_mask(p.k40, p.k41);
           for (int j = ja; j <= jb; ++j) {
             acc[p.r][j - xt] += float(p.dir) * h * area_right(p.xa, p.xb, float(j));
@@ -518,12 +546,14 @@ struct StripBuilder::Impl {
       emit_spans(s, it.paint);
     }
     const int t4_per_wt = ww / 4;
+    if (cfg.mode != Mode::Analytic)
+      for (uint8_t c : s.counts) ro.complex4 += c >= 2;
     for (int w = 0; w < ntw; ++w) {
       auto& v = s.wt_cmds[size_t(w)];
       if (v.empty()) continue;
-      bool cx = false;
+      uint32_t cx = 0;
       if (cfg.mode != Mode::Analytic)
-        for (int k = t4_per_wt * w; k < t4_per_wt * (w + 1); ++k) cx |= s.counts[size_t(k)] >= 2;
+        for (int k = 0; k < t4_per_wt; ++k) cx |= uint32_t(s.counts[size_t(t4_per_wt * w + k)] >= 2) << k;
       ro.entries.push_back({w, uint32_t(ro.cmds.size() / 2), uint32_t(v.size() / 2), cx});
       ro.cmds.insert(ro.cmds.end(), v.begin(), v.end());
     }
@@ -553,7 +583,10 @@ struct StripBuilder::Impl {
       Paint p;
       p.flags = c[3] == 1.f ? kPaintOpaque : 0;
       p.entity = d.entity;
-      std::copy(c.begin(), c.end(), p.color);
+      // One zero (-0 becomes +0), so colour equality is one rule wherever a paint is compared.
+      for (int k = 0; k < 4; ++k) p.color[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
+      // Computed here once, so the GPU and the mirror read the same integers.
+      for (int k = 0; k < 4; ++k) p.fixed[k] = to_fixed(p.color[k]);
       if (n_items >= items.size()) items.emplace_back();
       Item& it = items[n_items++];
       it.draw = &d;
@@ -588,6 +621,7 @@ struct StripBuilder::Impl {
     o.mode = c.mode;
     o.sample_bits = 0;
     for (int i = 0; i < 4; ++i) o.sample_bits |= uint32_t(sp.bits[size_t(i)]) << (8 * i);
+    o.positions = sp.positions;
     flatten_all();
     double t1 = now_ms();
     bucket_all();
@@ -609,10 +643,12 @@ struct StripBuilder::Impl {
       st.alpha_px += r.alpha_px;
       st.fill_px += r.fill_px;
       st.gap_violations += r.gap_violations;
+      st.self_mask_px += r.self_mask_px;
+      st.complex_tiles4 += r.complex4;
     }
     o.commands.resize(cb);
     o.data.resize(db);
-    o.tiles.assign(size_t(o.tiles_x) * size_t(o.tiles_y) * 3, 0);
+    o.tiles.assign(size_t(o.tiles_x) * size_t(o.tiles_y) * kTileWords, 0);
     std::vector<uint8_t> complex(size_t(o.tiles_x) * size_t(o.tiles_y), 0);
     pool.parallel_for(nrows, [&](int R, int) {
       const RowOut& r = rows[size_t(R)];
@@ -620,10 +656,11 @@ struct StripBuilder::Impl {
       std::copy(r.data.begin(), r.data.end(), o.data.begin() + r.data_base);
       for (const auto& e : r.entries) {
         size_t tile = size_t(R) * size_t(o.tiles_x) + size_t(e.wt);
-        o.tiles[3 * tile] = r.cmd_base / 2 + e.start;
-        o.tiles[3 * tile + 1] = e.count;
-        o.tiles[3 * tile + 2] = r.data_base;
-        complex[tile] = e.complex;
+        o.tiles[kTileWords * tile] = r.cmd_base / 2 + e.start;
+        o.tiles[kTileWords * tile + 1] = e.count;
+        o.tiles[kTileWords * tile + 2] = r.data_base;
+        o.tiles[kTileWords * tile + 3] = e.complex;
+        complex[tile] = e.complex != 0;
       }
     });
     o.simple.clear();
