@@ -148,6 +148,7 @@ bool Nvenc::open(const uint8_t uuid[16], const NvencConfig& cfg) {
     ip.frameRateNum = cfg.fps;
     ip.frameRateDen = 1;
     ip.enablePTD = 1;
+    ip.splitEncodeMode = cfg.split;
     ip.encodeConfig = &c;
     if (!NV(fl.nvEncInitializeEncoder(enc, &ip))) return false;
     I.fmt = cfg.format == InputFormat::NV12 ? NV_ENC_BUFFER_FORMAT_NV12 : NV_ENC_BUFFER_FORMAT_ABGR;
@@ -160,8 +161,8 @@ bool Nvenc::open(const uint8_t uuid[16], const NvencConfig& cfg) {
     // The input stream: NVENC's input processing (and so the encode) is ordered after our semaphore wait.
     if (cfg.ioStream && !NV(fl.nvEncSetIOCudaStreams(enc, (NV_ENC_CUSTREAM_PTR)&I.stream, (NV_ENC_CUSTREAM_PTR)&I.stream))) return false;
     char buf[256];
-    snprintf(buf, sizeof buf, "NVENC API %u.%u (driver max %u.%u), %s P%u HQ const-QP %u, gop %u, %s input, %d engine(s)", NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION,
-             maxVer >> 4, maxVer & 15, cfg.codec == rhi::VideoCodec::HEVC ? "HEVC" : "AV1", cfg.preset, cfg.qp, cfg.gop, cfg.format == InputFormat::NV12 ? "NV12" : "ABGR", engines);
+    snprintf(buf, sizeof buf, "NVENC API %u.%u (driver max %u.%u), %s P%u HQ const-QP %u, gop %u, %s input, split mode %u, %d engine(s)", NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION,
+             maxVer >> 4, maxVer & 15, cfg.codec == rhi::VideoCodec::HEVC ? "HEVC" : "AV1", cfg.preset, cfg.qp, cfg.gop, cfg.format == InputFormat::NV12 ? "NV12" : "ABGR", cfg.split, engines);
     I.desc = buf;
     return true;
 }

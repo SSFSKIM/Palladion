@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -1055,6 +1056,7 @@ public:
     uint32_t errorCount() override { return errors; }
 
     bool videoMaint1 = false;
+    std::mutex encodeQueueMutex;
     bool exportMemory(Buffer* b, ExportedMemory& out) override {
         auto* x = static_cast<VkBufferImpl*>(b);
         if (!exportOn || !(x->desc.usage & kBufExport)) return false;
@@ -1088,6 +1090,7 @@ public:
         c.encodeFamily = encodeFamily;
         c.encodeQueue = encodeQueue;
         c.timeline = timeline;
+        c.queueMutex = &encodeQueueMutex;
         c.memProps = &memProps;
         c.nativeBuffer = &VkDeviceImpl::nativeBuffer;
         return vkx::createVideoEncoder(c, d);

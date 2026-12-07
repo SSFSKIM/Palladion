@@ -4,6 +4,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <mutex>
+
 namespace rhi::vkx {
 
 struct VideoContext {
@@ -12,7 +14,8 @@ struct VideoContext {
     VkDevice dev = VK_NULL_HANDLE;
     uint32_t graphicsFamily = 0;
     uint32_t encodeFamily = ~0u;
-    VkQueue encodeQueue = VK_NULL_HANDLE;    // owned by the video encoders of this device (one thread at a time)
+    VkQueue encodeQueue = VK_NULL_HANDLE;    // shared by the video encoders of this device: submit under queueMutex
+    std::mutex* queueMutex = nullptr;
     VkSemaphore timeline = VK_NULL_HANDLE;   // the device's completion timeline: value = SubmitSerial
     const VkPhysicalDeviceMemoryProperties* memProps = nullptr;
     VkBuffer (*nativeBuffer)(Buffer*) = nullptr;

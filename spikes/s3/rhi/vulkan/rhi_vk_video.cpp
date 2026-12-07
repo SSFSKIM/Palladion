@@ -885,7 +885,10 @@ public:
         si.pCommandBufferInfos = &cbi;
         si.signalSemaphoreInfoCount = 1;
         si.pSignalSemaphoreInfos = &signal;
-        VV_CHECK(vkQueueSubmit2(c.encodeQueue, 1, &si, VK_NULL_HANDLE));
+        {
+            std::lock_guard<std::mutex> qlk(*c.queueMutex);   // encoders of one device share its encode queue
+            VV_CHECK(vkQueueSubmit2(c.encodeQueue, 1, &si, VK_NULL_HANDLE));
+        }
         {
             std::lock_guard<std::mutex> lk(mu);
             submitted = n + 1;

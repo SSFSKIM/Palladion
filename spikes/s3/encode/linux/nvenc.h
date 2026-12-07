@@ -21,6 +21,7 @@ struct NvencConfig {
     // true: NVENC's input and output are ordered on our own CUDA stream (NvEncSetIOCudaStreams), where the timeline
     // wait is queued; false: the wait is queued on the default stream, which NvEncMapInputResource orders against.
     bool ioStream = true;
+    uint32_t split = 0;            // NV_ENC_SPLIT_ENCODE_MODE: 0 auto, 1 forced, 2-4 strips, 15 off
 };
 
 class Nvenc {
