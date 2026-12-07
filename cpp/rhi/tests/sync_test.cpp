@@ -358,20 +358,29 @@ TEST_F(Sync, ALateUploadAfterTheEncodersWriteJoinsTheProducers) {
     }
 }
 
-// A set is emptied only once every submission that used the resource has completed.
-TEST_F(Sync, ASetIsRetiredOnlyOnceItsLastSubmissionHasCompleted) {
+// Completion drops a set's readers (a later write need not wait for finished reads), never its producers: completion
+// is not a device-side visibility operation, so a write is an obligation until a dependency that names it is encoded.
+TEST_F(Sync, CompletionDropsReadersButNotAWritesObligation) {
     auto use = [&](Use u, SubmitSerial serial, SubmitSerial completed) {
         std::vector<Use> uses = {u};
         Derived d;
-        derive(d, uses, 0, serial, true, noLayouts, stateOf, {serial, serial, completed});
+        derive(d, uses, 0, serial, true, noLayouts, stateOf, {0, serial, completed});
         return d;
     };
     const Use read = bufferUse(&x, kUseCopy, kAccTransferRead, false);
     use(kWriteX(&x), 1, 0);
-    use(read, 2, 0);
-    EXPECT_TRUE(use(read, 3, 1).barrier()) << "submission 2 read it and has not completed";
-    EXPECT_TRUE(use(kWriteX(&x), 4, 2).barrier()) << "submission 3 read it and has not completed";
-    EXPECT_FALSE(use(kWriteX(&x), 5, 4).barrier()) << "everything that used it has completed";
+    use(bufferUse(&y, kUseCopy, kAccTransferRead, false), 2, 0);  // an unrelated submission, which completes
+    Derived r = use(read, 3, 2);
+    ASSERT_EQ(r.memory.size(), 1u) << "submission 1's write is complete, but not yet visible to the copy";
+    EXPECT_EQ(r.memory[0].srcStages, uint32_t(kUseComputeShader));
+    EXPECT_NE(r.memory[0].srcAccess, 0u);
+    Derived w = use(kWriteX(&x), 4, 2);
+    ASSERT_EQ(w.memory.size(), 1u);
+    EXPECT_EQ(w.memory[0].srcStages, uint32_t(kUseComputeShader | kUseCopy)) << "submission 3's read has not completed";
+    use(read, 5, 4);
+    Derived v = use(kWriteX(&x), 6, 5);
+    ASSERT_EQ(v.memory.size(), 1u);
+    EXPECT_EQ(v.memory[0].srcStages, uint32_t(kUseComputeShader)) << "the completed reads are dropped, the writes stay";
 }
 
 }  // namespace

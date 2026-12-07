@@ -801,7 +801,7 @@ void retire(SyncLocal& L) { L = {}; }
 
 void retire(SyncCore& st, const Ordering& o) {
     for (SyncLocal& L : st.local)
-        if (L.through && L.through <= o.completed) retire(L);
+        if (L.through && L.through <= o.completed) L.readStages = 0;
 }
 
 void retire(SyncCore& st) { st = SyncCore{}; }

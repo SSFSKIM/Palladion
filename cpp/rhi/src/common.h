@@ -345,7 +345,10 @@ Dependency consume(SyncLocal&, uint32_t stages, uint32_t access, bool write, con
 // barrier needs to name them: a later use of this queue reaches them only through a semaphore wait on a batch that
 // itself waited for them (a write on the other queue).
 void retire(SyncLocal&);
-// Empties the sets whose producers and readers have all completed (Ordering::completed).
+// Drops the readers of the sets whose producers and readers have all completed (Ordering::completed): a later write
+// need not wait for reads that have finished. The producers stay. Completion is not a device-side visibility
+// operation (a semaphore signal's second access scope is empty), so a write stays an obligation until a dependency
+// that names it has been encoded.
 void retire(SyncCore&, const Ordering&);
 // Empties every set: everything before has completed (a take-back, accepted once its hand-off's submission has
 // completed; the consumer's own writes are complete when it hands the resource back).
