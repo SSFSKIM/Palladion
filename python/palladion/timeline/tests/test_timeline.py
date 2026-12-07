@@ -16,6 +16,7 @@ from palladion.core import Path as CorePath
 from palladion.mobject import Mobject
 from palladion.rate import smooth
 from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
+from palladion_materializer.blobstore.local import BlobStore
 
 MATERIALIZER = Path(__file__).resolve().parents[3] / "palladion_materializer"
 FIXTURE = MATERIALIZER / "fixtures" / "s4-narration"
@@ -42,7 +43,7 @@ def test_a_pinned_child_is_preceded_by_a_hold_and_fixed_content_keeps_its_length
     assert p.returncode == 0, p.stderr
     got = by_label(pld_ir.spans())
     assert got["A"] == (0, 30) and got["W"] == (30, 60)
-    assert got["until pin"] == (0, 150)  # the run before the pin holds from 60 to 150
+    assert got["hold"] == (60, 150)  # the implicit hold before the pin
     assert got["B"] == (150, 180)
 
 
@@ -57,7 +58,19 @@ def test_elastic_content_stretches_before_the_group_holds(pld_ir, hi, spring_end
     assert p.returncode == 0, p.stderr
     got = by_label(pld_ir.spans())
     assert got["S"] == (0, spring_end)
-    assert got["until pin"] == (0, 90) and got["B"] == (90, 120)
+    assert got["hold"] == (spring_end, 90) and got["B"] == (90, 120)
+
+
+def test_a_pin_inside_a_nested_group_still_stretches_the_content_before_it(pld_ir) -> None:
+    s = Scene(fps=30)
+    a = square("a")
+    s.add(a)
+    s.timeline = Sequential(SpringTo(a, (1, 0), stiffness=100, damping=20, run_time=(1.0, None), key="S"),
+                            Sequential(FadeIn(square("b"), key="B").at(3.0)))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = by_label(pld_ir.spans())
+    assert got["S"] == (0, 90) and got["B"] == (90, 120)
 
 
 def test_pins_in_a_parallel_and_to_another_items_end(pld_ir) -> None:
@@ -86,7 +99,8 @@ def test_a_node_is_on_screen_from_its_introduction(pld_ir) -> None:
     s = Scene(fps=30)
     a, b = square("a"), square("b")
     s.add(a)
-    s.timeline = Sequential(Wait(1), SpringTo(b, (2, 0), stiffness=100, damping=20, run_time=1))
+    s.timeline = Sequential(Wait(1), FadeIn(b, run_time=1, rate_func=lambda t: 1.0),
+                            SpringTo(b, (2, 0), stiffness=100, damping=20, run_time=1), FadeIn(b))
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     assert len(pld_ir.entities(0)) == 1 and len(pld_ir.entities(29)) == 1
@@ -113,10 +127,25 @@ def test_the_wire_is_the_same_each_time_and_the_scene_is_left_as_it_was() -> Non
     s = Scene(fps=30)
     a = square("a")
     s.timeline = Sequential(FadeIn(a), Wait(1))
-    props = dict(a.node._props)
+    props, children, clips = dict(a.node._props), s.root.children, a.node._clips
     first = s.to_wire()
-    assert a.node.parent is None and not a.node._clips and a.node._props == props
+    assert a.node.parent is None and not clips and a.node._props == props and children == []
     assert s.to_wire() == first
+
+
+def test_which_animation_introduces_a_node_first_is_known_before_the_solve() -> None:
+    s = Scene(fps=30)
+    a = square("a")
+    s.timeline = Parallel(FadeIn(a).at(5.0), FadeIn(a).at(1.0))
+    with pytest.raises(ValueError, match="either of two parallel animations"):
+        s.to_wire()
+    s.add(a)  # on screen from frame 0, so neither introduces it
+    s.to_wire()
+    s2 = Scene(fps=30)
+    b = square("b")
+    s2.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
+    with pytest.raises(ValueError, match="never on screen"):
+        s2.to_wire()
 
 
 def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
@@ -131,7 +160,12 @@ def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
 
     req = json.loads((FIXTURE / "riemann.requests.json").read_text())["requests"][0]
     s = Scene(fps=30)
-    s.lock_dir = FIXTURE / "riemann.lock"
+    s.lock_dir, s.blob_store = FIXTURE / "riemann.lock", BlobStore(pld_ir.tmp / "blobs")
+    entry = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())
+    blob = s.blob_store.path(entry["blob"])
+    blob.parent.mkdir(parents=True)
+    with open(blob, "wb") as f:  # the audio's size where the binding check reads it; its bytes are the gate's
+        f.truncate(entry["size"])
     spec = {k: v for k, v in req["spec"].items() if k != "text"}
     narr = s.narrate(req["id"], req["spec"]["text"], **spec)
     assert narr.bound
@@ -164,7 +198,6 @@ def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
     duration = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())["media"]
     n0, n1 = got[req["id"]]
     assert n0 == 0 and abs((n1 - n0) - duration["duration_flicks"] * 30 / FLICKS) <= 1
-    entry = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())
     dump = json.loads(subprocess.run([pld_ir.exe, "dump", str(pld_ir.tmp / "scene.pldn")], capture_output=True,
                                      text=True, check=True).stdout)
     assert [(bytes(b["digest"]["bytes"]).hex(), b["size"], b["role"]) for b in dump["blobs"]] == [

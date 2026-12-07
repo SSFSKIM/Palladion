@@ -54,3 +54,9 @@ def test_vocabulary_takes_handles_not_core_nodes() -> None:
     with pytest.raises(TypeError, match="wrap it as Mobject"):
         Scene().add(Group())
     Scene().add(Mobject(Group()))
+
+
+def test_linear_is_clamped_to_the_unit_interval() -> None:
+    from palladion.rate import linear
+
+    assert (linear(-0.5), linear(0.25), linear(2.0)) == (0.0, 0.25, 1.0)

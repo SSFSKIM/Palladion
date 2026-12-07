@@ -10,6 +10,7 @@ import pytest
 
 from palladion.narration import UnboundSpeech
 from palladion.timeline import Parallel, Scene
+from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.formats import request_hash, validate_manifest
 
 FIXTURE = Path(__file__).resolve().parents[3] / "palladion_materializer" / "fixtures" / "s4-narration"
@@ -18,9 +19,25 @@ ENTRY = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").
 SPEC = {k: v for k, v in REQUEST["spec"].items() if k != "text"}
 
 
-def scene(lock: Path = FIXTURE / "riemann.lock") -> Scene:
+def fake_store(root: Path, entry: dict = ENTRY) -> BlobStore:
+    """A blob store holding a file of the entry's blob's size at its id: what the SDK's
+    binding check reads (the audio's bytes are the gate's, not git's)."""
+    store = BlobStore(root)
+    path = store.path(entry["blob"])
+    path.parent.mkdir(parents=True)
+    with open(path, "wb") as f:
+        f.truncate(entry["size"])
+    return store
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> BlobStore:
+    return fake_store(tmp_path / "blobs")
+
+
+def scene(store: BlobStore, lock: Path = FIXTURE / "riemann.lock") -> Scene:
     s = Scene(fps=30)
-    s.lock_dir = lock
+    s.lock_dir, s.blob_store = lock, store
     return s
 
 
@@ -28,8 +45,8 @@ def t0(word: str, occurrence: int = 1) -> int:
     return [w["t0"] for w in ENTRY["speech"]["words"] if w["w"].strip(",.:").lower() == word][occurrence - 1]
 
 
-def test_a_bound_narration_has_its_length_and_cues_at_its_words() -> None:
-    s = scene()
+def test_a_bound_narration_has_its_length_and_cues_at_its_words(store) -> None:
+    s = scene(store)
     n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
     assert n.bound and s.unbound == []
     assert n.duration_flicks == ENTRY["media"]["duration_flicks"]
@@ -41,16 +58,16 @@ def test_a_bound_narration_has_its_length_and_cues_at_its_words() -> None:
         n.cue("curve", occurrence=count + 1)
 
 
-def test_the_request_is_the_manifests_and_hashes_as_the_lock_entry() -> None:
-    s = scene()
-    s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+def test_the_request_is_the_manifests_and_hashes_as_the_lock_entry(store) -> None:
+    s = scene(store)
+    assert s.narrate(REQUEST["id"], REQUEST["spec"]["text"], key="intro", **SPEC).bound  # key stays out
     (req,) = s.speech_requests
     assert request_hash(req) == ENTRY["request_hash"]
     validate_manifest({"format": "palladion.requests/1", "project": "p", "scene": "s", "requests": [req]})
 
 
-def test_an_unbound_narration_stops_the_wire(tmp_path: Path) -> None:
-    s = scene(tmp_path / "absent.lock")
+def test_an_unbound_narration_stops_the_wire(tmp_path: Path, store) -> None:
+    s = scene(store, tmp_path / "absent.lock")
     n = s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
     s.timeline = Parallel(n)
     assert not n.bound and s.unbound == [REQUEST["id"]]
@@ -58,24 +75,46 @@ def test_an_unbound_narration_stops_the_wire(tmp_path: Path) -> None:
         s.to_wire()
     assert e.value.ids == (REQUEST["id"],)
     # Changing the text is another request: the entry no longer binds it.
-    s2 = scene()
+    s2 = scene(store)
     assert not s2.narrate(REQUEST["id"], REQUEST["spec"]["text"] + " More.", **SPEC).bound
 
 
-def test_caption_grade_timestamps_are_not_cues(tmp_path: Path) -> None:
+def test_an_entry_whose_blob_is_not_honoured_does_not_bind(tmp_path: Path, store) -> None:
+    n = scene(BlobStore(tmp_path / "empty")).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    assert not n.bound and n.status.status == "LOCK_BLOB_MISSING"
+    lock = tmp_path / "riemann.lock"
+    shutil.copytree(FIXTURE / "riemann.lock", lock)
+    entry = json.loads((lock / "assets" / "narr" / "seg1.json").read_text())
+    entry["approval"]["blob"] = "sha256:" + "0" * 64
+    (lock / "assets" / "narr" / "seg1.json").write_text(json.dumps(entry))
+    n = scene(store, lock).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    assert not n.bound and n.status.status == "LOCK_BLOB_MISMATCH"
+    with pytest.raises(UnboundSpeech, match="LOCK_BLOB_MISMATCH"):
+        n.scene.to_wire()
+
+
+def test_a_narration_of_another_scene_is_refused(store) -> None:
+    n = scene(store).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    other = scene(store)
+    other.timeline = Parallel(n)
+    with pytest.raises(ValueError, match="another scene"):
+        other.to_wire()
+
+
+def test_caption_grade_timestamps_are_not_cues(tmp_path: Path, store) -> None:
     lock = tmp_path / "riemann.lock"
     shutil.copytree(FIXTURE / "riemann.lock", lock)
     entry = json.loads((lock / "assets" / "narr" / "seg1.json").read_text())
     entry["speech"]["timestamps"]["trust"] = "caption"
     (lock / "assets" / "narr" / "seg1.json").write_text(json.dumps(entry))
-    n = scene(lock).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    n = scene(store, lock).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
     assert n.bound
     with pytest.raises(ValueError, match="caption-grade"):
         n.cue("curve")
 
 
-def test_a_narration_starts_at_a_stated_time() -> None:
-    n = scene().narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+def test_a_narration_starts_at_a_stated_time(store) -> None:
+    n = scene(store).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
     with pytest.raises(ValueError, match="solved"):
         n.at(n.cue("curve"))
     assert n.at(2.0) is n

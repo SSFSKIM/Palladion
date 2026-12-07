@@ -2,7 +2,8 @@
 
 The core's spring clip on translation, a stateful domain baked at build. Its length
 is elastic by default: at least one second, stretching to a pinned successor; the
-spring keeps the value it reached when its interval ends.
+spring keeps the value it reached when its interval ends. It introduces nothing: its
+subject is on screen already (`scene.add`, or an animation that introduces it).
 """
 
 from __future__ import annotations
@@ -23,9 +24,6 @@ class SpringTo(Animation):
             raise ValueError(f"SpringTo: a target is a point of 2 or 3 numbers, got {len(target)}")
         self.target = target
         self.stiffness, self.damping, self.mass = stiffness, damping, mass
-
-    def introduces(self):
-        return [self.mobjects[0].node]
 
     def emit(self, compiler, interval) -> None:
         compiler.spring(self.mobjects[0].node, "translation", target=self.target, during=interval,

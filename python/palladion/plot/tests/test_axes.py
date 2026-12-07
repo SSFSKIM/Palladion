@@ -42,3 +42,15 @@ def test_a_plot_is_traced_and_falls_back_to_sampling() -> None:
     assert isinstance(sampled, SampledCurve) and sampled.values.shape == (1024,)
     assert sampled.x_range == (-2.0, 2.0) and sampled.values[-1] == pytest.approx(a.c2p(0, 2)[1])
     assert isinstance(a.plot(lambda x: x, samples=11).node, SampledCurve)
+
+
+def test_ticks_across_zero_run_outward_from_it() -> None:
+    a = Axes(x_range=(-0.5, 2, 1), y_range=(-3, -1, 1), x_length=5, y_length=2)
+    ticks = a.x_axis.children[2].points.reshape(-1, 2)[::2, 0]
+    assert np.allclose(ticks, a.c2p(1, 0)[0])  # Manim: one tick, at 1
+    ys = a.y_axis.children[2].points.reshape(-1, 2)[::2, 1]
+    assert np.allclose(ys, [a.c2p(0, -3)[1], a.c2p(0, -2)[1]])  # wholly negative: from the lower bound
+
+
+def test_a_function_that_needs_a_number_is_sampled() -> None:
+    assert isinstance(Axes().plot(lambda x: x.real).node, SampledCurve)

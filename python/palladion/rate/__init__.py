@@ -29,7 +29,7 @@ def _sigmoid(x):
 
 
 def linear(t):
-    return t
+    return _clip01(t)
 
 
 def smooth(t, inflection: float = 10.0):

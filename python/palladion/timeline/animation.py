@@ -101,6 +101,10 @@ class Animation(Item):
         """The nodes this animation puts on screen at its start."""
         return ()
 
+    def subjects(self):
+        """The nodes this animation acts on."""
+        return [m.node for m in self.mobjects]
+
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval)."""
 

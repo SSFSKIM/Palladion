@@ -7,7 +7,9 @@ the scene, `scene.lock_dir`) is read through `palladion_materializer.formats`: w
 binds the request, the narration has the asset's length, names its audio blob in the
 package, and `.cue(word_or_phrase)` is the time of a word, read only from timestamps
 whose trust is `cue`. When it does not, the scene lists the request as unbound and
-`to_wire()` refuses, so the build stops before anything else and reports it.
+`to_wire()` refuses, so the build stops before anything else and reports it. Bound is
+C6's binding status: the entry was made for this request, its approval names its blob,
+and the blob is in the local store (`scene.blob_store`) at its recorded size.
 
 At V3's M1 a narration starts at a stated constant time (`.at(seconds)`, the scene's
 start by default) and its cues are emitted as constants from it; a narration placed at
@@ -20,7 +22,7 @@ import os
 
 from palladion.expr import call_site
 from palladion.timeline.animation import Item, TimePoint, _seconds
-from palladion_materializer.formats import LockDirectory, request_hash
+from palladion_materializer.formats import LockDirectory, binding_status
 
 FLICKS_PER_SECOND = 705_600_000
 
@@ -36,12 +38,14 @@ def _norm(word: str) -> str:
 
 
 class UnboundSpeech(ValueError):
-    """The scene needs speech assets its lock directory does not bind (C1 FD3)."""
+    """The scene needs speech assets its lock directory does not bind, or binds to a
+    blob that is not honoured (C1 FD3; C6-D7)."""
 
-    def __init__(self, ids):
-        self.ids = tuple(ids)
-        super().__init__(f"speech not bound in the lock directory: {', '.join(self.ids)} (materialize the "
-                         "scene's requests, then build again)")
+    def __init__(self, narrations):
+        self.ids = tuple(n.asset_id for n in narrations)
+        why = ", ".join(f"{n.asset_id} ({n.status.status}{': ' + n.status.reason if n.status.reason else ''})"
+                        for n in narrations)
+        super().__init__(f"speech not bound: {why}. Materialize the scene's requests, then build again")
 
 
 class NarrationCue:
@@ -62,19 +66,23 @@ class NarrationCue:
 class Narration(Item):
     """A speech asset as a timeline leaf. Made by `Scene.narrate`."""
 
-    def __init__(self, scene, asset_id: str, text: str, spec: dict):
+    def __init__(self, scene, asset_id: str, text: str, spec: dict, *, key: str | None = None):
         super().__init__()
         if not isinstance(text, str) or not text.strip():
             raise ValueError("a narration's text is a non-empty string")
-        self.scene, self.asset_id, self.text = scene, asset_id, text
+        self.scene, self.asset_id, self.text, self.key = scene, asset_id, text, key
         file, line = call_site()
         self.request = {"id": asset_id, "kind": "speech", "spec": {"text": text, **spec}}
         if line > 0:
             self.request["origin"] = {"file": _relpath(file), "line": line}
-        self.entry = None
         entry = LockDirectory(scene.lock_dir).read_asset(asset_id) if os.path.isdir(scene.lock_dir) else None
-        if entry is not None and entry.get("kind") == "speech" and entry["request_hash"] == request_hash(self.request):
-            self.entry = entry
+        if entry is not None and entry.get("kind") != "speech":
+            raise ValueError(f"lock entry {asset_id!r} is a {entry.get('kind')} asset, not speech")
+        # Bound means the entry was made for this request, its approval names its blob and
+        # the blob is in the local store at its size (C6's binding status).
+        self.status = binding_status(self.request, entry, scene.blob_store)
+        self.entry = entry if self.status.bound else None
+        if self.entry is not None:
             scene.core.blob(entry["blob"].removeprefix("sha256:"), size=entry["size"], role="narration")
         self._at = 0
 
@@ -85,7 +93,7 @@ class Narration(Item):
     @property
     def duration_flicks(self) -> int:
         if self.entry is None:
-            raise UnboundSpeech([self.asset_id])
+            raise UnboundSpeech([self])
         return self.entry["media"]["duration_flicks"]
 
     def at(self, point):

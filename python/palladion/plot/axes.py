@@ -19,7 +19,6 @@ import numpy as np
 
 from palladion.core import Group, ParametricCurve, Path, SampledCurve
 from palladion.ir import schema_fb as fb
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
@@ -44,6 +43,20 @@ def _range(r, what: str) -> tuple[float, float, float]:
     if len(r) != 3 or not r[0] < r[1] or not r[2] > 0:
         raise ValueError(f"{what} is (min, max[, step]) with min < max and step > 0, got {r!r}")
     return r
+
+
+def _tick_range(lo: float, hi: float, step: float, tip: bool) -> np.ndarray:
+    """NumberLine.get_tick_range for a linear axis whose origin tick is excluded (as
+    Axes sets it): from the lower bound when the range is on one side of zero, else
+    outward from zero both ways."""
+    if not tip:
+        hi += 1e-6
+    if lo < hi < 0 or hi > lo > 0:
+        return np.arange(lo, hi, step)
+    start = step
+    below = np.arange(start, np.abs(lo) + 1e-6, step) * -1
+    above = np.arange(start, hi, step)
+    return np.unique(np.concatenate((below, above)))
 
 
 class Axes(Mobject):
@@ -77,10 +90,7 @@ class Axes(Mobject):
             tip = apply_style(Path([V.MoveTo, V.LineTo, V.LineTo, V.Close], tri), color=WHITE, fill_opacity=1.0,
                               stroke_width=AXIS_STROKE_WIDTH)
             parts.append(tip)
-        # NumberLine.get_tick_range: arange(min, max (+1e-6 without a tip), step), the
-        # origin excluded (Axes sets exclude_origin_tick for linear axes).
-        ticks = np.arange(lo, hi + (0 if self.tips else 1e-6), step)
-        ticks = ticks[ticks != 0]
+        ticks = _tick_range(lo, hi, step, self.tips)
         if ticks.size:
             pts, verbs = [], []
             for v in ticks:
@@ -107,7 +117,7 @@ class Axes(Mobject):
         if samples is None:
             try:
                 curve = ParametricCurve(lambda t: ((t - mx) * ux, (fn(t) - my) * uy), (x0, x1), key=key)
-            except (TypeError, DiagnosticError):  # fn reads its argument as a number: sample it
+            except Exception:  # fn needs a number (float(), math, .real, ...): sample it; a real error shows there
                 curve = None
         if curve is None:
             sx = ((x0 - mx) * ux, (x1 - mx) * ux)
