@@ -56,8 +56,8 @@ fn invalid(msg: impl Into<String>) -> TsError {
     TsError::new(ErrorKind::Invalid, msg)
 }
 
-/// The range of a leaf's scale (Y6): a scale can move a size by at most 2^16 either
-/// way, so it cannot by itself overflow the sums a flex or grid container forms.
+/// The range of a leaf's scale (Y6): a scale moves a size by at most 2^16 either way. It
+/// bounds the factor, not sums of sizes that are already large.
 pub const MIN_SCALE: f32 = 1.0 / 65536.0;
 pub const MAX_SCALE: f32 = 65536.0;
 

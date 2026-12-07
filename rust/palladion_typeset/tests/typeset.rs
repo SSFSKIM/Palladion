@@ -1695,6 +1695,39 @@ fn an_absolutely_positioned_child_gives_its_container_no_baseline() {
 }
 
 #[test]
+fn a_parent_aligns_a_height_dependent_container_by_a_preliminary_baseline() {
+    // Y6's stated residue: a column justified to its end, stretched or sized by percentage
+    // to a 10-em row, reports its final first baseline (9.75 em), while its flex or grid
+    // parent aligned it by its baseline at its content height (0.75 em)
+    for (outer, height) in [
+        ("display: flex; align-items: baseline; height: 10em", "height: stretch"),
+        ("display: grid; grid-template-columns: auto auto; grid-template-rows: 10em; align-items: baseline", "height: stretch"),
+        ("display: grid; grid-template-columns: auto auto; grid-template-rows: 10em; align-items: baseline", "height: 100%"),
+    ] {
+        let column = format!("display: flex; flex-direction: column; justify-content: end; {height}");
+        let b = layout(vec![
+            node(None, outer, None),
+            sized(0, "width: 0.5em; height: 1em", Some(0.75)),
+            node(Some(0), &column, None),
+            sized(2, "width: 1em; height: 1em", Some(0.75)),
+        ]);
+        assert!(close(b[2].height, 10.0, 1e-6) && close(b[2].baseline, 9.75, 1e-6), "{outer} / {height}: {b:?}");
+        assert!(close(baseline_line(&b[1]), b[2].top + 0.75, 1e-6), "{outer} / {height}: {b:?}");
+    }
+}
+
+#[test]
+fn a_grid_takes_its_first_row_with_an_item_and_a_block_an_actual_baseline() {
+    // the grid's first track is empty: its row 2 holds the one item, whose bottom edge is
+    // synthesized since it has no baseline
+    let g = layout(vec![node(None, "display: grid; grid-template-rows: 2em 2em", None), sized(0, "grid-row: 2; width: 1em; height: 1em", None)]);
+    assert_eq!(g[0].baseline, 3.0, "{g:?}");
+    // a block synthesizes nothing: with no child that has a baseline, it has none
+    let b = layout(vec![node(None, "display: block", None), sized(0, "width: 1em; height: 1em", None)]);
+    assert!(b[0].baseline.is_nan(), "{b:?}");
+}
+
+#[test]
 fn grid_aligns_a_wrapping_row_by_its_min_content_baseline() {
     // Y6's stated residue: grid measures a baseline-aligned item's baseline at min-content
     // width. An inner row that wraps there (two 4-em items, each alone on a line) but not
@@ -1718,6 +1751,14 @@ fn grid_aligns_a_wrapping_row_by_its_min_content_baseline() {
 /// Trees for the baseline property: a parent aligned on baselines holding a reference box
 /// and generated containers, nested, with wrapping rows, absolute children, stated and
 /// unstated baselines and short text leaves. Every style is written for this test.
+///
+/// The property holds where a container's first baseline does not depend on the
+/// dimensions a parent's preliminary layout differs in (Y6's residue): the generator
+/// sets no height on a container (fixed, percentage or `stretch`) and justifies no
+/// content toward the end, so its baseline does not depend on its height; under a grid
+/// parent it also writes no wrapping row and no text, so the baseline does not depend on
+/// its width either. Under a flex parent wrapping rows and text stay in, since flex lays an item
+/// out at its final width.
 struct BaselineTree {
     styles: Vec<String>,
     parent: Vec<Option<usize>>,
@@ -1798,8 +1839,8 @@ fn gen_container(t: &mut BaselineTree, r: &mut Lcg, parent: usize, depth: u32, w
 fn every_container_reports_the_baseline_it_is_aligned_by() {
     let mut r = Lcg(20261207);
     for n in 0..200 {
-        // under a flex row aligned on baselines: every case; under a grid row: containers
-        // whose first baseline does not depend on their width (no wrapping, no text)
+        // under a flex row aligned on baselines: containers whose first baseline does not
+        // depend on their height; under a grid row: nor on their width (see BaselineTree)
         let grid = n % 2 == 1;
         let mut t = BaselineTree { styles: vec![], parent: vec![], leaf: vec![], baseline: vec![] };
         let root = if grid { "display: grid; grid-template-columns: auto auto auto auto; align-items: baseline" } else { "display: flex; align-items: baseline" };

@@ -174,8 +174,8 @@ typedef struct PldTsRequest {
  *     changes may break differently, as the same request alone would at that width.
  *   - A scale outside 1/65536 to 65536 (2^-16 to 2^16; zero, negative and not finite
  *     included), or the flag on a node without a leaf, is PLD_TS_ERR_INVALID. The range
- *     bounds what a scale adds to a size, so a scale alone cannot overflow the sums a
- *     flex or grid container forms.
+ *     bounds the factor a scale applies to a size, not the sums of sizes that are
+ *     already large.
  *
  * PLD_TS_NODE_BASELINE, on a sized box (no leaf and no children): its first baseline is
  *   `baseline` tree em below the top of its border box, the reference
@@ -240,19 +240,28 @@ typedef struct PldTsContent {
  *
  * baseline is the node's first baseline, below top. A leaf's is its content's first
  * baseline; a sized box's is the one it states (PLD_TS_NODE_BASELINE). A container's is
- * the first baseline taffy computes for the container's final layout, which is the one
- * a flex parent aligns it by. CSS's rule: a flex container reads its startmost line
- * (the last under wrap-reverse), and in a row takes that line's first item aligned on
- * baselines, else its first item, and in a column its first item (its last under
- * column-reverse); a grid takes the first item of its first row, preferring the first
- * there aligned on baselines; a block takes its first in-flow child that has a baseline.
- * Absolutely positioned and hidden children take no part. An item with no baseline
- * gives the bottom of its border box. baseline is NaN for a hidden node, for a leaf-less
- * childless node that states none, and for a container whose layout computes none (one
- * with no in-flow child, or a block none of whose in-flow children has a baseline).
- * Grid aligns an item by its first baseline at min-content width, which can differ from
- * the one reported here when the item's first baseline depends on its width (an inner
- * row that wraps). */
+ * the first baseline taffy computes for the container's final layout, by CSS's rule:
+ *   - a flex container reads its startmost line (the last under wrap-reverse); a row
+ *     takes that line's first item aligned on baselines, else its first item; a column
+ *     takes its first item (its last under column-reverse);
+ *   - a grid reads its first row that holds an in-flow item, and takes that row's first
+ *     item if it is aligned on baselines, else the row's first item that is, else its
+ *     first item;
+ *   - an item that a flex or grid container takes but that has no baseline gives the
+ *     bottom of its border box;
+ *   - a block takes the first baseline of its first in-flow child that has one, and
+ *     synthesizes none;
+ *   - absolutely positioned and hidden children take no part.
+ * baseline is NaN for a hidden node, for a leaf-less childless node that states none,
+ * and for a container whose layout computes none (a flex or grid container with no
+ * in-flow child, or a block none of whose in-flow children has a baseline).
+ * A flex or grid parent aligns an item by the item's first baseline in a preliminary
+ * layout of it: flex at the item's final main size and its hypothetical cross size,
+ * before a stretched cross size is applied; grid at min-content size, with no size
+ * given. That can differ from the final baseline reported here when the item's first
+ * baseline depends on its final width or height: an inner row that wraps (under grid),
+ * or a container stretched, or sized by percentage, whose content is justified toward
+ * its end. */
 typedef struct PldTsLayoutBox {
   float left;
   float top;
