@@ -9,6 +9,14 @@ dependencies = [
     "pillow>=12.3.0",
 ]
 
+[project.optional-dependencies]
+# Forced alignment (C6-D11): torchaudio's MMS_FA, pinned to the release S4 measured
+# (2.9 deprecates the CTC aligner it uses).
+align = [
+    "torch>=2.8,<2.9",
+    "torchaudio>=2.8,<2.9",
+]
+
 [project.scripts]
 palladion-materializer = "palladion_materializer.cli:main"
 
