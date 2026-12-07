@@ -57,15 +57,17 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 import gate_blobs
+import gate_quiet
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
-HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "nice"}
+HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "nice", "quiet_file"}
 KEEP_RUNS_DAYS = 14
 
 
@@ -120,6 +122,8 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         floor = spec.get("min_free_gb", 0)
         if type(floor) not in (int, float) or floor < 0:
             raise GateError(f"ci/hosts.toml: {h}: min_free_gb is a number of GB, not {floor!r}")
+        if not isinstance(spec.get("quiet_file", ""), str):
+            raise GateError(f"ci/hosts.toml: {h}: quiet_file is a path on that machine")
         nice = spec.get("nice", 0)
         if type(nice) is not int or not 0 <= nice <= 19:
             raise GateError(f"ci/hosts.toml: {h}: nice is an integer from 0 to 19, not {nice!r}")
@@ -466,6 +470,23 @@ class Machine:
             return f"host {host} has {free / 1e9:.0f} GB free, needs {need_gb:g} (ci/hosts.toml min_free_gb)"
         return ""
 
+    def read_quiet(self, path: str, say) -> str:
+        """The machine's quiet file (tools/lib/gate_quiet.py); "" when it has none."""
+        if self.ssh is None:
+            try:
+                return Path(os.path.expanduser(path)).read_text()
+            except FileNotFoundError:
+                return ""
+            except OSError as e:
+                say(f"could not read the quiet file {path}: {e}")
+                return ""
+        q = '"$HOME"/' + shlex.quote(path[2:]) if path.startswith("~/") else shlex.quote(path)
+        r = bounded([*SSH, self.ssh, f"if [ -e {q} ]; then cat {q}; fi"], 120)
+        if r.returncode:
+            say(f"could not read the quiet file {path}: {r.stderr.strip()}")
+            return ""
+        return r.stdout
+
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
                  slots: int, nice: int = 0) -> tuple[str, str]:
         if self.ssh is None:
@@ -730,6 +751,14 @@ def cmd_run(a) -> int:
                     f.flush()
                     if a.verbose:
                         sys.stdout.write(s)
+                spec = cfg.hosts[n.host]
+                if spec.get("quiet_file"):  # before the job starts; a running one is never stopped
+                    def say(s, host=n.host, log=log):
+                        print(f"gate: {host}: {s}", flush=True)
+                        log(f"=== {s}\n")
+                    nice = 0 if any(e.timed for e in n.entries) else int(spec.get("nice", 0))
+                    gate_quiet.wait(lambda: m.read_quiet(spec["quiet_file"], say), lambda: datetime.now(timezone.utc),
+                                    time.sleep, nice, say)
                 try:
                     status, reason = m.run_node(ROOT, run_dir, run_id, n, d, log,
                                                 int(cfg.hosts[n.host].get("slots", 1)),

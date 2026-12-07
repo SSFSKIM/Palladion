@@ -75,6 +75,12 @@ requirements and never relaxes a plan.
   - If `gpu-smoke` reports no Metal device, the mini is logged out. A session does not touch the
     mini's login settings; it reports it.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
+  - The mini is shared. Its gate jobs run at `nice 10` (`timed = true` in a job entry opts out),
+    and before each job the gate waits out any line in force in its quiet file
+    (`quiet_file` in `ci/hosts.toml`, `~/.local/state/ci-quiet`; another session's, never written).
+  - By hand (`tools/on mini …`), read that file first
+    (`ssh mini 'date -u +%FT%RZ; cat ~/.local/state/ci-quiet'`) and start nothing while a line is in
+    force, unless every such line carries `niced-ok` and you run under `nice -n 10`.
   - `l4`: the L4's GPU.
   - `cross`: comparisons over other hosts' artifacts, on the L4.
   - Before a run starts jobs on a machine, the gate checks its free disk against
