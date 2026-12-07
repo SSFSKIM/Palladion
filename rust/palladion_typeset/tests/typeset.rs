@@ -115,13 +115,14 @@ fn fractions_and_binomials_are_ordinary() {
 #[test]
 fn padded_relations_carry_amsmath_spacing() {
     // amsmath: \iff is \;\Longleftrightarrow\; — a thick space plus \; on each side.
+    // The arrow is two pieces (\Leftarrow\joinrel\Rightarrow): a, ⇐, ⇒, b.
     let c = math(r"a \iff b");
-    let (a, iff, b) = (&c.items[0], &c.items[1], &c.items[2]);
-    let gap_before = iff.transform[4] - a.transform[4];
-    let gap_after = b.transform[4] - iff.transform[4];
+    let (a, l, r, b) = (&c.items[0], &c.items[1], &c.items[2], &c.items[3]);
+    let gap_before = l.transform[4] - a.transform[4];
+    let gap_after = b.transform[4] - r.transform[4];
     let plain = math(r"a \Longleftrightarrow b");
     let p_before = plain.items[1].transform[4] - plain.items[0].transform[4];
-    let p_after = plain.items[2].transform[4] - plain.items[1].transform[4];
+    let p_after = plain.items[3].transform[4] - plain.items[2].transform[4];
     assert!(close(gap_before - p_before, 5.0 / 18.0, 0.01), "{gap_before} {p_before}");
     assert!(close(gap_after - p_after, 5.0 / 18.0, 0.01), "{gap_after} {p_after}");
 }
@@ -358,6 +359,24 @@ fn ellipses_are_three_punctuation_dots_in_an_inner_atom() {
     // every dot is attributed to the command
     let v = inks(r"a\cdots b");
     assert_eq!(ink_of(&v, r"\cdots").len(), 3, "{v:?}");
+}
+
+#[test]
+fn long_arrows_are_joined_relations() {
+    // fontmath.ltx builds each long arrow from two relations -3mu apart (\joinrel): \relbar
+    // (a minus) or \Relbar (an equals sign) and the short arrow; amsmath's \iff and
+    // \implies pad the double form with \;. Ink widths measured with latex:
+    for (tex, w) in [
+        (r"a\Longleftarrow b", 3.070),
+        (r"p\longleftarrow q", 3.154),
+        (r"k\iff 2", 3.891),
+        (r"k\implies 2", 3.668),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+    let v = inks(r"k\iff 2");
+    assert_eq!(ink_of(&v, r"\iff").len(), 2, "{v:?}");
 }
 
 #[test]

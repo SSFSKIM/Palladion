@@ -732,7 +732,7 @@ impl Converter {
             .ok_or_else(|| format!("unknown command: \\{}", name))?;
         // typst alias name
         let typst_name = cmd_shape.alias.as_deref().unwrap_or(name);
-        if self.composite(f, elem.text_range().start().into())? {
+        if self.composite(f, name, elem.text_range().start().into())? {
             return Ok(());
         }
         // S2: Typst's predefined operators are detached content; emit them as `op(...)`
@@ -993,8 +993,8 @@ impl Converter {
 
     /// Symbols LaTeX composes from several characters, emitted as it composes them, every
     /// piece written here so that it keeps the command's span: the ellipses (`texspace`'s
-    /// `Dots`). Returns Ok(true) when handled.
-    fn composite(&mut self, f: &mut Out, key: u32) -> Result<bool, ConvertError> {
+    /// `Dots`) and the long arrows. Returns Ok(true) when handled.
+    fn composite(&mut self, f: &mut Out, name: &str, key: u32) -> Result<bool, ConvertError> {
         if !matches!(self.mode, LaTeXMode::Math) {
             return Ok(false);
         }
@@ -1011,6 +1011,18 @@ impl Converter {
                     h(f, d.inner)?;
                 }
                 piece(f, d.dot)?;
+            }
+            f.write_str(") ")?;
+            return Ok(true);
+        }
+        if let Some(pieces) = long_arrow(name) {
+            f.write_str("pldnclass(\"relation\", ")?;
+            for (i, c) in pieces.chars().enumerate() {
+                if i > 0 {
+                    // \joinrel: \mathrel{\mkern-3mu}
+                    write!(f, " #h({:.6}em) ", -3.0 / 18.0)?;
+                }
+                piece(f, c)?;
             }
             f.write_str(") ")?;
             return Ok(true);
@@ -1223,7 +1235,7 @@ impl Converter {
             return Ok(());
         }
         if !args.iter().any(|a| a.kind() == LatexSyntaxKind::ClauseArgument)
-            && self.composite(f, elem.text_range().start().into())?
+            && self.composite(f, name, elem.text_range().start().into())?
         {
             return Ok(());
         }
@@ -1793,6 +1805,21 @@ fn text_edge(elem: &LatexSyntaxElem) -> bool {
         }
     };
     edge(false) || edge(true)
+}
+
+/// LaTeX's long arrows (fontmath.ltx, amsmath.sty): relations joined by `\joinrel`,
+/// `\relbar` being a minus and `\Relbar` an equals sign, each set as a relation.
+/// amsmath's `\iff`, `\implies` and `\impliedby` pad these with `\;` (texspace).
+fn long_arrow(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "longrightarrow" => "\u{2212}\u{2192}",
+        "Longrightarrow" | "implies" => "=\u{21D2}",
+        "longleftarrow" => "\u{2190}\u{2212}",
+        "Longleftarrow" | "impliedby" => "\u{21D0}=",
+        "longleftrightarrow" => "\u{2190}\u{2192}",
+        "Longleftrightarrow" | "iff" => "\u{21D0}\u{21D2}",
+        _ => return None,
+    })
 }
 
 fn unbrace(s: &str) -> &str {

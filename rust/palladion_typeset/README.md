@@ -63,6 +63,14 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   (`x_0'` = `x'_0`), stepping by cmsy7's prime width (0.2306 em).
 - A subscript beside a superscript drops to `max(v, sub2)` (Appendix G rule 18d, sub2 =
   0.247 em) and the two separate by rule 18e (`vendor/typst-layout/PATCHES.md`).
+- Scripts follow the italic correction (rules 17–18): a subscript at the character's
+  width, a superscript δ further right (cmmi's and cmex10's CHARIC), and `\scriptspace`
+  after each; `V_1^2` puts the 1 at 0.583 em and the 2 at 0.806 em.
+- `\text` is one ordinary box set in text mode, as LaTeX's `\hbox`: word spaces and
+  text punctuation inside, its edge spaces kept, math spaces outside it ignored.
+- Ellipses are three punctuation dots in an Inner atom (`\cdotp` or `\ldotp`), amsmath's
+  `\dots` choosing by the next token and adding `\,` or `\!` where amsmath does.
+- Long arrows are LaTeX's joined relations (`\relbar\joinrel\rightarrow`, 1.611 em).
 - `\circ` is cmsy's ring at each size (0.389 em across at 10 pt, 0.301 em in a superscript).
 - Delimiters come in TeX's sizes: the text size (1.0 em), cmex10's 1.2, 1.8, 2.4 and 3.0 em,
   then the extensible recipe in whole repeats (3.6 em and 0.6 em steps for parentheses,
