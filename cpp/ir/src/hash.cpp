@@ -1,0 +1,271 @@
+#include "palladion/ir/hash.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <unordered_map>
+
+#include <blake3.h>
+
+#include "walk.h"
+
+static_assert(std::endian::native == std::endian::little, "the canonical encoding reads buffers in place");
+
+namespace palladion::ir {
+
+namespace generated {
+extern const std::uint8_t kBinarySchema[];
+extern const std::size_t kBinarySchemaSize;
+}  // namespace generated
+
+std::span<const std::uint8_t> binary_schema() {
+  return {generated::kBinarySchema, generated::kBinarySchemaSize};
+}
+
+const reflection::Schema& schema() {
+  static const reflection::Schema* s = [] {
+    flatbuffers::Verifier verifier(generated::kBinarySchema, generated::kBinarySchemaSize);
+    if (!reflection::VerifySchemaBuffer(verifier)) {
+      std::fputs("palladion: the embedded binary schema does not verify\n", stderr);
+      std::abort();
+    }
+    return reflection::GetSchema(generated::kBinarySchema);
+  }();
+  return *s;
+}
+
+const reflection::Object& object(std::string_view name) {
+  const reflection::Object* o = schema().objects()->LookupByKey(std::string(name).c_str());
+  if (o == nullptr) {
+    std::fprintf(stderr, "palladion: no schema object %.*s\n", int(name.size()), name.data());
+    std::abort();
+  }
+  return *o;
+}
+
+bool has_attribute(const reflection::Field& field, std::string_view name) {
+  if (field.attributes() == nullptr) return false;
+  for (const reflection::KeyValue* kv : *field.attributes())
+    if (kv->key()->string_view() == name) return true;
+  return false;
+}
+
+const std::vector<const reflection::Field*>& fields_by_id(const reflection::Object& object) {
+  static const auto* cache = [] {
+    auto* m = new std::unordered_map<const reflection::Object*, std::vector<const reflection::Field*>>();
+    for (const reflection::Object* o : *schema().objects()) {
+      std::vector<const reflection::Field*> fields(o->fields()->begin(), o->fields()->end());
+      std::sort(fields.begin(), fields.end(), [](auto* a, auto* b) { return a->id() < b->id(); });
+      m->emplace(o, std::move(fields));
+    }
+    return m;
+  }();
+  return cache->at(&object);
+}
+
+std::string Hash::hex() const {
+  static constexpr char kDigits[] = "0123456789abcdef";
+  std::string s(64, '0');
+  for (std::size_t i = 0; i < 32; ++i) {
+    s[2 * i] = kDigits[bytes[i] >> 4];
+    s[2 * i + 1] = kDigits[bytes[i] & 15];
+  }
+  return s;
+}
+
+std::optional<Hash> Hash::from_hex(std::string_view hex) {
+  if (hex.size() != 64) return std::nullopt;
+  Hash h;
+  for (std::size_t i = 0; i < 64; ++i) {
+    const char c = hex[i];
+    int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+    if (v < 0) return std::nullopt;
+    h.bytes[i / 2] = std::uint8_t(h.bytes[i / 2] | (i % 2 == 0 ? v << 4 : v));
+  }
+  return h;
+}
+
+bool Hash::is_zero() const {
+  return std::all_of(bytes.begin(), bytes.end(), [](std::uint8_t b) { return b == 0; });
+}
+
+Hash blake3(std::span<const std::uint8_t> bytes) {
+  blake3_hasher h;
+  blake3_hasher_init(&h);
+  blake3_hasher_update(&h, bytes.data(), bytes.size());
+  Hash out;
+  blake3_hasher_finalize(&h, out.bytes.data(), out.bytes.size());
+  return out;
+}
+
+namespace {
+
+using detail::is_scalar;
+
+class Encoder {
+ public:
+  explicit Encoder(std::vector<std::uint8_t>& out) : s_(schema()), out_(out) {}
+
+  void table(const reflection::Object& o, const flatbuffers::Table& t) {
+    u8('T');
+    name(o);
+    for (const reflection::Field* f : fields_by_id(o)) {
+      if (skipped(o, *f)) continue;
+      u16(f->id());
+      field(o, *f, t);
+    }
+    u8('E');
+  }
+
+ private:
+  bool skipped(const reflection::Object& o, const reflection::Field& f) const {
+    if (f.deprecated() || has_attribute(f, "non_semantic")) return true;
+    if (f.type()->base_type() == reflection::UType) {  // follows its union value field
+      for (const reflection::Field* v : *o.fields())
+        if (v->id() == f.id() + 1) return has_attribute(*v, "non_semantic");
+    }
+    return false;
+  }
+
+  void field(const reflection::Object& o, const reflection::Field& f, const flatbuffers::Table& t) {
+    const reflection::Type& type = *f.type();
+    const auto bt = type.base_type();
+    if (is_scalar(bt)) {
+      const std::size_t size = flatbuffers::GetTypeSize(bt);
+      const std::uint8_t* p = t.GetAddressOf(f.offset());
+      if (f.optional()) {
+        u8(p != nullptr);
+        if (p != nullptr) bytes(p, size);
+      } else if (p != nullptr) {
+        bytes(p, size);
+      } else {
+        std::uint8_t d[8];
+        detail::default_bytes(f, d);
+        bytes(d, size);
+      }
+      return;
+    }
+    switch (bt) {
+      case reflection::String: {  // absent is empty (see hash.h)
+        const auto* str = t.GetPointer<const flatbuffers::String*>(f.offset());
+        if (str != nullptr) string(str->data(), str->size());
+        else u64(0);
+        return;
+      }
+      case reflection::Vector: {  // absent is empty
+        const auto* v = t.GetPointer<const flatbuffers::VectorOfAny*>(f.offset());
+        if (v != nullptr) vector(type, *v);
+        else u64(0);
+        return;
+      }
+      case reflection::Obj: {
+        const reflection::Object& sub = *s_.objects()->Get(type.index());
+        if (sub.is_struct()) {
+          const std::uint8_t* p = t.GetAddressOf(f.offset());
+          u8(p != nullptr);
+          if (p != nullptr) structure(sub, p);
+        } else {
+          const auto* st = t.GetPointer<const flatbuffers::Table*>(f.offset());
+          u8(st != nullptr);
+          if (st != nullptr) table(sub, *st);
+        }
+        return;
+      }
+      case reflection::Union: {
+        const reflection::Field* tf = detail::union_type_field(o, f);
+        const std::uint8_t utype = tf ? t.GetField<std::uint8_t>(tf->offset(), 0) : 0;
+        const auto* st = t.GetPointer<const flatbuffers::Table*>(f.offset());
+        const reflection::Object* member = detail::union_member(s_, f, utype);
+        u8(st != nullptr && member != nullptr);
+        if (st != nullptr && member != nullptr) table(*member, *st);
+        return;
+      }
+      default:
+        std::fprintf(stderr, "palladion: canonical hash: unsupported field type %d\n", int(bt));
+        std::abort();
+    }
+  }
+
+  void vector(const reflection::Type& type, const flatbuffers::VectorOfAny& v) {
+    const auto et = type.element();
+    const std::size_t n = v.size();
+    u64(n);
+    if (is_scalar(et)) {
+      bytes(v.Data(), n * flatbuffers::GetTypeSize(et));
+    } else if (et == reflection::String) {
+      for (std::size_t i = 0; i < n; ++i) {
+        const auto* str = flatbuffers::GetAnyVectorElemPointer<const flatbuffers::String>(&v, i);
+        string(str->data(), str->size());
+      }
+    } else if (et == reflection::Obj) {
+      const reflection::Object& sub = *s_.objects()->Get(type.index());
+      if (sub.is_struct()) {
+        for (std::size_t i = 0; i < n; ++i) structure(sub, v.Data() + i * sub.bytesize());
+      } else {
+        for (std::size_t i = 0; i < n; ++i)
+          table(sub, *flatbuffers::GetAnyVectorElemPointer<const flatbuffers::Table>(&v, i));
+      }
+    } else {
+      std::fprintf(stderr, "palladion: canonical hash: unsupported vector element %d\n", int(et));
+      std::abort();
+    }
+  }
+
+  void structure(const reflection::Object& o, const std::uint8_t* p) {
+    u8('S');
+    name(o);
+    for (const reflection::Field* f : fields_by_id(o)) {
+      const reflection::Type& type = *f->type();
+      const std::uint8_t* fp = p + f->offset();
+      if (is_scalar(type.base_type())) {
+        bytes(fp, flatbuffers::GetTypeSize(type.base_type()));
+      } else if (type.base_type() == reflection::Obj) {
+        structure(*s_.objects()->Get(type.index()), fp);
+      } else if (type.base_type() == reflection::Array) {
+        if (is_scalar(type.element())) {
+          bytes(fp, std::size_t(type.fixed_length()) * flatbuffers::GetTypeSize(type.element()));
+        } else {
+          const reflection::Object& sub = *s_.objects()->Get(type.index());
+          for (std::size_t i = 0; i < type.fixed_length(); ++i) structure(sub, fp + i * sub.bytesize());
+        }
+      }
+    }
+  }
+
+  void name(const reflection::Object& o) { string(o.name()->data(), o.name()->size()); }
+  void string(const char* data, std::size_t n) {
+    u64(n);
+    bytes(reinterpret_cast<const std::uint8_t*>(data), n);
+  }
+  void u8(std::uint8_t v) { out_.push_back(v); }
+  void u16(std::uint16_t v) { bytes(reinterpret_cast<const std::uint8_t*>(&v), 2); }
+  void u64(std::uint64_t v) { bytes(reinterpret_cast<const std::uint8_t*>(&v), 8); }
+  void bytes(const std::uint8_t* p, std::size_t n) { out_.insert(out_.end(), p, p + n); }
+
+  const reflection::Schema& s_;
+  std::vector<std::uint8_t>& out_;
+};
+
+}  // namespace
+
+std::vector<std::uint8_t> canonical_encoding(const reflection::Object& type, const flatbuffers::Table& table) {
+  std::vector<std::uint8_t> out;
+  Encoder(out).table(type, table);
+  return out;
+}
+
+Hash canonical_hash(const reflection::Object& type, const flatbuffers::Table& table) {
+  static constexpr std::string_view kDomain{"palladion.canonical.v1", sizeof("palladion.canonical.v1")};
+  std::vector<std::uint8_t> enc = canonical_encoding(type, table);
+  blake3_hasher h;
+  blake3_hasher_init(&h);
+  blake3_hasher_update(&h, kDomain.data(), kDomain.size());
+  blake3_hasher_update(&h, enc.data(), enc.size());
+  Hash out;
+  blake3_hasher_finalize(&h, out.bytes.data(), out.bytes.size());
+  return out;
+}
+
+}  // namespace palladion::ir
