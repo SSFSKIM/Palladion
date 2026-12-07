@@ -54,8 +54,8 @@ protected:
     void submit() { ++batch; }  // the next pass belongs to the next submission
 };
 
-// Metal 4's ordering for an encoder `scope`; 0 stands for a queue-wide barrier that chains (Vulkan's).
-Ordering metal(uint64_t scope) { return {scope != 0, scope}; }
+// Metal 4's ordering for an encoder `scope`; 0 stands for a queue-wide barrier (Vulkan's).
+Ordering metal(uint64_t scope) { return {scope}; }
 
 const Use kWriteX(Buf* b) { return bufferUse(b, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true); }
 
@@ -106,10 +106,11 @@ TEST_F(Sync, AnEncoderScopedBarrierIsRepeatedPerReadingEncoder) {
     EXPECT_TRUE(read(4).barrier()) << "after the next write, each encoder waits again";
 }
 
-// Where barriers do not chain through a stage (Metal), a declared write adds its stages to the earlier writes' and
-// readers' instead of replacing them: the write may run no work (a pass that draws nothing), so a later barrier must
-// name the earlier producer's own stage. Queue-wide barriers that chain (Vulkan, scope 0) name the last write only.
-TEST_F(Sync, WithoutChainingAWriteKeepsTheEarlierProducers) {
+// A declared write adds its stages to the earlier writes' and readers' instead of replacing them: the write may run no
+// work (a pass that draws nothing), and barriers order work only through operations that ran in the stages they name
+// (Vulkan's chains form over operations, not stage masks), so a later barrier must name the earlier producer's own
+// stage. The same holds for queue-wide barriers (Vulkan, scope 0).
+TEST_F(Sync, AWriteKeepsTheEarlierProducers) {
     auto use = [&](Use u, uint64_t scope) {
         std::vector<Use> uses = {u};
         Derived d;
@@ -135,9 +136,30 @@ TEST_F(Sync, WithoutChainingAWriteKeepsTheEarlierProducers) {
     y.sync = {};
     use(kWriteX(&y), 0);
     use(bufferUse(&y, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true), 0);
-    Derived chained = use(bufferUse(&y, kUseCopy, kAccTransferRead, false), 0);
-    ASSERT_EQ(chained.memory.size(), 1u);
-    EXPECT_EQ(chained.memory[0].srcStages, uint32_t(kUseFragmentShader)) << "queue-wide barriers chain";
+    Derived queueWide = use(bufferUse(&y, kUseCopy, kAccTransferRead, false), 0);
+    ASSERT_EQ(queueWide.memory.size(), 1u);
+    EXPECT_EQ(queueWide.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader))
+        << "a queue-wide barrier names the compute write's own stage too";
+}
+
+// A semaphore wait orders the other queue's batch only before this submission's operations in the stages it names, so
+// until this queue writes the resource, each use waits for that batch itself rather than chaining from an earlier use.
+TEST_F(Sync, EveryUseWaitsForTheOtherQueuesWriteUntilThisQueueWrites) {
+    pass({copyDestinationUse(&x)}, 1);  // the copy queue writes x (batch 1)
+    submit();
+    Derived a = pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});
+    ASSERT_EQ(a.waits.size(), 1u);
+    EXPECT_EQ(a.waits[0].batch, 1u);
+    EXPECT_EQ(a.waits[0].dstStages, uint32_t(kUseFragmentShader));
+    Derived b = pass({bufferUse(&x, kUseComputeShader, kAccShaderRead, false)});
+    ASSERT_EQ(b.waits.size(), 1u) << "the fragment reader may have run nothing to chain from";
+    EXPECT_EQ(b.waits[0].dstStages, uint32_t(kUseComputeShader));
+    EXPECT_TRUE(b.memory.empty());
+    pass({kWriteX(&x)});  // this queue's own write
+    Derived c = pass({bufferUse(&x, kUseVertexShader, kAccShaderRead, false)});
+    EXPECT_TRUE(c.waits.empty());
+    ASSERT_EQ(c.memory.size(), 1u);
+    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseComputeShader));
 }
 
 TEST_F(Sync, WriteAfterReadOnlyOrders) {
@@ -181,10 +203,11 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseComputeShader));
     EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccShaderWrite));
     EXPECT_EQ(tr.dep.dstStages, uint32_t(kUseFragmentShader));
-    // A later reader at another stage waits for the layout change.
+    // A later reader at another stage waits for the layout change's stage and for the compute write's own: no
+    // operation need have run in the fragment stage to carry the compute write on.
     Derived c = pass({textureUse(&t, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)});
     ASSERT_EQ(c.memory.size(), 1u);
-    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader));
     EXPECT_FALSE(pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)}).barrier());
 }
 
@@ -204,7 +227,8 @@ TEST_F(Sync, AClearedAttachmentDiscardsTheOldContents) {
                                  TextureState::ColorAttachment, true)});
     ASSERT_EQ(d.transitions.size(), 1u);
     EXPECT_TRUE(d.transitions[0].fromUndefined);
-    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseFragmentShader)) << "after the readers";
+    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseColorAttachment | kUseFragmentShader))
+        << "after the earlier write and its readers";
 }
 
 TEST_F(Sync, MergedUsesOfOneTexture) {
@@ -310,28 +334,27 @@ TEST_F(Sync, AnUploadIntoWhatTheOpenEncoderUsedRunsBeforeThatUse) {
     EXPECT_EQ(c.memory[0].srcStages & kUseCopy, uint32_t(kUseCopy));
 }
 
-// An upload staged after the open encoder wrote the resource runs before the encoder. Where barriers chain (Vulkan),
-// the encoder's write stays the producer a later reader waits for: the trailing barrier orders the upload before it.
-// Where they do not (Metal), the encoder's declared write may run nothing, so the upload joins the producers and the
-// reader names its copy stage too.
-TEST_F(Sync, ALateUploadAfterTheEncodersWriteJoinsTheProducersWithoutChaining) {
-    for (const bool chainless : {false, true}) {
-        SCOPED_TRACE(chainless ? "chainless" : "chaining");
+// An upload staged after the open encoder wrote the resource runs before the encoder. The encoder's declared write may
+// run nothing, so the trailing barrier (copy before the declared stage) does not carry the upload on to a later reader:
+// the upload joins the producers and the reader names its copy stage too, with queue-wide and per-encoder barriers.
+TEST_F(Sync, ALateUploadAfterTheEncodersWriteJoinsTheProducers) {
+    for (const uint64_t scope : {0u, 1u}) {
+        SCOPED_TRACE(scope ? "per encoder" : "queue-wide");
         Buf b;
-        const Ordering o{chainless, chainless ? 1u : 0u};
+        const Ordering o{scope};
         std::vector<Use> write = {bufferUse(&b, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true)};
         Derived w;
         derive(w, write, 0, 2, true, noLayouts, stateOf, o);  // the open encoder (batch 2) declares a write
         UploadSync u;
-        deriveUpload(u, uploadUse(&b), 3, 2, noLayouts, b.sync, {chainless, 0});
+        deriveUpload(u, uploadUse(&b), 3, 2, noLayouts, b.sync, {});
         EXPECT_EQ(u.trailing.srcStages, uint32_t(kUseCopy));
         EXPECT_EQ(u.trailing.dstStages, uint32_t(kUseFragmentShader));
         std::vector<Use> read = {bufferUse(&b, kUseComputeShader, kAccShaderRead, false)};
         Derived r;
         derive(r, read, 0, 2, true, noLayouts, stateOf, o);
         ASSERT_EQ(r.memory.size(), 1u);
-        EXPECT_EQ(r.memory[0].srcStages, uint32_t(kUseFragmentShader | (chainless ? kUseCopy : 0u)));
-        EXPECT_EQ((r.memory[0].srcAccess & kAccTransferWrite) != 0, chainless) << "the copy's write is made visible";
+        EXPECT_EQ(r.memory[0].srcStages, uint32_t(kUseFragmentShader | kUseCopy));
+        EXPECT_NE(r.memory[0].srcAccess & kAccTransferWrite, 0u) << "the copy's write is made visible";
     }
 }
 
@@ -340,7 +363,7 @@ TEST_F(Sync, ASetIsRetiredOnlyOnceItsLastSubmissionHasCompleted) {
     auto use = [&](Use u, SubmitSerial serial, SubmitSerial completed) {
         std::vector<Use> uses = {u};
         Derived d;
-        derive(d, uses, 0, serial, true, noLayouts, stateOf, {true, serial, serial, completed});
+        derive(d, uses, 0, serial, true, noLayouts, stateOf, {serial, serial, completed});
         return d;
     };
     const Use read = bufferUse(&x, kUseCopy, kAccTransferRead, false);

@@ -225,9 +225,12 @@ constexpr uint32_t kQueues = 2;  // Queue::Main, Queue::Copy
 // What one queue has pending on a resource: its producer set. Only produce() adds to it, only consume() builds a
 // barrier from it, and only retire() (or a take-back, once the hand-off has completed) empties it.
 struct SyncLocal {
-    // The producers: the stages and accesses of the writes (and layout changes) on this queue that a later use must
-    // still be ordered after. Where barriers chain (Vulkan), the last write, through which the earlier ones are
-    // ordered; where they do not (Metal 4), every write since the set was last retired.
+    // The producers: the stages and accesses of every write (and layout change) on this queue since the set was last
+    // retired, which a later use must still be ordered after. A barrier orders work only through operations that ran
+    // in the stages it names (Vulkan's execution dependency chains form over operations, not stage masks; Metal 4's
+    // barriers do not combine through a stage in which no work ran), and a declared write need not run any (a pass that
+    // draws nothing, geometry that rasterises to no fragment, an empty native pass), so a later producer never stands
+    // in for an earlier one: every barrier names every producer's own stage.
     uint32_t writeStages = 0, writeAccess = 0;
     uint32_t readStages = 0;  // stages that read it on this queue since, which a later write waits for
     SubmitSerial through = 0; // the latest submission among the producers and readers (0: not tracked)
@@ -320,12 +323,9 @@ bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 // Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
 void markTables(const GroupBase&, StateOf);
 
-// What a backend's barriers order, for the producer path below. The defaults are Vulkan's pipeline barrier.
+// What a backend's barriers order, for the producer path below. The defaults are Vulkan's pipeline barrier, with sets
+// that are not retired.
 struct Ordering {
-    // A barrier does not combine with another through a stage in which no work ran (Metal 4), and a declared write need
-    // not run any (a pass that draws nothing, geometry that rasterises to no fragment, an empty native pass), so a
-    // producer joins the set instead of replacing it: every barrier names every producer's own stage.
-    bool chainless = false;
     // Nonzero: a barrier orders only the encoder it is encoded in (Metal 4's consumer barrier), `scope` naming that
     // encoder uniquely: a reader in another encoder waits for the producers again (an execution dependency; the memory
     // is already visible).
@@ -334,10 +334,9 @@ struct Ordering {
     SubmitSerial completed = 0;  // every submission through this one has completed
 };
 
-// The producer path. Every event that puts content into a resource enters its set here: a declared write, a layout
-// change, an upload, a queue's wait for another queue's write. `latest`: the producer runs after the set's present
-// ones; false for an upload staged after the open encoder wrote the resource (the upload runs before the encoder).
-void produce(SyncLocal&, uint32_t stages, uint32_t access, const Ordering&, bool latest = true);
+// The producer path. Every event that puts content into a resource enters its set here, with its submission: a declared
+// write, a layout change, an upload, a queue's wait for another queue's write. It joins the producers there.
+void produce(SyncLocal&, uint32_t stages, uint32_t access, const Ordering&);
 // Every barrier toward a use is built here, from the set: what a use of `stages` and `access` needs (srcStages 0:
 // nothing). A write waits for the producers and the readers; a read waits for the producers, and is recorded as a
 // reader (and, where barriers are per encoder, as ordered in this encoder).

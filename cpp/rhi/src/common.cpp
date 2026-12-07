@@ -717,9 +717,11 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
     SyncLocal& L = st.local[q];
     // A layout change rewrites the texture, so it is a write here even under a read.
     const bool transition = u.texture && same != noLayouts && (!st.initialized || !same(st.state, u.state));
-    // The other queue. Its last write, before this queue's first use since (later uses chain from that one's wait),
-    // or its reads since the last write, before a write: a wait on its batch, which also makes the memory visible.
-    const bool waitedWrite = st.writeBatch && st.writeQueue == p && !L.writeStages && !L.readStages;
+    // The other queue. Its last write, before every use of this queue until this queue writes (a wait orders the batch
+    // only before this submission's operations in the stages it names, so a later use does not chain from an earlier
+    // one's wait), or its reads since the last write, before a write: a wait on its batch, which also makes the memory
+    // visible.
+    const bool waitedWrite = st.writeBatch && st.writeQueue == p && !L.writeStages;
     if (waitedWrite) addWait(out, st.writeBatch, u.stages);
     const bool waitedRead = (u.write || transition) && st.readBatch[p];
     if (waitedRead) addWait(out, st.readBatch[p], u.stages);
@@ -743,9 +745,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         if (d.srcStages) out.add(d);
         produce(L, u.stages, u.access, o);
     } else if (waitedWrite) {
-        produce(L, u.stages, 0, o);  // the wait stands for the other queue's write: later uses chain from it
-        L.addVisible(u.stages, ~0u);
-        L.readStages |= u.stages;
+        consume(L, u.stages, u.access, false, o);  // the wait orders it; recorded as a reader, for a later write
     } else {
         const Dependency d = consume(L, u.stages, u.access, false, o);
         if (d.srcStages) out.add(d);
@@ -766,19 +766,12 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
 
 }  // namespace
 
-void produce(SyncLocal& L, uint32_t stages, uint32_t access, const Ordering& o, bool latest) {
+void produce(SyncLocal& L, uint32_t stages, uint32_t access, const Ordering& o) {
     L.through = std::max(L.through, o.serial);
-    if (!o.chainless) {
-        if (!latest) return;  // ordered before the set's producers, through which every later barrier chains
-        const SubmitSerial through = L.through;
-        L = {};
-        L.through = through;
-    } else {
-        // A new producer: nothing is visible of it yet, and no encoder is ordered after it.
-        L.visibleCount = 0;
-        L.scope = 0;
-        L.scopeOrdered = 0;
-    }
+    // A new producer: nothing is visible of it yet, and no encoder is ordered after it.
+    L.visibleCount = 0;
+    L.scope = 0;
+    L.scopeOrdered = 0;
     L.writeStages |= stages;
     L.writeAccess |= access & kAccWrites;
 }
@@ -845,7 +838,12 @@ void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encode
     const bool intra = base.writeBatch == batch;  // an earlier upload of this batch wrote it
     deriveOne(d, u, 0, batch, same, base, o);
     if (intra) {
-        for (const Dependency& m : d.memory) out.intra.merge(m);
+        // After the batch's earlier copy of it, within the uploads' encoder. The rest of the set was ordered before
+        // every copy of the batch by the leading dependency of that earlier copy, and the set has gained only this
+        // batch's copies since.
+        SyncLocal copies;
+        produce(copies, kUseCopy, kAccTransferWrite, o);
+        out.intra = consume(copies, u.stages, u.access, true, o);
     } else {
         for (const Dependency& m : d.memory) out.leading.add(m);
         out.leading.transitions.insert(out.leading.transitions.end(), d.transitions.begin(), d.transitions.end());
@@ -860,12 +858,11 @@ void deriveUpload(UploadSync& out, const Use& u, uint64_t batch, uint64_t encode
         produce(upload, kUseCopy, kAccTransferWrite, o);
         out.trailing.merge(consume(upload, s.encoderStages, s.encoderAccess, s.encoderWrote, o));
     }
-    // In the live set the upload is a producer like any other: the latest one when the encoder only read the resource
-    // (its reads follow the upload), else one that runs before the encoder's write.
+    // In the live set the upload is a producer like any other, though it runs before the encoder's uses.
     SyncCore& st = s.now;
     const uint32_t q = s.encoderQueue;
-    produce(st.local[0], kUseCopy, kAccTransferWrite, o, !s.encoderWrote);
-    if (s.encoderWrote) return;  // the encoder's write stays the last one
+    produce(st.local[0], kUseCopy, kAccTransferWrite, o);
+    if (s.encoderWrote) return;  // the encoder's write stays the last one for the other queue's waits
     st.writeQueue = 0;
     st.writeBatch = batch;
     st.readBatch[1 - q] = 0;

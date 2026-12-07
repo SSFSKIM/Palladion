@@ -113,6 +113,10 @@ public:
         return keep(d.createTexture(
             {Format::R32Uint, kSize, kSize, 1, kTexRenderAttachment | kTexSampled | kTexCopySrc, "target"}));
     }
+    Texture* uploadTarget() {
+        return keep(d.createTexture({Format::R32Uint, kSize, kSize, 1,
+                                     kTexRenderAttachment | kTexSampled | kTexCopySrc | kTexCopyDst, "upload target"}));
+    }
     Texture* depth() { return keep(d.createTexture({Format::Depth32Float, kSize, kSize, 1, kTexRenderAttachment, "depth"})); }
     BindGroup* writer(Buffer* u, Buffer* data = nullptr, Texture* img = nullptr) {
         const BindGroupEntry e[] = {bindBuffer(0, u), bindBuffer(1, data ? data : dummyData),
@@ -377,6 +381,19 @@ Results runCases(Rig& r) {
         CommandEncoder* enc = r.d.beginCommands();
         r.draw(enc, {.pipe = r.spinWord, .target = t, .group = r.writer(r.uniform(21, kSize, ws))});
         out["render>copy"] = {readTexture(enc, t), fullWord(21)};
+    }
+    {  // a render pass writes an attachment and stays in flight; the next batch uploads into it twice, then a copy
+       // reads it: the second upload waits for the first within the uploads' own encoder, and both for the render pass
+        Texture* t = r.uploadTarget();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.draw(enc, {.pipe = r.spinWord, .target = t, .group = r.writer(r.uniform(36, kSize, ws))});
+        r.d.submit(enc);
+        std::vector<uint32_t> a(kSize * kSize), b(kSize * kSize);
+        for (uint32_t i = 0; i < kSize * kSize; ++i) a[i] = i * 29u + 7u, b[i] = i * 43u + 11u;
+        r.d.writeTexture(t, a.data(), kRowBytes);
+        r.d.writeTexture(t, b.data(), kRowBytes);
+        enc = r.d.beginCommands();
+        out["render in flight>two uploads>copy"] = {readTexture(enc, t), b};
     }
     {  // the fragment stage writes storage, compute reads it
         Buffer* x = r.storage();

@@ -138,9 +138,6 @@ VkImageLayout layoutFor(TextureState s) {
 }
 
 constexpr VkPipelineStageFlags2 kAllStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-// The host reads what several resources' producers wrote: barriers do not chain from one resource's producers to
-// another's, so the host's set keeps every producer (Ordering::chainless).
-constexpr Ordering kHostSet{.chainless = true};
 constexpr VkAccessFlags2 kAllAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
 constexpr uint32_t kQueries = 4096;
 constexpr uint32_t kMaxTableElements = 1u << 16;  // elements of one array binding
@@ -292,7 +289,7 @@ struct VkEnc final : CommandEncoder {
     std::vector<Use> uses;
     Derived derived;
     std::vector<QueueWait> waits;   // on the other queue's batches
-    SyncLocal hostWrites;           // the producers of host-readable buffers' contents (kHostSet)
+    SyncLocal hostWrites;           // the producers of host-readable buffers' contents (several resources)
     std::vector<uint32_t> queries;  // timestamp query indices, in writeTimestamp order
     bool rendering = false;         // inside vkCmdBeginRendering
 
@@ -431,7 +428,7 @@ public:
     uint64_t uploadBatch = 0;  // derived: the batch of the pending uploads (0: none yet)
     UploadSync uploadSync;     // derived: what the pending uploads need around them; its layout changes are in
     std::vector<VkImageMemoryBarrier2> uploadImages;  // built when each upload is added
-    SyncLocal uploadHost;      // derived: the uploads into host-readable buffers, as producers (kHostSet)
+    SyncLocal uploadHost;      // derived: the uploads into host-readable buffers, as producers
     struct Chunk {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -613,6 +610,13 @@ public:
     CommandEncoder* beginCommands(Queue) override;
     SubmitSerial submit(CommandEncoder*) override;
     // Every submission up to s has completed, on both queues.
+    // How Vulkan's barriers order work (Ordering): queue-wide. A use belongs to the open encoder's submission, at most
+    // two after the last one (a copy-queue encoder's uploads go first in their own); a set is retired once everything
+    // through its latest use has completed on both queues.
+    Ordering ordering() {
+        std::lock_guard lock(serialMutex);
+        return {0, lastSerial + 2, completedSerial.load()};
+    }
     bool completed(SubmitSerial s) override { return s <= completedSerial.load() || s <= refreshCompleted(); }
     // Whether main-queue submission `s` has completed, whatever the copy queue is doing (its timeline reaches s).
     bool mainCompleted(SubmitSerial s) {
@@ -1743,7 +1747,7 @@ void VkDev::addUpload(const Upload& up, const Use& use, SyncState& st) {
     if (!oracle()) {
         if (!uploadBatch) uploadBatch = ++batchIds;
         UploadSync one;
-        deriveUpload(one, use, uploadBatch, open ? open->id : 0, sameVulkanLayout, st);
+        deriveUpload(one, use, uploadBatch, open ? open->id : 0, sameVulkanLayout, st, ordering());
         for (const Dependency& m : one.leading.memory) uploadSync.leading.add(m);
         for (const Transition& t : one.leading.transitions) uploadImages.push_back(imageBarrier(t));
         mergeWaits(uploadSync.leading.waits, one.leading.waits);
@@ -1761,7 +1765,7 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, kHostSet);
+    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, {});
     addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
 
@@ -1915,7 +1919,7 @@ bool VkDev::recordUploads(CmdPool& pool) {
         // Before the open encoder's earlier uses of what was uploaded, and before the host reads an uploaded buffer.
         Derived after;
         if (uploadSync.trailing.srcStages) after.add(uploadSync.trailing);
-        const Dependency host = consume(uploadHost, kUseHost, kAccHostRead, false, kHostSet);
+        const Dependency host = consume(uploadHost, kUseHost, kAccHostRead, false, {});
         if (host.srcStages) after.add(host);
         record(cmd, after);
         if (host.srcStages) tally([](SyncCounters& k) { ++k.hostBarriers; });
@@ -2019,7 +2023,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         fullBarrier(e->cmd, kAllStages, kAllAccess, kAllStages | VK_PIPELINE_STAGE_2_HOST_BIT,
                     kAllAccess | VK_ACCESS_2_HOST_READ_BIT);
         tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
-    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, kHostSet); d.srcStages) {
+    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, {}); d.srcStages) {
         // What it wrote into host-readable buffers is visible to mapRead once it completed.
         Derived host;
         host.add(d);
@@ -2132,10 +2136,10 @@ bool VkEnc::barrier(const char* what) {
     for (const Use& u : uses) {
         if (u.texture) static_cast<VkTex*>(u.texture)->encoderUse = id;
         if (u.buffer && u.write && (u.buffer->desc.usage & kBufReadback))
-            produce(hostWrites, u.stages, u.access, kHostSet);
+            produce(hostWrites, u.stages, u.access, {});
     }
     derived.clear();
-    derive(derived, uses, queue, id, true, sameVulkanLayout, stateOf);
+    derive(derived, uses, queue, id, true, sameVulkanLayout, stateOf, dev->ordering());
     uses.clear();
     mergeWaits(waits, derived.waits);
     dev->record(cmd, derived);

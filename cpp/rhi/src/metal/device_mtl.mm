@@ -360,9 +360,9 @@ public:
     };
     std::map<std::pair<IOSurfaceID, uint32_t>, RetiredPlane> retiredPlanes;
     uint64_t scopes = 0;  // one per Metal encoder whose barrier derive plans (derive's `scope`)
-    // How Metal 4's barriers order work (Ordering): they do not chain, a consumer barrier orders only the encoder
-    // `scope`, and a use belongs to the next submission.
-    Ordering ordering(uint64_t scope) const { return {true, scope, nextSerial(), event.signaledValue}; }
+    // How Metal 4's barriers order work (Ordering): a consumer barrier orders only the encoder `scope`, and a use
+    // belongs to the next submission (the open encoder's, which its uploads join).
+    Ordering ordering(uint64_t scope) const { return {scope, nextSerial(), event.signaledValue}; }
     MtlEnc* open = nullptr;
 
     struct Pending {
