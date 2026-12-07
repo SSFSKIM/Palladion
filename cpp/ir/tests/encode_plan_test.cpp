@@ -193,7 +193,7 @@ class Generator {
       const reflection::Field* field;
       enum { Offset, Scalar, Struct } kind;
       flatbuffers::uoffset_t offset = 0;
-      std::vector<std::uint8_t> bytes;
+      std::vector<std::uint8_t> bytes = {};
     };
     std::vector<Pending> pending;
     std::map<std::uint16_t, const reflection::Field*> by_id;
