@@ -85,6 +85,8 @@ The emitter's closed list (`S2` 3.5) is checked against LaTeX (amsmath, 10 pt,
   on each side.
 - amsmath's environments keep the text size in scripts, cells and struts (their cells are
   `\textstyle` in `\hbox{$…$}`); `smallmatrix` keeps its `\scriptstyle`.
+- A `\left…\right` delimiter or radical in a script tries the text-size character before
+  the large variants (TeX's `var_delimiter`): cmr10's parenthesis around a script fraction.
 - amsmath's `\big` family keeps the text size in scripts (it is measured in `\hbox{$…$}`).
 - Operator names (and `\operatorname` of letters) are cmr letters, script variants in
   scripts, with the kerns of the style's roman font (Palladion Text's, cmr7's, cmr5's;

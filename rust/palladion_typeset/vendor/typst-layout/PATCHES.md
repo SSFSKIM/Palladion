@@ -62,4 +62,11 @@ marked `Palladion:` in the source.
   target exactly. The discrete sizes below the recipe are the font's variant lists, which
   Palladion Math restricts to TeX's chain (`../../fonts/make_palladion_math.py`).
 
+- **`src/math/fragment/glyph.rs`: a delimiter's small character at larger sizes first
+  (tex.web §707–708).** In a script TeX tries the small character at the current size and
+  then at each larger size up to text size before any large variant, so a parenthesis that
+  cmr7's does not cover is cmr10's (1 em) rather than cmex's next size at the script's
+  scale. Typst went from the script glyph straight to the variants. The text-size glyph is
+  centred on the current style's axis.
+
 These apply whatever math font is set; Palladion Math is the only one the library links.

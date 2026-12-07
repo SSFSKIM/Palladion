@@ -524,6 +524,24 @@ fn ink_height(tex: &str) -> f64 {
 }
 
 #[test]
+fn script_delimiters_try_the_text_size_before_large_variants() {
+    // var_delimiter (tex.web 707-708) tries the small character at the current size, then
+    // at text size, before cmex's chain: around a script fraction latex sets cmr10's
+    // parenthesis (1 em, dvitype), centred on the script's axis; a small enough body keeps
+    // cmr7's. Ink widths and heights measured with latex:
+    for (tex, w, h) in [
+        (r"x^{\left(\frac{a}{b}\right)}", 1.848, 1.119),
+        (r"e^{\left[\frac{a}{b}\right]}", 1.484, 1.119),
+        (r"x^{\left|\frac{a}{b}\right|}", 1.607, 1.119),
+        (r"x^{\sqrt{\frac{a}{b}}}", 2.003, 1.119),
+        (r"x^{\left(a\right)}", 1.520, 0.949),
+    ] {
+        let (gw, gh) = (ink_width(tex), ink_height(tex));
+        assert!(near(gw, w, 0.01) && near(gh, h, 0.006), "{tex}: {gw} x {gh}, latex {w} x {h}");
+    }
+}
+
+#[test]
 fn the_big_family_keeps_the_text_size_in_scripts() {
     // amsmath measures \big and its kin in \hbox{$…$}, text style: in a script the
     // delimiter is the text size's (cmex10's 1.2 em for \big). Ink heights measured with
