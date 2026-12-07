@@ -42,7 +42,8 @@ struct PrepassOptions {
   /// Benchmarks only (pld-expr-bench), never in a render.
   struct Bench {
     std::optional<std::uint32_t> nonce;  // every prepare compiles a never-seen kernel (EmitOptions::nonce)
-    bool timestamps = false;              // Outputs::timestamps around the two passes
+    bool timestamps = false;              // Outputs::timestamps around the passes
+    bool hold_compiles = false;           // tests: kernels wait for release_compiles()
   } bench;
 };
 
@@ -111,6 +112,8 @@ class Prepass {
   /// checks outputs and leaf_count against the graph.
   std::shared_ptr<Surface> prepare(const eval::Graph& kernel, const schema::KernelGeometry& geometry,
                                    std::string& error, const SurfaceOptions& options = {});
+  /// Tests only (PrepassOptions::bench.hold_compiles): lets the held kernel compiles start.
+  void release_compiles();
   /// Whether the surface's evaluator is ready to record without waiting.
   bool ready(const Surface& surface) const;
 

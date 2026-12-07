@@ -553,17 +553,24 @@ INSTANTIATE_TEST_SUITE_P(Both, Streams, ::testing::Values(Evaluator::Tape, Evalu
 
 TEST_F(Gpu, KernelPresetWaitsAndNeverInterprets) {
   std::string err;
-  auto pp = Prepass::create(dev(), options(Evaluator::Kernel), err);
+  PrepassOptions po = options(Evaluator::Kernel);
+  po.bench.hold_compiles = true;  // the compile is still pending when the recording starts
+  auto pp = Prepass::create(dev(), po, err);
   ASSERT_TRUE(pp) << err;
   const SurfaceDef d = sphere();
   auto s = pp->prepare(d.graph, d.out, 2, err);
   ASSERT_TRUE(s) << err;
-  // While its kernel compiles (milliseconds, on a worker), the surface is not ready, and
-  // recording it waits for the kernel; the interpreter never stands in.
+  // While its kernel compiles, the surface is not ready, and recording it waits for the
+  // kernel; the interpreter never stands in.
   EXPECT_FALSE(pp->ready(*s));
+  std::thread release([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pp->release_compiles();
+  });
   const float t = 0;
   rhi::CommandEncoder* enc = dev().beginCommands();
   EXPECT_TRUE(pp->record(*enc, *s, d.grid, std::span(&t, 1)).buffer);
+  release.join();
   dev().wait(dev().submit(enc));
   EXPECT_TRUE(pp->ready(*s));
   PrepassStats st = pp->stats();
@@ -579,11 +586,12 @@ TEST_F(Gpu, KernelPresetWaitsAndNeverInterprets) {
   ASSERT_TRUE(s2) << err;
   for (int i = 0; i < 10000 && !pp->ready(*s2); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
   ASSERT_TRUE(pp->ready(*s2));
+  const auto waits = pp->stats().compile_waits;
   enc = dev().beginCommands();
   EXPECT_TRUE(pp->record(*enc, *s2, r.grid, std::span(&t, 1)).buffer);
   dev().wait(dev().submit(enc));
   st = pp->stats();
-  EXPECT_EQ(st.compile_waits, 1u);
+  EXPECT_EQ(st.compile_waits, waits);
   EXPECT_EQ(st.kernels_compiled, 2u);
   EXPECT_EQ(st.tape_dispatches, 0u);
 }

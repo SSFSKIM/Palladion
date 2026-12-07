@@ -81,6 +81,17 @@ struct BufferSet {
   }
 };
 
+#if defined(__APPLE__)
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void*);
+struct AutoreleasePool {
+  void* p = objc_autoreleasePoolPush();
+  ~AutoreleasePool() { objc_autoreleasePoolPop(p); }
+};
+#else
+struct AutoreleasePool {};
+#endif
+
 std::uint64_t next_owner_id() {
   static std::atomic<std::uint64_t> id{0};
   return ++id;
@@ -126,15 +137,17 @@ struct Prepass::Impl {
   std::condition_variable qcv;
   std::deque<std::pair<std::shared_ptr<Kernel>, std::shared_ptr<const Lowered>>> queue;
   bool stopping = false;
+  bool held = false;  // PrepassOptions::bench.hold_compiles, until release_compiles()
   std::vector<std::thread> workers;
 
   explicit Impl(rhi::Device& d, const PrepassOptions& o)
-      : dev(d), options(o), backend(d.caps().backend) {}
+      : dev(d), options(o), backend(d.caps().backend), held(o.bench.hold_compiles) {}
 
   ~Impl() {
     {
       std::lock_guard lock(qm);
       stopping = true;
+      queue.clear();  // compiles nobody will use; creations in flight finish and are joined
     }
     qcv.notify_all();
     for (std::thread& t : workers) t.join();
@@ -181,15 +194,19 @@ struct Prepass::Impl {
       std::shared_ptr<const Lowered> l;
       {
         std::unique_lock lock(qm);
-        qcv.wait(lock, [&] { return stopping || !queue.empty(); });
-        if (stopping && queue.empty()) return;
+        qcv.wait(lock, [&] { return stopping || (!queue.empty() && !held); });
+        if (stopping) return;
         std::tie(k, l) = queue.front();
         queue.pop_front();
       }
       // Emission and creation both run here: rhi.h lets createShaderModule and
       // createComputePipeline run on any thread, concurrently with recording.
-      emit(*k, *l);
-      create(*k);
+      {
+        // The thread is ours: drain what the Metal compiler autoreleases on it per kernel.
+        AutoreleasePool pool;
+        emit(*k, *l);
+        create(*k);
+      }
       {
         std::lock_guard lock(k->m);
         k->created = true;
@@ -350,6 +367,13 @@ struct Prepass::Impl {
 Prepass::Prepass(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Prepass::~Prepass() = default;
 Evaluator Prepass::evaluator() const { return impl_->options.evaluator; }
+void Prepass::release_compiles() {
+  {
+    std::lock_guard lock(impl_->qm);
+    impl_->held = false;
+  }
+  impl_->qcv.notify_all();
+}
 PrepassStats Prepass::stats() const { return impl_->stats; }
 
 std::unique_ptr<Prepass> Prepass::create(rhi::Device& device, const PrepassOptions& options, std::string& error) {
