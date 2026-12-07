@@ -2454,7 +2454,13 @@ def NodeEnd(builder):
 
 
 # A timing interval. A Sequential group runs its children back to back from its
-# start; a Parallel group starts them together and ends with the last.
+# start; a Parallel group starts them together. A group ends at its named child's
+# end (a Sequential group's last child; a Parallel group's child with the latest
+# preferred end, the first such in order, a group's preferred length being its
+# children's, summed or the longest), or later if a constraint holds it; a group
+# without children ends at its start unless held. The solve minimises the total
+# hold, in frames, before any weighted deviation, so children stretch first and a
+# group holds only when none can (K1.c, timing.h).
 class Interval(object):
     __slots__ = ['_tab']
 
@@ -2498,7 +2504,8 @@ class Interval(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
-    # Weight of the squared deviation from `preferred` in the solve (FD6).
+    # Weight of the squared deviation from `preferred` in the solve (FD6), used
+    # exactly: 0 or a whole multiple of 1/65536 in (0, 256]; the build refuses others.
     # Interval
     def Weight(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
@@ -2540,7 +2547,8 @@ class Interval(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
-    # The node this interval belongs to, for the solve's tie-break and diagnostics; -1 for none.
+    # The node this interval belongs to, for diagnostics; -1 for none. Ids never
+    # move a solved time: ties go to the componentwise-earliest optimum.
     # Interval
     def Node(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
@@ -5293,6 +5301,11 @@ def MeshGeometryEnd(builder):
 
 # An ExprIR surface evaluated on the GPU (FD11): an ExprGraph resource, its output
 # nodes (x, y, z), the values of its Time and RuntimeInput leaves, and the grid.
+# u_samples and v_samples are each at least 2: K8's pre-pass evaluates the grid
+# including both ends of the domain and draws (u-1) x (v-1) cells, so a single
+# sample along an axis has no cell and divides by zero in the spacing.
+# A `KernelGeometry` is always a surface: a GPU-evaluated curve has no snapshot
+# form in this version.
 class KernelGeometry(object):
     __slots__ = ['_tab']
 

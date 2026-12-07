@@ -11,7 +11,7 @@
 namespace palladion::rhi::detail {
 namespace {
 
-struct Tex : Texture {
+struct Tex : TextureBase {
     SyncState sync;
 };
 struct Buf : Buffer {
@@ -54,6 +54,9 @@ protected:
     void submit() { ++batch; }  // the next pass belongs to the next submission
 };
 
+// Metal 4's ordering for an encoder `scope`; 0 stands for a queue-wide barrier (Vulkan's).
+Ordering metal(uint64_t scope) { return {scope}; }
+
 const Use kWriteX(Buf* b) { return bufferUse(b, kUseComputeShader, kAccShaderRead | kAccShaderWrite, true); }
 
 TEST_F(Sync, NothingPendingNeedsNothing) {
@@ -75,6 +78,88 @@ TEST_F(Sync, ReadAfterWriteIsOneStagePreciseMemoryDependency) {
     Derived f = pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});
     ASSERT_EQ(f.memory.size(), 1u) << "visible to vertex input is not visible to the fragment shader";
     EXPECT_EQ(f.memory[0].dstStages, uint32_t(kUseFragmentShader));
+}
+
+// Where a barrier orders only its own encoder (Metal 4), each further encoder reading the write waits for it again:
+// an execution dependency, the memory being visible already. Within one encoder, and with queue-wide barriers
+// (scope 0), once is enough.
+TEST_F(Sync, AnEncoderScopedBarrierIsRepeatedPerReadingEncoder) {
+    auto read = [&](uint64_t scope) {
+        std::vector<Use> uses = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
+        Derived d;
+        derive(d, uses, 0, batch, true, noLayouts, stateOf, metal(scope));
+        return d;
+    };
+    pass({kWriteX(&x)}, 0, noLayouts);
+    Derived first = read(1);
+    ASSERT_EQ(first.memory.size(), 1u);
+    EXPECT_NE(first.memory[0].srcAccess, 0u) << "the first reader makes the write visible";
+    EXPECT_FALSE(read(1).barrier()) << "the same encoder is ordered already";
+    Derived second = read(2);
+    ASSERT_EQ(second.memory.size(), 1u) << "another encoder is not ordered by the first one's barrier";
+    EXPECT_EQ(second.memory[0].srcStages, uint32_t(kUseComputeShader));
+    EXPECT_EQ(second.memory[0].srcAccess, 0u) << "execution only: the memory is visible";
+    EXPECT_EQ(second.memory[0].dstAccess, 0u);
+    EXPECT_FALSE(read(0).barrier()) << "a queue-wide reader of a visible write needs nothing";
+    pass({kWriteX(&x)}, 0, noLayouts);
+    EXPECT_TRUE(read(3).barrier());
+    EXPECT_TRUE(read(4).barrier()) << "after the next write, each encoder waits again";
+}
+
+// A declared write adds its stages to the earlier writes' and readers' instead of replacing them: the write may run no
+// work (a pass that draws nothing), and barriers order work only through operations that ran in the stages they name
+// (Vulkan's chains form over operations, not stage masks), so a later barrier must name the earlier producer's own
+// stage. The same holds for queue-wide barriers (Vulkan, scope 0).
+TEST_F(Sync, AWriteKeepsTheEarlierProducers) {
+    auto use = [&](Use u, uint64_t scope) {
+        std::vector<Use> uses = {u};
+        Derived d;
+        derive(d, uses, 0, batch, true, noLayouts, stateOf, metal(scope));
+        return d;
+    };
+    const Use computeWrite = kWriteX(&x);
+    const Use fragmentWrite = bufferUse(&x, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true);
+    const Use copyRead = bufferUse(&x, kUseCopy, kAccTransferRead, false);
+    use(computeWrite, 1);
+    Derived idle = use(fragmentWrite, 2);  // declared; it may run nothing
+    ASSERT_EQ(idle.memory.size(), 1u);
+    EXPECT_EQ(idle.memory[0].srcStages, uint32_t(kUseComputeShader));
+    Derived read = use(copyRead, 3);
+    ASSERT_EQ(read.memory.size(), 1u);
+    EXPECT_EQ(read.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader))
+        << "the reader names the compute write's own stage";
+    Derived war = use(computeWrite, 4);
+    ASSERT_EQ(war.memory.size(), 1u);
+    EXPECT_EQ(war.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader | kUseCopy))
+        << "a later write waits for every earlier writer and reader";
+
+    y.sync = {};
+    use(kWriteX(&y), 0);
+    use(bufferUse(&y, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true), 0);
+    Derived queueWide = use(bufferUse(&y, kUseCopy, kAccTransferRead, false), 0);
+    ASSERT_EQ(queueWide.memory.size(), 1u);
+    EXPECT_EQ(queueWide.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader))
+        << "a queue-wide barrier names the compute write's own stage too";
+}
+
+// A semaphore wait orders the other queue's batch only before this submission's operations in the stages it names, so
+// until this queue writes the resource, each use waits for that batch itself rather than chaining from an earlier use.
+TEST_F(Sync, EveryUseWaitsForTheOtherQueuesWriteUntilThisQueueWrites) {
+    pass({copyDestinationUse(&x)}, 1);  // the copy queue writes x (batch 1)
+    submit();
+    Derived a = pass({bufferUse(&x, kUseFragmentShader, kAccShaderRead, false)});
+    ASSERT_EQ(a.waits.size(), 1u);
+    EXPECT_EQ(a.waits[0].batch, 1u);
+    EXPECT_EQ(a.waits[0].dstStages, uint32_t(kUseFragmentShader));
+    Derived b = pass({bufferUse(&x, kUseComputeShader, kAccShaderRead, false)});
+    ASSERT_EQ(b.waits.size(), 1u) << "the fragment reader may have run nothing to chain from";
+    EXPECT_EQ(b.waits[0].dstStages, uint32_t(kUseComputeShader));
+    EXPECT_TRUE(b.memory.empty());
+    pass({kWriteX(&x)});  // this queue's own write
+    Derived c = pass({bufferUse(&x, kUseVertexShader, kAccShaderRead, false)});
+    EXPECT_TRUE(c.waits.empty());
+    ASSERT_EQ(c.memory.size(), 1u);
+    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseComputeShader));
 }
 
 TEST_F(Sync, WriteAfterReadOnlyOrders) {
@@ -118,10 +203,11 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseComputeShader));
     EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccShaderWrite));
     EXPECT_EQ(tr.dep.dstStages, uint32_t(kUseFragmentShader));
-    // A later reader at another stage waits for the layout change.
+    // A later reader at another stage waits for the layout change's stage and for the compute write's own: no
+    // operation need have run in the fragment stage to carry the compute write on.
     Derived c = pass({textureUse(&t, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)});
     ASSERT_EQ(c.memory.size(), 1u);
-    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader));
     EXPECT_FALSE(pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)}).barrier());
 }
 
@@ -141,7 +227,8 @@ TEST_F(Sync, AClearedAttachmentDiscardsTheOldContents) {
                                  TextureState::ColorAttachment, true)});
     ASSERT_EQ(d.transitions.size(), 1u);
     EXPECT_TRUE(d.transitions[0].fromUndefined);
-    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseFragmentShader)) << "after the readers";
+    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseColorAttachment | kUseFragmentShader))
+        << "after the earlier write and its readers";
 }
 
 TEST_F(Sync, MergedUsesOfOneTexture) {
@@ -212,15 +299,15 @@ TEST_F(Sync, UploadsDependOnEarlierSubmissionsAndOnEachOther) {
     deriveUpload(a, uploadUse(&x), batch, 0, sameVulkanLayout, x.sync);
     ASSERT_EQ(a.leading.memory.size(), 1u);
     EXPECT_EQ(a.leading.memory[0].srcStages, uint32_t(kUseFragmentShader));
-    EXPECT_FALSE(a.intra);
+    EXPECT_EQ(a.intra.srcStages, 0u);
     UploadSync b;
     deriveUpload(b, uploadUse(&x), batch, 0, sameVulkanLayout, x.sync);
     EXPECT_FALSE(b.leading.barrier());
-    EXPECT_TRUE(b.intra) << "two copies into one buffer in call order";
+    EXPECT_EQ(b.intra.srcStages, uint32_t(kUseCopy)) << "two copies into one buffer in call order";
     UploadSync c;
     deriveUpload(c, uploadUse(&y), batch, 0, sameVulkanLayout, y.sync);
     EXPECT_FALSE(c.leading.barrier());
-    EXPECT_FALSE(c.intra);
+    EXPECT_EQ(c.intra.srcStages, 0u);
     // The encoder that follows them sees the upload as a copy write.
     Derived d = pass({bufferUse(&x, kUseComputeShader, kAccUniform, false)});
     ASSERT_EQ(d.memory.size(), 1u);
@@ -238,12 +325,96 @@ TEST_F(Sync, AnUploadIntoWhatTheOpenEncoderUsedRunsBeforeThatUse) {
     ASSERT_EQ(u.leading.memory.size(), 1u) << "after the earlier submission's write";
     EXPECT_EQ(u.leading.memory[0].srcStages, uint32_t(kUseComputeShader));
     EXPECT_TRUE(u.encoderUsed);
-    EXPECT_EQ(u.trailingStages, uint32_t(kUseFragmentShader));
-    EXPECT_EQ(u.trailingAccess, uint32_t(kAccShaderRead));
+    EXPECT_EQ(u.trailing.srcStages, uint32_t(kUseCopy));
+    EXPECT_EQ(u.trailing.dstStages, uint32_t(kUseFragmentShader));
+    EXPECT_EQ(u.trailing.dstAccess, uint32_t(kAccShaderRead));
     // The upload is now the last write; a later read at another stage waits for it.
     Derived c = pass({bufferUse(&x, kUseComputeShader, kAccShaderRead, false)});
     ASSERT_EQ(c.memory.size(), 1u);
     EXPECT_EQ(c.memory[0].srcStages & kUseCopy, uint32_t(kUseCopy));
+}
+
+// An upload staged after the open encoder wrote the resource runs before the encoder. The encoder's declared write may
+// run nothing, so the trailing barrier (copy before the declared stage) does not carry the upload on to a later reader:
+// the upload joins the producers and the reader names its copy stage too, with queue-wide and per-encoder barriers.
+TEST_F(Sync, ALateUploadAfterTheEncodersWriteJoinsTheProducers) {
+    for (const uint64_t scope : {0u, 1u}) {
+        SCOPED_TRACE(scope ? "per encoder" : "queue-wide");
+        Buf b;
+        const Ordering o{scope};
+        std::vector<Use> write = {bufferUse(&b, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true)};
+        Derived w;
+        derive(w, write, 0, 2, true, noLayouts, stateOf, o);  // the open encoder (batch 2) declares a write
+        UploadSync u;
+        deriveUpload(u, uploadUse(&b), 3, 2, noLayouts, b.sync, {});
+        EXPECT_EQ(u.trailing.srcStages, uint32_t(kUseCopy));
+        EXPECT_EQ(u.trailing.dstStages, uint32_t(kUseFragmentShader));
+        std::vector<Use> read = {bufferUse(&b, kUseComputeShader, kAccShaderRead, false)};
+        Derived r;
+        derive(r, read, 0, 2, true, noLayouts, stateOf, o);
+        ASSERT_EQ(r.memory.size(), 1u);
+        EXPECT_EQ(r.memory[0].srcStages, uint32_t(kUseFragmentShader | kUseCopy));
+        EXPECT_NE(r.memory[0].srcAccess & kAccTransferWrite, 0u) << "the copy's write is made visible";
+    }
+}
+
+// Completion drops a set's readers (a later write need not wait for finished reads), never its producers: completion
+// is not a device-side visibility operation, so a write is an obligation until a dependency that names it is encoded.
+TEST_F(Sync, CompletionDropsReadersButNotAWritesObligation) {
+    auto use = [&](Use u, SubmitSerial serial, SubmitSerial completed) {
+        std::vector<Use> uses = {u};
+        Derived d;
+        derive(d, uses, 0, serial, true, noLayouts, stateOf, {0, serial, completed});
+        return d;
+    };
+    const Use read = bufferUse(&x, kUseCopy, kAccTransferRead, false);
+    use(kWriteX(&x), 1, 0);
+    use(bufferUse(&y, kUseCopy, kAccTransferRead, false), 2, 0);  // an unrelated submission, which completes
+    Derived r = use(read, 3, 2);
+    ASSERT_EQ(r.memory.size(), 1u) << "submission 1's write is complete, but not yet visible to the copy";
+    EXPECT_EQ(r.memory[0].srcStages, uint32_t(kUseComputeShader));
+    EXPECT_NE(r.memory[0].srcAccess, 0u);
+    Derived w = use(kWriteX(&x), 4, 2);
+    ASSERT_EQ(w.memory.size(), 1u);
+    EXPECT_EQ(w.memory[0].srcStages, uint32_t(kUseComputeShader | kUseCopy)) << "submission 3's read has not completed";
+    use(read, 5, 4);
+    Derived v = use(kWriteX(&x), 6, 5);
+    ASSERT_EQ(v.memory.size(), 1u);
+    EXPECT_EQ(v.memory[0].srcStages, uint32_t(kUseComputeShader)) << "the completed reads are dropped, the writes stay";
+}
+
+// K2.d (the copy queue is opt-in until then). The copy queue writes x (batch 1); one main submission (batch 2) records
+// an empty native pass declaring a fragment write of x, then a compute read: the read must wait for batch 1 itself.
+TEST_F(Sync, DISABLED_K2d_CopyQueueWaitSurvivesADeclaredWrite) {
+    std::vector<Use> copy = {copyDestinationUse(&x)};
+    Derived c;
+    derive(c, copy, 1, 1, true, noLayouts, stateOf);
+    std::vector<Use> declared = {bufferUse(&x, kUseFragmentShader, kAccShaderRead | kAccShaderWrite, true)};
+    std::vector<Use> read = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
+    Derived a, b;
+    derive(a, declared, 0, 2, true, noLayouts, stateOf);
+    derive(b, read, 0, 2, true, noLayouts, stateOf);
+    uint32_t waited = 0;
+    for (const Derived* d : {&a, &b})
+        for (const QueueWait& w : d->waits)
+            if (w.batch == 1) waited |= w.dstStages;
+    EXPECT_EQ(waited & kUseComputeShader, uint32_t(kUseComputeShader)) << "the declared write may have run nothing";
+}
+
+// K2.d. A copy-queue encoder (batch 1) writes x; writeBuffer(x) while it is open (upload batch 2, run first, on the
+// main queue); submit; a main-queue read of x (batch 3) must wait for the copy, which ran after the upload.
+TEST_F(Sync, DISABLED_K2d_PrependedUploadDoesNotMaskACopyQueueWrite) {
+    std::vector<Use> copy = {copyDestinationUse(&x)};
+    Derived c;
+    derive(c, copy, 1, 1, true, noLayouts, stateOf);
+    UploadSync u;
+    deriveUpload(u, uploadUse(&x), 2, 1, noLayouts, x.sync);
+    std::vector<Use> read = {bufferUse(&x, kUseComputeShader, kAccShaderRead, false)};
+    Derived r;
+    derive(r, read, 0, 3, true, noLayouts, stateOf);
+    bool waited = false;
+    for (const QueueWait& w : r.waits) waited = waited || (w.batch == 1 && (w.dstStages & kUseComputeShader));
+    EXPECT_TRUE(waited) << "the upload ran before the copy-queue write; the read must wait for that write";
 }
 
 }  // namespace

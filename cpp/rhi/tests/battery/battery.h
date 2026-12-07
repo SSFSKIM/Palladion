@@ -3,7 +3,10 @@
 // (pld-compare dir), and a manifest (adapter, driver, GPU time per case, observed controls) to
 // <out>/<backend>/manifest.json.
 //
-//   pld_rhi_battery --backend metal|vulkan [--out DIR] [--no-validation] [gtest flags]
+//   pld_rhi_battery --backend metal|vulkan [--out DIR] [--no-validation | --api-validation-only] [--spirv-cross]
+//                   [gtest flags]
+// (--spirv-cross: Metal with every module through SPIRV-Cross, root I6's fallback route; out under metal-spirv-cross/.
+//  --api-validation-only: Metal under the debug layer without shader validation, which the pipeline cache's case needs)
 //
 // Without a device the cases skip, unless PALLADION_REQUIRE_GPU=1.
 #pragma once
@@ -15,6 +18,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,6 +27,8 @@ namespace battery {
 using namespace palladion::rhi;
 
 Device* device();  // null when the backend has no device here
+bool validating();  // the run's devices are validated (and so are the cases' own Vulkan devices)
+void recordConsumerErrors(uint32_t);  // a case's own device's validation errors, counted into the run's
 // Another device of the run's backend, with the run's validation and these options (sync mode, copy queue; with an
 // error sink, its errors go there instead of stderr).
 std::unique_ptr<Device> makeDevice(DeviceOptions);
@@ -46,12 +52,20 @@ protected:
     Texture* texture(const TextureDesc&);
     BindGroupLayout* layout(const ShaderSource&, uint32_t group);
     BindGroup* group(BindGroupLayout*, std::initializer_list<BindGroupEntry>, const char* label);
+    BindGroup* group(BindGroupLayout*, std::span<const BindGroupEntry>, const char* label);
+    Texture* view(Texture*, const TextureViewDesc&);  // destroyed before its texture
     ShaderModule* module(const ShaderSource&);
     RenderPipeline* pipeline(const RenderPipelineDesc&);
     ComputePipeline* pipeline(const ComputePipelineDesc&);
     Sampler* sampler(const SamplerDesc& = {});
-    // Submits, waits, and records the GPU time between the encoder's first and last timestamps under `name`.
+    // Submits, waits, and records the GPU time between the encoder's first and last timestamps under `name` (on the
+    // run's device only).
     SubmitSerial submitTimed(CommandEncoder*, const std::string& name, uint32_t firstTimestamp);
+    // FD7's identity reference: runs `body` on the run's device, then on a device of its own in oracle mode (dev() and
+    // the helpers above then use it, and its objects are destroyed with it), and expects the same bytes from both and
+    // no error from the oracle's device.
+    void identicalUnderOracle(const std::function<void(std::vector<uint8_t>& out)>& body);
+    bool onRunDevice() const { return dev_ == device(); }
     template <class T>
     const T* read(Buffer* b) {
         return static_cast<const T*>(dev_->mapRead(b));

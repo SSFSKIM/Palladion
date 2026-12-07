@@ -1,11 +1,26 @@
 // The build stages K1 owns (C1 FD3), as library calls the daemon's build job (K9)
-// sequences; library `pld_ir_build`. The build turns a wire container into a
-// package: verify the wire, hash, sort and deduplicate the resources, assign node
-// ids, repack the IR with every default stored, validate expressions and binding
-// times (cpp/eval's validate.h), and hash it. Later stages (the timing solve, track
-// resolution, bakes) join here.
+// sequences; library `pld_ir_build`. A build turns a wire container into a closed
+// package. FD3's order, with the stages other children insert:
+//
+//   auto build = PackageBuild::from_wire(wire, d);  // 1. verify the wire; ids
+//   validate_stage(*build, d);                      // 2. binding times, sinks, track shape
+//   //   K3: typeset and measure intrinsics
+//   solve_stage(*build, d);                         // 4. the timing solve
+//   resolve_stage(*build, d);                       // 5. tracks on solved times
+//   //   K3/K9: lay out key poses
+//   bake_stage(*build, d, threads);                 // 7. stateful domains
+//   //   K9: check every named blob
+//   build->finish(d);                               // 8. the .pldn bytes
+//
+// Each stage reads the package (view()), writes what it decides into the package's
+// `baked` table (object()) and its resources (add_resource), and returns false
+// after adding its diagnostics (FD5); a failed stage stops the build. A later stage
+// reads an earlier one's results from `baked`, as a renderer reads them from the
+// package. build_package runs K1's stages in this order.
 #pragma once
 #include <cstdint>
+#include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -22,12 +37,57 @@ struct BuiltPackage {
   Hash package_hash;
 };
 
-std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Diagnostics& diagnostics);
+class PackageBuild {
+ public:
+  /// Stage 1: parses and verifies the wire container, checks the IR's structure and
+  /// every resource reference, and assigns node ids. `wire` must outlive the build:
+  /// its resources are read in place.
+  static std::optional<PackageBuild> from_wire(std::span<const std::uint8_t> wire, Diagnostics& diagnostics);
+
+  /// The package as an object tree, for a stage to write into; invalidates view().
+  schema::ScenePackageT& object();
+  /// The package packed with every default stored (repacked after object()).
+  const schema::ScenePackage& view();
+  /// Adds a resource and returns the index a ResourceRef names it by until finish(),
+  /// which sorts the resources by hash, merges equal ones and rewrites every reference.
+  std::uint32_t add_resource(std::vector<std::uint8_t> bytes);
+
+  /// Stage 8: hashes and sorts the resources, hashes the IR, lays out the container.
+  std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
+
+ private:
+  PackageBuild() = default;
+  std::unique_ptr<schema::ScenePackageT> package_;
+  std::vector<std::span<const std::uint8_t>> resources_;  // the wire's, then added ones
+  std::deque<std::vector<std::uint8_t>> owned_;            // the added resources' bytes
+  std::vector<std::uint8_t> packed_;
+  bool stale_ = true;
+};
+
+/// Stage 2: expressions and binding times (cpp/eval's validate.h), and the shape of
+/// tracks and base values (tracks.h's check_tracks).
+bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
+/// Stage 4: places every timing interval on the frame grid (timing.h); writes `baked.solved`.
+bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
+/// Stage 5: resolves tracks on `baked.solved` (tracks.h); writes `baked.resolved_from`.
+bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
+/// Stage 7: bakes every stateful domain (bake.h); writes `baked.tracks` and their
+/// resources. `threads` 0 uses the hardware's concurrency; the bytes never depend on it.
+bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);
+
+struct BuildOptions {
+  unsigned threads = 0;
+};
+
+/// K1's stages in order, from the wire to the package.
+std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Diagnostics& diagnostics,
+                                          const BuildOptions& options = {});
 
 /// Structural checks every IR buffer passes before any stage reads it (the schema
-/// version is parse_container's): the frame rate, parents before children, no empty
-/// key, expressions in topological order, the blob table sorted. Resource references are range-checked as the build
-/// rewrites them; each later stage checks the indices it reads.
+/// version is parse_container's): the frame rate (positive, a whole number of Flicks
+/// per frame, num and den at most 2^20), parents before children, no empty
+/// key, expressions in topological order, the blob table sorted. Each stage checks
+/// the indices it reads.
 bool check_structure(const schema::ScenePackage& package, Diagnostics& diagnostics);
 
 }  // namespace palladion::ir

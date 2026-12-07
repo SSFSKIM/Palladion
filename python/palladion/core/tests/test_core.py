@@ -222,3 +222,49 @@ def test_from_current_is_the_default_start() -> None:
     g = Group()
     clip = g.animate("opacity", to=0.0, during=s.beat(1))
     assert clip.start is FROM_CURRENT
+
+
+def test_a_beat_off_the_frame_grid_is_a_window() -> None:
+    f = 29_400_000  # one frame at 24 fps
+    s = Scene(fps=24)
+    b = s.beat(0.1)  # 2.4 frames: free between 2 and 3, 2.4 preferred
+    assert (b.min, b.preferred, b.max) == (2 * f, 70_560_000, 3 * f)
+    b = s.beat(0.5)  # 12 frames: fixed
+    assert (b.min, b.preferred, b.max) == (12 * f, 12 * f, 12 * f)
+    b = s.beat(0.1, min=0.05)  # an explicit bound is hard as given
+    assert (b.min, b.max) == (35_280_000, 3 * f)
+    b = s.beat(Flicks(1), max=Flicks(1))
+    assert (b.min, b.preferred, b.max) == (0, 1, 1)
+
+
+def test_a_frame_rate_without_whole_flicks_per_frame_is_refused() -> None:
+    for fps in (24, 25, 30, (24000, 1001), (30000, 1001), 60, (60000, 1001), 120, 240, 1000):
+        Scene(fps=fps)
+    for fps in (11, 0, -24, 1001, (1, 2)):
+        with pytest.raises(ValueError):
+            Scene(fps=fps)
+
+
+def test_weights_are_stored_on_the_wire_grid_or_refused() -> None:
+    s = Scene()
+    assert s.beat(1, weight=0.1).weight == round(0.1 * 65536) / 65536
+    assert s.beat(1, weight=0).weight == 0.0 and s.beat(1, weight=256).weight == 256.0
+    assert s.beat(1, weight=1 / 256).weight == 1 / 256
+    for w in (1e-6, 256.5, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            s.beat(1, weight=w)
+    with pytest.raises(TypeError):
+        s.beat(1, weight="heavy")
+
+
+def test_the_frame_rate_is_fixed_for_a_scenes_lifetime() -> None:
+    # A beat's default window is whole frames at the scene's rate, so the rate the
+    # package carries is the one the beats were made at.
+    s = Scene(fps=60)
+    s.beat(1 / 60)
+    with pytest.raises(AttributeError):
+        s.frame_rate = 24
+    with pytest.raises(AttributeError):
+        s.frame = 1
+    pkg, _ = package(s)
+    assert (pkg.FrameRate().Num(), pkg.FrameRate().Den()) == (60, 1)

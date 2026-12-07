@@ -7,12 +7,12 @@ set(_rhi_sources src/common.cpp src/frames.cpp src/vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _rhi_sources src/metal/device_mtl.mm)
 endif()
-pld_library(pld_rhi SOURCES ${_rhi_sources} DEPS Vulkan::Vulkan)
+pld_library(pld_rhi SOURCES ${_rhi_sources} PUBLIC_DEPS Vulkan::Vulkan)  # public: palladion/rhi/vulkan/native.h
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(src/vulkan/device_vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)
   set_source_files_properties(src/metal/device_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(pld_rhi PUBLIC "-framework Metal" "-framework Foundation")
+  target_link_libraries(pld_rhi PUBLIC "-framework Metal" "-framework Foundation" "-framework IOSurface")
 endif()
 
 # Diagnostics (__FILE__ in assertions and checks) name paths relative to the
@@ -27,3 +27,9 @@ pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_sync_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 add_subdirectory(tests/battery)
+
+# Pass variants and the render preset (FD8): resolution and the preset key, which needs K1's schema and canonical hash.
+pld_library(pld_rhi_preset SOURCES src/preset.cpp PUBLIC_DEPS pld_rhi pld_ir)
+pld_test(pld_rhi_preset_test SOURCES tests/preset_test.cpp DEPS pld_rhi_preset)
+target_compile_options(pld_rhi_preset PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+target_compile_options(pld_rhi_preset_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")

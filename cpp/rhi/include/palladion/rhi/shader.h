@@ -29,11 +29,16 @@ struct ShaderSource {
     std::span<const ShaderEntryPoint> entryPoints;
     std::span<const ShaderGroupLayout> groups;    // groups[g] is group g
     const char* slangVersion = "";
+    // Root I6's fallback route to Metal: the module's unoptimised SPIR-V with its parameters preserved, through
+    // SPIRV-Cross, one MSL text per entry point in entryPoints order (SPIRV-Cross writes one entry point at a time).
+    // Used on a device created with DeviceOptions::spirvCrossMsl; empty for a module with no Metal target.
+    std::span<const std::string_view> mslSpirvCross;
 
     const ShaderEntryPoint* entryPoint(std::string_view name) const;
 };
 
-// The module for the device's backend. Null (and an error on the device) if the backend rejects it.
+// The module for the device's backend (on Metal, the route Caps::spirvCrossMsl names). Null (and an error on the device)
+// if the backend rejects it.
 ShaderModule* createShaderModule(Device&, const ShaderSource&);
 // The generated layout of group `group`. Null (and a message) if the module has no such group.
 BindGroupLayout* createBindGroupLayout(Device&, const ShaderSource&, uint32_t group);
