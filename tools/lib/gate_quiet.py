@@ -79,7 +79,7 @@ def parse(text: str) -> tuple[list[Window], list[str]]:
         except ValueError as e:
             problems.append(f"line {n}: {raw.strip()!r}: {e}")
             continue
-        flags = " ".join(t for t in why.split() if not t.startswith("lanes="))  # lanes= is the coordinator's
+        flags = re.sub(r"lanes=[^\s)\]]*", "", why)  # the coordinator's note, not read
         windows.append(Window(line, start, end, bool(NICED_OK.search(flags))))
     return windows, problems
 

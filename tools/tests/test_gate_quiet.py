@@ -93,8 +93,9 @@ def test_the_gate_reads_the_hosts_quiet_file_and_reports_a_bad_line(checkout, tm
 
 
 def test_niced_ok_inside_the_lanes_note_does_not_count():
-    [w], _ = gate_quiet.parse("10:00Z 11:00Z release lanes=host,niced-ok\n")
-    assert not w.niced_ok
+    ws, _ = gate_quiet.parse("10:00Z 11:00Z release lanes=host,niced-ok\n10:00Z 11:00Z (lanes=host,niced-ok)\n"
+                             "10:00Z 11:00Z niced-ok lanes=host\n")
+    assert [w.niced_ok for w in ws] == [False, False, True]
 
 
 def test_a_window_that_begins_while_a_job_waits_for_its_slot_holds_it(tmp_path, monkeypatch):
@@ -135,3 +136,22 @@ def test_a_quiet_file_that_cannot_be_read_fails_the_job(checkout, tmp_path):
     write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
     r, status, rd = run(checkout, tmp_path, "x")
     assert status == {("x", "a"): "fail"}, r.stdout + r.stderr
+
+
+def test_a_job_with_a_timed_entry_keeps_its_other_entries_niced(checkout, tmp_path):
+    import os
+    from test_gate import HOSTS, run
+    write(checkout, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "mixed"
+        hosts = ["a"]
+        run = 'sh -c "ps -o nice= -p \\$\\$" > "$PALLADION_ARTIFACTS/untimed.txt"'
+        [[job]]
+        name = "mixed"
+        hosts = ["a"]
+        timed = true
+        run = 'true'
+    """)
+    r, status, rd = run(checkout, tmp_path, "mixed")
+    assert int((rd / "a/mixed/artifacts/untimed.txt").read_text()) == max(os.nice(0), 10), r.stdout + r.stderr
