@@ -307,6 +307,10 @@ public:
 
     // Timestamps written by submissions that have completed, in nanoseconds on one monotonic GPU clock.
     virtual bool readTimestamps(std::span<uint64_t> outNanoseconds) = 0;
+    // The same for indices [first, first + out.size()). Native backends hold kMaxTimestampIndex indices, so several
+    // frames in flight can each own a range (rhi-caps).
+    static constexpr uint32_t kMaxTimestampIndex = 1024;
+    virtual bool readTimestamps(uint32_t first, std::span<uint64_t> outNanoseconds) { return first == 0 && readTimestamps(outNanoseconds); }
 
     virtual MemoryStats memoryStats() = 0;
     // Number of validation or device errors the backend observed so far (Vulkan validation layer messages,

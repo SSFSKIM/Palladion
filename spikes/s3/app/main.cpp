@@ -12,6 +12,7 @@
 #include "renderer/s1_overlay.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <sys/stat.h>
 
@@ -79,6 +80,13 @@ int cmdRender(int argc, char** argv) {
     opt.abufNodeBytes = uint64_t(atof(app::argValue(argc, argv, "--abuf-mib", "0")) * 1048576.0);
     opt.abufBands = uint32_t(atoi(app::argValue(argc, argv, "--bands", "1")));
     opt.edgeFraction = float(atof(app::argValue(argc, argv, "--edge-fraction", "1.0")));
+    // rhi-caps: --no-gpu-timing, --coarse-timing, --inflight F (frames in flight through submitFrame/finishFrame, F <= 4)
+    opt.gpuTiming = !app::argFlag(argc, argv, "--no-gpu-timing");
+    opt.coarseTiming = app::argFlag(argc, argv, "--coarse-timing");
+    const uint32_t inflight = uint32_t(atoi(app::argValue(argc, argv, "--inflight", "0")));
+    const bool noHash = app::argFlag(argc, argv, "--no-hash");   // throughput runs: no 16 MB byte-wise hash per frame on the CPU
+    if (inflight > 4) { fprintf(stderr, "--inflight is at most 4\n"); return 2; }
+    opt.framesInFlight = std::max(1u, inflight);
     uint32_t first = 0, count = 1, stride = 1;
     sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
     uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "1")));
@@ -109,15 +117,13 @@ int cmdRender(int argc, char** argv) {
     std::map<std::string, Spread> phase;
     Spread gpu, wall;
     bool ok = true;
-    for (uint32_t rep = 0; rep < repeat; ++rep) {
-        for (uint32_t k = 0; k < count; ++k) {
-            uint32_t frame = first + k * stride;
-            if (frame >= list.header.frameCount) break;
-            FrameOutput out;
-            FrameStats st;
-            bool fine = r.renderFrame(frame, out, st);
-            ok = ok && fine && r.ok();
-            if (!r.ok()) break;
+    // Throughput: frames handed out per second of wall clock over repeats >= 1 (the per-frame work below, hashing and
+    // the stats line, included). With --inflight the pipeline is drained before the clock starts.
+    double tStart = 0;
+    uint32_t timedFrames = 0;
+    auto nowMs = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    auto report = [&](uint32_t rep, uint32_t frame, FrameOutput& out, FrameStats& st) {
+            if (rep > 0) timedFrames++;
             std::string phases;
             for (auto& [name, ms] : st.gpuMs) {
                 char b[96];
@@ -136,7 +142,7 @@ int cmdRender(int argc, char** argv) {
                      tag.c_str(), dev->caps().backend.c_str(), syncName(dopt.sync), variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, rep, frame, st.gpuMsTotal,
                      st.wallMs, phases.c_str(), st.layersRendered, st.maxDepthComplexity, int(st.peelCapExceeded), st.edgePixels, int(st.edgeOverflow), st.abufNodes,
                      st.abufBands, st.abufRetries, st.submits, ms.peakTextureBytes, ms.peakBufferBytes, ms.driverBytes, dev->errorCount(),
-                     fnv(out.rgba8.data(), out.rgba8.size()), fnv(out.entity.data(), out.entity.size() * 4));
+                     noHash ? 0 : fnv(out.rgba8.data(), out.rgba8.size()), noHash ? 0 : fnv(out.entity.data(), out.entity.size() * 4));
             puts(line);
             if (sf) { fputs(line, sf); fputc('\n', sf); }
             if (st.peelCapExceeded) printf("PEEL_CAP_EXCEEDED frame=%u cap=%u depthComplexity=%u\n", frame, o.layerCap, st.maxDepthComplexity);
@@ -159,7 +165,47 @@ int cmdRender(int argc, char** argv) {
                     }
                 }
             }
+    };
+    if (!inflight) {
+        for (uint32_t rep = 0; rep < repeat; ++rep) {
+            if (rep == 1) tStart = nowMs();
+            for (uint32_t k = 0; k < count; ++k) {
+                uint32_t frame = first + k * stride;
+                if (frame >= list.header.frameCount) break;
+                FrameOutput out;
+                FrameStats st;
+                bool fine = r.renderFrame(frame, out, st);
+                ok = ok && fine && r.ok();
+                if (!r.ok()) break;
+                report(rep, frame, out, st);
+            }
         }
+    } else {
+        std::vector<std::pair<uint32_t, uint32_t>> order;   // (rep, frame) of the submitted frames, oldest first
+        auto finishOne = [&] {
+            FrameOutput out;
+            FrameStats st;
+            bool fine = r.finishFrame(out, st);
+            ok = ok && fine && r.ok();
+            report(order.front().first, order.front().second, out, st);
+            order.erase(order.begin());
+        };
+        for (uint32_t rep = 0; rep < repeat && ok; ++rep) {
+            if (rep == 1) { while (r.framesPending()) finishOne(); tStart = nowMs(); }
+            for (uint32_t k = 0; k < count && ok; ++k) {
+                uint32_t frame = first + k * stride;
+                if (frame >= list.header.frameCount) break;
+                if (r.framesPending() == inflight) finishOne();
+                if (!r.submitFrame(frame)) { ok = false; break; }
+                order.push_back({rep, frame});
+            }
+        }
+        while (r.framesPending()) finishOne();
+    }
+    if (timedFrames && tStart > 0) {
+        double ms = nowMs() - tStart;
+        printf("THROUGHPUT technique=%s %ux%u steps=%u inflight=%u frames=%u wallMs=%.1f fps=%.2f\n", techniqueName(o.technique), o.width, o.height, o.steps, inflight,
+               timedFrames, ms, 1000.0 * timedFrames / ms);
     }
     if (sf) fclose(sf);
     if (gpu.n) {

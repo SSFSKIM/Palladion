@@ -116,7 +116,7 @@ void Renderer::createStatic() {
     const BindGroupLayoutEntry ovEntries[] = {{0, kStageVertex | kStageFragment, BindingType::StorageBufferReadOnly}};
     lOverlay_ = dev_->createBindGroupLayout({ovEntries, "overlay"});
 
-    slots_.resize(opt_.steps);
+    slots_.resize(opt_.steps * std::max(1u, opt_.framesInFlight));   // frame slot k uses slots_[k*steps, (k+1)*steps)
     uint32_t nOv = std::max(1u, L.header.overlayCount);
     for (auto& s : slots_) {
         s.ubo = newBuffer({sizeof(StepUniforms), kBufUniform | kBufCopyDst, "step"});
@@ -415,8 +415,12 @@ void Renderer::drawList(RenderPass* p, bool translucent) {
 }
 
 void Renderer::mark(CommandEncoder* e, const char* phase) {
-    if (!dev_->caps().timestamps) return;
-    e->writeTimestamp(tsNext_);
+    if (!dev_->caps().timestamps || !opt_.gpuTiming) return;
+    if (opt_.coarseTiming) {   // one phase per submission: from its first mark to its closing mark
+        if (phase && !openPhase_.empty()) return;
+        if (phase) phase = "frame";
+    }
+    e->writeTimestamp(tsBase_ + tsNext_);
     if (!openPhase_.empty()) phases_.push_back({openPhase_, openIndex_, tsNext_});
     openPhase_ = phase ? phase : "";
     openIndex_ = tsNext_;
@@ -426,7 +430,7 @@ void Renderer::mark(CommandEncoder* e, const char* phase) {
 void Renderer::collectTimes(FrameStats& stats) {
     if (dev_->caps().timestamps && tsNext_ > 0) {
         std::vector<uint64_t> ts(tsNext_);
-        if (dev_->readTimestamps(ts)) {
+        if (dev_->readTimestamps(tsBase_, ts)) {
             for (const Phase& ph : phases_) {
                 if (!ts[ph.begin] || !ts[ph.end] || ts[ph.end] < ts[ph.begin]) continue;
                 double ms = double(ts[ph.end] - ts[ph.begin]) * 1e-6;
@@ -820,7 +824,7 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
         mark(e, nullptr);
         SubmitSerial serial = dev_->submit(e);
         stats.submits++;
-        if (mustWait || dev_->caps().timestamps) {
+        if (mustWait || (dev_->caps().timestamps && opt_.gpuTiming)) {
             dev_->wait(serial);
             collectTimes(stats);
         }

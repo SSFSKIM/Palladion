@@ -40,6 +40,10 @@ struct RenderOptions {
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
     bool keepFloat = false;        // read back the resolved (O3,W3), S3 and the unresolved-pixel index of the last step
     const S1Capture* s1Overlay = nullptr;   // Screen overlay = S1's Tier-0 resolve of this capture instead of the list's overlay items
+    // rhi-caps: GPU timing and frames in flight.
+    bool gpuTiming = true;         // timestamps (renderFrame then waits for every submission to read them)
+    bool coarseTiming = false;     // one timestamp pair per submission instead of one per phase (phase "frame")
+    uint32_t framesInFlight = 1;   // slots for submitFrame/finishFrame (renderer/inflight.cpp)
 };
 
 struct FrameStats {
@@ -72,6 +76,14 @@ public:
     bool ok() const { return ok_; }
     // Renders one frame of the list. Returns false on a backend error.
     bool renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats);
+    // Several frames in flight on one queue (rhi-caps, renderer/inflight.cpp). submitFrame records and submits a frame
+    // into the next of RenderOptions::framesInFlight slots without waiting for it, except where the technique must read
+    // a GPU result mid-frame (the layer count of exact peeling); the A-buffer's node budget is checked when the frame
+    // finishes and an overflowed frame is rendered again by renderFrame. finishFrame completes the oldest submitted
+    // frame. Plain peeling (exact or capped) and the two A-buffers.
+    bool submitFrame(uint32_t frame);
+    bool finishFrame(FrameOutput& out, FrameStats& stats);
+    uint32_t framesPending() const { return uint32_t(pending_.size()); }
     const RenderOptions& options() const { return opt_; }
 
 private:
@@ -141,7 +153,20 @@ private:
     rhi::ComputePipeline* pScreenS1_ = nullptr;
     rhi::Buffer* edgeRead_ = nullptr;
 
+    // frames in flight (inflight.cpp)
+    struct FlightSlot {
+        rhi::Buffer *finalRead = nullptr, *entityRead = nullptr;
+        std::vector<rhi::Buffer*> stepRead;    // per step: the small readback words of that step
+        std::vector<Phase> phases;
+        uint32_t timestamps = 0;
+    };
+    struct Pending { uint32_t frame, slot, bands; rhi::SubmitSerial serial; FrameStats stats; double t0; };
+    std::vector<FlightSlot> flight_;
+    std::vector<Pending> pending_;
+    uint32_t nextSlot_ = 0;
+
     std::vector<Phase> phases_;
+    uint32_t tsBase_ = 0;          // first timestamp index of the frame being recorded (frames in flight own ranges)
     uint32_t tsNext_ = 0;
     std::string openPhase_;
     uint32_t openIndex_ = 0;

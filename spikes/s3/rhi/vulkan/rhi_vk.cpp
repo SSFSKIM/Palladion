@@ -192,7 +192,6 @@ struct VkEncoderImpl final : CommandEncoder {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkRenderPassImpl rp;
     VkComputePassImpl cp;
-    bool timestampsReset = false;
     bool derived = false;        // SyncMode::Derived (or Fences, which Vulkan implements the same way)
     bool hostReadPending = false;   // a readback buffer was written: needs a host-read barrier before submission
     vksync::Batch batch;
@@ -334,7 +333,7 @@ struct VkEncoderImpl final : CommandEncoder {
     void writeTimestamp(uint32_t index) override;
 };
 
-constexpr uint32_t kMaxTimestamps = 256;
+constexpr uint32_t kMaxTimestamps = Device::kMaxTimestampIndex;
 
 class VkDeviceImpl final : public Device {
 public:
@@ -1045,10 +1044,11 @@ public:
     const void* mapRead(Buffer* b) override { return static_cast<VkBufferImpl*>(b)->mapped; }
     void unmap(Buffer*) override {}
 
-    bool readTimestamps(std::span<uint64_t> out) override {
-        if (!tsPool) return false;
+    bool readTimestamps(std::span<uint64_t> out) override { return readTimestamps(0, out); }
+    bool readTimestamps(uint32_t first, std::span<uint64_t> out) override {
+        if (!tsPool || first + out.size() > kMaxTimestamps) return false;
         std::vector<uint64_t> raw(out.size() * 2);
-        VkResult r = vkGetQueryPoolResults(dev, tsPool, 0, uint32_t(out.size()), raw.size() * 8, raw.data(), 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        VkResult r = vkGetQueryPoolResults(dev, tsPool, first, uint32_t(out.size()), raw.size() * 8, raw.data(), 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         if (r != VK_SUCCESS && r != VK_NOT_READY) return false;
         for (size_t i = 0; i < out.size(); ++i) out[i] = raw[2 * i + 1] ? uint64_t(double(raw[2 * i]) * tsPeriodNs) : 0;
         return true;
@@ -1195,10 +1195,8 @@ void VkComputePassImpl::end() { if (!enc->derived) enc->fullBarrier(); }
 
 void VkEncoderImpl::writeTimestamp(uint32_t index) {
     if (!dev->tsPool || index >= kMaxTimestamps) return;
-    if (!timestampsReset) {
-        vkCmdResetQueryPool(cmd, dev->tsPool, 0, kMaxTimestamps);
-        timestampsReset = true;
-    }
+    // Each query is reset just before it is written, so frames in flight can own disjoint ranges of the pool.
+    vkCmdResetQueryPool(cmd, dev->tsPool, index, 1);
     vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, dev->tsPool, index);
 }
 

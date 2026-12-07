@@ -41,7 +41,8 @@ namespace rhi {
 namespace {
 
 constexpr NSUInteger kVertexSlotBase = 20;     // argument-table buffer slots 20.. hold vertex buffers; 0..3 hold bind groups
-constexpr NSUInteger kMaxTimestamps = 256;
+constexpr NSUInteger kTimestampsPerHeap = 256;   // one counter heap per range of 256 indices (frames in flight own one each)
+constexpr NSUInteger kTimestampHeaps = Device::kMaxTimestampIndex / kTimestampsPerHeap;
 constexpr uint64_t kBindArenaBytes = 4u << 20;
 
 MTLPixelFormat toMtl(Format f) {
@@ -184,7 +185,6 @@ struct MtlEncoderImpl final : CommandEncoder {
     id<MTL4CommandAllocator> allocator;
     MtlRenderPassImpl rp;
     MtlComputePassImpl cp;
-    bool timestampsInvalidated = false;
     SyncMode sync = SyncMode::Full;
     mtlsync::Batch batch;
     uint64_t pass = 0;   // SyncMode::Fences: id of the pass being encoded
@@ -256,7 +256,8 @@ public:
     id<MTLResidencySet> residency;
     bool residencyDirty = false;
     id<MTLSharedEvent> event;
-    id<MTL4CounterHeap> tsHeap;
+    id<MTL4CounterHeap> tsHeap;      // == tsHeaps[0]
+    id<MTL4CounterHeap> tsHeaps[kTimestampHeaps];
     double tsNsPerTick = 1.0;
     id<MTLBuffer> bindArena;
     uint64_t bindArenaUsed = 0;
@@ -297,8 +298,12 @@ public:
 
         MTL4CounterHeapDescriptor* hd = [MTL4CounterHeapDescriptor new];
         hd.type = MTL4CounterHeapTypeTimestamp;
-        hd.count = kMaxTimestamps;
-        tsHeap = [device newCounterHeapWithDescriptor:hd error:&err];
+        hd.count = kTimestampsPerHeap;
+        for (NSUInteger i = 0; i < kTimestampHeaps; ++i) {
+            tsHeaps[i] = [device newCounterHeapWithDescriptor:hd error:&err];
+            [tsHeaps[i] invalidateCounterRange:NSMakeRange(0, kTimestampsPerHeap)];
+        }
+        tsHeap = tsHeaps[0];
         uint64_t freq = [device queryTimestampFrequency];
         tsNsPerTick = freq ? 1e9 / double(freq) : 1.0;
 
@@ -677,9 +682,14 @@ public:
     const void* mapRead(Buffer* b) override { return static_cast<MtlBufferImpl*>(b)->buf.contents; }
     void unmap(Buffer*) override {}
 
-    bool readTimestamps(std::span<uint64_t> out) override {
-        if (!tsHeap) return false;
-        NSData* data = [tsHeap resolveCounterRange:NSMakeRange(0, out.size())];
+    bool readTimestamps(std::span<uint64_t> out) override { return readTimestamps(0, out); }
+    // A range lies in one heap. The heap is invalidated once read: invalidation is immediate on the CPU timeline
+    // and needs the heap idle, which it is once the submissions that wrote it have completed.
+    bool readTimestamps(uint32_t first, std::span<uint64_t> out) override {
+        if (!tsHeap || first % kTimestampsPerHeap + out.size() > kTimestampsPerHeap || first / kTimestampsPerHeap >= kTimestampHeaps) return false;
+        id<MTL4CounterHeap> heap = tsHeaps[first / kTimestampsPerHeap];
+        NSData* data = [heap resolveCounterRange:NSMakeRange(first % kTimestampsPerHeap, out.size())];
+        [heap invalidateCounterRange:NSMakeRange(0, kTimestampsPerHeap)];
         NSUInteger entry = [device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp];
         if (!data || data.length < entry * out.size()) return false;
         const uint8_t* bytes = static_cast<const uint8_t*>(data.bytes);
@@ -814,12 +824,8 @@ id<MTL4ComputeCommandEncoder> MtlEncoderImpl::blitEncoder() {
 }
 
 void MtlEncoderImpl::writeTimestamp(uint32_t index) {
-    if (!dev->tsHeap || index >= kMaxTimestamps) return;
-    if (!timestampsInvalidated) {
-        [dev->tsHeap invalidateCounterRange:NSMakeRange(0, kMaxTimestamps)];
-        timestampsInvalidated = true;
-    }
-    [cmd writeTimestampIntoHeap:dev->tsHeap atIndex:index];
+    if (!dev->tsHeap || index >= kTimestampHeaps * kTimestampsPerHeap) return;
+    [cmd writeTimestampIntoHeap:dev->tsHeaps[index / kTimestampsPerHeap] atIndex:index % kTimestampsPerHeap];
 }
 
 } // namespace
