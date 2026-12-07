@@ -425,7 +425,9 @@ class Materializer:
             "speech": row.speech, "inputs": [i.as_json() for i in call.inputs],
         }
         try:
-            push(self.store, self.remote, dict.fromkeys(ids))
+            # The blobs this push created, as opposed to found present: the remote is shared, so
+            # only these could ever be called this delivery's own.
+            receipt["uploaded"] = [i for i in dict.fromkeys(ids) if self.remote.push_blob(i, self.store.get(i))]
             faults.point("push:after")
             self.remote.put_object(receipt_key(row.project, row.scene, row.asset, row.client_request_id), dump_bytes(receipt))
             faults.point("receipt:after")

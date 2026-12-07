@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from conftest import PACKAGE
 from helpers import Env, manifest, outcomes
-from r2 import delete_run_keys, salted_png, salted_video
+from r2 import delete_run_keys, delivered_by_this_run, salted_png, salted_video
 
 from palladion_materializer.adapters.http import request
 from palladion_materializer.blobstore.remote import blob_key, open_remote, receipt_key
@@ -85,7 +85,7 @@ def wrangler_delete(bucket: str, key: str) -> None:
 def forget_relay(cid: str) -> None:
     """Delete what the relay holds for a client id (it is no lock entry's)."""
     rec = relay().deliveries(cid)
-    keys = [d["key"] for d in rec["deliveries"]] + [f"expect/{cid}.json", f"pending/{cid}.json"]
+    keys = [d["key"] for d in rec["deliveries"] + rec["owed"]] + [f"expect/{cid}.json"]
     if rec.get("archive"):
         keys += [f"content/{cid}", f"archive/{cid}.json"]
     for k in keys:
@@ -104,7 +104,6 @@ def real(tmp_path):
     env = Env(tmp_path / "host", remote="s3://palladion-blobs", extra_env=extra)
     env.home.mkdir(parents=True)
     (env.home / "config.json").write_text(json.dumps({"accounts": {"openrouter": "main"}}))
-    env.extra_blobs = []  # blobs whose content is unique to this run (tests/r2.py), beside what providers delivered
     env.inputs_salted = False  # True once every conditioning source the test used is salted
     remote = open_remote({"kind": "s3", "bucket": "palladion-blobs", "region": "auto",
                           "endpoint_file": str(files["PALLADION_S3_ENDPOINT_FILE"]),
@@ -112,10 +111,9 @@ def real(tmp_path):
                           "secret_access_key_file": str(files["PALLADION_S3_SECRET_ACCESS_KEY_FILE"])})
     try:
         yield env
-        keys = [blob_key(b) for b in env.extra_blobs]
+        keys = []
         for r in env.rows():
-            if r["blob"]:  # what a provider delivered to this run
-                keys.append(blob_key(r["blob"]))
+            keys += [blob_key(b) for b in delivered_by_this_run(remote, r)]
             if env.inputs_salted:  # frozen inputs of salted sources: pushed by this run, unique to it
                 keys += [blob_key(i["blob"]) for i in json.loads(r["call"])["inputs"]]
             keys.append(receipt_key(r["project"], r["scene"], r["asset"], r["client_request_id"]))

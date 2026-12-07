@@ -57,7 +57,8 @@ class Relay:
             raise RelayError(f"relay PUT /v1/expect: HTTP {r.status}")
 
     def deliveries(self, client_id: str) -> dict:
-        """``{"expected": bool, "deliveries": [{received_at, headers, body}, ...], "archive": {...} | None}``."""
+        """``{"expected": bool, "deliveries": [{received_at, headers, body, key}, ...], "archive": {...} | None,
+        "owed": [{job, first_at, tries, ..., key}, ...]}``: ``owed`` lists hints whose archive the relay still owes."""
         r = self._call("GET", "hook", client_id)
         if r.status != 200:
             raise RelayError(f"relay GET /v1/hook: HTTP {r.status}")

@@ -137,7 +137,9 @@ def test_a_lost_call_with_no_history_item_stays_unknown_until_a_person_resolves_
 
 
 def test_two_history_items_that_could_be_the_call_leave_it_to_a_person(env, fake):
-    fake.add_item(TEXT, VOICE, "eleven_multilingual_v2", settings={"stability": 0.5})  # another call, same text
+    # Another call, same text, inside this call's window (stamped "now", it fell before the
+    # submission whenever the clock's second turned in between, and the call was bound).
+    fake.add_item(TEXT, VOICE, "eleven_multilingual_v2", at=time.time() + 5, settings={"stability": 0.5})
     fake.faults["drop"] = True  # created, reply lost
     m, lock = env.checkout("a", manifest(narr()))
     assert outcomes(env.materialize(m, lock))["narr/intro"]["code"] == "UNKNOWN_PENDING_RECONCILE"

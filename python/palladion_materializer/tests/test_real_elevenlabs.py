@@ -33,8 +33,8 @@ NUMBERS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine
 def nonce() -> str:
     """Five spoken numbers (3.2 million choices): the text, so the audio and its alignment, are this run's alone.
 
-    Same text and seed gave the same alignment bytes on two runs (measured), and the
-    bucket's clean-up deletes only content unique to the run (``tests/r2.py``).
+    Same text and seed gave the same alignment bytes on two runs (measured); fresh text makes
+    this run's push create its blobs, which the bucket's clean-up then may delete (``tests/r2.py``).
     """
     return " ".join(random.choice(NUMBERS) for _ in range(5))
 
@@ -54,10 +54,7 @@ def speech_env(real):  # noqa: F811
     real.extra_env["PALLADION_ELEVENLABS_KEY_FILE"] = str(secret("ELEVENLABS_API_KEY"))
     (real.home / "config.json").write_text(json.dumps({"accounts": {"openrouter": "main", "elevenlabs": "studio"}}))
     real.credits_before = credits_used()
-    yield real
-    for r in real.rows():  # the alignment blob was pushed too; unique to the run (the text carries a nonce)
-        if r["speech"]:
-            real.extra_blobs.append(json.loads(r["speech"])["alignment_blob"])
+    yield real  # the `real` fixture's clean-up deletes the audio and alignment blobs this run's push created
     report = json.loads(real.cli("ledger", "report").stdout or "[]")
     evidence(test="ledger-report", report=report, credits_before=real.credits_before, credits_after=credits_used())
 

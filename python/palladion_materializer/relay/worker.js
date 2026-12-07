@@ -6,7 +6,8 @@
 // Cloudflare). Layout:
 //   expect/<cid>.json        {at[, refuse_until]}: a callback is expected
 //   hooks/<cid>/<NN>.json    {received_at, headers, body[, answered]}: delivery slot NN (00..49)
-//   pending/<cid>.json       {job, first_at, tries, last_at[, gave_up_at]}: an archive still owed
+//   pending/<cid>/<job>.json {job, first_at, tries, last_at[, gave_up_at]}: a completion hint whose
+//                            archive is still owed (one per job id named by a stored delivery)
 //   content/<cid>            the archived result
 //   archive/<cid>.json       {job, session_id, size, sha256, cost, archived_at}
 //
@@ -18,21 +19,25 @@
 //                                   `urls` removed) once the write resolved; a completion
 //                                   is answered 200 only once its result is archived, else 503
 //                                   (the delivery stays recorded and the sender retries)
-//   GET  /v1/hook/<cid>     bearer  {expected, deliveries, archive}; a delivery names its object `key`
+//   GET  /v1/hook/<cid>     bearer  {expected, deliveries, archive, owed}; a delivery and an owed
+//                                   record name their object `key`
 //   GET  /v1/content/<cid>  bearer  the archived result, or 404
 //   GET  /v1/health         none    200
 //
-// Archive: for a completion callback on an expected id the Worker records the archive
-// it owes (pending/) before answering, confirms the job with OpenRouter (/generation?id=
-// echoes the client id as session_id), fetches the result into R2 and records the
-// confirmation. Provider URLs are built from the validated job id; a URL the callback
-// carries is never followed. Owed archives are retried by the sender's own retries, on
-// an authenticated read, and by a cron trigger until OpenRouter's retention has passed,
-// so none depends on the materializer coming back.
+// Archive: for a completion callback on an expected id the Worker stores the delivery,
+// records the archive it owes for that (client id, job id) before answering, confirms the
+// job with OpenRouter (/generation?id= echoes the client id as session_id), fetches the
+// result into R2 and records the confirmation. Every hint is owed on its own: an unverified
+// one posted first must not shadow the job that does confirm. Provider URLs are built from
+// the validated job id; a URL the callback carries is never followed. Owed archives are
+// retried by the sender's own retries, on an authenticated read, and by a cron trigger that
+// tries each owed job of a client id until one confirms (the rest are then dropped) or
+// OpenRouter's retention has passed, so none depends on the materializer coming back.
 //
 // Caps hold at the resource boundary: a body over MAX_BODY is refused without being
 // buffered, and a delivery takes a slot by a create-only conditional put, so concurrent
-// deliveries cannot exceed MAX_DELIVERIES or overwrite one another.
+// deliveries cannot exceed MAX_DELIVERIES or overwrite one another. A hint is owed only
+// after its delivery took a slot, so owed records per client id are bounded the same way.
 
 const CID = /^pldn-[0-9a-f]{32}$/;
 const JOB = /^gen-[A-Za-z0-9_-]{1,120}$/;
@@ -46,6 +51,7 @@ const json = (value, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const text = (body, status) => new Response(body, { status });
 const slotKey = (cid, n) => `hooks/${cid}/${String(n).padStart(2, "0")}.json`;
+const owedKey = (cid, job) => `pending/${cid}/${job}.json`;
 const createOnly = () => new Headers({ "If-None-Match": "*" });
 
 function authorized(request, env) {
@@ -92,11 +98,12 @@ async function boundedBody(request, limit) {
   return out;
 }
 
-async function deliveries(env, cid) {
+// Every object under `prefix`, parsed, with its key.
+async function records(env, prefix) {
   const out = [];
   let cursor;
   do {
-    const page = await env.BUCKET.list({ prefix: `hooks/${cid}/`, cursor });
+    const page = await env.BUCKET.list({ prefix, cursor });
     for (const o of page.objects) {
       const obj = await env.BUCKET.get(o.key);
       if (obj) out.push({ ...(await obj.json()), key: o.key });
@@ -105,6 +112,9 @@ async function deliveries(env, cid) {
   } while (cursor);
   return out;
 }
+
+const deliveries = (env, cid) => records(env, `hooks/${cid}/`);
+const owedFor = (env, cid) => records(env, `pending/${cid}/`);
 
 // Store a delivery in the first free slot; false when every slot is taken.
 async function admit(env, cid, record) {
@@ -163,16 +173,21 @@ async function archive(env, cid, job) {
     archived_at: new Date().toISOString(),
   };
   await env.BUCKET.put(`archive/${cid}.json`, JSON.stringify(record));
-  await env.BUCKET.delete(`pending/${cid}.json`);
+  await settle(env, cid);
   return record;
 }
 
-// Record that an archive is owed for `cid` (before any answer that acknowledges it).
+// The client id is archived: no other hint for it is owed any longer.
+async function settle(env, cid) {
+  for (const o of await owedFor(env, cid)) await env.BUCKET.delete(o.key);
+}
+
+// Record that an archive is owed for (`cid`, `job`) (before any answer that acknowledges it).
 async function owe(env, cid, job) {
   if (await env.BUCKET.head(`archive/${cid}.json`)) return;
   const now = new Date().toISOString();
-  await env.BUCKET.put(`pending/${cid}.json`, JSON.stringify({ job, first_at: now, tries: 0, last_at: null }),
-    { onlyIf: createOnly() }); // the first owed job stays; a repeat changes nothing
+  await env.BUCKET.put(owedKey(cid, job), JSON.stringify({ job, first_at: now, tries: 0, last_at: null }),
+    { onlyIf: createOnly() }); // a sender's repeat of the same hint changes nothing
 }
 
 async function tryArchive(env, cid, job) {
@@ -211,33 +226,43 @@ async function hook(request, env, cid) {
   const refusing = expected.refuse_until && now < new Date(expected.refuse_until);
   if (refusing) record.answered = 503;
   const job = refusing ? null : completedJob(record);
-  if (job) await owe(env, cid, job); // durable before the delivery is acknowledged
   if (!(await admit(env, cid, record))) return text("too many deliveries", 429);
+  if (job) await owe(env, cid, job); // durable before the delivery is acknowledged
   if (refusing) return text("refused for measurement", 503);
   if (job && !(await tryArchive(env, cid, job))) return text("recorded; archive pending", 503);
   return text("ok", 200);
 }
 
-// Cron: retry every owed archive until it lands or OpenRouter's retention has passed.
+// Cron: for each client id with owed archives, try its owed jobs in turn until one confirms
+// and archives (which drops the rest); a job that does not is retried on later runs until
+// OpenRouter's retention has passed.
 async function retryOwed(env) {
+  const cids = new Set();
   let cursor;
   do {
     const page = await env.BUCKET.list({ prefix: "pending/", cursor });
     for (const o of page.objects) {
-      const obj = await env.BUCKET.get(o.key);
-      if (!obj) continue;
-      const p = await obj.json();
-      if (p.gave_up_at) continue;
-      const cid = o.key.slice("pending/".length, -".json".length);
-      if (!CID.test(cid) || (await tryArchive(env, cid, p.job))) continue;
-      const now = new Date();
-      p.tries += 1;
-      p.last_at = now.toISOString();
-      if (now - new Date(p.first_at) > RETENTION_MS) p.gave_up_at = p.last_at;
-      await env.BUCKET.put(o.key, JSON.stringify(p));
+      const cid = o.key.split("/")[1];
+      if (CID.test(cid)) cids.add(cid);
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
+  for (const cid of cids) {
+    if (await env.BUCKET.head(`archive/${cid}.json`)) {
+      await settle(env, cid);
+      continue;
+    }
+    for (const p of await owedFor(env, cid)) {
+      if (p.gave_up_at) continue;
+      if (await tryArchive(env, cid, p.job)) break;
+      const { key, ...owed } = p;
+      const now = new Date();
+      owed.tries += 1;
+      owed.last_at = now.toISOString();
+      if (now - new Date(owed.first_at) > RETENTION_MS) owed.gave_up_at = owed.last_at;
+      await env.BUCKET.put(key, JSON.stringify(owed));
+    }
+  }
 }
 
 export default {
@@ -269,7 +294,7 @@ export default {
       const expected = (await env.BUCKET.head(`expect/${cid}.json`)) !== null;
       const list = expected ? await deliveries(env, cid) : [];
       const arch = expected ? await archiveFromDeliveries(env, cid, list) : null;
-      return json({ expected, deliveries: list, archive: arch });
+      return json({ expected, deliveries: list, archive: arch, owed: await owedFor(env, cid) });
     }
     if (route === "content" && request.method === "GET") {
       let obj = await env.BUCKET.get(`content/${cid}`);

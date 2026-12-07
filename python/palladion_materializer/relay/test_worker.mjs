@@ -36,16 +36,19 @@ class Bucket {
 const CID = "pldn-" + "a".repeat(32);
 const JOB = "gen-vid-1-abc";
 const VIDEO = new Uint8Array([0, 1, 2, 3, 4, 5]);
+// `session`: the client id OpenRouter echoes for a job, unless `owners` names another for it.
 let session = CID, providerCalls = [], contentFailures = 0;
+const owners = new Map();
 globalThis.fetch = async (url, init) => {
   providerCalls.push(url);
   assert.equal(init.headers.authorization, "Bearer relay-key");
-  if (url.includes("/generation?id=")) return Response.json({ data: { session_id: session, total_cost: 0.06 } });
+  const gen = url.match(/\/generation\?id=(.+)$/);
+  if (gen) return Response.json({ data: { session_id: owners.get(gen[1]) ?? session, total_cost: 0.06 } });
   if (url.endsWith("/content?index=0")) {
     if (contentFailures > 0) { contentFailures--; return new Response("busy", { status: 503 }); }
     return new Response(VIDEO);
   }
-  if (url.includes(`/videos/${JOB}`)) return Response.json({ status: "completed", usage: { cost: 0.06 } });
+  if (url.includes("/videos/gen-")) return Response.json({ status: "completed", usage: { cost: 0.06 } });
   return new Response("no", { status: 404 });
 };
 
@@ -97,7 +100,7 @@ contentFailures = 1;
 await call("PUT", "/v1/expect/" + late);
 assert.equal((await call("POST", "/v1/hook/" + late, { auth: false, body: completion })).status, 503);
 assert.deepEqual(keys(`hooks/${late}/`).length, 1);
-assert.deepEqual(keys("pending/"), [`pending/${late}.json`]);
+assert.deepEqual(keys("pending/"), [`pending/${late}/${JOB}.json`]);
 assert.equal(env.BUCKET.m.has(`archive/${late}.json`), false);
 await scheduled();
 assert.equal(env.BUCKET.m.has(`archive/${late}.json`), true);
@@ -111,12 +114,35 @@ await call("PUT", "/v1/expect/" + old);
 contentFailures = 2;
 session = old;
 assert.equal((await call("POST", "/v1/hook/" + old, { auth: false, body: completion })).status, 503);
-const owed = JSON.parse(env.BUCKET.m.get(`pending/${old}.json`));
+const oldKey = `pending/${old}/${JOB}.json`;
+const owed = JSON.parse(env.BUCKET.m.get(oldKey));
 owed.first_at = new Date(Date.now() - 27 * 3600 * 1000).toISOString();
-env.BUCKET.m.set(`pending/${old}.json`, JSON.stringify(owed));
+env.BUCKET.m.set(oldKey, JSON.stringify(owed));
 await scheduled();
-assert.ok(JSON.parse(env.BUCKET.m.get(`pending/${old}.json`)).gave_up_at);
+assert.ok(JSON.parse(env.BUCKET.m.get(oldKey)).gave_up_at);
 contentFailures = 0;
+env.BUCKET.m.delete(oldKey); // keep later checks of pending/ about their own ids
+
+// An unrelated hint posted first does not shadow the right one: each hint is owed on its
+// own, and the cron tries them in turn until one confirms, then drops the rest.
+const order = "pldn-" + "2".repeat(32);
+const STRAY = "gen-unrelated-1";
+owners.set(STRAY, "pldn-" + "3".repeat(32));
+session = order;
+await call("PUT", "/v1/expect/" + order);
+const stray = JSON.stringify({ type: "video.generation.completed", data: { id: STRAY, status: "completed" } });
+assert.equal((await call("POST", "/v1/hook/" + order, { auth: false, body: stray })).status, 503);
+contentFailures = 1; // the right completion is stored, but its archive fails when it arrives
+assert.equal((await call("POST", "/v1/hook/" + order, { auth: false, body: completion })).status, 503);
+assert.deepEqual(keys(`pending/${order}/`).sort(), [`pending/${order}/${STRAY}.json`, `pending/${order}/${JOB}.json`].sort());
+await scheduled();
+const orderArchive = JSON.parse(env.BUCKET.m.get(`archive/${order}.json`));
+assert.equal(orderArchive.job, JOB);
+assert.equal(orderArchive.session_id, order);
+assert.deepEqual(keys(`pending/${order}/`), []);
+const orderRead = await (await call("GET", "/v1/hook/" + order)).json();
+assert.deepEqual(orderRead.owed, []);
+assert.equal(orderRead.deliveries.length, 2);
 
 // A hint for another request is not archived; a later authenticated read retries the archive.
 const other = "pldn-" + "b".repeat(32);

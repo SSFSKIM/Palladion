@@ -225,7 +225,7 @@ class _RelayHandler(_Handler):
             return self._send(401, "unauthorized")
         if route == "hook":
             return self._send(200, {"expected": cid in s.expected, "deliveries": s.deliveries.get(cid, []),
-                                    "archive": s.archive.get(cid)})
+                                    "archive": s.archive.get(cid), "owed": []})
         if route == "content":
             if cid in s.content:
                 return self._send(200, s.content[cid], {"Content-Type": "video/mp4"})

@@ -22,7 +22,7 @@ from palladion_materializer.formats import dump_bytes, load_manifest
 
 from conftest import FIXTURE
 from helpers import Env, image, outcomes, tree
-from r2 import delete_run_keys
+from r2 import delete_run_keys, delivered_by_this_run
 
 pytestmark = pytest.mark.real
 
@@ -69,6 +69,31 @@ def test_round_trip_and_a_presigned_fetch(tmp_path, r2):
     assert remote.has_blob(blob) is None
 
 
+def test_a_blob_put_is_create_only_and_says_whether_it_created(tmp_path, r2, monkeypatch):
+    """R2 honours ``If-None-Match: *`` on a put: an object another writer stored after the
+    presence check is reported as found, not created, and left as it was."""
+    remote, _ = r2
+    a = BlobStore(tmp_path / "a")
+    mine, theirs = (a.put_bytes(b"palladion c6 create-only\n" + os.urandom(4096)) for _ in range(2))
+    keys = [blob_key(mine), blob_key(theirs)]
+    try:  # random bytes: both keys are created by this test, so this test may delete them
+        assert remote.push_blob(mine, a.get(mine)) is True
+        assert remote.push_blob(mine, a.get(mine)) is False
+        real_confirmed, seen = remote._confirmed, []
+
+        def race(key, size, digest):  # absent at the check; another writer lands before the put
+            if not seen:
+                seen.append(key)
+                remote.client.put_object(Bucket=BUCKET, Key=key, Body=a.get(theirs).read_bytes())
+                return False
+            return real_confirmed(key, size, digest)
+
+        monkeypatch.setattr(remote, "_confirmed", race)
+        assert remote.push_blob(theirs, a.get(theirs)) is False and seen == [keys[1]]
+    finally:
+        delete_run_keys(remote, keys)
+
+
 def test_fresh_clone_restores_the_fixture_from_r2(tmp_path, r2):
     remote, files = r2
     extra = {
@@ -94,6 +119,8 @@ def test_fresh_clone_restores_the_fixture_from_r2(tmp_path, r2):
         assert len(clone.calls()) == 1
         after = tree(lock)
         assert {k: after[k] for k in committed} == committed
+        # A fresh output: the delivery's create-only push created it, and its receipt says so.
+        assert [delivered_by_this_run(remote, r) for r in rows] == [[rows[0]["blob"]]]
     finally:  # the mock's candidate depends on its fresh client id, so it and its receipt are this run's alone
         delete_run_keys(remote, [blob_key(r["blob"]) for r in rows if r["blob"]]
                         + [receipt_key(r["project"], r["scene"], r["asset"], r["client_request_id"]) for r in rows])
