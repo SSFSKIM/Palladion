@@ -12,30 +12,6 @@ using namespace tier0_test;
 
 namespace {
 
-// Overlapping translucent polygons, curves, even-odd stars and thin slivers, enough of them to
-// overflow the fragment slots somewhere.
-Scene busy_scene() {
-  Scene s(301, 157);  // not a multiple of any tile width
-  Rng rng{2026};
-  for (int k = 0; k < 160; ++k) {
-    Point c{rng.range(-10, 311), rng.range(-10, 167)};
-    Path p;
-    p.move_to(c);
-    int nv = 2 + int(rng.next() * 6);
-    for (int v = 0; v < nv; ++v) {
-      Point q{c.x + rng.range(-40, 40), c.y + rng.range(-40, 40)};
-      if (v % 3 == 1) p.cubic_to({c.x + rng.range(-40, 40), c.y + rng.range(-40, 40)}, {q.x + rng.range(-9, 9), q.y}, q);
-      else if (v % 3 == 2) p.quad_to({c.x + rng.range(-40, 40), c.y + rng.range(-40, 40)}, q);
-      else p.line_to(q);
-    }
-    p.close();
-    float a = k % 4 == 0 ? 1.f : rng.range(0.1, 0.9);
-    s.add(p, {rng.range(0, 1), rng.range(0, 1), rng.range(0, 1), a}, k % 3 ? FillRule::NonZero : FillRule::EvenOdd,
-          Affine{1, 0, 0, 1, rng.range(-0.5, 0.5), rng.range(-0.5, 0.5)});
-  }
-  return s;
-}
-
 bool same_overlay(const Overlay& a, const Overlay& b) {
   auto bytes = [](const auto& v, const auto& w) {
     return v.size() == w.size() && std::memcmp(v.data(), w.data(), v.size() * sizeof v[0]) == 0;

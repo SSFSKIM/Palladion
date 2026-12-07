@@ -1,0 +1,226 @@
+// The GPU resolve on every backend this host has, under its validation (FD2: zero errors):
+// against the CPU mirror within FD15 (colour within one code, b_s and entity identical) in every
+// mode and wide-tile width, identical across widths, Y5 from a snapshot's overlay section with one
+// step and with n, and frames in flight under derived synchronisation bit-identical to oracle mode
+// (FD7).
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "palladion/ir/snapshot.h"
+#include "palladion/render/tier0/gpu_resolve.h"
+#include "palladion/render/tier0/overlay.h"
+#include "palladion/render/tier0/resolve.h"
+#include "palladion/rhi/frames.h"
+#include "scene.h"
+#include "snapshot_scene.h"
+
+using namespace tier0_test;
+namespace rhi = palladion::rhi;
+
+namespace {
+
+bool require_gpu() {
+  const char* v = std::getenv("PALLADION_REQUIRE_GPU");
+  return v && std::string(v) == "1";
+}
+
+// The backends to test: every one built, or those named in PLD_TIER0_GPU_BACKENDS ("metal",
+// "vulkan"; on macOS ctest runs Metal and KosmicKrisp in separate processes).
+std::vector<rhi::Backend> backends() {
+  const char* only = std::getenv("PLD_TIER0_GPU_BACKENDS");
+  std::vector<rhi::Backend> out;
+  for (rhi::Backend b : rhi::builtBackends())
+    if (!only || std::string(only).find(rhi::backendName(b)) != std::string::npos) out.push_back(b);
+  return out;
+}
+
+bool required(rhi::Backend b) {
+#ifdef __APPLE__
+  return b == rhi::Backend::Metal && require_gpu();
+#else
+  return b == rhi::Backend::Vulkan && require_gpu();
+#endif
+}
+
+std::unique_ptr<rhi::Device> device(rhi::Backend b, rhi::SyncMode sync = rhi::SyncMode::Derived) {
+  rhi::DeviceOptions o;
+  o.validation = true;
+  o.sync = sync;
+  o.onError = [](const char* m) { ADD_FAILURE() << "backend error: " << m; };
+  return rhi::createDevice(b, o);
+}
+
+// Y5 of one frame, read back.
+struct Readback {
+  std::vector<uint32_t> overlay, entity;
+};
+
+Readback run(rhi::Device& dev, palladion::render::tier0::GpuResolve& gpu, std::span<const StripBuffer* const> steps) {
+  rhi::CommandEncoder* enc = dev.beginCommands();
+  GpuOutput out = gpu.record(*enc, 0, steps);
+  uint64_t ob = uint64_t(out.steps) * out.width * out.height * kY5RecordBytes, eb = uint64_t(out.width) * out.height * 4;
+  rhi::Buffer* ro = dev.createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
+  rhi::Buffer* re = dev.createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"});
+  enc->copyBufferToBuffer(out.overlay, 0, ro, 0, ob);
+  enc->copyBufferToBuffer(out.entity, 0, re, 0, eb);
+  dev.wait(dev.submit(enc));
+  Readback r;
+  r.overlay.resize(ob / 4);
+  r.entity.resize(eb / 4);
+  std::memcpy(r.overlay.data(), dev.mapRead(ro), ob);
+  std::memcpy(r.entity.data(), dev.mapRead(re), eb);
+  dev.destroy(ro);
+  dev.destroy(re);
+  return r;
+}
+
+StripBuffer strips(const DisplayList& list, Mode m, int ww) {
+  ThreadPool pool(4);
+  StripBuilder b(pool);
+  StripBuffer sb;
+  b.build(list, {m, ww, nullptr}, sb);
+  return sb;
+}
+
+Overlay mirror(const StripBuffer& sb) {
+  ThreadPool pool(4);
+  Overlay o;
+  resolve(sb, pool, o);
+  return o;
+}
+
+class GpuResolveTest : public ::testing::TestWithParam<rhi::Backend> {
+ protected:
+  void SetUp() override {
+    dev_ = device(GetParam());
+    if (!dev_) {
+      if (required(GetParam())) FAIL() << "no " << rhi::backendName(GetParam()) << " device";
+      GTEST_SKIP() << "no " << rhi::backendName(GetParam()) << " device";
+    }
+    ASSERT_TRUE(dev_->caps().validation) << "validation is not active";
+  }
+  void TearDown() override {
+    if (dev_) EXPECT_EQ(dev_->errorCount(), 0u);
+  }
+  std::unique_ptr<rhi::Device> dev_;
+};
+
+}  // namespace
+
+TEST_P(GpuResolveTest, MatchesTheMirrorInEveryModeAndWidthAndNoWidthChangesABit) {
+  GpuResolve gpu(*dev_);
+  Scene s = busy_scene();
+  for (Mode m : {Mode::Hybrid64, Mode::Analytic, Mode::Mask64}) {
+    Readback first;
+    for (int ww : {8, 16, 32, 64}) {
+      StripBuffer sb = strips(s.list, m, ww);
+      Overlay o = mirror(sb);
+      const StripBuffer* steps[] = {&sb};
+      Readback r = run(*dev_, gpu, steps);
+      MirrorDiff d = compare_with_mirror(o, r.overlay.data(), r.entity.data());
+      EXPECT_TRUE(d.within_fd15()) << mode_name(m) << " width " << ww << ": max " << d.max_code << " codes, "
+                                   << d.bs_mismatch << " b_s and " << d.entity_mismatch << " entity mismatches";
+      if (ww == 8) first = r;
+      else {
+        EXPECT_EQ(r.overlay, first.overlay) << mode_name(m) << " width " << ww;
+        EXPECT_EQ(r.entity, first.entity) << mode_name(m) << " width " << ww;
+      }
+    }
+  }
+}
+
+TEST_P(GpuResolveTest, Y5FromASnapshotWithOneStepAndWithN) {
+  GpuResolve gpu(*dev_);
+  for (int n : {1, 3}) {
+    SnapshotScene scene(16, 9);
+    for (int k = 0; k < n; ++k) populate(scene, scene.step(), float(k));
+    std::vector<uint8_t> buf = scene.pack();
+    ASSERT_TRUE(palladion::ir::validate_snapshot(buf, 3).items().empty());
+    OverlayLists lists;
+    overlay_lists(*flatbuffers::GetRoot<S::FrameSnapshot>(buf.data()), 640, 360,
+                  [&](const S::Hash256& h) { return scene.resource(h); }, kFlattenTolerance, lists);
+    ASSERT_EQ(lists.steps.size(), size_t(n));
+    std::vector<StripBuffer> sbs;
+    for (const DisplayList& l : lists.steps) sbs.push_back(strips(l, Mode::Hybrid64, 16));
+    std::vector<const StripBuffer*> steps;
+    for (const StripBuffer& sb : sbs) steps.push_back(&sb);
+    Readback r = run(*dev_, gpu, steps);
+    ASSERT_EQ(r.overlay.size(), size_t(n) * 640 * 360 * 4);
+    for (int k = 0; k < n; ++k) {
+      Overlay o = mirror(sbs[size_t(k)]);
+      MirrorDiff d = compare_with_mirror(o, r.overlay.data() + size_t(k) * 640 * 360 * 4, k == 0 ? r.entity.data() : nullptr);
+      EXPECT_TRUE(d.within_fd15()) << n << " steps, step " << k << ": max " << d.max_code << " codes, "
+                                   << d.bs_mismatch << " b_s and " << d.entity_mismatch << " entity mismatches";
+      uint64_t covered = 0;
+      for (size_t i = 0; i < size_t(640) * 360; ++i) covered += o.rgba[4 * i + 3] > 0;
+      EXPECT_GT(covered, 10000u);
+    }
+    if (n == 3) {  // the steps differ, and each record holds its own step
+      EXPECT_NE(std::memcmp(r.overlay.data(), r.overlay.data() + 640 * 360 * 4, 640 * 360 * 16), 0);
+    }
+  }
+}
+
+TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
+  // Six different frames through three slots under derived synchronisation, against the same
+  // frames one at a time on an oracle device; frame sizes change on the way, so slots regrow.
+  std::vector<Scene> scenes;
+  for (int f = 0; f < 6; ++f) scenes.push_back(busy_scene(float(f) * 3.5f));
+  std::vector<StripBuffer> sbs;
+  for (int f = 0; f < 6; ++f) {
+    DisplayList l = scenes[size_t(f)].list;
+    if (f >= 3) l.width = 333, l.height = 190;
+    sbs.push_back(strips(l, f % 2 ? Mode::Mask64 : Mode::Hybrid64, f % 3 ? 8 : 64));
+  }
+  std::vector<Readback> want;
+  {
+    auto oracle = device(GetParam(), rhi::SyncMode::Oracle);
+    ASSERT_TRUE(oracle);
+    GpuResolve gpu(*oracle);
+    for (const StripBuffer& sb : sbs) {
+      const StripBuffer* steps[] = {&sb};
+      want.push_back(run(*oracle, gpu, steps));
+    }
+    EXPECT_EQ(oracle->errorCount(), 0u);
+  }
+  GpuResolve gpu(*dev_, 3);
+  rhi::FrameSlots slots(*dev_, 3);
+  std::vector<rhi::Buffer*> ro(3), re(3);
+  std::vector<Readback> got(6);
+  for (int f = 0; f < 6; ++f) {
+    uint32_t slot = slots.acquire();
+    const StripBuffer* steps[] = {&sbs[size_t(f)]};
+    rhi::CommandEncoder* enc = dev_->beginCommands();
+    GpuOutput out = gpu.record(*enc, slot, steps);
+    uint64_t ob = uint64_t(out.width) * out.height * kY5RecordBytes, eb = uint64_t(out.width) * out.height * 4;
+    if (ro[slot]) dev_->destroy(ro[slot]), dev_->destroy(re[slot]);
+    ro[slot] = dev_->createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
+    re[slot] = dev_->createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"});
+    enc->copyBufferToBuffer(out.overlay, 0, ro[slot], 0, ob);
+    enc->copyBufferToBuffer(out.entity, 0, re[slot], 0, eb);
+    const void* po = dev_->mapRead(ro[slot]);
+    const void* pe = dev_->mapRead(re[slot]);
+    Readback* dst = &got[size_t(f)];
+    slots.release(slot, dev_->submit(enc), [dst, po, pe, ob, eb] {
+      dst->overlay.resize(ob / 4);
+      dst->entity.resize(eb / 4);
+      std::memcpy(dst->overlay.data(), po, ob);
+      std::memcpy(dst->entity.data(), pe, eb);
+    });
+  }
+  slots.drain();
+  for (rhi::Buffer* b : ro) dev_->destroy(b);
+  for (rhi::Buffer* b : re) dev_->destroy(b);
+  for (int f = 0; f < 6; ++f) {
+    EXPECT_EQ(got[size_t(f)].overlay, want[size_t(f)].overlay) << "frame " << f;
+    EXPECT_EQ(got[size_t(f)].entity, want[size_t(f)].entity) << "frame " << f;
+  }
+  EXPECT_EQ(dev_->syncCounters().fullBarriers, 0u);
+}
+
+INSTANTIATE_TEST_SUITE_P(Backends, GpuResolveTest, ::testing::ValuesIn(backends()),
+                         [](const auto& info) { return std::string(rhi::backendName(info.param)); });
