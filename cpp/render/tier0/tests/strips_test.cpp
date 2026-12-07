@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -348,5 +349,187 @@ TEST(Strips, WindingBeyondFifteenStaysCovered) {
           ASSERT_NEAR(o.rgba[4 * px + 3], want, 2.0 / 64 + 1e-6) << mode_name(m) << " pixel " << x << "," << y;
         }
       }
+  }
+}
+
+namespace {
+
+// A plot next to a pole: samples about 1e9 frame units out reach Tier 0 unclipped. Against the
+// same path clipped (in double) to a band just past the frame: every coverage within `tol`, and a
+// segment count bounded by a constant whatever the extent (a line is one segment; a curve's pieces
+// outside the view become chords, and each piece crossing it at most kMaxCurveSteps). `tol` is 0
+// for near-vertical lines (the in-frame edges are the same floats) and the flattening's error for
+// a curve.
+void expect_as_clipped(const Path& far, const Path& clipped, float tol, const char* what) {
+  Scene a(64, 48), b(64, 48);
+  a.add(Path(far), {1, 0.5f, 0.25f, 0.8f});
+  b.add(Path(clipped), {1, 0.5f, 0.25f, 0.8f});
+  for (Mode m : kModes) {
+    StripBuffer sa, sb;
+    auto t0 = std::chrono::steady_clock::now();
+    Overlay oa = render(a.list, m, 8, 2, &sa);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    Overlay ob = render(b.list, m, 8, 2, &sb);
+    float worst = 0;
+    for (size_t i = 0; i < oa.rgba.size(); ++i) {
+      ASSERT_TRUE(std::isfinite(oa.rgba[i])) << what;
+      worst = std::max({worst, std::abs(oa.rgba[i] - ob.rgba[i]), std::abs(oa.alpha_at[i] - ob.alpha_at[i])});
+    }
+    EXPECT_LE(worst, tol) << what << " " << mode_name(m);
+    EXPECT_LE(sa.stats.segments, uint64_t(4 * palladion::curve::kMaxCurveSteps)) << what << " " << mode_name(m);
+    EXPECT_EQ(sa.stats.gap_violations, 0u) << what;
+    EXPECT_LT(ms, 1000.0) << what << " " << mode_name(m);  // loose: sanitizer builds run this too
+  }
+}
+
+Point on_edge(Point a, Point b, double y) {  // the edge a-b at height y, in double
+  double t = (y - double(a.y)) / (double(b.y) - double(a.y));
+  return {float(double(a.x) + t * (double(b.x) - double(a.x))), float(y)};
+}
+
+}  // namespace
+
+TEST(Strips, APathReachingAPoleIsCoveredAsIfClippedAndCostsWhatIsOnScreen) {
+  for (float far : {1e9f, -1e9f, 1e37f}) {
+    // A wedge from inside the frame out to the pole: its legs cross the frame nearly vertically.
+    Point a{20.25f, far > 0 ? 10.5f : 37.5f}, p{20.75f, far}, q{41.3f, far}, c{40.5f, a.y};
+    const double cut = far > 0 ? 60.0 : -12.0;
+    expect_as_clipped(polygon({a, p, q, c}), polygon({a, on_edge(a, p, cut), on_edge(c, q, cut), c}), 0.f, "line");
+    // A cubic from inside out to the pole and back: within the frame its two ends are vertical
+    // lines (x = 20.25 and x = 60.5) to far below a pixel's worth of the flattening tolerance.
+    Path curve;
+    curve.move_to(a).cubic_to({20.25f, far}, {60.5f, far}, {60.5f, a.y}).close();
+    expect_as_clipped(curve, polygon({a, {20.25f, float(cut)}, {60.5f, float(cut)}, {60.5f, a.y}}), 1.f / 255.f, "cubic");
+  }
+}
+
+TEST(Strips, APathWhollyOutsideTheFrameNearAPoleLeavesNoTraceAndNoWork) {
+  Scene s(64, 48);
+  s.add(polygon({{-1e9f, -5}, {1e9f, -5}, {3, -1e9f}}), {1, 1, 1, 1});  // above the frame
+  Path curve;  // left of the frame, out to the pole and back
+  curve.move_to({-3, 10}).cubic_to({-1e9f, 1e9f}, {-1e9f, -1e9f}, {-3, 30}).close();
+  s.add(std::move(curve), {1, 1, 1, 1});
+  for (Mode m : kModes) {
+    StripBuffer sb;
+    auto t0 = std::chrono::steady_clock::now();
+    Overlay o = render(s.list, m, 8, 2, &sb);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_TRUE(sb.commands.empty()) << mode_name(m);
+    EXPECT_LE(sb.stats.segments, 64u) << mode_name(m);
+    EXPECT_TRUE(std::all_of(o.rgba.begin(), o.rgba.end(), [](float v) { return v == 0.f; })) << mode_name(m);
+    EXPECT_LT(ms, 1000.0) << mode_name(m);
+  }
+}
+
+TEST(Strips, ASegmentFromInsideTheFrameToAFarPointKeepsItsInFramePosition) {
+  // At 45 degrees, so its in-frame position depends on every bit of the far endpoint's offset.
+  for (float far : {1e9f, 1e30f}) {
+    Point a{20.5f, 40.5f}, p{20.5f + far, 40.5f - far}, c{60.25f, 40.5f};
+    expect_as_clipped(polygon({a, p, c}), polygon({a, on_edge(a, p, -12.0), on_edge(c, p, -12.0), c}), 1e-5f, "diagonal");
+  }
+}
+
+namespace {
+
+// `poly` clipped to [x0, x1] x [y0, y1] in double (Sutherland-Hodgman), then made a path.
+Path clip_polygon(std::vector<std::array<double, 2>> poly, double x0, double y0, double x1, double y1) {
+  for (int side = 0; side < 4; ++side) {
+    auto in = [&](const std::array<double, 2>& p) {
+      return side == 0 ? p[0] >= x0 : side == 1 ? p[0] <= x1 : side == 2 ? p[1] >= y0 : p[1] <= y1;
+    };
+    auto cross = [&](const std::array<double, 2>& a, const std::array<double, 2>& b) {
+      const int k = side < 2 ? 0 : 1;
+      const double v = side == 0 ? x0 : side == 1 ? x1 : side == 2 ? y0 : y1;
+      const double t = (v - a[size_t(k)]) / (b[size_t(k)] - a[size_t(k)]);
+      return std::array<double, 2>{a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])};
+    };
+    std::vector<std::array<double, 2>> out;
+    for (size_t i = 0; i < poly.size(); ++i) {
+      const auto &a = poly[i], &b = poly[(i + 1) % poly.size()];
+      if (in(a)) out.push_back(a);
+      if (in(a) != in(b)) out.push_back(cross(a, b));
+    }
+    poly = out;
+  }
+  Path p;
+  for (size_t i = 0; i < poly.size(); ++i) {
+    Point q{float(poly[i][0]), float(poly[i][1])};
+    if (i == 0) p.move_to(q);
+    else p.line_to(q);
+  }
+  return p.close();
+}
+
+}  // namespace
+
+TEST(Strips, ATriangleWithEveryVertexFarAwayIsCoveredAsIfClipped) {
+  // Its x = y edge is exact in floats; only its evaluation could lose it. Double carries it to
+  // about 1e13 px out (strips.cpp, make_pieces).
+  for (double far : {1e9, 1e12}) {
+    std::vector<std::array<double, 2>> tri = {{-far, -far}, {far, far}, {far, -far}};
+    Path whole = polygon({{float(-far), float(-far)}, {float(far), float(far)}, {float(far), float(-far)}});
+    expect_as_clipped(whole, clip_polygon(tri, -4, -4, 68, 52), 1e-5f, "far triangle");
+  }
+}
+
+TEST(Strips, AFarEdgeTwoDrawsShareCoversEverySampleOnce) {
+  // Two triangles on either side of the far x = y edge, drawn in opposite directions along it, each
+  // at alpha 0.5: a sample covered twice would read 0.75 and one missed 0, so every pixel of the
+  // exact modes must read exactly 0.5.
+  for (float far : {1e9f, 1e30f}) {
+    Scene s(64, 48);
+    s.add(polygon({{-far, -far}, {far, far}, {far, -far}}), {1, 1, 1, 0.5f});
+    s.add(polygon({{far, far}, {-far, -far}, {-far, far}}), {1, 1, 1, 0.5f});
+    for (Mode m : {Mode::Hybrid64, Mode::Mask64}) {
+      Overlay o = render(s.list, m, 8);
+      int wrong = 0;
+      for (size_t i = 0; i < size_t(64) * 48; ++i) wrong += o.rgba[4 * i + 3] != 0.5f || o.alpha_at[4 * i] != 0.5f;
+      EXPECT_EQ(wrong, 0) << far << " " << mode_name(m);
+    }
+  }
+}
+
+TEST(Strips, ANearlyHorizontalEdgeToAFarPointKeepsEveryPointTest) {
+  // From an on-screen vertex to 1e9 px out across an eighth of a pixel: at the vertex's own height
+  // the triangle is that vertex alone, so the 3D samples of row 20 right of it are outside. Every
+  // 3D sample of every pixel against the point test in double (nonzero; an edge counts for the
+  // samples strictly right of it within its half-open span [top y, bottom y)), as b_s and entity.
+  auto mirror = [](Point p) { return Point{64 - p.x, p.y}; };
+  const Point a{20.5f, 20.125f}, b{1e9f, 20.25f}, c{20.5f, 21.5f};
+  const std::vector<std::pair<const char*, std::vector<Point>>> variants = {
+      {"triangle", {a, b, c}}, {"mirrored", {mirror(a), mirror(b), mirror(c)}}, {"reversed", {a, c, b}}};
+  for (const auto& [name, v] : variants) {
+    Scene s(64, 48);
+    s.add(polygon({v[0], v[1], v[2]}), {1, 1, 1, 1});
+    auto covered = [&](double x, double y) {
+      int w = 0;
+      for (size_t i = 0; i < 3; ++i) {
+        Point p = v[i], q = v[(i + 1) % 3];
+        if (p.y == q.y) continue;
+        const bool down = q.y > p.y;
+        const Point t = down ? p : q, d = down ? q : p;
+        if (!(y >= t.y && y < d.y)) continue;
+        const bool from_top = y <= 0.5 * (double(t.y) + double(d.y));
+        const Point o = from_top ? t : d;
+        const double xe = double(o.x) + (y - double(o.y)) * ((double(d.x) - double(t.x)) / (double(d.y) - double(t.y)));
+        if (xe < x) w += down ? 1 : -1;
+      }
+      return w != 0;
+    };
+    for (Mode m : kModes) {
+      Overlay o = render(s.list, m, 8);
+      int wrong = 0;
+      for (int y = 0; y < 48; ++y)
+        for (int x = 0; x < 64; ++x) {
+          const size_t i = size_t(y) * 64 + size_t(x);
+          for (int k = 0; k < 4; ++k) {
+            const SamplePosition sp = standard_4x()[size_t(k)];
+            const bool in = covered(x + double(sp.x), y + double(sp.y));
+            wrong += o.alpha_at[4 * i + size_t(k)] != (in ? 1.f : 0.f);
+            if (k == 0) wrong += o.entity[i] != (in ? 1u : 0u);
+          }
+        }
+      EXPECT_EQ(wrong, 0) << name << " " << mode_name(m);
+    }
   }
 }
