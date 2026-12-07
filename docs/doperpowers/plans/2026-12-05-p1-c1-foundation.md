@@ -507,7 +507,7 @@ C6 M1 (external) ─► K9.b
 | `K6` | `spec` | `71d4207` | `docs/doperpowers/plans/2026-12-05-p1-c1-k6-tier1-frame.md`; branch `c1/k6-tier1-frame`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k6-report.md` | in-flight: `K6.a` (3926079) done | `K6.a` was pull request #28 and landed inside `K1.d`'s merge; `K6.b` is on branch `c1/k6b-tier1-variants`; three findings shipped with are on issue #2 (tilted coplanar ties follow depth rounding, `Y10`'s half-range clip, the 32-wide subgroup requirement is not a variant capability) |
 | `K7` | `direct` | `b0a701b` | this document, `K7`; branch `c1/k7-media`; pull request #25; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k7-report.md` | done (01897e4) | landed inside #27's merge; two findings shipped with are on issue #2 (`FD12`, as built) |
 | `K8` | `direct` | `0a70588` | this document, `K8`; branch `c1/k8-expr-kernels`; pull request #20; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k8-report.md` | done (b0a701b) | `Y7`'s text is `abi.h`; the open finding on its judge is on issue #2 |
-| `K9` | `spec` | `@K9BASE@` | `docs/doperpowers/plans/2026-12-05-p1-c1-k9-integration.md`; branch `c1/k9-integration`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k9-report.md` | in-flight | dispatched ahead of `K3.c`'s landing; builds its fixture's vocabulary in `C3`'s shapes where they exist (`FD2`) |
+| `K9` | `spec` | `666f3a6` | `docs/doperpowers/plans/2026-12-05-p1-c1-k9-integration.md`; branch `c1/k9-integration`; report `docs/doperpowers/ledgers/2026-12-05-p1-c1-k9-report.md` | in-flight | dispatched ahead of `K3.c`'s landing; builds its fixture's vocabulary in `C3`'s shapes where they exist (`FD2`) |
 
 ## Outcomes & Retrospective
 
