@@ -1155,7 +1155,7 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
 
 /// A clip's value at `t`, inside its span.
 void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEval& c, std::int64_t t,
-                std::span<const double> reads, Vec4& out) {
+                std::span<double> reads, Vec4& out) {
   const std::uint32_t dims = tr.components;
   const std::int64_t local = t - c.start;  // clip-local time: integer Flicks first (FD6)
   const std::span<const double> inputs = e.inputs;
@@ -1185,10 +1185,20 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
       const Vec4& current = e.start_of(tr, c);
       double params[5] = {double(local) / double(c.end - c.start)};
       for (std::uint32_t j = 0; j < dims; ++j) params[1 + j] = current[j];
-      std::vector<double> buffer;
-      c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, std::span<const double>(params, 1 + dims),
-                             e.with_captures(tr, c, reads, buffer)},
+      // Its captures in place of their reads while it evaluates (no live read takes
+      // them), then the scene's values back.
+      const std::vector<std::uint32_t>& captured = e.captured_reads(tr, c);
+      std::vector<double> saved;
+      if (!captured.empty()) {
+        const ClipMemo& memo = e.captures_of(tr, c);
+        for (std::size_t k = 0; k < captured.size(); ++k) {
+          saved.push_back(reads[captured[k]]);
+          reads[captured[k]] = memo.captured[k];
+        }
+      }
+      c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, std::span<const double>(params, 1 + dims), reads},
                        std::span<double>(out.data(), dims));
+      for (std::size_t k = 0; k < saved.size(); ++k) reads[captured[k]] = saved[k];
       return;
     }
     case S::ClipContent::Spring:
@@ -1202,7 +1212,7 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
 /// A tracked property's value at `t` over its base value, the clips `activation`
 /// leaves out left out.
 void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ValueSource& base, std::int64_t t,
-                 std::span<const double> reads, const Activation& activation, Vec4& out) {
+                 std::span<double> reads, const Activation& activation, Vec4& out) {
   const std::uint32_t dims = tr.components;
   std::int32_t active = -1, held = -1;
   for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {

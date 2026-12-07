@@ -116,12 +116,26 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   }
 }
 
-std::shared_ptr<const std::vector<std::uint32_t>> ClipGraph::closure(std::vector<std::uint32_t> seeds) const {
-  std::sort(seeds.begin(), seeds.end());
-  seeds.erase(std::unique(seeds.begin(), seeds.end()), seeds.end());
+std::shared_ptr<const std::vector<std::uint32_t>> ClipGraph::closure(std::vector<std::uint32_t> reads,
+                                                                   std::int64_t geometry_of) const {
+  // Keyed by what the seeds are made of, not by the seeds: a box read's seeds are its
+  // whole subtree, and a lagged group's every member names the same few reads.
+  std::sort(reads.begin(), reads.end());
+  reads.erase(std::unique(reads.begin(), reads.end()), reads.end());
+  std::vector<std::uint32_t> key = reads;
+  if (geometry_of >= 0) {
+    key.push_back(~0u);
+    key.push_back(std::uint32_t(geometry_of));
+  }
   {
     std::lock_guard lock(closures_->mutex);
-    if (auto it = closures_->by_seeds.find(seeds); it != closures_->by_seeds.end()) return it->second;
+    if (auto it = closures_->by_seeds.find(key); it != closures_->by_seeds.end()) return it->second;
+  }
+  std::vector<std::uint32_t> seeds;
+  for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
+  if (geometry_of >= 0) {  // what the node's geometry step waits for
+    const std::uint32_t g = steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Geometry)];
+    seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
   }
   // A step waits only for earlier positions: taken latest first, each position
   // comes out once, after every step that waits for it.
@@ -137,7 +151,7 @@ std::shared_ptr<const std::vector<std::uint32_t>> ClipGraph::closure(std::vector
   std::reverse(out.begin(), out.end());
   auto shared = std::make_shared<const std::vector<std::uint32_t>>(std::move(out));
   std::lock_guard lock(closures_->mutex);
-  return closures_->by_seeds.emplace(std::move(seeds), std::move(shared)).first->second;
+  return closures_->by_seeds.emplace(std::move(key), std::move(shared)).first->second;
 }
 
 void ClipGraph::select(std::uint32_t t, const Leave& leave, const Memo& reader, std::vector<Memo>& out) const {
@@ -196,12 +210,11 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
   const Track& tr = tracks_[m.track];
   const Clip& c = tr.clips[m.clip];
   Plan out;
-  std::vector<std::uint32_t> seeds;
-  auto seed = [&](const std::vector<std::uint32_t>& reads) {
-    for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
-  };
+  std::vector<std::uint32_t> seeds;  // the reads whose steps it runs
+  std::int64_t geometry_of = -1;     // and a node whose geometry step's waits it runs
+  auto seed = [&](const std::vector<std::uint32_t>& reads) { seeds.insert(seeds.end(), reads.begin(), reads.end()); };
   auto run = [&]() {
-    out.steps = closure(std::move(seeds));
+    out.steps = closure(std::move(seeds), geometry_of);
     // A state the reader does not change (it leaves no reader out, or its reader,
     // of positive length, starts then and is left out anyway): its needs are shared.
     if (out.leave.self && !(c.end > c.start && c.start == out.leave.at)) {
@@ -243,10 +256,7 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
     case Memo::Kind::Capture:  // state 2 at its start
       out.leave = {c.start, false, true};
       seed(c.captured);
-      if (c.kind == S::ClipContent::WarpClip) {  // the node's geometry then: what its step waits for
-        const std::uint32_t g = steps_.position[step_index(tr.node, EvalStep::Kind::Geometry)];
-        seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
-      }
+      if (c.kind == S::ClipContent::WarpClip) geometry_of = tr.node;  // the node's geometry then
       run();
       if (c.kind == S::ClipContent::WarpClip) select(m.track, out.leave, m, out.needs);
       return out;
@@ -597,6 +607,13 @@ const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const Cli
     });
   });
   return *c.memo;
+}
+
+const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const TrackEval& tr, const ClipEval& c) const {
+  static const std::vector<std::uint32_t> none;
+  if (!c.memo || !clip_graph) return none;
+  const Memo m = memo_of(tr, c, Memo::Kind::Capture);
+  return clip_graph->clip(m.track, m.clip).captured;
 }
 
 std::span<const double> SceneEvaluator::Impl::with_captures(const TrackEval& tr, const ClipEval& c,

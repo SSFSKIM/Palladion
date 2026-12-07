@@ -240,6 +240,8 @@ struct SceneEvaluator::Impl {
   const Vec4& end_of(const TrackEval& tr, const ClipEval& c) const;
   /// A clip's captured read values, parallel to its ClipGraph::Clip::captured.
   const ClipMemo& captures_of(const TrackEval& tr, const ClipEval& c) const;
+  /// A clip's captured reads (Composition.reads indices), empty when it has none.
+  const std::vector<std::uint32_t>& captured_reads(const TrackEval& tr, const ClipEval& c) const;
   /// `reads` with a clip's captured reads in place, in `buffer` when it has any.
   std::span<const double> with_captures(const TrackEval& tr, const ClipEval& c, std::span<const double> reads,
                                         std::vector<double>& buffer) const;

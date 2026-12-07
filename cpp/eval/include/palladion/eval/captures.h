@@ -112,9 +112,12 @@ class ClipGraph {
   bool any_capture() const { return any_capture_; }
 
  private:
-  /// The steps `seeds` wait for, transitively, with the seeds: ascending. Shared by
-  /// every plan with the same seeds (the clips of a lagged group that capture one box).
-  std::shared_ptr<const std::vector<std::uint32_t>> closure(std::vector<std::uint32_t> seeds) const;
+  /// The steps `reads` wait for, and those node `geometry_of`'s geometry step waits
+  /// for (when not -1), transitively, with the steps they wait for directly:
+  /// ascending. Shared by every plan with the same reads (the clips of a lagged
+  /// group that capture one box).
+  std::shared_ptr<const std::vector<std::uint32_t>> closure(std::vector<std::uint32_t> reads,
+                                                            std::int64_t geometry_of) const;
   /// The computations the clips of track `t` selected at `at` need.
   void select(std::uint32_t t, const Leave& leave, const Memo& reader, std::vector<Memo>& out) const;
   void needs_of(std::span<const std::uint32_t> steps, const Leave& leave, const Memo& reader,
