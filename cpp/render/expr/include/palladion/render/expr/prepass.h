@@ -12,7 +12,9 @@
 // surface whose kernel is still compiling waits for it; the interpreter is never
 // substituted, since the two agree within S5's tolerance but not bit for bit (root I3).
 //
-// Threads: like the Device, a Prepass is used from the recording thread.
+// Threads: like the Device, a Prepass is used from the recording thread, and so is the
+// release of the last owner of a Surface (its shared_ptr or an Outputs::hold), which
+// destroys the surface's buffers through the device.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -71,8 +73,9 @@ struct Grid {
 };
 
 /// Where one recording's results are. Valid for the passes recorded after it in the same
-/// frame; the next recording of the surface rewrites the buffer. Holding it keeps the
-/// buffer (and its surface) alive.
+/// frame. Holding it keeps the surface, and so the buffer, alive after the surface is
+/// dropped; the next recording of the surface invalidates it, handle included (a larger
+/// job replaces the buffer), so a consumer uses the newest Outputs.
 struct Outputs {
   rhi::Buffer* buffer = nullptr;  // vertex, index and storage usage
   std::uint32_t steps = 0;        // 1 when the leaves were collapsed, else the shutter steps
