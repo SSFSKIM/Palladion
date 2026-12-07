@@ -7,6 +7,7 @@
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 #include "variants.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -111,8 +112,9 @@ std::vector<float> triangles() {
     return v;
 }
 
-// Renders kFrames frames of battery.resolve through `variant` on `d`, `slots` frames in flight.
-VariantFrames render(Device& d, std::string_view variant, uint32_t slots) {
+// Renders kFrames frames of battery.resolve through `variant` on `d`, `slots` frames in flight. With `delay`, each
+// frame's uniform upload is staged behind that many bytes of other uploads, so it lands late in its submission.
+VariantFrames render(Device& d, std::string_view variant, uint32_t slots, uint64_t delay = 0) {
     VariantFrames run;
     std::vector<std::function<void()>> cleanup;
     auto keep = [&](auto* x) {
@@ -160,10 +162,13 @@ VariantFrames render(Device& d, std::string_view variant, uint32_t slots) {
     if (v) {
         run.frames.assign(kFrames, {});
         std::atomic<uint32_t> retired{0};
+        Buffer* bulk = delay ? keep(d.createBuffer({delay, kBufCopyDst, "delay"})) : nullptr;
+        const std::vector<uint8_t> bulkBytes(delay, 0x5a);
         FrameSlots fs(d, slots);
         for (uint32_t f = 0; f < kFrames; ++f) {
             const uint32_t k = fs.acquire();
             const float u[4] = {float(f), 0, 0, 0};
+            if (bulk) d.writeBuffer(bulk, 0, bulkBytes.data(), delay);
             d.writeBuffer(slot[k].u, 0, u, 16);
             CommandEncoder* enc = d.beginCommands();
             v->record(enc, slot[k].g, slot[k].u);
@@ -224,23 +229,35 @@ TEST_F(Variants, ThePresetsNativeVariantMatchesItsOracleAndTheSharedVariant) {
     recordFrame("variant-resolve", kResolveSize, kResolveSize, derived.frames[4].data(), kRowBytes);
 }
 
-// The identity above has teeth: the tile variant without its derived barrier differs from oracle mode (the frames in
-// flight overwrite the resolved texture while earlier frames still copy it).
+// The identity above has teeth: the tile variant without its derived barrier differs from oracle mode. The barrier
+// orders the pass after its frame's uniform upload (and after the previous frame's copy of the resolved texture); each
+// upload is staged behind 16 MiB of others, so without the barrier the pass reads the uniform before it lands. Without
+// that delay the race was lost on about one run in three on the mini (M2 Pro); with it, on none of 400. A run that
+// shows no wrong frame is tried again, up to kAttempts runs.
 TEST_F(Variants, ADroppedNativeBarrierIsCaught) {
     if (!dev().caps().tileMemory) GTEST_SKIP() << "no tile memory";
+    constexpr uint32_t kAttempts = 3;
+    constexpr uint64_t kDelay = 16ull << 20;
     DeviceOptions o;
     o.sync = SyncMode::Oracle;
     std::unique_ptr<Device> od = makeDevice(o);
     ASSERT_TRUE(od);
     const VariantFrames oracle = render(*od, "tile", 1);
-    dropNativeBarrier = true;
-    const VariantFrames dropped = render(dev(), "tile", 3);
-    dropNativeBarrier = false;
-    ASSERT_TRUE(oracle.ok && dropped.ok);
-    uint32_t differ = 0;
-    for (uint32_t f = 0; f < kFrames; ++f) differ += dropped.frames[f] != oracle.frames[f];
-    recordObservation("variants.dropped_barrier_frames_wrong", std::to_string(differ) + " of " + std::to_string(kFrames));
-    EXPECT_GT(differ, 0u) << "frames without the native pass's barrier matched oracle mode: the control saw nothing";
+    ASSERT_TRUE(oracle.ok);
+    uint32_t differ = 0, attempt = 0;
+    while (!differ && attempt++ < kAttempts) {
+        dropNativeBarrier = true;
+        const VariantFrames dropped = render(dev(), "tile", 3, kDelay);
+        dropNativeBarrier = false;
+        ASSERT_TRUE(dropped.ok);
+        for (uint32_t f = 0; f < kFrames; ++f) differ += dropped.frames[f] != oracle.frames[f];
+    }
+    recordObservation("variants.dropped_barrier_frames_wrong", std::to_string(differ) + " of " +
+                                                                   std::to_string(kFrames) + " on run " +
+                                                                   std::to_string(std::min(attempt, kAttempts)));
+    EXPECT_GT(differ, 0u) << "in " << kAttempts
+                          << " runs, frames without the native pass's barrier matched oracle mode: the control saw "
+                             "nothing";
 }
 
 TEST(VariantRules, ANativePassDeclaresEveryUseOnce) {
