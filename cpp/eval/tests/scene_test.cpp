@@ -726,6 +726,30 @@ TEST(FrameSnapshot, ASurfaceThatSetsPlanarInWorldIsBothADrawAndACard) {
   EXPECT_EQ(c.draws()->Get(0)->entity(), label + 1);
 }
 
+TEST(FrameSnapshot, OverlayStepsThatDifferOnlyInEntityIdsCollapseToTheFirst) {
+  // Two identical squares, one visible at the shutter's opening and the other at
+  // its second step: the steps' pixels are the same, so the overlay is one step,
+  // carrying the first step's entity id.
+  Package s;
+  const E second = floor(s.b.time() * 120.0 + 0.5);  // 0 at step 0, 1 at step 1 (1/120 s)
+  const auto a = s.path(0, unit_square());
+  s.base(a, P::Visible, expr({(1.0 - second).id}));
+  const auto b_node = s.path(0, unit_square());
+  s.base(b_node, P::Visible, expr({second.id}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0, 2);
+  const auto& o = *root(bytes).overlay();
+  ASSERT_EQ(o.steps()->size(), 1u);
+  ASSERT_EQ(count(o.steps()->Get(0)->draws()), 1u);  // the stroke (the fill's opacity is 0)
+  EXPECT_EQ(o.steps()->Get(0)->draws()->Get(0)->entity(), a + 1);
+  // Each step alone shows its own square.
+  EXPECT_FALSE(e->evaluate(e->step_times(0, 2)[1]).nodes[a].visible);
+  EXPECT_TRUE(e->evaluate(e->step_times(0, 2)[1]).nodes[b_node].visible);
+}
+
 TEST(FrameSnapshot, ADrawWhoseDomainDiffersFromItsCardsIsNamed) {
   // A card carries one domain for all its draws, so a label inside a display-referred
   // card that is itself scene-referred cannot be represented: it is refused.

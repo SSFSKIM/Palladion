@@ -220,6 +220,19 @@ TEST(ValidateSnapshot, NEqualEntriesAreRefused) {
   EXPECT_NE(messages[0].find("3 bit-identical entries"), std::string::npos) << messages[0];
 }
 
+TEST(ValidateSnapshot, OverlayStepsThatDifferOnlyInEntityIdsAreEqual) {
+  // Step equality is canonical-encoding equality, which leaves entity ids out:
+  // two steps that differ only there are n equal entries, so they must collapse.
+  Shape s;
+  s.overlay = {0.5f, 0.5f};
+  S::FrameSnapshotT f = snapshot(s);
+  f.overlay->steps[0]->draws[0]->entity = 3;
+  f.overlay->steps[1]->draws[0]->entity = 4;
+  EXPECT_EQ(paths(pack(f), 2), Paths{"overlay.steps"});
+  f.overlay->steps.resize(1);  // collapsed: the first step's ids
+  EXPECT_EQ(paths(pack(f), 2), Paths{});
+}
+
 TEST(ValidateSnapshot, KernelWithoutLeavesHoldsNoParams) {
   Shape s;
   s.leaf_count = 0;
