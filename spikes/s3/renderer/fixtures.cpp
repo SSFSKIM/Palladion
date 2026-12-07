@@ -134,6 +134,13 @@ Rendered render(rhi::Device* dev, app::ShaderLib* lib, const w3d::DisplayList& L
     if (const char* v = getenv("S3_FIX_ABUF_MIB")) opt.abufNodeBytes = uint64_t(atof(v) * 1048576.0);
     if (const char* v = getenv("S3_FIX_BANDS")) opt.abufBands = uint32_t(atoi(v));
     opt.halfShading = getenv("S3_FIX_HALF") != nullptr;   // A-buffer build shading in half precision
+    // Tile techniques: S3_FIX_TILE_K forces overflow (K = 1 sends all but one fragment of a sample to the overflow
+    // list), S3_FIX_TILE_NEAREST selects the other eviction policy, S3_FIX_TILE_STORED the stored form in tilec.
+    if (const char* v = getenv("S3_FIX_TILE_K")) opt.tileK = uint32_t(atoi(v));
+    if (const char* v = getenv("S3_FIX_TILE_BLOCK")) opt.tileBlock = uint32_t(atoi(v));
+    if (const char* v = getenv("S3_FIX_TILE_STRIPES")) opt.tileStripes = uint32_t(atoi(v));
+    opt.tileNearest = getenv("S3_FIX_TILE_NEAREST") != nullptr;
+    opt.tileStored = getenv("S3_FIX_TILE_STORED") != nullptr;
     const int repeat = getenv("S3_FIX_REPEAT") ? atoi(getenv("S3_FIX_REPEAT")) : 1;
     Rendered r;
     Renderer ren(dev, lib, &L, opt);

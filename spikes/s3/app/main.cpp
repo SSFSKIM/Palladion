@@ -9,6 +9,9 @@
 // --samples 8 defaults --shaders to the 8x variant (spirv8 / metal8, built by tools/build_shaders.py --samples 8).
 // Techniques: peel, peelkey, dual, abuf, abufpix, each optionally followed by +modifiers (renderer.h, TranspVariant).
 // --half: the A-buffer build shades in half precision (fixtures: S3_FIX_HALF=1).
+// Techniques: peel, peelkey, dual, abuf, abufpix; on Metal 4 also tile, tiler, tilec (Apple tile memory, renderer/tile_step.h)
+// with [--tile-k K] [--tile-block N] [--tile-stripes N] [--tile-nearest] [--tile-stored]; their overflow pool is
+// --abuf-mib (default 256, or 128 bytes per pixel if that is more).
 #include "common.h"
 #include "renderer/renderer.h"
 #include "renderer/s1_overlay.h"
@@ -98,8 +101,14 @@ int cmdRender(int argc, char** argv) {
     opt.asyncCompute = app::argFlag(argc, argv, "--async-compute");    // with --inflight: Screen composite on the compute queue
     opt.samples = samples;
     if (samples != 4 && opt.variant.any()) { fprintf(stderr, "technique modifiers are built for 4 samples only\n"); return 2; }
+    if (parseSync(argc, argv) != rhi::SyncMode::Full && isTileTechnique(opt.technique)) { fprintf(stderr, "the tile techniques run with --sync full only (their native pass is outside the barrier derivation)\n"); return 2; }
     if ((inflight || parseSync(argc, argv) != rhi::SyncMode::Full) && opt.variant.any()) { fprintf(stderr, "technique modifiers run with --sync full and without --inflight only\n"); return 2; }
     opt.halfShading = app::argFlag(argc, argv, "--half");
+    opt.tileK = uint32_t(atoi(app::argValue(argc, argv, "--tile-k", "0")));
+    opt.tileBlock = uint32_t(atoi(app::argValue(argc, argv, "--tile-block", "1")));
+    opt.tileStripes = uint32_t(atoi(app::argValue(argc, argv, "--tile-stripes", "64")));
+    opt.tileNearest = app::argFlag(argc, argv, "--tile-nearest");
+    opt.tileStored = app::argFlag(argc, argv, "--tile-stored");
     uint32_t first = 0, count = 1, stride = 1;
     sscanf(app::argValue(argc, argv, "--frames", "0:1:1"), "%u:%u:%u", &first, &count, &stride);
     uint32_t repeat = uint32_t(atoi(app::argValue(argc, argv, "--repeat", "1")));

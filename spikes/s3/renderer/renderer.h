@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@ namespace s3 {
 
 struct S1Capture;
 class S1Resolve;
+class TileStep;
 
 enum class Technique {
     Peel,        // plain depth peeling, one geometry pass per layer, sample-rate shading
@@ -24,7 +26,12 @@ enum class Technique {
     Dual,        // dual depth peeling (native only: needs RG32Float MAX blending at 4x and 40 bytes per sample)
     ABufSample,  // A-buffer, per-sample linked lists, sample-rate shading
     ABufPixel,   // A-buffer, per-pixel linked lists with coverage mask and depth plane, pixel-rate shading
+    // Apple tile memory (renderer/tile_step.h; Metal 4 backend only):
+    Tile,           // fragment lists in tile memory with an overflow list; writes the same multisampled targets
+    TileResolve,    // + opaque pass and 3D resolve in the same pass, multisampled targets memoryless
+    TileComposite,  // + Screen composite and shutter accumulation in the same pass
 };
+inline bool isTileTechnique(Technique t) { return t == Technique::Tile || t == Technique::TileResolve || t == Technique::TileComposite; }
 const char* techniqueName(Technique t);
 bool parseTechnique(const std::string& s, Technique& out);
 
@@ -66,6 +73,13 @@ struct RenderOptions {
     float background[3] = {0.02f, 0.025f, 0.035f};
     uint64_t abufNodeBytes = 0;    // 0 = as much as one storage binding allows (capped at 2 GiB)
     uint32_t abufBands = 1;        // initial horizontal bands for the A-buffer build (doubles on overflow)
+    // Tile techniques. Their overflow pool and bands use abufNodeBytes (0 = 256 MiB or 128 bytes per pixel, whichever
+    // is more) and abufBands.
+    uint32_t tileK = 0;            // fragments per sample kept in tile memory; 0 = the mode's default (tile: 2, tiler/tilec: 1)
+    uint32_t tileBlock = 1;        // fragments per overflow block (1..8)
+    uint32_t tileStripes = 64;     // allocation stripes of the overflow pool (1..256); 1 = one counter for the whole pool
+    bool tileNearest = false;      // eviction policy: the nearest K stay in the tile instead of the first K to arrive
+    bool tileStored = false;       // TileComposite: also write the stored representation (static-view reuse)
     float edgeFraction = 1.0f;     // unresolved-sample store capacity as a fraction of the pixel count
     bool keepFloat = false;        // read back the resolved (O3,W3), S3 and the unresolved-pixel index of the last step
     const S1Capture* s1Overlay = nullptr;   // Screen overlay = S1's Tier-0 resolve of this capture instead of the list's overlay items
@@ -92,8 +106,8 @@ struct FrameStats {
     bool peelCapExceeded = false;          // PEEL_CAP_EXCEEDED
     uint32_t edgePixels = 0;               // max over steps of pixels whose 3D samples differ
     bool edgeOverflow = false;
-    uint64_t abufNodes = 0;                // max over steps of nodes used (sum over bands)
-    uint32_t abufBands = 0;                // bands the A-buffer build ended up using
+    uint64_t abufNodes = 0;                // max over steps of nodes used (sum over bands); tile techniques: overflow nodes
+    uint32_t abufBands = 0;                // bands the A-buffer build (or the tile pass) ended up using
     uint32_t abufRetries = 0;
     uint32_t submits = 0;
     rhi::SubmitSerial finalSerial = 0;
@@ -174,6 +188,12 @@ private:
     std::vector<rhi::BindGroup*> gCsBand_;   // per band slot: its first row
     std::vector<rhi::Buffer*> csBandRows_;
     rhi::BindGroup* csBandGroup(uint32_t slot, uint32_t firstRow);
+    void encodeResolve3D(rhi::CommandEncoder* e, StepSlot& s);
+    void encodeOverlay(rhi::CommandEncoder* e, StepSlot& s);
+    void encodeScreen(rhi::CommandEncoder* e, StepSlot& s);
+    void encodeTile(rhi::CommandEncoder* e, StepSlot& s, uint32_t bands);
+    bool readTileCounts(uint32_t bands, uint64_t& total);
+    bool renderTileOnePass(uint32_t frame, FrameStats& stats, const std::function<rhi::SubmitSerial(rhi::CommandEncoder*, bool)>& submitAndTime);
     uint32_t readU32(rhi::Buffer* readback, uint32_t index);
     rhi::RenderPipeline* finalPipeline(rhi::Format f);
     rhi::Texture* intoTarget_ = nullptr;
@@ -212,6 +232,10 @@ private:
         *pResolve_ = nullptr, *pFinal_ = nullptr, *pOvColor_ = nullptr, *pOvSample_ = nullptr, *pABuild_ = nullptr, *pAResolve_ = nullptr,
         *pDualInit_ = nullptr, *pDualPeel_ = nullptr;
     rhi::ComputePipeline *pMaxCount_ = nullptr, *pScreen_ = nullptr;
+
+    std::unique_ptr<TileStep> tile_;
+    rhi::Buffer *tileStats_ = nullptr, *tileCountRead_ = nullptr;
+    bool tileOnePass_ = false, storedRep_ = true;
 
     S1Resolve* s1_ = nullptr;
     rhi::BindGroupLayout* lScreenS1_ = nullptr;

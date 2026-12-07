@@ -8,7 +8,7 @@ OUT="${1:?build dir}"
 mkdir -p "$OUT/obj"
 FLAGS="-std=c++20 -O2 -ffp-contract=off -fno-fast-math -Wall -Wno-unused-function -Wno-missing-field-initializers -DS3_METAL=1 -I$S3 -I$S3/third_party"
 objs=()
-for src in "$S3"/rhi/rhi_common.cpp "$S3"/rhi/metal/rhi_mtl4.mm "$S3"/rhi/metal/manifest_mtl4.mm "$S3"/renderer/*.cpp "$HERE"/vt_encoder.mm "$HERE"/s3enc.mm; do
+for src in "$S3"/rhi/rhi_common.cpp "$S3"/rhi/metal/rhi_mtl4.mm "$S3"/rhi/metal/manifest_mtl4.mm "$S3"/renderer/*.cpp "$S3"/renderer/metal/tile_step_mtl4.mm "$HERE"/vt_encoder.mm "$HERE"/s3enc.mm; do
   case "$src" in */draws_bench.cpp) continue;; esac   # the draw-recording benchmark belongs to the s3 binary
   o="$OUT/obj/$(basename "$src").o"
   objs+=("$o")

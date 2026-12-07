@@ -30,6 +30,7 @@
 
 #include "../rhi.h"
 #include "sync_mtl4.h"
+#include "rhi_mtl4_native.h"
 
 #include <algorithm>
 #include <cassert>
@@ -269,7 +270,8 @@ struct MtlEncoderImpl final : CommandEncoder {
     void writeTimestamp(uint32_t index) override;
 };
 
-constexpr MTLStages kAllWriterStages = MTLStageVertex | MTLStageFragment | MTLStageDispatch | MTLStageBlit;
+// MTLStageTile: a native pass may write device memory from tile kernels (rhi_mtl4_native.h).
+constexpr MTLStages kAllWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
 
 class MtlDeviceImpl final : public Device {
 public:
@@ -1052,5 +1054,24 @@ void MtlEncoderImpl::writeTimestamp(uint32_t index) {
 } // namespace
 
 std::unique_ptr<Device> createMetal4Device(const DeviceOptions& opt) { return std::make_unique<MtlDeviceImpl>(opt); }
+
+// ---- the seam for backend-specific passes (rhi_mtl4_native.h) ----------------------------------------------------
+namespace mtl4 {
+id<MTLDevice> device(Device* d) { return static_cast<MtlDeviceImpl*>(d)->device; }
+id<MTL4Compiler> compiler(Device* d) { return static_cast<MtlDeviceImpl*>(d)->compiler; }
+void makeResident(Device* d, id<MTLAllocation> a) { static_cast<MtlDeviceImpl*>(d)->track(a); }
+void reportError(Device* d, const char* message) {
+    fprintf(stderr, "[metal4][native pass] %s\n", message);
+    __atomic_add_fetch(&static_cast<MtlDeviceImpl*>(d)->errors, 1, __ATOMIC_RELAXED);
+}
+id<MTL4CommandBuffer> commandBuffer(CommandEncoder* e) { return static_cast<MtlEncoderImpl*>(e)->cmd; }
+MTLStages barrierStages() { return kAllWriterStages; }
+id<MTLTexture> texture(Texture* t) { return static_cast<MtlTextureImpl*>(t)->tex; }
+id<MTLBuffer> buffer(Buffer* b) { return static_cast<MtlBufferImpl*>(b)->buf; }
+MTLGPUAddress bindGroupAddress(BindGroup* g) { return static_cast<MtlBindGroupImpl*>(g)->address; }
+id<MTLLibrary> library(ShaderModule* m) { return static_cast<MtlShaderModuleImpl*>(m)->library; }
+NSString* entryPoint(ShaderModule* m) { return static_cast<MtlShaderModuleImpl*>(m)->entry; }
+NSUInteger vertexBufferSlot(uint32_t slot) { return kVertexSlotBase + slot; }
+} // namespace mtl4
 
 } // namespace rhi
