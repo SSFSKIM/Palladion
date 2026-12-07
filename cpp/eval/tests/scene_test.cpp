@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <chrono>
 #include <functional>
 #include <cmath>
 #include <limits>
@@ -1266,31 +1265,33 @@ TEST(SceneEvaluation, AWaveEveryProbeMissesIsCertifiedNotGuessed) {
             tolerance);
 }
 
-TEST(SceneEvaluation, AHeldCurveCostsNothingPerFrame) {
-  // A constant curve is sampled once per tolerance and held; a frame then costs no
-  // more for a curve of tens of thousands of points than for one of a few hundred
-  // (its bounds are held with it, not rescanned).
-  auto per_frame = [](double cycles) {
-    Package s;
-    const E t = s.b.param(0);
-    const auto plot = s.curve(0, t, sin(t * (2 * std::numbers::pi * cycles)), 0, 1);
-    auto b = build(s);
-    auto e = evaluator(*b);
-    const std::size_t points = e->evaluate(0).nodes[plot].geometry.path->verbs.size();
-    double best = INFINITY;
-    for (int round = 0; round < 5; ++round) {
-      const auto start = std::chrono::steady_clock::now();
-      for (int i = 0; i < 200; ++i) (void)e->evaluate(i);
-      best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
-    }
-    return std::pair{best, points};
-  };
-  const auto [small, few] = per_frame(1);
-  const auto [large, many] = per_frame(6000);
-  ASSERT_GT(many, 40000u);
-  ASSERT_LT(few, 2000u);
-  EXPECT_LT(large, 4 * small) << large / 200 * 1e3 << " ms a frame for " << many << " points against "
-                              << small / 200 * 1e3 << " ms for " << few;
+TEST(SceneEvaluation, AHeldCurveIsReusedWithItsBounds) {
+  // A constant curve is sampled once per tolerance and held: every frame reads the
+  // same sampling, and the bounds held with it are its points' bounds.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, sin(t * (2 * std::numbers::pi)) * 3.0, 0, 1);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene first = e->evaluate(0);
+  const EvaluatedPath* held = first.nodes[plot].geometry.path.get();
+  ASSERT_NE(held, nullptr);
+  double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+  for (std::size_t k = 0; k < held->points.size(); ++k) {
+    lo[k % 2] = std::min(lo[k % 2], held->points[k]);
+    hi[k % 2] = std::max(hi[k % 2], held->points[k]);
+  }
+  for (std::int64_t f : {1, 2, 100}) {
+    const EvaluatedScene later = e->evaluate(e->grid().frame_start(f));
+    EXPECT_EQ(later.nodes[plot].geometry.path.get(), held) << f;
+    const Bounds& bounds = later.nodes[plot].bounds;
+    EXPECT_EQ(bounds.min[0], lo[0]);
+    EXPECT_EQ(bounds.max[0], hi[0]);
+    EXPECT_EQ(bounds.min[1], lo[1]);
+    EXPECT_EQ(bounds.max[1], hi[1]);
+  }
 }
 
 TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
