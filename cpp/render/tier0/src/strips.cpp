@@ -77,8 +77,12 @@ struct Piece {  // one segment inside one pixel row
   int k0, k1, k40, k41;  // samples (64-pattern, 3D positions) in its half-open row span [la, lb)
   float la, lb, xa, xb;
   // The canonical edge in double: its x at the piece's top (y = row top + la) and dx/dy. A
-  // sample's x is x0 + (sy - la) * slope, evaluated in double and narrowed only then.
+  // sample's x is x0 + (sy - la) * slope, evaluated in double and narrowed only then, unless the
+  // edge is `near` (x0 and slope small enough that float loses under 1e-3 px: the same values for
+  // every draw sharing the edge, since the test reads only the edge and the row).
   double x0, slope;
+  float x0f, slopef;
+  bool near;
 };
 struct Delta {
   int col, r, dir, k0, k1, k40, k41;
@@ -257,6 +261,9 @@ struct StripBuilder::Impl {
         p.lb = yb2 - py;
         p.x0 = x_at(ya);
         p.slope = dslope;
+        p.x0f = float(p.x0);
+        p.slopef = float(dslope);
+        p.near = std::abs(p.x0) <= 8192.0 && std::abs(dslope) <= 1024.0;
         p.xa = float(p.x0);
         p.xb = float(x_at(yb2));
         float mn = std::min(p.xa, p.xb), mx = std::max(p.xa, p.xb);
@@ -387,8 +394,11 @@ struct StripBuilder::Impl {
         for (size_t q = ti; q < te; ++q) {
           const Piece& p = s.pieces[size_t(s.pt[q].second)];
           if (p.k0 >= p.k1) continue;
-          for (int k = 0; k < kSamples; ++k)
-            s.t[k] = float(p.x0 + (double(pat.sy[k]) - double(p.la)) * p.slope) - pat.sx[k];
+          if (p.near)
+            for (int k = 0; k < kSamples; ++k) s.t[k] = (p.x0f + (pat.sy[k] - p.la) * p.slopef) - pat.sx[k];
+          else
+            for (int k = 0; k < kSamples; ++k)
+              s.t[k] = float(p.x0 + (double(pat.sy[k]) - double(p.la)) * p.slope) - pat.sx[k];
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
           for (int j = ja; j <= jb; ++j) acc[p.r][j - xt].add(detail::lt_bits(s.t, float(j)) & rm, p.dir);
@@ -432,7 +442,9 @@ struct StripBuilder::Impl {
           float t4[4];
           bool has4 = p.k40 < p.k41;
           if (has4)
-            for (int k = 0; k < 4; ++k) t4[k] = float(p.x0 + (double(pat4.sy[k]) - double(p.la)) * p.slope) - pat4.sx[k];
+            for (int k = 0; k < 4; ++k)
+              t4[k] = p.near ? (p.x0f + (pat4.sy[k] - p.la) * p.slopef) - pat4.sx[k]
+                             : float(p.x0 + (double(pat4.sy[k]) - double(p.la)) * p.slope) - pat4.sx[k];
           uint64_t rm4 = range_mask(p.k40, p.k41);
           for (int j = ja; j <= jb; ++j) {
             acc[p.r][j - xt] += float(p.dir) * h * area_right(p.xa, p.xb, float(j));
