@@ -154,9 +154,13 @@ fn aligned_and_cases_rows_follow_tex() {
     // cases: \arraystretch 1.2 struts; one row is 11.5pt above and 6.5pt below
     let c = math(r"\begin{cases} 1 & x \end{cases}");
     assert!(close(c.height, 1.15, 0.01) && close(c.depth, 0.65, 0.01), "{} {}", c.height, c.depth);
-    // two rows sit 14.4pt apart (LaTeX's box: 17.5pt + 12.5pt, the brace included)
+    // two rows sit 14.4pt apart (LaTeX's box: 17.5pt + 12.5pt, the brace included); the
+    // brace is amsmath's \left\{, so it takes TeX's size (\Bigg, 3.0 em), and so does a
+    // delimited matrix's (latex: a 3 x 3 bmatrix's brackets are 3.6 em, the extensible)
     let c = math(r"\begin{cases} 1 & x \\ 100 & y \end{cases}");
-    assert!(close(c.height + c.depth, 3.0, 0.2), "{} {}", c.height, c.depth);
+    assert!(close(c.height + c.depth, 3.0, 0.01), "{} {}", c.height, c.depth);
+    let c = math(r"\begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \\ 0 & 0 & 1 \end{bmatrix}");
+    assert!(close(c.height + c.depth, 3.6, 0.01), "{} {}", c.height, c.depth);
     // the second column starts a quad after the first
     let ones = math(r"\begin{cases} 1 & x \end{cases}");
     let x = ones.items.iter().rfind(|i| !i.rule).unwrap().transform[4];

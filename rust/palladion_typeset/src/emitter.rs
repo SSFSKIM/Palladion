@@ -1387,6 +1387,7 @@ impl Converter {
             // (TeX's \vcenter; NewCM's axis is 0.25em), in display style. Measured against
             // LaTeX: two rows are 1.6em above the baseline and 1.1em below, as in TeX.
             let aligned = matches!(env_kind, LaTeXEnv::Math) && matches!(typst_name, "aligned" | "alignedat");
+            let fence = tex_fence(name);
             let prev_amp = std::mem::replace(&mut self.align_amp, 0);
             if aligned {
                 // (paragraph-line edges at the bounds, so the first and last rows keep
@@ -1394,11 +1395,18 @@ impl Converter {
                 f.write_str("#std.box(baseline: 50% - 0.25em, std.block(std.text(top-edge: \"bounds\", bottom-edge: \"bounds\", $pldndisplay(")?;
                 f.write_str(ALIGN_STRUT)?;
                 self.strut_end = Some(f.buf.len());
+            } else if let Some((left, _)) = fence {
+                // amsmath's delimited matrices and cases are \left…\right around the
+                // body, so their delimiters take TeX's sizes from the body as \left's do
+                write!(f, "pldnlr(size: #(90.1% + 0.1em), {left} ")?;
+                f.write_str(if matches!(env_kind, LaTeXEnv::Cases) { "cases(delim: #none, " } else { "mat(delim: #none, " })?;
             } else {
                 // environment name
                 f.write_str(typst_name)?;
 
                 f.write_char('(')?;
+            }
+            if !aligned {
                 if matches!(env_kind, LaTeXEnv::Matrix) {
                     // amsmath matrices: \arraycolsep (5pt) on each side of a column = 1em at 10pt
                     f.write_str("column-gap: #1em, ")?;
@@ -1428,6 +1436,9 @@ impl Converter {
             }
 
             f.write_str(if aligned { ")$))) " } else { ")" })?;
+            if let Some((_, right)) = fence {
+                write!(f, " {right})")?;
+            }
             self.align_amp = prev_amp;
 
             self.exit_env(prev);
@@ -1700,6 +1711,21 @@ fn typst_sym_char(name: &str) -> Option<&'static str> {
         return None;
     }
     Some(c)
+}
+
+/// The delimiters amsmath puts around an environment with `\left…\right`, as Typst
+/// text: the delimited matrices and `cases` (`rcases` closes with the brace instead).
+fn tex_fence(env: &str) -> Option<(&'static str, &'static str)> {
+    Some(match env {
+        "pmatrix" => ("\\(", "\\)"),
+        "bmatrix" => ("\\[", "\\]"),
+        "Bmatrix" => ("\\{", "\\}"),
+        "vmatrix" => ("|", "|"),
+        "Vmatrix" => ("\u{2016}", "\u{2016}"),
+        "cases" => ("\\{", ""),
+        "rcases" => ("", "\\}"),
+        _ => return None,
+    })
 }
 
 /// An argument's text without its delimiters (`{x}`, `[x]`); malformed input such as a
