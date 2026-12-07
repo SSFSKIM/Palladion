@@ -846,58 +846,76 @@ class Client:
                                  + protocol.submit(1, "shutdown", {}, b"", []))
                 except OSError:
                     pass  # timed out, or the peer is gone: what it sent and its end of stream are read below
-            while True:
-                try:
-                    msg = self._recv_message(end)
-                except _Lost:
-                    self.report(f"stopped palladiond pid {pid} at {self.socket}")
-                    return
-                except _Timeout:
-                    break
-                except (_Broken, ProtocolError) as e:
-                    raise DaemonError(f"the connection to palladiond pid {pid} at {self.socket} failed while "
-                                      f"stopping it ({e!r}); nothing was killed") from None
-                if isinstance(msg, protocol.Refused):
-                    self.report(f"palladiond pid {pid} at {self.socket} is build {msg.build_id} and refused this "
-                                f"client: {msg.reason}; nothing was killed")
-                    raise BuildMismatch(f"palladiond at {self.socket} is build {msg.build_id}, not this client's "
-                                        f"{self.build_id}: {msg.reason}; it was not stopped")
-                if isinstance(msg, protocol.ErrorMessage):
-                    raise DaemonError(f"palladiond pid {pid} at {self.socket} refused the stop: {msg.message}; "
-                                      "nothing was killed")
-            # The budget is spent and the connection is open, so its peer is still `pid`.
-            if self._peer_gone():
+            if self._stop_answers(pid, end):
                 self.report(f"stopped palladiond pid {pid} at {self.socket}")
                 return
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            self.report(f"killed palladiond pid {pid} at {self.socket}: it did not stop within {wait} s (stop)")
-            try:
-                while True:
-                    self._recv_frame(time.monotonic() + 30.0)  # until the connection closes
-            except (_Lost, _Broken, ProtocolError):
-                pass
-            except _Timeout:
-                raise DaemonError(f"palladiond pid {pid} still holds the connection 30 s after SIGKILL") from None
+            self._stop_at_expiry(pid, wait)
         finally:
             self.close()
 
-    def _peer_gone(self) -> bool:
-        """Reads what is waiting without blocking: True at the peer's end of stream."""
+    def _stop_answers(self, pid: int, end: float) -> bool:
+        """Takes the daemon's answers to stop until `end`: True at its drained end of
+        stream (it exited), False when the time is up. A refusal raises BuildMismatch, a
+        protocol error or a broken connection DaemonError; either way nothing is killed."""
+        while True:
+            try:
+                msg = self._recv_message(end)
+            except _Lost:
+                return True
+            except _Timeout:
+                return False
+            except (_Broken, ProtocolError) as e:
+                raise DaemonError(f"the connection to palladiond pid {pid} at {self.socket} failed while stopping "
+                                  f"it ({e!r}); nothing was killed") from None
+            if isinstance(msg, protocol.Refused):
+                self.report(f"palladiond pid {pid} at {self.socket} is build {msg.build_id} and refused this "
+                            f"client: {msg.reason}; nothing was killed")
+                raise BuildMismatch(f"palladiond at {self.socket} is build {msg.build_id}, not this client's "
+                                    f"{self.build_id}: {msg.reason}; it was not stopped")
+            if isinstance(msg, protocol.ErrorMessage):
+                raise DaemonError(f"palladiond pid {pid} at {self.socket} refused the stop: {msg.message}; nothing "
+                                  "was killed")
+
+    def _stop_at_expiry(self, pid: int, wait: float) -> None:
+        """The budget is spent and the connection is open. What arrived last is taken
+        without blocking and answered as above; only genuine silence on the open
+        connection, whose peer the kernel still names as `pid`, earns the SIGKILL."""
         assert self._sock is not None
+        ended = broken = False
         self._sock.setblocking(False)
         try:
-            while self._sock.recv(1 << 16):
-                pass
-            return True
+            while True:
+                chunk = self._sock.recv(1 << 16)
+                if not chunk:
+                    ended = True
+                    break
+                self._rbuf += chunk
         except (BlockingIOError, InterruptedError):
-            return False
+            pass
         except OSError as e:
-            return e.errno == errno.ECONNRESET
+            ended, broken = e.errno == errno.ECONNRESET, e.errno != errno.ECONNRESET
         finally:
             self._sock.setblocking(True)
+        self._stop_answers(pid, time.monotonic())  # what is complete in the buffer: a refusal raises
+        if ended:
+            self.report(f"stopped palladiond pid {pid} at {self.socket}")
+            return
+        if broken:
+            self.report(f"the connection to palladiond pid {pid} at {self.socket} failed as the stop expired: its "
+                        "peer is no longer attested; nothing was killed")
+            raise DaemonError(f"cannot attest the process at {self.socket} to stop it; nothing was killed")
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.report(f"killed palladiond pid {pid} at {self.socket}: it did not stop within {wait} s (stop)")
+        try:
+            while True:
+                self._recv_frame(time.monotonic() + 30.0)  # until the connection closes
+        except (_Lost, _Broken, ProtocolError):
+            pass
+        except _Timeout:
+            raise DaemonError(f"palladiond pid {pid} still holds the connection 30 s after SIGKILL") from None
 
     def measure(self, items: Sequence[Math | Text], *, deadline: float | None = 60.0) -> list[Measurement]:
         """Intrinsic sizes through the typesetting library, cached under the cache root."""

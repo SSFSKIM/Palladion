@@ -728,6 +728,50 @@ def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt):
     assert c.call("test.echo", b"x").payload == b"x" and len(c.started) == 1
 
 
+def refused_frame() -> bytes:
+    b = flatbuffers.Builder(256)
+    reason, bid, proto = b.CreateString("another build"), b.CreateString("f" * 64), b.CreateString(protocol.protocol_id())
+    w.RefusedStart(b)
+    w.RefusedAddReason(b, reason)
+    w.RefusedAddBuildId(b, bid)
+    w.RefusedAddProtocol(b, proto)
+    return protocol._message(b, w.Body.Refused, w.RefusedEnd(b))
+
+
+@pytest.mark.parametrize("sent, closed, outcome", [
+    (True, False, "refused"), (True, True, "refused"), (False, True, "stopped"), (False, False, "killed")])
+def test_the_last_read_of_a_stop_decides_on_what_it_read(rt, sent, closed, outcome):
+    # The deadline has passed and the peer's last bytes, if any, are on the connection:
+    # a Refused sent just at the deadline, with and without the connection closed, an
+    # end of stream alone, or silence. Only silence on an open connection earns the
+    # signal. (A peer whose bytes come after this read was silent when it was taken.)
+    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        if sent:
+            theirs.sendall(refused_frame())
+        if closed:
+            theirs.close()
+        else:  # as a killed daemon's connection closes
+            closer = threading.Thread(target=lambda: (victim.wait(), theirs.close()))
+            closer.start()
+        c = rt.client()
+        c._sock = ours
+        if outcome == "refused":
+            with pytest.raises(BuildMismatch, match="is build ffff"):
+                c._stop_at_expiry(victim.pid, 0.0)
+        else:
+            c._stop_at_expiry(victim.pid, 0.0)
+        assert c.events[-1].startswith({"refused": f"palladiond pid {victim.pid}", "stopped": "stopped palladiond",
+                                        "killed": "killed palladiond"}[outcome]), c.events
+        assert (victim.poll() is None) == (outcome != "killed")
+    finally:
+        victim.kill()
+        victim.wait()
+        ours.close()
+        theirs.close()
+
+
 def test_stop_shuts_a_responsive_daemon_down(rt):
     a, b = rt.client(rt.roots("a")), rt.client(rt.roots("b"))
     a.connect()
