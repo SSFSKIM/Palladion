@@ -5,8 +5,10 @@
 // strip rows; each row is swept in 4 x 4 tiles. A tile where edges of two or more draws meet
 // gets a 64-sample coverage mask per pixel for each draw with an edge there (MASK); a tile with
 // one draw's edges gets that draw's analytic area coverage plus its point coverage at the 3D
-// sample positions (ALPHA), since there is nothing in the pixel to conflate with; interiors are
-// spans (FILL). `mask64` writes masks in every edge tile, `analytic` writes ALPHA everywhere
+// sample positions (ALPHA), since there is nothing in the pixel to conflate with, unless the
+// draw's own edges could make area wrong there (overlapping contours, a self-overlapping
+// stroke: more than one of its segments reach a pixel without forming one simple arc), where it
+// gets masks as well; interiors are spans (FILL). `mask64` writes masks in every edge tile, `analytic` writes ALPHA everywhere
 // (the conflating preview, S1's baseline). A sample's side of an edge is decided from the
 // canonical edge (top endpoint, slope) on half-open rows, so two paths that share an edge
 // partition its samples exactly.
