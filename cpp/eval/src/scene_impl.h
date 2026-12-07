@@ -3,6 +3,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -49,11 +50,14 @@ struct ClipMemo {
 };
 
 struct ClipEval;
-/// The clips an evaluation leaves out: none, or, for a capture at `before`, those
-/// of positive length that start then and the capturing clip itself (captures.h).
+/// The clips an evaluation leaves out (captures.h): none for a frame (state 3);
+/// for a computation at `before`, the clips that start then, zero-length steps
+/// included when `steps` is set (state 1), else those of positive length (state
+/// 2); and the reading clip `self`.
 struct Activation {
   std::int64_t before = std::numeric_limits<std::int64_t>::min();
   const ClipEval* self = nullptr;
+  bool steps = false;
   bool leaves_out(const ClipEval& c) const;
 };
 
@@ -82,7 +86,7 @@ struct ClipEval {
 };
 
 inline bool Activation::leaves_out(const ClipEval& c) const {
-  return &c == self || (c.start == before && c.end > c.start);
+  return &c == self || (c.start == before && (steps || c.end > c.start));
 }
 
 struct TrackEval {
@@ -205,6 +209,16 @@ struct SceneEvaluator::Impl {
     std::vector<std::unique_ptr<EvaluatedScene>> free;
   };
   mutable Scratch scratch;
+  // An instant's state (1 or 2: `steps`) that two or more computations read, by
+  // (Flicks, steps): evaluated once for them, each running the steps it needs that
+  // no earlier one ran, and freed after the last (share_states).
+  struct SharedState {
+    std::mutex mutex;
+    std::unique_ptr<EvaluatedScene> scene;
+    std::vector<char> done;  // by position in `order`
+    std::uint32_t remaining = 0;
+  };
+  std::map<std::pair<std::int64_t, bool>, std::unique_ptr<SharedState>> shared;
 
   EvaluatedScene evaluate(std::int64_t t) const;
   /// A scene with every node blank and no read taken, for `run_step`.
@@ -232,6 +246,12 @@ struct SceneEvaluator::Impl {
                                                std::span<const double> reads) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
   void ensure(const Memo& m) const;
+  /// Counts the computations that read each instant's state (`shared`).
+  void share_states();
+  /// Runs computation `kind` of clip `c`: what it needs first, then its steps in
+  /// its state (a shared one when `share` allows), and `take` on that scene.
+  void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
+                const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
 };
 

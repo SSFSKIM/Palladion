@@ -1,31 +1,36 @@
 // Captures (C3 AD7): what a clip takes at its start, before activation, and what
 // the evaluator computes once per clip on demand.
 //
-// A clip's values may need, besides the instant being evaluated:
+// An instant t has three states, in Manim's order (C3 AD7): (1) its left limit,
+// every clip that ends at t at its end value and nothing that starts at t applied;
+// (2) the zero-length steps at t applied, in the order of what they read; (3) the
+// clips of positive length that start at t active, which is what a frame shows.
+// Besides the instant being evaluated (state 3), a clip's values may need:
 //
-// - its start, the current value it starts from (a from_current() Tween, a Spring,
-//   a ProgressClip): its predecessor's end, or the base value at its start with
-//   the base's live reads taken then;
-// - its end, held after it as a tween's is: its expression at its end with its own
-//   live reads taken then, its start and its captures;
+// - its start, the current value it starts from (a from_current() Tween, a
+//   ProgressClip): its predecessor's end, or the base value at its start with the
+//   base's live reads taken in state 2;
 // - its captures: each captured read of its expressions, and a WarpClip's geometry
-//   and transform into its embedding, taken at its start BEFORE ACTIVATION: in the
-//   scene at that instant with every clip of positive length starting then left out
-//   (an absolute one leaves its property at its current value, an additive one adds
-//   nothing) and with the capturing clip itself left out; clips ending then are in,
-//   zero-length steps among them. So a capture looks only backwards: it never asks
-//   the capturing clip, or the clips starting with it, for their result.
+//   and transform into its embedding, taken in state 2 at its start: clips ending
+//   then are in, zero-length steps among them; clips of positive length that start
+//   then are left out (an absolute one leaves its property at its current value, an
+//   additive one adds nothing);
+// - its end, held after it as a tween's is: its expression at its end with its
+//   start, its captures and its own live reads taken in state 1 of its end instant,
+//   so the clip is continuous from the left at its end. A zero-length step reads
+//   its live reads in state 2, with the steps it reads applied.
+//
+// The reading clip is always left out, so a step may capture its own node.
 //
 // Each is a computation at one instant over a part of the scene: the steps (reads.h)
 // the reads it takes wait for, transitively, and nothing else, so a frame's value
 // never depends on which frame was evaluated first, and a shard starting inside a
 // clip computes, through the chain of earlier clips it needs, the values a render
 // from frame 0 does. The computations a part needs are those of the clips it
-// selects at that instant: the active clip's start and captures, the held clip's
-// end (ClipGraph::plan). They lead only backwards in time, so a cycle lies at one
-// instant: steps at one instant that capture one another, or a clip ending at an
-// instant whose end reads what captures it then. The build refuses one as
-// EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
+// selects in its state: the active clip's start and captures, the held clip's end
+// (ClipGraph::plan). They lead only backwards in time, so a cycle lies at one
+// instant, among its steps: steps that capture or read one another. The build
+// refuses one as EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
 #pragma once
 #include <cstdint>
 #include <map>
@@ -76,13 +81,20 @@ class ClipGraph {
   ClipGraph(const schema::ScenePackage& package, const Graph& graph, ReadGraph steps,
             std::span<const schema::SolvedInterval> solved, std::span<const Predecessor> predecessors);
 
+  /// Which clips a computation at `at` leaves out (the header): every clip that
+  /// starts then, zero-length steps included when `steps` is set (state 1), else
+  /// those of positive length (state 2); and the reading clip, when `self`.
+  struct Leave {
+    std::int64_t at = 0;
+    bool steps = false;
+    bool self = false;
+  };
   /// What computing `m` takes: the steps to run (positions in `order()`,
-  /// ascending), at which frame, whether before activation (a Capture), and the
-  /// computations those steps and `m` itself need first.
+  /// ascending), at which frame and state, and the computations those steps and
+  /// `m` itself need first.
   struct Plan {
     std::shared_ptr<const std::vector<std::uint32_t>> steps;
-    std::int64_t at = 0;
-    bool before_activation = false;
+    Leave leave;
     std::vector<Memo> needs;
   };
   Plan plan(const Memo& m) const;
@@ -103,8 +115,8 @@ class ClipGraph {
   /// every plan with the same seeds (the clips of a lagged group that capture one box).
   std::shared_ptr<const std::vector<std::uint32_t>> closure(std::vector<std::uint32_t> seeds) const;
   /// The computations the clips of track `t` selected at `at` need.
-  void select(std::uint32_t t, std::int64_t at, const Memo* capturing, std::vector<Memo>& out) const;
-  void needs_of(std::span<const std::uint32_t> steps, std::int64_t at, const Memo* capturing,
+  void select(std::uint32_t t, const Leave& leave, const Memo& reader, std::vector<Memo>& out) const;
+  void needs_of(std::span<const std::uint32_t> steps, const Leave& leave, const Memo& reader,
                 std::vector<Memo>& out) const;
 
   ReadGraph steps_;

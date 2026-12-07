@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <thread>
 
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -206,19 +207,154 @@ TEST(Captures, StepsThatCaptureOneAnotherAreACycle) {
   EXPECT_DOUBLE_EQ(e1->evaluate(7 * one.frame).nodes[n][P::Opacity][0], 0.4);
 }
 
-TEST(Captures, AnEndThatReadsWhatCapturesItIsACycle) {
-  // a's tween ends at S reading b's x live; b's clip starts at S capturing a's x,
-  // which at S is a's end value: a's end needs b's value then, which needs it.
+std::uint32_t tracker(Package& s) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  return s.add(std::move(k), 0, "Tracker");
+}
+
+/// P moves a node's x to a tracker's value, read live; then, at P's end, `after`
+/// (a zero-length step, or a clip of positive length) sets the tracker from 2 to 7.
+struct HeldEnd {
+  Package s;
+  std::uint32_t y = 0, a = 0;
+  explicit HeldEnd(bool step) {
+    y = tracker(s);
+    a = s.group();
+    s.base(y, P::Value, constant({2, 0}));
+    const auto p = s.frames(10), after = step ? s.elastic(0) : s.frames(10);
+    s.t().root = s.seq({p, after, s.frames(10)});
+    s.tween(a, P::Translation, p, constant({0, 0, 0}),
+            expr({read(s, y, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.tween(y, P::Value, after, constant({7, 0}), constant({7, 0}));
+  }
+};
+
+TEST(Captures, AnEndReadsTheLeftLimitOfItsInstant) {
+  // The end value takes its live reads in state 1: the tracker before what starts
+  // at P's end, whether a step or a clip that jumps it at progress 0. The node stays
+  // where P left it, at the end instant and after, while the frame there shows the
+  // tracker's new value.
+  for (bool step : {true, false}) {
+    HeldEnd h(step);
+    auto built = build(h.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene at = e->evaluate(10 * h.s.frame);
+    EXPECT_DOUBLE_EQ(at.nodes[h.a][P::Translation][0], 2) << step;
+    EXPECT_DOUBLE_EQ(at.nodes[h.y][P::Value][0], 7) << step;
+    EXPECT_DOUBLE_EQ(e->evaluate(15 * h.s.frame).nodes[h.a][P::Translation][0], 2) << step;
+    // Continuous from the left: the held value is the limit of the clip's values.
+    for (std::int64_t before : {std::int64_t(1), std::int64_t(1000), h.s.frame / 2})
+      EXPECT_NEAR(e->evaluate(10 * h.s.frame - before).nodes[h.a][P::Translation][0], 2, 1e-6) << step;
+  }
+}
+
+TEST(Captures, AStepReadsTheStepsItReads) {
+  // Two zero-length steps at one instant: one sets the tracker, the other moves a
+  // node to the tracker's value, read live. The second reads state 2, the first
+  // applied.
+  Package s;
+  const auto y = tracker(s);
+  const auto n = s.group();
+  s.base(y, P::Value, constant({2, 0}));
+  const auto z1 = s.elastic(0), z2 = s.elastic(0);
+  s.t().root = s.seq({s.frames(5), s.par({z1, z2}), s.frames(5)});
+  s.tween(y, P::Value, z1, constant({7, 0}), constant({7, 0}));
+  s.tween(n, P::Translation, z2, constant({0, 0, 0}),
+          expr({read(s, y, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_DOUBLE_EQ(e->evaluate(5 * s.frame).nodes[n][P::Translation][0], 7);
+}
+
+TEST(Captures, AClipStartingAtAnEndCapturesWhatTheEndHolds) {
+  // a's tween ends at 10 reading b's x live; b's clip starts at 10 capturing a's x.
+  // a's end reads state 1 (b's clip not started: b at 3), so a holds 3, and b's
+  // capture reads a held there: no cycle.
   Package s;
   const auto a = s.group();
   const auto b = s.group();
   const auto one = s.frames(10), two = s.frames(10);
-  s.t().root = s.seq({one, two});
+  s.t().root = s.seq({one, two, s.frames(5)});
+  s.base(b, P::Translation, constant({3, 0, 0}));
   s.tween(a, P::Translation, one, constant({0, 0, 0}),
           expr({read(s, b, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
   progress(s, b, P::Translation, two,
            {captured(s, a, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_DOUBLE_EQ(e->evaluate(5 * s.frame).nodes[a][P::Translation][0], 1.5);
+  for (std::int64_t f : {10, 15, 22}) EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Translation][0], 3) << f;
+  EXPECT_DOUBLE_EQ(e->evaluate(10 * s.frame).nodes[b][P::Translation][0], 3);
+  EXPECT_DOUBLE_EQ(e->evaluate(15 * s.frame).nodes[b][P::Translation][0], 3.5);
+  EXPECT_DOUBLE_EQ(e->evaluate(22 * s.frame).nodes[b][P::Translation][0], 4);
+}
+
+TEST(Captures, EndsThatReadEachOtherAtOneInstantAreACycle) {
+  Package s;
+  const auto a = s.group();
+  const auto b = s.group();
+  const auto one = s.frames(10);
+  s.t().root = one;
+  s.tween(a, P::Translation, one, constant({0, 0, 0}),
+          expr({read(s, b, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.tween(b, P::Translation, one, constant({0, 0, 0}),
+          expr({read(s, a, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
   EXPECT_TRUE(refused(s).contains("EXPR_READ_CYCLE"));
+}
+
+TEST(Captures, ClipsStartingTogetherShareTheirInstant) {
+  // Three members move away from the group's centre, captured together at 10 with a
+  // step at 10 that lifts one of them applied (state 2): box x [-1, 5], y [-1, 5].
+  Package s;
+  const auto g = s.group();
+  const std::uint32_t m[3] = {s.path(g, unit_square()), s.path(g, unit_square()), s.path(g, unit_square())};
+  s.base(m[1], P::Translation, constant({4, 0, 0}));
+  s.base(m[2], P::Translation, constant({0, 2, 0}));
+  const auto lift = s.elastic(0), grow = s.frames(10);
+  s.t().root = s.seq({s.frames(10), lift, grow, s.frames(3)});
+  s.tween(m[2], P::Translation, lift, constant({0, 4, 0}), constant({0, 4, 0}));
+  const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
+  const E cy = (captured(s, g, C::AnchorBox, 1) + captured(s, g, C::AnchorBox, 4)) * 0.5;
+  for (std::uint32_t k : m)
+    progress(s, k, P::Translation, grow,
+             {cx + (s.b.param(1) - cx) * (1.0 + s.b.param(0)), cy + (s.b.param(2) - cy) * (1.0 + s.b.param(0)),
+              s.b.param(3)});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const double expect[3][2] = {{-2, -2}, {6, -2}, {-2, 6}};
+  for (int order = 0; order < 2; ++order) {  // whichever member asks first
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    if (order == 1) (void)e->evaluate(15 * s.frame);
+    const EvaluatedScene end = e->evaluate(21 * s.frame);
+    for (int k = 0; k < 3; ++k) {
+      EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][0], expect[k][0]) << k;
+      EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][1], expect[k][1]) << k;
+    }
+  }
+}
+
+TEST(Captures, AWarpOfANodeWithoutPointsIsInvalid) {
+  Package s;
+  const auto mesh = s.mesh(0);
+  s.camera();
+  s.t().root = s.frames(10);
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {s.b.param(1).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(mesh, P::Geometry, 0, std::move(u));
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("Surface, which has none"), std::string::npos) << messages(d);
 }
 
 TEST(Captures, ACapturedReadOutsideAClipWithAStartIsInvalid) {
@@ -275,6 +411,20 @@ TEST(Captures, AShardLateInAChainRendersAsFromFrameZero) {
   auto backwards = evaluator(*built);
   ASSERT_TRUE(backwards);
   for (std::int64_t f = frames; f-- > 0;) EXPECT_EQ(snapshot_of(*backwards, f), bytes[std::size_t(f)]) << f;
+  // Four threads on one fresh evaluator, each from the end down, interleaved.
+  auto threaded = evaluator(*built);
+  ASSERT_TRUE(threaded);
+  std::vector<std::vector<std::uint8_t>> mine(std::size_t(frames));
+  std::vector<std::thread> pool;
+  for (std::int64_t k = 0; k < 4; ++k)
+    pool.emplace_back([&, k] {
+      for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
+        ir::Diagnostics d;
+        if (auto b = threaded->snapshot(f, 1, d)) mine[std::size_t(f)] = std::move(*b);
+      }
+    });
+  for (std::thread& t : pool) t.join();
+  for (std::int64_t f = 0; f < frames; ++f) EXPECT_EQ(mine[std::size_t(f)], bytes[std::size_t(f)]) << f;
   // And the chain moves.
   EXPECT_NE(ir::frame_key(root(bytes[10])), ir::frame_key(root(bytes[std::size_t(from)])));
 }
@@ -335,43 +485,54 @@ TEST(Captures, DISABLED_ShardCost) {
     }
     std::printf("chain %u clips per node: first frame %.1f us, next frame %.1f us\n", n, first, later);
   }
-  // A lagged group: n members each turning about the group's centre, captured at its
-  // own start, one frame apart (a LaggedStart over a group's members): each capture
-  // walks the whole group's box.
-  for (std::uint32_t n : {100u, 400u, 1600u}) {
-    Package s;
-    const auto g = s.group();
-    std::vector<std::uint32_t> members, lags;
-    for (std::uint32_t k = 0; k < n; ++k) {
-      members.push_back(s.path(g, unit_square()));
-      s.base(members.back(), P::Translation, constant({double(k) * 0.01, 0, 0}));
+  // n clips of a group's members: "sequential", one frame apart, each turning about
+  // the group's centre captured at its own start (a capture per instant, each
+  // walking the whole box); "own", all starting at one instant, each about its own
+  // centre; "pivot", all starting at one instant about the group's centre (one
+  // state 2 shared by every capture).
+  using clock = std::chrono::steady_clock;
+  auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+  for (const char* mode : {"sequential", "own", "pivot"})
+    for (std::uint32_t n : {100u, 400u, 1600u}) {
+      const bool sequential = mode[0] == 's', own = mode[0] == 'o';
+      Package s;
+      const auto g = s.group();
+      std::vector<std::uint32_t> members;
+      for (std::uint32_t k = 0; k < n; ++k) {
+        members.push_back(s.path(g, unit_square()));
+        s.base(members.back(), P::Translation, constant({double(k) * 0.01, 0, 0}));
+      }
+      // One read entry per box component, as the SDK writes them (a read target once).
+      const E gx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
+      std::vector<std::uint32_t> lanes;
+      const auto together = s.frames(10);
+      for (std::uint32_t k = 0; k < n; ++k) {
+        std::uint32_t run = together;
+        if (sequential) {
+          run = s.frames(10);
+          lanes.push_back(s.seq({s.frames(k), run}));
+        }
+        const E cx = own ? (captured(s, members[k], C::AnchorBox, 0) + captured(s, members[k], C::AnchorBox, 3)) * 0.5
+                         : gx;
+        progress(s, members[k], P::Translation, run,
+                 {cx + (s.b.param(1) - cx) * (1.0 - s.b.param(0) * 0.5), s.b.param(2), s.b.param(3)});
+      }
+      s.t().root = sequential ? s.par(lanes) : s.seq({together, s.frames(5)});
+      const std::int64_t first = sequential ? std::int64_t(n) + 5 : 5;
+      const auto t0 = clock::now();
+      auto built = build(s);
+      const auto t1 = clock::now();
+      ASSERT_TRUE(built);
+      auto e = evaluator(*built);
+      const auto t2 = clock::now();
+      ASSERT_TRUE(e);
+      (void)e->evaluate(first * s.frame);
+      const auto t3 = clock::now();
+      (void)e->evaluate((first + 1) * s.frame);
+      const auto t4 = clock::now();
+      std::printf("%s, %u clips: build %.1f ms, evaluator %.1f ms, first frame %.1f ms, next frame %.2f ms\n", mode,
+                  n, ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4));
     }
-    std::vector<std::uint32_t> lanes;
-    // One read entry per box component, as the SDK writes them (a read target once).
-    const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
-    for (std::uint32_t k = 0; k < n; ++k) {
-      const auto lead = s.frames(k), run = s.frames(10);
-      lanes.push_back(s.seq({lead, run}));
-      progress(s, members[k], P::Translation, run,
-               {cx + (s.b.param(1) - cx) * (1.0 - s.b.param(0) * 0.5), s.b.param(2), s.b.param(3)});
-    }
-    s.t().root = s.par(lanes);
-    using clock = std::chrono::steady_clock;
-    const auto t0 = clock::now();
-    auto built = build(s);
-    const auto t1 = clock::now();
-    ASSERT_TRUE(built);
-    auto e = evaluator(*built);
-    const auto t2 = clock::now();
-    ASSERT_TRUE(e);
-    (void)e->evaluate(std::int64_t(n + 5) * s.frame);
-    const auto t3 = clock::now();
-    (void)e->evaluate(std::int64_t(n + 6) * s.frame);
-    const auto t4 = clock::now();
-    auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-    std::printf("lagged group of %u: build %.1f ms, evaluator %.1f ms, first frame %.1f ms, next frame %.2f ms\n", n,
-                ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4));
-  }
 }
 
 }  // namespace

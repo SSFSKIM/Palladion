@@ -28,7 +28,8 @@
 //   properties.h says, `from_current()` only as an absolute Tween's `from`, springs
 //   absolute with positive stiffness and mass and non-negative damping; ProgressClips
 //   absolute, and WarpClips absolute with a 2-output map, on the Geometry track,
-//   which holds nothing else and has no base value (C3 AD7, AD8).
+//   which holds nothing else and has no base value, of a node with control points (a
+//   Path2D, Text, Equation or Glyph; C3 AD7, AD8).
 #pragma once
 #include <cstdint>
 #include <optional>

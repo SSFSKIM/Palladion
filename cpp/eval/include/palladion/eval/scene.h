@@ -31,7 +31,12 @@
 // length, a ProgressClip at progress 1 with the captures it took at its start
 // (captures.h), a Spring's bake at its length; a from_current() Tween and a
 // ProgressClip start from their predecessor's end value, or from the base value at
-// their own start.
+// their own start. An end value takes its live reads in the left limit of its end
+// instant (state 1: clips ending there at their ends, nothing starting there
+// applied) and is then held, so a clip is continuous from the left at its end; the
+// frame at that instant shows it with whatever starts there. A clip's start, its
+// current value and its captures, reads state 2: the instant's zero-length steps
+// applied as well (captures.h).
 //
 // The local transform is T * R * Rz(angle) * S (package.fbs PropertyId), the world
 // transform parent world * local. Opacity multiplies down the tree; a Visible of 0

@@ -622,6 +622,7 @@ bool Preparer::run(std::span<const double> inputs) {
                                               : std::span<const S::SolvedInterval>{};
     e_.clip_graph.emplace(pkg, e_.graph, std::move(*graph), solved_span, preds);
     if (e_.clip_graph->any_capture() && !e_.clip_graph->check(pkg, d_)) return false;
+    e_.share_states();
   }
   e_.children.resize(count);
   for (std::uint32_t i = 0; i < count; ++i) e_.children[i] = e_.nodes[i].children;

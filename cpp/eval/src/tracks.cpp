@@ -197,6 +197,14 @@ bool Resolver::check_structure() {
     if (!seen.insert({tr.node(), int(tr.property())}).second)
       return invalid(t, -1, "a second track for " + subject(t) + "; one (node, property) has one track");
     if (!tr.clips()) continue;
+    if (tr.property() == S::PropertyId::Geometry && tr.clips()->size()) {  // C3 AD8: a warp maps points
+      const S::NodeKind kind = nodes->Get(tr.node())->kind_type();
+      if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
+          kind != S::NodeKind::Glyph)
+        ok = invalid(t, 0, "a WarpClip maps a node's control points, and " + subject(t) + " is a " +
+                               std::string(S::EnumNameNodeKind(kind)) + ", which has none") &&
+             ok;
+    }
     for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
       const S::Clip& cl = clip(t, c);
       if (cl.interval() >= intervals)
