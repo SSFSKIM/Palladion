@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace palladion::rhi {
@@ -22,21 +23,26 @@ public:
     FrameSlots(Device&, uint32_t slots);  // slots >= 1: the frames in flight
     uint32_t slots() const { return uint32_t(serials_.size()); }
 
-    // The next slot in rotation, once the frame that last held it has completed. The one call here that may block
-    // (Device::wait), and only while every slot is in flight.
+    ~FrameSlots();  // drains
+
+    // The next slot in rotation, once the frame that last held it has completed and its `retired` callback returned.
+    // The one call here that may block, and only while every slot is in flight.
     uint32_t acquire();
     // Ends the frame holding `slot`: `last` is its last submission, on either queue (every submission of the frame
     // comes before it). `retired`, if given, runs once that submission has completed, on the device's notification
-    // thread (Device::notifyCompleted: it must not call into the Device).
+    // thread (Device::notifyCompleted: it must not call into the Device); it may read the slot's resources (the
+    // pointer of a readback buffer taken earlier with mapRead), which no later frame touches before it returns.
     void release(uint32_t slot, SubmitSerial last, std::function<void()> retired = {});
     // The last submission of the frame that last held `slot` (0: none yet).
     SubmitSerial serial(uint32_t slot) const { return serials_[slot]; }
-    // Blocks until every frame released so far has completed.
+    // Blocks until every frame released so far has completed and its callback returned.
     void drain();
 
 private:
+    struct Retiring;
     Device& dev_;
     std::vector<SubmitSerial> serials_;
+    std::shared_ptr<Retiring> retiring_;  // shared with the callbacks in flight
     uint32_t next_ = 0;
     SubmitSerial last_ = 0;
 };

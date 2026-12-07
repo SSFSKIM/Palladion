@@ -1,0 +1,630 @@
+// The hazard battery (gate K2.b): each writer-and-reader pairing across render, compute, copy and upload, read after
+// write, write after write and write after read, run under derived synchronisation and in oracle mode on the same
+// device; every output must equal its CPU value and be bit-identical between the two (C1 FD7: synchronisation is
+// proved by identity, since validation does not see what a wrong derivation misses). Writers spin before they write
+// and readers before they read, so a missing dependency shows. Also: the barriers derived synchronisation records,
+// counted pass by pass.
+#include "battery.h"
+#include "palladion/shaders/pld_rhi_battery_shaders.h"
+
+#include <cstring>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace battery {
+namespace {
+
+namespace sh = palladion::rhi::battery;
+
+constexpr uint32_t kSize = 64;       // targets and images are kSize x kSize
+constexpr uint32_t kWords = 4096;    // storage buffers hold kSize * kSize words
+constexpr uint32_t kRowBytes = 256;  // kSize texels of 4 bytes
+
+// The shaders' arithmetic, on the CPU.
+uint32_t spin(uint32_t seed, uint32_t n) {
+    uint32_t acc = seed;
+    for (uint32_t i = 0; i < n; ++i) acc = acc * 1664525u + 1013904223u;
+    return acc;
+}
+uint32_t word(uint32_t seed, uint32_t i, uint32_t acc) { return (i * 2654435761u) ^ seed ^ acc; }
+uint32_t texel(uint32_t seed, uint32_t x, uint32_t y, uint32_t acc) {
+    return ((x * 7u + seed + acc) & 255u) | (((y * 13u + seed * 3u) & 255u) << 8) |
+           (((x + y + (acc >> 8)) & 255u) << 16) | (255u << 24);
+}
+
+using Outputs = std::map<std::string, std::vector<uint32_t>>;
+
+// Every pass the cases use, on one device.
+class Rig {
+public:
+    Device& d;
+    uint32_t writeSpin, readSpin;
+
+    Rig(Device& dev, uint32_t ws, uint32_t rs) : d(dev), writeSpin(ws), readSpin(rs) {
+        lw = keep(createBindGroupLayout(d, sh::hazard(), 0));
+        lr = keep(createBindGroupLayout(d, sh::hazard(), 1));
+        mod = keep(createShaderModule(d, sh::hazard()));
+        writeBuffer = compute("csWriteBuffer", 1);
+        writeImage = compute("csWriteImage", 1);
+        writeGeometry = compute("csWriteGeometry", 1);
+        readBuffer = compute("csReadBuffer", 2);
+        readImage = compute("csReadImage", 2);
+        readIds = compute("csReadIds", 2);
+        static const VertexAttribute attrs[] = {{0, VertexFormat::Float2, 0}, {1, VertexFormat::Uint, 8}};
+        static const VertexBufferLayout cellsLayout[] = {{12, StepMode::Vertex, attrs}};
+        cells = render("vsCells", "fsCells", 1, cellsLayout);
+        storageCells = render("vsStorageCells", "fsCells", 2);
+        spinWord = render("vsFullscreen", "fsSpinWord", 1);
+        spinWordDepth = render("vsSquare", "fsSpinWord", 1, {}, CompareOp::Less, true);
+        constSquare = render("vsSquare", "fsConst", 1);
+        constBehindDepth = render("vsFullscreen", "fsConst", 1, {}, CompareOp::Less, false);
+        writeStorage = render("vsFullscreen", "fsWriteStorage", 1, {}, CompareOp::Always, false, 0);
+        sample = render("vsFullscreen", "fsSample", 2);
+        dummyData = storage();
+        dummyImage = image();
+        dummyIds = target();
+        dummyOut = storage();
+    }
+    ~Rig() {
+        for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
+    }
+    bool ok() const {
+        return lw && lr && mod && writeBuffer && writeImage && writeGeometry && readBuffer && readImage && readIds &&
+               cells && storageCells && spinWord && spinWordDepth && constSquare && constBehindDepth && writeStorage &&
+               sample;
+    }
+
+    // Resources (zero-filled where read before written).
+    Buffer* uniform(uint32_t seed, uint32_t width, uint32_t spinCount) {
+        const uint32_t p[4] = {seed, width, spinCount, 0};
+        Buffer* b = keep(d.createBuffer({16, kBufUniform | kBufCopyDst, "u"}));
+        d.writeBuffer(b, 0, p, 16);
+        return b;
+    }
+    Buffer* storage(uint32_t extra = 0, const char* label = "data") {
+        Buffer* b = keep(d.createBuffer({kWords * 4, kBufStorage | kBufCopySrc | kBufCopyDst | extra, label}));
+        static const std::vector<uint32_t> zeros(kWords, 0);
+        d.writeBuffer(b, 0, zeros.data(), kWords * 4);
+        return b;
+    }
+    Buffer* readback() { return keep(d.createBuffer({kWords * 4, kBufReadback | kBufCopyDst, "readback"})); }
+    Texture* image() {
+        return keep(d.createTexture({Format::RGBA8Unorm, kSize, kSize, 1, kTexStorage | kTexSampled | kTexCopySrc, "image"}));
+    }
+    Texture* target() {
+        return keep(d.createTexture(
+            {Format::R32Uint, kSize, kSize, 1, kTexRenderAttachment | kTexSampled | kTexCopySrc, "target"}));
+    }
+    Texture* depth() { return keep(d.createTexture({Format::Depth32Float, kSize, kSize, 1, kTexRenderAttachment, "depth"})); }
+    BindGroup* writer(Buffer* u, Buffer* data = nullptr, Texture* img = nullptr) {
+        const BindGroupEntry e[] = {bindBuffer(0, u), bindBuffer(1, data ? data : dummyData),
+                                    bindTexture(2, img ? img : dummyImage)};
+        return keep(d.createBindGroup({lw, e, "writer"}));
+    }
+    BindGroup* reader(Buffer* u, Buffer* data, Texture* img, Texture* ids, Buffer* out) {
+        const BindGroupEntry e[] = {bindBuffer(0, u), bindBuffer(1, data ? data : dummyData),
+                                    bindTexture(2, img ? img : dummyImage), bindTexture(3, ids ? ids : dummyIds),
+                                    bindBuffer(4, out ? out : dummyOut)};
+        return keep(d.createBindGroup({lr, e, "reader"}));
+    }
+
+    // Recording.
+    void dispatch(CommandEncoder* enc, ComputePipeline* p, BindGroup* g, uint32_t index, uint32_t x, uint32_t y = 1) {
+        BindGroup* gs[] = {g};
+        ComputePass* c = enc->beginComputePass({gs, "hazard compute"});
+        c->setPipeline(p);
+        c->setBindGroup(index, g);
+        c->dispatch(x, y);
+        c->end();
+    }
+    struct Draw {
+        RenderPipeline* pipe = nullptr;
+        Texture* target = nullptr;
+        LoadOp load = LoadOp::Clear;
+        Texture* depth = nullptr;
+        bool depthReadOnly = false;
+        BindGroup* group = nullptr;
+        uint32_t groupIndex = 0;
+        Buffer* vertices = nullptr;  // drawn indexed from word 768 of the same buffer
+        uint32_t count = 3;
+    };
+    void draw(CommandEncoder* enc, const Draw& w) {
+        ColorAttachment ca[1];
+        ca[0].texture = w.target;
+        ca[0].load = w.load;
+        RenderPassDesc rp;
+        rp.color = ca;
+        if (w.depth) {
+            rp.depth.texture = w.depth;
+            rp.depth.readOnly = w.depthReadOnly;
+            rp.depth.clear = 1.0f;
+            rp.depth.load = w.depthReadOnly ? LoadOp::Load : LoadOp::Clear;
+        }
+        BindGroup* gs[] = {w.group};
+        Buffer* vbs[] = {w.vertices};
+        if (w.group) rp.bindGroups = gs;
+        if (w.vertices) rp.vertexBuffers = rp.indexBuffers = vbs;
+        rp.label = "hazard render";
+        RenderPass* p = enc->beginRenderPass(rp);
+        p->setPipeline(w.pipe);
+        if (w.group) p->setBindGroup(w.groupIndex, w.group);
+        if (w.vertices) {
+            p->setVertexBuffer(0, w.vertices);
+            p->setIndexBuffer(w.vertices, IndexType::Uint32, 768 * 4);
+            p->drawIndexed(w.count);
+        } else {
+            p->draw(w.count);
+        }
+        p->end();
+    }
+    // Submits, waits, and returns the words of `rb`.
+    std::vector<uint32_t> finish(CommandEncoder* enc, Buffer* rb, uint32_t words = kWords) {
+        d.wait(d.submit(enc));
+        const auto* p = static_cast<const uint32_t*>(d.mapRead(rb));
+        return std::vector<uint32_t>(p, p + words);
+    }
+
+    BindGroupLayout *lw = nullptr, *lr = nullptr;
+    ShaderModule* mod = nullptr;
+    ComputePipeline *writeBuffer, *writeImage, *writeGeometry, *readBuffer, *readImage, *readIds;
+    RenderPipeline *cells, *storageCells, *spinWord, *spinWordDepth, *constSquare, *constBehindDepth, *writeStorage,
+        *sample;
+    Buffer *dummyData, *dummyOut;
+    Texture *dummyImage, *dummyIds;
+
+private:
+    std::vector<std::function<void()>> cleanup;
+    template <class T>
+    T* keep(T* x) {
+        if (x) cleanup.push_back([this, x] { d.destroy(x); });
+        return x;
+    }
+    ComputePipeline* compute(const char* entry, uint32_t groups) {
+        BindGroupLayout* ls[] = {lw, lr};
+        ComputePipelineDesc cd;
+        cd.compute = {mod, entry};
+        cd.bindGroupLayouts = std::span<BindGroupLayout* const>(ls, groups);
+        cd.label = entry;
+        return keep(d.createComputePipeline(cd));
+    }
+    RenderPipeline* render(const char* vs, const char* fs, uint32_t groups, std::span<const VertexBufferLayout> vl = {},
+                           CompareOp depthCompare = CompareOp::Always, bool depthWrite = false, uint32_t writeMask = 0xF,
+                           bool withDepth = false) {
+        BindGroupLayout* ls[] = {lw, lr};
+        ColorTargetState ct[1] = {colorTarget(Format::R32Uint)};
+        ct[0].writeMask = writeMask;
+        RenderPipelineDesc pd;
+        pd.vertex = {mod, vs};
+        pd.fragment = {mod, fs};
+        pd.bindGroupLayouts = std::span<BindGroupLayout* const>(ls, groups);
+        pd.vertexBuffers = vl;
+        pd.colorTargets = ct;
+        if (depthCompare != CompareOp::Always || withDepth) {
+            pd.depth.format = Format::Depth32Float;
+            pd.depth.compare = depthCompare;
+            pd.depth.writeEnabled = depthWrite;
+        }
+        pd.label = fs;
+        return keep(d.createRenderPipeline(pd));
+    }
+};
+
+// What one case produced, and what it must be.
+struct Result {
+    std::vector<uint32_t> got, want;
+};
+using Results = std::map<std::string, Result>;
+
+Results runCases(Rig& r) {
+    Results out;
+    const uint32_t ws = r.writeSpin, rs = r.readSpin;
+    auto readWords = [&](CommandEncoder* enc, Buffer* src) {
+        Buffer* rb = r.readback();
+        enc->copyBufferToBuffer(src, 0, rb, 0, kWords * 4);
+        return r.finish(enc, rb);
+    };
+    auto readTexture = [&](CommandEncoder* enc, Texture* t) {
+        Buffer* rb = r.readback();
+        enc->copyTextureToBuffer(t, rb, 0, kRowBytes);
+        return r.finish(enc, rb);
+    };
+    auto words = [&](uint32_t seed, uint32_t count, uint32_t spinCount, auto f) {
+        const uint32_t acc = spin(seed, spinCount);
+        std::vector<uint32_t> w(kWords, 0);
+        for (uint32_t i = 0; i < count; ++i) w[i] = f(word(seed, i, acc));
+        return w;
+    };
+    auto pixels = [&](auto f) {
+        std::vector<uint32_t> w(kWords);
+        for (uint32_t y = 0; y < kSize; ++y)
+            for (uint32_t x = 0; x < kSize; ++x) w[y * kSize + x] = f(x, y);
+        return w;
+    };
+    auto times3 = [](uint32_t v) { return v * 3u + 1u; };
+    auto same = [](uint32_t v) { return v; };
+    auto cellColor = [&](uint32_t seed) {
+        const uint32_t acc = spin(seed, ws);
+        return pixels([&](uint32_t x, uint32_t y) { return word(seed, (y / 8) * 8 + x / 8, acc); });
+    };
+    auto fullWord = [&](uint32_t seed) {
+        const uint32_t acc = spin(seed, ws);
+        return pixels([&](uint32_t x, uint32_t y) { return word(seed, y * kSize + x, acc); });
+    };
+    auto inSquare = [](uint32_t x, uint32_t y) { return x >= 16 && x < 48 && y >= 16 && y < 48; };
+
+    {  // compute writes a buffer, compute reads it (same submission)
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(11, 256, ws), x), 0, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, rs), x, nullptr, nullptr, o), 1, 4);
+        out["compute-buffer>compute"] = {readWords(enc, o), words(11, 256, ws, times3)};
+    }
+    {  // the same across two submissions, with no wait between them
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(12, 256, ws), x), 0, 4);
+        r.d.submit(enc);
+        enc = r.d.beginCommands();
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, rs), x, nullptr, nullptr, o), 1, 4);
+        out["compute-buffer>compute, next submission"] = {readWords(enc, o), words(12, 256, ws, times3)};
+    }
+    {  // compute writes a storage texture, compute loads it
+        Texture* img = r.image();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeImage, r.writer(r.uniform(13, kSize, ws), nullptr, img), 0, 8, 8);
+        r.dispatch(enc, r.readImage, r.reader(r.uniform(0, kSize, rs), nullptr, img, nullptr, o), 1, 8, 8);
+        const uint32_t acc = spin(13, ws);
+        out["compute-image>compute"] = {readWords(enc, o), pixels([&](uint32_t x, uint32_t y) { return texel(13, x, y, acc); })};
+    }
+    {  // compute writes a storage texture and a buffer, the fragment stage reads both
+        Texture* img = r.image();
+        Buffer* x = r.storage();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeImage, r.writer(r.uniform(14, kSize, ws), nullptr, img), 0, 8, 8);
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(15, 256, ws), x), 0, 4);
+        r.draw(enc, {.pipe = r.sample, .target = t, .group = r.reader(r.uniform(0, kSize, rs), x, img, nullptr, nullptr), .groupIndex = 1});
+        const uint32_t ai = spin(14, ws), ab = spin(15, ws);
+        out["compute-image+buffer>fragment"] = {readTexture(enc, t), pixels([&](uint32_t x, uint32_t y) {
+                                                    return texel(14, x, y, ai) ^ word(15, (y * kSize + x) & 255u, ab);
+                                                })};
+    }
+    {  // compute writes a storage texture, a copy reads it
+        Texture* img = r.image();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeImage, r.writer(r.uniform(16, kSize, ws), nullptr, img), 0, 8, 8);
+        const uint32_t acc = spin(16, ws);
+        out["compute-image>copy"] = {readTexture(enc, img), pixels([&](uint32_t x, uint32_t y) { return texel(16, x, y, acc); })};
+    }
+    {  // compute writes vertices and indices, a render pass draws from them
+        Buffer* g = r.storage(kBufVertex | kBufIndex);
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeGeometry, r.writer(r.uniform(17, 64, ws), g), 0, 1);
+        r.draw(enc, {.pipe = r.cells, .target = t, .vertices = g, .count = 384});
+        out["compute-vertices>draw"] = {readTexture(enc, t), cellColor(17)};
+    }
+    {  // compute writes a buffer, the vertex shader reads it
+        Buffer* x = r.storage();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(18, 64, ws), x), 0, 1);
+        r.draw(enc, {.pipe = r.storageCells, .target = t, .group = r.reader(r.uniform(0, 64, 0), x, nullptr, nullptr, nullptr), .groupIndex = 1, .count = 384});
+        const uint32_t acc = spin(18, ws);
+        out["compute-buffer>vertex-shader"] = {readTexture(enc, t), pixels([&](uint32_t x, uint32_t y) {
+                                                   return word(18, (y / 8) * 8 + x / 8, acc);
+                                               })};
+    }
+    {  // a render pass writes an attachment, compute loads it
+        Texture* t = r.target();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.draw(enc, {.pipe = r.spinWord, .target = t, .group = r.writer(r.uniform(19, kSize, ws))});
+        r.dispatch(enc, r.readIds, r.reader(r.uniform(0, kSize, rs), nullptr, nullptr, t, o), 1, 8, 8);
+        out["render>compute"] = {readWords(enc, o), fullWord(19)};
+    }
+    {  // a render pass writes an attachment, the next one loads it and draws over part
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.draw(enc, {.pipe = r.spinWord, .target = t, .group = r.writer(r.uniform(20, kSize, ws))});
+        r.draw(enc, {.pipe = r.constSquare, .target = t, .load = LoadOp::Load, .count = 6});
+        std::vector<uint32_t> want = fullWord(20);
+        for (uint32_t y = 0; y < kSize; ++y)
+            for (uint32_t x = 0; x < kSize; ++x)
+                if (inSquare(x, y)) want[y * kSize + x] = 7;
+        out["render>render-load"] = {readTexture(enc, t), want};
+    }
+    {  // a render pass writes an attachment, a copy reads it
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.draw(enc, {.pipe = r.spinWord, .target = t, .group = r.writer(r.uniform(21, kSize, ws))});
+        out["render>copy"] = {readTexture(enc, t), fullWord(21)};
+    }
+    {  // the fragment stage writes storage, compute reads it
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.draw(enc, {.pipe = r.writeStorage, .target = t, .group = r.writer(r.uniform(22, kSize, ws), x)});
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, kWords, rs), x, nullptr, nullptr, o), 1, kWords / 64);
+        out["fragment-storage>compute"] = {readWords(enc, o), words(22, kWords, ws, times3)};
+    }
+    {  // a depth-writing pass, then a pass that tests against it read-only
+        Texture* z = r.depth();
+        Texture* t0 = r.target();
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.draw(enc, {.pipe = r.spinWordDepth, .target = t0, .depth = z, .group = r.writer(r.uniform(23, kSize, ws)), .count = 6});
+        r.draw(enc, {.pipe = r.constBehindDepth, .target = t, .depth = z, .depthReadOnly = true});
+        out["depth>depth-test"] = {readTexture(enc, t),
+                                   pixels([&](uint32_t x, uint32_t y) { return inSquare(x, y) ? 0u : 7u; })};
+    }
+    {  // compute writes, a copy moves it, compute reads the copy
+        Buffer* s = r.storage();
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(24, 256, ws), s), 0, 4);
+        enc->copyBufferToBuffer(s, 0, x, 0, kWords * 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, rs), x, nullptr, nullptr, o), 1, 4);
+        out["copy>compute"] = {readWords(enc, o), words(24, 256, ws, times3)};
+    }
+    {  // compute writes geometry, a copy moves it, a render pass draws from the copy
+        Buffer* g = r.storage(kBufVertex | kBufIndex);
+        Buffer* g2 = r.storage(kBufVertex | kBufIndex);
+        Texture* t = r.target();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeGeometry, r.writer(r.uniform(25, 64, ws), g), 0, 1);
+        enc->copyBufferToBuffer(g, 0, g2, 0, kWords * 4);
+        r.draw(enc, {.pipe = r.cells, .target = t, .vertices = g2, .count = 384});
+        out["copy>vertex-input"] = {readTexture(enc, t), cellColor(25)};
+    }
+    {  // compute writes, a clear overwrites part, compute reads
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(26, 256, ws), x), 0, 4);
+        enc->clearBuffer(x, 0, 512);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, rs), x, nullptr, nullptr, o), 1, 4);
+        std::vector<uint32_t> want = words(26, 256, ws, times3);
+        for (uint32_t i = 0; i < 128; ++i) want[i] = 1;
+        out["clear>compute"] = {readWords(enc, o), want};
+    }
+    {  // an upload, then compute reads it; an upload into what the open encoder already read, which it then reads
+        std::vector<uint32_t> a(kWords), b(kWords);
+        for (uint32_t i = 0; i < kWords; ++i) a[i] = i * 77u + 5u, b[i] = i * 91u + 3u;
+        Buffer* x = r.storage();
+        Buffer* y = r.storage();
+        Buffer* ox = r.storage();
+        Buffer* oy = r.storage();
+        Buffer* uy = r.uniform(0, 256, rs);
+        r.d.wait(r.d.submit(r.d.beginCommands()));  // the zero-fills are done
+        CommandEncoder* enc = r.d.beginCommands();
+        r.d.writeBuffer(x, 0, a.data(), kWords * 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, rs), x, nullptr, nullptr, ox), 1, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(uy, y, nullptr, nullptr, oy), 1, 4);
+        r.d.writeBuffer(y, 0, b.data(), kWords * 4);  // runs before the encoder: the dispatch above finds b
+        enc->copyBufferToBuffer(oy, 0, x, 0, kWords * 4);
+        std::vector<uint32_t> wantX(kWords, 0), wantY(kWords, 0);
+        for (uint32_t i = 0; i < 256; ++i) wantX[i] = a[i] * 3u + 1u, wantY[i] = b[i] * 3u + 1u;
+        Buffer* rb = r.readback();
+        enc->copyBufferToBuffer(ox, 0, rb, 0, kWords * 4);
+        out["upload>compute"] = {r.finish(enc, rb), wantX};
+        enc = r.d.beginCommands();
+        out["upload-after-use>compute"] = {readWords(enc, x), wantY};
+    }
+    {  // write after read: a slow reader, then a copy overwrites what it reads, then a second reader
+        Buffer* x = r.storage();
+        Buffer* s = r.storage();
+        Buffer* oa = r.storage();
+        Buffer* ob = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(27, 256, ws), x), 0, 4);
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(28, 256, 0), s), 0, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, ws), x, nullptr, nullptr, oa), 1, 4);
+        enc->copyBufferToBuffer(s, 0, x, 0, kWords * 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, 0), x, nullptr, nullptr, ob), 1, 4);
+        enc->copyBufferToBuffer(ob, 0, oa, 1024 * 4, 1024 * 4);  // both answers in one buffer
+        std::vector<uint32_t> want = words(27, 256, ws, times3);
+        std::vector<uint32_t> second = words(28, 256, 0, times3);
+        std::copy(second.begin(), second.begin() + 1024, want.begin() + 1024);
+        out["write-after-read"] = {readWords(enc, oa), want};
+    }
+    {  // write after write on a storage texture: a slow write, then a fast one
+        Texture* img = r.image();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeImage, r.writer(r.uniform(29, kSize, ws), nullptr, img), 0, 8, 8);
+        r.dispatch(enc, r.writeImage, r.writer(r.uniform(30, kSize, 0), nullptr, img), 0, 8, 8);
+        r.dispatch(enc, r.readImage, r.reader(r.uniform(0, kSize, 0), nullptr, img, nullptr, o), 1, 8, 8);
+        const uint32_t acc = spin(30, 0);
+        out["write-after-write image"] = {readWords(enc, o), pixels([&](uint32_t x, uint32_t y) { return texel(30, x, y, acc); })};
+    }
+    {  // write after read across submissions: a slow reader, then the next submission overwrites
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(31, 256, 0), x), 0, 4);
+        r.dispatch(enc, r.readBuffer, r.reader(r.uniform(0, 256, ws), x, nullptr, nullptr, o), 1, 4);
+        r.d.submit(enc);
+        enc = r.d.beginCommands();
+        enc->clearBuffer(x, 0, kWords * 4);
+        out["write-after-read, next submission"] = {readWords(enc, o), words(31, 256, 0, times3)};
+    }
+    (void)same;
+    return out;
+}
+
+class Hazards : public Case {};
+
+uint32_t mismatches(const Result& r) {
+    uint32_t n = 0;
+    for (size_t i = 0; i < r.got.size() && i < r.want.size(); ++i) n += r.got[i] != r.want[i];
+    return n + uint32_t(r.got.size() != r.want.size());
+}
+
+TEST_F(Hazards, DerivedSynchronisationGivesTheOraclesResults) {
+    constexpr uint32_t kWriteSpin = 20000, kReadSpin = 2000;
+    Results derived, oracle;
+    {
+        Rig r(dev(), kWriteSpin, kReadSpin);
+        ASSERT_TRUE(r.ok());
+        derived = runCases(r);
+    }
+    std::vector<std::string> oracleErrors;
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    o.onError = [&](const char* m) { oracleErrors.emplace_back(m); };
+    std::unique_ptr<Device> od = makeDevice(o);
+    ASSERT_TRUE(od);
+    {
+        Rig r(*od, kWriteSpin, kReadSpin);
+        ASSERT_TRUE(r.ok());
+        oracle = runCases(r);
+    }
+    EXPECT_EQ(od->errorCount(), 0u) << (oracleErrors.empty() ? "" : oracleErrors.front());
+    EXPECT_GE(od->syncCounters().fullBarriers, od->syncCounters().passes) << "a full barrier before every pass and copy";
+    ASSERT_EQ(derived.size(), oracle.size());
+    for (auto& [name, res] : derived) {
+        EXPECT_EQ(mismatches(res), 0u) << name << ": derived synchronisation, words off their CPU value";
+        EXPECT_EQ(mismatches(oracle[name]), 0u) << name << ": oracle mode, words off their CPU value";
+        EXPECT_TRUE(res.got == oracle[name].got) << name << ": derived and oracle differ";
+    }
+    recordObservation("hazard.cases", std::to_string(derived.size()));
+}
+
+// The negative control: the derivation runs, no dependency is recorded. The battery must see it.
+TEST_F(Hazards, DroppedBarriersAreCaught) {
+    std::vector<std::string> errors;
+    DeviceOptions o;
+    o.sync = SyncMode::DropBarriers;
+    o.onError = [&](const char* m) { errors.emplace_back(m); };
+    std::unique_ptr<Device> nd = makeDevice(o);
+    ASSERT_TRUE(nd);
+    Results res;
+    {
+        Rig r(*nd, 400000, 20000);
+        ASSERT_TRUE(r.ok());
+        res = runCases(r);
+    }
+    uint32_t wrongCases = 0;
+    std::string names;
+    for (auto& [name, x] : res)
+        if (mismatches(x)) {
+            ++wrongCases;
+            names += (names.empty() ? "" : ", ") + name;
+        }
+    const uint32_t validationErrors = nd->errorCount();
+    recordObservation("hazard.dropped-barriers.wrong-cases", std::to_string(wrongCases) + " of " +
+                                                                 std::to_string(res.size()) + ": " + names);
+    recordObservation("hazard.dropped-barriers.validation-errors", std::to_string(validationErrors));
+    EXPECT_GT(wrongCases + validationErrors, 0u) << "with no dependencies recorded, nothing looked wrong";
+}
+
+// Pass by pass, the barriers derived synchronisation records: none where nothing is pending, one stage-precise
+// barrier where something is, never a full one.
+TEST_F(Hazards, BarriersOnlyWhereAHazardIs) {
+    const ShaderSource& src = sh::syncstats();
+    BindGroupLayout* l0 = layout(src, 0);
+    BindGroupLayout* l1 = layout(src, 1);
+    BindGroupLayout* l2 = layout(src, 2);
+    BindGroupLayout* l3 = layout(src, 3);
+    ShaderModule* m = module(src);
+    BindGroupLayout* ls[] = {l0, l1, l2, l3};
+    auto pipe = [&](const char* e, size_t n) {
+        ComputePipelineDesc cd;
+        cd.compute = {m, e};
+        cd.bindGroupLayouts = std::span<BindGroupLayout* const>(ls, n);
+        cd.label = e;
+        return pipeline(cd);
+    };
+    ComputePipeline* fill = pipe("csFill", 1);
+    ComputePipeline* copy = pipe("csCopy", 2);
+    ComputePipeline* img = pipe("csImage", 3);
+    ComputePipeline* sample = pipe("csSampleImage", 4);
+    auto buf = [&](const char* label) { return buffer(256, kBufStorage | kBufCopySrc, label); };
+    Buffer *x = buf("x"), *y = buf("y"), *z = buf("z"), *w = buf("w"), *o1 = buf("o1"), *o2 = buf("o2"),
+           *o3 = buf("o3"), *o4 = buf("o4"), *o5 = buf("o5");
+    Buffer* rb = buffer(256, kBufReadback | kBufCopyDst, "rb");
+    Texture* t = texture({Format::RGBA8Unorm, 8, 8, 1, kTexStorage | kTexSampled, "t"});
+    auto fillGroup = [&](Buffer* b) { return group(l0, {bindBuffer(0, b)}, "fill"); };
+    auto copyGroup = [&](Buffer* s, Buffer* d) { return group(l1, {bindBuffer(0, s), bindBuffer(1, d)}, "copy"); };
+    BindGroup* gImage = group(l2, {bindTexture(0, t)}, "image");
+    BindGroup* gSample = group(l3, {bindTexture(0, t), bindBuffer(1, o5)}, "sample");
+    BindGroup *fx = fillGroup(x), *fy = fillGroup(y), *fz = fillGroup(z), *fw = fillGroup(w);
+    BindGroup *cx1 = copyGroup(x, o1), *cx2 = copyGroup(x, o2), *cy3 = copyGroup(y, o3), *cw4 = copyGroup(w, o4);
+    ASSERT_TRUE(fill && copy && img && sample && rb && t && fx && cx1 && gImage && gSample);
+
+    const bool layouts = dev().caps().backend == Backend::Vulkan;
+    struct Step {
+        const char* what;
+        uint64_t barriers, memory, execution, transitions;
+    };
+    std::vector<Step> want = {
+        {"fill x (nothing pending)", 0, 0, 0, 0},
+        {"fill y (another resource)", 0, 0, 0, 0},
+        {"copy x to o1 (read after write)", 1, 1, 0, 0},
+        {"copy x to o2 (already visible)", 0, 0, 0, 0},
+        {"o1 to readback (read after write, by a copy)", 1, 1, 0, 0},
+        {"fill x again (write after write and read)", 1, 1, 0, 0},
+        {"copy y to o3 (read after write)", 1, 1, 0, 0},
+        {"fill z (another resource)", 0, 0, 0, 0},
+        {"copy w to o4 (w never written)", 0, 0, 0, 0},
+        {"fill w (write after read)", 1, 0, 1, 0},
+        {"write t (a storage texture)", layouts ? 1u : 0u, 0, 0, layouts ? 1u : 0u},
+        {"sample t (read after write)", 1, layouts ? 0u : 1u, 0, layouts ? 1u : 0u},
+    };
+    CommandEncoder* enc = dev().beginCommands();
+    std::vector<SyncCounters> after;
+    auto note = [&] { after.push_back(dev().syncCounters()); };
+    auto run = [&](ComputePipeline* p, uint32_t index, BindGroup* g, uint32_t gx, uint32_t gy = 1) {
+        BindGroup* gs[] = {g};
+        ComputePass* c = enc->beginComputePass({gs, "count"});
+        c->setPipeline(p);
+        c->setBindGroup(index, g);
+        c->dispatch(gx, gy);
+        c->end();
+        note();
+    };
+    const SyncCounters start = dev().syncCounters();
+    run(fill, 0, fx, 1);
+    run(fill, 0, fy, 1);
+    run(copy, 1, cx1, 1);
+    run(copy, 1, cx2, 1);
+    enc->copyBufferToBuffer(o1, 0, rb, 0, 256);
+    note();
+    run(fill, 0, fx, 1);
+    run(copy, 1, cy3, 1);
+    run(fill, 0, fz, 1);
+    run(copy, 1, cw4, 1);
+    run(fill, 0, fw, 1);
+    run(img, 2, gImage, 1, 1);
+    run(sample, 3, gSample, 1, 1);
+    const SyncCounters beforeSubmit = dev().syncCounters();
+    dev().wait(dev().submit(enc));
+    const SyncCounters end = dev().syncCounters();
+    ASSERT_EQ(after.size(), want.size());
+    SyncCounters prev = start;
+    for (size_t i = 0; i < want.size(); ++i) {
+        const SyncCounters& k = after[i];
+        EXPECT_EQ(k.passes - prev.passes, 1u) << want[i].what;
+        EXPECT_EQ(k.barriers - prev.barriers, want[i].barriers) << want[i].what;
+        EXPECT_EQ(k.memoryDependencies - prev.memoryDependencies, want[i].memory) << want[i].what;
+        EXPECT_EQ(k.executionDependencies - prev.executionDependencies, want[i].execution) << want[i].what;
+        EXPECT_EQ(k.layoutTransitions - prev.layoutTransitions, want[i].transitions) << want[i].what;
+        prev = k;
+    }
+    EXPECT_EQ(end.fullBarriers, start.fullBarriers) << "no full barrier";
+    // The readback buffer's write is made visible to the host once, at the end of the submission (Vulkan); Metal's
+    // shared memory needs nothing.
+    EXPECT_EQ(end.hostBarriers - beforeSubmit.hostBarriers, layouts ? 1u : 0u);
+    EXPECT_EQ(read<uint32_t>(rb)[10], 10u * 3u + 5u + 1u);
+}
+
+}  // namespace
+}  // namespace battery

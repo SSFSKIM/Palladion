@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The RHI conformance battery on every backend this host has (gate K2.a): one process per backend, each under its
+# The RHI conformance battery on every backend this host has (gates K2.a, K2.b): one process per backend, each under its
 # validation, frames and manifests under <out>/<backend>/. Run from the checkout root inside tools/env.
 #   cpp/rhi/tests/battery/run_battery.sh <out> [build preset]
 set -euo pipefail
@@ -13,6 +13,7 @@ if [ "$(uname -s)" = Darwin ]; then
   # Vulkan on macOS is KosmicKrisp, the pre-flight driver (C1 FD2).
   VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD" "$bin" --backend vulkan --out "$out" || rc=1
 else
-  "$bin" --backend vulkan --out "$out" || rc=1
+  # Linux is the L4, which has a copy queue: its copy-queue cases must run, not skip.
+  PALLADION_REQUIRE_COPY_QUEUE=1 "$bin" --backend vulkan --out "$out" || rc=1
 fi
 exit "$rc"

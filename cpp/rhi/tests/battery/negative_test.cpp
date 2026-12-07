@@ -71,7 +71,8 @@ TEST_F(Rules, SettingAnUndeclaredGroupIsAnError) {
     EXPECT_NE(nd.messages[1].find("unset"), std::string::npos) << nd.messages[1];
 }
 
-TEST_F(Rules, DrawingFromAnUndeclaredVertexBufferIsAnError) {
+// An undeclared vertex buffer (index false) or index buffer (index true), set before a draw.
+void drawFromUndeclared(Device* d, Buffer* values, bool index) {
     Texture* target = d->createTexture({Format::RGBA8Unorm, 8, 8, 1, kTexRenderAttachment, "target"});
     CommandEncoder* enc = d->beginCommands();
     ColorAttachment ca[1];
@@ -91,12 +92,24 @@ TEST_F(Rules, DrawingFromAnUndeclaredVertexBufferIsAnError) {
     pd.colorTargets = targets;
     RenderPipeline* pipe = d->createRenderPipeline(pd);
     p->setPipeline(pipe);
-    p->setVertexBuffer(0, values);
+    if (index)
+        p->setIndexBuffer(values, IndexType::Uint32);
+    else
+        p->setVertexBuffer(0, values);
     p->end();
     d->wait(d->submit(enc));
     d->destroy(pipe);
     d->destroy(m);
     d->destroy(target);
+}
+
+TEST_F(Rules, DrawingFromAnUndeclaredVertexBufferIsAnError) {
+    drawFromUndeclared(d, values, false);
+    expectOne("did not declare");
+}
+
+TEST_F(Rules, DrawingFromAnUndeclaredIndexBufferIsAnError) {
+    drawFromUndeclared(d, values, true);
     expectOne("did not declare");
 }
 
@@ -119,6 +132,15 @@ TEST_F(Rules, OneEncoderIsRecordedAtATime) {
     EXPECT_EQ(d->beginCommands(), nullptr);
     d->wait(d->submit(enc));
     expectOne("another encoder");
+}
+
+TEST_F(Rules, ACopyEncoderRecordsCopiesOnly) {
+    CommandEncoder* enc = d->beginCommands(Queue::Copy);
+    BindGroup* groups[] = {group};
+    EXPECT_EQ(enc->beginComputePass({groups, "a pass on the copy queue"}), nullptr);
+    EXPECT_EQ(enc->writeTimestamp(), ~0u);
+    d->wait(d->submit(enc));
+    expectOne("records copies only");
 }
 
 TEST_F(Rules, AnUploadCannotTargetATextureTheOpenEncoderUses) {
