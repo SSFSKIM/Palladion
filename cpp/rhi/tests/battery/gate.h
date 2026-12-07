@@ -1,5 +1,5 @@
-// A gate a test closes on the device's queue and opens from the CPU (Metal only: gate_mtl.mm, through the native
-// seam). Work submitted while it is closed does not start on the GPU until it is opened, so what the CPU does in
+// A gate a test closes on the device's queue and opens from the CPU (Metal only: gate_mtl.mm, through the backend's
+// test hook). Work submitted while it is closed does not start on the GPU until it is opened, so what the CPU does in
 // between precedes that work by program order.
 #pragma once
 

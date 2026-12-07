@@ -373,7 +373,10 @@ public:
     // Empty (and a test failure) when the consumer's submission fails or its fence is not signalled within ten
     // seconds. That bounds this read only: teardown's vkDeviceWaitIdle can still block, and the gate's job timeout is
     // the backstop for a hung GPU.
-    Nv12 read(int i, uint64_t serial, bool wait) { return submitCopy(i, serial, wait) ? finishCopy() : Nv12{}; }
+    Nv12 read(int i, uint64_t serial, bool wait) {
+        Nv12 v;
+        return submitCopy(i, serial, wait) && finishCopy(v) ? v : Nv12{};
+    }
     // read() in two halves: the copy is submitted (waiting for `serial` even if no submission will signal it yet: a
     // timeline wait may come before its signal), then waited for.
     bool submitCopy(int i, uint64_t serial, bool wait) {
@@ -421,12 +424,16 @@ public:
     }
     // Whether the submitted copy has completed (without waiting).
     bool copied() { return vkGetFenceStatus(dev_, fence_) == VK_SUCCESS; }
-    Nv12 finishCopy() {
+    // False (and a test failure) when the copy has not completed within ten seconds: its command buffer and fence
+    // are then still pending and must not be reused.
+    bool finishCopy(Nv12& out) {
         const VkResult r = vkWaitForFences(dev_, 1, &fence_, VK_TRUE, 10'000'000'000ull);
-        if (r != VK_SUCCESS) return fail(r == VK_TIMEOUT ? "the copy did not complete within 10 s" : "vkWaitForFences");
-        if (vkResetFences(dev_, 1, &fence_) != VK_SUCCESS) return fail("vkResetFences");
+        if (r == VK_TIMEOUT) return failed("the copy did not complete within 10 s");
+        if (r != VK_SUCCESS) return failed("vkWaitForFences");
+        if (vkResetFences(dev_, 1, &fence_) != VK_SUCCESS) return failed("vkResetFences");
         const auto* p = static_cast<const uint8_t*>(mapped_);
-        return Nv12(p, p + kNv12);
+        out.assign(p, p + kNv12);
+        return true;
     }
 
 private:
@@ -671,6 +678,7 @@ TEST_F(HandOff, AnEarlyHandOffAndASurfaceReusedEarlyAreCaught) {
     QueueGate gate(dev());
     constexpr uint32_t kFrames = 3;
     std::vector<Nv12> early, reused;
+    uint32_t waitedWrong = 0;
     for (uint32_t f = 0; f < kFrames + 1; ++f) {
         CommandEncoder* enc = dev().beginCommands();
         if (f) {
@@ -685,7 +693,9 @@ TEST_F(HandOff, AnEarlyHandOffAndASurfaceReusedEarlyAreCaught) {
         if (f < kFrames) early.push_back(s.read());  // the consumer at submit time, before the frame can start
         gate.open();
         dev().wait(serial);
-        if (f) reused.push_back(s.read());  // the slow consumer's read of frame f - 1
+        const Nv12 after = s.read();  // after the completion: frame f, which the slow consumer of f - 1 sees too
+        waitedWrong += after != expected(f);
+        if (f) reused.push_back(after);
     }
     CommandEncoder* enc = dev().beginCommands();
     enc->takeBack(s.luma);
@@ -695,6 +705,9 @@ TEST_F(HandOff, AnEarlyHandOffAndASurfaceReusedEarlyAreCaught) {
     recordObservation("handoff.early_hand_off_frames_wrong", std::to_string(earlyWrong) + " of " + std::to_string(kFrames));
     recordObservation("handoff.surface_reused_early_frames_wrong",
                       std::to_string(reusedWrong) + " of " + std::to_string(kFrames));
+    recordObservation("handoff.read_after_completion_frames_wrong",
+                      std::to_string(waitedWrong) + " of " + std::to_string(kFrames + 1));
+    EXPECT_EQ(waitedWrong, 0u) << "a read after the gated submission completed did not see its frame";
     EXPECT_EQ(earlyWrong, kFrames) << "a read at submit saw the frame: the control did not see the early hand-off";
     EXPECT_EQ(reusedWrong, kFrames) << "the reused surface still held its frame: the control saw nothing";
 }
@@ -861,9 +874,12 @@ TEST_F(HandOff, ATakeBackWaitsForTheMainQueueOnly) {
 // with a frame of its own (kPrimer), and each frame's copy is submitted first, waiting on the timeline for the serial
 // the frame's hand-off will signal (a wait before its signal), or, the control, not waiting. Without the wait the copy
 // completes, and releases the buffer, before the producer's frame (its take-back included) is submitted: it reads
-// the frame before, by program order. With the wait it cannot start until the hand-off signals. Returns the frames
-// copied, and adds a failure if an unwaited copy had not completed before the producer's submission.
+// the frame before, by program order. With the wait it cannot start until the hand-off signals. In both runs the copy's
+// fence is watched for kHeld before the producer's frame is submitted: the unwaited copy must complete within it, and
+// a waited copy that does cannot have waited. Returns the frames copied; empty, with a failure, when a run cannot go
+// on (a copy not completed, or completed too early): nothing is then taken back or reused after it.
 constexpr uint32_t kPrimer = 200;
+constexpr auto kHeld = std::chrono::seconds(1);
 std::vector<Nv12> consumerFirst(Device& d, bool wait) {
     Producer p(d);
     Consumer c;
@@ -882,24 +898,36 @@ std::vector<Nv12> consumerFirst(Device& d, bool wait) {
     EXPECT_TRUE(p.record(enc, kPrimer, 2, g));
     enc->handOff(buf);
     SubmitSerial serial = d.submit(enc);
-    EXPECT_EQ(c.read(imported, serial, true), expected(kPrimer)) << "the primer";  // the buffer is the consumer's
+    Nv12 primer;
+    if (!c.submitCopy(imported, serial, true) || !c.finishCopy(primer)) return {};  // the buffer is the consumer's
+    EXPECT_EQ(primer, expected(kPrimer)) << "the primer";
     d.wait(serial);
     std::vector<Nv12> got;
     for (uint32_t f = 0; f < 3; ++f) {
         const SubmitSerial next = serial + 1;  // the producer's next submission (it alone submits here)
         if (!c.submitCopy(imported, next, wait)) return {};
+        const auto until = std::chrono::steady_clock::now() + kHeld;
+        while (!c.copied() && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        Nv12 copy;
         if (!wait) {
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-            while (!c.copied() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
-            EXPECT_TRUE(c.copied()) << "the unwaited copy did not complete before the producer's frame was submitted";
+            if (!c.copied()) {
+                ADD_FAILURE() << "frame " << f << ": the unwaited copy did not complete before the producer's frame";
+                c.finishCopy(copy);  // drained before the run stops, if it completes at all
+                return {};
+            }
+            if (!c.finishCopy(copy)) return {};  // released: the producer may take the buffer back
+        } else if (c.copied()) {
+            ADD_FAILURE() << "frame " << f << ": the waited copy completed before the producer's frame was submitted";
+            return {};
         }
         enc = d.beginCommands();
-        enc->takeBack(buf);  // the consumer has released it (waited copy: it will only after the hand-off below)
+        enc->takeBack(buf);  // the consumer has released it (waited copy: it acquires only after the hand-off below)
         EXPECT_TRUE(p.record(enc, f, 2, g));
         enc->handOff(buf);
         serial = d.submit(enc);
         EXPECT_EQ(serial, next) << "another submission came between: the copy waited for the wrong serial";
-        got.push_back(c.finishCopy());
+        if (wait && !c.finishCopy(copy)) return {};
+        got.push_back(copy);
         d.wait(serial);
     }
     enc = d.beginCommands();

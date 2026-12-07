@@ -2,6 +2,7 @@
 // after close() waits on the GPU until open() runs.
 #include "gate.h"
 
+#include "../../src/metal/test_hooks.h"
 #include "palladion/rhi/metal/native.h"
 
 namespace battery {
@@ -22,7 +23,7 @@ QueueGate::~QueueGate() {
 }
 void QueueGate::close() {
     @autoreleasepool {
-        [metal::queue(dev_) waitForEvent:impl_->event value:++impl_->value];
+        metal::test::waitOnQueue(dev_, impl_->event, ++impl_->value);
     }
 }
 void QueueGate::open() {

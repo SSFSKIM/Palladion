@@ -228,10 +228,10 @@ TEST_F(Variants, ThePresetsNativeVariantMatchesItsOracleAndTheSharedVariant) {
 // flight overwrite the resolved texture while earlier frames still copy it). The race shows only while the GPU runs
 // behind the CPU, which a run need not do (the frames are small), so the control renders again, up to kAttempts runs,
 // until one shows it. Eight runs that all match can still happen on scheduling alone: a failure here is a reason to
-// rerun before it is evidence that the derivation lost the barrier. The hand-off controls' proof of a constructed race
-// (handoff_test.cpp, RaceControl) does not apply: the race is between two submissions' passes on the GPU, and the
-// completion timeline, which advances only when a submission and every earlier one have completed, cannot show that
-// one frame's tile write ran while an earlier frame's copy still read.
+// rerun before it is evidence that the derivation lost the barrier. The hand-off controls' ordering by program order
+// (handoff_test.cpp) does not apply: the race is between two submissions' passes on the GPU, and the completion
+// timeline, which advances only when a submission and every earlier one have completed, cannot show that one frame's
+// tile write ran while an earlier frame's copy still read.
 TEST_F(Variants, ADroppedNativeBarrierIsCaught) {
     if (!dev().caps().tileMemory) GTEST_SKIP() << "no tile memory";
     DeviceOptions o;
