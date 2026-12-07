@@ -8,7 +8,8 @@ When `K3` is on trunk, C++ can hand the Rust library a batch of LaTeX equations,
 
 ## Progress
 
-- [ ] M1 — the typesetting library (gate `K3.a`).
+- [x] (2026-12-06) M1 — the typesetting library (gate `K3.a`), reviewed clean after two fix rounds (8a2f45d): `tools/gate run typeset-corpus unit unit-sanitize` green on the mini and the L4 at 14b615f. Public corpus 97.4% compiling (11,784 of 12,093; `S2` 97.4%), 98.8% of compiled strings fully attributed; zero panics, hangs or crashes on both corpora; provenance complete and byte-identical across processes on the 20 equations; `S2` section 8's flex and grid cases with first baselines. Latency per unseen equation, warm, one-request batches through the C call: L4 p50 0.52 ms, p99 1.4 ms; mini p50 0.14 ms, p99 0.5 ms (load average 8–10 from other sessions). Not built, reported: `\binom`'s delimiter size, matrix row spacing, `align*`'s spread columns.
+- [ ] M1b — no GPL font linked: the font allowlist and Latin Modern Roman 10 as the text face (its own pull request, before `K3.c`).
 - [ ] M2 — the daemon shell, protocol and Python client (gate `K3.c`).
 - [ ] M3 — the layout bar against Manim CE's output (gate `K3.b`); whole-branch review at `high`.
 
@@ -19,6 +20,11 @@ When `K3` is on trunk, C++ can hand the Rust library a batch of LaTeX equations,
 - **Goal and observable result:** `tools/gate run typeset-corpus unit unit-sanitize` passes on the Mac and the L4: coverage and hardening within `FD15`, provenance complete and deterministic on the 20 equations, the two layout cases of `S2` section 8 with first baselines; latency per unseen equation reported.
 - **Interfaces it exposes:** `Y6`, the C interface: a batch of requests in, one result arena out, path arrays in em units with provenance and boxes, errors instead of panics.
 - **Scope boundary:** no SVG import (`C2` adds it to this crate); no daemon.
+
+### M1b — The font swap (ledger rule 028f9cb; its own pull request, before `K3.c`)
+
+- **Goal and observable result:** no GPL-licensed font is linked into the engine. `typst-assets`' bulk fonts are off, and fonts enter through one allowlist of GUST- and OFL-licensed faces. `\text{}` inside equations and the default family of `Text` requests are Latin Modern Roman 10 Regular, unmodified, pinned by hash in `deps.d/k3.lock` and never committed; only the patched math font is committed. A glyph the text face lacks yields an error or a flagged result rather than silent tofu, where that is cheap. Two measurements come before landing. First, `S2`'s second-registration figure (its already-drawn 200 strings against Manim's output, never `FD15`'s holdout), run with the old face and with the new one. Second, one image outside the repository (`~/.local/share/palladion-wave1/k3/`) comparing a `\text{}` sample in both faces, with the largest outline and advance differences over ASCII. If either moves, the numbers go to the composite's writer before landing: a visible change in the look is the owner's to judge.
+- **Interfaces:** `Y6` unchanged in shape; regenerated baselines; the pull request lists the allowlisted faces' licences.
 
 ### M2 — The daemon shell (gate `K3.c`)
 
@@ -34,8 +40,8 @@ When `K3` is on trunk, C++ can hand the Rust library a batch of LaTeX equations,
 
 ## Notes and pitfalls (advisory, provisional)
 
-- **Port from `spike/s2` at `c709ff2`:** `spikes/s2/typeset/src/emitter.rs` (the provenance emitter), `texspace.rs` (the spacing model), `layout.rs`, the vendored `mitex-specs/`; `layout/patch_math_font.py` for the classic TeX script parameters; `layout/compare_svg.py` and `compare.py` for the two references; `provenance/check.py` and `equations.txt`; `harness/supervise.py` for the watchdog pattern; `corpus/public.jsonl` and `malformed.jsonl` are the test data that may enter the repository.
-- **Build trap** (`S2` section 11): `mitex-spec-gen` needs the `typst` 0.15.1 command on `PATH` or silently falls back to an old prebuilt spec.
+- **Port from `spike/s2` at `c709ff2`:** `spikes/s2/typeset/src/emitter.rs` (the provenance emitter), `texspace.rs` (the spacing model), `layout.rs`, the vendored `mitex-specs/`; `layout/patch_math_font.py` for the classic TeX script parameters; `layout/compare_svg.py` and `compare.py` for the two references; `provenance/check.py` and `equations.txt`; `harness/supervise.py` for the watchdog pattern; `malformed.jsonl` (our generator) and `equations.txt` are committed test data; `corpus/public.jsonl` is not (ledger rule d3189d0): it is the blob `ci/blobs/k3.json` names, read at `$PALLADION_GATE_BLOBS/public.jsonl`.
+- **Build trap** (`S2` section 11): `mitex-spec-gen` needs the `typst` 0.15.1 command on `PATH` or silently falls back to an old prebuilt spec. (M1: the crate embeds a committed `mitex-specs/default-spec.json` instead; `regen_spec.py` regenerates it.)
 - **Owner material never enters the repository.** The Tex cache is under `~/.local/share/palladion-manim-ref/`, `S2`'s run data under `~/.local/share/palladion-spikes/s2/runs/` (the second-registration population and its drawn sample are there). The layout job reads them in place and is skipped, loudly, on a machine without them.
 - **Manim's reference is classic `latex` with Computer Modern Type 1 at 10 pt**; `S2` 3.3a records how baselines and ink boxes were taken, and that Typst picks the Book weight of New Computer Modern Math unless told otherwise.
 - **Hang classes** (`S2` section 7): self-recursive macros need a budget inside the `mitex` fork; nesting depth needs a check before parsing; stack overflows begin near 15,000 nested braces on an 8 MB stack.
