@@ -147,6 +147,7 @@ constexpr uint32_t kMaxTableElements = 1u << 16;  // elements of one array bindi
 constexpr uint64_t kStagingChunk = 4ull << 20;
 
 VkPipelineStageFlags2 vkStages(uint32_t s) {
+    if (s & kUseAllCommands) return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     VkPipelineStageFlags2 v = 0;
     if (s & kUseVertexInput) v |= VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT;
     if (s & kUseVertexShader) v |= VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
@@ -1833,10 +1834,7 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
         }
     for (const Transition& t : d.transitions) images.push_back(imageBarrier(t));
     images.insert(images.end(), extraImages.begin(), extraImages.end());
-    for (const VkImageMemoryBarrier2& b : images) {
-        full = full || isFull(b.srcStageMask) || isFull(b.dstStageMask);
-        ++k.layoutTransitions;
-    }
+    k.layoutTransitions = images.size();  // each a full barrier on its queue: counted in layoutBarriers
     if (memory.empty() && images.empty()) return;
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = uint32_t(memory.size());

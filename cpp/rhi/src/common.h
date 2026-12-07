@@ -154,6 +154,9 @@ enum UseStage : uint32_t {
     kUseClear = 1u << 7,            // clearBuffer
     kUseHost = 1u << 8,             // mapRead
     kUseTile = 1u << 9,             // Metal tile functions (native passes)
+    // Vulkan's ALL_COMMANDS, relative to the queue: every operation of every command there, what no use declares
+    // (a native pass's blit) and layout transitions included. Only a layout change's barrier and wait name it.
+    kUseAllCommands = 1u << 10,
 };
 
 enum UseAccess : uint32_t {
@@ -172,13 +175,13 @@ enum UseAccess : uint32_t {
 };
 constexpr uint32_t kAccWrites = kAccShaderWrite | kAccColorWrite | kAccDepthWrite | kAccTransferWrite;
 constexpr uint32_t kAccAllDevice = (kAccHostRead - 1);  // every device access (every bit below the host's)
-// Every device stage the RHI records: a barrier's ALL_COMMANDS.
+constexpr uint32_t kAccAllMemory = ~0u;  // Vulkan's MEMORY_READ | MEMORY_WRITE (a layout change's barrier)
+// Every device stage a use declares.
 constexpr uint32_t kUseAllDevice = kUseVertexInput | kUseVertexShader | kUseFragmentShader | kUseComputeShader |
                                    kUseColorAttachment | kUseDepthAttachment | kUseCopy | kUseClear;
-// The same on queue q, and every write and every access there: queue 1 is a transfer-only copy queue (Vulkan, where
-// layouts exist), which runs copies and clears only.
+// The same on queue q, and every access there: queue 1 is a transfer-only copy queue (Vulkan, where layouts exist),
+// which runs copies and clears only. What a layout change covers for the uses after it.
 inline uint32_t allStagesOn(uint32_t q) { return q ? uint32_t(kUseCopy | kUseClear) : kUseAllDevice; }
-inline uint32_t allWritesOn(uint32_t q) { return q ? uint32_t(kAccTransferWrite) : kAccWrites; }
 inline uint32_t allAccessOn(uint32_t q) { return q ? uint32_t(kAccTransferRead | kAccTransferWrite) : kAccAllDevice; }
 
 // The state a texture must be in for a use (Vulkan maps it to an image layout).
@@ -374,9 +377,10 @@ void produce(SyncLocal&, uint32_t stages, uint32_t access, uint64_t batch, const
 // it, and is recorded as a read.
 Dependency consume(SyncLocal&, uint32_t stages, uint32_t access, bool write, uint64_t batch, const Ordering&);
 // The same for a use on queue `queue`, batch `batch`, against both queues' obligations: the barrier from this queue's,
-// returned, and the waits on the other queue's, added to `out` (`waited`: one was needed).
+// returned, and the waits on the other queue's, added to `out` (`waited`: one was needed). The waits name
+// `waitStages` (0: `stages`).
 Dependency consume(SyncCore&, uint32_t queue, uint64_t batch, uint32_t stages, uint32_t access, bool write,
-                   const Ordering&, Derived& out, bool* waited = nullptr);
+                   const Ordering&, Derived& out, bool* waited = nullptr, uint32_t waitStages = 0);
 // Drops the reads of each queue whose obligations have all completed (Ordering::completed): a later write need not
 // wait for reads that have finished. Writes stay until a dependency that names them is encoded.
 void retire(SyncCore&, const Ordering&);

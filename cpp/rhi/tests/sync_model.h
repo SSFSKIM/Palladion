@@ -7,24 +7,23 @@
 // Its limits:
 // - It judges the dependencies as a backend records them (barriers, semaphore waits). Not whether a backend records
 //   what the derivation emits faithfully, nor what a GPU does: that is the battery's and the differential generator's.
-// - Three assumptions, each marked where its rule is (sync_model.cpp):
+// - Two assumptions, each marked where its rule is (sync_model.cpp):
 //   - V5: a submission the host has seen complete happens-before every later submission. The specifications state
 //     that for a fence; for a host query of a timeline semaphore (Vulkan) or of a shared event (Metal) they state
 //     nothing.
 //   - M4: on Metal, only a barrier with MTL4VisibilityOptionDevice makes a write visible, to the work that barrier
 //     orders after it. The header says MTL4VisibilityOptionNone "turns it into an execution barrier" and documents no
 //     other visibility operation (completion included).
-//   - V4b: a semaphore wait orders the layout transition of a later image barrier whose source stages meet the
-//     wait's stages, with nothing run between. Taken from an informative note (cmdbuffers, on pWaitDstStageMask): a
-//     transition is in no pipeline stage, so the letter puts it in no wait's second scope.
 // - The derivation leans on V5 for one thing only: it drops the reads of submissions the host saw complete, so a
 //   later write does not wait for them. It does not lean on V6's reading that the next submission makes completed
 //   writes visible (Vulkan's host write ordering): it keeps every write until a dependency names it, on both backends.
 // - Where the model is stricter than practice by following the letter of a specification, its rule says so
 //   ("stricter than practice"): chains form only through operations that ran; a layout transition is in no pipeline
-//   stage; the order of two transitions carries no other command; a semaphore wait orders a later barrier's layout
-//   transition only (V4b), and nothing through it; a Metal consumer barrier orders its own encoder's work only (M1,
-//   the header's scope; Apple's online article is wider).
+//   stage, so only a scope at ALL_COMMANDS holds it ("all operations performed by all commands"); the order of two
+//   transitions carries no other command; a Metal consumer barrier orders its own encoder's work only (M1, the
+//   header's scope; Apple's online article is wider). A semaphore wait at the stages of the work after it does not
+//   order a layout transition before that work: an informative note of cmdbuffers, on pWaitDstStageMask, says it
+//   does; the model leaves the note out, and the derivation waits at ALL_COMMANDS before a layout change instead.
 #pragma once
 
 #include <cstdint>
@@ -47,6 +46,9 @@ enum Stage : uint32_t {
     ComputeShader = 1u << 6,
     Copy = 1u << 7,
     Clear = 1u << 8,
+    // ALL_COMMANDS (sync, VkPipelineStageFlagBits2: "all operations performed by all commands supported on the queue
+    // it is used with"): every stage above, and the layout transitions that barrier commands perform.
+    AllCommands = 1u << 9,
 };
 // VkAccessFlags2 bits the RHI records.
 enum Access : uint32_t {
@@ -62,6 +64,8 @@ enum Access : uint32_t {
     DepthStencilWrite = 1u << 9,
     TransferRead = 1u << 10,
     TransferWrite = 1u << 11,
+    MemoryRead = 1u << 12,   // "all read accesses"
+    MemoryWrite = 1u << 13,  // "all write accesses"
 };
 }  // namespace vk
 namespace mtl {

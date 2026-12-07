@@ -6,8 +6,7 @@
 // The model is a happens-before graph over the operations that ran and the synchronisation commands, built only from
 // the rules below. An execution dependency chain exists only through an operation (sync, "synchronization-dependencies-
 // chains": "an execution dependency chain exists if the intersection of ScopedOps2 in ExeDep_A and ScopedOps1 in
-// ExeDep_B is not an empty set"), so no synchronisation command has an edge to another one. V4b orders a layout
-// transition after a wait outside the graph, so that nothing chains through it.
+// ExeDep_B is not an empty set"), so no synchronisation command has an edge to another one.
 //
 // Queue-family ownership is not modelled: "Resources created with a VkSharingMode of VK_SHARING_MODE_EXCLUSIVE must
 // have their ownership explicitly transferred" (sync, "synchronization-queue-transfers"), and the RHI creates every
@@ -36,17 +35,9 @@ struct Node {
 struct Graph {
     std::vector<Node> nodes;
     std::vector<std::vector<int>> next;
-    std::vector<std::vector<bool>> reach;  // reach[a][b]: a happens-before b, by the edges
-    std::vector<std::vector<int>> v4b;     // v4b[t]: the waits layout transition t follows (V4b)
+    std::vector<std::vector<bool>> reach;  // reach[a][b]: a happens-before b
     void edge(int a, int b) { next[a].push_back(b); }
-    // a happens-before b: by the edges, or b is a transition that follows a wait a happens-before (or is). V4b's
-    // order ends at the transition: nothing after the transition follows the wait through it.
-    bool before(int a, int b) const {
-        if (reach[a][b]) return true;
-        for (int w : v4b[b])
-            if (a == w || reach[a][w]) return true;
-        return false;
-    }
+    bool before(int a, int b) const { return reach[a][b]; }
     void close() {
         const size_t n = nodes.size();
         reach.assign(n, std::vector<bool>(n, false));
@@ -94,6 +85,25 @@ uint32_t andLater(Api api, uint32_t mask) {
 
 bool isAccess(const Node& n) { return n.kind == Node::Operation || n.kind == Node::Transition; }
 
+// A mask at ALL_COMMANDS holds every stage (sync, VkPipelineStageFlagBits2: "all operations performed by all commands
+// supported on the queue it is used with"), and MEMORY_READ and MEMORY_WRITE every read and every write access
+// ("all read accesses", "all write accesses"; sync, VkAccessFlagBits2). The masks are widened so when read.
+constexpr uint32_t kAllStages = vk::VertexInput | vk::VertexShader | vk::FragmentShader | vk::EarlyFragmentTests |
+                                vk::LateFragmentTests | vk::ColorAttachmentOutput | vk::ComputeShader | vk::Copy |
+                                vk::Clear | vk::AllCommands;
+uint32_t stagesOf(Api api, uint32_t mask) {
+    return api == Api::Vulkan && (mask & vk::AllCommands) ? kAllStages : mask;
+}
+uint32_t accessOf(Api api, uint32_t mask) {
+    if (api != Api::Vulkan) return mask;
+    constexpr uint32_t reads = vk::VertexAttributeRead | vk::IndexRead | vk::UniformRead | vk::ShaderSampledRead |
+                               vk::ShaderStorageRead | vk::ColorAttachmentRead | vk::DepthStencilRead |
+                               vk::TransferRead;
+    if (mask & vk::MemoryRead) mask |= reads;
+    if (mask & vk::MemoryWrite) mask |= kVkWrites;
+    return mask;
+}
+
 }  // namespace
 
 std::vector<Violation> check(const Program& p) {
@@ -113,7 +123,8 @@ std::vector<Violation> check(const Program& p) {
         const Submission& s = ev.submission;
         for (const Submission::Wait& w : s.waits) {
             Node wt;
-            wt.kind = Node::Wait, wt.event = e, wt.queue = s.queue, wt.waitStages = w.stages, wt.waitFor = w.submission;
+            wt.kind = Node::Wait, wt.event = e, wt.queue = s.queue, wt.waitStages = stagesOf(p.api, w.stages);
+            wt.waitFor = w.submission;
             g.nodes.push_back(wt);
         }
         for (int c = 0; c < int(s.commands.size()); ++c) {
@@ -131,6 +142,10 @@ std::vector<Violation> check(const Program& p) {
             } else {
                 n.kind = Node::Sync;
                 n.barrier = cmd.barrier;
+                n.barrier.srcStages = stagesOf(p.api, n.barrier.srcStages);
+                n.barrier.dstStages = stagesOf(p.api, n.barrier.dstStages);
+                n.barrier.srcAccess = accessOf(p.api, n.barrier.srcAccess);
+                n.barrier.dstAccess = accessOf(p.api, n.barrier.dstAccess);
                 g.nodes.push_back(n);
                 if (cmd.barrier.image >= 0) {
                     Node t = n;
@@ -146,7 +161,6 @@ std::vector<Violation> check(const Program& p) {
         g.nodes.push_back(sig);
     }
     g.next.assign(g.nodes.size(), {});
-    g.v4b.assign(g.nodes.size(), {});
     const int n = int(g.nodes.size());
     const Api api = p.api;
 
@@ -160,27 +174,34 @@ std::vector<Violation> check(const Program& p) {
             // commands that occur later in submission order", limited by the destination stage mask, each with the
             // logically earlier or later stages. Submission order spans every submission to one queue (sync,
             // "synchronization-submission-order"). An image barrier's execution scopes are not limited to its image
-            // (only its access scopes are, V6).
+            // (only its access scopes are, V6). At ALL_COMMANDS, a scope also holds the layout transitions of the
+            // other barriers in it, operations those commands perform.
             const uint32_t src = andEarlier(api, B.barrier.srcStages), dst = andLater(api, B.barrier.dstStages);
             for (int x = 0; x < n; ++x) {
                 const Node& X = g.nodes[x];
-                if (X.kind != Node::Operation || X.queue != B.queue) continue;
-                if (X.pos < B.pos && (X.op.stage & src)) g.edge(x, b);
-                if (X.pos > B.pos && (X.op.stage & dst)) g.edge(b, x);
+                if (X.queue != B.queue) continue;
+                const bool op = X.kind == Node::Operation, transition = X.kind == Node::Transition;
+                if (X.pos < B.pos && ((op && (X.op.stage & src)) || (transition && (src & vk::AllCommands))))
+                    g.edge(x, b);
+                if (X.pos > B.pos && ((op && (X.op.stage & dst)) || (transition && (dst & vk::AllCommands))))
+                    g.edge(b, x);
             }
         }
         if (B.kind == Node::Transition) {
             // V2. Image layout transitions (sync, "synchronization-image-layout-transitions"): a transition "happens-
             // after the availability operations in the memory dependency, and happens-before the visibility
             // operations". Its barrier's first scope is before it, its second scope after it. The specification puts
-            // it in no pipeline stage, so no later barrier's first scope holds it (nor a semaphore signal's; V3 is
-            // the exception, below). Stricter than practice.
+            // it in no pipeline stage, so only a scope at ALL_COMMANDS holds it: a later barrier's or a semaphore
+            // signal's first scope (V1, V3), a wait's second (V4), and its own barrier's second scope then holds the
+            // later barriers' transitions. Stricter than practice.
             const int barrier = b - 1;  // its Sync node, laid out just before it
             g.edge(barrier, b);
             const uint32_t dst = andLater(api, B.barrier.dstStages);
             for (int x = 0; x < n; ++x) {
                 const Node& X = g.nodes[x];
-                if (X.kind == Node::Operation && X.queue == B.queue && X.pos > B.pos && (X.op.stage & dst))
+                if (X.queue != B.queue || X.pos <= B.pos) continue;
+                if ((X.kind == Node::Operation && (X.op.stage & dst)) ||
+                    (X.kind == Node::Transition && (dst & vk::AllCommands)))
                     g.edge(b, x);
             }
         }
@@ -208,26 +229,19 @@ std::vector<Violation> check(const Program& p) {
         if (B.kind == Node::Wait) {
             // V4. A semaphore wait operation of vkQueueSubmit2 (cmdbuffers): its second scope "includes every command
             // in the same batch that the wait operation is defined in, and all commands that occur later in
-            // submission order", limited by its stage mask (with the logically later stages). The signal waited for
-            // happens-before it (sync, "the semaphore wait operation happens-after the first set of operations in the
-            // execution dependency").
+            // submission order", limited by its stage mask (with the logically later stages); at ALL_COMMANDS, the
+            // layout transitions those commands perform too. The signal waited for happens-before it (sync, "the
+            // semaphore wait operation happens-after the first set of operations in the execution dependency").
+            // cmdbuffers' note on pWaitDstStageMask, informative, has a wait at COLOR_ATTACHMENT_OUTPUT order a
+            // later barrier's transition from that stage with nothing run between: by the letter a transition is in
+            // no stage, so in no wait's second scope but one at ALL_COMMANDS. The model leaves the note out.
             g.edge(signalOf[B.waitFor], b);
             const uint32_t dst = andLater(api, B.waitStages);
             for (int x = 0; x < n; ++x) {
                 const Node& X = g.nodes[x];
                 if (X.queue != B.queue || X.event < B.event) continue;
                 if (X.kind == Node::Operation && (X.op.stage & dst)) g.edge(b, x);
-                // V4b, an assumption from an informative note (sync_model.h): the layout transition of an image barrier
-                // whose source stages meet the wait's stages follows the wait with nothing run between. cmdbuffers, the
-                // note on pWaitDstStageMask: a wait at COLOR_ATTACHMENT_OUTPUT and an image barrier from
-                // COLOR_ATTACHMENT_OUTPUT, "the first operation submitted to the queue", accomplish "a dependency chain
-                // ... with the layout transition performed in between", from UNDEFINED too. By the letter a transition
-                // is in no stage, so in no wait's second scope (scopes are sets of operations, sync, "synchronization-
-                // dependencies-scopes"). Only the transition follows the wait, the note's case, whose consumer is in
-                // the wait's own second scope: no edge, so neither the barrier's other dependencies nor the
-                // transition's second scope (V2) chain from the wait, as the normative definition (sync,
-                // "synchronization-dependencies-chains") has it. Stricter than practice.
-                if (X.kind == Node::Transition && (dst & andEarlier(api, X.barrier.srcStages))) g.v4b[x].push_back(b);
+                if (X.kind == Node::Transition && (dst & vk::AllCommands)) g.edge(b, x);
             }
         }
         if (B.kind == Node::Host) {

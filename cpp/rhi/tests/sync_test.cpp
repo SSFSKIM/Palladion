@@ -200,7 +200,7 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     ASSERT_EQ(w.transitions.size(), 1u);
     EXPECT_TRUE(w.transitions[0].fromUndefined);
     // Every layout change is a full memory barrier on its queue (common.cpp, deriveOne).
-    EXPECT_EQ(w.transitions[0].dep.srcStages, uint32_t(kUseAllDevice));
+    EXPECT_EQ(w.transitions[0].dep.srcStages, uint32_t(kUseAllCommands));
     Derived r = pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)});
     ASSERT_EQ(r.transitions.size(), 1u);
     EXPECT_TRUE(r.memory.empty()) << "the layout change carries the dependency";
@@ -208,10 +208,10 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     EXPECT_FALSE(tr.fromUndefined);
     EXPECT_EQ(tr.from, TextureState::Storage);
     EXPECT_EQ(tr.to, TextureState::Sampled);
-    EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseAllDevice));
-    EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccWrites));
-    EXPECT_EQ(tr.dep.dstStages, uint32_t(kUseAllDevice));
-    EXPECT_EQ(tr.dep.dstAccess, uint32_t(kAccAllDevice));
+    EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseAllCommands));
+    EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccAllMemory));
+    EXPECT_EQ(tr.dep.dstStages, uint32_t(kUseAllCommands));
+    EXPECT_EQ(tr.dep.dstAccess, uint32_t(kAccAllMemory));
     // So every later use on this queue, at any stage, is ordered after both changes and sees every earlier write.
     for (const uint32_t stage : {kUseComputeShader, kUseFragmentShader, kUseVertexShader})
         EXPECT_FALSE(pass({textureUse(&t, stage, kAccShaderRead, false, TextureState::Sampled)}).barrier());
@@ -241,7 +241,7 @@ TEST_F(Sync, AClearedAttachmentDiscardsTheOldContents) {
                                  TextureState::ColorAttachment, true)});
     ASSERT_EQ(d.transitions.size(), 1u);
     EXPECT_TRUE(d.transitions[0].fromUndefined);
-    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseAllDevice)) << "after the earlier write and its readers";
+    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseAllCommands)) << "after the earlier write and its readers";
 }
 
 TEST_F(Sync, MergedUsesOfOneTexture) {
@@ -276,14 +276,16 @@ TEST_F(Sync, AnotherQueueWaitsForTheBatchItDependsOn) {
     EXPECT_EQ(w.waits[0].dstStages, uint32_t(kUseComputeShader));
 }
 
-TEST_F(Sync, ALayoutChangeAfterAQueueWaitChainsFromTheWait) {
+TEST_F(Sync, ALayoutChangeThatNeedsAQueueWaitWaitsAtEveryCommand) {
     pass({textureUse(&t, kUseColorAttachment, kAccColorRead | kAccColorWrite, true, TextureState::ColorAttachment)});
     submit();
     Derived c = pass({copySourceUse(&t)}, 1);
     ASSERT_EQ(c.waits.size(), 1u);
+    EXPECT_EQ(c.waits[0].dstStages, uint32_t(kUseAllCommands)) << "a transition is in no stage: the wait takes it in";
     ASSERT_EQ(c.transitions.size(), 1u);
     EXPECT_FALSE(c.transitions[0].fromUndefined);
-    EXPECT_TRUE(c.transitions[0].dep.srcStages & kUseCopy) << "the wait's stages, so the change follows it";
+    // A later use on this queue of what that batch wrote needs no wait of its own.
+    EXPECT_TRUE(pass({copySourceUse(&t)}, 1).waits.empty());
 }
 
 TEST_F(Sync, ALayoutChangeWaitsForTheOtherQueuesReads) {
@@ -299,9 +301,7 @@ TEST_F(Sync, ALayoutChangeWaitsForTheOtherQueuesReads) {
     ASSERT_EQ(m.transitions.size(), 1u);
     ASSERT_EQ(m.waits.size(), 1u);
     EXPECT_EQ(m.waits[0].batch, 3u);
-    EXPECT_EQ(m.waits[0].dstStages, uint32_t(kUseFragmentShader));
-    EXPECT_EQ(m.transitions[0].dep.srcStages & kUseFragmentShader, uint32_t(kUseFragmentShader))
-        << "the change follows the wait";
+    EXPECT_EQ(m.waits[0].dstStages, uint32_t(kUseAllCommands)) << "the change follows the wait";
 }
 
 TEST_F(Sync, UploadsDependOnEarlierSubmissionsAndOnEachOther) {

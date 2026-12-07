@@ -47,6 +47,7 @@ SyncState& stateOf(const Use& u) {
 // The backends' stage and access mappings of what the derivation emits (device_vk.cpp vkStages and vkAccess,
 // device_mtl.mm mtlStages), into the model's bits: how a backend encodes a dependency.
 uint32_t vkStagesOf(uint32_t s) {
+    if (s & kUseAllCommands) return sc::vk::AllCommands;
     uint32_t v = 0;
     if (s & kUseVertexInput) v |= sc::vk::VertexInput;
     if (s & kUseVertexShader) v |= sc::vk::VertexShader;
@@ -59,6 +60,7 @@ uint32_t vkStagesOf(uint32_t s) {
     return v;
 }
 uint32_t vkAccessOf(uint32_t a) {
+    if (a == kAccAllMemory) return sc::vk::MemoryRead | sc::vk::MemoryWrite;
     uint32_t v = 0;
     if (a & kAccVertexAttribute) v |= sc::vk::VertexAttributeRead;
     if (a & kAccIndex) v |= sc::vk::IndexRead;
@@ -281,7 +283,7 @@ void Recording::barriers(std::vector<sc::Command>& cmds, const Derived& d, std::
         for (const Transition& t : transitions) {
             sc::Barrier b = barrier(sc::Barrier::Pipeline, vkStagesOf(t.dep.srcStages), vkAccessOf(t.dep.srcAccess),
                                     vkStagesOf(t.dep.dstStages), vkAccessOf(t.dep.dstAccess));
-            b.image = t.texture == &color ? kColor : kDepth;
+            b.image = t.texture == &color ? kColor : t.texture == &other ? kOther : kDepth;
             b.discard = t.fromUndefined;
             cmds.push_back(syncCommand(b));
         }
@@ -981,9 +983,10 @@ TEST(SyncModel, ASemaphoreWaitCoversLaterSubmissionsOfItsQueue) {
     EXPECT_EQ(hazards(p), 1) << "a wait at other stages";
 }
 
-TEST(SyncModel, ASemaphoreWaitChainsIntoALayoutTransitionFromItsStages) {
-    // The review's item 5 (cmdbuffers, the note on pWaitDstStageMask): a wait at COLOR_ATTACHMENT_OUTPUT, then, first,
-    // an image barrier from COLOR_ATTACHMENT_OUTPUT that transitions the image the other queue wrote.
+TEST(SyncModel, OnlyAWaitAtAllCommandsOrdersALayoutTransition) {
+    // cmdbuffers' note on pWaitDstStageMask: a wait at COLOR_ATTACHMENT_OUTPUT, then, first, an image barrier from
+    // COLOR_ATTACHMENT_OUTPUT that transitions the image the other queue wrote. By the letter the transition is in no
+    // stage, so in no scope of a wait at that stage: the other queue's write is not ordered before it.
     sc::Program p{sc::Api::Vulkan,
                   {submission(1, {vkWrite(0, Copy, TransferWrite)}),
                    submission(0,
@@ -991,11 +994,16 @@ TEST(SyncModel, ASemaphoreWaitChainsIntoALayoutTransitionFromItsStages) {
                                               ColorAttachmentRead | ColorAttachmentWrite),
                                vkWrite(0, ColorAttachmentOutput, ColorAttachmentRead | ColorAttachmentWrite)},
                               {{0, ColorAttachmentOutput}})}};
+    std::vector<sc::Violation> v = sc::check(p);
+    ASSERT_FALSE(v.empty());
+    EXPECT_TRUE(v[0].cls == sc::Violation::Transition && v[0].unordered && v[0].earlier.queue == 1);
+    // A wait at ALL_COMMANDS holds the transition ("all operations performed by all commands"), from UNDEFINED too.
+    p.events[1].submission.waits[0].stages = AllCommands;
     EXPECT_TRUE(sc::check(p).empty());
     p.events[1].submission.commands[0].barrier.discard = true;
-    EXPECT_TRUE(sc::check(p).empty()) << "the note's variant from UNDEFINED";
-    // Only the transition: a memory barrier from the wait's stages, nothing run between, then a compute read of what
-    // the other queue wrote, is no chain (V4b, stricter than practice). The model review's repro (round 2).
+    EXPECT_TRUE(sc::check(p).empty()) << "from UNDEFINED";
+    // A memory barrier from the wait's stages, nothing run between, then a compute read of what the other queue
+    // wrote, is no chain. The model review's repro (round 2).
     sc::Program q{sc::Api::Vulkan,
                   {submission(1, {vkWrite(0, Copy, TransferWrite)}),
                    submission(0,
@@ -1003,11 +1011,26 @@ TEST(SyncModel, ASemaphoreWaitChainsIntoALayoutTransitionFromItsStages) {
                                vkRead(0, ComputeShader, ShaderStorageRead)},
                               {{0, VertexShader}})}};
     EXPECT_EQ(hazards(q), 1);
-    // Nor through an unrelated image's transition: it follows the wait, and nothing follows the wait through it.
+    // Nor through an unrelated image's transition.
     q.events[1].submission.commands[0] = vkImageBarrier(1, VertexShader, 0, ComputeShader, ShaderStorageRead);
-    const std::vector<sc::Violation> v = sc::check(q);
+    v = sc::check(q);
     ASSERT_EQ(v.size(), 1u);
     EXPECT_TRUE(v[0].cls == sc::Violation::Hazard && v[0].unordered && v[0].earlier.queue == 1);
+}
+
+TEST(SyncModel, AScopeAtAllCommandsHoldsTheOtherBarriersTransitions) {
+    // Image 0 transitioned by a barrier to the compute shader (none runs); a memory barrier from ALL_COMMANDS to the
+    // fragment shader; a fragment read of image 0. The transition is in the second barrier's first scope only through
+    // ALL_COMMANDS ("all operations performed by all commands").
+    sc::Program p{sc::Api::Vulkan,
+                  {submission(0, {vkImageBarrier(0, ComputeShader, 0, ComputeShader, ShaderSampledRead, true),
+                                  vkBarrier(AllCommands, 0, FragmentShader, ShaderSampledRead),
+                                  vkRead(0, FragmentShader, ShaderSampledRead)})}};
+    EXPECT_TRUE(sc::check(p).empty());
+    p.events[0].submission.commands[1] = vkBarrier(ComputeShader, 0, FragmentShader, ShaderSampledRead);
+    const std::vector<sc::Violation> v = sc::check(p);
+    ASSERT_EQ(v.size(), 1u) << "from the compute shader: the transition is in no stage";
+    EXPECT_TRUE(v[0].cls == sc::Violation::Transition && v[0].unordered);
 }
 
 TEST(SyncModel, AWaitMakesWritesVisibleOnlyAtTheStagesItNames) {

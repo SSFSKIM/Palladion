@@ -722,17 +722,20 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         t.fromUndefined = !st.initialized || u.discard;
         t.from = st.state;
         t.to = u.state;
-        // The rule (Phase 1 G3): a layout change is a barrier from all stages and writes to all stages and accesses, on
-        // its queue, and the image's state on that queue restarts there. On the copy queue "all" is the stages and
-        // accesses that queue has (copy and clear; a transfer-only family accepts no others). Everything earlier on
-        // the queue then happens-before the change and everything later, and is visible to it; consume() adds the
-        // waits on the other queue. Why the destination stays whole: a transition is in no stage, so only its own
-        // barrier's second scope orders it before later work. Narrowed to this use's stages, a later use in another
-        // stage is ordered after it only through the next transition of the image, and the order of two transitions
-        // carries no other command (the sync model's V2b): the class K2.d's review found three times.
-        t.dep = consume(st, q, batch, u.stages, u.access, true, o, out);
-        t.dep.srcStages = allStagesOn(q), t.dep.srcAccess = allWritesOn(q);
-        t.dep.dstStages = allStagesOn(q), t.dep.dstAccess = allAccessOn(q);
+        // The rule (Phase 1 G3): a layout change is a barrier from ALL_COMMANDS with every memory write to
+        // ALL_COMMANDS with every memory access, on its queue, and the image's state on that queue restarts there.
+        // ALL_COMMANDS is relative to the queue ("all operations performed by all commands supported on the queue it
+        // is used with"), so it means the copy queue's own commands there, and takes in what no use declares (a
+        // native pass's blit) and the queue's other layout transitions. Everything earlier on the queue then
+        // happens-before the change and everything later, and is visible to it. A wait on the other queue that the
+        // change needs is at ALL_COMMANDS too: a transition is in no pipeline stage, so a wait at the use's stages
+        // orders it only through an operation run between them, of which there may be none. Why the destination
+        // stays whole: only the change's own barrier's second scope orders the transition before later work.
+        // Narrowed to this use's stages, a later use in another stage is ordered after it only through the next
+        // transition of the image, and the order of two transitions carries no other command (the sync model's
+        // V2b): the class K2.d's review found three times.
+        consume(st, q, batch, u.stages, u.access, true, o, out, nullptr, kUseAllCommands);
+        t.dep = {kUseAllCommands, kAccAllMemory, kUseAllCommands, kAccAllMemory};
         out.transitions.push_back(t);
         // This queue's obligations restart from the change: the change itself, a write (its batch is what the other
         // queue waits for, and that wait covers everything earlier here), covered for every later use here unless
@@ -802,27 +805,30 @@ Dependency consume(SyncLocal& L, uint32_t stages, uint32_t access, bool write, u
 }
 
 Dependency consume(SyncCore& st, uint32_t q, uint64_t batch, uint32_t stages, uint32_t access, bool write,
-                   const Ordering& o, Derived& out, bool* waited) {
+                   const Ordering& o, Derived& out, bool* waited, uint32_t waitStages) {
     SyncLocal& L = st.local[q];
     const SyncLocal& P = st.local[1 - q];
     bool any = false;
+    const uint32_t at = waitStages ? waitStages : stages;
+    // Not yet covered by a wait on that batch at `covered` (one at every command covers all).
+    auto uncovered = [at](uint32_t covered) { return !(covered & kUseAllCommands) && (at & ~covered); };
     // The other queue's writes: a wait on the latest batch that wrote, at the stages not yet covered (its signal
     // follows every earlier batch of that queue; the wait covers every later command here at its stages).
     // `any`: this use follows the other queue's work through a wait, emitted now or earlier.
     if (P.writeStages && !(o.mutation == SyncMutation::OwnWriteMasksOtherQueue && L.writeStages)) {
         if (L.waitFor != P.writeBatch) L.waitFor = P.writeBatch, L.waitStages = 0;
-        if (stages & ~L.waitStages) {
-            addWait(out, P.writeBatch, stages);
-            L.waitStages |= stages;
+        if (uncovered(L.waitStages)) {
+            addWait(out, P.writeBatch, at);
+            L.waitStages |= at;
         }
         any = true;
     }
     // Its reads, before a write here: a wait on the latest batch that read, at the stages not yet covered.
     if (write && P.readStages) {
         if (L.readWaitFor != P.readBatch) L.readWaitFor = P.readBatch, L.readWaitStages = 0;
-        if (stages & ~L.readWaitStages) {
-            addWait(out, P.readBatch, stages);
-            L.readWaitStages |= stages;
+        if (uncovered(L.readWaitStages)) {
+            addWait(out, P.readBatch, at);
+            L.readWaitStages |= at;
         }
         any = true;
     }
