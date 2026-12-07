@@ -804,19 +804,23 @@ TEST_P(FrameGpuTest, ATwoDOnlyFrameEqualsTheSameOverlayBesideThreeDContent) {
 // synchronisation of any kind than with it (no pass declares a write it does not make: the
 // composite's variants, composite_common.slang); the deltas are printed for the record.
 static rhi::SyncCounters operator-(const rhi::SyncCounters& a, const rhi::SyncCounters& b) {
-  return {a.passes - b.passes,
-          a.barriers - b.barriers,
-          a.fullBarriers - b.fullBarriers,
-          a.memoryDependencies - b.memoryDependencies,
-          a.executionDependencies - b.executionDependencies,
-          a.layoutTransitions - b.layoutTransitions,
-          a.hostBarriers - b.hostBarriers,
-          a.queueWaits - b.queueWaits,
-          a.stagingChunks - b.stagingChunks};
+  rhi::SyncCounters d;
+  d.passes = a.passes - b.passes;
+  d.barriers = a.barriers - b.barriers;
+  d.fullBarriers = a.fullBarriers - b.fullBarriers;
+  d.layoutBarriers = a.layoutBarriers - b.layoutBarriers;
+  d.memoryDependencies = a.memoryDependencies - b.memoryDependencies;
+  d.executionDependencies = a.executionDependencies - b.executionDependencies;
+  d.layoutTransitions = a.layoutTransitions - b.layoutTransitions;
+  d.hostBarriers = a.hostBarriers - b.hostBarriers;
+  d.queueWaits = a.queueWaits - b.queueWaits;
+  d.stagingChunks = a.stagingChunks - b.stagingChunks;
+  return d;
 }
 
 static std::string counters_text(const rhi::SyncCounters& c) {
-  return "passes " + std::to_string(c.passes) + " barriers " + std::to_string(c.barriers) + " memory " +
+  return "passes " + std::to_string(c.passes) + " barriers " + std::to_string(c.barriers) + " full " + std::to_string(c.fullBarriers) +
+         " layout-barriers " + std::to_string(c.layoutBarriers) + " memory " +
          std::to_string(c.memoryDependencies) + " execution " + std::to_string(c.executionDependencies) + " layout " +
          std::to_string(c.layoutTransitions) + " host " + std::to_string(c.hostBarriers);
 }
@@ -856,6 +860,8 @@ static void expect_no_entity_binding(rhi::Backend backend, bool with_3d) {
     EXPECT_EQ(without.rgba8, with.rgba8) << what << ": colour differs with the entity buffer";
     EXPECT_LE(sync_without.passes, sync_with.passes) << what;
     EXPECT_LE(sync_without.barriers, sync_with.barriers) << what;
+    EXPECT_LE(sync_without.fullBarriers, sync_with.fullBarriers) << what;
+    EXPECT_LE(sync_without.layoutBarriers, sync_with.layoutBarriers) << what;
     EXPECT_LE(sync_without.memoryDependencies, sync_with.memoryDependencies) << what;
     EXPECT_LE(sync_without.executionDependencies, sync_with.executionDependencies) << what;
     EXPECT_LE(sync_without.layoutTransitions, sync_with.layoutTransitions) << what;
