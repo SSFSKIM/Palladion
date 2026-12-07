@@ -1,0 +1,608 @@
+"""The scene, and its emission as the wire form (C1 FD3, FD4).
+
+`Scene.to_wire()` writes the container `pld-ir` builds into a package: per-node calls
+for structure, arrays as resources (FD4), every default stored. Python computes no
+hash, solves nothing and lays nothing out (FD3): node ids, resource hashes and every
+baked result are the build's.
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import struct
+import re
+import sys
+from fractions import Fraction
+from pathlib import Path as FsPath
+
+import flatbuffers
+import numpy as np
+
+from palladion import ir
+from palladion.expr import Expr, Graph, call_site, lift, runtime_input
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+
+from . import nodes as N
+from . import timing as T
+
+SDK = "palladion-sdk/0"
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+
+class Scene:
+    """A scene: a root group, its timing, cues, runtime inputs and blobs."""
+
+    def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
+                 aspect=Fraction(16, 9), key: str | None = None):
+        rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
+        if rate <= 0:
+            raise ValueError("the frame rate is positive")
+        self.frame_rate = rate
+        bg = N.coerce(background, 3, "Scene.background")
+        if not all(isinstance(c, float) for c in bg):
+            raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
+        self.background = bg
+        self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
+        self.root = N.Group(key=key, type_name="Scene")
+        self.timeline: T.Interval | None = None
+        self._intervals: list[T.Interval] = []
+        self._grouped: set[int] = set()
+        self._constraints: list[T.Constraint] = []
+        self._cues: list[T.Cue] = []
+        self._inputs: list[tuple[str, float, float, float, str]] = []
+        self._input_owner = object()  # identifies this scene's runtime-input slots
+        self._blobs: dict[bytes, tuple[int, str]] = {}
+
+    # -- content ---------------------------------------------------------------
+    def add(self, *nodes: N.Node) -> Scene:
+        self.root.add(*nodes)
+        return self
+
+    def runtime_input(self, name: str, default: float = 0.0, *, min: float = 0.0, max: float = 1.0,
+                      label: str = "") -> Expr:
+        """Declares a run-time input (root I2: a slider the player sets) and returns its Expr."""
+        self._inputs.append((name, float(default), float(min), float(max), label))
+        return runtime_input(len(self._inputs) - 1, self._input_owner)
+
+    def blob(self, sha256: str, *, size: int = 0, role: str = "") -> None:
+        """Names an external blob by its SHA-256 digest (C6's blob store) in the
+        package's blob table. A URL is never stored (root I2)."""
+        if not isinstance(sha256, str) or not _DIGEST.match(sha256):
+            raise ValueError(f"a blob is named by its 64-hex-digit SHA-256 digest, not {sha256!r}; "
+                             "a package never holds a URL")
+        self._blobs[bytes.fromhex(sha256)] = (int(size), role)
+
+    # -- time ------------------------------------------------------------------
+    def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "") -> T.Interval:
+        """An interval of `duration` seconds (fixed unless `min`/`max` widen it)."""
+        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label)
+        self._intervals.append(iv)
+        return iv
+
+    def _group(self, kind: int, items, label: str) -> T.Interval:
+        if len({id(it) for it in items}) != len(items):
+            raise ValueError("an interval appears twice in one group")
+        for it in items:
+            if not isinstance(it, T.Interval) or not any(it is x for x in self._intervals):
+                raise ValueError("a group's children are intervals of this scene")
+            if id(it) in self._grouped:
+                raise ValueError(f"interval {it.label or ''} is already in a group")
+        for it in items:
+            self._grouped.add(id(it))
+        # A group's own duration has no preference: its children's set it (weight 0).
+        iv = T.make_interval(None, weight=0.0, label=label, group=kind, children=items)
+        self._intervals.append(iv)
+        return iv
+
+    def seq(self, *items: T.Interval, label: str = "") -> T.Interval:
+        """Runs `items` back to back."""
+        return self._group(T.SEQUENTIAL, items, label)
+
+    def par(self, *items: T.Interval, label: str = "") -> T.Interval:
+        """Starts `items` together; ends with the last."""
+        return self._group(T.PARALLEL, items, label)
+
+    def cue(self, name: str, time) -> T.Cue:
+        c = T.Cue(name, T.to_flicks(time))
+        self._cues.append(c)
+        return c
+
+    def constrain(self, a, b, *, lo=None, hi=None, label: str = "") -> T.Constraint:
+        """Requires `b - a` in [lo, hi] (seconds or Flicks; None is unbounded)."""
+        pa, pb = (x.point if isinstance(x, T.Cue) else x for x in (a, b))
+        c = T.Constraint(pa, pb, T.INT64_MIN if lo is None else T.to_flicks(lo),
+                         T.INT64_MAX if hi is None else T.to_flicks(hi), label, call_site())
+        self._constraints.append(c)
+        return c
+
+    # -- output ------------------------------------------------------------------
+    def to_wire(self) -> bytes:
+        """The wire container for `pld-ir`."""
+        return _Emitter(self).emit()
+
+    def write_wire(self, path) -> None:
+        data = self.to_wire()
+        tmp = f"{path}.tmp.{os.getpid()}"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+
+
+@functools.cache
+def _site_path(file: str) -> str:
+    try:
+        return os.path.relpath(file)
+    except ValueError:
+        return file
+
+
+class _Emitter:
+    def __init__(self, scene: Scene):
+        self.s = scene
+        self.b = flatbuffers.Builder(1 << 20)
+        self.b.ForceDefaults(True)
+        self.graph = Graph()
+        self.resources: list[bytes] = []
+        self._resource_index: dict[bytes, int] = {}
+        self._strings: dict[str, int] = {}
+        # Equal tables are written once and shared (a buffer may be a DAG): most
+        # nodes repeat the same constants, provenance lines and property lists.
+        self._shared: dict[tuple, int] = {}
+        self.nodes: list[N.Node] = []
+        self.node_index: dict[int, int] = {}
+        self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
+        self.cue_index = {id(c): i for i, c in enumerate(scene._cues)}
+
+    # -- helpers -------------------------------------------------------------------
+    def string(self, s: str) -> int:
+        off = self._strings.get(s)
+        if off is None:
+            off = self._strings[s] = self.b.CreateString(s)
+        return off
+
+    def resource(self, data: bytes) -> int:
+        i = self._resource_index.get(data)
+        if i is None:
+            i = self._resource_index[data] = len(self.resources)
+            self.resources.append(data)
+        return i
+
+    def provenance(self, site) -> int:
+        off = self._shared.get(("prov", site))
+        if off is not None:
+            return off
+        b = self.b
+        f = self.string(_site_path(site[0]))
+        fb.ProvenanceStart(b)
+        fb.ProvenanceAddFile(b, f)
+        fb.ProvenanceAddLine(b, site[1])
+        off = self._shared[("prov", site)] = fb.ProvenanceEnd(b)
+        return off
+
+    def expr_index(self, e: Expr) -> int:
+        return self.graph.index(e)
+
+    def value(self, v) -> tuple[int, int]:
+        """A Value union: (type, offset)."""
+        b = self.b
+        if isinstance(v, N.FromCurrent):
+            fb.FromCurrentStart(b)
+            return fb.Value.FromCurrent, fb.FromCurrentEnd(b)
+        if all(isinstance(x, float) for x in v):
+            vec = b.CreateNumpyVector(np.asarray(v, dtype=np.float64))
+            fb.ConstantStart(b)
+            fb.ConstantAddValues(b, vec)
+            return fb.Value.Constant, fb.ConstantEnd(b)
+        return fb.Value.ExprRef, self.expr_ref(tuple(lift(x) for x in v))
+
+    def expr_ref(self, exprs) -> int:
+        b = self.b
+        vec = b.CreateNumpyVector(np.asarray([self.expr_index(e) for e in exprs], dtype=np.uint32))
+        fb.ExprRefStart(b)
+        fb.ExprRefAddOutputs(b, vec)
+        return fb.ExprRefEnd(b)
+
+    @staticmethod
+    def _flat_resource(start, fields, end) -> bytes:
+        rb = flatbuffers.Builder(1024 + sum(a.nbytes for _, a in fields if isinstance(a, np.ndarray)))
+        rb.ForceDefaults(True)
+        offs = [(add, rb.CreateNumpyVector(a) if isinstance(a, np.ndarray) else a) for add, a in fields]
+        start(rb)
+        for add, off in offs:
+            add(rb, off)
+        rb.Finish(end(rb))
+        return bytes(rb.Output())
+
+    # -- node kinds --------------------------------------------------------------
+    def kind(self, n: N.Node) -> tuple[int, int]:
+        b = self.b
+        if isinstance(n, N.Path):
+            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
+                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
+            r = self.resource(data)
+            fb.PathResourceStart(b)
+            fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
+            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n.fill_rule)
+        if isinstance(n, N.ParametricCurve):
+            idx = [self.expr_index(e) for e in n.components]
+            fb.ParametricCurveStart(b)
+            fb.ParametricCurveAddX(b, idx[0])
+            fb.ParametricCurveAddY(b, idx[1])
+            fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
+            fb.ParametricCurveAddTMin(b, n.t_range[0])
+            fb.ParametricCurveAddTMax(b, n.t_range[1])
+            return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n.fill_rule)
+        if isinstance(n, N.SampledCurve):
+            vals = n.values.reshape(n.values.shape[0], -1)
+            data = self._flat_resource(fb.SampledFunctionStart, [
+                (fb.SampledFunctionAddDomainMin, n.x_range[0]), (fb.SampledFunctionAddDomainMax, n.x_range[1]),
+                (fb.SampledFunctionAddDims, vals.shape[1]), (fb.SampledFunctionAddValues, vals.reshape(-1))],
+                fb.SampledFunctionEnd)
+            r = self.resource(data)
+            fb.SampledCurveStart(b)
+            fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
+            return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), fb.FillRule.NonZero)
+        if isinstance(n, (N.Text, N.Equation)):
+            src = self.string(n.source)
+            style = self.style(n.style)
+            if isinstance(n, N.Text):
+                fb.TextStart(b)
+                fb.TextAddSource(b, src)
+                fb.TextAddStyle(b, style)
+                return fb.NodeKind.Text, fb.TextEnd(b)
+            fb.EquationStart(b)
+            fb.EquationAddSource(b, src)
+            fb.EquationAddStyle(b, style)
+            fb.EquationAddEngine(b, n.engine)
+            return fb.NodeKind.Equation, fb.EquationEnd(b)
+        if isinstance(n, N.Flex):
+            gt, gap = self.value(n.gap)
+            pt, pad = self.value(n.padding)
+            fb.FlexContainerStart(b)
+            fb.FlexContainerAddDirection(b, n.direction)
+            fb.FlexContainerAddWrap(b, n.wrap)
+            fb.FlexContainerAddAlign(b, n.align)
+            fb.FlexContainerAddJustify(b, n.justify)
+            fb.FlexContainerAddGapType(b, gt)
+            fb.FlexContainerAddGap(b, gap)
+            fb.FlexContainerAddPaddingType(b, pt)
+            fb.FlexContainerAddPadding(b, pad)
+            return fb.NodeKind.FlexContainer, fb.FlexContainerEnd(b)
+        if isinstance(n, N.Grid):
+            ct, cg = self.value(n.column_gap)
+            rt, rg = self.value(n.row_gap)
+            fb.GridContainerStart(b)
+            fb.GridContainerAddColumns(b, n.columns)
+            fb.GridContainerAddRows(b, n.rows)
+            fb.GridContainerAddColumnGapType(b, ct)
+            fb.GridContainerAddColumnGap(b, cg)
+            fb.GridContainerAddRowGapType(b, rt)
+            fb.GridContainerAddRowGap(b, rg)
+            return fb.NodeKind.GridContainer, fb.GridContainerEnd(b)
+        if isinstance(n, N.Surface):
+            if n.mesh is None:
+                idx = [self.expr_index(e) for e in n.components]
+                fb.ParametricSurfaceStart(b)
+                for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
+                    add(b, v)
+                fb.ParametricSurfaceAddUMin(b, n.u_range[0])
+                fb.ParametricSurfaceAddUMax(b, n.u_range[1])
+                fb.ParametricSurfaceAddVMin(b, n.v_range[0])
+                fb.ParametricSurfaceAddVMax(b, n.v_range[1])
+                fb.ParametricSurfaceAddUSamples(b, n.resolution[0])
+                fb.ParametricSurfaceAddVSamples(b, n.resolution[1])
+                st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
+            else:
+                data = self._flat_resource(fb.MeshDataStart, [(fb.MeshDataAddPositions, n.mesh[0]),
+                                                              (fb.MeshDataAddIndices, n.mesh[1])], fb.MeshDataEnd)
+                r = self.resource(data)
+                fb.MeshResourceStart(b)
+                fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
+                st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
+            fb.SurfaceStart(b)
+            fb.SurfaceAddSourceType(b, st)
+            fb.SurfaceAddSource(b, src)
+            fb.SurfaceAddDoubleSided(b, n.double_sided)
+            return fb.NodeKind.Surface, fb.SurfaceEnd(b)
+        if isinstance(n, N.Camera):
+            fb.CameraStart(b)
+            fb.CameraAddProjection(b, n.projection)
+            return fb.NodeKind.Camera, fb.CameraEnd(b)
+        if isinstance(n, N.Light):
+            fb.LightStart(b)
+            fb.LightAddKind(b, n.light_kind)
+            return fb.NodeKind.Light, fb.LightEnd(b)
+        fb.GroupStart(b)
+        return fb.NodeKind.Group, fb.GroupEnd(b)
+
+    def path2d(self, source_type: int, source: int, fill_rule: int) -> tuple[int, int]:
+        b = self.b
+        fb.Path2DStart(b)
+        fb.Path2DAddSourceType(b, source_type)
+        fb.Path2DAddSource(b, source)
+        fb.Path2DAddFillRule(b, fill_rule)
+        return fb.NodeKind.Path2D, fb.Path2DEnd(b)
+
+    def style(self, st: N.TextStyle) -> int:
+        b = self.b
+        family = self.string(st.font_family)
+        fb.TextStyleStart(b)
+        fb.TextStyleAddFontFamily(b, family)
+        fb.TextStyleAddFontSize(b, float(st.font_size))
+        fb.TextStyleAddWeight(b, int(st.weight))
+        fb.TextStyleAddItalic(b, bool(st.italic))
+        return fb.TextStyleEnd(b)
+
+    def node(self, n: N.Node, parent: int) -> int:
+        b = self.b
+        props = tuple(self.property(pid, n._props[pid]) for pid in sorted(n._props))
+        props_vec = self._shared.get(("props", props))
+        if props_vec is None:
+            props_vec = self._shared[("props", props)] = self.vector(fb.NodeStartPropertiesVector, list(props))
+        kt, ko = self.kind(n)
+        key = self.string(n.key) if n.key is not None else None
+        type_name = self.string(n.type_name)
+        label = self.string(n.label) if n.label else None
+        prov = self.provenance(n.site)
+        fb.NodeStart(b)
+        fb.NodeAddId(b, 0)
+        fb.NodeAddParent(b, parent)
+        if key is not None:
+            fb.NodeAddKey(b, key)
+        fb.NodeAddTypeName(b, type_name)
+        fb.NodeAddKindType(b, kt)
+        fb.NodeAddKind(b, ko)
+        fb.NodeAddEmbedding(b, n.embedding)
+        fb.NodeAddDomain(b, n.domain)
+        fb.NodeAddProperties(b, props_vec)
+        fb.NodeAddProvenance(b, prov)
+        if label is not None:
+            fb.NodeAddLabel(b, label)
+        return fb.NodeEnd(b)
+
+    def property(self, pid: int, v) -> int:
+        key = None
+        if not isinstance(v, N.FromCurrent) and all(isinstance(x, float) for x in v):
+            key = ("prop", pid, struct.pack(f"<{len(v)}d", *v))  # exact bits: -0.0 is not 0.0
+            off = self._shared.get(key)
+            if off is not None:
+                return off
+        b = self.b
+        vt, vo = self.value(v)
+        fb.PropertyStart(b)
+        fb.PropertyAddId(b, pid)
+        fb.PropertyAddValueType(b, vt)
+        fb.PropertyAddValue(b, vo)
+        off = fb.PropertyEnd(b)
+        if key is not None:
+            self._shared[key] = off
+        return off
+
+    def vector(self, start, offsets: list[int]) -> int:
+        start(self.b, len(offsets))
+        for o in reversed(offsets):
+            self.b.PrependUOffsetTRelative(o)
+        return self.b.EndVector()
+
+    def anchor_index(self, p: T.TimePoint) -> int:
+        if p.kind == 0:
+            return 0
+        table = self.cue_index if p.kind == 3 else self.interval_index
+        if id(p.target) not in table:
+            raise ValueError("a constraint names an interval or cue of another scene")
+        return table[id(p.target)]
+
+    # -- the package ---------------------------------------------------------------
+    def emit(self) -> bytes:
+        s, b = self.s, self.b
+        stack = [(s.root, -1)]
+        order: list[tuple[N.Node, int]] = []
+        while stack:  # preorder: parents before children, children in order
+            n, parent = stack.pop()
+            self.node_index[id(n)] = len(order)
+            idx = len(order)
+            order.append((n, parent))
+            stack.extend((c, idx) for c in reversed(n.children))
+        node_offsets = [self.node(n, parent) for n, parent in order]
+
+        tracks: dict[tuple[int, int], list[N.Clip]] = {}
+        for n, _ in order:
+            for c in n._clips:
+                tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
+        track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
+
+        timing = self.timing()
+        cue_offsets = []
+        for c in s._cues:
+            name = self.string(c.name)
+            fb.CueStart(b)
+            fb.CueAddName(b, name)
+            fb.CueAddTime(b, c.time)
+            cue_offsets.append(fb.CueEnd(b))
+
+        expr = self.expr_graph()  # after every value has been indexed
+        nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
+        tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
+        cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
+        fb.CompositionStart(b)
+        fb.CompositionAddNodes(b, nodes_vec)
+        fb.CompositionAddExpr(b, expr)
+        fb.CompositionAddTracks(b, tracks_vec)
+        fb.CompositionAddTiming(b, timing)
+        fb.CompositionAddCues(b, cues_vec)
+        fb.CompositionAddBackground(b, fb.CreateVec3(b, *s.background))
+        fb.CompositionAddFrameSize(b, fb.CreateVec2(b, *s.frame_size))
+        composition = fb.CompositionEnd(b)
+
+        inputs = []
+        for name, default, lo, hi, label in s._inputs:
+            n_off, l_off = self.string(name), self.string(label) if label else None
+            fb.RuntimeInputSlotStart(b)
+            fb.RuntimeInputSlotAddName(b, n_off)
+            fb.RuntimeInputSlotAddDefaultValue(b, default)
+            fb.RuntimeInputSlotAddMin(b, lo)
+            fb.RuntimeInputSlotAddMax(b, hi)
+            if l_off is not None:
+                fb.RuntimeInputSlotAddLabel(b, l_off)
+            inputs.append(fb.RuntimeInputSlotEnd(b))
+        entries = []
+        for r in self.resources:
+            fb.ResourceEntryStart(b)
+            b.Prep(1, 32)  # Hash256, zero: the build writes it
+            b.Pad(32)
+            fb.ResourceEntryAddHash(b, b.Offset())
+            fb.ResourceEntryAddSize(b, len(r))
+            entries.append(fb.ResourceEntryEnd(b))
+        blobs = []
+        for digest in sorted(s._blobs):
+            size, role = s._blobs[digest]
+            r_off = self.string(role) if role else None
+            fb.BlobStart(b)
+            fb.BlobAddDigest(b, fb.CreateBlobDigest(b, fb.BlobHashAlgorithm.Sha256, digest))
+            fb.BlobAddSize(b, size)
+            if r_off is not None:
+                fb.BlobAddRole(b, r_off)
+            blobs.append(fb.BlobEnd(b))
+        sdk, script = self.string(SDK), self.string(_site_path(sys.argv[0]) if sys.argv and sys.argv[0] else "")
+        fb.BuildInfoStart(b)
+        fb.BuildInfoAddSdk(b, sdk)
+        fb.BuildInfoAddScript(b, script)
+        info = fb.BuildInfoEnd(b)
+        inputs_vec = self.vector(fb.ScenePackageStartRuntimeInputsVector, inputs)
+        res_vec = self.vector(fb.ScenePackageStartResourcesVector, entries)
+        blobs_vec = self.vector(fb.ScenePackageStartBlobsVector, blobs)
+
+        fb.ScenePackageStart(b)
+        fb.ScenePackageAddSchemaVersion(b, ir.SCHEMA_VERSION)
+        fb.ScenePackageAddFrameRate(b, fb.CreateRational(b, s.frame_rate.numerator, s.frame_rate.denominator))
+        fb.ScenePackageAddComposition(b, composition)
+        fb.ScenePackageAddRuntimeInputs(b, inputs_vec)
+        fb.ScenePackageAddResources(b, res_vec)
+        fb.ScenePackageAddBlobs(b, blobs_vec)
+        fb.ScenePackageAddBuildInfo(b, info)
+        b.Finish(fb.ScenePackageEnd(b), file_identifier=b"PLIR")
+        return container.write_wire(bytes(b.Output()), self.resources)
+
+    def track(self, node: int, pid: int, clips: list[N.Clip]) -> int:
+        b = self.b
+        offs = []
+        for c in clips:
+            if id(c.interval) not in self.interval_index:
+                raise ValueError(f"a clip on {c.prop.name} runs during an interval of another scene")
+            if c.kind == "tween":
+                ft, fo = self.value(c.start)
+                tt, to = self.value(c.end)
+                fb.TweenStart(b)
+                fb.TweenAddFromType(b, ft)
+                fb.TweenAddFrom(b, fo)
+                fb.TweenAddToType(b, tt)
+                fb.TweenAddTo(b, to)
+                fb.TweenAddRate(b, Graph.NONE if c.rate is None else self.expr_index(c.rate))
+                ct, co = fb.ClipContent.Tween, fb.TweenEnd(b)
+            elif c.kind == "expr":
+                ref = self.expr_ref(c.expr)
+                fb.ExprClipStart(b)
+                fb.ExprClipAddValue(b, ref)
+                ct, co = fb.ClipContent.ExprClip, fb.ExprClipEnd(b)
+            else:
+                tt, to = self.value(c.end)
+                fb.SpringStart(b)
+                fb.SpringAddTargetType(b, tt)
+                fb.SpringAddTarget(b, to)
+                fb.SpringAddStiffness(b, c.spring[0])
+                fb.SpringAddDamping(b, c.spring[1])
+                fb.SpringAddMass(b, c.spring[2])
+                ct, co = fb.ClipContent.Spring, fb.SpringEnd(b)
+            prov = self.provenance(c.site)
+            fb.ClipStart(b)
+            fb.ClipAddInterval(b, self.interval_index[id(c.interval)])
+            fb.ClipAddMode(b, fb.ClipMode.Additive if c.additive else fb.ClipMode.Absolute)
+            fb.ClipAddBlend(b, fb.ClipBlend.None_)
+            fb.ClipAddContentType(b, ct)
+            fb.ClipAddContent(b, co)
+            fb.ClipAddProvenance(b, prov)
+            offs.append(fb.ClipEnd(b))
+        clips_vec = self.vector(fb.TrackStartClipsVector, offs)
+        fb.TrackStart(b)
+        fb.TrackAddNode(b, node)
+        fb.TrackAddProperty(b, pid)
+        fb.TrackAddClips(b, clips_vec)
+        return fb.TrackEnd(b)
+
+    def timing(self) -> int:
+        s, b = self.s, self.b
+        roots = [iv for iv in s._intervals if id(iv) not in s._grouped]
+        if s.timeline is not None:
+            root = s.timeline
+        elif len(roots) == 1:
+            root = roots[0]
+        elif not roots:
+            root = None
+        else:
+            raise ValueError(f"{len(roots)} intervals are in no group: set scene.timeline to the root interval")
+        offs = []
+        for iv in s._intervals:
+            children = b.CreateNumpyVector(np.asarray([self.interval_index[id(c)] for c in iv.children], np.uint32))
+            label = self.string(iv.label) if iv.label else None
+            prov = self.provenance(iv.site)
+            fb.IntervalStart(b)
+            fb.IntervalAddMin(b, iv.min)
+            fb.IntervalAddPreferred(b, iv.preferred)
+            fb.IntervalAddMax(b, iv.max)
+            fb.IntervalAddWeight(b, iv.weight)
+            fb.IntervalAddGroup(b, iv.group)
+            fb.IntervalAddChildren(b, children)
+            fb.IntervalAddNode(b, self.node_index.get(id(iv.node), -1) if iv.node is not None else -1)
+            if label is not None:
+                fb.IntervalAddLabel(b, label)
+            fb.IntervalAddProvenance(b, prov)
+            offs.append(fb.IntervalEnd(b))
+        cons = []
+        for c in s._constraints:
+            label = self.string(c.label) if c.label else None
+            prov = self.provenance(c.site)
+            fb.ConstraintStart(b)
+            fb.ConstraintAddA(b, fb.CreateTimeAnchor(b, c.a.kind, self.anchor_index(c.a)))
+            fb.ConstraintAddB(b, fb.CreateTimeAnchor(b, c.b.kind, self.anchor_index(c.b)))
+            fb.ConstraintAddLo(b, c.lo)
+            fb.ConstraintAddHi(b, c.hi)
+            if label is not None:
+                fb.ConstraintAddLabel(b, label)
+            fb.ConstraintAddProvenance(b, prov)
+            cons.append(fb.ConstraintEnd(b))
+        iv_vec = self.vector(fb.TimingStartIntervalsVector, offs)
+        con_vec = self.vector(fb.TimingStartConstraintsVector, cons)
+        fb.TimingStart(b)
+        fb.TimingAddIntervals(b, iv_vec)
+        fb.TimingAddConstraints(b, con_vec)
+        fb.TimingAddRoot(b, 0 if root is None else self.interval_index[id(root)])
+        return fb.TimingEnd(b)
+
+    def expr_graph(self) -> int:
+        b = self.b
+        # Every runtime-input leaf reachable from what is emitted is this scene's.
+        for e in self.graph.nodes:
+            if e.op == fb.ExprOp.RuntimeInput and (e.owner is not self.s._input_owner
+                                                    or e.index >= len(self.s._inputs)):
+                raise ValueError(f"{e!r} is not a runtime input declared by this scene "
+                                 "(declare it with Scene.runtime_input)")
+        NONE = Graph.NONE
+        offs = []
+        index = {id(e): i for i, e in enumerate(self.graph.nodes)}
+        for e in self.graph.nodes:
+            a = [index[id(x)] for x in e.args] + [NONE] * (3 - len(e.args))
+            fb.ExprNodeStart(b)
+            fb.ExprNodeAddOp(b, e.op)
+            fb.ExprNodeAddType(b, e.type)
+            fb.ExprNodeAddA(b, a[0])
+            fb.ExprNodeAddB(b, a[1])
+            fb.ExprNodeAddC(b, a[2])
+            fb.ExprNodeAddValue(b, e.value)
+            fb.ExprNodeAddIndex(b, e.index)
+            offs.append(fb.ExprNodeEnd(b))
+        vec = self.vector(fb.ExprGraphStartNodesVector, offs)
+        fb.ExprGraphStart(b)
+        fb.ExprGraphAddNodes(b, vec)
+        return fb.ExprGraphEnd(b)

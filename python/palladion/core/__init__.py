@@ -1,1 +1,12 @@
-"""palladion.core — owner K1 (C1 FD2). A stub from K0."""
+"""palladion.core — the Python core of the SDK (C1 K1): scenes, nodes, properties,
+timing, and the wire form `pld-ir` builds. Vocabulary (MathTex, Axes, ...) is K9's
+and C3's, built on these.
+"""
+
+from .nodes import (FROM_CURRENT, Camera, Equation, Flex, Grid, Group, Light, Node, ParametricCurve, Path,
+                    SampledCurve, Surface, Text, TextStyle)
+from .scene import Scene
+from .timing import SCENE_START, Flicks, to_flicks
+
+__all__ = ["Scene", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
+           "Flex", "Grid", "Surface", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks", "SCENE_START"]

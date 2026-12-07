@@ -12,6 +12,7 @@ definition. Commands build into `build/<preset>/bin/`; the library is `pld_refer
 | Generators of `S1`'s `F-abut-white`, `F-abut-color`, `F-axis`, and of `F-coverage` with its text line in a GUST-licensed face | `fixtures/generate.py` |
 | Comparison measures and `FD15`'s tolerances as profiles | `pld-compare`, `compare.h` |
 | OpenColorIO CPU comparison on the registered patch set | `pld-ocio-check`, `ocio_check.h` |
+| Closed-form fixture runner (root `I4` reference strategy 2): hand-built `FrameSnapshot`s, expectations from `FD10`'s resolve in `float64`, a registry other children add to, JSON results | `pld-closedform`, `closedform/` |
 
 ## Fixtures
 
@@ -30,6 +31,18 @@ against `FD15`'s bar.
 frame and scale, `REF_f<frame>_s<scale>.f32` (premultiplied RGBA float32 in sRGB-encoded
 values), `.png`, `.json`, and with `--coverage` the exact per-pixel coverage `.cov.f32`
 and the owning draw `.owner.u32`. A 4K frame of these fixtures takes about 0.15 s.
+
+## Closed-form fixtures
+
+`closedform/include/palladion/reference/closedform.h` is the contract: the conventions every
+expectation assumes (tone maps by view-transform name, exposure, how unlit and display-referred
+Tier-1 draws composite, ties at equal depth, the orthographic mapping), how a child registers a
+fixture, how a renderer attaches, and the result's fields. A renderer's own test links
+`pld_closedform` with the fixture libraries it runs (this harness's are `pld_closedform_s3`)
+and calls `run()`; out of process, `pld-closedform export DIR` writes each
+fixture's snapshot, preset and resources and `pld-closedform check RENDERED_DIR` judges the
+frames a renderer wrote there. The first entries, `S3`'s `f12`, `tm-mean` and both swap pairs
+(with display-referred variants of the swap pairs), are in `closedform/fixtures/s3.cpp`.
 
 ## Measures and profiles
 

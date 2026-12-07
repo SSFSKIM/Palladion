@@ -1,0 +1,259 @@
+// The interface rules, broken one at a time on a device of their own: each wrong call is reported once, and nothing
+// reaches the backend's validation.
+#include "battery.h"
+#include "palladion/shaders/pld_rhi_battery_shaders.h"
+
+namespace battery {
+namespace {
+
+namespace sh = palladion::rhi::battery;
+
+class Rules : public ::testing::Test {
+protected:
+    NegativeDevice nd;
+    Device* d = nullptr;
+    BindGroupLayout* layout = nullptr;
+    ShaderModule* mod = nullptr;
+    ComputePipeline* spin = nullptr;
+    Buffer* ubo = nullptr;
+    Buffer* values = nullptr;
+    Texture* image = nullptr;
+    BindGroup* group = nullptr;
+
+    void SetUp() override {
+        if (!device()) GTEST_SKIP() << "no device here";
+        ASSERT_TRUE(nd.create());
+        d = nd.dev.get();
+        layout = createBindGroupLayout(*d, sh::basics(), 0);
+        mod = createShaderModule(*d, sh::basics());
+        BindGroupLayout* layouts[] = {layout};
+        ComputePipelineDesc cd;
+        cd.compute = {mod, "csSpin"};
+        cd.bindGroupLayouts = layouts;
+        spin = d->createComputePipeline(cd);
+        const uint32_t u[4] = {0, 0, 1, 1u << 20};
+        ubo = d->createBuffer({sizeof u, kBufUniform | kBufCopyDst, "u"});
+        d->writeBuffer(ubo, 0, u, sizeof u);
+        values = d->createBuffer({256, kBufStorage | kBufVertex, "values"});
+        image = d->createTexture({Format::RGBA8Unorm, 8, 8, 1, kTexStorage | kTexRenderAttachment | kTexCopyDst, "image"});
+        const BindGroupEntry e[] = {bindBuffer(0, ubo), bindTexture(1, image), bindBuffer(2, values)};
+        group = d->createBindGroup({layout, e, "group"});
+        ASSERT_TRUE(layout && mod && spin && ubo && values && image && group);
+        ASSERT_EQ(d->errorCount(), 0u);
+    }
+    void TearDown() override {
+        if (!d) return;
+        d->destroy(group);
+        d->destroy(image);
+        d->destroy(values);
+        d->destroy(ubo);
+        d->destroy(spin);
+        d->destroy(mod);
+        d->destroy(layout);
+    }
+    void expectOne(const char* fragment) {
+        ASSERT_EQ(nd.messages.size(), 1u) << (nd.messages.empty() ? "" : nd.messages.back());
+        EXPECT_NE(nd.messages[0].find(fragment), std::string::npos) << nd.messages[0];
+        EXPECT_EQ(d->errorCount(), 1u);
+    }
+};
+
+TEST_F(Rules, SettingAnUndeclaredGroupIsAnError) {
+    CommandEncoder* enc = d->beginCommands();
+    ComputePass* c = enc->beginComputePass({{}, "undeclared"});
+    c->setPipeline(spin);
+    c->setBindGroup(0, group);
+    c->dispatch(1);  // the group was not set: refused too, reported once more
+    c->end();
+    d->wait(d->submit(enc));
+    ASSERT_EQ(nd.messages.size(), 2u);
+    EXPECT_NE(nd.messages[0].find("did not declare"), std::string::npos) << nd.messages[0];
+    EXPECT_NE(nd.messages[1].find("unset"), std::string::npos) << nd.messages[1];
+}
+
+// An undeclared vertex buffer (index false) or index buffer (index true), set before a draw.
+void drawFromUndeclared(Device* d, Buffer* values, bool index) {
+    Texture* target = d->createTexture({Format::RGBA8Unorm, 8, 8, 1, kTexRenderAttachment, "target"});
+    CommandEncoder* enc = d->beginCommands();
+    ColorAttachment ca[1];
+    ca[0].texture = target;
+    RenderPassDesc rp;
+    rp.color = ca;
+    rp.label = "undeclared-vb";
+    RenderPass* p = enc->beginRenderPass(rp);
+    ShaderModule* m = createShaderModule(*d, sh::basics());
+    const VertexAttribute attrs[] = {{0, VertexFormat::Float2, 0}, {1, VertexFormat::Float4, 8}};
+    const VertexBufferLayout vl[] = {{24, StepMode::Vertex, attrs}};
+    const ColorTargetState targets[] = {colorTarget(Format::RGBA8Unorm)};
+    RenderPipelineDesc pd;
+    pd.vertex = {m, "vsColor"};
+    pd.fragment = {m, "fsColor"};
+    pd.vertexBuffers = vl;
+    pd.colorTargets = targets;
+    RenderPipeline* pipe = d->createRenderPipeline(pd);
+    p->setPipeline(pipe);
+    if (index)
+        p->setIndexBuffer(values, IndexType::Uint32);
+    else
+        p->setVertexBuffer(0, values);
+    p->end();
+    d->wait(d->submit(enc));
+    d->destroy(pipe);
+    d->destroy(m);
+    d->destroy(target);
+}
+
+TEST_F(Rules, DrawingFromAnUndeclaredVertexBufferIsAnError) {
+    drawFromUndeclared(d, values, false);
+    expectOne("did not declare");
+}
+
+TEST_F(Rules, DrawingFromAnUndeclaredIndexBufferIsAnError) {
+    drawFromUndeclared(d, values, true);
+    expectOne("did not declare");
+}
+
+TEST_F(Rules, ATextureIsNotBothAttachmentAndBinding) {
+    CommandEncoder* enc = d->beginCommands();
+    ColorAttachment ca[1];
+    ca[0].texture = image;
+    BindGroup* groups[] = {group};
+    RenderPassDesc rp;
+    rp.color = ca;
+    rp.bindGroups = groups;
+    rp.label = "both";
+    EXPECT_EQ(enc->beginRenderPass(rp), nullptr);
+    d->wait(d->submit(enc));
+    expectOne("both an attachment and a binding");
+}
+
+TEST_F(Rules, OneEncoderIsRecordedAtATime) {
+    CommandEncoder* enc = d->beginCommands();
+    EXPECT_EQ(d->beginCommands(), nullptr);
+    d->wait(d->submit(enc));
+    expectOne("another encoder");
+}
+
+TEST_F(Rules, ACopyEncoderRecordsCopiesOnly) {
+    CommandEncoder* enc = d->beginCommands(Queue::Copy);
+    BindGroup* groups[] = {group};
+    EXPECT_EQ(enc->beginComputePass({groups, "a pass on the copy queue"}), nullptr);
+    EXPECT_EQ(enc->writeTimestamp(), ~0u);
+    d->wait(d->submit(enc));
+    expectOne("records copies only");
+}
+
+// A transfer-only queue copies no depth and needs 4-byte-aligned buffer offsets; a copy encoder keeps to that on every
+// backend. The same copies are valid on the main queue.
+TEST_F(Rules, ACopyEncoderCopiesColourToAlignedOffsetsOnly) {
+    Texture* depth = d->createTexture({Format::Depth32Float, 8, 8, 1, kTexRenderAttachment | kTexCopySrc, "depth"});
+    Texture* r8 = d->createTexture({Format::R8Unorm, 8, 8, 1, kTexRenderAttachment | kTexCopySrc, "r8"});
+    Buffer* rb = d->createBuffer({4096, kBufReadback | kBufCopyDst, "rb"});
+    ASSERT_TRUE(depth && r8 && rb);
+    auto clear = [&](CommandEncoder* enc) {  // defined contents for both
+        ColorAttachment ca[1];
+        ca[0].texture = r8;
+        RenderPassDesc rp;
+        rp.color = ca;
+        rp.depth.texture = depth;
+        rp.label = "clear";
+        enc->beginRenderPass(rp)->end();
+    };
+    CommandEncoder* enc = d->beginCommands();
+    clear(enc);
+    enc->copyTextureToBuffer(depth, rb, 0, 256);
+    enc->copyTextureToBuffer(r8, rb, 2, 256);
+    d->wait(d->submit(enc));
+    EXPECT_TRUE(nd.messages.empty()) << "valid on the main queue: " << (nd.messages.empty() ? "" : nd.messages[0]);
+    enc = d->beginCommands(Queue::Copy);
+    enc->copyTextureToBuffer(depth, rb, 0, 256);
+    enc->copyTextureToBuffer(r8, rb, 2, 256);
+    enc->copyTextureToBuffer(r8, rb, 4, 256);  // colour at an aligned offset: fine
+    d->wait(d->submit(enc));
+    ASSERT_EQ(nd.messages.size(), 2u);
+    EXPECT_NE(nd.messages[0].find("texture 'depth' at 0"), std::string::npos) << nd.messages[0];
+    EXPECT_NE(nd.messages[1].find("texture 'r8' at 2"), std::string::npos) << nd.messages[1];
+    EXPECT_EQ(d->errorCount(), 2u);
+    d->destroy(rb);
+    d->destroy(r8);
+    d->destroy(depth);
+}
+
+TEST_F(Rules, AnUploadCannotTargetATextureTheOpenEncoderUses) {
+    CommandEncoder* enc = d->beginCommands();
+    BindGroup* groups[] = {group};
+    ComputePass* c = enc->beginComputePass({groups, "uses-image"});
+    c->setPipeline(spin);
+    c->setBindGroup(0, group);
+    c->dispatch(1);
+    c->end();
+    const uint32_t texels[64] = {};
+    d->writeTexture(image, texels, 32);
+    d->wait(d->submit(enc));
+    expectOne("already used by the encoder");
+}
+
+TEST_F(Rules, TimestampsAreReadOnlyAfterCompletion) {
+    if (!d->caps().timestamps) GTEST_SKIP() << "no timestamps on this device";
+    CommandEncoder* enc = d->beginCommands();
+    enc->writeTimestamp();
+    BindGroup* groups[] = {group};
+    ComputePass* c = enc->beginComputePass({groups, "spin"});
+    c->setPipeline(spin);
+    c->setBindGroup(0, group);
+    c->dispatch(1);
+    c->end();
+    enc->writeTimestamp();
+    const SubmitSerial s = d->submit(enc);
+    uint64_t ts[2];
+    const bool early = d->completed(s) ? true : d->readTimestamps(s, ts);
+    d->wait(s);
+    if (early) GTEST_SKIP() << "the submission completed before it could be read early";
+    expectOne("has not completed");
+    EXPECT_TRUE(d->readTimestamps(s, ts));
+    EXPECT_LE(ts[0], ts[1]);
+}
+
+TEST_F(Rules, APipelineWhoseLayoutsMissAShaderBindingIsRefused) {
+    ComputePipelineDesc cd;
+    cd.compute = {mod, "csSpin"};  // uses group 0, given no layouts
+    cd.label = "no-layouts";
+    EXPECT_EQ(d->createComputePipeline(cd), nullptr);
+    expectOne("do not have");
+}
+
+TEST_F(Rules, ADepthWritingPipelineCannotRunInAReadOnlyDepthPass) {
+    Texture* depth = d->createTexture({Format::Depth32Float, 8, 8, 1, kTexRenderAttachment, "depth"});
+    ShaderModule* m = createShaderModule(*d, sh::coverage());
+    if (!m) {  // refused where post-depth coverage is missing: that case is below
+        d->destroy(depth);
+        GTEST_SKIP() << "coverage module refused on this device";
+    }
+    RenderPipelineDesc pd;
+    pd.vertex = {m, "vsOccluder"};
+    pd.depth = {Format::Depth32Float, CompareOp::Greater, true};
+    pd.label = "depth-writer";
+    RenderPipeline* pipe = d->createRenderPipeline(pd);
+    CommandEncoder* enc = d->beginCommands();
+    RenderPassDesc rp;
+    rp.depth.texture = depth;
+    rp.depth.readOnly = true;
+    rp.label = "read-only-depth";
+    RenderPass* p = enc->beginRenderPass(rp);
+    p->setPipeline(pipe);
+    p->end();
+    d->wait(d->submit(enc));
+    d->destroy(pipe);
+    d->destroy(m);
+    d->destroy(depth);
+    expectOne("read-only");
+}
+
+TEST_F(Rules, APostDepthCoverageModuleIsRefusedWhereUnsupported) {
+    if (d->caps().postDepthCoverage) GTEST_SKIP() << "this device supports post-depth coverage";
+    EXPECT_EQ(createShaderModule(*d, sh::coverage()), nullptr);
+    expectOne("post-depth coverage");
+}
+
+}  // namespace
+}  // namespace battery

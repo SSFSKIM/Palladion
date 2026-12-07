@@ -8,8 +8,8 @@ When `K2` is on trunk, a pass written once against `cpp/rhi/` runs on the hand-w
 
 ## Progress
 
-- [ ] M1 — interface, shader toolchain, both backends on the conformance battery (gate `K2.a`).
-- [ ] M2 — derived synchronisation, non-blocking submission, frames in flight, copy queue (gate `K2.b`).
+- [x] (2026-12-07) M1 — interface, shader toolchain, both backends on the conformance battery (gate `K2.a`). Reviewed clean at 720b3a6 (two fix rounds). Battery zero backend errors on the L4, the mini (Metal and KosmicKrisp) and the M1 Max (Metal and KosmicKrisp); `rhi-xbackend` within 1 code. Shipped with: a resource use that differs by target inside one group is checked per group, not per binding (`rhi.h` states the rule); the Metal feedback timeout path has no test.
+- [x] (2026-12-07) M2 — derived synchronisation, non-blocking submission, frames in flight, copy queue (gate `K2.b`). Reviewed clean at 05796ed (two fix rounds). Hazard battery identical to oracle mode on five devices; zero full barriers; 1, 2 and 3 frames in flight identical; the dropped cross-queue wait on the L4 gives 6 of 6 frames wrong and is caught. Oracle mode is `SyncMode::Oracle`: test-only, and its `submit` waits (one frame in flight, as `FD7` defines it); the default mode never blocks. A `Queue::Copy` encoder copies colour textures to 4-byte-aligned offsets only, on every backend; Metal has no copy queue and runs it on its main queue.
 - [ ] M3 — variants and preset resolution, native seam, hand-off primitives, further resource kinds (gate `K2.c`); whole-branch review at `high`.
 
 ## Plan of Work
