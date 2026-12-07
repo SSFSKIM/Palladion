@@ -388,6 +388,17 @@ TEST(GlyphNodes, ABuiltBindingIsCheckedAgainstItsKeys) {
             std::string::npos);
 }
 
+TEST(GlyphNodes, DeclarationsPastAShortenedSourceAreStale) {
+  // Glyphs declared for "x+y" on an equation edited to "x": stale, not a malformed package.
+  Typeset before("x+y"), after("x");
+  Package s;
+  const auto e = equation(s, "x", before, true, "eq");
+  ir::Diagnostics d;
+  EXPECT_FALSE(build_typeset(s, {e}, after, d));
+  EXPECT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << messages(d);
+  EXPECT_FALSE(d.contains("PACKAGE_INVALID")) << messages(d);
+}
+
 TEST(GlyphNodes, ABuildThatTypesetsNoItemsRefusesItsGlyphs) {
   Typeset ts(kTex);
   Package s;

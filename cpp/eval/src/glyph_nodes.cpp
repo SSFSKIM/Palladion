@@ -125,15 +125,16 @@ bool check_glyph_nodes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       ok = invalid(d, name + ": a Glyph's parent is a Text or an Equation", n.id()) && ok;
       continue;
     }
-    // Its key's range is unknown (both ends the sentinel) or bytes of the parent's source.
+    const S::TypesetResult* r = typeset.of(std::uint32_t(parent));
+    if (!has_items(r)) continue;  // not typeset yet: binding reports a stale declaration, and the
+                                  // build's entity stage refuses a Glyph left unbound
+    // A bound key's range is unknown (both ends the sentinel) or bytes of the parent's source.
     const std::uint32_t length = source ? source->size() : 0;
     const bool unknown = g->source_start() == kNoRange && g->source_end() == kNoRange;
     if (!unknown && !(g->source_start() <= g->source_end() && g->source_end() <= length)) {
       ok = invalid(d, name + ": its source range is neither unknown nor bytes of its parent's source", n.id()) && ok;
       continue;
     }
-    const S::TypesetResult* r = typeset.of(std::uint32_t(parent));
-    if (!has_items(r)) continue;  // not typeset yet: the build's entity stage refuses an unbound Glyph
     auto& used = named.try_emplace(std::uint32_t(parent), r->items()->size(), false).first->second;
     if (g->item() >= r->items()->size() || used[g->item()]) {
       ok = invalid(d, name + ": its item " + std::to_string(g->item()) + " is out of range or named twice", n.id()) && ok;
