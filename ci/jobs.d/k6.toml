@@ -9,11 +9,12 @@
 # Gate K6.a through K4.b's runner (G5): every closed-form fixture of the registry, S3's and K6's,
 # rendered by the frame entry point within FD15 (colour within one code of the float64 expectation,
 # entities equal), under the backend's validation with zero errors: Metal on the mini, Vulkan on the
-# L4. The frames land in the artifacts for `frame-xbackend`.
+# L4. The frames land in the artifacts for `frame-xbackend`. The presets choose tile on the mini;
+# its second run renders the same fixtures with abuf_px_cs, so both variants pass on Metal (K6.b).
 name = "reference"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-frame-closedform --out "$PALLADION_ARTIFACTS/k6-closedform"'
+run = 'MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-frame-closedform --out "$PALLADION_ARTIFACTS/k6-closedform" && if [ "$(uname)" = Darwin ]; then MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/bin/pld-frame-closedform --transparency abuf_px_cs --out "$PALLADION_ARTIFACTS/k6-closedform-abuf"; fi'
 groups = ["premerge"]
 timeout = 20
 

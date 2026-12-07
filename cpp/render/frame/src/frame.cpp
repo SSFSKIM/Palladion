@@ -379,14 +379,14 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   if (const ViewTransformEntry* v = find_view_transform(I.settings.view_transform)) view_id = v->shader_id;
   tier1::PreparedPtr prepared;
   if (stats.tier1) {
-    if (I.variant != tier1::kAbufPxCs)
-      refuse(ir::code("FRAME_VARIANT_UNAVAILABLE"), "tier1.transparency resolved to '" + I.variant + "'; this build implements abuf_px_cs");
+    if (I.variant != tier1::kAbufPxCs && I.variant != tier1::kTile)
+      refuse(ir::code("FRAME_VARIANT_UNAVAILABLE"), "tier1.transparency resolved to '" + I.variant + "'; this build implements abuf_px_cs and tile");
     if (tier1::Tier1Pass::reads_view_transform(snap) && view_id == 0)
       refuse(ir::code("FRAME_VIEW_TRANSFORM_UNAVAILABLE"),
              "view transform '" + I.settings.view_transform + "' is not in the frame pipeline's table, and the frame has scene-referred content");
     if (!I.tier1) {
       tier1::Limits lim = I.opt.limits;
-      I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim);
+      I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim, I.variant);
     }
     prepared = I.tier1->prepare(snap, I.steps, in.resources);
     stats.steps_3d = tier1::Tier1Pass::steps_3d(*prepared);

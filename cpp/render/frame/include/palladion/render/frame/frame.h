@@ -64,7 +64,7 @@
 //   at construction  FRAME_OUTPUT_TRANSFORM_UNAVAILABLE (not "sRGB"), FRAME_SAMPLES_UNSUPPORTED (not 4)
 //   at submit        SNAPSHOT_INVALID; FRAME_OVERLAY_INVALID; FRAME_OVERLAY_TOO_LARGE (Y5TooLarge);
 //                    on a frame with Tier-1 content: FRAME_VARIANT_UNAVAILABLE (the resolved preset's
-//                    `tier1.transparency` is not `abuf_px_cs`), TIER1_KERNEL_GEOMETRY_UNSUPPORTED,
+//                    `tier1.transparency` is neither `abuf_px_cs` nor `tile`), TIER1_KERNEL_GEOMETRY_UNSUPPORTED,
 //                    TIER1_CARD_UNSUPPORTED (a card with draws), TIER1_LIGHTS_EXCEEDED (more than 8),
 //                    TIER1_DRAWS_EXCEEDED (more than 65535), TIER1_RESOURCE_INVALID (a mesh missing or
 //                    malformed); on a frame with SceneReferred content (the only content whose pixels

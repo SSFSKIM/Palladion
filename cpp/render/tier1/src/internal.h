@@ -129,6 +129,38 @@ namespace detail {
 void draw_list(rhi::RenderPass& pass, const Prepared& p, std::uint32_t step, std::span<const std::uint32_t> list,
                rhi::RenderPipeline* const pipelines[3], std::span<rhi::BindGroup* const> groups);
 
+
+// ---- the tile variant (tile_mtl.mm; Metal only) ---------------------------------------------
+
+inline constexpr std::uint32_t kTileStripes = 64;      // allocation stripes of its overflow pool
+inline constexpr std::uint64_t kTileNodeBytes = 20;     // an overflow node: next, depth, key, colour rg, ba
+inline constexpr std::uint64_t kTileStripeStride = 64;  // bytes between two stripes' counters
+
+// What one band of one step of the tile pass reads and writes.
+struct TileBindings {
+  rhi::BindGroup* scene = nullptr;  // group 0 of tier1_tile.slang: the step's (and band's) uniforms, the draws
+  rhi::Buffer* uniforms = nullptr;  // the buffers behind `scene`, for the native declaration
+  rhi::Buffer* draws = nullptr;
+  rhi::Buffer* entities = nullptr;  // per draw: its entity index
+  rhi::Buffer* stripes = nullptr;   // kTileStripes counters, kTileStripeStride apart: overflow nodes asked for
+  rhi::Buffer* nodes = nullptr;     // the overflow pool
+  rhi::Buffer* counters = nullptr;  // [0] unresolved pixels, [1] most layers at a sample, [2] a list cut
+  rhi::Buffer* store = nullptr;     // Y10's unresolved-sample store
+  const Resolved3D* y10 = nullptr;  // ow, s, edge and entity are written for the band's rows
+  rhi::Texture* depth = nullptr;    // Depth32Float, single-sample: sample 0 of the pass's depth (all rows)
+  std::uint32_t y0 = 0, y1 = 0;     // the band's rows
+};
+
+class TilePass {
+ public:
+  virtual ~TilePass() = default;
+  // Records one band of step `step` as one native pass.
+  virtual void record(rhi::CommandEncoder&, const Prepared&, std::uint32_t step, const TileBindings&) = 0;
+};
+// The tile pass for a device with Metal 4 tile memory, else null. Throws std::runtime_error when the
+// device refuses its pipelines.
+std::unique_ptr<TilePass> make_tile_pass(rhi::Device&, std::uint32_t width, std::uint32_t height);
+
 }  // namespace detail
 
 }  // namespace palladion::render::tier1

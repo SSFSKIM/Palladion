@@ -99,6 +99,13 @@ fr::FrameInput input(const cf::Built& b, bool entity = true) {
   return in;
 }
 
+// The transparency variant the running test renders with (its parameter): every preset resolves to it.
+std::string g_transparency;
+
+rhi::ResolvedPreset resolve(std::span<const uint8_t> preset, const rhi::Caps& caps) {
+  return fr::testing::resolve(preset, caps, g_transparency);
+}
+
 fr::FrameOptions options(uint32_t slots = 1) {
   fr::FrameOptions o;
   o.slots = slots;
@@ -107,7 +114,7 @@ fr::FrameOptions options(uint32_t slots = 1) {
 }
 
 fr::CpuFrame render(rhi::Device& dev, const cf::Built& b, fr::FrameOptions o = options(), fr::FrameStats* stats = nullptr) {
-  fr::FrameRenderer r(dev, fr::testing::resolve(b.preset, dev.caps()), o);
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
   const fr::FrameOutput out = r.render(input(b));
   if (stats) *stats = out.stats;
   return r.read(out);
@@ -416,13 +423,30 @@ cf::Built two_steps(uint32_t W, uint32_t H, bool overlay_moves) {
   return b;
 }
 
-class FrameGpuTest : public ::testing::TestWithParam<rhi::Backend> {
+// A backend and the transparency variant of tier1.transparency the test renders with.
+struct Param {
+  rhi::Backend backend;
+  std::string variant;
+};
+
+std::vector<Param> params() {
+  std::vector<Param> out;
+  for (rhi::Backend b : backends()) {
+    out.push_back({b, std::string(palladion::render::tier1::kAbufPxCs)});
+    if (b == rhi::Backend::Metal) out.push_back({b, std::string(palladion::render::tier1::kTile)});
+  }
+  return out;
+}
+
+class FrameGpuTest : public ::testing::TestWithParam<Param> {
  protected:
+  rhi::Backend backend() const { return GetParam().backend; }
   void SetUp() override {
-    dev_ = device(GetParam());
+    g_transparency = GetParam().variant;
+    dev_ = device(backend());
     if (!dev_) {
-      if (required(GetParam())) FAIL() << "no " << rhi::backendName(GetParam()) << " device";
-      GTEST_SKIP() << "no " << rhi::backendName(GetParam()) << " device";
+      if (required(backend())) FAIL() << "no " << rhi::backendName(backend()) << " device";
+      GTEST_SKIP() << "no " << rhi::backendName(backend()) << " device";
     }
     ASSERT_TRUE(dev_->caps().validation) << "validation is not active";
   }
@@ -443,7 +467,7 @@ void expect_same(const fr::CpuFrame& a, const fr::CpuFrame& b, const std::string
 }  // namespace
 
 TEST_P(FrameGpuTest, EveryClosedFormFixturePassesWithinFD15) {
-  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) { return fr::testing::render(*dev_, in); });
+  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) { return fr::testing::render(*dev_, in, {}, g_transparency); });
   ASSERT_GE(results.size(), 14u);
   for (const cf::Result& r : results) {
     std::string worst;
@@ -465,7 +489,7 @@ TEST_P(FrameGpuTest, TheCompositeRecomputedInFloat64FromTheGpusIntermediatesAgre
   frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
   uint64_t partial = 0;
   for (const auto& [name, b] : frames) {
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), options());
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
     Y10Capture y10(*dev_);
     fr::FrameInput in = input(b);
     in.capture = y10.fn();
@@ -493,7 +517,7 @@ TEST_P(FrameGpuTest, TheCompositeRecomputedInFloat64FromTheGpusIntermediatesAgre
 }
 
 TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPassesWithNothingToDo) {
-  std::unique_ptr<rhi::Device> oracle = device(GetParam(), rhi::SyncMode::Oracle);
+  std::unique_ptr<rhi::Device> oracle = device(backend(), rhi::SyncMode::Oracle);
   ASSERT_TRUE(oracle);
   std::vector<std::pair<std::string, cf::Built>> frames;
   for (const char* n : {"f12", "tm-mean", "swap-steps-a", "swap-pixel-b", "k6-half-white-over-background", "k6-grey-card"})
@@ -519,10 +543,10 @@ TEST_P(FrameGpuTest, ThreeFramesInFlightAreBitIdenticalToOne) {
   const std::vector<cf::Built> frames = {fixture("f12").build(), stress(1920, 1080), fixture("swap-pixel-a").build()};
   std::vector<fr::CpuFrame> one;
   {
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(frames[0].preset, dev_->caps()), options(1));
+    fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(1));
     for (const cf::Built& b : frames) one.push_back(r.read(r.render(input(b))));
   }
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(frames[0].preset, dev_->caps()), options(3));
+  fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(3));
   std::vector<std::pair<fr::Ticket, size_t>> queue;
   size_t finished = 0;
   auto finish_front = [&] {
@@ -572,7 +596,7 @@ TEST_P(FrameGpuTest, PoolsTooSmallEndInTheExactFrameOrAnError) {
     (void)quad;
     cf::Built b;
     s.finish(b, "test:reinhard-w4", 4);
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), o);
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
     try {
       r.render(input(b));
       ADD_FAILURE() << "a frame that cannot be exact was rendered";
@@ -632,7 +656,7 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
     if (!view.empty()) p.settings->view_transform = view;
     try {
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(pack(p), dev_->caps()), options());
+      fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
       r.render(input(b));
     } catch (const fr::Refused& e) {
       EXPECT_TRUE(e.diagnostics.contains(code)) << code << ": " << e.what();
@@ -647,7 +671,7 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     S::PresetT p;
     flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
     p.settings->view_transform = "AgX";
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(pack(p), dev_->caps()), options());
+    fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
     const fr::CpuFrame agx = r.read(r.render(input(b)));
     EXPECT_EQ(agx.rgba8, render(*dev_, b).rgba8) << n << " under AgX";
   }
@@ -681,7 +705,7 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
     flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
     p.settings->output_transform = "Rec.709";
     try {
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(pack(p), dev_->caps()), options());
+      fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
       ADD_FAILURE() << "an output transform other than sRGB was accepted";
     } catch (const fr::Refused& e) {
       EXPECT_TRUE(e.diagnostics.contains("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE")) << e.what();
@@ -694,7 +718,7 @@ TEST_P(FrameGpuTest, RefusesWhatK6aDoesNotDrawWithRegisteredDiagnostics) {
 TEST_P(FrameGpuTest, EachFrameInFlightCapturesItsOwnY10) {
   const cf::Built a = stress(256, 160, true, true, 1), b = stress(256, 160, true, true, 2);
   auto alone = [&](const cf::Built& x, Y10Capture& cap) {
-    fr::FrameRenderer r(*dev_, fr::testing::resolve(x.preset, dev_->caps()), options());
+    fr::FrameRenderer r(*dev_, resolve(x.preset, dev_->caps()), options());
     fr::FrameInput in = input(x);
     in.capture = cap.fn();
     return r.read(r.render(in));
@@ -704,7 +728,7 @@ TEST_P(FrameGpuTest, EachFrameInFlightCapturesItsOwnY10) {
   fr::FrameOptions o = options(2);
   o.limits.initial_nodes = 1000;
   o.limits.initial_store = 64;
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
+  fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), o);
   Y10Capture ca(*dev_), cb(*dev_);
   fr::FrameInput ia = input(a), ib = input(b);
   ia.capture = ca.fn();
@@ -745,7 +769,7 @@ TEST_P(FrameGpuTest, AListLongerThanTheResolveWalksIsRefusedNotCut) {
   s.finish(b, "test:reinhard-w4", 4);
   fr::FrameOptions o = options();
   o.limits.initial_nodes = 1u << 17;  // 16 pixels x 4097 fragments fit
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(b.preset, dev_->caps()), o);
+  fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
   try {
     r.render(input(b));
     ADD_FAILURE() << "a frame with a list cut short was rendered";
@@ -865,7 +889,7 @@ TEST_P(FrameGpuTest, ARefusedSubmitLeavesTheSlotRotationAsItWas) {
   const cf::Built big = fixture("k6-half-white-over-background").build();  // an overlay
   fr::FrameOptions o = options(2);
   o.overlay_binding_limit = 4096;  // smaller than any overlay of 320 x 180
-  fr::FrameRenderer r(*dev_, fr::testing::resolve(ok.preset, dev_->caps()), o);
+  fr::FrameRenderer r(*dev_, resolve(ok.preset, dev_->caps()), o);
   const fr::CpuFrame want = render(*dev_, ok);
   const fr::Ticket t0 = r.submit(input(ok));
   EXPECT_EQ(t0.slot, 0u);
@@ -934,7 +958,7 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   for (const bool refused : {false, true}) {
     SCOPED_TRACE(refused ? "the capture throws a Refused" : "the capture throws its own error");
     {  // at submit
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), options(2));
+      fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), options(2));
       const fr::Ticket t0 = r.submit(input(a));
       expect_same(r.read(r.finish(t0)), want, "before");
       fr::FrameInput in = input(a);
@@ -951,7 +975,7 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
       fr::FrameOptions o = options(1);
       o.limits.initial_nodes = 1000;
       o.limits.initial_store = 64;
-      fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
+      fr::FrameRenderer r(*dev_, resolve(a.preset, dev_->caps()), o);
       fr::FrameInput in = input(a);
       in.capture = throwing(2, refused);
       const fr::Ticket t = r.submit(in);
@@ -963,6 +987,41 @@ TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   dev_->destroy(scratch);
 }
 
-INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(backends()),
-                         [](const auto& info) { return std::string(rhi::backendName(info.param)); });
+// FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and
+// the entity buffers identical (K6.b). Run under the tile parameter, against abuf_px_cs.
+TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuffer) {
+  if (GetParam().variant != palladion::render::tier1::kTile) GTEST_SKIP() << "compares tile with abuf_px_cs";
+  std::vector<std::pair<std::string, cf::Built>> frames;
+  for (const char* n : {"f12", "tm-mean", "swap-steps-a", "swap-pixel-a", "swap-pixel-b", "k6-partial-coverage",
+                        "k6-half-white-over-surface", "k6-grey-card"})
+    frames.emplace_back(n, fixture(n).build());
+  frames.emplace_back("stress", stress(331, 197));
+  frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
+  for (const auto& [name, b] : frames) {
+    const fr::CpuFrame tile = render(*dev_, b);
+    g_transparency = std::string(palladion::render::tier1::kAbufPxCs);
+    const fr::CpuFrame abuf = render(*dev_, b);
+    g_transparency = std::string(palladion::render::tier1::kTile);
+    ASSERT_EQ(tile.rgba8.size(), abuf.rgba8.size());
+    int most = 0;
+    size_t differ = 0, shown = 0;
+    for (size_t i = 0; i < tile.rgba8.size(); ++i) {
+      const int d = std::abs(int(tile.rgba8[i]) - int(abuf.rgba8[i]));
+      most = std::max(most, d);
+      differ += d != 0;
+      if (d > 1 && shown++ < 8)
+        ADD_FAILURE() << name << ": pixel " << (i / 4) % tile.width << "," << (i / 4) / tile.width << " channel " << i % 4 << ": tile "
+                      << int(tile.rgba8[i]) << ", abuf_px_cs " << int(abuf.rgba8[i]) << "; entity " << tile.entity[i / 4] << " / "
+                      << abuf.entity[i / 4];
+    }
+    EXPECT_LE(most, 1) << name;
+    size_t entity_differ = 0;
+    for (size_t i = 0; i < tile.entity.size(); ++i) entity_differ += tile.entity[i] != abuf.entity[i];
+    EXPECT_EQ(entity_differ, 0u) << name << ": entity buffers differ";
+    std::printf("[ variants ] %s: max %d code(s), %zu bytes differ%s\n", name.c_str(), most, differ, differ ? "" : " (bit-identical)");
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(params()),
+                         [](const auto& info) { return std::string(rhi::backendName(info.param.backend)) + "_" + info.param.variant; });
 GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(FrameGpuTest);

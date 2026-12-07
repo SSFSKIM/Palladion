@@ -1,5 +1,6 @@
 // Tier 1's A-buffer build (variant abuf_px_cs; tier1_opaque.slang states the whole path).
 #include "tier1_geometry.slang"
+#include "tier1_list.slang"
 
 
 // The A-buffer build: per-pixel nodes of 8 words (next, depth at the pixel centre, its two slopes,
@@ -34,7 +35,7 @@ void buildNode(VSOut i, bool front, uint coverage, DepthPlane dp) {
     float zc = depthAt(dp, float2(p) + 0.5);
     uint m = 0;
     for (int s = 0; s < 4; ++s) {
-        float zs = saturate(zc + dp.slope.x * (kSamplePos4[s].x - 0.5) + dp.slope.y * (kSamplePos4[s].y - 0.5));
+        float zs = sampleDepthAt(zc, dp.slope, uint(s));
         if (((coverage >> uint(s)) & 1u) != 0 && inFrontOfOpaque(zs, i.draw, p, s)) m |= 1u << uint(s);
     }
     if (m == 0) return;

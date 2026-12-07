@@ -27,8 +27,9 @@ using namespace palladion::rhi;
 // device without them when it is made.
 void registerTier1Variants(VariantRegistry& r) {
   r.add({std::string(kTransparencyPass), std::string(kAbufPxCs), kBackendVulkan | kBackendMetal});
+  r.add({std::string(kTransparencyPass), std::string(kTile), kBackendMetal, kCapTileMemory});
   r.prefer(kTransparencyPass, S::Backend::Vulkan, {kAbufPxCs});
-  r.prefer(kTransparencyPass, S::Backend::Metal, {kAbufPxCs});
+  r.prefer(kTransparencyPass, S::Backend::Metal, {kTile, kAbufPxCs});
 }
 
 namespace {
@@ -244,6 +245,8 @@ struct Tier1Pass::Impl {
   uint32_t width, height, slots;
   uint64_t limit;
   bool metal;
+  bool tile;              // the variant: tile, else abuf_px_cs
+  uint64_t node_bytes;    // one node of the variant's pool
 
   // One module per pass (shaders/tier1/tier1_scene.slang says why), each with the scene as group 0.
   ShaderModule *opaque_module = nullptr, *build_module = nullptr, *resolve_module = nullptr;
@@ -253,6 +256,14 @@ struct Tier1Pass::Impl {
   RenderPipeline* opaque[3] = {};  // by CullMode
   RenderPipeline* build[3] = {};
   ComputePipeline* resolve = nullptr;
+  // The tile variant: its native pass, its scene layout, and the copy of its depth into Y10.
+  std::unique_ptr<detail::TilePass> tile_pass;
+  ShaderModule *tile_module = nullptr, *tile_depth_module = nullptr;
+  BindGroupLayout* tile_layouts[1] = {};
+  BindGroupLayout* tile_depth_layouts[2] = {};
+  ComputePipeline* tile_depth = nullptr;
+  Texture* tile_resolved_depth = nullptr;
+  Buffer* stripes = nullptr;
 
   Texture *opaque_color = nullptr, *opaque_draw = nullptr, *depth = nullptr;
   Buffer *heads = nullptr, *build_counter = nullptr, *resolve_counters = nullptr, *nodes = nullptr, *store = nullptr;
@@ -263,7 +274,7 @@ struct Tier1Pass::Impl {
   detail::MeshCache meshes;
 
   struct Readback {
-    enum Kind : uint8_t { Nodes, Unresolved, Layers, Cut };
+    enum Kind : uint8_t { Nodes, Unresolved, Layers, Cut, Stripe };  // Stripe: one of a band's kTileStripes counters
     std::vector<Kind> words;
   };
   struct Slot {
@@ -279,8 +290,17 @@ struct Tier1Pass::Impl {
   };
   std::vector<Slot> slot;
 
-  Impl(Device& d, uint32_t w, uint32_t h, uint32_t n, const Limits& lim)
-      : dev(d), width(w), height(h), slots(n), metal(d.caps().backend == Backend::Metal), meshes(d, lim.mesh_cache_bytes, n) {
+  Impl(Device& d, uint32_t w, uint32_t h, uint32_t n, const Limits& lim, std::string_view variant)
+      : dev(d),
+        width(w),
+        height(h),
+        slots(n),
+        metal(d.caps().backend == Backend::Metal),
+        tile(variant == kTile),
+        node_bytes(tile ? detail::kTileNodeBytes : kNodeBytes),
+        meshes(d, lim.mesh_cache_bytes, n) {
+    if (variant != kTile && variant != kAbufPxCs)
+      throw std::invalid_argument("Tier1Pass: no transparency variant '" + std::string(variant) + "'");
     const Caps& caps = dev.caps();
     if (!w || !h || !n) throw std::invalid_argument("Tier1Pass: zero size or slots");
     if (!(caps.sampleCounts & 4u)) throw std::runtime_error("Tier1Pass: the device has no 4x multisampling");
@@ -288,7 +308,8 @@ struct Tier1Pass::Impl {
     limit = caps.maxStorageBufferBindingSize;
     if (lim.binding_limit) limit = std::min(limit, lim.binding_limit);
     if (uint64_t(w) * h * 4 > limit) throw std::runtime_error("Tier1Pass: the list heads exceed one storage binding");
-    node_cap = std::min<uint64_t>(lim.initial_nodes ? lim.initial_nodes : uint64_t(w) * h, limit / kNodeBytes);
+    node_cap = std::min<uint64_t>(lim.initial_nodes ? lim.initial_nodes : uint64_t(w) * h, most_nodes());
+    if (tile) node_cap = std::max<uint64_t>(node_cap / detail::kTileStripes * detail::kTileStripes, 2 * detail::kTileStripes);
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
     try {
@@ -302,6 +323,12 @@ struct Tier1Pass::Impl {
   }
   ~Impl() { destroy_all(); }
 
+  // The most nodes one binding holds; for the tile pool a whole number per stripe.
+  uint64_t most_nodes() const {
+    const uint64_t n = limit / node_bytes;
+    return tile ? n / detail::kTileStripes * detail::kTileStripes : n;
+  }
+
   void create_pipelines() {
     auto module = [&](const ShaderSource& src, BindGroupLayout** layouts, uint32_t groups) {
       ShaderModule* m = createShaderModule(dev, src);
@@ -310,6 +337,17 @@ struct Tier1Pass::Impl {
         if (!(layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("Tier1Pass: bind-group layout");
       return m;
     };
+    if (tile) {
+      tile_module = module(shaders::tier1_tile(), tile_layouts, 1);
+      tile_depth_module = module(shaders::tier1_tile_depth(), tile_depth_layouts, 2);
+      ComputePipelineDesc c;
+      c.compute = {tile_depth_module, "csTileDepth"};
+      c.bindGroupLayouts = tile_depth_layouts;
+      c.label = "tier1.tile.depth";
+      if (!(tile_depth = dev.createComputePipeline(c))) throw std::runtime_error("Tier1Pass: tile depth pipeline");
+      if (!(tile_pass = detail::make_tile_pass(dev, width, height))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
+      return;
+    }
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
     resolve_module = module(shaders::tier1_resolve(), resolve_layouts, 2);
@@ -367,9 +405,16 @@ struct Tier1Pass::Impl {
 
   void create_targets() {
     const uint32_t ms = kTexRenderAttachment | kTexSampled;
-    opaque_color = texture(Format::RGBA16Float, 4, ms, "tier1.opaque.color");
-    opaque_draw = texture(Format::R32Uint, 4, ms, "tier1.opaque.draw");
-    depth = texture(Format::Depth32Float, 4, ms, "tier1.opaque.depth");
+    if (tile) {
+      tile_resolved_depth = texture(Format::Depth32Float, 1, ms, "tier1.tile.depth");
+      stripes = buffer(detail::kTileStripes * detail::kTileStripeStride, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.tile.stripes");
+    } else {
+      opaque_color = texture(Format::RGBA16Float, 4, ms, "tier1.opaque.color");
+      opaque_draw = texture(Format::R32Uint, 4, ms, "tier1.opaque.draw");
+      depth = texture(Format::Depth32Float, 4, ms, "tier1.opaque.depth");
+      heads = buffer(uint64_t(width) * height * 4, kBufStorage | kBufCopyDst, "tier1.heads");
+      build_counter = buffer(16, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.build.counter");
+    }
     const uint32_t y10u = kTexStorage | kTexSampled | kTexCopySrc;
     y10.ow = texture(Format::RGBA16Float, 1, y10u, "y10.ow");
     y10.s = texture(Format::RGBA16Float, 1, y10u, "y10.s");
@@ -378,10 +423,8 @@ struct Tier1Pass::Impl {
     y10.depth = texture(Format::R32Float, 1, y10u, "y10.depth");
     y10.width = width;
     y10.height = height;
-    heads = buffer(uint64_t(width) * height * 4, kBufStorage | kBufCopyDst, "tier1.heads");
-    build_counter = buffer(16, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.build.counter");
     resolve_counters = buffer(16, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.resolve.counters");
-    nodes = buffer(node_cap * kNodeBytes, kBufStorage, "tier1.nodes");
+    nodes = buffer(node_cap * node_bytes, kBufStorage, "tier1.nodes");
     store = buffer(store_cap * kStoreBytesPerPixel, kBufStorage | kBufCopySrc, "y10.store");
     y10.store = store;
   }
@@ -398,10 +441,16 @@ struct Tier1Pass::Impl {
         if (b) dev.destroy(b);
     }
     meshes.clear();  // a mesh a Prepared still pins goes with it
-    for (Texture* t : {opaque_color, opaque_draw, depth, y10.ow, y10.s, y10.edge, y10.entity, y10.depth})
+    tile_pass.reset();
+    for (Texture* t : {opaque_color, opaque_draw, depth, y10.ow, y10.s, y10.edge, y10.entity, y10.depth, tile_resolved_depth})
       if (t) dev.destroy(t);
-    for (Buffer* b : {heads, build_counter, resolve_counters, nodes, store})
+    for (Buffer* b : {heads, build_counter, resolve_counters, nodes, store, stripes})
       if (b) dev.destroy(b);
+    if (tile_depth) dev.destroy(tile_depth);
+    for (BindGroupLayout* l : {tile_layouts[0], tile_depth_layouts[0], tile_depth_layouts[1]})
+      if (l) dev.destroy(l);
+    for (ShaderModule* m : {tile_module, tile_depth_module})
+      if (m) dev.destroy(m);
     for (RenderPipeline* p : opaque)
       if (p) dev.destroy(p);
     for (RenderPipeline* p : build)
@@ -413,6 +462,10 @@ struct Tier1Pass::Impl {
       if (m) dev.destroy(m);
   }
 
+  // Records step `step` of the tile variant, band by band (tile_mtl.mm).
+  template <class SceneGroup>
+  void record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group);
+
   // A buffer of at least `size` bytes, replaced (the old one released once its submissions complete).
   void ensure(Buffer*& b, uint64_t size, uint32_t usage, const char* label) {
     if (b && b->desc.size >= size) return;
@@ -422,8 +475,55 @@ struct Tier1Pass::Impl {
   }
 };
 
-Tier1Pass::Tier1Pass(Device& device, uint32_t width, uint32_t height, uint32_t slots, Limits limits)
-    : impl_(std::make_unique<Impl>(device, width, height, slots, limits)) {}
+template <class SceneGroup>
+void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group) {
+  enc.clearBuffer(resolve_counters, 0, 16);
+  BindGroup* depth_group = nullptr;
+  {
+    const BindGroupEntry e[2] = {{0, nullptr, 0, 0, tile_resolved_depth}, {1, nullptr, 0, 0, y10.depth}};
+    depth_group = dev.createBindGroup({tile_depth_layouts[1], e, "tier1.tile.depth"});
+    if (!depth_group) throw std::runtime_error("Tier1Pass: tile depth bind group");
+    S.groups.push_back(depth_group);
+  }
+  const uint64_t stripe_bytes = detail::kTileStripes * detail::kTileStripeStride;
+  for (uint32_t b = 0; b < S.bands; ++b) {
+    const uint32_t y0 = uint32_t(uint64_t(height) * b / S.bands), y1 = uint32_t(uint64_t(height) * (b + 1) / S.bands);
+    enc.clearBuffer(stripes, 0, stripe_bytes);
+    detail::TileBindings t;
+    t.scene = scene_group(b, tile_layouts[0]);
+    t.uniforms = S.uniforms;
+    t.draws = S.draws;
+    t.entities = S.entities;
+    t.stripes = stripes;
+    t.nodes = nodes;
+    t.counters = resolve_counters;
+    t.store = store;
+    t.y10 = &y10;
+    t.depth = tile_resolved_depth;
+    t.y0 = y0;
+    t.y1 = y1;
+    tile_pass->record(enc, p, step, t);
+    enc.copyBufferToBuffer(stripes, 0, S.readback, S.rb.words.size() * 4, stripe_bytes);
+    S.rb.words.insert(S.rb.words.end(), stripe_bytes / 4, Readback::Stripe);
+    // Sample 0 of the band's depth into Y10 before the next band's pass resolves its own over it.
+    BindGroup* scene = scene_group(b, tile_depth_layouts[0]);
+    BindGroup* groups[] = {scene, depth_group};
+    ComputePass* c = enc.beginComputePass({groups, "tier1.tile.depth"});
+    if (!c) throw std::runtime_error("Tier1Pass: the tile depth pass was refused");
+    c->setPipeline(tile_depth);
+    c->setBindGroup(0, scene);
+    c->setBindGroup(1, depth_group);
+    c->dispatch((width + 7) / 8, (y1 - y0 + 7) / 8, 1);
+    c->end();
+  }
+  enc.copyBufferToBuffer(resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
+  S.rb.words.push_back(Readback::Unresolved);
+  S.rb.words.push_back(Readback::Layers);
+  S.rb.words.push_back(Readback::Cut);
+}
+
+Tier1Pass::Tier1Pass(Device& device, uint32_t width, uint32_t height, uint32_t slots, Limits limits, std::string_view variant)
+    : impl_(std::make_unique<Impl>(device, width, height, slots, limits, variant)) {}
 Tier1Pass::~Tier1Pass() = default;
 
 const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
@@ -565,6 +665,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
       x.size[2] = uint32_t(std::min<uint64_t>(I.node_cap, 0xFFFFFFFFu));
       x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap, 0xFFFFFFFFu));
       x.band[0] = uint32_t(uint64_t(I.height) * b / I.bands);
+      x.band[2] = uint32_t(uint64_t(I.height) * (b + 1) / I.bands);
       std::memcpy(&u[(uint64_t(k) * I.bands + b) * kUniformStride], &x, sizeof x);
     }
   I.dev.writeBuffer(S.uniforms, 0, u.data(), u.size());
@@ -574,7 +675,8 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
     I.dev.writeBuffer(S.draws, S.draws_step_bytes * k, &p.records[size_t(k) * p.draw_count], uint64_t(p.draw_count) * sizeof(DrawRecord));
   I.ensure(S.entities, std::max<uint64_t>(uint64_t(p.draw_count) * 4, 16), kBufStorage | kBufCopyDst, "tier1.entities");
   if (p.draw_count) I.dev.writeBuffer(S.entities, 0, p.entities.data(), uint64_t(p.draw_count) * 4);
-  I.ensure(S.readback, uint64_t(p.steps3d) * (I.bands + 3) * 4, kBufReadback | kBufCopyDst, "tier1.readback");
+  const uint64_t node_words = I.tile ? detail::kTileStripes * detail::kTileStripeStride / 4 : 1;
+  I.ensure(S.readback, uint64_t(p.steps3d) * (I.bands * node_words + 3) * 4, kBufReadback | kBufCopyDst, "tier1.readback");
   S.rb.words.clear();
 }
 
@@ -593,6 +695,10 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     S.groups.push_back(g);
     return g;
   };
+  if (I.tile) {
+    I.record_tile(enc, S, p, step, scene_group);
+    return I.y10;
+  }
   BindGroup* scene0 = scene_group(0, I.opaque_layouts[0]);
 
   // Opaque pass: every target cleared, so a frame with no opaque draw still holds "nothing drawn".
@@ -681,6 +787,7 @@ Usage Tier1Pass::check(uint32_t s) {
   const uint32_t* w = static_cast<const uint32_t*>(I.dev.mapRead(S.readback));
   for (size_t i = 0; i < S.rb.words.size(); ++i) {
     if (S.rb.words[i] == Impl::Readback::Nodes) u.nodes = std::max<uint64_t>(u.nodes, w[i]);
+    if (S.rb.words[i] == Impl::Readback::Stripe) u.nodes = std::max<uint64_t>(u.nodes, uint64_t(w[i]) * detail::kTileStripes);
     if (S.rb.words[i] == Impl::Readback::Unresolved) u.unresolved = std::max<uint64_t>(u.unresolved, w[i]);
     if (S.rb.words[i] == Impl::Readback::Layers) u.max_layers = std::max(u.max_layers, w[i]);
     if (S.rb.words[i] == Impl::Readback::Cut && w[i] != 0)
@@ -692,7 +799,7 @@ Usage Tier1Pass::check(uint32_t s) {
   const bool nodes_over = u.nodes >= S.node_cap, store_over = u.unresolved > S.store_cap;
   u.overflow = nodes_over || store_over;
   if (nodes_over && S.node_cap == I.node_cap && S.bands == I.bands) {
-    const uint64_t most = I.limit / kNodeBytes;
+    const uint64_t most = I.most_nodes();
     const uint64_t want = pow2_at_least(u.nodes + u.nodes / 4 + 1);
     if (want <= most) {
       I.node_cap = want;
@@ -705,7 +812,7 @@ Usage Tier1Pass::check(uint32_t s) {
     }
     I.dev.destroy(I.nodes);
     I.nodes = nullptr;
-    I.nodes = I.buffer(I.node_cap * kNodeBytes, kBufStorage, "tier1.nodes");
+    I.nodes = I.buffer(I.node_cap * I.node_bytes, kBufStorage, "tier1.nodes");
   }
   if (store_over && u.unresolved > I.store_cap) {
     const uint64_t most = I.limit / kStoreBytesPerPixel;

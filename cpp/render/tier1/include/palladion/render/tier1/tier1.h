@@ -2,10 +2,21 @@
 // over through the interface ledger). The frame entry point (palladion/render/frame/frame.h) drives
 // it; nothing else needs to.
 //
-// Per shutter step: an opaque forward pass at 4x with reversed Z (depth 1 near, 0 far); the
-// transparency variant `abuf_px_cs` (a per-pixel A-buffer, its list resolve fused with the 3D resolve
-// in one compute pass, no count pass; on Metal its build is gated to one sample per fragment); and the
-// 3D resolve of root I4 into Y10.
+// Per shutter step: opaque geometry at 4x with reversed Z (depth 1 near, 0 far), exact transparency
+// and the 3D resolve of root I4 into Y10, by the preset's variant of `tier1.transparency` (FD8):
+//   abuf_px_cs  an opaque forward pass; a per-pixel A-buffer, its list resolve fused with the 3D
+//               resolve in one compute pass, no count pass; on Metal the build is gated to one sample
+//               per fragment. Every backend.
+//   tile        Metal 4 tile memory (S3's `tiler`, src/tile_mtl.mm): per band one native pass holds the
+//               opaque geometry, per-sample fragment lists in tile memory with an exact overflow list
+//               in device memory, and a tile kernel resolving them into Y10; its 4x attachments are
+//               memoryless. Its sample and pixel arithmetic is the shared path's own Slang
+//               (shaders/tier1/tier1_list.slang), so it writes the same Y10 except where the
+//               unresolved-sample store's slots are taken in another order (edge indices and the
+//               store's layout differ; what they hold per pixel does not). Measured bit-identical to
+//               abuf_px_cs in every frame the tests compare; FD15 asks within one code.
+// Both refuse a sample list longer than 4096 fragments (abuf_px_cs counts a pixel's list, tile a
+// sample's).
 //
 // Ties at equal depth (snapshot.fbs: the later draw is in front), and exactly where they hold:
 //   opaque vs opaque          the rasteriser's depth on both, test GreaterEqual: the later draw, always.
@@ -67,9 +78,11 @@ namespace palladion::render::tier1 {
 
 inline constexpr std::string_view kTransparencyPass = "tier1.transparency";
 inline constexpr std::string_view kAbufPxCs = "abuf_px_cs";
+inline constexpr std::string_view kTile = "tile";
 
 // Registers Tier 1's pass variants and the built-in presets' preference lines (rhi/preset.h):
-// `tier1.transparency` = `abuf_px_cs` on both backends. The tile variant joins at K6.b.
+// `tier1.transparency` has `abuf_px_cs` (both backends) and `tile` (Metal with tile memory); Vulkan
+// presets list abuf_px_cs, Metal presets tile then abuf_px_cs (FD8).
 void registerTier1Variants(rhi::VariantRegistry&);
 
 // The bytes of a resource the snapshot names by hash (a MeshData), or an empty span when absent.
@@ -125,7 +138,8 @@ class Tier1Pass {
   // Pipelines for `device` and targets for `width` x `height` (the preset's output); `slots` frames
   // in flight. Throws std::runtime_error when the device lacks what the pass needs (4x samples,
   // 32-wide subgroups) or refuses a pipeline.
-  Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {});
+  Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {},
+            std::string_view variant = kAbufPxCs);
   ~Tier1Pass();
   Tier1Pass(const Tier1Pass&) = delete;
   Tier1Pass& operator=(const Tier1Pass&) = delete;
