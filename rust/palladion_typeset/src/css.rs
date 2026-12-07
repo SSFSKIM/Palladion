@@ -56,8 +56,8 @@ const LENGTH_PROPERTIES: &[&str] = &[
     "grid-template-columns", "grid-auto-rows", "grid-auto-columns",
 ];
 
-/// Rewrite em lengths as taffy's abstract unit, refusing other absolute units. With
-/// `lengths`, a unitless 0 is the length 0.
+/// Rewrite em lengths as taffy's abstract unit, refusing other absolute units; a percentage
+/// stays one. With `lengths`, a unitless 0 is the length 0.
 fn em_units(value: &str, lengths: bool) -> Result<String, String> {
     let b = value.as_bytes();
     let mut out = String::with_capacity(value.len());
@@ -80,8 +80,12 @@ fn em_units(value: &str, lengths: bool) -> Result<String, String> {
                 i += 1;
             }
             let u = i;
-            while i < b.len() && b[i].is_ascii_alphabetic() {
+            if b.get(i) == Some(&b'%') {
                 i += 1;
+            } else {
+                while i < b.len() && b[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
             }
             let unit = &value[u..i];
             out.push_str(&value[s..u]);
@@ -89,7 +93,7 @@ fn em_units(value: &str, lengths: bool) -> Result<String, String> {
             match unit {
                 "em" => out.push_str("px"),
                 "" if lengths && zero => out.push_str("px"),
-                "" | "fr" => out.push_str(unit),
+                "" | "fr" | "%" => out.push_str(unit),
                 _ => return Err(format!("unit {unit:?} in {value:?}: lengths are in em")),
             }
         } else {
