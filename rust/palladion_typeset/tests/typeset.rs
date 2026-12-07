@@ -313,6 +313,30 @@ fn scripts_follow_the_italic_correction() {
     }
 }
 
+fn ink_width(tex: &str) -> f64 {
+    let v = inks(tex);
+    v.iter().map(|(_, i)| i[2]).fold(f64::MIN, f64::max) - v.iter().map(|(_, i)| i[0]).fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn text_is_one_box_set_in_text_mode() {
+    // LaTeX's \text is an \hbox, one ordinary atom: inside, a comma is text punctuation
+    // and spaces (its edges included) are word spaces; outside, math ignores spaces. Ink
+    // widths measured with latex:
+    for (tex, w) in [
+        (r"1+\text{yes, no}", 4.610),
+        (r"1+\text{yes,no}", 4.276),
+        (r"\alpha \text{ yes} 1", 2.694),
+        (r"\alpha \text{yes } 1", 2.694),
+        (r"\text{kg} / 2", 1.949),
+        (r"a \text{ and } b", 3.181),
+        (r"\text{if $x>0$ then } y", 6.390),
+    ] {
+        let got = ink_width(tex);
+        assert!(near(got, w, 0.003), "{tex}: {got}, latex {w}");
+    }
+}
+
 #[test]
 fn circ_is_cmsys_ring() {
     // \circ is cmsy10's ring (CHARWD 0.5, CHARHT 0.444446, CHARDP -0.055554), a binary

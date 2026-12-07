@@ -309,6 +309,12 @@ impl Converter {
                     self.skip_next_space = false;
                     return Ok(());
                 }
+                if matches!(self.mode, LaTeXMode::Text) && text_edge(&elem) {
+                    // TeX's \hbox keeps a space at its start or end as glue; Typst's box
+                    // trims a paragraph's edge spaces, but not the face's no-break space
+                    f.write_char('~')?;
+                    return Ok(());
+                }
                 write!(f, "{}", elem.as_token().unwrap().text())?;
             }
             TokenLineBreak => {
@@ -1301,6 +1307,9 @@ impl Converter {
                 }
             }
             f.write_char(';')?;
+            // TeX ignores spaces in math: none after the text box either (converting its
+            // argument cleared the flag set before it)
+            self.after_text = matches!(self.mode, LaTeXMode::Math);
         }
 
         // hack for \substack{abc \\ bcd}
@@ -1727,6 +1736,27 @@ fn tex_fence(env: &str) -> Option<(&'static str, &'static str)> {
 
 /// An argument's text without its delimiters (`{x}`, `[x]`); malformed input such as a
 /// one-character argument yields what is left rather than panicking.
+/// A space at the start or end of a text-mode argument (`\text{ yes}`, `\text{yes }`): no
+/// element but braces before it, or after it, up to the argument.
+fn text_edge(elem: &LatexSyntaxElem) -> bool {
+    use LatexSyntaxKind::*;
+    let edge = |forward: bool| {
+        let mut cur = elem.clone();
+        loop {
+            let sib = if forward { cur.next_sibling_or_token() } else { cur.prev_sibling_or_token() };
+            if sib.is_some_and(|s| !matches!(s.kind(), TokenLBrace | TokenRBrace)) {
+                return false;
+            }
+            match cur.parent() {
+                Some(p) if p.kind() == ClauseArgument => return true,
+                Some(p) => cur = LatexSyntaxElem::Node(p),
+                None => return false,
+            }
+        }
+    };
+    edge(false) || edge(true)
+}
+
 fn unbrace(s: &str) -> &str {
     let s = s.strip_prefix(['{', '[']).unwrap_or(s);
     s.strip_suffix(['}', ']']).unwrap_or(s)
