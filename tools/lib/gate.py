@@ -420,7 +420,8 @@ def start_slot(spec: dict, entries: list[Entry], say):
     """A gate slot on this machine, taken outside the machine's quiet time
     (tools/lib/gate_quiet.py): wait out the lines in force, take a slot (which may
     wait for other runs), and look again holding it. Raises OSError when the quiet
-    file exists but cannot be read."""
+    file exists but cannot be read, gate_quiet.Unplaced when it holds a line that
+    cannot be placed in time."""
     path = spec.get("quiet_file")
     nice = admission_nice(spec, entries)
     now = lambda: datetime.now(timezone.utc)  # noqa: E731
@@ -430,10 +431,7 @@ def start_slot(spec: dict, entries: list[Entry], say):
         slot = take_slot(int(spec.get("slots", 1)))
         if not path:
             return slot
-        windows, problems = gate_quiet.parse(gate_quiet.read(path))
-        for p in problems:
-            say(f"quiet file: ignoring {p}")
-        if gate_quiet.blocking(windows, now(), nice) is None:
+        if gate_quiet.blocking(gate_quiet.placed(gate_quiet.read(path)), now(), nice) is None:
             return slot
         slot.close()
 
@@ -475,6 +473,11 @@ def cmd_exec(a) -> int:
         log(ARRIVED)
         try:
             slot = start_slot(cfg.hosts[a.host], entries, lambda s: log(f"=== quiet: {s}\n"))
+        except gate_quiet.Unplaced as e:
+            reason = str(e)
+            log(f"=== quiet: {reason}\n=== fail {reason}\n")  # the first reaches the client's screen
+            write_status(d, {"job": a.job, "host": a.host, "status": "fail", "reason": reason, "seconds": 0})
+            return 1
         except OSError as e:
             reason = f"could not read the quiet file: {e}"
             log(f"=== fail {reason}\n")

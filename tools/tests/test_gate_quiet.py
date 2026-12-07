@@ -13,7 +13,7 @@ def at(s: str) -> datetime:
     return datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
 
 
-def test_lines_parse_and_a_line_that_does_not_is_reported_not_fatal():
+def test_lines_parse_and_a_line_that_does_not_is_named():
     ws, problems = gate_quiet.parse("""
         # the coordinator's file
         14:30Z 15:25Z other project's release gate lanes=host,vm
@@ -24,8 +24,22 @@ def test_lines_parse_and_a_line_that_does_not_is_reported_not_fatal():
         2026-12-07T18:00Z 2026-12-07T17:00Z backwards
     """)
     assert [(w.start, w.end, w.niced_ok) for w in ws] == [
-        (14 * 60 + 30, 15 * 60 + 25, False), (at("2026-12-07T15:55"), at("2026-12-07T17:25"), True)]
+        ((14 * 60 + 30) * 60, (15 * 60 + 25) * 60, False), (at("2026-12-07T15:55"), at("2026-12-07T17:25"), True)]
     assert len(problems) == 4 and all(p.startswith("line ") for p in problems)
+
+
+def test_seconds_are_accepted_and_an_unplaced_line_stops_everything():
+    ws, problems = gate_quiet.parse("2026-12-07T15:43:00Z 2026-12-07T16:33:30Z gate\n23:00:15Z 23:50Z x\n")
+    assert problems == []
+    assert ws[0].until(at("2026-12-07T16:33:29")) == at("2026-12-07T16:33:30")
+    assert ws[1].until(at("2026-12-07T23:00:14")) is None and ws[1].until(at("2026-12-07T23:00:15")) is not None
+    for bad in ("2026-12-07T15:43Z-2026-12-07T16:33Z gate", "15:43Z to 16:33Z", "15:43Z"):
+        try:
+            gate_quiet.placed(f"# ok\n23:00Z 23:50Z fine\n{bad}\n")
+        except gate_quiet.Unplaced as e:
+            assert "line 3" in str(e) and bad in str(e)
+        else:
+            raise AssertionError(bad)
 
 
 def test_a_daily_window_across_midnight_utc():
@@ -80,7 +94,7 @@ def test_a_line_added_between_two_jobs_holds_the_second_until_it_ends():
                     "2026-12-07T14:53Z 2026-12-07T15:25Z added mid-run"]
 
 
-def test_the_gate_reads_the_hosts_quiet_file_and_reports_a_bad_line(checkout, tmp_path):
+def test_the_gate_reads_the_hosts_quiet_file_and_a_bad_line_fails_the_job(checkout, tmp_path):
     from test_gate import HOSTS, run
     quiet = tmp_path / "ci-quiet"
     quiet.write_text("2020-01-01T00:00Z 2020-01-01T01:00Z long over\nnot a line\n")
@@ -88,8 +102,8 @@ def test_the_gate_reads_the_hosts_quiet_file_and_reports_a_bad_line(checkout, tm
                                                    f'description = "first"\nquiet_file = "{quiet}"'))
     write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
     r, status, rd = run(checkout, tmp_path, "x")
-    assert status == {("x", "a"): "pass"}, r.stdout + r.stderr
-    assert "quiet file: ignoring line 2: 'not a line'" in (rd / "a/x/log.txt").read_text()
+    assert status == {("x", "a"): "fail"}, r.stdout + r.stderr
+    assert "line 2: 'not a line'" in (rd / "a/x/log.txt").read_text() + r.stdout
 
 
 def test_niced_ok_inside_the_lanes_note_does_not_count():
