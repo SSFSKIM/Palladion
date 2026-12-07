@@ -53,7 +53,7 @@ static_assert(sizeof(DrawRecord) == 240);
 // One Draw2D of an in-world card (shaders/tier1/tier1_card.slang's CardGlyph).
 struct CardGlyph {
   float xf[4];    // a, b, c, d: path-local -> card plane
-  float xfe[4];   // e, f
+  float xfe[4];   // e, f; the curves' bounds' width and height, path-local (Slug's grid: tier1_card.slang)
   float box[4];   // the quad, path-local: the curves' bounds, padded for the coverage filter
   float band[4];  // band scale x, y; offset x, y
   float color[4]; // display-linear colour (DisplayReferred) or base colour (SceneReferred); paint alpha x opacity

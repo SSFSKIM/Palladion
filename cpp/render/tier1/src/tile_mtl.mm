@@ -159,8 +159,8 @@ struct TileCardVaryings {
 };
 
 // A card's glyph (tier1_card.slang): Slug's coverage of the pixel around its centre, the derivatives taken here.
-// A fragment that adds no layer (tier1_card.slang's cardLayerKept) leaves the sample as it was and is no
-// entity (FD5), as in tier1_card_build.slang.
+// A fragment that adds no layer (tier1_card.slang's cardLayerKept) leaves the sample as it was, as in
+// tier1_card_build.slang.
 [[fragment]] TileOut fsTileCard(TileCardVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
                                 SceneParams_default_0 constant* gScene [[buffer(0)]], CardParams_default_0 constant* gCard [[buffer(1)]],
                                 device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {

@@ -3,7 +3,7 @@
 #include "tier1_card.slang"
 #include "tier1_abuf.slang"
 
-// A fragment of no coverage adds no node: it would composite to nothing and is no entity (FD5).
+// A fragment that stores nothing (cardLayerKept) adds no node: it would composite to nothing and is no entity (FD5).
 void buildCard(CardVSOut i, bool front, uint coverage, DepthPlane dp, float4 d) {
     int2 p = int2(i.pos.xy);
     uint draw = gCard.glyphs[i.glyph].meta.x;

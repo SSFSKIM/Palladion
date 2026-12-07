@@ -73,6 +73,17 @@ void write_if_changed(const std::string& path, const std::string& text) {
   if (!out) throw std::runtime_error("cannot write " + path);
 }
 
+// A path as one word of a Makefile rule, escaped as tools/shaders/pld_shaderc.py's make_escape does.
+std::string make_escape(const std::string& path) {
+  std::string o;
+  for (char c : path) {
+    if (c == ' ' || c == '#') o += '\\';
+    if (c == '$') o += '$';
+    o += c;
+  }
+  return o;
+}
+
 std::string quoted(const std::string& s) {
   std::string o = "\"";
   for (char c : s) {
@@ -299,11 +310,8 @@ int main(int argc, char** argv) {
     write_if_changed(slang_out, slang);
     write_if_changed(cpp_out, c.str());
     if (!depfile.empty()) {
-      std::string d = slang_out + ":";
-      for (const std::string& f : read) {
-        d += " ";
-        for (char ch : f) d += ch == ' ' ? std::string("\\ ") : std::string(1, ch);
-      }
+      std::string d = make_escape(slang_out) + ":";
+      for (const std::string& f : read) d += " " + make_escape(f);
       write_if_changed(depfile, d + "\n");
     }
     return 0;

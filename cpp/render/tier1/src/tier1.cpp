@@ -601,6 +601,7 @@ struct Tier1Pass::Impl {
         const auto& m = *d->transform()->m();
         g.xf[0] = m[0], g.xf[1] = m[1], g.xf[2] = m[2], g.xf[3] = m[3];
         g.xfe[0] = m[4], g.xfe[1] = m[5];
+        g.xfe[2] = shape->box[2] - shape->box[0], g.xfe[3] = shape->box[3] - shape->box[1];
         // The quad: the curves' bounds and 1.5 pixels around them at every step's camera, for the
         // coverage filter's half pixel and the four samples' spread: the margin the step that needs
         // the most path units takes, at most half the shape's size.

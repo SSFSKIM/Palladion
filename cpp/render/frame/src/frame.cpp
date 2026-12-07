@@ -565,7 +565,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
     }
   }
   end();
-  if (I.profile && s.ts_last != ~0u) {
+  if (I.profile && s.ts_first != ~0u && s.ts_last != ~0u) {
     // By the indices the recording's own writes returned: a capture may write timestamps between them.
     std::vector<uint64_t> ns(size_t(s.ts_last) + 1, 0);
     if (I.dev.readTimestamps(s.serial, ns)) s.stats.gpu_ns = ns[s.ts_last] - ns[s.ts_first];

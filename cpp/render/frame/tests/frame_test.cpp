@@ -2,7 +2,11 @@
 // closed-form fixtures (valid snapshots, expectations that say what their summaries say).
 #include <gtest/gtest.h>
 
+#include <unistd.h>
+
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -101,6 +105,35 @@ TEST(ViewTransforms, TheBuildRebuildsTheViewsWhenAFileAConfigReadsChanges) {
   EXPECT_NE(d.find("view_transforms.slang:"), std::string::npos) << d;
   EXPECT_NE(d.find("cpp/render/frame/colour/agx.ocio"), std::string::npos) << d;
   EXPECT_NE(d.find("cpp/render/frame/colour/agx_contrast.spi1d"), std::string::npos) << d;
+}
+
+// Every path in the depfile, target and prerequisites, is one word of a Makefile rule: a space and
+// '#' escaped with a backslash, '$' doubled (as tools/shaders/pld_shaderc.py writes its depfiles). The
+// tool run on outputs and a checkout whose paths hold them ('$' only in an output's: OpenColorIO
+// expands it in a config's search path).
+TEST(ViewTransforms, TheDepfileEscapesEveryPathForMake) {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / ("pld ocio#views" + std::to_string(::getpid()));
+  const fs::path root = dir / "check out#1";
+  fs::remove_all(dir);
+  fs::create_directories(root / "cpp/render/frame");
+  fs::copy(PLD_FRAME_COLOUR_DIR, root / "cpp/render/frame/colour", fs::copy_options::recursive);
+  const auto q = [](const fs::path& p) { return "'" + p.string() + "'"; };
+  const std::string cmd = std::string("'") + PLD_OCIO_VIEWS_TOOL + "' --root " + q(root) + " --slang " + q(dir / "out $v.slang") + " --cpp " +
+                          q(dir / "out.cpp") + " --depfile " + q(dir / "v.d") +
+                          " --view 'AgX|cpp/render/frame/colour/agx.ocio|Linear Rec.709 (sRGB)|sRGB - Display|AgX'";
+  ASSERT_EQ(std::system(cmd.c_str()), 0) << cmd;
+  std::ifstream in(dir / "v.d");
+  const std::string d{std::istreambuf_iterator<char>(in), {}};
+  const auto make = [](const std::string& p) {
+    std::string o;
+    for (char c : p) o += c == ' ' ? std::string("\\ ") : c == '#' ? std::string("\\#") : c == '$' ? std::string("$$") : std::string(1, c);
+    return o;
+  };
+  EXPECT_EQ(d.rfind(make((dir / "out $v.slang").string()) + ": ", 0), 0u) << d;
+  EXPECT_NE(d.find(" " + make((root / "cpp/render/frame/colour/agx.ocio").string())), std::string::npos) << d;
+  EXPECT_NE(d.find(" " + make((root / "cpp/render/frame/colour/agx_contrast.spi1d").string())), std::string::npos) << d;
+  fs::remove_all(dir);
 }
 
 TEST(Diagnostics, EveryCodeTheFramePipelineRaisesIsRegistered) {

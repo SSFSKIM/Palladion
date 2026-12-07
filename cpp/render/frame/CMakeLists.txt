@@ -30,7 +30,9 @@ pld_library(pld_render_frame_testing SOURCES testing/closedform_render.cpp PUBLI
 target_include_directories(pld_render_frame_testing PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")
 
 pld_test(pld_render_frame_test SOURCES tests/frame_test.cpp DEPS pld_render_frame pld_frame_shaders pld_closedform_k6 pld_closedform_s3)
-target_compile_definitions(pld_render_frame_test PRIVATE PLD_FRAME_VIEWS_DEPFILE="${CMAKE_BINARY_DIR}/shaders/frame/generated/views.d")
+target_compile_definitions(pld_render_frame_test PRIVATE PLD_FRAME_VIEWS_DEPFILE="${CMAKE_BINARY_DIR}/shaders/frame/generated/views.d"
+  PLD_OCIO_VIEWS_TOOL="$<TARGET_FILE:pld-ocio-views>" PLD_FRAME_COLOUR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/colour")
+add_dependencies(pld_render_frame_test pld-ocio-views)
 
 # Every closed-form fixture and the standing checks (derived synchronisation against oracle mode,
 # frames in flight, pool overflow, the float64 recomputation, entity fields kept out of colour) on

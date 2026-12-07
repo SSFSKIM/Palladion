@@ -21,7 +21,7 @@
 // One Draw2D of a card at the frame (tier1 internal.h CardGlyph).
 struct CardGlyph {
     float4 xf;     // a, b, c, d of the path-local -> card-plane affine map (x' = a x + c y + e, y' = b x + d y + f)
-    float4 xfe;    // e, f; zw unused
+    float4 xfe;    // e, f; zw: the curves' bounds' width and height, path-local (unpadded)
     float4 box;    // the quad in path-local units: x0, y0, x1, y1 (the curves' bounds, padded)
     float4 band;   // band scale x, y; band offset x, y
     float4 color;  // rgb: display-linear (DisplayReferred) or the base colour (SceneReferred); a: paint alpha x opacity
@@ -182,7 +182,7 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) {
 // 64 pixels, so a glyph costs at most about what one of 64 pixels does. d: ddx(local), ddy(local).
 float slugPixelCoverage(CardGlyph g, float2 local, float4 d) {
     float2 upp = abs(d.xy) + abs(d.zw);
-    float2 extent = (g.box.zw - g.box.xy) / max(upp, float2(1e-30, 1e-30)) - 3.0;  // the unpadded box, in pixels
+    float2 extent = g.xfe.zw / max(upp, float2(1e-30, 1e-30));  // the curves' bounds, in pixels (not the padded quad)
     float n = clamp(ceil(sqrt(kSlugGridArea / max(max(extent.x, extent.y), 1.0))), 1.0, 4.0);
     if (n == 1.0) return slugCoverage(g, local, upp);
     float inv = 1.0 / n;
@@ -209,6 +209,8 @@ float4 cardColour(uint gi, float2 local, float4 d, float3 world, bool front) {
     return float4(sceneRadiance(r, world, r.normal[2].xyz, front != mirrored) * a, a);
 }
 
-// Whether a card fragment adds a layer (and so may be an entity, FD5): its alpha as the layer stores
-// it, a half, is not zero. Both variants decide by this, at this precision.
-bool cardLayerKept(float4 c) { return f2h(c.a) != 0u; }
+// Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores
+// them (halves), is not zero. A layer whose alpha rounds to zero still adds its radiance (a faint card
+// of high radiance). Both variants decide by this, at this precision; whether the layer is an entity
+// (FD5) is decided by its stored alpha alone, when the list is composited (tier1_list.slang's under).
+bool cardLayerKept(float4 c) { return ((f2h(c.r) | f2h(c.g) | f2h(c.b) | f2h(c.a)) & 0x7fffu) != 0u; }

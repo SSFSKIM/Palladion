@@ -594,14 +594,16 @@ SlugCard slug_card(const std::string& text, double px_per_em, double degrees, do
 // A card of unit-square glyphs (the path (0, 0)-(1, 1), its own resource) over a black background:
 // `planes` the card's plane per shutter step (plane units -> pixels from the frame's lower-left
 // corner, as slug_card's), each glyph a map, a paint and an opacity; scene-referred cards lit by
-// one light from the camera's side of `lux`; `backdrop`: an opaque scene-referred wall behind the card.
+// one light from the camera's side of `lux`; `backdrop`: an opaque scene-referred wall behind the card;
+// `edit` changes the scene before it is finished.
 struct SquareGlyph {
   std::array<float, 6> map;
   cf::Rgb colour;
   float opacity = 1;
 };
 cf::Built square_card(uint32_t W, uint32_t H, const std::vector<std::array<double, 3>>& planes, S::RadiometricDomain domain,
-                      const std::vector<SquareGlyph>& glyphs, float lux = 0, bool backdrop = false) {
+                      const std::vector<SquareGlyph>& glyphs, float lux = 0, bool backdrop = false,
+                      const std::function<void(kit::Scene&)>& edit = {}) {
   kit::Scene sc(W, H, uint32_t(planes.size()));
   sc.snapshot().view->background = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
   if (backdrop)
@@ -641,6 +643,7 @@ cf::Built square_card(uint32_t W, uint32_t H, const std::vector<std::array<doubl
     light->illuminance = lux;
     sc.snapshot().tier1->lights.push_back(std::move(light));
   }
+  if (edit) edit(sc);
   cf::Built b;
   sc.finish(b, "test:reinhard-w4", 4);
   b.resources.emplace(h, bytes);
@@ -1580,15 +1583,43 @@ cf::Built tiny_alpha_card(int glyphs) {
   return square_card(80, 16, {{1, 0.37, 0.21}}, S::RadiometricDomain::SceneReferred, g, 1e6f, true);
 }
 
-// A card fragment whose alpha, as its layer would store it (a half), is 0 adds no layer in either
-// variant (tier1_card.slang, cardLayerKept): the frame and its A-buffer nodes are those of the same
-// card without those glyphs.
-TEST_P(FrameGpuTest, ACardLayerWhoseStoredAlphaIsZeroIsNotAdded) {
-  fr::FrameStats with_stats, without_stats;
-  const fr::CpuFrame with = render(*dev_, tiny_alpha_card(8), options(), &with_stats);
-  const fr::CpuFrame without = render(*dev_, tiny_alpha_card(3), options(), &without_stats);
-  expect_same(with, without, "glyphs of stored alpha 0 against none");
-  EXPECT_EQ(with_stats.nodes, without_stats.nodes);
+// A card fragment whose alpha rounds to zero as its layer stores it (a half) still adds its
+// premultiplied radiance (tier1_card.slang, cardLayerKept), and is no entity (FD5: by alpha alone). A
+// white scene-referred card of opacity 2^-26 lit to pre-exposed radiance 2^26 (premultiplied 1) over
+// an opaque black scene-referred surface: the pixel reads TM(1), 0.53125 display-linear under
+// reinhard-w4, within one code, and is the surface's entity.
+TEST_P(FrameGpuTest, ACardLayerWhoseStoredAlphaIsZeroKeepsItsRadiance) {
+  const uint32_t N = 32;
+  const auto black_surface = [&](kit::Scene& sc) {
+    const float e = float(std::ldexp(1.0, 26));  // the environment: lit paper's radiance, exposure 1 (kit)
+    sc.snapshot().tier1->environment = std::make_unique<S::Vec3f>(e, e, e);
+    sc.draw(sc.quad_mesh({0, 0, double(N), double(N)}, 20.0), 1, S::RadiometricDomain::SceneReferred, false, {0, 0, 0}, 1, {0, 0, 0});
+    sc.snapshot().tier1->draws.back()->material->metalness = 1;  // f0 = its base, black: it reflects nothing
+  };
+  const cf::Built b = square_card(N, N, {{1, 0, 0}}, S::RadiometricDomain::SceneReferred,
+                                  {{{24, 0, 0, 24, 4, 4}, {1, 1, 1}, float(std::ldexp(1.0, -26))}}, 0, false, black_surface);
+  const fr::CpuFrame f = render(*dev_, b);
+  const int want = int(std::floor(255.0 * cf::srgb_encode(fr::reinhard_w4(1.0)) + 0.5));
+  ASSERT_EQ(fr::reinhard_w4(1.0), 0.53125);
+  size_t wrong = 0, not_surface = 0, shown = 0;
+  for (uint32_t row = 6; row < 26; ++row)  // wholly inside the square
+    for (uint32_t x = 6; x < 26; ++x) {
+      const size_t i = size_t(row) * N + x;
+      for (int c = 0; c < 3; ++c) {
+        const int got = f.rgba8[i * 4 + size_t(c)];
+        if (std::abs(got - want) > 1) {
+          ++wrong;
+          if (shown++ < 4) ADD_FAILURE() << "pixel " << x << "," << row << " channel " << c << ": " << got << ", want " << want;
+        }
+      }
+      not_surface += f.entity[i] != 1u;
+    }
+  EXPECT_EQ(wrong, 0u) << "the card's radiance over the black surface";
+  EXPECT_EQ(not_surface, 0u) << "a layer of stored alpha 0 is no entity";
+  // Under a card of opacity 0, the surface is black.
+  const fr::CpuFrame bare =
+      render(*dev_, square_card(N, N, {{1, 0, 0}}, S::RadiometricDomain::SceneReferred, {{{24, 0, 0, 24, 4, 4}, {1, 1, 1}, 0.0f}}, 0, false, black_surface));
+  EXPECT_EQ(bare.rgba8[(size_t(16) * N + 16) * 4], 0);
 }
 
 // A glyph whose path-to-card map mirrors (negative determinant) is lit as the card's front: its quad
@@ -1613,7 +1644,12 @@ TEST_P(FrameGpuTest, ACardGlyphMirroredByItsMapIsLitAsTheCardsFront) {
 // A glyph's quad covers its coverage at every shutter step: its margin is the one the step where it
 // is smallest on screen needs (in path units, the largest), not the one of the step where it is
 // largest. Two steps, the square 40 pixels a side in one (left) and 4 in the other (right): every
-// pixel of the small square within FD15's mean of its exact area coverage.
+// pixel of the small square within FD15's mean of its exact area coverage. The large step is rendered
+// as it is when every step needs only its margin (tier1_card.slang's slugPixelCoverage chooses its
+// grid from the glyph's unpadded size): the left half, which sees only the large square, is
+// byte-identical to that of the same card whose other step shows the square at the large scale too,
+// out of the left half (a quad of the single large step's margin; a single-step frame would differ
+// by the shutter average's rounding).
 TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
   const uint32_t W = 128, H = 64;
   const double big[3] = {40, 6.37, 10.21}, small[3] = {4, 100.37, 20.21};
@@ -1638,6 +1674,13 @@ TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
     }
   ASSERT_GT(n, 16u);
   EXPECT_LE(sum / double(n), 0.01) << "largest " << most;
+  const fr::CpuFrame same = render(*dev_, square_card(W, H, {{big[0], big[1], big[2]}, {big[0], small[1], small[2]}},
+                                                      S::RadiometricDomain::DisplayReferred, {{{1, 0, 0, 1, 0, 0}, {1, 1, 1}}}));
+  size_t differ = 0;
+  for (uint32_t row = 0; row < H; ++row)
+    for (uint32_t x = 0; x < 64; ++x)
+      for (int c = 0; c < 4; ++c) differ += f.rgba8[(size_t(row) * W + x) * 4 + size_t(c)] != same.rgba8[(size_t(row) * W + x) * 4 + size_t(c)];
+  EXPECT_EQ(differ, 0u) << "the large step's pixels against a quad of its own margin";
 }
 
 // Slug's test for a curve that is a line is relative to the curve, so a path and the same path in
@@ -1722,8 +1765,18 @@ TEST_P(FrameGpuTest, ProfilingIsOptInAndReadsTheRecordingsOwnTimestamps) {
   {
     fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
     const fr::Ticket t = r.submit(input(b));
-    for (int i = 0; i < 300; ++i) dev_->submit(dev_->beginCommands());
+    // Each submission writes a timestamp where the device has them, so the history (which keeps the last
+    // 256 submissions that wrote any) has expired the frame's: a renderer that read it without
+    // FrameOptions::profile would report a device error. Each is waited for: Metal's counter heaps, one
+    // a submission in flight, are a system-wide resource that 300 at once can exhaust.
+    for (int i = 0; i < 300; ++i) {
+      rhi::CommandEncoder* e = dev_->beginCommands();
+      if (dev_->caps().timestamps) e->writeTimestamp();
+      dev_->wait(dev_->submit(e));
+    }
+    const uint32_t errors = dev_->errorCount();
     const fr::FrameOutput out = r.finish(t);
+    EXPECT_EQ(dev_->errorCount(), errors);
     EXPECT_EQ(out.stats.gpu_ns, 0u);
     EXPECT_GT(out.stats.cpu_submit_ns, 0u);
   }
