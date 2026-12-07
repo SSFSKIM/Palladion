@@ -1155,7 +1155,7 @@ TEST(SyncCheck, EveryHazardOfTheDerivationIsOrdered) {
         Config config;
         int findings;
     };
-    const Pin pins[] = {{kVulkan, 466}, {kVulkanCopy, 424}, {kMetal, 0}};
+    const Pin pins[] = {{kVulkan, 427}, {kVulkanCopy, 391}, {kMetal, 0}};
     for (const Pin& pin : pins) {
         const Config& c = pin.config;
         int transitions = 0, programs = 0;

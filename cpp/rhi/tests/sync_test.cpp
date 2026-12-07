@@ -207,18 +207,20 @@ TEST_F(Sync, AStorageTextureIsAWriteAndChangesLayout) {
     EXPECT_FALSE(tr.fromUndefined);
     EXPECT_EQ(tr.from, TextureState::Storage);
     EXPECT_EQ(tr.to, TextureState::Sampled);
-    EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseComputeShader));
+    // From the first change's whole second scope (the general layout's users), through which it is ordered.
+    EXPECT_EQ(tr.dep.srcStages, uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader));
     EXPECT_EQ(tr.dep.srcAccess, uint32_t(kAccShaderWrite));
     // Its second scope is every stage that can use the read-only layout.
     EXPECT_EQ(tr.dep.dstStages,
               uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
     EXPECT_EQ(tr.dep.dstAccess & kAccShaderRead, uint32_t(kAccShaderRead));
     // That orders a later reader at another stage after this change, but not after the first one (the change to the
-    // general layout), which no barrier orders except through work that ran: the reader keeps a barrier from the
-    // producers' stages. A reader at the change's own stage is covered.
+    // general layout), which no barrier orders except through work that ran: the reader keeps a barrier, from the
+    // second change's whole second scope. A reader at the change's own stage is covered.
     Derived c = pass({textureUse(&t, kUseComputeShader, kAccShaderRead, false, TextureState::Sampled)});
     ASSERT_EQ(c.memory.size(), 1u);
-    EXPECT_EQ(c.memory[0].srcStages, uint32_t(kUseComputeShader | kUseFragmentShader));
+    EXPECT_EQ(c.memory[0].srcStages,
+              uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader | kUseDepthAttachment));
     EXPECT_FALSE(pass({textureUse(&t, kUseFragmentShader, kAccShaderRead, false, TextureState::Sampled)}).barrier());
 }
 
@@ -246,8 +248,9 @@ TEST_F(Sync, AClearedAttachmentDiscardsTheOldContents) {
                                  TextureState::ColorAttachment, true)});
     ASSERT_EQ(d.transitions.size(), 1u);
     EXPECT_TRUE(d.transitions[0].fromUndefined);
-    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseColorAttachment | kUseFragmentShader))
-        << "after the earlier write and its readers";
+    EXPECT_EQ(d.transitions[0].dep.srcStages, uint32_t(kUseVertexShader | kUseFragmentShader | kUseComputeShader |
+                                                       kUseColorAttachment | kUseDepthAttachment))
+        << "after the earlier changes' second scopes, and so the write and its readers";
 }
 
 TEST_F(Sync, MergedUsesOfOneTexture) {

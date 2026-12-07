@@ -753,7 +753,11 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         // command between them), so after one, later uses keep their own barriers from the producers' stages.
         const bool alone = !L.layoutChanged;
         L.layoutChanged = true;
-        produce(L, u.stages, u.write ? u.access : 0u, batch, o);  // the change is a write: later users wait for it
+        // The change is a write: later users wait for it, from its whole second scope. A change is in no stage, so a
+        // later barrier orders it only by chaining through work that ran in that scope after it; waiting from the
+        // whole scope chains through any such work, whichever resource it touched (a later change too, whose own
+        // first scope then orders this one before it).
+        produce(L, u.stages | users.dstStages, u.write ? u.access : 0u, batch, o);
         if (!u.write) {
             L.readStages |= u.stages;
             L.readBatch = batch;
