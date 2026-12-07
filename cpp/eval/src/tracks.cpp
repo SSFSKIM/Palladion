@@ -6,6 +6,7 @@
 #include <set>
 #include <string>
 
+#include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
@@ -38,9 +39,10 @@ class Resolver {
     return {s.start(), s.end()};
   }
   bool absolute(std::uint32_t t, std::uint32_t c) const { return clip(t, c).mode() == S::ClipMode::Absolute; }
-  /// Whether the clip starts from the current value: a Tween from from_current(), or a Spring.
+  /// Whether the clip starts from the current value: a Tween from from_current(), a
+  /// Spring, or a ProgressClip (C3 AD7).
   bool reads_current(const S::Clip& c) const {
-    if (c.content_type() == S::ClipContent::Spring) return true;
+    if (c.content_type() == S::ClipContent::Spring || c.content_type() == S::ClipContent::ProgressClip) return true;
     const auto* tw = c.content_as_Tween();
     return tw && tw->from_type() == S::Value::FromCurrent;
   }
@@ -396,6 +398,10 @@ std::optional<std::uint32_t> Resolver::input_of_end(std::uint32_t t, std::int32_
         break;
       }
       case S::ClipContent::ExprClip: in = input_of(S::Value::ExprRef, cl.content_as_ExprClip()->value()); break;
+      case S::ClipContent::ProgressClip:
+        in = from_current();
+        if (!in) in = input_of(S::Value::ExprRef, cl.content_as_ProgressClip()->value());
+        break;
       case S::ClipContent::Spring: {
         const S::Spring& sp = *cl.content_as_Spring();
         in = from_current();
@@ -455,6 +461,8 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
             ". Give the property a value independent of the runtime input before the spring.");
   }
   if (d_.items().size() != before) return std::nullopt;
+  // Captures (C3 AD7): computations that need one another at one instant.
+  if (!check_captures(pkg_, solved_, out, d_)) return std::nullopt;
   return out;
 }
 

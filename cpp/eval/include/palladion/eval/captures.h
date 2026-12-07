@@ -1,0 +1,118 @@
+// Captures (C3 AD7): what a clip takes at its start, before activation, and what
+// the evaluator computes once per clip on demand.
+//
+// A clip's values may need, besides the instant being evaluated:
+//
+// - its start, the current value it starts from (a from_current() Tween, a Spring,
+//   a ProgressClip): its predecessor's end, or the base value at its start with
+//   the base's live reads taken then;
+// - its end, held after it as a tween's is: its expression at its end with its own
+//   live reads taken then, its start and its captures;
+// - its captures: each captured read of its expressions, and a WarpClip's geometry
+//   and transform into its embedding, taken at its start BEFORE ACTIVATION: in the
+//   scene at that instant with every clip of positive length starting then left out
+//   (an absolute one leaves its property at its current value, an additive one adds
+//   nothing) and with the capturing clip itself left out; clips ending then are in,
+//   zero-length steps among them. So a capture looks only backwards: it never asks
+//   the capturing clip, or the clips starting with it, for their result.
+//
+// Each is a computation at one instant over a part of the scene: the steps (reads.h)
+// the reads it takes wait for, transitively, and nothing else, so a frame's value
+// never depends on which frame was evaluated first, and a shard starting inside a
+// clip computes, through the chain of earlier clips it needs, the values a render
+// from frame 0 does. The computations a part needs are those of the clips it
+// selects at that instant: the active clip's start and captures, the held clip's
+// end (ClipGraph::plan). They lead only backwards in time, so a cycle lies at one
+// instant: steps at one instant that capture one another, or a clip ending at an
+// instant whose end reads what captures it then. The build refuses one as
+// EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
+#pragma once
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "palladion/eval/expr_graph.h"
+#include "palladion/eval/reads.h"
+#include "palladion/eval/tracks.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+/// A computation the evaluator makes once per clip (the header).
+struct Memo {
+  enum class Kind : std::uint8_t { Start, End, Capture };
+  Kind kind = Kind::End;
+  std::uint32_t track = 0, clip = 0;
+};
+
+/// The clips of a package as captures see them: spans, predecessors, and the reads
+/// of each clip's expressions, with the order of evaluation's steps.
+class ClipGraph {
+ public:
+  struct Clip {
+    std::int64_t start = 0, end = 0;  // solved frames, half-open
+    bool absolute = true;
+    schema::ClipContent kind = schema::ClipContent::NONE;
+    bool from_current = false;  // starts from the current value: has a Start
+    std::int32_t pred = -1;     // that value's clip, or -1 for the base value
+    /// The reads of its own expressions (Composition.reads indices, sorted).
+    std::vector<std::uint32_t> live, captured;
+    bool captures() const { return !captured.empty() || kind == schema::ClipContent::WarpClip; }
+  };
+  struct Track {
+    std::uint32_t node = 0;
+    schema::PropertyId property = schema::PropertyId::Translation;
+    std::vector<Clip> clips;
+    std::vector<std::uint32_t> base_live;  // the live reads of the property's base value
+  };
+
+  /// From a package whose expressions validated (`graph` its expressions, `steps`
+  /// their read graph, which has `waits`), on its solved times and resolved
+  /// predecessors.
+  ClipGraph(const schema::ScenePackage& package, const Graph& graph, ReadGraph steps,
+            std::span<const schema::SolvedInterval> solved, std::span<const Predecessor> predecessors);
+
+  /// What computing `m` takes: the steps to run (positions in `order()`,
+  /// ascending), at which frame, whether before activation (a Capture), and the
+  /// computations those steps and `m` itself need first.
+  struct Plan {
+    std::vector<std::uint32_t> steps;
+    std::int64_t at = 0;
+    bool before_activation = false;
+    std::vector<Memo> needs;
+  };
+  Plan plan(const Memo& m) const;
+
+  /// EXPR_READ_CYCLE for computations that need one another (the header); true
+  /// when there is none.
+  bool check(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) const;
+
+  const std::vector<Track>& tracks() const { return tracks_; }
+  const Clip& clip(std::uint32_t track, std::uint32_t clip) const { return tracks_[track].clips[clip]; }
+  const ReadGraph& steps() const { return steps_; }
+  /// Whether any clip captures: only then can computations form a cycle that the
+  /// read graph does not show.
+  bool any_capture() const { return any_capture_; }
+
+ private:
+  std::vector<std::uint32_t> closure(std::vector<std::uint32_t> seeds) const;
+  /// The computations the clips of track `t` selected at `at` need.
+  void select(std::uint32_t t, std::int64_t at, const Memo* capturing, std::vector<Memo>& out) const;
+  void needs_of(std::span<const std::uint32_t> steps, std::int64_t at, const Memo* capturing,
+                std::vector<Memo>& out) const;
+
+  ReadGraph steps_;
+  std::vector<Track> tracks_;
+  std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
+  std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1
+  bool any_capture_ = false;
+};
+
+/// The build's check (resolve_tracks): EXPR_READ_CYCLE when clips need one
+/// another's captures or ends at one instant. True, and nothing to do, for a
+/// package with no captured read and no WarpClip.
+bool check_captures(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
+                    std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics);
+
+}  // namespace palladion::eval

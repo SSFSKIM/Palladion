@@ -114,6 +114,16 @@ class TrackBaker {
         out = evaluate(outputs, at, local);
         break;
       }
+      case S::ClipContent::ProgressClip: {  // at progress 1, from the current value (C3 AD7)
+        const std::optional<Vec> from = current(std::uint32_t(c));
+        if (!from) return std::nullopt;
+        const auto* o = cl.content_as_ProgressClip()->value()->outputs();
+        const std::vector<std::uint32_t> outputs(o->begin(), o->end());
+        Vec params{1.0};
+        params.insert(params.end(), from->begin(), from->end());
+        out = evaluate(outputs, at, params);
+        break;
+      }
       case S::ClipContent::Spring: out = bake(std::uint32_t(c)); break;
       default: break;
     }

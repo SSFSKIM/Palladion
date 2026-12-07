@@ -8,13 +8,16 @@
 //   top and neither conflict nor are written over.
 // - PROPERTY_CONFLICT: two absolute clips of one (node, property) share a frame (no
 //   blend mode exists yet).
-// - `from_current()` (a Tween's `from`) and a Spring's start resolve to the end value
-//   of the latest writer that ends at or before the clip starts: the one with the
-//   latest end, and of those the latest start. AMBIGUOUS_PREDECESSOR when that is not
+// - `from_current()` (a Tween's `from`), a Spring's start and a ProgressClip's
+//   current value (C3 AD7) resolve to the end value of the latest writer that ends
+//   at or before the clip starts: the one with the latest end, and of those the
+//   latest start. AMBIGUOUS_PREDECESSOR when that is not
 //   unique, which on frames that no two writers share means two zero-length writers
 //   at one instant, or a zero-length clip at the instant of another (the two are
 //   unordered); also when such a pair leaves the value held after them ambiguous. No
 //   writer before the clip: the property's base value (predecessor -1).
+// - Captures (captures.h): clips that need one another's captures or ends at one
+//   instant are EXPR_READ_CYCLE.
 // - A Spring's start is baked, so a start value that depends on a RuntimeInput,
 //   through any predecessor's end value or the base value, is refused
 //   (RUNTIME_INPUT_IN_BAKED_SINK). Its target is a `baked_sink` the binding-time

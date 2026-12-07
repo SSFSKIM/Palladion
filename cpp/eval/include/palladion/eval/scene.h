@@ -28,8 +28,10 @@
 // after it ends (an additive shift stays shifted), and nothing before it starts. A
 // clip's end value is the one the build used (bake.h): a Tween's from + (to - from) *
 // rate(1) with its values read at the end's time, an ExprClip at its clip-local
-// length, a Spring's bake at its length; a from_current() Tween starts from its
-// predecessor's end value, or from the base value at its own start.
+// length, a ProgressClip at progress 1 with the captures it took at its start
+// (captures.h), a Spring's bake at its length; a from_current() Tween and a
+// ProgressClip start from their predecessor's end value, or from the base value at
+// their own start.
 //
 // The local transform is T * R * Rz(angle) * S (package.fbs PropertyId), the world
 // transform parent world * local. Opacity multiplies down the tree; a Visible of 0

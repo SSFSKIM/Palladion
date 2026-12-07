@@ -62,6 +62,7 @@ struct Context {
   std::string sink;          // "Table.field" of the enclosing baked sink, if any
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
+  bool captures = false;  // a ProgressClip's value or a WarpClip's map: a captured read may stand here
 };
 
 /// Walks a package by the binary schema, calling `ref` on every expression it names:
@@ -113,8 +114,14 @@ class Walker {
       if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(short_name(o)) + "." + f->name()->str();
       if (&o == expr_clip_ && f->name()->string_view() == "value") c.params = 1;  // clip-local time
       // Progress, then the current value's components (C3 AD7).
-      if (&o == progress_clip_ && f->name()->string_view() == "value") c.params = 1 + ctx.components;
-      if (&o == warp_clip_ && f->name()->string_view() == "map") c.params = 3;  // progress, x, y
+      if (&o == progress_clip_ && f->name()->string_view() == "value") {
+        c.params = 1 + ctx.components;
+        c.captures = true;
+      }
+      if (&o == warp_clip_ && f->name()->string_view() == "map") {
+        c.params = 3;  // progress, x, y
+        c.captures = true;
+      }
       const reflection::Type& type = *f->type();
       switch (type.base_type()) {
         case reflection::Obj: {
@@ -265,13 +272,6 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   bool ok = true;
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  if (const auto* reads = comp->reads())
-    for (std::uint32_t r = 0; r < reads->size(); ++r)
-      if (reads->Get(r)->captured()) {
-        ok = unimplemented(d, "Composition.reads[" + std::to_string(r) +
-                                  "]: a captured read is not evaluated yet (C3 V1, M3)") && ok;
-        break;
-      }
   // A spring's bake evaluates its track's values without the scene: a read on a
   // track that holds a spring waits for the bake order (C3 V1, M4).
   if (const auto* tracks = comp->tracks(); tracks && comp->reads() && comp->reads()->size()) {
@@ -295,6 +295,8 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
           if (tw->rate() != kNone) roots.push_back(tw->rate());
         } else if (const auto* ec = clip.content_as_ExprClip(); ec && ec->value() && ec->value()->outputs()) {
           for (std::uint32_t o : *ec->value()->outputs()) roots.push_back(o);
+        } else if (const auto* pc = clip.content_as_ProgressClip(); pc && pc->value() && pc->value()->outputs()) {
+          for (std::uint32_t o : *pc->value()->outputs()) roots.push_back(o);
         }
       }
       if (const auto* nodes = comp->nodes(); nodes && tr.node() < nodes->size())
@@ -310,12 +312,6 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
   }
   ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
-  ok = refuse_property(pkg, schema::PropertyId::Geometry, "C3 V1, M3", d) && ok;
-  each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
-    if (clip.content_type() == schema::ClipContent::ProgressClip)
-      ok = unimplemented(d, "track " + std::to_string(t) + ", clip " + std::to_string(c) +
-                                ": a ProgressClip is not evaluated yet (C3 V1, M3)") && ok;
-  });
   each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
     const std::string node = "node " + std::to_string(i);
     if (p.source_type() == schema::PathSource::ExprPath)
@@ -407,6 +403,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const auto through = facts_through_reads(pkg, graph, own, diagnostics);
   if (!through || !read_graph(pkg, graph, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = *through;
+  bool captured = false;  // any captured read (C3 AD7): valid only where a clip's start is
+  if (const auto* reads = comp->reads())
+    for (const schema::Read* r : *reads) captured = captured || r->captured();
   bool ok = true;
   Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
@@ -423,6 +422,14 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       if (f.params > ctx.params)
         return invalid("expression node " + std::to_string(o) + " reads Param " + std::to_string(f.params - 1) +
                        ", but this field defines " + std::to_string(ctx.params) + " parameter(s)");
+      if (captured && !ctx.captures) {
+        const std::uint32_t root[1] = {o};
+        for (std::uint32_t r : reads_of(graph, root))
+          if (comp->reads()->Get(r)->captured())
+            return invalid("expression node " + std::to_string(o) + " holds Composition.reads[" + std::to_string(r) +
+                           "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
+                           "value or a WarpClip's map");
+      }
       if (!ctx.sink.empty() && f.has_runtime_input) {
         const auto slot = runtime_input_of(graph, o);
         std::string input = "a runtime input";

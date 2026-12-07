@@ -79,7 +79,18 @@ struct ReadGraph {
   std::vector<EvalStep> order;
   /// Per node, the nodes its live reads read (sorted, unique): what reads what.
   std::vector<std::vector<std::uint32_t>> reads_nodes;
+  /// What each step of `order` waits for, and what each read (Composition.reads,
+  /// captured ones included) waits for, as positions in `order`; and each step's
+  /// position by step_index. Empty when the package has neither reads nor a
+  /// Geometry track (nothing then runs part of a scene: captures.h).
+  std::vector<std::vector<std::uint32_t>> waits;
+  std::vector<std::vector<std::uint32_t>> read_steps;
+  std::vector<std::uint32_t> position;
 };
+
+/// A step's index in node-major order: per node, its properties by id, then its
+/// transform, paint and geometry (`property` counts for Kind::Property only).
+std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 
 /// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
 /// nodes of one cycle) when the live reads make one, and nothing then.

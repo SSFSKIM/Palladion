@@ -275,7 +275,7 @@ def one(member: str) -> Scene:
 
 @pytest.mark.parametrize("member,named", [
     ("stroke_scale", "stroke_scale"),
-    ("ProgressClip", "ProgressClip"), ("ExprPath", "ExprPath"), ("join", "join"), ("dash", "dash"),
+    ("ExprPath", "ExprPath"), ("join", "join"), ("dash", "dash"),
     ("trim_start", "trim_start"), ("WarpClip", "WarpClip"), ("Morph", "Morph"), ("Glyph", "Glyph"),
     ("glyph_warp", "WarpClip"),
 ])
@@ -288,7 +288,7 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 
-@pytest.mark.parametrize("member", ["Read", "Tracker", "value"])
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
@@ -329,3 +329,25 @@ def test_a_tracker_drives_a_node_through_a_read_without_python(tmp_path: FsPath)
     via_read, direct = keys_of(tmp_path, make(True), "read"), keys_of(tmp_path, make(False), "direct")
     assert via_read == direct
     assert len(set(via_read)) > 20  # it moves
+
+
+def test_a_relative_clip_renders_as_the_tween_it_equals(tmp_path: FsPath) -> None:
+    # .animate.scale(2) as a clip of progress and the current value, about the centre
+    # a captured box gives: the frames of the tween to the same values, from pld-ir.
+    def make(relative: bool) -> Scene:
+        s = Scene(fps=30)
+        lead, b, tail = s.beat(0.2), s.beat(1), s.beat(0.2)
+        s.timeline = s.seq(lead, b, tail)
+        a = Path(*SQUARE, key="a")
+        a.stroke_width = 0.04
+        s.add(a)
+        if relative:
+            right = a.read_box("anchor", 3, captured=True)  # 1 at the start
+            a.progress("scale", lambda p, x, y, z: (x * (1 + p * right), y * (1 + p), z), during=b)
+        else:
+            a.tween("scale", to=(2.0, 2.0, 1.0), during=b)
+        return s
+
+    relative, direct = keys_of(tmp_path, make(True), "relative"), keys_of(tmp_path, make(False), "direct")
+    assert relative == direct
+    assert len(set(relative)) > 20  # it moves

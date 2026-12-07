@@ -7,7 +7,8 @@
 //   parameters the consumer defines (a ParametricCurve's t, a ParametricSurface's u
 //   and v, a rate function's progress, an ExprClip's clip-local time, a
 //   ProgressClip's progress and current value, a WarpClip's progress and point;
-//   none elsewhere).
+//   none elsewhere), and holding a captured read only in a ProgressClip's value or
+//   a WarpClip's map, which have a start to take it at (C3 AD7).
 // - Binding times are computed transitively, and every field marked `baked_sink` in
 //   the schema rejects a value that depends on a RuntimeInput
 //   (RUNTIME_INPUT_IN_BAKED_SINK): every ExprRef inside a table or union field's
