@@ -220,6 +220,30 @@ def test_an_import_records_an_outside_path_without_the_home_directory(tmp_path):
     assert resolve_asset(absent, other / "work" / "film", read_lock(clone_lock), store) == entry["blob"]
 
 
+def test_an_import_from_home_into_a_checkout_outside_it_is_recorded_from_home(tmp_path, monkeypatch):
+    home = tmp_path / "Users" / "someone"
+    shared = home / "Downloads" / "image.png"
+    shared.parent.mkdir(parents=True)
+    shared.write_bytes(b"a downloaded reference")
+    monkeypatch.setenv("HOME", str(home))
+    lock_dir = tmp_path / "Volumes" / "work" / "film" / "riemann.lock"  # another volume, outside the home
+    LockDirectory.create(lock_dir, "demo", "riemann")
+    store = BlobStore(tmp_path / "blobs")
+    with Materializer(home=tmp_path / "state", store=store, remote=DirectoryRemote(tmp_path / "remote")) as m:
+        _, entry = m.import_file(str(shared), lock_dir, "owner", "refs/image")
+    assert entry["source_name"] == "~/Downloads/image.png"
+    assert not set(entry["source_name"].split("/")) & set(home.resolve().parts[1:])
+    raw = (lock_dir / "imports" / "refs" / "image.json").read_text()
+    assert str(tmp_path) not in raw and "someone" not in raw
+    # Another machine, another user: the same file under that home resolves while absent.
+    other = tmp_path / "Users" / "another"
+    monkeypatch.setenv("HOME", str(other))
+    shared.unlink()
+    lock = read_lock(lock_dir)
+    assert resolve_asset("~/Downloads/image.png", lock_dir.parent, lock, store) == entry["blob"]
+    assert resolve_asset(other / "Downloads" / "image.png", lock_dir.parent, lock, store) == entry["blob"]
+
+
 def test_import_records_nothing_until_the_file_is_in_the_remote(tmp_path, monkeypatch):
     outside = tmp_path / "ref.png"
     outside.write_bytes(b"a reference")

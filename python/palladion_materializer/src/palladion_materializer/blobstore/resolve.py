@@ -27,11 +27,20 @@ def _digest(path: Path) -> str:
 
 
 def source_key(path: str | os.PathLike[str], lock_path: str | os.PathLike[str]) -> str:
-    """The machine-neutral form an import records for an outside file: its path relative to
-    the scene's directory (the lock directory's parent), e.g. ``../shared/x.png``. No home
-    directory or user name is written into the lock directory."""
+    """The machine-neutral form an import records for an outside file, holding no home directory.
+
+    A file under the home directory, read from a scene that is not under it, is
+    ``~/<path below home>``; otherwise the path relative to the scene's directory (the
+    lock directory's parent), e.g. ``../shared/x.png``, which then shares any home
+    prefix with the scene or lies outside the home. The lookup at build time computes
+    the same form on the current machine.
+    """
     p = Path(os.path.expanduser(os.fspath(path))).resolve()
-    return Path(os.path.relpath(p, Path(lock_path).resolve().parent)).as_posix()
+    scene = Path(lock_path).resolve().parent
+    home = Path(os.path.expanduser("~")).resolve()
+    if home in p.parents and not (scene == home or home in scene.parents):
+        return "~/" + p.relative_to(home).as_posix()
+    return Path(os.path.relpath(p, scene)).as_posix()
 
 
 def resolve_asset(
