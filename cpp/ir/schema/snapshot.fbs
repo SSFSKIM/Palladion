@@ -1,0 +1,200 @@
+// FrameSnapshot (C1 FD6, contract Y3): one frame's shutter interval, realized for
+// the view and narrowed to float32. A RenderDelegate reads only this, the resolved
+// preset, and the resources and blobs it names by hash. It is independent of output
+// resolution and sample count (the preset's).
+//
+// Three sections, each with its own canonical hash; the frame key hashes the three.
+// Everything is in a canonical order: draws in paint order.
+//
+// Shutter steps (FD6, binding): a per-step vector (view steps, Tier-1 model
+// transforms, card planes, overlay steps, and a kernel's leaf values, below) has
+// length 1 when all its entries are bit-identical as stored, after narrowing to
+// float32 (overlay steps: when the whole step tables are equal), and otherwise
+// length n, the preset's shutter steps. No other length is valid, and a vector of
+// n > 1 equal entries is invalid: one frame has one encoding, since an optional
+// collapse would let the same pixels carry two frame keys. Each vector collapses on
+// its own, so a held camera and a moving draw are one view step and n model
+// matrices. A length-1 vector holds for every step; steps weigh equally.
+//
+// Required fields (binding, same reason): the three sections are always present.
+// An empty Tier-1 section is present with no lights, draws or cards and a zero
+// environment (lights and environment light nothing without draws or cards), and
+// the view then holds a zero exposure_ev100 and one sentinel camera step: an
+// identity view_from_world (a zero matrix would be malformed), Perspective, and
+// zero for every other field, since no camera is observable. An empty overlay is
+// present with one step and no draws. Every struct, sub-table and
+// union field below is required too, except Draw2D.stroke, whose absence means a
+// fill: an absent field would encode the same pixels as some present value. Absent
+// scalars, strings and vectors need no rule: the canonical encoding already reads
+// them as their default and as empty. These are not `(required)` attributes, since
+// the FlatBuffers verifier would then refuse the buffer before the validator could
+// name the field.
+//
+// Values a frame cannot show hold one value too (zero is +0.0): a camera step's
+// unused parameter (ortho_height when perspective, vertical_fov when orthographic)
+// is zero; a stroke's miter_limit is its default unless its join is Miter. No
+// radiometric domain is Inherit: a snapshot holds resolved values. A bool is stored
+// as 0 or 1. Every enum holds one of its listed values and every union one of its
+// listed members with its value: a value or member appended to the schema is refused
+// until `validate_snapshot` learns it.
+//
+// `validate_snapshot` (palladion/ir/snapshot.h) refuses any other form.
+//
+// The instant of everything else: a field that is not per step holds its value at
+// the frame's time, which is the first step's time (the shutter's opening). That
+// covers the background, frame size and exposure_ev100, the lights and environment,
+// materials, a card's draws, and every other field outside the vectors above.
+//
+// Tier-1 coordinates: a view-relative world frame, the world's axes (Z-up, metres)
+// with its origin at the camera's position at step 0, so float32 holds precision.
+
+include "common.fbs";
+
+namespace palladion.schema;
+
+table CameraStep {
+  /// View-relative world -> camera (the camera looks along -Z, +Y up).
+  view_from_world:Mat4f (id: 0);
+  projection:Projection (id: 1);
+  vertical_fov:float (id: 2);   // radians, perspective
+  ortho_height:float (id: 3);   // metres, orthographic
+  near:float (id: 4);
+  far:float (id: 5);
+}
+
+/// The view section. It carries the background and nothing about where the
+/// background sits: it is the backdrop where nothing else is drawn, and overlays
+/// meet it in sRGB-encoded values like everything behind them (FD9).
+table ViewSection {
+  /// sRGB-encoded, display-referred, opaque.
+  background:Vec3f (id: 0);
+  /// The 2D frame's width and height in units; Screen content's coordinates.
+  frame_size:Vec2f (id: 1);
+  exposure_ev100:float (id: 2);
+  /// Per shutter step (collapsed: header).
+  steps:[CameraStep] (id: 3);
+}
+
+table DirectionalLight {
+  direction:Vec3f (id: 0);      // unit, towards the light
+  color:Vec3f (id: 1);          // linear
+  illuminance:float (id: 2);    // lux
+}
+
+/// A Tier-1 mesh resource (MeshData).
+table MeshGeometry { mesh:Hash256 (id: 0); }
+
+/// An ExprIR surface evaluated on the GPU (FD11): an ExprGraph resource, its output
+/// nodes (x, y, z), the values of its Time and RuntimeInput leaves, and the grid.
+table KernelGeometry {
+  kernel:Hash256 (id: 0);
+  outputs:[uint] (id: 1);
+  /// The leaf values per shutter step, step-major: step s's value of leaf i (the
+  /// graph's Time and RuntimeInput nodes in node order) at s * leaf_count + i. The
+  /// steps collapse as every per-step vector does (header): leaf_count values when
+  /// every step's values are bit-identical, leaf_count * n otherwise, so an animated
+  /// surface moves within the shutter as Tier1Draw.model does. How K8's pre-pass
+  /// packs leaves for the GPU is open.
+  params:[float] (id: 2);
+  /// The number of leaves: Time and RuntimeInput nodes of `kernel`. A function of
+  /// the kernel, stored so the steps in `params` read without the resource.
+  leaf_count:uint (id: 6);
+  u_samples:uint (id: 3);
+  v_samples:uint (id: 4);
+  domain:Vec4f (id: 5);         // u_min, u_max, v_min, v_max
+}
+
+union Tier1Geometry { MeshGeometry, KernelGeometry }
+
+table Material {
+  base_color:Vec4f (id: 0);     // linear, straight alpha
+  metalness:float (id: 1);
+  roughness:float (id: 2);
+  emission:Vec3f (id: 3);       // scene-linear radiance
+}
+
+table Tier1Draw {
+  /// Index into the package's entity table (0: none).
+  entity:uint (id: 0);
+  geometry:Tier1Geometry (id: 2);
+  /// Object -> view-relative world, per shutter step (collapsed: header).
+  model:[Mat4f] (id: 3);
+  material:Material (id: 4);
+  translucent:bool (id: 5);
+  domain:RadiometricDomain (id: 6);
+  /// Draw back faces too (Surface.double_sided); otherwise back faces are culled.
+  double_sided:bool (id: 7);
+}
+
+/// A path resource (PathData) in its local units.
+table PathGeometry { path:Hash256 (id: 0); }
+
+/// Path data evaluated for this frame (an ExprIR plot, say).
+table InlinePath {
+  verbs:[ubyte] (id: 0);
+  points:[Vec2f] (id: 1);
+}
+
+union Geometry2D { PathGeometry, InlinePath }
+
+/// An sRGB-encoded colour with straight alpha.
+table SolidPaint { color:Vec4f (id: 0); }
+
+/// Paints are an extensible union: gradients (C2) are appended members.
+union Paint2D { SolidPaint }
+
+enum LineJoin : ubyte { Miter = 0, Round = 1, Bevel = 2 }
+enum LineCap : ubyte { Butt = 0, Round = 1, Square = 2 }
+
+/// A stroke, expanded to a fill by Tier 0; `width` in frame units after the transform.
+table Stroke {
+  width:float (id: 0);
+  join:LineJoin (id: 1);
+  cap:LineCap (id: 2);
+  miter_limit:float = 4.0 (id: 3);
+}
+
+/// A 2D draw: a fill, or a stroke when `stroke` is present.
+table Draw2D {
+  entity:uint (id: 0);
+  geometry:Geometry2D (id: 2);
+  /// Path-local -> frame units (overlay) or card-plane units (card).
+  transform:Affine2f (id: 3);
+  fill_rule:FillRule (id: 4);
+  stroke:Stroke (id: 5);
+  paint:Paint2D (id: 7);
+  /// Multiplies the paint's alpha.
+  opacity:float (id: 8);
+}
+
+/// 2D content on a plane in the world (PlanarInWorld), drawn by Tier 1.
+table InWorldCard {
+  entity:uint (id: 0);
+  /// Plane units (x, y) -> view-relative world, per shutter step (collapsed: header).
+  plane:[Mat4f] (id: 1);
+  domain:RadiometricDomain (id: 2);
+  draws:[Draw2D] (id: 3);       // paint order; a glyph's sub-id is its position here
+}
+
+/// The Tier-1 section, always present. A frame whose section has no draws and no
+/// cards (its empty form: header) runs no 3D pass: that choice comes from the
+/// snapshot, never from a flag.
+table Tier1Section {
+  lights:[DirectionalLight] (id: 0);
+  environment:Vec3f (id: 1);    // constant environment radiance, scene-linear
+  draws:[Tier1Draw] (id: 2);
+  cards:[InWorldCard] (id: 3);
+}
+
+table OverlayStep { draws:[Draw2D] (id: 0); }
+
+/// Screen content, display-referred, in frame units (origin at the centre, +Y up).
+table OverlaySection {
+  steps:[OverlayStep] (id: 0);  // per shutter step (collapsed: header)
+}
+
+table FrameSnapshot {
+  view:ViewSection (id: 0);
+  tier1:Tier1Section (id: 1);
+  overlay:OverlaySection (id: 2);
+}

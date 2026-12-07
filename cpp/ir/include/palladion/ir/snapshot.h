@@ -1,0 +1,35 @@
+// The FrameSnapshot's one encoding (C1 FD6, cpp/ir/schema/snapshot.fbs header):
+// the check every producer of a snapshot runs, the evaluator and a hand-built test
+// snapshot alike, before the snapshot is hashed or rendered.
+#pragma once
+#include <cstdint>
+#include <span>
+
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::ir {
+
+/// Checks the snapshot's one encoding (snapshot.fbs header) against the preset's
+/// `shutter_steps` (n >= 1): view.steps, every Tier-1 draw's model, every card's
+/// plane and overlay.steps hold 1 entry or n entries that are not all bit-identical
+/// (tables compared by canonical encoding, matrices by their stored bits); a
+/// kernel's params hold leaf_count or leaf_count * n values under the same rule,
+/// per step slice. It checks too that every required section and field is present,
+/// every enum and union holds a value or member it lists, an empty Tier-1 section
+/// comes with no lights, a zero environment, a zero exposure and the sentinel
+/// camera, and the values a frame cannot show hold their one value.
+///
+/// It checks the snapshot's shape only, and reads no resource: whether leaf_count
+/// matches the hash-named ExprGraph, or any resource's contents match their use, is
+/// checked by whoever loads the resource (K1.d's evaluator, K8's kernels).
+///
+/// Returns one SNAPSHOT_INVALID error per offending field, its message starting
+/// with the field's path ("tier1.draws[2].model: ..."); empty when the form is valid.
+Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps);
+
+/// The same over a serialized snapshot (root FrameSnapshot), which is verified as a
+/// FlatBuffer first: a buffer that does not verify is one SNAPSHOT_INVALID error.
+Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_t shutter_steps);
+
+}  // namespace palladion::ir
