@@ -767,6 +767,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
       rp.vertexBuffers = p.vertex_buffers;
       rp.indexBuffers = p.index_buffers;
       rp.label = "tier1.abuf_px_cs.build";
+      rp.raceFreeBuffers = {&I.nodes, 1};  // race-free (rhi.h): a fragment writes only its own atomically indexed node; none is read here
       RenderPass* pass = enc.beginRenderPass(rp);
       if (!pass) throw std::runtime_error("Tier1Pass: the build pass was refused");
       pass->setScissor(0, y0, I.width, y1 - y0);
