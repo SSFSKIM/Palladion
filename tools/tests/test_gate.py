@@ -304,3 +304,31 @@ def test_nice_is_a_niceness_and_timed_a_boolean(repo):
     write(repo, "ci/hosts.toml", HOSTS)
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimed = "yes"\n')
     assert "timed is true or false" in gate(repo, "list").stderr
+
+
+def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp_path):
+    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
+    probe = 'env SCCACHE_DIR=/c SCCACHE_SERVER_PORT=4271 PALLADION_SCCACHE_BIN=/usr/bin/env {} sh -c ' \
+            '"echo \\$SCCACHE_DIR \\$SCCACHE_SERVER_PORT"'.format(REPO / "cmake/sccache-launch")
+    write(repo, "ci/jobs.d/k0.toml", f"""
+        [[job]]
+        name = "build"
+        hosts = ["a", "b"]
+        run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
+        [[job]]
+        name = "bench"
+        hosts = ["a"]
+        timed = true
+        run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
+    """)
+    env = {**os.environ, "PALLADION_SCCACHE_NICE": "5"}  # inherited, and not ours to keep
+    rd = tmp_path / "run"
+    subprocess.run([str(repo / "tools/gate"), "run", "build", "bench", "--as", "a,b,c", "--run-dir", str(rd)],
+                   cwd=repo, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}, capture_output=True)
+    seen = {(h, j): (rd / h / j / "artifacts/server.txt").read_text().split()
+            for h, j in (("a", "build"), ("b", "build"), ("a", "bench")) if (rd / h / j / "artifacts/server.txt").exists()}
+    level = max(10, os.nice(0))
+    assert seen[("a", "build")] == [f"/c-nice{level}", str(4271 + level)]
+    if os.nice(0) == 0:  # a gate that is itself niced routes every untimed entry to a niced server
+        assert seen[("b", "build")] == ["/c", "4271"]
+        assert seen[("a", "bench")] == ["/c", "4271"]
