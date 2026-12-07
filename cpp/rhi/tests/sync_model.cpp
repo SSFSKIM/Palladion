@@ -7,7 +7,7 @@
 // the rules below. An execution dependency chain exists only through an operation (sync, "synchronization-dependencies-
 // chains": "an execution dependency chain exists if the intersection of ScopedOps2 in ExeDep_A and ScopedOps1 in
 // ExeDep_B is not an empty set"), so a synchronisation command has an edge to another one only where a rule below
-// gives it one (V4b).
+// gives it one (V4b, into a layout transition).
 //
 // Queue-family ownership is not modelled: "Resources created with a VkSharingMode of VK_SHARING_MODE_EXCLUSIVE must
 // have their ownership explicitly transferred" (sync, "synchronization-queue-transfers"), and the RHI creates every
@@ -201,14 +201,14 @@ std::vector<Violation> check(const Program& p) {
                 const Node& X = g.nodes[x];
                 if (X.queue != B.queue || X.event < B.event) continue;
                 if (X.kind == Node::Operation && (X.op.stage & dst)) g.edge(b, x);
-                // V4b. A pipeline barrier whose first scope's stages meet the wait's second scope continues the chain
-                // with nothing run between: cmdbuffers, the note on pWaitDstStageMask, where a wait at
+                // V4b. The layout transition of an image barrier whose source stages meet the wait's stages follows the
+                // wait with nothing run between: cmdbuffers, the note on pWaitDstStageMask, where a wait at
                 // COLOR_ATTACHMENT_OUTPUT and an image barrier from COLOR_ATTACHMENT_OUTPUT, "the first operation
-                // submitted to the queue", "accomplishes a dependency chain between previous presentation operations
-                // and subsequent color attachment output operations, with the layout transition performed in between".
-                if (X.kind == Node::Sync && X.barrier.kind == Barrier::Pipeline &&
-                    (dst & andEarlier(api, X.barrier.srcStages)))
-                    g.edge(b, x);
+                // submitted to the queue", accomplish "a dependency chain ... with the layout transition performed in
+                // between". The note is informative and its case is the transition, so only the transition is
+                // carried: the barrier's other dependencies chain through operations, as the normative definition
+                // (sync, "synchronization-dependencies-chains") has it. Stricter than practice.
+                if (X.kind == Node::Transition && (dst & andEarlier(api, X.barrier.srcStages))) g.edge(b, x);
             }
         }
         if (B.kind == Node::Host) {

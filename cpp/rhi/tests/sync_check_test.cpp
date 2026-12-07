@@ -816,7 +816,7 @@ TEST(SyncModel, ASemaphoreWaitCoversLaterSubmissionsOfItsQueue) {
     EXPECT_EQ(hazards(p), 1) << "a wait at other stages";
 }
 
-TEST(SyncModel, ASemaphoreWaitChainsIntoABarrierFromItsStages) {
+TEST(SyncModel, ASemaphoreWaitChainsIntoALayoutTransitionFromItsStages) {
     // The review's item 5 (cmdbuffers, the note on pWaitDstStageMask): a wait at COLOR_ATTACHMENT_OUTPUT, then, first,
     // an image barrier from COLOR_ATTACHMENT_OUTPUT that transitions the image the other queue wrote.
     sc::Program p{sc::Api::Vulkan,
@@ -827,6 +827,15 @@ TEST(SyncModel, ASemaphoreWaitChainsIntoABarrierFromItsStages) {
                                vkWrite(0, ColorAttachmentOutput, ColorAttachmentRead | ColorAttachmentWrite)},
                               {{0, ColorAttachmentOutput}})}};
     EXPECT_TRUE(sc::check(p).empty());
+    // Only the transition: a memory barrier from the wait's stages, nothing run between, then a compute read of what
+    // the other queue wrote, is no chain (V4b, stricter than practice).
+    sc::Program q{sc::Api::Vulkan,
+                  {submission(1, {vkWrite(0, Copy, TransferWrite)}),
+                   submission(0,
+                              {vkBarrier(FragmentShader, 0, ComputeShader, ShaderStorageRead),
+                               vkRead(0, ComputeShader, ShaderStorageRead)},
+                              {{0, FragmentShader}})}};
+    EXPECT_EQ(hazards(q), 1);
 }
 
 TEST(SyncModel, AnEmptyBatchRelaysWhatItWaitedFor) {
@@ -978,7 +987,6 @@ struct Expected {
     std::vector<Config> on;
     const char* hazard;
     bool (*matches)(const sc::Violation&, const std::set<int>& uploadPasses);
-    bool caught = true;  // false: the model shows the mutated derivation sound (see the entry)
 };
 const Expected kExpected[] = {
     {SyncMutation::SecondReaderUnordered, {kMetal}, "a read not ordered after the write before it",
@@ -993,15 +1001,11 @@ const Expected kExpected[] = {
      [](const sc::Violation& v, const std::set<int>&) {
          return v.kind == sc::Violation::ReadAfterWrite && !v.unordered;
      }},
-    // Not a hole under V4b: the write that drops the other queue's obligations waited for them at its own stages, and
-    // every later barrier from those stages continues that wait's chain (cmdbuffers, the note on pWaitDstStageMask).
-    // Under the stricter reading, chains through operations only, it is one; the derivation keeps the wait anyway.
     {SyncMutation::DeclaredWriteDropsWait, {kVulkanCopy},
      "a main-queue access not ordered after a copy-queue write",
      [](const sc::Violation& v, const std::set<int>&) {
          return v.earlier.write && v.earlier.queue == 1 && v.later.queue == 0 && v.unordered;
-     },
-     false},
+     }},
     {SyncMutation::OwnWriteMasksOtherQueue, {kVulkanCopy},
      "a main-queue access not ordered after a copy-queue write",
      [](const sc::Violation& v, const std::set<int>&) {
@@ -1020,10 +1024,7 @@ TEST_P(SyncMutations, MakeTheirHazard) {
             for (const sc::Violation& v : o.violations)
                 if (v.cls == sc::Violation::Hazard && e.matches(v, o.uploadPasses)) found = seed;
         }
-        if (e.caught)
-            EXPECT_NE(found, 0u) << nameOf(c) << ": no recording shows " << e.hazard;
-        else
-            EXPECT_EQ(found, 0u) << nameOf(c) << ": seed " << found << " shows " << e.hazard;
+        EXPECT_NE(found, 0u) << nameOf(c) << ": no recording shows " << e.hazard;
         ::testing::Test::RecordProperty(std::string("found_by_") + nameOf(c), std::to_string(found));
     }
 }

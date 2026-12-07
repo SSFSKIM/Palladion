@@ -18,7 +18,10 @@
 //   later write does not wait for them. It does not lean on V6's reading that the next submission makes completed
 //   writes visible (Vulkan's host write ordering): it keeps every write until a dependency names it, on both backends.
 // - Where the model is stricter than practice by following the letter of a specification, its rule says so
-//   ("stricter than practice").
+//   ("stricter than practice"): chains form only through operations that ran; a layout transition is in no pipeline
+//   stage; the order of two transitions carries no other command; a semaphore wait chains into a later barrier only
+//   for that barrier's layout transition (V4b); a Metal consumer barrier orders its own encoder's work only (M1, the
+//   header's scope; Apple's online article is wider).
 #pragma once
 
 #include <cstdint>
