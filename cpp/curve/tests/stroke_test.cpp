@@ -352,14 +352,37 @@ TEST(Stroke, CuspsAwayFromBisectionPointsStayFiniteAndTrue) {
   expect_true_stroke(Curve{{{8, 5}, {10, 5}, {9, 5}}}, 2, tol, "the review's probe, cusp at t = 2/3");
   expect_true_stroke(Curve{{{8, 5}, {11, 8}, {9, 6}}}, 2, tol, "a slanted straight quadratic");
   expect_true_stroke(Curve{{{0, 0}, {6, 0}, {-2, 0}, {3, 0}}}, 1.5, tol, "a straight cubic with two cusps");
-  // Cubics with a cusp at chosen t (their float control points make it a near-cusp, whose true
-  // stroke sweeps round it): B'(t) = 0 for h1 = -(h0 (1 - t)^2 + h2 t^2) / (2 t (1 - t)).
-  for (double t : {0.3, 0.618, 0.77}) {
-    double h0x = 3, h0y = 1, h2x = 2, h2y = -3, k = 2 * t * (1 - t);
-    double h1x = -(h0x * (1 - t) * (1 - t) + h2x * t * t) / k, h1y = -(h0y * (1 - t) * (1 - t) + h2y * t * t) / k;
-    Point q0{1, 1}, q1{float(1 + h0x), float(1 + h0y)}, q2{float(q1.x + h1x), float(q1.y + h1y)},
-        q3{float(q2.x + h2x), float(q2.y + h2y)};
-    expect_true_stroke(Curve{{q0, q1, q2, q3}}, 1.2, tol, "a cubic cusp at t = " + std::to_string(t));
+  // Cubics with an exact interior cusp, (a s^2, b s^3) for s = k t - j in integer control points,
+  // one of them turned 45 degrees and scaled: each side ends on its one-sided tangent and the
+  // outline crosses the cusp straight.
+  const std::pair<Curve, const char*> cubics[] = {
+      {Curve{{{1, -1}, {-1, 2}, {0, -4}, {4, 8}}}, "cusp at t = 1/3"},
+      {Curve{{{20, 4}, {-20, 4}, {15, -21}, {0, 54}}}, "cusp at t = 2/5, turned"},
+  };
+  for (const auto& [c, what] : cubics) {
+    expect_true_stroke(c, 1.2, tol, what);
+    if (HasFatalFailure()) return;
+  }
+}
+
+TEST(Stroke, ACubicCuspIsTheSameWhereverItIs) {
+  // The review's semicubical parabola (4 s^2, s^3), s = 3 t - 2: its true stroke at width 4 with
+  // butt caps reaches no farther left than x = -0.0352, wherever the curve is placed; an exact
+  // cusp found from the curve itself, not from where subdivision rounding lands, keeps it so.
+  const float tol = 0.05f;
+  for (Point d : {Point{0, 0}, Point{4, 4}, Point{-37.25f, 12.5f}, Point{1000, -700}}) {
+    Curve c{{{16 + d.x, -8 + d.y}, {0 + d.x, 4 + d.y}, {-4 + d.x, -2 + d.y}, {4 + d.x, 1 + d.y}}};
+    std::string what = "translated by " + std::to_string(d.x) + "," + std::to_string(d.y);
+    Path p;
+    p.move_to(c.q[0]).cubic_to(c.q[1], c.q[2], c.q[3]);
+    Path s = stroke(p, style(4, Cap::Butt, Join::Miter), tol);
+    double left = 1e30;
+    for (Point a : s.points()) left = std::min<double>(left, a.x);
+    EXPECT_GE(left - d.x, -0.0352 - tol) << what;
+    for (int i = 0; i < 5; ++i)  // the pixel around (-1, 0.12), where a round lobe would fall
+      for (int k = 0; k < 5; ++k)
+        EXPECT_EQ(curve_test::winding_at(s, d.x - 1.4 + 0.2 * i, d.y + 0.12 - 0.4 + 0.2 * k), 0) << what;
+    expect_true_stroke(c, 2, tol, what);
     if (HasFatalFailure()) return;
   }
 }

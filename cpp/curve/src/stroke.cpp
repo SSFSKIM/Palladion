@@ -1,5 +1,6 @@
 #include "palladion/curve/stroke.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -96,11 +97,36 @@ class CurveFlattener {
   // are split by their own control points, but every sample and tangent is evaluated on the
   // whole curve at its parameter: a piece split down near a cusp can round its control points
   // together, the whole curve's derivatives cannot.
+  //
+  // An interior cusp (see cusps()) splits the curve: each side is flattened as a curve of its
+  // own whose derivative vanishes at the cusp (its control point there moved onto the cusp, a
+  // change within the inputs' float rounding), so it has the one-sided tangent there and no
+  // spurious turn; the cusp's vertex arrives on one side's tangent and leaves on the other's,
+  // and the outline crosses it straight.
   void flatten(const Point* cp, int n, std::vector<Sample>& out) const {
     V2 q[4];
     for (int k = 0; k < n; ++k) q[k] = v2(cp[k]);
     size_t first = out.size();
-    piece(q, q, n, 0, 1, 0, out);
+    double at[3];
+    int nc = cusps(q, n, at);
+    V2 sub[3][4];
+    for (int i = 0; i <= nc; ++i) {
+      subcurve(q, n, i ? at[i - 1] : 0.0, i < nc ? at[i] : 1.0, sub[i]);
+      if (i > 0) sub[i][1] = sub[i][0];
+      if (i < nc) sub[i][n - 2] = sub[i][n - 1];
+    }
+    for (int i = 0; i <= nc; ++i) {
+      piece(sub[i], sub[i], n, 0, 1, 0, out);
+      out.back().p = sub[i][n - 1];
+      if (i < nc) {  // the cusp
+        Sample& c = out.back();
+        Sample after = sample(sub[i + 1], n, 0);
+        if (c.tangent && after.tangent) {
+          c.t_out = after.t_out;
+          c.cusp = true;
+        }
+      }
+    }
     out.back().p = q[n - 1];
     // Control points on one line (exactly: differences and products of float coordinates are
     // exact in double): the curve runs along that line and its tangent only flips, at a
@@ -122,6 +148,75 @@ class CurveFlattener {
   }
 
  private:
+  // The interior parameters where the derivative vanishes, up to the inputs' float rounding:
+  // B'(t) is proportional to H(t) = A t^2 + B t + C (a cubic; a quadratic's has A = 0), and a
+  // cusp is a common root of its components. Candidates are each component's roots and the
+  // vertex of its parabola (where a near-double root lies); one is a cusp where |H| is within
+  // 16 float ulps of the largest coordinate, the error rounding the control points to float can
+  // put in H (a convex combination of their differences). Such a curve turns back at a point
+  // up to that rounding; a near-cusp farther from zero turns through the directions between and
+  // is swept (piece()). At most two, sorted; none for a curve within rounding of a point.
+  static int cusps(const V2* q, int n, double* at) {
+    V2 h0 = q[1] - q[0], h1 = q[2] - q[1], h2 = n == 4 ? q[3] - q[2] : V2{};
+    V2 a = n == 4 ? h0 - h1 * 2.0 + h2 : V2{}, b = n == 4 ? (h1 - h0) * 2.0 : h1 - h0, c = h0;
+    double big = 0, reach = 0;
+    for (int k = 0; k < n; ++k) big = std::max({big, std::fabs(q[k].x), std::fabs(q[k].y)});
+    for (V2 h : {h0, h1, h2}) reach = std::max(reach, std::sqrt(dot(h, h)));
+    const double tol = 16 * 0x1p-24 * big;
+    if (!(reach > tol)) return 0;
+    double cand[6];
+    int nc = 0;
+    for (int d = 0; d < 2; ++d) {
+      double A = d ? a.y : a.x, B = d ? b.y : b.x, C = d ? c.y : c.x;
+      if (A == 0) {
+        if (B != 0) cand[nc++] = -C / B;
+        continue;
+      }
+      cand[nc++] = -B / (2 * A);
+      double disc = B * B - 4 * A * C;
+      if (disc >= 0) {  // the root of larger magnitude first, then the other from the product
+        double r = -0.5 * (B + std::copysign(std::sqrt(disc), B));
+        cand[nc++] = r / A;
+        if (r != 0) cand[nc++] = C / r;
+      }
+    }
+    auto size = [&](double t) {
+      V2 h = (a * t + b) * t + c;
+      return std::sqrt(dot(h, h));
+    };
+    std::sort(cand, cand + nc);
+    int m = 0;
+    for (int i = 0; i < nc; ++i) {
+      double t = cand[i];
+      if (!(t > 1e-9 && t < 1 - 1e-9) || !(size(t) <= tol)) continue;
+      if (m && t - at[m - 1] < 1e-6) {  // the same cusp from the other component
+        if (size(t) < size(at[m - 1])) at[m - 1] = t;
+        continue;
+      }
+      if (m == 2) return m;
+      at[m++] = t;
+    }
+    return m;
+  }
+  // The control points of the curve q over [t0, t1] (de Casteljau, twice).
+  static void subcurve(const V2* q, int n, double t0, double t1, V2* out) {
+    V2 l[4], r[4];
+    split(q, n, t1, l, r);
+    if (t0 <= 0) {
+      std::copy(l, l + n, out);
+      return;
+    }
+    split(l, n, t0 / t1, r, out);
+  }
+  static void split(const V2* q, int n, double t, V2* left, V2* right) {
+    V2 w[4];
+    std::copy(q, q + n, w);
+    for (int level = n - 1; level >= 0; --level) {
+      left[n - 1 - level] = w[0];
+      right[level] = w[level];
+      for (int k = 0; k < level; ++k) w[k] = w[k] + (w[k + 1] - w[k]) * t;
+    }
+  }
   bool turns_too_far(const V2* q, int n) const {
     V2 v[3];
     int m = 0;
