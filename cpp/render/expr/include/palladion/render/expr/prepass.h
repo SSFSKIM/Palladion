@@ -50,7 +50,6 @@ struct PrepassStats {
   std::uint64_t kernels_compiled = 0;   // kernels emitted and compiled (each a new structure)
   std::uint64_t kernel_reuses = 0;      // surfaces prepared with a kernel compiled before
   std::uint64_t compile_waits = 0;      // recordings that waited for their kernel's compile
-  std::uint64_t buffer_sets_reused = 0;  // surfaces prepared with a dropped surface's buffers
 };
 
 /// A surface ready for the pre-pass: its lowering and, under Kernel, its kernel.
@@ -109,11 +108,6 @@ class Prepass {
   /// checks outputs and leaf_count against the graph.
   std::shared_ptr<Surface> prepare(const eval::Graph& kernel, const schema::KernelGeometry& geometry,
                                    std::string& error, const SurfaceOptions& options = {});
-  /// Tells the pre-pass an encoder it recorded into was submitted: the buffers of surfaces
-  /// dropped before now may serve the next surfaces (an edit's new surface reuses its
-  /// predecessor's instead of creating five buffers). Without it nothing is reused, which
-  /// is always correct.
-  void submitted();
   /// Whether the surface's evaluator is ready to record without waiting.
   bool ready(const Surface& surface) const;
 

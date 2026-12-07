@@ -840,8 +840,8 @@ TEST_F(Gpu, RecordRefusesWhatItCannotRun) {
   EXPECT_EQ(other->stats().tape_dispatches + other->stats().kernel_dispatches, 0u);
 }
 
-/// A surface dropped before its recording is submitted lends its buffers to the next
-/// surface only once that cannot overwrite what the first recording reads.
+/// Surfaces dropped before their recordings are submitted, and outputs held past their
+/// surface: no later surface's uploads or passes reach a buffer a recording still reads.
 TEST_P(Streams, PooledBuffersOutliveTheirRecording) {
   std::string err;
   auto pp = Prepass::create(dev(), options(GetParam()), err);
@@ -870,10 +870,8 @@ TEST_P(Streams, PooledBuffersOutliveTheirRecording) {
     EXPECT_EQ(static_cast<const float*>(dev().mapRead(rb[k]))[0], 10.0f + k) << "surface " << k;
     dev().destroy(rb[k]);
   }
-  EXPECT_EQ(pp->stats().buffer_sets_reused, 0u);  // no submission was announced
 
   // Outputs held keep their surface's buffer: a later surface of the same frame does not take it.
-  pp->submitted();  // the quarantine (the two surfaces above) becomes reusable
   const SurfaceDef a = line_at(20), c = line_at(21);
   Outputs held;
   {
@@ -882,7 +880,6 @@ TEST_P(Streams, PooledBuffersOutliveTheirRecording) {
     held = pp->record(*e1, *s, a.grid, std::span(&t, 1));
     dev().submit(e1);
   }
-  pp->submitted();
   {
     auto s = pp->prepare(c.graph, c.out, 2, err);
     rhi::CommandEncoder* e2 = dev().beginCommands();
@@ -893,12 +890,6 @@ TEST_P(Streams, PooledBuffersOutliveTheirRecording) {
     EXPECT_EQ(static_cast<const float*>(dev().mapRead(r))[0], 20.0f);
     dev().destroy(r);
   }
-  // Announced submissions let an edit's new surface reuse its predecessor's buffers.
-  held = {};
-  pp->submitted();
-  const auto before = pp->stats().buffer_sets_reused;
-  auto s = pp->prepare(a.graph, a.out, 2, err);
-  EXPECT_EQ(pp->stats().buffer_sets_reused, before + 1);
 }
 
 }  // namespace

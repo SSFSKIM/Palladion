@@ -86,48 +86,6 @@ struct BufferSet {
   }
 };
 
-/// Buffer sets of surfaces that are gone, for the next surfaces: an edit prepares a new
-/// surface, and creating five buffers and a group for it cost more than the rest of the
-/// edit (S5's edit loop reused its buffers). A dropped surface's set waits in quarantine
-/// until the caller says a submission was made (Prepass::submitted): before that, the set
-/// may be read by a recording in the open encoder, which the next surface's uploads would
-/// overwrite (uploads land before the next submission). Shared by the pre-pass and its
-/// surfaces, so either may go first; the device outlives both.
-struct Pool {
-  static constexpr std::size_t kSets = 4;
-  rhi::Device& dev;
-  std::mutex m;
-  std::vector<BufferSet> free, quarantine;
-  explicit Pool(rhi::Device& d) : dev(d) {}
-  ~Pool() {
-    for (BufferSet& b : free) b.destroy(dev);
-    for (BufferSet& b : quarantine) b.destroy(dev);
-  }
-  bool take(BufferSet& out) {
-    std::lock_guard lock(m);
-    if (free.empty()) return false;
-    out = free.back();
-    free.pop_back();
-    return true;
-  }
-  void give(const BufferSet& b) {
-    std::lock_guard lock(m);
-    quarantine.push_back(b);
-    while (quarantine.size() > kSets) {  // destruction is deferred by the device
-      quarantine.front().destroy(dev);
-      quarantine.erase(quarantine.begin());
-    }
-  }
-  void submitted() {
-    std::lock_guard lock(m);
-    for (BufferSet& b : quarantine) {
-      if (free.size() < kSets) free.push_back(b);
-      else b.destroy(dev);
-    }
-    quarantine.clear();
-  }
-};
-
 std::uint64_t next_owner_id() {
   static std::atomic<std::uint64_t> id{0};
   return ++id;
@@ -145,10 +103,12 @@ class Surface : public std::enable_shared_from_this<Surface> {
   std::shared_ptr<Kernel> kernel;
   BufferSet buffers;
   bool aux_dirty = true;
-  std::shared_ptr<Pool> pool;
+  rhi::Device* device = nullptr;
 
+  // The device defers destruction until the work submitted so far (and the open
+  // encoder's) has completed; Outputs::hold keeps a surface alive for later consumers.
   ~Surface() {
-    if (pool) pool->give(buffers);
+    if (device) buffers.destroy(*device);
   }
 };
 
@@ -159,7 +119,6 @@ struct Prepass::Impl {
   rhi::BindGroupLayout* layout = nullptr;
   rhi::Backend backend;
   std::uint64_t id = next_owner_id();
-  std::shared_ptr<Pool> pool;
   rhi::ComputePipeline *interp = nullptr, *fixup = nullptr, *flags = nullptr;
   /// By structure, derivative stream and, for benchmarks only, a serial that makes every
   /// prepare a never-seen kernel (0 otherwise).
@@ -175,7 +134,7 @@ struct Prepass::Impl {
   std::vector<std::thread> workers;
 
   explicit Impl(rhi::Device& d, const PrepassOptions& o)
-      : dev(d), options(o), backend(d.caps().backend), pool(std::make_shared<Pool>(d)) {}
+      : dev(d), options(o), backend(d.caps().backend) {}
 
   ~Impl() {
     {
@@ -398,7 +357,6 @@ struct Prepass::Impl {
 Prepass::Prepass(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Prepass::~Prepass() = default;
 Evaluator Prepass::evaluator() const { return impl_->options.evaluator; }
-void Prepass::submitted() { impl_->pool->submitted(); }
 PrepassStats Prepass::stats() const { return impl_->stats; }
 
 std::unique_ptr<Prepass> Prepass::create(rhi::Device& device, const PrepassOptions& options, std::string& error) {
@@ -431,8 +389,7 @@ std::shared_ptr<Surface> Prepass::prepare(const eval::Graph& graph, std::span<co
   if (!l) return nullptr;
   auto s = std::make_shared<Surface>();
   s->owner = impl_->id;
-  s->pool = impl_->pool;
-  if (impl_->pool->take(s->buffers)) ++impl_->stats.buffer_sets_reused;
+  s->device = &impl_->dev;
   s->surface_normal = params == 2;
   s->derivatives = options.derivative_stream;
   s->leaf_count = l->leaf_count;
