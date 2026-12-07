@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
-
+#include <cmath>
 #include <initializer_list>
 #include <utility>
 #include <memory>
