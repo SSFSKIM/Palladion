@@ -4,6 +4,7 @@
 // Per sample s:  o_s, a_s = accumulated display-referred layers (premultiplied colour, coverage)
 //                L_s      = scene-referred radiance: accumulated scene layers over the opaque/background radiance
 // Per pixel:     O3 = mean(o_s), W3 = mean(1 - a_s), S3 = mean((1 - a_s) * L_s)
+#pragma once
 #include "scene.slang"
 
 struct Resolve3DParams {

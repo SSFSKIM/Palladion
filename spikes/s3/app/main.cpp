@@ -6,7 +6,7 @@
 //   s3 diff     --a PREFIX --b PREFIX --size WxH [--png FILE]
 //   s3 s1       --backend B --shader-dir D [--shaders V] --capture X.s1cap --expected X.expected.rgba8 --expected-b4 X.expected-b4.rgba8 [--repeat R] [--out PNG]
 // render also takes --s1-overlay X.s1cap: the Screen overlay is S1's Tier-0 resolve of that capture.
-// Techniques: peel, peelkey, dual, abuf, abufpix.
+// Techniques: peel, peelkey, dual, abuf, abufpix, each optionally followed by +modifiers (renderer.h, TranspVariant).
 #include "common.h"
 #include "renderer/renderer.h"
 #include "renderer/s1_overlay.h"
@@ -60,7 +60,7 @@ int cmdRender(int argc, char** argv) {
     std::string statsPath = app::argValue(argc, argv, "--stats", "");
     std::string tag = app::argValue(argc, argv, "--tag", "");
     RenderOptions opt;
-    if (!parseTechnique(app::argValue(argc, argv, "--technique", "peel"), opt.technique)) { fprintf(stderr, "unknown technique\n"); return 2; }
+    if (!parseTechniqueSpec(app::argValue(argc, argv, "--technique", "peel"), opt.technique, opt.variant)) { fprintf(stderr, "unknown technique\n"); return 2; }
     if (!parseSize(app::argValue(argc, argv, "--size", "1920x1080"), opt.width, opt.height)) { fprintf(stderr, "bad --size\n"); return 2; }
     opt.steps = uint32_t(atoi(app::argValue(argc, argv, "--steps", "1")));
     opt.layerCap = uint32_t(atoi(app::argValue(argc, argv, "--layer-cap", "0")));
@@ -91,7 +91,7 @@ int cmdRender(int argc, char** argv) {
     if (!r.ok() || dev->errorCount()) { fprintf(stderr, "renderer setup failed (errors=%u)\n", dev->errorCount()); return 1; }
     const RenderOptions& o = r.options();
     printf("backend=%s adapter=\"%s\" shaders=%s technique=%s size=%ux%u steps=%u layerCap=%u\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(),
-           variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap);
+           variant.c_str(), techniqueSpec(o.technique, o.variant).c_str(), o.width, o.height, o.steps, o.layerCap);
     if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
 
     FILE* sf = statsPath.empty() ? nullptr : fopen(statsPath.c_str(), "a");
@@ -122,7 +122,7 @@ int cmdRender(int argc, char** argv) {
                      "\"gpuMs\":%.3f,\"wallMs\":%.3f,\"phases\":{%s},\"layers\":%u,\"maxDepthComplexity\":%u,\"peelCapExceeded\":%d,\"edgePixels\":%u,\"edgeOverflow\":%d,"
                      "\"abufNodes\":%" PRIu64 ",\"abufBands\":%u,\"abufRetries\":%u,\"submits\":%u,\"peakTextureBytes\":%" PRIu64 ",\"peakBufferBytes\":%" PRIu64
                      ",\"driverBytes\":%" PRIu64 ",\"errors\":%u,\"imageHash\":\"%016" PRIx64 "\",\"entityHash\":\"%016" PRIx64 "\"}",
-                     tag.c_str(), dev->caps().backend.c_str(), variant.c_str(), techniqueName(o.technique), o.width, o.height, o.steps, o.layerCap, rep, frame, st.gpuMsTotal,
+                     tag.c_str(), dev->caps().backend.c_str(), variant.c_str(), techniqueSpec(o.technique, o.variant).c_str(), o.width, o.height, o.steps, o.layerCap, rep, frame, st.gpuMsTotal,
                      st.wallMs, phases.c_str(), st.layersRendered, st.maxDepthComplexity, int(st.peelCapExceeded), st.edgePixels, int(st.edgeOverflow), st.abufNodes,
                      st.abufBands, st.abufRetries, st.submits, ms.peakTextureBytes, ms.peakBufferBytes, ms.driverBytes, dev->errorCount(),
                      fnv(out.rgba8.data(), out.rgba8.size()), fnv(out.entity.data(), out.entity.size() * 4));
@@ -132,7 +132,7 @@ int cmdRender(int argc, char** argv) {
             if (st.edgeOverflow) { printf("EDGE_STORE_OVERFLOW frame=%u pixels=%u\n", frame, st.edgePixels); ok = false; }
             if (!outDir.empty() && rep == 0) {
                 char name[512];
-                snprintf(name, sizeof name, "%s/%s%s_%s_f%03u", outDir.c_str(), tag.empty() ? "" : (tag + "_").c_str(), dev->caps().backend.c_str(), techniqueName(o.technique), frame);
+                snprintf(name, sizeof name, "%s/%s%s_%s_f%03u", outDir.c_str(), tag.empty() ? "" : (tag + "_").c_str(), dev->caps().backend.c_str(), techniqueSpec(o.technique, o.variant).c_str(), frame);
                 std::string base = name;
                 std::vector<uint8_t> rgb(size_t(o.width) * o.height * 3);
                 for (size_t i = 0; i < size_t(o.width) * o.height; ++i) memcpy(&rgb[i * 3], &out.rgba8[i * 4], 3);
@@ -152,7 +152,7 @@ int cmdRender(int argc, char** argv) {
     }
     if (sf) fclose(sf);
     if (gpu.n) {
-        printf("SUMMARY technique=%s %ux%u steps=%u frames=%u gpuMs mean=%.2f min=%.2f max=%.2f | wallMs mean=%.2f min=%.2f max=%.2f | fps(wall)=%.2f\n", techniqueName(o.technique),
+        printf("SUMMARY technique=%s %ux%u steps=%u frames=%u gpuMs mean=%.2f min=%.2f max=%.2f | wallMs mean=%.2f min=%.2f max=%.2f | fps(wall)=%.2f\n", techniqueSpec(o.technique, o.variant).c_str(),
                o.width, o.height, o.steps, gpu.n, gpu.mean(), gpu.mn, gpu.mx, wall.mean(), wall.mn, wall.mx, 1000.0 / std::max(1e-9, wall.mean()));
         for (auto& [name, s] : phase) printf("  phase %-10s mean=%.3f min=%.3f max=%.3f ms\n", name.c_str(), s.mean(), s.mn, s.mx);
     }
@@ -177,24 +177,35 @@ int cmdFixtures(int argc, char** argv) {
     app::ShaderLib lib(dev.get(), shaderDir, variant);
     printf("backend=%s adapter=\"%s\" shaders=%s\n", dev->caps().backend.c_str(), dev->caps().adapter.c_str(), variant.c_str());
     if (!outDir.empty()) mkdir(outDir.c_str(), 0755);
-    std::vector<Technique> list;
-    for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::Dual, Technique::ABufSample, Technique::ABufPixel}) {
-        // "all" = the exact techniques; dual depth peeling is run by name (it is not exact under the tie-break rule).
-        if (techs == "all" ? t != Technique::Dual : ("," + techs + ",").find(std::string(",") + techniqueName(t) + ",") != std::string::npos) list.push_back(t);
+    std::vector<std::pair<Technique, TranspVariant>> list;
+    if (techs == "all") {
+        // "all" = the first-round exact techniques; dual depth peeling is run by name (it is not exact under the tie-break rule).
+        for (Technique t : {Technique::Peel, Technique::PeelKey, Technique::ABufSample, Technique::ABufPixel}) list.push_back({t, TranspVariant{}});
+    } else {
+        for (size_t a = 0; a <= techs.size();) {
+            size_t b = techs.find(',', a);
+            if (b == std::string::npos) b = techs.size();
+            Technique t;
+            TranspVariant v;
+            if (!parseTechniqueSpec(techs.substr(a, b - a), t, v)) { fprintf(stderr, "unknown technique '%s'\n", techs.substr(a, b - a).c_str()); return 2; }
+            list.push_back({t, v});
+            a = b + 1;
+        }
     }
     int failed = 0, run = 0;
-    for (Technique t : list) {
+    for (auto [t, v] : list) {
         for (const std::string& name : fixtureNames()) {
             if (!only.empty() && only != name) continue;
-            FixtureResult res = runFixture(name, dev.get(), &lib, t, [&](const std::string& n, uint32_t w, uint32_t h, const std::vector<uint8_t>& px) {
+            const std::string spec = techniqueSpec(t, v);
+            FixtureResult res = runFixture(name, dev.get(), &lib, t, v, [&](const std::string& n, uint32_t w, uint32_t h, const std::vector<uint8_t>& px) {
                 if (outDir.empty()) return;
                 std::vector<uint8_t> rgb(size_t(w) * h * 3);
                 for (size_t i = 0; i < size_t(w) * h; ++i) memcpy(&rgb[i * 3], &px[i * 4], 3);
-                stbi_write_png((outDir + "/" + n + "_" + dev->caps().backend + "_" + techniqueName(t) + ".png").c_str(), int(w), int(h), 3, rgb.data(), int(w) * 3);
+                stbi_write_png((outDir + "/" + n + "_" + dev->caps().backend + "_" + spec + ".png").c_str(), int(w), int(h), 3, rgb.data(), int(w) * 3);
             });
             run++;
             if (!res.pass) failed++;
-            printf("FIXTURE %-14s technique=%-8s %s  %s\n", name.c_str(), techniqueName(t), res.pass ? "PASS" : "FAIL", res.report.c_str());
+            printf("FIXTURE %-14s technique=%-8s %s  %s\n", name.c_str(), spec.c_str(), res.pass ? "PASS" : "FAIL", res.report.c_str());
         }
     }
     printf("errors=%u\n%s (%d of %d failed)\n", dev->errorCount(), failed == 0 && dev->errorCount() == 0 ? "FIXTURES PASS" : "FIXTURES FAIL", failed, run);

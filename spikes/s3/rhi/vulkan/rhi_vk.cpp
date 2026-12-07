@@ -272,6 +272,7 @@ public:
     VkQueryPool tsPool = VK_NULL_HANDLE;
     double tsPeriodNs = 1.0;
     bool hasMemoryBudget = false;
+    bool pipeStats = false;
     uint32_t errors = 0;
     MemoryStats stats;
 
@@ -375,6 +376,13 @@ public:
         if (hasDExt("VK_KHR_portability_subset")) dext.push_back("VK_KHR_portability_subset");
         hasMemoryBudget = hasDExt(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
         if (hasMemoryBudget) dext.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        // Follow-up transparency variants: enabled when present, reported through caps().
+        const bool hasPdc = hasDExt(VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME), hasIlk = hasDExt(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
+        if (hasPdc) dext.push_back(VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME);
+        if (hasIlk) dext.push_back(VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
+        // S3_VK_PIPESTATS=1: print the driver's statistics (registers, local memory, ...) for every pipeline created.
+        pipeStats = getenv("S3_VK_PIPESTATS") && hasDExt(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+        if (pipeStats) dext.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
 
         // ---- features: the capability manifest of what the Tier-1 prototype needs
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -386,6 +394,8 @@ public:
         struct Need { const char* name; VkBool32 have; };
         VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
         f13.pNext = &f11;
+        VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT fIlk{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT};
+        if (hasIlk) f11.pNext = &fIlk;
         vkGetPhysicalDeviceFeatures2(phys, &f2);
         Need needs[] = {{"dynamicRendering (1.3)", f13.dynamicRendering}, {"synchronization2 (1.3)", f13.synchronization2}, {"timelineSemaphore (1.2)", f12.timelineSemaphore},
                         {"sampleRateShading", f2.features.sampleRateShading}, {"independentBlend", f2.features.independentBlend},
@@ -411,6 +421,30 @@ public:
         VkPhysicalDeviceFeatures2 e2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         e2.features.sampleRateShading = e2.features.independentBlend = e2.features.fragmentStoresAndAtomics = e2.features.shaderInt16 = VK_TRUE;
         e2.pNext = &e12;
+        VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT eIlk{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT};
+        eIlk.fragmentShaderPixelInterlock = fIlk.fragmentShaderPixelInterlock;
+        eIlk.fragmentShaderSampleInterlock = fIlk.fragmentShaderSampleInterlock;
+        if (hasIlk) e11.pNext = &eIlk;
+        VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR ePes{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+        ePes.pipelineExecutableInfo = VK_TRUE;
+        if (pipeStats) { ePes.pNext = e11.pNext; e11.pNext = &ePes; }
+        e12.shaderBufferInt64Atomics = f12.shaderBufferInt64Atomics;
+        e2.features.shaderInt64 = f2.features.shaderInt64;
+        VkPhysicalDeviceSubgroupProperties sgp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        {
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            p2.pNext = &sgp;
+            vkGetPhysicalDeviceProperties2(phys, &p2);
+        }
+        const VkSubgroupFeatureFlags sgNeed = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
+        caps_.postDepthCoverage = hasPdc;
+        caps_.interlockPixel = hasIlk && fIlk.fragmentShaderPixelInterlock;
+        caps_.interlockSample = hasIlk && fIlk.fragmentShaderSampleInterlock;
+        caps_.subgroupFragment = (sgp.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) && (sgp.supportedOperations & sgNeed) == sgNeed;
+        caps_.int64Atomics = f12.shaderBufferInt64Atomics && f2.features.shaderInt64;
+        if (getenv("S3_VK_MANIFEST"))
+            fprintf(stderr, "[vulkan][manifest] native: postDepthCoverage=%d interlockPixel=%d interlockSample=%d subgroupFragment=%d (size %u) int64Atomics=%d\n", caps_.postDepthCoverage,
+                    caps_.interlockPixel, caps_.interlockSample, caps_.subgroupFragment, sgp.subgroupSize, caps_.int64Atomics);
 
         vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, nullptr);
         std::vector<VkQueueFamilyProperties> qf(n);
@@ -432,11 +466,11 @@ public:
         vkGetDeviceQueue(dev, queueFamily, 0, &queue);
 
         // ---- shared objects
-        VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048}, {VK_DESCRIPTOR_TYPE_SAMPLER, 256}};
+        VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048}, {VK_DESCRIPTOR_TYPE_SAMPLER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}};
         VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
         dpi.maxSets = 1024;
-        dpi.poolSizeCount = 4;
+        dpi.poolSizeCount = 5;
         dpi.pPoolSizes = sizes;
         VK_CHECK(vkCreateDescriptorPool(dev, &dpi, nullptr, &descPool));
 
@@ -549,6 +583,7 @@ public:
         if (d.usage & kTexSampled) t->rest = fi.depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         else if (d.usage & kTexCopySrc) t->rest = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         else t->rest = fi.depth ? VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        if (d.usage & kTexStorage) t->rest = VK_IMAGE_LAYOUT_GENERAL;   // storage writes need GENERAL; sampling and copies accept it
         t->bytes = uint64_t(d.width) * d.height * d.sampleCount * fi.bytesPerTexel;
         stats.textureBytes += t->bytes;
         stats.peakTextureBytes = std::max(stats.peakTextureBytes, stats.textureBytes);
@@ -607,6 +642,7 @@ public:
             case BindingType::StorageBufferReadOnly:
             case BindingType::StorageBuffer: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             case BindingType::Texture: return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            case BindingType::StorageTexture: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             default: return VK_DESCRIPTOR_TYPE_SAMPLER;
         }
     }
@@ -724,6 +760,12 @@ public:
         rs.cullMode = d.cullMode == CullMode::None ? VK_CULL_MODE_NONE : d.cullMode == CullMode::Back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT;
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;   // with the flipped viewport, CCW in the interface's clip space
         rs.lineWidth = 1.0f;
+        if (d.depth.biasConstant != 0.0f || d.depth.biasSlope != 0.0f) {
+            rs.depthBiasEnable = VK_TRUE;
+            rs.depthBiasConstantFactor = d.depth.biasConstant;
+            rs.depthBiasSlopeFactor = d.depth.biasSlope;
+            rs.depthBiasClamp = d.depth.biasClamp;
+        }
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = d.sampleCount == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
@@ -760,6 +802,7 @@ public:
         ri.depthAttachmentFormat = toVk(d.depth.format);
         VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         ci.pNext = &ri;
+        if (pipeStats) ci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
         ci.stageCount = 2;
         ci.pStages = stages;
         ci.pVertexInputState = &vi;
@@ -777,7 +820,38 @@ public:
             fprintf(stderr, "[vulkan] render pipeline '%s' rejected (result %d, %u validation errors)\n", d.label, int(r), errors - before);
             if (r != VK_SUCCESS) { delete p; return nullptr; }
         }
+        if (pipeStats) printPipelineStats(p->pipeline, d.label);
         return p;
+    }
+    void printPipelineStats(VkPipeline pl, const char* label) {
+        auto getExe = (PFN_vkGetPipelineExecutablePropertiesKHR)vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR");
+        auto getStats = (PFN_vkGetPipelineExecutableStatisticsKHR)vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR");
+        VkPipelineInfoKHR pi{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+        pi.pipeline = pl;
+        uint32_t n = 0;
+        getExe(dev, &pi, &n, nullptr);
+        std::vector<VkPipelineExecutablePropertiesKHR> ex(n, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+        getExe(dev, &pi, &n, ex.data());
+        for (uint32_t i = 0; i < n; ++i) {
+            if (!(ex[i].stages & VK_SHADER_STAGE_FRAGMENT_BIT) && !(ex[i].stages & VK_SHADER_STAGE_COMPUTE_BIT)) continue;
+            VkPipelineExecutableInfoKHR ei{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+            ei.pipeline = pl;
+            ei.executableIndex = i;
+            uint32_t m = 0;
+            getStats(dev, &ei, &m, nullptr);
+            std::vector<VkPipelineExecutableStatisticKHR> st(m, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+            getStats(dev, &ei, &m, st.data());
+            std::string line;
+            for (auto& x : st) {
+                char b[160];
+                if (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR) snprintf(b, sizeof b, " %s=%llu", x.name, (unsigned long long)x.value.u64);
+                else if (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR) snprintf(b, sizeof b, " %s=%lld", x.name, (long long)x.value.i64);
+                else if (x.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR) snprintf(b, sizeof b, " %s=%.2f", x.name, x.value.f64);
+                else snprintf(b, sizeof b, " %s=%d", x.name, int(x.value.b32));
+                line += b;
+            }
+            fprintf(stderr, "[vulkan][pipestats] %s (%s):%s\n", label, ex[i].name, line.c_str());
+        }
     }
 
     ComputePipeline* createComputePipeline(const ComputePipelineDesc& d) override {

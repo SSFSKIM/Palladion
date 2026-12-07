@@ -96,6 +96,7 @@ struct MtlRenderPipelineImpl : RenderPipeline {
     id<MTLRenderPipelineState> state;
     id<MTLDepthStencilState> depthState;
     MTLCullMode cull = MTLCullModeNone;
+    float bias[3] = {0, 0, 0};   // constant, slope, clamp
 };
 struct MtlComputePipelineImpl : ComputePipeline { id<MTLComputePipelineState> state; MTLSize threads; };
 
@@ -115,6 +116,7 @@ struct MtlRenderPassImpl final : RenderPass {
         [re setDepthStencilState:pi->depthState];
         [re setCullMode:pi->cull];
         [re setFrontFacingWinding:MTLWindingCounterClockwise];
+        [re setDepthBias:pi->bias[0] slopeScale:pi->bias[1] clamp:pi->bias[2]];
     }
     void setBindGroup(uint32_t index, BindGroup* g) override { [table setAddress:static_cast<MtlBindGroupImpl*>(g)->address atIndex:index]; }
     void setVertexBuffer(uint32_t slot, Buffer* b, uint64_t offset) override {
@@ -272,6 +274,13 @@ public:
         caps_.rg32FloatMsaa = true;
         caps_.maxStorageBufferBindingSize = device.maxBufferLength;
         caps_.maxColorAttachmentBytesPerSample = 0;
+        // Native fragment capabilities of the follow-up variants. Apple7 (M1) and Apple8 (M2) are the devices these were
+        // verified on (spikes/s3/notes/gen-transp.md); Metal has no sample-granular interlock.
+        caps_.postDepthCoverage = [device supportsFamily:MTLGPUFamilyApple7];
+        caps_.interlockPixel = device.rasterOrderGroupsSupported;
+        caps_.interlockSample = false;
+        caps_.subgroupFragment = [device supportsFamily:MTLGPUFamilyApple7];
+        caps_.int64Atomics = false;
         if (getenv("S3_MTL_MANIFEST")) {
             MTLSamplePosition pos[4];
             [device getDefaultSamplePositions:pos count:4];
@@ -464,6 +473,7 @@ public:
         }
         p->depthState = [device newDepthStencilStateWithDescriptor:dd];
         p->cull = d.cullMode == CullMode::None ? MTLCullModeNone : d.cullMode == CullMode::Back ? MTLCullModeBack : MTLCullModeFront;
+        p->bias[0] = d.depth.biasConstant; p->bias[1] = d.depth.biasSlope; p->bias[2] = d.depth.biasClamp;
         return p;
     }
 

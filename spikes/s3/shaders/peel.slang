@@ -8,6 +8,7 @@
 // among equal depths, the last one rasterised, which is the highest (draw id, sub-id) because draws are submitted
 // in draw-id order and sub-ids ascend inside a draw. Fragments with the same draw id and sub-id that coincide in
 // depth collapse into one layer.
+#pragma once
 #include "scene.slang"
 
 struct PeelParams {

@@ -11,6 +11,7 @@
 // The build shaders leave by `return`, never `discard`: the pass has no colour or depth output to suppress, and on
 // Slang's Metal target `discard` becomes discard_fragment(), which does not end the function, so the storage
 // writes that follow it would still run (observed: fragments behind the opaque surface were inserted).
+#pragma once
 #include "scene.slang"
 
 struct ABufParams {

@@ -113,15 +113,19 @@ std::string fmt(const char* f, ...) {
     return b;
 }
 
+TranspVariant gVariant;   // the variant runFixture was called with
+
 struct Rendered { bool ok = false; FrameOutput out; FrameStats stats; double gpuBest = 0, gpuMean = 0, peelMs = 0; };
 Rendered render(rhi::Device* dev, app::ShaderLib* lib, const w3d::DisplayList& L, Technique t) {
     RenderOptions opt;
     opt.width = W; opt.height = H;
     opt.technique = t;
+    opt.variant = gVariant;
     opt.steps = L.header.stepsPerFrame;
     opt.background[0] = opt.background[1] = opt.background[2] = 0.0f;
     opt.keepFloat = true;
     opt.abufNodeBytes = 128ull << 20;   // the core-WebGPU binding limit, so every backend runs the same banding
+    if (gVariant.slots) opt.abufNodeBytes = uint64_t(W) * H * gVariant.slots * 32 + (64ull << 20);   // native: the slots plus 64 MiB of pool
     // Timing runs: S3_FIX_ABUF_MIB / S3_FIX_BANDS set the A-buffer node budget and the initial band count (so no
     // retry is timed), S3_FIX_REPEAT renders the frame several times and keeps the fastest GPU time.
     if (const char* v = getenv("S3_FIX_ABUF_MIB")) opt.abufNodeBytes = uint64_t(atof(v) * 1048576.0);
@@ -226,9 +230,11 @@ FixtureResult runF12(rhi::Device* dev, app::ShaderLib* lib, Technique t, const s
     const bool entityChecked = t != Technique::Dual;   // dual depth peeling keeps no frontmost key
     res.pass = bad8 == 0 && badFloat == 0 && (!entityChecked || badEntity == 0) && r.stats.edgePixels == 0 && r.stats.maxDepthComplexity == maxLayers;
     res.report = fmt("pixels off by >1 code: %llu (max %d) | float values off by >1%%: %llu (max %.5f) | entity mismatches: %llu%s | depth complexity GPU %u, reference %u | "
-                     "layers/passes %u | unresolved pixels %u | bands %u nodes %llu retries %u | gpu best %.2f mean %.2f ms (transparency phase, last run: %.2f)",
+                     "layers/passes %u | unresolved pixels %u | bands %u nodes %llu retries %u | gpu best %.2f mean %.2f ms (transparency phase, last run: %.2f; build %.2f resolve %.2f resolve3d %.2f)",
                      (unsigned long long)bad8, max8, (unsigned long long)badFloat, maxFloat, (unsigned long long)badEntity, entityChecked ? "" : " (not tracked)",
-                     r.stats.maxDepthComplexity, maxLayers, r.stats.layersRendered, r.stats.edgePixels, r.stats.abufBands, (unsigned long long)r.stats.abufNodes, r.stats.abufRetries, r.gpuBest, r.gpuMean, r.peelMs);
+                     r.stats.maxDepthComplexity, maxLayers, r.stats.layersRendered, r.stats.edgePixels, r.stats.abufBands, (unsigned long long)r.stats.abufNodes, r.stats.abufRetries, r.gpuBest, r.gpuMean, r.peelMs,
+                     r.stats.gpuMs.count("peel.build") ? r.stats.gpuMs.at("peel.build") : 0.0, r.stats.gpuMs.count("peel.resolve") ? r.stats.gpuMs.at("peel.resolve") : 0.0,
+                     r.stats.gpuMs.count("resolve3d") ? r.stats.gpuMs.at("resolve3d") : 0.0);
     return res;
 }
 
@@ -297,6 +303,14 @@ FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderL
     }
     if (r.ok) dump(name, W, H, r.out.rgba8);
     return res;
+}
+
+FixtureResult runFixture(const std::string& name, rhi::Device* dev, app::ShaderLib* lib, Technique t, const TranspVariant& v,
+                         const std::function<void(const std::string&, uint32_t, uint32_t, const std::vector<uint8_t>&)>& dump) {
+    gVariant = v;
+    FixtureResult r = runFixture(name, dev, lib, t, dump);
+    gVariant = TranspVariant{};
+    return r;
 }
 
 } // namespace s3

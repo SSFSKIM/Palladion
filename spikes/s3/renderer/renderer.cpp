@@ -161,11 +161,14 @@ void Renderer::createTargets() {
         backL_ = ms(Format::RGBA16Float, "back scene");
         backD_ = ms(Format::RGBA16Float, "back display");
     }
-    resOW_ = ss(Format::RGBA16Float, "resolved O,W", kTexCopySrc);
-    resS_ = ss(Format::RGBA16Float, "resolved S", kTexCopySrc);
-    resEdge_ = ss(Format::R32Uint, "edge index", kTexCopySrc);
-    resEntity_ = ss(Format::R32Uint, "entity", kTexCopySrc);
-    resDepth_ = ss(Format::R32Float, "depth");
+    // The compute resolve (+cs) writes the per-step 3D resolve's targets as storage textures; only then do they get the
+    // storage usage (on Vulkan it puts them in the GENERAL layout between passes).
+    const uint32_t st = opt_.variant.compute ? kTexStorage : 0;
+    resOW_ = ss(Format::RGBA16Float, "resolved O,W", kTexCopySrc | st);
+    resS_ = ss(Format::RGBA16Float, "resolved S", kTexCopySrc | st);
+    resEdge_ = ss(Format::R32Uint, "edge index", kTexCopySrc | st);
+    resEntity_ = ss(Format::R32Uint, "entity", kTexCopySrc | st);
+    resDepth_ = ss(Format::R32Float, "depth", st);
     ovColor_ = ss(Format::RGBA16Float, "overlay colour");
     final_ = newTexture({Format::RGBA8Unorm, W, H, 1, kTexRenderAttachment | kTexCopySrc, "final"});
 
@@ -193,8 +196,14 @@ void Renderer::createTargets() {
         uint64_t budget = opt_.abufNodeBytes ? opt_.abufNodeBytes : std::min<uint64_t>(maxBind, 2ull << 30);
         budget = std::min(budget, maxBind) / nodeBytes * nodeBytes;
         abufCapacity_ = uint32_t(budget / nodeBytes);
-        const uint64_t cells = pixels * (t == Technique::ABufSample ? 4 : 1);
+        // Per-pixel slots (+psK): two words per pixel (fragment count, overflow list), and the slot nodes at the front of the pool.
+        const uint64_t cells = pixels * (t == Technique::ABufSample ? 4 : 1) * (opt_.variant.slots ? 2 : 1);
         abufHeads_ = newBuffer({cells * 4, kBufStorage | kBufCopyDst, "abuf heads"});
+        abufSlotNodes_ = pixels * opt_.variant.slots;
+        if (abufSlotNodes_ + 1 >= abufCapacity_) {
+            fprintf(stderr, "[renderer] %u slots per pixel need %.0f MiB of nodes; the budget is %.0f MiB\n", opt_.variant.slots, double(abufSlotNodes_) * nodeBytes / 1048576.0, double(budget) / 1048576.0);
+            ok_ = false;
+        }
         abufCounter_ = newBuffer({16, kBufStorage | kBufCopySrc | kBufCopyDst, "abuf counter"});
         abufNodes_ = newBuffer({budget, kBufStorage, "abuf nodes"});
     }
@@ -369,6 +378,7 @@ void Renderer::createPipelines() {
         gScreenS1_ = group(lScreenS1_, {T(0, resOW_), T(1, resS_), T(2, resEdge_), B(3, edgeSamples_), B(4, s1_->output()), B(5, accumOW_), B(6, accumS_)}, "screen s1");
         pScreenS1_ = compute("csScreenCompositeS1", {lScene_, lScreenS1_});
     }
+    createNativePipelines();
     if (lib_->missing()) ok_ = false;
 }
 
@@ -382,7 +392,7 @@ void Renderer::writeStep(uint32_t frame, uint32_t slot, uint32_t listStep) {
     u.lightDir[3] = sh.exposure;
     memcpy(u.background, opt_.background, 12);
     u.size[0] = opt_.width; u.size[1] = opt_.height; u.size[3] = opt_.steps;
-    u.limits[0] = abufCapacity_; u.limits[1] = edgeCapacity_;
+    u.limits[0] = abufCapacity_; u.limits[1] = edgeCapacity_; u.limits[2] = opt_.variant.slots;
     u.misc[0] = 1.0f / float(opt_.steps);
     u.misc[1] = float(opt_.height) / 1080.0f;
     dev_->writeBuffer(slots_[slot].ubo, 0, &u, sizeof u);
@@ -423,6 +433,15 @@ void Renderer::mark(CommandEncoder* e, const char* phase) {
     tsNext_++;
 }
 
+void Renderer::subMark(CommandEncoder* e, const char* name) {
+    if (!dev_->caps().timestamps) return;
+    e->writeTimestamp(tsNext_);
+    if (!openSub_.empty()) subPhases_.push_back({openPhase_ + "." + openSub_, openSubIndex_, tsNext_});
+    openSub_ = name ? name : "";
+    openSubIndex_ = tsNext_;
+    tsNext_++;
+}
+
 void Renderer::collectTimes(FrameStats& stats) {
     if (dev_->caps().timestamps && tsNext_ > 0) {
         std::vector<uint64_t> ts(tsNext_);
@@ -433,9 +452,13 @@ void Renderer::collectTimes(FrameStats& stats) {
                 stats.gpuMs[ph.name] += ms;
                 stats.gpuMsTotal += ms;
             }
+            for (const Phase& ph : subPhases_)
+                if (ts[ph.begin] && ts[ph.end] && ts[ph.end] >= ts[ph.begin]) stats.gpuMs[ph.name] += double(ts[ph.end] - ts[ph.begin]) * 1e-6;
         }
     }
     phases_.clear();
+    subPhases_.clear();
+    openSub_.clear();
     tsNext_ = 0;
     openPhase_.clear();
 }
@@ -465,12 +488,17 @@ void Renderer::encodeOpaqueAndCount(CommandEncoder* e, StepSlot& s) {
         drawList(p, false);
         p->end();
     }
+    if (opt_.variant.noCount) return;   // the fused A-buffer resolve reports the depth complexity
     mark(e, "count");
     {
         ColorAttachment ca[1];
         ca[0].texture = count_;
         RenderPassDesc rp;
         rp.color = ca;
+        if (opt_.variant.early == TranspVariant::Early::Raster) {   // the occlusion test is the rasteriser's
+            rp.depth.texture = opDepth_;
+            rp.depth.readOnly = true;
+        }
         rp.label = "count";
         RenderPass* p = e->beginRenderPass(rp);
         p->setPipeline(pCount_);
@@ -660,11 +688,14 @@ void Renderer::encodeDual(CommandEncoder* e, StepSlot& s, uint32_t passes) {
 
 void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, bool perPixel) {
     mark(e, "peel");
-    const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : 4);
+    const uint64_t cells = uint64_t(opt_.width) * opt_.height * (perPixel ? 1 : 4) * (opt_.variant.slots ? 2 : 1);
     e->clearBuffer(abufHeads_, 0, cells * 4);
+    const bool fused = opt_.variant.fused;
+    if (fused) e->clearBuffer(edgeCounter_, 0, 16);   // [0] unresolved pixels, [1] max layers (nc)
     for (uint32_t b = 0; b < bands; ++b) {
         const uint32_t y0 = uint32_t(uint64_t(opt_.height) * b / bands), y1 = uint32_t(uint64_t(opt_.height) * (b + 1) / bands);
         e->clearBuffer(abufCounter_, 0, 16);
+        subMark(e, "build");
         {
             ColorAttachment dummy[1];
             dummy[0].texture = count_;
@@ -685,7 +716,37 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
             p->end();
         }
         e->copyBufferToBuffer(abufCounter_, 0, smallRead_, uint64_t(4 + b) * 4, 4);
-        {
+        subMark(e, "resolve");
+        if (opt_.variant.compute) {   // compute: 8 pixels x 4 samples per 32-lane group, rows y0..y1
+            BindGroup* band = csBandGroup(b, y0);
+            ComputePass* c = e->beginComputePass("abuf cs resolve");
+            c->setPipeline(pACs_);
+            c->setBindGroup(0, s.scene);
+            c->setBindGroup(1, gAResC_);
+            c->setBindGroup(2, gCs_);
+            c->setBindGroup(3, band);
+            c->dispatch((opt_.width + 7) / 8, y1 - y0, 1);
+            c->end();
+        } else if (fused) {   // the lists straight into the per-step 3D resolve's targets
+            ColorAttachment ca[5];
+            ca[0].texture = resOW_;
+            ca[1].texture = resS_;
+            ca[2].texture = resEdge_;
+            ca[3].texture = resEntity_;
+            ca[4].texture = resDepth_;
+            for (auto& a : ca) a.load = b == 0 ? LoadOp::DontCare : LoadOp::Load;
+            RenderPassDesc rp;
+            rp.color = ca;
+            rp.label = "abuf fused resolve";
+            RenderPass* p = e->beginRenderPass(rp);
+            p->setPipeline(pAFused_);
+            p->setBindGroup(0, s.scene);
+            p->setBindGroup(1, gARes_);
+            p->setBindGroup(2, gRes_);
+            p->setScissor(0, y0, opt_.width, y1 - y0);
+            p->draw(3);
+            p->end();
+        } else {
             ColorAttachment ca[3];
             ca[0].texture = accL_;
             ca[1].texture = accD_;
@@ -700,16 +761,19 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
             p->setBindGroup(0, s.scene);
             p->setBindGroup(1, gARes_);
             p->setScissor(0, y0, opt_.width, y1 - y0);
-            p->draw(3);
+            for (int k = getenv("S3_PROF_RESOLVE_REPEAT") ? atoi(getenv("S3_PROF_RESOLVE_REPEAT")) : 1; k > 0; --k) p->draw(3);   // profiling aid: N identical resolves
             p->end();
         }
     }
+    subMark(e, nullptr);
 }
 
 void Renderer::encodeResolveAndComposite(CommandEncoder* e, StepSlot& s) {
     mark(e, "resolve3d");
-    e->clearBuffer(edgeCounter_, 0, 16);
-    {
+    if (opt_.variant.fused) {
+        if (opt_.variant.noCount) e->copyBufferToBuffer(edgeCounter_, 4, smallRead_, 0, 4);
+    } else {
+        e->clearBuffer(edgeCounter_, 0, 16);
         ColorAttachment ca[5];
         ca[0].texture = resOW_;
         ca[1].texture = resS_;
@@ -838,12 +902,13 @@ bool Renderer::renderFrame(uint32_t frame, FrameOutput& out, FrameStats& stats) 
                 bool overflow = false;
                 for (uint32_t b = 0; b < stats.abufBands; ++b) {
                     total += r[4 + b];
-                    overflow |= r[4 + b] + 1 >= abufCapacity_;
+                    overflow |= abufSlotNodes_ + r[4 + b] + 1 >= abufCapacity_;
                 }
                 stats.maxDepthComplexity = std::max(stats.maxDepthComplexity, r[0]);
                 dev_->unmap(smallRead_);
                 if (!overflow) {
                     stats.abufNodes = std::max(stats.abufNodes, total);
+                    if (getenv("S3_DIAG_LISTS") && stats.abufBands == 1 && !opt_.variant.slots) diagLists();
                     break;
                 }
                 if (stats.abufBands * 2 > kMaxBands) {
