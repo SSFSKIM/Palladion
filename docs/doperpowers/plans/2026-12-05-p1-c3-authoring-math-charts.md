@@ -16,6 +16,7 @@ Terms. **Handle:** a Python object standing for one node of the scene. **Base va
 - [x] (2026-12-07) Buildability review (`doperpowers:adversarial-reviewer`) folded: fifteen findings, all taken; what moved is in that commit's message.
 - [x] (2026-12-07) Second, narrow review of `AD5`–`AD9` and `AD11` folded: captures are taken before activation; a group captures by its kind; a warp is a clip on geometry with its binding times stated; no bake reads what is not there yet; a glyph key binds within one request; shapes are paired on their base state; re-layout runs over a declared span. `V3` found the em of `MathTex` and `Text` (`AD4`). `V3` dispatched from d70cd6f.
 - [x] (2026-12-07) Delta check of those fixes folded, and reviewing stopped there: a `Succession` is a `Sequential` (a clip on part of an interval broke root `I3` and is withdrawn); two members of a lagged group on one object are a named difference; a glyph's shape key is computed by the producer under the base transform; a morph samples its source at its start before activation. `V3`'s ruling asked and given: a handle holds its core node (`AD2`).
+- [x] (2026-12-07) First landings: `V3`'s `AD12` classes (#36, daca0e5); `V2`'s trim, dash, shape key and spline in `cpp/curve` (#39, 3847863, carried by `K9`'s narration clip). `K9.b` imports `V3`'s classes.
 - [ ] Schema additions of `AD6`–`AD9` landed by the schema owner.
 - [ ] `V1`–`V3` on trunk (the engine additions and the SDK kernel).
 - [ ] `V4`–`V9` on trunk (the vocabulary).
@@ -43,6 +44,7 @@ Terms. **Handle:** a Python object standing for one node of the scene. **Base va
   - An expression reads constants, time, runtime inputs and its domain parameters. It cannot read another node or a track.
   - Layout poses are not interpolated between key poses. A time-varying plotted curve is realized again every frame under its certificate (6.2 ms for `t·sin t` on [0, 100]). A spring on a rotation runs per component.
   - `K3.c`'s `measure` job returns sizes only.
+  - The build runs five stages in order: validate, solve, resolve, bake, entity (`cpp/ir/src/build.cpp` at 3847863). Layout and typesetting are stages `K9` adds.
 - **Not available before `K9`:** a scene rendered end to end from the SDK. Tier 0's CPU mirror and the GPU renderer already run on snapshot fixtures (`K5`). Until `K9`, evidence is the Python suite, `pld-ir build`, `eval` and `snapshot` on emitted packages, C++ unit tests, snapshot fixtures through the CPU mirror, and goldens.
 
 ## Design
@@ -178,16 +180,16 @@ Root `I1`–`I3` and `I5` bind this child. The decisions below are what its chil
 
 ### AD12. The fixture vocabulary: shapes for `K9.b`
 
-`K9.b` builds only what its fixture needs. These are the shapes. Each file below has one writer at a time (ruling of the Phase 1 composite's session, 2026-12-07): if `V3`'s first pull request, which is exactly these classes, is on trunk when `K9.b` starts, `K9.b` imports them; otherwise `K9.b` writes the file and `V3` adopts it after `K9.b` lands. `C1` says which when `K9.b` starts.
+`K9.b` builds only what its fixture needs. These are the shapes. Each file below has one writer at a time (ruling of the Phase 1 composite's session, 2026-12-07): `V3`'s first pull request, which is exactly these classes, is on trunk (#36, daca0e5), so `K9.b` imports them (`C1`'s call) and `V3` stays the writer.
 
 | Class | Module | Constructor (keyword-only after `*`; every class also takes `key=`) | Lowers to |
 |---|---|---|---|
 | `Scene` | `timeline/scene.py` | `Scene(fps=60, *, background=BLACK, frame_height=8.0, aspect=Fraction(16, 9))`; `.add(*mobjects)`; `.timeline` | the core scene |
 | `MathTex` | `tex/mathtex.py` | `MathTex(*tex_strings, font_size=48, color=WHITE, engine="typst", arg_separator=" ")` | one core `Equation`, source the strings joined, em `font_size · 72 / (96 · 72.27)` (`AD4`), fill opacity 1, stroke width 0 |
 | `Text` | `text/text.py` | `Text(text, *, font_size=48, color=WHITE, font="", weight=NORMAL, slant=NORMAL)` | one core `Text`, em `font_size / 72` (`AD4`) |
-| `Flex`, `Grid` | `layout/containers.py` | `Flex(*children, direction="row", wrap=False, align="start", justify="start", gap=0.0, padding=0.0)`; `Grid(*children, columns, rows=0, column_gap=0.0, row_gap=0.0)` | the core containers |
+| `Flex`, `Grid` | `layout/containers.py` | `Flex(*children, direction="row", wrap=False, align="start", justify="start", gap=0.0, padding=0.0)`; `Grid(*children, columns, rows=0, column_gap=0.0, row_gap=0.0)` | the core containers. `wrap=True` wraps nothing yet: a container has no main-axis size in the schema and sizes to its content. `V8` designs that size and sends the diff; until then `K9`'s build warns on a wrap that cannot take effect |
 | `Axes` | `plot/axes.py` | `Axes(x_range=(-7, 7, 1), y_range=(-4, 4, 1), *, x_length=12.0, y_length=6.0, tips=True)`; `.c2p(x, y)`, `.p2c(point)`; `.plot(fn, x_range=None, *, samples=None, **style)` | a group of paths; `plot` traces `fn` to a core `ParametricCurve` in axis coordinates, and with `samples=n`, or when `fn` cannot be traced, samples it at build into a `SampledCurve` |
-| `Narration` | `narration/narration.py` | `scene.narrate(asset_id, text, **spec)` returns it; `.start`, `.end`, `.cue(word_or_phrase, occurrence=1)`; it is a timeline leaf | the speech request of `C1`'s `FD3`; cues from the lock directory's `trust: cue` words |
+| `Narration` | `narration/narration.py` | `scene.narrate(asset_id, text, **spec)` returns it; `.start`, `.end`, `.cue(word_or_phrase, occurrence=1)`; it is a timeline leaf | the speech request of `C1`'s `FD3`. Bound by the lock directory, it is a fixed leaf lasting the audio's length rounded up to the frame grid, and the package's `NarrationClip`; a cue is a constraint from the leaf's start at the word's offset rounded to a whole frame, read only from `trust: cue` words. Unbound, the build stops and lists the request |
 | `SpringTo` | `animation/spring.py` | `SpringTo(mobject, target, *, stiffness, damping, mass=1.0, run_time=(lo, hi))` | the core spring clip on translation |
 | `ParametricSurface` | `three_d/surface.py` | `ParametricSurface(fn, *, u_range=(0, 1), v_range=(0, 1), resolution=(32, 32), color=BLUE, metalness=0.0, roughness=0.5)` | the core `Surface` |
 | `InWorld` | `mobject/embed.py` | `InWorld(*children)`: a group drawn on a plane in the world, placed by its transform | a group with the planar embedding |
@@ -349,9 +351,9 @@ V0 (landed) ─► V1 engine: values ─┐
 | Child | Grain | Base SHA | Artifact | Status | Notes |
 |---|---|---|---|---|---|
 | `V0` | `direct` | pre-cut | `docs/doperpowers/ledgers/2026-12-05-p1-c3-coverage.md` | landed (0bcd121) | — |
-| `V1` | `spec` | 966033d | `docs/doperpowers/plans/2026-12-05-p1-c3-v1-engine-values.md` | dispatched | schema diff approved by the schema owner (ledger efee156) and by `C1` with five conditions on the head |
-| `V2` | `spec` | 966033d | `docs/doperpowers/plans/2026-12-05-p1-c3-v2-engine-paths.md` | dispatched | #39 (trim, dash, the shape key; 9e4b76f) slot asked; glyph nodes built, waiting on `V1`'s schema milestone |
-| `V3` | `spec` | d70cd6f | `docs/doperpowers/plans/2026-12-05-p1-c3-v3-sdk-kernel.md` | dispatched | #36 (the `AD12` classes, 8085744) on trunk at daca0e5; the narration compile ready on `c3/v3-narration-clip`, after `K9`'s clip |
+| `V1` | `spec` | 966033d | `docs/doperpowers/plans/2026-12-05-p1-c3-v1-engine-values.md` | dispatched | schema diff approved by the schema owner (ledger efee156) and by `C1` with five conditions on the head; #40 (the schema members) takes the version after the clip's; #43 (reads, trackers, ordered steps; 15de7d0) read by `C1`, lands after #40 and #42; captures and `ProgressClip` in progress; `K1.e` follows `C1`'s `K1.f` |
+| `V2` | `spec` | 966033d | `docs/doperpowers/plans/2026-12-05-p1-c3-v2-engine-paths.md` | dispatched | #39 (trim, dash, the shape key, spline) on trunk at 3847863; #42 (glyph nodes, 443b766) review-clean, lands after #40; path operations wait for #43; the morph's curve half in progress, its fixture set registered in `V2`'s report before the first run |
+| `V3` | `spec` | d70cd6f | `docs/doperpowers/plans/2026-12-05-p1-c3-v3-sdk-kernel.md` | dispatched | #36 (the `AD12` classes, 8085744) on trunk at daca0e5; the narration compile next in `C1`'s order now that `K9`'s clip is on trunk (3847863); the contract milestone in review |
 | `V4` | `direct` | — | — | not-dispatched | — |
 | `V5` | `spec` | — | — | not-dispatched | — |
 | `V6` | `spec` | — | — | not-dispatched | — |
