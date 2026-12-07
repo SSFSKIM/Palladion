@@ -1,0 +1,12 @@
+# C6's jobs: the materializer package (python/palladion_materializer/).
+#
+# The no-network suite, in the package's own uv environment (uv.lock); the
+# pinned uv and the prefix's ffmpeg/ffprobe come from tools/env. Real-call tests
+# (-m real) never run here: they need credentials and spend.
+
+[[job]]
+name = "materializer"
+hosts = ["mac", "linux"]
+run = "cd python/palladion_materializer && uv run --locked pytest -q -p no:cacheprovider"
+groups = ["premerge"]
+timeout = 30

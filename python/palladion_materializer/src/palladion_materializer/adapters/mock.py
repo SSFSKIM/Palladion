@@ -308,12 +308,13 @@ class MockAdapter:
 
 def _video(width: int, height: int, seconds: int, seed: bytes) -> bytes:
     colour = "0x" + seed[:3].hex()
+    # MPEG-4 part 2: the dependency prefix's FFmpeg is the LGPL build, with no H.264 software encoder.
     with tempfile.TemporaryDirectory(prefix="mock-video-") as d:
         out = Path(d) / "v.mp4"
         subprocess.run(
             [
                 "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c={colour}:s={width}x{height}:r=30:d={seconds}",
-                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:v", "mpeg4", "-pix_fmt", "yuv420p",
                 "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", str(out),
             ],
             check=True, capture_output=True,
