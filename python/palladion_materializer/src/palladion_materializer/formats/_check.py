@@ -16,6 +16,10 @@ from ..codes import MaterializerError
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$")
 SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 ID_MAX = 200
+# No id segment ends in ".json": the id is a path, and "x.json" is an entry file's own
+# name, so "gen/x" and "gen/x.json/y" would need one path to be a file and a directory.
+# Written so that it means the same in Python's re and ECMA-262 (the schemas use it).
+JSON_SEGMENT_RE = re.compile(r"\.json(?:/|(?![\s\S]))")
 BLOB_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CLIENT_ID_RE = re.compile(r"^pldn-[0-9a-f]{32}$")
 UTC_TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$")
@@ -89,6 +93,8 @@ class Checker:
         self.match(value, where, ID_RE, "a valid asset id (lowercase path segments of [a-z0-9._-])")
         if len(value) > ID_MAX:
             raise self.fail(where, f"asset id longer than {ID_MAX} characters")
+        if JSON_SEGMENT_RE.search(value):
+            raise self.fail(where, f"{value!r} has a segment ending in .json")
         return value
 
     def segment(self, value: Any, where: str) -> str:

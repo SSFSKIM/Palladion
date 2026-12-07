@@ -15,6 +15,8 @@ from palladion_materializer.formats import (
     validate_manifest,
     write_manifest,
 )
+from conftest import example_manifest_text
+
 from palladion_materializer.formats.capabilities import DEFAULT, ModelCapabilities
 
 B1 = "sha256:" + "11" * 32
@@ -25,6 +27,12 @@ def code_of(doc):
     with pytest.raises(MaterializerError) as e:
         validate_manifest(doc)
     return e.value.code
+
+
+def test_execution_document_example_validates():
+    """The example in C6-D6 is a valid manifest exactly as printed."""
+    doc = parse_manifest(example_manifest_text(), file="C6-D6 example")
+    assert [r["id"] for r in doc["requests"]] == ["narr/intro-010", "gen/planet-pushin", "gen/nebula-sketch", "gen/nebula"]
 
 
 def test_example_manifest_round_trips_byte_identically(manifest, tmp_path):
@@ -105,7 +113,7 @@ def test_float_literal_in_a_file(manifest):
 
 @pytest.mark.parametrize(
     "bad_id",
-    ["Narr/intro", "narr//intro", "narr/intro/", "/narr", ".hidden/x", "narr/.x", "narr intro", "narr/introé",
+    ["gen/planet.json/x", "gen/x.json", "x.json", "a.json/b/c", "Narr/intro", "narr//intro", "narr/intro/", "/narr", ".hidden/x", "narr/.x", "narr intro", "narr/introé",
      "a" * 201, "", 7, "narr\\intro"],
 )
 def test_bad_ids(manifest, bad_id):
@@ -114,7 +122,7 @@ def test_bad_ids(manifest, bad_id):
 
 
 def test_id_grammar_accepts():
-    for good in ["a", "narr/intro-010", "gen/planet.pushin_2", "a" * 200, "0/1/2"]:
+    for good in ["a", "narr/intro-010", "gen/planet.pushin_2", "a" * 200, "0/1/2", "gen/x.jsonl", "gen/json/x", "x.json5"]:
         doc = {"format": "palladion.requests/1", "project": "p", "scene": "s", "requests": [
             {"id": good, "kind": "speech", "spec": {"provider": "elevenlabs", "model": "eleven_flash_v2_5",
                                                      "voice": "v", "text": "t"}}]}

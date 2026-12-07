@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import copy
+import json
 import os
 from pathlib import Path
 
@@ -43,74 +43,21 @@ def _isolated_home(tmp_path, monkeypatch):
     return home
 
 
-SPEECH_REQUEST = {
-    "id": "narr/intro-010",
-    "kind": "speech",
-    "origin": {"file": "riemann.py", "line": 42},
-    "attempt_cap": 10,
-    "spec": {
-        "provider": "elevenlabs",
-        "model": "eleven_multilingual_v2",
-        "voice": "JBFqnCBsd6RMkjVDRZzb",
-        "text": "Here is a curve, the graph of f of x equals x squared.",
-        "language": "en",
-        "seed": 42,
-        "settings": {"stability": "0.5"},
-    },
-}
+EXECUTION_DOCUMENT = PACKAGE.parents[1] / "docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md"
 
-VIDEO_REQUEST = {
-    "id": "gen/planet-pushin",
-    "kind": "video",
-    "tier": "draft",
-    "origin": {"file": "riemann.py", "line": 118},
-    "renditions": {"draft": {"resolution": "480p"}, "final": {"resolution": "1080p"}},
-    "spec": {
-        "provider": "openrouter",
-        "model": "alibaba/wan-3.0",
-        "prompt": "The camera slowly pushes in toward the ringed planet.",
-        "duration_s": 5,
-        "aspect": [16, 9],
-        "audio": False,
-        "seed": 7,
-    },
-    "conditioning": [
-        {"role": "first_frame", "source": {"kind": "render", "frame": {}}},
-        {"role": "last_frame", "source": {"kind": "render", "frame": {}}},
-    ],
-}
 
-SKETCH_REQUEST = {
-    "id": "gen/nebula-sketch",
-    "kind": "image",
-    "tier": "draft",
-    "spec": {"provider": "openrouter", "model": "openai/gpt-image-2.6-flare", "prompt": "Rough nebula sketch."},
-}
+def example_manifest_text() -> str:
+    """C6-D6's example manifest: the first json block after the ``### C6-D6`` heading."""
+    text = EXECUTION_DOCUMENT.read_text()
+    section = text[text.index("\n### C6-D6") :]
+    start = section.index("```json\n") + len("```json\n")
+    return section[start : section.index("\n```", start)]
 
-IMAGE_REQUEST = {
-    "id": "gen/nebula",
-    "kind": "image",
-    "tier": "final",
-    "renditions": {"draft": {"quality": "low"}, "final": {"quality": "high"}},
-    "spec": {
-        "provider": "openrouter",
-        "model": "openai/gpt-image-2.6-sunburst",
-        "prompt": "Flat vector nebula background, no text.",
-        "aspect": [16, 9],
-        "background": "opaque",
-    },
-    "conditioning": [{"role": "reference", "source": {"kind": "asset", "id": "gen/nebula-sketch"}}],
-}
+
+_EXAMPLE = example_manifest_text()
 
 
 @pytest.fixture
 def manifest():
-    """C6-D6's example manifest, with the asset its image request is conditioned on."""
-    return copy.deepcopy(
-        {
-            "format": "palladion.requests/1",
-            "project": "calculus-series",
-            "scene": "riemann",
-            "requests": [SPEECH_REQUEST, VIDEO_REQUEST, SKETCH_REQUEST, IMAGE_REQUEST],
-        }
-    )
+    """C6-D6's example manifest, read from the execution document."""
+    return json.loads(_EXAMPLE)

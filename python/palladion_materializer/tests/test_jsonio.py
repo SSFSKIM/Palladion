@@ -12,11 +12,15 @@ def test_on_disk_form():
         "a": {"k": None, "j": True},
         "e": [],
         "m": [[1], "x"],
+        "f": {"frame": {}, "none": []},  # empty containers vacuously hold only scalars: inline
+        "g": [[], {}, 1],
     }
     assert dumps(doc) == (
         "{\n"
         '  "a": {"j": true, "k": null},\n'
         '  "e": [],\n'
+        '  "f": {"frame": {}, "none": []},\n'
+        '  "g": [[], {}, 1],\n'
         '  "m": [\n'
         "    [1],\n"
         '    "x"\n'

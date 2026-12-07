@@ -36,7 +36,9 @@ common = {
     "name": {"type": "string", "pattern": pattern(_check.SEGMENT_RE), "maxLength": 200,
              "description": "One lowercase path segment (project, scene)."},
     "asset_id": {"type": "string", "pattern": ID, "maxLength": 200,
-                 "description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key."},
+                 "not": {"pattern": _check.JSON_SEGMENT_RE.pattern},
+                 "description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key. "
+                                "No segment ends in .json."},
     "blob_id": {"type": "string", "pattern": BLOB},
     "utc_time": {"type": "string", "pattern": pattern(_check.UTC_TIME_RE)},
     "scalar": {"type": ["string", "integer", "boolean", "null"]},

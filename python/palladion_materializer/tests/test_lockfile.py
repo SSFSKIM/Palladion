@@ -157,6 +157,17 @@ def test_scan_errors_propagate(tmp_path):
         os.chmod(sub, 0o755)
 
 
+@pytest.mark.parametrize("bad", ["gen/planet.json/x", "gen/x.json"])
+def test_lock_paths_refuse_json_segments(tmp_path, bad):
+    lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
+    for call in (lambda: lock.write_asset(bad, video_entry()), lambda: lock.read_asset(bad),
+                 lambda: lock.write_import(bad, IMPORT)):
+        with pytest.raises(MaterializerError) as e:
+            call()
+        assert e.value.code == LOCK_INVALID
+    assert not (lock.path / "assets").exists() and not (lock.path / "imports").exists()
+
+
 def test_write_refuses_approval_of_another_blob(tmp_path):
     lock = LockDirectory.create(tmp_path / "s.lock", "p", "s")
     entry = video_entry()

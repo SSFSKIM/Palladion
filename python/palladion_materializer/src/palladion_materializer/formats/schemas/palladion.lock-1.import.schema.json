@@ -1,6 +1,12 @@
 {
   "$defs": {
-    "asset_id": {"description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key.", "maxLength": 200, "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(?![\\s\\S])", "type": "string"},
+    "asset_id": {
+      "description": "Stable asset id; also a path in the lock directory, a CLI argument and a remote key. No segment ends in .json.",
+      "maxLength": 200,
+      "not": {"pattern": "\\.json(?:/|(?![\\s\\S]))"},
+      "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*(?![\\s\\S])",
+      "type": "string"
+    },
     "blob_id": {"pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])", "type": "string"},
     "json": {
       "anyOf": [

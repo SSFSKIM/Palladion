@@ -1,7 +1,7 @@
 """The one on-disk JSON serializer (C6-D5), the strict reader, and canonical bytes.
 
-On disk: keys sorted, two-space indent, a container holding only scalars on one
-line, UTF-8 unescaped, trailing newline. No floats anywhere: fractional values are
+On disk: keys sorted, two-space indent, a container holding only scalars (an empty
+container counts as one) on one line, UTF-8 unescaped, trailing newline. No floats anywhere: fractional values are
 decimal strings, because float formatting is where canonical JSON breaks across
 writers. The reader accepts any well-formed JSON without floats, so any writer's
 output is readable; the library's own output round-trips byte for byte.
@@ -44,8 +44,19 @@ def _scalar(value: Any, path: str) -> str:
     raise JsonFormatError(path, f"unsupported type {type(value).__name__}")
 
 
-def _is_scalar(value: Any) -> bool:
+def _is_inline(value: Any) -> bool:
+    """A scalar, or an empty container (which vacuously holds only scalars)."""
+    if isinstance(value, (dict, list, tuple)):
+        return not value
     return isinstance(value, _SCALARS) and not isinstance(value, float)
+
+
+def _inline(value: Any, path: str) -> str:
+    if isinstance(value, dict):
+        return "{}"
+    if isinstance(value, (list, tuple)):
+        return "[]"
+    return _scalar(value, path)
 
 
 def _emit(value: Any, indent: str, path: str, out: list[str]) -> None:
@@ -56,10 +67,10 @@ def _emit(value: Any, indent: str, path: str, out: list[str]) -> None:
         keys = sorted(value)
         if not keys:
             out.append("{}")
-        elif all(_is_scalar(value[k]) for k in keys):
+        elif all(_is_inline(value[k]) for k in keys):
             out.append(
                 "{"
-                + ", ".join(f"{_scalar(k, path)}: {_scalar(value[k], f'{path}.{k}')}" for k in keys)
+                + ", ".join(f"{_scalar(k, path)}: {_inline(value[k], f'{path}.{k}')}" for k in keys)
                 + "}"
             )
         else:
@@ -73,8 +84,8 @@ def _emit(value: Any, indent: str, path: str, out: list[str]) -> None:
     elif isinstance(value, (list, tuple)):
         if not value:
             out.append("[]")
-        elif all(_is_scalar(v) for v in value):
-            out.append("[" + ", ".join(_scalar(v, f"{path}[{i}]") for i, v in enumerate(value)) + "]")
+        elif all(_is_inline(v) for v in value):
+            out.append("[" + ", ".join(_inline(v, f"{path}[{i}]") for i, v in enumerate(value)) + "]")
         else:
             inner = indent + "  "
             out.append("[\n")
