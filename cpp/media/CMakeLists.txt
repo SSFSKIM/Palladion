@@ -1,4 +1,44 @@
-# cpp/media/ — owner K7 (C1 FD2). A stub from K0: replace it freely; keep the
-# directory building with `pld_library` / `pld_test` (cmake/Palladion.cmake).
-pld_library(pld_media SOURCES media.cpp)
+# cpp/media/ — owner K7 (C1 FD2, FD12; contract Y11): FrameSink and its sinks. The hardware sink calls VideoToolbox on
+# macOS and NVENC through CUDA on Linux (both loaded from the system: the OS frameworks, the NVIDIA driver); the
+# software encoders and the MP4 container are the pinned ffmpeg binary run as a child process.
+set(_media_sources src/video.cpp src/process.cpp src/convert.cpp src/readback.cpp src/mux.cpp src/sink.cpp)
+if(APPLE)
+  list(APPEND _media_sources src/vt_sink.mm)
+endif()
+pld_library(pld_media SOURCES ${_media_sources} PUBLIC_DEPS pld_rhi DEPS pld_shaders_media)
+target_compile_options(pld_media PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+if(APPLE)
+  set_source_files_properties(src/vt_sink.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(pld_media PRIVATE "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo"
+    "-framework IOSurface" "-framework CoreFoundation" "-framework Foundation")
+else()
+  # NVENC's API and the CUDA driver API as FFmpeg's nv-codec-headers declare them (pinned in deps.lock), loaded at
+  # run time from the driver.
+  find_path(PLD_FFNVCODEC_INCLUDE ffnvcodec/nvEncodeAPI.h)
+  if(PLD_FFNVCODEC_INCLUDE)
+    target_sources(pld_media PRIVATE src/nvenc_sink.cpp)
+    target_include_directories(pld_media PRIVATE "${PLD_FFNVCODEC_INCLUDE}")
+    target_compile_definitions(pld_media PRIVATE PALLADION_MEDIA_NVENC=1)
+    set_source_files_properties(src/nvenc_sink.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
+    target_link_libraries(pld_media PRIVATE ${CMAKE_DL_LIBS})
+  else()
+    message(STATUS "cpp/media: no nv-codec-headers on the prefix path, so no NVENC sink")
+  endif()
+endif()
+
+# Without a GPU: the colour tags, the bitstream framing, the child process.
 pld_test(pld_media_test SOURCES tests/media_test.cpp DEPS pld_media)
+
+# encode-check (FD12's standing gate) and the GPU tests: run by the encode-check job (ci/jobs.d/k7.toml) through
+# tests/run_encode_check.sh, one process per backend under its validation. Not a ctest: it needs a GPU, its validation
+# environment, a hardware encoder and the pinned ffmpeg.
+pld_shader_library(pld_media_test_shaders NAMESPACE palladion::media::test_shaders SOURCES tests/sequence.slang)
+add_executable(pld_media_gpu_test tests/gpu_test.cpp tests/sequence.cpp)
+target_compile_options(pld_media_gpu_test PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+target_link_libraries(pld_media_gpu_test PRIVATE pld_media pld_media_test_shaders pld_reference GTest::gtest)
+
+# FD16's measurements: throughput and CPU time per frame of each sink (tools/run_bench.sh).
+add_executable(pld-media-bench tools/pld_media_bench.cpp tests/sequence.cpp)
+target_include_directories(pld-media-bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_compile_options(pld-media-bench PRIVATE -Wall -Wextra)
+target_link_libraries(pld-media-bench PRIVATE pld_media pld_media_test_shaders)

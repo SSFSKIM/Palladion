@@ -1,0 +1,122 @@
+// FrameSink: where the frame pipeline's finished frames go (C1 FD12; contract Y11, consumer K9).
+//
+// The renderer owns its frames, its encoders and its frame slots (FD7 rule 2). For each frame, in order, it records
+// the frame and then calls record() on the frame's last encoder with its final target; the sink records its own
+// passes behind the frame's (on both platforms a GPU conversion into the encoder's 4:2:0 layout) and, on the hardware
+// paths, the hand-off (FD7 rule 3). After Device::submit the renderer passes the serial to submitted(). finish() ends
+// the stream. One thread calls record, submitted and finish: the renderer's recording thread.
+//
+// The hand-off contract (FD12, binding; a broken rule corrupts frames and no API reports it):
+//  * Metal (VideoToolbox): the conversion writes the two planes of an IOSurface the encoder session's own pixel-buffer
+//    pool handed out, through textures imported once per surface and kept. The surface goes to the encoder only after
+//    the submission writing it has completed as observed on the CPU (Device::notifyCompleted), and is written again
+//    only when the pool hands it out again, which it does once the encoder has let go of it.
+//  * Vulkan (NVENC through CUDA): the conversion writes NV12 into a buffer whose memory is exported and imported once
+//    into CUDA; the submission ends by handing it off; CUDA waits on the exported completion timeline for that
+//    submission's serial before NVENC reads it. The buffer is taken back only after the encoder has returned that
+//    frame's bitstream and unmapped its input: the timeline proves the producer finished, not that the encoder did.
+//
+// The frame given to record() is the renderer's final target: single-sample RGBA8Unorm (or BGRA8Unorm) holding
+// sRGB-encoded values, with kTexSampled, of the sink's format's size. The sink only reads it, in the encoder record()
+// was given.
+#pragma once
+
+#include "palladion/media/video.h"
+#include "palladion/rhi/rhi.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace palladion::media {
+
+struct SinkStats {
+    uint64_t frames = 0;          // frames delivered to the consumer (encoder or callback)
+    uint64_t cpuFrameBytes = 0;   // bytes of frame data the sink read on the CPU (0 on the hardware paths)
+    uint64_t bitstreamBytes = 0;  // encoded bytes written (hardware sinks)
+    uint64_t surfaces = 0;        // encoder surfaces or buffers the sink imported or exported, each once
+    uint64_t surfacesReleased = 0;  // of those, released again because the encoder's pool let go of them
+    uint64_t encoderFlushes = 0;    // times the encoder held `depth` frames and was told to finish them
+};
+
+class FrameSink {
+public:
+    virtual ~FrameSink() = default;
+    virtual const VideoFormat& format() const = 0;
+    // Records the sink's work on the frame's final target into `enc`, the frame's last encoder (Queue::Main). False,
+    // with the reason in error(), when it cannot; the frame is then not delivered.
+    virtual bool record(rhi::CommandEncoder& enc, rhi::Texture& finalTarget) = 0;
+    // The serial Device::submit returned for that encoder. Never blocks unless the sink must wait for its consumer.
+    virtual void submitted(rhi::SubmitSerial) = 0;
+    // Delivers every frame recorded, closes the output and releases what the sink holds of the device. False if any
+    // frame or the output failed. The sink takes nothing more afterwards.
+    virtual bool finish() = 0;
+    virtual SinkStats stats() const = 0;
+    virtual std::string error() const = 0;
+};
+
+// Test-only faults, each breaking one rule of the hand-off contract on purpose: encode-check's negative controls
+// (FD12), which it must catch. Like rhi::SyncMode's controls, never set outside a test.
+enum class SinkFault : uint8_t {
+    None,
+    // Metal: the surface goes to the encoder at submit, before the submission has completed; the encoder is made to
+    // read it at once (VTCompressionSessionCompleteFrames).
+    HandOffBeforeCompletion,
+    // Metal: one surface for every frame, taken back once its hand-off completed rather than when the pool hands it
+    // out again, and written while the encoder still holds the previous frame (whose encode waits until then).
+    ReuseBeforeRelease,
+    // Vulkan: NVENC reads the buffer with no wait on the completion timeline.
+    DropEncoderWait,
+    // Vulkan: one buffer for every frame, taken back once the timeline passed rather than when the encoder released
+    // it, and written while the encoder still holds the previous frame (whose encode waits until then).
+    TakeBackBeforeRelease,
+};
+
+struct HardwareSinkOptions {
+    VideoFormat format;
+    std::string output;               // the MP4 file written (HEVC Main, 8-bit, 4:2:0, kVideoTags)
+    std::string ffmpeg = "ffmpeg";    // the pinned binary (tools/env puts it on PATH), run as the muxer
+    uint32_t keyframeInterval = 0;    // frames between key frames (0: two seconds)
+    double quality = 0.8;             // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]
+    uint32_t qp = 20;                 // NVENC's constant QP
+    // The most frames given to the sink and not yet returned by the encoder; record() waits beyond it, so the
+    // encoder's queue and the surfaces behind it stay bounded when the renderer outruns the encoder. VideoToolbox's
+    // frame delay and the ring of NVENC's exported buffers are sized from it.
+    uint32_t depth = 8;
+    SinkFault fault = SinkFault::None;
+};
+// HEVC in MP4 through the platform's hardware encoder, zero-copy: VideoToolbox on a Metal device, NVENC through CUDA on
+// a Vulkan device with external memory. Null, with the reason in *error, where the device or host has neither.
+std::unique_ptr<FrameSink> createHardwareSink(rhi::Device&, const HardwareSinkOptions&, std::string* error = nullptr);
+
+// The layout a readback delivers.
+enum class FrameLayout : uint8_t {
+    Nv12,   // the GPU conversion's NV12, tightly packed (width bytes a row)
+    Rgba8,  // the final target's texels as stored, tightly packed (4 x width bytes a row)
+};
+
+struct ReadbackSinkOptions {
+    VideoFormat format;
+    std::string output;               // the file written by ffmpeg
+    std::string ffmpeg = "ffmpeg";
+    // The ffmpeg encoder and its options for the NV12 frames read back; empty: FFV1 (lossless; output in Matroska).
+    std::vector<std::string> codecArgs;
+    uint32_t buffers = 4;             // readback buffers in rotation (more than the frames in flight)
+};
+// Frames read back as NV12 and fed to the ffmpeg binary over a pipe: FFV1, the lossless path, by default.
+std::unique_ptr<FrameSink> createReadbackSink(rhi::Device&, const ReadbackSinkOptions&, std::string* error = nullptr);
+
+struct RawSinkOptions {
+    VideoFormat format;
+    FrameLayout layout = FrameLayout::Nv12;
+    // Called with each frame's bytes, in frame order, on the recording thread; the span is valid during the call.
+    std::function<void(uint64_t frame, std::span<const uint8_t> bytes)> deliver;
+    uint32_t buffers = 4;
+};
+// Frames read back for tests (the sources encode-check compares decoded frames with) and for bit-identity checks.
+std::unique_ptr<FrameSink> createRawSink(rhi::Device&, const RawSinkOptions&, std::string* error = nullptr);
+
+}  // namespace palladion::media

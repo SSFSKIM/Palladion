@@ -1,0 +1,407 @@
+// encode-check (C1 FD12, binding standing gate) and the sinks' GPU tests. Every stream a sink encodes is decoded with
+// the pinned ffmpeg and each frame compared with its source by K4's comparator (FD15's decode rows: the profiles
+// decode, decode-scene and lossless), with one and with three frames in flight. The negative controls each break one
+// rule of the hand-off contract with the GPU work deliberately delayed, and the check must catch every one.
+//
+//   pld_media_gpu_test --backend metal|vulkan --out DIR [--no-validation] [gtest flags]
+//
+// One process per backend, under its validation (Metal reads MTL_DEBUG_LAYER and MTL_SHADER_VALIDATION when the
+// process starts; tests/run_encode_check.sh sets them), with zero backend errors. Results, one JSON object a line, go
+// to DIR/<backend>/encode-check.jsonl; encoded files go to DIR/<backend>/. Without a device the tests skip, unless
+// PALLADION_REQUIRE_GPU=1; without a hardware encoder they fail when PALLADION_REQUIRE_HARDWARE_ENCODER=1.
+#include "palladion/media/process.h"
+#include "palladion/media/sink.h"
+#include "palladion/reference/compare.h"
+#include "palladion/rhi/frames.h"
+#include "sequence.h"
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+namespace {
+
+using namespace palladion;
+using namespace palladion::media;
+namespace ref = palladion::reference;
+using rhi::Device;
+
+struct Run {
+    rhi::Backend backend = rhi::Backend::Vulkan;
+    std::string out;  // DIR/<backend>
+    bool validation = true;
+    std::unique_ptr<Device> dev;
+    std::atomic<uint32_t> errors{0};
+} g;
+
+bool envIs(const char* name) {
+    const char* v = std::getenv(name);
+    return v && std::strcmp(v, "1") == 0;
+}
+
+std::unique_ptr<Device> makeDevice(rhi::SyncMode sync) {
+    rhi::DeviceOptions o;
+    o.validation = g.validation;
+    o.sync = sync;
+    o.onError = [](const char* m) {
+        if (g.errors++ < 50) std::fprintf(stderr, "[backend error] %s\n", m);
+    };
+    return rhi::createDevice(g.backend, o);
+}
+
+void record(const std::string& json) {
+    std::ofstream(g.out + "/encode-check.jsonl", std::ios::app) << json << "\n";
+}
+
+// The sequence encode-check uses: 60 frames, small enough that the nearest-source search over every source is quick.
+constexpr uint32_t kW = 640, kH = 360, kFrames = 60;
+const VideoFormat kHardware{kW, kH, {30000, 1001}};  // a rational rate, the usual case of NTSC-derived video
+const VideoFormat kLossless{kW, kH, {60, 1}};
+
+// Feeds the sequence's frames through `sink` with `inFlight` frames in flight, each delayed by `delay` chain steps.
+bool feed(Device& d, FrameSink& sink, uint32_t inFlight, uint32_t delay, std::string* why) {
+    handoff::Sequence seq(d, sink.format().width, sink.format().height);
+    if (!seq.ok()) {
+        *why = seq.error;
+        return false;
+    }
+    {
+        rhi::FrameSlots slots(d, inFlight);
+        for (uint32_t f = 0; f < kFrames; ++f) {
+            const uint32_t slot = slots.acquire();
+            rhi::CommandEncoder* enc = d.beginCommands();
+            rhi::Texture* target = seq.record(*enc, f, delay);
+            const bool ok = target && sink.record(*enc, *target);
+            const rhi::SubmitSerial s = d.submit(enc);
+            if (ok) sink.submitted(s);
+            slots.release(slot, s);
+            if (!ok) {
+                *why = "frame " + std::to_string(f) + ": " + sink.error();
+                return false;
+            }
+        }
+    }
+    if (!sink.finish()) {
+        *why = sink.error();
+        return false;
+    }
+    return true;
+}
+
+// The sequence's frames as a raw sink reads them back, concatenated.
+std::vector<uint8_t> rawFrames(Device& d, FrameLayout layout, uint32_t inFlight) {
+    std::vector<uint8_t> all;
+    RawSinkOptions o;
+    o.format = kLossless;
+    o.layout = layout;
+    o.deliver = [&](uint64_t, std::span<const uint8_t> b) { all.insert(all.end(), b.begin(), b.end()); };
+    std::string why;
+    auto sink = createRawSink(d, o, &why);
+    if (!sink || !feed(d, *sink, inFlight, 0, &why)) ADD_FAILURE() << "raw sink: " << why;
+    if (sink) EXPECT_EQ(sink->stats().cpuFrameBytes, all.size());
+    return all;
+}
+
+std::string writeFile(const std::string& name, const std::vector<uint8_t>& bytes) {
+    const std::string path = g.out + "/" + name;
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    return path;
+}
+
+// ffprobe's view of the video stream, as key=value.
+std::map<std::string, std::string> probe(const std::string& file) {
+    const RunResult r = run("ffprobe", {"-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                                        "stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,"
+                                        "nb_read_frames,color_range,color_space,color_transfer,color_primaries,time_base",
+                                        "-of", "default=noprint_wrappers=1", file});
+    EXPECT_EQ(r.status, 0) << r.err;
+    std::map<std::string, std::string> m;
+    std::istringstream in(r.out);
+    for (std::string line; std::getline(in, line);)
+        if (auto eq = line.find('='); eq != std::string::npos) m[line.substr(0, eq)] = line.substr(eq + 1);
+    return m;
+}
+
+// The stream's frame-rate, count and tag checks the acceptance asks for (FD12, K7).
+void expectStream(const std::string& file, const VideoFormat& f, const char* codec) {
+    auto m = probe(file);
+    EXPECT_EQ(m["codec_name"], codec) << file;
+    EXPECT_EQ(m["width"], std::to_string(f.width));
+    EXPECT_EQ(m["height"], std::to_string(f.height));
+    EXPECT_EQ(m["pix_fmt"], "yuv420p");
+    EXPECT_EQ(m["r_frame_rate"], f.rate.str());
+    EXPECT_EQ(m["avg_frame_rate"], f.rate.str());
+    EXPECT_EQ(m["nb_read_frames"], std::to_string(kFrames));
+    EXPECT_EQ(m["color_primaries"], kVideoTags.primariesName);
+    EXPECT_EQ(m["color_transfer"], kVideoTags.transferName);
+    EXPECT_EQ(m["color_space"], kVideoTags.matrixName);
+    EXPECT_EQ(m["color_range"], kVideoTags.rangeName);
+    if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], "Main");
+}
+
+// The decoded frames, as NV12, concatenated.
+std::vector<ref::YuvFrame> decode(const std::string& file) {
+    const std::string raw = file + ".nv12";
+    const RunResult r = run("ffmpeg", {"-v", "error", "-y", "-i", file, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "nv12", raw});
+    EXPECT_EQ(r.status, 0) << r.err;
+    auto frames = ref::read_yuv_frames(raw, kW, kH, ref::YuvLayout::NV12);
+    std::filesystem::remove(raw);
+    return frames;
+}
+
+// Presentation times: the decoded stream's frames (pts in its time base), and the sources' i / rate.
+std::string decodedTimestamps(const std::string& file) {
+    const RunResult r = run("ffprobe", {"-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts:stream=time_base",
+                                        "-of", "csv=p=0", file});
+    EXPECT_EQ(r.status, 0) << r.err;
+    std::istringstream in(r.out);
+    std::vector<std::string> pts;
+    std::string base;
+    for (std::string line; std::getline(in, line);) {
+        if (line.empty()) continue;
+        if (line.find('/') != std::string::npos) base = line;
+        else pts.push_back(line);
+    }
+    std::string text;
+    for (const std::string& p : pts) text += p + " " + base + "\n";
+    const std::string path = file + ".pts";
+    std::ofstream(path) << text;
+    return path;
+}
+std::string sourceTimestamps(const VideoFormat& f) {
+    std::string text;
+    for (uint32_t i = 0; i < kFrames; ++i) text += std::to_string(uint64_t(i) * f.rate.den) + "/" + std::to_string(f.rate.num) + "\n";
+    const std::string path = g.out + "/sources.pts";
+    std::ofstream(path) << text;
+    return path;
+}
+
+struct Judged {
+    bool pass = false;
+    ref::DecodeCompare d;
+    ref::Verdict verdict;
+    uint32_t wrong = 0;  // frames with a plane under 35 dB or nearer another frame's source
+    std::string summary() const {
+        std::string s;
+        for (const auto& c : verdict.checks) s += (c.pass ? "  pass: " : "  FAIL: ") + c.name + " " + c.detail + "\n";
+        return s;
+    }
+};
+
+// Judges decoded frames against their sources by one of FD15's decode profiles.
+Judged judge(const std::vector<ref::YuvFrame>& sources, const std::vector<ref::YuvFrame>& decoded, const std::string& profile,
+             const std::string& srcTs = {}, const std::string& decTs = {}) {
+    Judged j;
+    j.d = ref::decode_compare(sources, decoded, profile == "decode");
+    if (!srcTs.empty()) {
+        const auto a = ref::read_timestamps(srcTs), b = ref::read_timestamps(decTs);
+        j.d.timestamps_equal = a == b && a.size() == j.d.source_frames && b.size() == j.d.decoded_frames;
+    }
+    ref::apply_decode_profile(profile, j.d, j.verdict);
+    j.pass = j.verdict.pass();
+    for (size_t i = 0; i < j.d.frames.size(); ++i) {
+        const auto& f = j.d.frames[i];
+        bool bad = false;
+        for (int p = 0; p < 3; ++p) {
+            bad |= f.plane_psnr_db[p] && *f.plane_psnr_db[p] < 35.0;
+            bad |= j.d.searched && f.nearest_source[p] != i;
+        }
+        j.wrong += bad;
+    }
+    j.wrong += uint32_t(j.d.source_frames > j.d.decoded_frames ? j.d.source_frames - j.d.decoded_frames : 0);
+    return j;
+}
+
+std::vector<ref::YuvFrame> asFrames(const std::vector<uint8_t>& nv12, const std::string& name) {
+    return ref::read_yuv_frames(writeFile(name, nv12), kW, kH, ref::YuvLayout::NV12);
+}
+
+std::string psnr(const Judged& j) { return j.d.min_plane_psnr_db ? std::to_string(*j.d.min_plane_psnr_db) : "\"identical\""; }
+
+class Encode : public ::testing::Test {
+protected:
+    void SetUp() override {
+        if (!g.dev) {
+            if (envIs("PALLADION_REQUIRE_GPU")) FAIL() << "no " << rhi::backendName(g.backend) << " device, and PALLADION_REQUIRE_GPU=1";
+            GTEST_SKIP() << "no device";
+        }
+        errorsBefore_ = g.errors.load();
+    }
+    void TearDown() override {
+        if (g.dev) EXPECT_EQ(g.errors.load() - errorsBefore_, 0u) << "backend errors during the test (zero-error rule)";
+    }
+    Device& dev() { return *g.dev; }
+    bool hardware() {
+        const rhi::Caps& c = dev().caps();
+        if (c.backend == rhi::Backend::Metal ? c.externalImages : c.externalMemory) return true;
+        if (envIs("PALLADION_REQUIRE_HARDWARE_ENCODER")) ADD_FAILURE() << "no hand-off on this device, and PALLADION_REQUIRE_HARDWARE_ENCODER=1";
+        return false;
+    }
+    const std::vector<ref::YuvFrame>& sources() {
+        static std::vector<ref::YuvFrame> s;
+        if (s.empty()) s = asFrames(rawFrames(dev(), FrameLayout::Nv12, 1), "sources.nv12");
+        return s;
+    }
+    // The hardware sink's stream with `fault`, `inFlight` frames in flight and `delay` chain steps a frame, judged.
+    Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay) {
+        HardwareSinkOptions o;
+        o.format = kHardware;
+        o.output = g.out + "/" + name + ".mp4";
+        o.fault = fault;
+        std::string why;
+        auto sink = createHardwareSink(dev(), o, &why);
+        if (!sink) {
+            ADD_FAILURE() << why;
+            return {};
+        }
+        const bool fed = feed(dev(), *sink, inFlight, delay, &why);
+        EXPECT_TRUE(fed) << why;
+        const SinkStats st = sink->stats();
+        sink.reset();
+        EXPECT_EQ(st.cpuFrameBytes, 0u) << "frame bytes crossed to the CPU on the hardware path";
+        EXPECT_EQ(st.frames, kFrames);
+        if (!fed) return {};
+        const bool control = fault != SinkFault::None;
+        const auto decoded = decode(o.output);
+        Judged j = control ? judge(sources(), decoded, "decode")
+                           : judge(sources(), decoded, "decode-scene", sourceTimestamps(kHardware), decodedTimestamps(o.output));
+        if (!control) {
+            Judged order = judge(sources(), decoded, "decode");
+            for (const auto& c : order.verdict.checks) j.verdict.checks.push_back(c);
+            j.pass = j.pass && order.pass;
+            j.wrong = std::max(j.wrong, order.wrong);
+            expectStream(o.output, kHardware, "hevc");
+        }
+        record("{\"case\": \"" + name + "\", \"backend\": \"" + rhi::backendName(dev().caps().backend) +
+               "\", \"in_flight\": " + std::to_string(inFlight) + ", \"delay_steps\": " + std::to_string(delay) +
+               ", \"frames\": " + std::to_string(kFrames) + ", \"frames_wrong\": " + std::to_string(j.wrong) +
+               ", \"min_plane_psnr_db\": " + psnr(j) + ", \"pass\": " + (j.pass ? "true" : "false") +
+               ", \"cpu_frame_bytes\": " + std::to_string(st.cpuFrameBytes) + ", \"surfaces\": " + std::to_string(st.surfaces) +
+               ", \"surfaces_released\": " + std::to_string(st.surfacesReleased) +
+               ", \"encoder_flushes\": " + std::to_string(st.encoderFlushes) +
+               ", \"bitstream_bytes\": " + std::to_string(st.bitstreamBytes) + "}");
+        std::filesystem::remove(o.output + ".pts");
+        return j;
+    }
+
+private:
+    uint32_t errorsBefore_ = 0;
+};
+
+// FD7: a path under derived synchronisation with frames in flight gives oracle mode's bytes.
+TEST_F(Encode, RawFramesAreIdenticalInFlightAndUnderTheOracle) {
+    const auto nv12 = rawFrames(dev(), FrameLayout::Nv12, 1);
+    ASSERT_EQ(nv12.size(), uint64_t(kFrames) * kW * kH * 3 / 2);
+    EXPECT_EQ(rawFrames(dev(), FrameLayout::Nv12, 3), nv12) << "three frames in flight";
+    const auto rgba = rawFrames(dev(), FrameLayout::Rgba8, 3);
+    ASSERT_EQ(rgba.size(), uint64_t(kFrames) * kW * kH * 4);
+    auto oracle = makeDevice(rhi::SyncMode::Oracle);
+    ASSERT_TRUE(oracle);
+    EXPECT_EQ(rawFrames(*oracle, FrameLayout::Nv12, 1), nv12) << "oracle mode";
+    EXPECT_EQ(rawFrames(*oracle, FrameLayout::Rgba8, 1), rgba) << "oracle mode";
+}
+
+// Every frame of the sequence differs from every other in every plane, so the nearest-source check can decide.
+TEST_F(Encode, TheSequenceSeparatesEveryFrame) {
+    const Judged j = judge(sources(), sources(), "decode");
+    EXPECT_TRUE(j.d.all_nearest_own);
+    double closest = 1e300;
+    for (const auto& f : j.d.frames)
+        for (double m : f.best_other_mse) closest = std::min(closest, m);
+    record("{\"case\": \"sequence\", \"closest_other_source_mse\": " + std::to_string(closest) + "}");
+    // 35 dB allows a plane an MSE of 255^2 / 10^3.5 = 20.6; the nearest other source is to be several times further.
+    EXPECT_GT(closest, 4 * 255.0 * 255.0 / std::pow(10.0, 3.5)) << "two frames of the sequence are too alike in a plane";
+}
+
+TEST_F(Encode, TheHardwareSinkDecodesToItsSources) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    for (uint32_t inFlight : {1u, 3u}) {
+        const Judged j = hardwareRun("hardware-" + std::to_string(inFlight), SinkFault::None, inFlight, 0);
+        EXPECT_TRUE(j.pass) << inFlight << " in flight:\n" << j.summary();
+    }
+    // The controls' conditions with the contract kept: the delay alone breaks nothing.
+    const Judged j = hardwareRun("hardware-3-delayed", SinkFault::None, 3, handoff::Sequence(dev(), kW, kH).delaySteps());
+    EXPECT_TRUE(j.pass) << "delayed, 3 in flight:\n" << j.summary();
+}
+
+TEST_F(Encode, TheReadbackSinkIsLossless) {
+    for (uint32_t inFlight : {1u, 3u}) {
+        ReadbackSinkOptions o;
+        o.format = kLossless;
+        o.output = g.out + "/readback-" + std::to_string(inFlight) + ".mkv";
+        std::string why;
+        auto sink = createReadbackSink(dev(), o, &why);
+        ASSERT_TRUE(sink) << why;
+        ASSERT_TRUE(feed(dev(), *sink, inFlight, 0, &why)) << why;
+        EXPECT_EQ(sink->stats().cpuFrameBytes, uint64_t(kFrames) * kW * kH * 3 / 2);
+        sink.reset();
+        expectStream(o.output, kLossless, "ffv1");
+        const Judged j = judge(sources(), decode(o.output), "lossless");
+        EXPECT_TRUE(j.pass) << inFlight << " in flight:\n" << j.summary();
+        record("{\"case\": \"readback-" + std::to_string(inFlight) + "\", \"backend\": \"" +
+               rhi::backendName(dev().caps().backend) + "\", \"bit_exact\": " + (j.d.bit_exact ? "true" : "false") + "}");
+    }
+}
+
+// FD12's negative controls, each with the GPU work delayed: every one must fail the decode check.
+TEST_F(Encode, EveryNegativeControlIsCaught) {
+    if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    const bool metal = dev().caps().backend == rhi::Backend::Metal;
+    const std::pair<const char*, SinkFault> controls[] = {
+        metal ? std::pair{"control-hand-off-before-completion", SinkFault::HandOffBeforeCompletion}
+              : std::pair{"control-dropped-encoder-wait", SinkFault::DropEncoderWait},
+        metal ? std::pair{"control-surface-reused-before-release", SinkFault::ReuseBeforeRelease}
+              : std::pair{"control-taken-back-before-release", SinkFault::TakeBackBeforeRelease},
+    };
+    const uint32_t delay = handoff::Sequence(dev(), kW, kH).delaySteps();
+    for (const auto& [name, fault] : controls)
+        for (uint32_t inFlight : {1u, 3u}) {
+            const Judged j = hardwareRun(std::string(name) + "-" + std::to_string(inFlight), fault, inFlight, delay);
+            EXPECT_FALSE(j.pass) << name << ", " << inFlight << " in flight: the decode check passed, so it did not see the fault";
+            EXPECT_GT(j.wrong, 0u) << name;
+            std::printf("[ control  ] %s, %u in flight: %u of %u frames wrong\n", name, inFlight, j.wrong, kFrames);
+        }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    ::testing::InitGoogleTest(&argc, argv);
+    std::string backend = "vulkan", out = "encode-check-out";
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--backend" && i + 1 < argc) backend = argv[++i];
+        else if (a == "--out" && i + 1 < argc) out = argv[++i];
+        else if (a == "--no-validation") g.validation = false;
+        else {
+            std::fprintf(stderr, "usage: pld_media_gpu_test --backend metal|vulkan --out DIR [--no-validation]\n");
+            return 2;
+        }
+    }
+    if (backend != "metal" && backend != "vulkan") return 2;
+    g.backend = backend == "metal" ? rhi::Backend::Metal : rhi::Backend::Vulkan;
+    g.out = out + "/" + backend;
+    std::filesystem::create_directories(g.out);
+    std::filesystem::remove(g.out + "/encode-check.jsonl");
+    g.dev = makeDevice(rhi::SyncMode::Derived);
+    if (g.dev) {
+        const rhi::Caps& c = g.dev->caps();
+        std::printf("device: %s %s, driver %s, validation %s\n", rhi::backendName(c.backend), c.adapter.c_str(),
+                    c.driverVersion.c_str(), c.validation ? "on" : "off");
+        if (g.validation && !c.validation) {
+            std::fprintf(stderr, "validation was asked for and is not active (Metal: MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1)\n");
+            return 1;
+        }
+    }
+    const int rc = RUN_ALL_TESTS();
+    g.dev.reset();
+    return rc;
+}
