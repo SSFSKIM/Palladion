@@ -120,10 +120,11 @@ void exprInterpret(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     if (i >= gExpr.job[kJobCount]) return;
     Sample sm = sampleOf(i, step);
+    // Not zeroed: a tape writes every register (all three channels) before it reads it, and
+    // zeroing 3 x kRegs floats per thread cost more than the evaluation itself (a pass over
+    // 768 bytes of thread memory per sample).
     float rv[kRegs], ra[kRegs], rb[kRegs];
     uint counter[kCounters];
-    for (uint r = 0; r < kRegs; ++r) { rv[r] = 0.0; ra[r] = 0.0; rb[r] = 0.0; }
-    for (uint c = 0; c < kCounters; ++c) counter[c] = 0u;
     float3 P = float3(0.0), Pu = float3(0.0), Pv = float3(0.0);
     uint n = gExpr.aux[0];
     uint pc = 1u;
