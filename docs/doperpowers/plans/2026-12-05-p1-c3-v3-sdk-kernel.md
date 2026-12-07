@@ -9,7 +9,8 @@ When `V3` is on trunk, every other child of `C3` writes its classes in one set o
 ## Progress
 
 - [x] (2026-12-07) M1 — the fixture vocabulary of `AD12` (its own small pull request): review-clean at 8085744 on `c3/v3-sdk-kernel` after three rounds at `high`, waiting for its landing slot. Handles are has-a (`AD2` as revised); two item-relative-pin timing cases shipped as known (M3, below).
-- [ ] M2 — the contract `Z4`: handles, values, paths, theme, rate functions, placement; the golden format `Z5`.
+- [x] (2026-12-07) M2 — the contract `Z4`: handles, values, paths, theme, rate functions, placement; the golden format `Z5`. Review-clean at b5d60df after six rounds at `high`, then merged with trunk and with the narration compile (#45). `Z4` as built is under M2 below.
+- [x] (2026-12-07) The narration compile (`AD5`) on `K9`'s clip: #45, head 3b41183, review-clean.
 - [ ] M3 — the timeline: the compile of `AD5`, `.animate`, trackers, live reads.
 - [ ] M4 — guards, the idiom table, the export list; whole-branch review at `high`.
 
@@ -32,6 +33,13 @@ When `V3` is on trunk, every other child of `C3` writes its classes in one set o
   - *A path's base state* is Manim's control points as a constant n×3 array plus a translation that may be an `Expr` (the node's `translation`): an affine base edit with a constant linear part transforms the points and maps the translation; a linear part that is an expression on a path is refused with a message naming the expression-path form (`AD6`, `V1`) until that lands. Reads reduce points plus translation, so they are numbers for constants and expressions otherwise (`AD3`).
   - *A typeset handle* (`MathTex`, `Text`) measures its ink box through a provider interface the handle asks at first need (a read, a placement, or the hand-over, since Manim centres it at construction); its base affine is composed into the node's translation, rotation and scale. The default provider is the daemon's `measure` once `K9` wires the client; until then, and in unit tests, a provider of recorded boxes stands in, and asking with none raises naming what to set.
 - **Goldens to add:** placement and reads (`place`, `read` families) on a registered set of shapes and parameters within 1e-9, the bowed cubic among them; the em mappings of `MathTex` and `Text` (`AD4`).
+- **`Z4` as built (b5d60df):**
+  - *Bases.* A handle class subclasses one of four. `VMobject`: it makes its core `Path` node, takes its style defaults and `key=` through `super().__init__` (a value not given is the current theme's), and builds its points in `generate_points()` or after `super().__init__` with the path methods. Internally it uses `_set_points`, `_append_points` and `_clear_points`, because Manim's public names are `MANIM_IDIOM` rows in M4. `Mobject(node)` wraps a core node whose geometry is the build's. `Typeset` is a node whose ink box comes from the measure provider. `Owner(node, *members)` is a core group whose members' nodes become its children; `RIGID=False` gives a grouping owner whose edits pass to its members. A handle a class generates is keyed `child_key(role)`.
+  - *Family.* `submobjects` changes only through the family methods, which all go through one membership path (`membership.py`). The family is live, as in Manim: membership is settled whole from the handles at every change and at hand-over, before any hook reads parentage. A node reached through several owners belongs to its innermost owner, and owner geometry reads follow that same rule.
+  - *Placement and reads* (`placement.py`) run on four primitives that a subclass overrides only for geometry of a new kind: `_point_groups(anchors)`, `_shift_own`, `_affine_own(func, L, about)` and `_geometry_children`. Class flags choose Manim's point sets: anchors for `VMobject`, `VGroup` and typeset, every point for `Group` and `Mobject`. Reads observe the node's current transform; an edit folds it into the points.
+  - *Measurement.* `set_measure_provider(p)` takes an object with one method per question. `p.ink_box(TypesetRequest)` is the only one so far. `RecordedBoxes` serves tests.
+  - *Not yet available* (refused, worded as not yet): `SpringTo` on a collection or on a handle whose members have nodes of their own (`V5` gives it one shared displacement); a control-point edit reaching glyph outlines (the engine's warp, `AD8`).
+  - *Frame.* The theme holds the frame. A `Scene` frame argument that differs from the current theme's raises, naming how to set the theme's frame.
 
 ### M3 — the timeline (`AD5`)
 
@@ -40,7 +48,8 @@ When `V3` is on trunk, every other child of `C3` writes its classes in one set o
 - **Scope boundary:** the animation base class and the composition classes only; every other animation is `V5`'s.
 - **Carried from M1's review:** (a) an item-relative pin (`.at(x.start)`) whose item is itself pinned at a time leaves elastic content before it unstretched, where `.at(<that time>)` stretches it; (b) a follower `.at(spring.end)` in a Parallel that outlasts the source branch shortens an elastic source, because the solve trades the Parallel's hold against the hold before a cue pin. M1 lowers a cue/time pin's implicit hold as an empty group and an item-relative pin's as a free wait; M3 finds a lowering without these trades, or brings the solver question to the design session.
 - **Presence is per node** (`AD5` as revised at 2ceb816): adding or introducing an owner introduces its members; introducing one item of an owner not on screen brings the owner on as a frame only. M1 refuses an item whose container is not on screen and a node two parallel branches could each introduce first; M3 replaces both refusals with presence in solved time.
-- **Narration clips:** once `K9`'s `NarrationClip` and its core class are on trunk, `Narration` compiles to a fixed leaf (the audio's length rounded up to the frame grid) plus the clip, `.cue()` anchors to a constraint from the leaf's start with the word's offset rounded to the nearest frame, ties to the later frame; a small pull request of its own (`AD5`).
+- **Narration clips:** built as #45 (see Progress). Its shipped finding, (c) a cue pin beside an elastically placed narration, joins (a) and (b) above; all three are on issue #2.
+- **Onto `V1`'s core accessors** (#43: `scene.compiling(also=nodes)`, `site=(file, line)` on the timing and clip calls, `node.base(name)`): once they are on trunk, the compile's journal gives way to `compiling(also=<nodes the timeline introduces>)`, and the provenance and base reads use the accessors. A c3-sdk test then fails on underscore-attribute access of core objects from outside `core/`.
 
 ### M4 — guards, idioms, exports
 
@@ -48,7 +57,7 @@ When `V3` is on trunk, every other child of `C3` writes its classes in one set o
 
 ## Notes and pitfalls (advisory, provisional)
 
-- **The core is `C1`'s.** `python/palladion/core/`, `ir/` and `expr/` are not yours to edit. `C1` has been asked to rename `Node.animate` to `Node.tween`; until that lands, your handle's `.animate` property shadows it, and the compile calls the core through `Node.animate` by its class. Ask through the design session for anything else the core must change.
+- **The core is `C1`'s.** `python/palladion/core/`, `ir/` and `expr/` are not yours to edit. Handles hold their node; the core's tween method is `Node.tween`. The compile moves onto `V1`'s accessors when they land (M3). Ask through the design session for anything else the core must change.
 - **Whole nodes for equations and text** until `V2`'s glyph milestone: `MathTex` and `Text` emit one core node. Structure (parts, selections) is `V6`'s, on `V2`.
 - **Placement is a port, not a design.** Port Manim's methods with their arithmetic and read which points each reduces from the pinned source (`get_critical_point` goes through the anchors of the family; `length_over_dim` through every point). Do not write one bounding box and reuse it.
 - **Typeset sizes before `K9`:** an equation's box comes from a provider interface. Until the daemon's `measure` is on trunk (`K3.c`), tests use a provider over the typesetting library's own tool (`pld-typeset-corpus items`, math only) or recorded boxes; do not start a daemon in unit tests that can do without one.
