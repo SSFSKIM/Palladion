@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "palladion/eval/scene.h"
 
@@ -19,9 +20,17 @@ struct GlyphPrep {
   std::array<double, 2> origin{};
   std::array<double, 4> linear{1, 0, 0, 1};  // a b c d
 };
-bool prepare_glyph(const ir::Container& package, std::uint32_t node, GlyphPrep& out, const std::string& node_name,
-                   ir::Diagnostics& diagnostics);
+/// The package's typeset results by node, built once per package.
+class TypesetIndex {
+ public:
+  explicit TypesetIndex(const schema::ScenePackage& package);
+  const schema::TypesetResult* of(std::uint32_t node) const;  // nullptr: none
+ private:
+  std::vector<const schema::TypesetResult*> by_node_;
+};
+bool prepare_glyph(const ir::Container& package, const TypesetIndex& typeset, std::uint32_t node, GlyphPrep& out,
+                   const std::string& node_name, ir::Diagnostics& diagnostics);
 /// Whether a Text or Equation declares Glyph children; then it draws nothing itself.
-bool declares_glyphs(const schema::ScenePackage& package, std::uint32_t node);
+bool declares_glyphs(const TypesetIndex& typeset, std::uint32_t node);
 
 }  // namespace palladion::eval

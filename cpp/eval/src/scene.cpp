@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -458,6 +459,7 @@ class Preparer {
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart, TrimEnd or DashOffset track
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
+  std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
 
 bool Preparer::run(std::span<const double> inputs) {
@@ -556,6 +558,7 @@ bool Preparer::run(std::span<const double> inputs) {
       if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
           tr->property() == S::PropertyId::DashOffset)
         path_ops_tracked_.insert(tr->node());
+  typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
   e_.nodes.resize(count);
@@ -719,7 +722,7 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Glyph: {
       // Its item's outline, in the outline's own units (C3 AD9; glyph_nodes.h).
       p.glyph = true;
-      if (!prepare_glyph(*e_.container, i, p.glyph_prep, name, d_)) return false;
+      if (!prepare_glyph(*e_.container, *typeset_, i, p.glyph_prep, name, d_)) return false;
       const S::ResourceRef ref(p.glyph_prep.outline);
       ir::Hash hash;
       const auto* data = resource<S::PathData>(&ref, "outline", i, &hash);
@@ -731,11 +734,8 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Text:
     case S::NodeKind::Equation: {
       // A typeset node that declares Glyph children draws through them (C3 AD9).
-      if (glyph_parents_.count(i) && declares_glyphs(*e_.pkg, i)) return true;
-      const S::TypesetResult* typeset = nullptr;
-      if (e_.pkg->baked() && e_.pkg->baked()->typeset())
-        for (const S::TypesetResult* r : *e_.pkg->baked()->typeset())
-          if (r->node() == i) typeset = r;
+      if (glyph_parents_.count(i) && declares_glyphs(*typeset_, i)) return true;
+      const S::TypesetResult* typeset = typeset_->of(i);
       if (typeset == nullptr)
         return invalid(name + ": no typeset result; the package was built without typesetting its text",
                        std::int32_t(i));
