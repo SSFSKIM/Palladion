@@ -47,6 +47,69 @@ constexpr ViewTransformEntry kViews[] = {
      "per channel clamp(x (1 + x/16) / (1 + x), 0, 1) of pre-exposed radiance x: TM(4) = 1, TM(2) = 0.75"},
 };
 
+// The encoder a capture records into: the frame's, through proxies of the interface passes the
+// capture begins, so that when the capture throws, a pass it left open is ended before the frame's
+// encoder is submitted (frame.h). Native passes are the backend's own objects (their native headers
+// take them as given) and pass through untracked.
+class CaptureEncoder final : public CommandEncoder {
+ public:
+  explicit CaptureEncoder(CommandEncoder& e) : e_(e) {}
+
+  RenderPass* beginRenderPass(const RenderPassDesc& d) override {
+    render_.in = e_.beginRenderPass(d);
+    return render_.in ? &render_ : nullptr;
+  }
+  ComputePass* beginComputePass(const ComputePassDesc& d) override {
+    compute_.in = e_.beginComputePass(d);
+    return compute_.in ? &compute_ : nullptr;
+  }
+  void copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t off, uint32_t row) override { e_.copyTextureToBuffer(src, dst, off, row); }
+  void copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dof, uint64_t n) override { e_.copyBufferToBuffer(src, so, dst, dof, n); }
+  void clearBuffer(Buffer* b, uint64_t off, uint64_t n) override { e_.clearBuffer(b, off, n); }
+  uint32_t writeTimestamp() override { return e_.writeTimestamp(); }
+  NativePass* beginNativePass(const NativePassDesc& d) override { return e_.beginNativePass(d); }
+  void handOff(Texture* t) override { e_.handOff(t); }
+  void handOff(Buffer* b) override { e_.handOff(b); }
+  void takeBack(Texture* t) override { e_.takeBack(t); }
+  void takeBack(Buffer* b) override { e_.takeBack(b); }
+
+  // Ends the interface pass the capture left open, if any.
+  void end_open() {
+    if (render_.in) render_.end();
+    if (compute_.in) compute_.end();
+  }
+
+ private:
+  struct Render final : RenderPass {
+    RenderPass* in = nullptr;
+    void setPipeline(RenderPipeline* p) override { in->setPipeline(p); }
+    void setBindGroup(uint32_t i, BindGroup* g) override { in->setBindGroup(i, g); }
+    void setVertexBuffer(uint32_t slot, Buffer* b, uint64_t off) override { in->setVertexBuffer(slot, b, off); }
+    void setIndexBuffer(Buffer* b, IndexType t, uint64_t off) override { in->setIndexBuffer(b, t, off); }
+    void setViewport(float x, float y, float w, float h, float mn, float mx) override { in->setViewport(x, y, w, h, mn, mx); }
+    void setScissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) override { in->setScissor(x, y, w, h); }
+    void draw(uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) override { in->draw(vc, ic, fv, fi); }
+    void drawIndexed(uint32_t xc, uint32_t ic, uint32_t fx, int32_t vo, uint32_t fi) override { in->drawIndexed(xc, ic, fx, vo, fi); }
+    void end() override {
+      in->end();
+      in = nullptr;
+    }
+  };
+  struct Compute final : ComputePass {
+    ComputePass* in = nullptr;
+    void setPipeline(ComputePipeline* p) override { in->setPipeline(p); }
+    void setBindGroup(uint32_t i, BindGroup* g) override { in->setBindGroup(i, g); }
+    void dispatch(uint32_t x, uint32_t y, uint32_t z) override { in->dispatch(x, y, z); }
+    void end() override {
+      in->end();
+      in = nullptr;
+    }
+  };
+  CommandEncoder& e_;
+  Render render_;
+  Compute compute_;
+};
+
 tier0::Mode tier0_mode(S::Tier0Mode m) {
   switch (m) {
     case S::Tier0Mode::Mask64: return tier0::Mode::Mask64;
@@ -274,7 +337,15 @@ struct FrameRenderer::Impl {
     for (uint32_t k = 0; k < steps; ++k) {
       if (s.stats.tier1 && k < s.stats.steps_3d) tier1->record(enc, index, *s.prepared, k);
       composite(enc, s, k);
-      if (s.capture) s.capture(enc, StepCapture{k, s.stats.tier1 ? &tier1->y10() : nullptr, &s.y5});
+      if (s.capture) {
+        CaptureEncoder ce(enc);
+        try {
+          s.capture(ce, StepCapture{k, s.stats.tier1 ? &tier1->y10() : nullptr, &s.y5});
+        } catch (...) {
+          ce.end_open();
+          throw;
+        }
+      }
     }
     if (s.stats.tier1) s.stats.bands = tier1->bands();
   }

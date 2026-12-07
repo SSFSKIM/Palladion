@@ -38,7 +38,12 @@
 // step's Y10. Y10 pointers are valid only during the call. When finish renders the frame again
 // after a pool overflow, the capture is called again for every step, and those later commands
 // supersede the earlier ones' results (they run after them and see the exact frame). The renderer
-// keeps the capture from submit until finish returns or throws, then drops it.
+// keeps the capture from submit until finish returns or throws, then drops it. A capture must not
+// throw. If it does, the frame is lost, not refused: the renderer ends the interface pass the capture
+// left open (not a native pass: a capture ends its own), submits the frame's encoder, and rethrows
+// from submit or finish with no pass or encoder open and no backend error. The frame's slot is
+// consumed (the rotation has moved on, no ticket is returned, or the ticket ended); its target,
+// entity buffer and Y5 hold nothing valid, neither this frame nor the slot's previous one.
 //
 // Threads and frame slots. One recording thread: construction, submit, finish, read and the
 // destructor are not thread-safe among themselves, and no other encoder of the device may be open
@@ -65,9 +70,11 @@
 //                    overlays, background and DisplayReferred draws renders under any view transform.
 //   at finish        TIER1_POOL_EXHAUSTED: the frame cannot be made exact within one storage binding;
 //                    TIER1_LAYERS_EXCEEDED: a pixel's transparency list is longer than 4096 fragments.
-// A refused submit leaves the slot rotation as it was and no encoder open, as does any exception
-// thrown after submit began recording (std::logic_error for a slot whose frame is unfinished
-// included); a refusal at finish ends that ticket.
+// Every refusal at submit, and the std::logic_error for a slot whose frame is unfinished, comes
+// before the frame takes its slot (FRAME_OVERLAY_TOO_LARGE as Tier 0 records, before the slot is
+// taken): the slot rotation is as it was, nothing is recorded and no encoder is open. A refusal at
+// finish ends that ticket. Any other exception once the slot is taken (a capture that throws, above;
+// a device failure) consumes the slot the same way, with the frame's encoder submitted.
 // Construction throws std::runtime_error when the device cannot run the passes.
 #pragma once
 #include <cstdint>

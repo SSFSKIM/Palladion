@@ -17,7 +17,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -881,6 +883,56 @@ TEST_P(FrameGpuTest, ARefusedSubmitLeavesTheSlotRotationAsItWas) {
   EXPECT_EQ(t2.slot, 0u);
   expect_same(r.read(r.finish(t1)), want, "slot 1");
   expect_same(r.read(r.finish(t2)), want, "slot 0 again");
+}
+
+// A capture must not throw; one that does loses its frame (frame.h): the pass it left open is ended,
+// the frame's encoder submitted, no backend error (TearDown), the slot consumed; at finish the ticket
+// ends. The renderer goes on with the next slot.
+TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
+  struct CaptureFailed : std::runtime_error {
+    CaptureFailed() : std::runtime_error("capture failed") {}
+  };
+  const cf::Built a = stress(256, 160, true, true, 1);
+  const fr::CpuFrame want = render(*dev_, a);
+  // Throws with a compute pass of its own open, after recording a copy.
+  rhi::Buffer* scratch = dev_->createBuffer({256, rhi::kBufStorage | rhi::kBufCopyDst | rhi::kBufCopySrc, "test.scratch"});
+  auto throwing = [&](uint32_t at_call) {
+    auto calls = std::make_shared<uint32_t>(0);
+    return fr::CaptureFn([=](rhi::CommandEncoder& e, const fr::StepCapture&) {
+      if (++*calls < at_call) return;
+      e.clearBuffer(scratch, 0, 256);
+      rhi::ComputePass* c = e.beginComputePass({{}, "test.capture"});
+      ASSERT_NE(c, nullptr);
+      throw CaptureFailed();
+    });
+  };
+  {  // at submit
+    fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), options(2));
+    const fr::Ticket t0 = r.submit(input(a));
+    expect_same(r.read(r.finish(t0)), want, "before");
+    fr::FrameInput in = input(a);
+    in.capture = throwing(1);
+    EXPECT_THROW(r.submit(in), CaptureFailed);  // took slot 1
+    const fr::Ticket t2 = r.submit(input(a));
+    EXPECT_EQ(t2.slot, 0u) << "the lost frame's slot was not consumed";
+    const fr::Ticket t3 = r.submit(input(a));
+    EXPECT_EQ(t3.slot, 1u);
+    expect_same(r.read(r.finish(t2)), want, "slot 0 after");
+    expect_same(r.read(r.finish(t3)), want, "slot 1 after");
+  }
+  {  // at finish, in the re-render after an overflow
+    fr::FrameOptions o = options(1);
+    o.limits.initial_nodes = 1000;
+    o.limits.initial_store = 64;
+    fr::FrameRenderer r(*dev_, fr::testing::resolve(a.preset, dev_->caps()), o);
+    fr::FrameInput in = input(a);
+    in.capture = throwing(2);
+    const fr::Ticket t = r.submit(in);
+    EXPECT_THROW(r.finish(t), CaptureFailed);
+    EXPECT_THROW(r.finish(t), std::logic_error);  // the ticket ended
+    expect_same(r.read(r.render(input(a))), want, "after");
+  }
+  dev_->destroy(scratch);
 }
 
 INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(backends()),

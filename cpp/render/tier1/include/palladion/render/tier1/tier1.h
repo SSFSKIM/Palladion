@@ -2,12 +2,21 @@
 // over through the interface ledger). The frame entry point (palladion/render/frame/frame.h) drives
 // it; nothing else needs to.
 //
-// Per shutter step: an opaque forward pass at 4x with reversed Z (depth 1 near, 0 far, test
-// GreaterEqual so the later of two coincident draws is in front; a translucent sample at the opaque
-// surface's depth is kept only when its draw comes later, snapshot.fbs's rule); the transparency variant
-// `abuf_px_cs` (a per-pixel A-buffer, its list resolve fused with the 3D resolve in one compute pass,
-// no count pass; on Metal its build is gated to one sample per fragment); and the 3D resolve of root
-// I4 into Y10.
+// Per shutter step: an opaque forward pass at 4x with reversed Z (depth 1 near, 0 far); the
+// transparency variant `abuf_px_cs` (a per-pixel A-buffer, its list resolve fused with the 3D resolve
+// in one compute pass, no count pass; on Metal its build is gated to one sample per fragment); and the
+// 3D resolve of root I4 into Y10.
+//
+// Ties at equal depth (snapshot.fbs: the later draw is in front), and exactly where they hold:
+//   opaque vs opaque          the rasteriser's depth on both, test GreaterEqual: the later draw, always.
+//   translucent vs translucent  both depths from the depth plane (msaa.slang), the same arithmetic: the
+//                               later draw, always.
+//   opaque vs translucent     the translucent depth from the plane, the opaque from the rasteriser: the
+//                             later draw where the two representations agree (surfaces parallel to the
+//                             image plane, whose depth is one constant: the fixtures' quads); elsewhere
+//                             (tilted coplanar surfaces) the per-sample rounding of the two decides,
+//                             deterministically per device. Making them agree would need the opaque
+//                             pass to write shader depth, which costs early Z (S3's mechanism; residue).
 //
 // Y10, per pixel of the output size (textures single-sample, sampled and storage, copy source):
 //   ow      RGBA16Float  O3 (rgb), W3 (a)
