@@ -76,6 +76,18 @@ TEST(Jobs, BlobsValidatesAsTheBuildDoes) {
   const auto* r = daemon.call<W::BlobsReply>("blobs", b);
   EXPECT_FALSE(r->outcome()->ok());
   EXPECT_FALSE(diagnostics(r->outcome()).empty());
+
+  // A wire (unbuilt) container is refused as the other package readers refuse it.
+  const fs::path wire = daemon.dir / "wire.pldn";
+  et::Package p;
+  p.t().root = p.frames(4, "hold");
+  const std::string wire_hash = write_package(wire, p.wire());
+  flatbuffers::FlatBufferBuilder w;
+  w.Finish(W::CreateBlobsRequestDirect(w, schema_id(), wire.c_str(), wire_hash.c_str()));
+  const auto* rw = daemon.call<W::BlobsReply>("blobs", w);
+  EXPECT_FALSE(rw->outcome()->ok());
+  EXPECT_TRUE(has_code(rw->outcome(), "PACKAGE_INVALID")) << diagnostics(rw->outcome());
+  EXPECT_NE(diagnostics(rw->outcome()).find("build it first"), std::string::npos);
 }
 
 TEST(Jobs, AnOversizedSheetIsRefusedBeforeItIsAllocated) {

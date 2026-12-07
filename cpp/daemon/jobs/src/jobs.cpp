@@ -435,6 +435,14 @@ JobReply sheet_job(const JobRequest& q) {
   } catch (const std::runtime_error& e) {
     throw JobError(e.what());
   }
+  // The old sidecar names the old image's frames: it goes before the image is replaced, and the
+  // new one is written after it.
+  const fs::path sidecar(out.string() + ".json");
+  {
+    std::error_code ec;
+    fs::remove(sidecar, ec);
+    if (ec) throw JobError("removing the old " + sidecar.string() + ": " + ec.message());
+  }
   write(out, encode_png(sheet, sw, sh, 3));
   std::string cells_json;
   const auto& grid = pkg->evaluator().grid();
@@ -445,8 +453,8 @@ JobReply sheet_job(const JobRequest& q) {
     cells_json += "    {\"cell\": " + std::to_string(k) + ", \"frame\": " + std::to_string(frames[k]) +
                   ", \"seconds\": " + t + "}";
   }
-  write(fs::path(out.string() + ".json"), "{\n  \"format\": \"palladion.sheet/0\",\n  \"columns\": " +
-                                              std::to_string(columns) + ",\n  \"cells\": [\n" + cells_json + "\n  ]\n}\n");
+  write(sidecar, "{\n  \"format\": \"palladion.sheet/0\",\n  \"columns\": " + std::to_string(columns) +
+                     ",\n  \"cells\": [\n" + cells_json + "\n  ]\n}\n");
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fv = fbb.CreateVector(frames);
@@ -664,6 +672,10 @@ JobReply blobs_job(const JobRequest& q) {
     bytes.assign(std::istreambuf_iterator<char>(in), {});
     // Full: a built container whose package hash describes its IR, as the other readers require.
     c = ir::parse_container(bytes, ir::Verify::Full, d);
+    if (c && !c->built()) {
+      d.add(ir::code("PACKAGE_INVALID"), "a wire container, not a built package: build it first");
+      c.reset();
+    }
     // The build path's semantic checks (a blob with a digest, the table sorted), which
     // list_blobs relies on.
     if (c && (!ir::check_structure(*c->package(), d) || !same_package(r.package_hash(), c->package_hash, d))) c.reset();
