@@ -1,0 +1,155 @@
+// Scene evaluation (C1 FD6; root I3): a built package at any time, in any order,
+// with no Python and no GPU. Two levels:
+//
+// - EvaluatedScene(t): view-independent and float64. Per node, its world transform,
+//   every property's value, its visibility and opacity through its ancestors, its
+//   resolved embedding and radiometric domain, its geometry (a resource hash, or
+//   arrays evaluated for this instant) and the bounds of that geometry. Lint and the
+//   layout dump read it.
+// - FrameSnapshot(frame, shutter steps): the view-realized payload of one frame's
+//   shutter interval, narrowed to float32 (snapshot.fbs), in its one encoding
+//   (validate_snapshot), which keys.h hashes into the frame key.
+//
+// Any frame is a pure function of (package, time, inputs): a SceneEvaluator holds
+// only what it derived from the package at creation, so frames come out identical
+// in any order, from any number of evaluators and from a fresh process.
+//
+// Time (FD6, binding). Absolute time enters only through an explicit Time leaf. A
+// clip is evaluated at clip-local time, t - t_start in integer Flicks, converted to
+// seconds or to progress only after the subtraction; a bake is sampled at
+// domain-local Flicks. Every frame is a whole number of Flicks (the build refuses
+// any other rate), so a beat shifted by whole frames sees the same clip-local times
+// and keeps its keys.
+//
+// Track semantics on the solved spans (root I3, tracks.h): a clip spans [start, end)
+// in Flicks. The absolute layer takes the clip that spans t, else the end value of
+// the latest absolute clip that ended at or before t (by end, then start), else the
+// base value. Each additive clip adds its value while it runs and its end value
+// after it ends (an additive shift stays shifted), and nothing before it starts. A
+// clip's end value is the one the build used (bake.h): a Tween's from + (to - from) *
+// rate(1) with its values read at the end's time, an ExprClip at its clip-local
+// length, a Spring's bake at its length; a from_current() Tween starts from its
+// predecessor's end value, or from the base value at its own start.
+//
+// The local transform is T * R * Rz(angle) * S (package.fbs PropertyId), the world
+// transform parent world * local. Opacity multiplies down the tree; a Visible of 0
+// hides a subtree. An Inherit embedding takes the parent's, Screen at a root; an
+// Inherit domain takes the parent's, and at a root the kind's own: SceneReferred for
+// a Surface, DisplayReferred for 2D content and in-world cards.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "palladion/eval/time.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/ir/hash.h"
+#include "palladion/ir/schema.h"
+
+namespace palladion::eval {
+
+/// Column-major 4x4 acting on column vectors: m[column * 4 + row].
+using Mat4 = std::array<double, 16>;
+
+inline constexpr std::size_t kPropertyCount = std::size_t(schema::PropertyId::MAX) + 1;
+
+/// An axis-aligned box in world coordinates (frame units for Screen content).
+struct Bounds {
+  std::array<double, 3> min{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+                            std::numeric_limits<double>::infinity()};
+  std::array<double, 3> max{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+                            -std::numeric_limits<double>::infinity()};
+  bool empty() const { return !(min[0] <= max[0]); }
+};
+
+/// Path data evaluated for an instant: PathVerb values, and x, y per point in local units.
+struct EvaluatedPath {
+  std::vector<std::uint8_t> verbs;
+  std::vector<double> points;
+};
+
+/// A node's geometry at an instant.
+struct NodeGeometry {
+  enum class Kind : std::uint8_t {
+    None,          // a group, container, camera or light
+    PathResource,  // a PathData resource of the package: a Path2D's, or a Text's or Equation's outlines
+    Path,          // evaluated for this instant: a ParametricCurve or a SampledCurve
+    Mesh,          // a MeshData resource of the package
+    Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
+  };
+  Kind kind = Kind::None;
+  ir::Hash resource;                          // PathResource, Mesh, Kernel
+  std::shared_ptr<const EvaluatedPath> path;  // Path: shared while it does not change
+};
+
+struct EvaluatedNode {
+  Mat4 world{};
+  /// Every property's value (properties.h order), the unset value where none is set;
+  /// a property of n components uses the first n entries.
+  std::array<std::array<double, 4>, kPropertyCount> properties{};
+  bool visible = true;
+  double opacity = 1;
+  schema::Embedding embedding = schema::Embedding::Screen;
+  /// Inherit only where no ancestor sets one: the kind's own default applies.
+  schema::RadiometricDomain domain = schema::RadiometricDomain::Inherit;
+  NodeGeometry geometry;
+  /// The geometry's bounds in world coordinates (control points; strokes not included).
+  Bounds bounds;
+
+  const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
+};
+
+struct EvaluatedScene {
+  std::int64_t time = 0;             // Flicks
+  std::vector<EvaluatedNode> nodes;  // parallel to Composition.nodes
+};
+
+class SceneEvaluator {
+ public:
+  /// Prepares a built package: checks every index and resource evaluation reads,
+  /// compiles its expressions and computes what does not change with time. `inputs`
+  /// holds a value per runtime-input slot; empty takes each slot's default. Adds
+  /// PACKAGE_INVALID, or EVAL_UNSUPPORTED for content evaluation does not support yet,
+  /// and returns nothing on error. `package` and its bytes must outlive the evaluator.
+  static std::optional<SceneEvaluator> create(const ir::Container& package, ir::Diagnostics& diagnostics,
+                                              std::span<const double> inputs = {});
+  SceneEvaluator(SceneEvaluator&&) noexcept;
+  SceneEvaluator& operator=(SceneEvaluator&&) noexcept;
+  ~SceneEvaluator();
+
+  const FrameGrid& grid() const;
+  /// The scene's length in frames: the solved end of its root interval.
+  std::int64_t duration() const;
+  std::span<const double> inputs() const;
+
+  /// The scene at `flicks`.
+  EvaluatedScene evaluate(std::int64_t flicks) const;
+
+  /// The times of a frame's shutter steps: step s of n opens at
+  /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly
+  /// over the frame from its start.
+  std::vector<std::int64_t> step_times(std::int64_t frame, std::uint32_t shutter_steps) const;
+
+  /// The FrameSnapshot of `frame` under the preset's `shutter_steps`, serialized
+  /// (root FrameSnapshot), which validate_snapshot accepts; nothing, with the
+  /// diagnostics, otherwise (a defect of the evaluator, never of the package).
+  std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, std::uint32_t shutter_steps,
+                                                    ir::Diagnostics& diagnostics) const;
+
+  /// Bytes a snapshot names by hash: a resource of the package, or a kernel the
+  /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.
+  std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
+
+  struct Impl;
+
+ private:
+  explicit SceneEvaluator(std::unique_ptr<Impl> impl);
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace palladion::eval

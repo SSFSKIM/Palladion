@@ -1,0 +1,1003 @@
+#include "palladion/eval/scene.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <string>
+
+#include "palladion/eval/bake.h"
+#include "palladion/eval/plot.h"
+#include "palladion/eval/properties.h"
+#include "palladion/eval/tracks.h"
+#include "palladion/eval/validate.h"
+#include "scene_impl.h"
+
+namespace palladion::eval {
+
+// ------------------------------------------------------------------ matrices
+
+Mat4 multiply(const Mat4& a, const Mat4& b) {
+  Mat4 out{};
+  for (int c = 0; c < 4; ++c)
+    for (int r = 0; r < 4; ++r) {
+      double s = 0;
+      for (int k = 0; k < 4; ++k) s = s + (a[k * 4 + r] * b[c * 4 + k]);
+      out[c * 4 + r] = s;
+    }
+  return out;
+}
+
+Mat4 inverse(const Mat4& m) {
+  // Cofactors (the classic expansion); a singular matrix gives non-finite entries.
+  Mat4 inv{};
+  inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] +
+           m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+  inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] -
+           m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+  inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] +
+           m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+  inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] -
+            m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+  inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] -
+           m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+  inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] +
+           m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+  inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] -
+           m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+  inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] +
+            m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+  inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] -
+           m[13] * m[3] * m[6];
+  inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] -
+           m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+  inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] +
+            m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+  inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] -
+            m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+  inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] +
+           m[9] * m[3] * m[6];
+  inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] -
+           m[8] * m[3] * m[6];
+  inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] +
+            m[8] * m[3] * m[5];
+  inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] -
+            m[8] * m[2] * m[5];
+  const double det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+  for (double& v : inv) v = v / det;
+  return inv;
+}
+
+std::array<double, 6> affine2(const Mat4& m) { return {m[0], m[1], m[4], m[5], m[12], m[13]}; }
+
+namespace {
+
+constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+/// T * R * Rz(angle) * S from the node's evaluated properties (package.fbs).
+Mat4 local_transform(const EvaluatedNode& n) {
+  const Vec4& t = n[S::PropertyId::Translation];
+  const Vec4& q = n[S::PropertyId::Rotation];
+  const double angle = n[S::PropertyId::Angle][0];
+  const Vec4& s = n[S::PropertyId::Scale];
+  const double x = q[0], y = q[1], z = q[2], w = q[3];
+  // R, row-major.
+  const double r[3][3] = {
+      {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
+      {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
+      {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
+  };
+  const double c = std::cos(angle), sn = std::sin(angle);
+  const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
+  Mat4 m = kIdentity;
+  for (int row = 0; row < 3; ++row)
+    for (int col = 0; col < 3; ++col) {
+      double v = 0;
+      for (int k = 0; k < 3; ++k) v = v + (r[row][k] * rz[k][col]);
+      m[col * 4 + row] = v * s[col];
+    }
+  m[12] = t[0];
+  m[13] = t[1];
+  m[14] = t[2];
+  return m;
+}
+
+void include(Bounds& b, const Mat4& m, double x, double y, double z) {
+  const double p[3] = {m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13],
+                       m[2] * x + m[6] * y + m[10] * z + m[14]};
+  for (int i = 0; i < 3; ++i) {
+    b.min[i] = std::min(b.min[i], p[i]);
+    b.max[i] = std::max(b.max[i], p[i]);
+  }
+}
+
+/// A local box's world bounds: its corners, transformed.
+Bounds world_bounds(const Bounds& local, const Mat4& m) {
+  Bounds out;
+  if (local.empty()) return out;
+  for (int k = 0; k < 8; ++k)
+    include(out, m, (k & 1) ? local.max[0] : local.min[0], (k & 2) ? local.max[1] : local.min[1],
+            (k & 4) ? local.max[2] : local.min[2]);
+  return out;
+}
+
+void extend(Bounds& b, double x, double y, double z) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
+  b.min = {std::min(b.min[0], x), std::min(b.min[1], y), std::min(b.min[2], z)};
+  b.max = {std::max(b.max[0], x), std::max(b.max[1], y), std::max(b.max[2], z)};
+}
+
+Bounds path_bounds(const EvaluatedPath& p) {
+  Bounds b;
+  for (std::size_t i = 0; i + 1 < p.points.size(); i += 2) extend(b, p.points[i], p.points[i + 1], 0);
+  return b;
+}
+
+// ------------------------------------------------------------------ curves
+
+/// Appends a polyline point, starting a new run after a point that is not finite.
+struct PolylineWriter {
+  EvaluatedPath& out;
+  bool open = false;
+  void point(double x, double y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) {
+      open = false;
+      return;
+    }
+    out.verbs.push_back(std::uint8_t(open ? S::PathVerb::LineTo : S::PathVerb::MoveTo));
+    out.points.push_back(x);
+    out.points.push_back(y);
+    open = true;
+  }
+  void lift() { open = false; }
+};
+
+/// The first `segments` uniform samples of [t0, t1], both ends included.
+double lerp(double a, double b, std::uint32_t i, std::uint32_t n) { return a + (b - a) * (double(i) / double(n)); }
+
+constexpr std::uint32_t kCurveSegments = 64;  // uniform segments per continuous piece
+constexpr int kCurveDepth = 10;               // bisections of a segment at most
+
+/// A ParametricCurve sampled for display (FD11): its pieces between the
+/// discontinuities the interval evaluator finds (plot.h), each sampled uniformly and
+/// bisected where a midpoint leaves its chord by more than `tolerance` (local units),
+/// at most kCurveDepth times.
+EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds, std::span<const double> inputs,
+                           double tolerance) {
+  EvaluatedPath out;
+  auto at = [&](double t, double xy[2]) {
+    const double param[1] = {t};
+    program.evaluate(Point{seconds, inputs, param}, std::span<double>(xy, 2));
+  };
+  std::vector<Interval> input_box;
+  for (double v : inputs) input_box.push_back(Interval::point(v));
+  const Interval none[1] = {};
+  const PlotBreaks breaks = plot_breaks(program, t0, t1, Box{Interval::point(seconds), input_box, none});
+
+  struct Sample {
+    double t, xy[2];
+  };
+  PolylineWriter w{out};
+  std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
+    if (depth < kCurveDepth) {
+      Sample m;
+      m.t = a.t + (b.t - a.t) * 0.5;
+      at(m.t, m.xy);
+      const double dx = b.xy[0] - a.xy[0], dy = b.xy[1] - a.xy[1];
+      const double ex = m.xy[0] - a.xy[0], ey = m.xy[1] - a.xy[1];
+      const double length = std::hypot(dx, dy);
+      // The midpoint's distance from the chord (from a when the chord is a point).
+      const double off = length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
+      if (!(off <= tolerance)) {
+        segment(a, m, depth + 1);
+        segment(m, b, depth + 1);
+        return;
+      }
+    }
+    w.point(b.xy[0], b.xy[1]);
+  };
+  for (const PlotPiece& piece : breaks.pieces) {
+    if (!(piece.t0 < piece.t1)) continue;
+    std::vector<Sample> samples(kCurveSegments + 1);
+    for (std::uint32_t i = 0; i <= kCurveSegments; ++i) {
+      samples[i].t = i == kCurveSegments ? piece.t1 : lerp(piece.t0, piece.t1, i, kCurveSegments);
+      at(samples[i].t, samples[i].xy);
+    }
+    w.lift();
+    w.point(samples[0].xy[0], samples[0].xy[1]);
+    for (std::uint32_t i = 0; i < kCurveSegments; ++i) segment(samples[i], samples[i + 1], 0);
+  }
+  return out;
+}
+
+/// An enclosure of a parametric surface over its whole domain, by the interval evaluator.
+Bounds surface_bounds(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> inputs) {
+  std::vector<Interval> in;
+  for (double v : inputs) in.push_back(Interval::point(v));
+  const Interval params[2] = {Interval::of(std::min(k.domain[0], k.domain[1]), std::max(k.domain[0], k.domain[1])),
+                              Interval::of(std::min(k.domain[2], k.domain[3]), std::max(k.domain[2], k.domain[3]))};
+  Interval xyz[3];
+  surface.evaluate(Box{Interval::point(seconds), in, params}, std::span<Interval>(xyz, 3));
+  Bounds b;
+  if (!xyz[0].empty() && !xyz[1].empty() && !xyz[2].empty()) {
+    b.min = {xyz[0].lo, xyz[1].lo, xyz[2].lo};
+    b.max = {xyz[0].hi, xyz[1].hi, xyz[2].hi};
+  }
+  return b;
+}
+
+// ------------------------------------------------------------------ preparation
+
+class Preparer {
+ public:
+  Preparer(SceneEvaluator::Impl& e, ir::Diagnostics& d) : e_(e), d_(d) {}
+
+  bool run(std::span<const double> inputs);
+
+ private:
+  bool invalid(std::string message, std::int32_t node = -1) {
+    add(ir::code("PACKAGE_INVALID"), std::move(message), node);
+    return false;
+  }
+  bool unsupported(std::string message, std::int32_t node) {
+    add(ir::code("EVAL_UNSUPPORTED"), std::move(message), node);
+    return false;
+  }
+  void add(const ir::DiagnosticCode& code, std::string message, std::int32_t node) {
+    ir::Diagnostic& diag = d_.add(code, std::move(message));
+    if (node >= 0 && comp_ && comp_->nodes() && std::uint32_t(node) < comp_->nodes()->size()) {
+      const S::Node& n = *comp_->nodes()->Get(std::uint32_t(node));
+      diag.node_id = n.id();
+      if (const auto* p = n.provenance()) {
+        if (p->file()) diag.file = p->file()->str();
+        diag.line = p->line();
+      }
+    }
+  }
+  std::string node_name(std::uint32_t i) const {
+    const S::Node& n = *comp_->nodes()->Get(i);
+    std::string s = n.type_name() ? n.type_name()->str() : "node";
+    if (n.key()) s += "[" + n.key()->str() + "]";
+    return s + " (node " + std::to_string(i) + ")";
+  }
+
+  /// A resource the package names: its bytes, verified as a FlatBuffer of root T.
+  template <class T>
+  const T* resource(const S::ResourceRef* ref, const char* what, std::uint32_t node, ir::Hash* hash = nullptr) {
+    if (ref == nullptr || ref->index() >= e_.container->resources.size()) {
+      invalid(node_name(node) + ": its " + std::string(what) + " resource is missing or out of range",
+              std::int32_t(node));
+      return nullptr;
+    }
+    const auto bytes = e_.container->resource(ref->index());
+    flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+    if (!verifier.VerifyBuffer<T>(nullptr)) {
+      invalid(node_name(node) + ": its " + std::string(what) + " resource is not a " + T::GetFullyQualifiedName() +
+                  " buffer",
+              std::int32_t(node));
+      return nullptr;
+    }
+    if (hash) *hash = e_.container->resources[ref->index()].hash;
+    return flatbuffers::GetRoot<T>(bytes.data());
+  }
+
+  std::shared_ptr<const Program> compile(std::span<const std::uint32_t> outputs, std::uint32_t params,
+                                         const std::string& what, std::int32_t node) {
+    std::string error;
+    auto p = Program::compile(e_.graph, outputs, params, std::uint32_t(e_.inputs.size()), error);
+    if (!p) {
+      invalid(what + ": " + error, node);
+      return nullptr;
+    }
+    return std::make_shared<const Program>(std::move(*p));
+  }
+  bool varies(std::span<const std::uint32_t> outputs) const {
+    for (std::uint32_t o : outputs)
+      if (o < facts_.size() && facts_[o].has_time) return true;
+    return false;
+  }
+
+  /// A Value of `components`: a constant, or an expression evaluated once when it
+  /// does not depend on time.
+  bool value(S::Value type, const void* v, std::uint32_t components, ValueSource& out, const std::string& what,
+             std::int32_t node) {
+    if (type == S::Value::Constant) {
+      const auto* values = static_cast<const S::Constant*>(v)->values();
+      if (!values || values->size() != components)
+        return invalid(what + ": " + std::to_string(values ? values->size() : 0) + " components, not " +
+                           std::to_string(components),
+                       node);
+      for (std::uint32_t j = 0; j < components; ++j) out.values[j] = values->Get(j);
+      return true;
+    }
+    if (type != S::Value::ExprRef || v == nullptr) return invalid(what + ": not a constant or an expression", node);
+    const auto* o = static_cast<const S::ExprRef*>(v)->outputs();
+    const std::vector<std::uint32_t> outputs =
+        o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
+    if (outputs.size() != components)
+      return invalid(what + ": " + std::to_string(outputs.size()) + " components, not " + std::to_string(components),
+                     node);
+    auto program = compile(outputs, 0, what, node);
+    if (!program) return false;
+    if (varies(outputs)) {
+      out.program = std::move(program);
+    } else {
+      program->evaluate(Point{0.0, e_.inputs, {}}, std::span<double>(out.values.data(), components));
+    }
+    return true;
+  }
+
+  bool node(std::uint32_t i);
+  bool geometry(std::uint32_t i);
+  bool surface(std::uint32_t i, const S::ParametricSurface& s);
+  bool tracks();
+  bool clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32_t>& preds, std::uint32_t node,
+                 S::PropertyId property);
+
+  SceneEvaluator::Impl& e_;
+  ir::Diagnostics& d_;
+  const S::Composition* comp_ = nullptr;
+  std::vector<NodeFacts> facts_;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
+  std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
+};
+
+bool Preparer::run(std::span<const double> inputs) {
+  const S::ScenePackage& pkg = *e_.pkg;
+  if (!e_.container->built()) return invalid("the package is the wire form; evaluation reads a built package");
+  const S::Rational* fps = pkg.frame_rate();
+  if (fps == nullptr || fps->num() <= 0 || fps->den() <= 0 || fps->num() > (std::int64_t(1) << 20) ||
+      fps->den() > (std::int64_t(1) << 20))
+    return invalid("the frame rate is missing or out of range");
+  e_.grid = FrameGrid(fps->num(), fps->den());
+  if (!e_.grid.whole_flicks_per_frame())
+    return invalid("the frame rate does not give a whole number of Flicks per frame");
+  comp_ = pkg.composition();
+  if (comp_ == nullptr) return invalid("the package has no composition");
+
+  const std::size_t slots = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
+  if (inputs.empty()) {
+    for (std::size_t i = 0; i < slots; ++i)
+      e_.inputs.push_back(pkg.runtime_inputs()->Get(std::uint32_t(i))->default_value());
+  } else if (inputs.size() != slots) {
+    return invalid(std::to_string(inputs.size()) + " runtime-input values for " + std::to_string(slots) + " slots");
+  } else {
+    e_.inputs.assign(inputs.begin(), inputs.end());
+  }
+
+  // Expressions and track shapes: what the build's validation stage checked.
+  if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
+  e_.graph = from_schema(comp_->expr());
+  std::string error;
+  facts_ = validate(e_.graph, std::uint32_t(slots), error);
+  if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);
+
+  if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
+  if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
+  // Curves are flattened to 2^-16 of the frame's height in their local units (taken
+  // as frame units): 0.033 px at 2160 lines; Manim's 8-unit frame where none is set.
+  e_.curve_tolerance = (e_.frame_size[1] > 0 && std::isfinite(e_.frame_size[1]) ? e_.frame_size[1] : 8.0) * 0x1p-16;
+
+  // Timing: the solved spans the tracks run on.
+  const S::Baked* baked = pkg.baked();
+  const std::size_t intervals =
+      comp_->timing() && comp_->timing()->intervals() ? comp_->timing()->intervals()->size() : 0;
+  const std::size_t solved = baked && baked->solved() ? baked->solved()->size() : 0;
+  if (solved != intervals)
+    return invalid(std::to_string(solved) + " solved intervals for " + std::to_string(intervals) +
+                   "; the package was not built through the timing solve");
+  if (intervals) {
+    const std::uint32_t root = comp_->timing()->root();
+    if (root >= intervals) return invalid("the timing root is out of range");
+    e_.duration = baked->solved()->Get(root)->end();
+  }
+  if (baked && baked->resolved_from())
+    for (const S::ResolvedFrom* r : *baked->resolved_from()) resolved_[{r->track(), r->clip()}] = r->predecessor();
+  if (baked && baked->tracks())
+    for (const S::BakedTrack* b : *baked->tracks()) {
+      const S::ResourceRef* ref = b->data();
+      if (ref == nullptr || ref->index() >= e_.container->resources.size())
+        return invalid("a baked track's resource is missing or out of range");
+      const auto bytes = e_.container->resource(ref->index());
+      flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+      if (!verifier.VerifyBuffer<S::BakedTrackData>(nullptr))
+        return invalid("a baked track is not a BakedTrackData buffer");
+      const auto* data = flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
+      const std::size_t values = data->values() ? data->values()->size() : 0;
+      const std::size_t derivs = data->derivatives() ? data->derivatives()->size() : 0;
+      if (data->dims() == 0 || data->dims() > 4 || data->step() <= 0 || values == 0 || values != derivs ||
+          values % data->dims() != 0)
+        return invalid("a baked track's samples are malformed");
+      bakes_[{b->track(), b->clip()}] = data;
+    }
+
+  // Nodes, in order: parents before children.
+  const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
+  e_.nodes.resize(count);
+  if (const auto* entities = pkg.entities())
+    for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
+      const S::Entity* en = entities->Get(k);
+      if (en->sub_element() == -1 && en->node() < count) e_.nodes[en->node()].entity = k;
+    }
+  bool ok = true;
+  for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
+  if (!ok) return false;
+  if (!tracks()) return false;
+
+  bool three_d = false;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const NodePrep& n = e_.nodes[i];
+    if (n.kind == S::NodeKind::Surface || (n.draws_2d() && n.card >= 0)) three_d = true;
+    if (n.kind == S::NodeKind::Camera && e_.camera < 0) e_.camera = std::int32_t(i);
+  }
+  if (three_d && e_.camera < 0)
+    return unsupported("the scene has 3D content (a Surface or an in-world card) and no Camera; add a Camera node", -1);
+  return true;
+}
+
+bool Preparer::node(std::uint32_t i) {
+  const S::Node& n = *comp_->nodes()->Get(i);
+  NodePrep& p = e_.nodes[i];
+  p.parent = n.parent();
+  if (p.parent < -1 || p.parent >= std::int32_t(i))
+    return invalid(node_name(i) + ": its parent does not precede it", std::int32_t(i));
+  if (p.parent >= 0)
+    e_.nodes[std::size_t(p.parent)].children.push_back(i);
+  else
+    e_.roots.push_back(i);
+  p.kind = n.kind_type();
+  p.track.fill(-1);
+
+  // Base values; every property unset by the node holds its unset value.
+  for (const PropertyInfo& info : properties())
+    std::copy(info.unset.begin(), info.unset.begin() + info.components, p.base[std::size_t(info.id)].values.begin());
+  if (const auto* props = n.properties())
+    for (const S::Property* prop : *props) {
+      const PropertyInfo* info = property_info(prop->id());
+      if (info == nullptr) return invalid(node_name(i) + ": an unknown property", std::int32_t(i));
+      if (!value(prop->value_type(), prop->value(), info->components, p.base[std::size_t(prop->id())],
+                 node_name(i) + "." + std::string(info->name), std::int32_t(i)))
+        return false;
+    }
+
+  // Embedding and domain, resolved through the parents.
+  const NodePrep* parent = p.parent >= 0 ? &e_.nodes[std::size_t(p.parent)] : nullptr;
+  p.embedding = n.embedding() != S::Embedding::Inherit ? n.embedding()
+                : parent                               ? parent->embedding
+                                                       : S::Embedding::Screen;
+  p.domain = n.domain() != S::RadiometricDomain::Inherit ? n.domain()
+             : parent                                    ? parent->domain
+                                                         : S::RadiometricDomain::Inherit;
+  if (p.embedding == S::Embedding::PlanarInWorld)
+    p.card = parent && parent->embedding == S::Embedding::PlanarInWorld ? parent->card : std::int32_t(i);
+
+  switch (p.kind) {
+    case S::NodeKind::Group:
+    case S::NodeKind::FlexContainer:
+    case S::NodeKind::GridContainer:
+      return true;
+    case S::NodeKind::Camera:
+      p.projection = n.kind_as_Camera()->projection();
+      return true;
+    case S::NodeKind::Light:
+      p.light = n.kind_as_Light()->kind();
+      return true;
+    case S::NodeKind::Path2D:
+    case S::NodeKind::Text:
+    case S::NodeKind::Equation:
+    case S::NodeKind::Surface:
+      return geometry(i);
+    case S::NodeKind::NONE:
+      return invalid(node_name(i) + ": no kind", std::int32_t(i));
+    default:
+      return unsupported(node_name(i) + ": the node kind " + std::string(S::EnumNameNodeKind(p.kind)) +
+                             " is reserved for a later phase",
+                         std::int32_t(i));
+  }
+}
+
+/// Checks a PathData's verbs against its points.
+bool path_data_ok(const S::PathData& data) {
+  const std::size_t points = data.points() ? data.points()->size() : 0;
+  if (points % 2) return false;
+  std::size_t used = 0;
+  if (data.verbs())
+    for (std::uint8_t v : *data.verbs()) {
+      switch (S::PathVerb(v)) {
+        case S::PathVerb::MoveTo:
+        case S::PathVerb::LineTo:
+          used += 1;
+          break;
+        case S::PathVerb::QuadTo:
+          used += 2;
+          break;
+        case S::PathVerb::CubicTo:
+          used += 3;
+          break;
+        case S::PathVerb::Close:
+          break;
+        default:
+          return false;
+      }
+    }
+  return used * 2 == points;
+}
+
+Bounds path_data_bounds(const S::PathData& data) {
+  Bounds b;
+  if (const auto* pts = data.points())
+    for (std::uint32_t k = 0; k + 1 < pts->size(); k += 2) extend(b, pts->Get(k), pts->Get(k + 1), 0);
+  return b;
+}
+
+bool Preparer::geometry(std::uint32_t i) {
+  const S::Node& n = *comp_->nodes()->Get(i);
+  NodePrep& p = e_.nodes[i];
+  const std::string name = node_name(i);
+  if (p.draws_2d()) {
+    if (p.embedding == S::Embedding::Curve3D)
+      return unsupported(name + ": Curve3D content (a camera-scaled ribbon or a tube) is not evaluated yet",
+                         std::int32_t(i));
+    if (p.embedding == S::Embedding::Screen && p.domain == S::RadiometricDomain::SceneReferred)
+      return unsupported(name +
+                             ": scene-referred Screen content (a camera-locked plane inside the 3D pass) is not "
+                             "evaluated yet; make it display-referred",
+                         std::int32_t(i));
+  }
+  switch (p.kind) {
+    case S::NodeKind::Path2D: {
+      const S::Path2D& path = *n.kind_as_Path2D();
+      p.fill_rule = path.fill_rule();
+      switch (path.source_type()) {
+        case S::PathSource::PathResource: {
+          ir::Hash hash;
+          const auto* data = resource<S::PathData>(path.source_as_PathResource()->data(), "path", i, &hash);
+          if (!data) return false;
+          if (!path_data_ok(*data)) return invalid(name + ": its path's verbs and points disagree", std::int32_t(i));
+          p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
+          p.local_bounds = path_data_bounds(*data);
+          return true;
+        }
+        case S::PathSource::ParametricCurve: {
+          const S::ParametricCurve& c = *path.source_as_ParametricCurve();
+          if (c.z() != kNone)
+            return unsupported(name + ": a 3D curve (z set) needs Curve3D, which is not evaluated yet",
+                               std::int32_t(i));
+          const std::uint32_t outputs[2] = {c.x(), c.y()};
+          auto program = compile(outputs, 1, name + "'s curve", std::int32_t(i));
+          if (!program) return false;
+          p.t_min = c.t_min();
+          p.t_max = c.t_max();
+          if (varies(outputs)) {
+            p.curve = std::move(program);
+            p.geometry.kind = NodeGeometry::Kind::Path;
+          } else {
+            auto path_points = std::make_shared<EvaluatedPath>(
+                sample_curve(*program, p.t_min, p.t_max, 0.0, e_.inputs, e_.curve_tolerance));
+            p.local_bounds = path_bounds(*path_points);
+            p.geometry = {NodeGeometry::Kind::Path, {}, std::move(path_points)};
+          }
+          return true;
+        }
+        case S::PathSource::SampledCurve: {
+          const auto* f = resource<S::SampledFunction>(path.source_as_SampledCurve()->data(), "sampled function", i);
+          if (!f) return false;
+          const std::uint32_t dims = f->dims();
+          const std::size_t values = f->values() ? f->values()->size() : 0;
+          if ((dims != 1 && dims != 2) || values % dims != 0 || values / dims < 2)
+            return invalid(name + ": a sampled curve holds at least 2 samples of 1 (y = f(x)) or 2 (x, y) dimensions",
+                           std::int32_t(i));
+          const std::uint32_t samples = std::uint32_t(values / dims);
+          if (dims == 1 && !(std::isfinite(f->domain_min()) && std::isfinite(f->domain_max())))
+            return invalid(name + ": a sampled function's domain is not finite", std::int32_t(i));
+          auto out = std::make_shared<EvaluatedPath>();
+          PolylineWriter w{*out};
+          // Sample k sits where the SDK sampled it, at numpy.linspace's k * step + min.
+          const double step = (f->domain_max() - f->domain_min()) / double(samples - 1);
+          for (std::uint32_t k = 0; k < samples; ++k) {
+            if (dims == 1)
+              w.point(k == samples - 1 ? f->domain_max() : (double(k) * step) + f->domain_min(), f->values()->Get(k));
+            else
+              w.point(f->values()->Get(2 * k), f->values()->Get(2 * k + 1));
+          }
+          p.local_bounds = path_bounds(*out);
+          p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
+          return true;
+        }
+        default:
+          return invalid(name + ": a Path2D with no source", std::int32_t(i));
+      }
+    }
+    case S::NodeKind::Text:
+    case S::NodeKind::Equation: {
+      const S::TypesetResult* typeset = nullptr;
+      if (e_.pkg->baked() && e_.pkg->baked()->typeset())
+        for (const S::TypesetResult* r : *e_.pkg->baked()->typeset())
+          if (r->node() == i) typeset = r;
+      if (typeset == nullptr)
+        return invalid(name + ": no typeset result; the package was built without typesetting its text",
+                       std::int32_t(i));
+      ir::Hash hash;
+      const auto* data = resource<S::PathData>(typeset->outlines(), "outline", i, &hash);
+      if (!data) return false;
+      if (!path_data_ok(*data)) return invalid(name + ": its outlines' verbs and points disagree", std::int32_t(i));
+      p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
+      p.local_bounds = path_data_bounds(*data);
+      return true;
+    }
+    case S::NodeKind::Surface: {
+      const S::Surface& s = *n.kind_as_Surface();
+      p.double_sided = s.double_sided();
+      if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
+      if (const S::MeshResource* mr = s.source_as_MeshResource()) {
+        ir::Hash hash;
+        const auto* mesh = resource<S::MeshData>(mr->data(), "mesh", i, &hash);
+        if (!mesh) return false;
+        const std::size_t positions = mesh->positions() ? mesh->positions()->size() : 0;
+        const std::size_t vertices = positions / 3;
+        const std::size_t normals = mesh->normals() ? mesh->normals()->size() : 0;
+        const std::size_t uvs = mesh->uvs() ? mesh->uvs()->size() : 0;
+        bool ok = positions % 3 == 0 && (normals == 0 || normals == positions) && (uvs == 0 || uvs == 2 * vertices);
+        if (const auto* idx = mesh->indices()) {
+          ok = ok && idx->size() % 3 == 0;
+          for (std::uint32_t k : *idx) ok = ok && k < vertices;
+        }
+        if (!ok)
+          return invalid(name + ": its mesh is malformed (counts, or an index past its vertices)", std::int32_t(i));
+        for (std::size_t k = 0; k < vertices; ++k)
+          extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
+                 mesh->positions()->Get(std::uint32_t(3 * k + 1)), mesh->positions()->Get(std::uint32_t(3 * k + 2)));
+        p.geometry = {NodeGeometry::Kind::Mesh, hash, nullptr};
+        return true;
+      }
+      return invalid(name + ": a Surface with no source", std::int32_t(i));
+    }
+    default:
+      return true;
+  }
+}
+
+/// The part of `graph` that `outputs` reach, renumbered in the same order.
+Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered) {
+  std::vector<char> live(graph.nodes.size(), 0);
+  std::uint32_t top = 0;
+  for (std::uint32_t o : outputs) {
+    live[o] = 1;
+    top = std::max(top, o);
+  }
+  for (std::uint32_t i = top + 1; i-- > 0;)
+    if (live[i])
+      for (std::uint32_t k : graph.nodes[i].operands()) live[k] = 1;
+  std::vector<std::uint32_t> index(graph.nodes.size(), kNone);
+  Graph out;
+  for (std::uint32_t i = 0; i <= top; ++i) {
+    if (!live[i]) continue;
+    ExprNode n = graph.nodes[i];
+    for (std::uint32_t* o : {&n.a, &n.b, &n.c})
+      if (*o != kNone) *o = index[*o];
+    for (std::uint32_t& o : n.args) o = index[o];
+    index[i] = std::uint32_t(out.nodes.size());
+    out.nodes.push_back(std::move(n));
+  }
+  renumbered.clear();
+  for (std::uint32_t o : outputs) renumbered.push_back(index[o]);
+  return out;
+}
+
+bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
+  NodePrep& p = e_.nodes[i];
+  const std::string name = node_name(i);
+  if (s.u_samples() < 2 || s.v_samples() < 2)
+    return invalid(name + ": a parametric surface has at least 2 samples along u and along v", std::int32_t(i));
+  const std::uint32_t outputs[3] = {s.x(), s.y(), s.z()};
+  p.surface = compile(outputs, 2, name + "'s surface", std::int32_t(i));
+  if (!p.surface) return false;
+  p.surface_varies = varies(outputs);
+
+  std::vector<std::uint32_t> renumbered;
+  const Graph kernel = extract(e_.graph, outputs, renumbered);
+  std::vector<std::uint8_t> bytes = serialize(kernel);
+  KernelInfo& k = p.kernel;
+  k.hash = ir::blake3(bytes);
+  e_.derived.emplace(k.hash, std::move(bytes));
+  std::copy(renumbered.begin(), renumbered.end(), k.outputs.begin());
+  for (const ExprNode& n : kernel.nodes) {
+    if (n.op == ExprOp::Time) k.leaves.push_back(kTimeLeaf);
+    if (n.op == ExprOp::RuntimeInput) k.leaves.push_back(n.index);
+  }
+  k.u_samples = s.u_samples();
+  k.v_samples = s.v_samples();
+  k.domain = {s.u_min(), s.u_max(), s.v_min(), s.v_max()};
+  p.geometry = {NodeGeometry::Kind::Kernel, k.hash, nullptr};
+  if (!p.surface_varies) p.local_bounds = surface_bounds(*p.surface, k, 0.0, e_.inputs);
+  return true;
+}
+
+bool Preparer::tracks() {
+  const auto* tracks = comp_->tracks();
+  if (tracks == nullptr) return true;
+  e_.tracks.resize(tracks->size());
+  for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+    const S::Track& tr = *tracks->Get(t);
+    const PropertyInfo* info = property_info(tr.property());
+    TrackEval& out = e_.tracks[t];
+    out.components = info->components;
+    NodePrep& node = e_.nodes[tr.node()];  // check_tracks checked the reference
+    node.track[std::size_t(tr.property())] = std::int32_t(t);
+    std::map<std::uint32_t, std::int32_t> preds;
+    const std::string where = node_name(tr.node()) + "." + std::string(info->name);
+    for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
+      const S::Clip& clip = *tr.clips()->Get(c);
+      ClipEval ce;
+      const S::SolvedInterval& span = *e_.pkg->baked()->solved()->Get(clip.interval());
+      ce.start = e_.grid.frame_start(span.start());
+      ce.end = e_.grid.frame_start(span.end());
+      ce.absolute = clip.mode() == S::ClipMode::Absolute;
+      ce.kind = clip.content_type();
+      const std::string what = where + " clip " + std::to_string(c);
+      switch (ce.kind) {
+        case S::ClipContent::Tween: {
+          const S::Tween& tw = *clip.content_as_Tween();
+          ce.from_current = tw.from_type() == S::Value::FromCurrent;
+          if (ce.from_current) {
+            auto it = resolved_.find({t, c});
+            if (it == resolved_.end())
+              return invalid(what + ": from_current() was not resolved; the package skipped the track stage",
+                             std::int32_t(tr.node()));
+            preds[c] = it->second;
+          } else if (!value(tw.from_type(), tw.from(), out.components, ce.from, what + " from",
+                            std::int32_t(tr.node()))) {
+            return false;
+          }
+          if (!value(tw.to_type(), tw.to(), out.components, ce.to, what + " to", std::int32_t(tr.node()))) return false;
+          if (tw.rate() != kNone) {
+            const std::uint32_t rate[1] = {tw.rate()};
+            ce.rate = compile(rate, 1, what + " rate", std::int32_t(tr.node()));
+            if (!ce.rate) return false;
+          }
+          break;
+        }
+        case S::ClipContent::ExprClip: {
+          const auto* o =
+              clip.content_as_ExprClip()->value() ? clip.content_as_ExprClip()->value()->outputs() : nullptr;
+          const std::vector<std::uint32_t> outputs =
+              o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
+          if (outputs.size() != out.components) return invalid(what + ": component count", std::int32_t(tr.node()));
+          ce.expr = compile(outputs, 1, what, std::int32_t(tr.node()));
+          if (!ce.expr) return false;
+          break;
+        }
+        case S::ClipContent::Spring: {
+          auto it = bakes_.find({t, c});
+          if (it == bakes_.end())
+            return invalid(what + ": the Spring has no bake; the package skipped the bake stage",
+                           std::int32_t(tr.node()));
+          if (it->second->dims() != out.components)
+            return invalid(what + ": its bake's dimensions", std::int32_t(tr.node()));
+          ce.baked = it->second;
+          auto r = resolved_.find({t, c});
+          preds[c] = r == resolved_.end() ? -1 : r->second;
+          break;
+        }
+        default:
+          return invalid(what + ": no content", std::int32_t(tr.node()));
+      }
+      out.clips.push_back(std::move(ce));
+    }
+    if (!clip_ends(out, preds, tr.node(), tr.property())) return false;
+  }
+  return true;
+}
+
+/// Evaluates a ValueSource at `t` (Flicks) into `out`.
+void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, std::uint32_t components, Vec4& out) {
+  if (!v.program) {
+    out = v.values;
+    return;
+  }
+  v.program->evaluate(Point{FrameGrid::seconds(t), inputs, {}}, std::span<double>(out.data(), components));
+}
+
+/// Every clip's end value, and a from_current() clip's start value: the values the
+/// build used (bake.h), fixed for the evaluator.
+bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32_t>& preds, std::uint32_t node,
+                         S::PropertyId property) {
+  const std::uint32_t dims = tr.components;
+  std::vector<char> state(tr.clips.size(), 0);  // 0 not done, 1 in progress, 2 done
+  const ValueSource& base = e_.nodes[node].base[std::size_t(property)];
+  std::function<bool(std::uint32_t)> end = [&](std::uint32_t c) -> bool {
+    if (state[c] == 2) return true;
+    if (state[c] == 1) return invalid("a from_current() chain loops", std::int32_t(node));
+    state[c] = 1;
+    ClipEval& ce = tr.clips[c];
+    if (ce.from_current || ce.kind == S::ClipContent::Spring) {
+      const std::int32_t p = preds.count(c) ? preds.at(c) : -1;
+      if (p >= 0) {
+        if (std::uint32_t(p) >= tr.clips.size()) return invalid("a predecessor is out of range", std::int32_t(node));
+        if (!end(std::uint32_t(p))) return false;
+        ce.start_value = tr.clips[std::uint32_t(p)].end_value;
+      } else {
+        read(base, ce.start, e_.inputs, dims, ce.start_value);
+      }
+    }
+    switch (ce.kind) {
+      case S::ClipContent::Tween: {
+        Vec4 from{}, to{};
+        if (ce.from_current)
+          from = ce.start_value;
+        else
+          read(ce.from, ce.end, e_.inputs, dims, from);
+        read(ce.to, ce.end, e_.inputs, dims, to);
+        double r = 1.0;
+        if (ce.rate) {
+          const double one[1] = {1.0};
+          ce.rate->evaluate(Point{FrameGrid::seconds(ce.end), e_.inputs, one}, std::span<double>(&r, 1));
+        }
+        for (std::uint32_t j = 0; j < dims; ++j) ce.end_value[j] = from[j] + ((to[j] - from[j]) * r);
+        break;
+      }
+      case S::ClipContent::ExprClip: {
+        const double local[1] = {FrameGrid::seconds(ce.end - ce.start)};
+        ce.expr->evaluate(Point{FrameGrid::seconds(ce.end), e_.inputs, local},
+                          std::span<double>(ce.end_value.data(), dims));
+        break;
+      }
+      case S::ClipContent::Spring:
+        sample_baked(*ce.baked, ce.end - ce.start, std::span<double>(ce.end_value.data(), dims));
+        break;
+      default:
+        break;
+    }
+    state[c] = 2;
+    return true;
+  };
+  for (std::uint32_t c = 0; c < tr.clips.size(); ++c)
+    if (!end(c)) return false;
+  return true;
+}
+
+// ------------------------------------------------------------------ evaluation
+
+/// A clip's value at `t`, inside its span.
+void clip_value(const ClipEval& c, std::int64_t t, std::span<const double> inputs, std::uint32_t dims, Vec4& out) {
+  const std::int64_t local = t - c.start;  // clip-local time: integer Flicks first (FD6)
+  switch (c.kind) {
+    case S::ClipContent::Tween: {
+      Vec4 from{}, to{};
+      if (c.from_current)
+        from = c.start_value;
+      else
+        read(c.from, t, inputs, dims, from);
+      read(c.to, t, inputs, dims, to);
+      double r = double(local) / double(c.end - c.start);
+      if (c.rate) {
+        const double p[1] = {r};
+        c.rate->evaluate(Point{FrameGrid::seconds(t), inputs, p}, std::span<double>(&r, 1));
+      }
+      for (std::uint32_t j = 0; j < dims; ++j) out[j] = from[j] + ((to[j] - from[j]) * r);
+      return;
+    }
+    case S::ClipContent::ExprClip: {
+      const double p[1] = {FrameGrid::seconds(local)};
+      c.expr->evaluate(Point{FrameGrid::seconds(t), inputs, p}, std::span<double>(out.data(), dims));
+      return;
+    }
+    case S::ClipContent::Spring:
+      sample_baked(*c.baked, local, std::span<double>(out.data(), dims));
+      return;
+    default:
+      return;
+  }
+}
+
+/// A tracked property's value at `t` over its base value.
+void track_value(const TrackEval& tr, const ValueSource& base, std::int64_t t, std::span<const double> inputs,
+                 Vec4& out) {
+  const std::uint32_t dims = tr.components;
+  std::int32_t active = -1, held = -1;
+  for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
+    const ClipEval& c = tr.clips[k];
+    if (!c.absolute) continue;
+    if (c.start <= t && t < c.end)
+      active = std::int32_t(k);
+    else if (c.end <= t) {
+      const ClipEval* h = held >= 0 ? &tr.clips[std::size_t(held)] : nullptr;
+      if (!h || c.end > h->end || (c.end == h->end && c.start >= h->start)) held = std::int32_t(k);
+    }
+  }
+  if (active >= 0)
+    clip_value(tr.clips[std::size_t(active)], t, inputs, dims, out);
+  else if (held >= 0)
+    out = tr.clips[std::size_t(held)].end_value;
+  else
+    read(base, t, inputs, dims, out);
+  for (const ClipEval& c : tr.clips) {
+    if (c.absolute || t < c.start) continue;
+    Vec4 add{};
+    if (t < c.end)
+      clip_value(c, t, inputs, dims, add);
+    else
+      add = c.end_value;
+    for (std::uint32_t j = 0; j < dims; ++j) out[j] = out[j] + add[j];
+  }
+}
+
+}  // namespace
+
+EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
+  EvaluatedScene scene;
+  scene.time = t;
+  scene.nodes.resize(nodes.size());
+  const double seconds = FrameGrid::seconds(t);
+  for (std::size_t i = 0; i < nodes.size(); ++i) {
+    const NodePrep& p = nodes[i];
+    EvaluatedNode& n = scene.nodes[i];
+    for (const PropertyInfo& info : properties()) {
+      const std::size_t k = std::size_t(info.id);
+      if (p.track[k] >= 0)
+        track_value(tracks[std::size_t(p.track[k])], p.base[k], t, inputs, n.properties[k]);
+      else
+        read(p.base[k], t, inputs, info.components, n.properties[k]);
+    }
+    const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
+    const Mat4 local = local_transform(n);
+    n.world = parent ? multiply(parent->world, local) : local;
+    n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
+    n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
+    n.embedding = p.embedding;
+    n.domain = p.domain;
+    n.geometry = p.geometry;
+    Bounds local_bounds = p.local_bounds;
+    if (p.curve) {
+      auto path =
+          std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, curve_tolerance));
+      local_bounds = path_bounds(*path);
+      n.geometry.path = std::move(path);
+    } else if (p.surface_varies) {
+      local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs);
+    }
+    n.bounds = world_bounds(local_bounds, n.world);
+  }
+  return scene;
+}
+
+// ------------------------------------------------------------------ SceneEvaluator
+
+SceneEvaluator::SceneEvaluator(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+SceneEvaluator::SceneEvaluator(SceneEvaluator&&) noexcept = default;
+SceneEvaluator& SceneEvaluator::operator=(SceneEvaluator&&) noexcept = default;
+SceneEvaluator::~SceneEvaluator() = default;
+
+std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& package, ir::Diagnostics& diagnostics,
+                                                     std::span<const double> inputs) {
+  auto impl = std::make_unique<Impl>();
+  impl->container = &package;
+  impl->pkg = package.package();
+  if (!Preparer(*impl, diagnostics).run(inputs)) return std::nullopt;
+  return SceneEvaluator(std::move(impl));
+}
+
+const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
+std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
+std::span<const double> SceneEvaluator::inputs() const { return impl_->inputs; }
+EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
+
+std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, std::uint32_t shutter_steps) const {
+  const std::int64_t start = impl_->grid.frame_start(frame);
+  const std::int64_t length = impl_->grid.frame_start(frame + 1) - start;
+  std::vector<std::int64_t> out;
+  for (std::uint32_t s = 0; s < shutter_steps; ++s)
+    out.push_back(start + std::int64_t(__int128(s) * length / shutter_steps));
+  return out;
+}
+
+std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::Hash& hash) const {
+  const auto& slots = impl_->container->resources;
+  auto it = std::lower_bound(slots.begin(), slots.end(), hash,
+                             [](const ir::ResourceSlot& s, const ir::Hash& h) { return s.hash < h; });
+  if (it != slots.end() && it->hash == hash) return impl_->container->resource(std::size_t(it - slots.begin()));
+  if (auto d = impl_->derived.find(hash); d != impl_->derived.end()) return std::span<const std::uint8_t>(d->second);
+  return std::nullopt;
+}
+
+}  // namespace palladion::eval

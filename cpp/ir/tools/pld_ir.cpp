@@ -14,19 +14,33 @@
 //                                       prints every node's value per line as a hex float,
 //                                       `-` for a node a point cannot evaluate (a loop, or
 //                                       inside one). For tests and for checking an expression.
+//   pld-ir keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]...
+//                                       evaluates frames a..b-1 (default: the scene) under n
+//                                       shutter steps (default 1), in reverse order if asked,
+//                                       with each runtime input given in slot order (default:
+//                                       the slots' defaults); prints one JSON line per frame in
+//                                       ascending order: {"frame", "frame_key", "view", "tier1",
+//                                       "overlay", "snapshot"}, the last the BLAKE3 of its bytes
+//   pld-ir snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]...
+//                                       one frame's FrameSnapshot: its bytes to <out>, else
+//                                       its JSON (floats as exact bits) to stdout
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/scene.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
+#include "palladion/ir/keys.h"
 #include "palladion/ir/reflect.h"
 
 namespace ir = palladion::ir;
@@ -37,7 +51,8 @@ namespace {
 int usage() {
   std::fputs(
       "usage: pld-ir build <wire> -o <out.pldn> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
-      " | eval <graph>\n",
+      " | eval <graph> | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
+      " | snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]...\n",
       stderr);
   return 2;
 }
@@ -153,6 +168,74 @@ std::optional<std::vector<std::uint8_t>> read(const char* path) {
   return bytes;
 }
 
+/// keys and snapshot: a built package evaluated frame by frame.
+int frames(std::string_view cmd, int argc, char** argv) {
+  std::uint32_t steps = 1;
+  std::optional<std::int64_t> first, last, frame;
+  bool reverse = false;
+  const char* out = nullptr;
+  std::vector<double> inputs;
+  for (int k = 3; k < argc; ++k) {
+    const std::string_view a = argv[k];
+    const bool more = k + 1 < argc;
+    if (a == "--steps" && more) steps = std::uint32_t(std::strtoul(argv[++k], nullptr, 10));
+    else if (a == "--frame" && more) frame = std::strtoll(argv[++k], nullptr, 10);
+    else if (a == "--frames" && more) {
+      const std::string range = argv[++k];
+      const auto colon = range.find(':');
+      if (colon == std::string::npos) return usage();
+      first = std::strtoll(range.substr(0, colon).c_str(), nullptr, 10);
+      last = std::strtoll(range.substr(colon + 1).c_str(), nullptr, 10);
+    } else if (a == "--reverse") reverse = true;
+    else if (a == "--input" && more) inputs.push_back(std::strtod(argv[++k], nullptr));
+    else if (a == "-o" && more) out = argv[++k];
+    else return usage();
+  }
+  if (cmd == "snapshot" && !frame) return usage();
+  auto bytes = read(argv[2]);
+  if (!bytes) return 1;
+  ir::Diagnostics diagnostics;
+  auto c = ir::parse_container(*bytes, ir::Verify::Full, diagnostics);
+  if (!c) return report(diagnostics) | 1;
+  auto evaluator = ev::SceneEvaluator::create(*c, diagnostics, inputs);
+  if (!evaluator) return report(diagnostics) | 1;
+
+  if (cmd == "snapshot") {
+    auto snapshot = evaluator->snapshot(*frame, steps, diagnostics);
+    if (!snapshot) return report(diagnostics) | 1;
+    if (out) {
+      std::string error;
+      if (!ir::write_file_atomic(out, *snapshot, error)) {
+        std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
+        return 1;
+      }
+    } else {
+      std::printf("%s\n", ir::dump_json(ir::object_of<palladion::schema::FrameSnapshot>(),
+                                        *flatbuffers::GetRoot<flatbuffers::Table>(snapshot->data()))
+                              .c_str());
+    }
+    return report(diagnostics);
+  }
+
+  const std::int64_t a = first.value_or(0), b = last.value_or(std::max<std::int64_t>(evaluator->duration(), 1));
+  std::vector<std::int64_t> order;
+  for (std::int64_t f = a; f < b; ++f) order.push_back(f);
+  if (reverse) std::reverse(order.begin(), order.end());
+  std::vector<std::string> lines(order.size());
+  for (std::int64_t f : order) {
+    auto snapshot = evaluator->snapshot(f, steps, diagnostics);
+    if (!snapshot) return report(diagnostics) | 1;
+    const auto& root = *flatbuffers::GetRoot<palladion::schema::FrameSnapshot>(snapshot->data());
+    const ir::SectionHashes s = ir::section_hashes(root);
+    lines[std::size_t(f - a)] = "{\"frame\":" + std::to_string(f) + ",\"frame_key\":\"" + ir::frame_key(s).hex() +
+                                "\",\"view\":\"" + s.view.hex() + "\",\"tier1\":\"" + s.tier1.hex() +
+                                "\",\"overlay\":\"" + s.overlay.hex() + "\",\"snapshot\":\"" +
+                                ir::blake3(*snapshot).hex() + "\"}";
+  }
+  for (const std::string& line : lines) std::printf("%s\n", line.c_str());
+  return report(diagnostics);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -167,6 +250,7 @@ int main(int argc, char** argv) {
   }
   if (cmd == "ops" && argc == 2) return ops();
   if (cmd == "eval" && argc == 3) return eval(argv[2]);
+  if ((cmd == "keys" || cmd == "snapshot") && argc >= 3) return frames(cmd, argc, argv);
   if (cmd == "build" && argc == 5 && std::string_view(argv[3]) == "-o") {
     auto wire = read(argv[2]);
     if (!wire) return 1;

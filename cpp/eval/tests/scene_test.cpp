@@ -1,0 +1,788 @@
+// Scene evaluation, FrameSnapshot and frame keys (K1.d): transforms and tracks at
+// any time; the snapshot's one encoding; equal bytes in any frame order and from
+// fresh evaluators; equal keys over a hold; a beat's key sequence kept under a
+// whole-frame shift; every semantic snapshot field in the frame key; sampled and
+// traced curves and kernels from the package alone.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <random>
+#include <set>
+
+#include "palladion/eval/bake.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/ir/hash.h"
+#include "palladion/ir/snapshot.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using V = S::PathVerb;
+
+double prop(const EvaluatedScene& s, std::uint32_t node, P p, int k = 0) { return s.nodes[node][p][std::size_t(k)]; }
+
+// ------------------------------------------------------------------ evaluation
+
+TEST(SceneEvaluation, TransformsOpacityAndVisibilityComposeDownTheTree) {
+  Package s;
+  const auto parent = s.group();
+  s.base(parent, P::Translation, constant({1, 2, 0}));
+  s.base(parent, P::Opacity, constant({0.5}));
+  const auto child = s.path(parent, unit_square());
+  s.base(child, P::Angle, constant({std::numbers::pi / 2}));
+  s.base(child, P::Scale, constant({2, 3, 1}));
+  s.base(child, P::Opacity, constant({0.5}));
+  const auto hidden = s.group(parent);
+  s.base(hidden, P::Visible, constant({0}));
+  const auto under = s.path(hidden, unit_square());
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const Mat4& w = sc.nodes[child].world;
+  // T(1, 2) * Rz(pi/2) * S(2, 3): x -> (0, 2), y -> (-3, 0).
+  EXPECT_NEAR(w[0], 0, 1e-15);
+  EXPECT_DOUBLE_EQ(w[1], 2);
+  EXPECT_DOUBLE_EQ(w[4], -3);
+  EXPECT_NEAR(w[5], 0, 1e-15);
+  EXPECT_DOUBLE_EQ(w[12], 1);
+  EXPECT_DOUBLE_EQ(w[13], 2);
+  EXPECT_DOUBLE_EQ(sc.nodes[child].opacity, 0.25);
+  EXPECT_TRUE(sc.nodes[child].visible);
+  EXPECT_FALSE(sc.nodes[hidden].visible);
+  EXPECT_FALSE(sc.nodes[under].visible);
+  // The square's bounds: x in 1 +- 3, y in 2 +- 2.
+  EXPECT_NEAR(sc.nodes[child].bounds.min[0], -2, 1e-12);
+  EXPECT_NEAR(sc.nodes[child].bounds.max[0], 4, 1e-12);
+  EXPECT_NEAR(sc.nodes[child].bounds.min[1], 0, 1e-12);
+  EXPECT_NEAR(sc.nodes[child].bounds.max[1], 4, 1e-12);
+  EXPECT_TRUE(sc.nodes[parent].bounds.empty());
+  EXPECT_EQ(sc.nodes[child].embedding, S::Embedding::Screen);
+  // Every property is evaluated, its unset value where none is set.
+  EXPECT_EQ(prop(sc, child, P::StrokeWidth), 0.04);
+  EXPECT_EQ(prop(sc, child, P::Rotation, 3), 1.0);
+
+  // In the snapshot: the hidden subtree draws nothing; the stroke (unset width
+  // 0.04, opacity 1) draws, the fill (unset opacity 0) does not.
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& o = *root(bytes).overlay();
+  ASSERT_EQ(o.steps()->size(), 1u);
+  ASSERT_EQ(o.steps()->Get(0)->draws()->size(), 1u);
+  const S::Draw2D& d = *o.steps()->Get(0)->draws()->Get(0);
+  EXPECT_NE(d.stroke(), nullptr);
+  EXPECT_EQ(d.opacity(), 0.25f);
+  EXPECT_EQ(d.transform()->m()->Get(4), 1.0f);
+  EXPECT_EQ(d.transform()->m()->Get(5), 2.0f);
+  EXPECT_EQ(d.entity(), child + 1);  // the build's entity table: entry i + 1 names node i
+}
+
+/// A lead of `lead` frames, then a beat of clips on two nodes (FD6's shift fixture).
+struct Beat {
+  Package s;
+  std::uint32_t lead_iv, a, gap, c, shape, mover, cam, surf;
+
+  Beat(std::int64_t lead, std::int64_t num = 60, std::int64_t den = 1, bool time_leaf = false) : s(num, den) {
+    lead_iv = s.frames(lead, "lead");
+    a = s.frames(10, "a");
+    gap = s.frames(5, "gap");
+    c = s.frames(10, "c");
+    const auto tail = s.frames(6, "tail");
+    s.t().root = s.seq({lead_iv, a, gap, c, tail});
+
+    shape = s.path(0, unit_square(), S::FillRule::EvenOdd);
+    s.base(shape, P::FillOpacity, constant({1}));
+    s.base(shape, P::Opacity, constant({0.2}));
+    // a: opacity 0 -> 0.8, linear; gap: an additive 0 -> 0.1; c: from_current() -> 0.5, rate p^2.
+    s.tween(shape, P::Opacity, a, constant({0}), constant({0.8}));
+    s.tween(shape, P::Opacity, gap, constant({0}), constant({0.1}), S::ClipMode::Additive);
+    const E p = s.b.param(0);
+    s.tween(shape, P::Opacity, c, from_current(), constant({0.5}), S::ClipMode::Absolute, 0, (p * p).id);
+    // An ExprClip of clip-local seconds on a, then a spring from the end value on c.
+    const E local = s.b.param(0);
+    const E zero = s.b.constant(0);
+    s.expr_clip(shape, P::Translation, a, {(local * 3.0).id, zero.id, zero.id});
+    s.spring(shape, P::Translation, c, constant({-1, 0.5, 0}), 120, 22);
+    if (time_leaf) s.base(shape, P::FillColor, expr({(s.b.time() * 0.0 + s.b.time()).id, zero.id, zero.id}));
+
+    // 3D: a camera that holds, a surface whose translation follows an ExprClip.
+    cam = s.camera();
+    s.base(cam, P::Translation, constant({0, -6, 1}));
+    s.base(cam, P::Rotation, constant({std::sin(std::numbers::pi / 4), 0, 0, std::cos(std::numbers::pi / 4)}));
+    const E u = s.b.param(0), v = s.b.param(1);
+    surf = s.surface(0, u, v, u * v);
+    mover = surf;
+    s.expr_clip(surf, P::Translation, c, {zero.id, (local * 0.5).id, zero.id});
+    s.light();
+  }
+};
+
+TEST(SceneEvaluation, TracksFollowRootI3OnSolvedSpans) {
+  Beat f(3);
+  auto b = build(f.s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto& g = e->grid();
+  auto opacity = [&](std::int64_t frame) { return prop(e->evaluate(g.frame_start(frame)), f.shape, P::Opacity); };
+  // Before any clip: the base value.
+  EXPECT_EQ(opacity(0), 0.2);
+  EXPECT_EQ(opacity(2), 0.2);
+  // a [3, 13): linear from 0 to 0.8.
+  EXPECT_EQ(opacity(3), 0.0);
+  EXPECT_DOUBLE_EQ(opacity(8), 0.4);
+  // gap [13, 18): a holds 0.8, the additive runs 0 -> 0.1.
+  EXPECT_DOUBLE_EQ(opacity(13), 0.8);
+  EXPECT_DOUBLE_EQ(opacity(15), 0.8 + 0.1 * 2 / 5);
+  // c [18, 28): from a's end value 0.8 (the additive is no writer) to 0.5 at p^2; the
+  // additive's end value stays added.
+  EXPECT_DOUBLE_EQ(opacity(18), 0.8 + 0.1);
+  EXPECT_DOUBLE_EQ(opacity(23), (0.8 + (0.5 - 0.8) * 0.25) + 0.1);
+  // After c: its end value, held, under the additive's.
+  EXPECT_DOUBLE_EQ(opacity(28), 0.5 + 0.1);
+  EXPECT_DOUBLE_EQ(opacity(1000), 0.5 + 0.1);
+  // Between frames: progress at the exact Flick.
+  EXPECT_DOUBLE_EQ(prop(e->evaluate(g.frame_start(3) + g.frame_start(1) / 4), f.shape, P::Opacity), 0.02);
+
+  // The ExprClip reads clip-local seconds; after it, its end value at its length holds
+  // until the spring, which starts from it at rest.
+  auto x = [&](std::int64_t frame) { return prop(e->evaluate(g.frame_start(frame)), f.shape, P::Translation); };
+  EXPECT_EQ(x(3), 0.0);
+  EXPECT_DOUBLE_EQ(x(9), 3.0 * 6 / 60);
+  EXPECT_DOUBLE_EQ(x(15), 3.0 * 10 / 60);
+  EXPECT_EQ(std::bit_cast<std::uint64_t>(x(18)),
+            std::bit_cast<std::uint64_t>(3.0 * FrameGrid::seconds(g.frame_start(10))));
+  // The spring's value is its bake, sampled at domain-local Flicks.
+  const S::ScenePackage& pkg = *b->container->package();
+  const S::BakedTrack* baked = pkg.baked()->tracks()->Get(0);
+  const auto data = flatbuffers::GetRoot<S::BakedTrackData>(b->container->resource(baked->data()->index()).data());
+  double want[3];
+  sample_baked(*data, g.frame_start(4), want);
+  EXPECT_EQ(x(22), want[0]);
+  EXPECT_EQ(prop(e->evaluate(g.frame_start(22)), f.shape, P::Translation, 1), want[1]);
+  // The bake started at rest from the value evaluation holds at the spring's start.
+  sample_baked(*data, 0, want);
+  EXPECT_EQ(std::bit_cast<std::uint64_t>(want[0]), std::bit_cast<std::uint64_t>(x(17)));
+}
+
+// ------------------------------------------------------------------ keys
+
+std::vector<ir::Hash> keys(const SceneEvaluator& e, std::int64_t from, std::int64_t to, std::uint32_t steps = 1) {
+  std::vector<ir::Hash> out;
+  for (std::int64_t f = from; f < to; ++f) out.push_back(key_of(e, f, steps));
+  return out;
+}
+
+TEST(FrameKeys, AHoldGivesEqualKeys) {
+  Beat f(3);
+  auto b = build(f.s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(e->duration(), 3 + 10 + 5 + 10 + 6);
+  for (std::uint32_t steps : {1u, 2u}) {
+    const auto k = keys(*e, 0, 40, steps);
+    // Before the first clip, and after the last (the tail and past the scene's end).
+    EXPECT_EQ(k[0], k[1]);
+    EXPECT_EQ(k[1], k[2]);
+    for (std::int64_t frame = 29; frame < 40; ++frame) EXPECT_EQ(k[std::size_t(frame)], k[28]) << frame;
+    // While clips run, every frame differs.
+    for (std::int64_t frame = 3; frame < 28; ++frame)
+      EXPECT_NE(k[std::size_t(frame)], k[std::size_t(frame + 1)]) << frame;
+  }
+}
+
+TEST(FrameKeys, ABeatShiftedByWholeFramesKeepsItsKeySequence) {
+  for (auto [num, den] : {std::pair<std::int64_t, std::int64_t>{60, 1}, {24000, 1001}, {25, 1}}) {
+    Beat early(4, num, den), late(11, num, den);
+    auto be = build(early.s), bl = build(late.s);
+    ASSERT_TRUE(be && bl);
+    auto ee = evaluator(*be), el = evaluator(*bl);
+    ASSERT_TRUE(ee && el);
+    for (std::uint32_t steps : {1u, 2u, 3u}) {
+      const auto a = keys(*ee, 4, 4 + 31, steps), b = keys(*el, 11, 11 + 31, steps);
+      EXPECT_EQ(a, b) << num << "/" << den << " fps, " << steps << " steps";
+      EXPECT_NE(a.front(), a[5]);
+    }
+  }
+  // The control: an explicit Time leaf is absolute time, so the same shift moves keys.
+  Beat early(4, 60, 1, true), late(11, 60, 1, true);
+  auto be = build(early.s), bl = build(late.s);
+  ASSERT_TRUE(be && bl);
+  auto ee = evaluator(*be), el = evaluator(*bl);
+  EXPECT_NE(keys(*ee, 4, 8), keys(*el, 11, 15));
+}
+
+TEST(FrameKeys, EqualBytesInAnyFrameOrderAndFromAnyEvaluator) {
+  Beat f(3);
+  auto b = build(f.s);
+  ASSERT_TRUE(b);
+  for (std::uint32_t steps : {1u, 2u}) {
+    auto first = evaluator(*b);
+    ASSERT_TRUE(first);
+    std::vector<std::vector<std::uint8_t>> in_order;
+    for (std::int64_t frame = 0; frame < 36; ++frame) in_order.push_back(snapshot_of(*first, frame, steps));
+    std::vector<std::int64_t> order(36);
+    for (std::int64_t i = 0; i < 36; ++i) order[std::size_t(i)] = i;
+    std::mt19937 rng(7);
+    std::shuffle(order.begin(), order.end(), rng);
+    auto second = evaluator(*b);  // a fresh evaluator, frames shuffled, some twice
+    for (std::int64_t frame : order) {
+      EXPECT_EQ(snapshot_of(*second, frame, steps), in_order[std::size_t(frame)]) << frame;
+      EXPECT_EQ(snapshot_of(*first, 35 - frame, steps), in_order[std::size_t(35 - frame)]);
+    }
+  }
+  // The same package built twice evaluates to the same bytes.
+  Beat g(3);
+  auto b2 = build(g.s);
+  ASSERT_TRUE(b2);
+  EXPECT_EQ(b2->file, b->file);
+}
+
+// ------------------------------------------------------------------ one encoding
+
+TEST(FrameSnapshot, OneEncodingForPathsStrokesAndSteps) {
+  Package s;
+  const auto shape = s.path(0, unit_square(), S::FillRule::EvenOdd);
+  s.base(shape, P::FillOpacity, constant({1}));
+  s.base(shape, P::StrokeWidth, constant({0.1}));
+  const E t = s.b.param(0);
+  s.curve(0, t, t * 0.5, -1, 1);
+  const auto all = s.frames(4);
+  s.t().root = all;
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::uint32_t steps : {1u, 2u, 4u}) {
+    const auto bytes = snapshot_of(*e, 1, steps);
+    const auto& snap = root(bytes);
+    // Nothing moves: every per-step vector collapses; no 3D: the sentinel camera.
+    ASSERT_EQ(snap.overlay()->steps()->size(), 1u);
+    ASSERT_EQ(snap.view()->steps()->size(), 1u);
+    EXPECT_EQ(snap.view()->exposure_ev100(), 0.0f);
+    EXPECT_EQ(snap.tier1()->draws()->size(), 0u);
+    const auto& draws = *snap.overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(draws.size(), 3u);  // the shape's fill and stroke, the plot's stroke
+    // The fill keeps the path's rule; the stroke holds NonZero; a package path goes out
+    // as PathGeometry by the resource's hash.
+    EXPECT_EQ(draws.Get(0)->stroke(), nullptr);
+    EXPECT_EQ(draws.Get(0)->fill_rule(), S::FillRule::EvenOdd);
+    EXPECT_NE(draws.Get(1)->stroke(), nullptr);
+    EXPECT_EQ(draws.Get(1)->fill_rule(), S::FillRule::NonZero);
+    EXPECT_EQ(draws.Get(1)->stroke()->width(), 0.1f);
+    ASSERT_EQ(draws.Get(0)->geometry_type(), S::Geometry2D::PathGeometry);
+    ir::Hash h;
+    std::copy_n(draws.Get(0)->geometry_as_PathGeometry()->path()->bytes()->data(), 32, h.bytes.begin());
+    EXPECT_EQ(h, ir::blake3(unit_square()));
+    ASSERT_TRUE(e->resource(h));
+    EXPECT_TRUE(std::ranges::equal(*e->resource(h), unit_square()));
+    // A frame-evaluated path goes out inline.
+    ASSERT_EQ(draws.Get(2)->geometry_type(), S::Geometry2D::InlinePath);
+    const auto* inline_path = draws.Get(2)->geometry_as_InlinePath();
+    EXPECT_EQ(inline_path->verbs()->Get(0), std::uint8_t(V::MoveTo));
+    EXPECT_EQ(inline_path->points()->Get(0)->x(), -1.0f);
+    EXPECT_EQ(inline_path->points()->Get(inline_path->points()->size() - 1)->y(), 0.5f);
+    EXPECT_TRUE(ir::validate_snapshot(bytes, steps).items().empty());
+  }
+}
+
+TEST(FrameSnapshot, EachPerStepVectorCollapsesOnItsOwn) {
+  Package s;
+  const auto all = s.frames(30);
+  s.t().root = all;
+  const auto cam = s.camera();
+  s.base(cam, P::Translation, constant({0, -5, 0}));
+  s.base(cam, P::ExposureEv100, constant({2}));
+  const E u = s.b.param(0), v = s.b.param(1);
+  const auto still = s.surface(0, u, v, u);
+  const auto waving = s.surface(0, u, v, sin(u + s.b.time()));
+  const auto moving = s.mesh(0);
+  s.tween(moving, P::Translation, all, constant({0, 0, 0}), constant({3, 0, 0}));
+  const auto shape = s.path(0, unit_square());
+  s.tween(shape, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 5, 2);
+  const auto& snap = root(bytes);
+  EXPECT_EQ(snap.view()->steps()->size(), 1u);  // the camera holds
+  EXPECT_EQ(snap.view()->exposure_ev100(), 2.0f);
+  EXPECT_EQ(snap.overlay()->steps()->size(), 2u);  // the shape moves within the shutter
+  const auto& draws = *snap.tier1()->draws();
+  ASSERT_EQ(draws.size(), 3u);
+  EXPECT_EQ(draws.Get(0)->model()->size(), 1u);
+  EXPECT_EQ(draws.Get(1)->model()->size(), 1u);
+  EXPECT_EQ(draws.Get(2)->model()->size(), 2u);
+  // Kernel leaves: none for the still surface; Time for the waving one, per step.
+  const auto* k0 = draws.Get(0)->geometry_as_KernelGeometry();
+  const auto* k1 = draws.Get(1)->geometry_as_KernelGeometry();
+  ASSERT_TRUE(k0 && k1);
+  EXPECT_EQ(k0->leaf_count(), 0u);
+  EXPECT_TRUE(k0->params() == nullptr || k0->params()->size() == 0);
+  EXPECT_EQ(k1->leaf_count(), 1u);
+  ASSERT_EQ(k1->params()->size(), 2u);
+  const auto times = e->step_times(5, 2);
+  EXPECT_EQ(k1->params()->Get(0), float(FrameGrid::seconds(times[0])));
+  EXPECT_EQ(k1->params()->Get(1), float(FrameGrid::seconds(times[1])));
+  EXPECT_EQ(times[1] - times[0], e->grid().frame_start(1) / 2);
+  EXPECT_EQ(draws.Get(2)->geometry_type(), S::Tier1Geometry::MeshGeometry);
+  EXPECT_TRUE(draws.Get(2)->double_sided());
+  EXPECT_EQ(draws.Get(0)->domain(), S::RadiometricDomain::SceneReferred);
+  (void)still;
+  (void)waving;
+  // One step: everything holds one entry.
+  const auto one = snapshot_of(*e, 5, 1);
+  EXPECT_EQ(root(one).overlay()->steps()->size(), 1u);
+  EXPECT_EQ(root(one).tier1()->draws()->Get(1)->geometry_as_KernelGeometry()->params()->size(), 1u);
+}
+
+TEST(FrameSnapshot, AFrameWithNoTier1ContentHoldsTheEmptySection) {
+  Package s;
+  const auto cam = s.camera();
+  s.base(cam, P::ExposureEv100, constant({3}));
+  s.light();
+  const auto env = s.light(0, S::LightKind::Environment);
+  s.base(env, P::Illuminance, constant({2}));
+  const auto surf = s.mesh(0);
+  s.base(surf, P::Visible, constant({0}));  // hidden: the section is empty
+  s.path(0, unit_square());
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& snap = root(bytes);
+  EXPECT_EQ(snap.tier1()->draws()->size(), 0u);
+  EXPECT_EQ(snap.tier1()->lights()->size(), 0u);
+  EXPECT_EQ(snap.tier1()->environment()->x(), 0.0f);
+  EXPECT_EQ(snap.view()->exposure_ev100(), 0.0f);
+  ASSERT_EQ(snap.view()->steps()->size(), 1u);
+  EXPECT_EQ(snap.view()->steps()->Get(0)->near(), 0.0f);
+  EXPECT_EQ(snap.view()->steps()->Get(0)->view_from_world()->m()->Get(0), 1.0f);
+
+  // Shown, the surface brings the camera, the exposure and the lights.
+  Package t;
+  const auto cam2 = t.camera();
+  t.base(cam2, P::ExposureEv100, constant({3}));
+  t.base(cam2, P::Translation, constant({1, 2, 3}));
+  const auto sun = t.light();
+  t.base(sun, P::Rotation, constant({std::sin(std::numbers::pi / 4), 0, 0, std::cos(std::numbers::pi / 4)}));
+  const auto env2 = t.light(0, S::LightKind::Environment);
+  t.base(env2, P::Illuminance, constant({2}));
+  t.base(env2, P::LightColor, constant({0.5, 1, 1}));
+  const auto mesh = t.mesh(0);
+  t.base(mesh, P::Translation, constant({1, 3, 3}));
+  auto b2 = build(t);
+  ASSERT_TRUE(b2);
+  auto e2 = evaluator(*b2);
+  ASSERT_TRUE(e2);
+  const auto bytes2 = snapshot_of(*e2, 0);
+  const auto& snap2 = root(bytes2);
+  EXPECT_EQ(snap2.view()->exposure_ev100(), 3.0f);
+  const S::CameraStep& c = *snap2.view()->steps()->Get(0);
+  EXPECT_EQ(c.near(), 0.1f);
+  EXPECT_EQ(c.far(), 1000.0f);
+  EXPECT_EQ(c.vertical_fov(), float(std::numbers::pi / 4));
+  EXPECT_EQ(c.ortho_height(), 0.0f);
+  // View-relative: the camera sits at the origin; the mesh one metre ahead of it.
+  EXPECT_EQ(c.view_from_world()->m()->Get(12), 0.0f);
+  const auto& model = *snap2.tier1()->draws()->Get(0)->model()->Get(0)->m();
+  EXPECT_EQ(model.Get(12), 0.0f);
+  EXPECT_EQ(model.Get(13), 1.0f);
+  EXPECT_EQ(model.Get(14), 0.0f);
+  ASSERT_EQ(snap2.tier1()->lights()->size(), 1u);
+  // Rotated a quarter turn about +X, the sun's +Z (towards it) points along -Y.
+  EXPECT_NEAR(snap2.tier1()->lights()->Get(0)->direction()->y(), -1.0f, 1e-6);
+  EXPECT_EQ(snap2.tier1()->environment()->x(), 1.0f);
+  EXPECT_EQ(snap2.tier1()->environment()->y(), 2.0f);
+}
+
+TEST(FrameSnapshot, PaintOrderFollowsZIndexAmongSiblings) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto g = s.group();
+  const auto b1 = s.path(g, unit_square());
+  const auto c = s.path(0, unit_square());
+  for (auto [n, z] : {std::pair{a, 2.0}, {g, 1.0}, {c, 1.0}}) s.base(n, P::ZIndex, constant({z}));
+  (void)b1;
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_EQ(draws.size(), 3u);  // strokes only
+  // g's subtree (z 1), then c (z 1, later in node order), then a (z 2).
+  EXPECT_EQ(draws.Get(0)->entity(), b1 + 1);
+  EXPECT_EQ(draws.Get(1)->entity(), c + 1);
+  EXPECT_EQ(draws.Get(2)->entity(), a + 1);
+}
+
+TEST(FrameSnapshot, PlanarInWorldContentLiesOnItsCard) {
+  Package s;
+  s.camera();
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.base(card, P::Translation, constant({0, 4, 1}));
+  s.base(card, P::Scale, constant({0.5, 0.5, 0.5}));
+  const auto label = s.path(card, unit_square());
+  s.base(label, P::Translation, constant({2, 0, 0}));
+  s.base(label, P::FillOpacity, constant({1}));
+  const auto overlay = s.path(0, unit_square());
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& snap = root(bytes);
+  ASSERT_EQ(snap.tier1()->cards()->size(), 1u);
+  const S::InWorldCard& cd = *snap.tier1()->cards()->Get(0);
+  EXPECT_EQ(cd.entity(), card + 1);
+  EXPECT_EQ(cd.domain(), S::RadiometricDomain::DisplayReferred);
+  ASSERT_EQ(cd.plane()->size(), 1u);
+  EXPECT_EQ(cd.plane()->Get(0)->m()->Get(0), 0.5f);
+  EXPECT_EQ(cd.plane()->Get(0)->m()->Get(13), 4.0f);
+  // The label in card-plane units: its own transform relative to the card.
+  ASSERT_EQ(cd.draws()->size(), 2u);
+  EXPECT_EQ(cd.draws()->Get(0)->entity(), label + 1);
+  EXPECT_EQ(cd.draws()->Get(0)->transform()->m()->Get(0), 1.0f);
+  EXPECT_EQ(cd.draws()->Get(0)->transform()->m()->Get(4), 2.0f);
+  // The screen overlay holds only the Screen node.
+  ASSERT_EQ(snap.overlay()->steps()->Get(0)->draws()->size(), 1u);
+  EXPECT_EQ(snap.overlay()->steps()->Get(0)->draws()->Get(0)->entity(), overlay + 1);
+}
+
+// ------------------------------------------------------------------ the frame key
+
+/// The byte offsets of every stored scalar, struct byte and vector element under a
+/// table, with a name for each, found through the binary schema.
+void stored_bytes(const reflection::Object& o, const flatbuffers::Table& t, const std::uint8_t* base,
+                  const std::string& path, std::vector<std::pair<std::string, std::size_t>>& out,
+                  std::set<std::string>& fields) {
+  const reflection::Schema& schema = ir::schema();
+  for (const reflection::Field* f : ir::fields_by_id(o)) {
+    const reflection::Type& type = *f->type();
+    const std::string name = o.name()->str() + "." + f->name()->str();
+    const std::string at = path + "." + f->name()->str();
+    switch (type.base_type()) {
+      case reflection::UType:
+        continue;  // a union's member is its value's change, not a byte
+      case reflection::Obj: {
+        const reflection::Object& sub = *schema.objects()->Get(type.index());
+        if (sub.is_struct()) {
+          const std::uint8_t* p = t.GetStruct<const std::uint8_t*>(f->offset());
+          if (!p) continue;
+          fields.insert(name);
+          for (std::size_t k = 0; k < std::size_t(sub.bytesize()); ++k)
+            out.emplace_back(at + "[byte " + std::to_string(k) + "]", std::size_t(p + k - base));
+        } else if (const auto* child = t.GetPointer<const flatbuffers::Table*>(f->offset())) {
+          fields.insert(name);
+          stored_bytes(sub, *child, base, at, out, fields);
+        }
+        break;
+      }
+      case reflection::Union: {
+        const auto tag = t.GetField<std::uint8_t>(std::uint16_t(f->offset() - 2), 0);
+        const auto* child = t.GetPointer<const flatbuffers::Table*>(f->offset());
+        if (!child || tag == 0) continue;
+        const reflection::EnumVal* member = schema.enums()->Get(type.index())->values()->LookupByKey(tag);
+        fields.insert(name);
+        stored_bytes(*schema.objects()->Get(member->union_type()->index()), *child, base, at, out, fields);
+        break;
+      }
+      case reflection::Vector: {
+        const auto* v = t.GetPointer<const flatbuffers::VectorOfAny*>(f->offset());
+        if (!v || v->size() == 0) continue;
+        fields.insert(name);
+        if (type.element() == reflection::Obj && !schema.objects()->Get(type.index())->is_struct()) {
+          const auto* tables = reinterpret_cast<const flatbuffers::Vector<flatbuffers::Offset<flatbuffers::Table>>*>(v);
+          for (flatbuffers::uoffset_t k = 0; k < tables->size(); ++k)
+            stored_bytes(*schema.objects()->Get(type.index()), *tables->Get(k), base,
+                         at + "[" + std::to_string(k) + "]", out, fields);
+        } else {
+          const std::size_t elem = type.element() == reflection::Obj
+                                       ? std::size_t(schema.objects()->Get(type.index())->bytesize())
+                                       : flatbuffers::GetTypeSize(type.element());
+          for (std::size_t k = 0; k < v->size() * elem; ++k)
+            out.emplace_back(at + "[byte " + std::to_string(k) + "]", std::size_t(v->Data() + k - base));
+        }
+        break;
+      }
+      default: {
+        const std::uint8_t* p = t.GetAddressOf(f->offset());
+        if (!p) continue;
+        fields.insert(name);
+        for (std::size_t k = 0; k < flatbuffers::GetTypeSize(type.base_type()); ++k)
+          out.emplace_back(at + "[byte " + std::to_string(k) + "]", std::size_t(p + k - base));
+      }
+    }
+  }
+}
+
+/// Every table type a FrameSnapshot can hold, and each one's fields.
+void reachable(const reflection::Object& o, std::set<std::string>& fields, std::set<const reflection::Object*>& seen) {
+  if (!seen.insert(&o).second) return;
+  const reflection::Schema& schema = ir::schema();
+  for (const reflection::Field* f : ir::fields_by_id(o)) {
+    const reflection::Type& t = *f->type();
+    if (t.base_type() == reflection::UType) continue;
+    fields.insert(o.name()->str() + "." + f->name()->str());
+    if (t.base_type() == reflection::Union) {
+      for (const reflection::EnumVal* v : *schema.enums()->Get(t.index())->values())
+        if (v->value() != 0) reachable(*schema.objects()->Get(v->union_type()->index()), fields, seen);
+    } else if ((t.base_type() == reflection::Obj ||
+                (t.base_type() == reflection::Vector && t.element() == reflection::Obj)) &&
+               !schema.objects()->Get(t.index())->is_struct()) {
+      reachable(*schema.objects()->Get(t.index()), fields, seen);
+    }
+  }
+}
+
+/// A frame that holds every field of the snapshot's schema.
+std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, std::optional<SceneEvaluator>& e) {
+  const auto all = s.frames(10);
+  s.t().root = all;
+  const auto slider = s.slider("amplitude");
+  const auto cam = s.camera();
+  s.tween(cam, P::Translation, all, constant({0, -5, 0}), constant({0, -4, 0}));
+  s.light();
+  const auto env = s.light(0, S::LightKind::Environment);
+  s.base(env, P::LightColor, constant({0.2, 0.3, 0.4}));
+  const E u = s.b.param(0), v = s.b.param(1);
+  s.surface(0, u, v, sin(u * slider + s.b.time()));
+  const auto mesh = s.mesh(0);
+  s.base(mesh, P::Opacity, constant({0.5}));
+  s.base(mesh, P::Emission, constant({1, 2, 3}));
+  s.tween(mesh, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.tween(card, P::Translation, all, constant({0, 1, 0}), constant({0, 2, 0}));
+  const auto label = s.path(card, unit_square());
+  s.base(label, P::StrokeWidth, constant({0.25}));
+  const auto shape = s.path(0, unit_square(), S::FillRule::EvenOdd);
+  s.base(shape, P::FillOpacity, constant({0.75}));
+  s.tween(shape, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
+  const E t = s.b.param(0);
+  s.curve(0, t, t * t, -1, 1);
+  s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
+  b = build(s);
+  if (!b) return {};
+  e = evaluator(*b);
+  if (!e) return {};
+  return snapshot_of(*e, 3, 2);
+}
+
+TEST(FrameKeys, EverySemanticSnapshotFieldChangesTheKey) {
+  Package s;
+  std::unique_ptr<Built> b;
+  std::optional<SceneEvaluator> e;
+  const auto bytes = rich_snapshot(s, b, e);
+  ASSERT_FALSE(bytes.empty());
+  ASSERT_TRUE(ir::validate_snapshot(bytes, 2).items().empty());
+  const ir::Hash base = ir::frame_key(root(bytes));
+
+  std::vector<std::pair<std::string, std::size_t>> positions;
+  std::set<std::string> fields;
+  stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()), bytes.data(),
+               "snapshot", positions, fields);
+  // The frame held every field a snapshot can hold, so each is flipped below.
+  std::set<std::string> all;
+  std::set<const reflection::Object*> seen;
+  reachable(ir::object_of<S::FrameSnapshot>(), all, seen);
+  for (const std::string& f : all) EXPECT_TRUE(fields.count(f)) << f << " is not held by the test's frame";
+  for (const std::string& f : all) {
+    const reflection::Object& o = ir::object(f.substr(0, f.rfind('.')));
+    for (const reflection::Field* field : *o.fields())
+      if (field->name()->str() == f.substr(f.rfind('.') + 1))
+        EXPECT_FALSE(ir::has_attribute(*field, "non_semantic")) << f << ": a snapshot field is semantic";
+  }
+
+  std::size_t checks = 0;
+  for (const auto& [where, offset] : positions) {
+    std::vector<std::uint8_t> changed = bytes;
+    changed[offset] ^= 0x01;
+    EXPECT_NE(ir::frame_key(root(changed)), base) << where << " does not change the frame key";
+    ++checks;
+  }
+  EXPECT_GT(checks, 1000u);
+}
+
+// ------------------------------------------------------------------ from the package alone
+
+TEST(SceneEvaluation, ASampledCurveEvaluatesFromItsResource) {
+  Package s;
+  // y = x^2 at 5 samples over [-1, 1], and a second curve with a gap at a NaN sample.
+  const auto parabola = s.sampled(0, -1, 1, 1, {1, 0.25, 0, 0.25, 1});
+  const auto gapped = s.sampled(0, 0, 4, 1, {0, 1, std::nan(""), 3, 4});
+  const auto pairs = s.sampled(0, 0, 0, 2, {0, 0, 1, 1, 2, 0});
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  ASSERT_EQ(sc.nodes[parabola].geometry.kind, NodeGeometry::Kind::Path);
+  const EvaluatedPath& p = *sc.nodes[parabola].geometry.path;
+  EXPECT_EQ(p.points, (std::vector<double>{-1, 1, -0.5, 0.25, 0, 0, 0.5, 0.25, 1, 1}));
+  EXPECT_EQ(p.verbs, (std::vector<std::uint8_t>{0, 1, 1, 1, 1}));
+  const EvaluatedPath& q = *sc.nodes[gapped].geometry.path;
+  EXPECT_EQ(q.verbs, (std::vector<std::uint8_t>{0, 1, 0, 1}));
+  EXPECT_EQ(q.points, (std::vector<double>{0, 0, 1, 1, 3, 3, 4, 4}));
+  EXPECT_EQ(sc.nodes[pairs].geometry.path->points, (std::vector<double>{0, 0, 1, 1, 2, 0}));
+  EXPECT_DOUBLE_EQ(sc.nodes[parabola].bounds.max[1], 1);
+  // In the snapshot: inline, narrowed.
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* inline_path = root(bytes).overlay()->steps()->Get(0)->draws()->Get(0)->geometry_as_InlinePath();
+  ASSERT_NE(inline_path, nullptr);
+  EXPECT_EQ(inline_path->points()->Get(1)->x(), -0.5f);
+  EXPECT_EQ(inline_path->points()->Get(1)->y(), 0.25f);
+}
+
+TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, tan(t), -3, 3);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPath& p = *e->evaluate(0).nodes[plot].geometry.path;
+  // Three pieces, split at -pi/2 and pi/2.
+  std::vector<double> starts;
+  for (std::size_t k = 0; k < p.verbs.size(); ++k)
+    if (p.verbs[k] == std::uint8_t(V::MoveTo)) starts.push_back(p.points[2 * k]);
+  ASSERT_EQ(starts.size(), 3u);
+  EXPECT_LT(starts[1], -std::numbers::pi / 2 + 1e-6);
+  EXPECT_GT(starts[1], -std::numbers::pi / 2);
+  EXPECT_GT(starts[2], std::numbers::pi / 2);
+  // Every point is on the curve; within the frame, the curve at each chord's middle
+  // is within the tolerance of the chord (the frame's 8 units * 2^-16).
+  const double tolerance = 8 * 0x1p-16;
+  for (std::size_t k = 0; k < p.verbs.size(); ++k) {
+    const double x = p.points[2 * k], y = p.points[2 * k + 1];
+    EXPECT_EQ(y, std::tan(x));
+    if (k == 0 || p.verbs[k] != std::uint8_t(V::LineTo)) continue;
+    const double x0 = p.points[2 * k - 2], y0 = p.points[2 * k - 1];
+    if (std::abs(y) > 4 || std::abs(y0) > 4) continue;
+    const double xm = x0 + (x - x0) * 0.5, ym = std::tan(xm);
+    const double off = std::abs((x - x0) * (ym - y0) - (y - y0) * (xm - x0)) / std::hypot(x - x0, y - y0);
+    EXPECT_LE(off, tolerance) << "between " << x0 << " and " << x;
+  }
+  EXPECT_LT(p.verbs.size(), 20000u);
+}
+
+TEST(SceneEvaluation, AKernelIsTheSurfacesSubgraphByHash) {
+  Package s;
+  s.camera();
+  const auto slider = s.slider("k");
+  const E u = s.b.param(0), v = s.b.param(1);
+  s.b.constant(42);  // a node no surface reads
+  const auto surf = s.surface(0, u * 2.0, v + slider, sin(u * v + s.b.time()), 5);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  const double inputs[1] = {0.25};
+  auto e = evaluator(*b, inputs);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 7);
+  const auto* k = root(bytes).tier1()->draws()->Get(0)->geometry_as_KernelGeometry();
+  ASSERT_NE(k, nullptr);
+  EXPECT_EQ(k->u_samples(), 5u);
+  EXPECT_EQ(k->domain()->w(), 2.0f);
+  ir::Hash h;
+  std::copy_n(k->kernel()->bytes()->data(), 32, h.bytes.begin());
+  EXPECT_EQ(h, e->evaluate(0).nodes[surf].geometry.resource);
+  const auto kernel_bytes = e->resource(h);
+  ASSERT_TRUE(kernel_bytes);
+  EXPECT_EQ(ir::blake3(*kernel_bytes), h);
+  flatbuffers::Verifier verifier(kernel_bytes->data(), kernel_bytes->size());
+  ASSERT_TRUE(verifier.VerifyBuffer<S::ExprGraph>(nullptr));
+  const Graph kernel = from_schema(flatbuffers::GetRoot<S::ExprGraph>(kernel_bytes->data()));
+  EXPECT_LT(kernel.nodes.size(), s.b.graph.nodes.size());  // the constant 42 is not in it
+  // Leaves in node order (the RuntimeInput was traced first, then Time), with their values.
+  ASSERT_EQ(k->leaf_count(), 2u);
+  EXPECT_EQ(k->params()->Get(0), 0.25f);
+  EXPECT_EQ(k->params()->Get(1), float(FrameGrid::seconds(e->grid().frame_start(7))));
+  // The kernel evaluates as the scene's graph does.
+  std::string error;
+  const std::uint32_t outputs[3] = {k->outputs()->Get(0), k->outputs()->Get(1), k->outputs()->Get(2)};
+  auto program = Program::compile(kernel, outputs, 2, 1, error);
+  ASSERT_TRUE(program) << error;
+  double xyz[3];
+  const double params[2] = {0.5, 1.5};
+  program->evaluate(Point{0.3, inputs, params}, xyz);
+  EXPECT_EQ(xyz[0], 1.0);
+  EXPECT_EQ(xyz[1], 1.75);
+  EXPECT_EQ(xyz[2], std::sin(0.5 * 1.5 + 0.3));
+  EXPECT_FALSE(e->resource(ir::Hash{}));
+}
+
+// ------------------------------------------------------------------ refusals
+
+std::string refusal(Package& s) {
+  auto b = build(s);
+  if (!b) return "build failed";
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b->container, d);
+  EXPECT_FALSE(e);
+  return messages(d);
+}
+
+TEST(SceneEvaluation, UnsupportedContentIsNamed) {
+  {
+    Package s;
+    s.path(0, unit_square(), S::FillRule::NonZero, S::Embedding::Curve3D);
+    EXPECT_NE(refusal(s).find("EVAL_UNSUPPORTED: Path (node 1): Curve3D"), std::string::npos);
+  }
+  {
+    Package s;
+    const auto g = s.group(0, S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    s.path(g, unit_square());
+    EXPECT_NE(refusal(s).find("EVAL_UNSUPPORTED: Path (node 2): scene-referred Screen"), std::string::npos);
+  }
+  {
+    Package s;
+    s.mesh(0);
+    EXPECT_NE(refusal(s).find("EVAL_UNSUPPORTED: the scene has 3D content"), std::string::npos);
+  }
+  {
+    Package s;
+    S::NodeKindUnion k;
+    k.Set(S::TextT{});
+    s.add(std::move(k), 0, "Text");
+    EXPECT_NE(refusal(s).find("PACKAGE_INVALID: Text (node 1): no typeset result"), std::string::npos);
+  }
+  {
+    Package s;
+    S::NodeKindUnion k;
+    k.Set(S::VolumeFieldT{});
+    s.add(std::move(k), 0, "Volume");
+    EXPECT_NE(refusal(s).find("reserved for a later phase"), std::string::npos);
+  }
+  {
+    // The wire form is not evaluated.
+    Package s;
+    const auto wire = s.wire();
+    ir::Diagnostics d;
+    auto c = ir::parse_container(wire, ir::Verify::Structure, d);
+    ASSERT_TRUE(c);
+    EXPECT_FALSE(SceneEvaluator::create(*c, d));
+    EXPECT_NE(messages(d).find("wire form"), std::string::npos);
+  }
+  {
+    // A snapshot under zero shutter steps is refused, not built.
+    Package s;
+    auto b = build(s);
+    auto e = evaluator(*b);
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->snapshot(0, 0, d));
+    EXPECT_TRUE(d.contains("SNAPSHOT_INVALID"));
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test
