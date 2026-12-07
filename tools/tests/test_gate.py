@@ -248,3 +248,17 @@ def test_real_job_files_load():
     for job in ("build", "build-sanitize", "unit", "unit-sanitize", "examples"):
         assert job in data["jobs"]
     assert set(data["groups"]["premerge"]) >= {"build", "build-sanitize", "unit", "unit-sanitize", "examples"}
+
+
+def test_a_host_without_the_free_space_fails_fast(repo, tmp_path):
+    write(repo, "ci/hosts.toml", HOSTS.replace('[host.b]', 'min_free_gb = 1000000\n[host.b]'))
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["a"]
+        run = 'touch "$PALLADION_ARTIFACTS/ran"'
+    """)
+    r, status, rd = run(repo, tmp_path, "build")
+    assert r.returncode == 1 and status[("build", "a")] == "fail"
+    assert "host a has" in r.stdout and "needs 1e+06" in r.stdout
+    assert not (rd / "a/build/artifacts/ran").exists()

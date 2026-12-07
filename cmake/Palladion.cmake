@@ -24,6 +24,27 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_compile_options(
   "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off;-fno-fast-math>")
 
+# The build epoch. Raise it when objects or cache entries made earlier cannot be
+# trusted (2: depfiles that named other checkouts). It is part of every C/C++
+# compile command, so every existing build directory recompiles all of its objects
+# in place on its next build and every compiler-cache entry made before misses; and
+# a build directory's Cargo target directory from another epoch is removed here,
+# at configure, which every build reaches first because this file changed.
+set(PALLADION_BUILD_EPOCH 2)
+add_compile_definitions("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:PALLADION_BUILD_EPOCH=${PALLADION_BUILD_EPOCH}>")
+set(_pld_epoch_stamp "${CMAKE_BINARY_DIR}/cargo/.pld-build-epoch")
+if(EXISTS "${CMAKE_BINARY_DIR}/cargo")
+  set(_pld_cargo_epoch "")
+  if(EXISTS "${_pld_epoch_stamp}")
+    file(READ "${_pld_epoch_stamp}" _pld_cargo_epoch)
+  endif()
+  if(NOT _pld_cargo_epoch STREQUAL "${PALLADION_BUILD_EPOCH}")
+    message(STATUS "Build epoch ${PALLADION_BUILD_EPOCH}: removing Rust artifacts of an earlier epoch")
+    file(REMOVE_RECURSE "${CMAKE_BINARY_DIR}/cargo")
+  endif()
+endif()
+file(WRITE "${_pld_epoch_stamp}" "${PALLADION_BUILD_EPOCH}")
+
 if(PALLADION_SANITIZE)
   set(_pld_san -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:${_pld_san};-O1>")
@@ -49,8 +70,12 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
 endif()
 set(PALLADION_CONFIGURED_INSTALL "${PALLADION_INSTALL}" CACHE INTERNAL "")
 
-# Shared compiler cache (sccache): one server and cache per machine, with the
-# source root stripped from cache keys so worktrees share hits.
+# Compiler cache (sccache): one server and cache per machine. Keys keep the
+# checkout's absolute paths: a hit returns the depfile of the compile that stored
+# it, so a hit shared across checkouts would leave this build's recorded
+# dependencies in another checkout and a later change here unbuilt. Hits come from
+# the same checkout (a fresh build directory, a branch switched back, CI's fixed
+# workspace path).
 set(PALLADION_SCCACHE "${PALLADION_INSTALL_BIN}/sccache")
 set(_pld_cache_size "${PALLADION_ENV_SCCACHE_CACHE_SIZE}")
 if(DEFINED ENV{PALLADION_SCCACHE_CACHE_SIZE})  # CI's smaller cache
@@ -59,8 +84,7 @@ endif()
 set(_pld_sccache_env
   "SCCACHE_DIR=${PALLADION_ENV_SCCACHE_DIR}"
   "SCCACHE_SERVER_PORT=${PALLADION_ENV_SCCACHE_SERVER_PORT}"
-  "SCCACHE_CACHE_SIZE=${_pld_cache_size}"
-  "SCCACHE_BASEDIRS=${CMAKE_SOURCE_DIR}")
+  "SCCACHE_CACHE_SIZE=${_pld_cache_size}")
 if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
   foreach(lang C CXX OBJC OBJCXX)
     set(CMAKE_${lang}_COMPILER_LAUNCHER "${CMAKE_COMMAND};-E;env;${_pld_sccache_env};${PALLADION_SCCACHE}")

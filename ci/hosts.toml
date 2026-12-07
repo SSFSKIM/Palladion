@@ -10,6 +10,9 @@
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on its own ssh machine
 #   slots          how many gate jobs from all sessions run at once on the machine
+#   min_free_gb    free space the machine's home disk needs before a run starts its
+#                  jobs there: a cold `release` plus `sanitize` build of one
+#                  checkout, with headroom (the run fails fast below it)
 #
 # There are no self-hosted runners: the owner's machines are reached only over
 # ssh from a developer's gate run, never by a workflow.
