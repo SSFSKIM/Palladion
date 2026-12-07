@@ -1,0 +1,120 @@
+// A path in float64 seen as a sequence of curves (C3 V2, composite AD4 and AD8): the ground that
+// trim, dash, warp, morph and the shape key share.
+//
+// A path's curves are its Line, Quad and Cubic verbs in order, and the line a Close draws when its
+// subpath does not end where it began (beyond Manim's tolerance for equal points, atol 1e-6 and
+// rtol 1e-5, so a Manim shape that closes up to rounding counts get_num_curves() curves); Moves,
+// and a Close at the subpath's start, add none. A
+// curve is addressed by its index and a parameter t in [0, 1], which is how Manim addresses the
+// curves of a VMobject (four control points per curve, a line or a quadratic being one curve):
+// the proportion of curves `a` names curve floor(a·N) at the residue (Manim's integer_interpolate).
+//
+// Everything here is IEEE float64 arithmetic and square roots, without contraction (root I3), so
+// every host computes the same points.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "palladion/curve/path.h"
+
+namespace palladion::curve {
+
+// SVG order, in float64: x' = a x + c y + e, y' = b x + d y + f.
+struct AffineD {
+  double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+  std::array<double, 2> apply(double x, double y) const { return {a * x + c * y + e, b * x + d * y + f}; }
+};
+
+// A path in float64: Verb values and x, y per point, interleaved (the layout of a PathData
+// resource and of the evaluator's paths).
+struct PathD {
+  std::vector<std::uint8_t> verbs;
+  std::vector<double> points;
+  bool empty() const { return verbs.empty(); }
+  friend bool operator==(const PathD&, const PathD&) = default;
+};
+
+// Narrowed to float32, for the flattener and the stroker. A coordinate float cannot hold throws
+// std::invalid_argument, as Path::from does.
+Path to_path(const PathD& path);
+PathD to_path_d(const Path& path);
+
+// One curve: degree 1 (line), 2 or 3, its control points x, y (degree + 1 of them).
+struct Curve {
+  int degree = 1;
+  std::array<double, 8> p{};
+  std::uint32_t subpath = 0;
+  bool closing = false;  // the line a Close draws
+  std::array<double, 2> point(int k) const { return {p[2 * k], p[2 * k + 1]}; }
+  std::array<double, 2> start() const { return point(0); }
+  std::array<double, 2> end() const { return point(degree); }
+};
+
+// A position on a path's curves: curve `index` at parameter `t`.
+struct CurvePos {
+  std::uint32_t index = 0;
+  double t = 0;
+};
+
+class Spline {
+ public:
+  struct Subpath {
+    std::uint32_t first = 0, count = 0;  // its curves
+    bool closed = false;                 // it ends with a Close
+  };
+
+  // Throws std::invalid_argument unless every subpath begins with a move and the points match
+  // the verbs. A subpath with no curve (a lone move) is kept with count 0.
+  static Spline of(const PathD& path);
+
+  const std::vector<Curve>& curves() const { return curves_; }
+  const std::vector<Subpath>& subpaths() const { return subpaths_; }
+  std::size_t size() const { return curves_.size(); }
+
+  // Manim's integer_interpolate(0, N, a): (N - 1, 1) for a >= 1, (0, 0) for a <= 0, else
+  // (floor(a·N), a·N mod 1). Requires at least one curve.
+  CurvePos at_proportion(double a) const;
+
+  // The part of the path between `from` and `to` (from <= to), as Manim's
+  // pointwise_become_partial builds it: the first curve from its residue to 1, the curves
+  // between whole, the last from 0 to its residue, or one curve between both residues when they
+  // name the same curve. Curves keep their degree. A new subpath starts wherever the source's
+  // does; a subpath's Close is kept when the part holds all of it. Appends to `out`.
+  void extract(CurvePos from, CurvePos to, PathD& out) const;
+
+ private:
+  std::vector<Curve> curves_;
+  std::vector<Subpath> subpaths_;
+};
+
+// The arc length of each curve of a spline as a running sum: N + 1 entries from 0.
+struct ArcLengths {
+  std::vector<double> cumulative;
+  explicit ArcLengths(const Spline& spline);
+  double total() const { return cumulative.back(); }
+  // The position at arc length `s` from the start: (0, 0) for s <= 0, (N - 1, 1) at or beyond
+  // the end, else on the first curve whose span [start, end) holds s, at the parameter whose
+  // length from the curve's start is the remainder. Requires at least one curve.
+  CurvePos at(const Spline& spline, double s) const;
+  // The arc length from the path's start to `pos`.
+  double to(const Spline& spline, CurvePos pos) const;
+};
+
+// Manim's partial_bezier_points: the part of the curve with parameter in [a, b] (0 <= a <= b <=
+// 1), by its portion matrix for degrees 1 to 3; a == 1 gives the end point repeated, b == 0 the
+// start point.
+Curve partial(const Curve& c, double a, double b);
+
+// The point and the derivative of a curve at t.
+std::array<double, 2> curve_point(const Curve& c, double t);
+std::array<double, 2> curve_derivative(const Curve& c, double t);
+
+// Arc length of a curve over [0, t], to a relative accuracy near 1e-13 of the curve's length:
+// adaptive Gauss–Legendre on the speed, exact for a line.
+double curve_length(const Curve& c, double t = 1);
+// The parameter at which a curve's arc length from its start is s (0 <= s <= its length).
+double curve_parameter_at_length(const Curve& c, double s);
+
+}  // namespace palladion::curve
