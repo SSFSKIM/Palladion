@@ -45,8 +45,9 @@ its numbers are provisional; medians and minima are given beside the means for t
 Edits to shared files are small: `rhi_mtl4.mm` (the accessor functions of the seam, and `MTLStageTile` added to the
 writer stage mask of the backend's barriers), `renderer.{h,cpp}` (three techniques, their targets and frame loop;
 `encodeResolveAndComposite` split in three), `app/main.cpp` and `renderer/fixtures.cpp` (options), `app/common.h`
-(`ShaderLib::dir()`), `CMakeLists.txt` (one source file). First-round techniques produce their first-round frames:
-`peel` and `abuf` hashes on W-3d frame 60 are unchanged (`f6858730efc99f74`, `7b4b6f29616e0cbe`).
+(`ShaderLib::dir()`), `CMakeLists.txt` (one source file). First-round techniques keep their frames: the
+`peel` and `abuf` hashes of W-3d frame 60 (`f6858730efc99f74`, `7b4b6f29616e0cbe`) equal those of a build of another
+workstream's branch, which has none of these changes.
 
 Techniques (`--technique`), all exact:
 
