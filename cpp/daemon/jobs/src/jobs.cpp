@@ -54,8 +54,11 @@ bool env_on(const char* name) {
   return v && std::string(v) == "1";
 }
 
+// Never destroyed: at exit the GPU driver's own teardown may already have run (the L4's
+// Vulkan driver segfaulted under a static Gpu's destructor), and the daemon is crash-only, so
+// the process's end releases the device.
 Gpu& gpu() {
-  static Gpu g;
+  static Gpu& g = *new Gpu;
   if (!g.device) {
 #ifdef __APPLE__
     const rhi::Backend backend = rhi::Backend::Metal;
