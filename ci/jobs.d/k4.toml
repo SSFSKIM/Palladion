@@ -1,0 +1,12 @@
+# K4's jobs (C1 FD2): the reference harness of G5 (tests/reference/).
+
+[[job]]
+# The harness's own checks: the exact-area reference against independent areas and the
+# F-axis definition, the comparison measures, the OpenColorIO plumbing, and the fixture
+# generators' pinned bytes on each platform. Children whose output the harness judges add
+# their own `reference` entries.
+name = "reference"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = "ctest --preset release -L reference"
+groups = ["premerge"]
