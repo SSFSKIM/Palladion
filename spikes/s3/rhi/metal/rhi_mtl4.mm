@@ -602,7 +602,7 @@ public:
             for (auto& le : l->entries) {
                 if (le.binding != e.binding || le.count > 1) continue;
                 if (e.buffer) g->res.push_back({&static_cast<MtlBufferImpl*>(e.buffer)->sync, le.type == BindingType::StorageBuffer, le.visibility});
-                else if (e.texture) g->res.push_back({&static_cast<MtlTextureImpl*>(e.texture)->sync, false, le.visibility});
+                else if (e.texture) g->res.push_back({&static_cast<MtlTextureImpl*>(e.texture)->sync, le.type == BindingType::StorageTexture, le.visibility});
             }
             uint64_t& slot = slots[l->slotOf[e.binding] + e.arrayElement];
             if (e.buffer) slot = static_cast<MtlBufferImpl*>(e.buffer)->buf.gpuAddress + e.offset;

@@ -824,7 +824,8 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
         subMark(e, "resolve");
         if (opt_.variant.compute) {   // compute: 8 pixels x 4 samples per 32-lane group, rows y0..y1
             BindGroup* band = csBandGroup(b, y0);
-            ComputePass* c = e->beginComputePass("abuf cs resolve");
+            BindGroup* used[] = {s.scene, gAResC_, gCs_, band};
+            ComputePass* c = e->beginComputePass(ComputePassDesc{"abuf cs resolve", used});
             c->setPipeline(pACs_);
             c->setBindGroup(0, s.scene);
             c->setBindGroup(1, gAResC_);
@@ -843,6 +844,8 @@ void Renderer::encodeABuffer(CommandEncoder* e, StepSlot& s, uint32_t bands, boo
             RenderPassDesc rp;
             rp.color = ca;
             rp.label = "abuf fused resolve";
+            BindGroup* used[] = {s.scene, gARes_, gRes_};
+            rp.bindGroups = used;
             RenderPass* p = e->beginRenderPass(rp);
             p->setPipeline(pAFused_);
             p->setBindGroup(0, s.scene);

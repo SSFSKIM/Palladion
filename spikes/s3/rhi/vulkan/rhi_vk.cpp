@@ -243,6 +243,10 @@ struct VkEncoderImpl final : CommandEncoder {
                     case BindingType::UniformBuffer: useBuffer(r.buffer, st, VK_ACCESS_2_UNIFORM_READ_BIT, false); break;
                     case BindingType::StorageBufferReadOnly: useBuffer(r.buffer, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT, false); break;
                     case BindingType::StorageBuffer: useBuffer(r.buffer, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, true); break;
+                    // integ: storage textures rest in GENERAL (createTexture), the only layout storage access allows.
+                    case BindingType::StorageTexture:
+                        useTexture(r.texture, VK_IMAGE_LAYOUT_GENERAL, st, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, true, false);
+                        break;
                     default: break;
                 }
             }

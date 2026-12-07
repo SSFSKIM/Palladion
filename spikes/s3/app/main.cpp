@@ -102,7 +102,15 @@ int cmdRender(int argc, char** argv) {
     opt.samples = samples;
     if (samples != 4 && opt.variant.any()) { fprintf(stderr, "technique modifiers are built for 4 samples only\n"); return 2; }
     if (parseSync(argc, argv) != rhi::SyncMode::Full && isTileTechnique(opt.technique)) { fprintf(stderr, "the tile techniques run with --sync full only (their native pass is outside the barrier derivation)\n"); return 2; }
-    if ((inflight || parseSync(argc, argv) != rhi::SyncMode::Full) && opt.variant.any()) { fprintf(stderr, "technique modifiers run with --sync full and without --inflight only\n"); return 2; }
+    // Technique modifiers with derived synchronisation or frames in flight: only the combinations gated in
+    // spikes/s3/notes/integ.md (abufpix+cs+nc; without --async-compute, whose composite overlap assumes the 3D resolve
+    // runs in the resolve submission, which the fused resolve does not).
+    const bool composed = opt.technique == Technique::ABufPixel && opt.variant.compute && opt.variant.noCount && !opt.variant.subgroup &&
+                          opt.variant.early == TranspVariant::Early::Off && !opt.variant.gate && !opt.variant.vecLoads && !opt.asyncCompute;
+    if ((inflight || parseSync(argc, argv) != rhi::SyncMode::Full) && opt.variant.any() && !composed) {
+        fprintf(stderr, "technique modifiers run with --sync full and without --inflight, except abufpix+cs+nc (no --async-compute)\n");
+        return 2;
+    }
     opt.halfShading = app::argFlag(argc, argv, "--half");
     opt.tileK = uint32_t(atoi(app::argValue(argc, argv, "--tile-k", "0")));
     opt.tileBlock = uint32_t(atoi(app::argValue(argc, argv, "--tile-block", "1")));
