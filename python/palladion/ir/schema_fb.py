@@ -5688,10 +5688,23 @@ def TypesetResultEnd(builder):
 # a node has at most one box per frame. `origin`, `min`, `max` and `baseline` are in
 # the parent container's local coordinates, scene units, y up. `origin` is where
 # the node's local origin sits (a leaf's content origin, which `min` cannot give
-# when the leaf has padding); `min` and `max` are the border box at rest, before
-# the node's authored transform, so a rotated or scaled node's drawn extent is not
-# [min, max] (the dump and lint take bounds from the evaluated scene). Evaluation
-# reads `origin` and requires it.
+# when the leaf has padding). Evaluation reads `origin` and requires it.
+#
+# `min` and `max` are the border box of the node's extent under its measured linear
+# part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
+# and Scale is taken at its base value where that value's binding time is Constant,
+# and as the identity otherwise. The extent is projected onto the container's plane
+# (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
+# a base translation offsets the node from its slot. The dump and lint take drawn
+# bounds from the evaluated scene.
+#
+# A Text or Equation whose measured linear part acts in the container's plane as a
+# positive uniform scale within the typesetting interface's range (2^-16 to 2^16) is
+# laid out at that scale with its first baseline. Under any other linear part (a turn,
+# a stretch or a mirror in that plane, a scale out of that range) it is placed by the
+# box of its transformed extent and has no baseline of its own. `baseline` is the first
+# baseline of a text laid out at its scale, and min.y, the bottom edge, for every other
+# box.
 #
 # The box in force at a time is the node's box with the greatest `frame` at or
 # before the time's frame; before its first key pose the first applies, so
