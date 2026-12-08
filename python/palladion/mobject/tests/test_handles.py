@@ -213,3 +213,13 @@ def test_vdict_and_curves_as_submobjects_keep_manims_rules() -> None:
     assert len(c) == 4 and all(part.get_stroke_width() == 6 for part in c)
     with pytest.raises(ValueError, match="not between 0 and 1"):
         c.point_from_proportion(1.5)
+
+
+def test_a_grouped_path_and_an_owner_pickle() -> None:
+    import pickle
+
+    g = pickle.loads(pickle.dumps(VGroup(tri("a"), tri("b"))))
+    assert [m.key for m in g] == ["a", "b"]
+    g.add(tri("c"))  # its members know it again
+    w = pickle.loads(pickle.dumps(InWorld(tri("p")).shift(RIGHT)))
+    assert w.submobjects[0].node.parent is w.node and np.allclose(w.submobjects[0].get_center(), (1.5, 0.5, 0))

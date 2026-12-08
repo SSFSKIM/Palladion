@@ -275,6 +275,18 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    # -- pickling: the links to parents are weak, and are made again from the members -----
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state.pop("_parents", None)
+        return state
+
+    def __setstate__(self, state) -> None:
+        self.__dict__.update(state)
+        self._parents = {}
+        for m in self.__dict__.get("_submobjects", ()):
+            m._parents[id(self)] = weakref.ref(self)
+
     # -- copy ----------------------------------------------------------------------------
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its
