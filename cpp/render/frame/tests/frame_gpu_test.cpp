@@ -149,11 +149,26 @@ fr::FrameOptions options(uint32_t slots = 1) {
   return o;
 }
 
+// Fails on the device errors since `seen`, naming the stage of the fixture they came after (the
+// fixture's name is the caller's SCOPED_TRACE), and moves `seen` past them. Metal reports a GPU error
+// only when its feedback is drained, which errorCount() does (device_mtl.mm), so a test that renders
+// several fixtures looks after each stage; the count is cumulative, so each look compares with the
+// last.
+void expect_no_new_errors(rhi::Device& dev, uint32_t& seen, const char* stage) {
+  const uint32_t now = dev.errorCount();
+  EXPECT_EQ(now, seen) << now - seen << " device error(s) new after the " << stage;
+  seen = now;
+}
+
 fr::CpuFrame render(rhi::Device& dev, const cf::Built& b, fr::FrameOptions o = options(), fr::FrameStats* stats = nullptr) {
+  uint32_t seen = dev.errorCount();
   fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
   const fr::FrameOutput out = r.render(input(b));
+  expect_no_new_errors(dev, seen, "render");
   if (stats) *stats = out.stats;
-  return r.read(out);
+  fr::CpuFrame f = r.read(out);
+  expect_no_new_errors(dev, seen, "read");
+  return f;
 }
 
 // A frame with what the fixtures lack: triangles at odd angles, opaque and translucent, scene- and
@@ -695,7 +710,13 @@ void expect_same(const fr::CpuFrame& a, const fr::CpuFrame& b, const std::string
 }  // namespace
 
 TEST_P(FrameGpuTest, EveryClosedFormFixturePassesWithinFD15) {
-  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) { return fr::testing::render(*dev_, in, {}, g_transparency); });
+  const std::vector<cf::Result> results = cf::run([&](const cf::RenderInput& in) {
+    SCOPED_TRACE(in.name);
+    uint32_t seen = dev_->errorCount();
+    cf::Rendered f = fr::testing::render(*dev_, in, {}, g_transparency);
+    expect_no_new_errors(*dev_, seen, "render and read");
+    return f;
+  });
   ASSERT_GE(results.size(), 14u);
   for (const cf::Result& r : results) {
     std::string worst;
@@ -717,14 +738,19 @@ TEST_P(FrameGpuTest, TheCompositeRecomputedInFloat64FromTheGpusIntermediatesAgre
   frames.emplace_back("two steps, split runs", two_steps(331, 197, true));
   uint64_t partial = 0;
   for (const auto& [name, b] : frames) {
+    SCOPED_TRACE(name);
+    uint32_t seen = dev_->errorCount();
     fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
     Y10Capture y10(*dev_);
     fr::FrameInput in = input(b);
     in.capture = y10.fn();
     const fr::FrameOutput out = r.render(in);
+    expect_no_new_errors(*dev_, seen, "render (its Y10 captures recorded in it)");
     const fr::CpuFrame frame = r.read(out);
+    expect_no_new_errors(*dev_, seen, "read");
     EXPECT_EQ(y10.calls(), out.stats.steps * out.stats.renders) << name << ": the capture is called per step and per render";
     const Recompute rc = recompute(*dev_, out, y10, frame, *flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()));
+    expect_no_new_errors(*dev_, seen, "recompute's reads (Y5, the captured Y10)");
     EXPECT_EQ(rc.beyond_one, 0u) << name << ": largest difference " << rc.max_code;
     partial += rc.unresolved_partial;
     if (name == "two steps, one run") {
@@ -762,7 +788,10 @@ TEST_P(FrameGpuTest, DerivedSynchronisationIsBitIdenticalToOracleModeIncludingPa
     frames.emplace_back("translucent off screen", std::move(b));
   }
   frames.emplace_back("slug card", slug_card("Sphinx of black quartz", 17.0, 5.0).built);
-  for (const auto& [name, b] : frames) expect_same(render(*dev_, b), render(*oracle, b), name);
+  for (const auto& [name, b] : frames) {
+    SCOPED_TRACE(name);
+    expect_same(render(*dev_, b), render(*oracle, b), name);
+  }
   EXPECT_EQ(oracle->errorCount(), 0u);
 }
 
@@ -774,14 +803,26 @@ TEST_P(FrameGpuTest, ThreeFramesInFlightAreBitIdenticalToOne) {
   std::vector<fr::CpuFrame> one;
   {
     fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(1));
-    for (const cf::Built& b : frames) one.push_back(r.read(r.render(input(b))));
+    uint32_t seen = dev_->errorCount();
+    for (const cf::Built& b : frames) {
+      SCOPED_TRACE("one slot, frame " + std::to_string(one.size()));
+      const fr::FrameOutput out = r.render(input(b));
+      expect_no_new_errors(*dev_, seen, "render");
+      one.push_back(r.read(out));
+      expect_no_new_errors(*dev_, seen, "read");
+    }
   }
   fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(3));
   std::vector<std::pair<fr::Ticket, size_t>> queue;
   size_t finished = 0;
+  uint32_t seen = dev_->errorCount();
   auto finish_front = [&] {
+    SCOPED_TRACE("in flight, frame " + std::to_string(finished) + " (fixture " + std::to_string(queue.front().second) + ")");
     const fr::FrameOutput out = r.finish(queue.front().first);
-    expect_same(r.read(out), one[queue.front().second], "in flight, frame " + std::to_string(finished++));
+    expect_no_new_errors(*dev_, seen, "render (submitted with up to two others in flight, finished)");
+    const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "read");
+    expect_same(f, one[queue.front().second], "in flight, frame " + std::to_string(finished++));
     queue.erase(queue.begin());
   };
   for (size_t i = 0; i < 3 * frames.size(); ++i) {
@@ -871,6 +912,7 @@ TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOve
 
 TEST_P(FrameGpuTest, EntityFieldsNeverReachColour) {
   for (const char* n : {"f12", "swap-pixel-a", "k6-partial-coverage"}) {
+    SCOPED_TRACE(n);
     const cf::Built b = fixture(n).build();
     cf::Built scrambled = b;
     S::FrameSnapshotT t = unpack_snapshot(b.snapshot);
@@ -1021,6 +1063,7 @@ TEST_P(FrameGpuTest, EachOpenColorIOViewIsWithinOneCodeOfItsCpuProcessorOnK4sPat
     ++seen;
     const auto it = cpu.find(std::string(v.name));
     ASSERT_NE(it, cpu.end()) << v.name << " has no CPU view in this test";
+    SCOPED_TRACE(std::string(v.name));
     cf::Built b;
     s.finish(b, std::string(v.name), 4);
     const fr::CpuFrame f = render(*dev_, b);
@@ -1053,12 +1096,17 @@ TEST_P(FrameGpuTest, RefusesWhatTheFrameDoesNotDrawWithRegisteredDiagnostics) {
   refused(fixture("k6-grey-card").build(), "FRAME_VIEW_TRANSFORM_UNAVAILABLE", "no-such-view");
   for (const char* n : {"k6-half-white-over-background", "swap-pixel-a-display"})
     for (const char* view : {"AgX", "ACES 2.1", "no-such-view"}) {
+      SCOPED_TRACE(std::string(n) + " under " + view);
       const cf::Built b = fixture(n).build();
       S::PresetT p;
       flatbuffers::GetRoot<S::Preset>(b.preset.data())->UnPackTo(&p);
       p.settings->view_transform = view;
+      uint32_t seen = dev_->errorCount();
       fr::FrameRenderer r(*dev_, resolve(pack(p), dev_->caps()), options());
-      const fr::CpuFrame f = r.read(r.render(input(b)));
+      const fr::FrameOutput out = r.render(input(b));
+      expect_no_new_errors(*dev_, seen, "render");
+      const fr::CpuFrame f = r.read(out);
+      expect_no_new_errors(*dev_, seen, "read");
       EXPECT_EQ(f.rgba8, render(*dev_, b).rgba8) << n << " under " << view;
     }
   {  // kernel geometry
@@ -1549,13 +1597,17 @@ TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverag
   const std::string text = "Sphinx of black quartz, judge my vow: 2026 & Palladion!";
   size_t inside = 0;
   for (const auto& [size, degrees] : {std::pair{8.0, 0.0}, std::pair{20.0, 30.0}, std::pair{41.0, 7.0}, std::pair{128.0, 0.0}}) {
+    SCOPED_TRACE("size " + std::to_string(size) + ", " + std::to_string(degrees) + " degrees");
     const SlugCard c = slug_card(text, size, degrees);
+    uint32_t seen = dev_->errorCount();
     Y10Capture y10(*dev_);
     fr::FrameRenderer r(*dev_, resolve(c.built.preset, dev_->caps()), options());
     fr::FrameInput in = input(c.built);
     in.capture = y10.fn();
     const fr::FrameOutput out = r.render(in);
+    expect_no_new_errors(*dev_, seen, "render (its Y10 capture recorded in it)");
     const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "read");
     ASSERT_EQ(y10.steps(), 1u);
     const auto& O = c.oracle;
     double sum = 0, most = 0;
@@ -1723,6 +1775,7 @@ TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
 TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
   const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
   for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16)}) {
+    SCOPED_TRACE("path scale " + std::to_string(k));
     const fr::CpuFrame f = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0, k).built);
     ASSERT_EQ(f.rgba8.size(), base.rgba8.size());
     int most = 0;
@@ -1942,6 +1995,7 @@ TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuf
   frames.emplace_back("slug card", slug_card("Sphinx of black quartz, judge my vow", 23.0, 4.0).built);
   frames.emplace_back("card of tiny alpha, high radiance", tiny_alpha_card(8));
   for (const auto& [name, b] : frames) {
+    SCOPED_TRACE(name);
     const fr::CpuFrame tile = render(*dev_, b);
     g_transparency = std::string(palladion::render::tier1::kAbufPxCs);
     const fr::CpuFrame abuf = render(*dev_, b);
