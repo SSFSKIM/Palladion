@@ -134,7 +134,7 @@ def test_the_registry_drops_dead_selections_without_a_paint(fake) -> None:
         d.set_value(v + 10)
         d.select_tex(str(v + 10)[0])
     gc.collect()
-    assert len(d._selections) == len(d._parts) == 2
+    assert len(d._registry().refs) == len(d._parts) == 2
     d.set_color(BLUE)
     assert paint(d[0])[0] == BLUE
 
@@ -188,3 +188,29 @@ def test_a_selection_made_after_a_theme_change_starts_from_the_equations_record(
     finally:
         set_theme(previous)
     assert paint(late) == EMPTY
+
+
+def test_a_copy_starts_with_an_empty_registry(fake) -> None:
+    eq = MathTex("x", "y")
+    held = eq.select_tex("x")
+    c = eq.copy()
+    assert c._registry().refs == {} and id(held) in eq._registry().refs
+    c.set_color(BLUE)  # the copy's parts register, and hear the copy
+    assert paint(c[0])[0] == BLUE and paint(eq[0]) == EMPTY and paint(held) == EMPTY
+
+
+def test_an_equation_with_a_held_selection_pickles(fake) -> None:
+    import pickle
+    eq = MathTex("x", "y")
+    held = eq.select_tex("x")
+    term = eq.select_term("y")
+    loaded, tex2, term2 = pickle.loads(pickle.dumps((eq, held, term)))
+    assert loaded._registry().refs == {}
+    loaded.set_color(BLUE)
+    assert paint(loaded[1])[0] == BLUE and paint(eq[1]) == EMPTY and paint(held) == EMPTY
+    assert tex2._equation is loaded and len(tex2) == len(held) == 1 and len(term2) == len(term) == 1
+    d = Integer(12)
+    d.select_tex("2")
+    d2 = pickle.loads(pickle.dumps(d))
+    d2.set_value(34)
+    assert d2.get_value() == 34 and d.get_value() == 12

@@ -57,6 +57,7 @@ first baseline) at the origin, where Manim leaves dvisvgm's page coordinates.
 from __future__ import annotations
 
 import contextlib
+import functools
 import weakref
 
 import numpy as np
@@ -100,6 +101,25 @@ def _restore(snap) -> None:
     node._props = props
 
 
+class _Selections:
+    """Weak references to an equation's selections, by identity, each removed when its
+    selection dies. Transient: it is neither copied nor pickled (a copy shares the object,
+    which names its owner, and an unpickled one names none), so a copy or a loaded
+    equation starts with an empty registry and registers its parts when it is painted."""
+
+    __slots__ = ("_owner", "refs")
+
+    def __init__(self, owner=None):
+        self._owner = None if owner is None else weakref.ref(owner)
+        self.refs: dict[int, weakref.ref] = {}
+
+    def of(self, equation) -> bool:
+        return self._owner is not None and self._owner() is equation
+
+    def __reduce__(self):
+        return (_Selections, ())
+
+
 class SingleStringMathTex(Typeset):
     """One TeX string as one equation node; its members, once declared, are its glyphs."""
 
@@ -133,11 +153,10 @@ class SingleStringMathTex(Typeset):
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
         self._source = Source(strings, separator, text_mode=self._TEXT_MODE, prefixes=prefixes)
-        # What a selection made now starts from (`TexSelection`), and weak references to
-        # the selections made, by identity, each dropping out when its selection dies; the
-        # constructor's own paint reaches neither, as in Manim.
+        # What a selection made now starts from (`TexSelection`), and its selections
+        # (`_registry`); the constructor's own paint reaches neither, as in Manim.
         self._selection_paint = VGroup()
-        self._selections: dict[int, weakref.ref] = {}
+        self._selections = _Selections(self)
         self._selections_hear = False
         self._revision = 0  # raised when its source changes (a number's set_value)
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
@@ -253,13 +272,8 @@ class SingleStringMathTex(Typeset):
         selection the walk did not reach as a member takes it on its own record only."""
         if reached is None or not self._selections_hear:
             return
-        # Its own selections only: a copy's registry starts as the original's, and its own
-        # parts are the copies of the original's.
-        registry = self._selections
-        for key, ref in list(registry.items()):
-            s = ref()
-            if s is None or s._equation is not self:
-                registry.pop(key, None)
+        # A copy's (or an unpickled equation's) parts are not registered until now.
+        registry = self._registry().refs
         for p in self._parts:
             if id(p) not in registry:
                 self._register(p)
@@ -267,10 +281,18 @@ class SingleStringMathTex(Typeset):
             if s is not None and id(s) not in reached:
                 getattr(s, method)(*args, family=False)
 
+    def _registry(self) -> _Selections:
+        """Its selections; a copy, or an equation read back from a pickle, starts with
+        none of the original's."""
+        registry = self.__dict__.get("_selections")
+        if registry is None or not registry.of(self):
+            registry = self.__dict__["_selections"] = _Selections(self)
+        return registry
+
     def _register(self, selection) -> None:
         """Keeps a weak reference to `selection`, which drops out of the registry when the
         selection dies (a number's old parts, a query no one holds)."""
-        registry, key = self._selections, id(selection)
+        registry, key = self._registry().refs, id(selection)
 
         def drop(ref, registry=registry, key=key):
             if registry.get(key) is ref:
@@ -528,7 +550,7 @@ class SingleStringMathTex(Typeset):
         only its `occurrence`-th, from 1, in source order), resolved when first needed."""
         site = call_site()
         return TexSelection(self, _term_finder(term, occurrence, site), tex_string=term, what=f"term {term!r}",
-                            requery=lambda eq: _term_finder(term, occurrence, site, missing_ok=True))
+                            requery=_term_requery(term, occurrence, site))
 
     def _describe(self) -> str:
         """What it shows, for a message about a change of it."""
@@ -647,36 +669,44 @@ class Tex(MathTex):
         super().__init__(*tex_strings, arg_separator=arg_separator, tex_environment=tex_environment, **kwargs)
 
 
+# A selection's finders are partials of module functions, not closures, so an equation
+# and its selections pickle.
 def _part_finder(i: int):
-    def find(eq) -> list[int]:
-        return eq._parts[i].__dict__["_part_items"]
-    return find
+    return functools.partial(_find_part, i)
+
+
+def _find_part(i: int, eq) -> list[int]:
+    return eq._parts[i].__dict__["_part_items"]
 
 
 def _group_finder(groups):
     """Parts (indices) and isolated substrings (spans): the union of their items."""
-    def find(eq) -> list[int]:
-        items: set[int] = set()
-        for g in groups:
-            if isinstance(g, int):
-                items.update(eq._parts[g].__dict__["_part_items"])
-            else:
-                items.update(k for k, it in enumerate(eq._structure.items) if it.source is not None and g.holds(it.source))
-        return sorted(items)
-    return find
+    return functools.partial(_find_group, groups)
+
+
+def _find_group(groups, eq) -> list[int]:
+    items: set[int] = set()
+    for g in groups:
+        if isinstance(g, int):
+            items.update(eq._parts[g].__dict__["_part_items"])
+        else:
+            items.update(k for k, it in enumerate(eq._structure.items) if it.source is not None and g.holds(it.source))
+    return sorted(items)
 
 
 def _tex_finder(spans, *, first: bool):
-    def find(eq) -> list[int]:
-        items = eq._structure.items
-        if first:
-            for sp in spans:
-                got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
-                if got:
-                    return got
-            return []
-        return [k for k, it in enumerate(items) if it.source is not None and any(sp.holds(it.source) for sp in spans)]
-    return find
+    return functools.partial(_find_tex, spans, first)
+
+
+def _find_tex(spans, first: bool, eq) -> list[int]:
+    items = eq._structure.items
+    if first:
+        for sp in spans:
+            got = [k for k, it in enumerate(items) if it.source is not None and sp.holds(it.source)]
+            if got:
+                return got
+        return []
+    return [k for k, it in enumerate(items) if it.source is not None and any(sp.holds(it.source) for sp in spans)]
 
 
 def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
@@ -706,31 +736,44 @@ def term_nodes(structure: Structure, source: str, term: str) -> list[int]:
 def _tex_requery(tex: str, occurrence: int | None):
     """`select_tex`'s finder again, in the equation's source as it is now: no glyph where
     the substring (or its `occurrence`-th) no longer occurs."""
-    def requery(eq):
-        spans = eq._source.occurrences(tex)
-        if occurrence is not None:
-            spans = spans[occurrence - 1:occurrence]
-        return _tex_finder(spans, first=False)
-    return requery
+    return functools.partial(_requery_tex, tex, occurrence)
+
+
+def _requery_tex(tex: str, occurrence: int | None, eq):
+    spans = eq._source.occurrences(tex)
+    if occurrence is not None:
+        spans = spans[occurrence - 1:occurrence]
+    return _tex_finder(spans, first=False)
 
 
 def _term_finder(term: str, occurrence: int | None, site, missing_ok: bool = False):
-    def find(eq) -> list[int]:
-        st = eq._structure
-        nodes = term_nodes(st, eq.node.source, term)
-        where = f"{site[0]}:{site[1]}: " if site else ""
-        if missing_ok and (not nodes or (occurrence is not None and not 1 <= occurrence <= len(nodes))):
-            return []
-        if not nodes:
-            raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
-                              "sibling terms is selected by TeX (select_tex)")
-        if occurrence is not None:
-            if not 1 <= occurrence <= len(nodes):
-                raise LookupError(f"{where}{term!r} is {len(nodes)} term(s) of {eq.tex_string!r}, not {occurrence}")
-            nodes = [nodes[occurrence - 1]]
-        under = set().union(*(st.subtree(n) for n in nodes))
-        return [k for k, it in enumerate(st.items) if it.node is not None and it.node in under]
-    return find
+    return functools.partial(_find_term, term, occurrence, site, missing_ok)
+
+
+def _term_requery(term: str, occurrence: int | None, site):
+    """`select_term`'s finder again, in the equation's source as it is now."""
+    return functools.partial(_requery_term, term, occurrence, site)
+
+
+def _requery_term(term: str, occurrence: int | None, site, eq):
+    return _term_finder(term, occurrence, site, missing_ok=True)
+
+
+def _find_term(term: str, occurrence: int | None, site, missing_ok: bool, eq) -> list[int]:
+    st = eq._structure
+    nodes = term_nodes(st, eq.node.source, term)
+    where = f"{site[0]}:{site[1]}: " if site else ""
+    if missing_ok and (not nodes or (occurrence is not None and not 1 <= occurrence <= len(nodes))):
+        return []
+    if not nodes:
+        raise LookupError(f"{where}no syntax node of {term!r} in {type(eq).__name__} {eq.tex_string!r}: a run of "
+                          "sibling terms is selected by TeX (select_tex)")
+    if occurrence is not None:
+        if not 1 <= occurrence <= len(nodes):
+            raise LookupError(f"{where}{term!r} is {len(nodes)} term(s) of {eq.tex_string!r}, not {occurrence}")
+        nodes = [nodes[occurrence - 1]]
+    under = set().union(*(st.subtree(n) for n in nodes))
+    return [k for k, it in enumerate(st.items) if it.node is not None and it.node in under]
 
 
 __all__ = ["SingleStringMathTex", "MathTex", "Tex", "term_nodes", "EM_PER_FONT_SIZE"]
