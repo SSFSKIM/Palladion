@@ -46,7 +46,7 @@ public:
         // (the control takes it back early, while its encode is still to come).
         if (s.encoding && o_.fault != SinkFault::TakeBackBeforeRelease && !receive(s)) return false;
         if (s.handedOff) {
-            if (!dev_.completed(s.handedOff)) dev_.wait(s.handedOff);  // a returned bitstream means it has
+            dev_.settle(s.handedOff);  // a take-back orders only; a returned bitstream means it has completed
             enc.takeBack(s.buffer);
             s.handedOff = 0;
         }
@@ -76,7 +76,7 @@ public:
                 break;  // encoded at record()
             case SinkFault::TakeBackBeforeRelease:  // its twin too: only where the next frame is written differs
                 if (deferred_.slot) {
-                    dev_.wait(serial);  // the encoder's read of the previous frame comes after this frame's writes
+                    dev_.settle(serial);  // the encoder's read of the previous frame comes after this frame's writes
                     if (encode(deferred_, true)) receive(*deferred_.slot);
                 }
                 deferred_ = f;
@@ -112,12 +112,12 @@ public:
         CommandEncoder* enc = nullptr;
         for (Slot& s : slots_)
             if (s.handedOff) {
-                if (!dev_.completed(s.handedOff)) dev_.wait(s.handedOff);
+                dev_.settle(s.handedOff);
                 if (!enc) enc = dev_.beginCommands();
                 enc->takeBack(s.buffer);
                 s.handedOff = 0;
             }
-        if (enc) dev_.wait(dev_.submit(enc));
+        if (enc) dev_.settle(dev_.submit(enc));
         return ok();
     }
 
@@ -134,6 +134,7 @@ private:
         NV_ENC_OUTPUT_PTR bitstream = nullptr;
         NV_ENC_INPUT_PTR mapped = nullptr;
         bool encoding = false;       // a frame queued in NVENC, its bitstream not yet collected
+        SubmitSerial encodedFrom = 0;  // the submission that wrote the frame queued (0: read before its submit)
         SubmitSerial handedOff = 0;  // the submission that handed it off, until taken back
     };
     struct Pending {
@@ -323,6 +324,7 @@ private:
             pp.inputTimeStamp = f.frame;
             ok = nv("nvEncEncodePicture", fl_.nvEncEncodePicture(enc_, &pp));
             f.slot->encoding = ok;
+            f.slot->encodedFrom = f.serial;
             if (!ok) {  // nothing queued reads it: unmapped now, so the slot is whole for teardown
                 fl_.nvEncUnmapInputResource(enc_, f.slot->mapped);
                 f.slot->mapped = nullptr;
@@ -343,9 +345,19 @@ private:
             const auto* b = static_cast<const uint8_t*>(lb.bitstreamBufferPtr);
             std::vector<uint8_t> bytes(b, b + lb.bitstreamSizeInBytes);
             ok = nv("nvEncUnlockBitstream", fl_.nvEncUnlockBitstream(enc_, s.bitstream));
-            stats_.bitstreamBytes += bytes.size();
-            ++stats_.frames;
-            if (mux_ && !mux_->write(std::move(bytes))) ok = fail("the muxer stopped reading: " + mux_->diagnostics());
+            // NVENC read the buffer behind CUDA's wait on the timeline, which a failed submission passes too (C1
+            // K2.g): its frame's bitstream is not written, and the stream fails (later frames may predict from it).
+            // Completed by now (the encode waited for it), so this does not block.
+            if (ok && s.encodedFrom) try {
+                    dev_.wait(s.encodedFrom);
+                } catch (const SubmissionFailed& e) {
+                    ok = fail(std::string("a frame's submission failed, so it was not encoded: ") + e.what());
+                }
+            if (ok) {
+                stats_.bitstreamBytes += bytes.size();
+                ++stats_.frames;
+                if (mux_ && !mux_->write(std::move(bytes))) ok = fail("the muxer stopped reading: " + mux_->diagnostics());
+            }
         }
         if (s.mapped) {
             ok = nv("nvEncUnmapInputResource", fl_.nvEncUnmapInputResource(enc_, s.mapped)) && ok;

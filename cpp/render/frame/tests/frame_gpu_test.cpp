@@ -25,6 +25,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <stdexcept>
 #include <span>
@@ -42,6 +43,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/rhi/testing.h"
 #include "palladion_typeset.h"
 
 namespace rhi = palladion::rhi;
@@ -282,6 +284,13 @@ class Y10Capture {
   }
   uint32_t calls() const { return calls_; }
   size_t steps() const { return steps_.size(); }
+  // How many of its buffers mapRead hands out (none of a frame whose submission failed).
+  size_t readable() const {
+    size_t n = 0;
+    for (const Step& st : steps_)
+      for (rhi::Buffer* b : {st.ow, st.s, st.edge, st.store}) n += b && dev_.mapRead(b);
+    return n;
+  }
 
   // Step k's backdrop parts at pixel i: (O, W, S) per 3D sample, all four equal where the pixel's
   // samples are (read after finish).
@@ -1285,6 +1294,79 @@ TEST_P(FrameGpuTest, ARefusedSubmitLeavesTheSlotRotationAsItWas) {
 // the frame's encoder submitted, no backend error (TearDown), the slot consumed; at finish the ticket
 // ends. What reaches the caller is FrameLost with the capture's exception nested, never a Refused,
 // also when the capture threw a Refused. The renderer goes on with the next slot.
+// C1 K2.g. A frame whose submission failed (injected: rhi/testing.h, never a real GPU fault) is a
+// device failure of its ticket alone: finish throws FrameFailed with FRAME_SUBMISSION_FAILED, the
+// SubmissionFailed nested; its capture's readbacks are refused; read() refuses a stale output of its
+// slot; the frames in flight beside it, before and after, and every later frame, are byte-identical
+// to the same frames on a device that never failed.
+TEST_P(FrameGpuTest, AFailedSubmissionFailsItsFrameAloneAndTheDeviceRendersOnAsAFreshOne) {
+  std::mutex m;
+  std::vector<std::string> errors;
+  rhi::DeviceOptions o;
+  o.validation = true;
+  o.onError = [&](const char* msg) {
+    std::lock_guard lock(m);
+    errors.emplace_back(msg);
+  };
+  std::unique_ptr<rhi::Device> dev = rhi::createDevice(backend(), o);
+  ASSERT_TRUE(dev);
+  const std::vector<cf::Built> frames = {fixture("f12").build(), stress(1920, 1080), fixture("swap-pixel-a").build()};
+  std::vector<fr::CpuFrame> want;  // the test's own device, which never fails
+  {
+    fr::FrameRenderer r(*dev_, resolve(frames[0].preset, dev_->caps()), options(3));
+    for (const cf::Built& b : frames) want.push_back(r.read(r.render(input(b))));
+  }
+  fr::FrameRenderer r(*dev, resolve(frames[0].preset, dev->caps()), options(3));
+  std::vector<fr::FrameOutput> stale;
+  for (const cf::Built& b : frames) stale.push_back(r.render(input(b)));  // a round on slots 0, 1, 2
+  size_t failures = 0;
+  for (size_t failing = 0; failing < frames.size(); ++failing) {
+    // Three frames in flight, one submission each; the one at `failing` is marked to fail before it exists.
+    std::vector<fr::Ticket> tickets;
+    std::vector<std::unique_ptr<Y10Capture>> captures;
+    for (size_t i = 0; i < frames.size(); ++i) {
+      if (i == failing) palladion::rhi::testing::failSubmission(*dev, dev->submit(dev->beginCommands()) + 1);
+      captures.push_back(std::make_unique<Y10Capture>(*dev));
+      fr::FrameInput in = input(frames[i]);
+      in.capture = captures.back()->fn();
+      tickets.push_back(r.submit(in));
+    }
+    for (size_t i = 0; i < frames.size(); ++i) {
+      const std::string what = "frame " + std::to_string(i) + " beside a failure at " + std::to_string(failing);
+      if (i != failing) {
+        expect_same(r.read(r.finish(tickets[i])), want[i], what);
+        continue;
+      }
+      try {
+        r.finish(tickets[i]);
+        ADD_FAILURE() << what << ": finish returned the failed frame";
+      } catch (const fr::FrameFailed& e) {
+        ++failures;
+        EXPECT_TRUE(e.diagnostics.contains("FRAME_SUBMISSION_FAILED")) << e.what();
+        bool nested = false;
+        try {
+          std::rethrow_if_nested(e);
+        } catch (const rhi::SubmissionFailed&) {
+          nested = true;
+        }
+        EXPECT_TRUE(nested) << "the device's SubmissionFailed is nested in FrameFailed";
+      }
+      if (captures[i]->steps()) EXPECT_EQ(captures[i]->readable(), 0u) << "a failed frame's capture was readable";
+      EXPECT_THROW(r.read(stale[tickets[i].slot]), fr::FrameFailed) << "a stale output of the failed frame's slot";
+      EXPECT_THROW(r.finish(tickets[i]), std::logic_error) << "the failed ticket ended";
+    }
+    // After the failure, the same device renders each frame as the device that never failed does.
+    for (size_t i = 0; i < frames.size(); ++i) {
+      stale[tickets[i].slot] = r.render(input(frames[i]));
+      expect_same(r.read(stale[tickets[i].slot]), want[i], "frame " + std::to_string(i) + " after a failure at " + std::to_string(failing));
+    }
+  }
+  EXPECT_EQ(failures, frames.size());
+  std::lock_guard lock(m);
+  for (const std::string& e : errors)
+    EXPECT_TRUE(e.find("injected failure") != std::string::npos) << "an error other than the injected failures: " << e;
+}
+
 TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   struct CaptureFailed : std::runtime_error {
     CaptureFailed() : std::runtime_error("capture failed") {}
@@ -1783,7 +1865,8 @@ class FailingDevice final : public rhi::Device {
   rhi::SubmitSerial submit(rhi::CommandEncoder* e) override { return d_.submit(e); }
   bool completed(rhi::SubmitSerial s) override { return d_.completed(s); }
   void wait(rhi::SubmitSerial s) override { d_.wait(s); }
-  void notifyCompleted(rhi::SubmitSerial s, std::function<void()> fn) override { d_.notifyCompleted(s, std::move(fn)); }
+  void settle(rhi::SubmitSerial s) override { d_.settle(s); }
+  void notifyCompleted(rhi::SubmitSerial s, std::function<void(rhi::SubmitOutcome)> fn) override { d_.notifyCompleted(s, std::move(fn)); }
   const void* mapRead(rhi::Buffer* b) override { return d_.mapRead(b); }
   bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override { return d_.readTimestamps(s, ns); }
   uint32_t errorCount() override { return d_.errorCount(); }
@@ -1853,6 +1936,30 @@ TEST_P(FrameGpuTest, APrePassJobTheDeviceFailsIsADeviceFailureThatConsumesTheSlo
   const fr::Ticket t = r.submit(input(b));
   EXPECT_EQ(t.slot, 1u) << "the failed frame did not consume its slot";
   expect_same(r.read(r.finish(t)), render(*dev_, b), "the next frame");
+}
+
+// C1 K2.g, the expression pre-pass's share (cpp/render/expr): its kernels record into the frame's
+// submission, so a failed one fails the frame, and the next frame equals a fresh device's.
+TEST_P(FrameGpuTest, AKernelFrameWhoseSubmissionFailedIsADeviceFailure) {
+  const cf::Built b = kernel_frame({{8, 8}}, 1);
+  rhi::DeviceOptions o;
+  o.validation = true;
+  std::vector<std::string> errors;
+  o.onError = [&](const char* msg) { errors.emplace_back(msg); };
+  std::unique_ptr<rhi::Device> dev = rhi::createDevice(backend(), o);
+  ASSERT_TRUE(dev);
+  fr::FrameRenderer r(*dev, resolve(b.preset, dev->caps()), options(2));
+  palladion::rhi::testing::failSubmission(*dev, dev->submit(dev->beginCommands()) + 1);
+  const fr::Ticket t = r.submit(input(b));
+  try {
+    r.finish(t);
+    ADD_FAILURE() << "finish returned the failed frame";
+  } catch (const fr::FrameFailed& e) {
+    EXPECT_TRUE(e.diagnostics.contains("FRAME_SUBMISSION_FAILED")) << e.what();
+  }
+  expect_same(r.read(r.render(input(b))), render(*dev_, b), "the next frame");
+  ASSERT_EQ(errors.size(), 1u);
+  EXPECT_NE(errors[0].find("injected failure"), std::string::npos) << errors[0];
 }
 
 // Profiling (FrameStats::gpu_ns) is opt-in. Off, nothing is read, so a frame finished after more

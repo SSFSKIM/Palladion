@@ -13,6 +13,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/reference/compare.h"
 #include "palladion/rhi/frames.h"
+#include "palladion/rhi/testing.h"
 #include "sequence.h"
 
 #include <gtest/gtest.h>
@@ -27,6 +28,8 @@
 #include <iterator>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <set>
 #include <sstream>
 
 namespace {
@@ -68,8 +71,9 @@ constexpr uint32_t kW = 640, kH = 360, kFrames = 60;
 const VideoFormat kHardware{kW, kH, {30000, 1001}};  // a rational rate, the usual case of NTSC-derived video
 const VideoFormat kLossless{kW, kH, {60, 1}};
 
-// Feeds the sequence's frames through `sink` with `inFlight` frames in flight, each delayed by `delay` chain steps.
-bool feed(Device& d, FrameSink& sink, uint32_t inFlight, uint32_t delay, std::string* why) {
+// Feeds the sequence's frames through `sink` with `inFlight` frames in flight, each delayed by `delay` chain steps;
+// frame `failAt`'s submission is marked to fail (rhi/testing.h) before it exists.
+bool feed(Device& d, FrameSink& sink, uint32_t inFlight, uint32_t delay, std::string* why, int64_t failAt = -1) {
     handoff::Sequence seq(d, sink.format().width, sink.format().height);
     if (!seq.ok()) {
         *why = seq.error;
@@ -79,6 +83,7 @@ bool feed(Device& d, FrameSink& sink, uint32_t inFlight, uint32_t delay, std::st
         rhi::FrameSlots slots(d, inFlight);
         for (uint32_t f = 0; f < kFrames; ++f) {
             const uint32_t slot = slots.acquire();
+            if (int64_t(f) == failAt) rhi::testing::failSubmission(d, d.submit(d.beginCommands()) + 1);
             rhi::CommandEncoder* enc = d.beginCommands();
             rhi::Texture* target = seq.record(*enc, f, delay);
             const bool ok = target && sink.record(*enc, *target);
@@ -325,6 +330,73 @@ TEST_F(Encode, RawFramesAreIdenticalInFlightAndUnderTheOracle) {
     ASSERT_TRUE(oracle);
     EXPECT_EQ(rawFrames(*oracle, FrameLayout::Nv12, 1), nv12) << "oracle mode";
     EXPECT_EQ(rawFrames(*oracle, FrameLayout::Rgba8, 1), rgba) << "oracle mode";
+}
+
+// C1 K2.g: a frame whose submission failed (injected, never a real GPU fault) never reaches the consumer, on every sink:
+// the raw and readback sinks (mapRead after Device::wait), VideoToolbox (the surface goes to the encoder from
+// notifyCompleted's outcome) and NVENC (CUDA waits on the exported timeline, which a failed submission passes too; the
+// sink checks the frame's serial before it writes the bitstream). The stream fails, naming the failure.
+TEST_F(Encode, AFrameWhoseSubmissionFailedIsNeverDelivered) {
+    constexpr int64_t kFailAt = 5;
+    std::mutex m;
+    std::vector<std::string> errors;
+    rhi::DeviceOptions o;
+    o.validation = g.validation;
+    o.onError = [&](const char* msg) {
+        std::lock_guard lock(m);
+        errors.emplace_back(msg);
+    };
+    auto d = rhi::createDevice(g.backend, o);
+    ASSERT_TRUE(d);
+    {  // the raw sink: what reaches the consumer is the frames before the failure, never the failed one
+        std::set<uint64_t> delivered;
+        RawSinkOptions ro;
+        ro.format = kLossless;
+        ro.deliver = [&](uint64_t frame, std::span<const uint8_t>) { delivered.insert(frame); };
+        std::string why;
+        auto sink = createRawSink(*d, ro, &why);
+        ASSERT_TRUE(sink) << why;
+        EXPECT_FALSE(feed(*d, *sink, 3, 0, &why, kFailAt)) << "the raw sink finished a stream with a failed frame";
+        EXPECT_NE(why.find("submission"), std::string::npos) << why;
+        EXPECT_EQ(delivered.count(kFailAt), 0u) << "the failed frame reached the consumer";
+        EXPECT_EQ(delivered.size(), size_t(kFailAt)) << "the frames before the failure are delivered, none after";
+    }
+    {  // the readback sink, to ffmpeg
+        ReadbackSinkOptions ro;
+        ro.format = kLossless;
+        ro.output = g.out + "/failed-readback.mkv";
+        std::string why;
+        auto sink = createReadbackSink(*d, ro, &why);
+        ASSERT_TRUE(sink) << why;
+        EXPECT_FALSE(feed(*d, *sink, 3, 0, &why, kFailAt));
+        EXPECT_NE(why.find("submission"), std::string::npos) << why;
+        EXPECT_LE(sink->stats().frames, uint64_t(kFailAt));
+        sink.reset();
+        std::filesystem::remove(ro.output);
+    }
+    const rhi::Caps& c = d->caps();
+    if (c.backend == rhi::Backend::Metal ? c.externalImages : c.externalMemory) {  // the hardware sink, no mapRead
+        HardwareSinkOptions ho;
+        ho.format = kHardware;
+        ho.output = g.out + "/failed-hardware.mp4";
+        std::string why;
+        auto sink = createHardwareSink(*d, ho, &why);
+        ASSERT_TRUE(sink) << why;
+        const bool fed = feed(*d, *sink, 3, 0, &why, kFailAt);
+        if (fed) why = sink->error();
+        EXPECT_FALSE(fed) << "the hardware sink finished a stream with a failed frame";
+        EXPECT_NE(why.find("submission failed"), std::string::npos) << why;
+        EXPECT_LT(sink->stats().frames, uint64_t(kFrames)) << "every frame was encoded";
+        sink.reset();
+        std::filesystem::remove(ho.output);
+        std::filesystem::remove(ho.output + ".pts");
+    } else if (envIs("PALLADION_REQUIRE_HARDWARE_ENCODER")) {
+        ADD_FAILURE() << "no hand-off on this device, and PALLADION_REQUIRE_HARDWARE_ENCODER=1";
+    }
+    d.reset();
+    std::lock_guard lock(m);
+    for (const std::string& e : errors)
+        EXPECT_NE(e.find("injected failure"), std::string::npos) << "an error other than the injected failure: " << e;
 }
 
 // Every frame of the sequence differs from every other in every plane, so the nearest-source check can decide.

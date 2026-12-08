@@ -56,6 +56,14 @@ static_assert(sizeof(CompositeUniforms) == 64);
   throw Refused(std::move(d));
 }
 
+// A frame whose submission failed (frame.h, Device failures), from inside the catch of the
+// device's SubmissionFailed, which it nests.
+[[noreturn]] void submission_failed(const std::string& what, const rhi::SubmissionFailed& e) {
+  ir::Diagnostics d;
+  d.add(ir::code("FRAME_SUBMISSION_FAILED"), what + ": " + e.what());
+  std::throw_with_nested(FrameFailed(std::move(d)));
+}
+
 // The formula entry, then the build's OpenColorIO views (ocio_views.h) in shader-id order.
 const std::vector<ViewTransformEntry>& views() {
   static const std::vector<ViewTransformEntry> v = [] {
@@ -201,6 +209,7 @@ struct FrameRenderer::Impl {
     tier0::GpuOutput y5;
     bool entity_requested = false;
     bool finished = true;
+    bool failed = false;  // its last frame's submission failed: its target and entity hold nothing (K2.g)
     uint64_t frame = 0;
     SubmitSerial serial = 0;
     FrameStats stats;
@@ -523,6 +532,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   s.ts_first = ts_first;
   s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
   s.serial = I.dev.submit(enc);
+  s.failed = false;
   s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
   I.frame_slots.release(index, s.serial);
   s.finished = false;
@@ -535,13 +545,20 @@ FrameOutput FrameRenderer::finish(Ticket t) {
   if (t.slot >= I.slot.size()) throw std::invalid_argument("FrameRenderer::finish: no such slot");
   Impl::Slot& s = I.slot[t.slot];
   if (s.finished || s.frame != t.frame) throw std::logic_error("FrameRenderer::finish: the ticket was finished already or is stale");
-  I.dev.wait(s.serial);
   // The ticket ends here whatever happens: the slot drops the frame's pins and capture.
   auto end = [&] {
     s.finished = true;
     s.prepared.reset();
     s.capture = nullptr;
   };
+  // A failed submission (wait throws) is a device failure that ends the ticket; its slot holds nothing.
+  try {
+    I.dev.wait(s.serial);
+  } catch (const rhi::SubmissionFailed& e) {
+    end();
+    s.failed = true;
+    submission_failed("frame " + std::to_string(t.frame), e);
+  }
   if (s.stats.tier1) {
     try {
       for (;;) {
@@ -557,13 +574,17 @@ FrameOutput FrameRenderer::finish(Ticket t) {
           I.tier1->prepass(*enc, *s.prepared);  // a new submission records the pre-pass again
           I.record_frame(*enc, t.slot, s);
         } catch (...) {
-          I.dev.wait(I.dev.submit(enc));
+          I.dev.settle(I.dev.submit(enc));  // ends what was recorded; its outcome is not used
           throw;
         }
         s.ts_last = I.profile ? enc->writeTimestamp() : ~0u;
         s.serial = I.dev.submit(enc);
         I.dev.wait(s.serial);
       }
+    } catch (const rhi::SubmissionFailed& e) {
+      end();
+      s.failed = true;
+      submission_failed("frame " + std::to_string(t.frame) + " (rendered again after a pool overflow)", e);
     } catch (...) {
       end();
       throw;
@@ -592,6 +613,13 @@ FrameOutput FrameRenderer::finish(Ticket t) {
 
 CpuFrame FrameRenderer::read(const FrameOutput& o) {
   Impl& I = *impl_;
+  // An output whose slot's last frame failed holds nothing (a stale output, kept past the slot's next submit).
+  for (const Impl::Slot& s : I.slot)
+    if (s.target == o.target && s.failed) {
+      ir::Diagnostics d;
+      d.add(ir::code("FRAME_SUBMISSION_FAILED"), "FrameRenderer::read: the output's slot holds a frame whose submission failed");
+      throw FrameFailed(std::move(d));
+    }
   const uint32_t row = (o.width * 4 + 255) / 256 * 256;
   const uint64_t rgba_bytes = uint64_t(row) * o.height, entity_bytes = uint64_t(o.width) * o.height * 4;
   if (!I.read_rgba || I.read_rgba->desc.size < rgba_bytes) {
@@ -607,7 +635,11 @@ CpuFrame FrameRenderer::read(const FrameOutput& o) {
   CommandEncoder* enc = I.dev.beginCommands();
   enc->copyTextureToBuffer(o.target, I.read_rgba, 0, row);
   if (o.entity) enc->copyBufferToBuffer(o.entity, 0, I.read_entity, 0, entity_bytes);
-  I.dev.wait(I.dev.submit(enc));
+  try {
+    I.dev.wait(I.dev.submit(enc));
+  } catch (const rhi::SubmissionFailed& e) {
+    submission_failed("FrameRenderer::read's copy", e);
+  }
   CpuFrame f;
   f.width = o.width;
   f.height = o.height;

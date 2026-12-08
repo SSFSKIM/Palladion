@@ -162,7 +162,7 @@ public:
         s->lastUsed = recorded_, s->written = true;
         // The pool handed this surface out again, so the encoder has let go of it: it returns to the renderer.
         if (s->handedOff) {
-            if (!dev_.completed(s->handedOff)) dev_.wait(s->handedOff);  // only an early hand-off gets here unfinished
+            dev_.settle(s->handedOff);  // only an early hand-off gets here unfinished
             enc.takeBack(s->luma);
             enc.takeBack(s->chroma);
             s->handedOff = 0;
@@ -191,7 +191,8 @@ public:
     void submitted(SubmitSerial serial) override {
         if (!open_.pb && !open_.delivered) return;
         convert_.submitted();
-        const Open f = open_;
+        Open f = open_;
+        f.serial = serial;
         open_ = {};
         if (!f.delivered) {
             std::lock_guard lock(m_);
@@ -202,7 +203,7 @@ public:
         f.surface->handedOff = serial;
         if (o_.fault == SinkFault::HandOffBeforeCompletion && o_.controlKept) {
             // The control's structure with the rule kept: delivered and read at once, but once written.
-            dev_.wait(serial);
+            if (!written(serial, f.pb, f.frame)) return;
             deliver(f.pb, f.frame);
             if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(f.frame)); e != noErr)
                 fail(status("VTCompressionSessionCompleteFrames", e));
@@ -213,8 +214,10 @@ public:
                 break;  // delivered at record()
             case SinkFault::ReuseBeforeRelease:  // its twin too: only where the next frame is written differs
                 if (deferred_.pb) {
-                    dev_.wait(serial);  // the encoder's read of the previous frame comes after this frame's writes
-                    deliver(deferred_.pb, deferred_.frame);
+                    // The encoder's read of the previous frame comes after this frame's writes.
+                    dev_.settle(serial);
+                    if (written(deferred_.serial, deferred_.pb, deferred_.frame))
+                        deliver(deferred_.pb, deferred_.frame);
                     // and before the next frame's: it shows exactly this frame.
                     if (OSStatus e = VTCompressionSessionCompleteFrames(session_, pts(deferred_.frame)); e != noErr)
                         fail(status("VTCompressionSessionCompleteFrames", e));
@@ -223,7 +226,10 @@ public:
                 break;
             default:
                 // VideoToolbox takes no GPU fence: the surface goes to it once the CPU has seen the writes complete.
-                dev_.notifyCompleted(serial, [this, pb = f.pb, frame = f.frame] { deliver(pb, frame); });
+                dev_.notifyCompleted(serial, [this, pb = f.pb, frame = f.frame](SubmitOutcome o) {
+                    if (o == SubmitOutcome::Completed) deliver(pb, frame);
+                    else drop(pb, frame);
+                });
         }
     }
 
@@ -233,8 +239,8 @@ public:
         if (open_.pb) CVPixelBufferRelease(open_.pb);  // recorded and never submitted: not delivered
         open_ = {};
         if (deferred_.pb) {  // the control's last frame, which nothing overwrites: delivered once written
-            dev_.wait(deferred_.surface->handedOff);
-            deliver(deferred_.pb, deferred_.frame);
+            if (written(deferred_.serial, deferred_.pb, deferred_.frame))
+                deliver(deferred_.pb, deferred_.frame);
             deferred_ = {};
         }
         {
@@ -284,6 +290,7 @@ private:
         Surface* surface = nullptr;
         uint64_t frame = 0;
         bool delivered = false;  // HandOffBeforeCompletion: delivered at record(), so pb is the encoder's
+        SubmitSerial serial = 0;  // the submission that wrote it, once submitted
     };
 
     bool fail(const std::string& why) {
@@ -349,7 +356,7 @@ private:
                 continue;
             }
             if (s.handedOff) {
-                if (!dev_.completed(s.handedOff)) dev_.wait(s.handedOff);
+                dev_.settle(s.handedOff);  // a take-back orders only
                 enc.takeBack(s.luma);
                 enc.takeBack(s.chroma);
             }
@@ -368,6 +375,25 @@ private:
 
     // Hands a written surface to the encoder (on the device's notification thread, or the recording thread for the
     // controls). Never calls into the Device.
+    // A frame whose submission failed (C1 K2.g): the surface never reaches the encoder, and the stream fails.
+    void drop(CVPixelBufferRef pb, uint64_t frame) {
+        CVPixelBufferRelease(pb);
+        fail("frame " + std::to_string(frame) + ": its submission failed on the GPU, so it was not encoded");
+        std::lock_guard lock(m_);
+        ++delivered_;
+        cv_.notify_all();
+    }
+    // Waits for the submission that wrote a frame's surface; false, the frame dropped, when it failed.
+    bool written(SubmitSerial serial, CVPixelBufferRef pb, uint64_t frame) {
+        try {
+            dev_.wait(serial);
+            return true;
+        } catch (const SubmissionFailed&) {
+            drop(pb, frame);
+            return false;
+        }
+    }
+
     void deliver(CVPixelBufferRef pb, uint64_t frame) {
         const OSStatus s = VTCompressionSessionEncodeFrame(session_, pb, pts(frame),
                                                            CMTimeMake(o_.format.rate.den, int32_t(o_.format.rate.num)),
@@ -426,13 +452,13 @@ private:
         CommandEncoder* enc = nullptr;
         for (auto& [id, s] : surfaces_)
             if (s.handedOff && s.luma && s.chroma) {
-                if (!dev_.completed(s.handedOff)) dev_.wait(s.handedOff);
+                dev_.settle(s.handedOff);  // a take-back orders only
                 if (!enc) enc = dev_.beginCommands();
                 enc->takeBack(s.luma);
                 enc->takeBack(s.chroma);
                 s.handedOff = 0;
             }
-        if (enc) dev_.wait(dev_.submit(enc));  // destruction waits for the take-back's submission (K2.c)
+        if (enc) dev_.settle(dev_.submit(enc));  // destruction waits for the take-back's submission (K2.c)
         for (auto& [id, s] : surfaces_) destroy(s);
         surfaces_.clear();
         for (auto& [id, s] : evicted_) destroy(s);
