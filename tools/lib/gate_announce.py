@@ -17,8 +17,10 @@ other projects' CI only until that deadline plus WINDOW. A run that is killed le
 a line that expires on its own.
 
 The file is written as `.<name>.tmp` and renamed over `<name>`, because their hooks
-skip dotfiles and names ending in `.tmp`. The file is removed when the run lets the
-machine go, and the code that removes it holds the slot (gate.py).
+skip dotfiles and names ending in `.tmp`. The file is removed when the run has no
+more nodes on the machine, or when the gate's own process on a node dies of an
+exception or a signal; a job that fails or times out leaves it. The code that
+removes it holds the slot (gate.py).
 """
 
 from __future__ import annotations

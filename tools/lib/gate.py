@@ -421,10 +421,11 @@ def _withdraw() -> None:
 def holding_slot(spec: dict, entries: list[Entry], run_id: str, say):
     """One of the machine's gate slots, and on a host with an `announce_file`, the
     run's line there (tools/lib/gate_announce.py), written as the slot is taken and
-    refreshed while it is held, up to the node's own deadline. A node that ends
-    leaves the line for the run's next node on the machine, and the run's `release`
-    removes it once it has no more; a node that ends by an error or a signal removes
-    it, since its run is ending."""
+    refreshed while it is held, up to the node's own deadline. A node that returns
+    (its job passed, failed or timed out) leaves the line for the run's next node on
+    the machine, and the run's `release` removes it once it has no more. Only the
+    gate's own process dying of an exception or a signal (SIGTERM, SIGHUP, Ctrl-C)
+    removes it here, since its run is ending."""
     slot = take_slot(int(spec.get("slots", 1)))
     ann = None
     try:

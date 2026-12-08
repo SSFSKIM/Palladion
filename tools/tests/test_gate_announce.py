@@ -191,6 +191,23 @@ def test_a_node_that_times_out_stops_its_refresh_and_the_run_removes_the_line(ch
     assert not path.exists()
 
 
+def test_a_failed_job_keeps_the_line_and_only_the_gate_dying_removes_it(tmp_path, monkeypatch):
+    import gate
+    monkeypatch.setenv("PALLADION_GATE_SLOTS_DIR", str(tmp_path / "slots"))
+    path = tmp_path / "palladion"
+    spec = {"announce_file": str(path), "slots": 1}
+    with gate.holding_slot(spec, [], "r1", pytest.fail):
+        status = "fail"  # the node's job failed: the run goes on
+    assert status == "fail" and stamps(path.read_text())[2] == "palladion run r1"
+    for death in (RuntimeError("the gate's own error"), SystemExit(128 + signal.SIGTERM), KeyboardInterrupt()):
+        with pytest.raises(type(death)):
+            with gate.holding_slot(spec, [], "r1", pytest.fail):
+                raise death
+        assert not path.exists()
+        path.write_text("x")
+    assert gate.ANNOUNCED == []
+
+
 def test_release_leaves_a_line_that_is_not_the_runs_or_a_slot_that_is_held(tmp_path, monkeypatch):
     import gate
     monkeypatch.setenv("PALLADION_GATE_SLOTS_DIR", str(tmp_path / "slots"))
