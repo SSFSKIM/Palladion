@@ -57,11 +57,23 @@ class TexGlyph(VectorFamily, Mobject):
         self._z_index = equation._z_index
         self.sheen_direction = np.array(equation.sheen_direction)
         self._background = dict(equation._background)
+        # The source it was typeset from (a number's set_value replaces it): one string,
+        # shared by every glyph of the declaration, cut only when the glyph is named.
+        self._typeset_from = node.source
 
     def __repr__(self) -> str:
         r = self.item.source
-        text = repr(self._equation.node.source.encode()[r[0]:r[1]].decode()) if r else "(no source)"
+        text = repr(self._typeset_from.encode()[r[0]:r[1]].decode()) if r else "(no source)"
         return f"<TexGlyph {self.index} {text} of {type(self._equation).__name__}>"
+
+    def _hand_over(self) -> None:
+        """A glyph its equation no longer has (replaced by a number's `set_value`) is never
+        handed over: its node would stand under an owner that is not its equation."""
+        super()._hand_over()
+        eq, glyphs = self._equation, self._equation._glyphs
+        if glyphs is None or not 0 <= self.index < len(glyphs) or glyphs[self.index] is not self:
+            raise ValueError(f"{self!r} was replaced when its {type(eq).__name__}'s value was set (set_value): "
+                             "take a part or glyph from the number after setting its value")
 
     def _em(self) -> float:
         return self._equation.node.style.font_size
@@ -152,8 +164,9 @@ class TexSelection(VGroup):
         eq = self._equation
         if self.__dict__.get("_revision", eq._revision) != eq._revision:
             if self._requery is None:
-                raise ValueError(f"{self._what} of {type(eq).__name__} was taken when it showed {self._made_of}; it "
-                                 f"shows {eq._describe()} now: take it again from the new value")
+                raise ValueError(f"{self._what} of {type(eq).__name__} was taken when it showed {self._made_of}, and "
+                                 f"was replaced when its value was set (set_value; it shows {eq._describe()} now): "
+                                 "take a part or glyph from the number after setting its value")
             self._find, self._revision = self._requery(eq), eq._revision
             self.__dict__["_lazy"] = True
         if self.__dict__.get("_lazy"):

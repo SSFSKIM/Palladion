@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from palladion.core import Glyph
 from palladion.mobject import using_measure_provider
 from palladion.tex import MathTex, SingleStringMathTex
 from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
+from palladion.theme import BLUE, RED, Color
 
 
 def tree(*nodes) -> tuple[SyntaxNode, ...]:
@@ -191,3 +194,131 @@ def test_an_empty_nucleus_puts_its_scripts_first() -> None:
                    item(10, (0.51, 0.0, 1.34, 0.68)))
     syntax = tuple(n if k != 5 else SyntaxNode(4, 0, 0, "ItemCurly") for k, n in enumerate(syntax))
     assert Structure((big_x, a, b), syntax).order == (2, 1, 0)
+
+
+def test_display_limits_of_one_nucleus_are_one_column_of_all_its_scripts() -> None:
+    # \sum''_a in display: both primes are superscripts set above the sign, and the
+    # nested attaches put the second prime outside the unit holding the first; read as
+    # one nucleus the primes go left to right above the sign, the subscript below.
+    syntax = tree((None, "ScopeRoot"), (0, "ItemAttachComponent"), (1, "ClauseArgument"), (2, "ItemAttachComponent"),
+                  (3, "ClauseArgument"), (4, "ItemAttachComponent"), (5, "ClauseArgument"), (6, "ItemCmd"),
+                  (5, "TokenApostrophe"), (3, "TokenApostrophe"), (1, "TokenUnderscore"), (1, "TokenWord"))
+    sign, first, second, a = (item(7, (0.06, -0.45, 1.39, 0.95)), item(8, (0.54, 1.15, 0.73, 1.47)),
+                              item(9, (0.77, 1.15, 0.96, 1.47)), item(11, (0.55, -1.06, 0.91, -0.74)))
+    assert Structure((sign, first, second, a), syntax).order == (1, 2, 0, 3)
+
+
+def test_a_piece_overlapping_two_columns_joins_them() -> None:
+    # p and q only touch; r, starting right of both, overlaps each by more than a quarter
+    # of its width: the three are one column, top to bottom.
+    syntax = tree((None, "ScopeRoot"), (0, "Char"), (0, "Char"), (0, "Char"))
+    p, q, r = item(1, (0.0, 0.0, 1.0, 1.0)), item(2, (0.85, -0.5, 2.0, 0.5)), item(3, (0.88, 0.5, 1.3, 1.5))
+    assert Structure((p, q, r), syntax).order == (2, 0, 1)
+
+
+def test_ranks_are_the_inverse_of_the_order_and_kept() -> None:
+    st = fraction()
+    assert st.rank == (0, 2, 1) and st.rank is st.rank
+    assert st.in_order([2, 1, 0]) == [0, 2, 1]
+
+
+def stacked_scripts() -> Structure:
+    """`x_i^2` with the scripts stacked: the order is x, 2, i."""
+    return Structure((item(5, (0.03, -0.01, 0.53, 0.44), (0, 1)), item(9, (0.62, 0.41, 0.93, 0.88), (4, 5)),
+                      item(7, (0.61, -0.25, 0.82, 0.22), (2, 3))), attached("_", "^"))
+
+
+def test_an_equation_of_parts_hands_out_its_parts_in_order_each_in_the_order() -> None:
+    # MathTex("x", "_i", "^2", arg_separator=""): Manim's family, which Write and a
+    # gradient walk, is its parts in order, each part's glyphs in TeX's order.
+    with using_measure_provider(RecordedStructure({"x_i^2": stacked_scripts()})):
+        eq = MathTex("x", "_i", "^2", arg_separator="")
+        seq = [(0, 1), (2, 3), (4, 5)]
+        assert [g.item.source for g in eq.declare_glyphs()] == seq
+        assert [g.item.source for g in eq.family_members_with_points()] == seq
+        assert [c.source_range for c in eq.node.children if isinstance(c, Glyph)] == seq
+        eq.set_submobject_colors_by_gradient(RED, BLUE)
+        colours = [tuple(c.node.fill_color[:3]) for c in eq.declare_glyphs()]
+        assert colours[0] == pytest.approx(tuple(Color(RED)[:3]))
+        assert colours[2] == pytest.approx(tuple(Color(BLUE)[:3]))
+        assert [g.item.source for g in SingleStringMathTex("x_i^2").declare_glyphs()] == [(0, 1), (4, 5), (2, 3)]
+
+
+def test_the_sequence_follows_the_parts_in_their_current_order() -> None:
+    # Reordering the parts (organize_left_to_right, sort, invert) reorders the family;
+    # declare_glyphs, the family walk and the node children follow it, each part's
+    # glyphs in TeX's order (Manim's family walks its parts in their current order).
+    with using_measure_provider(RecordedStructure({"x_i^2": stacked_scripts()})):
+        eq = MathTex("x", "_i", "^2", arg_separator="")
+        eq.invert()
+        seq = [(4, 5), (2, 3), (0, 1)]
+        assert [g.item.source for g in eq.declare_glyphs()] == seq
+        assert [g.item.source for g in eq.family_members_with_points()] == seq
+        assert [c.source_range for c in eq.node.children if isinstance(c, Glyph)] == seq
+        by_x = MathTex("x", "_i", "^2", arg_separator="")
+        by_x.sort(submob_func=lambda m: -m.get_center()[1])  # highest part first
+        assert [g.item.source for g in by_x.declare_glyphs()] == [(4, 5), (0, 1), (2, 3)]
+        assert by_x.declare_glyphs() == by_x.family_members_with_points()
+
+
+def test_a_replaced_structure_does_not_carry_the_caches() -> None:
+    import dataclasses
+
+    st = fraction()
+    assert st.rank == (0, 2, 1)
+    swapped = dataclasses.replace(st, items=(st.items[2], st.items[1], st.items[0]))
+    assert swapped.order == (2, 0, 1) and swapped.rank == (1, 2, 0)  # recomputed, not copied
+    assert [swapped.items[i].rule for i in swapped.order] == [False, True, False]
+
+
+def test_a_long_flat_run_compares_each_piece_with_few_others(monkeypatch) -> None:
+    from palladion.tex import structure
+
+    calls = []
+    real = structure._stacked
+    monkeypatch.setattr(structure, "_stacked", lambda a, b: calls.append(1) or real(a, b))
+    n = 2000  # each piece touches the next, so the sweep compares neighbours only
+    syntax = tree((None, "ScopeRoot"), *[(0, "Char")] * n)
+    items = tuple(item(k + 1, (0.5 * k, 0.0, 0.5 * k + 0.5, 0.5)) for k in range(n))
+    assert Structure(items, syntax).order == tuple(range(n))
+    assert 0 < len(calls) <= 2 * n  # every pair would be n(n-1)/2
+
+
+def test_an_authors_edit_of_the_parts_wins_over_texs_order() -> None:
+    # TeX's order is the order an equation is built with; after an author reorders a
+    # part's members or adds a glyph to another part, the sequence is the family's, as
+    # Manim's. Measured on the pinned release for MathTex("ab", "c"): after
+    # eq[1].add(eq[0][0]) its family walks b, c, a; after invert(recursive=True), c, b, a.
+    src = "ab c"
+    syntax = tree((None, "ScopeRoot", 0, 4), (0, "Char", 0, 1), (0, "Char", 1, 2), (0, "Char", 3, 4))
+    st = Structure((item(1, (0.0, 0.0, 0.4, 0.5), (0, 1)), item(2, (0.5, 0.0, 0.9, 0.5), (1, 2)),
+                    item(3, (1.2, 0.0, 1.6, 0.5), (3, 4))), syntax)
+    for change, expected in [(lambda eq: eq[1].add(eq[0][0]), ["b", "c", "a"]),
+                             (lambda eq: eq.invert(recursive=True), ["c", "b", "a"])]:
+        with using_measure_provider(RecordedStructure({src: st})):
+            eq = MathTex("ab", "c")
+            change(eq)
+            text = lambda r: src[r[0]:r[1]]
+            assert [text(g.item.source) for g in eq.declare_glyphs()] == expected
+            assert [text(g.item.source) for g in eq.family_members_with_points()] == expected
+            assert [text(c.source_range) for c in eq.node.children if isinstance(c, Glyph)] == expected
+
+
+def test_a_selection_keeps_its_items_and_their_order_through_a_pickle_and_a_copy() -> None:
+    import pickle
+
+    src = r"\frac{a}{b}"
+    expected = [(6, 7), (0, 11), (9, 10)]  # numerator, bar, denominator
+    with using_measure_provider(RecordedStructure({src: fraction()})):
+        eq = MathTex(src)
+        lazy, resolved = eq.select_term(src), eq.select_tex(src)
+        assert [g.item.source for g in resolved] == expected
+        eq2, lazy2, resolved2 = pickle.loads(pickle.dumps((eq, lazy, resolved)))
+        assert [g.item.source for g in lazy2] == expected and [g.item.source for g in resolved2] == expected
+        assert all(g._equation is eq2 for g in lazy2) and eq2._structure.order == (0, 2, 1)
+        assert [g.item.source for g in eq2.declare_glyphs()] == expected
+        copied = eq.copy()
+        assert [g.item.source for g in copied[0]] == expected
+        assert [g.item.source for g in copied.declare_glyphs()] == expected
+        fresh = pickle.loads(pickle.dumps(MathTex(src)))  # never declared: asks again on load
+        assert [g.item.source for g in fresh[0]] == expected

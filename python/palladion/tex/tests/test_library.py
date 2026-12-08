@@ -1,11 +1,9 @@
 """Parts and selections on the typesetting library's own structure (C3 V6 M1, AD9), through
-its tool; and the library's known defects, each a test expected to fail today with
-its witness, written against the structure as the library's fix will give it.
+its tool, as the K3.f library reports it: a script attached to its nucleus, the pieces
+a command adds carrying its range, each character of a text run its own.
 
-Few tests here assert the library's raw tree or item counts, since its tree is about
-to change (scripts re-attached to their nucleus, items with no range given their
-ancestor's, extensible assemblies as one item): those that do are named so in
-their docstrings."""
+Few tests here assert the library's raw tree or item counts: those that do are named
+so in their docstrings."""
 
 from __future__ import annotations
 
@@ -31,6 +29,7 @@ def test_the_tools_structure_keys_every_item_of_the_source(tool) -> None:
     inks = [it.ink for it in st.items if it.ink is not None]
     union = (min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks), max(b[3] for b in inks))
     assert st.ink == pytest.approx(union, abs=1e-6)
+    assert tool.structure(TypesetRequest("math", "{}")).ink == (0.0, 0.0, 0.0, 0.0)  # draws nothing
 
 
 def test_an_equation_reads_the_same_before_and_after_its_glyphs_are_declared(tool) -> None:
@@ -85,38 +84,75 @@ def test_a_selection_by_tex_means_the_same_term_after_the_source_before_it_is_ed
     assert [g.node.source_range for g in sel1] != [g.node.source_range for g in sel2]  # keys moved; the term did not
 
 
-@pytest.mark.xfail(strict=False, reason="K3: a second script takes the whole preceding run as its base: in "
-                   "`a+x_i^2` the `^2` attaches to ClauseArgument [0, 5) `a+x_i`, so no node is `x_i^2`")
-def test_defect_a_scripted_term_after_a_run_is_a_node(tool) -> None:
+def test_a_scripted_term_after_a_run_is_a_node(tool) -> None:
     eq = MathTex("a+x_i^2")
     assert sorted(texts(eq, eq.select_term("x_i^2"))) == ["2", "i", "x"]
 
 
-@pytest.mark.xfail(strict=False, reason="K3: `\\pmod`'s parentheses and letters carry no source range and no syntax "
-                   "node (items 1-4 and 6 of `x \\pmod{n}`: s0 = s1 = None, node None)")
-def test_defect_pmod_pieces_are_reached_by_tex(tool) -> None:
+def test_pmod_pieces_are_reached_by_tex(tool) -> None:
     eq = MathTex(r"x \pmod{n}")
     sel = eq.select_tex(r"\pmod{n}")
     assert len(sel) == len(eq._structure.items) - 1  # every item but x
 
 
-@pytest.mark.xfail(strict=False, reason="K3: `\\not`'s slash carries no source range and no syntax node (item 1 of "
-                   "`\\not= x`: rule, s0 = s1 = None)")
-def test_defect_not_slash_is_reached_by_tex(tool) -> None:
+def test_not_slash_is_reached_by_tex(tool) -> None:
     eq = MathTex(r"\not= x")
     assert len(eq.select_tex(r"\not=")) == 2
 
 
-@pytest.mark.xfail(strict=False, reason="K3: the glyphs of a text run of several words all carry the run's range "
-                   "(`\\text{Hello world}`: ten items at [6, 17), the ItemText), so no word of it is selected")
-def test_defect_a_word_of_a_text_run_is_selected(tool) -> None:
+def test_a_word_of_a_text_run_is_selected(tool) -> None:
     t = Tex("Hello world")
     assert len(t.select_tex("world")) == 5
 
 
-# A text run that opens like a Typst list item or heading is typeset as one (K3's fix escapes
-# the marker: each character one item with its own range, regular face, scale 1). Witnesses
-# from the tool on this branch's base: `\text{1. One}` numbers a list (items "1" and "." with
+def test_unknown_items_ligatures_and_extensibles_on_the_library(tool) -> None:
+    """Asserts item counts of the library (as K3.f gives them, measured on its tool)."""
+    two = MathTex(r"x \pmod{a} + y \pmod{b}")  # no node but the root holds both uses
+    unknown = [g for g in two[0] if g.item.source is None]
+    assert len(unknown) == 10 and not any(g is h for h in two.select_tex(r"\pmod{a}") for g in unknown)
+    script = MathTex(r"\mathscr{A}", "+x")  # an unknown item, in the part of the glyph before it
+    assert [len(p) for p in script] == [1, 2] and script[0][0].item.source is None
+    assert list(script.get_part_by_tex(r"\mathscr{A}"))[0] is script[0][0]  # through its part
+    office = Tex("office")  # one item over its three characters: taken only whole
+    assert [texts(office, office.select_tex(s)) for s in ("ffi", "ff")] == [["ffi"], []]
+    arrow = MathTex(r"\overrightarrow{AB}")
+    assert len(arrow[0]) == 42 and len(arrow.select_tex("A")) == 1
+    typst = MathTex("typst:x")  # the source is TeX, whatever it starts with
+    assert "".join(texts(typst, typst.select_tex("typst:x"))) == "typst:x" and len(typst[0]) == 7
+    assert sorted(g.item.source for g in typst[0]) == [(i, i + 1) for i in range(7)]  # each its own byte
+
+
+def test_an_item_with_a_node_and_no_range_on_the_library(tool) -> None:
+    """Asserts item counts of the library (as K3.f gives them, measured on its tool)."""
+    eq = MathTex(r"\newcommand{\ov}[1]{\overline{#1}} a", r"+ b\ov{c}")
+    bar = next(g for g in eq.declare_glyphs() if g.item.rule)  # built by the macro: its node, no range
+    assert bar.item.source is None and bar.item.node is not None
+    # in the part of the glyph before it; a part's glyphs go in TeX's order, the bar above its letter first
+    assert [texts(eq, p) for p in eq] == [["a"], ["+", "b", "", "c"]]
+    assert (bar.node.source_range, bar.node.ordinal) == ((0xFFFFFFFF, 0xFFFFFFFF), 0)
+    assert any(g is bar for g in eq.select_term(eq.node.source))
+    assert not any(g is bar for g in eq.select_tex(eq.node.source))
+    boxed = MathTex(r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}")
+    frame = next(g for g in boxed.declare_glyphs() if g.item.rule)
+    assert frame.item.source is None
+    assert any(g is frame for g in boxed.select_term(boxed.node.source))
+    assert not any(g is frame for g in boxed.select_tex(boxed.node.source))
+
+
+def test_a_part_that_begins_with_a_script_on_the_library(tool) -> None:
+    # Manim 0.20.1 attaches each script to the empty group between parts: part centres
+    # -0.299, 0.065, 0.370, the ^i after the _W. Here both stack on the nucleus.
+    eq = MathTex("x", "_W", "^i", arg_separator="")
+    assert [len(p) for p in eq] == [1, 1, 1]
+    (x,), (w,), (i,) = (list(p) for p in eq)
+    right = x.get_right()[0]
+    assert all(0 <= g.get_left()[0] - right < 0.1 for g in (w, i))
+    assert max(w.get_left()[0], i.get_left()[0]) < min(w.get_right()[0], i.get_right()[0])
+
+
+# A text run that opens like a Typst list item or heading was typeset as one until K3.f, which
+# escapes the marker: each character one item with its own range, regular face, scale 1. Each
+# case's `before` is what the tool gave before K3.f: `\text{1. One}` numbers a list (items "1" and "." with
 # no range, glyphs 82 and 88); `\text{- a}` draws a generated bullet (glyph 199, no range, no
 # node) for "-"; `\text{+ a}` numbers a list; `\text{= a}` is a heading, "a" alone in the bold
 # face at 1.4 times its size; `\text{== a}` at 1.2 times; `\text{=== a}` bold at size.
@@ -134,11 +170,7 @@ def literal(t, tail: str) -> None:
     assert heights == pytest.approx([it.ink[3] - it.ink[1] for it in alone], abs=1e-9)
 
 
-_MARKER = ("K3: a \\text run that opens like a Typst list item or heading is typeset as one (see the witnesses "
-           "above): {}")
-
-
-@pytest.mark.parametrize("opening, tail, witness", [
+@pytest.mark.parametrize("opening, tail, before", [
     ("1. One", "One", "`\\text{1. One}` numbers a list: '1' and '.' carry no range"),
     ("- a", "a", "`\\text{- a}` draws a generated bullet (glyph 199, no range, no node) for '-'"),
     ("+ a", "a", "`\\text{+ a}` numbers a list: two generated items for '+'"),
@@ -146,19 +178,17 @@ _MARKER = ("K3: a \\text run that opens like a Typst list item or heading is typ
     ("== a", "a", "`\\text{== a}` is a heading: 'a' alone, bold, at 1.2 times"),
     ("=== a", "a", "`\\text{=== a}` is a heading: 'a' alone, bold, at size"),
 ], ids=["numbered", "bullet", "plus", "heading-1", "heading-2", "heading-3"])
-def test_defect_a_run_opening_with_a_marker_is_literal(tool, request, opening, tail, witness) -> None:
-    request.applymarker(pytest.mark.xfail(strict=False, reason=_MARKER.format(witness)))
+def test_a_run_opening_with_a_marker_is_literal(tool, opening, tail, before) -> None:
     literal(Tex(opening), tail)
 
 
-@pytest.mark.parametrize("make, tail, witness", [
+@pytest.mark.parametrize("make, tail, before", [
     (lambda: Tex("A", "- B"), "B", "`\\text{A}\\text{- B}`: the second run opens a bullet list (glyph 199)"),
     (lambda: Tex(r"$x$", "= B"), "B", "lowers to `x\\text{= B}`: 'B' alone, bold, at 1.4 times"),
     (lambda: Tex(r"$x$- B"), "B", "lowers to `x\\text{- B}`: a generated bullet for '-'"),
     (lambda: Tex("A\n- B"), "B", "`\\text{A\\n- B}`: the line after the newline is a bullet list item"),
 ], ids=["second-argument", "after-math-heading", "after-math-bullet", "after-newline"])
-def test_defect_a_marker_where_a_run_starts_mid_line_is_literal(tool, request, make, tail, witness) -> None:
-    request.applymarker(pytest.mark.xfail(strict=False, reason=_MARKER.format(witness)))
+def test_a_marker_where_a_run_starts_mid_line_is_literal(tool, make, tail, before) -> None:
     literal(make(), tail)
 
 
@@ -167,20 +197,19 @@ def test_openings_that_are_not_markers_are_literal(tool, text, tail) -> None:
     literal(Tex(text), tail)
 
 
-# More Typst markup a text run's characters meet (the library owner's sweep; fixed with the
-# markers). Witnesses from the tool on this branch's base.
-@pytest.mark.parametrize("text, tail, witness", [
+# More Typst markup a text run's characters meet (the library owner's sweep; fixed by K3.f with
+# the markers). `before` is what the tool gave before K3.f.
+@pytest.mark.parametrize("text, tail, before", [
     ("a<b", "b", "`\\text{a<b}` does not compile: `<b` opens a label"),
     ("<a> b", "b", "`\\text{<a> b}` sets only `b`: `<a>` is a label"),
     ("a...", ".", "`\\text{a...}` sets two items: `...` is one ellipsis glyph (280)"),
     ("a-?b", "b", "`\\text{a-?b}` sets two items: `-?` is a soft hyphen and draws nothing"),
 ], ids=["label-unspaced", "label", "ellipsis", "soft-hyphen"])
-def test_defect_typst_markup_in_a_run_is_literal(tool, request, text, tail, witness) -> None:
-    request.applymarker(pytest.mark.xfail(strict=False, reason=f"K3: Typst markup in a \\text run: {witness}"))
+def test_typst_markup_in_a_run_is_literal(tool, text, tail, before) -> None:
     literal(Tex(text), tail)
 
 
 def test_a_spaced_less_than_in_a_run_is_literal(tool) -> None:
-    """`\\text{a < b}` sets its three characters today (the `<` and `b` carry the whole run's
-    range, the word-range defect above, not a generated item)."""
+    """`\\text{a < b}` sets its three characters, each with its own range (before K3.f the
+    `<` and `b` carried the whole run's range, not a generated item)."""
     literal(Tex("a < b"), "b")

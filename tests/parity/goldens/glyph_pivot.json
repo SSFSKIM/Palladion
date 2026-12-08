@@ -1,0 +1,198 @@
+{
+ "cases": [
+  {
+   "box0": {
+    "f64le": "Z5kj0AXawL/NzbqQWJyDP2eZI9AF2sA/tPD1tS41nj8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "mG/bALBru7+2QZJsRKmyv5hv2wCwa7s/nBcnLBuqvD8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": true,
+   "corners": {
+    "f64le": "XWpzrX8iuL+4QZJsRKmyv5lv2wCwa7s/hJxsYWnDuD9fanOtfyK4P5kXJywbqrw/l2/bALBru79Gja9DJYWtvw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "rotate 0.7",
+   "glyph": "bar"
+  },
+  {
+   "box0": {
+    "f64le": "Z5kj0AXawL/NzbqQWJyDP2eZI9AF2sA/tPD1tS41nj8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "wX8sRIcQ1b/MAVQnVvx1v8F/LESHENU/CCwURDjBpj8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": true,
+   "corners": {
+    "f64le": "wn8sRIcQ1b+UAVQnVvx1v8J/LESHENU/lAFUJ1b8db/CfyxEhxDVP/grFEQ4waY/wn8sRIcQ1b/4KxREOMGmPw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "scale 2.5",
+   "glyph": "bar"
+  },
+  {
+   "box0": {
+    "f64le": "Z5kj0AXawL/NzbqQWJyDP2eZI9AF2sA/tPD1tS41nj8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "GmY1uAhH2b/NzbqQWJyDPxpmNbgIR9k/tPD1tS41nj8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": true,
+   "corners": {
+    "f64le": "HGY1uAhH2b+7zbqQWJyDPxxmNbgIR9k/u826kFicgz8cZjW4CEfZP5nw9bUuNZ4/HGY1uAhH2b+Z8PW1LjWePw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "stretch 3 x",
+   "glyph": "bar"
+  },
+  {
+   "box0": {
+    "f64le": "Z5kj0AXawL/NzbqQWJyDP2eZI9AF2sA/tPD1tS41nj8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "tpr95FGswb85a2nTk2iIP8Spuze8frM/XUOTCTkwyT8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": true,
+   "corners": {
+    "f64le": "GZhJu7kHwL8Aa2nTk2iIP8Kpuze8frM/0AU2JOA8xz+KpFPkizWwP1pDkwk5MMk/tZr95FGswb/QoZ4UEc+bPw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "rotate 0.7 about the left end",
+   "glyph": "bar"
+  },
+  {
+   "box0": {
+    "f64le": "AEZqkDiavL9KQsezcP7MP5pJGSd0zb0/5Zax/FTw3D8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "bRcKlgJcsr+SU8QZXXLMP2QXMI+XDME/L92QjGnA3T8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": false,
+   "corners": {
+    "f64le": "wGD1adYFib+p6wvJz/vGP0xBII94xcQ/cxEtbPDl1D/4vraP2U+RPzJCD3Kl8d8/er/Iw9orxL+UJmjqnInWPw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "rotate 0.7",
+   "glyph": "a"
+  },
+  {
+   "box0": {
+    "f64le": "AEZqkDiavL9KQsezcP7MP5pJGSd0zb0/5Zax/FTw3D8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "bTyDhv4Z0r+oRkn+FlOtP1P9LmzNZtI/mgdmO5Xi4z8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": true,
+   "corners": {
+    "f64le": "azyDhv4Z0r+wRkn+FlOtP1P9LmzNZtI/sEZJ/hZTrT9Q/S5szWbSP5YHZjuV4uM/bjyDhv4Z0r+WB2Y7leLjPw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "scale 2.5",
+   "glyph": "a"
+  },
+  {
+   "box0": {
+    "f64le": "AEZqkDiavL9KQsezcP7MP5pJGSd0zb0/5Zax/FTw3D8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "Z3X7UXnA1b9KQsezcP7MP002pzdIDdY/5Zax/FTw3D8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": true,
+   "corners": {
+    "f64le": "ZnX7UXnA1b9CQsezcP7MP0w2pzdIDdY/RELHs3D+zD9LNqc3SA3WP92WsfxU8Nw/Z3X7UXnA1b/dlrH8VPDcPw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "stretch 3 x",
+   "glyph": "a"
+  },
+  {
+   "box0": {
+    "f64le": "AEZqkDiavL9KQsezcP7MP5pJGSd0zb0/5Zax/FTw3D8=",
+    "shape": [
+     4
+    ]
+   },
+   "box1": {
+    "f64le": "4EcM/AI6ub+Zt7XQMu3SP1j+XbguO7s/gDUy6DY64T8=",
+    "shape": [
+     4
+    ]
+   },
+   "box_is_corners": false,
+   "corners": {
+    "f64le": "FLmBZnb9o7+eg1ko7DHQPxYpH1x4VsE/Qp8AsPSZ2T+QBaQQUFCEvwJo8drUUuI/s9fJ9tqax79gtDsuoT3bPw==",
+    "shape": [
+     4,
+     2
+    ]
+   },
+   "edit": "rotate 0.7 about the left end",
+   "glyph": "a"
+  }
+ ],
+ "generator": "tests/parity/generators/glyph_pivot.py",
+ "manim": "0.20.1"
+}

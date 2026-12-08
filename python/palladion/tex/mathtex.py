@@ -15,10 +15,31 @@ source, an item whose range spans parts going to the part that holds its start.
 occurrence of the substring; a selection by syntax node (`select_term`) takes the
 items under the node whose source text, spaces aside, is the term. Neither holds a
 glyph index, so editing the source does not shift what a selection means.
-Every walk of an equation's glyphs (a part's or selection's members, `eq[0][k]`,
-`declare_glyphs`, the glyph nodes under the equation's) goes in TeX's output order,
-Manim's (`Structure.order`); what identifies an item (its key, its part, a range or
-node it lies in) stays on the typesetter's items and their order.
+A part's or selection's members (`eq[0][k]`) are built in TeX's output order, Manim's
+(`Structure.order`). The equation-wide sequence (`declare_glyphs`, the family walk,
+the glyph nodes under the equation's, a gradient) is the family's: the parts in their
+current order, each part's glyphs as built, or as an author has since reordered or
+moved them (the author's edit wins, as in Manim's family). What identifies an item
+(its key, its part, a range or node it lies in) stays on the typesetter's items and
+their order.
+
+Where the library's items end decides what a selection can take (as the K3.f library
+reports, measured on its tool). An item whose source range the library does not know
+goes with the part of the item before it, so a lookup of exactly that part
+(`get_part_by_tex(r"\\mathscr{A}")` in `MathTex(r"\\mathscr{A}", "+x")`) returns it,
+and no selection by TeX reaches it. Whether a selection by node does turns on its node.
+With no node either, no selection reaches it: the parentheses and "mod" of two `\\pmod` at
+the top level (one `\\pmod` gives them its range), a `\\mathscr` letter. With a node, a
+term whose node holds it reaches it: the frame of `\\bx{x}` after
+`\\newcommand{\\bx}[1]{\\boxed{#1}}` has a node of its own with no range, a child of the
+root, so `select_term` of the whole source takes it through the root's subtree and
+`select_tex` of the same string does not. A ligature is one item
+over its characters (`ffi` in `\\text{office}`), taken by a selection only when the
+selection holds the whole cluster. An extensible is the typesetter's pieces, each an
+item carrying its command's or delimiter's range: with the library as of this branch's
+base, `\\overrightarrow{AB}` is 40 pieces and its two letters, a parenthesis around five
+rows 9 pieces; each drops to one item when the library merges an assembly (a later
+library change).
 
 **Glyph nodes only where used** (AD10: a glyph node costs what any node costs). An
 equation is one path until something needs its glyphs: the members of a part or a
@@ -67,6 +88,16 @@ the map's keys) equal to the string; where none is, Manim finds nothing and chan
 nothing, and here they act on the string's occurrences (`MathTex("x^2 + x")
 .set_color_by_tex("x", RED)` colours both x here, neither in Manim).
 `select_tex` always selects by substring.
+A part that begins with a script mark: Manim puts its group marker between the parts,
+so the script attaches to that empty group and not to the part before
+(`MathTex("x", "_i", "^2", arg_separator="")` sets the 2 after the i, starting at x =
+0.152 right of the i's right edge at 0.086; `MathTex("x", "_W", "^i",
+arg_separator="")` has part centres -0.299, 0.065, 0.370). Here the joined source is
+typeset, so both scripts stack on the nucleus as the unsplit string does in either
+system (centres -0.215, 0.149, 0.0 for x, `_W`, `^i`), since splitting a string into
+arguments addresses parts and does not change how the mathematics is set; so with
+`organize_left_to_right=True` such an equation's parts sort by their centres as set
+here (x, `^i`, `_W`), where Manim's sort x, `_W`, `^i`.
 `opacity=`, `svg_default`, `path_string_config` and `use_svg_cache` change nothing,
 as in Manim for the first and since nothing is imported from SVG here for the rest.
 `should_center=False` leaves the equation's typesetting origin (the left end of its
@@ -87,7 +118,7 @@ from palladion.expr import call_site
 from palladion.ir.schema_fb import ExprOp
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
-from palladion.mobject.membership import _PROBE, owner_of, register_owner
+from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.style import apply_style
 from palladion.mobject.typeset import Typeset
@@ -570,7 +601,14 @@ class SingleStringMathTex(Typeset):
                 raise TypeError(f"{what}: {h!r} is a glyph of another equation, and an equation draws only its own "
                                 "(C3 AD9)")
         replaced = self.__dict__.get("_replaced", {})  # its own rebuild's old glyphs (`_rebuilding`)
-        leaving = [(h, dst) for h, dst in leaving if replaced.get(id(h)) is not h]
+        for h, dst in leaving:
+            if replaced.get(id(h)) is h and dst is not None:
+                was = self.__dict__["_replaced_as"]  # named as it was before the rebuild began
+                raise ValueError(f"{was}: {h!r} would go to the {type(dst).__name__}, which holds it (or "
+                                 f"a part or group holding it), when its glyphs are replaced; an equation's glyph "
+                                 f"stays in it (C3 AD9): take it out of the {type(dst).__name__} first, then set the "
+                                 "value")
+        leaving = [(h, dst) for h, dst in leaving if replaced.get(id(h)) is not h]  # discarded
         for h, _ in leaving:
             if own(h):
                 raise ValueError(f"{what}: {h!r} would leave it, " + _KEEP_ALL)
@@ -621,19 +659,20 @@ class SingleStringMathTex(Typeset):
     def _rebuilding(self):
         """Its own rebuild (a number's `set_value`), the one route by which its own glyphs
         leave it: the glyphs it has on entry are replaced as a set by those it declares
-        inside, and leave its node unconverted, since nothing draws them again. Every other
-        caller's removal of an own glyph or part is refused as before."""
+        inside, and leave its node unconverted, since nothing draws them again. The caller
+        has refused any other holder of them first; one that another owner would still
+        keep is refused here too, as is every other caller's removal of an own glyph."""
         self.__dict__["_replaced"] = {id(g): g for g in self._glyphs or ()}
+        self.__dict__["_replaced_as"] = f"{type(self).__name__} {self.tex_string!r}"
         try:
             yield
         finally:
-            del self.__dict__["_replaced"]
+            del self.__dict__["_replaced"], self.__dict__["_replaced_as"]
 
     def _foreign(self) -> list:
         """What was added to it that its node holds directly (the kernel's record of the
         last settlement), its own glyphs aside."""
-        return [h for h in getattr(self, "_held_handles", {}).values()
-                if h is not None and not (isinstance(h, TexGlyph) and h._equation is self)]
+        return [h for h in last_held(self) if not (isinstance(h, TexGlyph) and h._equation is self)]
 
     def _check_source(self) -> None:
         if self.node.source != self._source.source:
@@ -641,8 +680,11 @@ class SingleStringMathTex(Typeset):
                              f"behind its handle (to {self.node.source!r}); a handle does not follow edits of its "
                              f"core node: make a new {type(self).__name__}")
 
-    def _declare(self) -> None:
-        """Asks for the structure and declares a glyph node per item (AD9: all or none)."""
+    def _declare(self, *, foreign: bool = True, before_members=None) -> None:
+        """Asks for the structure and declares a glyph node per item (AD9: all or none).
+        `foreign=False` drops what was added to it in the same settlement;
+        `before_members` runs once the glyphs and parts exist, before they are placed in
+        the tree (what can fail there fails before anything is settled)."""
         if self._glyphs is not None:
             return
         self._check_source()
@@ -659,7 +701,9 @@ class SingleStringMathTex(Typeset):
                 members = list(self._parts)
             else:
                 members = [glyphs[i] for i in structure.order]
-            self._set_members(members + [m for m in self._submobjects if not self._is_own(m)])
+            if before_members is not None:
+                before_members()
+            self._set_members(members + ([m for m in self._submobjects if not self._is_own(m)] if foreign else []))
         except BaseException:
             # The glyphs are discarded: every part and selection resolved on them goes back
             # to lazy, with nothing cached.
@@ -700,12 +744,27 @@ class SingleStringMathTex(Typeset):
         return [self._glyphs[i] for i in self._structure.in_order(selection._find(self))]
 
     def _in_order(self) -> list[TexGlyph]:
-        return [self._glyphs[i] for i in self._structure.order]
+        """Its glyphs in its family's order (the members in their current order, a part's
+        glyphs in TeX's order), then any glyph the family does not reach in TeX's order."""
+        seen: set[int] = set()
+        out = []
+        for m in self.get_family()[1:]:
+            if isinstance(m, TexGlyph) and m._equation is self and id(m) not in seen:
+                seen.add(id(m))
+                out.append(m)
+        return out + [self._glyphs[i] for i in self._structure.order if id(self._glyphs[i]) not in seen]
 
     def declare_glyphs(self) -> list[TexGlyph]:
-        """Declares the glyph nodes (once) and returns the glyphs in TeX's output order
-        (`Structure.order`, Manim's order): what a per-glyph animation (`Write`, V5) asks
-        of an equation at the hand-over."""
+        """Declares the glyph nodes (once) and returns every glyph in the equation's one
+        sequence, its family's order, as Manim's: its members in their current order (a
+        sort, `invert` or `organize_left_to_right` reorders them), each part's glyphs as
+        built in TeX's output order (`Structure.order`); a single string's glyphs are
+        built in TeX's output order. After an author reorders a part's members or adds a
+        glyph to another part, the sequence is the family's, as Manim's: the author's
+        edit wins. Measured on the pinned release: `MathTex("x", "_i", "^2",
+        arg_separator="")` walks x, i, 2, and inverted, 2, i, x. The family walk, the
+        glyph nodes under the equation's and a gradient go in the same sequence. It is
+        what a per-glyph animation (`Write`, V5) asks of an equation at the hand-over."""
         self._declare()
         return self._in_order()
 
@@ -891,8 +950,8 @@ class Tex(MathTex):
         super().__init__(*tex_strings, arg_separator=arg_separator, tex_environment=tex_environment, **kwargs)
 
 
-# A selection's finders are partials of module functions, not closures, so an equation
-# and its selections pickle.
+# The finders are partials of module functions, not closures, so an equation's selections
+# pickle with it.
 def _part_finder(i: int):
     return functools.partial(_find_part, i)
 
@@ -903,10 +962,10 @@ def _find_part(i: int, eq) -> list[int]:
 
 def _group_finder(groups):
     """Parts (indices) and isolated substrings (spans): the union of their items."""
-    return functools.partial(_find_group, groups)
+    return functools.partial(_find_groups, tuple(groups))
 
 
-def _find_group(groups, eq) -> list[int]:
+def _find_groups(groups, eq) -> list[int]:
     items: set[int] = set()
     for g in groups:
         if isinstance(g, int):
@@ -917,7 +976,7 @@ def _find_group(groups, eq) -> list[int]:
 
 
 def _tex_finder(spans, *, first: bool):
-    return functools.partial(_find_tex, spans, first)
+    return functools.partial(_find_tex, tuple(spans), first)
 
 
 def _find_tex(spans, first: bool, eq) -> list[int]:

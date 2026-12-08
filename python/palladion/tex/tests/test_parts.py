@@ -199,6 +199,33 @@ def test_a_mobject_added_to_an_equation_stays_where_it_is(fake) -> None:
     assert tick.node.parent is None and np.allclose(tick.points, drawn + UP)
 
 
+def test_a_structure_that_draws_nothing_has_a_zero_ink_box() -> None:
+    assert Structure(()).ink == Structure((Item((0, 1), 1, None),)).ink == (0.0, 0.0, 0.0, 0.0)
+    flat = Item((0, 1), 1, (2.0, 1.0, 2.0, 1.0))  # a box of zero area still takes part
+    assert Structure((flat, Item((1, 2), 2, (0.0, 0.0, 1.0, 0.5)))).ink == (0.0, 0.0, 2.0, 1.0)
+
+
+def test_an_added_mobject_and_the_own_glyphs_keep_their_rules_through_a_pickle(fake) -> None:
+    import pickle
+
+    eq = MathTex("a+b")
+    tick = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
+    eq.add(tick)
+    eq.declare_glyphs()
+    eq.shift(UP)
+    drawn = tick.points.copy()
+    loaded = pickle.loads(pickle.dumps(eq))
+    tick2 = loaded.submobjects[-1]
+    assert type(tick2) is VMobject and tick2.node.parent is loaded.node and np.allclose(tick2.points, drawn)
+    plus = loaded.select_tex("+").submobjects[0]
+    assert loaded.get_top()[1] == pytest.approx(4) and loaded.get_num_points() == eq.get_num_points()
+    loaded.remove(tick2)
+    assert tick2.node.parent is None and np.allclose(tick2.points, drawn)  # where it was drawn
+    with pytest.raises(ValueError, match="all of its glyphs or none"):
+        loaded[0].remove(plus)
+    assert plus.node.parent is loaded.node
+
+
 def test_an_equation_keeps_all_of_its_glyphs_and_parts(fake) -> None:
     eq = MathTex("a+b")
     plus = eq.select_tex("+").submobjects[0]
@@ -659,3 +686,11 @@ def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
     InWorld(apart).shift(point([0, 0, a - b]))
     with pytest.raises(ValueError, match="picture plane"):
         apart.add(path)
+
+def test_glyphs_share_the_source_they_were_typeset_from(fake) -> None:
+    from palladion.tex import Tex
+    glyphs = Tex("ab cd").declare_glyphs()
+    assert all(g._typeset_from is glyphs[0]._typeset_from for g in glyphs)
+    r = glyphs[0].item.source
+    src = glyphs[0]._equation.node.source
+    assert repr(glyphs[0]) == f"<TexGlyph 0 {src.encode()[r[0]:r[1]].decode()!r} of Tex>"

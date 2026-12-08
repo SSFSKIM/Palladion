@@ -15,11 +15,11 @@ structure over the daemon, `TypesetToolProvider` asks the library's own tool
 equation declares are the items the build will typeset. `RecordedStructure` stands
 in for tests.
 
-What the tool does not give today, and what is derived instead (reported to the
-design session for K9's `measure`): an item's syntax node index and its placed origin
-come from the tool's `one` mode, which prints the origin to 1e-3 em; an item's shape
-signature (AD8) is not given at all, so `Item.shape` is None; an item with no ink is
-dropped by the tool's `items` mode and recovered from `one`.
+The tool's `items` mode gives all of it in one query (`all_items`, every item in the
+typesetter's order, and `syntax`), but for an item's shape signature (AD8), which is
+not given at all, so `Item.shape` is None (reported to the design session for K9's
+`measure`). An item whose source range the library does not know has `source` None,
+whatever its node and whether or not it draws.
 
 **The order** (`Structure.order`): the items as TeX outputs them, which is the order
 Manim CE's `MathTex(tex)[0]` holds its glyphs in, and so the order a staggered
@@ -33,15 +33,17 @@ rule and two exceptions:
 - A syntax node's *pieces* are its child subtrees that hold items, each one unit,
   and the items whose node it is. The pieces go in columns left to right, and top to
   bottom inside a column; each child subtree is ordered inside by the same rule.
-- A *column* is pieces whose ink overlaps horizontally by more than a quarter of the
-  narrower one's width (`_OVERLAP`), joined transitively while sweeping by left edge:
-  ink that only touches (a radical sign meeting its bar, a kerned neighbour) is not
-  stacked. A piece's ink is its items' ink box; an item with no ink stands at its
-  origin, and a piece of such items only is a point, which joins the column it lies in.
+- A *column* is a connected component of the pieces whose ink overlaps pairwise
+  horizontally by more than a quarter of the narrower one's width (`_OVERLAP`), placed
+  by its leftmost ink: ink that only touches (a radical sign meeting its bar, a kerned
+  neighbour) is not stacked, and a piece overlapping two columns joins them. A piece's
+  ink is its items' ink box; an item with no ink stands at its origin, and a piece of
+  such items only is a point, which joins the column it lies in.
 - *Top to bottom* is by the middle of a piece's ink, highest first (`\\sqrt[3]{x}`'s
   index before the sign that reaches above it); pieces whose middles agree to 1e-4 em
   go by left edge, then children before the node's own items, in tree order, then the
-  typesetter's order.
+  typesetter's order. That order is part of the structure's identity (the keys count
+  in it), so the tie-break is deterministic for a given structure.
 - **The first exception**: a node with a cell separator among its children (`&`,
   `\\\\`: the `matrix` family, `array`, `cases`, `aligned` and their kin, and the
   equation's own rows, as Manim sets a `MathTex` in `align*`) keeps source order, row
@@ -56,21 +58,28 @@ rule and two exceptions:
   superscripts above subscripts, however much their ink overlaps (an integral's
   staggered limits): the nucleus, then the superscripts, then the subscripts, as TeX
   sets the superscript box before the subscript box. Where every script clears the
-  nucleus's ink above or below (a display operator's limits), the rule reads the
-  attach as it is, which already puts the three in one column, top to bottom. A
+  nucleus's ink above or below (a display operator's limits), the rule orders those
+  same pieces, which puts them in one column, top to bottom (`\\sum''_a`: the primes
+  left to right above the sign, the subscript below). A
   nucleus with no ink (`{}_a^b X`) has its scripts beside it. An attach of another
   shape, or one whose nodes hold items of their own, is read by the rule.
 - The rule is total: an item with no node, or a node the tree does not have, is a
   piece of the tree's root (of the top level when the tree has no single root). The
   rule never reads source ranges, so a node with an unknown range orders as any.
+- Tree order is the syntax table's: a provider gives the table with each node's
+  children in written order (the library lists nodes parents first, siblings as
+  written). It is not recovered from source ranges, which the children of a macro's
+  expansion do not have.
 
 **Named differences from Manim's order** (`test_glyph_order_parity.py` measures them
 against the golden `tests/parity/goldens/tex_glyph_order.json`):
 
-- Overlaid pieces at one height (`\\not`, `\\cancel`): the slash and what it crosses
-  share their middle, so they go by left edge. TeX outputs the slash first; the rule
-  agrees for `\\cancel{x}`, whose stroke starts left of the letter, and not for
-  `x \\not= y`, whose slash starts inside the relation.
+- Neighbours in a run that overlap horizontally by more than the threshold are
+  ordered as a column, top to bottom, where TeX outputs them as written: a `\\not`
+  slash and its relation (`x \\not= y`, `x \\not\\in A`: their middles tie, so the
+  left edge decides and the slash, starting inside the relation, comes after it), and
+  letters pulled over each other by negative space (`a\\hspace{-.18em}B\\hspace{-.76em}i`
+  reads B, i, a). `\\cancel{x}` falls in the class and agrees by its left edge.
 - Constructs whose glyph counts differ from Manim's can agree only up to their pieces:
   brace and arrow assemblies (`\\underbrace`, `\\overbrace`, `\\xrightarrow`,
   `\\overrightarrow`), `\\boxed`, `\\neq`, `\\iint`, `\\vdots`, `vmatrix`'s bars.
@@ -80,7 +89,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -128,16 +136,20 @@ _ATTACH = "ItemAttachComponent"
 class Structure:
     items: tuple[Item, ...]
     syntax: tuple[SyntaxNode, ...] = ()
-    ink: tuple[float, float, float, float] | None = None
-    _children: dict = field(default=None, compare=False, repr=False)
-    _order: tuple = field(default=None, compare=False, repr=False)
+    ink: tuple[float, float, float, float] | None = None  # None: the items' union
+    # Derived caches: not initializer fields, so `dataclasses.replace` does not copy them.
+    _children: dict = field(default=None, init=False, compare=False, repr=False)
+    _order: tuple = field(default=None, init=False, compare=False, repr=False)
+    _rank: tuple = field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.ink is None:
+            # The union of the items' boxes (a box of zero area too); four zeros when no item
+            # draws, as the library reports an equation that draws nothing.
             inks = [it.ink for it in self.items if it.ink is not None]
-            if inks:
-                object.__setattr__(self, "ink", (min(b[0] for b in inks), min(b[1] for b in inks),
-                                                 max(b[2] for b in inks), max(b[3] for b in inks)))
+            ink = ((min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks),
+                    max(b[3] for b in inks)) if inks else (0.0, 0.0, 0.0, 0.0))
+            object.__setattr__(self, "ink", ink)
         children: dict[int | None, list[int]] = {}
         for i, n in enumerate(self.syntax):
             children.setdefault(n.parent, []).append(i)
@@ -161,10 +173,19 @@ class Structure:
             object.__setattr__(self, "_order", tuple(_tex_order(self)))
         return self._order
 
+    @property
+    def rank(self) -> tuple[int, ...]:
+        """Each item's place in `order` (its inverse)."""
+        if self._rank is None:
+            rank = [0] * len(self.order)
+            for r, i in enumerate(self.order):
+                rank[i] = r
+            object.__setattr__(self, "_rank", tuple(rank))
+        return self._rank
+
     def in_order(self, indices) -> list[int]:
         """`indices` (items') sorted into `order`."""
-        rank = {i: r for r, i in enumerate(self.order)}
-        return sorted(indices, key=rank.__getitem__)
+        return sorted(indices, key=self.rank.__getitem__)
 
     def children(self, node: int | None) -> list[int]:
         return self._children.get(node, [])
@@ -176,6 +197,12 @@ class Structure:
             out.add(n)
             stack.extend(self.children(n))
         return out
+
+
+def _stacked(a, b) -> bool:
+    """Whether two pieces' ink boxes overlap horizontally enough to stack them."""
+    overlap, narrower = min(a[2], b[2]) - max(a[0], b[0]), min(a[2] - a[0], b[2] - b[0])
+    return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
 
 
 def _tex_order(st: Structure) -> list[int]:
@@ -195,9 +222,36 @@ def _tex_order(st: Structure) -> list[int]:
             inks = [(x, y, x, y) for x, y in (st.items[i].origin for i in seq)]
         return (min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks), max(b[3] for b in inks))
 
-    def joins(b, lo: float, hi: float) -> bool:
-        overlap, narrower = min(b[2], hi) - max(b[0], lo), min(b[2] - b[0], hi - lo)
-        return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
+    def arrange(seqs: list[list[int]]) -> list[int]:
+        """Pieces in columns left to right, top to bottom inside one. A column is a
+        connected component of the pieces that stack pairwise, placed by its leftmost
+        ink; inside it, by the middle of the ink, then the left edge, then piece order."""
+        boxes = [box(s) for s in seqs]
+        group = list(range(len(seqs)))
+
+        def find(k: int) -> int:
+            while group[k] != k:
+                group[k] = group[group[k]]
+                k = group[k]
+            return k
+
+        # Sweep by left edge: a piece can stack only with one whose right edge still
+        # reaches its left edge, so a flat run compares each piece with few others.
+        reaching: list[int] = []
+        for j in sorted(range(len(seqs)), key=lambda k: (boxes[k][0], k)):
+            reaching = [k for k in reaching if boxes[k][2] >= boxes[j][0]]
+            for k in reaching:
+                if _stacked(boxes[j], boxes[k]):
+                    group[find(j)] = find(k)
+            reaching.append(j)
+        columns: dict[int, list[int]] = {}
+        for k in range(len(seqs)):
+            columns.setdefault(find(k), []).append(k)
+        out: list[int] = []
+        for ks in sorted(columns.values(), key=lambda ks: (min(boxes[k][0] for k in ks), ks[0])):
+            for k in sorted(ks, key=lambda k: (-round((boxes[k][1] + boxes[k][3]) / 2, 4), boxes[k][0], k)):
+                out.extend(seqs[k])
+        return out
 
     def scripts_of(node: int):
         """The attach `node` with the attaches nested on its nucleus read as one: its
@@ -236,6 +290,8 @@ def _tex_order(st: Structure) -> list[int]:
         inked = [box(sc) for sc in scripts if any(st.items[i].ink is not None for i in sc)]
         return not inked or not all(b[1] >= n1 or b[3] <= n0 for b in inked)
 
+    # The walk is recursive: about a hundred nested wrappers around one glyph would
+    # exhaust Python's stack, and no equation nests so deep.
     memo: dict[int | None, list[int]] = {}
 
     def walk(node: int | None) -> list[int]:
@@ -246,27 +302,14 @@ def _tex_order(st: Structure) -> list[int]:
     def read(node: int | None) -> list[int]:
         if node is not None and st.syntax[node].kind == _ATTACH and (got := scripts_of(node)) is not None:
             clause, sups, subs = got
-            nucleus, scripts = walk(clause), [walk(c) for c in sups + subs]
+            nucleus, scripts = walk(clause), [sc for sc in (walk(c) for c in sups + subs) if sc]
             if beside(nucleus, scripts):
                 return nucleus + [i for sc in scripts for i in sc]
+            return arrange(([nucleus] if nucleus else []) + scripts)
         subs = [s for s in (walk(c) for c in kids.get(node, ())) if s]
         if node is not None and any(st.syntax[c].kind in CELL_SEPARATORS for c in kids.get(node, ())):
             subs = [[i for s in subs for i in s]] if subs else []
-        pieces = [(s, box(s)) for s in subs + [[i] for i in own.get(node, ())]]
-        columns: list[list] = []  # [lo, hi, piece indices]
-        for k in sorted(range(len(pieces)), key=lambda k: (pieces[k][1][0], k)):
-            b = pieces[k][1]
-            if columns and joins(b, columns[-1][0], columns[-1][1]):
-                c = columns[-1]
-                c[0], c[1] = min(c[0], b[0]), max(c[1], b[2])
-                c[2].append(k)
-            else:
-                columns.append([b[0], b[2], [k]])
-        out: list[int] = []
-        for _, _, ks in columns:
-            for k in sorted(ks, key=lambda k: (-round((pieces[k][1][1] + pieces[k][1][3]) / 2, 4), pieces[k][1][0], k)):
-                out.extend(pieces[k][0])
-        return out
+        return arrange(subs + [[i] for i in own.get(node, ())])
 
     return walk(top)
 
@@ -299,17 +342,11 @@ class RecordedStructure(MeasureProvider):
             raise KeyError(f"no recorded structure for {request.source!r}") from None
 
     def ink_box(self, request: TypesetRequest):
-        ink = self.structure(request).ink
-        return ink if ink is not None else (0.0, 0.0, 0.0, 0.0)
+        return self.structure(request).ink
 
 
 TOOL_ENV = "PALLADION_TYPESET_TOOL"
 _ROOT = Path(__file__).resolve().parents[3]
-_ONE_ITEM = re.compile(r"^\s+(-?\d+) (\S+) rule=(true|false) at \((-?[0-9.]+),(-?[0-9.]+)\) scale (-?[0-9.]+) "
-                       r"node (\d+) ")
-_ONE_INK = re.compile(r"^box: .* ink \[([^\]]*)\]")
-
-
 def typeset_tool() -> str | None:
     """`pld-typeset-corpus`: $PALLADION_TYPESET_TOOL, else this checkout's release build."""
     p = os.environ.get(TOOL_ENV) or str(_ROOT / "build" / "release" / "cargo" / "release" / "pld-typeset-corpus")
@@ -328,8 +365,7 @@ class TypesetToolProvider(MeasureProvider):
         self._cache: dict[str, Structure] = {}
 
     def ink_box(self, request: TypesetRequest):
-        ink = self.structure(request).ink
-        return ink if ink is not None else (0.0, 0.0, 0.0, 0.0)
+        return self.structure(request).ink
 
     def structure(self, request: TypesetRequest) -> Structure:
         if request.kind != "math":
@@ -348,34 +384,14 @@ class TypesetToolProvider(MeasureProvider):
         rec = json.loads(out.stdout.splitlines()[0])
         if rec.get("status") != "ok":
             raise ValueError(f"the typesetting library cannot typeset {tex!r}: {rec.get('status')}")
-        one = subprocess.run([self.exe, "one", tex], capture_output=True, text=True, check=True).stdout
-        placed, ink = [], None
-        for ln in one.splitlines():
-            if m := _ONE_ITEM.match(ln):
-                gid = int(m[1])
-                placed.append((None if gid < 0 else gid, m[3] == "true", float(m[4]), float(m[5]), int(m[7])))
-            elif m := _ONE_INK.match(ln):
-                ink = tuple(float(v) for v in m[1].split(","))
         syntax = tuple(SyntaxNode(None if p == UNKNOWN or p < 0 else int(p), int(s), int(e), str(k))
                        for p, s, e, k in rec["syntax"])
-        # `items` lists the items that have ink, in order; `one` lists every item.
-        inked = list(rec["items"])
-        items = []
-        for gid, rule, x, y, node in placed:
-            src = None if node == UNKNOWN else (syntax[node].start, syntax[node].end)
-            it = inked[0] if inked else None
-            if it is not None and it["gid"] == gid and it["rule"] == rule and abs(it["x"] - x) < 6e-4:
-                inked.pop(0)
-                box = tuple(float(v) for v in it["ink"])
-                src = None if it["s0"] is None else (int(it["s0"]), int(it["s1"]))
-                font = it["font"]
-            else:
-                box, font = None, None
-            items.append(Item(source=src, node=None if node == UNKNOWN else node, ink=box, origin=(x, y), rule=rule,
-                              glyph=gid, font=font))
-        if inked:
-            raise RuntimeError(f"pld-typeset-corpus: its items and one modes disagree on {tex!r}")
-        return Structure(tuple(items), syntax, ink)
+        items = tuple(Item(source=None if it["s0"] is None else (int(it["s0"]), int(it["s1"])),
+                           node=it["node"], ink=None if it["ink"] is None else tuple(float(v) for v in it["ink"]),
+                           origin=(float(it["x"]), float(it["y"])), rule=bool(it["rule"]),
+                           glyph=it["gid"], font=it["font"])
+                      for it in rec["all_items"])
+        return Structure(items, syntax)
 
 
 __all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",

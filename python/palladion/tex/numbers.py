@@ -34,8 +34,6 @@ Recorded and not fixed (review of M2):
 - after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
   font size off the enlarged family and sets the new value larger; here the new value
   keeps the size the number has;
-- a provider that fails inside `set_value` leaves the number half updated (as M1's
-  `declare_glyphs()`: a build that raises ends);
 - an `np.float32` value has its sign decided in binary64, where Manim rounds in
   float32 (`np.float32(-0.05)` at one place: "0.1" there, "-0.1" here);
 - an expression-valued offset given to a character is lost by `set_value`, which reads
@@ -45,7 +43,9 @@ Recorded and not fixed (review of M2):
 - a selection that is not one of an equation's parts, copied or unpickled alongside its
   equation, does not take the copy's later whole-equation paint on its own reported
   record, as the original's selections take the original's (the copied glyphs it
-  selects are painted).
+  selects are painted);
+- a `set_value` reached again from inside its own rebuild (a subclass's `_place`
+  calling it) breaks the rebuild's guard; no author's code reaches it.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 from .arrangement import GLYPHS, lay_out
 from .digits import MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, slots_for_range
 from .following import CHOICE, TEXT, group
-from .mathtex import MathTex, SingleStringMathTex, _part_finder
+from .mathtex import MathTex, SingleStringMathTex, _part_finder, _restore, _snapshot
 from .parts import TexSelection
 from .source import Source
 
@@ -170,19 +170,35 @@ class DecimalNumber(SingleStringMathTex):
         layout = lay_out(NUMBERS, value, self._constant_format(value), dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
         return [(p.role, self.unit if p.role == "unit" else _text(p)) for p in layout.placed if p.shown]
 
-    def _place(self, value: float, shown: list[tuple[str, str]], anchor) -> None:
+    def _place(self, value: float, shown: list[tuple[str, str]], anchor, *, foreign: bool = True) -> None:
         """Declares the glyphs and moves each character's ink box to where Manim's
         arrangement puts it: at the origin (`anchor` None) or with the critical point
         of `edge_to_fix` at `anchor`, in the number's own coordinates. A unit with no ink
-        (`unit=""`, a space) takes no place, as in Manim, where it has no points."""
-        self._declare()
+        (`unit=""`, a space) takes no place, as in Manim, where it has no points. What
+        can fail (the provider, a character's paint, one drawn with no ink) fails before
+        the glyphs are settled into the tree; `foreign=False` drops what was added (`set_value`)."""
+        plans: list = []
+
+        def prepare() -> None:  # on the new parts, before they are in the tree
+            for part, (_, text) in zip(self._parts, shown, strict=True):
+                part.tex_string = text
+                # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
+                # character's own paint is the number's, after the constructor and after set_value.
+                part.match_style(self, family=False)
+            plans.append(self._arrange(value, shown, anchor))
+
+        self._declare(foreign=foreign, before_members=prepare)
+        for part, offset in plans[0]:
+            for g in part.submobjects:
+                frame_of(g).edit(np.identity(3), None, offset)
+        self.unit_sign = self._parts[-1] if self.unit is not None else None
+
+    def _arrange(self, value: float, shown: list[tuple[str, str]], anchor) -> list:
+        """Each drawn character and the offset that moves its ink box where Manim's
+        arrangement puts it; reads the glyphs, changes nothing."""
         em = self.node.style.font_size
         inks = []
         for part, (role, text) in zip(self._parts, shown, strict=True):
-            part.tex_string = text
-            # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
-            # character's own paint is the number's, after the constructor and after set_value.
-            part.match_style(self, family=False)
             boxes = [g.item.ink for g in part.submobjects if g.item.ink is not None]
             if not boxes and role != "unit":
                 raise ValueError(f"{type(self).__name__}: the typesetter drew nothing for {text!r}")
@@ -199,10 +215,7 @@ class DecimalNumber(SingleStringMathTex):
         fmt = self._constant_format(value, unit=self.unit is not None and inks[-1] is not None)
         layout = lay_out(NUMBERS, value, fmt, measured, buff=buff, unit_gap=gap, anchor=anchor, edge=self.edge_to_fix)
         placed = [p for p in layout.placed if p.shown]
-        for (part, _, ink), p in zip(drawn, placed, strict=True):
-            for g in part.submobjects:
-                frame_of(g).edit(np.identity(3), None, [p.x - ink[0], p.y - ink[1], 0.0])
-        self.unit_sign = self._parts[-1] if self.unit is not None else None
+        return [(part, [p.x - ink[0], p.y - ink[1], 0.0]) for (part, _, ink), p in zip(drawn, placed, strict=True)]
 
     def _own_box(self) -> tuple[float, float, float, float]:
         """The box of its family as it stands, in its own coordinates: its glyphs and what
@@ -222,35 +235,77 @@ class DecimalNumber(SingleStringMathTex):
 
     def set_value(self, number):
         """Shows `number` from now on, keeping the critical point of `edge_to_fix`
-        where it is; the number keeps its size, turn and stretch. A selection made by
-        TeX or by term selects again in the new value; a part of the old value is gone."""
+        where it is; the number keeps its size, turn and stretch. What was added to it is
+        dropped, as in Manim.
+
+        Its glyphs and parts are replaced, so nothing else may hold one of them: a group,
+        an owner or another equation holding an old glyph or part (`VGroup(d[0])`,
+        `InWorld(d, d[0][0])`) is refused before anything changes; take it out first. A
+        selection by TeX or by term is not replaced: wherever it is held, it selects
+        again in the new value (and holds nothing where the new value has no match).
+
+        Everything that can fail is checked before its one change of the tree, on the
+        new parts while they are detached; the change of the tree is then made at once.
+        Only that change can still refuse (an owner above it, or the conversion of what
+        was added as it leaves), and then the number is put back as it was."""
+        # Refused first, as the kernel's add_background_rectangle still raises: this waits for
+        # V4's BackgroundRectangle and the kernel's method on a later branch.
+        if self.include_background_rectangle:
+            raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: "
+                                      "BackgroundRectangle is built by V4; until then set the value without it")
         number, value = self._value_of(number)
+        self._refuse_other_holders()
         l, r, b, t = self._own_box()
         e = self.edge_to_fix
         anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2, b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
         self._check_source()
         shown = self._shown(value)
         parts = [group(t) for _, t in shown]
-        # What Manim drops goes first, while the old value's parts still stand (a group
-        # added to the number may hold one), then the source moves on.
-        if any(not self._is_own(m) for m in self._submobjects):
-            self._set_members([m for m in self._submobjects if self._is_own(m)])
-        with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
-            self._revision += 1
-            self.number = number
-            self._source = Source(parts, "")
-            self.node.source = self._source.source
-            self.__dict__.pop("_ink", None)
-            self._structure, self._glyphs = None, None
-            self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
-                           for i, s in enumerate(parts)]
-            self.tex_strings = parts
-            self.tex_string = self._source.author
-            self._place(value, shown, anchor)
-            self._set_members(list(self._parts))  # as Manim rebuilds its family
-        if self.include_background_rectangle:
-            self.add_background_rectangle()
+        saved = _snapshot(self)  # the handle and its node, for a refusal of the change of the tree itself
+        old = self._revision
+        try:
+            with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
+                self._revision = old + 1
+                self.number = number
+                self._source = Source(parts, "")
+                self.node.source = self._source.source
+                self.__dict__.pop("_ink", None)
+                self._structure, self._glyphs = None, None
+                self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
+                               for i, s in enumerate(parts)]
+                self.tex_strings = parts
+                self.tex_string = self._source.author
+                # What was added is dropped in the same settlement, as Manim rebuilds its family.
+                self._place(value, shown, anchor, foreign=False)
+        except BaseException:
+            _restore(saved)
+            self._fresh_revision(old, old + 2)
+            raise
         return self
+
+    def _fresh_revision(self, old: int, fresh: int) -> None:
+        """A revision number is never reused: the restored source takes a fresh one, so a
+        selection that resolved during the refused change resolves again; a selection
+        current at `old` (its parts among them) is current at `fresh`."""
+        self._revision = fresh
+        for ref in list(self._registry().refs.values()):
+            sel = ref()
+            if sel is not None and sel.__dict__.get("_revision") == old:
+                sel.__dict__["_revision"] = fresh
+
+    def _refuse_other_holders(self) -> None:
+        """Refuses, before anything changes, a holder of one of its glyphs or parts other
+        than itself and its own selections: `set_value` replaces them all."""
+        what = f"{type(self).__name__} {self.tex_string!r}"
+        for h in [*(self._glyphs or ()), *self._parts]:
+            for ref in list(h._parents.values()):
+                p = ref()
+                if p is None or p is self or (isinstance(p, TexSelection) and p._equation is self):
+                    continue
+                if any(m is h for m in p._submobjects):
+                    raise ValueError(f"{what}: {h!r} is held by the {type(p).__name__}, and set_value replaces the "
+                                     f"number's glyphs and parts: take it out of the {type(p).__name__} first, then "
+                                     "set the value (a selection by TeX, select_tex, follows the new value)")
 
     def get_value(self):
         return self.number

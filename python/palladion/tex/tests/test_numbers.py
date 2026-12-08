@@ -146,6 +146,58 @@ def test_a_digit_is_not_removed_by_anyone_else(fake) -> None:
     assert texts(d) == ["7"]
 
 
+def _state(d) -> tuple:
+    return (d.get_value(), d.node.source, [p.tex_string for p in d._parts], [id(c) for c in d.node.children],
+            d.get_left().tolist())
+
+
+def test_a_refused_set_value_leaves_the_number_as_it_was(fake) -> None:
+    from palladion.mobject import InWorld
+    d = Integer(12).shift(3 * RIGHT)
+    part = d[0]
+    world = InWorld(d, part)
+    before = _state(d)
+    with pytest.raises(ValueError, match="take it out of the InWorld first"):
+        d.set_value(345)
+    assert _state(d) == before and part.resolved
+    world.remove(part)
+    d.set_value(345)
+    assert texts(d) == ["3", "4", "5"]
+
+
+def test_a_glyph_another_owner_holds_is_not_moved_by_set_value(fake) -> None:
+    from palladion.mobject import InWorld
+    d = Integer(12).shift(3 * RIGHT)
+    g = d[0][0]
+    world = InWorld(d, g)
+    x, before = g.get_center()[0], _state(d)
+    with pytest.raises(ValueError, match="take it out of the InWorld first"):
+        d.set_value(345)
+    assert _state(d) == before and g.node.parent is d.node and g.get_center()[0] == x
+    world.remove(g)
+    d.set_value(345)
+    assert texts(d) == ["3", "4", "5"]
+
+
+def test_a_provider_failing_inside_set_value_leaves_the_number_as_it_was(fake, monkeypatch) -> None:
+    from palladion.mobject import VMobject
+    d = Integer(12)
+    tick = VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)])
+    d.add(tick)
+    before, drawn = _state(d), tick.points.copy()
+
+    def down(request):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(fake, "structure", down)
+    with pytest.raises(RuntimeError, match="provider down"):
+        d.set_value(34)
+    assert _state(d) == before and any(m is tick for m in d.submobjects) and np.allclose(tick.points, drawn)
+    monkeypatch.undo()
+    d.set_value(34)
+    assert texts(d) == ["3", "4"] and all(m is not tick for m in d.submobjects)
+
+
 def test_integer_and_the_value_methods(fake) -> None:
     i = Integer(2.5)
     assert texts(i) == ["2"] and i.get_value() == 2 and isinstance(i.get_value(), int)
@@ -276,16 +328,130 @@ def test_set_value_keeps_the_edge_of_the_whole_family(fake) -> None:
     assert i.get_left()[0] == pytest.approx(left, abs=1e-12)
 
 
-def test_set_value_drops_a_group_holding_an_old_character(fake) -> None:
-    """As in Manim (measured): `d.add(VGroup(d[0]))` then `set_value(34)` drops the group
-    and shows the two new digits, the left edge where it was."""
+def test_a_group_holding_an_old_character_is_refused_before_anything_changes(fake) -> None:
+    """Manim (measured) drops `d.add(VGroup(d[0]))`'s group on `set_value(34)`; here a
+    group holding a character is refused first (nothing else holds what set_value
+    replaces), and once it holds none the group is dropped as in Manim."""
     from palladion.mobject import VGroup
     d = Integer(12)
     left = d.get_left()[0]
-    d.add(VGroup(d[0]))
+    holder = VGroup(d[0])
+    d.add(holder)
+    with pytest.raises(ValueError, match="take it out of the VGroup first"):
+        d.set_value(34)
+    assert [q.tex_string for q in d._parts] == ["1", "2"] and any(m is holder for m in d.submobjects)
+    holder.remove(d[0])
     d.set_value(34)
     assert texts(d) == ["3", "4"] and len(d.submobjects) == 2
     assert d.get_left()[0] == pytest.approx(left, abs=1e-12)
+
+
+def test_what_can_fail_fails_before_the_tree_changes(fake) -> None:
+    from palladion.expr import time
+    d = Integer(12)
+    d.node.fill_color = (time(), 0, 0)  # a character's paint cannot be read
+    before = _state_without_reads(d)
+    with pytest.raises(Exception, match="TIME_VARYING_READ"):
+        d.set_value(345)
+    assert _state_without_reads(d) == before
+    e = Integer(12)
+    e.include_background_rectangle = True
+    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
+        e.set_value(345)
+    assert e.get_value() == 12 and e.node.source == "{1}{2}"
+
+
+def _state_without_reads(d) -> tuple:
+    return (d.get_value(), d.node.source, [p.tex_string for p in d._parts], [id(c) for c in d.node.children])
+
+
+def test_any_other_holder_of_an_old_part_or_glyph_is_refused_first(fake) -> None:
+    from palladion.mobject import InWorld, VGroup
+    d = Integer(12, unit="")  # its unit part holds no glyph
+    w = InWorld(d, d.unit_sign)
+    with pytest.raises(ValueError, match="part 2 .* is held by the InWorld"):
+        d.set_value(345)
+    w.remove(d.unit_sign)
+    d.set_value(345)
+    assert np.isfinite(w.get_center()).all()
+    n = Integer(12)
+    outer = MathTex("x")
+    outer.add(n, VGroup(n[0][0]))
+    with pytest.raises(ValueError, match=r"Integer '\{1\}\{2\}': <TexGlyph 0 '1' of Integer> is held by the VGroup"):
+        n.set_value(345)
+    assert n.get_value() == 12
+
+
+def test_a_selection_held_elsewhere_follows_the_value(fake) -> None:
+    from palladion.mobject import InWorld
+    d = Integer(12)
+    s, p = d.select_tex("2"), d[0]
+    w = InWorld(d, s, p)
+    finder, revision = s._find, s._revision
+    with pytest.raises(ValueError, match="held by the InWorld"):
+        d.set_value(22)
+    assert s._find is finder and s._revision == revision and len(s) == 1 and s.resolved
+    w.remove(p, s)
+    d.set_value(31)
+    assert len(s) == 0 and s.resolved
+
+
+def test_a_refusal_of_the_tree_change_itself_puts_the_number_back(fake) -> None:
+    import math as m
+    from palladion.mobject import InWorld, VMobject
+    from palladion.theme import ORIGIN
+    d = Integer(12)
+    tick = VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)])
+    d.add(tick)
+    InWorld(d).rotate(m.pi / 3, axis=RIGHT, about_point=ORIGIN)  # what was added cannot leave in the plane
+    before, drawn = _state_without_reads(d), tick.points.copy()
+    with pytest.raises(ValueError, match="picture plane"):
+        d.set_value(34)
+    assert _state_without_reads(d) == before and any(x is tick for x in d.submobjects)
+    assert np.allclose(tick.points, drawn)
+
+
+def test_a_selection_resolved_in_a_refused_change_resolves_again(fake) -> None:
+    import math as m
+    from palladion.mobject import InWorld, VMobject
+    from palladion.theme import ORIGIN
+    d = Integer(12)
+    s = d.select_tex("2")
+    d.add(VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)]))
+    w = InWorld(d, s)
+    w.rotate(m.pi / 3, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):
+        d.set_value(34)  # the settlement resolves s against "34" before the refusal
+    w.rotate(-m.pi / 3, axis=RIGHT, about_point=ORIGIN)
+    d.set_value(21)  # no read of s in between
+    assert len(s) == 1 and len(d[0]) == 1
+
+
+def test_a_glyph_is_handed_over_by_its_index(fake) -> None:
+    class NoScan(list):
+        def __iter__(self):
+            raise AssertionError("the hand-over scanned the equation's glyphs")
+
+    d = Integer(12)
+    g = d[1][0]
+    d._glyphs = NoScan(d._glyphs)
+    g._hand_over()
+
+
+def test_a_scene_holding_an_old_glyph_refuses_it_at_hand_over(fake) -> None:
+    from palladion.timeline import Scene
+    d = Integer(12)
+    scene = Scene()
+    scene.add(d, d[0][0])  # the scene's own list: the number cannot see it
+    d.set_value(345)
+    with pytest.raises(ValueError, match=r"<TexGlyph 0 '1' of Integer> was replaced when its Integer's value was set"):
+        scene.to_wire()
+    e = Integer(12)
+    other = Scene()
+    other.add(e, e[1])
+    e.set_value(345)
+    with pytest.raises(ValueError, match=r"part 1 .* was replaced when its value was set \(set_value"):
+        other.to_wire()
 
 
 def test_a_failed_set_value_leaves_the_value(fake) -> None:

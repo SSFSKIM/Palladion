@@ -240,7 +240,7 @@ TEST(Reads, WorldAndBoxReadsSeeTheAncestorsLayoutOrigin) {
 }
 
 TEST(Reads, ReadDependentClipEndsGiveTheSameFramesInAnyOrder) {
-  // A clip whose end reads a tracker (computed at first use, LazyEnds), a from_current
+  // A clip whose end reads a tracker (computed at first use, ClipMemo), a from_current
   // tween after it and a spring-free chain: snapshots forward, in reverse, from two
   // evaluators and from several threads on one evaluator are the same bytes.
   Package s;

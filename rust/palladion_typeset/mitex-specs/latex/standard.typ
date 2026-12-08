@@ -1021,7 +1021,7 @@
   xtofrom: arrow-handle(math.arrows.rl),
   xmapsto: arrow-handle(math.arrow.r.bar),
   xlongequal: arrow-handle(math.eq),
-  pmod: define-cmd(1, handle: it => $quad (mod thick it)$),
+  pmod: define-cmd(1, handle: it => $quad (op(#[mod]) thick it)$),
   pod: define-cmd(1, handle: it => $quad (it)$),
   "set": define-cmd(1, alias: "mitexset", handle: it => $\{it\}$),
   Set: define-cmd(1, handle: it => $lr(\{it\})$),
