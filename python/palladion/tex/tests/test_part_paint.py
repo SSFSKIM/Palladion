@@ -214,3 +214,17 @@ def test_an_equation_with_a_held_selection_pickles(fake) -> None:
     d2 = pickle.loads(pickle.dumps(d))
     d2.set_value(34)
     assert d2.get_value() == 34 and d.get_value() == 12
+
+
+def test_an_unpickled_equation_reads_what_was_added_to_it(fake) -> None:
+    import math
+    import pickle
+    from palladion.theme import RIGHT
+    parent = MathTex("a+b")
+    parent.add(MathTex("x").shift(RIGHT))
+    loaded = pickle.loads(pickle.dumps(parent))
+    bare = MathTex("a+b")
+    for eq in (parent, loaded, bare):
+        eq.stretch(2, 0)
+        eq.rotate(math.pi / 4)
+    assert math.isclose(loaded.width, parent.width, rel_tol=1e-9) and parent.width > bare.width + 0.5

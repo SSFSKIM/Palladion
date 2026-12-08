@@ -102,6 +102,50 @@ def test_what_was_added_is_dropped_by_set_value_as_in_manim(fake) -> None:
     assert extra not in d.submobjects and len(d.submobjects) == 4
 
 
+def _tick():
+    from palladion.mobject import VMobject
+    return VMobject().set_points_as_corners([(0, 2, 0), (1, 2, 0)])
+
+
+def test_set_value_is_the_numbers_own_rebuild_wherever_it_is(fake) -> None:
+    from palladion.mobject import InWorld, VGroup
+    from palladion.theme import ORIGIN
+    bare = Integer(12)
+    grouped = Integer(12)
+    VGroup(grouped, MathTex("x")).shift(2 * RIGHT + UP).scale(1.5)
+    world = Integer(12)
+    InWorld(world).scale(2, about_point=ORIGIN).shift(RIGHT)
+    for d in (bare, grouped, world):
+        left = d.get_left()
+        d.set_value(345)
+        assert texts(d) == ["3", "4", "5"] and np.allclose(d.get_left(), left)
+
+
+def test_set_value_drops_an_added_mobject_where_it_was_drawn(fake) -> None:
+    from palladion.mobject import InWorld, VGroup
+    from palladion.theme import ORIGIN
+    for place in (lambda d: d, lambda d: VGroup(d).shift(UP).rotate(0.3),
+                  lambda d: InWorld(d).scale(2, about_point=ORIGIN).shift(RIGHT)):
+        d = Integer(12)
+        tick = _tick()
+        d.add(tick)
+        place(d)
+        drawn = tick.points.copy()
+        d.set_value(34)
+        assert all(m is not tick for m in d.submobjects) and np.allclose(tick.points, drawn)
+
+
+def test_a_digit_is_not_removed_by_anyone_else(fake) -> None:
+    d = Integer(12)
+    with pytest.raises(ValueError, match="its own"):
+        d.remove(d[0])
+    with pytest.raises(ValueError, match="its own"):
+        d.submobjects = list(d)[1:]
+    assert texts(d) == ["1", "2"]
+    d.set_value(7)
+    assert texts(d) == ["7"]
+
+
 def test_integer_and_the_value_methods(fake) -> None:
     i = Integer(2.5)
     assert texts(i) == ["2"] and i.get_value() == 2 and isinstance(i.get_value(), int)

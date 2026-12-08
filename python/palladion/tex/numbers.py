@@ -42,9 +42,10 @@ Recorded and not fixed (review of M2):
   the family's constant points;
 - the edge `set_value` keeps is kept in x and y, not in depth: with a member added
   toward the camera, Manim keeps the edge at that depth, and here it is at 0;
-- a selection that is not one of an equation's parts, copied with its equation, does
-  not take the copy's later whole-equation paint on its own reported record, as the
-  original's selections take the original's (the copied glyphs it selects are painted).
+- a selection that is not one of an equation's parts, copied or unpickled alongside its
+  equation, does not take the copy's later whole-equation paint on its own reported
+  record, as the original's selections take the original's (the copied glyphs it
+  selects are painted).
 """
 
 from __future__ import annotations
@@ -207,7 +208,13 @@ class DecimalNumber(SingleStringMathTex):
         """The box of its family as it stands, in its own coordinates: its glyphs and what
         was added to it (Manim's `set_value` reads the whole family's edge)."""
         groups = [g for gl in self._glyphs if gl.item.ink is not None for g in gl._local_groups()]
-        pts = np.vstack([a for a, _ in groups + self._foreign_groups(True)]).astype(float)
+        for h in self._foreign():  # what was added, drawn in its coordinates (`_read_member` less the map)
+            self._member_read(h)
+            if h._owns_members() and not h.RIGID:
+                groups += h._drawn_groups(True)
+            elif h._carries():
+                groups += h._point_groups(True)
+        pts = np.vstack([a for a, _ in groups]).astype(float)
         return float(pts[:, 0].min()), float(pts[:, 0].max()), float(pts[:, 1].min()), float(pts[:, 1].max())
 
     def _describe(self) -> str:
@@ -228,18 +235,19 @@ class DecimalNumber(SingleStringMathTex):
         # added to the number may hold one), then the source moves on.
         if any(not self._is_own(m) for m in self._submobjects):
             self._set_members([m for m in self._submobjects if self._is_own(m)])
-        self._revision += 1
-        self.number = number
-        self._source = Source(parts, "")
-        self.node.source = self._source.source
-        self.__dict__.pop("_ink", None)
-        self._structure, self._glyphs = None, None
-        self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
-                       for i, s in enumerate(parts)]
-        self.tex_strings = parts
-        self.tex_string = self._source.author
-        self._place(value, shown, anchor)
-        self._set_members(list(self._parts))  # as Manim rebuilds its family
+        with self._rebuilding():  # its glyphs are replaced as a set, the one route by which they leave
+            self._revision += 1
+            self.number = number
+            self._source = Source(parts, "")
+            self.node.source = self._source.source
+            self.__dict__.pop("_ink", None)
+            self._structure, self._glyphs = None, None
+            self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
+                           for i, s in enumerate(parts)]
+            self.tex_strings = parts
+            self.tex_string = self._source.author
+            self._place(value, shown, anchor)
+            self._set_members(list(self._parts))  # as Manim rebuilds its family
         if self.include_background_rectangle:
             self.add_background_rectangle()
         return self

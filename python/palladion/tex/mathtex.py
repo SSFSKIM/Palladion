@@ -544,8 +544,9 @@ class SingleStringMathTex(Typeset):
         those of the owner it goes to, composed only up to the transform the two share
         (owners above it cancel). Between two owners that keep members placed, the one
         left converts. Its own glyphs enter only as it declares them, drawn in its
-        coordinates from the start, and never leave. Outside the bound in the module
-        docstring it refuses, and a refusal, here or in a later owner's hook, leaves no
+        coordinates from the start, and leave only in its own rebuild (`_rebuilding`),
+        unconverted. Outside the bound in the module docstring it refuses, and a
+        refusal, here or in a later owner's hook, leaves no
         trace: nothing is edited before every check has passed, and the undo restores
         the converted handles and any equation a chain centred.
 
@@ -567,6 +568,8 @@ class SingleStringMathTex(Typeset):
             if isinstance(h, TexGlyph) and not own(h):
                 raise TypeError(f"{what}: {h!r} is a glyph of another equation, and an equation draws only its own "
                                 "(C3 AD9)")
+        replaced = self.__dict__.get("_replaced", {})  # its own rebuild's old glyphs (`_rebuilding`)
+        leaving = [(h, dst) for h, dst in leaving if replaced.get(id(h)) is not h]
         for h, _ in leaving:
             if own(h):
                 raise ValueError(f"{what}: {h!r} would leave it, " + _KEEP_ALL)
@@ -612,6 +615,18 @@ class SingleStringMathTex(Typeset):
             _undo(saved)
             raise
         return lambda: _undo(saved)
+
+    @contextlib.contextmanager
+    def _rebuilding(self):
+        """Its own rebuild (a number's `set_value`), the one route by which its own glyphs
+        leave it: the glyphs it has on entry are replaced as a set by those it declares
+        inside, and leave its node unconverted, since nothing draws them again. Every other
+        caller's removal of an own glyph or part is refused as before."""
+        self.__dict__["_replaced"] = {id(g): g for g in self._glyphs or ()}
+        try:
+            yield
+        finally:
+            del self.__dict__["_replaced"]
 
     def _foreign(self) -> list:
         """What was added to it that its node holds directly (the kernel's record of the
