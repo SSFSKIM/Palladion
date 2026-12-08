@@ -4585,7 +4585,8 @@ def NarrationClipEnd(builder):
 # named by its value's id (FlexContainer.gap is 5), and such a member named with no
 # value in `state` becomes absent (a `width` back to sizing to the items). `node` is
 # the pose's container, with a state of its own kind, or one of its children, with
-# a LayoutItem.
+# a LayoutItem. `state` holds no member that `fields` does not name (a scalar at its
+# default is unread), so every value in it is one the set assigns.
 class LayoutSet(object):
     __slots__ = ['_tab']
 
