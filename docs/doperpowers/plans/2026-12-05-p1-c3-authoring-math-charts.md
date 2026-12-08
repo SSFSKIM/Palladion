@@ -373,8 +373,8 @@ V0 (landed) ─► V1 engine: values ─┐
 | `V6` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v6-math-text.md` | not-dispatched | execution file written ahead; its first milestone starts when `V2`'s glyph nodes (#42) and `V3`'s contract (#47) are on trunk |
 | `V7` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v7-plots.md` | not-dispatched | execution file written ahead; starts on `V4`'s first milestone |
 | `V8` | `spec` | d1fea3a | `docs/doperpowers/plans/2026-12-05-p1-c3-v8-layout.md` | dispatched | graph layouts first; the schema design for a container's size and the re-layout span goes to the schema owner and `K9` before code; its engine milestones after #43 and `K1.e`. `C1` and `K9` decided that `V8` writes the build's layout stage for the new members, from a head `K9` names (interface ledger, `Z6` row) |
-| `V9` | `direct` | — | — | not-dispatched | — |
-| `V10` | `spec` | — | — | not-dispatched | — |
+| `V9` | `direct` | — | brief held by the design session | not-dispatched | after `V5`, `V7`, `V8` |
+| `V10` | `spec` | set at dispatch | `docs/doperpowers/plans/2026-12-05-p1-c3-v10-parity.md` | not-dispatched | execution file written ahead; its registration can start at once, the twelve when `V3`'s timeline and `V5`'s first milestones are on trunk |
 
 ## Outcomes & Retrospective
 
