@@ -3,7 +3,6 @@
 #pragma once
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <string>
 
 #include "palladion/ir/schema.h"
@@ -21,18 +20,20 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
                            const std::function<void(std::uint32_t& index)>& visit);
 
-/// A union whose tag and value disagree, at `path` ("composition.tracks[0].clips[2].content").
-struct UnionMismatch {
-  std::string path;
-  bool untagged;  // a value under tag NONE; else a tag naming a member with no value
-};
-
-/// The first union in the table's tree whose tag names a member but whose value is
-/// absent, or whose value is present under tag NONE. FlatBuffers' verifier accepts
-/// both: every reader would dereference the first, and the object API drops the
-/// second's value on repack, so the member would vanish before any check reads it.
-/// It does not follow vectors of unions: neither schema has one, and a schema diff
-/// that adds one extends this walk in the same diff.
-std::optional<UnionMismatch> first_mismatched_union(const reflection::Object& type, const flatbuffers::Table& table);
+/// The first value in the table's tree that no reader can take, as its path and
+/// what is wrong ("composition.nodes[3].kind.fill_rule: 7, not a member of
+/// FillRule"), or empty when there is none: a stored enum value its enum does not
+/// declare (in table fields, vectors of enums and struct fields; a bit_flags enum
+/// against the union of its members), a union tag that names no member, a tag
+/// that names one whose value is absent, and a value under tag NONE. The verifier
+/// accepts all four; the first two would reach a snapshot the renderer refuses, the
+/// third every reader would dereference, and the object API drops the fourth's value
+/// on repack (the build's first step), so the member would vanish before any check. An absent field is its schema default. One walk, at load.
+/// Vectors of enums are walked, though no schema has one yet, so no test reaches
+/// them. A vector of unions is not followed: its type vector's tags are checked as
+/// enum values, but neither schema has one, and a schema diff that adds one extends
+/// this walk (each value, and a tag without one) in the same diff
+/// (Container.NoSchemaHasAVectorOfUnions fails until it does).
+std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table);
 
 }  // namespace palladion::ir
