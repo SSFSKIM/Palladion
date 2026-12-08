@@ -209,6 +209,8 @@ class SceneEvaluator {
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
 
   struct Impl;
+  /// Its evaluator's internals, for tests that look past the snapshot (static_path.cpp).
+  friend const Impl& impl_of(const SceneEvaluator& e);
 
  private:
   explicit SceneEvaluator(std::unique_ptr<Impl> impl);

@@ -39,6 +39,11 @@ constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                             S::PropertyId::Geometry};
+/// A Morph node's style: each the value of its own property step at the node's
+/// MorphProgress, which that step waits for (morph_bake.h morph_style, reads.cpp).
+constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
+                                              S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
+                                              S::PropertyId::StrokeWidth};
 
 /// A closed interval of Flicks: a frame's first to last shutter step, or all time.
 struct Span {
@@ -107,6 +112,11 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
   bool out = own_varies(e, step, span);
   switch (step.kind) {
     case Kind::Property:
+      // A morph's style follows its progress as well as its own value (where no bake
+      // is read or the progress is not finite).
+      if (p.morph && std::find(std::begin(kMorphStyleProps), std::end(kMorphStyleProps), step.property) !=
+                         std::end(kMorphStyleProps))
+        out = out || (v.properties & (1u << std::uint32_t(S::PropertyId::MorphProgress)));
       if (out) v.properties |= 1u << std::uint32_t(step.property);
       return out;
     case Kind::Transform:
@@ -127,11 +137,7 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
 }  // namespace
 
 void SceneEvaluator::Impl::plan_static_path() {
-  // A morph writes its style into the node's properties at its geometry step
-  // (morph_bake.h): a later shutter step cannot start from the first one's values.
-  for (const NodePrep& p : nodes) static_plan.off = static_plan.off || p.morph;
   static_plan.maybe.clear();
-  if (static_plan.off) return;
   // Per track: every clip's start and end, and the spans in which a clip whose value
   // moves runs (ClipEval::holds), merged.
   static_plan.tracks.assign(tracks.size(), {});
@@ -170,10 +176,6 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
 
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {
   out.clear();
-  if (static_plan.off) {  // every step evaluated in full
-    for (std::int64_t t : times) out.push_back(evaluate(t));
-    return;
-  }
   out.push_back(evaluate(times[0]));
   if (times.size() == 1) return;
   const std::vector<std::uint32_t> rerun = varying_steps(times.front(), times.back());
@@ -187,5 +189,7 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, s
     out.push_back(std::move(scene));
   }
 }
+
+const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e) { return *e.impl_; }
 
 }  // namespace palladion::eval

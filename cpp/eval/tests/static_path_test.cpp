@@ -4,12 +4,16 @@
 // A generated set: static steps under moving ancestors, live and captured reads,
 // constant expressions, runtime inputs with two input sets, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
-// poses; every frame of each, at 1, 2 and 8 shutter steps.
+// poses, a morph and nodes that read its style; every frame of each, at 1, 2 and 8
+// shutter steps.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 
 #include "../src/scene_impl.h"
@@ -288,6 +292,122 @@ TEST(StaticPath, LayoutPosesChangeAtFrames) {
   });
   ASSERT_TRUE(built);
   same_as_reference("layout", *built);
+}
+
+// ------------------------------------------------------------------ morphs
+
+/// A Morph path from `source` to `target` over `interval` (morph_test.cpp's).
+std::uint32_t morph(Package& s, std::uint32_t source, std::uint32_t target, std::uint32_t interval) {
+  S::MorphT m;
+  m.source = source;
+  m.target = target;
+  m.interval = interval;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  return s.add(std::move(k), 0, "Morph");
+}
+
+void style(Package& s, std::uint32_t node, std::array<double, 3> fill, double fill_opacity,
+           std::array<double, 3> stroke, double width) {
+  s.base(node, P::FillColor, constant({fill[0], fill[1], fill[2]}));
+  s.base(node, P::FillOpacity, constant({fill_opacity}));
+  s.base(node, P::StrokeColor, constant({stroke[0], stroke[1], stroke[2]}));
+  s.base(node, P::StrokeOpacity, constant({1}));
+  s.base(node, P::StrokeWidth, constant({width}));
+}
+
+/// A square that morphs into a triangle over frames 5 to 25 (MorphProgress 0 to 1), each
+/// endpoint with its own style; a still square beside it; three nodes that read the morph's
+/// style: one's fill is the morph's fill, live; one's opacity follows its stroke width,
+/// live; one takes its fill opacity at the start of a ProgressClip over frames 10 to 20.
+struct MorphScene {
+  Package s;
+  std::uint32_t m = 0, still = 0, fill = 0, dimmed = 0, captured = 0;
+  MorphScene() {
+    Spans span{s, {}};
+    const std::uint32_t iv = span(5, 20);
+    const auto a = s.path(0, unit_square());
+    const auto z = s.path(0, path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo,
+                                        S::PathVerb::Close},
+                                       {0, 0, 2, 0, 1, 2}));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.12);
+    m = morph(s, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    still = s.path(0, unit_square());
+    s.base(still, P::Translation, constant({3, 0, 0}));
+    style(s, still, {0.2, 0.4, 0.8}, 1, {1, 1, 1}, 0.05);
+    fill = s.path(0, unit_square());
+    s.base(fill, P::Translation, constant({-3, 0, 0}));
+    s.base(fill, P::FillColor, expr({read(s, m, C::Property, 0, P::FillColor).id,
+                                     read(s, m, C::Property, 1, P::FillColor).id,
+                                     read(s, m, C::Property, 2, P::FillColor).id}));
+    s.base(fill, P::FillOpacity, constant({1}));
+    dimmed = s.path(0, unit_square());
+    s.base(dimmed, P::Translation, constant({0, 3, 0}));
+    s.base(dimmed, P::FillColor, constant({1, 1, 1}));
+    s.base(dimmed, P::FillOpacity, constant({1}));
+    s.base(dimmed, P::Opacity, expr({(read(s, m, C::Property, 0, P::StrokeWidth) * 5.0).id}));
+    captured = s.path(0, unit_square());
+    s.base(captured, P::Translation, constant({0, -3, 0}));
+    s.base(captured, P::FillColor, constant({0, 0, 0}));
+    s.base(captured, P::FillOpacity, constant({1}));
+    progress(s, captured, P::Opacity, span(10, 10), {read(s, m, C::Property, 0, P::FillOpacity, true)});
+    span.finish(30);
+  }
+};
+
+TEST(StaticPath, AMorphAndWhatReadsItsStyle) {
+  // Every frame before, through and after the morph, its first and last frames
+  // included, at 1, 2 and 8 steps.
+  MorphScene f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph", *built);
+}
+
+TEST(StaticPath, AMorphRunsItsProgressStyleAndPointsAgainAndNothingElse) {
+  MorphScene f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  using Kind = EvalStep::Kind;
+  /// The steps that run again over frame `frame`'s 8 shutter steps, by node.
+  auto rerun = [&](std::int64_t frame) {
+    const std::vector<std::int64_t> times = e->step_times(frame, 8);
+    std::map<std::uint32_t, std::set<std::pair<Kind, P>>> out;
+    for (std::uint32_t k : impl.varying_steps(times.front(), times.back())) {
+      const EvalStep& step = impl.order[k];
+      out[step.node].insert({step.kind, step.kind == Kind::Property ? step.property : P::Translation});
+    }
+    return out;
+  };
+  const std::set<std::pair<Kind, P>> morphing = {
+      {Kind::Property, P::MorphProgress}, {Kind::Property, P::FillColor},   {Kind::Property, P::FillOpacity},
+      {Kind::Property, P::StrokeColor},   {Kind::Property, P::StrokeOpacity}, {Kind::Property, P::StrokeWidth},
+      {Kind::Geometry, P::Translation}};
+  // Inside the morph: the morph's progress, its five style steps and its points; the live
+  // readers' reading steps (and their paint, for the opacity); the still square and the
+  // capture held by its ProgressClip run nothing again.
+  for (const std::int64_t frame : {5, 12, 24}) {
+    SCOPED_TRACE(frame);
+    auto steps = rerun(frame);
+    EXPECT_EQ(steps[f.m], morphing);
+    EXPECT_EQ(steps.count(f.still), 0u);
+    EXPECT_EQ(steps.count(f.captured), 0u);
+    EXPECT_TRUE(steps[f.fill].count({Kind::Property, P::FillColor}));
+    EXPECT_TRUE(steps[f.dimmed].count({Kind::Property, P::Opacity}));
+    EXPECT_TRUE(steps[f.dimmed].count({Kind::Paint, P::Translation}));
+  }
+  // Before it and after it, the morph holds: no step of it runs again.
+  for (const std::int64_t frame : {0, 4, 25, 29}) {
+    SCOPED_TRACE(frame);
+    EXPECT_EQ(rerun(frame).count(f.m), 0u);
+  }
 }
 
 /// A still filled square whose red channel is `red`, frame 3 at 8 shutter steps: the
