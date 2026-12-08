@@ -275,8 +275,8 @@ def one(member: str) -> Scene:
 
 @pytest.mark.parametrize("member,named", [
     ("stroke_scale", "stroke_scale"),
-    ("ProgressClip", "ProgressClip"), ("ExprPath", "ExprPath"), ("join", "join"), ("WarpClip", "WarpClip"),
-    ("Morph", "Morph"), ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"),
+    ("ExprPath", "ExprPath"), ("join", "join"), ("WarpClip", "WarpClip"), ("Morph", "Morph"),
+    ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"),
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))
@@ -287,7 +287,7 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 
-@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "dash", "trim_start"])
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
@@ -328,3 +328,60 @@ def test_a_tracker_drives_a_node_through_a_read_without_python(tmp_path: FsPath)
     via_read, direct = keys_of(tmp_path, make(True), "read"), keys_of(tmp_path, make(False), "direct")
     assert via_read == direct
     assert len(set(via_read)) > 20  # it moves
+
+
+def test_a_relative_clip_renders_as_the_tween_it_equals(tmp_path: FsPath) -> None:
+    # .animate.scale(2) as a clip of progress and the current value, about the centre
+    # a captured box gives: the frames of the tween to the same values, from pld-ir.
+    def make(relative: bool) -> Scene:
+        s = Scene(fps=30)
+        lead, b, tail = s.beat(0.2), s.beat(1), s.beat(0.2)
+        s.timeline = s.seq(lead, b, tail)
+        a = Path(*SQUARE, key="a")
+        a.stroke_width = 0.04
+        s.add(a)
+        if relative:
+            right = a.read_box("anchor", 3, captured=True)  # 1 at the start
+            a.progress("scale", lambda p, x, y, z: (x * (1 + p * right), y * (1 + p), z), during=b)
+        else:
+            a.tween("scale", to=(2.0, 2.0, 1.0), during=b)
+        return s
+
+    relative, direct = keys_of(tmp_path, make(True), "relative"), keys_of(tmp_path, make(False), "direct")
+    assert relative == direct
+    assert len(set(relative)) > 20  # it moves
+
+
+def test_a_progress_function_takes_elapsed_seconds_when_it_takes_one_more_argument(tmp_path: FsPath) -> None:
+    # fn(p, *current) keeps its arity; fn(p, *current, elapsed) gets Param n + 1 (C3 AD13).
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.timeline = b
+    a, c = Path(*SQUARE, key="a"), Path(*SQUARE, key="c")
+    s.add(a, c)
+    a.progress("opacity", lambda p, o: (o * p,), during=b)
+    c.progress("opacity", lambda p, o, elapsed: (o + elapsed,), during=b)
+    pkg, _ = package(s)
+    comp, graph = pkg.Composition(), pkg.Composition().Expr()
+    at = nodes_by_key(comp)
+
+    def params_of(node):
+        for t in range(comp.TracksLength()):
+            tr = comp.Tracks(t)
+            if tr.Node() == node:
+                pc = fb.ProgressClip()
+                pc.Init(tr.Clips(0).Content().Bytes, tr.Clips(0).Content().Pos)
+                out, stack = set(), [pc.Value().Outputs(0)]
+                while stack:
+                    n = graph.Nodes(stack.pop())
+                    if n.Op() == fb.ExprOp.Param:
+                        out.add(n.Index())
+                    stack += [o for o in (n.A(), n.B(), n.C()) if o != 0xFFFFFFFF]
+                return out
+
+    assert params_of(at["a"]) == {0, 1}
+    assert params_of(at["c"]) == {1, 2}  # opacity has one component: elapsed is Param 2
+    wire = tmp_path / "s.wire"
+    s.write_wire(wire)
+    p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
