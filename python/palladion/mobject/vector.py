@@ -1,8 +1,9 @@
 """What Manim's `VMobject` does to its whole family, shared by every handle Manim calls a
 VMobject: a path, a `VGroup` and a typeset handle (C3 AD2, AD4; Z4).
 
-Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT,
-licence in MANIM-LICENSE.txt beside this file). Manim's `VGroup` and `MathTex` are
+Ported from `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT: the
+licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file). Manim's `VGroup` and `MathTex` are
 VMobjects and inherit these: a scale that scales strokes, a turn that turns the sheen
 direction, and the edits of control points over `family_members_with_points()`
 (smoothing, handle scaling, a function of the points). A collection owns no geometry

@@ -44,7 +44,8 @@ def square(side: float = 1.0) -> VMobject:
 
 
 def test_a_constant_point_is_a_numpy_array_and_an_expression_point_a_vector() -> None:
-    assert type(point([1, 2, 3])) is np.ndarray and point([1, 2, 3]).dtype == float
+    c = point([1, 2, 3])  # numpy's, with only an expression index guarded (Static)
+    assert isinstance(c, np.ndarray) and not isinstance(c, Vector) and c.dtype == float
     v = point([R, 2, X.const(3.0)])
     assert isinstance(v, Vector) and v[1] == 2.0 and v[2] == 3.0  # constants stay numbers
     w = np.sin(v * 2 + (1, 0, 0))
