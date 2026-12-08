@@ -158,7 +158,22 @@ def _op(row):
     return lambda: getattr(target, row.name)
 
 
-@pytest.mark.parametrize("row", ROWS, ids=[f"{r.child}:{r.receiver}:{r.name}" for r in ROWS])
+# Methods the SDK has under Manim's name whose work another child builds: (receiver,
+# name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
+# built one passes the gate only once it leaves this list).
+DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
+            ("Mobject", "add_background_rectangle"): "V4"}
+
+
+def _param(r):
+    marks = ()
+    if (r.receiver, r.name) in DEFERRED:
+        marks = pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                                  reason=f"built by {DEFERRED[(r.receiver, r.name)]}")
+    return pytest.param(r, id=f"{r.child}:{r.receiver}:{r.name}", marks=marks)
+
+
+@pytest.mark.parametrize("row", [_param(r) for r in ROWS])
 def test_row(row):
     missing = _missing(row)
     if missing is not None:
@@ -192,9 +207,7 @@ def test_row(row):
 
 
 def _call(row) -> None:
-    """A `call` row: the name is a method at its receiver, and a call with samples runs.
-    A method the SDK has under the name but declares not built yet (NotImplementedError
-    naming a pending child) is reported xfailed with that message."""
+    """A `call` row: the name is a method at its receiver, and a call with samples runs."""
     method = getattr(_instance(row.receiver), row.name)
     assert callable(method), f"{row.where}: {row.receiver}.{row.name} is not a method"
     if f"{row.receiver}.{row.name}" in CALLS:
@@ -205,12 +218,7 @@ def _call(row) -> None:
             continue
         assert p.name in ARGUMENTS, f"{row.where}: no sample for {row.name}'s parameter {p.name!r} (ARGUMENTS)"
         args.append(ARGUMENTS[p.name]())
-    try:
-        result = method(*args)
-    except NotImplementedError as e:
-        if "not in the package yet" in str(e) or any(child in str(e) for child in PENDING):
-            pytest.xfail(f"declared not built: {e}")
-        raise
+    result = method(*args)
     if inspect.isgenerator(result):
         list(result)
 
@@ -242,3 +250,19 @@ def test_a_call_row_fails_when_its_method_is_not_a_method(monkeypatch):
 def test_a_name_on_several_classes_has_a_row_at_each():
     rows = {(r.receiver, r.child) for r in ROWS if r.name == "get_mobject_parts"}
     assert {("class:TransformMatchingShapes", "V5"), ("class:TransformMatchingTex", "V6")} <= rows
+
+
+def test_the_deferred_methods_are_rows():
+    keys = {(r.receiver, r.name) for r in ROWS if r.check == "has" and r.access == "call"}
+    assert set(DEFERRED) <= keys
+
+
+def test_a_built_row_raising_not_implemented_fails(monkeypatch):
+    row = next(r for r in ROWS if r.receiver == "Mobject" and r.name == "get_center")
+
+    def pending(self):
+        raise NotImplementedError("get_center is not in the package yet (V4)")
+
+    monkeypatch.setattr(VMobject, "get_center", pending)
+    with pytest.raises(NotImplementedError):
+        test_row(row)
