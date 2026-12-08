@@ -223,6 +223,9 @@ class VMobject(VectorFamily, Mobject):
         return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
 
     def _lower_to_node(self) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         node = self.node
         node.verbs, node.points = self._lower()
 

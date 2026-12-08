@@ -61,7 +61,7 @@ def test_a_collection_has_no_node_and_the_scene_takes_its_members() -> None:
 def test_the_timeline_acts_on_a_collections_members() -> None:
     a, b = tri("a"), tri("b")
     fade = FadeIn(VGroup(a, b))
-    assert fade.introduces() == [a.node, b.node]
+    assert fade.subjects() == [a.node, b.node]
 
 
 def test_an_owner_brings_its_members_with_its_node() -> None:

@@ -23,6 +23,10 @@ FIXTURE = MATERIALIZER / "fixtures" / "s4-narration"
 FLICKS = 705_600_000
 
 
+def ONE(t):  # a rate function that is at its end from the start, so a fade draws at once
+    return 1.0
+
+
 def square(key: str) -> Mobject:
     p = CorePath([0, 1, 1, 1, 4], [(0, 0), (1, 0), (1, 1), (0, 1)], key=key)
     p.fill_opacity, p.stroke_width = 1.0, 0.0  # one draw per square
@@ -138,35 +142,51 @@ def test_fade_in_runs_its_rate_function(pld_ir) -> None:
 def test_the_wire_is_the_same_each_time_and_the_scene_is_left_as_it_was() -> None:
     s = Scene(fps=30)
     a = square("a")
+    a.node.opacity = 0.5
     s.timeline = Sequential(FadeIn(a), Wait(1))
-    props, children, clips = dict(a.node._props), s.root.children, a.node._clips
     first = s.to_wire()
-    assert a.node.parent is None and not clips and a.node._props == props and children == []
+    # Nothing the compile wrote stays: no parent, no clip (an animated property would
+    # read as Tracked), the authored base as it was.
+    assert a.node.parent is None and s.root.children == []
+    assert a.node.opacity == 0.5 and a.node.visible == 1.0
     assert s.to_wire() == first
 
 
-def test_which_animation_introduces_a_node_first_is_known_before_the_solve() -> None:
-    s = Scene(fps=30)
-    a = square("a")
-    s.timeline = Parallel(FadeIn(a).at(5.0), FadeIn(a).at(1.0))
-    with pytest.raises(ValueError, match="either of two parallel animations"):
-        s.to_wire()
-    s.add(a)  # on screen from frame 0, so neither introduces it
-    s.to_wire()
+def test_a_node_two_parallel_animations_introduce_is_on_screen_from_the_earlier(pld_ir) -> None:
+    for first, second in ((5.0, 1.0), (1.0, 5.0)):
+        s = Scene(fps=30)
+        a = square("a")
+        s.timeline = Parallel(FadeIn(a, run_time=0.5, rate_func=ONE).at(first),
+                              FadeIn(a, run_time=0.5, rate_func=ONE).at(second))
+        p = pld_ir.build(s)
+        assert p.returncode == 0, p.stderr
+        assert len(pld_ir.entities(29)) == 0 and len(pld_ir.entities(30)) == 1
+        assert len(pld_ir.entities(149)) == 1 and len(pld_ir.entities(200)) == 1
+
+
+def test_an_item_and_its_owner_introduced_in_either_order(pld_ir) -> None:
     from palladion.layout import Flex
 
-    child = square("child")
-    row = Flex(child)
-    for order in ((FadeIn(row).at(3.0), FadeIn(child).at(1.0)), (FadeIn(child).at(1.0), FadeIn(row).at(3.0))):
-        s1 = Scene(fps=30)
-        s1.timeline = Parallel(*order)
-        with pytest.raises(ValueError, match="either of two parallel animations"):
-            s1.to_wire()
-    s2 = Scene(fps=30)
+    for item_at, row_at in ((1.0, 3.0), (3.0, 1.0)):
+        child, other = square("child"), square("other")
+        row = Flex(child, other, key="row")
+        s = Scene(fps=30)
+        s.timeline = Parallel(FadeIn(row, run_time=0.5, rate_func=ONE).at(row_at),
+                              FadeIn(child, run_time=0.5, rate_func=ONE).at(item_at))
+        p = pld_ir.build(s)
+        assert p.returncode == 0, p.stderr
+        assert len(pld_ir.entities(29)) == 0
+        # The item first: the row comes on as a frame only, its other item off until the row's own introduction.
+        assert len(pld_ir.entities(45)) == (1 if item_at < row_at else 2)
+        assert len(pld_ir.entities(95)) == 2
+
+
+def test_an_animation_of_a_node_never_on_screen_is_refused() -> None:
+    s = Scene(fps=30)
     b = square("b")
-    s2.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
+    s.timeline = Sequential(SpringTo(b, (1, 0), stiffness=100, damping=20))
     with pytest.raises(ValueError, match="never on screen"):
-        s2.to_wire()
+        s.to_wire()
 
 
 def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:

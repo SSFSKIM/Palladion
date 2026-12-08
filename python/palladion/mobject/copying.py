@@ -64,6 +64,9 @@ def copy_handle(handle, memo: dict):
     new = copy.copy(handle)
     memo[id(handle)] = new
     for name, v in list(vars(handle).items()):
+        if name == "_taken_by":  # a copy is a new handle the timeline has not taken
+            new.__dict__.pop(name, None)
+            continue
         new.__dict__[name] = _copy_value(v, memo)
     return new
 

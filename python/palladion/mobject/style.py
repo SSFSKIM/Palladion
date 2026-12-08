@@ -114,6 +114,9 @@ class StyleMixin:
         return v
 
     def _set_paint(self, name: str, value) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         if name.endswith("color"):
             value = _paint_color(value)
         else:
@@ -264,6 +267,9 @@ class StyleMixin:
 
     @z_index.setter
     def z_index(self, value) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         self._z_index = value
         if self.node is not None:
             self.node.z_index = value

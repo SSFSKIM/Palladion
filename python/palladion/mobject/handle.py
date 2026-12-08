@@ -33,7 +33,9 @@ four primitives (Z4):
 
 from __future__ import annotations
 
+import contextlib
 import random
+import sys
 
 import numpy as np
 
@@ -100,6 +102,7 @@ class Mobject(Placement, StyleMixin):
     def _frame_edit(self, L, about, v) -> None:
         from .frame import frame_of
 
+        _guard_edit(self)
         frame_of(self).edit(L, about, v)
 
     # -- family ------------------------------------------------------------------------
@@ -245,6 +248,62 @@ class Mobject(Placement, StyleMixin):
         return copy_handle(self, memo)
 
 
+# -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
+_QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
+
+
+@contextlib.contextmanager
+def settling():
+    """Base edits the SDK makes on the author's behalf (the hand-over) are not the author's."""
+    _QUIET[0] += 1
+    try:
+        yield
+    finally:
+        _QUIET[0] -= 1
+
+
+def take(handles, item) -> None:
+    """`item` joined a timeline tree: the bases of `handles` and of their families are the
+    timeline's from now on (the first item to take a handle is the one named)."""
+    from .membership import reachable
+
+    for h in reachable(list(handles)):
+        if isinstance(h, Mobject) and "_taken_by" not in h.__dict__:
+            h._taken_by = item
+
+
+def _guard_edit(handle) -> None:
+    """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
+    timeline has taken: the edit would change the object from the first frame."""
+    item = handle.__dict__.get("_taken_by")
+    if item is None or _QUIET[0]:
+        return
+    from palladion.expr import call_site
+    from palladion.ir.diagnostics import DiagnosticError
+
+    file, line = call_site()
+    method = _authored_method()
+    where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
+    raise DiagnosticError(
+        "BASE_EDIT_AFTER_TIMELINE",
+        f"{method}(...) edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
+        f"it would change the object from the first frame. To change it at that point of the timeline, write "
+        f"`mob.animate.{method}(...)` there, or `mob.animate(run_time=0).{method}(...)` to change it at once; to "
+        "change it from the start, edit it before the timeline names it.", file, line)
+
+
+def _authored_method() -> str:
+    """The SDK method the author's line called: the last frame inside palladion before
+    the author's."""
+    from palladion.expr import _internal
+
+    f, inner = sys._getframe(1), None
+    while f is not None and _internal(f.f_code.co_filename):
+        inner, f = f, f.f_back
+    name = inner.f_code.co_name if inner is not None else "an edit"
+    return name.lstrip("_") or name
+
+
 def _without(members: list, mobjects) -> list:
     """Manim's `remove`: the first occurrence of each of `mobjects` taken out."""
     members = list(members)
@@ -283,4 +342,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes"]
+__all__ = ["Mobject", "family_nodes", "take", "settling"]

@@ -26,3 +26,10 @@ fix = "Declare the glyphs from the structure of the same source and engine the b
 severity = "error"
 summary = "Text the build re-wrapped at its solved width typesets items whose keys differ from its declared glyphs (a hyphen inserted, a ligature split), so its glyph nodes cannot be kept."
 fix = "Give the text an authored width, so it wraps where its glyphs were declared."
+
+# -- V3, the SDK kernel: the base edit the timeline would lose (AD2).
+
+[BASE_EDIT_AFTER_TIMELINE]
+severity = "error"
+summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
+fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form."

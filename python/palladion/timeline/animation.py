@@ -2,8 +2,9 @@
 
 An animation does nothing until it is a leaf of the scene's timeline:
 `scene.timeline = Sequential(...)`, where `Sequential` and `Parallel` nest and
-`Sequential.add(...)` appends. A leaf or group takes `.at(point)`: a point is a
-narration cue, another item's `.start` or `.end`, or seconds from the scene's start.
+`Sequential.add(...)` appends. A leaf or group takes `.at(point)` and `.until(point)`:
+a point is a narration cue, another item's `.start` or `.end`, or seconds from the
+scene's start.
 
 Length: `run_time=d` is fixed (whole frames when `d` is whole frames, else the window
 of the frames either side of it); `run_time=(lo, hi)` is elastic and stretches to a
@@ -11,13 +12,31 @@ pinned successor (`hi=None` is unbounded). `Wait(d)` is a fixed hold, `Hold()` a
 elastic one, and in a `Sequential` a child pinned with `.at` is preceded by an
 implicit hold, so fixed content plays at its speed and then holds.
 
-At V3's M1 these are thin: what the fixture vocabulary of AD12 needs. M3 builds the
-base class and Manim's composition on them without changing these constructors.
+**The base class** (what `V5`'s animations are written on). An animation says two
+things, both about handles and nodes, never about time:
+
+- *presence* (AD5): `introduces()` (on screen from its start), `introduces_at_end()`
+  (on screen from its end, each with the handle whose paint slot it takes, or None)
+  and `removes()` (off screen from its end);
+- *change*: `changes()`, a list of `Change`: per node and property, the value as a
+  function of the animation's linear progress `p` (an expression in [0, 1]) and of the
+  property's current value when the animation starts (AD7). A value may read other
+  nodes, captured at the start (`node.read(..., captured=True)`). `alpha(p, i, n)` is
+  Manim's progress of the i-th of n members under the rate function and `lag_ratio`
+  (`Animation.get_sub_alpha`). A change that is a tween also says so (`Change.tween`),
+  so a lone leaf writes the clip the engine has the longest.
+
+The compile (`compile.py`) turns a lone leaf's changes into clips over its interval and
+a lagged group's into one clip per node and property over the group's (AD5, AD7). An
+animation whose motion is not a value of progress (a spring, baked at build) overrides
+`emit(compiler, interval)` instead, and cannot be a member of a lagged group.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
 from fractions import Fraction
 
 from palladion.expr import call_site
@@ -55,23 +74,34 @@ def _length(run_time, what: str):
     return ("fixed", _seconds(run_time, what))
 
 
+def _point(point, item, what: str):
+    from palladion.narration.narration import NarrationCue
+
+    if not isinstance(point, (TimePoint, NarrationCue)):
+        _seconds(point, what)
+    if isinstance(point, TimePoint) and point.item is item:
+        raise ValueError(f"{what}: an item cannot be anchored to itself")
+    return point
+
+
 class Item:
-    """A node of the timeline tree: an animation, or a `Sequential` or `Parallel`."""
+    """A node of the timeline tree: an animation, a narration, or a group."""
 
     def __init__(self):
         self._at = None
+        self._until = None
         self.site = call_site()
 
     def at(self, point):
         """Starts this item at `point`: a narration cue, another item's `.start` or
         `.end`, or seconds from the scene's start. Returns the item."""
-        from palladion.narration.narration import NarrationCue
+        self._at = _point(point, self, f"{type(self).__name__}.at")
+        return self
 
-        if not isinstance(point, (TimePoint, NarrationCue)):
-            _seconds(point, f"{type(self).__name__}.at")
-        if isinstance(point, TimePoint) and point.item is self:
-            raise ValueError(f"{type(self).__name__}.at: an item cannot be anchored to itself")
-        self._at = point
+    def until(self, point):
+        """Ends this item at `point` (as `at` takes it): elastic content stretches to it,
+        fixed content must already end there. Returns the item."""
+        self._until = _point(point, self, f"{type(self).__name__}.until")
         return self
 
     @property
@@ -82,6 +112,30 @@ class Item:
     def end(self) -> TimePoint:
         return TimePoint(self, "end")
 
+    def _handles(self) -> list:
+        """The handles this item names (for the scene's tree and BASE_EDIT_AFTER_TIMELINE)."""
+        return []
+
+    def _taken(self) -> None:
+        """This item joined a timeline tree: its handles' bases are the timeline's from now on."""
+        from palladion.mobject.handle import take
+
+        take(self._handles(), self)
+
+
+@dataclass(eq=False)
+class Change:
+    """What an animation does to one property of one node: `value(p, current)` gives
+    its components at linear progress `p` (an expression in [0, 1]) from `current`,
+    the property's components when the animation starts (AD7: its current value on the
+    absolute layer). `tween`, when the change is one, is `(start, end, rate)` with
+    `start` a value or `FROM_CURRENT`, for a lone leaf to write as a tween."""
+
+    node: object
+    prop: str
+    value: Callable
+    tween: tuple | None = None
+
 
 class Animation(Item):
     """A leaf: a length, and what it does to its subjects over its interval."""
@@ -90,25 +144,72 @@ class Animation(Item):
     # solve, relative to other leaves.
     weight = 1.0
 
-    def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, key: str | None = None):
+    def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
+                 key: str | None = None):
         super().__init__()
         self.mobjects = mobjects
         self.length = _length(run_time, f"{type(self).__name__}.run_time")
         self.rate_func = rate_func
+        if isinstance(lag_ratio, bool) or not isinstance(lag_ratio, (int, float, Fraction)) \
+                or not math.isfinite(lag_ratio):
+            raise TypeError(f"{type(self).__name__}.lag_ratio: a finite number, not {lag_ratio!r}")
+        self.lag_ratio = lag_ratio
         self.key = key
 
+    @property
+    def run_time(self):
+        """The preferred length in seconds (an elastic length's lower bound)."""
+        return self.length[1]
+
+    # -- presence (AD5) --------------------------------------------------------------
     def introduces(self):
-        """The nodes this animation puts on screen at its start."""
+        """The handles this animation puts on screen at its start."""
         return ()
 
+    def introduces_at_end(self):
+        """`(handle, source)` pairs this animation puts on screen at its end, each taking
+        `source`'s paint slot (a morph's target), or a new last slot when `source` is None."""
+        return ()
+
+    def removes(self):
+        """The handles this animation takes off screen at its end."""
+        return ()
+
+    # -- change (AD7) ------------------------------------------------------------------
     def subjects(self):
         """The nodes this animation acts on: its subjects' families' (a collection's members')."""
         from palladion.mobject.handle import family_nodes
 
         return family_nodes(self.mobjects, type(self).__name__)
 
+    def alpha(self, p, index: int = 0, count: int = 1):
+        """Manim's progress of member `index` of `count` at linear progress `p`: the rate
+        function of `p · ((count - 1) · lag_ratio + 1) - index · lag_ratio`
+        (`Animation.get_sub_alpha`)."""
+        lag = self.lag_ratio
+        if count <= 1 or lag == 0:
+            return self.rate_func(p)
+        full = (count - 1) * lag + 1
+        return self.rate_func(p * full - index * lag)
+
+    def changes(self) -> list[Change]:
+        """Per node and property, the value as a function of linear progress and the
+        value at the start. A `Wait` changes nothing."""
+        return []
+
     def emit(self, compiler, interval) -> None:
-        """Writes this animation's clips over `interval` (a core interval)."""
+        """Writes this animation's clips over `interval` (a core interval): by default
+        its changes, a tween where one is, else a clip of progress and of the state at
+        the start (AD7)."""
+        for c in self.changes():
+            compiler.change(c, interval)
+
+    def _handles(self) -> list:
+        return list(self.mobjects)
+
+    def _groupable(self) -> bool:
+        """Whether a lagged group can compose this animation's changes (its `emit` is the base's)."""
+        return type(self).emit is Animation.emit
 
 
 class Wait(Animation):
@@ -141,7 +242,18 @@ class _Group(Item):
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
                                 f"not {type(it).__name__}")
         self.items.extend(items)
+        for it in items:
+            _take_tree(it)
         return self
+
+
+def _take_tree(item: Item) -> None:
+    stack = [item]
+    while stack:
+        it = stack.pop()
+        it._taken()
+        stack.extend(getattr(it, "items", ()))
+        stack.extend(getattr(it, "animations", ()))
 
 
 class Sequential(_Group):
@@ -152,4 +264,4 @@ class Parallel(_Group):
     """Starts its items together; it ends with the one of the latest preferred end."""
 
 
-__all__ = ["Item", "Animation", "TimePoint", "Wait", "Hold", "Sequential", "Parallel"]
+__all__ = ["Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel"]
