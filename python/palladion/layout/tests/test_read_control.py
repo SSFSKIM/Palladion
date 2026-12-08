@@ -128,3 +128,39 @@ def test_a_read_after_a_shifted_item_still_maps_through_its_slot() -> None:
     with using_measure_provider(RecordedLayout({layout_request(row): boxes(2, at=[(1, -1.5)])})):
         a.shift(RIGHT)
         assert a.get_center()[0] == pytest.approx(-0.5)
+
+
+def test_an_item_out_of_the_flow_is_refused_before_anything_is_asked() -> None:
+    """With no provider, and beside an item the request cannot describe, the refusal is
+    still that the item is out of the flow."""
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Mobject, set_measure_provider
+
+    a = rect(key="a")
+    row = Flex(Mobject(CoreGroup(key="g")), a, key="row")
+    row.layout(a, in_flow=False)
+    previous = set_measure_provider(None)
+    try:
+        with pytest.raises(TypeError, match="'a' is out of the flow of Flex 'row'"):
+            a.get_center()
+    finally:
+        set_measure_provider(previous)
+
+
+def test_a_typeset_item_out_of_the_flow_is_refused_before_its_ink_is_asked() -> None:
+    from palladion.text import Text
+
+    t = Text("x", key="t")
+    row = Flex(rect(), t, key="row")
+    row.layout(t, in_flow=False)
+    with using_measure_provider(RecordedLayout()) as p, pytest.raises(TypeError, match="'t' is out of the flow"):
+        t.get_center()
+    assert p.asked == []
+
+
+def test_the_containers_own_extent_is_read_with_a_child_out_of_the_flow() -> None:
+    a, b = rect(key="a"), rect(key="b")
+    row = Flex(a, b, key="row")
+    row.layout(b, in_flow=False)
+    with using_measure_provider(RecordedLayout({layout_request(row): boxes(2)})):
+        assert row.width == pytest.approx(4)

@@ -137,7 +137,7 @@ def test_add_makes_an_item_for_the_whole_scene_out_of_the_flow_until_its_pose() 
     assert p.children("row") == ["a", "x"] and row.submobjects == [a, x]
     assert p.item("x") == {"in_flow": False}  # on the base: no slot until the pose
     (pose,) = p.poses()
-    assert pose.sets == {"x": {"in_flow": True}}  # last in node order and in the flow: no order needed
+    assert pose.sets == {"a": {"order": 0}, "x": {"in_flow": True, "order": 1}}  # joining states every order
     i = model.node("x")
     assert model.base[(i, P.Visible)] == (0.0,)
     (step,) = model.clips(i, P.Visible)  # on at the pose's end, not before
@@ -162,7 +162,8 @@ def test_in_flow_changes_the_flow_without_presence() -> None:
     back = row.animate.layout(b, in_flow=True)
     assert out.removes() == [] and out.introduces_at_end() == [] and back.introduces_at_end() == []
     p, model, _ = wired(row, timeline=TL.Sequential(out, back))
-    assert [q.sets for q in p.poses()] == [{"b": {"in_flow": False}}, {"b": {"in_flow": True}}]
+    assert [q.sets for q in p.poses()] == [{"b": {"in_flow": False}},
+                                           {"b": {"in_flow": True, "order": 1}, "a": {"order": 0}}]
     assert model.clips(model.node("b"), P.Visible) == []
 
 
@@ -329,4 +330,196 @@ def test_without_the_seam_a_pose_says_what_it_needs(monkeypatch) -> None:
     s.add(row)
     s.timeline = TL.Sequential(row.animate.layout(gap=1.0))
     with pytest.raises(NotImplementedError, match=r"row\.animate\.layout\(\.\.\.\).*scene=compiler\.core"):
+        s.to_wire()
+
+
+# -- fix round 1: one working model of the flow --------------------------------------------------------
+
+def test_a_pose_that_joins_an_item_states_every_order_so_the_order_of_application_cannot_lose_it() -> None:
+    """A long `add` beside a short `reorder` in a Parallel: the build applies the short one
+    first, and the long one's pose still leaves the flow it was written against."""
+    a, b, c = keyed("a", "b", "c")
+    row = Flex(a, b, c, key="row")
+    p, _, _ = wired(row, timeline=TL.Sequential(
+        row.animate.reorder(c, a, b), row.animate.remove(b),
+        TL.Parallel(row.animate(run_time=2).add(b), row.animate(run_time=1).reorder(a, b, c))))
+    assert p.poses()[2].sets == {"c": {"order": 0}, "a": {"order": 1}, "b": {"in_flow": True, "order": 2}}
+    assert p.flow("row", applied=[0, 1, 3, 2]) == ["c", "a", "b"]  # by their ends: the short reorder first
+
+
+@pytest.mark.parametrize("chain, expected", [
+    (lambda row, a, b, c: row.animate.invert().layout(b, in_flow=False).layout(b, in_flow=True), ["c", "b", "a"]),
+    (lambda row, a, b, c: row.animate.add_to_back(b, c, b), ["b", "c", "a"]),
+    (lambda row, a, b, c: row.animate.add(b, a, b), ["c", "a", "b"]),
+    (lambda row, a, b, c: row.animate.add_to_back(c).insert(1, b), ["c", "b", "a"]),
+])
+def test_each_method_of_a_chain_sees_what_the_earlier_ones_did(chain, expected) -> None:
+    a, b, c = keyed("a", "b", "c")
+    row = Flex(a, b, c, key="row")
+    p, _, _ = wired(row, timeline=TL.Sequential(chain(row, a, b, c)))
+    assert p.flow("row") == expected
+
+
+@pytest.mark.parametrize("chain", [
+    lambda row, a, b, c: row.add_to_back(b, c, b),
+    lambda row, a, b, c: row.add(b, a, b),
+    lambda row, a, b, c: row.invert(),
+])
+def test_a_base_edit_and_its_pose_give_one_flow(chain) -> None:
+    def flow(posed: bool) -> list[str]:
+        a, b, c = keyed("a", "b", "c")
+        row = Flex(a, b, c, key="row")
+        if not posed:
+            chain(row, a, b, c)
+            s = TL.Scene(fps=30)
+            s.add(row)
+            return Package(s.to_wire()).flow("row")
+        return wired(row, timeline=TL.Sequential(chain(row.animate, a, b, c)))[0].flow("row")
+
+    assert flow(False) == flow(True)
+
+
+def test_an_insert_counts_the_items_in_the_flow_on_the_base_and_in_a_pose() -> None:
+    def flow(posed: bool) -> list[str]:
+        a, b, c, d = keyed("a", "b", "c", "d")
+        row = Flex(a, b, c, key="row")
+        row.layout(b, in_flow=False)
+        if posed:
+            return wired(row, timeline=TL.Sequential(row.animate.insert(1, d)))[0].flow("row")
+        row.insert(1, d)
+        s = TL.Scene(fps=30)
+        s.add(row)
+        return Package(s.to_wire()).flow("row")
+
+    assert flow(False) == flow(True) == ["a", "d", "c"]
+
+
+def test_a_base_sort_sorts_the_flow_and_reads_no_item_out_of_it() -> None:
+    a, b, c = rect(2, 1, "a"), rect(1, 1, "b"), rect(1, 1, "c")
+    row = Flex(a, b, c, gap=0.5, key="row")
+    row.layout(b, in_flow=False)
+    provider = RecordedLayout({layout_request(row): [(-1.75, -0.5, 1.75, 0.5, 0, 0, -0.5),
+                                                     (-1.75, -0.5, 0.25, 0.5, -0.75, 0, -0.5),
+                                                     (0.75, -0.5, 1.75, 0.5, 1.25, 0, -0.5)]})
+    with using_measure_provider(provider):
+        row.sort(point_to_num_func=lambda p: -p[0])
+    assert row.submobjects == [c, b, a]
+
+
+def test_a_posed_sort_of_an_item_with_no_base_slot_names_submob_func() -> None:
+    a, x = keyed("a", "x")
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x), row.animate.sort())
+    with using_measure_provider(RecordedLayout()), pytest.raises(ValueError, match=r"no slot on the base.*"
+                                                                                  r"sort\(submob_func=\.\.\.\)"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("chain, message", [
+    (lambda row, a, x: row.animate.remove(a).add(a), r"'a' both leaves and joins the flow.*reorder"),
+    (lambda row, a, x: row.animate.add(x).remove(x), r"'x' both joins and leaves the flow.*write neither"),
+])
+def test_a_chain_in_which_an_item_joins_and_leaves_is_refused_naming_the_net_form(chain, message) -> None:
+    a, b, x = keyed("a", "b", "x")
+    row = Flex(a, b, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(chain(row, a, x))
+    with pytest.raises(ValueError, match=message):
+        s.to_wire()
+    assert row.submobjects == [a, b] and x.node.layout_item is None
+
+
+@pytest.mark.parametrize("chain, message", [
+    (lambda row, a, x: row.animate.add(x).reorder(a), r"reorder.*'x'"),
+    (lambda row, a, x: row.animate.add(x).layout(gap=(1, 2)), "1 component"),
+    (lambda row, a, x: row.animate.add(x).layout(x, grow=-1), "finite and >= 0"),
+    (lambda row, a, x: row.animate.layout(gap=(1, 2)).layout(gap=1), "1 component"),
+    (lambda row, a, x: row.animate.add(x).insert("1", a), "an index is a whole number"),
+])
+def test_a_refused_chain_changes_nothing(chain, message) -> None:
+    a, x = keyed("a", "x")
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(chain(row, a, x))
+    with pytest.raises((ValueError, TypeError), match=message):
+        s.to_wire()
+    assert row.submobjects == [a] and x.node.layout_item is None and x.node.parent is None
+
+
+def test_an_explicit_none_is_no_item() -> None:
+    a = rect(key="a")
+    row = Flex(a, key="row")
+    with pytest.raises(TypeError, match="None is no item"):
+        row.layout(None, width=3)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.layout(None, width=3))
+    with pytest.raises(TypeError, match="None is no item"):
+        s.to_wire()
+    assert row.node.width is None
+
+
+def test_a_compile_nested_in_another_keeps_the_outer_ones_history() -> None:
+    """A sort key that builds a second scene sharing the container: the outer build's
+    record of its poses is its own."""
+    a, b, c = keyed("a", "b", "c")
+    row = Flex(a, b, c, key="row")
+    inner = TL.Scene(fps=30)
+    inner.timeline = TL.Sequential(row.animate.layout(gap=1.0))
+    rank = {"a": 0, "b": 1, "c": 2}
+
+    def key(m):
+        with pytest.raises(ValueError, match="not in this scene"):  # its pose is declared, then refused
+            inner.to_wire()
+        return rank[m.node.key]
+
+    p, _, _ = wired(row, timeline=TL.Sequential(row.animate.remove(a), row.animate.sort(submob_func=key),
+                                                row.animate.reorder(c, b)))  # a is out of the flow by then
+    assert [q.sets for q in p.poses()][1:] == [{"b": {"order": 0}, "c": {"order": 1}},
+                                              {"c": {"order": 0}, "b": {"order": 1}}]
+
+
+# -- the wire, read raw --------------------------------------------------------------------------------
+
+def test_a_sets_fields_are_the_schemas_ids_ascending_and_its_state_holds_only_them() -> None:
+    """Field ids as package.fbs writes them (FlexContainer gap 5, width 9; GridContainer
+    columns 0, column_tracks 12, justify_items 16; LayoutItem in_flow 0, order 1): read
+    from the package, not through the emitter's own map."""
+    x = rect(key="x")
+    row = Flex(rect(key="a"), key="row")
+    grid = Grid(rect(key="c"), columns=1, key="grid")
+    p, _, _ = wired(row, grid, timeline=TL.Sequential(
+        row.animate.layout(width=3.0, gap=0.8), grid.animate.layout(justify="end", columns=("auto", "1fr")),
+        row.animate.add(x)))
+    assert p.raw_sets(0) == [("row", [5, 9], [4, 5, 8, 9])]  # each Value's type slot beside its value
+    assert p.raw_sets(1) == [("grid", [0, 12, 16], [0, 12, 16])]
+    items = {key: (fields, slots) for key, fields, slots in p.raw_sets(2)}
+    assert {key: fields for key, (fields, _) in items.items()} == {"a": [1], "x": [0, 1]}
+    assert set(items["a"][1]) <= {1} and set(items["x"][1]) <= {0, 1} and 1 in items["x"][1]  # 0 is the default
+
+
+def test_a_poses_rate_is_the_rate_function_traced() -> None:
+    from palladion.rate import ease_out_back, smooth
+
+    row = Flex(*keyed("a"), key="row")
+    w = wired(row, timeline=TL.Sequential(row.animate(rate_func=smooth).layout(gap=1.0),
+                                          row.animate(rate_func=ease_out_back).layout(gap=2.0)))[2].to_wire()
+    model = Model(w)
+    one, two = Package(w).poses()
+    for pose, fn in ((one, smooth), (two, ease_out_back)):
+        for t in (0.1, 0.35, 0.8):
+            assert model.eval(pose.rate, params=(t,)) == pytest.approx(float(fn(t)), abs=1e-6)
+    assert model.eval(one.rate, params=(0.8,)) != pytest.approx(model.eval(two.rate, params=(0.8,)), abs=1e-3)
+
+
+def test_tracks_given_as_an_iterator_are_refused_at_the_hand_over() -> None:
+    grid = Grid(rect(key="c"), columns=1, key="grid")
+    s = TL.Scene(fps=30)
+    s.add(grid)
+    s.timeline = TL.Sequential(grid.animate.layout(columns=iter(["auto", "1fr"])))
+    with pytest.raises(TypeError, match="a list or tuple"):
         s.to_wire()

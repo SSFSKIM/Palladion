@@ -66,9 +66,9 @@ def _axis(name: str, v, what: str) -> dict:
         raise TypeError(f"{what}={v!r}: a whole number of tracks, or a sequence of tracks")
     if v is None or isinstance(v, Integral):  # None: the core refuses it, naming the member
         return {name: v, tracks: None}
-    if isinstance(v, (str, bytes)) or not hasattr(v, "__iter__"):
-        raise TypeError(f'{what}={v!r}: a count of tracks, or a sequence of tracks ("auto", a length, "1fr", "min", '
-                        '"max")')
+    if not isinstance(v, (list, tuple)):
+        raise TypeError(f'{what}={v!r}: a count of tracks, or the tracks as a list or tuple ("auto", a length, "1fr", '
+                        '"min", "max"), in order')
     out = tuple(track(t, f"{what}[{i}]") for i, t in enumerate(v))
     return {name: len(out), tracks: out}
 
@@ -90,6 +90,10 @@ def container_members(table: str, members: dict, call: str, var: str) -> dict:
             _flag(v, f"{call}: wrap")
         if grid and name in ("columns", "rows"):
             out.update(_axis(name, v, f"{call}: {name}"))
+        elif grid and name == "areas":
+            if v is not None and not isinstance(v, (list, tuple)):
+                raise TypeError(f"{call}: areas={v!r}: one string per row, as a list or tuple, in order")
+            out[name] = v if v is None else tuple(v)
         elif grid and name == "justify":
             out["justify_items"] = v
         else:

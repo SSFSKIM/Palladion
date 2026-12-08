@@ -112,16 +112,43 @@ class Package:
             out.append(Pose(self.keys[p.Container()], p.Interval(), p.Rate(), sets, p.Provenance().Line()))
         return out
 
-    def flow(self, key: str, poses: int | None = None) -> list[str]:
+    def flow(self, key: str, poses: int | None = None, *, applied=None) -> list[str]:
         """The flow of container `key` as Z6's state rule gives it: the base, then the first
-        `poses` of its poses (all when None) applied in declaration order; items in the flow
-        by `order`, then node order."""
+        `poses` of its poses (all when None) applied in declaration order, or those whose
+        indices `applied` lists in that order (the order of their solved ends); items in the
+        flow by `order`, then node order."""
         items = self.children(key)
         state = {k: dict(self.item(k) or {}) for k in items}
         mine = [q for q in self.poses() if q.container == key]
-        for q in mine[:poses]:
+        for q in (mine[:poses] if applied is None else [mine[i] for i in applied]):
             for k, m in q.sets.items():
                 if k in state:
                     state[k].update(m)
         on = [k for k in items if state[k].get("in_flow", True)]
         return sorted(on, key=lambda k: (state[k].get("order", 0), items.index(k)))
+
+    def raw_sets(self, pose: int) -> list[tuple[str, list[int], list[int]]]:
+        """Pose `pose`'s sets as the package holds them: (the node's key, `fields` as written,
+        the slots its state table writes)."""
+        p = self.comp.LayoutPoses(pose)
+        out = []
+        for j in range(p.SetsLength()):
+            s = p.Sets(j)
+            cls, _ = _STATES[s.StateType()]
+            state = _as(cls, s.State())
+            slots = [k for k in range(24) if state._tab.Offset(4 + 2 * k) != 0]
+            out.append((self.keys[s.Node()], s.FieldsAsNumpy().tolist(), slots))
+        return out
+
+    def anchor(self, interval: int) -> tuple[str, str]:
+        """What a presence step's interval starts at: ("start" or "end", the label of the
+        interval whose edge it is), from the timing's constraints."""
+        t = self.comp.Timing()
+        for i in range(t.ConstraintsLength()):
+            c = t.Constraints(i)
+            b = c.B()
+            if b.Kind() == fb.TimeAnchorKind.IntervalStart and b.Index() == interval:
+                a = c.A()
+                which = {fb.TimeAnchorKind.IntervalStart: "start", fb.TimeAnchorKind.IntervalEnd: "end"}[a.Kind()]
+                return which, self.labels[a.Index()]
+        raise KeyError(interval)
