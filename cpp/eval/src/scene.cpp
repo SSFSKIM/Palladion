@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <optional>
+#include <set>
 #include <string>
 
 #include "palladion/eval/bake.h"
@@ -443,6 +445,7 @@ class Preparer {
 
   bool node(std::uint32_t i);
   bool geometry(std::uint32_t i);
+  bool source(std::uint32_t i, const S::Path2D& path);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool tracks();
   bool clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32_t>& preds, std::uint32_t node,
@@ -454,6 +457,9 @@ class Preparer {
   std::vector<NodeFacts> facts_;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
+  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart, TrimEnd or DashOffset track
+  std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
+  std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
 
 bool Preparer::run(std::span<const double> inputs) {
@@ -477,6 +483,25 @@ bool Preparer::run(std::span<const double> inputs) {
     return invalid(std::to_string(inputs.size()) + " runtime-input values for " + std::to_string(slots) + " slots");
   } else {
     e_.inputs.assign(inputs.begin(), inputs.end());
+  }
+
+  // The properties evaluation computes: every one of schema version 5, and a later
+  // one (C3's) only where the package sets or animates it.
+  for (const PropertyInfo& info : properties()) e_.active[std::size_t(info.id)] = info.id < S::PropertyId::Value;
+  if (const auto* nodes = comp_->nodes())
+    for (const S::Node* n : *nodes)
+      if (const auto* props = n->properties())
+        for (const S::Property* prop : *props)
+          if (std::size_t(prop->id()) < kPropertyCount) e_.active[std::size_t(prop->id())] = true;
+  if (const auto* tracks = comp_->tracks())
+    for (const S::Track* tr : *tracks)
+      if (std::size_t(tr->property()) < kPropertyCount) e_.active[std::size_t(tr->property())] = true;
+  if (const auto* reads = comp_->reads())
+    for (const S::Read* r : *reads)
+      if (std::size_t(r->property()) < kPropertyCount) e_.active[std::size_t(r->property())] = true;
+  for (const PropertyInfo& info : properties()) {
+    e_.blank.properties[std::size_t(info.id)] = info.unset;
+    if (e_.active[std::size_t(info.id)]) e_.active_rows.push_back(&info);
   }
 
   // Expressions and track shapes: what the build's validation stage checked.
@@ -528,11 +553,23 @@ bool Preparer::run(std::span<const double> inputs) {
 
   // Nodes, in order: parents before children.
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
+  if (const auto* tracks = comp_->tracks())
+    for (const S::Track* tr : *tracks)
+      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
+          tr->property() == S::PropertyId::DashOffset)
+        path_ops_tracked_.insert(tr->node());
+  typeset_.emplace(pkg);
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
   e_.nodes.resize(count);
   if (const auto* entities = pkg.entities())
     for (std::uint32_t k = entities->size(); k-- > 1;) {  // entry 0 is the null entity
       const S::Entity* en = entities->Get(k);
-      if (en->sub_element() == -1 && en->node() < count) e_.nodes[en->node()].entity = k;
+      // One per node: a glyph's names its item (C3 AD9); a sub-element on any other
+      // node is not its entity.
+      if (en->node() < count && (en->sub_element() == -1 ||
+                                 comp_->nodes()->Get(en->node())->kind_type() == S::NodeKind::Glyph))
+        e_.nodes[en->node()].entity = k;
     }
   bool ok = true;
   for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
@@ -608,6 +645,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Group:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
+    case S::NodeKind::Tracker:  // no geometry: one property, Value (C3 AD6)
       return true;
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
@@ -619,6 +657,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Text:
     case S::NodeKind::Equation:
     case S::NodeKind::Surface:
+    case S::NodeKind::Glyph:
       return geometry(i);
     case S::NodeKind::NONE:
       return invalid(node_name(i) + ": no kind", std::int32_t(i));
@@ -663,66 +702,40 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
       p.fill_rule = path.fill_rule();
-      switch (path.source_type()) {
-        case S::PathSource::PathResource: {
-          ir::Hash hash;
-          const S::ResourceRef* ref = path.source_as_PathResource()->data();
-          const auto* data = resource<S::PathData>(ref, "path", i, &hash);
-          if (!data) return false;
-          if (auto why = path_data_problem(e_.container->resource(ref->index())); !why.empty())
-            return invalid(name + ": its path resource " + why, std::int32_t(i));
-          p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
-          p.local_bounds = path_data_bounds(*data);
-          return true;
-        }
-        case S::PathSource::ParametricCurve: {
-          const S::ParametricCurve& c = *path.source_as_ParametricCurve();
-          if (c.z() != kNone)
-            return unsupported(name + ": a 3D curve (z set) needs Curve3D, which is not evaluated yet",
-                               std::int32_t(i));
-          const std::uint32_t outputs[2] = {c.x(), c.y()};
-          auto program = compile(outputs, 1, name + "'s curve", std::int32_t(i));
-          if (!program) return false;
-          p.t_min = c.t_min();
-          p.t_max = c.t_max();
-          p.curve = std::move(program);
-          p.curve_varies = varies(outputs);
-          if (!p.curve_varies) p.samplings = std::make_shared<NodePrep::Samplings>();
-          p.geometry.kind = NodeGeometry::Kind::Path;
-          return true;
-        }
-        case S::PathSource::SampledCurve: {
-          const S::ResourceRef* ref = path.source_as_SampledCurve()->data();
-          const auto* f = resource<S::SampledFunction>(ref, "sampled function", i);
-          if (!f) return false;
-          if (auto why = sampled_function_problem(e_.container->resource(ref->index())); !why.empty())
-            return invalid(name + ": its sampled function resource " + why, std::int32_t(i));
-          const std::uint32_t dims = f->dims();
-          const std::uint32_t samples = std::uint32_t(f->values()->size() / dims);
-          auto out = std::make_shared<EvaluatedPath>();
-          PolylineWriter w{*out};
-          // Sample k sits where the SDK sampled it, at numpy.linspace's k * step + min.
-          const double step = (f->domain_max() - f->domain_min()) / double(samples - 1);
-          for (std::uint32_t k = 0; k < samples; ++k) {
-            if (dims == 1)
-              w.point(k == samples - 1 ? f->domain_max() : (double(k) * step) + f->domain_min(), f->values()->Get(k));
-            else
-              w.point(f->values()->Get(2 * k), f->values()->Get(2 * k + 1));
-          }
-          p.local_bounds = path_bounds(*out);
-          p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
-          return true;
-        }
-        default:
-          return invalid(name + ": a Path2D with no source", std::int32_t(i));
+      if (!source(i, path)) return false;
+      // Trim and dash (C3 V2), only where the path declares one.
+      const bool tracked = path_ops_tracked_.count(i) != 0;
+      bool declared = tracked || path.dash() != nullptr || path.trim_mode() != S::TrimMode::Proportion;
+      if (const auto* props = n.properties())
+        for (const S::Property* prop : *props)
+          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd ||
+                     prop->id() == S::PropertyId::DashOffset;
+      if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
+      if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) {
+        // Trimmed or dashed: drawn inline from the resource's points (C3 V2).
+        const auto bytes = e_.container->resource(path.source_as_PathResource()->data()->index());
+        p.geometry = {NodeGeometry::Kind::Path, {},
+                      std::make_shared<EvaluatedPath>(evaluated_path(*flatbuffers::GetRoot<S::PathData>(bytes.data())))};
       }
+      return true;
+    }
+    case S::NodeKind::Glyph: {
+      // Its item's outline, in the outline's own units (C3 AD9; glyph_nodes.h).
+      p.glyph = true;
+      if (!prepare_glyph(*e_.container, *typeset_, i, p.glyph_prep, name, d_)) return false;
+      const S::ResourceRef ref(p.glyph_prep.outline);
+      ir::Hash hash;
+      const auto* data = resource<S::PathData>(&ref, "outline", i, &hash);
+      if (!data) return false;
+      p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
+      p.local_bounds = path_data_bounds(*data);
+      return true;
     }
     case S::NodeKind::Text:
     case S::NodeKind::Equation: {
-      const S::TypesetResult* typeset = nullptr;
-      if (e_.pkg->baked() && e_.pkg->baked()->typeset())
-        for (const S::TypesetResult* r : *e_.pkg->baked()->typeset())
-          if (r->node() == i) typeset = r;
+      // A typeset node that declares Glyph children draws through them (C3 AD9).
+      if (glyph_parents_.count(i) && declares_glyphs(*typeset_, i)) return true;
+      const S::TypesetResult* typeset = typeset_->of(i);
       if (typeset == nullptr)
         return invalid(name + ": no typeset result; the package was built without typesetting its text",
                        std::int32_t(i));
@@ -756,6 +769,72 @@ bool Preparer::geometry(std::uint32_t i) {
     }
     default:
       return true;
+  }
+}
+
+/// A Path2D's source: its geometry fixed for the evaluator, or what evaluation
+/// realizes per instant.
+bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
+  NodePrep& p = e_.nodes[i];
+  const std::string name = node_name(i);
+  switch (path.source_type()) {
+    case S::PathSource::PathResource: {
+      ir::Hash hash;
+      const S::ResourceRef* ref = path.source_as_PathResource()->data();
+      const auto* data = resource<S::PathData>(ref, "path", i, &hash);
+      if (!data) return false;
+      if (auto why = path_data_problem(e_.container->resource(ref->index())); !why.empty())
+        return invalid(name + ": its path resource " + why, std::int32_t(i));
+      p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
+      p.local_bounds = path_data_bounds(*data);
+      return true;
+    }
+    case S::PathSource::ParametricCurve: {
+      const S::ParametricCurve& c = *path.source_as_ParametricCurve();
+      if (c.z() != kNone)
+        return unsupported(name + ": a 3D curve (z set) needs Curve3D, which is not evaluated yet",
+                           std::int32_t(i));
+      const std::uint32_t outputs[2] = {c.x(), c.y()};
+      auto program = compile(outputs, 1, name + "'s curve", std::int32_t(i));
+      if (!program) return false;
+      p.t_min = c.t_min();
+      p.t_max = c.t_max();
+      p.curve = std::move(program);
+      p.curve_varies = varies(outputs);
+      if (!p.curve_varies) p.samplings = std::make_shared<NodePrep::Samplings>();
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      return true;
+    }
+    case S::PathSource::SampledCurve: {
+      const S::ResourceRef* ref = path.source_as_SampledCurve()->data();
+      const auto* f = resource<S::SampledFunction>(ref, "sampled function", i);
+      if (!f) return false;
+      if (auto why = sampled_function_problem(e_.container->resource(ref->index())); !why.empty())
+        return invalid(name + ": its sampled function resource " + why, std::int32_t(i));
+      const std::uint32_t dims = f->dims();
+      const std::uint32_t samples = std::uint32_t(f->values()->size() / dims);
+      auto out = std::make_shared<EvaluatedPath>();
+      PolylineWriter w{*out};
+      // Sample k sits where the SDK sampled it, at numpy.linspace's k * step + min.
+      const double step = (f->domain_max() - f->domain_min()) / double(samples - 1);
+      for (std::uint32_t k = 0; k < samples; ++k) {
+        if (dims == 1)
+          w.point(k == samples - 1 ? f->domain_max() : (double(k) * step) + f->domain_min(), f->values()->Get(k));
+        else
+          w.point(f->values()->Get(2 * k), f->values()->Get(2 * k + 1));
+      }
+      p.local_bounds = path_bounds(*out);
+      p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
+      return true;
+    }
+    case S::PathSource::Morph:
+      p.morph = true;
+      p.geometry.kind = NodeGeometry::Kind::Path;
+      return prepare_morph(*e_.container, i, *path.source_as_Morph(), p.morph_prep, name, d_);
+    case S::PathSource::ExprPath:
+      return unimplemented(d_, name + ": an ExprPath is not evaluated yet (C3 V1, M4)");
+    default:
+      return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
 
@@ -1036,13 +1115,16 @@ void track_value(const TrackEval& tr, const ValueSource& base, std::int64_t t, s
 EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
   EvaluatedScene scene;
   scene.time = t;
-  scene.nodes.resize(nodes.size());
+  // A property no node sets, animates or reads keeps the blank node's unset value:
+  // no row visit or evaluation per frame (its storage is copied with the node).
+  scene.nodes.assign(nodes.size(), blank);
   const double seconds = FrameGrid::seconds(t);
   const std::int64_t frame = grid.frame_at(t);
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     const NodePrep& p = nodes[i];
     EvaluatedNode& n = scene.nodes[i];
-    for (const PropertyInfo& info : properties()) {
+    for (const PropertyInfo* row : active_rows) {
+      const PropertyInfo& info = *row;
       const std::size_t k = std::size_t(info.id);
       if (p.track[k] >= 0)
         track_value(tracks[std::size_t(p.track[k])], p.base[k], t, inputs, n.properties[k]);
@@ -1055,6 +1137,19 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
     rotation = unit_quaternion(rotation);
     const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
     Mat4 local = local_transform(n);
+    if (p.glyph) {
+      // T(origin) * local * L(linear): the item's placement plays the part a layout
+      // origin does, and its linear part applies to the outline first (glyph_nodes.h).
+      const GlyphPrep& g = p.glyph_prep;
+      Mat4 linear = kIdentity;
+      linear[0] = g.linear[0];
+      linear[1] = g.linear[1];
+      linear[4] = g.linear[2];
+      linear[5] = g.linear[3];
+      local = multiply(local, linear);
+      local[12] = local[12] + g.origin[0];
+      local[13] = local[13] + g.origin[1];
+    }
     if (!p.layout.empty()) {
       // The pose in force (the first before it), as a translation before the
       // authored transform: T(origin) * local.
@@ -1106,6 +1201,14 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
       }
     } else if (p.surface_varies) {
       local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs);
+    }
+    if (p.morph) {  // C3 V2: the morph at its progress, its style written into the node
+      n.geometry.path = morph_at(p.morph_prep, n);
+      local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
+    }
+    if (p.ops.any && n.geometry.path) {  // C3 V2: trim and dash, before bounds are taken
+      n.geometry.path = apply_path_ops(p.ops, *n.geometry.path, n);
+      local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
     n.bounds = world_bounds(local_bounds, n.world);
   }

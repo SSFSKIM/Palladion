@@ -1,0 +1,46 @@
+# Glyph tiling
+
+Glyph nodes at scale (C3 `V2`, composite `AD9`). One equation, `x^2 + \frac{a_1}{b} = \sum_{k=1}^{n} k`, has 14 typeset items. It is tiled over the 16:9 frame, every copy visible:
+
+- 715 copies make about 1e4 glyphs;
+- 7143 copies make about 1e5.
+
+Each count is built in two forms:
+
+- **whole:** each equation is one node and one draw;
+- **glyph:** each item is a `Glyph` node of its own.
+
+The scenes and the typeset stand-in are in `cpp/eval/tests/glyph_tiling.{h,cpp}`. The equations are composed for this workload and carry nothing else.
+
+## Reproducing the four packages
+
+From a clean checkout, after `tools/bootstrap`:
+
+```sh
+tools/env cmake --preset release && tools/env cmake --build --preset release --target pld_eval_paths_test
+mkdir -p <dir> && PLD_GLYPH_WRITE=<dir> tools/env build/release/cpp/eval/pld_eval_paths_test \
+  --gtest_also_run_disabled_tests --gtest_filter=GlyphTiling.DISABLED_WritePackages
+```
+
+This writes `glyph_tiling_{715,7143}_{whole,glyph}.pldn` to `<dir>`. The packages are produced on demand and never committed. They are byte-identical from run to run (sizes 381864, 4245328, 3698728 and 42170576 bytes at the first row below).
+
+The measurement below is `GlyphCost.DISABLED_ManyEquations` in `cpp/eval/tests/glyph_nodes_test.cpp`. Run it as `PLD_GLYPH_EQUATIONS=<n> ... --gtest_filter=GlyphCost.*`, under the measurement lock (`flock ~/locks/measure`), and record the load average beside its row.
+
+**The typeset stand-in.** Until `K9.b`'s typeset stage is on trunk, the packages are typeset by the stand-in in `glyph_tiling.cpp`. It writes each equation as one path and, in glyph form, writes its items bound by key. When `K9.b` is on trunk, whoever next measures replaces the stand-in with the real stage and notes it in a row here, so rows before and after that change are not read as one series.
+
+## Rows
+
+These are timings in milliseconds on `palladion-l4`, a release build. "Build" is the ir stages and excludes the stand-in. "Frame" is the median of 5 frames after a warm-up: snapshot / display list / strips / resolve at 1920×1080, in Hybrid64. Python is the builder's `Scene` plus `to_wire`, with placeholder glyph keys.
+
+| Date, commit, load (1 min) | Scene | Package | Build | Evaluator | Frame | Python |
+|---|---|---|---|---|---|---|
+| 2026-12-07, V2 glyph branch before the index, 3.3 | 715 whole | 0.38 MB | 19 | 10 | 1.3 / 0.1 / 8.8 / 49 | 2.5 + 30 |
+| | 715 glyph | 4.2 MB | 141 | 95 | 25.6 / 1.4 / 8.1 / 47 | 32 + 240 |
+| | 7143 whole | 3.7 MB | 161 | 136 | 8.0 / 0.5 / 34 / 42 | 30 + 385 |
+| | 7143 glyph | 42 MB | 1797 | 2197 | 363 / 17 / refused¹ | 987 + 3352 |
+| 2026-12-07, V2 `878dc05` (typeset index built once), 8.6 | 715 whole | 0.38 MB | 15 | 8.5 | 1.2 / 0.1 / 8.1 / 41 | |
+| | 715 glyph | 4.2 MB | 135 | 75 | 21.7 / 0.9 / 7.1 / 37 | |
+| | 7143 whole | 3.7 MB | 161 | 83 | 8.9 / 0.5 / 35 / 42 | |
+| | 7143 glyph | 42 MB | 1627 | 881 | 271 / 16 / refused¹ | |
+
+¹ Tier 0 refuses a frame with more than 65,536 visible draws, the strip format's paint index. This ceiling is inherited by `C2`.
