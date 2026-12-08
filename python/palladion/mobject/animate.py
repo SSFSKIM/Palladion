@@ -412,17 +412,12 @@ class _View:
     def _box(self, which: str) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits."""
-        from .membership import owner_of
-
-        o = owner_of(self._real)
-        while o is not None:  # an owner's edit moves what it draws, which this box does not add
-            ov = self._vs.views.get(id(o))
-            if ov is not None and ov._ops:
+        for ov in self._owner_views():  # an owner's edit moves what it draws, which this box does not add
+            if ov._ops:
                 raise NotImplementedError(f"{_caller_name()} under `.animate` reads the box of {self._real!r} after "
-                                          f"its owner {o!r} was moved or sized in the same chain: write the move "
-                                          "that reads the member as an animation of its own after this one, or "
-                                          "read the owner's box")
-            o = owner_of(o)
+                                          f"its owner {ov._real!r} was moved or sized in the same chain: write the "
+                                          "move that reads the member as an animation of its own after this one, "
+                                          "or read the owner's box")
         if self._turned:
             return self._turned_box(which)
         node = self._real.node
@@ -445,6 +440,25 @@ class _View:
                 else:
                     lo[d], hi[d] = (a, b) if k >= 0 else (b, a)
         return lo, hi
+
+    def _owner_views(self) -> list:
+        """The chain's views of the owners above this one: by the scene's tree, and by the
+        chain's own adoptions (a container's view that holds this one, `_pose_members`)."""
+        from .membership import owner_of
+
+        out, seen, frontier = [], set(), [self]
+        while frontier:
+            x = frontier.pop()
+            o = owner_of(x._real)
+            parents = [self._vs.view(o)] if o is not None else []
+            parents += [p for p in self._vs.views.values() if p._real._owns_members()
+                        and any(m is x for m in p.__dict__.get("_submobjects", ()))]
+            for p in parents:
+                if id(p) not in seen:
+                    seen.add(id(p))
+                    out.append(p)
+                    frontier.append(p)
+        return out
 
     def _turned_box(self, which: str) -> tuple[list, list]:
         """The box after a turn in the chain: the box of the turned points, never the turn

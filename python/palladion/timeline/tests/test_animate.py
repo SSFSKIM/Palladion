@@ -1399,3 +1399,10 @@ def test_a_paint_lag_over_an_owner_counts_its_drawn_members_only() -> None:
     w = M.InWorld(a, b)
     pl = played([w], w.animate(rate_func=linear, lag_ratio=0.5).set_fill(opacity=1.0)).watch(a, b)
     assert (pl.prop(a, P.FillOpacity, 15)[0], pl.prop(b, P.FillOpacity, 15)[0]) == pytest.approx((0.75, 0.25))
+
+
+def test_a_box_read_of_a_member_adopted_in_the_chain_after_the_owners_move_is_refused() -> None:
+    a, x = square(), square(at=(2.0, 0.0))
+    row = LayoutStub(a)
+    with pytest.raises(NotImplementedError, match="owner"):
+        row.animate.add(x).shift(C.RIGHT).next_to(C.ORIGIN, C.RIGHT, buff=0, index_of_submobject_to_align=1)
