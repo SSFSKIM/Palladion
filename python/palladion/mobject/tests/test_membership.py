@@ -214,7 +214,7 @@ def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner(alias) -> 
     assert (outer.width, outer.height, outer.depth) == (inner.width, inner.height, inner.depth) == (1.0, 1.0, 0.0)
     assert len(outer.get_all_points()) == len(inner.get_all_points())
     outer.shift(UP)  # moves the shared path once, through its owner
-    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (0.5, 0.5, 0))
+    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (4.5, 1.5, 0))  # Z4: on screen
 
 
 def test_a_genuinely_empty_leaf_still_counts_as_manims_zero() -> None:

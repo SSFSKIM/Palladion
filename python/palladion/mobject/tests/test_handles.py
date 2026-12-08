@@ -74,9 +74,10 @@ def test_an_owner_brings_its_members_with_its_node() -> None:
     assert [n.key for n in world.node.children] == ["a", "b"]
     world.shift(RIGHT).rotate(np.pi / 2, about_point=ORIGIN)  # it places the plane
     assert np.allclose(world.node.translation, (0, 1, 0)) and world.node.angle == pytest.approx(np.pi / 2)
-    assert np.allclose(a.get_anchors()[1], (1, 0, 0))  # members keep their own coordinates
-    assert np.allclose(world.get_corner(DOWN + RIGHT), (0, 1, 0))  # reads map them
-    with pytest.raises(TypeError, match="solved at build"):
+    assert np.allclose(a.node.points[6:8], (1, 0))  # a member's node keeps its own coordinates
+    assert np.allclose(a.get_anchors()[1], (0, 2, 0))  # and every read is on screen (Z4)
+    assert np.allclose(world.get_corner(DOWN + RIGHT), (0, 1, 0))
+    with pytest.raises(TypeError, match="finished container"):
         row.get_center()
 
 

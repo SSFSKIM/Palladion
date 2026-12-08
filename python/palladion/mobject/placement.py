@@ -5,8 +5,10 @@ Ported from `manim/mobject/mobject.py` of Manim CE 0.20.1 (MIT: the licences of
 MANIM-LICENSE.community.txt beside this file), with Manim's names, parameters and
 arithmetic, written on the four primitives each kind of handle supplies (`handle.py`).
 
-Reads reduce points plus translation: numbers when both are constants, expressions
-otherwise (AD3). Manim reduces two point sets (AD4): `get_critical_point` and what is
+Every read and edit is in scene coordinates (Z4): a handle's own point groups are
+mapped up the chain of owners above it (`_scene_groups`), and an edit's vector and
+about-point are mapped down it (`_shift_in`, `_affine_in`). Reads reduce points plus
+translation: numbers when both are constants, expressions otherwise (AD3). Manim reduces two point sets (AD4): `get_critical_point` and what is
 built on it (`get_center`, `move_to`, `next_to`, ...) take the anchors of a
 `VMobject` family and every point of a plain `Group`'s; `length_over_dim` (`width`,
 `height`, ...) takes every point of every family. A choice among values that may be
@@ -25,6 +27,8 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
+from .frame import add, affine_vector
+from .membership import scene_affine, scene_linear, to_scene
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant)
 
@@ -53,15 +57,19 @@ class Placement:
     def _carriers(self) -> list:
         return [m for m in self._geometry_family() if m._carries()]
 
+    def _scene_groups(self, anchors: bool) -> list:
+        """This handle's own point groups in scene coordinates."""
+        return to_scene(self, self._point_groups(anchors))
+
     def _boundary_groups(self) -> list:
         if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in self._carriers() for g in m._point_groups(True)]
+            return [g for m in self._carriers() for g in m._scene_groups(True)]
         return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
-        own = self._point_groups(False) if self._carries() else []
+        own = self._scene_groups(False) if self._carries() else []
         kids, skip = self._geo_kids(skip)
         return own + [g for s in kids for g in s._all_groups(skip)]
 
@@ -81,7 +89,7 @@ class Placement:
         return not self.has_points()
 
     def _own_points(self) -> np.ndarray:
-        return _stack(self._point_groups(False) if self._carries() else [])
+        return _stack(self._scene_groups(False) if self._carries() else [])
 
     def throw_error_if_no_points(self) -> None:
         if self.has_no_points():
@@ -177,7 +185,7 @@ class Placement:
         """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
         branch left with nothing only because the walk skipped what it held (another,
         rigid owner draws it) is absent (`None`), not an empty leaf."""
-        own = [g for g in (self._point_groups(False) if self._carries() else []) if len(g[0])]
+        own = [g for g in (self._scene_groups(False) if self._carries() else []) if len(g[0])]
         kids, skip = self._geo_kids(skip)
         if not own and not self._geometry_children():
             return Lin(0.0)
@@ -260,11 +268,11 @@ class Placement:
 
     def get_start(self):
         self.throw_error_if_no_points()
-        return _row(self._point_groups(False), 0)
+        return _row(self._scene_groups(False), 0)
 
     def get_end(self):
         self.throw_error_if_no_points()
-        return _row(self._point_groups(False), -1)
+        return _row(self._scene_groups(False), -1)
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()
@@ -279,8 +287,27 @@ class Placement:
     def shift(self, *vectors) -> Placement:
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         for m in self._carriers():
-            m._shift_own(total)
+            m._shift_own(m._shift_in(total))
         return self
+
+    def _shift_in(self, v):
+        """A vector in scene coordinates, in this handle's own (through the inverse of the
+        chain's linear part)."""
+        A = scene_linear(self)
+        return v if A is None else point(affine_vector(np.linalg.inv(A), v, np.zeros(3)))
+
+    def _affine_in(self, func, L, about):
+        """An edit about a point, in scene coordinates, as the edit of this handle's own
+        points: `L` conjugated by the chain's linear part `A`, `about` through its inverse
+        affine map, and `func` applied where the points are drawn."""
+        chain = scene_affine(self)
+        if chain is None:
+            return func, L, about
+        A, b = chain
+        Ai = np.linalg.inv(A)
+        local_about = point(affine_vector(Ai, [add(about[i], -b[i]) for i in range(3)], np.zeros(3)))
+        local_func = (lambda points: func(points @ A.T) @ Ai.T)
+        return local_func, (None if L is None else Ai @ L @ A), local_about
 
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
@@ -293,7 +320,7 @@ class Placement:
         about = about.copy() if about.dtype != object else about
         L = np.asarray(linear, dtype=float) if linear is not None else None
         for m in self._carriers():
-            m._affine_own(func, L, about)
+            m._affine_own(*m._affine_in(func, L, about))
         return self
 
     def scale(self, scale_factor, *, about_point=None, about_edge=None) -> Placement:

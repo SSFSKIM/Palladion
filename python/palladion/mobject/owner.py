@@ -16,15 +16,22 @@ build (AD11), so its extent is read from the finished container (V8).
 A **grouping** owner (`rigid=False`) keeps its node's transform at the identity and
 passes every edit to its members, as a Manim `VGroup` does: the axes and their
 number lines, whose node only scopes their identities.
+
+Whatever an owner is, its members are read and edited in scene coordinates through one
+method, `_member_groups(member, groups)`: every read of a member (and of the owner's
+own extent) maps the member's groups through it, and an edit's about-point comes back
+through the affine map it defines (`membership.scene_affine`).
 """
 
 from __future__ import annotations
+
+import numpy as np
 
 from palladion.core import Node
 
 from .frame import frame_of
 from .handle import Mobject
-from .membership import drawn_through, held, settle
+from .membership import _PROBE, drawn_through, held, register_owner
 
 _CONTAINERS = ("FlexContainer", "GridContainer")
 
@@ -34,14 +41,33 @@ class Owner(Mobject):
 
     def __init__(self, node: Node, *members: Mobject):
         super().__init__(node)
+        register_owner(self)
         self.add(*members)
 
-    def _members_changed(self) -> None:
-        """The node's children are the members' nodes, in paint order (`membership.settle`):
-        a member added by any of `add`, `insert`, `add_to_back`, an assignment or a
-        reorder is attached, and a node is detached only when no member stands for it."""
-        settle([self], what=type(self).__name__)
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        """Maps `groups`, point groups of `member` (a handle whose node this owner's node
+        holds) in this owner's coordinates, to the coordinates this owner's node is drawn
+        in: a list of `(array, offset)` as `_point_groups` gives, an offset's components
+        `None` or expressions.
 
+        The one place an owner says where its members are: every read of a member, of a
+        collection of members and of this owner's own extent goes through it, and an
+        edit's vectors and about-points are mapped back through the affine map it defines.
+        A rigid owner maps through its node's transform; a grouping owner, whose node holds
+        no transform, returns `groups` as they are. An owner whose members' places are not
+        known in Python yet raises here, naming when they will be."""
+        return frame_of(self).map_groups(groups) if self.RIGID else groups
+
+    def _member_linear(self, member: Mobject) -> np.ndarray:
+        """The linear part of `_member_groups` for `member`, read through it: what a
+        vector (a shift) needs."""
+        (a, _), = self._member_groups(member, [(_PROBE.copy(), (None, None, None))])
+        return (a[1:] - a[0]).T
+
+    # A change of the members settles this owner and those above it (`Mobject._members_changed`):
+    # the node's children are the members' nodes, in paint order, whichever of `add`,
+    # `insert`, `add_to_back`, an assignment or a reorder made it, and a node is detached
+    # only when no member stands for it.
     def _owns_members(self) -> bool:
         return True
 
@@ -60,31 +86,38 @@ class Owner(Mobject):
         nodes): that owner reads and moves it, through its transform."""
         return skip if self.RIGID else skip | drawn_through(self)
 
-    def _held_groups(self, anchors: bool) -> list:
-        """The point groups of what this owner's node holds, in its own coordinates."""
+    def _drawn_groups(self, anchors: bool) -> list:
+        """The point groups of what this owner's node holds, each mapped through
+        `_member_groups`: in the coordinates this owner is drawn in."""
         out = []
         for h in held(self):
             if h._owns_members() and not h.RIGID:
-                out.extend(h._held_groups(anchors))
+                groups = h._drawn_groups(anchors)
             elif h._carries():
-                out.extend(h._point_groups(anchors))
+                groups = h._point_groups(anchors)
+            else:
+                continue
+            out.extend(self._member_groups(h, groups))
         return out
 
     def _point_groups(self, anchors: bool) -> list:
-        if not self.RIGID:
-            return []
-        return frame_of(self).map_groups(self._held_groups(anchors))
+        return self._drawn_groups(anchors) if self.RIGID else []
 
     def _has_own_points(self) -> bool:
         return self.RIGID and any(h._carriers() for h in held(self))
 
 
 class LayoutOwner(Owner):
-    """A layout container: its items are placed at build."""
+    """A layout container: its items are placed at build, each in a slot the layout
+    translates it to."""
 
-    def _point_groups(self, anchors: bool) -> list:
-        raise TypeError(f"{type(self).__name__}: a container's extent is solved at build; read it from the finished "
-                        "container (V8's layout measurement)")
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        raise TypeError(f"{member!r} is an item of a layout container, which places it at build: read where it is "
+                        f"from the finished container (V8's layout measurement)")
+
+    def _member_linear(self, member: Mobject) -> np.ndarray:
+        """A slot is a translation: a vector maps through the container's node alone."""
+        return frame_of(self).M
 
     def _has_own_points(self) -> bool:
         return bool(self.submobjects)

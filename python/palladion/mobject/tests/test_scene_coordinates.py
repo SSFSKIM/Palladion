@@ -1,0 +1,108 @@
+"""Every read and edit through a handle is in scene coordinates (C3 Z4): a member of a
+rigid owner reads where the owner draws it, and its edits take scene-coordinate
+arguments, mapped in through the owners above it (`Owner._member_groups`)."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from palladion.core import Group as CoreGroup
+from palladion.mobject import InWorld, Owner, VGroup, VMobject
+from palladion.theme import DOWN, LEFT, ORIGIN, OUT, RIGHT, UP
+
+
+def tri(key=None) -> VMobject:
+    return VMobject(key=key).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+
+
+def test_a_member_reads_where_its_owner_put_it() -> None:
+    a = tri("a")
+    w = InWorld(a)
+    w.shift(3 * RIGHT)
+    assert np.allclose(a.get_center(), (3.5, 0.5, 0))
+    assert np.allclose(a.points[3], (4, 0, 0)) and np.allclose(a.get_start(), (3, 0, 0))
+    assert np.allclose(a.get_start_anchors()[2], (3, 1, 0)) and np.allclose(a.point_from_proportion(0.0), (3, 0, 0))
+    assert np.allclose(VGroup(a).get_center(), (3.5, 0.5, 0))  # a collection of members reads them so too
+
+
+def test_a_member_reads_through_an_owners_turn_and_scale_and_through_nested_owners() -> None:
+    a = tri("a")
+    w = InWorld(a)
+    w.rotate(math.pi / 2, about_point=ORIGIN)
+    assert np.allclose(a.get_center(), (-0.5, 0.5, 0)) and np.allclose(a.points[3], (0, 1, 0))
+    w.scale(2, about_point=ORIGIN)
+    assert a.width == pytest.approx(2) and np.allclose(a.get_center(), (-1, 1, 0))
+    outer = InWorld(w)
+    outer.shift(5 * UP)
+    assert np.allclose(a.get_center(), (-1, 6, 0)) and np.allclose(a.get_bounding_box()[2], (0, 7, 0))
+    assert np.allclose(w.get_center(), a.get_center())
+
+
+def test_a_members_edits_take_scene_coordinates_under_a_turned_owner() -> None:
+    a = tri("a")
+    w = InWorld(a)
+    w.rotate(math.pi / 2, about_point=ORIGIN).shift(2 * RIGHT)
+    a.shift(RIGHT)  # to the right on screen, whatever the owner's turn
+    assert np.allclose(a.get_center(), (2.5, 0.5, 0))
+    a.move_to((4, 4, 0))
+    assert np.allclose(a.get_center(), (4, 4, 0))
+    a.rotate(math.pi / 2, about_point=(4, 4, 0))
+    assert np.allclose(a.get_center(), (4, 4, 0))
+    a.scale(3)  # about its centre, on screen
+    assert np.allclose(a.get_center(), (4, 4, 0)) and a.width == pytest.approx(3)
+    a.stretch(2, 0, about_point=(4, 0, 0))
+    assert a.width == pytest.approx(6) and np.allclose(a.get_center(), (4, 4, 0))
+    a.apply_function(lambda p: p + np.array([1.0, 0.0, 0.0]))
+    assert np.allclose(a.get_center(), (5, 4, 0))
+    a.set_points_as_corners([(0, 0, 0), (1, 0, 0), (0, 1, 0)])  # path building takes scene points too
+    assert np.allclose(a.points[0], (0, 0, 0)) and np.allclose(a.points[-1], (0, 1, 0))
+    a.add_line_to((0, 0, 0))
+    assert np.allclose(a.get_end(), ORIGIN)
+
+
+def test_next_to_a_member_of_a_shifted_owner() -> None:
+    a, b = tri("a"), tri("b")
+    InWorld(a).shift(3 * RIGHT + UP)
+    b.next_to(a, RIGHT, buff=0.5)
+    assert b.get_left()[0] == pytest.approx(a.get_right()[0] + 0.5)
+    assert b.get_center()[1] == pytest.approx(a.get_center()[1])
+    c = tri("c")
+    InWorld(c).rotate(math.pi, about_point=ORIGIN)
+    c.next_to(a, DOWN, buff=0)  # a member placed beside another owner's member
+    assert c.get_top()[1] == pytest.approx(a.get_bottom()[1]) and c.get_center()[0] == pytest.approx(3.5)
+
+
+def test_a_member_added_to_a_collection_inside_an_owner_is_the_owners_at_once() -> None:
+    a, b = tri("a"), tri("b")
+    g = VGroup(a)
+    w = InWorld(g).shift(2 * LEFT)
+    g.add(b)  # live family: b's node goes under w now, and it reads there
+    assert b.node.parent is w.node and np.allclose(b.get_center(), (-1.5, 0.5, 0))
+    g.remove(b)
+    assert b.node.parent is None and np.allclose(b.get_center(), (0.5, 0.5, 0))
+
+
+def test_a_grouping_owner_maps_nothing_and_the_hook_is_the_one_point() -> None:
+    class Grouping(Owner):
+        RIGID = False
+
+    a = tri("a")
+    g = Grouping(CoreGroup(type_name="Grouping"), a)
+    groups = [(np.array([[1.0, 2.0, 3.0]]), (None, None, None))]
+    assert g._member_groups(a, groups) is groups
+    w = InWorld(tri()).shift(OUT)
+    mapped = w._member_groups(w.submobjects[0], groups)
+    assert np.allclose(mapped[0][0], [[1, 2, 4]])
+
+    class Lifted(InWorld):
+        def _member_groups(self, member, groups):
+            return [(arr + (0.0, 10.0, 0.0), off) for arr, off in super()._member_groups(member, groups)]
+
+    b = tri("b")
+    Lifted(b)
+    assert np.allclose(b.get_center(), (0.5, 10.5, 0))  # reads go through the hook alone
+    b.move_to(ORIGIN)
+    assert np.allclose(b.get_center(), ORIGIN)  # and about-points come back through it

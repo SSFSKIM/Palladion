@@ -43,6 +43,7 @@ from palladion.theme.default import current_theme
 from . import manim_math as mm
 from .frame import add, affine_vector, linear_of
 from .handle import Mobject
+from .membership import owner_of, scene_affine, to_scene
 from .placement import _stack
 from .vector import VectorFamily
 from .values import as_point, fold, pack, point, split_constant
@@ -196,14 +197,19 @@ class VMobject(VectorFamily, Mobject):
         idioms.idiom("Mobject", "points")
 
     def _world(self, a: np.ndarray):
-        """Points in scene coordinates, detached from the path's own array."""
+        """Points in scene coordinates (the translation and the owners above applied),
+        detached from the path's own array."""
         T = self._T
-        return np.array(a) if T == _NONE3 else _stack([(a, T)])
+        if T == _NONE3 and owner_of(self) is None:
+            return np.array(a)
+        return _stack(to_scene(self, [(a, T)]))
 
     def _world_point(self, p: np.ndarray):
         """One point in scene coordinates: a float64 array, or a `Vector` (AD3)."""
         T = self._T
-        return np.array(p, dtype=float) if T == _NONE3 else point(list(_stack([(p.reshape(1, 3), T)])[0]))
+        if T == _NONE3 and owner_of(self) is None:
+            return np.array(p, dtype=float)
+        return point(list(_stack(to_scene(self, [(p.reshape(1, 3), T)]))[0]))
 
     def _set_points(self, points) -> VMobject:
         p = np.array(points, dtype=float)
@@ -226,6 +232,10 @@ class VMobject(VectorFamily, Mobject):
         """A point an author gives, in the frame of the constant points (the expression
         translation taken off); a control point is a number."""
         p = as_point(p)
+        chain = scene_affine(self)
+        if chain is not None:  # a point on screen, in the owner's coordinates
+            A, b = chain
+            p = point(affine_vector(np.linalg.inv(A), [add(p[i], -b[i]) for i in range(3)], np.zeros(3)))
         if self._T != _NONE3:
             p = point([fold(p[i] - self._T[i]) if self._T[i] is not None else p[i] for i in range(3)])
         if p.dtype == object:
@@ -236,7 +246,7 @@ class VMobject(VectorFamily, Mobject):
 
     def _local_array(self, points) -> np.ndarray:
         a = np.asarray(points)
-        if a.dtype != object and self._T == _NONE3:
+        if a.dtype != object and self._T == _NONE3 and owner_of(self) is None:
             return a.astype(float).reshape(-1, 3)
         return np.array([self._local(p) for p in a.reshape(-1, 3)]).reshape(-1, 3)
 

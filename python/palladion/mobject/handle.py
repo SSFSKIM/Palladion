@@ -21,19 +21,26 @@ handle after `scene.add` is drawn, and one removed is not.
 Placement and reads are `placement.py`, style `style.py`; each kind of handle supplies
 four primitives (Z4):
 
-- `_point_groups(anchors)`: its own points in scene coordinates, as a list of
-  `(array, offset)`: a constant n×3 array plus a translation whose components are
-  `None` or expressions. `anchors=True` gives the points Manim's placement reduces
-  (a path's anchors), `False` every point (widths, heights).
+- `_point_groups(anchors)`: its own points in the coordinates its node is drawn in
+  (its owner's; the scene's when no owner holds it), as a list of `(array, offset)`:
+  a constant n×3 array plus a translation whose components are `None` or
+  expressions. `anchors=True` gives the points Manim's placement reduces (a path's
+  anchors), `False` every point (widths, heights).
 - `_shift_own(v)` and `_affine_own(func, L, about)`: a base edit of its own geometry,
-  `func` being Manim's function of the points and `L` its constant linear part.
+  in those coordinates, `func` being Manim's function of the points and `L` its
+  constant linear part.
 - `_geometry_children()`: the members a base edit reaches through their own geometry
   (an owner whose node's transform carries its members has none).
+
+Every read and edit through a handle is in scene coordinates: placement maps the
+primitives' groups up the chain of owners above the handle, and an edit's vector and
+about-point down it (`membership.to_scene`, `Owner._member_groups`).
 """
 
 from __future__ import annotations
 
 import random
+import weakref
 
 import numpy as np
 
@@ -70,6 +77,7 @@ class Mobject(Placement, StyleMixin):
 
     def _init_family(self) -> None:
         self._submobjects: list[Mobject] = []
+        self._parents: dict[int, weakref.ref] = {}  # the handles whose member this is (membership.follow)
         self._style_init()
 
     def _assign_points(self, value) -> None:
@@ -130,15 +138,23 @@ class Mobject(Placement, StyleMixin):
     def _set_members(self, members: list) -> None:
         """Every change of membership or order comes here: an owner's node follows it,
         and a change the owner refuses leaves the members as they were."""
+        from .membership import link
+
         old, self._submobjects = self._submobjects, members
+        link(self, old, members)
         try:
             self._members_changed()
         except BaseException:
             self._submobjects = old
+            link(self, members, old)
             raise
 
     def _members_changed(self) -> None:
-        """What follows a change of the members (an owner re-attaches its members' nodes)."""
+        """What follows a change of the members: the owners at or above this handle settle
+        (`membership.follow`), so a member's node is under its owner at once."""
+        from .membership import follow
+
+        follow(self)
 
     def _assert_valid_submobjects(self, mobjects) -> None:
         for i, m in enumerate(mobjects):

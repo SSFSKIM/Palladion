@@ -22,11 +22,103 @@ changed in, and it is validated whole before any link changes.
 
 Nothing reads a node's parent to decide this; hooks that do (a typeset node asks
 whether a layout places it) run after the settlement.
+
+**Every change settles.** A handle knows the handles whose members it is (`_parents`),
+so a change of any handle's members settles the owners above it at once (`follow`):
+the tree always stands as the rule places it, and a node's parent is its owner. Reads
+and edits go through that chain in scene coordinates (`to_scene`): a member's own
+points are in its owner's coordinates, and each owner maps its members' through one
+method, `Owner._member_groups`.
 """
 
 from __future__ import annotations
 
+import weakref
+
+import numpy as np
+
 from palladion.core import Node
+
+# An owner's node to the owner: the chain of owners above a handle is its node's parents.
+_OWNERS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def register_owner(owner) -> None:
+    _OWNERS[owner.node] = owner
+
+
+def owner_of(handle):
+    """The owner whose node holds `handle`'s node, or None (on the scene's root, or not
+    placed). It agrees with `held`: both are the rule `settle` places nodes by."""
+    n = handle.node
+    p = None if n is None else n.parent
+    return None if p is None else _OWNERS.get(p)
+
+
+def to_scene(handle, groups: list) -> list:
+    """`handle`'s own point groups, in its owner's coordinates, mapped up the chain of
+    owners above it to the scene's."""
+    h = handle
+    while (o := owner_of(h)) is not None:
+        groups = o._member_groups(h, groups)
+        h = o
+    return groups
+
+
+_PROBE = np.vstack([np.zeros(3), np.identity(3)])
+
+
+def scene_affine(handle):
+    """`(A, b)` with `x_scene = A x + b` for `handle`'s own coordinates (`b` may hold
+    expressions), read through the same chain as every read; None when no owner holds it."""
+    if owner_of(handle) is None:
+        return None
+    from .frame import add
+
+    (a, off), = to_scene(handle, [(_PROBE.copy(), (None, None, None))])
+    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+
+
+def scene_linear(handle):
+    """The linear part of the chain above `handle` (each owner's `_member_linear`), or
+    None when no owner holds it: what a vector needs, so a shift of a member of a layout
+    still open moves it from its slot."""
+    A, h = None, handle
+    while (o := owner_of(h)) is not None:
+        M = o._member_linear(h)
+        A = M if A is None else M @ A
+        h = o
+    return A
+
+
+def link(parent, old: list, new: list) -> None:
+    """Records `parent` among the parents of its new members and drops it from the
+    members it no longer has."""
+    keep = {id(m) for m in new}
+    for m in old:
+        if id(m) not in keep:
+            m._parents.pop(id(parent), None)
+    for m in new:
+        m._parents[id(parent)] = weakref.ref(parent)
+
+
+def follow(handle) -> None:
+    """Settles every owner at or above `handle` (through the handles whose members it
+    is), after its members changed."""
+    found, seen, stack = [], set(), [handle]
+    while stack:
+        h = stack.pop()
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        if h._owns_members():
+            found.append(h)
+        for ref in list(h._parents.values()):
+            p = ref()
+            if p is not None and any(m is h for m in p._submobjects):
+                stack.append(p)
+    if found:
+        settle(found, what=type(handle).__name__)
 
 
 def _label(n: Node) -> str:
@@ -231,4 +323,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "drawn_through"]
+__all__ = ["settle", "reachable", "held", "drawn_through", "register_owner", "owner_of", "to_scene", "scene_affine",
+           "scene_linear", "link", "follow"]

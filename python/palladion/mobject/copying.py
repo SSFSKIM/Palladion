@@ -10,6 +10,7 @@ does. Expressions are values and are shared.
 from __future__ import annotations
 
 import copy
+import weakref
 
 import numpy as np
 
@@ -64,7 +65,13 @@ def copy_handle(handle, memo: dict):
     new = copy.copy(handle)
     memo[id(handle)] = new
     for name, v in list(vars(handle).items()):
-        new.__dict__[name] = _copy_value(v, memo)
+        new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
+    for m in new.__dict__.get("_submobjects", ()):
+        m._parents[id(new)] = weakref.ref(new)
+    if new.node is not None and new._owns_members():
+        from .membership import register_owner
+
+        register_owner(new)
     return new
 
 
