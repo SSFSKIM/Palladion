@@ -460,6 +460,61 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   return std::nullopt;
 }
 
+std::optional<std::vector<std::uint32_t>> nodes_reached(const S::ScenePackage& pkg, std::uint32_t node,
+                                                        ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const std::uint32_t count = comp && comp->nodes() ? comp->nodes()->size() : 0;
+  const auto* reads = comp ? comp->reads() : nullptr;
+  auto invalid = [&](const std::string& what) -> std::optional<std::vector<std::uint32_t>> {
+    d.add(ir::code("PACKAGE_INVALID"), what);
+    return std::nullopt;
+  };
+  if (node >= count) return invalid("node " + std::to_string(node) + " does not exist");
+  for (std::uint32_t r = 0; reads && r < reads->size(); ++r)
+    if (reads->Get(r)->node() >= count)
+      return invalid("read " + std::to_string(r) + " targets node " + std::to_string(reads->Get(r)->node()) +
+                     ", which does not exist");
+  const Graph graph = from_schema(comp->expr());
+  if (!read_graph(pkg, graph, d)) return std::nullopt;  // a cycle of live reads
+  const Roots roots(*comp);
+  const auto children = children_of(*comp);
+  std::vector<char> reached(count, 0);
+  std::vector<std::uint32_t> queue{node}, sub;
+  reached[node] = 1;
+  auto visit = [&](std::uint32_t m) {
+    if (!reached[m]) {
+      reached[m] = 1;
+      queue.push_back(m);
+    }
+  };
+  while (!queue.empty()) {
+    const std::uint32_t m = queue.back();
+    queue.pop_back();
+    if (const std::int32_t p = comp->nodes()->Get(m)->parent(); p >= 0 && std::uint32_t(p) < count)
+      visit(std::uint32_t(p));
+    std::vector<std::uint32_t> exprs = roots.of_geometry(m);
+    for (std::uint32_t k = 0; k < kProps; ++k) {
+      const auto& rs = roots.of(m, S::PropertyId(k));
+      exprs.insert(exprs.end(), rs.begin(), rs.end());
+    }
+    for (std::uint32_t r : reads_of(graph, exprs)) {
+      if (!reads || r >= reads->size()) continue;  // validation's to report
+      const S::Read& e = *reads->Get(r);
+      if (e.channel() == S::ReadChannel::AnchorBox || e.channel() == S::ReadChannel::PointsBox) {
+        sub.clear();
+        subtree(e.node(), children, sub);
+        for (std::uint32_t x : sub) visit(x);
+      } else {
+        visit(e.node());
+      }
+    }
+  }
+  std::vector<std::uint32_t> out;
+  for (std::uint32_t m = 0; m < count; ++m)
+    if (reached[m] && m != node) out.push_back(m);
+  return out;
+}
+
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
                                   std::span<const std::vector<std::uint32_t>> children,
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path) {

@@ -106,6 +106,18 @@ std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::Property
 std::optional<ReadGraph> read_graph(const schema::ScenePackage& package, const Graph& graph,
                                     ir::Diagnostics& diagnostics);
 
+/// The nodes whose evaluated state can change node `node`'s points, style or
+/// transform: its ancestors, and every node a read in its own or its ancestors'
+/// values targets (base values, every clip on its tracks, its geometry's
+/// expressions; captured reads included), a box read reaching its target's whole
+/// subtree; and so on from each node reached, transitively. Sorted, unique, without
+/// `node`. A closed loop of nodes is no error here (a capture looks only backwards,
+/// and a node may read itself); a cycle of live reads between evaluation steps is:
+/// EXPR_READ_CYCLE, as read_graph reports it, and nothing. PACKAGE_INVALID, and
+/// nothing, for a node or a read target out of range.
+std::optional<std::vector<std::uint32_t>> nodes_reached(const schema::ScenePackage& package, std::uint32_t node,
+                                                        ir::Diagnostics& diagnostics);
+
 /// A node's path geometry in local units, for box reads: verbs and x, y per point.
 struct LocalPath {
   std::span<const std::uint8_t> verbs;

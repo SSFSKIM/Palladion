@@ -41,12 +41,21 @@
 // (captures.h) and its elapsed parameter at the clip's length in seconds, a Spring's
 // bake at its length; a from_current() Tween and a
 // ProgressClip start from their predecessor's end value, or from the base value at
-// their own start. An end value takes its live reads in the left limit of its end
-// instant (state 1: clips ending there at their ends, nothing starting there
-// applied) and is then held, so a clip is continuous from the left at its end; the
-// frame at that instant shows it with whatever starts there. A clip's start, its
-// current value and its captures, reads state 2: the instant's zero-length steps
-// applied as well (captures.h).
+// their own start.
+//
+// An instant t has three states, in Manim's order (C3 AD7, captures.h). S1, the left
+// limit: every clip that ends at t at its end value, and every clip that starts at
+// t left out, zero-length steps included. S2, the steps applied: S1 with the
+// zero-length steps at t applied, in the order of what they read. S3, what a frame
+// shows: S2 with the clips of positive length that start at t active. A clip left
+// out leaves an absolute property at its current value and adds nothing on the
+// additive layer. evaluate(t) is S3; evaluate_in(t, LeftLimit) is S1 and
+// evaluate_in(t, StepsApplied) is S2. An end value takes its live reads in S1 of its
+// end instant and is then held, so a clip is continuous from the left at its end;
+// the frame there shows it with whatever starts there. A clip's start, its current
+// value and its captures read S2 of its start instant; a zero-length step reads its
+// live reads in S2, with the steps it reads applied. The reading clip is always left
+// out.
 //
 // The local transform is T * R * Rz(angle) * S (package.fbs PropertyId), the world
 // transform parent world * local. Opacity multiplies down the tree; a Visible of 0
@@ -139,6 +148,10 @@ struct EvaluatedScene {
   std::vector<char> has_read;
 };
 
+/// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics
+/// paragraph above).
+enum class InstantState { LeftLimit, StepsApplied };
+
 class SceneEvaluator {
  public:
   /// Prepares a built package: verifies it in full unless `package.verified` says
@@ -159,8 +172,14 @@ class SceneEvaluator {
   std::int64_t duration() const;
   std::span<const double> inputs() const;
 
-  /// The scene at `flicks`.
+  /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
   EvaluatedScene evaluate(std::int64_t flicks) const;
+
+  /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
+  /// instant before what starts there is active (the track-semantics paragraph
+  /// above), for every node at once, no reading clip left out. Pure and thread-safe,
+  /// as evaluate is, on the evaluator's own runtime inputs.
+  EvaluatedScene evaluate_in(std::int64_t t, InstantState state) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

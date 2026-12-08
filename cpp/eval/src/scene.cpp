@@ -1335,9 +1335,9 @@ EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
   return scene;
 }
 
-EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t) const {
+EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& activation) const {
   EvaluatedScene scene = blank_scene(t);
-  for (std::size_t s = 0; s < order.size(); ++s) run_step(scene, s, t, {});
+  for (std::size_t s = 0; s < order.size(); ++s) run_step(scene, s, t, activation);
   return scene;
 }
 
@@ -1505,6 +1505,9 @@ const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 std::span<const double> SceneEvaluator::inputs() const { return impl_->inputs; }
 EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
+EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state) const {
+  return impl_->evaluate(t, Activation{t, nullptr, state == InstantState::LeftLimit});
+}
 
 std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, std::uint32_t shutter_steps) const {
   const std::int64_t start = impl_->grid.frame_start(frame);

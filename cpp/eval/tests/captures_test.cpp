@@ -4,7 +4,7 @@
 // clip's start, captured before activation; steps that capture one another refused;
 // a shard starting late in a chain of captured clips; end values that agree between
 // evaluation, preparation and a spring; released clips (Clip.release), absent from
-// their ends.
+// their ends; the states of an instant before activation (evaluate_in).
 #include <gtest/gtest.h>
 
 #include <bit>
@@ -1375,6 +1375,121 @@ TEST(Release, EqualBytesInAnyFrameOrderAndOnThreads) {
     });
   for (std::thread& t : pool) t.join();
   for (std::int64_t f = 0; f < frames; ++f) EXPECT_EQ(mine[std::size_t(f)], bytes[std::size_t(f)]) << f;
+}
+
+
+// ------------------------------------------------------------------ an instant's states
+
+/// At 10: a step sets a's opacity from 0.8 to 0.4, and a tween from the current
+/// value starts on it; b's tween ends; path c's tween starts; d captures a's opacity
+/// and e captures c's box (both ProgressClips starting at 10); f's tween ending at 10
+/// reads a's opacity live.
+struct Instant {
+  Package s;
+  std::uint32_t a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
+  static constexpr std::int64_t at = 10;
+  Instant() {
+    a = s.group(), b = s.group(), c = s.path(0, unit_square()), d = s.group(), e = s.group(), f = s.group();
+    s.base(a, P::Opacity, constant({0.8}));
+    s.base(c, P::FillOpacity, constant({1}));
+    const auto before = s.frames(10), step = s.elastic(0), after = s.frames(10);
+    s.t().root = s.seq({before, step, after, s.frames(5)});
+    s.tween(a, P::Opacity, step, constant({0.4}), constant({0.4}));
+    s.tween(a, P::Opacity, after, from_current(), constant({1}));
+    s.tween(b, P::Translation, before, constant({0, 0, 0}), constant({3, 0, 0}));
+    s.tween(c, P::Translation, after, constant({5, 0, 0}), constant({6, 0, 0}));
+    progress(s, d, P::Opacity, after, {captured(s, a, C::Property, 0, P::Opacity)});
+    progress(s, e, P::Translation, after, {captured(s, c, C::AnchorBox, 0), s.b.param(2), s.b.param(3)});
+    s.tween(f, P::Opacity, before, constant({0}), expr({read(s, a, C::Property, 0, P::Opacity).id}));
+  }
+};
+
+TEST(Instant, TheStatesBeforeActivation) {
+  Instant i;
+  auto built = build(i.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t t = Instant::at * i.s.frame;
+  const EvaluatedScene left = e->evaluate_in(t, InstantState::LeftLimit);
+  const EvaluatedScene steps = e->evaluate_in(t, InstantState::StepsApplied);
+  const EvaluatedScene frame = e->evaluate(t);
+  // The step: out of the left limit, in from state 2; the tween starting with it, in
+  // the frame only (from the step's value, at progress 0).
+  EXPECT_DOUBLE_EQ(left.nodes[i.a][P::Opacity][0], 0.8);
+  EXPECT_DOUBLE_EQ(steps.nodes[i.a][P::Opacity][0], 0.4);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.a][P::Opacity][0], 0.4);
+  // A clip ending there holds its end in every state; one starting there is absent
+  // before activation.
+  for (const EvaluatedScene* x : {&left, &steps, &frame})
+    EXPECT_DOUBLE_EQ(x->nodes[i.b][P::Translation][0], 3);
+  EXPECT_DOUBLE_EQ(left.nodes[i.c][P::Translation][0], 0);
+  EXPECT_DOUBLE_EQ(steps.nodes[i.c][P::Translation][0], 0);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.c][P::Translation][0], 5);
+  // A capture at the instant reads state 2: d's capture of a, e's of c's box.
+  EXPECT_DOUBLE_EQ(frame.nodes[i.d][P::Opacity][0], steps.nodes[i.a][P::Opacity][0]);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.e][P::Translation][0], steps.nodes[i.c].world[12] - 1);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.e][P::Translation][0], -1);
+  // An end at the instant reads state 1 live: f holds a's left limit.
+  EXPECT_DOUBLE_EQ(e->evaluate(15 * i.s.frame).nodes[i.f][P::Opacity][0], left.nodes[i.a][P::Opacity][0]);
+  // Away from any clip boundary, both states are the frame.
+  const std::int64_t mid = 15 * i.s.frame + 7;
+  const EvaluatedScene m = e->evaluate(mid);
+  for (InstantState st : {InstantState::LeftLimit, InstantState::StepsApplied}) {
+    const EvaluatedScene x = e->evaluate_in(mid, st);
+    for (std::uint32_t n = 0; n < m.nodes.size(); ++n) {
+      EXPECT_EQ(x.nodes[n].properties, m.nodes[n].properties) << n;
+      EXPECT_EQ(x.nodes[n].world, m.nodes[n].world) << n;
+    }
+  }
+}
+
+bool same_scene(const EvaluatedScene& x, const EvaluatedScene& y) {
+  if (x.time != y.time || x.nodes.size() != y.nodes.size() || x.reads != y.reads || x.has_read != y.has_read)
+    return false;
+  for (std::size_t n = 0; n < x.nodes.size(); ++n) {
+    const EvaluatedNode &p = x.nodes[n], &q = y.nodes[n];
+    if (p.properties != q.properties || p.world != q.world || p.local != q.local || p.visible != q.visible ||
+        p.opacity != q.opacity)
+      return false;
+  }
+  return true;
+}
+
+TEST(Instant, TheSameInAnyOrderAndOnThreads) {
+  Instant i;
+  auto built = build(i.s);
+  ASSERT_TRUE(built);
+  std::vector<std::pair<std::int64_t, InstantState>> asks;
+  for (std::int64_t f : {0, 5, 9, 10, 11, 15, 20, 24})
+    for (InstantState st : {InstantState::LeftLimit, InstantState::StepsApplied}) asks.emplace_back(f * i.s.frame, st);
+  auto first = evaluator(*built);
+  ASSERT_TRUE(first);
+  std::vector<EvaluatedScene> expect;
+  for (const auto& [t, st] : asks) expect.push_back(first->evaluate_in(t, st));
+  // A fresh evaluator, asked in a shuffled order, frames between.
+  std::vector<std::size_t> order(asks.size());
+  for (std::size_t k = 0; k < order.size(); ++k) order[k] = k;
+  std::mt19937 rng(5);
+  std::shuffle(order.begin(), order.end(), rng);
+  auto shuffled = evaluator(*built);
+  ASSERT_TRUE(shuffled);
+  for (std::size_t k : order) {
+    (void)shuffled->evaluate(asks[k].first);
+    EXPECT_TRUE(same_scene(shuffled->evaluate_in(asks[k].first, asks[k].second), expect[k])) << k;
+  }
+  // Four threads on one fresh evaluator, interleaved, from the end down.
+  auto threaded = evaluator(*built);
+  ASSERT_TRUE(threaded);
+  std::vector<char> ok(asks.size(), 0);
+  std::vector<std::thread> pool;
+  for (std::size_t w = 0; w < 4; ++w)
+    pool.emplace_back([&, w] {
+      for (std::size_t k = asks.size() - 1 - w; k < asks.size(); k -= 4)
+        ok[k] = same_scene(threaded->evaluate_in(asks[k].first, asks[k].second), expect[k]);
+    });
+  for (std::thread& th : pool) th.join();
+  for (std::size_t k = 0; k < asks.size(); ++k) EXPECT_TRUE(ok[k]) << k;
 }
 
 }  // namespace

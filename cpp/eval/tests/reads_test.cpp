@@ -1,7 +1,7 @@
 // Reads (C3 AD6, reads.h) on packages built through the build's stages: a tracker
 // driving another node through a read; both binding times carried through reads; the
 // cycle check; world and box reads, an ancestor's layout origin included; keys under
-// a whole-frame shift.
+// a whole-frame shift; the nodes a node's state can depend on (nodes_reached).
 #include <gtest/gtest.h>
 
 #include <numbers>
@@ -308,6 +308,88 @@ TEST(Reads, ABeatShiftedByWholeFramesKeepsItsKeys) {
   const auto a = keys(*ee, 3, 27), b = keys(*el, 9, 33);
   EXPECT_EQ(a, b);
   EXPECT_NE(a.front(), a[10]);
+}
+
+
+// ------------------------------------------------------------------ nodes reached
+
+E captured(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation) {
+  return read(s, node, channel, component, property, true);
+}
+
+/// A ProgressClip: Param 0 is progress, Params 1.. the current value.
+void progress(Package& s, std::uint32_t node, P property, std::uint32_t interval, const std::vector<E>& value) {
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  for (const E& e : value) pc.value->outputs.push_back(e.id);
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(node, property, interval, std::move(u));
+}
+
+std::optional<std::vector<std::uint32_t>> reached(Package& s, std::uint32_t node, ir::Diagnostics& d) {
+  return nodes_reached(s.pack(), node, d);
+}
+
+TEST(NodesReached, AncestorsAndWhatTheirValuesRead) {
+  // root 0 > g > m; m reads p's opacity, g reads w's world; w > w1 is not reached
+  // (a world read reaches w and its ancestors, not its children); q's subtree is
+  // reached through a box read in p; p's opacity reads r live, captured.
+  Package s;
+  const auto g = s.group(), w = s.group(), p = s.group(), q = s.group(), r = s.group(), lone = s.group();
+  const auto m = s.path(g, unit_square());
+  const auto w1 = s.group(w);
+  const auto q1 = s.path(q, unit_square());
+  const auto q2 = s.group(q1);
+  s.t().root = s.frames(10);
+  s.base(m, P::Opacity, expr({read(s, p, C::Property, 0, P::Opacity).id}));
+  s.base(g, P::Translation, expr({read(s, w, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const E box = read(s, q, C::PointsBox, 3);
+  s.tween(p, P::Opacity, s.frames(5), constant({0}), expr({box.id}));
+  s.base(p, P::Scale, expr({read(s, r, C::Property, 0, P::Opacity, true).id, s.b.constant(1).id,
+                            s.b.constant(1).id}));
+  ir::Diagnostics d;
+  const auto out = reached(s, m, d);
+  ASSERT_TRUE(out) << messages(d);
+  std::vector<std::uint32_t> expect{0, g, w, p, q, r, q1, q2};
+  std::sort(expect.begin(), expect.end());
+  EXPECT_EQ(*out, expect);
+  for (std::uint32_t x : {m, w1, lone}) EXPECT_EQ(std::count(out->begin(), out->end(), x), 0) << x;
+  // From g: its parent and w only (m is its child, not what it reads).
+  const auto from_g = reached(s, g, d);
+  ASSERT_TRUE(from_g);
+  EXPECT_EQ(*from_g, (std::vector<std::uint32_t>{0, w}));
+  // The root reaches nothing.
+  EXPECT_EQ(*reached(s, 0, d), std::vector<std::uint32_t>{});
+}
+
+TEST(NodesReached, AChainIsFollowedAndALoopOfCapturesEnds) {
+  // a reads b, b reads c, c captures a (a capture looks only backwards: no cycle),
+  // and a reads its own scale.
+  Package s;
+  const auto a = s.group(), b = s.group(), c = s.group();
+  s.t().root = s.frames(10);
+  s.base(a, P::Opacity, expr({(read(s, b, C::Property, 0, P::Opacity) * read(s, a, C::Property, 0, P::Scale)).id}));
+  s.base(b, P::Opacity, expr({read(s, c, C::Property, 0, P::Opacity).id}));
+  progress(s, c, P::Opacity, s.frames(10), {captured(s, a, C::Property, 0, P::Opacity)});
+  ir::Diagnostics d;
+  EXPECT_EQ(*reached(s, a, d), (std::vector<std::uint32_t>{0, b, c}));
+  EXPECT_EQ(*reached(s, c, d), (std::vector<std::uint32_t>{0, a, b}));
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+}
+
+TEST(NodesReached, ACycleOfLiveReadsIsRefused) {
+  Package s;
+  const auto a = s.group(), b = s.group(), c = s.group();
+  s.t().root = s.frames(10);
+  s.base(a, P::Opacity, expr({read(s, b, C::Property, 0, P::Opacity).id}));
+  s.base(b, P::Opacity, expr({read(s, a, C::Property, 0, P::Opacity).id}));
+  ir::Diagnostics d;
+  EXPECT_FALSE(reached(s, c, d));
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  ir::Diagnostics e;
+  EXPECT_FALSE(reached(s, 99, e));
+  EXPECT_TRUE(e.contains("PACKAGE_INVALID")) << messages(e);
 }
 
 }  // namespace
