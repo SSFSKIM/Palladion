@@ -1,11 +1,9 @@
 """Parts and selections on the typesetting library's own structure (C3 V6 M1, AD9), through
-its tool; and the library's known defects, each a test expected to fail today with
-its witness, written against the structure as the library's fix will give it.
+its tool, as the K3.f library reports it: a script attached to its nucleus, the pieces
+a command adds carrying its range, each character of a text run its own.
 
-Few tests here assert the library's raw tree or item counts, since its tree is about
-to change (scripts re-attached to their nucleus, items with no range given their
-ancestor's, extensible assemblies as one item): those that do are named so in
-their docstrings."""
+Few tests here assert the library's raw tree or item counts: those that do are named
+so in their docstrings."""
 
 from __future__ import annotations
 
@@ -85,30 +83,36 @@ def test_a_selection_by_tex_means_the_same_term_after_the_source_before_it_is_ed
     assert [g.node.source_range for g in sel1] != [g.node.source_range for g in sel2]  # keys moved; the term did not
 
 
-@pytest.mark.xfail(strict=False, reason="K3: a second script takes the whole preceding run as its base: in "
-                   "`a+x_i^2` the `^2` attaches to ClauseArgument [0, 5) `a+x_i`, so no node is `x_i^2`")
-def test_defect_a_scripted_term_after_a_run_is_a_node(tool) -> None:
+def test_a_scripted_term_after_a_run_is_a_node(tool) -> None:
     eq = MathTex("a+x_i^2")
     assert sorted(texts(eq, eq.select_term("x_i^2"))) == ["2", "i", "x"]
 
 
-@pytest.mark.xfail(strict=False, reason="K3: `\\pmod`'s parentheses and letters carry no source range and no syntax "
-                   "node (items 1-4 and 6 of `x \\pmod{n}`: s0 = s1 = None, node None)")
-def test_defect_pmod_pieces_are_reached_by_tex(tool) -> None:
+def test_pmod_pieces_are_reached_by_tex(tool) -> None:
     eq = MathTex(r"x \pmod{n}")
     sel = eq.select_tex(r"\pmod{n}")
     assert len(sel) == len(eq._structure.items) - 1  # every item but x
 
 
-@pytest.mark.xfail(strict=False, reason="K3: `\\not`'s slash carries no source range and no syntax node (item 1 of "
-                   "`\\not= x`: rule, s0 = s1 = None)")
-def test_defect_not_slash_is_reached_by_tex(tool) -> None:
+def test_not_slash_is_reached_by_tex(tool) -> None:
     eq = MathTex(r"\not= x")
     assert len(eq.select_tex(r"\not=")) == 2
 
 
-@pytest.mark.xfail(strict=False, reason="K3: the glyphs of a text run of several words all carry the run's range "
-                   "(`\\text{Hello world}`: ten items at [6, 17), the ItemText), so no word of it is selected")
-def test_defect_a_word_of_a_text_run_is_selected(tool) -> None:
+def test_a_word_of_a_text_run_is_selected(tool) -> None:
     t = Tex("Hello world")
     assert len(t.select_tex("world")) == 5
+
+
+def test_unknown_items_ligatures_and_extensibles_on_the_library(tool) -> None:
+    """Asserts item counts of the library (as K3.f gives them, measured on its tool)."""
+    two = MathTex(r"x \pmod{a} + y \pmod{b}")  # no node but the root holds both uses
+    unknown = [g for g in two[0] if g.item.source is None]
+    assert len(unknown) == 10 and not any(g is h for h in two.select_tex(r"\pmod{a}") for g in unknown)
+    script = MathTex(r"\mathscr{A}", "+x")  # an unknown item, in the part of the glyph before it
+    assert [len(p) for p in script] == [1, 2] and script[0][0].item.source is None
+    office = Tex("office")  # one item over its three characters: taken only whole
+    assert [texts(office, office.select_tex(s)) for s in ("ffi", "ff")] == [["ffi"], []]
+    arrow = MathTex(r"\overrightarrow{AB}")
+    assert len(arrow[0]) == 42 and len(arrow.select_tex("A")) == 1
+    assert MathTex("typst:x").declare_glyphs()  # the source is TeX, whatever it starts with

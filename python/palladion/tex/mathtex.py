@@ -16,6 +16,17 @@ occurrence of the substring; a selection by syntax node (`select_term`) takes th
 items under the node whose source text, spaces aside, is the term. Neither holds a
 glyph index, so editing the source does not shift what a selection means.
 
+Where the library's items end decides what a selection can take (as the K3.f library
+reports, measured on its tool). An item whose source range the library does not know
+goes with the part of the item before it, and no selection by TeX or by node reaches
+it: the parentheses and "mod" of two `\\pmod` at the top level (no node but the root
+holds both uses; one `\\pmod` gives them its range), and a `\\mathscr` letter. A
+ligature is one item over its characters (`ffi` in `\\text{office}`), taken by a
+selection only when the selection holds the whole cluster. An extensible is the
+typesetter's pieces, each an item carrying its command's or delimiter's range:
+`\\overrightarrow{AB}` is 40 pieces and its two letters, a parenthesis around five rows
+9 pieces.
+
 **Glyph nodes only where used** (AD10: a glyph node costs what any node costs). An
 equation is one path until something needs its glyphs: the members of a part or a
 selection (a read, an edit, iteration, a family walk, an animation of them at the

@@ -15,18 +15,17 @@ structure over the daemon, `TypesetToolProvider` asks the library's own tool
 equation declares are the items the build will typeset. `RecordedStructure` stands
 in for tests.
 
-What the tool does not give today, and what is derived instead (reported to the
-design session for K9's `measure`): an item's syntax node index and its placed origin
-come from the tool's `one` mode, which prints the origin to 1e-3 em; an item's shape
-signature (AD8) is not given at all, so `Item.shape` is None; an item with no ink is
-dropped by the tool's `items` mode and recovered from `one`.
+The tool's `items` mode gives all of it in one query (`all_items`, every item in the
+typesetter's order, and `syntax`), but for an item's shape signature (AD8), which is
+not given at all, so `Item.shape` is None (reported to the design session for K9's
+`measure`). An item whose source range the library does not know has `source` None,
+whatever its node and whether or not it draws.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -136,11 +135,6 @@ class RecordedStructure(MeasureProvider):
 
 TOOL_ENV = "PALLADION_TYPESET_TOOL"
 _ROOT = Path(__file__).resolve().parents[3]
-_ONE_ITEM = re.compile(r"^\s+(-?\d+) (\S+) rule=(true|false) at \((-?[0-9.]+),(-?[0-9.]+)\) scale (-?[0-9.]+) "
-                       r"node (\d+) ")
-_ONE_INK = re.compile(r"^box: .* ink \[([^\]]*)\]")
-
-
 def typeset_tool() -> str | None:
     """`pld-typeset-corpus`: $PALLADION_TYPESET_TOOL, else this checkout's release build."""
     p = os.environ.get(TOOL_ENV) or str(_ROOT / "build" / "release" / "cargo" / "release" / "pld-typeset-corpus")
@@ -179,34 +173,14 @@ class TypesetToolProvider(MeasureProvider):
         rec = json.loads(out.stdout.splitlines()[0])
         if rec.get("status") != "ok":
             raise ValueError(f"the typesetting library cannot typeset {tex!r}: {rec.get('status')}")
-        one = subprocess.run([self.exe, "one", tex], capture_output=True, text=True, check=True).stdout
-        placed, ink = [], None
-        for ln in one.splitlines():
-            if m := _ONE_ITEM.match(ln):
-                gid = int(m[1])
-                placed.append((None if gid < 0 else gid, m[3] == "true", float(m[4]), float(m[5]), int(m[7])))
-            elif m := _ONE_INK.match(ln):
-                ink = tuple(float(v) for v in m[1].split(","))
         syntax = tuple(SyntaxNode(None if p == UNKNOWN or p < 0 else int(p), int(s), int(e), str(k))
                        for p, s, e, k in rec["syntax"])
-        # `items` lists the items that have ink, in order; `one` lists every item.
-        inked = list(rec["items"])
-        items = []
-        for gid, rule, x, y, node in placed:
-            src = None if node == UNKNOWN else (syntax[node].start, syntax[node].end)
-            it = inked[0] if inked else None
-            if it is not None and it["gid"] == gid and it["rule"] == rule and abs(it["x"] - x) < 6e-4:
-                inked.pop(0)
-                box = tuple(float(v) for v in it["ink"])
-                src = None if it["s0"] is None else (int(it["s0"]), int(it["s1"]))
-                font = it["font"]
-            else:
-                box, font = None, None
-            items.append(Item(source=src, node=None if node == UNKNOWN else node, ink=box, origin=(x, y), rule=rule,
-                              glyph=gid, font=font))
-        if inked:
-            raise RuntimeError(f"pld-typeset-corpus: its items and one modes disagree on {tex!r}")
-        return Structure(tuple(items), syntax, ink)
+        items = tuple(Item(source=None if it["s0"] is None else (int(it["s0"]), int(it["s1"])),
+                           node=it["node"], ink=None if it["ink"] is None else tuple(float(v) for v in it["ink"]),
+                           origin=(float(it["x"]), float(it["y"])), rule=bool(it["rule"]),
+                           glyph=it["gid"], font=it["font"])
+                      for it in rec["all_items"])
+        return Structure(items, syntax)
 
 
 __all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",
