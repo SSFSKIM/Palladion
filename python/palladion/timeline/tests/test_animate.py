@@ -1251,3 +1251,25 @@ def test_an_animation_groups_members_clean_up_in_their_order() -> None:
     s.timeline = TL.AnimationGroup(_Remove(x), _AtEnd(x))
     model = Model(s.to_wire())
     assert all(c.end == (1.0,) for c in model.clips(model.node("x"), P.Visible))  # Manim: removed, then back
+
+
+def test_an_animation_groups_explicit_group_is_suspended() -> None:
+    t = M.ValueTracker(0.3, key="t")
+    a, b = square(), square(at=(2.0, 0.0))
+    a.node.key = "a"
+    a.node.fill_opacity = t.value
+    s = TL.Scene(fps=30)
+    s.add(a, b, t)
+    s.timeline = TL.AnimationGroup(b.animate.shift(C.RIGHT), t.animate.set_value(0.2), group=M.VGroup(a, b))
+    model = Model(s.to_wire())
+    clips = model.clips(model.node("a"), P.FillOpacity)
+    assert clips and all(c.release for c in clips)  # held over the group (Manim suspends the group given)
+
+
+def test_an_elastic_succession_is_refused() -> None:
+    a = square()
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Succession(a.animate.shift(C.RIGHT), run_time=(1, 3)).until(3.0))
+    with pytest.raises(NotImplementedError, match="elastic"):
+        s.to_wire()

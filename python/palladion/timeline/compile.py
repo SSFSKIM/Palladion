@@ -230,6 +230,11 @@ class Compiler(PresenceMixin):
         the group's time over its window, so rounding a boundary to a frame never
         rescales a member: the frames show the group's time. Where every boundary is the
         member's own run time in whole frames, the member is its own leaf."""
+        if g.length[0] != "fixed":
+            raise NotImplementedError(f"{g.key or 'Succession'} has an elastic run_time: its members run on a clock of "
+                                      "whole frames fixed at build, which cannot stretch with the solve; give it a "
+                                      "fixed run_time, or write the members in a Sequential (an elastic member "
+                                      "stretches there)")
         for a in g.animations:
             if a._at is not None or a._until is not None:
                 raise ValueError(f"{type(a).__name__} is a member of a Succession, which places it after the one "
@@ -456,6 +461,8 @@ class Compiler(PresenceMixin):
                 return [n for a in item.animations if not isinstance(a, Succession) for n in self.frozen(a)]
             from palladion.mobject.handle import family_nodes
 
+            if item.group is not None:  # the group given: Manim's `begin` suspends it, whatever it holds
+                return family_nodes(list(item.group.submobjects) or [item.group], type(item).__name__)
             return family_nodes(_unsequenced(item), type(item).__name__)
         return list(item.subjects()) if item.suspend_mobject_updating else []
 
