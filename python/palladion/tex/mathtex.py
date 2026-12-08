@@ -132,6 +132,11 @@ class SingleStringMathTex(Typeset):
             raise ValueError("tex_template: a LaTeX preamble is honoured as written only by engine='tex'; the "
                              "in-process engine takes its font and macro choices from the theme")
         self._source = Source(strings, separator, text_mode=self._TEXT_MODE, prefixes=prefixes)
+        # What a selection made now starts from (`TexSelection`), and weak references to
+        # every selection made; the constructor's own paint reaches neither, as in Manim.
+        self._selection_paint = VGroup()
+        self._selections: list = []
+        self._selections_hear = False
         node = Equation(self._source.source, style=TextStyle(font_size=font_size * EM_PER_FONT_SIZE), engine=engine,
                         key=key, type_name=type(self).__name__)
         super().__init__(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0))
@@ -162,6 +167,7 @@ class SingleStringMathTex(Typeset):
             self.height = height
         if width is not None:
             self.width = width if height is not None else width * font_size / 960
+        self._selections_hear = True
 
     # -- members and structure --------------------------------------------------------------
     @property
@@ -209,17 +215,46 @@ class SingleStringMathTex(Typeset):
         finally:
             self.__dict__["_paint_walk"] = previous
 
-    def set_fill(self, *args, **kwargs):
+    def set_fill(self, color=None, opacity=None, family: bool = True):
+        reached = self._reached(family)
         with self._whole():
-            return super().set_fill(*args, **kwargs)
+            super().set_fill(color, opacity, family)
+        self._paint_selections(reached, "set_fill", color, opacity)
+        return self
 
-    def set_stroke(self, *args, **kwargs):
+    def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
+        reached = self._reached(family)
         with self._whole():
-            return super().set_stroke(*args, **kwargs)
+            super().set_stroke(color, width, opacity, background, family)
+        self._paint_selections(reached, "set_stroke", color, width, opacity, background)
+        return self
 
-    def fade(self, *args, **kwargs):
+    def fade(self, darkness: float = 0.5, family: bool = True):
+        reached = self._reached(family)
         with self._whole():
-            return super().fade(*args, **kwargs)
+            super().fade(darkness, family)
+        self._paint_selections(reached, "fade", darkness)
+        return self
+
+    def _reached(self, family: bool):
+        """The handles a paint walk of the whole equation reaches as members (None when
+        it walks no family): its declared parts, and what was added to it."""
+        if not family:
+            return None
+        with self._whole():
+            return {id(m) for m in self.get_family()}
+
+    def _paint_selections(self, reached, method: str, *args) -> None:
+        """Paint set on the whole equation reaches every selection's own record, as
+        Manim's family walk reaches its parts, without declaring the glyphs: each
+        selection the walk did not reach as a member takes it on its own record only."""
+        if reached is None or not self._selections_hear:
+            return
+        live = [r() for r in self._selections]
+        self._selections = [r for r, s in zip(self._selections, live, strict=True) if s is not None]
+        for s in [self._selection_paint, *(s for s in live if s is not None)]:
+            if id(s) not in reached:
+                getattr(s, method)(*args, family=False)
 
     def fade_to(self, *args, **kwargs):
         with self._whole():

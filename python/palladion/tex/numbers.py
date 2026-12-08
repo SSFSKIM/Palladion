@@ -155,7 +155,9 @@ class DecimalNumber(SingleStringMathTex):
         inks = []
         for part, (_, text) in zip(self._parts, shown, strict=True):
             part.tex_string = text
-            part.match_style(self, family=False)  # a character's own paint is the number's, as Manim's init_colors
+            # Manim's characters are mobjects its init_colors paints (unlike an equation's parts): a
+            # character's own paint is the number's, after the constructor and after set_value.
+            part.match_style(self, family=False)
             boxes = [g.item.ink for g in part.submobjects if g.item.ink is not None]
             if not boxes:
                 raise ValueError(f"{type(self).__name__}: the typesetter drew nothing for {text!r}")

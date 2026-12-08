@@ -1,0 +1,101 @@
+"""What a part or a selection of an equation, and a character of a number, report as
+their paint (C3 V6). Each expectation is measured on the pinned Manim CE 0.20.1.
+
+Manim's part is a `VGroup` with no points of its own, made after the equation's
+constructor paints its glyphs, so its own record starts as an empty `VMobject`'s
+(white, fill opacity 0, stroke width 4) and the constructor's colour never reaches it;
+paint set later on the whole equation reaches it as a member of the family, as does
+paint set on the part itself. A selection here is such a record too, whether it was
+made before or after the equation's glyphs were declared or the paint was set. A
+number's character is a `MathTex` of its own that the number's `init_colors` paints,
+so it reports the number's paint."""
+
+from __future__ import annotations
+
+from palladion.mobject import VMobject
+from palladion.tex import DecimalNumber, MathTex
+from palladion.theme import BLUE, GREEN, RED, WHITE
+
+
+def paint(m) -> tuple:
+    return (m.get_color(), m.get_fill_color(), float(m.get_fill_opacity()), float(m.get_stroke_width()))
+
+
+EMPTY = (WHITE, WHITE, 0.0, 4.0)  # an empty VMobject's record
+
+
+def test_the_constructors_paint_does_not_reach_a_part(fake) -> None:
+    eq = MathTex("x", "y", color=RED)
+    assert paint(eq[0]) == EMPTY
+    assert not eq.glyphs_declared and fake.asked == []  # a paint read declares nothing
+    assert paint(eq[0][0]) == (RED, RED, 1.0, 0.0)  # its glyph is painted
+
+
+def test_paint_on_the_whole_equation_reaches_its_parts(fake) -> None:
+    eq = MathTex("x", "y")
+    eq.set_color(BLUE)
+    assert not eq.glyphs_declared and fake.asked == []  # whole-equation paint stays lazy
+    assert paint(eq[0]) == (BLUE, BLUE, 0.0, 4.0) and paint(eq[1]) == (BLUE, BLUE, 0.0, 4.0)
+    eq[0].set_stroke(width=3)
+    assert paint(eq[0]) == (BLUE, BLUE, 0.0, 3.0)
+
+
+def test_paint_on_a_part_stays_on_it(fake) -> None:
+    eq = MathTex("x", "y")
+    eq[0].set_color(GREEN)
+    assert paint(eq[0]) == (GREEN, GREEN, 0.0, 4.0)
+    assert paint(eq[1]) == EMPTY
+    assert paint(eq)[:2] == (WHITE, WHITE)
+
+
+def test_opacity_on_the_whole_equation_reaches_its_parts(fake) -> None:
+    eq = MathTex("x", "y", color=RED)
+    eq.set_opacity(0.5)
+    assert paint(eq[0]) == (WHITE, WHITE, 0.5, 4.0)
+    assert paint(eq)[:3] == (RED, RED, 0.5)
+    eq.fade(0.5)  # each member fades its own opacity
+    assert float(eq[0].get_fill_opacity()) == 0.25
+
+
+def test_paint_reaches_parts_after_their_glyphs_are_declared(fake) -> None:
+    eq = MathTex("x", "y")
+    _ = list(eq[0])
+    assert eq.glyphs_declared
+    eq.set_color(BLUE)
+    assert paint(eq[0]) == (BLUE, BLUE, 0.0, 4.0) and paint(eq[0][0])[:2] == (BLUE, BLUE)
+
+
+def test_a_selection_hears_the_whole_equations_paint_whenever_it_was_made(fake) -> None:
+    eq = MathTex("x + y", color=RED)
+    before = eq.select_tex("x")
+    eq.set_color(BLUE)
+    after = eq.select_tex("y")
+    assert paint(before) == paint(after) == (BLUE, BLUE, 0.0, 4.0)
+    _ = list(before)
+    eq.set_opacity(0.5)
+    late = eq.select_term("y")
+    assert [float(s.get_fill_opacity()) for s in (before, after, late)] == [0.5, 0.5, 0.5]
+    isolated = MathTex("x+y", substrings_to_isolate=["x"], color=RED).get_part_by_tex("x")
+    assert paint(isolated) == EMPTY
+
+
+def test_matching_a_parts_style_copies_its_record(fake) -> None:
+    eq = MathTex("x", "y", color=RED)
+    other = VMobject().match_style(eq[0])
+    assert paint(other) == EMPTY
+    assert paint(VMobject().match_color(eq[0]))[:2] == (WHITE, WHITE)
+    assert paint(eq[0][0:1]) == EMPTY  # a slice of a part is a new group
+
+
+def test_a_numbers_characters_report_its_paint(fake) -> None:
+    assert paint(DecimalNumber(1.5)[0]) == (WHITE, WHITE, 1.0, 0.0)
+    d = DecimalNumber(1.5, color=RED)
+    assert paint(d[0]) == (RED, RED, 1.0, 0.0)
+    d.set_opacity(0.5)
+    assert float(d[0].get_fill_opacity()) == 0.5
+    e = DecimalNumber(1.5)
+    e[0].set_color(GREEN)
+    assert paint(e[0])[0] == GREEN and paint(e[1])[0] == WHITE and paint(e)[0] == WHITE
+    f = DecimalNumber(1.5, color=RED, unit=r"\text{kg}")
+    f.set_value(2.5)
+    assert paint(f[0]) == (RED, RED, 1.0, 0.0) and paint(f.unit_sign)[0] == RED

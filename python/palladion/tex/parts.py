@@ -20,6 +20,8 @@ means.
 
 from __future__ import annotations
 
+import weakref
+
 import numpy as np
 
 from palladion.core import Glyph
@@ -115,12 +117,22 @@ class TexSelection(VGroup):
     """A collection of an equation's glyphs, resolved at the first need of its members.
 
     `find(equation)` gives the item indices it takes once the equation has its
-    structure. A part carries Manim's `tex_string`."""
+    structure. A part carries Manim's `tex_string`.
+
+    **Its own paint** is a record of its own, as a Manim part's is (a group with no
+    points, made after the constructor painted the glyphs): it starts as the
+    equation's record for its selections (`SingleStringMathTex._selection_paint`: an
+    empty group's paint, then whatever was set on the whole equation since) and hears
+    every later paint set on the whole equation, whether or not its glyphs are declared
+    (`SingleStringMathTex._paint_selections`). Reading it never resolves the members."""
 
     def __init__(self, equation, find, *, tex_string: str | None = None, what: str = ""):
         self.node = None
         self.__dict__["_lazy"] = False
         self._init_family()
+        record = equation._selection_paint
+        self._style, self._background = dict(record._style), dict(record._background)
+        equation._selections.append(weakref.ref(self))
         self._equation = equation
         self._find = find
         self.tex_string = tex_string
