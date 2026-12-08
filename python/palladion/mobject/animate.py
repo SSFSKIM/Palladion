@@ -37,6 +37,8 @@ edits refused) and `a.always.next_to(b, UP)`, which is `a.next_to(b.live, UP)`.
 from __future__ import annotations
 
 
+import copy
+
 import numpy as np
 
 from palladion import expr as X
@@ -145,6 +147,10 @@ class AnimationBuilder(Animation):
         members = [m for m in v.__dict__["_submobjects"] if not any(m._real is o for o in outs)]
         members += [self._views.view(h) for h in ins if not any(m._real is h for m in members)]
         v.__dict__["_submobjects"] = members
+        for m in members:  # the chain's own ownership edges, for a member's box read (`_owner_views`)
+            held = self._views.adopted_by.setdefault(id(m), [])
+            if not any(c is v for c in held):
+                held.append(v)
 
     # -- presence and the layout seam (V8) ---------------------------------------------------
     def _presence(self) -> tuple[list, list]:
@@ -324,6 +330,7 @@ class _Views:
         self.captured, self.builder = captured, builder
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
+        self.adopted_by: dict[int, list] = {}  # id(member view) -> container views a pose of the chain adds it to
 
     def view(self, handle):
         v = self.views.get(id(handle))
@@ -365,19 +372,52 @@ class _Views:
         return v
 
     def _rebound(self, val, only):
-        """An attribute's value with each handle in it as its view, through lists, tuples
-        and dicts at any depth, so a method of the view never reaches a real member: every
-        handle in a public attribute, a family member's (`only`, ids) in a private one."""
+        """An attribute's value with each handle in it as its view, through mappings,
+        sequences and sets at any depth (subclasses rebuilt as their own type), so a method
+        of the view never reaches a real member: every handle in a public attribute, a
+        family member's (`only`, ids) in a private one. A container that holds such a
+        handle and cannot be rebuilt is refused before the method runs."""
+        from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
+
         from .handle import Mobject
 
         if isinstance(val, Mobject):
             return val if isinstance(val, _View) or (only is not None and id(val) not in only) else self.view(val)
-        if type(val) is dict:
-            return {key: self._rebound(x, only) for key, x in val.items()}
-        if type(val) in (list, tuple):
-            return type(val)(self._rebound(x, only) for x in val)
-        return val
-
+        if isinstance(val, (str, bytes, bytearray)) or not isinstance(val, (Mapping, Sequence, Set)):
+            return val
+        if isinstance(val, Mapping):
+            items = [(k, self._rebound(x, only)) for k, x in val.items()]
+            changed = any(x is not val[k] for k, x in items)
+        else:
+            items = [self._rebound(x, only) for x in val]
+            changed = any(a is not b for a, b in zip(items, val, strict=True))
+        try:
+            if type(val) in (dict, list, tuple, set, frozenset):
+                return type(val)(items)
+            if isinstance(val, MutableMapping):
+                new = copy.copy(val)
+                for k, x in items:
+                    new[k] = x
+                return new
+            if isinstance(val, MutableSequence):
+                new = copy.copy(val)
+                new[:] = items
+                return new
+            if isinstance(val, tuple) and hasattr(val, "_make"):
+                return val._make(items)
+            new = type(val)(items)
+            got = list(new.items()) if isinstance(val, Mapping) else list(new)
+            if len(got) != len(items) or any((a[1] is not b[1]) if isinstance(val, Mapping) else (a is not b)
+                                             for a, b in zip(got, items, strict=False)):
+                raise TypeError("its constructor does not take its items")
+            return new
+        except Exception as e:
+            if not changed:
+                return val
+            raise NotImplementedError(f"`.animate` on a handle whose attribute holds its members in a "
+                                      f"{type(val).__name__}, which the chain cannot rebuild with its views ({e}): "
+                                      "keep the members in a list, tuple or dict (or a subclass the chain can "
+                                      "copy)") from e
 
 class _View:
     """A handle as it is when the animation starts, whose edits are recorded."""
@@ -451,8 +491,8 @@ class _View:
             x = frontier.pop()
             o = owner_of(x._real)
             parents = [self._vs.view(o)] if o is not None else []
-            parents += [p for p in self._vs.views.values() if p._real._owns_members()
-                        and any(m is x for m in p.__dict__.get("_submobjects", ()))]
+            parents += [p for p in self._vs.adopted_by.get(id(x), ())
+                        if any(m is x for m in p.__dict__.get("_submobjects", ()))]
             for p in parents:
                 if id(p) not in seen:
                     seen.add(id(p))

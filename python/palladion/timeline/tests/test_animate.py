@@ -1433,3 +1433,74 @@ def test_a_release_the_tree_does_not_order_against_an_introduction_is_refused() 
     s.timeline = TL.Parallel(row.animate.remove(b).at(0.0), FadeIn(row).at(3.0))
     with pytest.raises(NotImplementedError, match="Sequential"):
         s.to_wire()
+
+
+# -- final verification (215a7f7e) ----------------------------------------------------------------
+def test_a_box_read_does_not_search_every_view(monkeypatch) -> None:
+    from palladion.mobject import animate as A
+
+    scans = []
+    real_init = A._Views.__init__
+
+    class Counting(dict):
+        def values(self):
+            scans.append(1)
+            return super().values()
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        self.views = Counting()
+
+    monkeypatch.setattr(A._Views, "__init__", init)
+    M.VGroup(*(square(at=(i, 0.0)) for i in range(40))).animate.center()
+    assert len(scans) < 5  # not once per member
+
+
+def test_a_keyed_member_in_a_dict_subclass_is_the_chains_view() -> None:
+    from collections import OrderedDict
+
+    class Named(M.VGroup):
+        def __init__(self, icon):
+            super().__init__(icon)
+            self.named = OrderedDict(icon=icon)
+
+        def move_named(self):
+            self.named["icon"].shift(C.RIGHT)
+            return self
+
+    icon = square()
+    w = Named(icon)
+    before = np.array(icon.points)
+    pl = played([icon], w.animate(rate_func=linear).move_named()).watch(icon)
+    np.testing.assert_array_equal(icon.points, before)
+    np.testing.assert_allclose(pl.points(icon, 30), pl.local[id(icon)] + C.RIGHT, atol=1e-12)
+
+
+def test_a_container_that_cannot_be_rebuilt_holding_members_is_refused() -> None:
+    from collections.abc import Sequence
+
+    class Frozen(Sequence):
+        def __init__(self, *items):
+            self._items = items
+
+        def __getitem__(self, i):
+            return self._items[i]
+
+        def __len__(self):
+            return len(self._items)
+
+    class Holder(M.VGroup):
+        def __init__(self, icon):
+            super().__init__(icon)
+            self.items = Frozen(icon)
+
+        def move_first(self):
+            self.items[0].shift(C.RIGHT)
+            return self
+
+    icon = square()
+    h = Holder(icon)
+    before = np.array(icon.points)
+    with pytest.raises(NotImplementedError, match="Frozen"):
+        h.animate.move_first()
+    np.testing.assert_array_equal(icon.points, before)
