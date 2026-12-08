@@ -88,7 +88,8 @@ def copy_handle(handle, memo: dict):
     new = object.__new__(type(handle))  # no pickle restoration: it would link the original's members to it
     memo[id(handle)] = new
     for name, v in list(vars(handle).items()):
-        new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
+        if name != "_members_view":  # the copy makes its own when read
+            new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
     if new.node is not None and new._owns_members():

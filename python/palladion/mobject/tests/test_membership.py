@@ -399,3 +399,28 @@ def test_a_refused_in_place_edit_changes_neither_the_handle_nor_the_list(monkeyp
     with pytest.raises(RuntimeError, match="refused"):
         members[0] = b
     assert members == [a] and g.submobjects == [a] and id(g) not in b._parents
+
+
+def test_a_kept_reference_to_submobjects_reads_the_current_members() -> None:
+    # Manim's submobjects is one list: an edit through one reference shows in another.
+    import copy
+    import pickle
+
+    a, b, c = _path(), _path(), _path()
+    g = VGroup(a)
+    members = g.submobjects
+    g.submobjects.append(b)
+    members.append(c)
+    assert g.submobjects == [a, b, c] and members == [a, b, c] and members is g.submobjects
+    g.remove(b)
+    assert members == [a, c]  # a method's change too
+    k = g.copy()
+    assert k.submobjects is not members and members == [a, c] and len(k.submobjects) == 2
+    k.submobjects.append(_path())
+    assert members == [a, c] and len(k.submobjects) == 3
+    assert type(copy.copy(members)) is list and type(pickle.loads(pickle.dumps(g)).submobjects) is not list
+
+
+def test_an_indexed_read_of_submobjects_does_not_copy_the_members() -> None:
+    g = VGroup(*(_path() for _ in range(50)))
+    assert g.submobjects is g.submobjects  # one list per handle, not a copy per read

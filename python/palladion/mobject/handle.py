@@ -156,8 +156,13 @@ class Mobject(Placement, StyleMixin):
         """The members, as a list bound to this handle: an in-place edit of it
         (`x.submobjects[i] = y`, `append`, `del`, ...) goes through the setter, as an
         assignment does, so it is validated and settled, and one refused changes
-        neither the handle nor the list. Internal code reads `_submobjects`."""
-        return _Members(self, self._submobjects)
+        neither the handle nor the list. It is one list per handle, kept current by every
+        change of membership, so a reference kept to it reads the members as they are.
+        Internal code reads `_submobjects`."""
+        view = self.__dict__.get("_members_view")
+        if view is None or view._handle is not self:  # none yet, or a copy's original's
+            view = self._members_view = _Members(self, self._submobjects)
+        return view
 
     @submobjects.setter
     def submobjects(self, value) -> None:
@@ -178,6 +183,9 @@ class Mobject(Placement, StyleMixin):
             self._submobjects = old
             link(self, members, old)
             raise
+        view = self.__dict__.get("_members_view")
+        if view is not None and view._handle is self:
+            list.__setitem__(view, slice(None), members)
 
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
@@ -317,6 +325,7 @@ class Mobject(Placement, StyleMixin):
     def __getstate__(self):
         state = dict(self.__dict__)
         state.pop("_parents", None)
+        state.pop("_members_view", None)
         return state
 
     def __setstate__(self, state) -> None:
@@ -352,7 +361,8 @@ idioms.install(Mobject, "Mobject")
 class _Members(list):
     """A handle's members as a list whose every in-place edit is the handle's: the new
     member list goes through `handle.submobjects = ...` (validation, `_set_members`,
-    the settlement of owners), and only then does this list take it. Reads are a list's."""
+    the settlement of owners), and only then does this list take it (`_set_members`
+    writes it in place). Reads are a list's."""
 
     __slots__ = ("_handle",)
 
@@ -363,8 +373,7 @@ class _Members(list):
     def _edit(self, change):
         new = list(self)
         result = change(new)
-        self._handle.submobjects = new  # raises before anything changes when refused
-        list.__setitem__(self, slice(None), self._handle._submobjects)
+        self._handle.submobjects = new  # raises before anything changes; else updates this list
         return result
 
     def __setitem__(self, index, value) -> None:
