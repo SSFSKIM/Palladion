@@ -223,3 +223,17 @@ def test_a_copy_whose_composed_transform_shears_says_so() -> None:
     InWorld(inner).stretch(3, 0, about_point=ORIGIN)
     with pytest.raises(TypeError, match="composed transform.*shear.*copy the outer owner"):
         inner.copy()
+
+
+@pytest.mark.parametrize("order", ["member first", "owner first"])
+def test_deep_copying_an_owner_and_its_member_together_keeps_their_places(order) -> None:
+    import copy
+
+    p = tri("p")
+    w = InWorld(p).shift(5 * RIGHT)
+    if order == "member first":
+        q, wc = copy.deepcopy([p, w])
+    else:
+        wc, q = copy.deepcopy([w, p])
+    assert wc.submobjects == [q] and q.node.parent is wc.node
+    assert np.allclose(q.get_center(), p.get_center()) and np.allclose(wc.get_center(), w.get_center())

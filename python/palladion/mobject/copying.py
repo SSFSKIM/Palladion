@@ -82,18 +82,29 @@ def copy_placed(handle, memo: dict | None = None):
     copied leaves that owner, so the owners' mapping above it is baked into its own
     state (points, or its node's transform); a copied owner keeps its members, which it
     still maps. `memo` is `copy.deepcopy`'s, shared across one deep copy."""
+    from .frame import affine_vector
     from .membership import held, owner_of, scene_affine
     from .values import point
 
     memo = {} if memo is None else memo
     before = set(memo)
     new = copy_handle(handle, memo)
-    for orig in [h for h in _handles(handle) if h.node is not None and id(h) not in before]:
+    for orig in [h for h in _handles(handle) if h.node is not None]:
         o = owner_of(orig)
+        if id(orig) in before:
+            # Copied earlier in this deep copy and baked as detached; now that its owner is
+            # copied too, it is mapped back into the owner's frame.
+            baked = memo.pop(("placed", id(orig)), None)
+            if baked is not None and o is not None and id(o) in memo:
+                A, b = baked
+                Ai = np.linalg.inv(A)
+                _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
+            continue
         if o is None or id(o) in memo:
             continue
         A, b = scene_affine(orig)
         _bake(orig, memo, A, point(b), held)
+        memo[("placed", id(orig))] = (A, b)
     return new
 
 
