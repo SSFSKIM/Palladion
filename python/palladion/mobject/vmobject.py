@@ -95,7 +95,7 @@ class VMobject(VectorFamily, Mobject):
         if z_index:
             self.z_index = z_index
         self.generate_points()
-        if self.submobjects:
+        if self._submobjects:
             init_colors(True)
 
     def generate_points(self) -> None:

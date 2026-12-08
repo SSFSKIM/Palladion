@@ -114,7 +114,7 @@ class Scene:
                 if h._owns_members() or not any(id(f) in gone for f in h.get_family()):
                     out.append(h)
                 else:
-                    out.extend(keep(h.submobjects))
+                    out.extend(keep(h._submobjects))
             return out
 
         return self._edit(keep(self._handles) + list(mobjects), "Scene.add")
@@ -138,9 +138,9 @@ class Scene:
                 if id(h) in seen:
                     continue
                 seen.add(id(h))
-                if any(id(m) in gone for m in h.submobjects):
-                    edits.append((h, h.submobjects))
-                stack.extend(m for m in h.submobjects if id(m) not in gone)
+                if any(id(m) in gone for m in h._submobjects):
+                    edits.append((h, h._submobjects))
+                stack.extend(m for m in h._submobjects if id(m) not in gone)
 
         def keep(handles) -> list:
             out = []
@@ -153,7 +153,7 @@ class Scene:
                     take_out(h)
                     out.append(h)
                 else:
-                    out.extend(keep(h.submobjects))
+                    out.extend(keep(h._submobjects))
             return out
 
         handles = keep(self._handles)
@@ -178,12 +178,12 @@ class Scene:
         layer = handles
         while layer:
             for h in layer:
-                members = h.submobjects
+                members = h._submobjects
                 for i, m in enumerate(members):
                     if m is old_mobject:
                         self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
                         return
-            layer = [m for h in layer for m in h.submobjects]
+            layer = [m for h in layer for m in h._submobjects]
         raise ValueError(f"Could not find {old_mobject} in scene")
 
     def clear(self) -> Scene:
@@ -196,7 +196,7 @@ class Scene:
         old_handles, done = self._handles, []
         try:
             for h, new in members:
-                done.append((h, h.submobjects))
+                done.append((h, h._submobjects))
                 h.submobjects = new
             self._handles = handles
             self._sync_root(what)

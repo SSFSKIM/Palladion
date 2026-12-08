@@ -471,7 +471,7 @@ class Placement:
 
     def space_out_submobjects(self, factor: float = 1.5, **kwargs) -> Placement:
         self.scale(factor, **kwargs)
-        for s in self.submobjects:
+        for s in self._submobjects:
             s.scale(1.0 / factor)
         return self
 
@@ -486,7 +486,7 @@ class Placement:
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
-        if not mobject.get_num_points() and not mobject.submobjects:
+        if not mobject.get_num_points() and not mobject._submobjects:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)
@@ -555,7 +555,7 @@ class Placement:
 
     def arrange(self, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, center: bool = True,
                 **kwargs) -> Placement:
-        for m1, m2 in zip(self.submobjects[:-1], self.submobjects[1:], strict=True):
+        for m1, m2 in zip(self._submobjects[:-1], self._submobjects[1:], strict=True):
             m2.next_to(m1, direction, buff, **kwargs)
         if center:
             self.center()
@@ -564,7 +564,7 @@ class Placement:
     def arrange_in_grid(self, rows=None, cols=None, buff=C.MED_SMALL_BUFF, cell_alignment=C.ORIGIN,
                         row_alignments=None, col_alignments=None, row_heights=None, col_widths=None,
                         flow_order: str = "rd", **kwargs) -> Placement:
-        mobs = self.submobjects.copy()
+        mobs = list(self._submobjects)
         start_pos = self.get_center()
         cell_alignment = _direction(cell_alignment)
 

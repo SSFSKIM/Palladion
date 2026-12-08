@@ -142,7 +142,7 @@ class Mobject(Placement, StyleMixin):
         self._frame_edit(L, about, None)
 
     def _geometry_children(self) -> list:
-        return self.submobjects
+        return self._submobjects
 
     # A wrapped node: its transform holds the edits.
     def _frame_edit(self, L, about, v) -> None:
@@ -153,7 +153,11 @@ class Mobject(Placement, StyleMixin):
     # -- family ------------------------------------------------------------------------
     @property
     def submobjects(self) -> list:
-        return self._submobjects
+        """The members, as a list bound to this handle: an in-place edit of it
+        (`x.submobjects[i] = y`, `append`, `del`, ...) goes through the setter, as an
+        assignment does, so it is validated and settled, and one refused changes
+        neither the handle nor the list. Internal code reads `_submobjects`."""
+        return _Members(self, self._submobjects)
 
     @submobjects.setter
     def submobjects(self, value) -> None:
@@ -338,6 +342,67 @@ class Mobject(Placement, StyleMixin):
 # Manim's methods and attributes that rest on mutable state or per-frame Python: each
 # raises MANIM_IDIOM on every handle, naming the form to write (compat/).
 idioms.install(Mobject, "Mobject")
+
+
+class _Members(list):
+    """A handle's members as a list whose every in-place edit is the handle's: the new
+    member list goes through `handle.submobjects = ...` (validation, `_set_members`,
+    the settlement of owners), and only then does this list take it. Reads are a list's."""
+
+    __slots__ = ("_handle",)
+
+    def __init__(self, handle: Mobject, members) -> None:
+        super().__init__(members)
+        self._handle = handle
+
+    def _edit(self, change):
+        new = list(self)
+        result = change(new)
+        self._handle.submobjects = new  # raises before anything changes when refused
+        list.__setitem__(self, slice(None), self._handle._submobjects)
+        return result
+
+    def __setitem__(self, index, value) -> None:
+        self._edit(lambda m: m.__setitem__(index, value))
+
+    def __delitem__(self, index) -> None:
+        self._edit(lambda m: m.__delitem__(index))
+
+    def __iadd__(self, other):
+        self._edit(lambda m: m.extend(other))
+        return self
+
+    def __imul__(self, n):
+        self._edit(lambda m: m.__imul__(n))
+        return self
+
+    def append(self, value) -> None:
+        self._edit(lambda m: m.append(value))
+
+    def extend(self, values) -> None:
+        values = list(values)
+        self._edit(lambda m: m.extend(values))
+
+    def insert(self, index, value) -> None:
+        self._edit(lambda m: m.insert(index, value))
+
+    def remove(self, value) -> None:
+        self._edit(lambda m: m.remove(value))
+
+    def pop(self, index=-1):
+        return self._edit(lambda m: m.pop(index))
+
+    def clear(self) -> None:
+        self._edit(lambda m: m.clear())
+
+    def reverse(self) -> None:
+        self._edit(lambda m: m.reverse())
+
+    def sort(self, *, key=None, reverse=False) -> None:
+        self._edit(lambda m: m.sort(key=key, reverse=reverse))
+
+    def __reduce_ex__(self, protocol):
+        return (list, (list(self),))  # pickled or copied, it is a plain list
 
 
 def _without(members: list, mobjects) -> list:

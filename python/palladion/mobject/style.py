@@ -171,7 +171,7 @@ class StyleMixin:
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.set_fill(color, opacity, family)
         if color is not None:
             self._set_paint("fill_color", color)
@@ -183,7 +183,7 @@ class StyleMixin:
         if background and width is not None and width != 0:
             _pending("a background stroke", "C2's stroke layers")
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.set_stroke(color, width, opacity, background, family)
         if background:
             if color is not None:
@@ -242,7 +242,7 @@ class StyleMixin:
     def match_style(self, vmobject, family: bool = True):
         self.set_style(**vmobject.get_style(), family=False)
         if family:
-            submobs1, submobs2 = self.submobjects, vmobject.submobjects
+            submobs1, submobs2 = self._submobjects, vmobject._submobjects
             if len(submobs1) == 0:
                 return self
             if len(submobs2) == 0:
@@ -268,7 +268,7 @@ class StyleMixin:
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
         self.set_background_stroke(opacity=factor * self.get_stroke_opacity(background=True), family=False)
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.fade(darkness, family)
         return self
 
@@ -277,7 +277,7 @@ class StyleMixin:
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
             self.set_color(Color(new_color), family=False)
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.fade_to(color, alpha)
         return self
 
@@ -305,7 +305,7 @@ class StyleMixin:
 
     def set_z_index(self, z_index_value, family: bool = True):
         if family:
-            for s in self.submobjects:
+            for s in self._submobjects:
                 s.set_z_index(z_index_value, family=family)
         self.z_index = z_index_value
         return self

@@ -346,3 +346,56 @@ def test_adding_a_family_restructures_what_the_scene_holds_as_manims_add() -> No
     h.remove(b)
     s._hand_over()
     assert s.root.children == [c.node, a.node]
+
+
+def _path():
+    return VMobject().set_points_as_corners([ORIGIN, RIGHT])
+
+
+def test_an_item_assignment_into_submobjects_is_a_membership_change() -> None:
+    a, b, c = _path(), _path(), _path()
+    g = VGroup(a, b)
+    s = Scene()
+    s.add(g)
+    members = g.submobjects
+    members[0] = c
+    assert g.submobjects == [c, b] and members == [c, b]
+    assert id(g) not in a._parents and id(g) in c._parents
+    s._hand_over()
+    assert s.root.children == [c.node, b.node]
+    del g.submobjects[0]
+    g.submobjects += [a]
+    assert g.submobjects == [b, a]
+
+
+def test_an_append_into_an_owners_submobjects_reaches_its_node() -> None:
+    a, b = _path(), _path()
+    w = InWorld(a)
+    w.submobjects.append(b)
+    assert b.node.parent is w.node and w.node.children == [a.node, b.node]
+    w.submobjects.pop(0)
+    assert a.node.parent is None and w.node.children == [b.node]
+
+
+def test_a_refused_in_place_edit_changes_neither_the_handle_nor_the_list(monkeypatch) -> None:
+    from palladion.mobject import Group
+
+    a, b = _path(), _path()
+    g = VGroup(a)
+    members = g.submobjects
+    with pytest.raises(TypeError, match="Only values of type VMobject"):
+        members.append(Group())
+    assert members == [a] and g.submobjects == [a]
+    outer = InWorld(a)
+    with pytest.raises(ValueError, match="cycle"):
+        a.submobjects.append(outer)  # an owner may not hold itself
+    assert a.submobjects == [] and outer.submobjects == [a]
+
+    def guard(self):  # a refusal in the membership path (as the timeline's edit guard will be)
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(VGroup, "_members_changed", guard)
+    members = g.submobjects
+    with pytest.raises(RuntimeError, match="refused"):
+        members[0] = b
+    assert members == [a] and g.submobjects == [a] and id(g) not in b._parents
