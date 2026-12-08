@@ -14,28 +14,21 @@ import copy
 import numpy as np
 
 from palladion.core import Node
-from palladion.expr import call_site
 
 
 def copy_node(node: Node, memo: dict) -> Node:
+    """The core's copy of `node` (`Node.copy()`: detached, unkeyed, no clips, its children
+    copied in order), each node of it recorded in `memo` against its original, so a
+    handle met again in the family (an owner's member) finds its node's copy."""
     got = memo.get(id(node))
     if got is not None:
         return got
-    new = copy.copy(node)
-    memo[id(node)] = new
-    new.key = None
-    new.parent = None
-    new.site = call_site()
-    new._props = dict(node._props)
-    new._clips = []
-    for name, v in vars(node).items():
-        if isinstance(v, np.ndarray):
-            setattr(new, name, v.copy())
-    new.children = []
-    for c in node.children:
-        child = copy_node(c, memo)
-        child.parent = new
-        new.children.append(child)
+    new = node.copy()
+    stack = [(node, new)]
+    while stack:
+        a, b = stack.pop()
+        memo[id(a)] = b
+        stack.extend(zip(a.children, b.children, strict=True))
     return new
 
 

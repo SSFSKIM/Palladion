@@ -7,7 +7,9 @@ The scan is an AST walk of every SDK source file, tests included. A name counts 
 core's when a core module defines it as an attribute of its objects (an assignment to
 `self._x`, a class attribute or method `_x`). An access `obj._x` outside the core fails
 with its file and line, unless `obj` is `self` or `cls` in a class that defines `_x`
-itself (its own attribute, which happens to share the name).
+itself (its own attribute, which happens to share the name); so do the same name given
+as a literal to `getattr`, `setattr`, `hasattr` or `delattr`, and a subscript
+`vars(obj)["_x"]` or `obj.__dict__["_x"]`.
 
 `ALLOWED` lists what has no public accessor yet, each with the accessor it waits for.
 """
@@ -21,11 +23,7 @@ PY = Path(__file__).resolve().parents[1]  # python/palladion
 CORE = PY / "core"
 
 # file (relative to python/palladion), attribute -> the accessor it waits for.
-ALLOWED = {
-    ("mobject/copying.py", "_props"): "a copy of a node (its authored properties, no clips): Node.copy() or "
-                                      "copy.copy support in the core",
-    ("mobject/copying.py", "_clips"): "the same: a copied node starts with no clips",
-}
+ALLOWED: dict[tuple[str, str], str] = {}
 
 
 def _defined(tree: ast.AST) -> set[str]:
@@ -76,11 +74,31 @@ def _hits(path: Path, core: set[str]) -> list[tuple[int, str]]:
             mine = isinstance(node.value, ast.Name) and node.value.id in ("self", "cls") and node.attr in own
             if not mine:
                 out.append((node.lineno, node.attr))
+        name, obj = _named(node)
+        if name in core and not (isinstance(obj, ast.Name) and obj.id in ("self", "cls") and name in own):
+            out.append((node.lineno, name))
         for child in ast.iter_child_nodes(node):
             visit(child, own)
 
     visit(tree, set())
     return out
+
+
+def _named(node: ast.AST) -> tuple[str | None, ast.AST | None]:
+    """An attribute named by a literal: `getattr(obj, "_x", ...)` (and setattr, hasattr,
+    delattr), `vars(obj)["_x"]`, `obj.__dict__["_x"]`."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+            and node.func.id in ("getattr", "setattr", "hasattr", "delattr") and len(node.args) >= 2 \
+            and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
+        return node.args[1].value, node.args[0]
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) \
+            and isinstance(node.slice.value, str):
+        v = node.value
+        if isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "vars" and v.args:
+            return node.slice.value, v.args[0]
+        if isinstance(v, ast.Attribute) and v.attr == "__dict__":
+            return node.slice.value, v.value
+    return None, None
 
 
 def test_the_sdk_uses_no_underscore_attribute_of_the_core() -> None:
@@ -106,5 +124,8 @@ def test_the_scan_names_what_it_finds(tmp_path) -> None:
                    "    def __init__(self):\n"
                    "        self._frame = 1\n"
                    "    def f(self, node, scene):\n"
-                   "        return self._frame, node._props, scene._intervals, node._frame\n")
-    assert _hits(src, _core_names()) == [(5, "_props"), (5, "_intervals"), (5, "_frame")]
+                   "        return self._frame, node._props, scene._intervals, node._frame\n"
+                   "    def g(self, node):\n"
+                   "        return getattr(node, '_clips', None), vars(node)['_props'], node.__dict__['_clips']\n")
+    assert _hits(src, _core_names()) == [(5, "_props"), (5, "_intervals"), (5, "_frame"), (7, "_clips"),
+                                         (7, "_props"), (7, "_clips")]
