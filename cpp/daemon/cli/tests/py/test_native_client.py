@@ -37,7 +37,7 @@ BUILD = build_id_of(DAEMON)
 
 def argv(rt, *command, sock=None, daemon=DAEMON, project="native", raw_project=None, hello=None, stall=None,
          start=None, replay=True, resources=(), zeros=(), payload_zeros=None, progress=None, progress_throw=None,
-         hold_after_throw=None, go=None, between=None, out=None, daemon_args=()):
+         hold_after_throw=None, go=None, between=None, at_stop_expiry=None, out=None, daemon_args=()):
     (rt.dir / project).mkdir(exist_ok=True)
     a = [PROBE, "--socket", str(sock or rt.socket), "--daemon", str(daemon), "--project", str(rt.dir / project)]
     for x in ("--test-jobs", "--idle-exit", "900", *daemon_args):
@@ -45,6 +45,7 @@ def argv(rt, *command, sock=None, daemon=DAEMON, project="native", raw_project=N
     for flag, v in (("--hello", hello), ("--stall", stall), ("--start", start), ("--payload-zeros", payload_zeros),
                     ("--progress", progress), ("--progress-throw", progress_throw),
                     ("--hold-after-throw", hold_after_throw), ("--go", go), ("--between", between),
+                    ("--at-stop-expiry", at_stop_expiry),
                     ("--out", out), ("--raw-project", raw_project)):
         if v is not None:
             a += [flag, str(v)]
@@ -195,7 +196,7 @@ read_frame(conn)  # Hello
 read_frame(conn)  # Submit(shutdown), pipelined
 if mode == "welcome":  # a Welcome stop may not use (argv: its build, its pid or "self"), then silence
     conn.sendall(welcome(sys.argv[4], os.getpid() if sys.argv[5] == "self" else int(sys.argv[5])))
-elif mode == "flood":  # a Welcome, then Queued frames faster than they are read, for ever
+elif mode == "flood":  # a Welcome, then Queued frames as fast as it can, for ever
     conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 << 20)
     conn.sendall(welcome(build_id, os.getpid()))
     blob = queued() * 25000
@@ -204,6 +205,27 @@ elif mode == "flood":  # a Welcome, then Queued frames faster than they are read
             conn.sendall(blob)
     except OSError:
         pass  # the client closed
+elif mode == "at-expiry":  # a Welcome, silence, then at the test's word (argv: a directory) what
+    # its `send` file says, written while the client waits at the stop's expiry: "more" fills
+    # the client's side past its drain bound; "partial" is the first bytes of a frame.
+    gate = sys.argv[4]
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+    conn.sendall(welcome(build_id, os.getpid()))
+    while not os.path.exists(os.path.join(gate, "send")):
+        time.sleep(0.001)
+    what = open(os.path.join(gate, "send")).read().strip()
+    data = queued() * (128000 // len(queued()) + 1) if what == "more" else queued()[:5]
+    conn.setblocking(False)  # what fits now, never a wait: the client is not reading
+    sent = 0
+    try:
+        while sent < len(data):
+            sent += conn.send(data[sent:sent + 16384])
+    except BlockingIOError:
+        pass
+    # Sent on a Unix socket is in the client's receive queue: there is no wire in between.
+    with open(os.path.join(gate, "sent.tmp"), "w") as f:
+        f.write(str(sent))
+    os.rename(os.path.join(gate, "sent.tmp"), os.path.join(gate, "sent"))
 while True:
     time.sleep(60)
 """
@@ -783,14 +805,41 @@ def test_stop_kills_nothing_whose_welcome_it_may_not_use(rt, build, pid, kind, t
 
 
 def test_stop_is_not_held_past_its_budget_by_a_peer_that_keeps_sending(rt):
+    # What the client finds when the budget ends depends on how far the sender got, which the
+    # scheduler decides: 64 KiB or more waiting, part of a frame, or (the sender descheduled at
+    # a frame boundary) nothing, which is a silent peer and is killed. Each is checked
+    # deterministically below; here only the bound, and that the outcome is one of those.
     with StopFake(rt, "flood") as fake:
         begun = time.monotonic()
         r = Probe(rt, "stop", 0.5, sock=fake.path).result(timeout=30)
         elapsed = time.monotonic() - begun
-        assert r["kind"] == "DaemonError" and "nothing was killed" in r["error"], r
-        assert "still sending" in r["error"] or "incomplete" in r["error"], r
-        assert fake.proc.poll() is None and not k3.kills(r["events"]), r
         assert elapsed < 20, elapsed
+        if k3.kills(r["events"]):
+            assert r["ok"] and any(e.startswith(f"killed palladiond pid {fake.proc.pid}") for e in r["events"]), r
+        else:
+            assert r["kind"] == "DaemonError" and "nothing was killed" in r["error"], r
+            assert "still sending" in r["error"] or "incomplete" in r["error"], r
+            assert fake.proc.poll() is None, r
+
+
+@pytest.mark.parametrize("send, text", [("more", "was still sending when the stop's budget ran out"),
+                                        ("partial", "to the stop is incomplete")])
+def test_what_is_waiting_when_the_stop_expires_is_named_and_kills_nothing(rt, send, text):
+    # The probe holds the client at the budget's end while the fake writes: 64 KiB or more
+    # waiting (the drain's bound reached) or part of a frame, never a scheduler's choice.
+    gate = rt.dir / f"gate-{send}"
+    gate.mkdir()
+    with StopFake(rt, "at-expiry", str(gate)) as fake:
+        p = Probe(rt, "stop", 0.3, sock=fake.path, at_stop_expiry=gate)
+        k3.wait_for((gate / "expired").exists, "the stop's budget to run out")
+        (gate / "send").write_text(send)
+        k3.wait_for((gate / "sent").exists, "the fake to write")
+        sent = int((gate / "sent").read_text())
+        assert sent > 64 << 10 if send == "more" else sent == 5, f"the fake could write only {sent} bytes"
+        (gate / "drain").touch()
+        r = p.result(timeout=30)
+        assert r["kind"] == "DaemonError" and text in r["error"] and "nothing was killed" in r["error"], r
+        assert fake.proc.poll() is None and not k3.kills(r["events"]), r
 
 
 def test_stop_kills_only_the_process_at_the_other_end_of_its_connection(rt):

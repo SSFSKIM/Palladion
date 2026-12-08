@@ -67,6 +67,10 @@ struct ClientOptions {
   /// call: the connection is closed (a queued job is withdrawn; a started one runs on
   /// unanswered), nothing is sent again, and the exception propagates.
   std::function<void(const std::string&, std::uint64_t)> progress;
+  /// Called by stop() once its budget is spent with the connection open, before it takes what
+  /// is waiting: a test's barrier, so what the peer has sent by then is the test's choice and
+  /// not the scheduler's.
+  std::function<void()> stop_expired;
   double start_timeout = 60, hello_timeout = 30, stall_timeout = 30;
   bool replay = true;
 };

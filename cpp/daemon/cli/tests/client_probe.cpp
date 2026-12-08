@@ -5,14 +5,16 @@
 //                    [--stall S] [--start S] [--no-replay] [--daemon-arg A]... [--resource TEXT]...
 //                    [--resource-zeros N]... [--payload-zeros N] [--progress DIR]
 //                    [--progress-throw queued|started] [--hold-after-throw FILE] [--go FILE]
-//                    [--between DIR] [--out FILE] COMMAND...
+//                    [--between DIR] [--at-stop-expiry DIR] [--out FILE] COMMAND...
 //   COMMAND: connect | running | stop WAIT | call JOB PAYLOAD
 //
 // --raw-project sets the project root as given, not made absolute. --progress touches
 // DIR/queued and DIR/started as the call reports them; --progress-throw throws from the
 // progress callback at that report (the probe prints kind "Interrupted"), and with
 // --hold-after-throw the probe then touches FILE.waiting and, with the client still alive,
-// waits for FILE before it exits.
+// waits for FILE before it exits. --at-stop-expiry: when a stop's budget is spent with the
+// connection open, the probe touches DIR/expired and waits for DIR/drain before the client
+// takes what is waiting.
 //
 // It waits for --go's file to exist (a barrier for races), then runs the commands in order on
 // one client; with --between, after command i (from 0) that is not the last it touches
@@ -73,7 +75,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> events;
   o.report = [&](const std::string& line) { events.push_back(line); };
   std::vector<std::vector<std::uint8_t>> resources;
-  std::filesystem::path go, progress_dir, hold_after_throw, between, out;
+  std::filesystem::path go, progress_dir, hold_after_throw, between, at_stop_expiry, out;
   std::string progress_throw;
   long long payload_zeros = -1;
   struct Interrupted {};
@@ -93,6 +95,7 @@ int main(int argc, char** argv) {
     else if (a == "--raw-project") o.roots.project = next();
     else if (a == "--hold-after-throw") hold_after_throw = next();
     else if (a == "--between") between = next();
+    else if (a == "--at-stop-expiry") at_stop_expiry = next();
     else if (a == "--out") out = next();
     else if (a == "--hello") o.hello_timeout = std::stod(next());
     else if (a == "--stall") o.stall_timeout = std::stod(next());
@@ -113,6 +116,11 @@ int main(int argc, char** argv) {
     o.progress = [&](const std::string& what, std::uint64_t) {
       if (!progress_dir.empty()) std::fclose(std::fopen((progress_dir / what).c_str(), "w"));
       if (what == progress_throw) throw Interrupted{};
+    };
+  if (!at_stop_expiry.empty())
+    o.stop_expired = [&] {
+      std::fclose(std::fopen((at_stop_expiry / "expired").c_str(), "w"));
+      while (!std::filesystem::exists(at_stop_expiry / "drain")) usleep(1000);
     };
   // The commands, each its words.
   std::vector<std::vector<std::string>> commands;
