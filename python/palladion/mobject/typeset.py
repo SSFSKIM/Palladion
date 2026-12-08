@@ -18,7 +18,11 @@ both of Manim's point sets. Difference, named: those corners are the glyphs' ext
 along the scene's axes only while the box is upright or turned by quarter turns, so a
 read of a node turned otherwise is refused (Manim reads the glyphs' outlines), until
 the provider answers for a turned box. A typeset node inside a layout container is placed by the
-layout (AD11): it is not centred, and its box is the layout's to read (V8).
+layout (AD11): it is not centred, and its box is the layout's to read (V8). Difference,
+named: Manim's glyphs are members, so a member put at the back is drawn beneath them;
+here they are one node drawn before every member, so `add_to_back` and
+`add_background_rectangle` are refused, naming the group that draws the member first,
+until V2's glyph nodes.
 """
 
 from __future__ import annotations
@@ -30,9 +34,10 @@ import numpy as np
 
 from palladion.ir import schema_fb as fb
 
-from .frame import frame_of
+from .frame import add, frame_of
 from .membership import scene_linear
 from .handle import Mobject
+from .values import is_expr
 from .vector import VectorFamily
 
 
@@ -101,6 +106,13 @@ def using_measure_provider(provider: MeasureProvider):
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 
 
+def _same(a: tuple, b: tuple) -> bool:
+    """Whether two property values are the one value: each component the same object or
+    the same number (an expression is compared by identity, as a value it holds)."""
+    return len(a) == len(b) and all(x is y or (not is_expr(x) and not is_expr(y) and x == y)
+                                    for x, y in zip(a, b, strict=True))
+
+
 class Typeset(VectorFamily, Mobject):
     """The base of `MathTex` and `Text` while each is one node (until V2's glyph nodes)."""
 
@@ -142,32 +154,64 @@ class Typeset(VectorFamily, Mobject):
             self._center_on_ink()
         return frame_of(self)
 
+    # The centring is the handle's, apart from what was authored: `_correction` holds the
+    # vector it added to the node's translation, as later edits have mapped it, with the
+    # translation the node held after the handle last wrote it. A direct assignment to the
+    # node's translation replaces the vector, so a translation that differs from the one
+    # recorded drops it; a turn or a scale assigned leaves it in the translation, where it
+    # still is. No `_correction` at all: not centred yet; None: centred, nothing to undo.
+    def _mark(self) -> tuple:
+        return tuple(self.node.translation)
+
+    def _correction_now(self):
+        """The centring vector the node's translation holds now, or None."""
+        c = self.__dict__.get("_correction")
+        if c is None:
+            return None
+        vector, t = c
+        if not _same(t, self._mark()):
+            self._correction = None
+            return None
+        return vector
+
     def _center_on_ink(self) -> None:
         """Centres the node on its ink box, once: before any edit it was given (Manim
         centres at construction), so the centring is composed beneath them. A failed
-        measurement changes nothing, and the next need asks again. The centre, in the
-        node's own coordinates, is kept (`_centring`): the centring is the handle's,
-        apart from what was authored."""
-        if "_centring" in self.__dict__:
+        measurement changes nothing, and the next need asks again."""
+        if "_correction" in self.__dict__:
             return
         x0, y0, x1, y1 = self.ink_box()
-        centre = np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
         f = frame_of(self)
-        f.edit(np.identity(3), None, -(f.M @ centre))
-        self._centring = centre
+        vector = -(f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
+        f.edit(np.identity(3), None, vector)
+        self._correction = (vector, self._mark())
 
     def _uncentre(self) -> None:
-        """Takes off the centring of `_center_on_ink`, composed beneath every edit since
-        (the node's translation holds it as `-M c` for its current linear part `M`):
-        a layout places an item by its ink box, so the item's translation is then its
-        authored offset from its slot alone, whether or not a read centred it before."""
-        centre = self.__dict__.pop("_centring", None)
-        if centre is not None:
-            f = frame_of(self)
-            f.edit(np.identity(3), None, f.M @ centre)
+        """Takes off the centring of `_center_on_ink` that the translation still holds: a
+        layout places an item by its ink box, so the item's translation is then its
+        authored offset from its slot alone, whether or not a read centred it before.
+        It reads no frame: an item never centred has nothing to take off."""
+        if "_correction" not in self.__dict__:
+            return
+        vector = self._correction_now()
+        del self._correction
+        if vector is not None:
+            t = self.node.translation
+            self.node.translation = tuple(add(t[i], -vector[i]) for i in range(3))
+
+    def _edit(self, L, about, v) -> None:
+        """A base edit composed onto the node; the centring vector maps with it."""
+        f = self._typeset_frame()
+        vector = self._correction_now()
+        f.edit(L, about, v)
+        if vector is not None:
+            self._correction = (vector if v is not None else L @ vector, self._mark())
 
     def _hand_over(self) -> None:
-        self._typeset_frame()
+        if self._in_container():
+            self._uncentre()
+        else:
+            self._center_on_ink()
 
     def _has_own_points(self) -> bool:
         return True
@@ -195,12 +239,12 @@ class Typeset(VectorFamily, Mobject):
                 "ink box): place and measure it before turning it, and turn it about an explicit about_point")
 
     def _shift_own(self, v) -> None:
-        self._typeset_frame().edit(np.identity(3), None, v)
+        self._edit(np.identity(3), None, v)
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:
             raise TypeError(f"{type(self).__name__}: a map that is not linear bends the glyphs: a warp does (C3 AD8)")
-        self._typeset_frame().edit(L, about, None)
+        self._edit(L, about, None)
 
     def get_num_points(self) -> int:
         return 4
@@ -209,16 +253,23 @@ class Typeset(VectorFamily, Mobject):
     def font_size(self) -> float:
         """Manim's: the size it was made at times its height now over its height when made
         (a turn changes it, as it changes the height); setting it scales about the
-        centre, as Manim's setter does. The height is the ink box's under the node's and
-        the owners' linear parts, which a position does not change."""
-        x0, y0, x1, y1 = self.ink_box()
+        centre, as Manim's setter does. Alone, its height is the ink box's under the
+        node's and the owners' linear parts, which a position does not change: where the
+        scene's y reads the box's y alone, the ratio is that scale and needs no box. With
+        members of its own (Manim's family), the height is the family's."""
         M = frame_of(self).M
         A = scene_linear(self)  # the owners above scale it too, on screen
-        self._refuse_turned(M)
-        ys = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]) @ (M if A is None else A @ M)[1]
+        C = M if A is None else A @ M
+        if not self._submobjects and C[1, 0] == 0:
+            return self._font_size * abs(float(C[1, 1]))
+        x0, y0, x1, y1 = self.ink_box()
         if y1 == y0:
             raise ValueError(f"{type(self).__name__} {self.node.source!r} has no height, so it has no font size to "
                              "read (Manim divides by its height when made)")
+        if self._submobjects:
+            return self._font_size * float(self.height) / (y1 - y0)
+        self._refuse_turned(M)
+        ys = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]]) @ C[1]
         return self._font_size * float(np.max(ys) - np.min(ys)) / (y1 - y0)
 
     @font_size.setter
@@ -226,6 +277,20 @@ class Typeset(VectorFamily, Mobject):
         if value <= 0:
             raise ValueError("font_size must be greater than 0.")
         self.scale(value / self.font_size)
+
+    # Manim's glyphs are the typeset mobject's members, so a member put at the back is
+    # drawn beneath them; here the glyphs are one node, drawn before every member.
+    def add_to_back(self, *mobjects):
+        raise NotImplementedError(
+            f"{type(self).__name__} {self.node.source!r}.add_to_back: its glyphs are one node until V2's glyph nodes, "
+            "drawn before its members, so a member at the back would be drawn over them: group them instead, "
+            "the member first (VGroup(member, t))")
+
+    def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
+        raise NotImplementedError(
+            f"{type(self).__name__} {self.node.source!r}.add_background_rectangle: its glyphs are one node until V2's "
+            "glyph nodes, drawn before its members, so the rectangle would be drawn over them: group them instead, "
+            "the rectangle first (VGroup(BackgroundRectangle(t), t))")
 
 
 __all__ = ["TypesetRequest", "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider",

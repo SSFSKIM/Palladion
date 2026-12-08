@@ -268,3 +268,85 @@ def test_a_gradient_across_glyphs_is_refused_before_any_paint_changes(boxes) -> 
     assert path.get_color().hex == "#FFFFFF" and t.get_color().hex == "#FFFFFF"
     t.set_color_by_gradient("#FC6255")  # one colour is no gradient
     assert t.get_color().hex == "#FC6255"
+
+
+@pytest.mark.parametrize("assign", ["translation", "scale", "angle"])
+def test_a_size_read_does_not_move_a_layout_item_after_a_direct_node_edit(assign) -> None:
+    # The centring a read gave is the vector the translation holds: an assignment to the
+    # translation replaces it, and a scale or turn assigned leaves it there to take off.
+    def handed_over(read: bool) -> tuple:
+        t = Text("x")
+        if read:
+            t.width
+        if assign == "translation":
+            t.node.translation = (3.0, 0.0, 0.0)
+        elif assign == "scale":
+            t.node.scale = (2.0, 2.0, 2.0)
+        else:
+            t.node.angle = PI / 3
+        s = Scene()
+        s.add(Flex(t))
+        s._hand_over()
+        return t.node.translation
+
+    with using_measure_provider(RecordedBoxes(default=(0, -0.25, 2, 0.75))):
+        assert np.allclose(handed_over(read=True), handed_over(read=False))
+
+
+def test_a_layout_item_never_centred_is_handed_over_without_reading_its_frame() -> None:
+    from palladion import expr as X
+
+    t = Text("ab")
+    t.node.angle = X.time()
+    s = Scene()
+    s.add(Flex(t))
+    assert s.to_wire()[:4] == b"PLDN"  # no provider asked, no frame read
+
+
+def test_an_upright_labels_font_size_needs_no_provider() -> None:
+    # Its height over its height when made is the scale along y: the ink height cancels.
+    from palladion.mobject import InWorld
+
+    previous = set_measure_provider(None)
+    try:
+        t = Text("x", font_size=48)
+        assert t.font_size == 48
+        t.node.scale = (1.0, 1.5, 1.0)
+        assert t.font_size == pytest.approx(72)
+        InWorld(t).scale(2, about_point=ORIGIN)  # an owner's scale is on screen too
+        assert t.font_size == pytest.approx(144)
+        t.node.angle = PI / 2  # a quarter turn: the height is the box's width, which needs the box
+        with pytest.raises(RuntimeError, match="set_measure_provider"):
+            t.font_size
+    finally:
+        set_measure_provider(previous)
+
+
+def test_font_size_with_members_is_the_familys_height_over_the_ink_height() -> None:
+    # Manim CE 0.20.1: Text('A') is 0.4488281 high at 48; with a unit square added (Manim's
+    # family) its font_size reads 106.94517566970516, and setting 48 scales the family back.
+    from palladion.geometry import Square
+
+    em = Text("A").node.style.font_size
+    with using_measure_provider(RecordedBoxes(default=(0.0, 0.0, 0.3 / em, 0.4488281 / em))):
+        t = Text("A")
+        assert t.font_size == pytest.approx(48)
+        t.add(Square(side_length=1))
+        assert t.height == pytest.approx(1.0)
+        assert t.font_size == pytest.approx(106.94517566970516, rel=1e-6)
+        t.font_size = 48
+        assert t.height == pytest.approx(0.4488281, rel=1e-6)
+
+
+def test_a_background_at_the_back_of_whole_node_typeset_is_refused(boxes) -> None:
+    # Manim draws it beneath the glyphs, its members; here they are one node, drawn first.
+    from palladion.geometry import BackgroundRectangle, Square
+
+    for t in (Text("label"), MathTex("a+b")):
+        with pytest.raises(NotImplementedError, match=r"VGroup\(BackgroundRectangle\(t\), t\)"):
+            t.add_background_rectangle()
+        with pytest.raises(NotImplementedError, match=r"VGroup\(member, t\)"):
+            t.add_to_back(Square())
+        assert t.submobjects == [] and not hasattr(t, "background_rectangle")
+        g = VGroup(BackgroundRectangle(t), t)  # the rewrite: the rectangle drawn first
+        assert g.family_nodes().index(g[0].node) < g.family_nodes().index(t.node)
