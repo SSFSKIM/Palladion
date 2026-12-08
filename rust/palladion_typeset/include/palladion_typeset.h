@@ -61,7 +61,9 @@
  * quotes (`` ` ' '' -- --- in \text{}, and the face's own ligatures such as ffi) and
  * the decompositions above; no character is read as markup. This holds in \text{} and
  * in text requests alike. Items of a text request name no node (it has no syntax tree);
- * items of a text run in an equation name their Char node.
+ * items of a text run in an equation name the node of their source: a character of a
+ * word its Char node, a ligature its word, other punctuation and quotes their own token
+ * (TokenComma, TokenLParen, TokenApostrophe).
  *
  * Unknown items. An item with no range of its own takes the range and node of its
  * innermost ancestor that has one, unless that ancestor is the root: then the item stays
@@ -114,7 +116,7 @@ extern "C" {
  *      - syntax trees: a nucleus with two scripts or a prime after a run (a+x_i^2,
  *        a+f'_0) is the run's atoms, then the nested attach nodes on the nucleus; a script
  *        after & or \\ has no base and is set in the new cell or row; node indices shift;
- *      - text runs in equations: each item carries its own characters' range and Char node
+ *      - text runs in equations: each item carries its own characters' range and node
  *        (it carried the run's);
  *      - \pmod's pieces, \not's stroke, \boxed's frame and a symbol passed alone as an
  *        argument (\overset{A}{\le}) carry their command's range and node (they were
@@ -123,8 +125,8 @@ extern "C" {
  *        dot 0.278 em wide; a text argument opening a line with -, +, one or more =, or a
  *        number and a full stop is set as written (it was set as a list or a heading),
  *        and so are < (read as a label), ... (an ellipsis), -? (a soft hyphen) and a -
- *        before a digit that opens a word (\text{-1}: a minus sign, now a hyphen as in
- *        TeX).
+ *        before a digit (\text{-1}, \text{a:-1}: a minus sign where Typst's markup began
+ *        a token there, a hyphen in \text{x-1}; now always the hyphen, as in TeX).
  *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
  *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
  *      A node whose flags are 0 means what a version-4 node meant, and a request that

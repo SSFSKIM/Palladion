@@ -250,6 +250,7 @@ fn a_hyphen_before_a_digit_stays_a_hyphen() {
         (r"\text{-1}", r"\text{a-b}"),
         (r"\text{x = -3}", r"\text{a-b}"),
         (r"\text{(-3)}", r"\text{a-b}"),
+        (r"\text{a:-1}", r"\text{a-b}"),
         (r"\textbf{-2}", r"\textbf{a-b}"),
     ] {
         assert_eq!(glyph(tex), glyph(control), "{tex}");
