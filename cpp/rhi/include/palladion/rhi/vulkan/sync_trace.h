@@ -29,7 +29,10 @@ struct TraceEvent {
     // dependencies a mutation may change (from 1, over barrier entries and waits, in recording order; 0: a barrier
     // towards the host, which no mutation changes). `image`: an image barrier's image (it changes the layout; from
     // UNDEFINED with `discard`).
-    uint64_t command = 0, index = 0;
+    // `step` numbers the derivation steps (from 1): each place the backend derives a barrier (before a pass, copy or
+    // clear; before, between and after an upload batch's copies; at a submission, for the host), counted whether or
+    // not it records one, so it names the logical operation a barrier belongs to.
+    uint64_t command = 0, index = 0, step = 0;
     VkPipelineStageFlags2 srcStages = 0, dstStages = 0;
     VkAccessFlags2 srcAccess = 0, dstAccess = 0;
     VkImage image = VK_NULL_HANDLE;

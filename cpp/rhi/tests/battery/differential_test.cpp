@@ -1261,9 +1261,11 @@ TEST_F(Differential, FixedSeedsGiveTheOraclesResults) {
     if (gpuNs) recordGpuTime("differential", gpuNs);
 }
 
+std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" : v.front().substr(0, 300); }
 // FD8's standing identity: the copy queue on and off give the same bytes on the fixed seeds (the copy queue is tuning,
 // outside the preset key). Where the host has no copy queue both devices run its encoders on the main queue.
 TEST_F(Differential, CopyQueueOnAndOffGiveTheSameBytes) {
+    if (!copyQueueWanted()) GTEST_SKIP() << "PALLADION_COPY_QUEUE=0: both devices would run without it";
     Window win;
     std::string bad;
     ASSERT_TRUE(seedWindow(win, bad)) << bad;
@@ -1295,7 +1297,8 @@ TEST_F(Differential, CopyQueueOnAndOffGiveTheSameBytes) {
     }
     for (int i : {0, 1})
         EXPECT_TRUE(errors[i].size() == 0 && devs[i]->errorCount() == 0)
-            << "copy queue " << (i ? "on" : "off") << ": " << devs[i]->errorCount() << " errors";
+            << "copy queue " << (i ? "on" : "off") << ": " << devs[i]->errorCount() << " errors, the first: "
+            << firstOf(errors[i].since(0));
     recordObservation("differential.copy-queue-identity",
                       std::to_string(compared) + " of " + std::to_string(win.count) + " seeds identical, copy queue " +
                           (devs[1]->caps().copyQueue ? "on" : "absent") + " against off");
@@ -1306,7 +1309,9 @@ TEST_F(Differential, CopyQueueOnAndOffGiveTheSameBytes) {
 // wide). A dispatch writes `count` words (or columns, every row) of its target from `first` (exemption.slang), so two
 // dispatches of a pass can write disjoint locations through descriptors whose ranges overlap: a report between them
 // is the shader-access heuristic's false positive, which naming the target legitimately covers.
-enum ExemptionTarget : int { kA, kB, kMip0, kMip1, kMip2 };
+// Buffers A and B; views of mips 0, 1 and 2 of one texture, and a second view of mip 1.
+enum ExemptionTarget : int { kA, kB, kMip0, kMip1, kMip2, kMip1Again, kTargets };
+uint32_t mipOf(int target) { return target == kMip1Again ? 1u : uint32_t(target - kMip0); }
 struct ControlDispatch {
     int target;
     uint32_t first, count;
@@ -1322,6 +1327,8 @@ struct ControlPass {
     // ahead of the layer's own extra properties: the label as the backend will name the pass, its device nonce read
     // from an earlier report.
     bool forgePrior = false;
+    // The pass is left open and the encoder submitted (an error), its work waited for; a new encoder follows.
+    bool submitOpen = false;
 };
 struct ExemptionRun {
     std::vector<std::string> errors;
@@ -1352,20 +1359,19 @@ ExemptionRun exemptionRun(SyncMode mode, const std::vector<ControlPass>& passes)
     Buffer* buf[2] = {};
     for (Buffer*& b : buf) b = keep(d->createBuffer({kBytes, kBufStorage, "exemption control"}));
     Texture* tex = keep(d->createTexture({Format::R32Uint, 64, 64, 1, kTexStorage, "exemption control", 3}));
-    Texture* mip[3] = {};
-    for (uint32_t k = 0; k < 3; ++k) {
+    Texture* view[kTargets] = {};
+    for (int t = kMip0; t < kTargets; ++t) {
         TextureViewDesc vd;
-        vd.baseMip = k;
+        vd.baseMip = mipOf(t);
         vd.label = "exemption control mip";
-        mip[k] = keep(d->createTextureView(tex, vd));
+        view[t] = keep(d->createTextureView(tex, vd));
     }
-    BindGroup* target[5] = {};
-    for (int t = 0; t < 5; ++t) {
-        const BindGroupEntry e[] = {t < 2 ? bindBuffer(0, buf[t]) : bindTexture(0, mip[t - 2])};
-        target[t] = keep(d->createBindGroup({l[t < 2 ? 1 : 2], e, "exemption target"}));
+    BindGroup* target[kTargets] = {};
+    for (int t = 0; t < kTargets; ++t) {
+        const BindGroupEntry e[] = {t < kMip0 ? bindBuffer(0, buf[t]) : bindTexture(0, view[t])};
+        target[t] = keep(d->createBindGroup({l[t < kMip0 ? 1 : 2], e, "exemption target"}));
     }
-    Buffer* rf[5] = {buf[0], buf[1]};
-    Texture* rfTex[5] = {nullptr, nullptr, mip[0], mip[1], mip[2]};
+    Buffer* rf[kTargets] = {buf[0], buf[1]};
     CommandEncoder* enc = d->beginCommands();
     uint32_t value = 0, named = 0;
     for (const ControlPass& p : passes) {
@@ -1414,7 +1420,7 @@ ExemptionRun exemptionRun(SyncMode mode, const std::vector<ControlPass>& passes)
         }
         std::vector<Buffer*> namedBuffers;
         std::vector<Texture*> namedTextures;
-        for (int t : p.raceFree) (t < 2 ? (void)namedBuffers.push_back(rf[t]) : namedTextures.push_back(rfTex[t]));
+        for (int t : p.raceFree) (t < kMip0 ? (void)namedBuffers.push_back(rf[t]) : namedTextures.push_back(view[t]));
         ComputePassDesc cd{gs, p.label};
         cd.raceFreeBuffers = namedBuffers;
         cd.raceFreeTextures = namedTextures;
@@ -1426,9 +1432,14 @@ ExemptionRun exemptionRun(SyncMode mode, const std::vector<ControlPass>& passes)
             c->setBindGroup(0, us[k]);
             c->setBindGroup(image ? 2 : 1, target[x.target]);
             if (image)
-                c->dispatch(x.count / 8, (64u >> (x.target - kMip0)) / 8);
+                c->dispatch(x.count / 8, (64u >> mipOf(x.target)) / 8);
             else
                 c->dispatch(x.count / 64);
+        }
+        if (p.submitOpen) {
+            d->wait(d->submit(enc));
+            enc = d->beginCommands();
+            continue;
         }
         c->end();
     }
@@ -1439,7 +1450,6 @@ ExemptionRun exemptionRun(SyncMode mode, const std::vector<ControlPass>& passes)
     out.exempted = palladion::rhi::vulkan::exemptedReports(*d);
     return out;
 }
-std::string firstOf(const std::vector<std::string>& v) { return v.empty() ? "" : v.front().substr(0, 300); }
 // Whether a hazard was reported when `command` was recorded (without barriers the uploads of the dispatches' uniforms
 // race them too, reported at the submission: those do not count).
 bool reportedAt(const std::vector<std::string>& errors, const char* command) {
@@ -1517,12 +1527,39 @@ TEST_F(Differential, ValidationExemptsOnlyWhatAPassNamedRaceFreeInsideIt) {
               1)
         << "the report across passes was exempted on a forged prior region";
     EXPECT_EQ(forgery.exempted, (Counts{{"names A", 1}}));
+    // 8. Two views of one mip, the second named: a dispatch writes mip 1 through the unnamed view, then one through
+    //    the named view. The layer reports the named view alone, so the pass's other view of that image keeps the
+    //    report an error.
+    const ExemptionRun overlap = exemptionRun(
+        SyncMode::Derived, {{"names mip 1, writes it twice", {{kMip1Again, 0, 32}, {kMip1, 0, 32}}, {kMip1}}});
+    EXPECT_TRUE(reportedAt(overlap.errors, "vkCmdDispatch")) << "a write through another view of the mip was exempted";
+    EXPECT_TRUE(overlap.exempted.empty());
+    // 9. The layer's message limit turned back on by configuration (here the environment, which overrides the
+    //    backend's setting): its last report of an id says so, and is an error.
+    setenv("VK_LAYER_ENABLE_MESSAGE_LIMIT", "true", 1);
+    const ExemptionRun limited = exemptionRun(SyncMode::Derived, {sixteenths});
+    unsetenv("VK_LAYER_ENABLE_MESSAGE_LIMIT");
+    EXPECT_TRUE(std::any_of(limited.errors.begin(), limited.errors.end(), [](const std::string& e) {
+        return e.find("duplicate_message_limit") != std::string::npos;
+    })) << "the limit's last report was exempted";
+    // 10. A pass that names A is left open at submit (an error); on the next encoder, which may record into the same
+    //     pooled command buffer, an unnamed pass writes A's halves: its report is an error.
+    ControlPass open{"names A, left open", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {kA}};
+    open.submitOpen = true;
+    const ExemptionRun reused =
+        exemptionRun(SyncMode::Derived, {open, {"writes A", {{kA, 0, kHalf}, {kA, kHalf, kHalf}}, {}}});
+    EXPECT_TRUE(std::any_of(reused.errors.begin(), reused.errors.end(),
+                            [](const std::string& e) { return e.find("still open") != std::string::npos; }));
+    EXPECT_TRUE(reportedAt(reused.errors, "vkCmdDispatch")) << "the next encoder's in-pass report was exempted";
+    EXPECT_EQ(reused.exempted, (Counts{{"names A, left open", 1}}));
     recordObservation("sync-validation.exemption",
                       "errors: named " + std::to_string(named.errors.size()) + ", across " +
                           std::to_string(across.errors.size()) + ", other " + std::to_string(other.errors.size()) +
                           ", quota " + std::to_string(quota.errors.size()) + ", mips " +
                           std::to_string(mips.errors.size()) + ", native " + std::to_string(impostor.errors.size()) +
-                          ", forged " + std::to_string(forgery.errors.size()));
+                          ", forged " + std::to_string(forgery.errors.size()) + ", overlap " +
+                          std::to_string(overlap.errors.size()) + ", limited " + std::to_string(limited.errors.size()) +
+                          ", reused " + std::to_string(reused.errors.size()));
 }
 
 // Synchronisation validation is on, and sees what shaders access through descriptors, at record time and at submit
@@ -1662,39 +1699,39 @@ std::string violationClass(const mutants::sc::Violation& v) {
     return std::string(v.cls == mutants::sc::Violation::Transition ? "transition " : "") + kinds[v.kind] +
            (v.unordered ? "" : " (not visible)");
 }
-// What a dependency is, independently of the number a run gives it: the barrier command (numbered in the run) and the
-// entry's place in it, or the batch (numbered in the run) and the queue it waits on; and the dependency as derived.
+// What a dependency is, independently of the number a run gives it. A barrier entry: the derivation step it belongs
+// to (counted whether or not the step records a barrier, so a step that a completion emptied keeps its number), its
+// image, and its masks as derived, with how many entries of that step came before it alike. A wait: the batch that
+// waits (its serial), the queue it waits on, the batch it waits for (that queue's serial), and its stages as derived.
 struct Dependency {
     bool wait = false;
-    uint64_t at = 0, place = 0;
+    uint64_t at = 0, on = 0, of = 0;  // barrier: step, image, same entries before; wait: batch, queue, waited batch
     std::array<uint64_t, 4> masks{};
-    bool image = false, discard = false;
+    bool discard = false;
     bool operator==(const Dependency&) const = default;
 };
 // Each numbered dependency of a run's trace.
 std::map<uint64_t, Dependency> dependenciesOf(const std::vector<mutants::Record>& records) {
     using palladion::rhi::vulkan::TraceEvent;
     std::map<uint64_t, Dependency> out;
-    std::map<uint64_t, uint64_t> commands;  // the backend's barrier command number: its rank in the run, entries
-    uint64_t submits = 0;
+    std::vector<Dependency> seen;  // the barrier entries so far (their `of` not yet set)
     for (const mutants::Record& r : records) {
         if (r.unit) continue;
         const TraceEvent& e = r.event;
         if (e.kind == TraceEvent::Barrier) {
-            if (!commands.count(e.command)) commands[e.command] = 0;
-            const uint64_t place = commands[e.command]++;
-            if (e.index)
-                out[e.index] = {false,
-                                uint64_t(std::distance(commands.begin(), commands.find(e.command))),
-                                place,
-                                {e.derivedSrcStages, e.derivedSrcAccess, e.derivedDstStages, e.derivedDstAccess},
-                                e.image != VK_NULL_HANDLE,
-                                e.discard};
+            Dependency d{false,
+                         e.step,
+                         uint64_t(e.image),
+                         0,
+                         {e.derivedSrcStages, e.derivedSrcAccess, e.derivedDstStages, e.derivedDstAccess},
+                         e.discard};
+            d.of = uint64_t(std::count(seen.begin(), seen.end(), d));
+            seen.push_back({d.wait, d.at, d.on, 0, d.masks, d.discard});
+            if (e.index) out[e.index] = d;
         }
-        if (e.kind == TraceEvent::Submit) {
-            ++submits;
-            for (const TraceEvent::Wait& w : e.waits) out[w.index] = {true, submits, w.queue, {w.derived, 0, 0, 0}};
-        }
+        if (e.kind == TraceEvent::Submit)
+            for (const TraceEvent::Wait& w : e.waits)
+                out[w.index] = {true, e.serial, w.queue, w.value, {w.derived, 0, 0, 0}, false};
     }
     return out;
 }
@@ -1702,9 +1739,10 @@ std::string describe(const Dependency& d) {
     char m[96];
     std::snprintf(m, sizeof m, "%llx/%llx/%llx/%llx", (unsigned long long)d.masks[0], (unsigned long long)d.masks[1],
                   (unsigned long long)d.masks[2], (unsigned long long)d.masks[3]);
-    return (d.wait ? "the wait of batch " + std::to_string(d.at) + " on queue " + std::to_string(d.place)
-                   : "entry " + std::to_string(d.place) + " of barrier " + std::to_string(d.at) +
-                         (d.image ? (d.discard ? " (image, discards)" : " (image)") : "")) +
+    return (d.wait ? "the wait of batch " + std::to_string(d.at) + " on queue " + std::to_string(d.on) +
+                         " for its batch " + std::to_string(d.of)
+                   : "an entry of step " + std::to_string(d.at) + (d.on ? " (image" : " (memory") +
+                         (d.discard ? ", discards" : "") + ", " + std::to_string(d.of) + " alike before)") +
            ", masks " + m;
 }
 struct Mutant {
@@ -1745,6 +1783,36 @@ std::vector<Mutant> mutantsOf(const std::vector<mutants::Record>& records) {
             }
     }
     return out;
+}
+
+// A replay verifies only on the dependency the mutant was drawn on: when a completion empties a step, the next
+// step's barrier takes its number (and, of the emitted barriers, its rank) with the same masks, and is not that
+// dependency; nor is a wait, by the same batch with the same stages, for another batch.
+TEST(DifferentialReplay, IsVerifiedOnTheLogicalDependencyOnly) {
+    using palladion::rhi::vulkan::TraceEvent;
+    auto barrier = [](uint64_t index, uint64_t step) {
+        mutants::Record r;
+        r.event.kind = TraceEvent::Barrier;
+        r.event.command = step, r.event.index = index, r.event.step = step;
+        r.event.derivedSrcStages = r.event.srcStages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        r.event.derivedDstStages = r.event.dstStages = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        return r;
+    };
+    auto submit = [](uint64_t index, SubmitSerial serial, SubmitSerial waited) {
+        mutants::Record r;
+        r.event.kind = TraceEvent::Submit;
+        r.event.serial = serial;
+        r.event.waits.push_back({1, waited, VK_PIPELINE_STAGE_2_TRANSFER_BIT, index, false,
+                                 VK_PIPELINE_STAGE_2_TRANSFER_BIT});
+        return r;
+    };
+    const auto base = dependenciesOf({barrier(1, 1), barrier(2, 2), submit(3, 5, 3)});
+    const auto replay = dependenciesOf({barrier(1, 2), submit(2, 5, 3)});  // step 1 emptied
+    EXPECT_FALSE(replay.at(1) == base.at(1)) << describe(replay.at(1)) << " certified as " << describe(base.at(1));
+    EXPECT_TRUE(replay.at(1) == base.at(2));
+    EXPECT_TRUE(replay.at(2) == base.at(3));
+    const auto other = dependenciesOf({barrier(1, 1), barrier(2, 2), submit(3, 5, 4)});  // waits for another batch
+    EXPECT_FALSE(other.at(3) == base.at(3));
 }
 
 class DifferentialMutants : public Case {};

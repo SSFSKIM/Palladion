@@ -372,9 +372,12 @@ public:
     std::deque<std::string> raceFreeOrder;
     std::map<VkCommandBuffer, std::string> activeLabel;
     std::map<std::string, uint32_t> exempted;  // per pass label: reports counted, not errors
-    // Opens a pass's label when it names resources (and validation can use it); whether it did.
+    // Opens a pass's label when it names resources (and validation can use it); whether it did. `bound`: every
+    // texture or view the pass binds or attaches. A named view counts only when every view of its image the pass
+    // binds is named: the layer reports a hazard on the current access's view alone, so an unnamed view of the same
+    // texels could otherwise race under a named one's report.
     bool beginPassLabel(VkCommandBuffer cmd, const char* label, std::span<Buffer* const> buffers,
-                        std::span<Texture* const> textures);
+                        std::span<Texture* const> textures, std::span<Texture* const> bound);
     void endPassLabel(VkCommandBuffer cmd);
     // Whether a validation report is exempt: a synchronisation hazard reported on a command buffer whose open RHI
     // pass is the one label of the report, whose prior access lies in that same pass instance (the
@@ -426,12 +429,13 @@ public:
     SubmitSerial lastSerial = 0;                // guarded by serialMutex once submitted
     std::atomic<SubmitSerial> completedSerial{0};  // every submission up to it has completed
     // Test-only (vulkan/sync_trace.h): the trace and its mutant; `traced` numbers the dependencies a mutation may
-    // change, `barrierCommands` the vkCmdPipelineBarrier2 commands, since the trace was set.
+    // change, `barrierCommands` the vkCmdPipelineBarrier2 commands, `steps` the derivation steps (sync_trace.h), since
+    // the trace was set.
     // It is set (setSyncTrace) only while nothing records or submits; the completion thread reads it, and reports
     // only under traceMutex, which setSyncTrace holds.
     std::atomic<vulkan::SyncTrace*> trace{nullptr};
     std::mutex traceMutex;
-    uint64_t traced = 0, barrierCommands = 0;
+    uint64_t traced = 0, barrierCommands = 0, steps = 0;
     void emit(const vulkan::TraceEvent& e) {
         std::lock_guard lock(traceMutex);
         vulkan::SyncTrace* t = trace.load();
@@ -838,7 +842,8 @@ bool VkDev::init(const DeviceOptions& opt) {
     // (K2.e; C1's ruling: on wherever synchronisation validation is).
     // Its message properties name the prior access's debug region, which the in-pass exemption reads (exemptReport).
     // And the layer's limit of ten reports per message id is off: exempt reports would use up the reports a real
-    // hazard of the same id needs, before the callback sees it (the error sink limits what it prints).
+    // hazard of the same id needs, before the callback sees it (the error sink limits what it prints). Should
+    // configuration turn it back on, the report that says so is never exempt (exemptReport).
     const VkBool32 on = VK_TRUE, off = VK_FALSE;
     const VkLayerSettingEXT settings[] = {
         {"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
@@ -1209,11 +1214,16 @@ bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysi
 }
 
 bool VkDev::beginPassLabel(VkCommandBuffer cmd, const char* label, std::span<Buffer* const> buffers,
-                           std::span<Texture* const> textures) {
+                           std::span<Texture* const> textures, std::span<Texture* const> bound) {
     if (!beginLabel || (buffers.empty() && textures.empty())) return false;
     std::vector<uint64_t> handles;
     for (Buffer* b : buffers) handles.push_back(uint64_t(static_cast<VkBuf*>(b)->buffer));
-    for (Texture* t : textures) handles.push_back(uint64_t(static_cast<VkTex*>(t)->view));  // the view it binds
+    for (Texture* t : textures) {  // the view it binds, unless the pass binds another view of its image unnamed
+        const bool alone = std::none_of(bound.begin(), bound.end(), [&](Texture* b) {
+            return rootOf(b) == rootOf(t) && std::find(textures.begin(), textures.end(), b) == textures.end();
+        });
+        if (alone) handles.push_back(uint64_t(static_cast<VkTex*>(t)->view));
+    }
     std::string name, pass = label ? label : "";
     // The layer joins nested regions with "::" and gives its properties a line each.
     for (char& c : pass) c = c == ':' ? '.' : c == '\n' || c == '\r' ? ' ' : c;
@@ -1244,6 +1254,9 @@ bool VkDev::exemptReport(const VkDebugUtilsMessengerCallbackDataEXT& data) {
     if (!beginLabel || !data.pMessage || !data.pMessageIdName ||
         std::string_view(data.pMessageIdName).rfind("SYNC-HAZARD-", 0) != 0)
         return false;
+    // The layer's last report of an id under its message limit, which configuration (the environment, a settings
+    // file) can turn back on over ours: an error, so a run whose later reports were dropped cannot look clean.
+    if (std::string_view(data.pMessage).find("duplicate_message_limit") != std::string_view::npos) return false;
     // The report's own label: exactly one, the backend's (no other label nests inside an RHI pass).
     if (data.cmdBufLabelCount != 1 || !data.pCmdBufLabels[0].pLabelName) return false;
     const std::string current = data.pCmdBufLabels[0].pLabelName;
@@ -2042,6 +2055,7 @@ void mutate(B& b, const vulkan::SyncTrace& t) {
 }  // namespace
 
 void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImageMemoryBarrier2> extraImages) {
+    const uint64_t step = trace.load() ? ++steps : 0;  // test-only: counted whether or not a barrier is recorded
     if (!d.barrier() && extraImages.empty()) return;
     const bool drop = sync == SyncMode::DropBarriers;
     std::vector<VkMemoryBarrier2> memory;
@@ -2073,7 +2087,7 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
                           VkImage image, bool discard) {
             vulkan::TraceEvent e;
             e.kind = vulkan::TraceEvent::Barrier;
-            e.cmd = cmd, e.command = command, e.index = index, e.mutated = mutated;
+            e.cmd = cmd, e.command = command, e.index = index, e.step = step, e.mutated = mutated;
             e.srcStages = b.srcStageMask, e.srcAccess = b.srcAccessMask;
             e.dstStages = b.dstStageMask, e.dstAccess = b.dstAccessMask;
             e.derivedSrcStages = derived[0], e.derivedSrcAccess = derived[1];
@@ -2168,6 +2182,8 @@ bool VkDev::recordUploads(CmdPool& pool) {
             Derived intra;
             intra.add(oracle() ? Dependency{kUseCopy, kAccTransferWrite, kUseCopy, kAccTransferWrite} : u.after);
             record(cmd, intra);
+        } else if (!oracle()) {
+            record(cmd, {});  // a derivation step all the same (the trace's numbering)
         }
         if (trace.load()) {
             vulkan::TraceEvent e;
@@ -2310,6 +2326,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     if (e->rules.active()) {
         errors.report("submit with pass '%s' still open", e->rules.label());
         if (e->rendering) vkCmdEndRendering(e->cmd);
+        if (e->labelled) endPassLabel(e->cmd), e->labelled = false;
         e->rendering = false;
         e->np.open = false;
         e->rules.end();
@@ -2319,12 +2336,13 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         fullBarrier(e->cmd, kAllStages, kAllAccess, kAllStages | VK_PIPELINE_STAGE_2_HOST_BIT,
                     kAllAccess | VK_ACCESS_2_HOST_READ_BIT);
         tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
-    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, 0, {}); d.srcStages) {
+    } else {
         // What it wrote into host-readable buffers is visible to mapRead once it completed.
         Derived host;
-        host.add(d);
-        record(e->cmd, host);
-        tally([](SyncCounters& k) { ++k.hostBarriers; });
+        const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, 0, {});
+        if (d.srcStages) host.add(d);
+        record(e->cmd, host);  // a derivation step even when empty (the trace's numbering)
+        if (d.srcStages) tally([](SyncCounters& k) { ++k.hostBarriers; });
     }
     VK_CHECK(vkEndCommandBuffer(e->cmd));
 
@@ -2503,6 +2521,18 @@ void VkEnc::oracleBarrier(const char* what) {
     dev->counters.layoutTransitions += images.size();
 }
 
+namespace {
+// Every texture or view the groups bind (the in-pass exemption's, VkDev::beginPassLabel).
+std::vector<Texture*> boundTextures(std::span<BindGroup* const> groups) {
+    std::vector<Texture*> out;
+    for (BindGroup* g : groups)
+        if (g)
+            for (const GroupResource& r : static_cast<const GroupBase*>(g)->resources)
+                if (r.texture) out.push_back(r.texture);
+    return out;
+}
+}  // namespace
+
 RenderPass* VkEnc::beginRenderPass(const RenderPassDesc& d) {
     if (!outsidePass("beginRenderPass") || !passAllowed("beginRenderPass")) return nullptr;
     const uint32_t before = errors().count();
@@ -2563,7 +2593,12 @@ RenderPass* VkEnc::beginRenderPass(const RenderPassDesc& d) {
     ri.colorAttachmentCount = uint32_t(std::min<size_t>(d.color.size(), 8));
     ri.pColorAttachments = colors;
     ri.pDepthAttachment = d.depth.texture ? &depth : nullptr;
-    labelled = dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures);
+    if (!d.raceFreeBuffers.empty() || !d.raceFreeTextures.empty()) {
+        std::vector<Texture*> bound = boundTextures(d.bindGroups);
+        for (const ColorAttachment& c : d.color) bound.push_back(c.texture), bound.push_back(c.resolveTarget);
+        bound.push_back(d.depth.texture);
+        labelled = dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures, bound);
+    }
     vkCmdBeginRendering(cmd, &ri);
     rendering = true;
     rp.pipe = nullptr;
@@ -2589,7 +2624,9 @@ ComputePass* VkEnc::beginComputePass(const ComputePassDesc& d) {
     }
     markTablesSynced(d.bindGroups, kStageCompute);
     cp.pipe = nullptr;
-    labelled = dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures);
+    if (!d.raceFreeBuffers.empty() || !d.raceFreeTextures.empty())
+        labelled =
+            dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures, boundTextures(d.bindGroups));
     return &cp;
 }
 
@@ -2833,7 +2870,7 @@ void setSyncTrace(Device& d, SyncTrace* t) {
     auto& x = static_cast<VkDev&>(d);
     std::lock_guard lock(x.traceMutex);
     x.trace = t;
-    x.traced = x.barrierCommands = 0;
+    x.traced = x.barrierCommands = x.steps = 0;
 }
 std::map<std::string, uint32_t> exemptedReports(Device& d) {
     auto& x = static_cast<VkDev&>(d);
