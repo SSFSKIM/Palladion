@@ -337,3 +337,51 @@ def test_live_reads_are_expressions_and_live_edits_are_refused() -> None:
         sq.live.shift(C.UP)
     with pytest.raises(TypeError, match="live"):
         sq.live.set_color(RED)
+
+
+# -- the engine evaluates the clips as the model does --------------------------------------------
+def _affine(draw) -> np.ndarray:
+    import struct
+
+    m = [struct.unpack(">f", bytes.fromhex(v.removeprefix("f32:")))[0] for v in draw["transform"]["m"]]
+    return np.array([[m[0], m[2], m[4]], [m[1], m[3], m[5]], [0.0, 0.0, 1.0]])
+
+
+def _engine_points(pld_ir, frame: int, local: np.ndarray) -> np.ndarray:
+    import json
+    import subprocess
+
+    out = subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / "scene.pldn"), "--frame", str(frame)],
+                         capture_output=True, text=True, check=True)
+    (draw,) = json.loads(out.stdout)["overlay"]["steps"][0]["draws"]
+    h = np.c_[local[:, :2], np.ones(len(local))]
+    return (h @ _affine(draw).T)[:, :2]
+
+
+def test_the_engine_evaluates_a_chain_of_changes_as_the_model_does(pld_ir) -> None:
+    sq = square(at=(1.0, 0.5))
+    sq.set_fill(RED, opacity=1.0).set_stroke(width=0)
+    other = square(at=(-3.0, -2.0)).set_stroke(opacity=0.0)  # read, not drawn
+    anims = [sq.animate.scale(2), sq.animate(run_time=0.5).rotate(math.pi / 3).shift(C.LEFT),
+             sq.animate(rate_func=linear).next_to(other, C.UP)]
+    s = TL.Scene(fps=30)
+    s.add(other, sq)
+    for k, a in enumerate(anims):
+        a.key = f"a{k}"
+    s.timeline = TL.Sequential(*anims)
+    p = pld_ir.build(s)
+    if "SCHEMA_MEMBER_UNIMPLEMENTED" in p.stderr:
+        pytest.skip("this pld-ir predates V1 M3's progress clips and captured reads")
+    assert p.returncode == 0, p.stderr
+    pl = Played(s, "a0", "a1", "a2").watch(sq, other)
+    local = pl.local[id(sq)]
+    # the engine's draw maps path-local points to frame units: one affine map V of the
+    # scene's, found at frame 0, carries the model's points onto the engine's at every frame
+    model0 = pl.points(sq, 0)[:, :2]
+    eng0 = _engine_points(pld_ir, 0, local)
+    X = np.c_[model0, np.ones(len(model0))]
+    V, *_ = np.linalg.lstsq(X, eng0, rcond=None)
+    for frame in (7, 15, 30, 38, 45, 52, 60, 75):
+        got = _engine_points(pld_ir, frame, local)
+        want = np.c_[pl.points(sq, frame)[:, :2], np.ones(len(local))] @ V
+        np.testing.assert_allclose(got, want, atol=2e-4, err_msg=f"frame {frame}")
