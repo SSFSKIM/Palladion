@@ -20,10 +20,11 @@ def test_add_background_rectangle_equals_manims(case) -> None:
     run_case(case)
 
 
-@pytest.mark.xfail(strict=False, reason="needs #62 (V6 equations)")
+@pytest.mark.xfail(strict=False, reason="needs #62 (V6 equations) and V2's glyph nodes; refused until then")
 def test_an_equations_background_rectangle_goes_into_the_equation() -> None:
     # Manim adds it to the equation's own members, behind its glyphs (add_to_back); with
-    # V6's equations a mobject added to one is drawn in its frame, under its node.
+    # V6's equations a mobject added to one is drawn in its frame, under its node, and
+    # with V2's glyph nodes it can be drawn before them.
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))):
         eq = MathTex("a+b").shift((1.0, 0.5, 0.0))
         center, width = eq.get_center(), eq.width
@@ -31,3 +32,22 @@ def test_an_equations_background_rectangle_goes_into_the_equation() -> None:
         rect = eq.background_rectangle
         assert eq.submobjects[0] is rect and rect.node.parent is eq.node
         assert np.allclose(rect.get_center(), center) and rect.width == pytest.approx(width)
+
+
+def test_a_background_rectangle_is_placed_in_its_owners_frame() -> None:
+    # Made around where the mobject is on screen; as a member its points are its owner's.
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+    from palladion.theme import ORIGIN, RIGHT, UP
+
+    w = InWorld(Square()).shift(2 * RIGHT)
+    w.add_background_rectangle()
+    assert np.allclose(w.background_rectangle.get_center(), 2 * RIGHT)
+    assert np.allclose(w.background_rectangle.get_center(), w[1].get_center())
+
+    sq = Square()
+    InWorld(sq).scale(2, about_point=ORIGIN).shift(UP)
+    center, width = sq.get_center(), sq.width
+    sq.add_background_rectangle(buff=0.5)
+    rect = sq.background_rectangle
+    assert np.allclose(rect.get_center(), center) and rect.width == pytest.approx(width + 1.0)

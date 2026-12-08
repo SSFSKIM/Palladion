@@ -672,11 +672,23 @@ class Placement:
         """Manim's: a `BackgroundRectangle` around this mobject, kept as
         `background_rectangle` and added behind the other members (`add_to_back`); its
         paint order among this mobject's own points is Manim's too (the mobject's own
-        path, then the rectangle)."""
+        path, then the rectangle). The rectangle is made around where this mobject is
+        on screen, so once a member it is put back there, in the coordinates of the owner
+        that now holds it (a member's points are its owner's)."""
         from palladion.geometry import BackgroundRectangle
 
-        self.background_rectangle = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
-        self.add_to_back(self.background_rectangle)
+        from .membership import owner_of
+
+        rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
+        corners = rect.points
+        self.add_to_back(rect)
+        if owner_of(rect) is not None:
+            try:
+                rect._set_points(rect._local_array(corners))
+            except BaseException:
+                self.remove(rect)
+                raise
+        self.background_rectangle = rect
         return self
 
     def set(self, **kwargs) -> Placement:
