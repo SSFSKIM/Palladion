@@ -116,7 +116,8 @@ requirements and never relaxes a plan.
 - `examples` runs every scene in `examples/SUPPORTED` as
   `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
   not a job.
-- A timed job takes the machine's measurement lock (`~/locks/measure`) and records the load average.
+- A timed job takes the machine's measurement lock and records the load average. The mini's is
+  `lockf -k -t <seconds> ~/locks/measure.lock <command>`; the L4's is `flock ~/locks/measure <command>`.
 
 ## Landing
 
