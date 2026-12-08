@@ -26,9 +26,14 @@
 // wall_ms_per_frame over the measured frames; the frame judged is then the last pipelined one. Rendering with and
 // without timestamps there shows what writing them costs a frame. FrameOptions::profile writes a pair around each
 // composite pass too, on Vulkan; --frame-pair leaves it off and brackets each pipelined frame with a pair of the tool's
-// own instead, a submission of one timestamp before the frame and one after (each orders its queue, rhi.h), so the
-// cost is that of one pair a frame (plus two small submissions); the line adds frame_pair_med, the median over the
-// measured frames of the interval between them (ns).
+// own instead: a submission of one timestamp before the frame and one after (each orders its queue, rhi.h). With
+// --no-timestamps as well, the two submissions are made and write nothing: the control, which keeps everything but
+// the timestamps the same (the frame's uploads included: on Metal a submission in flight makes the frame stage its
+// uniforms instead of writing them in place), so the difference between the two is the timestamps alone. The line
+// then adds frame_pair_med, the median over the measured frames of the interval from the first timestamp's write to
+// the second's (ns): the frame's GPU work, and any time the GPU waited for the CPU to submit the frame after the first
+// was written; a frame that finish() re-rendered after a pool overflow (FrameStats::renders > 1) re-renders outside
+// the pair, so its interval is dropped, and frame_pair_dropped counts them.
 //
 // To compare rules, build it in each tree and alternate runs under the measurement lock at a quiet moment (`flock
 // ~/locks/measure build/release/bin/pld-frame-measure f12` on the L4), recording the load beside each run; compare the
@@ -103,7 +108,7 @@ int main(int argc, char** argv) {
             names.push_back(a);
         }
     }
-    if (reps < 1 || warm < 0 || (framePair && (!pipelined || !stamp))) return usage();
+    if (reps < 1 || warm < 0 || (framePair && !pipelined)) return usage();
     rhi::DeviceOptions o;
     o.validation = validation;
     uint32_t errors = 0;
@@ -143,6 +148,7 @@ int main(int argc, char** argv) {
             double wallMs = 0;
             fr::CpuFrame judged;  // with --pipelined, the last pipelined frame, read back outside the timed interval
             std::vector<unsigned long long> pairNs;  // --frame-pair
+            int pairDropped = 0;
             if (pipelined) {
                 struct InFlight {
                     fr::Ticket t;
@@ -151,12 +157,14 @@ int main(int argc, char** argv) {
                 auto stampAlone = [&]() -> rhi::SubmitSerial {
                     if (!framePair) return 0;
                     rhi::CommandEncoder* e = dev.beginCommands();
-                    e->writeTimestamp();
+                    if (stamp) e->writeTimestamp();
                     return dev.submit(e);
                 };
                 auto finishOne = [&](std::deque<InFlight>& q) {
                     out = r.finish(q.front().t);
-                    if (framePair) {
+                    if (framePair && stamp && out.stats.renders > 1) {
+                        ++pairDropped;
+                    } else if (framePair && stamp) {
                         dev.wait(q.front().after);
                         uint64_t a = 0, b = 0;
                         if (dev.readTimestamps(q.front().before, {&a, 1}) &&
@@ -208,9 +216,10 @@ int main(int argc, char** argv) {
                         (k1.hostBarriers - k0.hostBarriers) / n);
             for (size_t i = 0; i < ns.size(); ++i) std::printf("%s%s", i ? "," : "", ts(ns[i]).c_str());
             if (pipelined) std::printf(" slots=%d wall_ms_per_frame=%.3f", pipelined, wallMs);
-            if (framePair) {
+            if (framePair && stamp) {
                 std::sort(pairNs.begin(), pairNs.end());
-                std::printf(" frame_pair_med=%s", pairNs.empty() ? "na" : std::to_string(pairNs[pairNs.size() / 2]).c_str());
+                std::printf(" frame_pair_med=%s frame_pair_dropped=%d",
+                            pairNs.empty() ? "na" : std::to_string(pairNs[pairNs.size() / 2]).c_str(), pairDropped);
             }
             std::printf("\n");
             fr::CpuFrame f = pipelined ? std::move(judged) : r.read(out);

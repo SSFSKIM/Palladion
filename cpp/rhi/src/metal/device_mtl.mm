@@ -58,6 +58,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
@@ -296,6 +297,25 @@ struct MtlCPass final : ComputePass {
     void end() override;
 };
 
+// The distinct labels of a submission's passes, as far as they fit, for its GPU errors: a fixed buffer, so naming
+// them allocates nothing on the submission's path.
+struct PassNames {
+    std::array<char, 160> text{};  // "a, b, c", NUL-terminated
+    bool more = false;             // a label did not fit
+    void add(const char* label) {
+        if (!label || !*label) return;
+        const size_t n = std::strlen(label), used = std::strlen(text.data());
+        for (const char* p = text.data(); (p = std::strstr(p, label)); p += n)
+            if ((p == text.data() || p[-1] == ' ') && (p[n] == ',' || p[n] == 0)) return;  // already there
+        if (used + (used ? 2 : 0) + n + 1 > text.size()) {
+            more = true;
+            return;
+        }
+        if (used) std::memcpy(text.data() + used, ", ", 2);
+        std::memcpy(text.data() + used + (used ? 2 : 0), label, n + 1);
+    }
+};
+
 struct MtlEnc final : CommandEncoder {
     MtlDev* dev = nullptr;
     uint64_t encoderId = 0;  // also its batch (detail::derive)
@@ -309,14 +329,9 @@ struct MtlEnc final : CommandEncoder {
     std::vector<uint32_t> timestamps;  // their entries, heap * kHeapEntries + index, in writeTimestamp order
     uint32_t timestampCount = 0;
     std::vector<id<MTL4CommandBuffer>> ended;  // command buffers a timestamp ended, in order, before `cmd`
-    std::vector<std::string> labels;           // the first passes' labels, for GPU errors
+    PassNames passNames;                       // for GPU errors
+    void noteLabel(const char* label) { passNames.add(label); }
     std::vector<Buffer*> readbackWrites;       // detail::noteReadbackWrites
-    bool moreLabels = false;
-    void noteLabel(const char* label) {
-        if (!label || !*label || std::find(labels.begin(), labels.end(), label) != labels.end()) return;
-        if (labels.size() < 6) labels.emplace_back(label);
-        else moreLabels = true;
-    }
     std::vector<MtlTex*> handedOff;  // stamped with the serial at submit
     std::vector<MtlTex*> takenBack;  // reacquiring until submitted
 
@@ -555,7 +570,7 @@ public:
         collect();
         // A device that never submitted is awaited too: Metal's submission queue can still hold its command queue (an
         // open pass's device, measured at load). Its counts settle within a few microseconds, 0.7 ms with a pass open.
-        if (!apiValidation) awaitMetalsReleases(abandonedCmd, abandonedAllocator);
+        if (!apiValidation) awaitMetalsReleases(abandonedCmd, abandonedAllocator, CFIndex(abandonedEnded.count));
         if (serializer && !cachePath.empty()) {
             // Written beside, then moved over the old archive: a reader never sees half of one.
             NSString* tmp = [NSString stringWithFormat:@"%s.%d.tmp", cachePath.c_str(), getpid()];
@@ -585,14 +600,15 @@ public:
     // shader validation the layer's own holds on the allocators, which never drop, would spend the whole bound), so
     // there it is not awaited and the race remains.
     void awaitMetalsReleases(__unsafe_unretained id<MTL4CommandBuffer> abandonedCmd,
-                             __unsafe_unretained id<MTL4CommandAllocator> abandonedAllocator) {
+                             __unsafe_unretained id<MTL4CommandAllocator> abandonedAllocator, CFIndex abandonedEnded) {
         auto count = [](__unsafe_unretained id o) { return o ? CFGetRetainCount((__bridge CFTypeRef)o) : CFIndex(0); };
         auto held = [&] {
             if (count(queue) > 1 || count(residency) > (queue ? 2 : 1)) return true;
             for (size_t i = 0; i < freeAllocators.size(); ++i)
                 if (count(freeAllocators[i]) > 1) return true;
-            // The destructor's reference, and the abandoned command buffer's.
-            return count(abandonedAllocator) > (abandonedCmd ? 2 : 1);
+            // The destructor's reference, the abandoned command buffer's, and those of the command buffers its
+            // timestamps ended (each ended, never committed).
+            return count(abandonedAllocator) > (abandonedCmd ? 2 : 1) + abandonedEnded;
         };
         const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (held() && std::chrono::steady_clock::now() < until)
@@ -609,7 +625,6 @@ public:
         std::condition_variable cv;
         SubmitSerial through = 0;                     // every serial up to this one has reported
         std::set<SubmitSerial> early;                 // reported, beyond `through`
-        std::map<SubmitSerial, uint32_t> remaining;   // commits of a submission still to report
         std::vector<std::string> gpuErrors;           // not yet passed to `errors`
         std::map<SubmitSerial, std::string> failed;   // the submissions that failed, with their first error
         std::set<SubmitSerial> injected;              // testing::failSubmission, not yet reported
@@ -1468,7 +1483,8 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     }
     [e->cmd endCommandBuffer];
     const SubmitSerial serial = ++lastSerial;
-    std::vector<id<MTL4CommandBuffer>> cmds;  // the next commit's
+    id<MTL4CommandBuffer> cmds[2];  // the next commit's: the uploads' and one of the encoder's
+    NSUInteger count = 0;
     id<MTL4CommandAllocator> uploadAllocator = nil;
     if (!uploads.empty()) {
         if (!freeAllocators.empty()) {
@@ -1541,7 +1557,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         uploads.clear();
         uploadBatch = 0;
         uploadSync = {};
-        cmds.push_back(uc);
+        cmds[count++] = uc;
         freeCommandBuffers.push_back(uc);
         for (Chunk& c : chunks) {
             c.serial = serial;
@@ -1553,50 +1569,52 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         [residency commit];
         residencyDirty = false;
     }
-    std::string what = "submission " + std::to_string(serial);
-    for (size_t i = 0; i < e->labels.size(); ++i) what += (i ? ", " : " (passes ") + e->labels[i];
-    if (!e->labels.empty()) what += e->moreLabels ? ", ...)" : ")";
-    {
-        std::lock_guard lock(feedback->mutex);
-        feedback->remaining[serial] = uint32_t(e->ended.size()) + 1;  // one feedback per commit (below)
-    }
+    // One commit, or with timestamps one per command buffer a timestamp ended plus the last: the serial's feedback
+    // has arrived once every commit's has (Metal delivers them as they become available, in no promised order).
+    const uint32_t commits = uint32_t(e->ended.size()) + 1;
+    std::shared_ptr<std::atomic<uint32_t>> left =
+        commits > 1 ? std::make_shared<std::atomic<uint32_t>>(commits) : nullptr;
     auto commit = [&] {
         // The block's own copies (it captures a C++ reference as a reference): it may outlive the device.
         std::shared_ptr<Feedback> fbState = feedback;
-        const std::string about = what;
+        std::shared_ptr<std::atomic<uint32_t>> remaining = left;
+        const PassNames names = e->passNames;
         const SubmitSerial ser = serial;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
           @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
-              bool reported = false;
               {
                   std::lock_guard lock(fbState->mutex);
-                  if (NSError* error = fb.error) fbState->fail(ser, about + ": " + error.localizedDescription.UTF8String);
-                  // The submission's outcome is known once every commit of it has reported, in any order.
-                  if (--fbState->remaining[ser] == 0) {
-                      fbState->remaining.erase(ser);
-                      if (fbState->injected.erase(ser)) fbState->fail(ser, about + ": injected failure");
-                      fbState->early.insert(ser);
-                      while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
-                      reported = true;
-                  }
+                  if (NSError* error = fb.error)
+                      fbState->fail(ser, "submission " + std::to_string(ser) +
+                                             (names.text[0] ? std::string(" (passes ") + names.text.data() +
+                                                                  (names.more ? ", ...)" : ")")
+                                                            : std::string()) +
+                                             ": " + error.localizedDescription.UTF8String);
+                  if (remaining && remaining->fetch_sub(1) != 1) return;
+                  // The serial's outcome is known now (C1 K2.g): a test's injected failure joins it here, as a
+                  // GPU error would have.
+                  if (fbState->injected.erase(ser))
+                      fbState->fail(ser, "submission " + std::to_string(ser) + ": injected failure");
+                  fbState->early.insert(ser);
+                  while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
               }
-              if (reported) fbState->cv.notify_all();
+              fbState->cv.notify_all();
           }
         }];
-        [queue commit:cmds.data() count:cmds.size() options:opts];
-        cmds.clear();
+        [queue commit:cmds count:count options:opts];
+        count = 0;
     };
-    // Each command buffer a timestamp ended: nothing after it starts before its sample is written (header comment).
+    // Each command buffer a timestamp ended: nothing after it starts before its sample is written (header comment;
+    // writeTimestamp made the event).
     for (id<MTL4CommandBuffer> c : e->ended) {
-        cmds.push_back(c);
+        cmds[count++] = c;
         commit();
-        if (!tsEvent) tsEvent = [device newEvent];
         [queue signalEvent:tsEvent value:++tsEventValue];
         [queue waitForEvent:tsEvent value:tsEventValue];
         freeCommandBuffers.push_back(c);
     }
-    cmds.push_back(e->cmd);
+    cmds[count++] = e->cmd;
     commit();
     for (Buffer* b : e->readbackWrites) static_cast<MtlBuf*>(b)->sync.writtenBy = serial;
     [queue signalEvent:event value:serial];
@@ -1878,8 +1896,9 @@ uint32_t MtlDev::takeTimestamp() {
         hd.count = kHeapEntries;
         h.heap = [device newCounterHeapWithDescriptor:hd error:&err];
         if (!h.heap) {
-            errors.report("writeTimestamp: counter heap: %s (a process holds at most 32 counter heaps, %u per device"
-                          " that writes timestamps, so at most %u such devices alive)",
+            errors.report("writeTimestamp: counter heap: %s (a process holds at most 32 counter heaps and a"
+                          " device takes up to %u as its timestamps need them, so %u devices can each hold all"
+                          " of theirs)",
                           err ? err.localizedDescription.UTF8String : "failed", kTimestampHeaps, 32 / kTimestampHeaps);
             return ~0u;
         }
@@ -1892,8 +1911,19 @@ uint32_t MtlDev::takeTimestamp() {
 uint32_t MtlEnc::writeTimestamp() {
     Pool pool;
     if (!dev->caps_.timestamps || copyOnly || !outsidePass("writeTimestamp")) return ~0u;
+    // What ending the command buffer needs, before anything is claimed or ended: the next command buffer, and the
+    // event submit orders later work with.
+    if (!dev->tsEvent) dev->tsEvent = [dev->device newEvent];
+    id<MTL4CommandBuffer> next = dev->tsEvent ? dev->takeCommandBuffer() : nil;
+    if (!next) {
+        errors().report("writeTimestamp: no %s for the work after it", dev->tsEvent ? "command buffer" : "event");
+        return ~0u;
+    }
     const uint32_t entry = dev->takeTimestamp();
-    if (entry == ~0u) return ~0u;
+    if (entry == ~0u) {
+        dev->freeCommandBuffers.push_back(next);
+        return ~0u;
+    }
     timestamps.push_back(entry);
     // Not a synchronisation of resources (no SyncCounters): it orders the encoders around the timestamp.
     id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
@@ -1908,7 +1938,7 @@ uint32_t MtlEnc::writeTimestamp() {
     // The command buffer ends here; submit holds later work behind its completion (the file's header comment).
     [cmd endCommandBuffer];
     ended.push_back(cmd);
-    cmd = dev->takeCommandBuffer();
+    cmd = next;
     [cmd beginCommandBufferWithAllocator:allocator];
     return timestampCount++;
 }

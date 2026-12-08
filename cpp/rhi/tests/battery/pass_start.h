@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "palladion/rhi/rhi.h"
@@ -14,11 +15,12 @@ using namespace palladion::rhi;
 
 class PassStart {
 public:
-    explicit PassStart(Device&);  // ok() false off Metal
+    explicit PassStart(Device&);  // ok() false off Metal, or with error() saying what failed
     ~PassStart();
     PassStart(const PassStart&) = delete;
     PassStart& operator=(const PassStart&) = delete;
     bool ok() const;
+    const std::string& error() const { return error_; }
     // Records the pass; returns its index among the starts recorded since reset(), or ~0u.
     uint32_t record(CommandEncoder*);
     // Once the submissions holding them completed: the starts in ns, 0 for one not written.
@@ -28,6 +30,7 @@ public:
 private:
     struct Impl;
     Impl* impl_;
+    std::string error_;
 };
 
 }  // namespace battery

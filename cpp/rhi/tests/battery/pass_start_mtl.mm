@@ -37,8 +37,12 @@ PassStart::PassStart(Device& d) : impl_(nullptr) {
         MTL4CounterHeapDescriptor* hd = [MTL4CounterHeapDescriptor new];
         hd.type = MTL4CounterHeapTypeTimestamp;
         hd.count = kStarts;
-        id<MTL4CounterHeap> heap = [md newCounterHeapWithDescriptor:hd error:&err];
-        if (!pso || !heap) return;
+        id<MTL4CounterHeap> heap = pso ? [md newCounterHeapWithDescriptor:hd error:&err] : nil;
+        if (!pso || !heap) {
+            error_ = std::string(!lib ? "its library" : !pso ? "its pipeline" : "its counter heap") + ": " +
+                     (err ? err.localizedDescription.UTF8String : "failed");
+            return;
+        }
         [heap invalidateCounterRange:NSMakeRange(0, kStarts)];
         impl_ = new Impl{d, pso, heap, 1e9 / double([md queryTimestampFrequency])};
     }
