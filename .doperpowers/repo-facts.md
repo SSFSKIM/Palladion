@@ -45,6 +45,9 @@ requirements and never relaxes a plan.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
+  `PALLADION_REQUIRE_METAL_TOOLCHAIN=1` makes `pld_render_tier1_tile_pixel_rate` (labelled `gpu`, macOS
+  only) fail when its AIR step cannot run for want of `xcrun metal`, instead of skipping that step;
+  `gpu-smoke` sets it beside `PALLADION_REQUIRE_GPU=1`, and the mini has the toolchain (Gate, below).
 - Each directory's `CMakeLists.txt` uses `pld_library`, `pld_test` and
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
