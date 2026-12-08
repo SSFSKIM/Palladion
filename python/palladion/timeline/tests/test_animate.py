@@ -717,6 +717,45 @@ def test_the_engine_builds_a_style_change_of_an_adopted_item(pld_ir) -> None:
     assert len(_draws(pld_ir, 15)) < len(_draws(pld_ir, 60))  # x is drawn from the pose on
 
 
+def _two_chains(group, first, second):
+    x, y = square(), square(at=(2.0, 0.0))
+    x.node.key, y.node.key = "x", "y"
+    row = PosedContainer(y)
+    s = TL.Scene(fps=30)
+    s.add(row)
+    a = first(row, x, y)
+    s.timeline = group(a, second(row, x, y))
+    return s, a
+
+
+def _add_x(row, x, y):
+    return row.animate.add(x)
+
+
+def _remove_y(row, x, y):
+    return row.animate.remove(y)
+
+
+@pytest.mark.parametrize("first", [_add_x, _remove_y], ids=["adopts", "releases"])
+def test_a_chain_after_one_that_changes_a_containers_members_and_edits_them_is_refused(first) -> None:
+    s, a = _two_chains(TL.Sequential, first, lambda row, x, y: row.animate.set_opacity(0.5))
+    with pytest.raises(NotImplementedError) as e:
+        s.to_wire()
+    msg = str(e.value)
+    assert f"{a.site[0]}:{a.site[1]}" in msg and "the adopting chain" in msg and "directly" in msg
+
+
+@pytest.mark.parametrize("group, first, second", [
+    (TL.Parallel, _add_x, lambda row, x, y: row.animate.set_opacity(0.5)),  # one statement: Manim's old members
+    (TL.Sequential, _add_x, lambda row, x, y: row.animate.shift(C.RIGHT)),  # the container's node carries them
+    (TL.Sequential, _add_x, lambda row, x, y: x.animate.set_opacity(0.5)),  # the member addressed directly
+    (TL.Sequential, lambda row, x, y: row.animate.set_opacity(0.5), _add_x),  # the edit comes first
+], ids=["parallel", "placement", "direct", "edit-first"])
+def test_a_chain_whose_targets_an_earlier_adoption_does_not_change_builds(group, first, second) -> None:
+    s, _ = _two_chains(group, first, second)
+    s.to_wire()
+
+
 def test_a_failed_compile_undoes_the_adoption() -> None:
     old, new = square(), square(at=(2.0, 0.0))
     box = StubContainer(old)  # its pose is not written: the compile fails after the hand-over

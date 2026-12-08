@@ -135,6 +135,21 @@ class AnimationBuilder(Animation):
             outs.extend(o)
         return ins, outs
 
+    def _changes_members(self) -> bool:
+        """Whether a posed call of this chain brings members into its container or takes
+        some out (V8's `_layout_presence`)."""
+        ins, outs = self._presence()
+        return bool(ins or outs)
+
+    def _edits_members_of(self, container) -> bool:
+        """Whether this chain, on `container` or a family holding it, records an edit of a
+        member of `container` (at any depth): what Manim's target copy would make of the
+        members the container has when the chain's statement runs."""
+        if not any(h is container for h in self.mobjects[0].get_family()):
+            return False
+        below = {id(h) for h in container.get_family() if h is not container}
+        return any(id(v._real) in below and (v._ops or v._paint or v._values) for v in self._views.views.values())
+
     def introduces_at_end(self):
         return [(h, None) for h in self._presence()[0]]
 

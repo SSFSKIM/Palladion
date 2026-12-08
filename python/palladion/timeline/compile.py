@@ -143,6 +143,7 @@ class Compiler(PresenceMixin):
             iv = self.at(root, self.core.seq(self.hold(root), iv, label="hold", site=root.site))
         self.core.timeline = iv
         self.pins()
+        self._check_member_targets()
         self.emit_leaves()
         self._check_stretches()
         self.presence_items: list = []
@@ -584,6 +585,28 @@ class Compiler(PresenceMixin):
                         "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
                         "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
                         "(ApplyMatrix, V5)")
+
+    def _check_member_targets(self) -> None:
+        """Refuses a `.animate` chain that edits the members of a layout container which a
+        chain before it in the timeline's order (Manim's statements) adopts into or releases
+        from it: each chain is written before any of them runs, so it holds the members as
+        they were, where Manim's target copy, made when its statement runs, holds those the
+        earlier one left. A chain beside it (Parallel: one statement) holds them as they
+        were in Manim too."""
+        changers = [a for a in self.items if getattr(a, "_layout_calls", None) and a._changes_members()]
+        for a in changers:
+            container = a.mobjects[0]
+            for b in self.items:
+                if b is a or not hasattr(b, "_edits_members_of") or not self._before(a, b):
+                    continue
+                if b._edits_members_of(container):
+                    where = f" (at {a.site[0]}:{a.site[1]})" if a.site[1] > 0 else ""
+                    raise NotImplementedError(
+                        f"{b!r} edits the members of {container!r}, whose members {a!r}{where} changes before it: "
+                        "a chain is written before any animation runs, so it holds the members as they were, where "
+                        "Manim's would hold those the earlier chain left. Put the edit in the adopting chain "
+                        "(`container.animate.add(x).set_opacity(...)`), or address the member directly "
+                        "(`x.animate.set_opacity(...)`)")
 
     def _before(self, a: Item, b: Item) -> bool:
         """Whether `a` ends before `b` begins by the timeline's structure alone: their
