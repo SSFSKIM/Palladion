@@ -24,8 +24,9 @@ and no selection by TeX reaches it. Whether a selection by node does turns on it
 With no node either, no selection reaches it: the parentheses and "mod" of two `\\pmod` at
 the top level (one `\\pmod` gives them its range), a `\\mathscr` letter. With a node, a
 term whose node holds it reaches it: the frame of `\\bx{x}` after
-`\\newcommand{\\bx}[1]{\\boxed{#1}}` is under the root alone, so `select_term` of the whole
-source takes it and `select_tex` of the same string does not. A ligature is one item
+`\\newcommand{\\bx}[1]{\\boxed{#1}}` has a node of its own with no range, a child of the
+root, so `select_term` of the whole source takes it through the root's subtree and
+`select_tex` of the same string does not. A ligature is one item
 over its characters (`ffi` in `\\text{office}`), taken by a selection only when the
 selection holds the whole cluster. An extensible is the typesetter's pieces, each an
 item carrying its command's or delimiter's range: with the library as of this branch's

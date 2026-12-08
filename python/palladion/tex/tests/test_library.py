@@ -119,6 +119,7 @@ def test_unknown_items_ligatures_and_extensibles_on_the_library(tool) -> None:
     assert len(arrow[0]) == 42 and len(arrow.select_tex("A")) == 1
     typst = MathTex("typst:x")  # the source is TeX, whatever it starts with
     assert "".join(texts(typst, typst.select_tex("typst:x"))) == "typst:x" and len(typst[0]) == 7
+    assert sorted(g.item.source for g in typst[0]) == [(i, i + 1) for i in range(7)]  # each its own byte
 
 
 def test_an_item_with_a_node_and_no_range_on_the_library(tool) -> None:
