@@ -67,8 +67,8 @@ def copy_handle(handle, memo: dict):
     memo[id(handle)] = new
     for name, v in list(vars(handle).items()):
         if name == "_held_handles":  # keyed by node: the copies' nodes
-            held = [_copy_value(h, memo) for h in v.values()]
-            new.__dict__[name] = {id(h.node): h for h in held}
+            pairs = [(_copy_value(n, memo), _copy_value(h, memo)) for n, h in v.values()]
+            new.__dict__[name] = {id(n): (n, h) for n, h in pairs}
             continue
         new.__dict__[name] = {} if name == "_parents" else _copy_value(v, memo)
     for m in new.__dict__.get("_submobjects", ()):

@@ -1,0 +1,200 @@
+// The payloads of palladiond's jobs that K9 registers (C1 FD14; Y8 extended): build, render,
+// sheet and keys. A Submit's payload is one of the *Request tables as a root (no file
+// identifier); the Result's payload is the matching *Reply. Paths are absolute or relative to
+// the request's output root (Roots.output).
+//
+// Changing this file: regenerate python/palladion/runner/jobs_fb.py with
+// `python3 python/palladion/runner/regen.py` (a test fails while it is stale). Every request
+// carries `jobs_schema`, the SHA-256 of this file, and a job refuses a request written for
+// another, since a client and a daemon of two builds may read a field differently.
+//
+// Every request that names a built package also carries `package_hash`, its hash as
+// BuildReply.package_hash reports it (the container header's): the job refuses with
+// PACKAGE_CHANGED a file that holds another package, so what a replayed or queued job does
+// is fixed by its request (Y8), not by what the path holds when it runs.
+// A reply-only job (lint, pick, blobs) describes the package file as it is when read:
+// `package_hash` pins what frames depend on, and provenance (file, line) and blob roles lie
+// outside it.
+namespace palladion.daemon.jobs.wire;
+
+// What renders: a built-in preset (K2.c) resolved for the daemon's device, its output size
+// replaced when width and height are both given.
+table RenderSettings {
+  preset: string;     // "preview" when empty
+  width: uint;
+  height: uint;
+}
+
+// What every reply carries: whether the job did what it was asked, and the diagnostics (C1
+// FD5), each one JSON object as palladion::ir::Diagnostic::to_json writes it.
+table Outcome {
+  ok: bool;
+  diagnostics: [string];
+}
+
+// build: the wire container (resource 0) through every build stage into a .pldn, written by
+// atomic rename. Replay::Yes: the bytes are fixed by the wire.
+table BuildRequest {
+  jobs_schema: string;
+  package: string;     // the .pldn to write
+  threads: uint;       // bake threads; 0 the hardware's (the bytes never depend on it)
+}
+table BuildReply {
+  outcome: Outcome;
+  package: string;     // the path written
+  package_hash: string;
+  ir_hash: string;
+  frames: long;        // the scene's length in frames
+  rate_num: long;      // the frame rate, frames per second num/den
+  rate_den: long;
+  typeset_calls: ulong;  // calls into the typesetting library during this job
+}
+
+// render: frames of a built package, raw, to `<out>/frames/<frame, 6 digits>.rgba` (RGBA8,
+// sRGB-encoded, rows from the top), each by atomic rename, and `<out>/frames.json` listing
+// them with their keys and BLAKE3. Replay::Yes: the bytes are fixed by the package, the preset
+// and the device.
+table RenderRequest {
+  jobs_schema: string;
+  package: string;
+  settings: RenderSettings;
+  out: string;         // a directory
+  frames: [long];      // empty: every frame
+  reuse: bool = true;  // a run of equal frame keys is rendered once (false renders every frame)
+  entity: bool;        // also read back the entity-id buffer (FD5) to <frame>.entity
+  package_hash: string;
+}
+table RenderReply {
+  outcome: Outcome;
+  frames: ulong;
+  rendered: ulong;
+  reused: ulong;
+  width: uint;
+  height: uint;
+  render_epoch: string;
+  preset_key: string;
+  device: string;      // backend and adapter
+  typeset_calls: ulong;  // calls into the typesetting library during this job: 0 (FD3's closure)
+  backend_errors: uint;  // backend validation errors during this job
+}
+
+// sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
+// of `columns`, each cell `cell_width` wide, as a PNG at `out` (and `out` + ".json" naming each
+// cell's frame), by atomic rename. Replay::Yes.
+table SheetRequest {
+  jobs_schema: string;
+  package: string;
+  settings: RenderSettings;
+  out: string;
+  cells: uint = 12;
+  columns: uint = 4;
+  cell_width: uint = 480;
+  package_hash: string;
+}
+table SheetReply {
+  outcome: Outcome;
+  out: string;
+  frames: [long];
+  typeset_calls: ulong;
+  backend_errors: uint;
+}
+
+// keys: the render key of each frame, rendering nothing (C6's staleness check). Replay::Yes.
+table KeysRequest {
+  jobs_schema: string;
+  package: string;
+  settings: RenderSettings;
+  frames: [long];      // empty: every frame
+  package_hash: string;
+}
+table KeysReply {
+  outcome: Outcome;
+  render_epoch: string;
+  preset_key: string;
+  frames: [long];
+  frame_keys: [string];
+  render_keys: [string];
+}
+
+// lint: the swept checks over the evaluated scene (cpp/daemon/lint), every frame; no device.
+// Its diagnostics are the outcome's, warnings included; `ok` is false only when one is an
+// error. Replay::Yes: it writes nothing.
+table LintRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+}
+table LintReply {
+  outcome: Outcome;
+  errors: uint;
+  warnings: uint;
+}
+
+// dump: the layout dump palladion.layout/0 at `frames` (empty: the sheet's twelve, spread
+// evenly from the first frame to the last) to `out`, by atomic rename; no device. Replay::Yes.
+table DumpRequest {
+  jobs_schema: string;
+  package: string;
+  out: string;
+  frames: [long];
+  package_hash: string;
+}
+table DumpReply {
+  outcome: Outcome;
+  out: string;
+  frames: [long];
+}
+
+// blobs: every blob the package names (its `blobs` table, in digest order), each looked up in
+// the request's blobs root (C6's store layout); no device. `store` is that root, empty when the
+// request gave none (then nothing is present). Replay::Yes: it writes nothing.
+table BlobsRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+}
+table BlobInfo {
+  id: string;       // "sha256:<64 hex>"
+  size: ulong;      // as the package states it; 0: not stated
+  role: string;
+  present: bool;
+  stored: ulong;    // the stored file's size, when present
+}
+table BlobsReply {
+  outcome: Outcome;
+  store: string;
+  blobs: [BlobInfo];
+}
+
+// pick: the entity-id query (C1 FD5). Renders `frame` under `settings` with the entity buffer
+// and maps each point (an output pixel: x right, y down from the top-left) to what drew it
+// there: its entity, node, NodeId, type, key, sub-element and source line. Entity 0 is the
+// background: nothing drawn (node -1). Replay::Yes: it writes nothing.
+table PickRequest {
+  jobs_schema: string;
+  package: string;
+  settings: RenderSettings;
+  frame: long;
+  points: [uint];   // x, y pairs
+  package_hash: string;
+}
+table Picked {
+  x: uint;
+  y: uint;
+  entity: uint;
+  node: int = -1;
+  node_id: string;  // 16 hex digits
+  type: string;
+  key: string;
+  sub_element: int = -1;
+  file: string;
+  line: uint;
+}
+table PickReply {
+  outcome: Outcome;
+  width: uint;
+  height: uint;
+  picked: [Picked];
+  typeset_calls: ulong;
+  backend_errors: uint;
+}
