@@ -18,8 +18,9 @@ From a checkout root inside `tools/env`, with a release build:
 
 On `palladion-l4`, release, `measure.py` under the measurement lock. "Before" is
 `c8a0e13` (the evaluator before `K1.e`), "after" is `19a331d` (the static path with
-its review's fixes; `perf/` as of `59a87cb`). Load is the 1-minute average at the
-start and end of each run, on 28 CPUs.
+its review's fixes; the C++ is unchanged since). Runs 3 and 4 used `perf/` as of
+`59a87cb`, run 5 as of `7099c8b`. Load is the 1-minute average at the start and end
+of each run, on 28 CPUs.
 
 | Run, load | Scene | Steps | Before, ms/frame | After, ms/frame |
 |---|---|---|---|---|
@@ -31,31 +32,38 @@ start and end of each run, on 28 CPUs.
 | | 10⁴ static paths | 8 | 148.87 | 18.55 |
 | | W-math (2,337 paths) | 1 | 1.84 | 1.81 |
 | | W-math (2,337 paths) | 8 | 23.37 | 13.74 |
+| 5, 1.2 → 2.1 | 10⁴ static paths | 1 | 17.03 | 16.98 |
+| | 10⁴ static paths | 8 | 143.87 | 16.43 |
+| | W-math (2,337 paths) | 1 | 1.83 | 1.84 |
+| | W-math (2,337 paths) | 8 | 22.69 | 13.11 |
 
 At one step the static path reuses nothing (it reuses a value only within a frame).
-On 10⁴ paths "after" at one step came out 0 to 7% slower in each of four runs, a
-cause not found: at one step it runs no comparison and copies no scene.
+On 10⁴ paths at one step "after" came out up to 7% slower in the loaded runs and
+equal in the quiet one (run 5); at one step it runs no comparison and copies no scene.
 
-Where a frame's time goes, run 4: the shares of the frame loop alone (the samples
-under the package's load and the evaluator's creation left out), times the row's
-ms per frame, by `perf/tools/profile/report.py`'s categories. Samples are classified
-with their inlined frames, and what `Realizer::overlay` packs, encodes or compares to
-decide whether the steps collapse is its own category, apart from the frame's
-serialization and its key.
+Where a frame's time goes, run 5, by `perf/tools/profile/report.py`'s categories:
+the shares of the frame loop alone (only samples under the per-frame calls:
+`snapshot()`, the section hashes and frame key, the BLAKE3 of the bytes), times the
+row's ms per frame. Samples are classified with their inlined frames. What
+`Realizer::overlay` packs and encodes to decide whether the steps collapse is
+attributed by its caller, apart from the frame's own `Pack` and its key, and apart
+from the package's hash and verification at load.
 
 | Scene, steps, build | Evaluation (first step; before: every step) | Inheritance (later steps) | Overlay step comparison | Realize (draws, freeing) | Serialization (`Pack`) | Keys | Check | `snapshot()` and other |
 |---|---|---|---|---|---|---|---|---|
-| 10⁴ static paths, 8, before | 37.6 | — | 45.1 | 30.4 | 24.0 | 2.7 | 0.3 | 8.6 |
-| 10⁴ static paths, 8, after | 5.8 | 0 (every frame holds) | 0.4 | 5.6 | 2.9 | 3.0 | 0.6 | 0.2 |
-| W-math, 8, before | 7.7 | — | 2.7 | 3.6 | 4.6 | 3.3 | 0.2 | 1.2 |
-| W-math, 8, after | 1.1 | 1.9 | 0.0 | 4.8 | 2.5 | 3.2 | 0.2 | 0.1 |
-| 10⁴ static paths, 1, after | 5.0 | — | 0.1 | 5.5 | 2.9 | 3.8 | 0.2 | 0.1 |
+| 10⁴ static paths, 8, before | 35.3 | — | 64.8 | 30.9 | 2.4 | 3.2 | 0.1 | 7.3 |
+| 10⁴ static paths, 8, after | 4.7 | 0 (every frame holds) | 0 | 4.7 | 2.9 | 3.9 | 0.3 | 0 |
+| W-math, 8, before | 7.2 | — | 5.2 | 2.9 | 2.5 | 3.2 | 0.2 | 1.6 |
+| W-math, 8, after | 1.0 | 1.9 | 0 | 4.5 | 2.4 | 3.2 | 0.1 | 0 |
+| 10⁴ static paths, 1, before | 4.9 | — | 0 | 4.8 | 3.0 | 3.8 | 0.2 | 0.3 |
+| 10⁴ static paths, 1, after | 4.9 | — | 0 | 5.2 | 2.8 | 3.9 | 0.2 | 0 |
 
-The whole process, load included, puts 10.8% of its samples in the load on 10⁴
-paths at 8 steps after (40 frames), 1.4% before, and 3.2% and 1.9% on W-math; the
-per-frame times above subtract a one-frame run instead. On W-math every frame moves
-(a tween per group), so its eight overlay steps are all realized, packed and hashed;
-inheritance is mostly the copy of the first step's scene.
+Over the whole process, the package's load and the evaluator's creation hold 12.4%
+of the samples on 10⁴ paths at 8 steps after (41 frames), 1.3% before, and 3.4% and
+1.9% on W-math; the frame loop's split above leaves them out. After `K1.e` the
+overlay's comparison (`same_step`) does not show at this sampling rate. On W-math
+every frame moves (a tween per group), so its eight overlay steps are all realized,
+packed and hashed; inheritance is mostly the copy of the first step's scene.
 
 The 20,000-clip chain (`Captures.DISABLED_ChainSnapshotCost`, in process, 50 frames
 over its first 5,000 clips, median of 5, under the lock; load 3.5 → 22.1, a build
