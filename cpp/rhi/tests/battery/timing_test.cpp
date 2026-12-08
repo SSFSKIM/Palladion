@@ -200,8 +200,9 @@ TEST_F(Timing, ATimestampPairBracketsTheLoadBetweenThem) {
     ASSERT_NE(c, 0u);
     uint32_t n = 4 * c;
     uint64_t t0 = 0, t1 = 0, t16 = 0;
-    // Under validation an empty pair reads up to 1 ms, so the load grows until it reads well above that.
-    for (int tries = 0; tries < 2 && 16 * n <= kMaxLoad; ++tries, n *= 2) {
+    // Under validation, or with another process's GPU work time-sliced between its two encoders, an empty pair reads
+    // up to about 1 ms, so the load grows until it reads well above that.
+    for (int tries = 0; tries < 4 && 16 * n <= kMaxLoad; ++tries, n *= 2) {
         std::vector<uint32_t> loads;
         for (int i = 0; i < 5; ++i) loads.insert(loads.end(), {0, n, 16 * n});
         const std::vector<Stamps> t = series(loads, n);
@@ -212,7 +213,8 @@ TEST_F(Timing, ATimestampPairBracketsTheLoadBetweenThem) {
     }
     recordGpuTime("timing-empty", t0);
     recordGpuTime("timing-load", t1);
-    EXPECT_GT(t1, 10 * t0) << "a load against none";
+    EXPECT_GT(t1, 10 * t0) << "a load against none: " << t1 << " ns against " << t0 << " ns (load " << n / 2 << ", calibrated "
+                           << c << ")";
     const double r = double(t16) / double(t1);
     EXPECT_TRUE(r > 4 && r < 64) << "sixteen times the load reads " << r << " times as long";
 }
