@@ -95,6 +95,24 @@ def test_an_edge_passing_a_box_keeps_edge_gap_from_it():
     assert passing and all(abs(x - b[0]) - 0.5 >= 2.0 - 1e-12 for x in passing)
 
 
+def test_boxes_keep_node_gap_with_an_edge_passing_between_them():
+    edges = [(0, 1), (0, 2), (0, 3), (1, 2)]
+    got = layered_layout(range(4), edges, sizes=(1.0, 1.0), node_gap=1.0, edge_gap=0.1)
+    for layer in got.layers:
+        for u, v in zip(layer, layer[1:]):
+            assert got.positions[v][0] - got.positions[u][0] >= 1.0 + 1.0 - 1e-12, (u, v)
+
+
+def test_loops_at_one_vertex_nest_and_a_loop_takes_the_side_with_room():
+    two = layered_layout(["a"], [("a", "a"), ("a", "a")], sizes=(1.0, 0.6))
+    reach = [np.array(list(curve_points(r)))[:, 0].max() for r in two.routes]
+    assert reach[0] > reach[1] + 0.1 > 0.5 + 0.2
+    touching = layered_layout(["a", "b"], [("a", "a")], sizes=(1.0, 1.0), node_gap=0.0)
+    loop = np.array(list(curve_points(touching.routes[0])))
+    left_edge = touching.positions["a"][0] - 0.5
+    assert loop[:, 0].min() < left_edge - 0.1 and loop[0].tolist() == [left_edge, 0.0, 0.0]
+
+
 def test_edges_that_share_both_ends_do_not_lie_on_one_curve():
     for route in ("smooth", "polyline"):
         there_and_back = layered_layout("ab", [("a", "b"), ("b", "a")], sizes=(1.0, 0.5), route=route)
@@ -110,9 +128,10 @@ def test_a_loop_has_room_wherever_a_box_leaves_it():
     alone = layered_layout(["a"], [("a", "a")], sizes=(1.0, 0.6), layer_gap=0.0)
     loop = np.array(list(curve_points(alone.routes[0])))
     assert loop[:, 0].max() > 0.5 + 0.1 and np.allclose(loop[0], [0.5, 0.0, 0.0]) and np.allclose(loop[-1], loop[0])
-    crowded = layered_layout("ab", [("a", "a")], sizes=(1.0, 0.6), node_gap=0.3)
+    crowded = layered_layout("bac", [("a", "a")], sizes=(1.0, 0.6), node_gap=0.3)  # a box on either side
+    assert crowded.layers == (("b", "a", "c"),)
     reach = np.array(list(curve_points(crowded.routes[0])))[:, 0].max()
-    assert crowded.positions["a"][0] + 0.5 < reach < crowded.positions["b"][0] - 0.5
+    assert crowded.positions["a"][0] + 0.5 < reach < crowded.positions["c"][0] - 0.5
 
 
 def test_two_edges_that_cross_as_given_are_uncrossed():

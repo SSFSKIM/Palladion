@@ -103,6 +103,40 @@ def test_a_map_may_name_vertices_the_graph_lacks_as_in_networkx():
     graph_layout(list("abc"), [("a", "b")], "spring", layout_config={"pos": {"a": [0, 0], "zz": [1, 1]}})
 
 
+def test_a_seed_is_a_whole_number():
+    for seed in (np.random, np.random.RandomState(3), 1.5, True):
+        with pytest.raises(TypeError, match="seed is a whole number"):
+            graph_layout([0, 1], [(0, 1)], "spring", layout_config={"seed": seed})
+    a = graph_layout([0, 1, 2], [(0, 1)], "random", layout_config={"seed": np.int64(4)})
+    b = graph_layout([0, 1, 2], [(0, 1)], "random", layout_config={"seed": 4})
+    assert all(np.array_equal(a[v], b[v]) for v in a)
+
+
+def test_a_position_given_for_what_the_graph_lacks_counts_as_in_networkx():
+    # spring draws the free vertices from the range of every position it is given.
+    config = {"fixed": ["a"], "iterations": 0}
+    named = graph_layout(["a", "b"], [("a", "b")], "spring",
+                         layout_config={**config, "pos": {"a": [0.0, 0.0], "other": [5.0, 5.0]}})
+    numbered = graph_layout([0, 1], [(0, 1)], "spring",
+                            layout_config={"fixed": [0], "iterations": 0, "pos": {0: [0.0, 0.0], 2: [5.0, 5.0]}})
+    assert np.array_equal(named["b"], numbered[1])
+
+
+def test_a_set_of_named_vertices_is_the_set_of_their_numbers():
+    names = list("abcdefghij")
+    named = graph_layout(names, [], "shell", layout_config={"nlist": [{"b", "i", "j"}, set(names) - {"b", "i", "j"}]})
+    numbered = graph_layout(list(range(10)), [], "shell",
+                            layout_config={"nlist": [{1, 8, 9}, set(range(10)) - {1, 8, 9}]})
+    assert all(np.array_equal(named[v], numbered[i]) for i, v in enumerate(names))
+
+
+def test_a_vertex_that_is_nan_is_numbered_like_a_name():
+    nan = float("nan")
+    got = graph_layout([nan, 1, 2], [(nan, 1)], "partite", partitions=[[nan], [1, 2]])
+    want = graph_layout([0, 1, 2], [(0, 1)], "partite", partitions=[[0], [1, 2]])
+    assert all(np.array_equal(got[v], want[i]) for i, v in enumerate([nan, 1, 2]))
+
+
 def test_arguments_are_not_changed():
     config = {"orientation": "up"}
     graph_layout([0, 1], [(0, 1)], "tree", layout_config=config, root_vertex=0)

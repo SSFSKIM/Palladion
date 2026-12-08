@@ -244,21 +244,26 @@ def _align(order: list, near: list, conflicts: set):
     return root, align
 
 
-def _compact(order: list, root: dict, sep) -> dict:
+def _compact(order: list, root: dict, sep, box) -> dict:
     """Places the blocks: each as far left as its left neighbours allow, then as far
-    right as its right neighbours allow without moving them."""
+    right as its right neighbours allow without moving them. A node keeps `sep` from
+    the node before it in its layer, and a box (`box(v)`) also from the last box
+    before it, whatever edges pass between the two."""
     blocks: dict = {}   # block -> {block to its right: least distance}
     before: dict = {}
     for layer in order:
+        last_box = None
         for i, v in enumerate(layer):
             b = root[v]
             blocks.setdefault(b, {})
             before.setdefault(b, {})
-            if i:
-                a = root[layer[i - 1]]
-                d = max(sep(layer[i - 1], v), blocks[a].get(b, 0.0))
+            for u in {layer[i - 1] if i else None, last_box if box(v) else None} - {None}:
+                a = root[u]
+                d = max(sep(u, v), blocks[a].get(b, 0.0))
                 blocks[a][b] = d
                 before[b][a] = d
+            if box(v):
+                last_box = v
     waiting = {b: len(before[b]) for b in blocks}
     ready = [b for b in blocks if waiting[b] == 0]
     for b in ready:  # grows as it is walked: every block after the blocks to its left
@@ -307,7 +312,7 @@ def _coordinates(g: _Layers, breadth: list, node_gap: float, edge_gap: float) ->
             if not leftward:
                 layers = [layer[::-1] for layer in layers]
             root, _ = _align(layers, g.up if upward else g.down, conflicts)
-            x = _compact(layers, root, sep)
+            x = _compact(layers, root, sep, lambda v: not waypoint[v])
             layouts.append((leftward, x if leftward else {v: -c for v, c in x.items()}))
     if not layouts[0][1]:
         return []
@@ -450,15 +455,15 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
             shared.setdefault((chain[0], chain[1]), []).append(k)
     bow = {k: (j - (len(ks) - 1) / 2) * edge_gap for ks in shared.values() for j, k in enumerate(ks)}
 
-    def loop_size(v: int) -> float:
-        """How far a loop reaches off the side of `v`, and three quarters of that up and
-        down: short of the next box or passing edge of its layer, and of the layers
-        before and after, where there are any."""
+    def loop_room(v: int, side: int) -> float:
+        """How far a loop may reach off `v`'s side (+1 after it in its layer, -1 before):
+        short of the next box or passing edge there, and, since a loop is three quarters
+        as tall as it is long, of the layers before and after where there are any."""
         layer = g.order[g.rank[v]]
-        i = layer.index(v)
-        if i + 1 < len(layer):
-            w = layer[i + 1]
-            beside = (s[w] - breadth[w] / 2) - (s[v] + breadth[v] / 2)
+        i = layer.index(v) + side
+        if 0 <= i < len(layer):
+            w = layer[i]
+            beside = side * (s[w] - s[v]) - (breadth[w] + breadth[v]) / 2
         else:
             beside = max(node_gap, breadth[v] / 2, depth[v] / 2) or 1.0
         across = math.inf
@@ -466,12 +471,19 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
             across = ((band[g.rank[v]][1] - band[g.rank[v]][0]) / 2 + layer_gap) / 0.75
         return 0.8 * min(beside, across)
 
+    loops: dict = {}  # per vertex, its loops: each inside the one before
+    for k, (u, v) in enumerate(pairs):
+        if u == v:
+            loops.setdefault(u, []).append(k)
+
     routes_sr = []
     for k, (u, v) in enumerate(pairs):
-        if u == v:  # a loop off the side of the box, inside the space beside it
-            size = loop_size(u)
-            p = (s[u] + breadth[u] / 2, r[u])
-            routes_sr.append([p, (p[0] + size * 4 / 3, p[1] - size), (p[0] + size * 4 / 3, p[1] + size), p])
+        if u == v:  # a loop off a side of the box that has room, inside the space beside it
+            side = 1 if loop_room(u, 1) >= loop_room(u, -1) else -1
+            size = loop_room(u, side) * (len(loops[u]) - loops[u].index(k)) / len(loops[u])
+            p = (s[u] + side * breadth[u] / 2, r[u])
+            reach = p[0] + side * size * 4 / 3
+            routes_sr.append([p, (reach, p[1] - size), (reach, p[1] + size), p])
             continue
         curves = curves_of(path_of(g.chains[k]), bow.get(k, 0.0))
         routes_sr.append(curves[::-1] if reverse[k] else curves)

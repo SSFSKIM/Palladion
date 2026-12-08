@@ -12,8 +12,9 @@ Differences from Manim, both because a layout here is baked into the package:
   draws a new layout on every run. A seed given is passed on and gives Manim's
   positions for it. The two other places networkx draws from the process's random
   generator are fixed likewise: `kamada_kawai` in three dimensions starts from the
-  random positions of seed 0, and `spectral` uses the dense eigensolver at every
-  size (from 500 vertices networkx's iterative one starts from a random vector).
+  random positions of seed 0, and `spectral` from 500 vertices starts its iterative
+  eigensolver from the generator of seed 0. A seed is a whole number: networkx also
+  takes a generator, which a baked layout cannot.
 - Vertices whose hash differs between processes (strings, above all) are laid out by
   their place in `vertices`: the graph networkx sees has them numbered in that order.
   networkx iterates sets of vertices in `planar` and `partite`, so in Manim such a
@@ -165,39 +166,43 @@ _OWN = {"partite": _partite, "random": _random, "tree": _tree}
 
 
 def _hash_stable(v) -> bool:
-    """Whether `hash(v)` is the same in every process (a number, or a tuple of such)."""
+    """Whether `hash(v)` is the same in every process: a number, or a tuple of such.
+    Not a NaN, which Python hashes by where the object lies in memory."""
     if isinstance(v, tuple):
         return all(_hash_stable(x) for x in v)
-    return v is None or isinstance(v, numbers.Number)
-
-
-def _in_order(part, index: dict) -> list:
-    """A part's vertices as numbers: in the order given, or, for a set, in the order of
-    `vertices` (a set of strings is walked in an order that changes with the process)."""
-    numbers = [index[v] for v in part]
-    return sorted(numbers) if isinstance(part, (set, frozenset)) else numbers
+    return v is None or (isinstance(v, numbers.Number) and v == v)
 
 
 def _numbered(config: dict, index: dict) -> dict:
     """`config` with the vertices it names replaced by their numbers: Manim's
     `partitions` and `root_vertex`, and networkx's `nlist`, `fixed`, `pos`, `dist` and a
-    `subset_key` given as a dictionary of layers. A `pos` or `dist` may hold vertices
-    the graph lacks, as networkx allows; they are left out."""
+    `subset_key` given as a dictionary of layers. A list stays a list in its order and a
+    set a set, so the numbered graph is given exactly what the named one was (a set of
+    numbers is walked in the same order in every process). A `pos` or `dist` may name
+    what the graph lacks, as networkx allows: such a key gets a number past the vertices,
+    since `spring` reads the range of every position it is given."""
+    index = dict(index)
+
+    def number(v):
+        return index.setdefault(v, len(index))
+
+    def part(vs):
+        return {index[v] for v in vs} if isinstance(vs, (set, frozenset)) else [index[v] for v in vs]
+
     out = dict(config)
     for key in ("partitions", "nlist"):
         if out.get(key) is not None:
-            out[key] = [_in_order(part, index) for part in out[key]]
+            out[key] = [part(vs) for vs in out[key]]
     if out.get("root_vertex") is not None:
         out["root_vertex"] = index[out["root_vertex"]]
     if out.get("fixed") is not None:
-        out["fixed"] = _in_order(out["fixed"], index)
+        out["fixed"] = part(out["fixed"])
     if isinstance(out.get("pos"), Mapping):
-        out["pos"] = {index[v]: p for v, p in out["pos"].items() if v in index}
+        out["pos"] = {number(v): p for v, p in out["pos"].items()}
     if isinstance(out.get("dist"), Mapping):
-        out["dist"] = {index[u]: {index[v]: d for v, d in row.items() if v in index}
-                       for u, row in out["dist"].items() if u in index}
+        out["dist"] = {number(u): {number(v): d for v, d in row.items()} for u, row in out["dist"].items()}
     if isinstance(out.get("subset_key"), Mapping):
-        out["subset_key"] = {layer: _in_order(part, index) for layer, part in out["subset_key"].items()}
+        out["subset_key"] = {layer: part(vs) for layer, vs in out["subset_key"].items()}
     return out
 
 
@@ -211,18 +216,26 @@ def _kamada_kawai(g, scale=2, **kwargs):
 
 
 def _spectral(g, scale=2, center=None, dim=2, weight="weight", store_pos_as=None):
-    # From 500 vertices networkx turns to an iterative eigensolver that starts from a random
-    # vector, so the same graph gives another layout on every call. The dense solver it
-    # uses below 500 has no such start: use it at every size.
+    # From 500 vertices networkx turns to scipy's iterative eigensolver, which starts from a
+    # random vector, so the same graph gives another layout on every call. The same solve,
+    # as networkx sets it up, started from the generator of seed 0.
     nx = _networkx()
     layout = nx.drawing.layout
     if len(g) < 500:
         return layout.spectral_layout(g, scale=scale, center=center, dim=dim, weight=weight)
+    import scipy as sp
+
     g, center = layout._process_params(g, center, dim)
-    a = nx.to_numpy_array(g, weight=weight)
+    a = nx.to_scipy_sparse_array(g, weight=weight, dtype="d")
     if g.is_directed():
-        a += a.T
-    return dict(zip(g, layout.rescale_layout(layout._spectral(a, dim), scale=scale) + center))
+        a = a + a.T
+    n = a.shape[0]
+    laplacian = sp.sparse.dia_array((a.sum(axis=1), 0), shape=(n, n)).tocsr() - a
+    k = dim + 1
+    values, vectors = sp.sparse.linalg.eigsh(laplacian, k, which="SM", ncv=max(2 * k + 1, int(np.sqrt(n))),
+                                             rng=np.random.default_rng(0))
+    pos = np.real(vectors[:, np.argsort(values)[1:k]])  # the first is the zero eigenvalue's
+    return dict(zip(g, layout.rescale_layout(pos, scale=scale) + center))
 
 
 _SOLVERS = {"kamada_kawai": _kamada_kawai, "spectral": _spectral}
@@ -257,8 +270,12 @@ def graph_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable, H
     if root_vertex is not None and "root_vertex" not in config:
         config["root_vertex"] = root_vertex
     if isinstance(layout, str) and layout in _OWN | _NETWORKX:
-        if layout in _SEEDED and config.get("seed") is None:
-            config["seed"] = 0
+        if layout in _SEEDED:
+            seed = config.get("seed")
+            if seed is not None and (isinstance(seed, bool) or not isinstance(seed, numbers.Integral)):
+                raise TypeError(f"layout_config's seed is a whole number, not {type(seed).__name__}: a layout is "
+                                "baked into the package, so it cannot draw from a generator that the process holds")
+            config["seed"] = 0 if seed is None else int(seed)
         name = {v: v for v in vertices}
         if not all(_hash_stable(v) for v in vertices):
             name = {v: i for i, v in enumerate(vertices)}
