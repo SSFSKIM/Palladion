@@ -255,3 +255,16 @@ def test_font_size_is_read_off_the_height_as_manims() -> None:
         assert t.font_size == pytest.approx(48 * 3.2)
         t.font_size = 48  # the setter scales by what the getter reads, as Manim's
         assert t.height == pytest.approx(t.node.style.font_size)
+
+
+def test_a_gradient_across_glyphs_is_refused_before_any_paint_changes(boxes) -> None:
+    # Manim: Text('ABC').set_color_by_gradient(RED, BLUE) gives #FC6255, #AA9399, #58C4DD,
+    # one per glyph; here the text is one node.
+    path = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    t = Text("ABC")
+    for target in (t, VGroup(path, t)):
+        with pytest.raises(NotImplementedError, match="glyph"):
+            target.set_color_by_gradient("#FC6255", "#58C4DD")
+    assert path.get_color().hex == "#FFFFFF" and t.get_color().hex == "#FFFFFF"
+    t.set_color_by_gradient("#FC6255")  # one colour is no gradient
+    assert t.get_color().hex == "#FC6255"
