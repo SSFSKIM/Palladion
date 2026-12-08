@@ -206,8 +206,7 @@ class AnimationGroup(Animation):
         a rate function that never turns back) is asked throughout. The scene's time is
         live state too."""
         s, e = (_exact(x) for x in self.timings[k])
-        turns_back = not self._linear() and not _increasing(self.rate_func)
-        if (s == 0 and e == self.max_end_time and not turns_back) or not _live(c):
+        if (s == 0 and e == self.max_end_time and (self._linear() or _inside(self.rate_func))) or not _live(c):
             return
         raise NotImplementedError(
             f"{type(self.animations[k]).__name__}, a member of {type(self).__name__}, writes {c.prop} from state it "
@@ -400,9 +399,12 @@ def _finish_of(c: Change):
     return lambda cur: tuple(c.value(1.0, cur))
 
 
-def _increasing(rate) -> bool:
-    ys = [float(rate(i / 1000)) for i in range(1001)]
-    return all(b >= a for a, b in zip(ys, ys[1:]))
+def _inside(rate) -> bool:
+    """Whether a group's rate function keeps a member that spans the group inside its
+    window until the end: it never turns back, starts at 0 and stays below 1 before
+    progress 1 (where it reaches 1, Manim finishes the member and asks it no more)."""
+    ys = [float(rate(i / 1024)) for i in range(1025)]
+    return ys[0] >= 0 and all(y < 1 for y in ys[:-1]) and all(b >= a for a, b in zip(ys, ys[1:]))
 
 
 def _live(c: Change) -> bool:

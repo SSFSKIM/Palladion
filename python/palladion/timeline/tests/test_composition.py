@@ -371,6 +371,19 @@ def test_a_member_that_reads_live_state_and_ends_before_its_group_is_refused() -
         s.to_wire()
 
 
+def test_a_live_writer_whose_group_rate_leaves_its_window_is_refused() -> None:
+    from .test_animate import square
+
+    t = M.ValueTracker(0)
+    sq = square()
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    group = TL.AnimationGroup(sq.animate(rate_func=linear).set_fill(opacity=t.value), rate_func=lambda p: 2 * p)
+    s.timeline = TL.Parallel(group, t.animate.set_value(1))
+    with pytest.raises(NotImplementedError, match="reads live"):
+        s.to_wire()
+
+
 class Clock(Animation):
     """A member that writes the scene's time to its subjects' opacity."""
 
