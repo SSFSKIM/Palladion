@@ -256,6 +256,9 @@ struct SceneEvaluator::Impl {
                                                EvaluatedScene& scene) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
   void ensure(const Memo& m) const;
+  /// A shared state dropped from `states`: its scene back to `scratch` when no
+  /// computation still holds it.
+  void recycle(std::shared_ptr<SharedState> st) const;
   /// Runs computation `kind` of clip `c`: what it needs first, then its steps in
   /// its state (a shared one when `share` allows), and `take` on that scene.
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,

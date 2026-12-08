@@ -194,32 +194,75 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
   }
   // A step waits only for earlier positions: taken latest first, each position
-  // comes out once, after every step that waits for it. A tracked property waits
-  // only for the reads in force; every other step for all it waits for.
-  std::priority_queue<std::uint32_t> queue(std::less<std::uint32_t>{}, seeds);
-  while (!queue.empty()) {
-    const std::uint32_t s = queue.top();
-    queue.pop();
-    if (!out->steps.empty() && out->steps.back() == s) continue;
-    out->steps.push_back(s);
-    const EvalStep& step = steps_.order[s];
-    const std::int32_t t = step.kind == EvalStep::Kind::Property ? track_of(step.node, step.property) : -1;
-    if (t < 0) {
-      for (std::uint32_t w : steps_.waits[s]) queue.push(w);
-      continue;
+  // comes out once, after every step that waits for it.
+  auto traverse = [&](auto&& waits_of) {
+    auto steps = std::make_shared<std::vector<std::uint32_t>>();
+    std::priority_queue<std::uint32_t> queue(std::less<std::uint32_t>{}, seeds);
+    while (!queue.empty()) {
+      const std::uint32_t s = queue.top();
+      queue.pop();
+      if (!steps->empty() && steps->back() == s) continue;
+      steps->push_back(s);
+      waits_of(s, queue);
     }
-    in.clear();
-    in_force(std::uint32_t(t), leave, &reader, &out->needs, in, &out->ties);
-    for (std::uint32_t r : in)
-      for (std::uint32_t w : steps_.read_steps[r]) queue.push(w);
+    std::reverse(steps->begin(), steps->end());
+    return steps;
+  };
+  auto tracked = [&](std::uint32_t s) {
+    const EvalStep& step = steps_.order[s];
+    return step.kind == EvalStep::Kind::Property ? track_of(step.node, step.property) : -1;
+  };
+  // Every clip in force, once per set of reads.
+  const std::vector<std::int64_t> closure_key(key.begin(), key.begin() + std::ptrdiff_t(reads.size() + 2));
+  std::shared_ptr<const Closure> closure;
+  {
+    std::lock_guard lock(walks_->mutex);
+    if (auto it = walks_->closures.find(closure_key); it != walks_->closures.end()) closure = it->second;
   }
-  std::reverse(out->steps.begin(), out->steps.end());
+  if (!closure) {
+    auto c = std::make_shared<Closure>();
+    c->steps = traverse([&](std::uint32_t s, auto& queue) {
+      for (std::uint32_t w : steps_.waits[s]) queue.push(w);
+    });
+    for (std::uint32_t s : *c->steps)
+      if (const std::int32_t t = tracked(s); t >= 0) {
+        c->tracked.emplace_back(s, std::uint32_t(t));
+        c->fixed = c->fixed && steps_.waits[s].empty();
+      }
+    std::lock_guard lock(walks_->mutex);
+    walks_->size += c->steps->size();
+    closure = walks_->closures.emplace(closure_key, std::move(c)).first->second;
+  }
+  if (closure->fixed) {
+    // No tracked property here reads another node: the same steps in every state,
+    // and the computations of what is in force in this one.
+    out->steps = closure->steps;
+    for (const auto& [s, t] : closure->tracked) {
+      in.clear();
+      in_force(t, leave, &reader, &out->needs, in, &out->ties);
+    }
+  } else {
+    // A tracked property waits only for the reads in force; every other step for
+    // all it waits for.
+    out->steps = traverse([&](std::uint32_t s, auto& queue) {
+      const std::int32_t t = tracked(s);
+      if (t < 0) {
+        for (std::uint32_t w : steps_.waits[s]) queue.push(w);
+        return;
+      }
+      in.clear();
+      in_force(std::uint32_t(t), leave, &reader, &out->needs, in, &out->ties);
+      for (std::uint32_t r : in)
+        for (std::uint32_t w : steps_.read_steps[r]) queue.push(w);
+    });
+  }
   std::lock_guard lock(walks_->mutex);
   if (walks_->size > (std::size_t(1) << 22)) {  // a bound on what the cache holds
+    walks_->closures.clear();
     walks_->by_key.clear();
     walks_->size = 0;
   }
-  walks_->size += out->steps.size() + out->needs.size();
+  walks_->size += (closure->fixed ? 0 : out->steps->size()) + out->needs.size();
   return walks_->by_key.emplace(std::move(key), std::move(out)).first->second;
 }
 
@@ -395,25 +438,33 @@ namespace {
 /// again and no read is taken.
 class Lease {
  public:
-  Lease(const SceneEvaluator::Impl& e, std::int64_t t) : e_(e) {
+  Lease(const SceneEvaluator::Impl& e, std::int64_t t) : e_(e), scene_(take(e, t)) {}
+  ~Lease() { give(e_, std::move(scene_), touched_); }
+
+  /// A blank scene at `t`, a free one when there is one.
+  static std::unique_ptr<EvaluatedScene> take(const SceneEvaluator::Impl& e, std::int64_t t) {
+    std::unique_ptr<EvaluatedScene> out;
     {
       std::lock_guard lock(e.scratch.mutex);
       if (!e.scratch.free.empty()) {
-        scene_ = std::move(e.scratch.free.back());
+        out = std::move(e.scratch.free.back());
         e.scratch.free.pop_back();
       }
     }
-    if (!scene_) scene_ = std::make_unique<EvaluatedScene>(e.blank_scene(t));
-    scene_->time = t;
+    if (!out) out = std::make_unique<EvaluatedScene>(e.blank_scene(t));
+    out->time = t;
+    return out;
   }
-  ~Lease() {
-    std::sort(touched_.begin(), touched_.end());
-    touched_.erase(std::unique(touched_.begin(), touched_.end()), touched_.end());
-    for (std::uint32_t i : touched_) scene_->nodes[i] = e_.blank;
-    std::fill(scene_->reads.begin(), scene_->reads.end(), 0.0);
-    std::fill(scene_->has_read.begin(), scene_->has_read.end(), 0);
-    std::lock_guard lock(e_.scratch.mutex);
-    e_.scratch.free.push_back(std::move(scene_));
+  /// Back to the free list, blank again: the nodes in `touched` reset.
+  static void give(const SceneEvaluator::Impl& e, std::unique_ptr<EvaluatedScene> scene,
+                   std::vector<std::uint32_t>& touched) {
+    std::sort(touched.begin(), touched.end());
+    touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+    for (std::uint32_t i : touched) scene->nodes[i] = e.blank;
+    std::fill(scene->reads.begin(), scene->reads.end(), 0.0);
+    std::fill(scene->has_read.begin(), scene->has_read.end(), 0);
+    std::lock_guard lock(e.scratch.mutex);
+    e.scratch.free.push_back(std::move(scene));
   }
   Lease(const Lease&) = delete;
   Lease& operator=(const Lease&) = delete;
@@ -538,7 +589,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
     // The instant's state, evaluated once for every computation that reads it while
     // it is kept: each runs the steps it needs that no earlier one ran. A few states
     // are kept, the latest used; one dropped is evaluated again when asked.
-    std::shared_ptr<SharedState> st;
+    std::shared_ptr<SharedState> st, dropped;
     {
       std::lock_guard lock(states.mutex);
       const std::pair<std::int64_t, bool> key{t, plan.leave.steps};
@@ -550,16 +601,20 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
         st = std::make_shared<SharedState>();
       }
       states.kept.insert(states.kept.begin(), {key, st});
-      if (states.kept.size() > kSharedStates) states.kept.pop_back();
+      if (states.kept.size() > kSharedStates) {
+        dropped = std::move(states.kept.back().second);
+        states.kept.pop_back();
+      }
     }
+    if (dropped) recycle(std::move(dropped));
     const Activation independent{t, nullptr, plan.leave.steps};
     std::lock_guard lock(st->mutex);
     if (!st->scene) {
-      st->scene = std::make_unique<EvaluatedScene>(blank_scene(t));
+      st->scene = Lease::take(*this, t);
       st->done.assign(order.size(), 0);
     }
     if (plan.walk && st->complete.insert(plan.walk).second)
-      for (std::uint32_t pos : plan.walk->steps) {
+      for (std::uint32_t pos : *plan.walk->steps) {
         const std::int32_t s = order_of[pos];
         if (s < 0 || st->done[std::size_t(s)]) continue;
         run_step(*st->scene, std::size_t(s), t, independent);
@@ -570,7 +625,7 @@ void SceneEvaluator::Impl::in_state(const TrackEval& tr, const ClipEval& c, Memo
   }
   Lease lease(*this, t);
   if (plan.walk)
-    for (std::uint32_t pos : plan.walk->steps) {
+    for (std::uint32_t pos : *plan.walk->steps) {
       const std::int32_t s = order_of[pos];
       if (s < 0) continue;  // a property evaluation drops: blank
       run_step(lease.scene(), std::size_t(s), t, activation);
@@ -610,6 +665,16 @@ const Vec4& SceneEvaluator::Impl::end_of(const TrackEval& tr, const ClipEval& c)
     });
   });
   return c.memo->end;
+}
+
+void SceneEvaluator::Impl::recycle(std::shared_ptr<SharedState> st) const {
+  // A state no longer kept, once no computation holds it: its scene back to the
+  // free list.
+  if (st.use_count() != 1 || !st->scene) return;
+  std::vector<std::uint32_t> touched;
+  for (std::size_t s = 0; s < st->done.size(); ++s)
+    if (st->done[s]) touched.push_back(order[s].node);
+  Lease::give(*this, std::move(st->scene), touched);
 }
 
 const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const ClipEval& c) const {

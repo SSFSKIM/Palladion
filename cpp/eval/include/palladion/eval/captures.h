@@ -100,7 +100,7 @@ class ClipGraph {
   /// Shared by every computation with the same reads in a state no reader changes
   /// (a lagged group's members, capturing one box at its start).
   struct Walk {
-    std::vector<std::uint32_t> steps;
+    std::shared_ptr<const std::vector<std::uint32_t>> steps;  // shared with every state whose clips read nothing
     std::vector<Memo> needs;
     std::vector<std::array<std::uint32_t, 3>> ties;  // track, clip, clip
     mutable std::atomic<bool> ensured{false};        // the evaluator made every need
@@ -140,8 +140,17 @@ class ClipGraph {
   std::vector<Track> tracks_;
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1
+  // The steps a set of reads waits for with every clip in force, and the tracked
+  // property steps among them; `fixed` when none of those reads another node, so
+  // that the steps are the same in every state.
+  struct Closure {
+    std::shared_ptr<const std::vector<std::uint32_t>> steps;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> tracked;  // (position, track)
+    bool fixed = true;
+  };
   struct Walks {
     std::mutex mutex;
+    std::map<std::vector<std::int64_t>, std::shared_ptr<const Closure>> closures;
     std::map<std::vector<std::int64_t>, std::shared_ptr<const Walk>> by_key;
     std::size_t size = 0;  // steps held: past a bound the cache starts again
   };
