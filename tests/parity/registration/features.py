@@ -6,19 +6,23 @@
 Reads the scripts of the set `census.py` counts (docs/doperpowers/ledgers/p1-c3-coverage/,
 same root, same files) with `ast`; nothing is run. The output is a per-video record: it
 names videos, files and classes, so it is never committed, uploaded or printed. It is
-written only to the path given, which must lie outside the repository. What this file
-prints is totals over the whole set, under names the pinned release defines.
+written only to the path given, which must lie under the private root (`private.py`).
+What this file prints is totals over the whole set, under names the pinned release defines.
 
 Everything here is decided by names of the pinned Manim release and by syntax:
 
   names      per video, the census's tallies (`census.Tally`), so a video's vocabulary is
              counted exactly as the coverage table's Use column counts the set's.
-  classes    every class a video defines, with the category of its nearest Manim ancestor
-             (resolved by name through the video's own classes), whether it overrides a
-             method name the release defines, and how often the video constructs it.
+  classes    every class definition of a video (two files may each define a class of one
+             name; `body` tells a definition pasted into several files from a different
+             one), with the category of its nearest Manim ancestor (bases resolved by name,
+             in the file first, then in the video's other files), whether it overrides
+             a method name the release defines, and how often the video constructs it.
   updaters   every function given to `add_updater`, `always_redraw`, `UpdateFromFunc`
              or `UpdateFromAlphaFunc`, resolved to its definition where the file has it,
-             with how it uses `dt` (see `dt_kinds`) and what else makes it hard to trace.
+             with whether the release hands it a time step (`step_parameter`: only a
+             parameter named `dt` receives one), how it uses the step (see `dt_kinds`)
+             and what else makes it hard to trace.
   rates      every `rate_func=` that is not a rate function of the release.
   design     counts the design session asked for: paint order against time (a nested
              `Succession` that introduces; an object removed and introduced again), custom
@@ -26,7 +30,8 @@ Everything here is decided by names of the pinned Manim release and by syntax:
              preamble), and bold or italic text holding non-ASCII characters.
   scenes     every class with a scene ancestor that defines `construct`, in a fixed
              order (file path, then line): its ordinal in the video, and what its body
-             plays (run times that are whole frames at 30 fps, animated coordinates,
+             plays (run times that are whole frames at 30 fps, a play with no `run_time`
+             of its own lasting as long as its longest animation; animated coordinates;
              shapes placed by coordinates).
 """
 from __future__ import annotations
@@ -50,6 +55,7 @@ _spec.loader.exec_module(census)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shapes as _shapes  # noqa: E402
+from private import private  # noqa: E402
 
 FPS = 30
 CLASS_CAT, METHODS, RATES, TOP = census.CLASS_CAT, census.METHODS, census.RATES, census.TOP
@@ -64,8 +70,8 @@ PLACEMENT = {"move_to", "shift", "next_to", "to_edge", "to_corner", "align_to", 
              "stretch_to_fit_height", "scale_to_fit_width", "scale_to_fit_height", "set_width", "set_height",
              "center", "match_x", "match_y", "match_width", "match_height", "flip", "rotate_about_origin",
              "put_start_and_end_on", "set_value", "increment_value", "become", "move_arc_center_to",
-             "set_coord", "align_on_border", "surround", "to_original"}
-PLACEMENT = {m for m in PLACEMENT if m in METHODS}
+             "set_coord", "align_on_border", "surround"}
+assert PLACEMENT <= set(METHODS), PLACEMENT - set(METHODS)
 # Animation classes that move or size their subject by exactly defined arithmetic.
 MOVERS = {"MoveAlongPath", "Rotate", "Rotating", "GrowFromCenter", "GrowFromPoint", "GrowFromEdge", "ScaleInPlace",
           "ShrinkToCenter", "MoveToTarget", "ApplyMethod", "Restore", "Indicate", "Circumscribe", "Wiggle",
@@ -136,6 +142,19 @@ def literal(node):
     return None
 
 
+def step_parameter(fn, scene_updater=False) -> str | None:
+    """The parameter through which the pinned release hands a function its time step, or
+    None. A mobject's updater gets one only if a parameter is named `dt`
+    (`"dt" in inspect.signature(updater).parameters`): a second parameter of another name,
+    such as a captured default, is not a time step. A scene's updater is called with the
+    step alone, whatever its parameter is called."""
+    a = fn.args
+    names = [x.arg for x in a.posonlyargs + a.args + a.kwonlyargs if x.arg not in ("self", "cls")]
+    if scene_updater:
+        return names[0] if names else None
+    return "dt" if "dt" in names else None
+
+
 def called(node) -> str | None:
     f = node.func
     return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
@@ -156,21 +175,35 @@ class Video:
 
     # ---------------------------------------------------------------- classes
     def classes(self):
-        defs = {}
+        # Every definition is a class of its own: two files of a video may each define a
+        # class of one name. A base is looked up by name in the same file first (the
+        # nearest definition above the subclass, else the file's first), then in the
+        # video's other files.
+        sites, by_file, anywhere = [], {}, {}
         for rel, _, tree in self.files:
             for n in ast.walk(tree):
                 if isinstance(n, ast.ClassDef):
-                    defs.setdefault(n.name, (rel, n))
+                    sites.append((rel, n))
+                    by_file.setdefault((rel, n.name), []).append(n)
+                    anywhere.setdefault(n.name, (rel, n))
 
-        def category(name, seen=()):
+        def lookup(name, rel, line):
+            here = by_file.get((rel, name))
+            if here:
+                above = [d for d in here if d.lineno < line]
+                return rel, (above[-1] if above else here[0])
+            return anywhere.get(name)
+
+        def category(name, rel, line, seen=()):
             """(category, depth): the nearest Manim ancestor's category; depth 1 is a direct subclass."""
             if name in CLASS_CAT:
                 return CLASS_CAT[name], 0, name
-            if name not in defs or name in seen:
+            found = lookup(name, rel, line)
+            if found is None or id(found[1]) in seen:
                 return None
-            for b in defs[name][1].bases:
+            for b in found[1].bases:
                 bn = b.id if isinstance(b, ast.Name) else b.attr if isinstance(b, ast.Attribute) else None
-                r = category(bn, seen + (name,)) if bn else None
+                r = category(bn, found[0], found[1].lineno, seen + (id(found[1]),)) if bn else None
                 if r:
                     return r[0], r[1] + 1, r[2]
             return None
@@ -178,21 +211,24 @@ class Video:
         constructed = Counter()
         for _, _, tree in self.files:
             for n in ast.walk(tree):
-                if isinstance(n, ast.Call) and called(n) in defs:
+                if isinstance(n, ast.Call) and called(n) in anywhere:
                     constructed[called(n)] += 1
         out = []
-        for name, (rel, n) in defs.items():
-            cat = category(name)
+        for rel, n in sites:
+            name = n.name
+            cat = category(name, rel, n.end_lineno + 1)
             methods = [m for m in n.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
             own = [m.name for m in methods if not m.name.startswith("__")]
             out.append({
                 "file": rel, "line": n.lineno, "name": name,
+                # one definition pasted into several files of a video is one class written once
+                "body": hashlib.sha1(ast.dump(n).encode()).hexdigest()[:16],
                 "category": cat[0] if cat else None, "depth": cat[1] if cat else None,
                 "manim_base": cat[2] if cat else None,
                 "init": any(m.name == "__init__" for m in methods),
                 "methods": len(own),
                 "overrides": sorted(m for m in own if m in METHODS or m in census.HOOKS),
-                "dt_methods": sum(1 for m in methods if any(a.arg == "dt" for a in m.args.args)),
+                "dt_methods": sum(1 for m in methods if step_parameter(m) is not None),
                 "adds_updater": has(n, lambda x: isinstance(x, ast.Attribute) and x.attr == "add_updater"),
                 "state_attrs": len({t.attr for m in methods for s in ast.walk(m)
                                     if isinstance(s, (ast.Assign, ast.AugAssign, ast.AnnAssign))
@@ -206,8 +242,10 @@ class Video:
         return out
 
     # ---------------------------------------------------------------- updaters
-    def updaters(self):
+    def updaters(self, classes):
         out = []
+        # `self.add_updater(f)` in a scene attaches a scene updater: f is called with the step alone.
+        in_scene = {id(x) for c in classes if c["category"] == "scene" for x in ast.walk(c["node"])}
         # Functions by name across the video's files: where a step is handed to one, it is
         # looked up in its own file first and then in the video's other modules.
         everywhere = {}
@@ -244,24 +282,24 @@ class Video:
                     fn, form = (inner[0] if inner else None), "factory"
                 elif isinstance(arg, ast.Call):
                     form = "call"
-                rec = {"file": rel, "line": n.lineno, "sink": sink, "form": form,
-                       **(self.function_features(fn, sink) if fn is not None else {"resolved": False})}
+                of_scene = (sink == "add_updater" and id(n) in in_scene and isinstance(n.func, ast.Attribute)
+                            and isinstance(n.func.value, ast.Name) and n.func.value.id == "self")
+                dt = step_parameter(fn, of_scene) if fn is not None and sink == "add_updater" else None
+                rec = {"file": rel, "line": n.lineno, "sink": sink, "form": form, "of_scene": of_scene,
+                       **(self.function_features(fn, dt) if fn is not None else {"resolved": False})}
                 if fn is not None and rec["uses_dt"]:
-                    rec["moved_reads"] = moved_reads(tree, n, fn, fdefs, wide)
+                    rec["moved_reads"] = moved_reads(tree, n, fn, fdefs, wide, dt)
                     rec["step"] = sorted(step_obstacles(fn, wide))
                 out.append(rec)
         return out
 
     @staticmethod
-    def function_features(fn, sink):
-        params = [a.arg for a in fn.args.args if a.arg not in ("self", "cls")]
+    def function_features(fn, dt):
+        params = [a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs if a.arg not in ("self", "cls")]
         body = fn.body if isinstance(fn.body, list) else [fn.body]
         mod = ast.Module(body=[ast.Expr(b) if isinstance(b, ast.expr) else b for b in body], type_ignores=[])
         f = {"resolved": True, "params": len(params), "nodes": sum(1 for _ in ast.walk(mod)),
              "statements": sum(1 for x in ast.walk(mod) if isinstance(x, ast.stmt))}
-        dt = None
-        if sink == "add_updater":
-            dt = "dt" if "dt" in params else params[1] if len(params) >= 2 else None
         f["takes_dt"] = dt is not None
         uses = [x for x in ast.walk(mod) if isinstance(x, ast.Name) and x.id == dt] if dt else []
         f["uses_dt"] = bool(uses)
@@ -363,13 +401,23 @@ class Video:
                     continue
                 if x.func.attr == "play":
                     rt = next((k.value for k in x.keywords if k.arg == "run_time"), None)
-                    v = 1.0 if rt is None else literal(rt)
+                    if rt is not None:
+                        v = literal(rt)
+                        whole = v is not None and whole_frames(v)
+                    else:
+                        # No override: the play lasts as long as its longest animation. The
+                        # release's own defaults are whole seconds; a run time written on an
+                        # animation or an `.animate(...)` inside the call decides.
+                        inner = [literal(k.value) for a in x.args for y in ast.walk(a) if isinstance(y, ast.Call)
+                                 for k in y.keywords if k.arg == "run_time"]
+                        v = None if any(i is None for i in inner) else max(inner + [1.0])
+                        whole = all(i is not None and whole_frames(i) for i in inner)
                     animated = sorted({a.attr for a in ast.walk(x) if isinstance(a, ast.Attribute)
                                        and a.attr in PLACEMENT and has(a.value, lambda y: isinstance(
                                            y, ast.Attribute) and y.attr == "animate")})
                     movers = sorted({called(a) for a in ast.walk(x) if isinstance(a, ast.Call)
                                      and called(a) in MOVERS})
-                    plays.append({"line": x.lineno, "run_time": v, "whole": v is not None and whole_frames(v),
+                    plays.append({"line": x.lineno, "run_time": v, "whole": whole,
                                   "animated": animated, "movers": movers,
                                   "rate": sorted({a.id if isinstance(a, ast.Name) else a.attr
                                                   for k in ast.walk(x) if isinstance(k, ast.keyword)
@@ -382,7 +430,7 @@ class Video:
                     waits.append({"line": x.lineno, "duration": v, "whole": v is not None and whole_frames(v)})
             shapes = Counter(called(x) for x in ast.walk(n) if isinstance(x, ast.Call) and called(x) in SHAPES)
             out.append({
-                "ordinal": ordinal, "file": c["file"], "line": c["line"], "name": c["name"],
+                "ordinal": ordinal, "file": c["file"], "line": c["line"], "name": c["name"], "body": c["body"],
                 "manim_base": c["manim_base"], "depth": c["depth"],
                 "plays": plays, "waits": waits, "shapes": dict(shapes),
                 "placement": dict(Counter(x.attr for x in ast.walk(n)
@@ -609,13 +657,14 @@ class Video:
         classes = self.classes()
         scenes = self.scenes(classes)
         design = self.design(classes)
+        updaters = self.updaters(classes)
         for c in classes:
             del c["node"]
         d = tally.dump()
         return {"id": self.id, "files": [{"path": r, "sha1": h} for r, h, _ in self.files],
                 "use": {f: {k: v[0] for k, v in d[f].items()} for f in ("names", "methods", "animate", "bases",
                                                                          "hooks", "camera", "config")},
-                "classes": classes, "updaters": self.updaters(), "rates": self.rates(), "scenes": scenes,
+                "classes": classes, "updaters": updaters, "rates": self.rates(), "scenes": scenes,
                 "idioms": self.idioms(), "design": design}
 
 
@@ -713,15 +762,16 @@ def moved_in(scope, skip, tree, fdefs, after=0, before=10 ** 9):
         if p and after < line < before:
             out.setdefault(p, set()).add(how)
 
-    inside = set()
+    inside, here = set(), {id(x) for x in ast.walk(scope)}
     for call, fn, recv in updater_functions(tree, fdefs):
-        if call is skip:
-            continue
+        if fn is not None:
+            inside.update(id(x) for x in ast.walk(fn))
+        if call is skip or id(call) not in here:
+            continue  # an attachment in another function says nothing of this scope's names
         note(recv, "updater", call.lineno)
         if fn is not None:
-            own = {a.arg for a in fn.args.args}
+            own = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}
             for x in ast.walk(fn):
-                inside.add(id(x))
                 if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in (
                         "set_value", "increment_value"):
                     p = path(x.func.value)
@@ -763,7 +813,7 @@ def free_reads(fn, also_self=False):
                                for t in trackers}
 
 
-def moved_reads(tree, call, fn, fdefs, wide) -> dict:
+def moved_reads(tree, call, fn, fdefs, wide, dt) -> dict:
     """Whether a time-step updater reads something the same scene also moves (C3 AD13:
     a stepped bake cannot read what the timeline moves). Read from syntax, in one file.
 
@@ -799,8 +849,6 @@ def moved_reads(tree, call, fn, fdefs, wide) -> dict:
     for p, how in far.items():
         last.setdefault(p.split(".")[-1], set()).update(how)
     # what the functions it hands the step to read, where the file has them
-    dt = [a.arg for a in fn.args.args if a.arg not in ("self", "cls")]
-    dt = "dt" if "dt" in dt else dt[1] if len(dt) > 1 else None
     handed, handed_trackers, missing = set(), 0, False
     for x in ast.walk(fn):
         if isinstance(x, ast.Call) and own_call_any(x) and any(
@@ -926,9 +974,7 @@ def videos():
 
 
 def main() -> None:
-    out = Path(sys.argv[1]).expanduser().resolve()
-    if REPO in out.parents:
-        raise SystemExit("features: the per-video record is never written inside the repository")
+    out = private(sys.argv[1], "features: the per-video record")
     records = [v.record() for v in videos()]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"manim": census.manim.__version__, "fps": FPS, "videos": records}, sort_keys=True))

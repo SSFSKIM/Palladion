@@ -69,6 +69,34 @@ def test_frames_worth_reading_are_motion_and_the_first_of_each_stillness():
     assert owner_set.choose({}) == []
 
 
+def test_a_gap_in_readable_frames_starts_a_new_stretch():
+    def q(x):
+        return [{"members": {"0": [x, 0.0, x + 1.0, 1.0]}}]
+
+    # the same shape stands still in four places, with unreadable frames between them
+    found = {k: q(float(i)) for i, start in enumerate((0, 40, 80, 120)) for k in range(start, start + 20)}
+    assert owner_set.choose(found) == [0, 40, 80, 120]
+
+
+def test_a_reading_that_misses_is_placed_against_the_geometry():
+    known = {"x": 0.0, "y": 0.0, "width": 2.0, "height": 1.0}
+    px = owner_set.measure.PIXEL
+    assert owner_set.side(dict(known, width=2.0 - 2 * px), known).startswith("inside the geometry, by 1.5")
+    assert owner_set.side(dict(known, width=2.0 - 8 * px), known) == "inside the geometry, by more"
+    assert owner_set.side(dict(known, height=1.0 + 2 * px), known) == "outside the geometry"
+    assert owner_set.side(dict(known, x=3 * px), known) == "on both sides"
+
+
+def test_outputs_go_under_the_private_root_only(tmp_path):
+    import pytest
+    from private import ROOT, private
+
+    assert private(ROOT / "v10" / "x.json", "a file") == (ROOT / "v10" / "x.json").resolve()
+    for elsewhere in (tmp_path / "x.json", owner_set.REPO / "x.json", ROOT, ROOT.parent / "palladion-c3-other" / "x"):
+        with pytest.raises(SystemExit):
+            private(elsewhere, "a file")
+
+
 def test_a_frame_is_placed_by_its_play_and_offset():
     plays = [[0, 30, 1.0, 1], [30, 12, 0.37, 0], [42, 60, 2.0, 1]]
     assert owner_set.place(plays, 29) == (0, 29) and owner_set.place(plays, 42) == (2, 0)
@@ -76,6 +104,6 @@ def test_a_frame_is_placed_by_its_play_and_offset():
 
 def test_a_held_frame_stands_for_the_frames_it_is_held():
     record = {"rows": np.array([row(0, 0, (0, 0, 1, 1)), row(15, 0, (1, 0, 2, 1))], dtype=float),
-              "stamps": np.array([[0, 1], [15, 30]], dtype=float)}
+              "stamps": np.array([[0, 1, 0, 0, 0, 1], [15, 30, 0, 0, 0, 1]], dtype=float)}
     frames = owner_set.frames_of(record)
     assert sorted(frames) == [0, *range(15, 45)] and frames[44][0][13] == 1.0

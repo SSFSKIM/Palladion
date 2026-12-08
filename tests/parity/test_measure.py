@@ -128,6 +128,39 @@ def test_a_frame_of_another_size_is_refused():
         measure.read(np.zeros((540, 960, 3), dtype=np.uint8), "red")
 
 
+def test_level_is_read_from_the_interior_not_from_the_brightest_pixel():
+    frame = blank()
+    paint_rect(frame, 100.0, 100.0, 180.0, 150.0, (100, 100, 100))
+    frame[120, 140] = 128  # one pixel at the registered code must not pass the shape
+    assert measure.read(frame, "white")["level"] == 100
+
+
+def test_a_shape_moved_by_exactly_one_pixel_agrees_wherever_it_is():
+    for left in (95.0, 96.0, 97.0, 959.0, 1700.0):
+        a, b = blank(), blank()
+        paint_rect(a, left, 300.0, left + 40.0, 340.0, (255, 0, 0))
+        paint_rect(b, left + 1.0, 300.0, left + 41.0, 340.0, (255, 0, 0))
+        ra, rb = measure.read(a, "red"), measure.read(b, "red")
+        assert measure.agree(ra, rb) and not measure.agree(ra, dict(rb, x=rb["x"] + 1e-6 * PX))
+
+
+def test_a_window_off_the_frame_reads_nothing():
+    frame = blank()
+    paint_rect(frame, 1000.0, 300.0, 1100.0, 400.0, (255, 0, 0))
+    assert measure.read(frame, "red") is not None
+    for window in ((-10, 3, -8, 2), (8, 3, 10, 2), (-1, 6, 1, 5), (-1, -5, 1, -6)):
+        assert measure.read(frame, "red", window=window) is None
+
+
+def test_a_frame_that_is_not_opaque_is_refused():
+    frame = np.dstack([blank(), np.full((measure.HEIGHT, measure.WIDTH), 255, dtype=np.uint8)])
+    paint_rect(frame[:, :, :3], 100.0, 100.0, 180.0, 150.0, (255, 0, 0))
+    assert measure.read(frame, "red") is not None
+    frame[0, 0, 3] = 0
+    with pytest.raises(ValueError):
+        measure.read(frame, "red")
+
+
 def test_ink_box_of_fills_and_strokes():
     square = [np.array([[0, 0], [1, 0], [2, 0], [3, 0], [3, 0], [3, 1], [3, 2], [3, 3],
                         [3, 3], [2, 3], [1, 3], [0, 3], [0, 3], [0, 2], [0, 1], [0, 0]], dtype=float)]
@@ -138,6 +171,20 @@ def test_ink_box_of_fills_and_strokes():
     bowed = [np.array([[0, 0], [-1, 2], [4, 2], [3, 0]], dtype=float)]
     x0, y0, x1, y1 = measure.ink_box(bowed, filled=True)
     assert -1 < x0 < 0 and 3 < x1 < 4 and y0 == 0 and y1 == pytest.approx(1.5)  # the curve, not its handles
+    # A corner is mitred up to Cairo's limit of ten half-widths and bevelled past it. The
+    # limit is met at an inside angle of 11.5 degrees: 30 degrees keeps its tip, 8 loses it.
+    def wedge(degrees):
+        t = np.radians(degrees)
+        p = np.array([[4, 0], [0, 0], [4 * np.cos(t), 4 * np.sin(t)]])
+        return [np.concatenate([np.linspace(p[i], p[i + 1], 4) for i in range(2)])]
+
+    half = 0.05
+    assert measure.ink_box(wedge(30), filled=False, stroke_width=2 * half)[0] == pytest.approx(
+        -half / np.sin(np.radians(15)) * np.cos(np.radians(15)))
+    assert measure.ink_box(wedge(8), filled=False, stroke_width=2 * half)[0] == pytest.approx(
+        -half * np.sin(np.radians(8)))
+    assert measure.ink_box(wedge(172), filled=False, stroke_width=2 * half)[1] == pytest.approx(
+        -half / np.cos(np.radians(4)), abs=1e-3)  # nearly straight: the miter is the offset's own corner
     assert measure.ink_box([], filled=True) is None
     assert measure.union([(0, 0, 1, 1), None, (2, -1, 3, 0.5)]) == {"x": 1.5, "y": 0.0, "width": 3, "height": 2}
 
@@ -155,7 +202,7 @@ def test_the_composed_registration_matches_its_goldens():
     cases = {c["scene"]: c for c in golden["cases"]}
     assert set(cases) == set(registry.BY_NAME) and len(registry.SCENES) == 46
     assert [s["use"] for s in registry.SCENES] == sorted((s["use"] for s in registry.SCENES), reverse=True)
-    for s in registry.SCENES:
+    for s in registry.ALL:
         c = cases[s["scene"]]
         n = s["frames"]["count"]
         frames = list(range(n)) if s["frames"]["registered"] == "all" else s["frames"]["registered"]
@@ -164,6 +211,42 @@ def test_the_composed_registration_matches_its_goldens():
         assert all(len(f) == len(s["quantities"]) for f in c["geometry"])
         assert any(v is not None for f in c["geometry"] for v in f)
         assert s["rows"] and s["needs"]
+        assert ("plays" in c) == (s in registry.CLOCK_SCENES)
+
+
+def test_manims_frame_clock_in_the_goldens():
+    """What `frame_clock="manim"` has to reproduce, read from the pinned release's goldens:
+    its two frame counts, progress over an animation's own run time, the end state first
+    shown on the next play's first frame, and a zero step on the first frame of each play."""
+    golden = json.loads((HERE / "goldens/v10_composed.json").read_text())
+    cases = {c["scene"]: c for c in golden["cases"]}
+    for s in registry.CLOCK_SCENES:
+        c = cases[s["scene"]]
+        assert c["clock"] == s["clock"] == "manim" and c["plays"] == s["plays"] and sum(s["plays"]) == c["frames"]
+
+    def xs(scene, quantity):
+        return [f[quantity]["x"] for f in cases[scene]["geometry"]]
+
+    # 0.52 s: 16 frames for a play and for a wait that steps an updater, 15 for a wait that steps none.
+    assert cases["FractionalPlayAndWaits"]["plays"][:3] == [16, 15, 16]
+    red, green, blue = (xs("FractionalPlayAndWaits", q) for q in range(3))
+    assert red[15] < -1.0 and red[16] == pytest.approx(-1.0, abs=1e-9)  # the end is first shown by the next wait
+    assert green[31:47] == pytest.approx([-5 + 3 * k / 30 for k in range(16)], abs=1e-9)  # 15 steps in 16 frames
+    # 1.37 s at a linear rate: 42 frames, progress (k / 30) / 1.37, and the end on the frame after.
+    assert blue[47:89] == pytest.approx([-4.5 + 6 * (k / 30) / 1.37 for k in range(42)], abs=1e-9)
+    assert blue[88] < 1.5 and blue[89] == pytest.approx(1.5, abs=1e-9)
+
+    # A member shorter than its play ends between frames 15 and 16 and holds; the longest ends after the last.
+    red, green = xs("ShortMemberInAPlay", 0), xs("ShortMemberInAPlay", 1)
+    assert red[15] < -1.0 and red[16:39] == pytest.approx([-1.0] * 23, abs=1e-9)
+    assert green[38] < 1.0 and green[39] == pytest.approx(1.0, abs=1e-9)
+
+    # Five plays and waits: on frame k of the play of index i, a stepped value has taken k - i steps of 1/30 s.
+    red, green = xs("TimeStepAcrossPlays", 0), xs("TimeStepAcrossPlays", 1)
+    plays = cases["TimeStepAcrossPlays"]["plays"]
+    steps = [k - index for index in range(len(plays)) for k in range(sum(plays[:index]), sum(plays[:index + 1]))]
+    assert green == pytest.approx([-5 + 2 * n / 30 for n in steps], abs=1e-9)
+    assert red == pytest.approx(green, abs=1e-9)
 
 
 def test_a_rate_function_is_read_through_the_coordinate_it_animates():

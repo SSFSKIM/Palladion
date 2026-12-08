@@ -32,13 +32,18 @@ A quantity is the ink of one colour over a known background, optionally inside a
              one corner read it alike: readings are compared with readings.
   box        centre and size from the four edges, in units. Ink narrower than
              `MIN_EXTENT` pixels either way has no reading.
-  level      the median code, in the colour's brightest channel, over pixels of full
-             normalised coverage: what "a white shape at half opacity reads 128" is
-             read from.
+  level      the median code, in the colour's brightest channel, over the ink's
+             interior, the pixels of normalised coverage above a half: what "a white
+             shape at half opacity reads 128" is read from. (The interior, not the
+             brightest pixels: one pixel at the right code must not pass a shape
+             that is wrong.)
 
 Agreement (A3): two readings of the same registered frame agree when centre x, centre y,
-width and height each differ by at most one pixel, `PIXEL` units. A rate function's value
-is read through the coordinate it animates, so the same bound holds on that coordinate.
+width and height each differ by at most one pixel, `PIXEL` units (with an allowance for
+rounding, a billionth of it, so that a shape moved by exactly one pixel agrees). A rate
+function's value is read through the coordinate it animates, so the same bound holds on
+that coordinate. A frame with an alpha channel must be opaque: the measurement is of
+what is displayed.
 """
 from __future__ import annotations
 
@@ -69,6 +74,8 @@ def coverage(frame: np.ndarray, colour, background=BLACK) -> np.ndarray:
     `colour` is a registered name or three codes, `background` three codes."""
     if frame.shape[:2] != (HEIGHT, WIDTH) or frame.dtype != np.uint8:
         raise ValueError(f"a parity frame is {WIDTH}x{HEIGHT} uint8, got {frame.shape} {frame.dtype}")
+    if frame.shape[2] == 4 and int(frame[:, :, 3].min()) != 255:
+        raise ValueError("a parity frame is opaque: its alpha channel is not 255 everywhere")
     b = np.asarray(background, dtype=np.float64)
     v = np.asarray(COLOURS.get(colour, colour) if isinstance(colour, str) else colour, dtype=np.float64) - b
     if not np.any(v):
@@ -92,7 +99,8 @@ def read(frame: np.ndarray, colour, window=None, background=BLACK) -> dict | Non
         (px0, py0), (px1, py1) = to_pixels(window[0], window[1]), to_pixels(window[2], window[3])
         c0, c1 = sorted((int(np.ceil(px0 - 0.5)), int(np.ceil(px1 - 0.5))))
         r0, r1 = sorted((int(np.ceil(py0 - 0.5)), int(np.ceil(py1 - 0.5))))
-        c0, c1, r0, r1 = max(c0, 0), min(c1, WIDTH), max(r0, 0), min(r1, HEIGHT)
+        c0, c1 = (min(max(c, 0), WIDTH) for c in (c0, c1))
+        r0, r1 = (min(max(r, 0), HEIGHT) for r in (r0, r1))
         a, ox, oy = a[r0:r1, c0:c1], c0, r0
     plateau = float(a.max()) if a.size else 0.0
     if plateau < MIN_PLATEAU:
@@ -110,7 +118,7 @@ def read(frame: np.ndarray, colour, window=None, background=BLACK) -> dict | Non
     top, bottom = oy + 1.0 - rows[0], oy + h - 1.0 + rows[-1]
     rgb = COLOURS.get(colour, colour) if isinstance(colour, str) else colour
     ch = int(np.argmax(np.abs(np.asarray(rgb, dtype=float) - np.asarray(background, dtype=float))))
-    codes = frame[oy:oy + h, ox:ox + w, ch][n >= 1.0 - 0.5 / (255.0 * plateau)]
+    codes = frame[oy:oy + h, ox:ox + w, ch][n > 0.5]
     return {
         "x": ((left + right) / 2 - WIDTH / 2) * PIXEL,
         "y": (HEIGHT / 2 - (top + bottom) / 2) * PIXEL,
@@ -125,7 +133,7 @@ def agree(a: dict | None, b: dict | None, tolerance: float = TOLERANCE) -> bool:
     """A3's rule on two readings of one quantity at one frame."""
     if a is None or b is None:
         return a is None and b is None
-    return all(abs(a[k] - b[k]) <= tolerance for k in ("x", "y", "width", "height"))
+    return all(abs(a[k] - b[k]) <= tolerance * (1 + 1e-9) for k in ("x", "y", "width", "height"))
 
 
 def worst(a: dict, b: dict) -> float:
@@ -179,7 +187,10 @@ def ink_box(subpaths, *, filled: bool, stroke_width: float = 0.0, samples: int =
                 cos = float(np.clip(a @ b, -1.0, 1.0))
                 if cos > 1.0 - 1e-9 or cos < -1.0 + 1e-9:
                     continue
-                if 1.0 / np.sqrt((1.0 - cos) / 2.0 + 1e-300) > 10.0:  # the default miter limit: a bevel instead
+                # `a` and `b` are directions of travel, so the corner's inside angle is pi minus
+                # the turn and the miter is 1 / sin(inside / 2) = sqrt(2 / (1 + cos)) half-widths
+                # long. Past Cairo's default limit of 10 the corner is bevelled.
+                if np.sqrt(2.0 / (1.0 + cos)) > 10.0:
                     continue
                 turn = a[0] * b[1] - a[1] * b[0]
                 na, nb = np.array([-a[1], a[0]]), np.array([-b[1], b[0]])

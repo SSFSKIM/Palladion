@@ -12,7 +12,8 @@ The rule, fixed with its seed before any video was opened:
   (a) The hard constructs, by a seeded draw. Each kind in `kinds()` is a construct the
       design had to be shaped around. Kinds are taken rarest first (fewest videos holding
       one). While the selection holds no video of a kind, one is drawn among the videos
-      that hold it, with probability proportional to how many instances each holds.
+      that hold it, with probability proportional to how many instances each holds
+      (a class definition pasted into several files of a video is one instance).
   (b) The weight of the vocabulary, greedily. Every name with a Use count in the coverage
       table (`usage.json`: names, methods, `.animate` methods) is carried by a selection
       in proportion to the selection's share of that name's uses across the set, and in
@@ -29,6 +30,9 @@ import random
 import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private import private  # noqa: E402
 
 SEED = 20261207
 COUNT = 12
@@ -72,7 +76,8 @@ def kinds(video) -> Counter:
             c["max, min or int of a tracker's value"] += 1
         if TYPESET & set(u["manim_of_value"]):
             c["typeset class built from a tracker's value"] += 1
-    for cl in video["classes"]:
+    written = {cl["body"]: cl for cl in video["classes"]}  # a class pasted into several files counts once
+    for cl in written.values():
         if cl["category"] == "mobject":
             c["own subclass of a mobject base"] += 1
             if cl["dt_methods"]:
@@ -96,9 +101,7 @@ def vocabulary(video) -> Counter:
 
 
 def main() -> None:
-    features_path, out = Path(sys.argv[1]).expanduser(), Path(sys.argv[2]).expanduser().resolve()
-    if REPO in out.parents:
-        raise SystemExit("twelve: the registration names videos and is never written inside the repository")
+    features_path, out = Path(sys.argv[1]).expanduser(), private(sys.argv[2], "twelve: the registration")
     raw = features_path.read_bytes()
     videos = sorted(json.loads(raw)["videos"], key=lambda v: v["id"])
     owner = json.loads(USAGE.read_text())["owner"]

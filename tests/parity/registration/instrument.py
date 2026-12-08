@@ -16,14 +16,24 @@ MODE  plain    the scene as written, frame by frame, without rasterising: for ev
 
 A play or wait is of whole frames when it shows exactly run_time x 30 frames; the frames
 of any other are not recorded, and the record stops at `MAX_FRAMES` frames or `MAX_ROWS`
-paths, with the play it stops in dropped. The process must have no network
-(the driver's sandbox denies it; sockets are also disabled here before the scene's module
-is imported), and it writes only OUT and Manim's own files under MEDIA.
+paths, with the play it stops in dropped.
+
+The scene runs as it would under the release: the frame hooks keep the renderer's clock
+(`Scene.time`) and its skipping of frames, and every run of a scene starts from the same
+random seed. A path that a `Transform` is carrying through in-between shapes is recorded
+as no shape (A3 leaves those to the eye): that is every member of a `Transform` whose
+target is not its start moved and stretched along the axes, or that travels on an arc.
+
+The boundary is the driver's sandbox, which holds for this process and whatever it
+starts: no network, and no write outside the run's own directory. Disabling sockets and
+refusing to start a program other than TeX, below, only make a scene that tries either
+fail early with a message the driver can count; they are not the boundary.
 """
 import importlib.util
 import json
 import os
 import pathlib
+import random
 import socket
 import subprocess
 import sys
@@ -32,6 +42,7 @@ MODE, WORK, MEDIA, MODULE, CLASS, OUT = sys.argv[1:7]
 REQUEST = json.loads(pathlib.Path(sys.argv[7]).read_text()) if len(sys.argv) > 7 else None
 SCALE = 1.07
 FPS = 30
+SEED = 0
 MAX_FRAMES = 5400
 MAX_ROWS = 1_500_000
 TEX_PROGRAMS = {"latex", "xelatex", "lualatex", "pdflatex", "dvisvgm"}
@@ -80,6 +91,7 @@ sys.path[:0] = [str(module_path.parent), WORK]
 
 
 def settle():
+    config.seed = SEED  # a scene with no seed of its own takes this one when it is built
     config.pixel_width, config.pixel_height, config.frame_rate = measure.WIDTH, measure.HEIGHT, FPS
     config.dry_run, config.disable_caching, config.media_dir = True, True, MEDIA
     config.verbosity, config.progress_bar = "ERROR", "none"
@@ -97,6 +109,8 @@ if MODE == "scaled":
 
     SVGMobject.__init__ = scaled_init
 
+random.seed(SEED)  # for draws made while the module is imported
+np.random.seed(SEED)  # noqa: NPY002
 spec = importlib.util.spec_from_file_location(module_path.stem, module_path)
 module = importlib.util.module_from_spec(spec)
 sys.modules[module_path.stem] = module
@@ -119,8 +133,8 @@ scene = cls()
 renderer = scene.renderer
 draw, play = renderer.update_frame, renderer.play
 renderer.update_frame = lambda *a, **k: None
-state = {"k": 0, "rows": 0}
-rows, stamps, plays, readings = [], [], [], {}  # per recorded frame: its paths, and (frame, frames held)
+state = {"k": 0, "rows": 0, "morph": (None, frozenset())}
+rows, stamps, plays, readings = [], [], [], {}  # per recorded frame: its paths; (frame, frames held, background)
 wanted = {int(k): v for k, v in (REQUEST or {}).get("frames", {}).items()}
 
 
@@ -142,10 +156,51 @@ def members():
     return [m for top in scene.mobjects for m in top.family_members_with_points() if isinstance(m, manim.VMobject)]
 
 
+def stretched(start, target, translation_only):
+    """Whether `target`'s points are `start`'s moved and stretched along the axes."""
+    if start.shape != target.shape:
+        return False
+    for axis in (0, 1):
+        s, t = start[:, axis], target[:, axis]
+        spread = float(s.max() - s.min()) if len(s) else 0.0
+        if spread < 1e-9:
+            if len(t) and float(t.max() - t.min()) > 1e-6:
+                return False
+            continue
+        a = float((t.max() - t.min()) / spread)
+        fits = [np.abs(sign * a * (s - s.mean()) + t.mean() - t).max() for sign in (1.0, -1.0)]
+        if min(fits) > 1e-6 * max(1.0, spread) or (translation_only and (abs(a - 1.0) > 1e-6 or fits[0] > 1e-6)):
+            return False
+    return True
+
+
+def morphing():
+    """ids of the paths the current play's `Transform`s carry through in-between shapes."""
+    current = getattr(scene, "animations", None)
+    if state["morph"][0] is current:
+        return state["morph"][1]
+    out, pending = set(), list(current or [])
+    while pending:
+        a = pending.pop()
+        pending.extend(getattr(a, "animations", None) or [])
+        if not isinstance(a, manim.Transform):
+            continue
+        start, target = getattr(a, "starting_mobject", None), getattr(a, "target_copy", None)
+        exact = start is not None and target is not None
+        if exact:
+            ss, tt = start.family_members_with_points(), target.family_members_with_points()
+            arc = abs(float(getattr(a, "path_arc", 0.0) or 0.0)) > 1e-12
+            exact = len(ss) == len(tt) and all(stretched(x.points, y.points, arc) for x, y in zip(ss, tt))
+        if not exact:
+            out.update(id(m) for m in a.mobject.get_family())
+    state["morph"] = (current, frozenset(out))
+    return state["morph"][1]
+
+
 def record(k, held):
-    found = []
+    found, morph = [], morphing()
     for i, m in enumerate(members()):
-        shape = type(m).__name__ in SHAPES and type(m).__module__.startswith("manim.")
+        shape = type(m).__name__ in SHAPES and type(m).__module__.startswith("manim.") and id(m) not in morph
         fill_op, stroke_op, width = float(m.get_fill_opacity()), float(m.get_stroke_opacity()), float(m.get_stroke_width())
         fill = solid(m.get_fill_colors()) if fill_op > 0 else None
         stroke = solid(m.get_stroke_colors()) if stroke_op > 0 and width > 0 else None
@@ -161,11 +216,14 @@ def record(k, held):
         found.append([k, i, SHAPES.index(type(m).__name__) if shape else -1, int(gradient),
                       *(fill or (-1, -1, -1)), fill_op, *(stroke or (-1, -1, -1)), stroke_op, width, *box])
     rows.append(np.array(found, dtype=float).reshape(-1, 17))
-    stamps.append([k, held])
+    stamps.append([k, held, *background()[0], background()[1]])
     state["rows"] += len(found)
 
 
 def add_frame(frame, num_frames=1):
+    if renderer.skip_animations:  # as the release's own `add_frame`: a skipped play shows no frame
+        return
+    renderer.time += num_frames * (1 / renderer.camera.frame_rate)  # `Scene.time` reads this clock
     for k in range(state["k"], state["k"] + num_frames):
         if MODE == "raster":
             if k in wanted:
@@ -211,6 +269,5 @@ if MODE == "raster":
     pathlib.Path(OUT).write_text(json.dumps({"readings": {str(k): v for k, v in readings.items()}}))
 else:
     np.savez_compressed(OUT, rows=np.concatenate(rows) if rows else np.zeros((0, 17)),
-                        stamps=np.array(stamps, dtype=float).reshape(-1, 2),
-                        plays=np.array(plays, dtype=float).reshape(-1, 4), end=state["k"],
-                        background=np.array([*background()[0], background()[1]], dtype=float))
+                        stamps=np.array(stamps, dtype=float).reshape(-1, 6),
+                        plays=np.array(plays, dtype=float).reshape(-1, 4), end=state["k"], seed=SEED)

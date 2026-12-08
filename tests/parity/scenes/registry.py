@@ -12,6 +12,7 @@ A scene registers:
               the code its ink reads (A3: a white shape at half opacity reads 128 +- 1).
   rows        the rows of the coverage table it exercises, by their Manim names.
   use         the owner count of its heaviest row: the order of the set.
+  plays       (scenes of Manim's frame clock only) the frames of each play and wait.
   needs       the C3 milestones whose vocabulary its Palladion script is written in. A
               scene whose `needs` are all on trunk has its script in
               `composed_palladion.py`; a rendered comparison also needs K9.
@@ -116,5 +117,26 @@ for _i, _use in enumerate(RATE_USE):
                    "needs": ["V3.M2 (rate functions)", "V3.M3", "V4"]})
 
 SCENES.sort(key=lambda s: -s["use"])
-BY_NAME = {s["scene"]: s for s in SCENES}
+
+# Manim's frame clock: run times that are not whole frames. `plays` is the number of
+# frames the pinned release shows for each play and wait, in order; every frame is
+# registered by its absolute index, and the comparison is made with
+# `frame_clock="manim"` (composite AD5), under which a translation's plays and waits
+# take these frames and a stepped value takes a zero step on the first frame of each.
+CLOCK_SCENES = [
+    {"scene": "FractionalPlayAndWaits", "use": 85924, "clock": "manim", "plays": [16, 15, 16, 42, 7],
+     "frames": moving(96), "quantities": inks(*RGB),
+     "rows": ["play", "wait", "run_time", "add_updater", "animate", "shift"],
+     "needs": ["V3.M3 (frame_clock)", "V5.M5 (zero step)", "V4"]},
+    {"scene": "ShortMemberInAPlay", "use": 85924, "clock": "manim", "plays": [39, 15],
+     "frames": moving(54), "quantities": inks(*RGB),
+     "rows": ["play", "run_time", "animate", "shift", "stretch"],
+     "needs": ["V3.M3 (frame_clock)", "V4"]},
+    {"scene": "TimeStepAcrossPlays", "use": 85924, "clock": "manim", "plays": [15, 30, 16, 12, 30],
+     "frames": moving(103), "quantities": inks(*RGB),
+     "rows": ["play", "wait", "add_updater", "increment_value", "always_redraw", "ValueTracker", "shift"],
+     "needs": ["V3.M3 (frame_clock)", "V5.M5 (zero step)", "V1 (elapsed seconds)", "V4"]},
+]
+ALL = SCENES + CLOCK_SCENES
+BY_NAME = {s["scene"]: s for s in ALL}
 FPS = 30

@@ -15,9 +15,11 @@ The rule, fixed with its seed before any scene was run:
               coordinate (`features.py`), one drawn uniformly per video;
   order       the twelve's videos in their order, then the rest in a seeded order;
   judged by `instrument.py`, run under the pinned release in a sandbox with no network and
-  no write outside SCRATCH, on a copy of the scene's scripts:
+  no write outside the run's own directory, on a copy of the scene's scripts, from one
+  random seed, over one opaque background that does not change:
     a shape     is a path of one of `shapes.py`'s classes, one solid colour, whose box is
-                the same whether or not typeset and imported outlines are scaled 7%;
+                the same whether or not typeset and imported outlines are scaled 7%, and
+                which no `Transform` is carrying through in-between shapes;
     a quantity  is the ink of such shapes of one colour that touch or nearly touch,
                 wholly inside the frame, read in a window `MARGIN` pixels around them,
                 when no other path whose colour lies along the same line from the
@@ -40,12 +42,16 @@ The rule, fixed with its seed before any scene was run:
               A run is bounded at `TIMEOUT` seconds, so a walk depends on its host:
               the registered file is the registration, and a rerun need not equal it.
 
-This is the fourth form of the rule; the seed, the candidates and their order never
-changed. No comparison with another renderer existed while it changed: each form selects
-on what this instrument can measure in Manim's own frames. The first asked that a colour
-be worn by coordinate shapes only, anywhere in the frame, and that a quantity move; the
-second replaced the frame by a window around the shapes; the third let shapes that stand
-still count; all three kept to the frames before the first play of fractional run time.
+This is the fifth form of the rule; the seed never changed. No comparison with another
+renderer existed while it changed: each form selects on what this instrument can measure
+in Manim's own frames. The first asked that a colour be worn by coordinate shapes only,
+anywhere in the frame, and that a quantity move; the second replaced the frame by a
+window around the shapes; the third let shapes that stand still count; all three kept to
+the frames before the first play of fractional run time, and the fourth registered by
+play and offset. The fifth followed a review of the fourth: the instrument now keeps the
+scene's clock and seeds the scene, a `Transform`'s in-between shapes are no quantity, a
+background that changes is refused, a stretch of stillness after a gap is sampled, and
+the feature record that names the candidates was corrected.
 """
 from __future__ import annotations
 
@@ -54,6 +60,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -67,6 +74,7 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import measure  # noqa: E402
+from private import private  # noqa: E402
 from shapes import SHAPES  # noqa: E402
 
 SEED = 20261207
@@ -84,10 +92,15 @@ SECRET = ("secret", "credential", "token", "password", "apikey", "api_key", "api
           "service_account", "service-account")
 
 
-def shadow(source: Path, root: Path) -> tuple[Path, Path]:
+def shadow(source: Path, root: Path, reference: Path) -> tuple[Path, Path]:
     """A working copy of a video's scripts: the .py files copied, data files linked, no
-    dotfile, nothing that looks like a credential, no `media`; and Manim's caches copied."""
+    dotfile, nothing that looks like a credential, no `media`; and Manim's caches copied.
+    A link is followed only to a file that itself lies in the reference set."""
     work, media = root / "work", root / "media"
+    reference = reference.resolve()
+
+    def inside(path) -> bool:
+        return reference in Path(os.path.realpath(path)).parents
     for dp, dns, fns in os.walk(source, followlinks=True):
         rel = Path(dp).relative_to(source)
         dns[:] = sorted(d for d in dns if not d.startswith(".") and d not in ("media", "__pycache__", "node_modules"))
@@ -96,6 +109,8 @@ def shadow(source: Path, root: Path) -> tuple[Path, Path]:
             if fn.startswith(".") or any(s in low for s in SECRET):
                 continue
             src, dst = Path(dp) / fn, work / rel / fn
+            if not inside(src):
+                continue
             if low.endswith(".py"):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
@@ -107,43 +122,60 @@ def shadow(source: Path, root: Path) -> tuple[Path, Path]:
         for found in sorted(source.glob(f"media/**/{cache}")):
             if found.is_dir():
                 for f in found.glob("*.svg"):
-                    if not (media / cache / f.name).exists():
+                    if inside(f) and not (media / cache / f.name).exists():
                         shutil.copyfile(f, media / cache / f.name)
     return work, media
 
 
-def profile(scratch: Path) -> Path:
-    home = Path.home()
-    p = scratch / "instrument.sb"
-    deny = " ".join(f'(subpath "{home / d}")' for d in (".ssh", ".aws", ".config", ".netrc", ".gnupg", ".docker",
-                                                         ".kube", "Library/Keychains", ".claude"))
-    p.write_text(f"""(version 1)
+# The sandbox of a run. The paths are parameters, never text of the policy. A run writes
+# only inside its own box; what the driver writes (this profile, requests, logs, progress,
+# the registration) lies outside every box, so no scene can redirect it.
+PROFILE = """(version 1)
 (allow default)
 (deny network*)
 (deny file-write*)
-(allow file-write* (subpath "{scratch}") (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))
-(deny file-read* {deny})
-""")
-    return p
+(allow file-write* (subpath (param "BOX")) (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))
+(deny file-read* %s)
+""" % " ".join('(subpath (string-append (param "HOME") "/%s"))' % d for d in (
+    ".ssh", ".aws", ".config", ".netrc", ".gnupg", ".docker", ".kube", "Library/Keychains", ".claude"))
 
 
-def run(mode, scratch, work, media, module, cls, out, request=None, log=None):
+def produced(path: Path) -> bool:
+    """A file a run left in its box, taken only if it is a file of its own and no link."""
+    return path.is_file() and not path.is_symlink()
+
+
+def run(mode, scratch, box, work, media, module, cls, out, request=None, log=None):
     """One sandboxed run. Returns None on success, else a category of failure."""
     python = sys.executable
-    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/Library/TeX/texbin", "HOME": str(scratch / "home"),
-           "TMPDIR": str(scratch / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/Library/TeX/texbin", "HOME": str(box / "home"),
+           "TMPDIR": str(box / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
     for d in ("home", "tmp"):
-        (scratch / d).mkdir(exist_ok=True)
-    cmd = ["nice", "-n", "10", "sandbox-exec", "-f", str(profile(scratch)), python, "-I", "-B",
-           str(HERE / "instrument.py"), mode, str(work), str(media), module, cls, str(out)]
+        (box / d).mkdir(exist_ok=True)
+    policy = scratch / "instrument.sb"
+    policy.write_text(PROFILE)
+    cmd = ["nice", "-n", "10", "sandbox-exec", "-D", f"BOX={box}", "-D", f"HOME={Path.home()}", "-f", str(policy),
+           python, "-I", "-B", str(HERE / "instrument.py"), mode, str(work), str(media), module, cls, str(out)]
     if request is not None:
-        req = out.with_suffix(".request.json")
+        req = log.with_suffix(".request.json")
         req.write_text(json.dumps(request))
         cmd.append(str(req))
+    # Its own process group, so that the time bound ends everything the run started.
+    child = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                             cwd=str(box), start_new_session=True)
     try:
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=TIMEOUT, cwd=str(scratch))
+        _, stderr = child.communicate(timeout=TIMEOUT)
+        late = False
     except subprocess.TimeoutExpired:
+        late = True
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    if late:
+        child.communicate()
         return "timeout"
+    r = subprocess.CompletedProcess(cmd, child.returncode, "", stderr)
     if log is not None:
         log.write_text(r.stderr[-20000:])
     if r.returncode != 0:
@@ -171,7 +203,7 @@ def frames_of(record):
     for r in record["rows"]:
         by.setdefault(int(r[0]), []).append(r)
     out = {}
-    for k, held in record["stamps"]:
+    for k, held in record["stamps"][:, :2]:
         for j in range(int(k), int(k + held)):
             out[j] = by.get(int(k), [])
     return out
@@ -258,6 +290,15 @@ def quantities(plain, scaled, bg):
     return out
 
 
+def side(reading, known) -> str:
+    """Where a reading that misses the geometry lies: its four edges against the box's."""
+    e = [s * ((reading[c] + t * reading[d] / 2) - (known[c] + t * known[d] / 2)) / measure.PIXEL
+         for c, d in (("x", "width"), ("y", "height")) for s, t in ((1, -1), (-1, 1))]  # positive: inside
+    if min(e) >= -0.25:
+        return "inside the geometry, by 1.5 pixels or less" if max(e) <= 1.5 else "inside the geometry, by more"
+    return "outside the geometry" if max(e) <= 0.25 else "on both sides"
+
+
 def why_not(plain, fp, fs, found) -> str:
     """Which condition of the rule left a scene without a frame to register."""
     if not fp:
@@ -282,6 +323,8 @@ def choose(found):
     shapes are read standing still; and the first frame after the last motion."""
     worth, moving, previous = [], [], None
     for k in sorted(found):
+        if k - 1 not in found:
+            previous = None  # after a gap (a play of fractional run time, nothing readable) a stretch is new
         before = {j: bb for q in found.get(k - 1, []) for j, bb in q["members"].items()}
         now = sorted(tuple(q["members"]) for q in found[k])
         if any(j in before and max(abs(x - y) for x, y in zip(bb, before[j])) > 1e-6
@@ -301,10 +344,9 @@ def choose(found):
 
 
 def main() -> None:
-    features_path, twelve_path, scratch, out = (Path(a).expanduser().resolve() for a in sys.argv[1:5])
-    for p in (scratch, out):
-        if REPO in p.parents:
-            raise SystemExit("owner_set: nothing of this run is written inside the repository")
+    features_path, twelve_path = (Path(a).expanduser().resolve() for a in sys.argv[1:3])
+    scratch = private(sys.argv[3], "owner_set: the scratch of a walk")
+    out = private(sys.argv[4], "owner_set: the registration")
     root = Path(os.environ.get("OWNER_ROOT", "~/.local/share/palladion-manim-ref")).expanduser()
     raw = features_path.read_bytes()
     videos = {v["id"]: v for v in json.loads(raw)["videos"]}
@@ -320,6 +362,7 @@ def main() -> None:
     marker.write_text("")
     tally, accepted, worst, readings_n = Counter(), [], 0.0, 0
     confirmed, whole_share = Counter(), [0, 0]  # how Manim's raster answered; frames in whole plays, of all
+    missed = Counter()  # where it read differently: on which side of the geometry
     state = scratch / "progress.json"
     for vid in twelve + rest:
         if len(accepted) >= ACCEPT or (tally["candidates run"] >= BOUND[0] and len(accepted) < BOUND[1]):
@@ -335,29 +378,32 @@ def main() -> None:
         tally["candidates run"] += 1
         run_root = scratch / f"run-{tally['candidates run']:03d}"
         shutil.rmtree(run_root, ignore_errors=True)
-        run_root.mkdir()
+        box = run_root / "box"  # all a run may write; the driver's own files stay beside it
+        box.mkdir(parents=True)
         outcome = "accepted"
         try:
-            work, media = shadow(root / vid / "source", run_root)
-            fail = run("plain", scratch, work, media, s["file"], s["name"], run_root / "plain.npz",
+            work, media = shadow(root / vid / "source", box, root)
+            fail = run("plain", scratch, box, work, media, s["file"], s["name"], box / "plain.npz",
                        log=run_root / "plain.log")
-            if fail is None and not (run_root / "plain.npz.refused").exists():
-                fail = run("scaled", scratch, work, media, s["file"], s["name"], run_root / "scaled.npz",
+            refused = box / "plain.npz.refused"
+            if fail is None and not produced(refused):
+                fail = run("scaled", scratch, box, work, media, s["file"], s["name"], box / "scaled.npz",
                            log=run_root / "scaled.log")
             if fail is not None:
                 outcome = "failed: " + fail
-            elif (run_root / "plain.npz.refused").exists():
-                outcome = "refused: " + {"camera": "a moving or 3D camera", "frame": "a frame that is not 8 units high"}[
-                    (run_root / "plain.npz.refused").read_text()]
-            elif not (run_root / "plain.npz").exists() or not (run_root / "scaled.npz").exists():
+            elif produced(refused):
+                outcome = "refused: " + {"camera": "a moving or 3D camera", "frame": "a frame that is not 8 units high"}.get(
+                    refused.read_text(), "for another reason")
+            elif not produced(box / "plain.npz") or not produced(box / "scaled.npz"):
                 outcome = "failed: no record"
             else:
-                plain, scaled = np.load(run_root / "plain.npz"), np.load(run_root / "scaled.npz")
+                plain, scaled = np.load(box / "plain.npz"), np.load(box / "scaled.npz")
                 whole_share[0] += int(sum(n for _, n, _, w in plain["plays"] if w))
                 whole_share[1] += int(plain["end"])
-                bg = [int(x) for x in plain["background"][:3]]
-                if plain["background"][3] < 1.0:
-                    outcome = "rejected: a background that is not opaque"
+                grounds = {tuple(g) for g in plain["stamps"][:, 2:6].tolist()}
+                bg = [int(x) for x in next(iter(grounds))[:3]] if grounds else [0, 0, 0]
+                if len(grounds) > 1 or any(g[3] < 1.0 for g in grounds):
+                    outcome = "rejected: a background that changes or is not opaque"
                 else:
                     fp, fs = frames_of(plain), frames_of(scaled)
                     found = quantities(fp, fs, bg)
@@ -367,12 +413,15 @@ def main() -> None:
                     else:
                         request = {"frames": {str(k): [{"colour": q["colour"], "window": q["window"]}
                                                        for q in found[k]] for k in picks}}
-                        fail = run("raster", scratch, work, media, s["file"], s["name"], run_root / "raster.json",
+                        fail = run("raster", scratch, box, work, media, s["file"], s["name"], box / "raster.json",
                                    request=request, log=run_root / "raster.log")
+                        if fail is None and not produced(box / "raster.json"):
+                            fail = "no record"
                         if fail is not None:
                             outcome = "failed: " + fail
                         else:
-                            got = json.loads((run_root / "raster.json").read_text())["readings"]
+                            got = json.loads((box / "raster.json").read_text())["readings"]
+
                             frames = []
                             for k in picks:
                                 qs = []
@@ -385,6 +434,8 @@ def main() -> None:
                                     px = d / measure.PIXEL
                                     confirmed["within half a pixel" if px <= 0.5 else "within one pixel" if px <= 1
                                               else "within three pixels" if px <= 3 else "further"] += 1
+                                    if px > 0.5:
+                                        missed[side(reading, known)] += 1
                                     if d <= VALID:
                                         qs.append({"colour": q["colour"], "window": q["window"], "geometry": known,
                                                    "manim": reading, "deviation_px": d / measure.PIXEL})
@@ -397,6 +448,7 @@ def main() -> None:
                             else:
                                 accepted.append({"video": vid, "ordinal": s["ordinal"], "file": s["file"],
                                                  "class": s["name"], "background": bg, "frames": frames,
+                                                 "seed": int(plain["seed"]),
                                                  "plays": len(plain["plays"])})
                                 for f in frames:
                                     for q in f["quantities"]:
@@ -405,15 +457,13 @@ def main() -> None:
         except Exception as e:  # the driver's own failure on a candidate: counted, never repaired
             outcome = "failed: the driver (" + type(e).__name__ + ")"
         tally[outcome] += 1
-        # The bulk goes once it is measured: the copy, the caches, the records.
-        for name in ("work", "media", "plain.npz", "scaled.npz"):
-            target = run_root / name
-            shutil.rmtree(target, ignore_errors=True) if target.is_dir() else target.unlink(missing_ok=True)
+        shutil.rmtree(box, ignore_errors=True)  # the bulk goes once it is measured: the copy, caches, records
         state.write_text(json.dumps({"tally": dict(tally), "accepted": len(accepted), "raster": dict(confirmed),
+                                     "missed": dict(missed),
                                      "whole_play_frames": whole_share, "seconds": round(time.time() - started)}))
     newer = subprocess.run(["find", str(root), "-newer", str(marker), "-not", "-type", "l", "-print", "-quit"],
                            capture_output=True, text=True).stdout.strip()
-    registration = {"rule": "C3 V10 owner parity set, fourth form", "seed": SEED, "count": len(accepted),
+    registration = {"rule": "C3 V10 owner parity set, fifth form", "seed": SEED, "count": len(accepted),
                     "features_sha256": hashlib.sha256(raw).hexdigest(),
                     "twelve_sha256": hashlib.sha256(twelve_path.read_bytes()).hexdigest(),
                     "measurement": {"pixel": measure.PIXEL, "valid_within": VALID, "fps": 30},
@@ -429,6 +479,7 @@ def main() -> None:
           "; frames", sum(len(a["frames"]) for a in accepted), "; quantities", readings_n,
           f"; largest distance of Manim's reading from its geometry {worst:.3f} px")
     print("Manim's raster against its geometry, over every quantity asked:", dict(sorted(confirmed.items())))
+    print("  where it read differently, the reading's edges lie:", dict(sorted(missed.items())))
     print("frames in plays and waits of whole frames:", whole_share[0], "of", whole_share[1], "recorded")
     if len(accepted) < ACCEPT:
         print("STOPPED SHORT of", ACCEPT, "accepted")

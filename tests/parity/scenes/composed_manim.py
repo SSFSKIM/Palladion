@@ -8,8 +8,9 @@ the same content is `composed_palladion.py`, written as its vocabulary reaches t
 Every scene is composed from rows of the coverage table. Measured shapes wear the three
 primaries or white and nothing else lights those channels (`tests/parity/measure.py`);
 shapes of different colours never touch, so no pixel mixes two inks. Run times are ones
-for which the pinned release plays exactly run_time x 30 frames; the generator
-(`tests/parity/generators/v10_composed.py`) asserts each scene's frame count.
+for which the pinned release plays exactly run_time x 30 frames, except in the scenes of
+Manim's frame clock; the generator (`tests/parity/generators/v10_composed.py`) asserts
+each scene's frame count.
 
 Never imported by a test: the generator runs it under the pinned release, offline.
 """
@@ -267,6 +268,60 @@ class ElapsedTimeUpdaters(Scene):
         # One wait: the pinned release hands an updater a zero step on the first frame of
         # every play, so time-step updaters lose a frame at each boundary between plays.
         self.wait(2)
+
+
+# ---------------------------------------------------------------------------- Manim's frame clock
+# Run times that are not whole frames. The pinned release shows a play, and a wait while
+# a time-step updater is attached, at the times np.arange(0, run_time, 1/30), and a wait
+# with none for int(run_time x 30) frames; an animation's progress on a frame is its time
+# over the animation's own run time, clipped at 1; what a play ends in is first shown on
+# the next play's first frame; and every play and wait hands its updaters a zero step on
+# its first frame. These scenes register every frame by its absolute index and are
+# compared under `frame_clock="manim"` (composite AD5); the generator asserts the frames
+# of each play and wait.
+class FractionalPlayAndWaits(Scene):
+    def construct(self):
+        a = Square(side_length=1.0, color=R, **SOLID).move_to([-5.0, 2.0, 0])
+        b = Square(side_length=1.0, color=G, **SOLID).move_to([-5.0, 0.0, 0])
+        c = Rectangle(width=2.0, height=0.5, color=B, **SOLID).move_to([-4.5, -2.0, 0])
+        self.add(a, b, c)
+        self.play(a.animate.shift(4 * RIGHT), run_time=0.52)
+        self.wait(0.52)  # nothing steps: a frame fewer than the play before it
+        b.add_updater(lambda m, dt: m.shift(3 * dt * RIGHT))
+        self.wait(0.52)  # a time-step updater is attached: the play's count again
+        b.clear_updaters()
+        self.play(c.animate.shift(6 * RIGHT), rate_func=linear, run_time=1.37)
+        self.wait(0.25)
+
+
+class ShortMemberInAPlay(Scene):
+    def construct(self):
+        a = Square(side_length=1.0, color=R, **SOLID).move_to([-5.0, 2.0, 0])
+        b = Circle(radius=0.5, color=G, **SOLID).move_to([-5.0, 0.0, 0])
+        c = Rectangle(width=2.0, height=0.5, color=B, **SOLID).move_to([0.0, -2.0, 0])
+        self.add(a, b, c)
+        # The play lasts as long as its longest member; a shorter one reaches its end
+        # between two frames and holds it.
+        self.play(a.animate(run_time=0.52).shift(4 * RIGHT),
+                  b.animate(run_time=1.3).shift(6 * RIGHT),
+                  c.animate(run_time=0.8, rate_func=linear).stretch(2.0, 0))
+        self.wait(0.5)
+
+
+class TimeStepAcrossPlays(Scene):
+    def construct(self):
+        clock = ValueTracker(0)
+        clock.add_updater(lambda m, dt: m.increment_value(dt))
+        dot = always_redraw(lambda: Dot([-5 + 2 * clock.get_value(), 2.0, 0], radius=0.25, color=R))
+        tile = Square(side_length=0.8, color=G, **SOLID).move_to([-5.0, 0, 0])
+        tile.add_updater(lambda m, dt: m.shift(2 * dt * RIGHT))
+        bar = Rectangle(width=2.0, height=0.3, color=B, **SOLID).move_to([-4.0, -2.0, 0])
+        self.add(clock, dot, tile, bar)
+        self.wait(0.5)
+        self.play(bar.animate.shift(3 * RIGHT), run_time=1)
+        self.play(bar.animate.shift(0.8 * DOWN), run_time=0.52)
+        self.wait(0.37)
+        self.wait(1)
 
 
 # ---------------------------------------------------------------------------- rate functions
