@@ -1,13 +1,13 @@
 """Scalings of an axis: `LinearBase` and `LogBase` (C3 V7; the `scales` family).
 
-Ported from `manim/mobject/graphing/scale.py` of Manim CE 0.20.1 (MIT, licence in
-MANIM-LICENSE.txt beside this file; NOTICE.md). A scaling maps an axis's own values
-(what its line is drawn over) to the numbers it shows: `function` there, and
+Ported from `manim/mobject/graphing/scale.py` of Manim CE 0.20.1 (MIT: the licences of
+3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file; NOTICE.md). A scaling maps an axis's own
+values (what its line is drawn over) to the numbers it shows: `function` there, and
 `inverse_function` back. Both take a number, an array or an expression (C3 AD3), so a
-coordinate given as an expression stays one: the log of an expression is an
-expression, and Manim's refusal of a value at or below zero is made for numbers only,
-since an expression's value is the engine's to know.
-"""
+coordinate given as an expression stays one: the log of an expression is an expression,
+and Manim's refusal of a value at or below zero is made for numbers only, since an
+expression's value is the engine's to know."""
 
 from __future__ import annotations
 

@@ -1,7 +1,8 @@
 # What this package ports from Manim
 
-The modules here are ports of Manim Community Edition 0.20.1 (MIT); its licence text
-is beside this file as `MANIM-LICENSE.txt`.
+The modules here are ports of Manim Community Edition 0.20.1 (MIT). Its two licence
+texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
+`MANIM-LICENSE.community.txt` (the Manim Community developers).
 
 | Here | Ported from (Manim CE 0.20.1) | What changed |
 |---|---|---|

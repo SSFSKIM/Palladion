@@ -1,11 +1,12 @@
 """Coordinate systems: `Axes` and `PolarPlane` on their common base (C3 AD12; V7, M1).
 
-Ported from `manim/mobject/graphing/coordinate_systems.py` of Manim CE 0.20.1 (MIT,
-licence in MANIM-LICENSE.txt beside this file; NOTICE.md), operation for operation:
+Ported from `manim/mobject/graphing/coordinate_systems.py` of Manim CE 0.20.1 (MIT: the
+licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file; NOTICE.md), operation for operation:
 `CoordinateSystem`'s conversions, labels and coordinates, `Axes` (each axis a
 `NumberLine` shifted so the other crosses it at zero, or at the end of a range without
-zero, then the whole centred on the middle of its ranges) and `PolarPlane` (axes for
-the radius, with circles and rays behind them and labels around them).
+zero, then the whole centred on the middle of its ranges) and `PolarPlane` (axes for the
+radius, with circles and rays behind them and labels around them).
 
 **Structure.** The axes are a grouping owner (V3's `Owner` with `RIGID = False`): its
 node holds its members' nodes and scopes their identities, and every edit passes to

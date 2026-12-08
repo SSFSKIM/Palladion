@@ -214,9 +214,116 @@ def test_a_grouping_owner_reads_a_shared_node_through_its_rigid_owner(alias) -> 
     assert (outer.width, outer.height, outer.depth) == (inner.width, inner.height, inner.depth) == (1.0, 1.0, 0.0)
     assert len(outer.get_all_points()) == len(inner.get_all_points())
     outer.shift(UP)  # moves the shared path once, through its owner
-    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (0.5, 0.5, 0))
+    assert np.allclose(outer.get_center(), (4.5, 1.5, 0)) and np.allclose(path.get_center(), (4.5, 1.5, 0))  # Z4: on screen
 
 
 def test_a_genuinely_empty_leaf_still_counts_as_manims_zero() -> None:
     a = tri().shift(3 * RIGHT)
     assert VGroup(a, VGroup()).width == 4.0  # Manim: the empty VGroup's extent is 0 at the origin
+
+
+def test_scene_remove_takes_handles_and_their_families_off_as_in_manim() -> None:
+    a, b, c, d = tri("a"), tri("b"), tri("c"), tri("d")
+    s = Scene()
+    s.add(a, VGroup(b, c), d)
+    s.remove(a)
+    assert keys(s.root) == ["b", "c", "d"] and a.node.parent is None
+    s.remove(c)  # a member of an added group: the group dissolves into the rest (Manim's restructure)
+    assert keys(s.root) == ["b", "d"] and c.node.parent is None
+    s.remove(tri("x"))  # not on the scene: nothing happens
+    assert keys(s.root) == ["b", "d"]
+
+
+def test_scene_replace_keeps_the_place_at_the_top_or_inside_a_group() -> None:
+    a, b, c, n, m = tri("a"), tri("b"), tri("c"), tri("n"), tri("m")
+    g = VGroup(b, c)
+    s = Scene()
+    s.add(a, g)
+    s.replace(a, n)
+    assert keys(s.root) == ["n", "b", "c"] and a.node.parent is None
+    s.replace(c, m)  # inside the group: the group itself changes, as in Manim
+    assert list(g) == [b, m] and keys(s.root) == ["n", "b", "m"]
+    with pytest.raises(ValueError, match="Could not find"):
+        s.replace(tri("x"), tri("y"))
+    with pytest.raises(ValueError, match="cannot be None"):
+        s.replace(n, None)
+
+
+def test_scene_clear_empties_the_root() -> None:
+    s = Scene()
+    s.add(tri("a"), VGroup(tri("b")))
+    assert s.clear() is s and keys(s.root) == []
+
+
+def test_an_unreferenced_owner_and_its_subtree_are_collected() -> None:
+    import gc
+    import weakref
+
+    a = tri("a")
+    w = InWorld(a, VGroup(tri("b")), key="w")
+    refs = [weakref.ref(x) for x in (w, w.node, a, a.node)]
+    del w, a
+    gc.collect()
+    assert all(r() is None for r in refs)
+
+
+def test_a_retained_member_reads_through_its_otherwise_unbound_owner() -> None:
+    import gc
+
+    a = tri("a")
+    InWorld(a).shift(3 * RIGHT)
+    gc.collect()
+    assert np.allclose(a.get_center(), (3.5, 0.5, 0))
+
+
+def test_scene_remove_keeps_an_owner_and_takes_the_member_out_of_it() -> None:
+    from palladion.layout import Flex
+
+    a, b, c, d = tri("a"), tri("b"), tri("c"), tri("d")
+    w, row = InWorld(a, b, key="w"), Flex(c, d, key="row")
+    s = Scene()
+    s.add(w, row)
+    s.remove(a, c)
+    assert keys(s.root) == ["w", "row"] and keys(w.node) == ["b"] and keys(row.node) == ["d"]
+    assert w.submobjects == [b] and a.node.parent is None and c.node.parent is None
+    s.to_wire()
+
+
+def test_a_failed_scene_replace_changes_nothing() -> None:
+    a, b, x = tri("a"), tri("b"), tri("x")
+    g = VGroup(a, x)
+    s = Scene()
+    s.add(g)
+    Scene().add(b)  # b is on another scene
+    with pytest.raises(ValueError, match="on another scene"):
+        s.replace(a, b)
+    assert list(g) == [a, x] and keys(s.root) == ["a", "x"] and b.node.parent is not s.root
+    s.to_wire()
+
+
+def test_scene_remove_of_a_nested_owner_leaves_it_whole_and_reusable() -> None:
+    a, b = tri("a"), tri("b")
+    child = InWorld(a, b, key="child")
+    outer = InWorld(child, tri("c"), key="outer")
+    s = Scene()
+    s.add(outer)
+    s.remove(child)
+    assert keys(outer.node) == ["c"] and child.submobjects == [a, b] and keys(child.node) == ["a", "b"]
+    assert child.node.parent is None
+    again = Scene()
+    again.add(child)
+    assert keys(again.root) == ["child"]
+    s.to_wire()
+
+
+def test_scene_remove_through_an_alias_leaves_the_removed_branch_whole() -> None:
+    p = tri("p")
+    g = VGroup(p)
+    child = InWorld(g, key="child")
+    outer = InWorld(child, g, tri("c"), key="outer")
+    s = Scene()
+    s.add(outer)
+    s.remove(child)
+    assert list(g) == [p] and child.submobjects == [g] and keys(child.node) == ["p"]
+    assert keys(outer.node) == ["c"]
+    s.to_wire()

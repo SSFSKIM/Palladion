@@ -1,11 +1,12 @@
 """The numbers an axis shows (C3 V7, M1): one function that returns the handle for a
 formatted number.
 
-Ported from `manim/mobject/text/numbers.py` of Manim CE 0.20.1 (MIT, licence in
-MANIM-LICENSE.txt beside this file; NOTICE.md): `DecimalNumber`'s formatter, its
-handling of a negative zero, and the parameters it takes. Manim builds a number of one
-typeset string per character, arranged in a row; until V6's `DecimalNumber` is in the
-SDK, the number is one whole typeset node of the string Manim's formatter gives
+Ported from `manim/mobject/text/numbers.py` of Manim CE 0.20.1 (MIT: the licences of
+3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file; NOTICE.md): `DecimalNumber`'s formatter,
+its handling of a negative zero, and the parameters it takes. Manim builds a number of
+one typeset string per character, arranged in a row; until V6's `DecimalNumber` is in
+the SDK, the number is one whole typeset node of the string Manim's formatter gives
 (`MathTex` by default, or the `mob_class` given), measured by the measure provider like
 any typeset node. V6 then returns its own class from `decimal_number`, which every
 caller in `plot/` goes through, so no constructor here changes.

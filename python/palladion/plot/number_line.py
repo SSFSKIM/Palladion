@@ -1,9 +1,10 @@
 """`NumberLine` and `UnitInterval` (C3 V7, M1; the `coords` family).
 
-Ported from `manim/mobject/graphing/number_line.py` of Manim CE 0.20.1 (MIT, licence
-in MANIM-LICENSE.txt beside this file; NOTICE.md), operation for operation: a number
-line is a `Line` (V4's port) drawn over its range, scaled to its length or unit size,
-centred, given a tip, ticks and numbers, and turned; its ticks are `Line`s, its
+Ported from `manim/mobject/graphing/number_line.py` of Manim CE 0.20.1 (MIT: the
+licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file; NOTICE.md), operation for operation: a
+number line is a `Line` (V4's port) drawn over its range, scaled to its length or unit
+size, centred, given a tip, ticks and numbers, and turned; its ticks are `Line`s, its
 numbers typeset nodes placed by Manim's arithmetic from their boxes.
 
 **Values.** A conversion of an expression is an expression (C3 AD3):

@@ -64,6 +64,15 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePac
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
 
+/// The binding time of a ProgressClip's value over its span, for the static path
+/// (K1.e): Time when its expression (`outputs`, on a property of `components`)
+/// reads Time, a live read that `facts` (facts_through_reads') mark time-varying,
+/// or a parameter that runs with the clip: its progress (Param 0) or its elapsed
+/// seconds (Param components + 1, C3 AD13). Its current value and its captured
+/// reads are fixed over it, however the node they read moves.
+bool progress_clip_varies(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> facts,
+                          std::span<const std::uint32_t> outputs, std::uint32_t components);
+
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
   enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry };
@@ -79,7 +88,18 @@ struct ReadGraph {
   std::vector<EvalStep> order;
   /// Per node, the nodes its live reads read (sorted, unique): what reads what.
   std::vector<std::vector<std::uint32_t>> reads_nodes;
+  /// What each step of `order` waits for, and what each read (Composition.reads,
+  /// captured ones included) waits for, as positions in `order`; and each step's
+  /// position by step_index. Empty when the package has neither reads nor a
+  /// Geometry track (nothing then runs part of a scene: captures.h).
+  std::vector<std::vector<std::uint32_t>> waits;
+  std::vector<std::vector<std::uint32_t>> read_steps;
+  std::vector<std::uint32_t> position;
 };
+
+/// A step's index in node-major order: per node, its properties by id, then its
+/// transform, paint and geometry (`property` counts for Kind::Property only).
+std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 
 /// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
 /// nodes of one cycle) when the live reads make one, and nothing then.

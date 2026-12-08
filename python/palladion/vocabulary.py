@@ -1,25 +1,58 @@
 """C3's export list (C3 AD1): what `from palladion import *` gives an author.
 
-`palladion/__init__.py` re-exports this module with one line. Each child of C3 adds its
-names here as they land; V3's M4 generates the coverage test against it.
+Each subpackage's `__all__` is what it gives authors, and this module is their join,
+in the order imported here. A child of C3 adds its subpackage with one import pair
+below and from then on edits only its own `__init__.py`. Two subpackages exporting one
+name is an ImportError naming both. `compat` comes last: the Manim names that have no
+counterpart of their shape, each raising MANIM_IDIOM with the form to write.
+
+`palladion/__init__.py` (C1's) re-exports this list, beside `run`, the package's own
+entry point, which is not part of the vocabulary.
 """
 
-from palladion.animation import FadeIn, SpringTo
-from palladion.geometry import *  # noqa: F401,F403
-from palladion.geometry import __all__ as _geometry
-from palladion.layout import Flex, Grid
-from palladion.mobject import Group, InWorld, Mobject, VGroup, VMobject
-from palladion.plot import *  # noqa: F401,F403
-from palladion.plot import __all__ as _plot
-from palladion.rate import *  # noqa: F401,F403
-from palladion.rate import __all__ as _rate
-from palladion.tex import MathTex
-from palladion.text import Text
+import sys
+
 from palladion.theme import *  # noqa: F401,F403
 from palladion.theme import __all__ as _theme
-from palladion.three_d import ParametricSurface
-from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
+from palladion.rate import *  # noqa: F401,F403
+from palladion.rate import __all__ as _rate
+from palladion.mobject import *  # noqa: F401,F403
+from palladion.mobject import __all__ as _mobject
+from palladion.geometry import *  # noqa: F401,F403
+from palladion.geometry import __all__ as _geometry
+from palladion.timeline import *  # noqa: F401,F403
+from palladion.timeline import __all__ as _timeline
+from palladion.animation import *  # noqa: F401,F403
+from palladion.animation import __all__ as _animation
+from palladion.layout import *  # noqa: F401,F403
+from palladion.layout import __all__ as _layout
+from palladion.plot import *  # noqa: F401,F403
+from palladion.plot import __all__ as _plot
+from palladion.tex import *  # noqa: F401,F403
+from palladion.tex import __all__ as _tex
+from palladion.text import *  # noqa: F401,F403
+from palladion.text import __all__ as _text
+from palladion.three_d import *  # noqa: F401,F403
+from palladion.three_d import __all__ as _three_d
+from palladion.branch import *  # noqa: F401,F403
+from palladion.branch import __all__ as _branch
+from palladion.compat import *  # noqa: F401,F403,E402 (last: the idioms)
+from palladion.compat import __all__ as _compat
 
-__all__ = ["Scene", "Sequential", "Parallel", "Wait", "Hold", "FadeIn", "SpringTo", "Mobject", "VMobject", "Group",
-           "VGroup", "InWorld", "MathTex", "Text", "Flex", "Grid", "ParametricSurface", *_rate, *_theme,
-           *_geometry, *_plot]
+
+def _join(namespace: dict) -> list[str]:
+    """The `__all__` of every subpackage imported above, in order: each `_<name>` bound
+    to `palladion.<name>.__all__`."""
+    out: dict[str, str] = {}
+    for var, names in list(namespace.items()):
+        pkg = sys.modules.get(f"palladion.{var[1:]}") if var.startswith("_") else None
+        if pkg is None or getattr(pkg, "__all__", None) is not names:
+            continue
+        for n in names:
+            if n in out:
+                raise ImportError(f"palladion.{out[n]} and palladion.{var[1:]} both export {n!r}")
+            out[n] = var[1:]
+    return list(out)
+
+
+__all__ = _join(globals())
