@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace palladion::rhi {
@@ -39,7 +40,13 @@ public:
     // device's notification thread (Device::notifyCompleted: it must not call into the Device); on
     // SubmitOutcome::Completed it may read the slot's resources (the pointer of a readback buffer taken earlier with
     // mapRead), which no later frame touches before it returns; on Failed nothing the frame wrote may be used.
-    void release(uint32_t slot, SubmitSerial last, std::function<void(SubmitOutcome)> retired = {});
+    void release(uint32_t slot, SubmitSerial last, std::function<void(SubmitOutcome)> retired = {}) {
+        release(slot, std::span<const SubmitSerial>(&last, 1), std::move(retired));
+    }
+    // The same for a frame of several submissions (`serials` in increasing order, the last its last): the outcome
+    // `retired` gets is Failed if any of them failed (a failed render followed by a good copy on the copy queue
+    // included).
+    void release(uint32_t slot, std::span<const SubmitSerial> serials, std::function<void(SubmitOutcome)> retired = {});
     // The last submission of the frame that last held `slot` (0: none yet).
     SubmitSerial serial(uint32_t slot) const { return serials_[slot]; }
     // Blocks until every frame released so far has ended and its callback returned. Never throws.

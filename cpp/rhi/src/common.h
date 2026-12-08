@@ -287,7 +287,8 @@ struct SyncState {
     bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
     bool reacquiring = false;  // taken back by the open encoder, which is not yet submitted
     SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
-    SubmitSerial writtenBy = 0;  // a readback buffer: the last submission a pass or copy of which wrote it (0: none)
+    SubmitSerial writtenBy = 0;   // a readback buffer: the last submission a pass or copy of which wrote it (0: none)
+    SubmitSerial uploadedBy = 0;  // and the last that ran a staged upload into it (writeBuffer through the GPU)
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -462,8 +463,12 @@ public:
     virtual std::optional<std::string> failure(SubmitSerial) = 0;
     // testing::failSubmission: the submission fails as if the GPU had reported an error for it.
     virtual void injectFailure(SubmitSerial) = 0;
-    // mapRead's refusal: the readback buffer's last writer (`writtenBy`, 0: none) has completed and failed. Reports it.
-    bool refuseRead(SubmitSerial writtenBy, const char* label);
+    // testing::loseCompletionSignal and testing::dropFeedback (Metal; elsewhere an error).
+    virtual void loseCompletionSignal(SubmitSerial) = 0;
+    virtual void dropFeedback(SubmitSerial) = 0;
+    // mapRead's refusal: a readback buffer's last GPU writers (SyncState::writtenBy, uploadedBy; 0: none) include one
+    // that has completed and failed. Reports it.
+    bool refuseRead(const SyncState&, const char* label);
     // readTimestamps' refusal of a failed submission. Reports it.
     bool refuseTimestamps(SubmitSerial);
     virtual Errors& errorSink() = 0;

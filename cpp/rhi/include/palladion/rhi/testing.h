@@ -13,4 +13,12 @@ namespace palladion::rhi::testing {
 // completed one fails from now on). `device` is one createDevice returned, not a wrapper.
 void failSubmission(Device& device, SubmitSerial serial);
 
+// Metal only (an error elsewhere: Vulkan's completion is the device's timeline, which a fault loses with the device).
+// The queue does not signal the completion event for submission `serial` (not yet submitted), as when a fault loses
+// the signal: its commit feedback still completes it.
+void loseCompletionSignal(Device& device, SubmitSerial serial);
+// The commit feedback of submission `serial` is ignored, as if it never arrived: once the bound passes, the
+// submission's outcome is a failure.
+void dropFeedback(Device& device, SubmitSerial serial);
+
 }  // namespace palladion::rhi::testing

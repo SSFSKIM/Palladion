@@ -6,6 +6,7 @@
 #include "palladion/rhi/testing.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 
@@ -153,6 +154,120 @@ TEST_F(Failures, TimestampsOfAFailedSubmissionAreRefused) {
     std::vector<uint64_t> ns(b + 1);
     EXPECT_FALSE(d->readTimestamps(s, ns));
     EXPECT_EQ(messagesNaming("readTimestamps: submission " + std::to_string(s) + " failed"), 1u);
+}
+
+// failedBetween answers for a window of serials, whoever submitted them.
+TEST_F(Failures, FailedBetweenCoversAWindowOfSerials) {
+    Buffer* rb = readback("failure.window");
+    const SubmitSerial a = copy(rb, 0);
+    hook::failSubmission(*d, a + 1);
+    const SubmitSerial b = copy(rb, 1), c = copy(rb, 2);
+    ASSERT_EQ(b, a + 1);
+    EXPECT_EQ(d->lastSubmitted(), c);
+    EXPECT_FALSE(d->failedBetween(0, a));
+    EXPECT_TRUE(d->failedBetween(a, b));
+    EXPECT_TRUE(d->failedBetween(0, c));
+    EXPECT_FALSE(d->failedBetween(b, c));
+    EXPECT_FALSE(d->failedBetween(c, c));
+}
+
+// An upload is a write of the submission that runs it (rhi.h, SubmitOutcome): a staged writeBuffer into a readback
+// buffer that rode a failed submission is refused by mapRead. On Metal a direct CPU write (nothing in flight) of the
+// whole buffer is no GPU write and leaves nothing of the failed one.
+TEST_F(Failures, AnUploadThatRodeAFailedSubmissionIsRefused) {
+    Buffer* rb = d->createBuffer({kBytes, kBufReadback | kBufCopyDst, "failure.uploaded"});
+    readbacks.push_back(rb);
+    Buffer* other = readback("failure.other");
+    const SubmitSerial busy = copy(other, 1);
+    // A texture upload is always staged, so the buffer's then queues behind it (Metal writes directly only with no
+    // upload queued and nothing in flight).
+    Texture* tex = d->createTexture({Format::RGBA8Unorm, 4, 4, 1, kTexCopyDst | kTexSampled, "failure.tex"});
+    std::vector<uint8_t> texels(64, 1);
+    d->writeTexture(tex, texels.data(), 16);
+    std::vector<uint8_t> bytes(kBytes, 7);
+    d->writeBuffer(rb, 0, bytes.data(), kBytes);
+    hook::failSubmission(*d, busy + 1);
+    const SubmitSerial carrier = copy(other, 2);  // the uploads ride it
+    ASSERT_EQ(carrier, busy + 1);
+    d->settle(carrier);
+    EXPECT_EQ(d->mapRead(rb), nullptr) << "an upload that rode a failed submission was readable";
+    d->writeBuffer(rb, 0, bytes.data(), kBytes);  // nothing in flight: written directly on Metal, staged on Vulkan
+    d->settle(copy(other, 3));
+    EXPECT_TRUE(holds(rb, 7));
+    d->destroy(tex);
+}
+
+// A frame of several submissions (a render, then a copy on the copy queue when there is one) is Failed when any
+// failed, not only its last (FrameSlots::release over serials).
+TEST_F(Failures, AFrameOfSeveralSubmissionsFailsWhenAnyFailed) {
+    Buffer* mid = d->createBuffer({kBytes, kBufCopySrc | kBufCopyDst, "failure.mid"});
+    Buffer* rb = readback("failure.copied");
+    std::atomic<int> outcome{-1};
+    {
+        FrameSlots slots(*d, 1);
+        const uint32_t k = slots.acquire();
+        CommandEncoder* enc = d->beginCommands();
+        enc->copyBufferToBuffer(source, 0, mid, 0, kBytes);
+        hook::failSubmission(*d, d->lastSubmitted() + 1);
+        const SubmitSerial render = d->submit(enc);
+        CommandEncoder* c = d->beginCommands(d->caps().copyQueue ? Queue::Copy : Queue::Main);
+        c->copyBufferToBuffer(mid, 0, rb, 0, kBytes);
+        const SubmitSerial copied = d->submit(c);
+        const SubmitSerial frame[] = {render, copied};
+        slots.release(k, frame, [&](SubmitOutcome o) { outcome = int(o); });
+    }
+    EXPECT_EQ(outcome.load(), int(SubmitOutcome::Failed)) << "a failed render followed by a good copy read as completed";
+    d->destroy(mid);
+}
+
+// Metal: a fault can lose the queue's completion signal. The submission's commit feedback still completes it, even as
+// the device's last submission, with nothing later to signal past it: completed, settle, the notification and the
+// frame slots all end, and the failure is reported.
+TEST_F(Failures, ALostCompletionSignalStillCompletesTheLastSubmission) {
+    if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's completion event (Vulkan loses the device)";
+    Buffer* rb = readback("failure.lost");
+    for (const bool failing : {false, true}) {
+        const SubmitSerial s = d->lastSubmitted() + 1;
+        hook::loseCompletionSignal(*d, s);
+        if (failing) hook::failSubmission(*d, s);
+        std::atomic<int> outcome{-1};
+        {
+            FrameSlots slots(*d, 1);
+            const uint32_t k = slots.acquire();
+            ASSERT_EQ(copy(rb, failing ? 1 : 0), s);
+            slots.release(k, s, [&](SubmitOutcome o) { outcome = int(o); });
+        }  // drains: returns only once the notification ran
+        EXPECT_TRUE(d->completed(s));
+        EXPECT_NO_THROW(d->settle(s));
+        EXPECT_EQ(outcome.load(), int(failing ? SubmitOutcome::Failed : SubmitOutcome::Completed));
+        if (failing) {
+            EXPECT_THROW(d->wait(s), SubmissionFailed);
+            EXPECT_EQ(d->mapRead(rb), nullptr);
+        } else {
+            EXPECT_NO_THROW(d->wait(s));
+            EXPECT_TRUE(holds(rb, 1));
+        }
+    }
+}
+
+// Metal: feedback that never arrives fails its submission once the bound (10 s) has passed, finally: a second wait
+// does not wait again, later submissions' outcomes are known at once, and late feedback cannot reopen it.
+TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
+    if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback";
+    Buffer* rb = readback("failure.dropped");
+    const SubmitSerial s = d->lastSubmitted() + 1;
+    hook::dropFeedback(*d, s);
+    ASSERT_EQ(copy(rb, 0), s);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_THROW(d->wait(s), SubmissionFailed);
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::seconds(9));
+    const auto again = std::chrono::steady_clock::now();
+    EXPECT_THROW(d->wait(s), SubmissionFailed);
+    const SubmitSerial next = copy(rb, 1);
+    EXPECT_NO_THROW(d->wait(next));
+    EXPECT_LT(std::chrono::steady_clock::now() - again, std::chrono::seconds(2)) << "the closed outcome was waited for again";
+    EXPECT_TRUE(holds(rb, 2));
+    EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
 }
 
 }  // namespace

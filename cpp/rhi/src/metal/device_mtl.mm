@@ -624,29 +624,71 @@ public:
     struct Feedback {
         std::mutex mutex;
         std::condition_variable cv;
-        SubmitSerial through = 0;                     // every serial up to this one has reported
-        std::set<SubmitSerial> early;                 // reported, beyond `through`
+        SubmitSerial through = 0;                     // every serial up to this one has its outcome
+        std::set<SubmitSerial> early;                 // with its outcome, beyond `through`
         std::vector<std::string> gpuErrors;           // not yet passed to `errors`
         std::map<SubmitSerial, std::string> failed;   // the submissions that failed, with their first error
         std::set<SubmitSerial> injected;              // testing::failSubmission, not yet reported
+        std::set<SubmitSerial> closed;                // timed out: their late feedback is ignored
+        std::set<SubmitSerial> dropped;               // testing::dropFeedback: their feedback is ignored
+        // The completion event, raised from the CPU to `through` (below). Set before the first submission.
+        id<MTLSharedEvent> event = nil;
         bool reported(SubmitSerial s) const { return s <= through || early.count(s); }
         void fail(SubmitSerial s, const std::string& message) {  // under `mutex`
-            gpuErrors.push_back(message);
-            failed.emplace(s, message);
+            if (failed.emplace(s, message).second) gpuErrors.push_back(message);
         }
-        // Waits, up to kFeedbackBound, for submission s's feedback (s has completed). Its failure, if any; feedback
-        // that never arrives fails it, as an unknown outcome must not pass for a good one.
-        std::optional<std::string> outcome(SubmitSerial s) {
-            std::unique_lock lock(mutex);
-            if (!reported(s)) {
-                const auto start = std::chrono::steady_clock::now();
-                if (!cv.wait_for(lock, kFeedbackBound, [&] { return reported(s); }))
-                    fail(s, "submission " + std::to_string(s) + ": its commit feedback did not arrive within " +
+        void report(SubmitSerial s) {  // under `mutex`: s's outcome is known
+            if (s > through) early.insert(s);
+            while (early.erase(through + 1)) ++through;
+        }
+        // Every serial up to `through` has finished, completed or failed, so the completion event may stand at
+        // `through` (C1 K2.g): a fault that loses the queue's own signal then still completes the submission, for
+        // completed(), settle(), notifyCompleted() and take-backs alike. Metal ignores a value at or below the event's
+        // (measured on macOS 27: a CPU set or a queue signal below it leaves it unchanged), so the queue's own later
+        // signal cannot lower it. Outside `mutex`.
+        void raise(SubmitSerial t) {
+            if (event && event.signaledValue < t) event.signaledValue = t;
+        }
+        // The outcome of every serial in (through, s] that has none yet becomes a failure, once kFeedbackBound has
+        // passed: final, so no later call waits for it again, and its late feedback is ignored. Under `mutex`.
+        void close(SubmitSerial s) {
+            for (SubmitSerial x = through + 1; x <= s; ++x)
+                if (!early.count(x)) {
+                    fail(x, "submission " + std::to_string(x) + ": its commit feedback did not arrive within " +
                                 std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown");
-                noteFeedbackDelay(std::chrono::steady_clock::now() - start);
+                    closed.insert(x);
+                    report(x);
+                }
+        }
+        // Waits, up to kFeedbackBound, until every serial up to s has its outcome (s has completed); then closes the
+        // ones still without. True if any serial in (after, s] failed; with `first`, the first such failure.
+        bool outcomes(SubmitSerial after, SubmitSerial s, std::string* first = nullptr) {
+            SubmitSerial raiseTo = 0;
+            bool hit = false;
+            {
+                std::unique_lock lock(mutex);
+                if (through < s) {
+                    const auto start = std::chrono::steady_clock::now();
+                    if (!cv.wait_for(lock, kFeedbackBound, [&] { return through >= s; })) {
+                        close(s);
+                        raiseTo = through;
+                    }
+                    noteFeedbackDelay(std::chrono::steady_clock::now() - start);
+                }
+                const auto f = failed.upper_bound(after);
+                hit = f != failed.end() && f->first <= s;
+                if (hit && first) *first = f->second;
             }
-            const auto f = failed.find(s);
-            return f == failed.end() ? std::nullopt : std::optional<std::string>(f->second);
+            if (raiseTo) {
+                raise(raiseTo);
+                cv.notify_all();
+            }
+            return hit;
+        }
+        std::optional<std::string> outcome(SubmitSerial s) {
+            std::string f;
+            if (!outcomes(s - 1, s, &f)) return std::nullopt;
+            return f;
         }
     };
     std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
@@ -662,6 +704,14 @@ public:
         if (!arrived)
             errors.report("metal: commit feedback for submissions up to %llu did not arrive", (unsigned long long)upTo);
     }
+    bool failedBetween(SubmitSerial after, SubmitSerial through) override {
+        if (through <= after) return false;
+        settle(through);
+        const bool hit = feedback->outcomes(after, through);
+        if (hit) drainFeedback(0);
+        return hit;
+    }
+    SubmitSerial lastSubmitted() const override { return lastSerial; }
     std::optional<std::string> failure(SubmitSerial s) override {
         std::optional<std::string> f = feedback->outcome(s);
         if (f) drainFeedback(0);  // its error reaches the sink before the caller learns of it
@@ -677,6 +727,13 @@ public:
         feedback->cv.notify_all();
     }
     Errors& errorSink() override { return errors; }
+    std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
+    std::set<SubmitSerial> lostSignals;  // testing::loseCompletionSignal: submit signals no event for these
+    void loseCompletionSignal(SubmitSerial s) override { lostSignals.insert(s); }
+    void dropFeedback(SubmitSerial s) override {
+        std::lock_guard lock(feedback->mutex);
+        feedback->dropped.insert(s);
+    }
 
     const Caps& caps() const override { return caps_; }
     void track(id<MTLAllocation> a) {
@@ -741,6 +798,7 @@ public:
         auto* x = static_cast<MtlBuf*>(b);
         garbage.push_back({nextSerial(), x->buf, nil});
         if (open) std::erase(open->readbackWrites, b);
+        std::erase(uploadReadbacks, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -786,12 +844,26 @@ public:
     bool completed(SubmitSerial s) override { return s <= event.signaledValue; }
     void settle(SubmitSerial s) override {
         Pool pool;
-        // A GPU fault can lose the queued signal, so the event never reaches s; the submission's commit feedback still
-        // arrives, with its error, and ends the wait (wait then throws: failure() finds it).
+        // The event reaches s by the queue's signal or, once every serial up to s has its outcome, from the CPU
+        // (Feedback::raise), so a lost signal does not strand this. One case cannot finish: a failed submission whose
+        // later commits wait behind a timestamp's queue event that the fault lost. That is the crash-only path.
+        std::chrono::steady_clock::time_point stuck{};
         for (uint32_t waited = 1; ![event waitUntilSignaledValue:s timeoutMS:1000]; ++waited) {
+            bool failedPending = false;
             {
                 std::lock_guard lock(feedback->mutex);
-                if (feedback->reported(s) && feedback->failed.count(s)) return;
+                for (auto f = feedback->failed.upper_bound(feedback->through); f != feedback->failed.end() && f->first <= s;
+                     ++f)
+                    failedPending = failedPending || !feedback->reported(f->first);
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (!failedPending) stuck = {};
+            else if (stuck == std::chrono::steady_clock::time_point{}) stuck = now;
+            else if (now - stuck > kFeedbackBound) {
+                std::fprintf(stderr, "[rhi][metal] a submission up to %llu failed and its remaining commits did not "
+                                     "finish within %lld s: aborting (crash-only)\n",
+                             (unsigned long long)s, (long long)kFeedbackBound.count());
+                std::abort();
             }
             if (waited % 60 == 0)
                 std::fprintf(stderr, "[rhi][metal] still waiting for submission %llu\n", (unsigned long long)s);
@@ -814,7 +886,7 @@ public:
             errors.report("mapRead: buffer '%s' was not created with readback usage", b ? b->desc.label : "(null)");
             return nullptr;
         }
-        if (refuseRead(static_cast<MtlBuf*>(b)->sync.writtenBy, b->desc.label)) return nullptr;
+        if (refuseRead(static_cast<MtlBuf*>(b)->sync, b->desc.label)) return nullptr;
         return static_cast<MtlBuf*>(b)->buf.contents;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
@@ -919,6 +991,7 @@ bool MtlDev::init(const DeviceOptions& opt) {
     }
     [queue addResidencySet:residency];
     event = [device newSharedEvent];
+    feedback->event = event;
     // Each notification drains a pool, whatever Metal runs on the queue around the block.
     listener = [[MTLSharedEventListener alloc]
         initWithDispatchQueue:dispatch_queue_create("palladion.rhi.metal.completion",
@@ -1422,10 +1495,14 @@ void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t 
     // With nothing in flight and no upload queued, shared memory is written directly.
     if (uploads.empty() && completed(lastSerial)) {
         std::memcpy(static_cast<uint8_t*>(x->buf.contents) + offset, data, size);
+        // A CPU write, not a GPU one: when it covers the whole buffer, nothing a failed submission wrote is left.
+        if (offset == 0 && size == b->desc.size) x->sync.writtenBy = x->sync.uploadedBy = 0;
         return;
     }
     auto [staging, stagingOffset] = stage(data, size);
     addUpload({staging, stagingOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
+    if ((b->desc.usage & kBufReadback) && std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
+        uploadReadbacks.push_back(b);
 }
 
 void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
@@ -1557,6 +1634,8 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         [be endEncoding];
         [uc endCommandBuffer];
         uploads.clear();
+        for (Buffer* b : uploadReadbacks) static_cast<MtlBuf*>(b)->sync.uploadedBy = serial;  // they ride this one
+        uploadReadbacks.clear();
         uploadBatch = 0;
         uploadSync = {};
         cmds[count++] = uc;
@@ -1585,8 +1664,11 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
           @autoreleasepool {  // on Metal's thread, which has none: fb.error is autoreleased
+              SubmitSerial through;
               {
                   std::lock_guard lock(fbState->mutex);
+                  // A serial closed after the bound keeps its outcome; a dropped one (the test hook) never reports.
+                  if (fbState->closed.count(ser) || fbState->dropped.count(ser)) return;
                   if (NSError* error = fb.error)
                       fbState->fail(ser, "submission " + std::to_string(ser) +
                                              (names.text[0] ? std::string(" (passes ") + names.text.data() +
@@ -1598,9 +1680,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
                   // GPU error would have.
                   if (fbState->injected.erase(ser))
                       fbState->fail(ser, "submission " + std::to_string(ser) + ": injected failure");
-                  fbState->early.insert(ser);
-                  while (fbState->early.erase(fbState->through + 1)) ++fbState->through;
+                  fbState->report(ser);
+                  through = fbState->through;
               }
+              fbState->raise(through);
               fbState->cv.notify_all();
           }
         }];
@@ -1619,7 +1702,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     cmds[count++] = e->cmd;
     commit();
     for (Buffer* b : e->readbackWrites) static_cast<MtlBuf*>(b)->sync.writtenBy = serial;
-    [queue signalEvent:event value:serial];
+    if (!lostSignals.erase(serial)) [queue signalEvent:event value:serial];
     pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
     for (MtlTex* t : e->takenBack) t->sync.reacquiring = false;

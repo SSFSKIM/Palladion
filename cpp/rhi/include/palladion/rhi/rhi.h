@@ -593,8 +593,10 @@ struct PipelineCacheStats {
 using SubmitSerial = uint64_t;  // 0 is never a submission
 
 // How a submission ended. Failed: the GPU reported an error for it (Metal's commit feedback names the submission), so
-// nothing it wrote may be used. Each submission has its own outcome: a failure never fails a later submission, even one
-// that read what the failed one wrote (the caller that waits on the later one has waited on, or settled, the earlier).
+// nothing it wrote may be used; what it wrote includes the uploads (writeBuffer, writeTexture) that rode it, whoever
+// queued them. Each submission has its own outcome: the device does not carry a failure forward to a later submission
+// that read those writes, so the owner of anything written once and reused (a cache, a table uploaded once) carries it,
+// asking failedBetween over the serials since it began relying on the device.
 enum class SubmitOutcome : uint8_t { Completed, Failed };
 
 // Thrown by Device::wait for a submission that failed, after the failure has reached DeviceOptions::onError.
@@ -722,17 +724,23 @@ public:
     // The gate before using what a submission wrote: blocks until completed(serial), then throws SubmissionFailed if
     // that submission failed (its own outcome only: an earlier failed one does not make it throw). A caller that goes
     // on to read the submission's results (mapRead, later passes over what it wrote, a hand-off to an encoder) waits
-    // with this, so a failure cannot pass unnoticed. On Metal the outcome is the submission's commit feedback, waited
-    // for (bounded) once it has completed; a fault that loses the submission's completion signal still ends the wait,
-    // by its feedback's error, instead of leaving it to retry. The feedback bound is 10 s; the worst delay measured
-    // from the signal to the feedback was 12.8 ms over about 2,000 waits that found it not yet in (the Metal battery,
-    // both shader routes, debug layer and shader validation, load average 14 to 25), and 184.5 ms over about 1,650
-    // at load average 184 to 213, with no submission failed for feedback that did not arrive. Its cost, provisional (the Mac was loaded): a frame waited on alone pays the
-    // feedback's delay, k6-grey-card with one frame in flight 1.101 -> 1.236 ms median (+0.135 ms; paired round
-    // differences -0.13, +0.37, +0.51, +0.29, +0.02, -0.01, +0.28, +0.17 ms; M1 Max, load 18.5 to 20.3, 8 rounds of
-    // 400 frames, pld-frame-measure --pipelined 1, against d3cea365); with three in flight and on f12 (1080p) within
-    // noise; on Vulkan (the L4) nothing to wait for and no change. perf/record.md holds the row.
+    // with this, so a failure cannot pass unnoticed. The failure reaches DeviceOptions::onError before the throw on
+    // the thread that drained it; another thread waiting on the same serial may throw before that report lands. On
+    // Metal the outcome is the submission's commit feedback, waited for (bounded) once it has completed; feedback that
+    // does not arrive within the bound (10 s) fails the submission, finally. The longest a reader waited for feedback
+    // it found not yet in, over the Metal battery (both shader routes, debug layer and shader validation): 12.8 ms over
+    // about 2,000 such waits at load average 14 to 25, 184.5 ms over about 1,650 at load average 184 to 213; no run
+    // reached the bound. Its cost, provisional (the Mac was loaded): a frame waited on alone pays the feedback's delay
+    // (k6-grey-card with one frame in flight, +0.135 ms median on an M1 Max); with frames in flight, and on Vulkan
+    // (nothing to wait for), within noise. C1 K2's report holds the figures.
     virtual void wait(SubmitSerial) = 0;
+    // Whether any submission with a serial in (after, through] failed: blocks until completed(through) and every such
+    // outcome is known (as wait). For an owner of state written once and reused across submissions (SubmitOutcome),
+    // over the serials since it first relied on the device (lastSubmitted when it was made). The failures were
+    // reported to DeviceOptions::onError.
+    virtual bool failedBetween(SubmitSerial after, SubmitSerial through) = 0;
+    // The serial the last submit returned (0: none yet).
+    virtual SubmitSerial lastSubmitted() const = 0;
     // Blocks until completed(serial) and says nothing of the outcome: for ordering only, before reusing, taking back or
     // releasing what the submission used (frame slots, a take-back, destruction). Never the gate before reading what
     // it wrote: that is wait.

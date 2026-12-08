@@ -412,7 +412,7 @@ public:
     bool hasCopy = false;
 
     // Serials. `outstanding` holds each queue's submitted serials that have not been seen complete (any thread).
-    std::mutex serialMutex;
+    mutable std::mutex serialMutex;
     std::deque<SubmitSerial> outstanding[kQueues];
     SubmitSerial lastSerial = 0;                // guarded by serialMutex once submitted
     std::atomic<SubmitSerial> completedSerial{0};  // every submission up to it has completed
@@ -563,6 +563,7 @@ public:
             vkFreeMemory(d, mem, nullptr);
         });
         if (open) std::erase(open->readbackWrites, b);
+        std::erase(uploadReadbacks, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -646,13 +647,19 @@ public:
     bool mainCompleted(SubmitSerial s) {
         if (s <= completedSerial.load()) return true;
         uint64_t v = 0;
-        return vkGetSemaphoreCounterValue(dev, queues[0].timeline, &v) == VK_SUCCESS && s <= v;
+        counterValue(0, v);
+        return s <= v;
+    }
+    // A queue's timeline value; a lost device aborts, naming the queue, as the blocking wait does (waitFor).
+    void counterValue(uint32_t q, uint64_t& v) {
+        if (const VkResult r = vkGetSemaphoreCounterValue(dev, queues[q].timeline, &v); r != VK_SUCCESS)
+            vkAbort(q ? "vkGetSemaphoreCounterValue (copy queue)" : "vkGetSemaphoreCounterValue (main queue)", r);
     }
     // The serial through which every submission has completed.
     SubmitSerial refreshCompleted() {
         uint64_t v[kQueues] = {};
         for (uint32_t q = 0; q < kQueues; ++q)
-            if (queues[q].timeline) vkGetSemaphoreCounterValue(dev, queues[q].timeline, &v[q]);
+            if (queues[q].timeline) counterValue(q, v[q]);
         std::lock_guard lock(serialMutex);
         SubmitSerial through = lastSerial;
         for (uint32_t q = 0; q < kQueues; ++q) {
@@ -724,6 +731,23 @@ public:
         failed.emplace(s, "vulkan: " + message);
     }
     Errors& errorSink() override { return errors; }
+    bool failedBetween(SubmitSerial after, SubmitSerial through) override {
+        if (through <= after) return false;
+        settle(through);
+        std::lock_guard lock(failedMutex);
+        const auto f = failed.upper_bound(after);
+        return f != failed.end() && f->first <= through;
+    }
+    SubmitSerial lastSubmitted() const override {
+        std::lock_guard lock(serialMutex);
+        return lastSerial;
+    }
+    void loseCompletionSignal(SubmitSerial) override {
+        errors.report("testing::loseCompletionSignal: Vulkan's completion is the device's timeline (a fault loses the "
+                      "device, which aborts)");
+    }
+    void dropFeedback(SubmitSerial) override { errors.report("testing::dropFeedback: Vulkan has no commit feedback"); }
+    std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
     void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         {
             std::lock_guard lock(notifyMutex);
@@ -740,7 +764,7 @@ public:
             errors.report("mapRead: buffer '%s' was not created with readback usage", b ? b->desc.label : "(null)");
             return nullptr;
         }
-        if (refuseRead(x->sync.writtenBy, b->desc.label)) return nullptr;
+        if (refuseRead(x->sync, b->desc.label)) return nullptr;
         return x->mapped;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
@@ -1905,7 +1929,11 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
+    if (x->desc.usage & kBufReadback) {
+        produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
+        if (std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
+            uploadReadbacks.push_back(b);
+    }
     addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
 
@@ -2182,6 +2210,8 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         }
         chunks.clear();
         if (uploadBatch) batches.push_back({uploadBatch, 0, s});
+        for (Buffer* b : uploadReadbacks) static_cast<VkBuf*>(b)->sync.uploadedBy = s;  // the serial that ran them
+        uploadReadbacks.clear();
         uploadBatch = 0;
         uploadSync = {};
         uploadHost = {};
@@ -2226,7 +2256,7 @@ void VkDev::collect() {
         QueueCtx& qc = queues[q];
         if (!qc.timeline) continue;
         uint64_t v = 0;
-        vkGetSemaphoreCounterValue(dev, qc.timeline, &v);
+        counterValue(q, v);
         while (!qc.pending.empty() && qc.pending.front().serial <= v) {
             Pending& p = qc.pending.front();
             if (!p.queries.empty()) {

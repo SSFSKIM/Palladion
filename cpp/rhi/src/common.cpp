@@ -1190,13 +1190,16 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
     return true;
 }
 
-bool DeviceBase::refuseRead(SubmitSerial writtenBy, const char* label) {
-    if (!writtenBy || !completed(writtenBy)) return false;
-    const std::optional<std::string> f = failure(writtenBy);
-    if (!f) return false;
-    errorSink().report("mapRead: buffer '%s' was last written by submission %llu, which failed (%s): nothing of it is "
-                       "read", label, (unsigned long long)writtenBy, f->c_str());
-    return true;
+bool DeviceBase::refuseRead(const SyncState& st, const char* label) {
+    for (SubmitSerial by : {st.writtenBy, st.uploadedBy}) {
+        if (!by || !completed(by)) continue;
+        const std::optional<std::string> f = failure(by);
+        if (!f) continue;
+        errorSink().report("mapRead: buffer '%s' was last written by submission %llu, which failed (%s): nothing of it "
+                           "is read", label, (unsigned long long)by, f->c_str());
+        return true;
+    }
+    return false;
 }
 
 bool DeviceBase::refuseTimestamps(SubmitSerial s) {
@@ -1246,5 +1249,21 @@ void failSubmission(Device& device, SubmitSerial serial) {
     }
     d->injectFailure(serial);
 }
+
+namespace {
+detail::DeviceBase& base(Device& device, const char* hook) {
+    auto* d = dynamic_cast<detail::DeviceBase*>(&device);
+    if (!d) {
+        std::fprintf(stderr, "[rhi] testing::%s: not a backend's device\n", hook);
+        std::abort();
+    }
+    return *d;
+}
+}  // namespace
+
+void loseCompletionSignal(Device& device, SubmitSerial serial) {
+    base(device, "loseCompletionSignal").loseCompletionSignal(serial);
+}
+void dropFeedback(Device& device, SubmitSerial serial) { base(device, "dropFeedback").dropFeedback(serial); }
 
 }  // namespace palladion::rhi::testing
