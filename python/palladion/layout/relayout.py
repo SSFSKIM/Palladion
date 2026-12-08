@@ -7,19 +7,20 @@ on it in turn, with its arguments normalised as the kernel normalises them on th
 `add` and `add_to_back` move their items to the end or the front of the sequence and into
 the flow; `insert(i, x)` puts `x` into the flow at index `i` of the flow; `reorder`,
 `sort`, `invert` and `shuffle` permute the items in the flow, and an item out of the flow
-keeps its place in the sequence; `remove` (on `.animate`) and `in_flow=False` take an item
+keeps its place: its index in the sequence, the items in the flow taking the other places
+in their new order; `remove` (on `.animate`) and `in_flow=False` take an item
 out of the flow where it stands, and `in_flow=True` puts it back there.
 
 **On `.animate`** (`row.animate.remove(b)`, `row.animate(run_time=0.5).reorder(d, a, c)`,
 `card.animate.layout(width=5.0)`), V3's builder keeps the calls a container names
 (`_layout_method`) in chain order and hands them back three times.
-- At the hand-over (`adopt`) the whole chain is checked first; then a member a joining
-  call brings in becomes one of the container's items for the whole scene, out of the
-  flow on the base: the tree does not change in time.
+- At the hand-over (`adopt`) the whole chain is checked first and kept (`Prepared`): the
+  compile reads the arguments as the hand-over took them, never the author's objects
+  again. Then a member a joining call brings in becomes one of the container's items for
+  the whole scene, out of the flow on the base: the tree does not change in time.
 - For presence (`presence`) `add`, `insert` and `add_to_back` introduce their item at the
-  animation's end and `remove` removes it there. A chain in which one item both joins and
-  leaves is refused at the hand-over: presence cannot be both, and the net change has a
-  form of its own.
+  animation's end and `remove` removes it there. One chain cannot both add and remove an
+  item (presence cannot be both): it is refused at the hand-over.
 - At the compile (`plan`) the chain is one set of members per node, declared as one
   `LayoutPose` whose span is the animation's interval and whose rate is its rate function
   (`Scene.layout_pose`); nothing is a clip.
@@ -27,17 +28,21 @@ out of the flow where it stands, and `in_flow=True` puts it back there.
 **Order is absolute.** The flow at a pose's start is the base's with every pose of the
 container declared before it in this build applied, in declaration order, which is the
 timeline's order as written. A pose that changes the flow's members or order (`add`,
-`insert`, `add_to_back`, `in_flow=True`, `reorder`, `sort`, `invert`, `shuffle`) states
-`order` on every item in the flow after it, so the sequence after it is the one written
-whatever was applied before; `remove` and `in_flow=False` alone state none. The one case
+`insert`, `add_to_back`, `in_flow=True`, `reorder`, `sort`, `invert`, `shuffle`; a
+joining call with no items is none) states `order` on every item of the container, in the
+flow or out of it: its rank in the whole sequence. So the sequence after it is the one
+written whatever was applied before, and an item that returns to the flow at a later pose
+returns to its place; `remove` and `in_flow=False` alone state none. The one case
 where the order written is not the order of effect: two poses in different branches of a
 `Parallel` are applied by the build in the order their spans end.
 """
 
 from __future__ import annotations
 
+import operator
 import random
 import weakref
+from dataclasses import dataclass
 
 from palladion.core.nodes import layout_members
 from palladion.mobject import manim_math as mm
@@ -109,9 +114,32 @@ def _call(container, name: str) -> str:
 
 
 def index(i, call: str) -> int:
-    if isinstance(i, bool) or not isinstance(i, int):
-        raise TypeError(f"{call}: an index is a whole number, counting the items in the flow, not {i!r}")
-    return i
+    """An index as Python takes one (`operator.index`: an int, a numpy integer), never a bool."""
+    try:
+        if isinstance(i, bool):
+            raise TypeError
+        return operator.index(i)
+    except TypeError:
+        raise TypeError(f"{call}: an index is a whole number, counting the items in the flow, not {i!r}") from None
+
+
+_INDEXED = ("insert", "reorder", "sort", "invert", "shuffle")
+
+
+def check_items(container, name: str, call: str, also=()) -> None:
+    """Refuses an index or an order (`insert`, `reorder`, `sort`, `invert`, `shuffle`) while
+    the container holds, or the call would give it, a member with no node of its own: its
+    members are items one by one, so an index or an order over the members is not one over
+    the items."""
+    if name not in _INDEXED:
+        return
+    for m in (*container.submobjects, *also):
+        if m.node is None:
+            raise ValueError(
+                f"{call}: {m!r}, a member of {_members.label(container)}, has no node of its own, so each of its "
+                "members is an item of the container and an index or an order over the members is not one over the "
+                "items: pass its members to the container directly, or put them in a nested Flex or Grid, which is "
+                "one item")
 
 
 def no_item(call: str, container) -> TypeError:
@@ -132,7 +160,7 @@ def bind(container, name: str, args, kwargs) -> dict:
     if name == "shuffle":
         seeded(b["seed"])
     if name == "insert":
-        index(b["index"], call)
+        b["index"] = index(b["index"], call)
     if name == "layout" and b["item"] is None:
         raise no_item(call, container)
     named = (*b.get("mobjects", ()), *([b["item"]] if b.get("item", OMITTED) is not OMITTED else []))
@@ -253,47 +281,94 @@ def presence(container, name: str, args, kwargs) -> tuple[list, list]:
     return [], []
 
 
+@dataclass(frozen=True)
+class Prepared:
+    """One call of a chain as the hand-over checked it, kept for the compile, which reads
+    nothing else: the handles (held weakly: the container holds them as members), an
+    insert's index, a sort's functions, a shuffle's seed, and a `layout` call's members as
+    the core names them, each value taken once (tracks and areas as tuples)."""
+
+    name: str
+    refs: tuple = ()
+    index: int = 0
+    point_to_num_func: object = None
+    submob_func: object = None
+    seed: int = 0
+    item: object = None  # a weak reference to the item, or None: the container's own members
+    members: tuple = ()  # ((name, value), ...)
+
+    @property
+    def mobjects(self) -> tuple:
+        return tuple(r() for r in self.refs)
+
+    @property
+    def target(self):
+        return None if self.item is None else self.item()
+
+
+def prepare(container, name: str, args, kwargs) -> Prepared:
+    """The call checked whole (its arguments, and a `layout` call's values as the core checks
+    them) and taken once."""
+    call = _call(container, name)
+    b = bind(container, name, args, kwargs)
+    check_items(container, name, call, b.get("mobjects", ()))
+    p = Prepared(name, tuple(weakref.ref(m) for m in b.get("mobjects", ())), b.get("index", 0),
+                 b.get("point_to_num_func"), b.get("submob_func"), b.get("seed", 0))
+    if name == "layout":
+        _, _, m = members_of(container, b, call)
+        frozen = tuple((k, tuple(v) if isinstance(v, list) else v) for k, v in m.items())
+        item = None if b["item"] is OMITTED else weakref.ref(b["item"])
+        p = Prepared(name, item=item, members=frozen)
+    return p
+
+
+# Per container, each call of a chain the hand-over prepared, by the call's identity: V3's
+# builder hands the same call objects back at the compile. A builder adopts once, before any
+# compile of it, so an entry is written before it is read; nothing here holds a handle.
+_PREPARED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def prepared(container, call: tuple) -> Prepared:
+    p = _PREPARED.get(container, {}).get(id(call))
+    return p if p is not None else prepare(container, *call)
+
+
 def adopt(container, calls) -> None:
     """`_layout_adopt`: checks the whole chain (each call's arguments and values, an item's
-    presence, what a reorder must name given the chain before it), then makes each member a
-    joining call names an item of the container for the whole scene, out of the flow on
-    the base (the pose puts it in). Refuses before changing anything."""
+    presence, what a reorder must name given the chain before it) and keeps it for the
+    compile, then makes each member a joining call names an item of the container for the
+    whole scene, out of the flow on the base (the pose puts it in). Refuses before
+    changing anything."""
     new: list = []
     went: dict[int, str] = {}  # id -> "joins" | "leaves": presence in this chain
     known: dict[int, tuple] = {}  # id -> (handle, in the flow), where the chain says so
-    for name, args, kwargs in calls:
+    ready = {}
+    for c in calls:
+        name = c[0]
         call = _call(container, name)
-        b = bind(container, name, args, kwargs)
+        p = ready[id(c)] = prepare(container, *c)
+        xs = p.mobjects
         if name in _JOINING or name == "remove":
             way = "leaves" if name == "remove" else "joins"
-            for x in b["mobjects"]:
+            for x in xs:
                 if went.setdefault(id(x), way) != way:
-                    raise ValueError(_both(container, x, went[id(x)], call))
+                    raise ValueError(f"{call}: one chain cannot both add and remove {_members.label(x)}, an item of "
+                                     f"{_members.label(container)}: its presence at the animation's end cannot be "
+                                     "both; write the one change meant")
                 known[id(x)] = (x, way == "joins")
             if name in _JOINING:
-                new.extend(m for m in b["mobjects"] if not any(m is s for s in container.submobjects + new))
+                new.extend(m for m in xs if not any(m is s for s in container.submobjects + new))
         elif name == "reorder":
-            _check_known(container, b["mobjects"], known, call)
-        elif name == "layout":
-            _, _, m = members_of(container, b, call)
+            _check_known(container, xs, known, call)
+        elif name == "layout" and p.target is not None:
+            m = dict(p.members)
             if "in_flow" in m:
-                known[id(b["item"])] = (b["item"], m["in_flow"])
+                known[id(p.target)] = (p.target, m["in_flow"])
+    _PREPARED.setdefault(container, {}).update(ready)
     if new:
         container.add(*new)
         for m in new:
             m.node.set_layout_item(in_flow=False)
-
-
-def _both(container, x, first: str, call: str) -> str:
-    var = _members.var(container)
-    if first == "leaves":
-        form = (f"it ends in the flow, so to move it write `{var}.animate.reorder(...)` (or `insert`) with it in its "
-                "new place")
-    else:
-        form = "it ends where it was, so write neither"
-    second = "joins" if first == "leaves" else "leaves"
-    return (f"{call}: {_members.label(x)} both {first} and {second} the flow in one chain of "
-            f"{_members.label(container)}, and its presence at the animation's end cannot be both: {form}")
 
 
 def _check_known(container, ms, known: dict, call: str) -> None:
@@ -311,8 +386,10 @@ def _check_known(container, ms, known: dict, call: str) -> None:
 
 
 def plan(container, calls, scene, site) -> list:
-    """The pose the chain `calls` makes: `[(node, members)]` by the schema's names, the
-    container's own first, for `Scene.layout_pose`."""
+    """The pose the chain `calls` makes, from the calls as the hand-over prepared them:
+    `[(node, members)]` by the schema's names, the container's own first, for
+    `Scene.layout_pose`. A pose that changes the flow's members or order states `order` on
+    every item of the container, its rank in the whole sequence."""
     flow = Flow.at_pose(container, scene)
     where = f" (at {site[0]}:{site[1]})" if site and site[1] > 0 else ""
     own: dict = {}
@@ -330,34 +407,35 @@ def plan(container, calls, scene, site) -> list:
                              "container it is an item of")
         return m
 
-    for name, args, kwargs in calls:
-        call = _call(container, name)
-        b = bind(container, name, args, kwargs)
-        xs = [item(m, call) for m in b.get("mobjects", ())] if name != "reorder" else b["mobjects"]
+    for c in calls:
+        p = prepared(container, c)
+        name, call = p.name, _call(container, p.name)
+        check_items(container, name, call + where)
+        xs = [item(m, call) for m in p.mobjects] if name != "reorder" else list(p.mobjects)
         if name == "add":
             flow.add(xs)
         elif name == "add_to_back":
             flow.add_to_back(xs)
         elif name == "insert":
-            flow.insert(b["index"], xs[0])
+            flow.insert(p.index, xs[0])
         elif name == "remove":
             flow.set_in_flow(xs, False)
         elif name == "reorder":
             flow.reorder(xs, call + where)
         elif name == "sort":
-            if b["submob_func"] is None:
+            if p.submob_func is None:
                 for m in flow.flow():
                     no_base_slot(m, call + where)
-            flow.sort(sort_key(b["point_to_num_func"], b["submob_func"], call + where))
+            flow.sort(sort_key(p.point_to_num_func, p.submob_func, call + where))
         elif name == "invert":
             flow.invert()
         elif name == "shuffle":
-            flow.shuffle(seeded(b["seed"]))
-        elif b["item"] is OMITTED:
-            own.update(members_of(container, b, call + where)[2])
+            flow.shuffle(seeded(p.seed))
+        elif p.target is None:
+            own.update(p.members)
         else:
-            x = item(b["item"], call)
-            m = members_of(container, b, call + where)[2]
+            x = item(p.target, call)
+            m = dict(p.members)
             state(x).update(m)
             if "in_flow" in m:
                 flow.set_in_flow([x], m["in_flow"])
@@ -365,9 +443,10 @@ def plan(container, calls, scene, site) -> list:
         if name in _JOINING or name == "remove":
             for x in xs:
                 state(x)["in_flow"] = name != "remove"
-        ordering = ordering or name in _ORDERING
+        if name in _ORDERING and (name not in _JOINING or xs):  # a joining call with no items assigns nothing
+            ordering = True
     if ordering:
-        for i, h in enumerate(flow.flow()):
+        for i, h in enumerate(flow.seq):
             state(h)["order"] = i
     out = [(container.node, own)] if own else []
     return out + [(h.node, m) for h, m in stated.values()]
