@@ -274,3 +274,28 @@ def test_a_retained_member_reads_through_its_otherwise_unbound_owner() -> None:
     InWorld(a).shift(3 * RIGHT)
     gc.collect()
     assert np.allclose(a.get_center(), (3.5, 0.5, 0))
+
+
+def test_scene_remove_keeps_an_owner_and_takes_the_member_out_of_it() -> None:
+    from palladion.layout import Flex
+
+    a, b, c, d = tri("a"), tri("b"), tri("c"), tri("d")
+    w, row = InWorld(a, b, key="w"), Flex(c, d, key="row")
+    s = Scene()
+    s.add(w, row)
+    s.remove(a, c)
+    assert keys(s.root) == ["w", "row"] and keys(w.node) == ["b"] and keys(row.node) == ["d"]
+    assert w.submobjects == [b] and a.node.parent is None and c.node.parent is None
+    s.to_wire()
+
+
+def test_a_failed_scene_replace_changes_nothing() -> None:
+    a, b, x = tri("a"), tri("b"), tri("x")
+    g = VGroup(a, x)
+    s = Scene()
+    s.add(g)
+    Scene().add(b)  # b is on another scene
+    with pytest.raises(ValueError, match="on another scene"):
+        s.replace(a, b)
+    assert list(g) == [a, x] and keys(s.root) == ["a", "x"] and b.node.parent is not s.root
+    s.to_wire()

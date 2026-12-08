@@ -6,6 +6,14 @@ when not given) lowers to the core scene (`scene.core`). `scene.add(*mobjects)` 
 handles' nodes on screen from frame 0; `scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
 the core's intervals, groups, constraints, cues and clips, emits the wire, and leaves
 the scene as it was, so it can be emitted again. The solve stays the build's.
+
+`Scene.remove` and `Scene.replace` are ported from `manim/scene/scene.py` of Manim CE
+0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community developers,
+MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file). Changed from
+Manim's code: they edit the handles the scene was given and settle its root, as one
+edit that changes nothing when it fails; one renderer, so no OpenGL branch or
+foreground list; and `remove` keeps an owner, taking what is removed out of its
+family, where Manim dissolves a group.
 """
 
 from __future__ import annotations
@@ -97,27 +105,43 @@ class Scene:
 
     def remove(self, *mobjects) -> Scene:
         """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
-        does: a handle whose family holds one of them is dissolved into its other
-        members, in its place (ported from Manim CE 0.20.1, `scene/scene.py`, MIT)."""
+        does: a collection whose family holds one of them is dissolved into its other
+        members, in its place. An owner is not dissolved (its node draws its members):
+        it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
+        `scene/scene.py`; licences and notice beside this file)."""
+        from palladion.mobject.membership import reachable
+
         gone = {id(f) for m in mobjects for f in m.get_family()}
+        edits: list = []
+
+        def take_out(owner) -> None:
+            for h in reachable([owner]):
+                if any(id(m) in gone for m in h.submobjects):
+                    edits.append((h, h.submobjects))
 
         def keep(handles) -> list:
             out = []
             for h in handles:
                 if id(h) in gone:
                     continue
-                if any(id(f) in gone for f in h.get_family()):
-                    out.extend(keep(h.submobjects))
-                else:
+                if not any(id(f) in gone for f in h.get_family()):
                     out.append(h)
+                elif h._owns_members():
+                    take_out(h)
+                    out.append(h)
+                else:
+                    out.extend(keep(h.submobjects))
             return out
 
-        return self._edit(keep(self._handles), "Scene.remove")
+        handles = keep(self._handles)
+        new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
+        return self._edit(handles, "Scene.remove", new_members)
 
     def replace(self, old_mobject, new_mobject) -> None:
         """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
         the first handle (breadth first) whose members hold it, which changes that
-        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`, MIT)."""
+        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`;
+        licences and notice beside this file). Nothing changes when it fails."""
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
         if old_mobject is new_mobject:
@@ -134,8 +158,7 @@ class Scene:
                 members = h.submobjects
                 for i, m in enumerate(members):
                     if m is old_mobject:
-                        h.submobjects = members[:i] + [new_mobject] + members[i + 1:]
-                        self._edit(handles, "Scene.replace")
+                        self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
                         return
             layer = [m for h in layer for m in h.submobjects]
         raise ValueError(f"Could not find {old_mobject} in scene")
@@ -144,12 +167,20 @@ class Scene:
         """Takes everything off the scene."""
         return self._edit([], "Scene.clear")
 
-    def _edit(self, handles: list, what: str) -> Scene:
-        old, self._handles = self._handles, handles
+    def _edit(self, handles: list, what: str, members=()) -> Scene:
+        """One edit of the scene: the handles' members (`members`, pairs of a handle and
+        its new members) and the scene's own handles, applied together or not at all."""
+        old_handles, done = self._handles, []
         try:
+            for h, new in members:
+                done.append((h, h.submobjects))
+                h.submobjects = new
+            self._handles = handles
             self._sync_root(what)
         except BaseException:
-            self._handles = old
+            self._handles = old_handles
+            for h, old in reversed(done):
+                h.submobjects = old
             raise
         return self
 
