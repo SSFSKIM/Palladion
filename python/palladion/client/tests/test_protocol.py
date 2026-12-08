@@ -1,6 +1,7 @@
 """The client's side of palladiond's protocol, without a daemon (the daemon's own tests,
 which start one, are cpp/daemon/core/tests/py/)."""
 
+import re
 import shutil
 import struct
 
@@ -9,6 +10,7 @@ import pytest
 
 from palladion.client import Math, ProtocolError, Roots, Text, protocol, regen, verify
 from palladion.client import wire_fb as w
+from palladion.client import DaemonError, build_id_of
 from palladion.client.client import decode_measure, encode_measure
 
 
@@ -77,6 +79,17 @@ def _result(payload: bytes) -> bytes:
     w.ResultAddPayload(b, pay)
     w.ResultAddResources(b, res)
     return _body(protocol._message(b, w.Body.Result, w.ResultEnd(b)))
+
+
+@pytest.mark.parametrize("payload, sizes", [(bytes(protocol.MAX_MESSAGE + 1), []),
+                                            (b"", [protocol.MAX_RESOURCE + 1])])
+def test_a_submission_over_the_limits_is_refused_before_it_is_encoded(monkeypatch, payload, sizes):
+    def no_builder(*_args):
+        raise AssertionError("the submission was encoded before its limits were checked")
+
+    monkeypatch.setattr(protocol.flatbuffers, "Builder", no_builder)
+    with pytest.raises(ProtocolError, match="over"):
+        protocol.submit(1, "test.echo", {}, payload, sizes)
 
 
 def test_parse_reads_a_result():
@@ -272,3 +285,15 @@ def test_a_body_with_no_union_type_is_refused():
     struct.pack_into("<H", body, vtable + 4 + 2, 0x7FF0)  # ... at a field offset far past the table
     with pytest.raises(ProtocolError):
         protocol.parse(bytes(body))
+
+
+@pytest.mark.parametrize("body, how, text", [("kill -KILL $$", "killed by signal 9 (SIGKILL)", ""),
+                                              ("echo broken >&2; exit 3", "exit status 3", "broken"),
+                                              ("echo not-an-id", "exit status 0, no build id", "not-an-id")])
+def test_a_failed_build_id_says_how_the_binary_ended(tmp_path, body, how, text):
+    exe = tmp_path / "palladiond"
+    exe.write_text(f"#!/bin/sh\n{body}\n")
+    exe.chmod(0o755)
+    with pytest.raises(DaemonError) as e:
+        build_id_of(exe)
+    assert str(e.value) == f"{exe} --print-build-id failed ({how})" + (f": {text}" if text else "")
