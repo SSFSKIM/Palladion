@@ -7,7 +7,7 @@ base opacity under the rate function (Manim's default, `smooth`).
 
 from __future__ import annotations
 
-from palladion.mobject.handle import Mobject, family_nodes
+from palladion.mobject.handle import Mobject
 from palladion.rate import smooth
 from palladion.timeline.animation import Animation, Change
 
@@ -16,7 +16,6 @@ class FadeIn(Animation):
     def __init__(self, *mobjects: Mobject, run_time=1.0, rate_func=smooth, key: str | None = None):
         if not mobjects:
             raise TypeError("FadeIn takes at least one mobject")
-        family_nodes(mobjects, "FadeIn")
         super().__init__(*mobjects, run_time=run_time, rate_func=rate_func, key=key)
 
     def introduces(self):

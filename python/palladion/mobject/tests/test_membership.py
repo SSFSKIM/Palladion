@@ -102,13 +102,23 @@ def test_the_scene_follows_families_changed_after_add() -> None:
 
 
 def test_a_spring_of_several_nodes_is_not_available_yet() -> None:
+    from palladion.timeline import Sequential
+
+    def compiled(m):
+        s = Scene()
+        s.add(m)
+        s.timeline = Sequential(SpringTo(m, (1, 0), stiffness=100, damping=20))  # written: no family walk
+        s.to_wire()
+
+    with pytest.raises(NotImplementedError, match="VGroup.*is not available yet"):
+        compiled(VGroup(tri("a"), tri("b")))
     a, b = tri("a"), tri("b")
-    with pytest.raises(NotImplementedError, match="VGroup is not available yet"):
-        SpringTo(VGroup(a, b), (1, 0), stiffness=100, damping=20)
     a.add(b)
     with pytest.raises(NotImplementedError, match="not available yet"):
-        SpringTo(a, (1, 0), stiffness=100, damping=20)
-    SpringTo(InWorld(tri(), tri()), (1, 0), stiffness=100, damping=20)  # an owner is one node
+        compiled(a)
+    compiled(InWorld(tri(), tri()))  # an owner is one node
+    with pytest.raises(TypeError, match="Mobject\\(node\\)"):
+        SpringTo(a.node, (1, 0), stiffness=100, damping=20)
 
 
 def test_a_spring_is_checked_again_when_the_family_has_grown() -> None:

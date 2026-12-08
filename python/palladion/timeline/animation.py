@@ -145,7 +145,14 @@ class Change:
 
 
 class Animation(Item):
-    """A leaf: a length, and what it does to its subjects over its interval."""
+    """A leaf: a length, and what it does to its subjects over its interval.
+
+    A constructor checks only that each subject is a handle (a core node is refused,
+    naming `Mobject(node)`). Families are walked at the compile, never at the author's
+    line: a family is live, so a member added after the animation is written is one of
+    its subjects, and what an animation refuses about a family (a spring of several
+    nodes) is refused when the scene is compiled, at the animation's line.
+    """
 
     # What a second off an elastic length's preferred (its lower bound) costs in the
     # solve, relative to other leaves.
@@ -154,6 +161,7 @@ class Animation(Item):
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
                  key: str | None = None):
         super().__init__()
+        _handles_only(mobjects, type(self).__name__)
         self.mobjects = mobjects
         self.length = _length(run_time, f"{type(self).__name__}.run_time")
         self.rate_func = rate_func
@@ -217,6 +225,17 @@ class Animation(Item):
     def _groupable(self) -> bool:
         """Whether a lagged group can compose this animation's changes (its `emit` is the base's)."""
         return type(self).emit is Animation.emit
+
+
+def _handles_only(mobjects, what: str) -> None:
+    from palladion.core import Node
+    from palladion.mobject.handle import Mobject
+
+    for m in mobjects:
+        if not isinstance(m, Mobject):
+            if isinstance(m, Node):
+                raise TypeError(f"{what} takes handles, not core nodes: wrap it as Mobject(node)")
+            raise TypeError(f"{what}: {type(m).__name__} is not a mobject")
 
 
 class Wait(Animation):
