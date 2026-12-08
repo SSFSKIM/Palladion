@@ -1160,3 +1160,28 @@ def test_a_read_of_a_tracker_on_another_scene_is_refused() -> None:
     with pytest.raises(ValueError, match="another scene"):
         s2.to_wire()
     assert t.node.parent is s1.root
+
+
+def test_animate_set_visible_is_refused_before_it_writes_the_node() -> None:
+    sq = square()
+    base = sq.node.visible
+    with pytest.raises(NotImplementedError, match="FadeOut"):
+        sq.animate.set(visible=False)
+    assert sq.node.visible == base and sq.visible is True
+
+
+def test_a_members_box_read_after_its_owners_edit_in_the_chain_is_refused() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    w = M.InWorld(a, b)
+    with pytest.raises(NotImplementedError, match="owner"):
+        w.animate.shift(C.RIGHT).next_to(C.ORIGIN, C.RIGHT, buff=0, index_of_submobject_to_align=0)
+
+
+def test_a_stagger_over_a_rigid_owners_members_is_refused() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    w = M.InWorld(a, b)
+    s = TL.Scene(fps=30)
+    s.add(w)
+    s.timeline = w.animate(rate_func=linear, lag_ratio=0.5).shift(C.RIGHT)
+    with pytest.raises(NotImplementedError, match="lag_ratio"):
+        s.to_wire()

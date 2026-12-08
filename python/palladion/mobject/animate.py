@@ -234,6 +234,11 @@ class AnimationBuilder(Animation):
         out: list[Change] = []
         for h in self._chain_order():
             v = self._views.views[id(h)]
+            if self.lag_ratio and count > 1 and v._ops and h._owns_members() and h._carries() \
+                    and any(m is not h for m in h.get_family() if any(m is o for o in ordered)):
+                raise NotImplementedError(f"`.animate(lag_ratio=...)` staggers the members of {h!r}, whose node carries "
+                                          "them as one: one transform cannot stagger what it carries; animate it "
+                                          "without a lag_ratio, or stagger animations of its own members")
             index = next((i for i, m in enumerate(ordered) if m is h), 0)
             out.extend(v._changes(self, index, count))
         return out
@@ -362,6 +367,17 @@ class _View:
     def _box(self, which: str) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
         chain has it so far: captured at the start, then the recorded edits."""
+        from .membership import owner_of
+
+        o = owner_of(self._real)
+        while o is not None:  # an owner's edit moves what it draws, which this box does not add
+            ov = self._vs.views.get(id(o))
+            if ov is not None and ov._ops:
+                raise NotImplementedError(f"{_caller_name()} under `.animate` reads the box of {self._real!r} after "
+                                          f"its owner {o!r} was moved or sized in the same chain: write the move "
+                                          "that reads the member as an animation of its own after this one, or "
+                                          "read the owner's box")
+            o = owner_of(o)
         if self._turned:
             return self._turned_box(which)
         node = self._real.node
@@ -597,6 +613,16 @@ class _View:
     def z_index(self, value) -> None:
         raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
                                   "set it before the timeline names the object")
+
+    @property
+    def visible(self):
+        return self._real.visible
+
+    @visible.setter
+    def visible(self, value) -> None:
+        raise NotImplementedError(f"`.animate` sets visible on {self._real!r}: a change of presence is not a value "
+                                  "of progress; write it as an animation of presence (FadeOut / FadeIn, or a "
+                                  "Remove / Add of the object), or set visible before the timeline")
 
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:
