@@ -20,17 +20,14 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
                            const std::function<void(std::uint32_t& index)>& visit);
 
-/// The path of the first union in the table's tree whose tag names a member but whose
-/// value is absent ("composition.tracks[0].clips[2].content"), or empty when there is
-/// none. FlatBuffers' verifier accepts such a union; every reader would dereference it.
-std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table);
-
-/// The first stored enum value in the table's tree that its enum does not declare
-/// ("composition.nodes[3].kind.fill_rule: 7, not a member of FillRule"), or empty
-/// when there is none: in table fields, vectors of enums and struct fields, a
-/// bit_flags enum checked against the union of its members, and a union's tag that
-/// names no member. The verifier accepts any such value; the evaluator would carry
-/// it into a snapshot the renderer refuses. An absent field is its schema default.
-std::string first_unlisted_enum_value(const reflection::Object& type, const flatbuffers::Table& table);
+/// The first value in the table's tree that no reader can take, as its path and
+/// what is wrong ("composition.nodes[3].kind.fill_rule: 7, not a member of
+/// FillRule"), or empty when there is none: a stored enum value its enum does not
+/// declare (in table fields, vectors of enums and struct fields; a bit_flags enum
+/// against the union of its members), a union tag that names no member, and a tag
+/// that names one whose value is absent. The verifier accepts all three; the first
+/// two would reach a snapshot the renderer refuses, the third every reader would
+/// dereference. An absent field is its schema default. One walk, at load.
+std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table);
 
 }  // namespace palladion::ir
