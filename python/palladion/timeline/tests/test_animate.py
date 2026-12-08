@@ -1273,3 +1273,20 @@ def test_an_elastic_succession_is_refused() -> None:
     s.timeline = TL.Sequential(TL.Succession(a.animate.shift(C.RIGHT), run_time=(1, 3)).until(3.0))
     with pytest.raises(NotImplementedError, match="elastic"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("factor", ["constant", "tracker"])
+def test_animate_scale_forwards_scale_stroke(factor) -> None:
+    sq = square().set_stroke(BLUE, width=4)
+    t = M.ValueTracker(2.0)
+    k = 2.0 if factor == "constant" else t.get_value()
+    pl = played([sq, t], sq.animate(rate_func=linear).scale(k, scale_stroke=True)).watch(sq, t)
+    w0, w15, w30 = (pl.prop(sq, P.StrokeWidth, f)[0] for f in (0, 15, 30))
+    assert (w15 / w0, w30 / w0) == pytest.approx((1.5, 2.0))
+
+
+def test_a_scale_of_the_strokes_counts_as_an_edit_of_the_family() -> None:
+    assert square().animate.scale(2.0, scale_stroke=True)._edits_family
+    assert not square().animate.scale(2.0)._edits_family
+    with pytest.raises(TypeError, match="scale_stroke"):
+        PosedContainer().animate.scale(2.0, scale_stroke=True)  # not a vector handle, as in Manim

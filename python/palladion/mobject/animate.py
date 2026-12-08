@@ -121,7 +121,8 @@ class AnimationBuilder(Animation):
         def update(*args, **kwargs):
             # The call's intent, before the method enumerates the members it has now: an edit
             # of the family unless it is known to act on the handle's own node.
-            if name not in NODE_ONLY and kwargs.get("family", True):
+            strokes = name == "scale" and (kwargs.get("scale_stroke") or (len(args) > 1 and args[1]))
+            if (name not in NODE_ONLY or strokes) and kwargs.get("family", True):
                 self._edits_family = True
             method(*[self._views.viewed(a) for a in args], **{k: self._views.viewed(v) for k, v in kwargs.items()})
             self._calls.append((name, args, kwargs))
@@ -530,10 +531,19 @@ class _View:
         finally:
             self._vs.turning.pop()
 
-    def scale(self, scale_factor, *, about_point=None, about_edge=None):
+    def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
+        from .vector import VectorFamily
+
+        if scale_stroke and not isinstance(self._real, VectorFamily):
+            raise TypeError(f"scale() got an unexpected keyword argument 'scale_stroke': {type(self._real).__name__} "
+                            "is not a vector handle")
         k = fold(scale_factor)
         if not is_expr(k):
+            if scale_stroke:  # a vector handle's option (Manim's VMobject.scale): the stroke widths too
+                return super().scale(k, True, about_point=about_point, about_edge=about_edge)
             return super().scale(k, about_point=about_point, about_edge=about_edge)
+        if scale_stroke:
+            self.set_stroke(width=abs(k) * self.get_stroke_width())
         return self._sized(np.diag(np.array([k, k, k], dtype=object)), about_point, about_edge)
 
     def stretch(self, factor, dim: int, *, about_point=None, about_edge=None):
