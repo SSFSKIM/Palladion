@@ -94,6 +94,9 @@ pub struct Converter {
     last_quote: Option<(u32, usize)>,
     // the source (CST) ranges of the `''` ligatures written
     ligatures: Vec<(u32, u32)>,
+    // text mode: nothing but whitespace written since the start of a text argument or a
+    // line break, where Typst's markup reads a list, enumeration or heading marker
+    line_start: bool,
 }
 
 /// (Typst turns whitespace next to a box in math into a word space, so a strut is a call
@@ -126,6 +129,7 @@ impl Converter {
             matrix_strut: false,
             last_quote: None,
             ligatures: Vec::new(),
+            line_start: false,
         }
     }
 
@@ -211,6 +215,9 @@ impl Converter {
         let kind = format!("{:?}", elem.kind());
         self.convert_elem(f, elem, spec)?;
         let t1 = f.buf.len() as u32;
+        if f.buf[t0 as usize..].chars().any(|c| !c.is_whitespace()) {
+            self.line_start = false;
+        }
         if t1 > t0 {
             f.map.push(SpanRec { t0, t1, l0: r.start().into(), l1: r.end().into(), kind });
         }
@@ -303,6 +310,13 @@ impl Converter {
                     // stands for, so that a glyph names its own (`math::text_glyph`)
                     let text = elem.as_token().unwrap().text().to_string();
                     let base: u32 = elem.text_range().start().into();
+                    // A word that is a list, enumeration or heading marker (`-`, `+`, `=`
+                    // and its runs, a number and a full stop) at a line's start would be
+                    // read as one: its last character is escaped, and set as written.
+                    let marker = self.line_start
+                        && (matches!(text.as_str(), "-" | "+") || text.chars().all(|c| c == '=')
+                            || text.strip_suffix('.').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())));
+                    let escape_at = if marker { text.len() - 1 } else { usize::MAX };
                     let mut chars = text.char_indices().peekable();
                     while let Some((off, c)) = chars.next() {
                         let l0 = base + off as u32;
@@ -334,6 +348,9 @@ impl Converter {
                             c => (c, c.len_utf8() as u32),
                         };
                         let t0 = f.buf.len() as u32;
+                        if off == escape_at {
+                            f.write_char('\\')?;
+                        }
                         f.write_char(out)?;
                         f.map.push(SpanRec { t0, t1: f.buf.len() as u32, l0, l1: l0 + len, kind: "Char".into() });
                     }
@@ -367,6 +384,7 @@ impl Converter {
                     f.write_char(' ')?;
                 }
                 self.skip_next_space = true;
+                self.line_start = matches!(self.mode, LaTeXMode::Text);
             }
             // escapes
             TokenApostrophe if matches!(self.mode, LaTeXMode::Text) => {
@@ -1045,6 +1063,7 @@ impl Converter {
 
         // Arg 3: Body
         f.write_char('[')?;
+        self.line_start = matches!(self.mode, LaTeXMode::Text);
         for elem in body {
             if matches!(self.mode, LaTeXMode::Math) {
                 f.write_char('$')?;
@@ -1465,6 +1484,7 @@ impl Converter {
                 if matches!(kind, LatexSyntaxKind::ClauseArgument) {
                     f.write_char('[')?;
                     let prev_mode = self.enter_mode(LaTeXMode::Text);
+                    self.line_start = true;
                     self.convert(f, arg, spec)?;
                     self.exit_mode(prev_mode);
                     f.write_char(']')?;

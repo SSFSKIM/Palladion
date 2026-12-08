@@ -115,3 +115,49 @@ fn a_line_opening_with_a_script_character_keeps_its_baseline() {
         assert!(close(p[0].2, 0.413) && close(p[1].2, 0.0), "{wrap:?}: {p:?}");
     }
 }
+
+/// The source text of each item, its face and its scale.
+fn faces(req: Request, src: &str) -> Vec<(String, String, f32)> {
+    let (b, c) = one(req);
+    c.items
+        .iter()
+        .map(|i| {
+            let (s, e) = i.source;
+            let t = if s == NONE { "?".to_string() } else { src[s as usize..e as usize].to_string() };
+            (t, b.outlines[i.outline as usize].font.as_deref().unwrap_or("").to_string(), i.transform[0])
+        })
+        .collect()
+}
+
+#[test]
+fn a_line_opening_with_a_marker_is_set_as_written() {
+    // Typst's markup reads `- `, `+ `, `= ` (and `==`...), `1. ` at a line's start as a
+    // list, an enumeration or a heading; text sets the author's characters, one item each,
+    // at a run's start and after a line break, in \text{} and its kin as in Text
+    let cases = [
+        r"\text{1. One}", r"\text{12. Twelve}", r"\text{- a}", r"\text{+ a}", r"\text{= a}", r"\text{== a}",
+        r"\text{=== a}", "\\text{x\n- y}", "\\text{x\n1. y}", "\\text{x\n= y}", "\\text{x\n+ y}",
+        r"x \text{- y}", r"\text{A}\text{- B}", r"\text{1. a} + \text{2. b}", r"\textbf{- a}",
+        // controls: mid-line, and markers that need no escape
+        r"\text{a - b}", r"\text{a 1. b}", r"\text{-a}", r"\text{1.a}", r"\text{/ a: b}",
+    ];
+    for tex in cases {
+        let got = faces(Request::Math(tex), tex);
+        let want: String = tex.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let set: String = got.iter().map(|g| g.0.as_str()).collect();
+        let shown: String = want.replace(r"\textbf", "").replace(r"\text", "").replace(['{', '}'], "");
+        assert_eq!(set, shown, "{tex:?}: {got:?}");
+        for (t, font, scale) in &got {
+            let math = matches!(t.as_str(), "x" | "+" if !tex.contains("{+") && !tex.contains("\n+"));
+            assert!(math || font.starts_with("PalladionText-"), "{tex:?}: {t} in {font}");
+            assert!((scale - 1.0).abs() < 1e-6, "{tex:?}: {t} at {scale}");
+        }
+    }
+    // a Text request's text is never markup
+    for t in ["1. One", "- a", "+ a", "= a", "x\n- y", "x\n= y"] {
+        let got = faces(Request::Text(TextRequest { text: t, ..Default::default() }), t);
+        let set: String = got.iter().map(|g| g.0.as_str()).collect();
+        assert_eq!(set, t.replace([' ', '\n'], ""), "{t:?}");
+        assert!(got.iter().all(|g| g.1 == "PalladionText-Regular" && (g.2 - 1.0).abs() < 1e-6), "{t:?}: {got:?}");
+    }
+}
