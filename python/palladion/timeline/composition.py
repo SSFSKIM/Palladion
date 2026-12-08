@@ -162,14 +162,37 @@ class AnimationGroup(Animation):
                     writers[key] = []
                     order.append(key)
                 writers[key].append((k, c))
+        self._turns_after_stretch(writers)
         out = []
         for key in order:
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
             for k, c in ws:
                 self._holds(k, c)
-            out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1])))
+            out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
+                              stretches=any(c.stretches for _, c in ws)))
         return out
+
+    def _turns_after_stretch(self, writers: dict) -> None:
+        """Refuses one member stretching a node unevenly and another turning it: inside
+        one group the windows interleave (a lag, a rate function), so the stretch is not
+        proved to come before the turn, and a stretch along the scene's axes of a turned
+        node is a shear."""
+        stretch: dict[int, tuple] = {}
+        turn: dict[int, set] = {}
+        for (nid, prop), ws in writers.items():
+            for k, c in ws:
+                if c.stretches:
+                    stretch.setdefault(nid, (k, c.node))
+                if prop in ("angle", "rotation"):
+                    turn.setdefault(nid, set()).add(k)
+        for nid, (k, node) in stretch.items():
+            if turn.get(nid, set()) - {k}:
+                raise NotImplementedError(
+                    f"{type(self.animations[k]).__name__}, a member of {type(self).__name__}, stretches a node "
+                    "unevenly that another member turns: along the scene's axes the stretch of a turned node is a "
+                    "shear, which a node's transform cannot hold. Stretch it in an earlier step of a Sequential, or "
+                    "before the timeline")
 
     def _holds(self, k: int, c: Change) -> None:
         """Refuses a member whose value reads live state when the group would show it held:

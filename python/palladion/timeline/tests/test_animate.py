@@ -521,3 +521,38 @@ def test_a_stretch_of_a_node_another_animation_turns_is_refused() -> None:
     s.timeline = TL.Sequential(sq.animate.rotate(0.5), sq.animate.stretch(2, 0))
     with pytest.raises(NotImplementedError, match="shear"):
         s.to_wire()
+
+
+def test_a_stretch_before_every_turn_in_a_sequential_is_kept() -> None:
+    sq = square(at=(-0.5, -0.5))
+    pl = played([sq], sq.animate(rate_func=linear).stretch(2, 0), sq.animate(rate_func=linear).rotate(0.5))
+    local = pl.local[id(sq)]
+    R = np.array([[math.cos(0.5), -math.sin(0.5), 0], [math.sin(0.5), math.cos(0.5), 0], [0, 0, 1.0]])
+    np.testing.assert_allclose(pl.points(sq, 60)[:, :2], (local @ np.diag([2.0, 1, 1]) @ R.T)[:, :2], atol=1e-12)
+
+
+@pytest.mark.parametrize("timeline", [
+    lambda sq: TL.Sequential(TL.AnimationGroup(sq.animate.rotate(0.5)), TL.AnimationGroup(sq.animate.stretch(2, 0))),
+    lambda sq: TL.AnimationGroup(sq.animate.rotate(0.5), sq.animate.stretch(2, 0)),
+    lambda sq: TL.AnimationGroup(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), lag_ratio=1),
+    lambda sq: TL.Succession(sq.animate.rotate(0.5), sq.animate.stretch(2, 0), rate_func=smooth),
+    lambda sq: TL.Parallel(sq.animate.stretch(2, 0), sq.animate.rotate(0.5).at(1)),
+    lambda sq: TL.Sequential(TL.Parallel(sq.animate.stretch(2, 0), TL.Wait(1)), sq.animate.rotate(0.5),
+                             sq.animate.stretch(3, 1)),
+], ids=["groups in a Sequential", "a group", "a lagged group", "a remapped Succession", "a Parallel",
+        "a stretch after the turn"])
+def test_a_stretch_whose_order_before_the_turns_is_not_proved_is_refused(timeline) -> None:
+    sq = square()
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = timeline(sq)
+    with pytest.raises(NotImplementedError, match="shear"):
+        s.to_wire()
+
+
+def test_a_stretch_before_the_turn_in_a_remapped_succession_is_kept() -> None:
+    sq = square()
+    s = TL.Scene(fps=30)
+    s.add(sq)
+    s.timeline = TL.Succession(sq.animate.stretch(2, 0), sq.animate.rotate(0.5), rate_func=smooth)
+    s.to_wire()

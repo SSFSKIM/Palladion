@@ -454,15 +454,40 @@ class Compiler(PresenceMixin):
             self.stretchers.setdefault(id(node), []).append((node, self.current))
 
     def _check_stretches(self) -> None:
+        """Refuses an uneven stretch of a node another animation turns, unless the stretch
+        is proved to come before every turn: the two in one Sequential or Succession, the
+        stretch's branch listed first (a straight run of the timeline keeps its order;
+        under any other parent the order is left to the solve, and refused)."""
         for nid, writers in self.stretchers.items():
             for node, a in writers:
-                others = [t for t in self.turners.get(nid, ()) if t is not a]
+                others = [t for t in self.turners.get(nid, ()) if t is not a and not self._before(a, t)]
                 if others:
                     raise NotImplementedError(
                         f"{type(a).__name__} stretches {_name(node)} unevenly, and {type(others[0]).__name__} turns "
                         "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
                         "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
                         "(ApplyMatrix, V5)")
+
+    def _before(self, a: Item, b: Item) -> bool:
+        """Whether `a` ends before `b` begins by the timeline's structure alone: their
+        nearest common item is a Sequential or Succession, and `a`'s branch is listed
+        before `b`'s."""
+        def path(item):  # (item, its index in its parent), from the root down
+            out = []
+            while item is not None:
+                place = self.places[id(item)]
+                out.append((item, place.index))
+                item = place.parent
+            return out[::-1]
+
+        pa, pb = path(a), path(b)
+        k = 0
+        while k + 1 < min(len(pa), len(pb)) and pa[k + 1][0] is pb[k + 1][0]:
+            k += 1
+        if k + 1 >= len(pa) or k + 1 >= len(pb):
+            return False  # one holds the other
+        common = pa[k][0]
+        return isinstance(common, (Sequential, Succession)) and pa[k + 1][1] < pb[k + 1][1]
 
     def _exprs(self, clip):
         from palladion.expr import Expr
