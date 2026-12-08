@@ -128,6 +128,11 @@ bool checkTextureDesc(Errors& err, const TextureDesc& d, const Caps& caps) {
         err.report("texture '%s': a format, a size and a usage are required", d.label);
         return false;
     }
+    if (std::max(d.width, d.height) > caps.maxTextureDimension2D) {  // Metal aborts the process on such a descriptor
+        err.report("texture '%s': %ux%u exceeds the device's %u a side", d.label, d.width, d.height,
+                   caps.maxTextureDimension2D);
+        return false;
+    }
     if (!(caps.sampleCounts & d.sampleCount) || (d.sampleCount & (d.sampleCount - 1))) {
         err.report("texture '%s': sample count %u is not in the device's counts (0x%x)", d.label, d.sampleCount,
                    caps.sampleCounts);

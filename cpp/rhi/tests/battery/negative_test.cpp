@@ -239,6 +239,21 @@ TEST_F(Rules, TimestampsAreReadOnlyAfterCompletion) {
     EXPECT_LE(ts[0], ts[1]);
 }
 
+// A texture larger than Caps::maxTextureDimension2D is refused with an error (Metal would end the process); one at the
+// limit is not.
+TEST_F(Rules, ATextureBeyondTheDevicesLimitIsRefused) {
+    const uint32_t max = d->caps().maxTextureDimension2D;
+    ASSERT_GE(max, 16384u);
+    EXPECT_EQ(d->createTexture({Format::R8Unorm, max + 1, 1, 1, kTexSampled, "too-wide"}), nullptr);
+    EXPECT_EQ(d->createTexture({Format::R8Unorm, 1, max + 1, 1, kTexSampled, "too-tall"}), nullptr);
+    ASSERT_EQ(nd.messages.size(), 2u);
+    EXPECT_NE(nd.messages[0].find("exceeds the device's"), std::string::npos) << nd.messages[0];
+    Texture* edge = d->createTexture({Format::R8Unorm, max, 1, 1, kTexSampled, "at-the-limit"});
+    EXPECT_NE(edge, nullptr);
+    if (edge) d->destroy(edge);
+    EXPECT_EQ(d->errorCount(), 2u);
+}
+
 // The timestamps in flight are bounded (4096 on both backends): the one past the bound is refused and reported, the
 // others are recorded and read, and the entries come back once their submission completes.
 TEST_F(Rules, TimestampsInFlightAreBounded) {

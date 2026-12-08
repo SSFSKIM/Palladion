@@ -797,6 +797,12 @@ bool MtlDev::init(const DeviceOptions& opt) {
                          ([device supportsTextureSampleCount:4] ? 4u : 0u) |
                          ([device supportsTextureSampleCount:8] ? 8u : 0u);
     caps_.maxStorageBufferBindingSize = device.maxBufferLength;
+    // Metal has no query for it. Apple's Metal feature set tables ("Maximum 2D texture width and height",
+    // developer.apple.com/metal/Metal-Feature-Set-Tables.pdf, as of 2026-12) give 16384 px for Apple3 to Apple9, and
+    // every Metal 4 GPU is Apple7 or later (the manifest requires it). They give Apple10 and Apple11 32768 px, which is
+    // not claimed: no device we have is one, so it is untested, and a figure too large costs more than one too small (a
+    // larger descriptor fails Metal's own assertion, which ends the process: 16385 on the M1 Max).
+    caps_.maxTextureDimension2D = 16384;
     caps_.postDepthCoverage = true;  // [[sample_mask, post_depth_coverage]] on every Metal 4 (Apple silicon) GPU
     caps_.tileMemory = [device supportsFamily:MTLGPUFamilyApple4];
     caps_.externalImages = true;
@@ -848,6 +854,7 @@ bool MtlDev::checkManifest() {
           device.argumentBuffersSupport == MTLArgumentBuffersTier2);
     entry("max_threadgroup_memory", std::to_string(device.maxThreadgroupMemoryLength), false, true);
     entry("max_buffer_length", std::to_string(device.maxBufferLength), false, true);
+    entry("max_texture_dimension_2d", std::to_string(caps_.maxTextureDimension2D), false, true);
     entry("unified_memory", yes(device.hasUnifiedMemory), false, true);
     entry("timestamps", yes(caps_.timestamps), false, true);
     entry("iosurface_import", "yes", false, true);

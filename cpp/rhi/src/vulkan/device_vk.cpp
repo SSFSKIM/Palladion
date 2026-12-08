@@ -1009,6 +1009,7 @@ bool VkDev::init(const DeviceOptions& opt) {
 
     caps_.backend = Backend::Vulkan;
     caps_.adapter = props.deviceName;
+    caps_.maxTextureDimension2D = props.limits.maxImageDimension2D;
     char version[256];
     uint32_t dv = props.driverVersion;
     if (props.vendorID == 0x10de)  // NVIDIA packs 10.8.8.6

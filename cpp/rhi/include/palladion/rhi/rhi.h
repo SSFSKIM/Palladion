@@ -546,6 +546,9 @@ struct Caps {
     uint32_t sampleCounts = 1;  // bit value == count: the counts usable for colour, integer and depth attachments
                                 // and per-sample loads
     uint64_t maxStorageBufferBindingSize = 0;
+    uint32_t maxTextureDimension2D = 0;  // the largest width and height of a texture; createTexture refuses a larger
+                                         // one with an error (Vulkan: maxImageDimension2D; Metal, which has no query:
+                                         // 16384, the limit Apple's feature set tables give every Metal 4 family)
     bool copyQueue = false;     // Queue::Copy runs on a queue of its own (DeviceOptions::copyQueue, and a device with a
                                 // transfer-only queue: the L4; not Apple GPUs, where a second queue has no engine of
                                 // its own). Otherwise copy encoders run on the main queue, with the same results.
