@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 
 WINDOW = timedelta(minutes=25)
 REFRESH = 5 * 60  # seconds
-REASON = re.compile(r"^[^\s#][^\n#]*$")  # one line; `#` starts a comment in such files
+REASON = re.compile(r"[^\s#][^\n#]*")  # one line; `#` starts a comment in such files
 
 
 def utcnow() -> datetime:
@@ -41,7 +41,7 @@ def utcnow() -> datetime:
 
 def line(now: datetime, reason: str) -> str:
     """The drop-in's line written at `now`."""
-    if not REASON.match(reason):
+    if not REASON.fullmatch(reason):
         raise ValueError(f"an announcement's reason is one line, no '#': {reason!r}")
     start = now.astimezone(timezone.utc).replace(second=0, microsecond=0)
     return f"{start:%Y-%m-%dT%H:%MZ} {start + WINDOW:%Y-%m-%dT%H:%MZ} {reason}\n"
@@ -111,14 +111,16 @@ class Announcement:
             self.thread.join()
 
     def remove(self) -> None:
+        """Withdraw this run's line; a line another run left there stays."""
         self.halt()
-        for p in (self.tmp, self.file):
+        try:
             try:
-                os.unlink(p)
+                os.unlink(self.tmp)
             except FileNotFoundError:
                 pass
-            except OSError as e:
-                self.say(f"could not remove {self.path}: {e.strerror}; its line expires on its own")
+            remove_if_ours(self.path, self.reason)
+        except OSError as e:
+            self.say(f"could not remove {self.path}: {e.strerror}; its line expires on its own")
 
     def __enter__(self):
         self.start()

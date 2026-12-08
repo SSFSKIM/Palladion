@@ -40,7 +40,7 @@ def test_the_line_is_to_the_minute_from_this_minute_for_20_to_30_minutes():
     assert gate_announce.line(at("2026-12-31T23:59:59"), "r") == "2026-12-31T23:59Z 2027-01-01T00:24Z r\n"
 
 
-@pytest.mark.parametrize("reason", ["", " lead", "two\nlines", "a # b"])
+@pytest.mark.parametrize("reason", ["", " lead", "two\nlines", "a # b", "trailing\n"])
 def test_a_reason_their_reader_could_misread_is_refused(reason):
     with pytest.raises(ValueError):
         gate_announce.line(at("2026-12-08T03:10"), reason)
@@ -208,6 +208,18 @@ def test_a_failed_job_keeps_the_line_and_only_the_gate_dying_removes_it(tmp_path
     assert gate.ANNOUNCED == []
 
 
+def test_a_run_that_cannot_write_leaves_another_runs_line(tmp_path):
+    path = tmp_path / "palladion"
+    theirs = "2026-12-08T03:10Z 2026-12-08T03:35Z palladion run other\n"
+    path.write_text(theirs)
+    (tmp_path / ".palladion.tmp").mkdir()  # so this run's write fails
+    said = []
+    with pytest.raises(RuntimeError):
+        with gate_announce.Announcement(str(path), "palladion run mine", say=said.append):
+            raise RuntimeError
+    assert path.read_text() == theirs and said
+
+
 def test_release_leaves_a_line_that_is_not_the_runs_or_a_slot_that_is_held(tmp_path, monkeypatch):
     import gate
     monkeypatch.setenv("PALLADION_GATE_SLOTS_DIR", str(tmp_path / "slots"))
@@ -235,20 +247,34 @@ def test_announce_file_needs_one_slot(checkout):
     assert "quiet_file" in gate(checkout, "list").stderr  # the gate reads no quiet file any more
 
 
-def test_the_remote_half_removes_the_file_when_it_is_stopped(checkout, tmp_path):
+def test_the_remote_half_removes_the_file_and_stops_its_job_when_it_is_stopped(checkout, tmp_path):
     path = tmp_path / "d" / "palladion"
     path.parent.mkdir()
+    pidfile = tmp_path / "job.pid"
     write(checkout, "ci/hosts.toml", hosts_with(path))
-    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "sleep 60"\n')
+    write(checkout, "ci/jobs.d/k0.toml", f'[[job]]\nname = "x"\nhosts = ["a"]\nrun = "echo $$ > {pidfile}; exec sleep 60"\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
     env.update(HOME=str(tmp_path / "home"), PALLADION_GATE_SLOTS_DIR=str(checkout / ".slots"))
-    for sig in (signal.SIGTERM, signal.SIGHUP):
+    # at once (the slot just taken, the job starting) and once the job runs
+    for sig, wait_for in ((signal.SIGTERM, path), (signal.SIGHUP, path), (signal.SIGTERM, pidfile),
+                          (signal.SIGHUP, pidfile)):
+        pidfile.unlink(missing_ok=True)
         p = subprocess.Popen([str(checkout / "tools/gate"), "exec", "x", "--host", "a", "--run-id", f"r{sig}"],
                              cwd=checkout, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         deadline = time.time() + 60
-        while not path.exists():
+        while not (wait_for.exists() and wait_for.stat().st_size):
             assert p.poll() is None and time.time() < deadline, p.stdout.read()
-            time.sleep(0.05)
+            time.sleep(0.01)
         p.send_signal(sig)
         assert p.wait(30) != 0
         assert not path.exists() and list(path.parent.iterdir()) == []
+        if pidfile.exists() and pidfile.read_text().strip():
+            pid = int(pidfile.read_text())
+            for _ in range(100):  # the job's process group is killed and reaped
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError(f"job {pid} still runs")

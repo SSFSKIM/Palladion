@@ -271,6 +271,22 @@ def test_a_free_space_floor_that_is_not_a_number_is_refused(repo):
     assert r.returncode != 0 and "min_free_gb is a number" in r.stderr
 
 
+def test_land_reads_another_revisions_hosts_and_the_gate_only_its_own(repo):
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    old = HOSTS.replace('description = "first"', 'description = "first"\nnice = 10\nquiet_file = "~/q"')
+    cfg = gate_mod.load_config(repo, {"ci/hosts.toml": old})  # how land reads trunk's and the candidate's
+    assert set(cfg.hosts) == {"a", "b", "c"}
+    write(repo, "ci/hosts.toml", old)
+    assert "keys ['nice', 'quiet_file']" in gate(repo, "list").stderr
+
+
+def test_a_run_id_is_one_word(repo):
+    r = gate(repo, "exec", "x", "--host", "a", "--run-id", "r1\n")
+    assert r.returncode != 0 and "bad run id" in r.stderr
+
+
 def test_timed_is_a_boolean(repo):
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimed = "yes"\n')
     assert "timed is true or false" in gate(repo, "list").stderr

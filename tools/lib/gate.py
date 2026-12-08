@@ -125,7 +125,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             sources[f"ci/jobs.d/{p.name}"] = p.read_text()
     hosts = tomllib.loads(sources["ci/hosts.toml"]).get("host", {})
     for h, spec in hosts.items():
-        if not NAME_RE.match(h) or set(spec) - HOST_KEYS:
+        # Another revision's hosts (land reads trunk's and the candidate's) may carry keys
+        # this gate no longer or does not yet know; it reads only the ones it needs.
+        if not NAME_RE.match(h) or (from_disk and set(spec) - HOST_KEYS):
             raise GateError(f"ci/hosts.toml: bad host {h!r} or keys {sorted(set(spec) - HOST_KEYS)}")
         floor = spec.get("min_free_gb", 0)
         if type(floor) not in (int, float) or floor < 0:
@@ -373,11 +375,16 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
                 pass
 
         killer = threading.Timer(e.timeout * 60, expire)
-        killer.start()
+        killer.daemon = True  # a gate stopped by a signal never waits for it
         try:
+            killer.start()
             for line in iter(proc.stdout.readline, b""):
                 log(line.decode(errors="replace"))
             rc = proc.wait()
+        except BaseException:  # the gate itself is dying: so does its job, which nobody would collect
+            expire()
+            proc.wait()
+            raise
         finally:
             killer.cancel()
         if expired.is_set():
@@ -387,11 +394,11 @@ def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path,
     return "pass", ""
 
 
-RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def check_run_id(run_id: str) -> None:
-    if not RUN_ID_RE.match(run_id):
+    if not RUN_ID_RE.fullmatch(run_id):
         raise GateError(f"bad run id {run_id!r}")
 
 
