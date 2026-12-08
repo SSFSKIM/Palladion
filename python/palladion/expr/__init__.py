@@ -169,19 +169,19 @@ class Expr:
             file, line = call_site()
             for code, (applies, reads, reactive) in _ESCAPES.items():
                 if applies(self):
-                    raise DiagnosticError(code, f"{what}{hint} of a value that {reads} ({self._shown()}): {reactive}.",
+                    raise DiagnosticError(code, f"{what} of a value that {reads} ({self._shown()}): {reactive}.{hint}",
                                           file, line)
             code, varies = (("TIME_VARYING_READ", "varies with time") if self.has_time else
                             ("RUNTIME_INPUT_READ", "depends on a runtime input"))
             reactive = _REACTIVE_FORMS.get(what, _REACTIVE_GENERIC)
-            raise DiagnosticError(code, f"{what}{hint} of a value that {varies} ({self._shown()}): {reactive}.",
+            raise DiagnosticError(code, f"{what} of a value that {varies} ({self._shown()}): {reactive}.{hint}",
                                   file, line)
         if self.has_param:
-            raise TypeError(f"{what}{hint} of an expression of a domain parameter ({self._shown()}): "
-                            "it has no single value")
+            raise TypeError(f"{what} of an expression of a domain parameter ({self._shown()}): "
+                            f"it has no single value.{hint}")
         if self.has_loop:
-            raise TypeError(f"{what}{hint} of an expression of a loop variable: it differs per iteration "
-                            "(use where() instead of a Python if)")
+            raise TypeError(f"{what} of an expression of a loop variable: it differs per iteration "
+                            f"(use where() instead of a Python if).{hint}")
         return _evaluate(self)
 
     def __float__(self) -> float:

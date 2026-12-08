@@ -31,8 +31,8 @@ def test_a_conversion_refusal_ends_with_its_reactive_form() -> None:
     assert err.value.code == "RUNTIME_INPUT_READ" and ": use DecimalNumber, which follows the value." in str(err.value)
     with pytest.raises(DiagnosticError) as err:
         f"{E.time():.1f}"
-    assert "format() (`{e!r}` or `{e!s}` prints the expression itself) of a value" in str(err.value)
-    assert ": use DecimalNumber to show it." in str(err.value)
+    assert "format() of a value that varies with time" in str(err.value)
+    assert ": use DecimalNumber to show it. (`{e!r}` or `{e!s}` prints the expression itself)" in str(err.value)
     with pytest.raises(DiagnosticError) as err:
         float(E.time())
     assert E._REACTIVE_GENERIC in str(err.value)  # float() has none set
