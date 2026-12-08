@@ -51,7 +51,8 @@ struct MeasureValue {
 // when `in` asked for it and `v` succeeded; counts within the library's index space;
 // every parent an earlier node (the root, node 0, has none); every kind, item node and
 // source range inside its table or source, or unknown in the header's form (0xFFFFFFFF;
-// in both ends, for a range); an uninked item's ink zero. A cached entry that fails it
+// in both ends, for a range); an uninked item's ink zero, an inked one's finite and
+// ordered (x0 <= x1, y0 <= y1). A cached entry that fails it
 // is a miss; a library result that fails it fails the job.
 std::string check_value(const MeasureInput& in, const MeasureValue& v);
 

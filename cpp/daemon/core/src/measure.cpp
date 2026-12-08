@@ -8,6 +8,7 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -89,13 +90,14 @@ MeasureValue read_result(const wire::MeasureResult& r) {
   return v;
 }
 
-// The item's ink box, or nullopt when its outline has no point (it draws nothing).
-std::optional<wire::Ink> item_ink(const PldTsResults& results, const PldTsItem& item) {
-  const PldTsOutline& o = results.outlines[item.outline];
-  if (o.point_count == 0) return std::nullopt;
-  // K3.g: the second missing call. The library exports an item's exact ink box with
-  // K3.h, and this passes it through; until then every inked item's box is zero.
-  return wire::Ink();
+// The item's ink box as the library reports it (PldTsItem.ink), or nullopt when it is
+// NaN in all four, the library's mark of an item that draws nothing.
+std::optional<wire::Ink> item_ink(const PldTsItem& item) {
+  const float* k = item.ink;
+  const int nans = std::isnan(k[0]) + std::isnan(k[1]) + std::isnan(k[2]) + std::isnan(k[3]);
+  if (nans == 4) return std::nullopt;
+  if (nans != 0) throw JobError("the typesetting library returned an item whose ink box is NaN in part");
+  return wire::Ink(k[0], k[1], k[2], k[3]);
 }
 
 using Signature = std::array<std::uint8_t, 32>;
@@ -134,7 +136,7 @@ MeasureStructure structure_of(const PldTsResults& results, const PldTsContent& c
     }
     auto sig = signatures.find(item.outline);
     if (sig == signatures.end()) sig = signatures.emplace(item.outline, signature_of(results, item)).first;
-    const std::optional<wire::Ink> ink = item_ink(results, item);
+    const std::optional<wire::Ink> ink = item_ink(item);
     st.items.emplace_back(item.node, item.source_start, item.source_end, item.transform[4], item.transform[5],
                           (item.flags & PLD_TS_ITEM_RULE) != 0, ink.has_value(), ink.value_or(wire::Ink()),
                           flatbuffers::span<const std::uint8_t, 32>(sig->second));
@@ -191,6 +193,10 @@ std::string check_value(const MeasureInput& in, const MeasureValue& v) {
     if (!range_ok(it.source_start(), it.source_end(), in.source.size())) return at + " has a range outside its source";
     const wire::Ink& k = it.ink();
     if (!it.inked() && (k.x0() != 0 || k.y0() != 0 || k.x1() != 0 || k.y1() != 0)) return at + " is uninked with an ink box";
+    if (it.inked() && !(std::isfinite(k.x0()) && std::isfinite(k.y0()) && std::isfinite(k.x1()) &&
+                        std::isfinite(k.y1()) && k.x0() <= k.x1() && k.y0() <= k.y1())) {
+      return at + " has an ink box that is not finite or not ordered";
+    }
   }
   return {};
 }

@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -397,7 +399,12 @@ TEST(MeasureStructure, CarriesTheLibrarysNodesAndEveryItemInItsOrder) {
     EXPECT_EQ(std::bit_cast<std::uint32_t>(it.x()), std::bit_cast<std::uint32_t>(li.transform[4])) << i;
     EXPECT_EQ(std::bit_cast<std::uint32_t>(it.y()), std::bit_cast<std::uint32_t>(li.transform[5])) << i;
     EXPECT_EQ(it.rule(), (li.flags & PLD_TS_ITEM_RULE) != 0) << i;
-    EXPECT_EQ(it.inked(), d.arena->outlines[li.outline].point_count > 0) << i;
+    const bool drawn = !std::isnan(li.ink[0]);
+    EXPECT_EQ(it.inked(), drawn) << i;
+    const float want[4] = {drawn ? li.ink[0] : 0.0f, drawn ? li.ink[1] : 0.0f, drawn ? li.ink[2] : 0.0f,
+                           drawn ? li.ink[3] : 0.0f};
+    const float got[4] = {it.ink().x0(), it.ink().y0(), it.ink().x1(), it.ink().y1()};
+    EXPECT_EQ(std::memcmp(want, got, sizeof want), 0) << "item " << i << "'s ink, bit for bit";
     EXPECT_NE(sig_of(it), Sig{}) << "item " << i << " has no signature";
     saw_rule = saw_rule || it.rule();
   }
@@ -538,6 +545,10 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 999, 0, 1, true, {}); }), "");  // no such node
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 2, 1, true, {}); }), "");    // reversed range
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, false, wire::Ink(0, 0, 1, 1)); }), "");
+  EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(1, 0, 0, 1)); }), "");
+  EXPECT_NE(broken([&](auto& st) {
+    st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(0, 0, std::numeric_limits<float>::infinity(), 1));
+  }), "");
   pd::MeasureValue none = first;
   none.structure.reset();
   EXPECT_NE(pd::check_value(in, none), "");

@@ -65,8 +65,11 @@ struct MeasuredItem {
   y: float;            //   transform's e and f, exactly as the library has them
   rule: bool;          // PLD_TS_ITEM_RULE: a shape the layout draws itself, from no face;
                        //   clear on a glyph and on a glyph assembly
-  inked: bool;         // the item draws something; when clear, ink is zeros
-  ink: Ink;            // the item's ink box, as the library reports it
+  inked: bool;         // the item draws something: clear exactly when the library's box
+                       //   is NaN (it reports one for an item that draws nothing), and
+                       //   ink is then zeros; no NaN goes on the wire
+  ink: Ink;            // the item's ink box, PldTsItem.ink exactly: the extrema of its
+                       //   placed outline, the values the result's ink is the union of
   // The item's shape signature: BLAKE3-256 of its outline resource as the build writes
   // it into the package (the library's item outline as returned, through the one
   // function that writes those bytes for the build and for this job), with no item

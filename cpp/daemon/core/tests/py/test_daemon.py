@@ -189,6 +189,9 @@ def test_measure_returns_a_results_structure_when_asked_and_nothing_else_changes
     assert len(xs) == 2 and xs[0].signature == xs[1].signature and xs[0].origin != xs[1].origin
     assert sum(it.rule for it in st.items) == 1
     assert all(len(it.signature) == 32 for it in st.items)
+    # The items' ink boxes are the library's: their union is the result's ink, exactly.
+    inks = [it.ink for it in st.items if it.ink is not None]
+    assert (min(k[0] for k in inks), min(k[1] for k in inks), max(k[2] for k in inks), max(k[3] for k in inks)) == m.ink
     # Text: no nodes, and no node on any item; the two a's share a signature.
     assert t.structure.nodes == () and all(it.node is None for it in t.structure.items)
     a1, b, a2 = t.structure.items
