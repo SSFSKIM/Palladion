@@ -556,7 +556,8 @@ union LayoutState { FlexContainer, GridContainer, LayoutItem }
 /// named by its value's id (FlexContainer.gap is 5), and such a member named with no
 /// value in `state` becomes absent (a `width` back to sizing to the items). `node` is
 /// the pose's container, with a state of its own kind, or one of its children, with
-/// a LayoutItem.
+/// a LayoutItem. `state` holds no member that `fields` does not name (a scalar at its
+/// default is unread), so every value in it is one the set assigns.
 table LayoutSet {
   node:uint (id: 0);
   state:LayoutState (id: 2);
@@ -576,7 +577,7 @@ table LayoutPose {
   interval:uint (id: 1);
   /// The span's rate function: an ExprGraph node of Param 0 = linear progress in
   /// [0, 1], as Tween.rate; `none` is linear. No runtime input: travels are baked.
-  rate:uint = 4294967295 (id: 2);
+  rate:uint = 4294967295 (id: 2, baked_sink);
   sets:[LayoutSet] (id: 3);
   provenance:Provenance (id: 4, non_semantic);
 }
@@ -740,7 +741,7 @@ table LayoutTravel {
   until:long (id: 3);
   from:Vec2 (id: 4);
   to:Vec2 (id: 5);
-  rate:uint = 4294967295 (id: 6);
+  rate:uint = 4294967295 (id: 6, baked_sink);
 }
 
 /// What the build bakes (FD3): absent in the wire form.

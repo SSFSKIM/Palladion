@@ -184,7 +184,8 @@ TEST(BakedSinks, EveryMarkedFieldIsCoveredAndWalkable) {
             (std::set<std::string>{"FlexContainer.gap", "FlexContainer.padding", "FlexContainer.width",
                                    "FlexContainer.height", "GridContainer.column_gap", "GridContainer.row_gap",
                                    "GridContainer.width", "GridContainer.height", "GridContainer.padding",
-                                   "LayoutItem.basis", "LayoutItem.width", "LayoutItem.height", "Spring.target"}));
+                                   "LayoutItem.basis", "LayoutItem.width", "LayoutItem.height", "LayoutPose.rate",
+                                   "LayoutTravel.rate", "Spring.target"}));
   // A sink names expressions in a form the walk reads: a table or union field
   // (holding ExprRefs), or a field naming ExprGraph nodes directly.
   const std::vector<std::string> direct = direct_expression_fields();
