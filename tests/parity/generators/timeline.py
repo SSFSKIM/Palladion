@@ -126,7 +126,11 @@ CASES = [
 
 
 def play(anim, frames: int, sample) -> list:
-    """Manim's play of `anim` at frames k / frames, then its finish: `sample()` after each."""
+    """Manim's play of `anim` as `Scene.play` steps it (`get_time_progression`: a frame at
+    each t of `np.arange(0, run_time, 1 / fps)`, at progress t / run_time), then its
+    finish: `sample()` after each. A run time whose float stepping gives Manim a frame
+    count other than run_time · fps is refused: Palladion's counts are exact, so such a
+    case would compare different frames."""
     out = []
     stack = [anim]
     while stack:  # no scene: a Succession begins its members against none
@@ -134,9 +138,13 @@ def play(anim, frames: int, sample) -> list:
         if isinstance(a, manim.Succession):
             a.scene = None
         stack.extend(getattr(a, "animations", []))
+    times = np.arange(0, anim.run_time, 1 / FPS)
+    if len(times) != frames:
+        sys.exit(f"Manim steps a run of {anim.run_time} s at {FPS} fps in {len(times)} frames, not {frames}: "
+                 "choose a run time whose float stepping is exact")
     anim.begin()
-    for k in range(frames):
-        anim.interpolate(k / frames)
+    for t in times:
+        anim.interpolate(t / anim.run_time)
         out.append(sample())
     anim.finish()
     out.append(sample())
