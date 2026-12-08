@@ -8,7 +8,12 @@ When `K9` is on trunk, an agent's scene script travels the path Phase 1 is built
 
 ## Progress
 
-- [ ] M1 — the walking skeleton, 2D only (gate `K9.a`). Built (2026-12-07): the delegate (`cpp/render/delegate`), the build job's typeset stage, the `build`, `render`, `sheet` and `keys` jobs, `palladion.run`, the native `palladion` binary and its client, `examples/walking_skeleton`, the `replay` job. Passing on the L4 (Vulkan, client-started daemon, validation on). On Metal it waits on two fixes in other children's paths: `K3.c`'s `--detach` forks without exec, so a client-started daemon cannot reach Metal's compiler service; and Tier 0's non-entity resolve trips Metal shader validation (`K6` fixing). Both found here; `K9.a` lands after them.
+- [x] M1 — the walking skeleton, 2D only (gate `K9.a`). Built and reviewed (2026-12-07):
+  - the delegate, the build job's typeset, layout and blob stages, and palladiond's jobs: build, render, sheet, keys, lint, dump, blobs and pick. Each package-naming request carries its `package_hash`;
+  - `palladion.run`, and the native `palladion` binary with its C++ client, held to Y8 by K3's own scenarios;
+  - `examples/walking_skeleton` and the `replay` job.
+
+  Passing on Metal (this Mac) and on Vulkan (the L4), with validation on. Both fixes it waited on, K3.c's detach and K6's resolve, are on trunk. It lands as `c1/k9a`'s pull request.
 - [ ] M2 — the fixture (gate `K9.b`).
 - [ ] M3 — keys, encode, examples, measurements (gate `K9.c`); whole-branch review at `high`.
 
