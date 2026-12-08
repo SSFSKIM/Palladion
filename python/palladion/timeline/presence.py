@@ -136,16 +136,16 @@ class PresenceMixin:
             nodes[id(n)] = n
             events.setdefault(id(n), _Presence()).events.append(ev)
 
-        # A member a layout container adopts for a later pose is structure until that pose:
-        # an introduction of its owner before then does not bring it on (it keeps its own
-        # presence, below).
-        posed_at: dict[int, int] = {}  # node id -> the order of the pose that brings it on
+        # A member a layout container adopts for a pose is structure until that pose: it keeps
+        # its own presence (below), and an introduction of its owner brings it on only where
+        # the tree proves the introduction follows the pose (time decides, not tree order).
+        posed_by: dict[int, list] = {}  # node id -> the poses that bring it on
         posed_tops: set[int] = set()
-        for item, _, _, _, end_order in self.presence_items:
+        for item, *_ in self.presence_items:
             for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
                 posed_tops.add(id(n))
                 for x in _subtree(n):
-                    posed_at[id(x)] = min(posed_at.get(id(x), end_order), end_order)
+                    posed_by.setdefault(id(x), []).append(item)
 
         # Placements (paint order, AD5): (order in the tree, node under the root, "top", "back"
         # or the source whose rank a morph's target takes, event); those before the timeline
@@ -161,7 +161,8 @@ class PresenceMixin:
                     src = family_nodes([source], type(item).__name__) if source is not None else []
                     place(top, src[0] if src else "top", item, iv, which, order)
                 for n in _subtree(top):  # introducing a node introduces what it owns
-                    if n is not top and posed_at.get(id(n), order) > order:
+                    if n is not top and id(n) in posed_by and not any(self._before(pose, item)
+                                                                         for pose in posed_by[id(n)]):
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
                 slots.setdefault(id(top), (order, len(slots)))

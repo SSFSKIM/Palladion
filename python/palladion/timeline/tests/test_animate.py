@@ -524,6 +524,29 @@ def test_an_earlier_introduction_of_the_container_leaves_out_what_it_adopts_late
     assert step.end == (1.0,)
 
 
+@pytest.mark.parametrize("later", [False, True])
+def test_an_introduction_of_the_container_includes_an_adopted_member_only_when_proved_after_the_pose(later) -> None:
+    from palladion.animation import FadeIn
+
+    class FadeOut(TL.Animation):
+        def removes(self):
+            return list(self.mobjects)
+
+    old, new = square(), square(at=(2.0, 0.0))
+    old.node.key, new.node.key = "old", "new"
+    box = PosedContainer(old)
+    s = TL.Scene(fps=30)
+    if later:  # after the pose in a Sequential: the fade brings it back
+        s.add(box)
+        s.timeline = TL.Sequential(box.animate.add(new), FadeOut(box), FadeIn(box))
+    else:  # earlier in the tree, later in time: the fade at 0 does not bring it on
+        s.timeline = TL.Parallel(box.animate.add(new).at(2.0), FadeIn(box).at(0.0))
+    model = Model(s.to_wire())
+    i = model.node("new")
+    assert model.base[(i, P.Visible)] == (0.0,)
+    assert [c.end for c in model.clips(i, P.Visible)] == [(1.0,)] * (2 if later else 1)
+
+
 def test_a_failing_adoption_leaves_the_members_as_they_were_and_fails_again() -> None:
     old, new = square(), square(at=(2.0, 0.0))
     box = FailingContainer(old)
