@@ -1371,6 +1371,13 @@ impl Converter {
                 write_op(f, text, limits, style, None)?;
                 return Ok(());
             }
+            // A symbol mitex spells as a shorthand (`<=`, `=>`) is written as its character:
+            // a shorthand passed alone as a function's argument reaches layout as a symbol
+            // value without a span (`\overset{A}{\le}`, `\not\Rightarrow`).
+            if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (shorthand_char(alias), arg_shape) {
+                write!(f, "{c} ")?;
+                return Ok(());
+            }
             if let (Some(c), ArgShape::Right { pattern: ArgPattern::None }) = (typst_sym_char(alias), arg_shape) {
                 if c.chars().count() == 1 && c.is_ascii() && !c.chars().next().unwrap().is_ascii_alphanumeric() {
                     write!(f, "\\{} ", c)?;
@@ -1904,6 +1911,14 @@ impl Converter {
 /// Resolve a Typst `sym` name such as `arrow.r` to its character (codex, Typst's table),
 /// only where emitting the character is layout-neutral: one code point, not whitespace,
 /// and not a fence (Typst auto-scales matched literal fences, which identifiers avoid).
+/// The character a Typst math shorthand of two or more characters stands for.
+fn shorthand_char(name: &str) -> Option<char> {
+    if name.len() < 2 {
+        return None;
+    }
+    typst::syntax::ast::MathShorthand::LIST.iter().find(|(s, _)| *s == name).map(|&(_, c)| c)
+}
+
 fn typst_sym_char(name: &str) -> Option<&'static str> {
     let c = typst_sym_char_raw(name)?;
     let mut it = c.chars();

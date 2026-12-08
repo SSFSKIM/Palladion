@@ -270,3 +270,29 @@ fn a_piece_whose_innermost_known_ancestor_is_the_root_stays_unknown() {
     assert!(held.iter().all(|i| c.syntax[i.node as usize].kind == "ItemCurly"));
     assert!(c.items.iter().all(|i| i.node != NONE));
 }
+
+#[test]
+fn a_prime_opening_its_list_is_a_node_set_on_the_baseline() {
+    // `'x`: a TokenApostrophe of the list, at text size on the baseline; `{}'x` attaches a
+    // raised script-size prime to the empty group, as TeX sets `'` (C1's clause)
+    let c = math("'x");
+    let p = c.items[0].node;
+    assert_eq!(c.syntax[p as usize].kind, "TokenApostrophe");
+    assert_eq!(c.syntax[c.syntax[p as usize].parent as usize].kind, "ScopeRoot");
+    assert!(c.items[0].transform[5].abs() < 1e-6 && (c.items[0].transform[0] - 1.0).abs() < 1e-6);
+    let c = math("{}'x");
+    let p = c.items[0].node;
+    assert_eq!(c.syntax[c.syntax[p as usize].parent as usize].kind, "ItemAttachComponent");
+    assert!(c.items[0].transform[5] > 0.2 && c.items[0].transform[0] < 0.8, "{:?}", c.items[0].transform);
+}
+
+#[test]
+fn a_symbol_passed_alone_as_an_argument_carries_its_command() {
+    for (tex, cmd) in [(r"\overset{A}{\le} b", r"\le"), (r"\not\Rightarrow", r"\Rightarrow")] {
+        let c = math(tex);
+        let range = nth(tex, cmd, 0);
+        let n = c.items.iter().filter(|i| i.source == range).count();
+        assert_eq!(n, 1, "{tex}: {:?}", c.items);
+        assert!(c.items.iter().all(|i| i.node != NONE), "{tex}");
+    }
+}
