@@ -9,8 +9,8 @@ import hashlib
 import pytest
 
 from palladion import expr as E
-from palladion.core import (Equation, Flex, Grid, GridTrack, Group, ParametricCurve, Path, SampledCurve, Scene,
-                            Surface, Text, Tracker)
+from palladion.core import (FROM_CURRENT, Equation, Flex, Grid, GridTrack, Group, ParametricCurve, Path,
+                            SampledCurve, Scene, Surface, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import scene as S
 from palladion.ir import container
@@ -111,6 +111,15 @@ def wire_structure_scene() -> Scene:
     return s
 
 
+def default_containers_scene() -> Scene:
+    """Containers left at every default (zero gaps and padding), each nested once in the other."""
+    s = Scene(fps=30)
+    s.add(Flex(Group(), Grid(Path(*SQUARE), Text("a"), columns=1)),
+          Grid(Flex(Group(), Group()), Text("b"), columns=1))
+    s.timeline = s.beat(1)
+    return s
+
+
 # The SHA-256 of each scene's wire bytes as the base this change was written on (d09e0788)
 # emitted them, with every provenance, the script's name and the schema version held fixed
 # (sites move with this file's lines, the version with landing order). A change to the
@@ -120,6 +129,7 @@ BASE = {
     timeline_scene: "c3aadcd817420f7c7f6dc01afc11a73058c99333b93bf24c6a9685e29206b4f7",
     container_scene: "456ef19bfd2ac3dd92fe0f734d1cf0e5620efe7c755b4e15476e555575706400",
     wire_structure_scene: "4cdc80e71f557f97c099eb864de6f2e435c0e5fec2074b2a6afb97b93b305d6c",
+    default_containers_scene: "44bb7b4eefcefc030a6a1a6b260a9e887fa9c4f7f50caa1a79474817ab6da4a4",
 }
 
 
@@ -185,6 +195,17 @@ def test_wrong_container_members_are_refused() -> None:
         Grid(columns=1, align="middle")
     with pytest.raises(TypeError, match="callable"):
         Flex(width=lambda t: t)
+    # A track's value is bounded where it is written, as the build bounds it.
+    for sizing, v in [("fraction", 0), ("fraction", -1), ("fixed", -0.5), ("fixed", float("inf")),
+                      ("auto", float("nan"))]:
+        with pytest.raises(ValueError, match="GridTrack"):
+            GridTrack(sizing, v)
+    assert GridTrack("fixed", 0).value == 0.0 and GridTrack("min_content").value == 0.0
+    # FROM_CURRENT is a clip's start, never a layout value (a base member's constructor keyword is as it was).
+    for make in (lambda: Flex(width=FROM_CURRENT), lambda: Grid(columns=1, padding=FROM_CURRENT),
+                 lambda: Flex().set_layout(gap=FROM_CURRENT), lambda: Path(*SQUARE).set_layout_item(basis=FROM_CURRENT)):
+        with pytest.raises(TypeError, match="FROM_CURRENT"):
+            make()
 
 
 # -- items ------------------------------------------------------------------------------
@@ -257,6 +278,7 @@ def test_a_pose_names_its_container_interval_rate_and_sets() -> None:
     assert (on_b.Node(), on_b.StateType(), on_b.FieldsAsNumpy().tolist()) == (3, fb.LayoutState.LayoutItem, [0, 2, 5])
     item = as_(fb.LayoutItem, on_b.State())
     assert (item.InFlow(), item.Grow()) == (False, 2.0) and value(None, item.BasisType(), item.Basis())[0] == "expr"
+    assert [f for f in range(17) if present(item, f)] == [0, 2, 4, 5]  # only what is named (and basis's type)
     # A pose with no rate is linear; the base is untouched by a pose.
     s.layout_pose(row, {a: {"order": 1}}, during=s.beat(0))
     s.timeline = s.seq(iv, s._intervals[-1])
@@ -264,6 +286,26 @@ def test_a_pose_names_its_container_interval_rate_and_sets() -> None:
     assert comp.LayoutPoses(1).Rate() == NONE and comp.Nodes(2).LayoutItem() is None
     assert value(None, as_(fb.FlexContainer, comp.Nodes(1).Kind()).WidthType(),
                  as_(fb.FlexContainer, comp.Nodes(1).Kind()).Width()) == (4.0,)
+
+
+def test_a_pose_makes_any_named_value_absent() -> None:
+    # Every Value member, the base's included, may be named absent in a pose; the constructors are as they were.
+    s = Scene()
+    row, grid = Flex(Path(*SQUARE)), Grid(Text("a"), columns=1)
+    s.add(row, grid)
+    s.timeline = iv = s.beat(1)
+    s.layout_pose(row, {row: {"gap": None, "padding": None}}, during=iv)
+    s.layout_pose(grid, {grid: {"column_gap": None, "row_gap": None, "padding": None}}, during=iv)
+    comp = package(s).Composition()
+    flex_set, grid_set = comp.LayoutPoses(0).Sets(0), comp.LayoutPoses(1).Sets(0)
+    assert flex_set.FieldsAsNumpy().tolist() == [5, 7]
+    assert [f for f in range(12) if present(as_(fb.FlexContainer, flex_set.State()), f)] == []
+    assert grid_set.FieldsAsNumpy().tolist() == [3, 5, 11]
+    assert [f for f in range(17) if present(as_(fb.GridContainer, grid_set.State()), f)] == []
+    with pytest.raises(ValueError, match="cannot be absent"):
+        row.set_layout(gap=None)  # a container's own gap stays a value
+    with pytest.raises(TypeError, match="FROM_CURRENT"):
+        s.layout_pose(row, {row: {"gap": FROM_CURRENT}}, during=iv)
 
 
 def test_a_grid_pose_sets_tracks_and_areas() -> None:

@@ -185,7 +185,7 @@ class Scene:
         given set and every other member keeps the value in force. `sets` maps a node to
         its members, `{node: {member: value}}`: the container takes its own (as
         `set_layout`), a child of it its item's (as `set_layout_item`), and a member given
-        None (`width=None`) becomes absent. With positive length `during` is the span over
+        None (`width=None`, `gap=None`: any value member) becomes absent. With positive length `during` is the span over
         which the nodes the pose moves travel to their new slots, by `rate` (a function of
         progress in [0, 1], traced, as a tween's; None is linear); with zero length the pose
         steps. Poses apply in the order of their ends, and at one end in the order declared
@@ -206,7 +206,7 @@ class Scene:
             else:
                 raise ValueError(f"a layout pose of {container.type_name} sets members of the container or of its "
                                  f"children, and {getattr(node, 'type_name', node)!r} is neither")
-            named = N.layout_members(table, members, node)
+            named = N.layout_members(table, members, node, pose=True)
             out.append((node, table, tuple(sorted(named.items(), key=lambda m: N.field_id(table, m[0])))))
         pose = N.LayoutPose(container, during, None if rate is None else trace(rate)[0], tuple(out), site)
         self._layout_poses.append(pose)
