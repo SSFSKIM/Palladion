@@ -373,7 +373,10 @@ void Resolver::held_ambiguity(std::uint32_t t) {
     // it: a step after `at`, or a clip spanning the instant the walk stands at. A
     // released clip spanning it hides the pair only while it runs, and hands the
     // property back at its end, where the walk goes on. Positive-length absolute
-    // clips do not overlap (conflicts), so at most one spans any instant.
+    // clips do not overlap (conflicts), so at most one spans any instant. This is
+    // what frames show; a writer starting at an instant does not supersede the pair
+    // in that instant's left limit or, for a clip of positive length, with its steps
+    // applied: the readers of those states are ClipGraph::check's (captures.h).
     std::int64_t now = at;
     bool shown = false;
     for (;;) {

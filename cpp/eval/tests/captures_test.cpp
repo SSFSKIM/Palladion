@@ -1192,6 +1192,40 @@ TEST(Release, ATieItHidesIsRefusedOnlyWhereItResurfaces) {
   }
 }
 
+TEST(Release, ATieAnEndReadsInTheLeftLimitIsRefused) {
+  // a: a released tween over [0, 10); two steps at 2; at 10, a writer that holds (a
+  // step, or a tween of positive length). Frames and state 2 at 10 see that writer,
+  // but the left limit of 10 does not: there the tween has released and the writer
+  // has not started, so the two steps are tied. b's tween ending at 10 reading a
+  // live takes that state; without the read, nothing does.
+  for (bool step : {true, false})
+    for (bool reads : {true, false}) {
+      Package s;
+      const auto a = s.group(), b = s.group();
+      const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0);
+      const auto later = step ? s.elastic(0) : s.frames(10);
+      s.t().root = s.seq({s.par({r, s.seq({s.frames(2), s.par({z1, z2})})}), later, s.frames(10)});
+      s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+      release(s, a, P::Opacity, 0);
+      s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+      s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+      s.tween(a, P::Opacity, later, constant({0.7}), constant({0.7}));
+      s.tween(b, P::Opacity, r, constant({0}),
+              reads ? expr({read(s, a, C::Property, 0, P::Opacity).id}) : constant({0.9}));
+      if (reads) {
+        const ir::Diagnostics d = refused(s);
+        EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR")) << step << messages(d);
+        EXPECT_NE(messages(d).find("reads it live at its end, frame 10"), std::string::npos) << messages(d);
+        continue;
+      }
+      auto built = build(s);
+      ASSERT_TRUE(built) << step;
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      for (std::int64_t f : {10, 15}) EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Opacity][0], 0.7) << f;
+    }
+}
+
 TEST(Release, AZeroLengthReleasedSpanInABuiltPackageIsInvalid) {
   // A package whose solved span for a released clip is [5, 5): refused when the
   // evaluator is made, not shown as absent.
