@@ -290,6 +290,40 @@ TEST(StaticPath, LayoutPosesChangeAtFrames) {
   same_as_reference("layout", *built);
 }
 
+/// A still filled square whose red channel is `red`, frame 3 at 8 shutter steps: the
+/// snapshot equals the reference path's; returns how many overlay steps it keeps.
+std::uint32_t overlay_steps_with_red(const std::function<E(Package&)>& red) {
+  Package s;
+  const auto p = s.path(0, unit_square());
+  s.base(p, P::FillColor, expr({red(s).id, s.b.constant(0.5).id, s.b.constant(0.5).id}));
+  s.t().root = s.frames(10);
+  auto built = build(s);
+  if (!built) return 0;
+  auto e = evaluator(*built);
+  if (!e) return 0;
+  const auto got = snapshot_of(*e, 3, 8);
+  set_static_path(false);
+  const auto want = snapshot_of(*e, 3, 8);
+  set_static_path(true);
+  EXPECT_EQ(got, want);
+  return got.empty() ? 0 : root(got).overlay()->steps()->size();
+}
+
+TEST(StaticPath, StepsCompareByBitsAsTheCanonicalEncodingDoes) {
+  // The middle of frame 3, in seconds: the frame's first four steps fall before it.
+  const double middle = 3.5 / 60;
+  // -0.0 before the middle, +0.0 after: equal as numbers, not as bits. Kept.
+  EXPECT_EQ(overlay_steps_with_red([&](Package& s) { return (s.b.time() - middle) * 0.0; }), 8u);
+  // The same NaN at every step: equal bits, though not equal as numbers. Collapsed.
+  EXPECT_EQ(overlay_steps_with_red([](Package& s) { return sqrt(s.b.time() * 0.0 - 1.0); }), 1u);
+  // NaNs of either sign: different bits. Kept.
+  EXPECT_EQ(overlay_steps_with_red([&](Package& s) {
+              const E nan = sqrt(s.b.time() * 0.0 - 1.0);
+              return select(lt(s.b.time(), s.b.constant(middle)), nan, -nan);
+            }),
+            8u);
+}
+
 TEST(StaticPath, TheOverlayComparisonCoversEverySemanticField) {
   // frame_snapshot.cpp's same_draw compares these fields (union types included),
   // structs whole: a field added to one of these tables needs a line there.

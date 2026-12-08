@@ -17,6 +17,7 @@ namespace palladion::eval {
 namespace {
 
 using Kind = EvalStep::Kind;
+using StaticPlan = SceneEvaluator::Impl::StaticPlan;
 
 static_assert(kPropertyCount <= 32, "NodeVaries holds a property per bit");
 
@@ -49,14 +50,15 @@ struct Span {
   bool inside(std::int64_t t) const { return t0 < t && t <= t1; }  // after t0: it changes what holds
 };
 
-/// Whether the track's selection (ClipIndex) changes within the span: a clip starts
-/// or ends after t0; else whether a clip in force at t0 runs, and its value moves.
-bool clips_vary(const TrackEval& tr, Span span) {
-  for (const ClipEval& c : tr.clips) {
-    if (span.inside(c.start) || span.inside(c.end)) return true;
-    if (c.start <= span.t0 && span.t0 < c.end && !c.holds) return true;
-  }
-  return false;
+/// Whether the track's value changes within the span: a clip starts or ends after t0,
+/// absolute or additive; else a clip whose value moves runs at t0. Two binary searches
+/// over what plan_static_path sorted (a track may hold tens of thousands of clips).
+bool clips_vary(const StaticPlan::Track& tr, Span span) {
+  const auto bound = std::upper_bound(tr.bounds.begin(), tr.bounds.end(), span.t0);
+  if (bound != tr.bounds.end() && *bound <= span.t1) return true;
+  auto moving = std::upper_bound(tr.moving.begin(), tr.moving.end(), span.t0,
+                                 [](std::int64_t t, const auto& run) { return t < run.first; });
+  return moving != tr.moving.begin() && span.t0 < std::prev(moving)->second;
 }
 
 /// Whether a step's own inputs change over the span (not those of the steps it waits
@@ -70,7 +72,8 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
       if (step.property == S::PropertyId::Geometry) return false;  // no value (run_geometry applies warps)
       const std::int32_t t = p.track[std::size_t(step.property)];
       // A base value under clips is read only where none is in force; taken as read.
-      return p.base[std::size_t(step.property)].time || (t >= 0 && clips_vary(e.tracks[std::size_t(t)], span));
+      return p.base[std::size_t(step.property)].time ||
+             (t >= 0 && clips_vary(e.static_plan.tracks[std::size_t(t)], span));
     }
     case Kind::Transform: {
       if (p.layout.size() > 1) {  // the key pose in force, by frame
@@ -88,7 +91,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
     case Kind::Geometry: {
       if ((p.curve && p.curve_time) || (p.surface && p.surface_time)) return true;
       const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)];
-      return w >= 0 && clips_vary(e.tracks[std::size_t(w)], span);
+      return w >= 0 && clips_vary(e.static_plan.tracks[std::size_t(w)], span);
     }
   }
   return true;
@@ -129,6 +132,27 @@ void SceneEvaluator::Impl::plan_static_path() {
   for (const NodePrep& p : nodes) static_plan.off = static_plan.off || p.morph;
   static_plan.maybe.clear();
   if (static_plan.off) return;
+  // Per track: every clip's start and end, and the spans in which a clip whose value
+  // moves runs (ClipEval::holds), merged.
+  static_plan.tracks.assign(tracks.size(), {});
+  for (std::size_t k = 0; k < tracks.size(); ++k) {
+    StaticPlan::Track& out = static_plan.tracks[k];
+    for (const ClipEval& c : tracks[k].clips) {
+      out.bounds.push_back(c.start);
+      out.bounds.push_back(c.end);
+      if (!c.holds && c.start < c.end) out.moving.emplace_back(c.start, c.end);
+    }
+    std::sort(out.bounds.begin(), out.bounds.end());
+    out.bounds.erase(std::unique(out.bounds.begin(), out.bounds.end()), out.bounds.end());
+    std::sort(out.moving.begin(), out.moving.end());
+    std::size_t n = 0;
+    for (const auto& run : out.moving)
+      if (n > 0 && run.first <= out.moving[n - 1].second)
+        out.moving[n - 1].second = std::max(out.moving[n - 1].second, run.second);
+      else
+        out.moving[n++] = run;
+    out.moving.resize(n);
+  }
   std::vector<NodeVaries> flags(nodes.size());
   for (std::uint32_t s = 0; s < order.size(); ++s)
     if (varies(*this, order[s], Span{}, flags)) static_plan.maybe.push_back(s);
@@ -136,11 +160,6 @@ void SceneEvaluator::Impl::plan_static_path() {
 
 std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, std::int64_t t1) const {
   std::vector<std::uint32_t> out;
-  if (static_plan.off) {
-    out.resize(order.size());
-    for (std::uint32_t s = 0; s < out.size(); ++s) out[s] = s;
-    return out;
-  }
   if (static_plan.maybe.empty()) return out;
   // Steps outside `maybe` hold at all times, so their flags stay clear.
   std::vector<NodeVaries> flags(nodes.size());
@@ -151,6 +170,10 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
 
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {
   out.clear();
+  if (static_plan.off) {  // every step evaluated in full
+    for (std::int64_t t : times) out.push_back(evaluate(t));
+    return;
+  }
   out.push_back(evaluate(times[0]));
   if (times.size() == 1) return;
   const std::vector<std::uint32_t> rerun = varying_steps(times.front(), times.back());

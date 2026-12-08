@@ -499,6 +499,13 @@ class Realizer {
 
 std::atomic<bool> g_static_path{true};
 
+/// Which frames the self-check also realizes through the reference path: every frame
+/// while this is 1, else those whose index is a multiple of it. A pure function of the
+/// frame, so a run checks the same frames in any order and from any thread; frame 0,
+/// which most tests snapshot, is always among them.
+constexpr std::int64_t kReferenceEvery = 1;
+bool reference_checked(std::int64_t frame) { return kReferenceEvery == 1 || frame % kReferenceEvery == 0; }
+
 /// A frame realized and serialized, or the curves it read unresolved.
 struct Realized {
   std::vector<std::uint8_t> bytes;
@@ -538,7 +545,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   Realized r = realize(*impl_, times, !fast);
   // The reference path gives the same bytes and the same curves unresolved: checked
   // where a defect would be found (ir/self_check.h).
-  if (fast && ir::self_check()) {
+  if (fast && ir::self_check() && reference_checked(frame)) {
     const Realized want = realize(*impl_, times, true);
     if (r.bytes != want.bytes || r.unresolved != want.unresolved) {
       std::fprintf(stderr, "palladion: frame %lld at %u shutter steps differs from the reference path's\n",

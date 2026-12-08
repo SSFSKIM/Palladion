@@ -525,15 +525,13 @@ bool Preparer::run(std::span<const double> inputs) {
   for (const PropertyInfo& info : properties()) e_.blank.properties[std::size_t(info.id)] = info.unset;
 
   // Expressions and track shapes: what the build's validation stage checked.
-  if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_)) return false;
+  std::vector<NodeFacts> through;  // facts through reads, as validation computed them
+  if (!validate_expressions(pkg, d_, through) || !check_tracks(pkg, d_)) return false;
   e_.graph = from_schema(comp_->expr());
   std::string error;
   facts_ = validate(e_.graph, std::uint32_t(slots), error);
   if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);
-  {
-    ir::Diagnostics unused;  // malformed reads: every expression is taken as reading time (timed)
-    through_ = facts_through_reads(pkg, e_.graph, facts_, unused);
-  }
+  if (through.size() == facts_.size()) through_ = std::move(through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
