@@ -92,7 +92,7 @@ class _Writer:
         self.pos: list[int] = []  # author byte -> source byte, or -1
         self.closer: bytes | None = None  # what closes the open mathematics, in text mode
         self.run = False  # a \text{ run is open
-        self.seam = False  # bytes about to be joined that the author did not write together
+        self.seam = False  # a mathematics delimiter was dropped just before the next byte
 
     def _open(self) -> None:
         if not self.run:
@@ -107,23 +107,22 @@ class _Writer:
     def raw(self, b: bytes) -> tuple[int, int]:
         """Inserts source bytes no author byte maps to; returns their span."""
         self._close()
-        self.seam = True
         self._join(b[:1])
         s = len(self.out)
         self.out += b
-        self.seam = True
         return s, len(self.out)
 
     def _join(self, nxt: bytes) -> None:
-        """At a seam (a part, an inserted span, a mathematics delimiter dropped), a space no
-        author byte maps to where a trailing control word would otherwise take the next
-        letter (`\\pi` then `x`); mathematics ignores it."""
+        """Where text mode dropped a mathematics delimiter, a space no author byte maps to
+        where a trailing control word would otherwise take the next letter (`$\\pi$$x$`);
+        mathematics ignores it. Elsewhere the author's bytes are joined as written."""
+        if not nxt:
+            return
         if self.seam and nxt.isalpha() and _CONTROL_WORD.search(self.out):
             self.out += b" "
         self.seam = False
 
     def feed(self, a: bytes) -> None:
-        self.seam = True
         if not self.text_mode:
             self._copy(a, 0, len(a))
             return
@@ -135,6 +134,7 @@ class _Writer:
                     self.pos.extend([-1] * len(self.closer))
                     i += len(self.closer)
                     self.closer = None
+                    self.seam = True
                 elif two[:1] == b"\\" and len(two) == 2:
                     self._copy(a, i, 2)
                     i += 2

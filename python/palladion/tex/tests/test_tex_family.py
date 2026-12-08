@@ -48,6 +48,14 @@ def test_get_part_by_tex_is_manims_group_where_a_key_matches(fake) -> None:
     assert [g.item.source for g in iso.get_part_by_tex("2")] == [(2, 3)]  # Manim: None, no key
 
 
+def test_an_empty_string_to_isolate_is_refused(fake) -> None:
+    # The pinned release never returns from either constructor.
+    with pytest.raises(ValueError, match="non-empty"):
+        MathTex("a+b", substrings_to_isolate=[""])
+    with pytest.raises(ValueError, match="non-empty"):
+        MathTex("a+b", tex_to_color_map={"": RED})
+
+
 def test_set_color_by_tex_of_an_absent_string_changes_nothing(fake) -> None:
     eq = MathTex("a+b")
     assert eq.set_color_by_tex("z", RED) is eq and not eq.glyphs_declared

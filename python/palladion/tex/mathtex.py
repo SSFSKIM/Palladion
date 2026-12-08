@@ -31,10 +31,11 @@ its node's source: resolving a selection refuses an equation whose source change
 **A mobject added to an equation** (Title's underline) is drawn in the equation's
 frame, as a rigid owner's member is (Z4); so that it stays where it is, it is moved
 into the equation's coordinates once when it comes to be held by the equation, however
-it comes (added to the equation, to a part, or to a group the equation holds), and
-back when it no longer is; an attachment that fails changes nothing. It then reads
-in those coordinates, as any rigid owner's member does. Another equation's glyph is
-refused.
+it comes (added to the equation or to a group the equation holds), and back when it
+no longer is; an attachment that fails changes nothing. It then reads in those
+coordinates, as any rigid owner's member does. Another equation's glyph is refused,
+and a part or selection holds only its equation's glyphs (a part with another
+mobject is `VGroup(part, mobject)`).
 
 Differences from Manim 0.20.1, named. Manim hands a part the glyphs dvisvgm emits
 between the part's group markers (`tex_mobject.py:_break_up_by_substrings`); here a
@@ -228,9 +229,20 @@ class SingleStringMathTex(Typeset):
         with self._whole():
             return super().set_z_index(*args, **kwargs)
 
-    def match_style(self, *args, **kwargs):
-        with self._whole():
-            return super().match_style(*args, **kwargs)
+    def match_style(self, vmobject, family: bool = True):
+        """Manim's: the source's style, then member by member. A source with one paint (an
+        equation with no glyph declared and nothing added, or a mobject with no members)
+        paints this equation as a whole, which declares nothing; a source whose members
+        may differ is matched member by member, which declares this equation's glyphs."""
+        if isinstance(vmobject, SingleStringMathTex):
+            uniform = vmobject._glyphs is None and not vmobject._submobjects
+        else:
+            uniform = not vmobject.submobjects
+        if uniform or not family:
+            with self._whole():
+                self.set_style(**vmobject.get_style(), family=family)
+            return self
+        return super().match_style(vmobject, family)
 
     # Operations on the members' order see the logical members.
     def insert(self, index: int, mobject) -> None:
@@ -422,10 +434,10 @@ class SingleStringMathTex(Typeset):
         if self._may_hold_foreign():
             self._sync_foreign()
         self._check_source()
-        children = [c for c in self.node.children if isinstance(c, Glyph)]
-        expected = [] if self._glyphs is None else [g.node for g in self._glyphs]
-        missing = [g for g in (self._glyphs or []) if not any(c is g.node for c in children)]
-        extra = [c for c in children if not any(c is n for n in expected)]
+        children = {id(c) for c in self.node.children if isinstance(c, Glyph)}
+        expected = {id(g.node) for g in self._glyphs or ()}
+        missing = [g for g in self._glyphs or () if id(g.node) not in children][:1]
+        extra = children - expected
         what = f"{type(self).__name__} {self.tex_string!r}"
         if missing:
             raise ValueError(f"{what}: {missing[0]!r} is no longer a member of it, and an equation draws all of its "
@@ -471,6 +483,10 @@ class MathTex(SingleStringMathTex):
         self.substrings_to_isolate = [] if substrings_to_isolate is None else list(substrings_to_isolate)
         self.tex_to_color_map = {} if tex_to_color_map is None else dict(tex_to_color_map)
         self.substrings_to_isolate.extend(self.tex_to_color_map.keys())
+        if any(not isinstance(t, str) or not t for t in self.substrings_to_isolate):
+            # The pinned release never returns from isolating an empty string.
+            raise ValueError(f"{type(self).__name__}: substrings_to_isolate and tex_to_color_map keys are non-empty "
+                             f"strings, not {next(t for t in self.substrings_to_isolate if not isinstance(t, str) or not t)!r}")
         organize = kwargs.pop("organize_left_to_right", False)
         strings = prepare_tex_strings(tex_strings)
         self._setup(strings, arg_separator, self._prefixes(strings),

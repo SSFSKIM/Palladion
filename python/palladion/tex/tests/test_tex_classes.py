@@ -37,6 +37,9 @@ def test_tex_keeps_adjacent_math_runs_and_escaped_dollars_apart(fake) -> None:
     cost = Tex(r"cost $5\$+x$ today")  # an escaped dollar neither opens nor closes math
     assert cost.node.source == r"\text{cost }5\$+x\text{ today}"
     assert Tex(r"a \$ b").node.source == r"\text{a \$ b}"
+    # MathTex sends its arguments joined as written (AD12): no space where no delimiter was
+    assert MathTex(r"\sq", "rt{x}", arg_separator="").node.source == r"\sqrt{x}"
+    assert MathTex(r"\pi", "x", arg_separator="").node.source == r"\pix"
 
 
 def test_single_string_mathtex_members_are_its_glyphs(fake) -> None:

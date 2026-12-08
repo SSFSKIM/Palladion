@@ -13,7 +13,7 @@ from palladion.mobject import VGroup, VMobject, point, set_measure_provider, usi
 from palladion.mobject.frame import frame_of
 from palladion.tex import MathTex, SingleStringMathTex, TexGlyph
 from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
-from palladion.theme import BLUE, DOWN, LEFT, PI, RED, RIGHT, UP, Color
+from palladion.theme import BLUE, DOWN, LEFT, PI, RED, RIGHT, UP, WHITE, Color
 from palladion.timeline import Scene, Sequential
 from palladion.timeline.animation import Animation
 
@@ -317,9 +317,6 @@ def test_a_foreign_member_is_converted_once_whatever_holds_it(fake) -> None:
     group.add(late)  # enters through a group already attached
     assert eq.get_bottom()[1] == pytest.approx(-3)
     assert np.allclose(world(late), late_drawn)
-    path = VMobject().set_points_as_corners([(5, 0, 0), (6, 0, 0)])
-    eq[0].add(path)  # a part's member is the equation's to read
-    assert eq.get_right()[0] == pytest.approx(6)
 
 
 def test_a_failed_attachment_changes_nothing() -> None:
@@ -350,3 +347,36 @@ def test_a_selection_refuses_a_source_changed_behind_its_handle(fake) -> None:
         list(y)
     with pytest.raises(ValueError, match="changed behind its handle"):
         x.get_center()
+
+
+def test_a_part_or_selection_holds_only_its_equations_glyphs(fake) -> None:
+    eq = MathTex("a", "+b").scale(2).shift(RIGHT)
+    path = VMobject().set_points_as_corners([(5, 0, 0), (6, 0, 0)])
+    for collection in (eq[0], eq.select_tex("b")):
+        for add in (collection.add, collection.add_to_back, lambda m: collection.insert(0, m)):
+            with pytest.raises(TypeError, match=r"VGroup\(part, mobject\)"):
+                add(path)
+    with pytest.raises(TypeError, match="only glyphs of its equation"):
+        eq[1].add(MathTex("c").select_tex("c")[0])
+    assert path.node.parent is None and len(eq[0]) == 1
+    eq[1].add(eq.select_tex("a")[0])  # a glyph of its own equation is a glyph it may hold
+    together = VGroup(eq[0], path)  # the form the message names
+    assert together.get_right()[0] == pytest.approx(6)
+
+
+def test_match_style_of_an_equation_with_one_paint_declares_nothing() -> None:
+    previous = set_measure_provider(None)
+    try:
+        source, target = MathTex("a", "b", color=RED), MathTex("x", "y")
+        target.match_style(source)  # no provider: nothing asks for structure
+        assert not target.glyphs_declared and target.node.fill_color == pytest.approx(Color(RED))
+    finally:
+        set_measure_provider(previous)
+
+
+def test_match_style_of_parts_painted_apart_is_matched_part_by_part(fake) -> None:
+    source, target = MathTex("a", "b"), MathTex("x", "y")
+    source[1].set_color(RED)
+    target.match_style(source)
+    assert [g.get_fill_color() for g in target[0]] == [Color(WHITE)]
+    assert [g.get_fill_color() for g in target[1]] == [Color(RED)]

@@ -142,6 +142,14 @@ class TexSelection(VGroup):
         self.__dict__["_lazy"] = False
         self.__dict__["_members"] = members
 
+    def _assert_valid_submobjects(self, mobjects) -> None:
+        super()._assert_valid_submobjects(mobjects)
+        for m in mobjects:
+            if not (isinstance(m, TexGlyph) and m._equation is self._equation):
+                raise TypeError(f"{self!r} holds only glyphs of its equation, not {m!r}: a part's glyphs and other "
+                                f"mobjects are one collection as VGroup(part, mobject), and a mobject drawn with the "
+                                f"equation is added to the equation itself")
+
     @property
     def resolved(self) -> bool:
         return not self.__dict__.get("_lazy")
