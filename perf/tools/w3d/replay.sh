@@ -4,7 +4,7 @@
 # Each line of replay.jsonl carries its own load average; uptime.txt has `uptime` before and after
 # each configuration. With PLD_W3D_LOCK_HELD=1 the caller holds the lock across the whole matrix
 # (`lockf -k <the lock file below> env PLD_W3D_LOCK_HELD=1 perf/tools/w3d/replay.sh <out>` on macOS),
-# so no other measurement starts between its rows.
+# so no other Palladion timed run starts between its rows.
 #   Apple (the mini): S3 F2, derived synchronisation against oracle mode and 1 against 3 frames in
 #   flight; F3/F4, tile against abuf_px_cs on W-3d and f12, time and Tier 1's device memory.
 #   Linux (the L4): S3 F9, W-3d end to end at 1080p and 4K, 1 and 3 frames in flight, and oracle mode.
@@ -13,7 +13,8 @@ set -euo pipefail
 out="${1:?usage: replay.sh <out> [frames]}"
 frames="${2:-60}"
 bin=build/release/bin/pld-w3d
-# macOS has no flock(1); lockf(1) takes the same flock(2) lock on the file every measurer there names.
+# macOS has no flock(1); lockf(1) takes the same flock(2) lock. On the mini this file serialises Palladion's timed runs
+# there; the mini's other projects take their own locks, hence the load and uptime recorded beside every row.
 darwin_lock="$HOME/locks/measure.lock"
 if [ "$(uname -s)" = Darwin ]; then lock=(lockf -k -t 7200 "$darwin_lock"); variants="abuf_px_cs tile"; else lock=(flock "$HOME/locks/measure"); variants="abuf_px_cs"; fi
 if [ "${PLD_W3D_LOCK_HELD:-0}" = 1 ]; then lock=(); fi

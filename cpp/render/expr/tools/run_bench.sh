@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# FD16's timed run of pld-expr-bench under the machine's measurement lock (the mini: ~/locks/measure.lock through lockf;
-# the L4: ~/locks/measure through flock), with no shader cache of
+# FD16's timed run of pld-expr-bench under the machine's measurement lock (the mini: ~/locks/measure.lock through lockf,
+# which serialises Palladion's timed runs there; the L4: ~/locks/measure through flock), with no shader cache of
 # the driver's to serve an edit. Run from the checkout root inside tools/env.
 #   cpp/render/expr/tools/run_bench.sh <out.jsonl> [build preset] [bench flags]
 set -euo pipefail
