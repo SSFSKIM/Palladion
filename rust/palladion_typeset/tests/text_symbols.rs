@@ -161,3 +161,16 @@ fn a_line_opening_with_a_marker_is_set_as_written() {
         assert!(got.iter().all(|g| g.1 == "PalladionText-Regular" && (g.2 - 1.0).abs() < 1e-6), "{t:?}: {got:?}");
     }
 }
+
+#[test]
+fn a_script_character_inside_a_script_scales_with_the_text_around_it() {
+    // `\text{a²}` in a superscript: the raised 2 is 0.7 of the script-size a and rises
+    // 0.413 of the a's size (absolute lengths would set it at the full text's)
+    let c = math(r"x^{\text{a²}}");
+    let p = placed(r"x^{\text{a²}}", &c);
+    let (a, two) = (p[1], p[2]);
+    assert_eq!((a.0, two.0), ("a", "²"), "{p:?}");
+    assert!(a.3 < 0.8, "the a is at script size: {p:?}");
+    assert!(close(two.3, 0.7 * a.3), "{p:?}");
+    assert!(close(two.2 - a.2, 0.413 * a.3), "{p:?}");
+}
