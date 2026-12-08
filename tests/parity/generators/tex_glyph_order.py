@@ -66,6 +66,7 @@ CASES = [
     ("scripts", r"f''_0"), ("scripts", r"(a+b)_i^2"), ("scripts", r"x_{i_j}^2"), ("scripts", r"T^{ab}_{cd}"),
     ("scripts", r"{}_a^b X"), ("scripts", r"A_{ij}^{T}"), ("scripts", r"\int_0^{2\pi} g"),
     ("limits", r"\int\limits_a^b f"), ("limits", r"\sum\nolimits_{i}^{n} x"), ("limits", r"\lim_{x\to 0}"),
+    ("limits", r"\sum''_a"),
     # Operators with limits above and below.
     ("limits", r"\sum_{k=0}^{\infty} a_k x^k"), ("limits", r"\lim_{n \to \infty} a_n"),
     ("limits", r"\prod_{i=1}^{n} p_i"), ("limits", r"\bigcup_{i=1}^{\infty} A_i"),

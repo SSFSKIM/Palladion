@@ -33,15 +33,17 @@ rule and two exceptions:
 - A syntax node's *pieces* are its child subtrees that hold items, each one unit,
   and the items whose node it is. The pieces go in columns left to right, and top to
   bottom inside a column; each child subtree is ordered inside by the same rule.
-- A *column* is pieces whose ink overlaps horizontally by more than a quarter of the
-  narrower one's width (`_OVERLAP`), joined transitively while sweeping by left edge:
-  ink that only touches (a radical sign meeting its bar, a kerned neighbour) is not
-  stacked. A piece's ink is its items' ink box; an item with no ink stands at its
-  origin, and a piece of such items only is a point, which joins the column it lies in.
+- A *column* is a connected component of the pieces whose ink overlaps pairwise
+  horizontally by more than a quarter of the narrower one's width (`_OVERLAP`), placed
+  by its leftmost ink: ink that only touches (a radical sign meeting its bar, a kerned
+  neighbour) is not stacked, and a piece overlapping two columns joins them. A piece's
+  ink is its items' ink box; an item with no ink stands at its origin, and a piece of
+  such items only is a point, which joins the column it lies in.
 - *Top to bottom* is by the middle of a piece's ink, highest first (`\\sqrt[3]{x}`'s
   index before the sign that reaches above it); pieces whose middles agree to 1e-4 em
   go by left edge, then children before the node's own items, in tree order, then the
-  typesetter's order.
+  typesetter's order. That order is part of the structure's identity (the keys count
+  in it), so the tie-break is deterministic for a given structure.
 - **The first exception**: a node with a cell separator among its children (`&`,
   `\\\\`: the `matrix` family, `array`, `cases`, `aligned` and their kin, and the
   equation's own rows, as Manim sets a `MathTex` in `align*`) keeps source order, row
@@ -56,13 +58,18 @@ rule and two exceptions:
   superscripts above subscripts, however much their ink overlaps (an integral's
   staggered limits): the nucleus, then the superscripts, then the subscripts, as TeX
   sets the superscript box before the subscript box. Where every script clears the
-  nucleus's ink above or below (a display operator's limits), the rule reads the
-  attach as it is, which already puts the three in one column, top to bottom. A
+  nucleus's ink above or below (a display operator's limits), the rule orders those
+  same pieces, which puts them in one column, top to bottom (`\\sum''_a`: the primes
+  left to right above the sign, the subscript below). A
   nucleus with no ink (`{}_a^b X`) has its scripts beside it. An attach of another
   shape, or one whose nodes hold items of their own, is read by the rule.
 - The rule is total: an item with no node, or a node the tree does not have, is a
   piece of the tree's root (of the top level when the tree has no single root). The
   rule never reads source ranges, so a node with an unknown range orders as any.
+- Tree order is the syntax table's: a provider gives the table with each node's
+  children in written order (the library lists nodes parents first, siblings as
+  written). It is not recovered from source ranges, which the children of a macro's
+  expansion do not have.
 
 **Named differences from Manim's order** (`test_glyph_order_parity.py` measures them
 against the golden `tests/parity/goldens/tex_glyph_order.json`):
@@ -131,6 +138,7 @@ class Structure:
     ink: tuple[float, float, float, float] | None = None
     _children: dict = field(default=None, compare=False, repr=False)
     _order: tuple = field(default=None, compare=False, repr=False)
+    _rank: tuple = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.ink is None:
@@ -161,10 +169,19 @@ class Structure:
             object.__setattr__(self, "_order", tuple(_tex_order(self)))
         return self._order
 
+    @property
+    def rank(self) -> tuple[int, ...]:
+        """Each item's place in `order` (its inverse)."""
+        if self._rank is None:
+            rank = [0] * len(self.order)
+            for r, i in enumerate(self.order):
+                rank[i] = r
+            object.__setattr__(self, "_rank", tuple(rank))
+        return self._rank
+
     def in_order(self, indices) -> list[int]:
         """`indices` (items') sorted into `order`."""
-        rank = {i: r for r, i in enumerate(self.order)}
-        return sorted(indices, key=rank.__getitem__)
+        return sorted(indices, key=self.rank.__getitem__)
 
     def children(self, node: int | None) -> list[int]:
         return self._children.get(node, [])
@@ -195,9 +212,36 @@ def _tex_order(st: Structure) -> list[int]:
             inks = [(x, y, x, y) for x, y in (st.items[i].origin for i in seq)]
         return (min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks), max(b[3] for b in inks))
 
-    def joins(b, lo: float, hi: float) -> bool:
-        overlap, narrower = min(b[2], hi) - max(b[0], lo), min(b[2] - b[0], hi - lo)
+    def stacked(a, b) -> bool:
+        """Whether two pieces' ink overlaps horizontally enough to stack them."""
+        overlap, narrower = min(a[2], b[2]) - max(a[0], b[0]), min(a[2] - a[0], b[2] - b[0])
         return overlap > _OVERLAP * narrower if narrower > 0 else overlap >= 0
+
+    def arrange(seqs: list[list[int]]) -> list[int]:
+        """Pieces in columns left to right, top to bottom inside one. A column is a
+        connected component of the pieces that stack pairwise, placed by its leftmost
+        ink; inside it, by the middle of the ink, then the left edge, then piece order."""
+        boxes = [box(s) for s in seqs]
+        group = list(range(len(seqs)))
+
+        def find(k: int) -> int:
+            while group[k] != k:
+                group[k] = group[group[k]]
+                k = group[k]
+            return k
+
+        for j in range(len(seqs)):
+            for k in range(j):
+                if stacked(boxes[j], boxes[k]):
+                    group[find(j)] = find(k)
+        columns: dict[int, list[int]] = {}
+        for k in range(len(seqs)):
+            columns.setdefault(find(k), []).append(k)
+        out: list[int] = []
+        for ks in sorted(columns.values(), key=lambda ks: (min(boxes[k][0] for k in ks), ks[0])):
+            for k in sorted(ks, key=lambda k: (-round((boxes[k][1] + boxes[k][3]) / 2, 4), boxes[k][0], k)):
+                out.extend(seqs[k])
+        return out
 
     def scripts_of(node: int):
         """The attach `node` with the attaches nested on its nucleus read as one: its
@@ -236,6 +280,8 @@ def _tex_order(st: Structure) -> list[int]:
         inked = [box(sc) for sc in scripts if any(st.items[i].ink is not None for i in sc)]
         return not inked or not all(b[1] >= n1 or b[3] <= n0 for b in inked)
 
+    # The walk is recursive: about a hundred nested wrappers around one glyph would
+    # exhaust Python's stack, and no equation nests so deep.
     memo: dict[int | None, list[int]] = {}
 
     def walk(node: int | None) -> list[int]:
@@ -246,27 +292,14 @@ def _tex_order(st: Structure) -> list[int]:
     def read(node: int | None) -> list[int]:
         if node is not None and st.syntax[node].kind == _ATTACH and (got := scripts_of(node)) is not None:
             clause, sups, subs = got
-            nucleus, scripts = walk(clause), [walk(c) for c in sups + subs]
+            nucleus, scripts = walk(clause), [sc for sc in (walk(c) for c in sups + subs) if sc]
             if beside(nucleus, scripts):
                 return nucleus + [i for sc in scripts for i in sc]
+            return arrange(([nucleus] if nucleus else []) + scripts)
         subs = [s for s in (walk(c) for c in kids.get(node, ())) if s]
         if node is not None and any(st.syntax[c].kind in CELL_SEPARATORS for c in kids.get(node, ())):
             subs = [[i for s in subs for i in s]] if subs else []
-        pieces = [(s, box(s)) for s in subs + [[i] for i in own.get(node, ())]]
-        columns: list[list] = []  # [lo, hi, piece indices]
-        for k in sorted(range(len(pieces)), key=lambda k: (pieces[k][1][0], k)):
-            b = pieces[k][1]
-            if columns and joins(b, columns[-1][0], columns[-1][1]):
-                c = columns[-1]
-                c[0], c[1] = min(c[0], b[0]), max(c[1], b[2])
-                c[2].append(k)
-            else:
-                columns.append([b[0], b[2], [k]])
-        out: list[int] = []
-        for _, _, ks in columns:
-            for k in sorted(ks, key=lambda k: (-round((pieces[k][1][1] + pieces[k][1][3]) / 2, 4), pieces[k][1][0], k)):
-                out.extend(pieces[k][0])
-        return out
+        return arrange(subs + [[i] for i in own.get(node, ())])
 
     return walk(top)
 

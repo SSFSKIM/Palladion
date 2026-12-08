@@ -605,12 +605,19 @@ class SingleStringMathTex(Typeset):
         return [self._glyphs[i] for i in self._structure.in_order(selection._find(self))]
 
     def _in_order(self) -> list[TexGlyph]:
-        return [self._glyphs[i] for i in self._structure.order]
+        st = self._structure
+        if not self._PARTS:
+            return [self._glyphs[i] for i in st.order]
+        return [self._glyphs[i] for part in self._parts for i in st.in_order(part.__dict__["_part_items"])]
 
     def declare_glyphs(self) -> list[TexGlyph]:
-        """Declares the glyph nodes (once) and returns the glyphs in TeX's output order
-        (`Structure.order`, Manim's order): what a per-glyph animation (`Write`, V5) asks
-        of an equation at the hand-over."""
+        """Declares the glyph nodes (once) and returns every glyph in the equation's one
+        sequence, Manim's family order: for a single string, TeX's output order
+        (`Structure.order`); for a `MathTex` of several parts, the parts in order, each
+        part's glyphs in TeX's output order (measured on the pinned release:
+        `MathTex("x", "_i", "^2", arg_separator="")` walks x, i, 2). The family walk, the
+        glyph nodes under the equation's and a gradient go in the same sequence. It is
+        what a per-glyph animation (`Write`, V5) asks of an equation at the hand-over."""
         self._declare()
         return self._in_order()
 

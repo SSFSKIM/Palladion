@@ -32,9 +32,13 @@ COUNT_DIFFERS = {
     r"\vdots": "one glyph for Manim's three dots",
 }
 # Cases whose counts agree and whose order differs (the docstring's named differences).
-ORDER_DIFFERS = {
-    r"x \not\in A": "an overlaid slash at one height", r"x \not= y": "an overlaid slash at one height",
+ORDER_DIFFERS = {  # Manim's glyphs as indices into ours, in Manim's order
+    r"x \not\in A": [0, 2, 1, 3], r"x \not= y": [0, 2, 1, 3],  # the overlaid slash and its relation exchanged
 }
+# Matching by position is refused where two of our glyphs lie within this distance (in
+# normalised box coordinates) of being equally near one of Manim's: the assignment could
+# then certify an order it cannot see. The golden's closest call is 0.078.
+AMBIGUOUS = 0.02
 
 
 def decode(v) -> np.ndarray:
@@ -50,10 +54,25 @@ def normalised(boxes: np.ndarray) -> np.ndarray:
 
 def manim_order(manim: np.ndarray, ours: np.ndarray) -> list[int]:
     """Manim's glyphs as indices into ours, in Manim's order: the assignment of least
-    total squared distance between the normalised boxes."""
+    total squared distance between the normalised boxes. Fails where it is ambiguous
+    (`AMBIGUOUS`)."""
     a, b = normalised(manim), normalised(ours)
-    rows, cols = linear_sum_assignment(((a[:, None, :] - b[None, :, :]) ** 2).sum(axis=-1))
+    cost = ((a[:, None, :] - b[None, :, :]) ** 2).sum(axis=-1)
+    if len(ours) > 1:
+        near = np.sort(np.sqrt(cost), axis=1)
+        r = int(np.argmin(near[:, 1] - near[:, 0]))
+        assert near[r, 1] - near[r, 0] >= AMBIGUOUS, (
+            f"Manim's glyph {r} is within {AMBIGUOUS} of equally near two of ours "
+            f"({near[r, 0]:.4f}, {near[r, 1]:.4f}): matching by position cannot tell their order")
+    rows, cols = linear_sum_assignment(cost)
     return [int(c) for _, c in sorted(zip(rows, cols, strict=True))]
+
+
+def test_an_ambiguous_match_is_refused() -> None:
+    manim = np.array([[0.0, 0.0, 1.0, 1.0], [2.0, 0.0, 3.0, 1.0]])
+    assert manim_order(manim, manim[::-1].copy()) == [1, 0]
+    with pytest.raises(AssertionError, match="cannot tell their order"):  # two of ours at one place
+        manim_order(manim, np.array([[1.0, 0.0, 2.0, 1.0], [1.0, 0.0, 2.0, 1.0]]))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[f"{k}-{c['family']}" for k, c in enumerate(CASES)])
@@ -71,6 +90,7 @@ def test_an_equations_glyphs_go_in_manims_order(tool, case) -> None:
     agrees = theirs == list(range(len(glyphs)))
     if tex in ORDER_DIFFERS:
         assert not agrees, f"{tex!r} now goes in Manim's order: take it off ORDER_DIFFERS and the docstring"
+        assert theirs == ORDER_DIFFERS[tex], f"{tex!r}: Manim's order is now {theirs} of ours, not the one named"
     else:
         src = tex.encode()
         label = [src[g.item.source[0]:g.item.source[1]].decode() if g.item.source else "?" for g in glyphs]

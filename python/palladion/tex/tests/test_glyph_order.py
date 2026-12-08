@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from palladion.core import Glyph
 from palladion.mobject import using_measure_provider
 from palladion.tex import MathTex, SingleStringMathTex
 from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
+from palladion.theme import BLUE, RED, Color
 
 
 def tree(*nodes) -> tuple[SyntaxNode, ...]:
@@ -191,3 +194,51 @@ def test_an_empty_nucleus_puts_its_scripts_first() -> None:
                    item(10, (0.51, 0.0, 1.34, 0.68)))
     syntax = tuple(n if k != 5 else SyntaxNode(4, 0, 0, "ItemCurly") for k, n in enumerate(syntax))
     assert Structure((big_x, a, b), syntax).order == (2, 1, 0)
+
+
+def test_display_limits_of_one_nucleus_are_one_column_of_all_its_scripts() -> None:
+    # \sum''_a in display: both primes are superscripts set above the sign, and the
+    # nested attaches put the second prime outside the unit holding the first; read as
+    # one nucleus the primes go left to right above the sign, the subscript below.
+    syntax = tree((None, "ScopeRoot"), (0, "ItemAttachComponent"), (1, "ClauseArgument"), (2, "ItemAttachComponent"),
+                  (3, "ClauseArgument"), (4, "ItemAttachComponent"), (5, "ClauseArgument"), (6, "ItemCmd"),
+                  (5, "TokenApostrophe"), (3, "TokenApostrophe"), (1, "TokenUnderscore"), (1, "TokenWord"))
+    sign, first, second, a = (item(7, (0.06, -0.45, 1.39, 0.95)), item(8, (0.54, 1.15, 0.73, 1.47)),
+                              item(9, (0.77, 1.15, 0.96, 1.47)), item(11, (0.55, -1.06, 0.91, -0.74)))
+    assert Structure((sign, first, second, a), syntax).order == (1, 2, 0, 3)
+
+
+def test_a_piece_overlapping_two_columns_joins_them() -> None:
+    # p and q only touch; r, starting right of both, overlaps each by more than a quarter
+    # of its width: the three are one column, top to bottom.
+    syntax = tree((None, "ScopeRoot"), (0, "Char"), (0, "Char"), (0, "Char"))
+    p, q, r = item(1, (0.0, 0.0, 1.0, 1.0)), item(2, (0.85, -0.5, 2.0, 0.5)), item(3, (0.88, 0.5, 1.3, 1.5))
+    assert Structure((p, q, r), syntax).order == (2, 0, 1)
+
+
+def test_ranks_are_the_inverse_of_the_order_and_kept() -> None:
+    st = fraction()
+    assert st.rank == (0, 2, 1) and st.rank is st.rank
+    assert st.in_order([2, 1, 0]) == [0, 2, 1]
+
+
+def stacked_scripts() -> Structure:
+    """`x_i^2` with the scripts stacked: the order is x, 2, i."""
+    return Structure((item(5, (0.03, -0.01, 0.53, 0.44), (0, 1)), item(9, (0.62, 0.41, 0.93, 0.88), (4, 5)),
+                      item(7, (0.61, -0.25, 0.82, 0.22), (2, 3))), attached("_", "^"))
+
+
+def test_an_equation_of_parts_hands_out_its_parts_in_order_each_in_the_order() -> None:
+    # MathTex("x", "_i", "^2", arg_separator=""): Manim's family, which Write and a
+    # gradient walk, is its parts in order, each part's glyphs in TeX's order.
+    with using_measure_provider(RecordedStructure({"x_i^2": stacked_scripts()})):
+        eq = MathTex("x", "_i", "^2", arg_separator="")
+        seq = [(0, 1), (2, 3), (4, 5)]
+        assert [g.item.source for g in eq.declare_glyphs()] == seq
+        assert [g.item.source for g in eq.family_members_with_points()] == seq
+        assert [c.source_range for c in eq.node.children if isinstance(c, Glyph)] == seq
+        eq.set_submobject_colors_by_gradient(RED, BLUE)
+        colours = [tuple(c.node.fill_color[:3]) for c in eq.declare_glyphs()]
+        assert colours[0] == pytest.approx(tuple(Color(RED)[:3]))
+        assert colours[2] == pytest.approx(tuple(Color(BLUE)[:3]))
+        assert [g.item.source for g in SingleStringMathTex("x_i^2").declare_glyphs()] == [(0, 1), (4, 5), (2, 3)]
