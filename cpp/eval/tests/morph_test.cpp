@@ -14,7 +14,6 @@
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/morph_bake.h"
-#include "palladion/eval/reads.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -935,20 +934,6 @@ TEST(Morph, ACaptureALaterClipTakesIsNoDependency) {
   const E c = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
   progress(s, g, P::Scale, grow, {k, k, s.b.constant(1)});
   progress(s, g, P::Translation, grow, {c * (1.0 - k), s.b.constant(0), s.b.constant(0)});
-  // Elsewhere, a shape that follows another's box by a live read.
-  const auto other = s.path(0, data_of(kTriangle));
-  const auto live = follower(s, other);
-
-  // NodeReach without captures: the group no longer reaches its members through the clip,
-  // and what a live read reaches is the same.
-  ir::Diagnostics d;
-  const auto all = NodeReach::of(s.pack(), d), uncaptured = NodeReach::of(s.pack(), d, NodeReach::Captured::Exclude);
-  ASSERT_TRUE(all && uncaptured) << messages(d);
-  EXPECT_EQ(*all->reached(g, d), (std::vector<std::uint32_t>{0, a, z, m}));
-  EXPECT_EQ(*uncaptured->reached(g, d), (std::vector<std::uint32_t>{0}));
-  EXPECT_EQ(*all->reached(live, d), (std::vector<std::uint32_t>{0, other}));
-  EXPECT_EQ(*uncaptured->reached(live, d), *all->reached(live, d));
-
   auto built = build(s);
   ASSERT_TRUE(built);
   const auto bake = bake_of(*built, m);

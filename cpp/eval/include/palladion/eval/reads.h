@@ -113,24 +113,17 @@ std::optional<ReadGraph> read_graph(const schema::ScenePackage& package, const G
 /// The nodes whose evaluated state can change a node's points, style or transform,
 /// prepared once per package. From a node: its ancestors, and every node a read in
 /// its own or its ancestors' values targets (base values, every clip on its tracks,
-/// its geometry's expressions; captured reads as `Captured` says), a box read reaching
-/// its target's whole subtree; and so on from each node reached, transitively.
+/// its geometry's expressions; captured reads included), a box read reaching its
+/// target's whole subtree; and so on from each node reached, transitively.
 class NodeReach {
  public:
-  /// Whether a captured read's target is reached. A capture is taken at its clip's
-  /// start and changes nothing before it, so a caller that asks about one instant
-  /// excludes them here and adds those in force then itself (morph_bake.cpp). What
-  /// is reached through the other reads is the same either way.
-  enum class Captured { Include, Exclude };
-
   /// The package's reach, its expressions and reads checked as the build's
   /// validation does (facts_through_reads: read entries, Read leaves and parent
   /// order; PACKAGE_INVALID) and its live reads free of a cycle between evaluation
   /// steps (read_graph: EXPR_READ_CYCLE); nothing, with the diagnostics, otherwise.
   /// A loop of nodes is no error (a capture looks only backwards, and a node may
   /// read itself).
-  static std::optional<NodeReach> of(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                                     Captured captured = Captured::Include);
+  static std::optional<NodeReach> of(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
   /// What `node` reaches: sorted, unique, without `node`. Costs what it visits: a
   /// package without reads follows the parent chain. PACKAGE_INVALID, and nothing,
