@@ -68,11 +68,14 @@
 // input cannot reach them: the validator refuses it at a baked sink), so the stage evaluates
 // them at the start of every frame. Items' sizes do not change over time: only constant base
 // values are measured. A flex container has no main-axis size in the IR, so it sizes to its
-// items and `wrap` never wraps: the stage warns FLEX_WRAP_NO_WIDTH. Every pose of every root
-// container is solved in one counted call to the library. A pose's boxes step at its frame;
-// motion between poses is V8's declared span (C3 Z6), not this stage's. An item's box is
-// written at a pose only where it differs from the item's previous one.
+// items and `wrap` never wraps: the stage warns FLEX_WRAP_NO_WIDTH. Each root container is
+// solved at frame 0 and at each key pose where an input of its own subtree changes, all in one
+// counted call to the library, so a root whose inputs hold still is solved once however many
+// other roots move. A pose's boxes step at its frame; motion between poses is V8's declared
+// span (C3 Z6), not this stage's. An item's box is written at a pose only where it differs from
+// the item's previous one.
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <deque>
 #include <memory>
@@ -88,6 +91,12 @@
 #include "typeset_call.h"
 
 namespace palladion::daemon::jobs {
+
+namespace {
+std::atomic<std::uint64_t> g_layout_trees{0};
+}  // namespace
+
+std::uint64_t layout_trees() { return g_layout_trees.load(std::memory_order_relaxed); }
 
 namespace S = palladion::schema;
 
@@ -287,16 +296,33 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     }
   }
 
-  // The requests: per pose, per root container, one tree.
+  // The requests: per root container, one tree at each of its own key poses (frame 0 and each
+  // pose at which an input of its own subtree changes); a root whose inputs hold still is solved
+  // once, however many other roots move.
   std::deque<std::string> styles;
   std::deque<std::vector<PldTsLayoutNode>> trees_nodes;
   std::vector<PldTsRequest> requests;
   std::vector<Tree> trees;
   auto value = [&](const Input& in, std::size_t pose) { return in.slot >= 0 ? values[pose][std::size_t(in.slot)] : in.constant; };
-  for (std::size_t pose = 0; pose < poses.size(); ++pose) {
-    for (const Container& root : containers) {
-      const int p = nodes->Get(root.node)->parent();
-      if (p >= 0 && container_of[std::uint32_t(p)] >= 0) continue;
+  for (const Container& root : containers) {
+    const int rp = nodes->Get(root.node)->parent();
+    if (rp >= 0 && container_of[std::uint32_t(rp)] >= 0) continue;
+    std::vector<int> slots;  // the swept inputs of this root's containers
+    auto gather = [&](std::uint32_t node, auto& self) -> void {
+      const Container& c = containers[std::size_t(container_of[node])];
+      for (const Input* in : {&c.a, &c.b})
+        if (in->slot >= 0) slots.push_back(in->slot);
+      for (const std::uint32_t k : children[node])
+        if (container_of[k] >= 0) self(k, self);
+    };
+    gather(root.node, gather);
+    std::size_t kept = 0;
+    for (std::size_t pose = 0; pose < poses.size(); ++pose) {
+      if (pose > 0 && std::none_of(slots.begin(), slots.end(), [&](int s) {
+            return values[pose][std::size_t(s)] != values[kept][std::size_t(s)];
+          }))
+        continue;
+      kept = pose;
       Tree t;
       t.frame = poses[pose];
       std::vector<PldTsLayoutNode>& ln = trees_nodes.emplace_back();
@@ -340,6 +366,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     }
   }
 
+  g_layout_trees.fetch_add(requests.size(), std::memory_order_relaxed);
   detail::Arena arena;
   const std::int32_t status = detail::typeset(requests.data(), requests.size(), &arena.r);
   if (status != PLD_TS_OK || arena.r == nullptr || arena.r->result_count != requests.size()) {

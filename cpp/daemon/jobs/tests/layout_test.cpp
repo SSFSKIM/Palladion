@@ -139,6 +139,31 @@ TEST(LayoutStage, ContainerWithoutSweptInputsMakesOnePose) {
   EXPECT_NEAR(l->of(a)[0]->origin()->y(), 1.05, 1e-5);
 }
 
+// Two root rows, one with a gap that steps twice and one that holds still: the moving row is
+// solved at its three key poses and the still one once, four trees in all (not six), and the
+// still row's items keep their one box.
+TEST(LayoutStage, ARootWhoseInputsHoldStillIsSolvedOnce) {
+  et::Package p(10);
+  auto& b = p.b;
+  const ev::E gap = 0.1 * ev::floor(2.0 * b.time());
+  const std::uint32_t moving = flex(p, 0, et::expr({gap.id}));
+  const std::uint32_t a = p.path(moving, et::unit_square());
+  p.path(moving, et::unit_square());
+  const std::uint32_t still = flex(p, 0, et::constant({0.5}));
+  const std::uint32_t c = p.path(still, et::unit_square()), e = p.path(still, et::unit_square());
+  p.t().root = p.seq({p.frames(14)});
+  ir::Diagnostics d;
+  const std::uint64_t trees = jobs::layout_trees();
+  auto l = build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_EQ(jobs::layout_trees(), trees + 4);
+  EXPECT_EQ(l->of(a).size(), 3u);
+  ASSERT_EQ(l->of(c).size(), 1u);
+  ASSERT_EQ(l->of(e).size(), 1u);
+  EXPECT_EQ(l->of(c)[0]->frame(), 0);
+  EXPECT_NEAR(l->of(e)[0]->origin()->x() - l->of(c)[0]->origin()->x(), 2.5, 1e-5);
+}
+
 // What is not an item is refused naming the node: a camera in a row, and a Group whose subtree
 // holds a container (whose size is the layout's to solve, so it cannot be inside a group's box).
 TEST(LayoutStage, RefusesWhatIsNotAnItem) {
