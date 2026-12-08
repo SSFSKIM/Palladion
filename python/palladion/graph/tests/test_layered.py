@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from palladion.graph import graph_layout, layered_layout
+from palladion.graph.layered import _Layers, _longest_path_ranks
 
 FLOW = (["start", "read", "valid", "fix", "store", "report", "done"],
         [("start", "read"), ("read", "valid"), ("valid", "fix"), ("fix", "read"), ("valid", "store"),
@@ -66,6 +67,52 @@ def test_an_edge_that_closes_a_cycle_is_drawn_against_the_layers():
     back = got.routes[2]
     c, a = got.positions["c"], got.positions["a"]
     assert back[0].tolist() == [c[0], c[1] + 0.25, 0.0] and back[-1].tolist() == [a[0], a[1] - 0.25, 0.0]
+
+
+def test_a_crossing_the_first_order_leaves_is_removed():
+    # Walked depth-first, 0 reaches 1, then 2 and 3 through it: layers (0), (1), (2, 3) with a
+    # waypoint for 0->2 left of... the first order has one crossing, and sweeping removes it.
+    edges = [(0, 1), (0, 2), (1, 2), (1, 3)]
+    rank = _longest_path_ranks(4, edges)
+    g = _Layers(4, rank, dict(enumerate(edges)))
+    assert g.crossings(g.order) == 1
+    g.reduce_crossings()
+    assert g.crossings(g.order) == 0
+    got = layered_layout(range(4), edges)
+
+    def crosses(e, f):  # two edges between the same pair of layers, by their ends' order
+        (a, b), (c, d) = e, f
+        x = {v: got.positions[v][0] for v in (a, b, c, d)}
+        return (x[a] - x[c]) * (x[b] - x[d]) < 0
+
+    assert not crosses((1, 2), (1, 3)) and got.layers[2] in ((2, 3), (3, 2))
+
+
+def test_an_edge_passing_a_box_keeps_edge_gap_from_it():
+    got = layered_layout("abc", [("a", "b"), ("b", "c"), ("a", "c")], sizes=(1.0, 1.0), node_gap=0.2, edge_gap=2.0)
+    passing = [c[0][0] for c in got.routes[2].reshape(-1, 4, 3) if c[0][0] == c[3][0] and c[0][1] != c[3][1]]
+    b = got.positions["b"]
+    assert passing and all(abs(x - b[0]) - 0.5 >= 2.0 - 1e-12 for x in passing)
+
+
+def test_edges_that_share_both_ends_do_not_lie_on_one_curve():
+    for route in ("smooth", "polyline"):
+        there_and_back = layered_layout("ab", [("a", "b"), ("b", "a")], sizes=(1.0, 0.5), route=route)
+        twice = layered_layout("ab", [("a", "b"), ("a", "b"), ("a", "b")], sizes=(1.0, 0.5), route=route)
+        for got in (there_and_back, twice):
+            middles = [np.array(list(curve_points(r, samples=65)))[len(r) // 4 * 65 // 2] for r in got.routes]
+            xs = sorted(m[0] for m in middles)
+            assert all(b - a > 0.2 for a, b in zip(xs, xs[1:])), (route, xs)  # edge_gap = 0.25 apart
+        assert there_and_back.routes[0][0].tolist() == there_and_back.routes[1][-1].tolist()  # the same ports
+
+
+def test_a_loop_has_room_wherever_a_box_leaves_it():
+    alone = layered_layout(["a"], [("a", "a")], sizes=(1.0, 0.6), layer_gap=0.0)
+    loop = np.array(list(curve_points(alone.routes[0])))
+    assert loop[:, 0].max() > 0.5 + 0.1 and np.allclose(loop[0], [0.5, 0.0, 0.0]) and np.allclose(loop[-1], loop[0])
+    crowded = layered_layout("ab", [("a", "a")], sizes=(1.0, 0.6), node_gap=0.3)
+    reach = np.array(list(curve_points(crowded.routes[0])))[:, 0].max()
+    assert crowded.positions["a"][0] + 0.5 < reach < crowded.positions["b"][0] - 0.5
 
 
 def test_two_edges_that_cross_as_given_are_uncrossed():
@@ -146,6 +193,12 @@ def test_what_is_not_a_graph_is_refused():
         layered_layout(["a", "a"], [])
     with pytest.raises(ValueError, match="direction"):
         layered_layout(["a"], [], direction="diagonal")
+    with pytest.raises(ValueError, match="layer_gap is a finite length"):
+        layered_layout(["a", "b"], [("a", "b")], layer_gap=float("inf"))
+    with pytest.raises(ValueError, match="node_gap"):
+        layered_layout(["a"], [], node_gap=-1)
+    with pytest.raises(ValueError, match="the size of 'a'"):
+        layered_layout(["a"], [], sizes={"a": (1, -2)})
     assert layered_layout([], []).positions == {}
 
 

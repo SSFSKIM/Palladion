@@ -13,12 +13,15 @@ routes every edge, by the classic four steps (Sugiyama, Tagawa and Toda):
 3. **Coordinates** within a layer by Brandes and Köpf's method ("Fast and Simple
    Horizontal Coordinate Assignment", 2001): four aligned layouts, each compacted,
    and their two middle values averaged, which draws long edges straight and keeps
-   every pair of neighbours `node_gap` apart (a waypoint `edge_gap`).
+   every pair of neighbouring boxes `node_gap` apart, and a passing edge `edge_gap`
+   from the boxes and edges beside it.
 4. **Routes.** An edge leaves its source's box at the middle of the side facing the
    next layer, runs straight through each layer it passes (at its waypoint, in the
    space kept for it there) and crosses each gap between layers on one curve that
    stays inside the gap. So a route meets no node's box but its two ends', which it
-   touches at their outlines and does not enter.
+   touches at their outlines and does not enter. Edges that join the same two
+   vertices of neighbouring layers (there and back, or given twice) bow apart, and an
+   edge from a vertex to itself is a loop off the side of its box.
 
 The result is the same bytes in any process and on any host: the arithmetic is only
 additions, multiplications, divisions and comparisons of doubles, in an order fixed
@@ -27,6 +30,7 @@ by the order of `vertices` and `edges`, and nothing is iterated in hash order.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -271,7 +275,7 @@ def _compact(order: list, root: dict, sep) -> dict:
     return {v: x[root[v]] for layer in order for v in layer}
 
 
-def _coordinates(g: _Layers, breadth: list, half_gap: list) -> list:
+def _coordinates(g: _Layers, breadth: list, node_gap: float, edge_gap: float) -> list:
     """Brandes and Köpf: the coordinate of every node along its layer."""
     order = g.order
     waypoint = [v >= g.real for v in range(g.count)]
@@ -293,7 +297,8 @@ def _coordinates(g: _Layers, breadth: list, half_gap: list) -> list:
             scan, k0 = i + 1, k1
 
     def sep(left, right):
-        return (breadth[left] + breadth[right]) / 2 + half_gap[left] + half_gap[right]
+        gap = edge_gap if waypoint[left] or waypoint[right] else node_gap
+        return (breadth[left] + breadth[right]) / 2 + gap
 
     layouts = []
     for upward in (True, False):
@@ -302,7 +307,7 @@ def _coordinates(g: _Layers, breadth: list, half_gap: list) -> list:
             if not leftward:
                 layers = [layer[::-1] for layer in layers]
             root, _ = _align(layers, g.up if upward else g.down, conflicts)
-            x = _compact(layers, root, sep if leftward else lambda a, b: sep(b, a))
+            x = _compact(layers, root, sep)
             layouts.append((leftward, x if leftward else {v: -c for v, c in x.items()}))
     if not layouts[0][1]:
         return []
@@ -332,10 +337,16 @@ def _line(p, q) -> list:
 def _sizes(sizes, vertices: list) -> list:
     if sizes is None:
         return [(0.0, 0.0)] * len(vertices)
+
+    def box(size, of) -> tuple:
+        w, h = float(size[0]), float(size[1])
+        if not (0 <= w < math.inf and 0 <= h < math.inf):
+            raise ValueError(f"the size of {of} is a finite width and height, zero or more, not {size!r}")
+        return w, h
+
     if isinstance(sizes, Mapping):
-        return [(float(sizes[v][0]), float(sizes[v][1])) if v in sizes else (0.0, 0.0) for v in vertices]
-    w, h = sizes
-    return [(float(w), float(h))] * len(vertices)
+        return [box(sizes[v], repr(v)) if v in sizes else (0.0, 0.0) for v in vertices]
+    return [box(sizes, "every vertex")] * len(vertices)
 
 
 def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable, Hashable]], *, sizes=None,
@@ -344,8 +355,8 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
     """Lays a directed graph out in layers and routes its edges (the module's docstring
     says how).
 
-    `edges` are `(from, to)` pairs; a second edge between the same two vertices is laid
-    out as its own. `sizes` is each vertex's box, `{vertex: (width, height)}`, or one
+    `edges` are `(from, to)` pairs; a second edge between the same two vertices is
+    routed beside the first. `sizes` is each vertex's box, `{vertex: (width, height)}`, or one
     `(width, height)` for all; a vertex with none is a point. `direction` is where the
     layers lead: "down" (the first layer at the top), "up", "right" or "left".
     `layer_gap` is the space between the boxes of one layer and the next, `node_gap`
@@ -358,8 +369,9 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
         raise ValueError(f"direction is one of {', '.join(_DIRECTIONS)}, not {direction!r}")
     if route not in _ROUTES:
         raise ValueError(f"route is one of {', '.join(_ROUTES)}, not {route!r}")
-    if layer_gap < 0 or node_gap < 0 or (edge_gap is not None and edge_gap < 0):
-        raise ValueError("layer_gap, node_gap and edge_gap are not negative")
+    for name, gap in (("layer_gap", layer_gap), ("node_gap", node_gap), ("edge_gap", edge_gap)):
+        if gap is not None and not 0 <= gap < math.inf:
+            raise ValueError(f"{name} is a finite length, zero or more, not {gap!r}")
     vertices = list(vertices)
     number = {v: i for i, v in enumerate(vertices)}
     if len(number) != len(vertices):
@@ -386,8 +398,7 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
 
     # 3. Coordinates: s along a layer, r across the layers.
     breadth += [0.0] * (g.count - n)
-    half_gap = [node_gap / 2] * n + [edge_gap / 2] * (g.count - n)
-    s = _coordinates(g, breadth, half_gap)
+    s = _coordinates(g, breadth, node_gap, edge_gap)
     band = []  # per layer, where its boxes begin and end across the layers
     r0 = 0.0
     for layer in g.order:
@@ -411,28 +422,58 @@ def layered_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable,
         pts += [(s[b], band[g.rank[b]][0]), (s[b], r[b] - depth[b] / 2)]
         return pts
 
-    def curves_of(pts: list) -> list:
+    def curves_of(pts: list, bow: float) -> list:
         """Straight where the path runs through a layer; across a gap, one curve that
-        leaves and arrives along the layers' direction, so it stays inside the gap."""
+        leaves and arrives along the layers' direction, so it stays inside the gap.
+        `bow` moves the middle of a one-gap route sideways (edges that share both ends)."""
         out = []
         for i, (p, q) in enumerate(zip(pts, pts[1:])):
             if p == q:
                 continue
-            if i % 2 == 0 or route == "polyline":  # even steps run through a layer's band
+            mid = (p[1] + q[1]) / 2
+            if i % 2 == 0:  # even steps run through a layer's band
                 out += _line(p, q)
+            elif route == "smooth":
+                out += [p, (p[0] + bow * 4 / 3, mid), (q[0] + bow * 4 / 3, mid), q]
+            elif bow:
+                via = ((p[0] + q[0]) / 2 + bow, mid)
+                out += _line(p, via) + _line(via, q)
             else:
-                mid = (p[1] + q[1]) / 2
-                out += [p, (p[0], mid), (q[0], mid), q]
+                out += _line(p, q)
         return out or _line(pts[0], pts[-1])
 
-    loop = 0.8 * min(node_gap, layer_gap)
+    # Edges that join the same two vertices of neighbouring layers (a pair there and back,
+    # or an edge given twice) would lie on one curve: they bow apart, `edge_gap` between them.
+    shared: dict = {}
+    for k, chain in g.chains.items():
+        if len(chain) == 2:
+            shared.setdefault((chain[0], chain[1]), []).append(k)
+    bow = {k: (j - (len(ks) - 1) / 2) * edge_gap for ks in shared.values() for j, k in enumerate(ks)}
+
+    def loop_size(v: int) -> float:
+        """How far a loop reaches off the side of `v`, and three quarters of that up and
+        down: short of the next box or passing edge of its layer, and of the layers
+        before and after, where there are any."""
+        layer = g.order[g.rank[v]]
+        i = layer.index(v)
+        if i + 1 < len(layer):
+            w = layer[i + 1]
+            beside = (s[w] - breadth[w] / 2) - (s[v] + breadth[v] / 2)
+        else:
+            beside = max(node_gap, breadth[v] / 2, depth[v] / 2) or 1.0
+        across = math.inf
+        if len(g.order) > 1:
+            across = ((band[g.rank[v]][1] - band[g.rank[v]][0]) / 2 + layer_gap) / 0.75
+        return 0.8 * min(beside, across)
+
     routes_sr = []
     for k, (u, v) in enumerate(pairs):
         if u == v:  # a loop off the side of the box, inside the space beside it
+            size = loop_size(u)
             p = (s[u] + breadth[u] / 2, r[u])
-            routes_sr.append([p, (p[0] + loop * 4 / 3, p[1] - loop), (p[0] + loop * 4 / 3, p[1] + loop), p])
+            routes_sr.append([p, (p[0] + size * 4 / 3, p[1] - size), (p[0] + size * 4 / 3, p[1] + size), p])
             continue
-        curves = curves_of(path_of(g.chains[k]))
+        curves = curves_of(path_of(g.chains[k]), bow.get(k, 0.0))
         routes_sr.append(curves[::-1] if reverse[k] else curves)
 
     def point(c, d) -> list:

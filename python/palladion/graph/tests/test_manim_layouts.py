@@ -71,6 +71,38 @@ def test_a_layout_with_no_seed_is_the_layout_of_seed_0():
         assert all(np.array_equal(a[v], b[v]) for v in vertices)
 
 
+def test_a_seed_of_none_is_no_seed():
+    vertices, edges = list(range(6)), [(i, i + 1) for i in range(5)]
+    for name in ("spring", "random"):
+        a = graph_layout(vertices, edges, name, layout_config={"seed": None})
+        b = graph_layout(vertices, edges, name)
+        assert all(np.array_equal(a[v], b[v]) for v in vertices)
+
+
+def test_nothing_is_drawn_from_the_processs_random_generator():
+    """networkx starts `kamada_kawai` in three dimensions from unseeded random positions,
+    and from 500 vertices solves `spectral` from a random vector: the same call twice
+    gave two layouts. A layout here is the same on every call."""
+    path = (list(range(5)), [(i, i + 1) for i in range(4)])
+    long_path = (list(range(500)), [(i, i + 1) for i in range(499)])
+    for vertices, edges, name, config in ((*path, "kamada_kawai", {"dim": 3}), (*long_path, "spectral", {})):
+        a = graph_layout(vertices, edges, name, layout_config=config)
+        b = graph_layout(vertices, edges, name, layout_config=config)
+        assert all(np.array_equal(a[v], b[v]) for v in vertices), name
+    assert a[0][0] != a[499][0] and abs(a[0][0]) == pytest.approx(2.0)  # the path laid along its Fiedler vector
+
+
+def test_a_map_may_name_vertices_the_graph_lacks_as_in_networkx():
+    dist = {u: {v: abs(ord(u) - ord(v)) for v in "abcd"} for u in "abcd"}
+    named = graph_layout(list("abc"), [("a", "b"), ("b", "c")], "kamada_kawai", layout_config={"dist": dist})
+    number = {"a": 0, "b": 1, "c": 2, "d": 3}
+    numbered = graph_layout([0, 1, 2], [(0, 1), (1, 2)], "kamada_kawai",
+                            layout_config={"dist": {number[u]: {number[v]: d for v, d in row.items()}
+                                                    for u, row in dist.items()}})
+    assert all(np.array_equal(named[v], numbered[number[v]]) for v in "abc")
+    graph_layout(list("abc"), [("a", "b")], "spring", layout_config={"pos": {"a": [0, 0], "zz": [1, 1]}})
+
+
 def test_arguments_are_not_changed():
     config = {"orientation": "up"}
     graph_layout([0, 1], [(0, 1)], "tree", layout_config=config, root_vertex=0)
@@ -159,7 +191,10 @@ def test_a_layout_is_the_same_in_every_process():
             f"vs, es = {NAMED!r}\n"
             "out = []\n"
             "for name, kw in (('planar', {}), ('partite', {'partitions': [['root'], ['a', 'b']]}), ('spring', {}),\n"
-            "                 ('kamada_kawai', {}), ('circular', {}), ('layered', {})):\n"
+            "                 ('kamada_kawai', {}), ('circular', {}), ('layered', {}),\n"
+            "                 ('partite', {'partitions': [{'root', 'leaf'}, {'a', 'b', 'c'}]}),\n"
+            "                 ('partite', {'partitions': [['root']],\n"
+            "                              'layout_config': {'subset_key': {0: {'root', 'c'}, 1: {'a', 'b', 'leaf', 'alone'}}}})):\n"
             "    p = graph_layout(vs, es, name, **kw)\n"
             "    out.append(b''.join(p[v].tobytes() for v in vs).hex())\n"
             "print('\\n'.join(out))")
@@ -167,4 +202,4 @@ def test_a_layout_is_the_same_in_every_process():
     for seed in ("1", "2", "3"):
         env = {**__import__("os").environ, "PYTHONHASHSEED": seed}
         runs.append(subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env).stdout)
-    assert runs[0] == runs[1] == runs[2] and len(runs[0].split()) == 6
+    assert runs[0] == runs[1] == runs[2] and len(runs[0].split()) == 8

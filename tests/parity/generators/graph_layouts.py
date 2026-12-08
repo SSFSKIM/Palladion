@@ -118,7 +118,7 @@ def _cases() -> list:
     add("tree10", "partite", partitions=[[0], [1, 2]], layout_config={"align": "horizontal"})
     add("k4", "partite", layout_config={"partitions": [[0, 3], [1, 2]]})
     # The solver layouts, on the graphs registered for them (the module's docstring).
-    for n in ("path6", "tree10", "two_comp", "ladder24"):
+    for n in ("path6", "tree10", "ladder24"):  # connected: a second component repeats the eigenvalue 0
         for directed in (False, True):
             add(n, "spectral", directed)
     add("ladder24", "spectral", layout_scale=3.0)

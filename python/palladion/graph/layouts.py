@@ -10,7 +10,10 @@ positions are baked numbers, and nothing of either library reaches a package.
 Differences from Manim, both because a layout here is baked into the package:
 - With no `seed` in `layout_config`, `spring` and `random` use seed 0, where Manim
   draws a new layout on every run. A seed given is passed on and gives Manim's
-  positions for it.
+  positions for it. The two other places networkx draws from the process's random
+  generator are fixed likewise: `kamada_kawai` in three dimensions starts from the
+  random positions of seed 0, and `spectral` uses the dense eigensolver at every
+  size (from 500 vertices networkx's iterative one starts from a random vector).
 - Vertices whose hash differs between processes (strings, above all) are laid out by
   their place in `vertices`: the graph networkx sees has them numbered in that order.
   networkx iterates sets of vertices in `planar` and `partite`, so in Manim such a
@@ -168,25 +171,61 @@ def _hash_stable(v) -> bool:
     return v is None or isinstance(v, numbers.Number)
 
 
+def _in_order(part, index: dict) -> list:
+    """A part's vertices as numbers: in the order given, or, for a set, in the order of
+    `vertices` (a set of strings is walked in an order that changes with the process)."""
+    numbers = [index[v] for v in part]
+    return sorted(numbers) if isinstance(part, (set, frozenset)) else numbers
+
+
 def _numbered(config: dict, index: dict) -> dict:
     """`config` with the vertices it names replaced by their numbers: Manim's
     `partitions` and `root_vertex`, and networkx's `nlist`, `fixed`, `pos`, `dist` and a
-    `subset_key` given as a dictionary of layers."""
+    `subset_key` given as a dictionary of layers. A `pos` or `dist` may hold vertices
+    the graph lacks, as networkx allows; they are left out."""
     out = dict(config)
     for key in ("partitions", "nlist"):
         if out.get(key) is not None:
-            out[key] = [[index[v] for v in part] for part in out[key]]
+            out[key] = [_in_order(part, index) for part in out[key]]
     if out.get("root_vertex") is not None:
         out["root_vertex"] = index[out["root_vertex"]]
     if out.get("fixed") is not None:
-        out["fixed"] = [index[v] for v in out["fixed"]]
+        out["fixed"] = _in_order(out["fixed"], index)
     if isinstance(out.get("pos"), Mapping):
-        out["pos"] = {index[v]: p for v, p in out["pos"].items()}
+        out["pos"] = {index[v]: p for v, p in out["pos"].items() if v in index}
     if isinstance(out.get("dist"), Mapping):
-        out["dist"] = {index[u]: {index[v]: d for v, d in row.items()} for u, row in out["dist"].items()}
+        out["dist"] = {index[u]: {index[v]: d for v, d in row.items() if v in index}
+                       for u, row in out["dist"].items() if u in index}
     if isinstance(out.get("subset_key"), Mapping):
-        out["subset_key"] = {layer: [index[v] for v in part] for layer, part in out["subset_key"].items()}
+        out["subset_key"] = {layer: _in_order(part, index) for layer, part in out["subset_key"].items()}
     return out
+
+
+def _kamada_kawai(g, scale=2, **kwargs):
+    # In three dimensions or more networkx starts the solver from random positions drawn
+    # from the process's generator; a layout here starts from those of seed 0.
+    nx = _networkx()
+    if kwargs.get("pos") is None and kwargs.get("dim", 2) >= 3:
+        kwargs["pos"] = nx.random_layout(g, dim=kwargs["dim"], seed=0)
+    return nx.kamada_kawai_layout(g, scale=scale, **kwargs)
+
+
+def _spectral(g, scale=2, center=None, dim=2, weight="weight", store_pos_as=None):
+    # From 500 vertices networkx turns to an iterative eigensolver that starts from a random
+    # vector, so the same graph gives another layout on every call. The dense solver it
+    # uses below 500 has no such start: use it at every size.
+    nx = _networkx()
+    layout = nx.drawing.layout
+    if len(g) < 500:
+        return layout.spectral_layout(g, scale=scale, center=center, dim=dim, weight=weight)
+    g, center = layout._process_params(g, center, dim)
+    a = nx.to_numpy_array(g, weight=weight)
+    if g.is_directed():
+        a += a.T
+    return dict(zip(g, layout.rescale_layout(layout._spectral(a, dim), scale=scale) + center))
+
+
+_SOLVERS = {"kamada_kawai": _kamada_kawai, "spectral": _spectral}
 
 
 def graph_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable, Hashable]],
@@ -218,15 +257,15 @@ def graph_layout(vertices: Sequence[Hashable], edges: Sequence[tuple[Hashable, H
     if root_vertex is not None and "root_vertex" not in config:
         config["root_vertex"] = root_vertex
     if isinstance(layout, str) and layout in _OWN | _NETWORKX:
-        if layout in _SEEDED:
-            config.setdefault("seed", 0)
+        if layout in _SEEDED and config.get("seed") is None:
+            config["seed"] = 0
         name = {v: v for v in vertices}
         if not all(_hash_stable(v) for v in vertices):
             name = {v: i for i, v in enumerate(vertices)}
             config = _numbered(config, name)
             edges = [(name[e[0]], name[e[1]], *e[2:]) for e in edges]
         g = _graph(name.values(), edges, directed)
-        fn = _OWN.get(layout) or getattr(_networkx().drawing.layout, _NETWORKX[layout])
+        fn = _SOLVERS.get(layout) or _OWN.get(layout) or getattr(_networkx().drawing.layout, _NETWORKX[layout])
         pos = fn(g, scale=layout_scale, **config)
         pos = {v: pos[name[v]] for v in vertices}
     else:
