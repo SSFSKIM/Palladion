@@ -44,7 +44,7 @@ inline constexpr std::uint32_t kMaxParams = 2;
 /// tape's own.
 enum class TapeOp : std::uint8_t {
   Const = 0,       // dst = f32 bits in a
-  Leaf = 1,        // dst = leaves[leafBase + a] (Time and RuntimeInput)
+  Leaf = 1,        // dst = leaves[leafBase + a] (Time, RuntimeInput and Read)
   Param = 3,       // dst = parameter a, tangent a seeded with 1
   // 4 .. 34: the ExprOp with that id, operands in registers a, b, c.
   LoopIndex = 35,  // dst = float(counter[a])
@@ -102,8 +102,8 @@ struct Lowered {
   std::array<std::uint32_t, 3> outputs{};  // x, y, z
   std::uint32_t params = 1;                // tangents emitted: 1 (curve) or 2 (surface)
   std::vector<Scope> scopes;               // scopes[0] is the top level
-  /// Per graph node: Time and RuntimeInput nodes, their leaf slot (their order among
-  /// the graph's Time and RuntimeInput nodes, KernelGeometry.params' order); else kNone.
+  /// Per graph node: Time, RuntimeInput and Read nodes, their leaf slot (their order
+  /// among the graph's leaf nodes, KernelGeometry.params' order); else kNone.
   std::vector<std::uint32_t> leaf_slot;
   std::uint32_t leaf_count = 0;
   /// Each use of a constant: its index in `constants`, by (consumer node, operand),
