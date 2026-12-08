@@ -79,6 +79,11 @@ constexpr LowerRow kRows[] = {
     {ExprOp::LoopResult, "LoopResult", T::None, F::Control, 0, "state variable",
      "the state's variable after the loop (tape: its register)"},
     {ExprOp::Read, "Read", T::Leaf, F::Leaf, 0, "leaves[base + slot]", "a read of another node: a leaf value of the step"},
+    {ExprOp::Mod, "Mod", op_tape(ExprOp::Mod), F::Composite, 0, "floor, /, *, -, ?:",
+     "a mod b as the operation table's sign rule: q = floor(a / b), p = a - b q (a where b is infinite, NaN where "
+     "a is too), b added where p is nonzero and its sign is not b's, a zero given b's sign; tangent a' - k b', k = q "
+     "less 1 where b was added. Not GLSL's mod or Metal's fmod (x - y floor or trunc(x / y), no sign step); "
+     "inexact for large quotients, which the operation table's f32 bound covers"},
 };
 
 }  // namespace

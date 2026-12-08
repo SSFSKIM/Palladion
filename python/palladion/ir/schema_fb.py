@@ -85,6 +85,7 @@ class ExprOp(object):
     Loop = 37
     LoopResult = 38
     Read = 39
+    Mod = 40
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.

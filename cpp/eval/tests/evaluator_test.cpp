@@ -164,7 +164,10 @@ TEST(Derivatives, EachOperationAgreesWithFiniteDifferences) {
     std::uniform_real_distribution<double> dist(lo, hi);
     FdStats stats;
     for (int i = 0; i < 400; ++i) {
-      const std::vector<double> at{dist(rng), dist(rng)};
+      std::vector<double> at{dist(rng), dist(rng)};
+      // Mod's forced side, like Floor's, flips half a period away; a divisor of at
+      // least 0.5 keeps that beyond the differences' steps.
+      while (row.op == ExprOp::Mod && std::fabs(at[1]) < 0.5) at[1] = dist(rng);
       for (int axis = 0; axis < 2; ++axis) check_derivative(*p, at, axis, 0, std::string(row.name), stats);
     }
     EXPECT_GT(stats.checked, 600) << row.name;
@@ -338,6 +341,15 @@ class F32Eval {
       case ExprOp::Lt: o.v = A.v < B.v; break;
       case ExprOp::Eq: o.v = A.v == B.v; break;
       case ExprOp::Select: o = A.v != 0 ? B : C; break;
+      case ExprOp::Mod: {  // K8's kernel form (codegen.cpp's mod_value)
+        const float q = std::floor(A.v / B.v);
+        const float p = std::isinf(B.v) ? (std::isinf(A.v) ? NAN : A.v) : A.v - B.v * q;
+        const bool step = p != 0 && ((p < 0) != (B.v < 0));
+        const float k = step ? q - 1 : q;
+        o.v = step ? p + B.v : p;
+        if (o.v == 0) o.v = std::signbit(B.v) ? -0.0f : 0.0f;
+        for (int t = 0; t < 2; ++t) o.d[t] = A.d[t] - (B.d[t] == 0 ? 0 : k * B.d[t]);
+      } break;
       default: ADD_FAILURE() << "F32Eval: " << schema::EnumNameExprOp(n.op); break;
     }
     slots[i] = o;
@@ -652,6 +664,54 @@ TEST(F32Bound, CoversCancellationThresholdsAndPoles) {
       EXPECT_GT(checked + unbounded, 600) << k.what;
     else
       EXPECT_EQ(checked, 603) << k.what;
+  }
+}
+
+/// Mod's bound holds for its kernel form (K8's: the quotient's floor, then the sign step)
+/// away from and at multiples of the divisor, for either sign of it, a divisor that
+/// varies (its tangent jumps with the side), an operand whose f32 error reaches a
+/// multiple, and quotients up to where the bound gives up (2^22).
+TEST(F32Bound, ModCoversItsKernelForm) {
+  Builder b;
+  const E x = b.param(0);
+  auto mod = [&](E a, E d) { return b.op(ExprOp::Mod, a, d); };
+  const E c = (b.constant(1e8) + x) - 1e8;  // x, cancelled in f32
+  struct Case {
+    const char* what;
+    E e;
+    double multiple;  // the dividend's period in x, for points at and next to multiples
+    bool may_be_unbounded;
+  };
+  const Case cases[] = {
+      {"3x mod 0.7", mod(3.0 * x, b.constant(0.7)), 0.7 / 3, false},
+      {"(2x + 0.1) mod -0.45", mod(2.0 * x + 0.1, b.constant(-0.45)), 0.45 / 2, false},
+      {"1000.3 x mod 0.37", mod(1000.3 * x, b.constant(0.37)), 0.37 / 1000.3, false},
+      {"(x + 2) mod (0.6 + 0.3 sin 2x)", mod(x + 2.0, 0.6 + 0.3 * sin(2.0 * x)), 0.3, false},
+      {"-x mod x^2 + 0.5", mod(-x, x * x + 0.5), 0.25, false},
+      {"cancelled mod 0.25", mod(c, b.constant(0.25)), 0.25, false},
+      {"1e6 x mod 0.1: quotients past 2^22", mod(1e6 * x, b.constant(0.1)), 1e-7, true},
+  };
+  for (const Case& k : cases) {
+    std::string error;
+    const std::uint32_t out[1] = {k.e.id};
+    auto p = Program::compile(b.graph, out, 1, 0, error);
+    ASSERT_TRUE(p) << k.what << ": " << error;
+    int unbounded = 0, checked = 0;
+    for (int i = -600; i <= 600; ++i) {
+      const double at[1] = {i / 200.0 + (i % 7) * 1e-4};
+      checked += check_bound(b.graph, out, *p, 0, at, 1, unbounded, k.what);
+    }
+    for (int j = -12; j <= 12; ++j)
+      for (double nudge : {-1e-9, 0.0, 1e-9}) {
+        const double at[1] = {j * k.multiple * (1 + nudge)};
+        checked += check_bound(b.graph, out, *p, 0, at, 1, unbounded, k.what);
+      }
+    if (k.may_be_unbounded) {
+      EXPECT_GT(unbounded, 0) << k.what;
+    } else {
+      EXPECT_EQ(unbounded, 0) << k.what;
+    }
+    EXPECT_GT(checked, 0) << k.what;
   }
 }
 

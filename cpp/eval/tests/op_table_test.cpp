@@ -7,6 +7,8 @@
 #include <cmath>
 #include <random>
 #include <set>
+#include <utility>
+#include <vector>
 
 #include "palladion/eval/expr_ops.h"
 
@@ -41,6 +43,8 @@ TEST(OpTable, IdsAreStable) {
   EXPECT_EQ(int(ExprOp::Select), 34);
   EXPECT_EQ(int(ExprOp::LoopIndex), 35);
   EXPECT_EQ(int(ExprOp::LoopResult), 38);
+  EXPECT_EQ(int(ExprOp::Read), 39);
+  EXPECT_EQ(int(ExprOp::Mod), 40);
 }
 
 bool same(double a, double b) { return (std::isnan(a) && std::isnan(b)) || std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
@@ -73,6 +77,92 @@ TEST(OpTable, RulesAgreeOnValues) {
       }
     }
   }
+}
+
+double mod(double a, double b) {
+  const double x[2] = {a, b};
+  return op_row(ExprOp::Mod).value(x, OpContext{});
+}
+
+/// Mod is Python's % on floats (NumPy's np.mod): the divisor's sign, the exact remainder.
+/// The expected values are CPython's, in hex. A rewrite as a - b * floor(a / b) gives
+/// other answers on this grid; that form is computed here under K0's floating-point rule
+/// (-ffp-contract=off, cmake/Palladion.cmake), which keeps it from becoming an fma.
+TEST(OpTable, ModIsPythonsRemainder) {
+  struct Case {
+    double a, b, want;
+  };
+  const Case cases[] = {
+      {0x1.0000000000000p+0, 0x1.999999999999ap-4, 0x1.9999999999996p-4},    // 1.0 % 0.1
+      {-0x1.0000000000000p+0, 0x1.999999999999ap-4, 0x1.0000000000000p-54},
+      {0x1.0000000000000p+0, -0x1.999999999999ap-4, -0x1.0000000000000p-54},
+      {-0x1.0000000000000p+0, -0x1.999999999999ap-4, -0x1.9999999999996p-4},
+      {0x1.0cccccccccccdp+1, 0x1.6666666666666p-1, 0x1.0000000000000p-52},    // 2.1 % 0.7, next to a multiple
+      {0x1.3333333333333p-2, 0x1.999999999999ap-4, 0x1.9999999999998p-4},    // 0.3 % 0.1
+      {7, 3, 1},
+      {-7, 3, 2},
+      {7, -3, -2},
+      {-7, -3, -1},
+      {0.0, -3, -0.0},  // a zero takes the divisor's sign
+      {-0.0, 3, 0.0},
+      {6, -3, -0.0},
+      {-6, 3, 0.0},
+      {-0x1.79ca10c924223p-67, 1, 1},  // -1e-20 % 1: fmod + 1 rounds to the divisor
+      {0x1.79ca10c924223p-67, -1, -1},
+      {0x1.7e43c8800759cp+996, 3, 0},                             // a huge quotient
+      {-0x1.7e43c8800759cp+996, 7, 6},
+      {0x1.0f0cf064dd592p+73, 0x1.999999999999ap-4, 0x1.672aed0bb7b38p-4},  // 1e22 % 0.1
+      {0x1.d6f34547df3b6p+26, 0x1.0624dd2f1a9fcp-10, 0x1.06246b6681608p-10},
+      {0x1.0000000000001p+53, 3, 1},
+      {0x0.0000000000001p-1022, 1, 0x0.0000000000001p-1022},  // a tiny quotient
+      {-0x0.0000000000001p-1022, 1, 1},
+      {1, INFINITY, 1},  // an infinite divisor: the dividend, or the divisor where the signs differ
+      {-1, INFINITY, INFINITY},
+      {1, -INFINITY, -INFINITY},
+      {-0.0, INFINITY, 0.0},
+  };
+  int naive_differs = 0;
+  for (const Case& c : cases) {
+    EXPECT_TRUE(same(mod(c.a, c.b), c.want)) << c.a << " % " << c.b << ": " << mod(c.a, c.b) << ", Python " << c.want;
+    naive_differs += !same(c.a - c.b * std::floor(c.a / c.b), c.want);
+  }
+  EXPECT_GE(naive_differs, 10);
+  // NumPy's NaN where the divisor is zero (Python raises), and fmod's for an infinite dividend.
+  for (double a : {1.0, -1.0, 0.0, double(INFINITY)}) {
+    EXPECT_TRUE(std::isnan(mod(a, 0.0)));
+    EXPECT_TRUE(std::isnan(mod(a, -0.0)));
+  }
+  EXPECT_TRUE(std::isnan(mod(INFINITY, 3)));
+  EXPECT_TRUE(std::isnan(mod(-INFINITY, INFINITY)));
+  EXPECT_TRUE(std::isnan(mod(NAN, 3)));
+  EXPECT_TRUE(std::isnan(mod(3, NAN)));
+}
+
+/// What V6 (a number's digits) relies on: for finite a >= 0 and b > 0, both integers
+/// below 2^53, Mod is the exact remainder, in [0, b). Ratios near 2^52 included. (On
+/// such operands a - b * floor(a / b) happens to be exact as well: the quotient's
+/// rounding never reaches the next integer. The grid above is what tells the forms apart.)
+TEST(OpTable, ModOfIntegersBelowTwoToThe53IsExact) {
+  constexpr std::uint64_t kTop = std::uint64_t(1) << 53;
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> pairs = {
+      {kTop - 1, 1}, {kTop - 1, 2}, {kTop - 1, 3}, {kTop - 3, 2}, {kTop / 2, 3}, {kTop / 2 + 1, 7},
+      {kTop - 1, kTop - 2}, {kTop - 2, kTop - 1}, {0, 5}, {5, 5}, {4, 5}, {999999999999999, 10},
+      {123456789012345, 1000}, {kTop - 1, 10}};
+  std::mt19937_64 rng(20261207);
+  for (int i = 0; i < 200000; ++i) {
+    const std::uint64_t a = rng() % kTop;
+    const int bits = 1 + static_cast<int>(rng() % 53);
+    const std::uint64_t b = 1 + rng() % ((std::uint64_t(1) << bits) - 1);
+    pairs.emplace_back(a, b);
+    pairs.emplace_back(kTop - 1 - rng() % 1000, 1 + rng() % 3);  // quotients near 2^52
+  }
+  int failures = 0;
+  for (const auto& [a, b] : pairs) {
+    const double r = mod(static_cast<double>(a), static_cast<double>(b));
+    const bool ok = r == static_cast<double>(a % b) && !std::signbit(r) && r < static_cast<double>(b);
+    if (!ok && ++failures <= 5) ADD_FAILURE() << a << " % " << b << ": " << r << ", exact " << a % b;
+  }
+  EXPECT_EQ(failures, 0);
 }
 
 TEST(OpTable, MinimumAndMaximumAreNumPys) {
