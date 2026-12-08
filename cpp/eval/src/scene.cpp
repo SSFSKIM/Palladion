@@ -469,7 +469,7 @@ class Preparer {
   std::vector<NodeFacts> facts_;
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
-  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart, TrimEnd or DashOffset track
+  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
@@ -564,9 +564,8 @@ bool Preparer::run(std::span<const double> inputs) {
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
   if (const auto* tracks = comp_->tracks())
     for (const S::Track* tr : *tracks)
-      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd ||
-          tr->property() == S::PropertyId::DashOffset)
-        path_ops_tracked_.insert(tr->node());
+      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd)
+        path_ops_tracked_.insert(tr->node());  // a dash offset matters only with a dash, declared below
   typeset_.emplace(pkg);
   for (std::uint32_t i = 0; i < count; ++i)
     if (comp_->nodes()->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents_.insert(comp_->nodes()->Get(i)->parent());
@@ -741,8 +740,7 @@ bool Preparer::geometry(std::uint32_t i) {
       bool declared = tracked || path.dash() != nullptr || path.trim_mode() != S::TrimMode::Proportion;
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
-          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd ||
-                     prop->id() == S::PropertyId::DashOffset;
+          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
       if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) {
         // Trimmed or dashed: drawn inline from the resource's points (C3 V2).
@@ -1355,7 +1353,7 @@ EvaluatedScene SceneEvaluator::Impl::run(std::int64_t t, std::size_t stop) const
           local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
         }
         if (p.ops.any && n.geometry.path) {  // C3 V2: trim and dash, before bounds are taken
-          n.geometry.path = apply_path_ops(p.ops, *n.geometry.path, n);
+          n.geometry.path = apply_path_ops(p.ops, n.geometry.path, n);
           local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
         }
         n.bounds = world_bounds(local_bounds, n.world);

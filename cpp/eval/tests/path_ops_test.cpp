@@ -137,6 +137,19 @@ TEST(PathOps, ATrimCutsThePatternLaidOnTheWholePath) {
   for (std::size_t k = 0; k < want.size(); ++k) EXPECT_NEAR(p.points[k], want[k], 1e-12) << k;
 }
 
+TEST(PathOps, AnOffsetOnAnUndashedPathLeavesItAResource) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv});
+  const auto i = s.path(0, unit_square());
+  s.tween(i, P::DashOffset, iv, constant({0}), constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(e->evaluate(5 * s.frame).nodes[i].geometry.kind, NodeGeometry::Kind::PathResource);
+}
+
 TEST(PathOps, NoDashesIsACompleteEmptyPath) {
   PathOpsPrep ops;
   ops.any = ops.dash = true;
