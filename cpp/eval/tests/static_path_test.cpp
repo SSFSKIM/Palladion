@@ -7,6 +7,7 @@
 // poses; every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -212,29 +213,55 @@ TEST(StaticPath, ConstantExpressionsAndRuntimeInputs) {
 }
 
 TEST(StaticPath, ThreeDContentAndAnInWorldCard) {
-  Package s;
-  Spans span{s, {}};
-  const auto cam = s.camera();
-  s.base(cam, P::Translation, constant({0, -5, 0}));
-  s.tween(cam, P::Translation, span(20, 10), constant({0, -5, 0}), constant({1, -6, 0}));
-  s.light();
-  const E u = s.b.param(0), v = s.b.param(1);
-  s.surface(0, u, v, u);
-  s.surface(0, u, v, sin(u + s.b.time()));
-  s.surface(0, u, v, u * s.slider("h"));
-  const auto mover = s.group();
-  s.tween(mover, P::Translation, span(5, 10), constant({0, 0, 0}), constant({3, 0, 0}));
-  s.mesh(mover);
-  s.path(mover, unit_square());  // an overlay draw beside it
-  const auto card = s.group(mover, S::Embedding::PlanarInWorld);
-  for (int k = 0; k < 3; ++k) {
-    const auto p = s.path(card, unit_square());
-    s.base(p, P::Translation, constant({double(k), 0, 0}));
+  // With a surface that waves, no frame holds; without it, frames outside the
+  // tweens hold whole, Tier 1 and the view included.
+  for (bool waving : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    const auto cam = s.camera();
+    s.base(cam, P::Translation, constant({0, -5, 0}));
+    s.tween(cam, P::Translation, span(20, 10), constant({0, -5, 0}), constant({1, -6, 0}));
+    s.light();
+    const E u = s.b.param(0), v = s.b.param(1);
+    s.surface(0, u, v, u);
+    if (waving) s.surface(0, u, v, sin(u + s.b.time()));
+    s.surface(0, u, v, u * s.slider("h"));
+    const auto mover = s.group();
+    s.tween(mover, P::Translation, span(5, 10), constant({0, 0, 0}), constant({3, 0, 0}));
+    s.mesh(mover);
+    s.path(mover, unit_square());  // an overlay draw beside it
+    const auto card = s.group(mover, S::Embedding::PlanarInWorld);
+    for (int k = 0; k < 3; ++k) {
+      const auto p = s.path(card, unit_square());
+      s.base(p, P::Translation, constant({double(k), 0, 0}));
+    }
+    span.finish(35);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    same_as_reference(waving ? "three-d" : "three-d-still", *built);
   }
-  span.finish(35);
+}
+
+TEST(StaticPath, AnUnresolvedCurveIsNamedAtEveryStep) {
+  // A still curve the sampler cannot resolve (scene_test.cpp's oscillation): a held
+  // frame names it at each shutter step's time, as the reference path does.
+  Package s;
+  const E t = s.b.param(0);
+  s.curve(0, t, sin(t * std::ldexp(3.141592653589793, 20)), 0, 1);
+  s.t().root = s.frames(3);
   auto built = build(s);
   ASSERT_TRUE(built);
-  same_as_reference("three-d", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::uint32_t steps : {1u, 8u}) {
+    ir::Diagnostics d, r;
+    EXPECT_FALSE(e->snapshot(1, steps, d));
+    set_static_path(false);
+    EXPECT_FALSE(e->snapshot(1, steps, r));
+    set_static_path(true);
+    EXPECT_EQ(messages(d), messages(r));
+    EXPECT_EQ(d.items().size(), steps);
+  }
 }
 
 TEST(StaticPath, LayoutPosesChangeAtFrames) {

@@ -3,10 +3,11 @@
 //
 // - Steps: the scene is evaluated at each of the preset's shutter steps
 //   (step_times), a step of evaluation that holds over the frame only once
-//   (static_path.cpp); a frame in which none varies is realized from one scene. Every per-step vector collapses on its own to one entry when its
-//   entries are bit-identical as stored; overlay steps compare whole step tables as
-//   their canonical encodings do (every field but the entity, scalars by their bits),
-//   a kernel's params per step slice.
+//   (static_path.cpp); a frame in which none varies is realized from one scene.
+//   Every per-step vector collapses on its own to one entry when its entries are
+//   bit-identical as stored; overlay steps compare whole step tables as their
+//   canonical encodings do (every field but the entity, scalars by their bits), a
+//   kernel's params per step slice.
 // - What is not per step (the background, exposure, lights, materials, which Tier-1
 //   draws and cards exist, a card's draws) is read at the shutter's opening, step 0.
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's
