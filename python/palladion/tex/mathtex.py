@@ -234,11 +234,13 @@ class SingleStringMathTex(Typeset):
         equation with no glyph declared and nothing added, or a mobject with no members)
         paints this equation as a whole, which declares nothing; a source whose members
         may differ is matched member by member, which declares this equation's glyphs."""
-        if isinstance(vmobject, SingleStringMathTex):
+        if not family:
+            uniform = True  # Manim's non-recursive match reads only the source's own style
+        elif isinstance(vmobject, SingleStringMathTex):
             uniform = vmobject._glyphs is None and not vmobject._submobjects
         else:
             uniform = not vmobject.submobjects
-        if uniform or not family:
+        if uniform:
             with self._whole():
                 self.set_style(**vmobject.get_style(), family=family)
             return self

@@ -370,6 +370,9 @@ def test_match_style_of_an_equation_with_one_paint_declares_nothing() -> None:
         source, target = MathTex("a", "b", color=RED), MathTex("x", "y")
         target.match_style(source)  # no provider: nothing asks for structure
         assert not target.glyphs_declared and target.node.fill_color == pytest.approx(Color(RED))
+        part_source = MathTex("c", "d", color=BLUE)
+        target.match_style(part_source[0], family=False)  # reads the part's own style only
+        assert not part_source.glyphs_declared and not target.glyphs_declared
     finally:
         set_measure_provider(previous)
 

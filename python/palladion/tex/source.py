@@ -1,12 +1,18 @@
 """An equation's source: its parts, the string the build typesets, and the map between them (C3 AD10; V6).
 
-`MathTex` typesets the joined author string as written. `Tex` is text mode, which the
+`MathTex` typesets the author's strings joined by `arg_separator` (AD12), with one
+exception: where a part ends in a control word and the next byte is a letter
+(`MathTex(r"\\pi", "x", arg_separator="")`), a space no author byte maps to separates
+them. Manim puts a group marker between parts, so a control word never runs into the
+next part: measured on the pinned release, that case compiles to two parts, and
+`MathTex(r"\\sq", "rt{x}", arg_separator="")` fails as `\\sq` undefined (here `\\sq rt{x}`
+reaches the typesetter, which fails alike). `Tex` is text mode, which the
 in-process engine sets as mathematics with each text run in `\\text{...}`: its typeset
 source differs from the author's string, and `Source` maps the author's byte ranges
 (a part's, a TeX substring's) to the typeset source's, which is where the structure's
-ranges are. An escaped `\\$` is a character in either mode; where two math runs meet
-(`Tex(r"$\\pi$", "$x$")`) a space no author wrote keeps a control word from running
-into the letter after it, and maps to no author byte.
+ranges are. An escaped `\\$` is a character in either mode; where `Tex` drops a
+mathematics delimiter (`Tex(r"$\\pi$\\(x\\)")`) the same space keeps a control word from
+the letter after it, as at a part seam (`Tex(r"$\\pi", "x$")`).
 
 `prepare_tex_strings` and `split_double_braces` are ported from `MathTex` of
 `manim/mobject/text/tex_mobject.py` in Manim CE 0.20.1 (MIT, licence in
@@ -92,7 +98,7 @@ class _Writer:
         self.pos: list[int] = []  # author byte -> source byte, or -1
         self.closer: bytes | None = None  # what closes the open mathematics, in text mode
         self.run = False  # a \text{ run is open
-        self.seam = False  # a mathematics delimiter was dropped just before the next byte
+        self.seam = False  # a part ended or a mathematics delimiter was dropped just before the next byte
 
     def _open(self) -> None:
         if not self.run:
@@ -113,9 +119,9 @@ class _Writer:
         return s, len(self.out)
 
     def _join(self, nxt: bytes) -> None:
-        """Where text mode dropped a mathematics delimiter, a space no author byte maps to
-        where a trailing control word would otherwise take the next letter (`$\\pi$$x$`);
-        mathematics ignores it. Elsewhere the author's bytes are joined as written."""
+        """At a part seam or where text mode dropped a mathematics delimiter, a space no
+        author byte maps to where a trailing control word would otherwise take the next
+        letter; mathematics ignores it. Elsewhere the author's bytes are joined as written."""
         if not nxt:
             return
         if self.seam and nxt.isalpha() and _CONTROL_WORD.search(self.out):
@@ -189,6 +195,7 @@ class Source:
             self.inserted.append(Span(*w.raw(pre.encode())) if pre else None)
             start = len(w.pos)
             w.feed(p.encode())
+            w.seam = True  # Manim's group marker: the part's last control word ends here
             self.author_spans.append((start, len(w.pos)))
             w.raw(b"")  # a part's text is its own run, so its glyphs carry its range
             if i < len(self.parts) - 1:

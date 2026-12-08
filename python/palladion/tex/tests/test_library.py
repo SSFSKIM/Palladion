@@ -54,7 +54,9 @@ def test_measured_cases_on_the_library(tool) -> None:
     # The pinned release: an empty equation has no parts and no size; a bullet is 0.105604
     # wide and white, whatever the list's colour and size.
     assert len(MathTex("")) == 0 and MathTex("{{}}").width == 0
-    assert [[g.item.source for g in p] for p in Tex(r"$\pi$", "$x$")] == [[(0, 3)], [(4, 5)]]
+    # A part seam is a token boundary (Manim compiles each of these to parts [1, 1]).
+    for eq in (MathTex(r"\pi", "x", arg_separator=""), Tex(r"$\pi", "x$"), Tex(r"$\pi$", "$x$")):
+        assert [len(p) for p in eq] == [1, 1] and eq.node.source == r"\pi x"
     bullet = BulletedList("One", "Two", color=RED, height=2)[0][0]
     assert bullet.width == pytest.approx(0.105604, abs=1e-5) and bullet.get_fill_color() == Color(WHITE)
 
